@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { ArrowDown01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,6 +24,7 @@ import { useEditor } from "@/editor/use-editor";
 import type { EditorCore } from "@/core";
 import { Input } from "@/components/ui/input";
 import { EXPORT_PLATFORMS, type ExportPlatform, type ExportPlatformId, platformsFor } from "@/export/defaults";
+import { SmmExportButton } from "@/share/components/smm-panel";
 import { type ExportFallbackNote, downloadFromServer, keptFileOf, placeOnServer, playExportChime, saveToFolder, type TranscodeJob, transcodeOnServer } from "@/export/deliver";
 import { coverFrames, coverSeconds, exactRate, framesAt } from "@/export/frame-count";
 import { type AppExportFile, type DiskWaiting, diskWriter } from "@/export/disk";
@@ -43,6 +44,7 @@ import {
 	type ExportTarget,
 	contentBits,
 	encodedInPage,
+	ffmpegRate,
 	fileExtension,
 	isProRes,
 	masterBitrate,
@@ -55,6 +57,8 @@ import {
 import { t, useLang, useT } from "@/i18n";
 import { etaSeconds, formatDuration, type Job, jobCenter, useJobsStore } from "@/jobs/store";
 import { shotCuts } from "@/export/shot-cuts";
+import { type CompactJob, DEFAULT_MB_PER_HOUR, planCompact } from "@/export/compact";
+import { useFilmFeatures } from "@/export/compact/analyze-page";
 import { takeEncoderFallbacks } from "@/export/encoder-config";
 import { sizeInFormat } from "@/preview/canvas-format";
 import { appPrefs } from "@/settings/app-prefs";
@@ -1056,14 +1060,14 @@ export function ExportButton() {
 					type="button"
 					data-testid="export-button"
 					className={cn(
-						"bg-primary text-primary-foreground hover:bg-primary/90 relative isolate flex h-[22px] items-center gap-1 overflow-hidden rounded-[5px] px-2 text-[13px] font-semibold transition-colors focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden",
+						"bg-primary text-primary-foreground hover:bg-primary/90 relative isolate flex h-7 items-center gap-1.5 overflow-hidden rounded-md px-2.5 text-[13px] font-semibold transition-colors focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden",
 						!hasProject && "cursor-not-allowed opacity-50",
 					)}
 					onClick={hasProject ? () => setIsExportOpen(true) : undefined}
 					disabled={!hasProject}
 				>
 					<ExportFill />
-					<HugeiconsIcon icon={TransitionTopIcon} className="size-3.5" />
+					<HugeiconsIcon icon={TransitionTopIcon} className="size-4" />
 					<span>Export</span>
 				</button>
 			</Hint>
@@ -1084,13 +1088,29 @@ const platformItems = (lang: "ru" | "en", value: PlatformChoice): Array<{ value:
 ];
 
 // CapCut's export choices (docs/capcut-study.md §d).
-/** CapCut's three bit-rate steps over our quality presets (the old "Low" reads as Lower), and Custom. */
-const BITRATES: { value: ExportQuality | "custom"; label: string }[] = [
+/** CapCut's three bit-rate steps over our quality presets (the old "Low" reads as Lower), Custom, and «Compact»
+ * (wish 118: a small HEVC 10-bit file of the size asked, export/compact.ts). */
+const BITRATES: { value: ExportQuality | "custom" | "compact"; label: string }[] = [
 	{ value: "medium", label: "Lower" },
 	{ value: "high", label: "Recommended" },
 	{ value: "very_high", label: "Higher" },
 	{ value: "custom", label: "Custom" },
+	{ value: "compact", label: "Compact" },
 ];
+const COMPACT_WORDS = { excellent: "excellent", good: "good", soft: "visibly soft" } as const;
+
+/** A short fingerprint of what the timeline holds (its clips, their places and trims): «Compact» measures a film once. */
+function filmRevision(editor: EditorCore): string {
+	const tracks = editor.scenes.getActiveScene().tracks;
+	let hash = 5381;
+	for (const track of [tracks.main, ...(tracks.overlay ?? []), ...(tracks.audio ?? [])]) {
+		for (const e of track.elements) {
+			const text = `${e.id}:${e.startTime}:${e.duration}:${e.trimStart}`;
+			for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+		}
+	}
+	return hash.toString(36);
+}
 /** CapCut's Format list: mov, then mp4 (ProRes and RLE are mov only). */
 const FORMATS: { value: ExportContainer; label: string }[] = [
 	{ value: "mov", label: "mov" },
@@ -1142,6 +1162,33 @@ function ExportRow({ label, hint, children }: { label: string; hint?: React.Reac
 }
 
 /** One CapCut field: the name on the left, the control filling the rest of the row. */
+/**
+ * The Compact size in MB, written in the interface's own number format (1.0.74: a number field took the Mac's — «0,2»
+ * in the English interface). Typed with a point or a comma; applied as it is typed, rewritten when the field is left.
+ */
+function CompactSizeInput({ mb, onMb }: { mb: number; onMb: (mb: number) => void }) {
+	const lang = useLang((s) => s.lang);
+	const shown = new Intl.NumberFormat(lang === "ru" ? "ru-RU" : "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(mb);
+	const [draft, setDraft] = useState<string | null>(null);
+	return (
+		<Input
+			size="sm"
+			type="text"
+			inputMode="decimal"
+			value={draft ?? shown}
+			onFocus={(event) => event.target.select()}
+			onChange={(event) => {
+				setDraft(event.target.value);
+				const value = Number(event.target.value.replace(/\s/g, "").replace(",", "."));
+				if (value > 0 && value <= 1_000_000) onMb(value);
+			}}
+			onBlur={() => setDraft(null)}
+			aria-label="File size in MB"
+			data-testid="export-compact-size"
+		/>
+	);
+}
+
 function ExportField({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
 	return (
 		<div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
@@ -1222,7 +1269,7 @@ function ExportSection({
 				</Label>
 				<button
 					type="button"
-					className="text-muted-foreground hover:text-foreground -ml-1 flex size-5 items-center justify-center rounded-sm"
+					className="text-muted-foreground hover:text-foreground -ml-1.5 flex size-6 items-center justify-center rounded-sm"
 					aria-label={open ? t("Fold {section}", { section: t(label) }) : t("Unfold {section}", { section: t(label) })}
 					aria-expanded={open}
 					data-export-fold={id}
@@ -1418,11 +1465,11 @@ function CoverDialog({ editor, size, onClose, onPick }: { editor: EditorCore; si
 	const frameOn = from === "video" && frameShown;
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="flex w-[min(94vw,724px)] max-w-none flex-col gap-0 overflow-hidden p-0" data-export-cover-editor>
-				<DialogHeader className="border-b px-4 py-3">
-					<DialogTitle className="text-[15px]">Select a cover</DialogTitle>
+			<DialogContent inset="compact" className="flex w-[min(calc(var(--gz-editor-w,100vw)*0.94),724px)] max-w-none flex-col gap-0 overflow-hidden" data-export-cover-editor>
+				<DialogHeader>
+					<DialogTitle>Select a cover</DialogTitle>
 				</DialogHeader>
-				<div className="flex flex-col items-center gap-3 px-4 pt-4 pb-3">
+				<div className="flex flex-col items-center gap-3">
 					<div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden rounded-md bg-black/40">
 						{/* kept while «Local» is shown: the frame is there again when the video side comes back */}
 						<canvas
@@ -1527,7 +1574,7 @@ function CoverDialog({ editor, size, onClose, onPick }: { editor: EditorCore; si
 						</div>
 					)}
 				</div>
-				<DialogFooter className="flex flex-row items-center justify-end gap-2 border-t px-4 py-3">
+				<DialogFooter>
 					<Button variant="ghost" onClick={onClose}>
 						Cancel
 					</Button>
@@ -1660,9 +1707,38 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	// Custom is on while its Mbit/s is set: picking a preset clears it. (An extra «very high» case hid the field, so
 	// choosing Custom after Higher silently fell back to Higher.)
 	const customBitrate = prefs.customMbps != null;
+	const length = clipMode
+		? clips.reduce((sum, clip) => sum + clip.duration, 0)
+		: exportRangeOnly && inOutRange
+			? inOutRange.end - inOutRange.start
+			: timelineDuration;
+	// «Add video cover at the beginning» makes the video that much longer.
+	const lead = !clipMode && videoOn && cover?.atStart ? coverLead(fps) : 0;
+	const seconds = length / TICKS_PER_SECOND + lead;
+	// «Compact» (wish 118): the film measured before the press, a plan for the asked size (export/compact.ts); the size is
+	// kept as MB per hour of film
+	// Not remembered (1.0.74, the owner's rule): every film and project opens on the window's usual bit rate; Compact is
+	// a choice made for this export
+	const [compactMbh, setCompactMbh] = useState<number | null>(null);
+	const compactOn = compactMbh != null;
+	const filmStart = !clipMode && exportRangeOnly && inOutRange ? inOutRange.start : 0;
+	const filmFeatures = useFilmFeatures(editor, {
+		enabled: compactOn && videoOn && length > 0,
+		key: compactOn ? `${activeProject.metadata.id}:${filmStart}:${length}:${filmRevision(editor)}` : "",
+		start: filmStart,
+		seconds: length / TICKS_PER_SECOND,
+		fps: projectFps,
+		canvas: canvasSize,
+	});
+	const compactBytes = compactOn ? Math.max(100_000, ((compactMbh ?? DEFAULT_MB_PER_HOUR) * 1_000_000 * seconds) / 3600) : 0;
+	const compactPlan = compactOn
+		? planCompact({ seconds, canvas: canvasSize, resolution, fps: Math.min(fps, projectFps), features: filmFeatures, bytes: compactBytes, audio: shouldIncludeAudio })
+		: null;
 	// The frame rate picks the table's column (12 Mbit/s above 30 fps at 1080p), as the encoder's config does.
 	const bitrate = customBitrate ? Math.round((prefs.customMbps ?? 10) * 1_000_000) : videoBitrate({ width, height, fps, format: "mp4", quality });
-	const target = normalizeTarget({
+	const target = compactPlan
+		? normalizeTarget({ container: "mp4", codec: "hevc", width: compactPlan.width, height: compactPlan.height, fps: compactPlan.fps, bitrate: compactPlan.videoBps, color: "sdr", bitDepth: 10, hardware: false })
+		: normalizeTarget({
 		container,
 		codec: savedCodec,
 		width,
@@ -1679,9 +1755,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	// interpolation instead of repeated frames. Both run on this Mac after the frames are drawn, each can be turned off.
 	const growth = Math.max(width / canvasSize.width, height / canvasSize.height);
 	const upscaling = growth > 1.01;
-	const aiUpscale = upscaling && (prefs.aiUpscale ?? true);
+	const aiUpscale = upscaling && !compactPlan && (prefs.aiUpscale ?? true);
 	const smoothing = fps > projectFps + 0.5;
-	const smoothFps = smoothing && (prefs.smoothFps ?? true);
+	const smoothFps = smoothing && !compactPlan && (prefs.smoothFps ?? true);
 	const serverJob: TranscodeJob | undefined =
 		aiUpscale || smoothFps || !encodedInPage(target)
 			? {
@@ -1698,29 +1774,25 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height });
 	const chooseContainer = (value: ExportContainer) => update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
 	const chooseCodec = (value: ExportCodec) => {
+		if (compactOn) setCompactMbh(null);
 		const codec = EXPORT_CODECS.find((c) => c.value === value);
 		const next = codec && !codec.containers.includes(container) ? codec.containers[0] : container;
 		update({ codec: value, container: next, format: next === "mov" ? "mov" : "mp4", platform: "custom" });
 	};
 	const chooseColor = (value: ExportColor) => {
+		if (compactOn && value !== "sdr") setCompactMbh(null);
 		const next = normalizeTarget({ ...target, color: value, bitDepth: value === "sdr" ? 8 : 10 });
 		update({ color: next.color, bitDepth: next.bitDepth, codec: next.codec, platform: "custom" });
 	};
 
-	const length = clipMode
-		? clips.reduce((sum, clip) => sum + clip.duration, 0)
-		: exportRangeOnly && inOutRange
-			? inOutRange.end - inOutRange.start
-			: timelineDuration;
-	// «Add video cover at the beginning» makes the video that much longer.
-	const lead = !clipMode && videoOn && cover?.atStart ? coverLead(fps) : 0;
-	const seconds = length / TICKS_PER_SECOND + lead;
 	const isEmpty = timelineDuration <= 0;
 	// ProRes and RLE have no bit rate to choose: the list is greyed and says so (check-export E9).
 	const fixedBitrate = isProRes(target.codec) || target.codec === "rle";
 	// bits per pixel per frame of each ProRes profile as the Mac's encoder makes them (check-export E9: measured on
 	// 720p footage; Proxy came out 1.6× the old guess) and of RLE on a busy picture (a flat one is far smaller)
-	const videoBytes = fixedBitrate
+	const videoBytes = compactPlan
+		? compactPlan.bytes
+		: fixedBitrate
 		? Math.round((width * height * fps * seconds * (target.codec === "rle" ? 12 : target.codec === "prores_422hq" ? 2.1 : target.codec === "prores_4444" ? 2.75 : target.codec === "prores_4444xq" ? 3.0 : target.codec === "prores_422lt" ? 1.1 : target.codec === "prores_proxy" ? 0.56 : 1.5)) / 8)
 		: estimateExportBytes({ width, height, fps, seconds, format: "mp4", quality, includeAudio: shouldIncludeAudio }) *
 			(customBitrate ? bitrate / videoBitrate({ width, height, fps, format: "mp4", quality }) : 1);
@@ -1731,7 +1803,11 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	// What the page itself writes for the video: its own file, or — with the server's part — the H.264 master that part
 	// starts from (its bit rate over the length, and the sound). Room on the disk is counted with it; a disk that fills
 	// up in the middle says how much of it is still missing.
-	const pageBytes = serverJob
+	// «Compact» always ends in the server's x265 pass: the page draws a master for it too (1.0.74 — it drew the film at the
+	// compact's own small rate in the Mac's encoder, so x265 started from an already lossy picture: a fast film scored
+	// VMAF 70 against it, was encoded again 4× larger and still looked worse than the plan)
+	const viaServer = !!serverJob || !!compactPlan;
+	const pageBytes = viaServer
 		? Math.round(((masterBitrate(aiUpscale ? { ...canvasSize, bitrate } : { width, height, bitrate }) + (shouldIncludeAudio ? 320_000 : 0)) * seconds) / 8)
 		: Math.round(videoBytes);
 	const issues = platform === "custom" ? null : platformIssues(platform, canvasSize, seconds);
@@ -1774,7 +1850,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		const el = scroller.current;
 		if (el) setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 6);
 	});
-	const bitrateValue = customBitrate ? "custom" : quality === "low" ? "medium" : quality;
+	const bitrateValue = compactOn ? "compact" : customBitrate ? "custom" : quality === "low" ? "medium" : quality;
 	// a platform the person chose (saved), not the one suggested by the shape (initialPrefs): a suggestion changes nothing
 	// hidden, so it opens nothing (exp2, 14.11 — every 16:9 project on a fresh profile opened «More options» by itself)
 	const [chosenPlatform] = useState(() => readExportPrefs().platform ?? "custom");
@@ -1791,6 +1867,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			fileBase.includes("{") ||
 			!!prefs.manifest ||
 			customBitrate ||
+			compactOn ||
 			savedCodec !== "h264" ||
 			fpsChoice !== "project" ||
 			(prefs.color ?? "sdr") !== "sdr" ||
@@ -1808,6 +1885,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		const preset = EXPORT_PLATFORMS.find((p) => p.id === value);
 		if (preset) {
 			setSections({ video: true });
+			setCompactMbh(null);
 			update({ platform: preset.id, format: "mp4", container: "mp4", codec: "h264", color: "sdr", bitDepth: 8, resolution: undefined, customMbps: undefined, quality: preset.quality, includeAudio: true, normalizeLoudness: true, audioOnly: false });
 		} else update({ platform: "custom" });
 	};
@@ -1825,7 +1903,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		const encode = pageEncode(target);
 		// With the server's part the page draws a master: at the project's size before an AI upscale, at the
 		// project's frame rate before frame interpolation.
-		const master = serverJob
+		const master = viaServer
 			? { format: "mp4" as const, bitrate: masterBitrate(aiUpscale ? { ...canvasSize, bitrate } : { width, height, bitrate }) }
 			: encode;
 		return {
@@ -1837,10 +1915,10 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			normalizeLoudness: shouldNormalize,
 			targetLufs,
 			size: !aiUpscale && (width !== canvasSize.width || height !== canvasSize.height) ? size : undefined,
-			bitrate: customBitrate || serverJob ? master.bitrate : undefined,
+			bitrate: customBitrate || viaServer ? master.bitrate : undefined,
 			hardwareEncoding: target.hardware,
 			...(lead > 0 && cover ? { cover: { image: cover.image, seconds: lead } } : {}),
-			...(serverJob ? { master: true } : {}),
+			...(viaServer ? { master: true } : {}),
 		};
 	};
 	/** Export GIF: a small H.264 master at the GIF's size, turned into the GIF (palette, ≤ 15 frames a second) on this Mac. */
@@ -1857,6 +1935,25 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		hardwareEncoding: target.hardware,
 	});
 
+	/** «Compact»: the server's job with the plan, the film's exact frames and its cuts (in the file's seconds). */
+	const compactJob = (durationTicks: number, leadSeconds: number, cuts: number[]): TranscodeJob | undefined => {
+		if (!compactPlan) return serverJob;
+		const rate = exactRate(target.fps);
+		const frames = framesAt({ durationTicks, rate, ticksPerSecond: TICKS_PER_SECOND }) + (leadSeconds > 0 ? coverFrames(rate) : 0);
+		const compact: CompactJob = {
+			bytes: Math.round((compactPlan.bytes * durationTicks) / Math.max(1, length)),
+			width: target.width,
+			height: target.height,
+			rate: ffmpegRate(target.fps),
+			frames,
+			cuts: [...(leadSeconds > 0 ? [leadSeconds] : []), ...cuts.map((t) => leadSeconds + t)],
+			audio: shouldIncludeAudio,
+			master: size,
+		};
+		const job: { target: ExportTarget; compact: CompactJob } = { target, compact };
+		return job;
+	};
+
 	const handleExportClips = async () => {
 		let into = folder;
 		if (!into) into = (await app?.pickFolder?.("Export clips to")) ?? undefined;
@@ -1872,7 +1969,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				...exportOptions({ start: clip.startTime, end: clip.startTime + clip.duration }),
 				elements: { ids: [clip.id], plain: !includeAllChanges },
 			};
-			const clipDelivery: Delivery = { filename, target, job: withExactFrames(serverJob, clip.duration, 0), folder: into, seconds: clip.duration / TICKS_PER_SECOND, label: codecLabel, bytes: Math.round((pageBytes * clip.duration) / Math.max(1, length)) };
+			const clipDelivery: Delivery = { filename, target, job: compactPlan ? compactJob(clip.duration, 0, []) : withExactFrames(serverJob, clip.duration, 0), folder: into, seconds: clip.duration / TICKS_PER_SECOND, label: codecLabel, bytes: Math.round((pageBytes * clip.duration) / Math.max(1, length)) };
 			enqueueExport(editor, `${base}_${index + 1}`, (journal) => runExport(editor, clipOptions, clipDelivery, false, undefined, journal), { quiet: true, request: videoRequest(clipOptions, clipDelivery, false) });
 		});
 		toast.success(`${clips.length} ${clips.length === 1 ? "clip" : "clips"} exporting`, { description: `Into ${shortFolder(into)}` });
@@ -1892,7 +1989,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		checkingRoom.current = true;
 		// (counted per volume: where the file grows and where it lands; with a second pass, its master too)
 		const room = await studioApp()
-			?.exportFile?.room?.(bytes, folder ?? null, videoOn && serverJob ? { masterBytes: pageBytes } : null)
+			?.exportFile?.room?.(bytes, folder ?? null, videoOn && viaServer ? { masterBytes: pageBytes } : null)
 			.catch(() => null)
 			.finally(() => {
 				checkingRoom.current = false;
@@ -1926,7 +2023,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					fps: audioOnly ? null : fps,
 					seconds: Math.round(seconds * 100) / 100,
 					quality: audioOnly ? null : quality,
-					video_kbps: audioOnly ? null : Math.round(bitrate / 1000),
+					video_kbps: audioOnly ? null : Math.round((compactPlan ? target.bitrate : bitrate) / 1000),
 					audio: audioOnly || shouldIncludeAudio,
 					loudness_lufs: (audioOnly || shouldIncludeAudio) && shouldNormalize ? targetLufs : null,
 					captions: !audioOnly && burnCaptions,
@@ -1942,7 +2039,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				if (adBlocked) return;
 				placeAdLabel(editor, adLabelText({ advertiser, erid }));
 			}
-			const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
+			const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
 			const videoOptions = exportOptions(range.range);
 			enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
 		}
@@ -1988,16 +2085,16 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const barProgress = job?.progress ?? (isExporting ? progress : 0);
 
 	return (
-		<DialogContent className="flex max-h-[min(92vh,700px)] w-[min(94vw,800px)] max-w-none flex-col gap-0 overflow-hidden p-0" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
-			<DialogHeader className="px-5 py-4">
-				<DialogTitle className="text-[15px]">{busy ? "Exporting" : clipMode ? "Export clips" : "Export"}</DialogTitle>
+		<DialogContent inset="compact" className="flex max-h-[min(92vh,700px)] w-[min(calc(var(--gz-editor-w,100vw)*0.94),800px)] max-w-none flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
+			<DialogHeader>
+				<DialogTitle>{busy ? "Exporting" : clipMode ? "Export clips" : "Export"}</DialogTitle>
 			</DialogHeader>
 			{!showSettings && exportResult && !exportResult.success && !exportResult.cancelled ? (
 				<ExportError error={exportErrorText(exportResult.error)} onRetry={handleExport} />
 			) : finished && job && !finishedEarlier ? (
 				<ExportFinished job={job} onExportAgain={exportAgain} />
 			) : busy ? (
-				<div className="space-y-4 p-5">
+				<div className="space-y-4">
 					<div className="flex flex-col gap-2">
 						<div className="flex items-center justify-between gap-2">
 							<p className="text-sm tabular-nums" data-export-stage>
@@ -2030,7 +2127,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			) : (
 				<>
 					{finishedEarlier && job && (
-						<div className="bg-constructive/10 text-constructive flex items-center gap-2 border-b px-5 py-2 text-xs" data-export-done-bar>
+						<div className="bg-constructive/10 text-constructive flex items-center gap-2 rounded-md px-3 py-1 text-xs" data-export-done-bar>
 							<HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" />
 							<p className="text-foreground min-w-0 flex-1 truncate" title={job.messageTitle}>
 								<span className="font-medium">{t("Export done")}</span>
@@ -2041,12 +2138,12 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									{job.revealLabel ?? "Show"}
 								</Button>
 							)}
-							<button type="button" className="text-muted-foreground hover:text-foreground shrink-0 px-1" aria-label={t("Hide")} onClick={exportAgain}>
-								×
+							<button type="button" className="text-muted-foreground hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md" aria-label={t("Hide")} title={t("Hide")} onClick={exportAgain}>
+								<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
 							</button>
 						</div>
 					)}
-					<div className="flex min-h-0 flex-1 gap-5 overflow-hidden px-5 py-4">
+					<div className="flex min-h-0 flex-1 gap-5 overflow-hidden">
 						<div className="flex w-[11.5rem] shrink-0 flex-col items-center gap-2.5">
 							<div
 								className="bg-foreground/[0.04] relative flex w-full items-center justify-center overflow-hidden rounded-lg"
@@ -2065,7 +2162,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								{!clipMode && (
 									<button
 										type="button"
-										className="bg-primary text-primary-foreground absolute top-1.5 left-1.5 flex h-5 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium shadow disabled:opacity-50"
+										className="bg-primary text-primary-foreground absolute top-1.5 left-1.5 flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium shadow disabled:opacity-50"
 										onClick={() => setCoverOpen(true)}
 										disabled={isEmpty}
 										data-export-edit-cover
@@ -2228,14 +2325,27 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										value={bitrateValue}
 										items={BITRATES.map((b) => ({ value: b.value, label: b.label }))}
 										disabled={fixedBitrate}
-										onChange={(value) =>
-											value === "custom"
-												? update({ customMbps: Math.round(bitrate / 100_000) / 10, platform: "custom" })
-												: update({ quality: value as ExportQuality, customMbps: undefined })
-										}
+										onChange={(value) => {
+											if (value === "compact") {
+												setCompactMbh(compactMbh ?? DEFAULT_MB_PER_HOUR);
+												update({ customMbps: undefined, platform: "custom" });
+												return;
+											}
+											setCompactMbh(null);
+											if (value === "custom") update({ customMbps: Math.round(bitrate / 100_000) / 10, platform: "custom" });
+											else update({ quality: value as ExportQuality, customMbps: undefined });
+										}}
 									/>
 								</ExportField>
-								{customBitrate && !fixedBitrate && (
+								{compactOn && (
+									<ExportField label="Size, MB">
+										<CompactSizeInput
+											mb={Math.round(compactBytes / 100_000) / 10}
+											onMb={(value) => setCompactMbh((value * 3600) / Math.max(0.1, seconds))}
+										/>
+									</ExportField>
+								)}
+								{customBitrate && !fixedBitrate && !compactOn && (
 									<ExportField label="Mbit/s">
 										<Input
 											size="sm"
@@ -2283,7 +2393,8 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									hint={contentBits(target) < target.bitDepth ? <span data-export-depth-note>{t("This export carries 8-bit content: frames are drawn in 8 bits.")}</span> : undefined}
 								>
 									{/* CapCut shows the colour space as text; HEVC and ProRes can also carry the picture as HDR (10-bit). */}
-									{codecInfo.hdr ? (
+									{/* Compact is SDR by design: the row keeps its kind (a fixed field) instead of turning into a list (1.0.74) */}
+									{codecInfo.hdr && !compactOn ? (
 										<ExportSelect label="Color space" value={target.color} items={COLOR_SPACES} onChange={(value) => chooseColor(value as ExportColor)} />
 									) : (
 										// A fixed field, drawn like the selects above it (disabled) so the row lines up with theirs.
@@ -2441,7 +2552,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						</div>
 					</div>
 					{roomError && (
-						<div className="text-destructive flex items-center gap-3 border-t px-5 py-2 text-xs" role="alert" data-testid="export-room">
+						<div className="text-destructive bg-destructive/10 flex items-center gap-3 rounded-md px-3 py-1 text-xs" role="alert" data-testid="export-room">
 							<p className="min-w-0 flex-1">{roomError}</p>
 							<Button variant="outline" size="sm" className="h-7 shrink-0 text-xs" onClick={() => void handleExport()}>
 								<HugeiconsIcon icon={RefreshIcon} />
@@ -2449,14 +2560,30 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</Button>
 						</div>
 					)}
-					<DialogFooter className="flex flex-row items-center justify-between gap-3 border-t px-5 py-3">
+					<DialogFooter className="justify-between gap-3">
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
-						<p className="text-muted-foreground flex items-center gap-1.5 text-xs tabular-nums" data-export-summary>
+						<p
+							className="text-muted-foreground flex items-center gap-1.5 text-xs tabular-nums"
+							data-export-summary
+							{...(compactPlan && filmFeatures ? { "data-compact-bytes": compactPlan.bytes, "data-compact-min": compactPlan.minBytes, "data-compact-too-small": compactPlan.tooSmall ? "1" : "0" } : {})}
+						>
 							<HugeiconsIcon icon={Video01Icon} className="size-3.5" />
 							{t("Duration: {d}", { d: durationText(seconds) })}
-							{!isEmpty && bytes > 0 && <> {t("| Size: about {size}", { size: formatBytes(bytes) })}</>}
+							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatBytes(bytes) })}</>}
+							{!isEmpty && compactPlan && (
+								<>
+									{" "}
+									{videoOn && !filmFeatures
+										? t("| Size: estimating…")
+										: compactPlan.tooSmall
+											? t("| Size: about {size}, the least this video holds · ~{wait}", { size: formatBytes(bytes), wait: formatDuration(compactPlan.waitSeconds) })
+											: t("| Size: about {size} · {quality} · ~{wait}", { size: formatBytes(bytes), quality: t(COMPACT_WORDS[compactPlan.word]), wait: formatDuration(compactPlan.waitSeconds) })}
+								</>
+							)}
 						</p>
 						<div className="flex items-center gap-2">
+							{/* «Оптимизировать (Claude)»: each platform's texts and file (share/components/smm-panel.tsx) */}
+							{!clipMode && <SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />}
 							<Button variant="ghost" onClick={() => (showSettings ? setShowSettings(false) : onClose())}>
 								Cancel
 							</Button>
@@ -2464,7 +2591,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								onClick={handleExport}
 								className="gap-2"
 								data-testid="export-start"
-								disabled={isEmpty || (adBlocked && !clipMode)}
+								disabled={isEmpty || (adBlocked && !clipMode) || (!!compactPlan && videoOn && !filmFeatures)}
 								title={isEmpty ? "Add a clip to the timeline first" : adBlocked ? "Enter the ad's erid token" : undefined}
 							>
 								<HugeiconsIcon icon={TransitionTopIcon} className="size-4" />
@@ -2553,7 +2680,7 @@ function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () =>
 	// the Save dialog is still open: nothing to show yet and no size line (a saved file has one or the other)
 	const waiting = !failed && !job.reveal && !job.messageDetail;
 	return (
-		<div className="flex flex-col gap-3 p-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : "saved"}>
+		<div className="flex flex-col gap-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : "saved"}>
 			<div className="flex items-start gap-2.5">
 				<span
 					className={cn(
@@ -2615,7 +2742,7 @@ function ExportError({
 	};
 
 	return (
-		<div className="space-y-4 p-3">
+		<div className="space-y-4">
 			<div className="flex flex-col gap-1.5">
 				<p className="text-destructive text-sm font-medium">Export failed</p>
 				<p className="text-muted-foreground text-xs">{error}</p>

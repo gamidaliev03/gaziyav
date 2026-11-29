@@ -1,6 +1,7 @@
-import { materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
+import { ListHeading, materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { groupByTopic } from "@/components/editor/panels/assets/topics";
 import { useEditor } from "@/editor/use-editor";
 import {
 	presetTheme,
@@ -8,8 +9,7 @@ import {
 	TEXT_PRESETS,
 	type TextPreset,
 } from "@/text/presets";
-import { THEMES, type Theme } from "@/text/theme-scenes";
-import { cn } from "@/utils/ui";
+import { THEMES } from "@/text/theme-scenes";
 import { useState } from "react";
 import { buildPresetElement, settlePlayhead } from "@/text/insert-preset";
 import { autoPlacement } from "@/commands/timeline/element/insert-element";
@@ -34,6 +34,9 @@ const TEXT_NAV: NavItem[] = [
 	{ key: "template", label: "Styles", children: TEXT_PRESET_GROUPS.map((group) => ({ key: `group:${group}`, label: group === "Subtitles" ? "Subtitle styles" : t(group) })) },
 	{ key: "yours", label: "Yours" },
 ];
+
+const THEME_ORDER: string[] = THEMES.map((theme) => theme.id);
+const THEME_LABEL: Record<string, string> = Object.fromEntries(THEMES.map((theme) => [theme.id, theme.label]));
 
 /** Text → Text: Add text (the Default text tile), Titles & plates by group, Yours last. Captions is the next sub-tab. */
 export function TextView() {
@@ -67,13 +70,10 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 	const editor = useEditor();
 	// Hover preview: the tile under the pointer plays the whole animation, drawn by the player's renderer.
 	const [hovered, setHovered] = useState<string | null>(null);
-	// The theme filter (gaming, wedding, travel…): only the themes this view has.
-	const [theme, setTheme] = useState<Theme | "all">("all");
 	const inView = TEXT_PRESETS.filter((preset) => groups.includes(preset.group) && (!only || only.includes(preset.id)));
-	const themes = THEMES.filter((item) => inView.some((preset) => presetTheme(preset) === item.id));
-	// a theme the next group doesn't have falls back to All
-	const active = themes.some((item) => item.id === theme) ? theme : "all";
-	const shown = (preset: TextPreset) => active === "all" || presetTheme(preset) === active;
+	// The themes (gaming, wedding, travel…) are headings inside the list, each over its styles (the owner, 27.11: no row
+	// of chips over the list — the column on the left is the one filter). «Add text» is one tile: no heading.
+	const sections = only ? [{ topic: null, items: inView }] : groupByTopic(inView, presetTheme, THEME_ORDER);
 
 	const add = async (preset: TextPreset) => {
 		if (!editor.project.getActiveOrNull()) return;
@@ -84,30 +84,11 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 
 	return (
 		<PanelView title={t(title)}>
-			{!only && themes.length > 1 && (
-				<div className="mb-3 flex flex-wrap gap-1.5" data-theme-filter>
-					{[{ id: "all" as const, label: "All" }, ...themes].map((item) => (
-						<button
-							key={item.id}
-							type="button"
-							data-theme={item.id}
-							aria-pressed={active === item.id}
-							onClick={() => setTheme(item.id)}
-							className={cn(
-								"h-6 rounded-full px-2.5 text-[11px] font-medium transition-colors",
-								active === item.id ? "bg-primary text-primary-foreground" : "bg-foreground/[0.07] text-muted-foreground hover:text-foreground hover:bg-foreground/[0.12]",
-							)}
-						>
-							{t(item.label)}
-						</button>
-					))}
-				</div>
-			)}
-			{groups.filter((group) => inView.some((preset) => preset.group === group && shown(preset))).map((group) => (
-				<div key={group} className="mb-4">
-					{!only && groups.length > 1 && <div className="text-muted-foreground mb-2 text-xs">{t(group)}</div>}
+			{sections.map((section) => (
+				<section key={section.topic ?? "none"} className="mb-4" data-text-topic={section.topic ?? ""}>
+					{section.topic && <ListHeading id={section.topic} label={THEME_LABEL[section.topic] ?? section.topic} className="mb-1" />}
 					<div style={materialGrid()} data-material-grid>
-						{inView.filter((preset) => preset.group === group && shown(preset)).map((preset) => (
+						{section.items.map((preset) => (
 							<div key={preset.id} className="group relative">
 								<button
 									type="button"
@@ -148,7 +129,7 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 							</div>
 						))}
 					</div>
-				</div>
+				</section>
 			))}
 		</PanelView>
 	);

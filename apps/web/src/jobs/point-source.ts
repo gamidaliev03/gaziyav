@@ -54,9 +54,16 @@ function sync(list: PointJob[]) {
 			jobCenter.fail(id, j.error || "The generation failed");
 			if (j.input && !j.quiet)
 				jobCenter.update(id, {
+					// The tile stays until the new take has really started (the owner, 28.11: Retry made the tile vanish
+					// as if × was pressed — the retry failed silently after the tile was already removed): it shows
+					// «starting» meanwhile, and a refused retry comes back on the same tile with its reason.
 					retry: () => {
-						jobCenter.remove(id);
-						void usePoint.getState().retry(j.id).catch(() => {});
+						jobCenter.update(id, { status: "running", progress: 0, retry: undefined, message: undefined } as never);
+						void usePoint
+							.getState()
+							.retry(j.id)
+							.then(() => jobCenter.remove(id))
+							.catch((err: unknown) => jobCenter.fail(id, err instanceof Error ? err.message : String(err || "The generation failed")));
 					},
 				});
 		}
@@ -69,7 +76,7 @@ registerResumer("ai", {
 	// An earlier run: the server no longer knows it; Retry asks for it again (the user's own press, a new charge).
 	retry: (r) => {
 		const input = (r.resume as { input?: Parameters<ReturnType<typeof usePoint.getState>["start"]>[0] }).input;
-		if (input) void usePoint.getState().start(input).catch(() => {});
+		if (input) return usePoint.getState().start(input);
 	},
 });
 

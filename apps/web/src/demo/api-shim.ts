@@ -33,6 +33,8 @@ export function answer(path: string, method = "GET", search = ""): Response {
 		// every file of the library is one address away (Hugging Face or its publisher): «here», nothing to download first
 		if (head === "progress") return json({ downloading: {}, cached: (params.get("ids") ?? "").split(",").filter(Boolean), offline: false });
 		if (head === "ensure") return json({ ok: true, failed: [] });
+		// every row of the site's catalogs carries its wave; there is no server here to read one from a file
+		if (head === "peaks") return method === "GET" ? json({ peaks: {}, pending: [], absent: [] }) : json({ ok: false });
 		// favourites and «recent» of the sound panel: accepted, nothing kept
 		if (method !== "GET") return json({ ok: true, favourites: [], recent: [] });
 	}
@@ -81,10 +83,10 @@ async function librarySounds(realFetch: typeof fetch): Promise<Response> {
 		}
 	};
 	const [rows, catalog] = await Promise.all([
-		read<{ file: string; name: string; en?: string; cat: string; tags?: string[]; dur: number }>("sfx/index.json"),
+		read<{ file: string; name: string; en?: string; cat: string; tags?: string[]; dur: number; peaks?: string }>("sfx/index.json"),
 		read<{ id: string; kind: "sfx" | "music"; url: string }>("sound-library.json"),
 	]);
-	const bundled = rows.map((r) => ({ id: `b-${r.file.replace(/\.[^.]+$/, "")}`, kind: "sfx", name: r.en || r.name, cat: "Basic", tags: [r.name, r.cat, ...(r.tags ?? [])], dur: r.dur, src: "bundled" }));
+	const bundled = rows.map((r) => ({ id: `b-${r.file.replace(/\.[^.]+$/, "")}`, kind: "sfx", name: r.en || r.name, cat: "Basic", tags: [r.name, r.cat, ...(r.tags ?? [])], dur: r.dur, src: "bundled", ...(r.peaks ? { peaks: r.peaks } : {}) }));
 	const kadr = catalog.map(({ url, ...item }) => {
 		soundUrls.set(item.id, url);
 		return item;

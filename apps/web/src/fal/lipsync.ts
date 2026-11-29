@@ -9,6 +9,7 @@ import { type VolcengineOptions, volcengineInput } from "../kie/catalog";
 import { provider } from "@/ai/provider";
 import { modelFor, type RunOptions } from "./server";
 import { type LipOptions, lipsyncInput } from "./wire";
+import { wsLipsyncInput } from "../wavespeed/catalog";
 
 export function lipsyncModel(id?: string): FalModel {
 	const m = falModel(id);
@@ -19,7 +20,7 @@ export function lipsyncModel(id?: string): FalModel {
 const KIE_BITRATE = { min: 1_000_000, max: 30_000_000 };
 
 /** Seconds of processing on fal per second of video (the progress bar's pace; measured on fal's own examples). */
-const PACE: Record<string, number> = { "fal-ai/latentsync": 4, "fal-ai/sync-lipsync": 5, "fal-ai/sync-lipsync/v2": 6, "fal-ai/sync-lipsync/v2/pro": 10, "fal-ai/kling-video/lipsync/audio-to-video": 30 };
+const PACE: Record<string, number> = { "fal-ai/latentsync": 4, "fal-ai/sync-lipsync": 5, "fal-ai/sync-lipsync/v2": 6, "fal-ai/sync-lipsync/v2/pro": 10, "fal-ai/kling-video/lipsync/audio-to-video": 30, "bytedance/latentsync": 4, "veed/lipsync-v2": 5, "sync/lipsync-2": 6 };
 
 export async function falLipsync(
 	o: {
@@ -54,7 +55,7 @@ export async function falLipsync(
 	} finally {
 		if (fitted?.changed) fs.rmSync(fitted.file, { force: true });
 	}
-	const input = model.api === "kie" ? volcengineInput(video_url, audio_url, o.kie) : lipsyncInput(model.id, video_url, audio_url, o.options);
+	const input = model.api === "kie" ? volcengineInput(video_url, audio_url, o.kie) : model.api === "wavespeed" ? wsLipsyncInput(model.id, video_url, audio_url, o.options) : lipsyncInput(model.id, video_url, audio_url, o.options);
 	const expect = 20 + (PACE[model.id] ?? 6) * seconds;
 	// 20 min for a shot (B1: an hour's limit held Claude and the window); a long piece gets twice its usual time.
 	const r = await api.run(model.id, input, "video", { ...o, expectSeconds: expect, timeoutSeconds: Math.max(1200, Math.round(2 * expect)) });

@@ -36,8 +36,9 @@ import { applyLayerTransition } from "../layer-commands";
 import { transitionPasteLayers } from "@/commands/timeline/clipboard/paste-transition";
 import { applyTransitionToCuts } from "@/actions/apply-to-all";
 import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
-import { ThemeChips } from "@/montage/components/mograph-browser";
-import { previewPhotoFor, type Theme, themesOf } from "@/effects/themes";
+import { topicSearchWords } from "@/components/editor/panels/assets/topics";
+import { themeName } from "@/montage/mograph";
+import { previewPhotoFor, type Theme, THEMES, themesOf } from "@/effects/themes";
 import { useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
 
@@ -106,27 +107,30 @@ export function TransitionsView() {
 	const selected = useSelectedCut((state) => state.cut);
 	useEditor((editor) => editor.timeline.getPreviewTracks());
 	const activeType = selected ? (findCut(selected)?.transition?.type ?? null) : null;
-	const [theme, setTheme] = useState<Theme | null>(null);
 	const themes = useMemo(() => new Map(LIBRARY_TRANSITIONS.map((d) => [d.type, themesOf({ name: d.name, category: d.category })])), []);
-	const shown = useMemo(() => (theme ? LIBRARY_TRANSITIONS.filter((d) => themes.get(d.type)?.includes(theme)) : LIBRARY_TRANSITIONS), [theme, themes]);
 	return (
 		<PanelView title="Transitions">
 			<SelectedCutSection />
-			<ThemeChips theme={theme} onTheme={setTheme} />
+			{/* no row of topic chips (the owner, 27.11): the topics are headings inside the list, each over its transitions */}
 			<FxBrowser
 				groupLabel="Transitions"
-				items={shown}
+				items={LIBRARY_TRANSITIONS}
 				getKey={(d) => d.type}
 				getName={(d) => t(d.name)}
-				getKeywords={(d) => [d.name, ru(d.name), d.category, ru(d.category)]}
+				// by name and category in both languages, and by any of its topics («wedding» finds what suits a wedding)
+				getKeywords={(d) => [d.name, ru(d.name), d.category, ru(d.category), ...topicSearchWords(themes.get(d.type) ?? [], (topic) => themeName(topic as Theme), ru)]}
 				getCategory={(d) => d.category}
 				categoryOrder={TRANSITION_CATEGORY_ORDER}
-				placeholder={`Search ${shown.length} transitions`}
+				getTopic={(d) => themes.get(d.type)?.[0]}
+				topicOrder={THEMES}
+				topicLabel={(topic) => themeName(topic as Theme)}
+				placeholder={`Search ${LIBRARY_TRANSITIONS.length} transitions`}
 				renderTile={(definition) => (
 					<TransitionTile
 						definition={definition}
 						active={activeType === definition.type}
-						photo={previewPhotoFor(themes.get(definition.type) ?? [], theme)}
+						// over the photo of its own topic — the one whose heading it stands under
+						photo={previewPhotoFor(themes.get(definition.type) ?? [], null)}
 					/>
 				)}
 			/>

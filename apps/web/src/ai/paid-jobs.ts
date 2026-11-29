@@ -11,7 +11,7 @@ import { supportDir } from "@/platform/paths";
 const studioHome = () => process.env.LIPSYNC_HOME || supportDir();
 
 const HOLD_MS = 3 * 3600 * 1000;
-type Api = "fal" | "kie" | "argo";
+type Api = "fal" | "kie" | "argo" | "wavespeed" | "own";
 type Row = { at: number; following?: boolean } & Record<string, unknown>;
 
 const file = () => path.join(studioHome(), "paid-jobs.json");

@@ -23,11 +23,11 @@ export function forClaude(text: string, other?: string): string {
  * started; use model X or reword». Null for any other error.
  */
 export function lateLine(error: string, what: "picture" | "video", other?: string): string | null {
-	const late = /(fal\.ai|kie\.ai|ArgoLink) didn't finish within (\d+) min/.exec(error) ?? /(kie\.ai) never started this task[^.]*? for (\d+) min/.exec(error);
+	const late = /(WaveSpeed|kie\.ai) didn't finish within (\d+) min/.exec(error) ?? /(WaveSpeed|kie\.ai) never started this (?:task|job)[^.]*? for (\d+) min/.exec(error);
 	if (!late) return null;
 	const [, who, min] = late;
 	const never = /never started/.test(error);
-	const bill = never ? "it never started: nothing was charged" : who === "fal.ai" ? "fal.ai cancelled it: nothing is charged for it" : `nothing is charged if it never started (it was running, and ${who} can't stop it: the same call again follows that task, never paid twice)`;
+	const bill = never ? "it never started: nothing was charged" : `nothing is charged if it never started (it was running, and ${who} can't stop it: the same call again follows that task, never paid twice)`;
 	return `${who} didn't finish this ${what} in ${min} min; ${bill}; ${other ? `use ${other}` : "use another model (price_plan {kind, mode} lists them)"} or reword.`;
 }
 

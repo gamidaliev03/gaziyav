@@ -117,7 +117,7 @@ export function ToolSearch() {
 	}, [setOpen]);
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
-			<DialogContent className="top-[14vh] max-w-lg translate-y-0 gap-0 overflow-hidden p-0 [&>button:last-child]:hidden" data-tool-search="">
+			<DialogContent layout="custom" className="top-[14vh] max-w-lg translate-y-0 gap-0 overflow-hidden p-0 [&>button:last-child]:hidden" data-tool-search="">
 				<DialogTitle className="sr-only">Find a tool</DialogTitle>
 				{open && <SearchBody onDone={() => setOpen(false)} />}
 			</DialogContent>

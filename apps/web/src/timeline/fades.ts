@@ -53,3 +53,25 @@ export function fadeParams(element: TimelineElement, side: Side, seconds: number
 export function fadeLimit(duration: number, otherFade: number, max = 10): number {
 	return Math.max(0, Math.min(max, duration - Math.max(0, Number.isFinite(otherFade) ? otherFade : 0)));
 }
+
+export const FADE_NEAR_FRAMES = 12;
+// The dot sits 16 px in from the corner (clear of the trim handle): the band is never narrower than that place needs,
+// and at a deep zoom, where 12 frames are hundreds of pixels, it does not grow back into «the whole clip».
+const FADE_NEAR_MIN_PX = 28;
+const FADE_NEAR_MAX_PX = 64;
+
+/** The width, px, of the band at a clip's edge in which that side's fade dot shows. */
+export function fadeNearPx(pxPerSecond: number, secondsPerFrame: number): number {
+	const frames = FADE_NEAR_FRAMES * (pxPerSecond > 0 ? pxPerSecond : 0) * (secondsPerFrame > 0 ? secondsPerFrame : 1 / 30);
+	return Math.max(FADE_NEAR_MIN_PX, Math.min(FADE_NEAR_MAX_PX, frames));
+}
+
+/** The side whose fade dot the pointer is near (`x` from the clip's left edge, px), or null over the clip's middle. */
+export function fadeNearSide(x: number, width: number, band: number): FadeSide | null {
+	if (!(width > 0) || !Number.isFinite(x)) return null;
+	// a short clip: the two bands meet in the middle and the nearer edge wins (never both dots)
+	const reach = Math.min(band, width / 2);
+	if (x <= reach) return "in";
+	if (x >= width - reach) return "out";
+	return null;
+}

@@ -70,3 +70,24 @@ export function applyDubText(projectId: string, dub: DubText) {
 	s.patch(projectId, { text: dub.text, dub: { language: dub.language, text: dub.text, at: dub.at, span: dub.span } });
 	return before;
 }
+
+/** The speech of ANY clip with sound (an audio clip, a voice, a video's own sound) heard and translated — the same
+ * steps as translateClipSpeech, for the whole clip (the clip's small «Translate…» window on a sound). */
+export async function translateSoundSpeech({ editor, ref, language, signal, onStage }: { editor: EditorCore; ref: { trackId: string; elementId: string }; language: string; signal: AbortSignal; onStage: (text: string, progress?: number) => void }): Promise<DubText> {
+	const target = dubLanguage(language);
+	if (!target) throw new Error("Pick the language to dub into.");
+	onStage("Hearing the speech", 0);
+	const heard = await transcribeTimeline({ editor, target: ref, signal, title: "Hearing the speech to translate", onProgress: (stage, p) => onStage(stage, p) });
+	const words = heard.words;
+	const original = words
+		.map((w) => w.text.trim())
+		.filter(Boolean)
+		.join(" ")
+		.replace(/\s+([,.!?;:…])/g, "$1")
+		.trim();
+	if (!original) throw new Error("No speech found in this clip — pick a clip where the person talks.");
+	const seconds = Math.max(1, words[words.length - 1].end - words[0].start);
+	onStage(`Translating into ${target.name}`);
+	const r = await assistPost<{ text: string; language: string }>("translate", { text: original, language, from: heard.language, seconds }, signal);
+	return { text: r.text, language, original, from: heard.language, at: words[0].start, span: seconds };
+}

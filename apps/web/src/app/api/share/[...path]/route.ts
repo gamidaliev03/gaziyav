@@ -15,7 +15,11 @@
 //   GET  /api/share/late/done              ← where Late sends that window back (the app closes it)
 //   POST /api/share/late/disconnect { accountId }
 //   GET  /api/share/late/tiktok?account=   → TikTok's own options for that account (who can watch, interactions)
-//   POST /api/share/post { …, targets: [{ platform, accountId, accountName }], tiktok } → { posts } (through Late)
+//   POST /api/share/post { …, targets: [{ platform, accountId, accountName, text?, extra?, video? }], tiktok } → { posts } (through Late)
+// «Оптимизировать (Claude)» (share/server/smm.ts):
+//   POST /api/share/smm          { platforms, material, seconds, frames, ai, heard, heardLanguage, lang, scenes } → { summary, entries } | { error, setup }
+//   POST /api/share/smm/timing   { accounts: [{ id, platform }] } → { timing } (the accounts' own best hour, Late's analytics)
+//   POST /api/share/cover        raw JPEG → { id } (YouTube's cover picture for a post)
 import { StudioError, explain } from "@/studio/server/errors";
 import * as posts from "@/share/server/posts";
 import { writeCaption } from "@/share/server/caption-writer";
@@ -26,6 +30,7 @@ import { SITES } from "@/share/sites";
 import * as late from "@/share/server/late";
 import { createLate } from "@/share/server/late-posts";
 import type { LateView } from "@/share/types";
+import * as smm from "@/share/server/smm";
 
 const LATE_PLATFORMS = new Set(["youtube", "instagram", "tiktok"]);
 
@@ -70,6 +75,7 @@ export async function GET(req: Request, ctx: Ctx) {
 		}
 	}
 	if (route === "sites") return json(SITES);
+	if (route === "smm/asked") return json({ asked: smm.lastAsked() });
 	if (route === "due") return json({ posts: posts.due() });
 	return json({ error: "Unknown request" }, 404);
 }
@@ -86,6 +92,7 @@ export async function POST(req: Request, ctx: Ctx) {
 			if (from && !isRenderedFile(from)) return json({ error: "The rendered file is gone. Post again." }, 400);
 			return json({ id: (await saveVideo(from ? renderedStream(from) : req.body)).id });
 		}
+		if (route === "cover") return json({ id: await smm.saveCover(await req.arrayBuffer()) });
 		const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 		const id = String(body.id ?? "");
 		switch (route) {
@@ -96,7 +103,17 @@ export async function POST(req: Request, ctx: Ctx) {
 					const made = createLate({
 						video: String(body.video ?? ""),
 						project: String(body.project ?? "Video"),
-						targets: (body.targets as Array<Record<string, unknown>>).map((t) => ({ platform: String(t?.platform ?? "") as never, accountId: String(t?.accountId ?? ""), accountName: String(t?.accountName ?? "") })),
+						targets: (body.targets as Array<Record<string, unknown>>).map((t) => {
+							const own = t?.text && typeof t.text === "object" ? (t.text as Record<string, unknown>) : null;
+							return {
+								platform: String(t?.platform ?? "") as never,
+								accountId: String(t?.accountId ?? ""),
+								accountName: String(t?.accountName ?? ""),
+								...(own ? { text: { title: String(own.title ?? ""), description: String(own.description ?? ""), hashtags: String(own.hashtags ?? ""), ...(Array.isArray(own.tags) ? { tags: own.tags.map(String) } : {}) } } : {}),
+								...(t?.extra && typeof t.extra === "object" ? { extra: t.extra as never } : {}),
+								...(typeof t?.video === "string" && t.video ? { video: t.video } : {}),
+							};
+						}),
 						text: { title: String(text.title ?? ""), description: String(text.description ?? ""), hashtags: String(text.hashtags ?? "") },
 						privacy: body.privacy === "private" || body.privacy === "unlisted" ? body.privacy : "public",
 						tiktok: tk ? { privacyLevel: String(tk.privacyLevel ?? ""), allowComment: tk.allowComment === true, allowDuet: tk.allowDuet === true, allowStitch: tk.allowStitch === true } : undefined,
@@ -122,6 +139,20 @@ export async function POST(req: Request, ctx: Ctx) {
 					const message = error instanceof Error ? error.message : "Gaziyav AI didn't manage this — nothing was changed.";
 					return json({ error: message, setup: message === BRAIN_OFF });
 				}
+			}
+			case "smm": {
+				// A person's problem (Claude not connected, nothing to write from) answers 200 + error, like «write».
+				try {
+					return json(await smm.optimize(smm.readRequest(body), req.signal));
+				} catch (error) {
+					const message = error instanceof Error ? error.message : "Gaziyav AI didn't manage this — nothing was changed.";
+					return json({ error: message, setup: message === BRAIN_OFF });
+				}
+			}
+			case "smm/timing": {
+				const accounts = (Array.isArray(body.accounts) ? body.accounts : []) as Array<Record<string, unknown>>;
+				const list = accounts.map((a) => ({ id: String(a?.id ?? ""), platform: String(a?.platform ?? "") })).filter((a): a is { id: string; platform: "youtube" | "instagram" | "tiktok" } => !!a.id && LATE_PLATFORMS.has(a.platform));
+				return json({ timing: late.lateKey() ? await smm.timing(list) : [] });
 			}
 			case "claim":
 				return json({ ok: posts.claim(id) });

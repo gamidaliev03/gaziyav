@@ -8,17 +8,22 @@ import { runAssist } from "./run";
 import { allTracks, type ClipRef, isVideoClip, pickClip, type ResolvedClip } from "./target";
 
 const post = async <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> => {
-	let res: Response;
-	try {
-		res = await fetch(`/api/assist/${path}`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", "X-Studio": "1" },
-			body: JSON.stringify(body),
-			signal,
-		});
-	} catch {
-		if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-		throw new Error("Gaziyav's local server is not responding. Restart Gaziyav.");
+	let res: Response | null = null;
+	// a dropped connection (the engine busy or coming back after a restart) is tried again for a few seconds before the
+	// person is told — the checker, 28.11: one dropped request ended a translation with «the server is not responding»
+	for (let attempt = 0; !res; attempt++) {
+		try {
+			res = await fetch(`/api/assist/${path}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-Studio": "1" },
+				body: JSON.stringify(body),
+				signal,
+			});
+		} catch {
+			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+			if (attempt >= 5) throw new Error("Gaziyav's local server is not responding. Restart Gaziyav.");
+			await new Promise((r) => setTimeout(r, 1500));
+		}
 	}
 	const data = await res.json().catch(() => null);
 	if (!res.ok) throw new Error(data?.error || `Error ${res.status}`);

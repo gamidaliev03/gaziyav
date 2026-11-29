@@ -89,11 +89,11 @@ export function createVoice(d: VoiceDeps) {
 						voiceId = answer.custom_voice_id ?? "";
 						if (voiceId) rec.state.cost += price(clone);
 					}
-					if (!voiceId) throw new WebLipError("web.failed", "fal.ai didn't return the cloned voice");
+					if (!voiceId) throw new WebLipError("web.failed", "The AI service didn't return the cloned voice");
 					await keepClone(d.park, family, mine.voice.hash, voiceId, now());
 				}
 			}
-			t.patchStage(rec, "voice", { detail: "voicing on fal.ai" });
+			t.patchStage(rec, "voice", { detail: "voicing on the AI service" });
 			const req = falSpeechRequest(model, { text: s.say, voiceId, cloned: !!s.mine, referenceText: reference, language: s.lang, style: s.style });
 			const answer = await t.follow<{ audio?: { url?: string } }>(rec, "voice", signal, () => d.provider.submit(req.endpoint, req.input, signal), req.expectSeconds, "speech");
 			if (mine && family === "minimax") await touchClone(d.park, family, mine.voice.hash, now());
@@ -163,7 +163,7 @@ export function createVoice(d: VoiceDeps) {
 			const say = speechText(text, lang === "ru" ? "russian" : "english");
 			const style = mine ? undefined : clean(body.style, 40) || undefined;
 			const input: ParkedJob["input"] = { text, say, lang, model: model.id, ...(style ? { style } : {}), ...(mine ? { mine: speaker } : { ready }) };
-			return d.engine.start("generate-voice", [{ id: "voice", title: "Voicing the text on fal.ai", timeout: 1800 }], await runKeyOf("generate-voice", model.id, speaker, say, style ?? "", lang), input);
+			return d.engine.start("generate-voice", [{ id: "voice", title: "Voicing the text on the AI service", timeout: 1800 }], await runKeyOf("generate-voice", model.id, speaker, say, style ?? "", lang), input);
 		},
 
 		/** POST jobs/voice-clone {fileId, start, name} (studio/server/my-voices.ts startVoiceClone). */

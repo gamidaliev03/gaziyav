@@ -55,7 +55,7 @@ export function getKey(provider: AgentProvider): string {
 }
 
 export function storeKey(provider: AgentProvider, key: string) {
-	if (provider === "fal") throw new StudioError("Paste the fal.ai key in Settings → Services (fal.ai).");
+	if (provider === "fal") throw new StudioError("Paste the AI key in Settings → Services.");
 	if (fileStore()) {
 		fs.mkdirSync(studioHome(), { recursive: true });
 		fs.writeFileSync(testFile(), JSON.stringify({ ...readTest(), [provider]: key }), { mode: 0o600 });

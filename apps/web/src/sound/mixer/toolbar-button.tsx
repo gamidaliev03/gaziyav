@@ -23,7 +23,7 @@ function MixerButton() {
 					<HugeiconsIcon icon={PreferenceVerticalIcon} />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent>{t("Mixer: a fader, pan, mute and solo for every track")}</TooltipContent>
+			<TooltipContent>{t("Mixer: strips, processors, sends and loudness")}</TooltipContent>
 		</Tooltip>
 	);
 }

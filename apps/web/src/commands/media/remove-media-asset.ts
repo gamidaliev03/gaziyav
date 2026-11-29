@@ -39,6 +39,19 @@ async function deleteRemoved(projectId: string, ids: string[]) {
 	);
 }
 
+/**
+ * Media → Replace file (complete/media-actions.ts): the file taken off the clips stays on disk while ⌘Z can bring it
+ * back, and goes with the removed ones when the project is left (`held` false: it is in use again).
+ */
+export function holdOutOfUseMedia(projectId: string, id: string, held: boolean): void {
+	let pending = removedMedia.get(projectId);
+	if (held) {
+		if (!pending) removedMedia.set(projectId, (pending = new Set()));
+		pending.add(id);
+	} else pending?.delete(id);
+	persistRemoved();
+}
+
 /** Opening a project (no undo history yet): what was removed from it before a quit or crash goes for good. */
 export async function purgeRemovedMedia(projectId: string): Promise<void> {
 	const ids = removedMedia.get(projectId);

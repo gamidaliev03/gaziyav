@@ -1,0 +1,376 @@
+"use client";
+
+// The form of a WaveSpeed model, built from the model's own schema (src/wavespeed/schema.ts): its file inputs (a
+// picture, several reference pictures, a first and a last frame, a reference clip, a sound — picked from Media, the
+// selected clip or a file, like every other form), its description, its shape, length, resolution and switches, and
+// the rest under «More settings». What is shown is what is sent, under the schema's own names. The price on the button
+// is WaveSpeed's own quote for this very request; when it can't be exact yet it reads «from».
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "@/generate/run";
+import { useHandover } from "@/generate/handover";
+import { useToolMode } from "@/generate/components/tool-layout";
+import { EditorCore } from "@/core";
+import { useEditor } from "@/editor/use-editor";
+import { openFalSettings } from "@/fal/client";
+import { usd, usdCents } from "@/fal/models";
+import type { VideoMode } from "@/fal/video";
+import { useT } from "@/i18n";
+import { cn } from "@/utils/ui";
+import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsLabel, wsProblem, wsSizeFor, type WsValues } from "@/wavespeed/schema";
+import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
+import { generateWords } from "@/owngpu/price";
+import { useOwn } from "@/owngpu/components/own-status";
+import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
+
+type Start = ReturnType<typeof usePoint.getState>["start"];
+
+export interface SchemaRun {
+	/** The model's file inputs (above the model row, where every form has them) and its description and settings (below it). */
+	inputs: ReactNode;
+	body: ReactNode;
+	/** What is missing, already in the app's language; null when the run can start. */
+	problem: string | null;
+	/** The price of this run in US dollars; `exact`: it is what will be charged. */
+	price: number | null;
+	exact: boolean;
+	label: string;
+	busy: boolean;
+	ready: boolean;
+	generate: () => void;
+}
+
+const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
+const range = (f: WsField): number[] | null => (f.min !== undefined && f.max !== undefined && Number.isInteger(f.min) && Number.isInteger(f.max) && f.max - f.min <= 60 ? Array.from({ length: f.max - f.min + 1 }, (_, i) => (f.min as number) + i) : null);
+
+/**
+ * The inputs a video mode's tab shows (the owner, 28.11: «почему выбран режим текст, а он всё равно предлагает вставить
+ * референс»): Text is words only; a media input belongs to the tab that names it. A model listed in two tabs shows in
+ * each only that tab's inputs; an input the model cannot run without always shows. What a tab hides is not sent.
+ */
+const TAB_INPUTS: Partial<Record<VideoMode, readonly WsRole[]>> = {
+	text: [],
+	// the model's own optional last frame stays here (the owner's rule is the Text tab's alone: words only)
+	image: ["image", "lastImage"],
+	frames: ["image", "lastImage"],
+	reference: ["images", "videos", "audios", "video", "audio", "image"],
+	motion: ["image", "video"],
+	edit: ["video", "image"],
+	avatar: ["image", "audio"],
+	extend: ["video"],
+};
+export function inModeTab(f: WsField, kind: Kind, mode?: VideoMode): boolean {
+	if (!f.media || f.required || kind !== "video" || !mode) return true;
+	const allowed = TAB_INPUTS[mode];
+	return !allowed || allowed.includes(f.role);
+}
+
+/** The row of the list as the model the schema helpers read. */
+const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({ id: m.id, api: "wavespeed", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode ?? mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
+
+/**
+ * A WaveSpeed model's form. `model`: the picked row when it is WaveSpeed's (it has `fields`), else undefined and the
+ * hook returns null (the fixed form of a kie.ai model shows instead). The description is the form's own state, shared
+ * with the fixed form, so words typed for one model stay when another is picked.
+ */
+export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mode?: VideoMode; prompt: string; setPrompt: (v: string) => void; placeholder: string; portrait: boolean; onStart: Start }): SchemaRun | null {
+	const t = useT();
+	const editor = useEditor();
+	// What the user set, by the schema's names: kept when another model has the same input (the same photo, the same length).
+	const [set, setSet] = useDraft<WsValues>(`ws.${o.kind}.set`, {});
+	const [files, setFiles] = useDraft<Record<string, Source[]>>(`ws.${o.kind}.files`, {});
+	const [more, setMore] = useDraft(`ws.${o.kind}.more`, false);
+	const roomy = useToolMode() !== "narrow";
+	const [busy, setBusy] = useState(false);
+	const [quote, setQuote] = useState<{ key: string; cost: number; exact: boolean; own?: OwnQuote } | null>(null);
+	const running = useRef(false);
+	const lastStart = useRef(0);
+	const lastSig = useRef("");
+	const uploaded = useRef(new Map<string, { id: string; seconds?: number }>());
+	// Re-render when Media or the selection changes (names, lengths of the inputs).
+	useEditor((e) => `${e.media.getAssets().length}|${e.selection.getSelectedElements().map((s) => s.elementId).join(",")}`);
+
+	const ws = useMemo(() => (model?.fields?.length ? asModel(model, o.kind, o.mode) : null), [model, o.kind, o.mode]);
+	// a hand-over (generate/handover.ts) puts its pictures and clips into this model's own inputs of the tab, by role
+	const handed = useHandover((h) => h.schema);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: when the model of the handed tab is known
+	useEffect(() => {
+		if (!handed || !ws || o.kind !== "video" || o.mode !== handed.mode) return;
+		useHandover.setState({ schema: null });
+		const media = (id: string): Source => ({ from: "media", id });
+		const next: Record<string, Source[]> = {};
+		for (const f of ws.fields) {
+			if (!f.media || !inModeTab(f, o.kind, o.mode)) continue;
+			if (f.role === "image" && handed.pictures[0]) next[f.name] = [media(handed.pictures[0])];
+			else if (f.role === "lastImage" && handed.pictures[1]) next[f.name] = [media(handed.pictures[1])];
+			else if (f.role === "images" && handed.pictures.length) {
+				const most = f.maxItems ?? 16;
+				next[f.name] = handed.pictures.slice(0, most).map(media);
+				// more than the model takes: one plain line why some are left out
+				if (handed.pictures.length > most) toast(t("This model takes {n} reference pictures: the first {n} are set", { n: most }));
+			}
+			else if ((f.role === "video" || f.role === "videos") && handed.clips.length) next[f.name] = handed.clips.slice(0, f.many ? (f.maxItems ?? 16) : 1).map(media);
+			else if ((f.role === "audio" || f.role === "audios") && handed.sounds?.length) next[f.name] = handed.sounds.slice(0, 1).map(media);
+		}
+		setFiles(next);
+	}, [handed?.at, ws?.id, o.mode]);
+	const promptField = ws?.fields.find((f) => f.role === "prompt");
+
+	// The values sent: the model's defaults, then what was set and still fits this model.
+	const values: WsValues = {};
+	const have: Record<string, number> = {};
+	let seconds: { video?: number; audio?: number } = {};
+	const sources = (f: WsField): Source[] => (inModeTab(f, o.kind, o.mode) ? (files[f.name] ?? []) : []).filter((s) => !!describe(editor, s, f.media ?? "image"));
+	if (ws) {
+		Object.assign(values, wsDefaults(ws, o.portrait));
+		for (const f of ws.fields) {
+			if (f.media) {
+				const list = sources(f);
+				have[f.name] = list.length;
+				const length = list.map((s) => describe(editor, s, f.media ?? "image")?.seconds).find((s) => typeof s === "number");
+				if (f.media === "video" && length !== undefined && seconds.video === undefined) seconds = { ...seconds, video: length };
+				if (f.media === "audio" && length !== undefined && seconds.audio === undefined) seconds = { ...seconds, audio: length };
+				continue;
+			}
+			const v = set[f.name];
+			if (v === undefined || v === "") continue;
+			if (f.options?.length && f.type !== "array" && !f.options.map(String).includes(String(v))) continue;
+			values[f.name] = v;
+		}
+		if (promptField) values[promptField.name] = o.prompt.trim();
+	}
+	const problem = ws ? wsProblem(ws, values, have) : null;
+
+	const request = (media?: Record<string, string[]>): PointInput => {
+		const { [promptField?.name ?? ""]: _prompt, ...fields } = values;
+		return {
+			kind: o.kind,
+			model: ws?.id ?? "",
+			prompt: promptField ? o.prompt.trim() : "",
+			...(o.kind === "video" && ws?.mode ? { mode: ws.mode } : {}),
+			fields,
+			...(media ? { media } : { media_counts: have }),
+			...(seconds.video !== undefined ? { reference_video_duration_seconds: seconds.video } : {}),
+			...(seconds.audio !== undefined ? { reference_audio_duration_seconds: seconds.audio } : {}),
+		};
+	};
+	const priced = ws && !problem ? request() : null;
+	const key = priced ? JSON.stringify(priced) : "";
+	// the own card's price and wait depend on whether the card is on: asked again when it starts or goes back (1.0.74:
+	// the button kept «first result in about 4 min» with the card already on)
+	const ownWarm = useOwn((s) => !!s.status && ["ready", "idle", "busy"].includes(s.status.machine.state));
+	// biome-ignore lint/correctness/useExhaustiveDependencies: key is the request itself (JSON)
+	useEffect(() => {
+		if (!priced) return;
+		const timer = window.setTimeout(() => {
+			quotePoint(priced)
+				.then((r) => setQuote({ key, ...r }))
+				.catch(() => {});
+		}, 600);
+		return () => window.clearTimeout(timer);
+	}, [key, ownWarm]);
+	const shown = quote && quote.key === key ? quote : null;
+
+	if (!ws) return null;
+
+	const change = (name: string, v: unknown) => setSet((cur) => ({ ...cur, [name]: v }));
+	const setFile = (name: string, i: number, v: Source | null) => setFiles((cur) => ({ ...cur, [name]: v ? [...(cur[name] ?? []).slice(0, i), v, ...(cur[name] ?? []).slice(i + 1)] : (cur[name] ?? []).filter((_, j) => j !== i) }));
+
+	const send = async (s: Source, type: "image" | "video" | "audio") => {
+		const cacheKey = `${type}|${sourceKey(s)}`;
+		const hit = uploaded.current.get(cacheKey);
+		if (hit) return hit;
+		let file: Blob;
+		let trim: { from: number; length: number } | undefined;
+		if (s.from === "file") file = s.file;
+		else {
+			const asset = EditorCore.getInstance().media.getAssets().find((a) => a.id === (s.from === "media" ? s.id : s.mediaId));
+			if (!asset?.file) throw new Error(t("A file was removed from Media. Pick it again."));
+			file = asset.file;
+			if (s.from === "clip") trim = s.trim;
+		}
+		const sent = await pointUpload(file, type, trim);
+		uploaded.current.set(cacheKey, sent);
+		return sent;
+	};
+
+	const generate = async () => {
+		const sig = JSON.stringify([ws.id, values, ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
+		if (running.current || problem || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		running.current = true;
+		lastStart.current = Date.now();
+		lastSig.current = sig;
+		setBusy(true);
+		try {
+			const media: Record<string, string[]> = {};
+			let still: { trackId: string; elementId: string } | undefined;
+			for (const f of ws.fields) {
+				if (!f.media) continue;
+				const list = sources(f).slice(0, f.many ? (f.maxItems ?? 16) : 1);
+				if (!list.length) continue;
+				media[f.name] = [];
+				for (const s of list) {
+					const sent = await send(s, f.media);
+					media[f.name].push(sent.id);
+					if (sent.seconds !== undefined && f.media !== "image") seconds = { ...seconds, [f.media]: seconds[f.media] ?? sent.seconds };
+				}
+				// A clip made from a still of the timeline remembers it: «↓» on the result puts the clip in the still's place.
+				const first = list[0];
+				if (f.role === "image" && o.kind === "video" && first.from === "clip" && first.type === "image" && first.trackId) still = { trackId: first.trackId, elementId: first.elementId };
+			}
+			await o.onStart(request(media), still ? { replaces: still } : undefined);
+		} catch (e) {
+			const message = (e as Error).message;
+			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
+			else toast.error(message);
+		} finally {
+			running.current = false;
+			setBusy(false);
+		}
+	};
+
+	// ── the controls, by what each input is for ──
+	const name = (f: WsField) => t(wsLabel(f, ws));
+	const mediaFields = ws.fields.filter((f) => f.media && inModeTab(f, o.kind, o.mode));
+	const main = ws.fields.filter((f) => !f.media && (f.role === "aspect" || f.role === "size" || f.role === "duration" || f.role === "resolution"));
+	const sound = ws.fields.filter((f) => f.role === "sound");
+	const rest = ws.fields.filter((f) => !f.media && !main.includes(f) && !sound.includes(f) && f.role !== "prompt");
+	// what must be filled is on the form itself; the optional rest is under «More settings»
+	const needed = rest.filter((f) => f.required && f.default === undefined && f.role === "option");
+	const extra = rest.filter((f) => !needed.includes(f));
+
+	const choice = (f: WsField) => {
+		if (f.role === "size" && !f.options?.length) {
+			const cur = SHAPES.find((s) => wsSizeFor(f, s) === values[f.name]) ?? "";
+			return <Choice key={f.name} field={f.name} title={t("Frame shape")} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
+		}
+		const options = f.options?.map(String) ?? range(f)?.map(String);
+		if (!options?.length) return null;
+		const numeric = f.type === "integer" || f.type === "number";
+		return (
+			<Choice
+				key={f.name}
+				field={f.name}
+				title={name(f)}
+				value={String(values[f.name] ?? "")}
+				options={options}
+				label={f.role === "duration" ? (v) => t("{s} s", { s: v }) : f.role === "aspect" ? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v) : undefined}
+				onChange={(v) => change(f.name, numeric ? Number(v) : v)}
+			/>
+		);
+	};
+
+	const control = (f: WsField): ReactNode => {
+		if (f.type === "boolean") {
+			const id = `ws-${f.name}`;
+			return (
+				// the whole row is the switch's target (28 px), not only its 20 px knob
+				<label key={f.name} htmlFor={id} className="flex h-7 cursor-pointer items-center gap-2 text-xs">
+					<Switch id={id} checked={values[f.name] === true} onCheckedChange={(v) => change(f.name, v)} data-ws-field={f.name} data-video-field={f.name} />
+					{name(f)}
+				</label>
+			);
+		}
+		if (f.role === "loras") {
+			const rows = (Array.isArray(set[f.name]) ? (set[f.name] as Array<{ path: string; scale: number | string }>) : []).slice(0, f.maxItems ?? 3);
+			const shownRows = rows.length < (f.maxItems ?? 3) ? [...rows, { path: "", scale: 1 }] : rows;
+			return (
+				<div key={f.name} className="flex flex-col gap-1" data-ws-field={f.name}>
+					{shownRows.map((row, i) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity but their place
+						<div key={i} className="flex gap-1.5">
+							<Input
+								value={row.path}
+								placeholder={`${name(f)}: ${t("link or name")}`}
+								className="h-8 min-w-0 flex-1 text-xs"
+								onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, path: e.target.value }, ...rows.slice(i + 1)].filter((r) => r.path.trim() || r === rows[i]))}
+							/>
+							<Input value={String(row.scale)} inputMode="decimal" title={t("Strength")} className="h-8 w-14 text-xs" onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, scale: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }, ...rows.slice(i + 1)])} />
+						</div>
+					))}
+				</div>
+			);
+		}
+		if (f.options?.length || (f.role !== "seed" && (f.type === "integer" || f.type === "number") && range(f))) {
+			return (
+				<span key={f.name} className="flex min-w-0 items-center gap-2 text-xs">
+					<span className="text-muted-foreground min-w-0 flex-1 truncate">{name(f)}</span>
+					{choice(f)}
+				</span>
+			);
+		}
+		const numeric = f.type === "integer" || f.type === "number";
+		return (
+			<Input
+				key={f.name}
+				value={String(set[f.name] ?? (f.role === "seed" || f.role === "negative" ? "" : (values[f.name] ?? "")))}
+				// (a number is kept as typed, so «0.» can become «0.5»; the request carries it as a number)
+				onChange={(e) => change(f.name, numeric ? e.target.value.replace(",", ".").replace(/[^\d.-]/g, "") : e.target.value)}
+				inputMode={numeric ? "decimal" : undefined}
+				placeholder={f.role === "seed" || f.role === "negative" ? name(f) : `${name(f)}${f.min !== undefined && f.max !== undefined ? ` · ${f.min}–${f.max}` : ""}`}
+				className="h-8 text-xs"
+				data-ws-field={f.name}
+				data-video-field={f.role === "seed" ? "seed" : f.role === "negative" ? "negative" : f.name}
+			/>
+		);
+	};
+
+	const inputs = (
+		<>
+			{mediaFields.map((f) => {
+				const picked = files[f.name] ?? [];
+				const slots: Array<Source | null> = f.many ? [...picked, ...(picked.length < (f.maxItems ?? 4) ? [null] : [])] : [picked[0] ?? null];
+				const another = f.media === "image" ? "Another reference picture" : f.media === "video" ? "Another reference clip" : "Another reference sound";
+				return (
+					<div key={f.name} className="flex flex-col gap-1.5" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
+						{slots.map((s, i) => (
+							<SourcePick key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} field={f.many ? `${f.name}-${i}` : f.name} type={f.media ?? "image"} value={s} optional={!f.required || i > 0} placeholder={t(i === 0 ? wsLabel(f, ws) : another)} onChange={(v) => setFile(f.name, i, v)} />
+						))}
+					</div>
+				);
+			})}
+		</>
+	);
+	const body = (
+		<>
+			{promptField && (
+				<Textarea value={o.prompt} onChange={(e) => o.setPrompt(e.target.value)} placeholder={t(o.placeholder)} className={cn("field-sizing-content shrink-0 resize-none text-sm", roomy ? "min-h-40 max-h-96" : "min-h-20 max-h-48")} maxLength={5000} data-point-field="prompt" data-video-field="prompt" data-ws-field={promptField.name} />
+			)}
+			{needed.map(control)}
+			{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map(choice)}</div>}
+			{sound.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{sound.map(control)}</div>}
+			{/* in a tool's own window the model's settings are laid out, not folded (WISHES 137) */}
+			{extra.length > 0 && roomy && <div className="flex flex-col gap-1.5" data-ws-laid-out>{extra.map(control)}</div>}
+			{extra.length > 0 && !roomy && (
+				<>
+					<button type="button" className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center self-start rounded-md px-1.5 text-[11px]" onClick={() => setMore((v) => !v)} data-video-more data-ws-more>
+						{t(more ? "Fewer settings" : "More settings")}
+					</button>
+					{more && <div className="flex flex-col gap-1.5">{extra.map(control)}</div>}
+				</>
+			)}
+		</>
+	);
+
+	const price = shown?.cost ?? null;
+	const exact = !!shown?.exact;
+	// the own card (docs/OWN-GPU.md §11): «≈» always, and the wait said with the price
+	const ownWords = model?.api === "own" && shown?.own && price !== null && price > 0 ? generateWords(usd(price), shown.own) : null;
+	const label = ownWords ? t(ownWords.text, ownWords.vars) : price === null || !(price > 0) ? t("Generate") : exact ? t("Generate · {price}", { price: usd(price) }) : t("Generate · from {price}", { price: usd(price) });
+	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : null, price, exact, label, busy, ready: !problem, generate: () => void generate() };
+}
+
+/** What the APIs with a key have left («WaveSpeed $12.34 · kie.ai $3.10»), under the price: read with the tab's status. */
+export function BalanceLine() {
+	const balances = usePoint((s) => s.status?.balances);
+	const parts = [balances?.wavespeed != null ? `WaveSpeed ${usdCents(balances.wavespeed)}` : "", balances?.kie != null ? `kie.ai ${usdCents(balances.kie)}` : ""].filter(Boolean);
+	if (!parts.length) return null;
+	return (
+		<p className="text-muted-foreground truncate text-[11px] tabular-nums" data-ai-balance data-balance-wavespeed={balances?.wavespeed ?? ""} data-balance-kie={balances?.kie ?? ""}>
+			{parts.join(" · ")}
+		</p>
+	);
+}

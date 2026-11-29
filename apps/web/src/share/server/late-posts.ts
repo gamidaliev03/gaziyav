@@ -6,8 +6,10 @@ import crypto from "node:crypto";
 import { StudioError } from "@/studio/server/errors";
 import { captionFor, type Platform, type PostText, youtubeTags, youtubeTitle } from "../caption";
 import { lateBody, type LateOutcome, lateOutcome, type TikTokChoice } from "../late";
+import type { PostExtra } from "../smm/types";
+import { coverPath } from "./smm";
 import type { Post } from "../types";
-import { createPost, deletePost, forgetAccounts, getPost, LateError, lateKey, retryPost, uploadVideo } from "./late";
+import { createPost, deletePost, forgetAccounts, getPost, LateError, lateKey, retryPost, uploadFile, uploadVideo } from "./late";
 import { pruneVideos, readPosts, videoPath, writePosts } from "./store";
 
 type Stored = Post & {
@@ -15,12 +17,19 @@ type Stored = Post & {
 	mediaUrl?: string;
 	mediaAt?: number;
 	lateAttempt?: number;
+	/** YouTube's cover picture once it is in Late's storage (a retry sends the very same body). */
+	thumbUrl?: string;
 };
 
 export interface LateTargetRequest {
 	platform: Platform;
 	accountId: string;
 	accountName?: string;
+	/** «Оптимизировать (Claude)»: this platform's own text (else the request's one text) and YouTube's own tags. */
+	text?: PostText & { tags?: string[] };
+	extra?: PostExtra;
+	/** This platform's own file (its own render), else the request's video. */
+	video?: string;
 }
 
 export interface LatePostRequest {
@@ -70,15 +79,15 @@ export function createLate(req: LatePostRequest): Post[] {
 	if (targets.some((t) => t.platform === "tiktok") && !tiktok?.privacyLevel) throw new StudioError("TikTok: choose who can watch.");
 	const at = req.at && req.at > Date.now() + 60_000 ? Math.round(req.at) : null;
 	if (at && at > Date.now() + 180 * 86400_000) throw new StudioError("Pick a time within the next 6 months.");
-	const caption = captionFor(req.text);
+	for (const t of targets) if (t.video) videoPath(t.video);
 	const made: Stored[] = targets.map((t) => ({
 		id: crypto.randomUUID(),
 		platform: t.platform,
-		video: req.video,
+		video: t.video || req.video,
 		project: req.project.slice(0, 200),
-		title: t.platform === "youtube" ? youtubeTitle(req.text, req.project) : "",
-		caption,
-		tags: t.platform === "youtube" ? youtubeTags(req.text) : [],
+		title: t.platform === "youtube" ? youtubeTitle(t.text ?? req.text, req.project) : "",
+		caption: captionFor(t.text ?? req.text),
+		tags: t.platform === "youtube" ? (t.text?.tags?.length ? ownTags(t.text.tags) : youtubeTags(t.text ?? req.text)) : [],
 		privacy: req.privacy ?? "public",
 		at,
 		native: false,
@@ -97,11 +106,36 @@ export function createLate(req: LatePostRequest): Post[] {
 						allowStitch: !!tiktok.allowStitch,
 					}
 				: undefined,
+		...(t.extra ? { extra: cleanExtra(t.extra) } : {}),
 		createdAt: Date.now(),
 	}));
 	writePosts([...made, ...readPosts()]);
-	void runGroup(made.map((m) => m.id));
+	// One upload per file: the accounts that share a render share its upload.
+	const byVideo = new Map<string, string[]>();
+	for (const m of made) byVideo.set(m.video, [...(byVideo.get(m.video) ?? []), m.id]);
+	for (const ids of byVideo.values()) void runGroup(ids);
 	return made;
+}
+
+/** YouTube's tags as written: each up to 100 characters, 500 in all (a tag with a space counts its quotes). */
+function ownTags(list: string[]): string[] {
+	const out: string[] = [];
+	let total = 0;
+	for (const raw of list.map((x) => String(x).replace(/^#/, "").replace(/[<>,]/g, "").trim().slice(0, 100)).filter(Boolean)) {
+		total += raw.length + (raw.includes(" ") ? 2 : 0) + (out.length ? 1 : 0);
+		if (total > 500) break;
+		out.push(raw);
+	}
+	return out;
+}
+
+function cleanExtra(x: PostExtra): PostExtra {
+	const out: PostExtra = {};
+	if (x.ai === true) out.ai = true;
+	if (Number.isFinite(x.coverMs) && (x.coverMs as number) >= 0) out.coverMs = Math.round(x.coverMs as number);
+	if (typeof x.coverImage === "string" && coverPath(x.coverImage)) out.coverImage = x.coverImage;
+	for (const k of ["category", "language", "audioLanguage"] as const) if (typeof x[k] === "string" && x[k] && (x[k] as string).length <= 12) out[k] = x[k];
+	return out;
 }
 
 /** A failure from Late (it answered) gets a fresh idempotency key for Retry; a lost answer keeps it (a repeat is safe). */
@@ -186,6 +220,13 @@ async function publish(id: string, mediaUrl: string) {
 		progress: 0.75,
 		stage: scheduled ? "Scheduling on Late" : "Publishing on the platform",
 	});
+	// YouTube's own cover: the picture goes to Late's storage once (kept on the row for a retry's same body).
+	let thumbUrl = p.thumbUrl;
+	const cover = p.platform === "youtube" && !thumbUrl && p.extra?.coverImage ? coverPath(p.extra.coverImage) : null;
+	if (cover) {
+		thumbUrl = await uploadFile(cover, "image/jpeg", "cover.jpg", () => {}).catch(() => undefined);
+		if (thumbUrl) patch(id, { thumbUrl });
+	}
 	const body = lateBody(
 		{
 			platform: p.platform,
@@ -195,6 +236,8 @@ async function publish(id: string, mediaUrl: string) {
 			tags: p.tags ?? [],
 			privacy: p.privacy,
 			tiktok: p.tiktok,
+			extra: p.extra,
+			thumbnail: thumbUrl,
 		},
 		mediaUrl,
 		scheduled ? p.at : null,

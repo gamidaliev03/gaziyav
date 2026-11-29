@@ -7,6 +7,8 @@
 timeline or a Media picture id — shown as the first frames), `name`, `folder` (default ~/Movies/Gaziyav). It says where
 the file is, its size and how long it took. Export only when a file is wanted; posting renders by itself.
 One Media item as its own file: `export {media: <id>}`.
+Several platforms at once: `export {optimize:true, platforms:[…]}` — the app's Claude writes each platform's post from
+the frames and speech and renders each its own file (same file = one render), its `.txt` texts and cover `.jpg` beside it.
 
 If `review` found hard failures, export says so: fix them (or `review {waive:[…]}` with the user's reason) and export again.
 
@@ -20,4 +22,8 @@ min on Shorts and Reels, 10 on TikTok); a long YouTube video is a file for the u
    comes a few minutes later). A failure says why; fix it and post only the failed platform again.
 - Text: a title for YouTube (≤ 100 characters), the description, 3–8 hashtags (Instagram allows 30), in the video's
   language. `at` schedules (ISO time). A non-vertical project needs `vertical:true` (a 9:16 copy is posted).
+- `post {optimize:true, platforms?, at?}`: each platform gets its own title, description, hashtags, tags, cover,
+  language and its own AI label (YouTube «altered or synthetic», TikTok «AI-generated», Instagram «AI info»), on when
+  the timeline has AI-made parts — no text arguments; the dry run lists each platform's post (the user can edit the same
+  in Share → Post). `at:"best"` = the account's own best hour from Late's numbers; with none it is refused, never guessed.
 - `post {check:true}` lists the recent posts and their state.

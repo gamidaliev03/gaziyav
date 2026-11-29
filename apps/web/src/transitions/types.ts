@@ -30,7 +30,7 @@ export interface TransitionDefinition {
 	params?: Array<{ key: string; label: string; options: Array<{ value: string; label: string }>; default: string }>;
 	/** Numeric / toggle parameters (GL Transitions uniforms). */
 	numberParams?: TransitionNumberParam[];
-	/** Browser group, e.g. "Trending", "Zoom & Blur". */
+	/** Browser group, e.g. "Essentials", "Zoom & Blur". */
 	category: string;
 	/** Credit line for packs (author · licence). */
 	credit?: string;

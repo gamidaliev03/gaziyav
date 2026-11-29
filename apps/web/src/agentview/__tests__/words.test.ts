@@ -189,7 +189,7 @@ describe("the Russian lines", () => {
 		expect(keys.length).toBeGreaterThan(150);
 		expect(keys.filter((k) => k !== "{text}" && RU_AGENT_WORDS[k] === undefined)).toEqual([]);
 		// (the names of what was generated sit in a table, not in P())
-		for (const k of ["Picture «{name}»", "A picture", "Video «{name}»", "A video", "Voice-over «{name}»", "A voice-over", "Lipsync «{name}»", "Lipsync", "New voice «{name}»", "A new voice for the clip", "Dubbing", "Face swap", "Graphics «{name}»", "Graphics"]) expect([k, RU_AGENT_WORDS[k] !== undefined]).toEqual([k, true]);
+		for (const k of ["Picture «{name}»", "A picture", "Video «{name}»", "A video", "Voice-over «{name}»", "A voice-over", "Lipsync «{name}»", "Lipsync", "New voice «{name}»", "A new voice for the clip", "Dubbing", "Graphics «{name}»", "Graphics"]) expect([k, RU_AGENT_WORDS[k] !== undefined]).toEqual([k, true]);
 	});
 
 	test("each keeps the values of its English line, and three forms for a counted word", () => {

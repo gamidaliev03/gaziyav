@@ -68,8 +68,8 @@ What the words don't say comes from the taste profile (`taste_profile`). `apply_
    of a scene started from the last frame of the one before, the voices, lipsync where a face speaks, the assembly.
 2. Its first step is `price_plan`: show the total in one line → go on (within the budget, no more questions).
 3. Run the steps in order. Put the ids the answers give in place of `SHEET_x`, `PIC_n`, `CLIP_n`; `LAST_n` is
-   `from:"<CLIP_n id>@last"` (that clip's last frame as it plays, made when used). `model:"cheapest"`
-   where the quality allows; camera words per model family are in `ai`.
+   `from:"<CLIP_n id>@last"` (that clip's last frame as it plays, made when used). The models: the ones
+   chosen in Settings → Services (leave `model` out); camera words per model family are in `ai`.
 4. The chosen drafts again at 1080p with the draft's `seed`; then `apply_plan {recipe:"ai-short"}` assembles (cuts on
    the voice, captions, music, sounds, one grade) → review.
 Without a script: per beat free (stock, web picture, motion layer) or paid — `generate {kind:"image", prompt,
@@ -103,7 +103,7 @@ phrase; a drummer only where drums play; a guitarist only where «other» plays.
    10 % of the length, never an «animatic» of stills on the main track.
 4. The singer sings on screen in every verse and chorus. Lipsync to the song: place the singer's video over its
    line, then `generate {kind:"lipsync", id:<that clip>, sound:"timeline"}` (the song under it drives the lips; one
-   clip a call — it keeps the clip's place and length; `model:"cheapest"` or an id of `price_plan {kind:"lipsync"}`); or
+   clip a call — it keeps the clip's place and length; the lipsync model chosen in Settings, another id only when it cannot do it); or
    an avatar `generate {kind:"video", mode:"avatar", from:<picture>, sound:<the vocal clip on the timeline>}` — only
    its trimmed piece is sent and billed. A lipsync clip sits exactly at its own sound's time; mute the AI clips'
    own audio.
@@ -138,3 +138,22 @@ by a pause sits on the picture change next to it when there is one: check a doub
 `scenes {action:"move", scene, before | after | to}` (captions, titles and sounds inside go with it; music beds
 stay; the length is kept). `scenes {action:"youtube"}` comes last, after the final change: give its lines to the
 user (YouTube needs ≥ 3 chapters, the first at 00:00, each ≥ 10 s). No export unless asked.
+
+## Material, per shot, in this order — take the first that fits
+| # | Source | Take it when | Not when |
+|---|---|---|---|
+| 1 | The user's own files, the project's Media | they show what the shot needs | — |
+| 2 | Stock / library (`find_content`, stock video, web pictures, a YouTube piece) | real footage does it: people, places, products, nature, cities, weather, crowds, generic action | a specific person, the cast, a thing that does not exist, a look that must match other generated shots |
+| 3 | Motion graphics (titles, kinetic text, explainers, data, logos, maps, transitions: `motion_layer`, motion templates, Remotion) | the shot is words, numbers, a diagram, a logo, a list, a transition | it must look filmed |
+| 4 | A drawn cartoon (Remotion / motion drawing) | the brief asks for animation, a character, a fairy tale, a kids' story, or the thing cannot exist on camera and a drawing is enough | the brief wants a filmed look |
+| 5 | AI picture / AI video (`generate`, on the chosen service) | the scene must show something specific that stock does not have, a consistent cast across shots, fantasy that must look filmed | 1–4 already fit (it costs money) |
+
+The plan's «Assumed: …» line says for each shot which source it uses and why, in a few words («shot 3: stock — a
+beach at sunset; shot 5: AI video on the own card — the two leads together, cast»).
+
+**Services.** Every generate / voice / lipsync call runs on the service and the default model chosen for that job in
+Settings → Services (the project's pick over Settings'); `status` and `get_project` list them («Services chosen…»).
+Leave `model` out to use the chosen one. Switch only when the chosen one cannot do the step (that mode, that input,
+that language), and then say in one line what you used instead and why. The own card chosen and OFF → say so in one
+line; never move to another service by yourself. `model:"cheapest"` only when the user asks to save money. price_plan,
+the cost lines and the report name the service actually used.

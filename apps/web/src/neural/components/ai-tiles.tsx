@@ -1,7 +1,8 @@
 "use client";
 
 // Effects → AI: tiles. Double-click applies to the selected clip(s) with the family's current settings;
-// one click picks the effect in the inspector's AI tab, where its settings, status and Re-run live.
+// one click picks the effect and opens ITS OWN row of the inspector's Effects tab (Remove background in Cutout;
+// Enhance, Upscale, Reduce noise in Quality), where its settings, status and Re-run live.
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
 	AiMagicIcon,
@@ -12,7 +13,7 @@ import {
 	UserRemove01Icon,
 } from "@hugeicons/core-free-icons";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
-import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
+import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
 import { cn } from "@/utils/ui";
 import { applyNeuralEffect } from "../apply";
 import type { NeuralEffect } from "../catalog";
@@ -30,13 +31,22 @@ const ICONS: Record<string, typeof AiMagicIcon> = {
 	"ai.upscale4x": Resize01Icon,
 };
 
-/** The tile's family and preset become the inspector's AI settings; the inspector shows the effect's place (its AI
- * tab, or Video → Remove BG for Remove Background). */
+/** The tile's tool in the inspector's Effects tab (properties/layout-places.ts): each family has its own row. */
+const SECTION_OF: Partial<Record<NeuralEffect["family"], string>> = {
+	background: "cutout.remove",
+	enhance: "fix.enhance",
+	denoise: "fix.denoise",
+	upscale: "ai.upscale",
+};
+
+/** The tile's family and preset become the tool's settings; the selected clip's inspector opens on that tool's row
+ * (nothing opens when no clip is selected, or the clip has no such tool: a photo has no Upscale). */
 function pickInInspector(effect: NeuralEffect) {
 	const settings = useNeuralSettings.getState();
 	settings.pick(effect.family);
 	if (effect.preset) settings.setValues(effect.family, effect.preset);
-	usePropertiesStore.getState().setActiveTab({ elementType: "video", tabId: effect.family === "background" ? "cutout" : effect.family === "upscale" ? "ai" : "fix" });
+	const section = SECTION_OF[effect.family];
+	if (section) revealInspectorSection(section);
 }
 
 export function AiEffectTile({ effect }: { effect: NeuralEffect }) {

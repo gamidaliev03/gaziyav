@@ -8,7 +8,7 @@
 //   Uploads: PUT to <bucket>.r2.cloudflarestorage.com (no Authorization), served back from media.zernio.com.
 //   const late = await startFakeLate(); … late.log, late.mode.fail = 1 (next post fails), late.mode.processing = 2
 //   (the post stays «publishing» for 2 GETs), late.mode.uploadDelay = 3000 (storage takes the PUT 3 s later: time to
-//   press Cancel), late.expire(accountId) (its sign-in ran out: needsReconnection), late.accounts, late.posts,
+//   press Cancel), late.mode.bestTime = [{ day_of_week, hour, avg_engagement, post_count }] | "addon", late.expire(accountId) (its sign-in ran out: needsReconnection), late.accounts, late.posts,
 //   late.uploads, late.close()
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -31,7 +31,8 @@ const PRIVACY = [
 
 export async function startFakeLate({ dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-late-")) } = {}) {
 	const log = [];
-	const mode = { fail: 0, processing: 0, deny: false, tiktokUrlAfter: 1, allowStitch: false, uploadDelay: 0 };
+	// bestTime: GET /v1/analytics/best-time's slots (null: none), or "addon" (403: the plan has no analytics)
+	const mode = { fail: 0, processing: 0, deny: false, tiktokUrlAfter: 1, allowStitch: false, uploadDelay: 0, bestTime: null };
 	const profiles = [];
 	const accounts = [];
 	const posts = new Map();
@@ -211,6 +212,10 @@ export async function startFakeLate({ dir = fs.mkdtempSync(path.join(os.tmpdir()
 				return json(res, 200, { authUrl: `https://${SIGN_IN[pf]}${SIGN_IN_PATH[pf]}?client_id=late-fake&response_type=code&state=${state}`, state });
 			}
 			if (r === "/accounts" && req.method === "GET") return json(res, 200, { accounts, hasAnalyticsAccess: false });
+			if (r === "/analytics/best-time" && req.method === "GET") {
+				if (mode.bestTime === "addon") return json(res, 403, { error: "Analytics add-on required", requiresAddon: true });
+				return json(res, 200, { slots: Array.isArray(mode.bestTime) ? mode.bestTime : [] });
+			}
 			if ((m = /^\/accounts\/([\w-]+)\/tiktok\/creator-info$/.exec(r)) && req.method === "GET") {
 				const a = accountOf(m[1]);
 				if (!a || a.platform !== "tiktok") return error(res, 404, "Account not found");

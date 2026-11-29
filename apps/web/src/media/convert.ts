@@ -1,6 +1,8 @@
 // Import proxies through the app's local server (ffmpeg / sips). Used when the
 // editor can't decode a file itself: iPhone HEVC/HDR, ProRes, HEIC photos,
 // MKV/AVI/MTS containers, Opus/WMA audio…
+import type { MediaProbe } from "@/media/probe";
+import { engineImportOnNow } from "./import-engine";
 import type { MediaType } from "@/media/types";
 
 const BASE = "/api/studio";
@@ -62,12 +64,17 @@ function extensionOf(name: string): string {
 	return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+/** Broadcast / camera containers (engine plan E5): MXF (DNxHR, XAVC-I, AVC-Intra, MPEG-2), HDV .m2t, DV — only with
+ * the new import path on (media/import-engine.ts); 1.0.73 did not take them. */
+const ENGINE_CONVERT: Record<string, MediaType> = { mxf: "video", m2t: "video", dv: "video" };
+const engineType = (name: string): MediaType | null => (engineImportOnNow() ? (ENGINE_CONVERT[extensionOf(name)] ?? null) : null);
+
 export function mediaTypeFromExtension(name: string): MediaType | null {
-	return EXTENSION_TYPES[extensionOf(name)] ?? null;
+	return EXTENSION_TYPES[extensionOf(name)] ?? engineType(name);
 }
 
 export function mustConvertBeforeImport(file: File): MediaType | null {
-	return ALWAYS_CONVERT[extensionOf(file.name)] ?? null;
+	return ALWAYS_CONVERT[extensionOf(file.name)] ?? engineType(file.name);
 }
 
 export class ConvertUnavailableError extends Error {}
@@ -77,7 +84,7 @@ interface ConvertJob {
 	status: "running" | "done" | "failed" | "cancelled";
 	error?: string;
 	stages: Array<{ progress?: number }>;
-	result?: { fileId: string; name: string; mime: string };
+	result?: { fileId: string; name: string; mime: string; probe?: MediaProbe };
 }
 
 async function readError(res: Response, fallback: string): Promise<string> {
@@ -134,6 +141,7 @@ export async function convertForImport({
 	still = false,
 	editing = false,
 	onProgress,
+	onProbe,
 	signal,
 }: {
 	file: File;
@@ -144,6 +152,8 @@ export async function convertForImport({
 	/** A photo made into a still clip (AI avatar → Photo to avatar). */
 	still?: boolean;
 	onProgress?: (value: number) => void;
+	/** The source's import probe the server made for the conversion (codec, bits, colour, tracks…). */
+	onProbe?: (probe: MediaProbe) => void;
 	signal?: AbortSignal;
 }): Promise<File> {
 	const report = (value: number) => onProgress?.(Math.max(0, Math.min(1, value)));
@@ -165,7 +175,8 @@ export async function convertForImport({
 		throw new Error(job.error || "Couldn't convert the file.");
 	}
 
-	const { fileId, name, mime } = job.result;
+	const { fileId, name, mime, probe } = job.result;
+	if (probe) onProbe?.(probe);
 	try {
 		const res = await fetch(`${BASE}/file/${fileId}`, { signal });
 		if (!res.ok) throw new Error(await readError(res, "Couldn't read the converted file."));

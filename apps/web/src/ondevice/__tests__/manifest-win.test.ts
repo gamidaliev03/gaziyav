@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FACESWAP_LOCK_WIN, LIPSYNC_LOCK_WIN, SEPARATE_LOCK_WIN, VOICE_LOCK_WIN, VOICECHANGE_LOCK_WIN } from "../locks-win";
+import { ONNX_LOCK_WIN, LIPSYNC_LOCK_WIN, SEPARATE_LOCK_WIN, VOICE_LOCK_WIN, VOICECHANGE_LOCK_WIN } from "../locks-win";
 import { ORIGINAL_SPECS } from "../manifest";
 import { windowsSpec } from "../manifest-win";
 
@@ -12,9 +12,8 @@ const spec = (id: string) => {
 };
 const LOCKS: Record<string, string> = {
 	lipsync: LIPSYNC_LOCK_WIN,
-	faceswap: FACESWAP_LOCK_WIN,
-	cleanup: FACESWAP_LOCK_WIN,
-	retouch: FACESWAP_LOCK_WIN,
+	cleanup: ONNX_LOCK_WIN,
+	retouch: ONNX_LOCK_WIN,
 	voice: VOICE_LOCK_WIN,
 	separate: SEPARATE_LOCK_WIN,
 	voicechange: VOICECHANGE_LOCK_WIN,
@@ -33,11 +32,11 @@ describe("Windows on-device AI", () => {
 		for (const s of win.filter((m) => m.python)) {
 			expect(s.python?.lock).toBe(LOCKS[s.id]);
 			expect(s.python?.lock).toContain("--hash=sha256:");
-			if (s.id !== "faceswap" && s.id !== "cleanup" && s.id !== "retouch") expect(s.python?.lock).toMatch(/^torch==[\d.]+\+cu128 /m);
+			if (s.id !== "cleanup" && s.id !== "retouch") expect(s.python?.lock).toMatch(/^torch==[\d.]+\+cu128 /m);
 		}
-		expect(FACESWAP_LOCK_WIN).toMatch(/^onnxruntime-directml==/m);
+		expect(ONNX_LOCK_WIN).toMatch(/^onnxruntime-directml==/m);
 		expect(VOICE_LOCK_WIN).not.toMatch(/^gradio==/m);
-		for (const lock of [LIPSYNC_LOCK_WIN, FACESWAP_LOCK_WIN]) expect(lock).toMatch(/^mediapipe==/m);
+		for (const lock of [LIPSYNC_LOCK_WIN, ONNX_LOCK_WIN]) expect(lock).toMatch(/^mediapipe==/m);
 	});
 	test("the MLX models are replaced by their PyTorch / GGUF releases, all pinned", () => {
 		for (const id of ["voice"]) {
@@ -50,8 +49,8 @@ describe("Windows on-device AI", () => {
 			}
 		}
 	});
-	test("the GPU-heavy features need an NVIDIA card; face swap and captions run on any PC", () => {
+	test("the GPU-heavy features need an NVIDIA card; Retouch and captions run on any PC", () => {
 		for (const id of ["lipsync", "voice"]) expect(spec(id).nvidia?.minVram).toBeGreaterThanOrEqual(6e9);
-		for (const id of ["whisper", "faceswap"]) expect(spec(id).nvidia).toBeUndefined();
+		for (const id of ["whisper", "retouch"]) expect(spec(id).nvidia).toBeUndefined();
 	});
 });

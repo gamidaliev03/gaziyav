@@ -1,0 +1,280 @@
+import { describe, expect, test } from "bun:test";
+import { createEngine, type StepCtl } from "../engine";
+import { type Board, type BoardNode, freshness, makeEdge, makeNode, type NodeInputs, type NodeJob, type NodeOutput, settle } from "../model";
+import type { EngineHooks, NodeRun, NodeRunner, RunnerTable } from "../types";
+
+// A board Text (typed) → Voice → Lipsync ← Video (from Media), and a hooks harness that keeps it like the store does.
+function lipsyncBoard() {
+	const text = makeNode("text", { x: 0, y: 0 }, { params: { text: "Hello there" } });
+	const video = makeNode("video", { x: 0, y: 200 }, { mode: "media", source: { from: "media", id: "m-video" } });
+	const voice = makeNode("voice", { x: 300, y: 0 });
+	const lip = makeNode("lipsync", { x: 600, y: 100 });
+	let board: Board = {
+		id: "b1",
+		name: "Board",
+		nodes: [text, video, voice, lip],
+		edges: [makeEdge({ node: text.id, port: "out" }, { node: voice.id, port: "text" }), makeEdge({ node: voice.id, port: "out" }, { node: lip.id, port: "sound" }), makeEdge({ node: video.id, port: "out" }, { node: lip.id, port: "face" })],
+		view: { x: 0, y: 0, zoom: 1 },
+		updatedAt: 0,
+	};
+	board = settle(board);
+	const runs: Record<string, NodeRun> = {};
+	const jobs: Array<[string, NodeJob | undefined]> = [];
+	const hooks: EngineHooks = {
+		board: (id) => (id === board.id ? board : undefined),
+		setOutput: (_b, n, o) => {
+			board = { ...board, nodes: board.nodes.map((x) => (x.id === n ? { ...x, output: o } : x)) };
+		},
+		setJob: (_b, n, j) => {
+			jobs.push([n, j]);
+			board = { ...board, nodes: board.nodes.map((x) => (x.id === n ? (j ? { ...x, job: j } : (({ job: _, ...rest }) => rest)(x)) : x)) };
+		},
+		setRun: (n, r) => {
+			if (r === null) delete runs[n];
+			else runs[n] = { ...runs[n], ...r, status: r.status ?? runs[n]?.status ?? "idle" } as NodeRun;
+		},
+		projectId: () => "p1",
+	};
+	return {
+		ids: { text: text.id, video: video.id, voice: voice.id, lip: lip.id },
+		get board() {
+			return board;
+		},
+		set board(b: Board) {
+			board = b;
+		},
+		runs,
+		jobs,
+		hooks,
+	};
+}
+
+const out = (type: NodeOutput["type"], extra: Partial<NodeOutput> = {}): NodeOutput => ({ type, mediaId: `m-${Math.random().toString(36).slice(2, 8)}`, madeAt: Date.now(), sig: "", ...extra });
+
+interface Call {
+	kind: string;
+	inputs: NodeInputs;
+	ctl: StepCtl;
+}
+
+/** Stand-in runners: voice $0.01, lipsync $0.20 (or cached), each recording its call. */
+function standIns(o: { failVoice?: string; holdLip?: boolean; cachedLip?: boolean; voiceUsd?: number } = {}) {
+	const calls: Call[] = [];
+	let release: () => void = () => {};
+	const voice: NodeRunner = {
+		price: (_n, inputs) => ({ usd: o.voiceUsd ?? 0.01, steps: 1, estimated: !inputs.text?.length }),
+		run: async (node: BoardNode, inputs, ctl) => {
+			calls.push({ kind: node.kind, inputs, ctl: ctl as StepCtl });
+			ctl.onStage("Voice", 0.5);
+			ctl.onJob?.({ api: "voice", id: "job-voice", startedAt: Date.now(), sig: ctl.sig });
+			if (o.failVoice) throw new Error(o.failVoice);
+			return out("audio", { costUsd: o.voiceUsd ?? 0.01, seconds: 2 });
+		},
+	};
+	const lipsync: NodeRunner = {
+		price: () => (o.cachedLip ? { usd: 0, steps: 1, cached: true } : { usd: 0.2, steps: 1 }),
+		run: async (node, inputs, ctl) => {
+			calls.push({ kind: node.kind, inputs, ctl: ctl as StepCtl });
+			ctl.onJob?.({ api: "studio", id: "job-lip", startedAt: Date.now(), sig: ctl.sig });
+			if (o.holdLip)
+				await new Promise<void>((resolve, reject) => {
+					release = resolve;
+					ctl.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")));
+				});
+			return out("video", { costUsd: 0.2 });
+		},
+		reattach: async (_node, job) => (job.id === "job-lip" ? out("video", { costUsd: 0 }) : null),
+	};
+	const table: RunnerTable = { voice, lipsync };
+	return { table, calls, release: () => release() };
+}
+
+describe("the node engine", () => {
+	test("plan: a press on Lipsync runs the voice first; fresh results are skipped; a fresh node makes a new take", async () => {
+		const b = lipsyncBoard();
+		const s = standIns();
+		const e = createEngine(s.table, b.hooks);
+		const plan = e.plan(b.board, b.ids.lip);
+		expect(plan.steps.map((x) => x.nodeId)).toEqual([b.ids.voice, b.ids.lip]);
+		expect(plan.blocked).toEqual([]);
+		await e.run(plan);
+		expect(freshness(b.board, b.ids.lip)).toBe("fresh");
+		const again = e.plan(b.board, b.ids.lip);
+		expect(again.steps).toEqual([{ nodeId: b.ids.lip, again: true }]);
+	});
+
+	test("one price for the chain: the sum of what will run, marked estimated when a step's inputs are not made yet", async () => {
+		const b = lipsyncBoard();
+		const e = createEngine(standIns().table, b.hooks);
+		const price = await e.priceOf(e.plan(b.board, b.ids.lip), b.board);
+		expect(price.usd).toBe(0.21);
+		expect(price.steps).toBe(2);
+		expect(price.estimated).toBe(true);
+		expect(Object.keys(price.perNode).sort()).toEqual([b.ids.voice, b.ids.lip].sort());
+		const cached = createEngine(standIns({ cachedLip: true }).table, b.hooks);
+		const p2 = await cached.priceOf(cached.plan(b.board, b.ids.lip), b.board);
+		expect(p2.usd).toBe(0.01);
+		expect(p2.steps).toBe(1);
+	});
+
+	test("run in order: the lipsync gets the voice's result; stages, jobs and results land on the nodes; the report sums the cost", async () => {
+		const b = lipsyncBoard();
+		const s = standIns();
+		const e = createEngine(s.table, b.hooks);
+		const report = await e.run(e.plan(b.board, b.ids.lip));
+		expect(s.calls.map((c) => c.kind)).toEqual(["voice", "lipsync"]);
+		const voiceOut = b.board.nodes.find((n) => n.id === b.ids.voice)?.output;
+		expect(s.calls[1].inputs.sound?.[0].mediaId).toBe(voiceOut?.mediaId as string);
+		expect(s.calls[1].inputs.face?.[0].mediaId).toBe("m-video");
+		expect(s.calls[0].inputs.text?.[0].text).toBe("Hello there");
+		expect(report).toEqual({ done: [b.ids.voice, b.ids.lip], cancelled: false, usd: 0.21 });
+		expect(b.runs[b.ids.voice].status).toBe("done");
+		expect(b.runs[b.ids.lip].status).toBe("done");
+		expect(s.calls.every((c) => c.ctl.projectId === "p1")).toBe(true);
+		// the job was saved while it ran and cleared at the end
+		expect(b.jobs.some(([n, j]) => n === b.ids.lip && j?.id === "job-lip")).toBe(true);
+		expect(b.board.nodes.every((n) => !n.job)).toBe(true);
+		// the estimate's budget goes with the steps: what was agreed, minus what was spent before
+		expect(s.calls[0].ctl.budgetUsd).toBe(0.21);
+		expect(s.calls[1].ctl.budgetUsd).toBe(0.2);
+	});
+
+	test("a failure in the middle stops the chain with the service's own sentence on that node", async () => {
+		const b = lipsyncBoard();
+		const s = standIns({ failVoice: "WaveSpeed's balance is empty. Top it up in Settings → Services." });
+		const e = createEngine(s.table, b.hooks);
+		const report = await e.run(e.plan(b.board, b.ids.lip));
+		expect(report.failed).toEqual({ nodeId: b.ids.voice, error: "WaveSpeed's balance is empty. Top it up in Settings → Services." });
+		expect(s.calls.map((c) => c.kind)).toEqual(["voice"]);
+		expect(b.runs[b.ids.voice]).toMatchObject({ status: "error", error: "WaveSpeed's balance is empty. Top it up in Settings → Services." });
+		expect(b.runs[b.ids.lip]).toBeUndefined();
+		expect(b.board.nodes.find((n) => n.id === b.ids.lip)?.output).toBeUndefined();
+	});
+
+	test("cancel: the running node stops, its job is dropped, the finished voice keeps its result", async () => {
+		const b = lipsyncBoard();
+		const s = standIns({ holdLip: true });
+		const e = createEngine(s.table, b.hooks);
+		const running = e.run(e.plan(b.board, b.ids.lip));
+		for (let i = 0; i < 50 && s.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+		expect(e.running()).toEqual([b.ids.lip]);
+		e.cancel(b.ids.lip);
+		const report = await running;
+		expect(report.cancelled).toBe(true);
+		expect(report.done).toEqual([b.ids.voice]);
+		expect(b.runs[b.ids.lip].status).toBe("cancelled");
+		expect(b.board.nodes.find((n) => n.id === b.ids.lip)?.job).toBeUndefined();
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.output).toBeDefined();
+		expect(e.running()).toEqual([]);
+	});
+
+	test("staleness: new words make the voice and the lipsync stale, and the next press makes both again", async () => {
+		const b = lipsyncBoard();
+		const s = standIns();
+		const e = createEngine(s.table, b.hooks);
+		await e.run(e.plan(b.board, b.ids.lip));
+		b.board = settle({ ...b.board, nodes: b.board.nodes.map((n) => (n.id === b.ids.text ? { ...n, params: { text: "Other words" } } : n)) });
+		expect(freshness(b.board, b.ids.voice)).toBe("stale");
+		expect(freshness(b.board, b.ids.lip)).toBe("stale");
+		expect(freshness(b.board, b.ids.video)).toBe("fresh");
+		const plan = e.plan(b.board, b.ids.lip);
+		expect(plan.steps.map((x) => [x.nodeId, x.again])).toEqual([
+			[b.ids.voice, false],
+			[b.ids.lip, false],
+		]);
+	});
+
+	test("a wire missing blocks the press before anything is spent", async () => {
+		const b = lipsyncBoard();
+		b.board = { ...b.board, edges: b.board.edges.filter((x) => x.to.port !== "face") };
+		const s = standIns();
+		const e = createEngine(s.table, b.hooks);
+		const report = await e.run(e.plan(b.board, b.ids.lip));
+		expect(report.failed).toEqual({ nodeId: b.ids.lip, error: "Connect the inputs first" });
+		expect(s.calls).toEqual([]);
+	});
+
+	test("a sum above the spend limit asks once; a no runs nothing", async () => {
+		const b = lipsyncBoard();
+		const s = standIns();
+		let asked = 0;
+		const no = createEngine(s.table, b.hooks, { limitUsd: () => 0.1, confirm: async () => (asked++, false) });
+		const r1 = await no.run(no.plan(b.board, b.ids.lip));
+		expect(r1.cancelled).toBe(true);
+		expect(asked).toBe(1);
+		expect(s.calls).toEqual([]);
+		const under = createEngine(s.table, b.hooks, { limitUsd: () => 1, confirm: async () => (asked++, false) });
+		await under.run(under.plan(b.board, b.ids.lip));
+		expect(asked).toBe(1);
+		expect(s.calls.length).toBe(2);
+	});
+
+	test("two presses at once pay once: the second waits for the first's flight", async () => {
+		const b = lipsyncBoard();
+		const s = standIns({ holdLip: true });
+		const e = createEngine(s.table, b.hooks);
+		const plan = e.plan(b.board, b.ids.lip);
+		const a = e.run(plan);
+		for (let i = 0; i < 50 && s.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 2));
+		const second = e.run(e.plan(b.board, b.ids.lip));
+		await new Promise((r) => setTimeout(r, 5));
+		s.release();
+		const [ra, rb] = await Promise.all([a, second]);
+		expect(s.calls.filter((c) => c.kind === "lipsync").length).toBe(1);
+		expect(ra.done).toContain(b.ids.lip);
+		expect(rb.done).toContain(b.ids.lip);
+	});
+
+	test("after a reload a saved job is followed again: its result lands on the node, the job is cleared", async () => {
+		const b = lipsyncBoard();
+		const e = createEngine(standIns().table, b.hooks);
+		b.board = { ...b.board, nodes: b.board.nodes.map((n) => (n.id === b.ids.lip ? { ...n, job: { api: "studio", id: "job-lip", startedAt: 1, sig: "sig-at-start" } } : n.id === b.ids.voice ? { ...n, job: { api: "voice", id: "gone", startedAt: 1, sig: "x" } } : n)) };
+		await e.reattach(b.board);
+		const lip = b.board.nodes.find((n) => n.id === b.ids.lip);
+		expect(lip?.output?.sig).toBe("sig-at-start");
+		expect(lip?.job).toBeUndefined();
+		expect(b.runs[b.ids.lip].status).toBe("done");
+		// the voice runner has no reattach: its job is simply dropped
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.job).toBeUndefined();
+	});
+
+	test("independent branches run side by side; one step at a time with concurrency 1", async () => {
+		const a = makeNode("picture", { x: 0, y: 0 }, { mode: "generate", params: { prompt: "a" } });
+		const c = makeNode("picture", { x: 0, y: 200 }, { mode: "generate", params: { prompt: "c" } });
+		const v = makeNode("video", { x: 300, y: 0 }, { mode: "generate", params: { prompt: "v" } });
+		let board: Board = { id: "b2", name: "B", nodes: [a, c, v], edges: [makeEdge({ node: a.id, port: "out" }, { node: v.id, port: "start" }), makeEdge({ node: c.id, port: "out" }, { node: v.id, port: "end" })], view: { x: 0, y: 0, zoom: 1 }, updatedAt: 0 };
+		let live = 0;
+		let peak = 0;
+		const order: string[] = [];
+		const gen: NodeRunner = {
+			price: () => ({ usd: 0.05, steps: 1 }),
+			run: async (node) => {
+				live++;
+				peak = Math.max(peak, live);
+				await new Promise((r) => setTimeout(r, 10));
+				live--;
+				order.push(node.id);
+				return out(node.kind === "video" ? "video" : "picture");
+			},
+		};
+		const hooks: EngineHooks = {
+			board: () => board,
+			setOutput: (_b, n, o) => {
+				board = { ...board, nodes: board.nodes.map((x) => (x.id === n ? { ...x, output: o } : x)) };
+			},
+			setJob: () => {},
+			setRun: () => {},
+			projectId: () => "p",
+		};
+		const e = createEngine({ "picture:generate": gen, "video:generate": gen }, hooks);
+		const r = await e.run(e.plan(board, v.id));
+		expect(peak).toBe(2);
+		expect(order[2]).toBe(v.id);
+		expect(r.usd).toBe(0);
+		board = { ...board, nodes: board.nodes.map((n) => ({ ...n, output: undefined })) };
+		peak = 0;
+		const one = createEngine({ "picture:generate": gen, "video:generate": gen }, hooks, { concurrency: 1 });
+		await one.run(one.plan(board, v.id));
+		expect(peak).toBe(1);
+	});
+});

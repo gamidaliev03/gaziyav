@@ -213,6 +213,7 @@ export const RU_EDITOR: Record<string, string> = {
 	"Pause the clip": "Пауза клипа",
 	"Open in the source preview": "Открыть в окне исходника",
 	"Preview in the player — play it and mark In / Out": "Просмотр в плеере — включите и отметьте точки I / O",
+	"Play in the player — mark In / Out while it plays": "Играть в плеере — точки I / O отмечайте на ходу",
 
 	// ── Curves and keyframes
 	"Bezier curve editor": "Редактор кривой Безье",

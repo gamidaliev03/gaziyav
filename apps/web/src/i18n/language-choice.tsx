@@ -79,7 +79,7 @@ export function LanguageChoice({ className }: { className?: string }) {
 					</span>
 				</button>
 			</PopoverTrigger>
-			<PopoverContent align="end" className="max-h-[min(520px,80vh)] w-[420px] max-w-[92vw] overflow-y-auto p-1.5">
+			<PopoverContent align="end" className="max-h-[min(520px,80vh)] w-[420px] max-w-[calc(var(--gz-editor-w,100vw)*0.92)] overflow-y-auto p-1.5">
 				<LanguageList
 					value={choice}
 					onChange={(next) => {

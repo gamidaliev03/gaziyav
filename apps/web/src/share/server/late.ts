@@ -14,6 +14,7 @@ import { StudioError } from "@/studio/server/errors";
 import { networkError, routed } from "@/studio/server/http";
 import type { Platform } from "../caption";
 import { accountView, KEY_WRONG, LATE_API, type LateAccount, lateHttpError } from "../late";
+import { bestSlot } from "../smm/rules";
 import { shareDir } from "./store";
 
 const SERVICE = "Late";
@@ -271,9 +272,12 @@ export async function tiktokInfo(accountId: string) {
 // ───────────────────────── the video ─────────────────────────
 
 /** Uploads the exported MP4 to Late's storage (presign, then PUT); `onProgress` 0..1. Returns its public URL. */
-export async function uploadVideo(file: string, onProgress: (p: number) => void, signal?: AbortSignal): Promise<string> {
+export const uploadVideo = (file: string, onProgress: (p: number) => void, signal?: AbortSignal) => uploadFile(file, "video/mp4", "gaziyav.mp4", onProgress, signal);
+
+/** A file to Late's storage (presign, then PUT): the video, or a cover picture (YouTube's thumbnail). */
+export async function uploadFile(file: string, contentType: string, filename: string, onProgress: (p: number) => void, signal?: AbortSignal): Promise<string> {
 	const size = fs.statSync(file).size;
-	const { data } = await api<{ uploadUrl?: string; publicUrl?: string }>("POST", "/media/presign", { body: { filename: "gaziyav.mp4", contentType: "video/mp4", size }, signal });
+	const { data } = await api<{ uploadUrl?: string; publicUrl?: string }>("POST", "/media/presign", { body: { filename, contentType, size }, signal });
 	if (signal?.aborted) throw new Cancelled();
 	if (!data.uploadUrl || !data.publicUrl) throw new LateError("Late didn't give a place to upload the video. Press Retry.", 500);
 	const target = new URL(routed(data.uploadUrl));
@@ -284,7 +288,7 @@ export async function uploadVideo(file: string, onProgress: (p: number) => void,
 			target,
 			{
 				method: "PUT",
-				headers: { "Content-Type": "video/mp4", "Content-Length": size },
+				headers: { "Content-Type": contentType, "Content-Length": size },
 				timeout: 120_000,
 			},
 			(res) => {
@@ -339,4 +343,16 @@ export async function retryPost(id: string): Promise<LatePost | undefined> {
 
 export async function deletePost(id: string) {
 	await api("DELETE", `/posts/${encodeURIComponent(id)}`);
+}
+
+// ───────────────────────── the account's own numbers ─────────────────────────
+
+/**
+ * The hour this account's past posts did best at (GET /v1/analytics/best-time: its published posts grouped by UTC
+ * weekday and hour, average likes + comments + shares + saves), as the next such hour; null: too few posts to say.
+ * Late answers 402 / 403 without its analytics (a legacy plan's add-on): the caller says so.
+ */
+export async function bestTime(accountId: string, platform: Platform): Promise<{ at: number; day: number; hourUtc: number; posts: number } | null> {
+	const { data } = await api<{ slots?: Array<Record<string, unknown>> }>("GET", "/analytics/best-time", { query: { accountId, platform }, timeout: 20 });
+	return bestSlot(Array.isArray(data.slots) ? data.slots : []);
 }

@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import type { TimelineElement } from "@/timeline";
 
 /**
- * Inspector slots: features add their own collapsible group to a tab of the Properties panel without
- * touching the panel's code. A tab with nothing in it is hidden, so a slot shows up (and its tab
- * appears) as soon as a feature registers into it.
+ * Inspector slots: features add their own collapsible group to the Properties panel without touching the panel's
+ * code. `tab` is only the key a section is gathered and asked for by (the timeline's fx badge asks "effects", ⌘R
+ * "speed"); the tab and the group a section is DRAWN in come from ./layout-places.ts placeOf(id) — add the new id
+ * there, or it lands in «Effects» → «Other».
  *
  *   registerInspectorSection({
  *     id: "motion.tracker",
@@ -36,9 +37,8 @@ export type InspectorTabId =
 	| "fix"
 	/** Text → Style: ready-made looks for the words (bubble, word art, caption template). */
 	| "style"
+	/** Old id of the AI tab (there is none now): only a gather key — its sections are rows of «Effects» or of the element's own tab. */
 	| "ai"
-	/** Lipsync / voice tools for the selected clip (studio/components/lipsync-inspector.tsx). */
-	| "lipsync"
 	/** Cutout: what part of the picture shows — remove background, chroma key, masks. */
 	| "cutout"
 	/** Retouch: the face, on this Mac. */
@@ -103,22 +103,9 @@ export function getInspectorSections({
 	tab: InspectorTabId;
 	element: TimelineElement;
 }): InspectorSection[] {
-	const from = mergedTabs({ tab, element });
-	const rank = (section: InspectorSection) => from.indexOf(section.tab) * 100_000 + (section.order ?? 1000);
 	return [...sections.values()]
-		.filter((section) => from.includes(section.tab) && safeApplies(section, element))
-		.sort((a, b) => rank(a) - rank(b));
-}
-
-/** The tabs whose sections a shown tab gathers (it comes first, the merged ones follow in this order). */
-function mergedTabs({ tab }: { tab: InspectorTabId; element: TimelineElement }): InspectorTabId[] {
-	// One tab per subject (docs/EDITOR-MAP.md); the AI tab also gathers the lipsync tool registered under its own id.
-	switch (tab) {
-		case "ai":
-			return ["lipsync", "ai"];
-		default:
-			return [tab];
-	}
+		.filter((section) => section.tab === tab && safeApplies(section, element))
+		.sort((a, b) => (a.order ?? 1000) - (b.order ?? 1000));
 }
 
 /** One registered section by its id (⌘K and the menus open it: reveal.ts). */
@@ -131,8 +118,8 @@ export function sectionAppliesTo(section: InspectorSection, element: TimelineEle
 	return safeApplies(section, element);
 }
 
-/** The tab a section shows under (the lipsync tool sits in AI). */
-export const shownTabOf = (section: InspectorSection): InspectorTabId => (section.tab === "lipsync" ? "ai" : section.tab);
+/** The key a section is asked for by (usePropertiesStore.setActiveTab → index.tsx opens that key's first section). */
+export const shownTabOf = (section: InspectorSection): InspectorTabId => section.tab;
 
 export function subscribeInspectorSections(listener: () => void): () => void {
 	listeners.add(listener);

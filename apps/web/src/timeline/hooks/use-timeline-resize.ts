@@ -13,6 +13,8 @@ import type { ResizeSide } from "@/timeline/group-resize";
 import type { SnapPoint } from "@/timeline/snapping";
 import type { TimelineElement } from "@/timeline";
 import { applyElementUpdate } from "@/timeline/update-pipeline";
+import { RateStretchController, type StretchHost, mountStretchController } from "@/timeline/retime/stretch-controller";
+import { rateStretchOn } from "@/timeline/retime/tool";
 
 export type { ResizeSide };
 
@@ -81,8 +83,29 @@ export function useTimelineResize({
 	const configRef = useCommittedRef(config);
 	const [controller] = useState(() => new ResizeController({ configRef }));
 
+	// Rate stretch (timeline/retime): with the R tool on, the edge of a video or a sound changes the clip's speed
+	// instead of trimming it; the end of the retime bar on a clip starts the same drag. Anything else (a photo, a title,
+	// a locked track) is the trim it always was.
+	const stretchHost: StretchHost = {
+		editor,
+		getZoomLevel: () => zoomLevel,
+		getScrollLeft: () => tracksScrollRef?.current?.scrollLeft ?? 0,
+		isSnapping: () => snappingEnabled && !isShiftHeldRef.current,
+		onSnapPointChange,
+		selectOnClick: config.selectOnClick,
+	};
+	const stretchHostRef = useCommittedRef(stretchHost);
+	const [stretch] = useState(() => new RateStretchController(stretchHostRef));
+	const [handleResizeStart] = useState(() => (params: Parameters<ResizeController["onResizeStart"]>[0]) => {
+		if (rateStretchOn() && stretch.start(params)) return;
+		controller.onResizeStart(params);
+	});
+
 	const [, rerender] = useReducer((n: number) => n + 1, 0);
 	useEffect(() => controller.subscribe(rerender), [controller]);
+	useEffect(() => stretch.subscribe(rerender), [stretch]);
+	useEffect(() => mountStretchController(stretch), [stretch]);
+	useEffect(() => () => stretch.destroy(), [stretch]);
 
 	useEffect(() => {
 		if (!controller.isResizing) return;
@@ -92,8 +115,9 @@ export function useTimelineResize({
 	useEffect(() => () => controller.destroy(), [controller]);
 
 	return {
-		isResizing: controller.isResizing,
-		handleResizeStart: controller.onResizeStart,
-		getResizePointerX: () => controller.getLastClientX(),
+		// a stretch scrolls the view at its edges as a trim does
+		isResizing: controller.isResizing || stretch.isActive,
+		handleResizeStart,
+		getResizePointerX: () => (stretch.isActive ? stretch.getLastClientX() : controller.getLastClientX()),
 	};
 }

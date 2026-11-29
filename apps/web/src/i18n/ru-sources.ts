@@ -29,13 +29,10 @@ export const RU_SOURCES: Record<string, string> = {
 	"Voiced on this Mac for free (the voice model here): top up the service to get the paid voice back.": "Озвучено бесплатно на этом Mac (здешняя модель голоса): пополните сервис, чтобы вернуть платный голос.",
 	"No free voice on this computer: top up the voice service, or pick another voice in Settings → Services.": "Бесплатного голоса на этом компьютере нет: пополните сервис озвучки или выберите другой голос в Настройки → Сервисы.",
 	"The Mac's own voice didn't speak: top up the voice service, or pick another voice in Settings → Services.": "Голос Mac не заговорил: пополните сервис озвучки или выберите другой голос в Настройки → Сервисы.",
-	"Swapped on this Mac for free (the on-device face model): top up fal.ai to get its swap back.": "Лицо заменено бесплатно на этом Mac (модель лица на устройстве): пополните fal.ai, чтобы вернуть его замену.",
-	"Add your fal.ai key first: Settings → Services (fal.ai) — or download the free Face swap model in Settings → AI on this Mac.": "Сначала добавьте ключ fal.ai: Настройки → Сервисы (fal.ai) — или скачайте бесплатную модель замены лица в Настройки → ИИ на этом Mac.",
 	"The video search is set to My library: the project's own Media (switch in the Media panel).": "Поиск видео настроен на «Мои медиа»: только медиа проекта (переключатель в панели «Медиа»).",
 };
 
 export const RU_SOURCES_PATTERNS: Array<[RegExp, (m: string, ...g: string[]) => string]> = [
-	[/^The face swap on this Mac didn't work: (.*)$/, (_m, r) => `Замена лица на этом Mac не получилась: ${r}`],
 	[/^(.+?): no music or sounds in their API$/, (_m, a) => `${a}: музыки и звуков в их API нет`],
 	[/^(Pixabay|Pexels) has no key yet \(Settings → Services\): the free web was searched\.$/, (_m, a) => `У ${a} пока нет ключа (Настройки → Сервисы): искали в бесплатной сети.`],
 	[/^(.+?) didn't answer \((.*)\); the free web answered\.$/, (_m, a, r) => `${a.replace(" and ", " и ")} не ответил (${r}); ответила бесплатная сеть.`],

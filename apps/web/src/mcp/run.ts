@@ -3,12 +3,13 @@
 // with the project's revision, and say what the user changed by hand since Claude's last call; pictures small unless
 // asked. Targets can be plain words ("selected", "music", "the title at 0:05"). Claude's undo takes back its own calls
 // and never the user's work; what the user keeps or undoes feeds the taste in Claude's memory.
+import { fingerprint, masterMixLine, trackMixLine } from "@/complete/mix-line";
 import { EditorCore } from "@/core";
 import { CAPTION_STYLES } from "@/subtitles/styles";
 import { isCaptionElement } from "@/subtitles/apply-style";
 import { voiceListing } from "@/agent/voice-choice";
 import { chosenModel } from "@/fal/models";
-import { keysOf, useFal } from "@/fal/client";
+import { keysOf, serviceModelsNow, unitPrice, useFal } from "@/fal/client";
 import { TEMPLATES } from "@/templates/catalog";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
@@ -92,7 +93,8 @@ function snapLine(e: TimelineElement, track?: TimelineTrack): string {
 	if ((e as { hidden?: boolean }).hidden) bits.push("hidden");
 	if (p.muted) bits.push("muted");
 	const fx = (e as { effects?: Array<{ type: string; params?: unknown }> }).effects ?? [];
-	if (fx.length) bits.push(`fx ${fx.map((f) => f.type.replace(/^studio\./, "")).join("+")}#${JSON.stringify(fx.map((f) => f.params ?? {})).length}`);
+	// (a fingerprint of the settings, not their length: a colour wheel moved from 1.1 to 1.2 is a change too — WISHES 138)
+	if (fx.length) bits.push(`fx ${fx.map((f) => f.type.replace(/^studio\./, "")).join("+")}#${fingerprint(fx.map((f) => f.params ?? {}))}`);
 	return bits.join(" ");
 }
 
@@ -106,6 +108,15 @@ function snapshot() {
 		map.set(element.id.slice(0, 8), snapLine(element, track));
 		if (isCaptionElement(element)) captionSeen.add(element.id.slice(0, 8));
 	}
+	// the mixer's strips and the master are edits too: «~ track … mixer fader −4.7 dB (was …)» in since (WISHES 138)
+	const tracksNow = ed().scenes.getActiveScene().tracks;
+	for (const track of [...tracksNow.overlay, tracksNow.main, ...tracksNow.audio] as TimelineTrack[]) {
+		const mix = trackMixLine(track);
+		const muted = "muted" in track && track.muted;
+		if (mix || muted) map.set(`track:${track.id.slice(0, 8)}`, `track ${track.id.slice(0, 8)} mixer ${mix || "as mixed"}${muted ? " · muted" : ""}`);
+	}
+	const master = masterMixLine(tracksNow);
+	if (master) map.set("master", `master ${master}`);
 	if (captionSeen.size > 20_000) captionSeen.clear();
 	snaps.push({ rev, project, map, media: mediaSnap() });
 	if (snaps.length > 40) snaps.shift();
@@ -589,7 +600,7 @@ async function findContent(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	if (kind === "voice") {
 		// the picker's own voices for the chosen speech model, by language (agent/voice-choice.ts)
 		const saved = (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices;
-		return { ok: true, content: await voiceListing(query, ttsModel(), saved) };
+		return { ok: true, content: await voiceListing(query, ttsModel(), saved, speechModelsByPrice()) };
 	}
 	if (kind === "template") {
 		const hits = TEMPLATES.filter((t) => match(`${t.id} ${t.name} ${t.category} ${t.themes.join(" ")}`)).slice(0, 24);
@@ -771,13 +782,22 @@ async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	if (kind === "voice" && !String(args.text ?? "").trim()) {
 		// no words: the voices to choose from (for the language asked), not a guess
 		const saved = (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices;
-		return { ok: true, content: await voiceListing(String(args.language ?? ""), ttsModel(), saved) };
+		return { ok: true, content: await voiceListing(String(args.language ?? ""), ttsModel(), saved, speechModelsByPrice()) };
 	}
 	if (kind === "voice") {
 		// A character's voice, or a saved voice by its name.
 		if (args.cast && !a.speaker) a.speaker = (await castOf(Array.isArray(args.cast) ? args.cast.slice(0, 1) : args.cast))[0]?.voice;
 		const saved = typeof a.speaker === "string" ? (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices.find((v) => v.name.toLowerCase() === String(a.speaker).toLowerCase()) : undefined;
 		if (saved) a.speaker = saved.speaker;
+	}
+	// service:"own" (or an own-card model id): this project's pick for the job becomes that own-card model — the very
+	// choice Project settings → Services makes by hand — so the call runs where a user's press would, and says so
+	if (args.service === "own" || (typeof args.model === "string" && args.model.startsWith("own/"))) {
+		const chosen = await chooseOwnForProject(kind, typeof args.model === "string" ? args.model : "");
+		if (chosen) return { ok: false, content: chosen };
+		const { service: _s, ...noService } = a;
+		const r0 = await runAny(tool, noService, ctx);
+		return r0;
 	}
 	const r = await runAny(tool, a, ctx);
 	// Principle 1: a picture or clip that can't be made for money (empty balance, no key) — one line and the nearest free
@@ -792,6 +812,65 @@ async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 		if (r.ok && j.media) made.set(j.media.slice(0, 8), { prompt: `${words.slice(0, 6).join(" ")}${words.length > 6 ? "…" : ""}`, ...(typeof j.costUsd === "number" ? { usd: j.costUsd } : {}) });
 	} catch {}
 	return r;
+}
+
+/** The Settings → Services choices as Claude reads them (get_project, generate's answers). */
+async function servicesNow(): Promise<string> {
+	try {
+		const { useServices } = await import("@/settings/services-store");
+		const { servicesBlock } = await import("@/settings/services-lines");
+		const { useOwn } = await import("@/owngpu/components/own-status");
+		const st = useServices.getState().state ?? (await useServices.getState().load());
+		return servicesBlock(st?.jobs, { ownMode: useOwn.getState().status?.prefs.mode });
+	} catch {
+		return "";
+	}
+}
+
+/** The job of a generate kind (Settings → Services' rows). */
+const JOB_OF: Record<string, string> = { image: "image", video: "video", voice: "tts", lipsync: "lipsync" };
+
+/**
+ * The open project runs this kind on the own card with this model (its Services pick, as Project settings does it).
+ * Returns a sentence when that cannot be (no project, an own model of another kind), else "".
+ */
+async function chooseOwnForProject(kind: string, model: string): Promise<string> {
+	const job = JOB_OF[kind];
+	if (!job) return `The own card makes pictures, video, voice and lipsync; «${kind}» runs on its own service.`;
+	if (!model) return "Name the own card's model: price_plan {kind} lists them (own/…).";
+	if (!ed().project.getActiveOrNull()) return "Open a project first.";
+	// the very call Project settings → Services makes when a model is picked there
+	const { setProjectDefault } = await import("@/settings/project-defaults");
+	const { useServices } = await import("@/settings/services-store");
+	const { ownGenModel, OWN_FAL_MODELS } = await import("@/owngpu/catalog");
+	const st0 = useServices.getState().state ?? (await useServices.getState().load());
+	const row = st0?.jobs?.find((r) => r.id === job);
+	const pick = row?.project ?? row?.app;
+	// already on the own card for this job: the named model runs as it is (any mode: avatar, image, frames, reference…)
+	if (typeof pick === "string" && pick.startsWith("own/")) return knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS);
+	// the job's list holds one mode only (Video: text): another mode's own model moves the job to the own card through
+	// the own model of the list (the project's pick), and the named model runs in its own mode
+	const listed = row?.options.some((o) => o.id === model);
+	const via = listed ? model : row?.options.find((o) => o.id.startsWith("own/"))?.id;
+	if (!via) return knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS) || `The own card is not on offer for ${kind} here (add the Vast.ai key in Settings → Services).`;
+	const unknown = knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS);
+	if (unknown) return unknown;
+	try {
+		await setProjectDefault(job as never, via);
+	} catch (e) {
+		return String((e as Error).message || "The project's services could not be set.");
+	}
+	if (useServices.getState().state?.project?.picks?.[job] !== via) return `The project's ${kind} could not be moved to the own card: price_plan {kind:"${kind}"} lists its models.`;
+	return "";
+}
+
+/** "" when `model` is an own-card model of this kind (a generator row of any video mode, or a voice / lipsync row), else the refusal. */
+function knownOwn(kind: string, model: string, gen: (id: string) => { ws: { kind: string } } | undefined, table: Array<{ id: string; task: string }>): string {
+	const g = gen(model);
+	if (g && (g.ws.kind === kind || (kind === "lipsync" && g.ws.kind === "video"))) return "";
+	const t = table.find((m) => m.id === model);
+	if (t && ((kind === "voice" && (t.task === "tts" || t.task === "clone")) || (kind === "lipsync" && t.task === "lipsync") || (kind === "video" && t.task === "lipsync"))) return "";
+	return `There is no own-card model «${model}» for ${kind}: price_plan {kind:"${kind}"${kind === "video" ? ', mode' : ""}} lists them.`;
 }
 
 /** The free stand-in for a generation that can't run: «Free instead (nothing was spent): …» with place-ready items. */
@@ -913,7 +992,8 @@ async function route(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> 
 				return { ok: true, content: `(The full JSON is ${full.length} characters: here is the short view; get_project {track} or {id, detail:true} gives the details of a part.)\n${compactProject(data, { hide })}` };
 			}
 			const body = compactProject(data, { track: args.track ? String(args.track) : undefined, hide });
-			return { ok: true, content: args.track ? body : `${await digestHead()}\n${body}` };
+			const services = args.track ? "" : await servicesNow();
+			return { ok: true, content: args.track ? body : `${await digestHead()}\n${body}${services ? `\n${services}` : ""}` };
 		}
 		case "look": {
 			// A Media file's own frames: media + one id + at (file seconds) or count (that many, evenly across it).
@@ -989,6 +1069,8 @@ async function route(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> 
 			// The quality gate (production/gate.ts): a review's open hard failures keep Claude's export closed.
 			const blocked = args.media ? null : await import("@/production/gate").then((m) => m.exportGate()).catch(() => null);
 			if (blocked) return fail(blocked);
+			// «Оптимизировать (Claude)»: one file per platform file, its texts and cover beside it (share-tools.ts)
+			if (args.optimize === true) return { ok: true, content: await import("./share-tools").then((m) => m.smmExportTool(args)) };
 			const r = await runAny("export_project", args, ctx);
 			if (r.ok) keepTaste();
 			// The file as it was written: its own length, loudness, black or silent stretches, and three of its frames
@@ -1041,7 +1123,18 @@ function unknownArgs(tool: string, args: Args, ctx: McpCtx): string | null {
 
 /** The call as Claude made it → the answer (and the bookkeeping for its undo, the revision, the user's changes). */
 
+/** Jobs started while a connector call runs are Claude's: the windows label them «by Claude» (jobs/store.ts). */
 export async function runMcp(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> {
+	const g = globalThis as { __gzClaudeCalls?: number };
+	g.__gzClaudeCalls = (g.__gzClaudeCalls ?? 0) + 1;
+	try {
+		return await runMcpCall(tool, args, ctx);
+	} finally {
+		g.__gzClaudeCalls = Math.max(0, (g.__gzClaudeCalls ?? 1) - 1);
+	}
+}
+
+async function runMcpCall(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	const readOnly = readOnlyCall(tool, args ?? {});
 	const inEditor = () => ctx.page === "editor" && !!ed().project.getActiveOrNull();
 	const unknown = unknownArgs(tool, args ?? {}, ctx);
@@ -1097,4 +1190,9 @@ export async function runMcp(tool: string, args: Args, ctx: McpCtx): Promise<Mcp
 	// (how to get the rest is said in the tool's own terms: a transcript was cut with «use get_project {track}»)
 	const more = tool === "get_project" ? 'get_project {track} lists one track, {media:"new"} the newest Media' : tool === "find_content" ? "narrow the query" : tool === "analyze" ? "ask a part of it: from, to" : "ask for less at a time";
 	return { ...answer, content: clip(`${note}${answer.content}${tail}`, 12000, more) };
+}
+
+/** The Voice service's speech models, cheapest first (where a language the picked model lacks is spoken). */
+function speechModelsByPrice() {
+	return serviceModelsNow("tts").sort((a, b) => unitPrice(a) - unitPrice(b));
 }

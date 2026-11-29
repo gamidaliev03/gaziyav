@@ -52,7 +52,7 @@ export const TRANSITIONS: TransitionDefinition[] = [
 	{
 		type: "studio.transition.whip",
 		name: "Whip Pan",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.3,
 		params: [DIRECTION_PARAM],
 		pack: (p) => [directionIndex(p)],
@@ -84,7 +84,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.zoomThrough",
 		name: "Zoom Through",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.34,
 		// П1 «Through»: A flies in (scale 1 → 1.35, radial blur 0 → 0.28, +15 % exposure, easeInQuart), the cut sits on
 		// the blur peak, B lands 0.8 → 1 with the blur falling off (easeOutQuart). 24 taps toward the centre, edges mirrored.
@@ -114,7 +114,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.flash",
 		name: "Flash",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.3,
 		// П4: white rises over the last frames of A (0 → 0.85), the cut, then B comes out of the white (0.85 → 0,
 		// easeOutQuad) with its highlights blooming (threshold 0.7, fading with the white).
@@ -144,7 +144,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.spin",
 		name: "Spin",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.4,
 		wgsl: /* wgsl */ `${COMMON}
 fn effect(uv: vec2f) -> vec4f {
@@ -168,7 +168,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.glitch",
 		name: "Glitch",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.27,
 		// П5: every frame 6–14 bands, about half of them shifted ±3–8 % of the width; R/B split 0.6–1.2 %; scanlines
 		// −10 %; a quarter of the frames stick (repeat the previous frame's bands) and posterize to 6 levels. Around the
@@ -203,7 +203,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.slide",
 		name: "Slide",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.4,
 		params: [DIRECTION_PARAM],
 		pack: (p) => [directionIndex(p)],
@@ -228,7 +228,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.dissolve",
 		name: "Dissolve",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.5,
 		wgsl: /* wgsl */ `${COMMON}
 fn effect(uv: vec2f) -> vec4f {
@@ -239,7 +239,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.lightLeak",
 		name: "Light Leak",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.6,
 		// П6 (procedural, no assets): three soft blobs (#FF7A1A, #FF2E88, #FFD34D) drift across the frame in screen
 		// mode, their shape broken up by low-frequency noise; intensity is a sine peaking on the cut; A → B crossfade in
@@ -271,7 +271,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.dipBlack",
 		name: "Dip to Black",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.5,
 		wgsl: /* wgsl */ `${COMMON}
 fn effect(uv: vec2f) -> vec4f {
@@ -284,7 +284,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "studio.transition.shake",
 		name: "Shake",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.5,
 		// П3 «Impact»: A runs untouched into the cut, B lands with a hit: position noise 4 % of the width at ~13 Hz
 		// decaying with τ = 0.1 s (3 frames at 30), ±1.5° roll, scale 1.08 → 1 (easeOutCubic), RGB split 6 px → 0 and a
@@ -320,14 +320,14 @@ fn effect(uv: vec2f) -> vec4f {
  * that use them keep rendering).
  */
 const LIBRARY: Record<string, { name?: string; category?: string; hidden?: boolean }> = {
-	"studio.transition.zoomThrough": { name: "Zoom In", category: "Trending" },
-	"studio.transition.whip": { category: "Trending" },
-	"kadr.transition.flashZoom": { category: "Trending" },
-	"studio.transition.shake": { category: "Trending" },
-	"studio.transition.spin": { category: "Trending" },
-	"studio.transition.glitch": { category: "Trending" },
-	"kadr.transition.stretch": { category: "Trending" },
-	"studio.transition.lightLeak": { category: "Trending" },
+	"studio.transition.zoomThrough": { name: "Zoom In", category: "Essentials" },
+	"studio.transition.whip": { category: "Essentials" },
+	"kadr.transition.flashZoom": { category: "Essentials" },
+	"studio.transition.shake": { category: "Essentials" },
+	"studio.transition.spin": { category: "Essentials" },
+	"studio.transition.glitch": { category: "Essentials" },
+	"kadr.transition.stretch": { category: "Essentials" },
+	"studio.transition.lightLeak": { category: "Essentials" },
 	"studio.transition.slide": { category: "Slide & Push" },
 	"kadr.transition.push": { category: "Slide & Push" },
 	"kadr.transition.doors": { category: "Shape" },
@@ -355,7 +355,7 @@ export const ALL_TRANSITIONS: TransitionDefinition[] = [...TRANSITIONS, ...KADR_
 /** What the Transitions browser shows (curated, no duplicates). */
 export const LIBRARY_TRANSITIONS: TransitionDefinition[] = ALL_TRANSITIONS.filter((d) => !d.hidden);
 
-export const TRANSITION_CATEGORY_ORDER = ["Trending", "Seamless", "Camera", "Slide & Push", "Light", "Glitch", "Distortion", "Shape", "3D", "Film", "Basic", "Pattern"];
+export const TRANSITION_CATEGORY_ORDER = ["Essentials", "Seamless", "Camera", "Slide & Push", "Light", "Glitch", "Distortion", "Shape", "3D", "Film", "Basic", "Pattern"];
 
 for (const definition of ALL_TRANSITIONS) {
 	defineShaderSource({ id: definition.type, wgsl: definition.wgsl });

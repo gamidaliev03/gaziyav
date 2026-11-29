@@ -1,19 +1,19 @@
 // Inspector plug-ins: one import per feature; each module calls registerInspectorSection() from ./slots.
-// Tabs: "speed" (video/audio), "tracking" (hidden until something registers), "ai" (AI tools for a clip),
-// "animation", "effects" (shown as Adjust), "basic"… — see InspectorTabId in ./slots.ts.
+// Where a section is drawn — its tab and its group — is one table: ./layout-places.ts placeOf(id).
 //
-// motion: Tracker → tab "tracking"; Speed ramps, Optical flow → tab "speed" (order > 100 = under Speed).
-// neural: AI effects → tab "ai".
+// neural: the picture and sound tools (Enhance, Upscale, Reduce noise, Remove flickers, Retouch → «Effects»; AI colour
+// correction, Colour match → «Color»; the voice tools → the sound).
 import "@/neural/inspector";
+// motion: Tracker, Follow, Make vertical → «Effects» → Motion.
 import "@/motion/inspector";
-// studio: Lipsync / voice → tab "lipsync" (the tool for the selected clip; not in the left panel).
+// studio: Lipsync has NO section here (a generator, not a setting of a clip): the module only binds ⌥L / the clip's
+// menu / ⌘K to its window in the left panel's AI.
 import "@/studio/components/lipsync-inspector";
-// faceswap: Face swap → tab "ai" (before AI effects).
-import "@/faceswap/inspector";
+// cleanup: Remove objects → «Effects» → Cutout.
 import "@/cleanup/inspector";
-// transitions: the transition on an adjustment layer → the effect layer's tab ("effects").
-import "@/transitions/components/layer-transition-section";
-// shadow: the drop shadow of a video, photo, sticker, shape or AI layer → Basic (after Blend).
+// crop: the four sides of a video's or a photo's crop, keyframable → the element's own tab (after Transform).
+import "@/complete/crop-section";
+// shadow: the drop shadow of a video, photo, sticker, shape or template → the element's own tab (after Opacity).
 import "@/shadow/shadow-section";
 // compound clips: Speed → tab "speed" (montage/compound-speed.ts)
 import "@/montage/components/compound-speed-section";

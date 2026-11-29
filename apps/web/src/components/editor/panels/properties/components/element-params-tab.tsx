@@ -124,6 +124,9 @@ export function ElementParamField({
 							isDisabled: !isPlayheadWithinElementRange,
 							onToggle: animatedParam.toggleKeyframe,
 							onReset: animatedParam.resetParam,
+							keys: animatedParam.keyframeIdAtTime
+								? [{ trackId, elementId: element.id, propertyPath: param.key, keyframeId: animatedParam.keyframeIdAtTime }]
+								: undefined,
 							...(animatedParam.hasAnimatedKeyframes ? keyStepper({ editor: EditorCore.getInstance(), element, paths: [param.key], localTime }) : {}),
 						}
 			}

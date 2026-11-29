@@ -89,7 +89,7 @@ export async function startFakeFal({ ffmpeg = "ffmpeg", dir = fs.mkdtempSync(pat
 		if (/seedance|kling-video\/v2/.test(e)) return { video: { url: `${base("v3.fal.media")}/files/clip.mp4` } };
 		// AI video's other modes and models (src/fal/video.ts): a test clip, as fal's { video: File }.
 		if (/minimax\/h3\/|veo3\.1|kling-video\/(v3|o3|ai-avatar)|omnihuman|wan\/v2\.[67]|vidu\/q4|lucy-restyle/.test(e)) return { video: { url: `${base("v3.fal.media")}/files/clip.mp4`, content_type: "video/mp4" } };
-		if (/seedream|flux|nano-banana|face-swap/.test(e)) return { images: [{ url: `${base("v3.fal.media")}/files/picture.png` }] };
+		if (/seedream|flux|nano-banana/.test(e)) return { images: [{ url: `${base("v3.fal.media")}/files/picture.png` }] };
 		return { ok: true };
 	};
 

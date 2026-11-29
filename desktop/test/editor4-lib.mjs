@@ -111,14 +111,24 @@ export async function clickText(p, re, scope = "body") {
 	return box;
 }
 
+/** The start page's «New project» button by its test id (any interface language), else by its English words. */
+async function pressNewProject(p) {
+	const box = await boxOf(p, '[data-testid="new-project"]');
+	if (box) {
+		await p.mouse(box.x, box.y);
+		return box;
+	}
+	return (await clickText(p, /^(\+\s*)?(New project|Create project|Новый проект)$/i)) ?? (await clickText(p, /New|Новый/));
+}
+
 export async function newProject(p) {
-	const b = await clickText(p, /^(\+\s*)?(New project|Create project)$/i);
-	if (!b) await clickText(p, /New/);
+	// (completeness-75 on v75g1: in the Russian interface the English words found no button — nothing was pressed)
+	await pressNewProject(p);
 	// (exp2, 14.11: at a load of 50+ the first click on a just-loaded projects page was lost now and then — the whole
 	// suite then ended at its first line; one more click after 30 s, as a person would)
 	const opened = await p.waitFor(`location.pathname.startsWith('/editor/')`, { label: "editor opens", timeout: 30000 }).then(() => true, () => false);
 	if (!opened) {
-		if (!(await clickText(p, /^(\+\s*)?(New project|Create project)$/i))) await clickText(p, /New/);
+		await pressNewProject(p);
 		const again = await p.waitFor(`location.pathname.startsWith('/editor/')`, { label: "editor opens", timeout: 60000 }).then(() => true, () => false);
 		// (triage 15.11: «editor opens» timed out in core / pro-trim with no clue: say what the start page showed)
 		if (!again) {
@@ -149,7 +159,18 @@ export async function importFiles(p, files, { keepPlaced = false } = {}) {
 	await p.setFiles("input[data-e4-import]", files);
 	await p.waitFor(`${ED}.media.getAssets().length >= ${before + files.length} && ${ED}.media.getAssets().every(a => a.duration > 0 || a.type === 'image')`, { label: "assets imported", timeout: 120000 });
 	await sleep(800);
-	if (!keepPlaced) await clearTimeline(p);
+	if (!keepPlaced) {
+		// 1.0.74: the import places its clips a moment after the assets are in (it reads the file first): wait until the
+		// timeline stops changing (≤ 4 s), so the clearing is not run before the placement and the clip left behind
+		let last = -1;
+		for (let i = 0, same = 0; i < 16 && same < 2; i++) {
+			const n = await p.eval(elementCount);
+			same = n === last && n > 0 ? same + 1 : 0;
+			last = n;
+			await sleep(250);
+		}
+		await clearTimeline(p);
+	}
 }
 
 export async function clearTimeline(p) {
@@ -211,6 +232,15 @@ export async function openPlace(p, key, section) {
 	}
 	const shown = sub ?? tab;
 	if (section && section !== "-") {
+		// the AI hub (wave 2): a tool takes the whole panel and its shelf (the nav items) comes back by «All AI tools»
+		const openNow = await p.eval(`document.querySelector('[data-materials="${shown}"]')?.getAttribute('data-materials-section') ?? ''`);
+		if (openNow && openNow !== section) {
+			const back = await at(`[data-materials="${shown}"] [data-hub-back]`);
+			if (back) {
+				await p.mouse(back.x, back.y);
+				await sleep(500);
+			}
+		}
 		const it = await at(`[data-materials="${shown}"] [data-nav-item="${section}"]`);
 		if (it) await p.mouse(it.x, it.y);
 		await sleep(700);
@@ -278,16 +308,16 @@ export async function key(p, letter) {
 }
 
 /**
- * A tool's section in the selected clip's inspector (Mask, Face swap, Clean up…), opened the way a person does: real
- * clicks. Tabs by sphere since 14.11 (properties/layout-places.ts): a section is drawn only in its own tab, so the tabs
- * are clicked until it shows; then its folded row is opened. The one-list inspector of 12.11 (a folded «Tools» part)
- * still works for old bundles. `sectionId` matches the plain id and a registered twin («audio.cleanup@basic»).
+ * A tool's section in the selected clip's inspector (Mask, Retouch, Clean up…), opened the way a person does: real
+ * clicks. Five tabs (properties/layout-places.ts: the element, Audio, Speed, Color, Effects — no «AI» / «Tools» since
+ * 27.11, its tools are rows of Effects): a section is drawn only in its own tab, so the tabs are clicked until it
+ * shows; then its folded row is opened. `sectionId` matches the plain id and a registered twin («audio.cleanup@basic»).
  * True when the section is in the clip's inspector and open.
  */
 export async function openInspectorTool(p, sectionId) {
 	const sel = `[data-inspector-section="${sectionId}"], [data-inspector-section^="${sectionId}@"]`;
 	const here = () => p.eval(`!!document.querySelector('${sel}')`);
-	// tabs by sphere (14.11): the old «Tools» toggle is gone, the section lies in one of the named tabs
+	// the section lies in one of the named tabs
 	if (!(await here())) {
 		const tabs = await p.eval(`[...document.querySelectorAll('[data-inspector-tab-button]')].map((e) => e.getAttribute('data-inspector-tab-button'))`);
 		for (const t of tabs) {
@@ -297,12 +327,6 @@ export async function openInspectorTool(p, sectionId) {
 			await p.waitFor(`!!document.querySelector('${sel}')`, { timeout: 1200, label: `${sectionId} in tab ${t}` }).catch(() => {});
 			if (await here()) break;
 		}
-	}
-	const open = () => p.eval(`document.querySelector('[data-inspector-block="insp.tools"]')?.getAttribute('data-open') ?? null`);
-	if ((await open()) === "false") {
-		const t = await boxOf(p, '[data-inspector-block-toggle="insp.tools"]');
-		if (t) await p.mouse(t.x, t.y);
-		await p.waitFor(`document.querySelector('[data-inspector-block="insp.tools"]')?.getAttribute('data-open') === 'true'`, { timeout: 4000, label: "Tools open" }).catch(() => {});
 	}
 	const head = await p.eval(`(() => { const s = document.querySelector('${sel}'); if (!s) return null; const g = s.querySelector('[data-inspector-group]'); if (!g || g.querySelector('[data-inspector-group-body]')) return 'open'; const b = g.querySelector('button'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
 	if (!head) return false;

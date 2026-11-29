@@ -3,15 +3,17 @@
 import { useEffect } from "react";
 import { keyframesInScope, type KeyframeScope } from "@/actions/keyframe-scope";
 import type { SelectedKeyframeRef } from "@/animation/types";
-import { ContextMenuItem, ContextMenuShortcut } from "@/components/ui/context-menu";
+import { ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut } from "@/components/ui/context-menu";
 import { useEditor } from "@/editor/use-editor";
+import { KeyframeInterpolationItems } from "@/timeline/keyframes/ease-menu";
 
 const sameKey = (a: SelectedKeyframeRef, b: SelectedKeyframeRef) =>
 	a.elementId === b.elementId && a.propertyPath === b.propertyPath && a.keyframeId === b.keyframeId;
 
 /**
- * Right-click on a ◆ on the timeline: delete it (or the selection it belongs to), every key of its parameter, or every
- * key of its clip — one ⌘Z each. The right-clicked ◆ gets selected unless it already is, like a right-clicked clip.
+ * Right-click on a ◆ on the timeline: its interpolation (Linear … Bezier, keyframes/ease-menu), then delete it (or the
+ * selection it belongs to), every key of its parameter, or every key of its clip — one ⌘Z each. The right-clicked ◆
+ * gets selected unless it already is, like a right-clicked clip.
  */
 export function KeyframeContextMenuItems({ refs }: { refs: SelectedKeyframeRef[] }) {
 	const editor = useEditor();
@@ -36,8 +38,12 @@ export function KeyframeContextMenuItems({ refs }: { refs: SelectedKeyframeRef[]
 		editor.selection.clearKeyframeSelection();
 	};
 
+	const selectedNow = editor.selection.getSelectedKeyframes();
+	const targets = refs.some((ref) => selectedNow.some((key) => sameKey(key, ref))) ? selectedNow : refs;
 	return (
 		<>
+			<KeyframeInterpolationItems refs={targets} />
+			<ContextMenuSeparator />
 			<ContextMenuItem onClick={() => remove("keys")}>
 				Delete
 				<ContextMenuShortcut>⌫</ContextMenuShortcut>

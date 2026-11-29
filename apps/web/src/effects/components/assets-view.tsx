@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { topicSearchWords } from "@/components/editor/panels/assets/topics";
 import { toast } from "sonner";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
@@ -23,9 +24,8 @@ import type { NeuralEffect } from "@/neural/catalog";
 import { AI_CATEGORY, AiEffectTile } from "@/neural/components/ai-tiles";
 import { EFFECT_SETS, type EffectSet } from "@/effects/sets/catalog";
 import { SetTile } from "@/effects/sets/set-tile";
-import { MOGRAPH_BY_KIND } from "@/montage/mograph";
-import { ThemeChips } from "@/montage/components/mograph-browser";
-import { previewPhotoFor, type Theme, themesOf } from "@/effects/themes";
+import { MOGRAPH_BY_KIND, themeName } from "@/montage/mograph";
+import { previewPhotoFor, type Theme, THEMES, themesOf } from "@/effects/themes";
 
 /** Effects → Sets: shaders and a graphic over the clip in one tile (VHS, camcorder REC, film, TV, glitch, dreams). */
 const SETS_CATEGORY = "Sets";
@@ -82,7 +82,6 @@ const itemThemes = (i: Item): Theme[] =>
 
 export function EffectsView() {
 	const t = useT();
-	const [theme, setTheme] = useState<Theme | null>(null);
 	const effects = useMemo(() => effectsRegistry.getAll().filter((effect) => !effect.hidden), []);
 	// On-device video AI (Remove Background, Enhance, Denoise, Upscale) and the shader effects; CATEGORY_ORDER sorts them.
 	const items = useMemo<Item[]>(
@@ -95,21 +94,30 @@ export function EffectsView() {
 		[effects],
 	);
 	const themes = useMemo(() => new Map(items.map((i) => [itemKey(i), itemThemes(i)])), [items]);
-	const shown = useMemo(() => (theme ? items.filter((i) => themes.get(itemKey(i))?.includes(theme)) : items), [items, theme, themes]);
-	const photoOf = (i: Item) => previewPhotoFor(themes.get(itemKey(i)) ?? [], theme);
+	const themesOfItem = (i: Item) => themes.get(itemKey(i)) ?? [];
+	// each tile over the photo of its own topic — the one whose heading it stands under
+	const photoOf = (i: Item) => previewPhotoFor(themesOfItem(i), null);
 	return (
 		<PanelView title="Effects">
-			<ThemeChips theme={theme} onTheme={setTheme} />
+			{/*
+			    are headings inside the list — «Music» and its effects, below it «Fitness» and its effects */}
 			<FxBrowser
 				groupLabel="Video effects"
-				items={shown}
+				items={items}
 				getKey={itemKey}
 				getName={(i) => t(i.kind === "set" ? i.set.name : i.effect.name)}
 				getCategory={(i) => (i.kind === "set" ? SETS_CATEGORY : i.kind === "ai" ? AI_CATEGORY : (i.effect.category ?? "Style"))}
-				// the search finds a tile by its English and its Russian name, whatever the interface language
-				getKeywords={(i) => (i.kind === "set" ? [i.set.name, ru(i.set.name), ...setKeywords(i.set)] : [i.effect.name, ru(i.effect.name), ...(i.effect.keywords ?? [])])}
+				// the search finds a tile by its English and its Russian name, whatever the interface language — and by any
+				// of its topics («fitness» finds what suits fitness, wherever it stands)
+				getKeywords={(i) => [
+					...(i.kind === "set" ? [i.set.name, ru(i.set.name), ...setKeywords(i.set)] : [i.effect.name, ru(i.effect.name), ...(i.effect.keywords ?? [])]),
+					...topicSearchWords(themesOfItem(i), (topic) => themeName(topic as Theme), ru),
+				]}
 				categoryOrder={CATEGORY_ORDER}
-				placeholder={`Search ${shown.length} effects`}
+				getTopic={(i) => themesOfItem(i)[0]}
+				topicOrder={THEMES}
+				topicLabel={(topic) => themeName(topic as Theme)}
+				placeholder={`Search ${items.length} effects`}
 				renderTile={(i) =>
 					i.kind === "set" ? (
 						<SetTile set={i.set} photo={photoOf(i)} />

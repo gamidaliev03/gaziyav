@@ -4,7 +4,11 @@
 import { EditorCore } from "@/core";
 import { renderStillFrame } from "@/export/still-frame";
 import { captionFor, isVertical, PLATFORM_LABEL, parseHashtags, type Platform, type PostText, textIssues, youtubeTitle } from "@/share/caption";
-import { mainVideoIds, needsLateKey, startPost, tiktokOptions, timelineSeconds, useShare } from "@/share/client";
+import { mainVideoIds, needsLateKey, smmTargets, startPost, tiktokOptions, timelineSeconds, useShare } from "@/share/client";
+import { DELIVERY, renderSpec, specLine } from "@/platforms/delivery";
+import { type PlatformId, platformSpec } from "@/platforms/table";
+import { postedDescription, tableIdOf } from "@/share/smm/rules";
+import type { SmmPlan } from "@/share/smm/types";
 import type { LateAccount, TikTokChoice } from "@/share/late";
 import type { Post } from "@/share/types";
 import { TICKS_PER_SECOND } from "@/wasm";
@@ -81,10 +85,11 @@ export async function postTool(args: Args): Promise<string> {
 	}
 	const platforms = [...new Set(targets.map((a) => a.platform))];
 	const text: PostText = { title: String(args.title ?? "").trim(), description: String(args.description ?? "").trim(), hashtags: String(args.hashtags ?? "").trim() };
-	if (!text.description && !text.title) throw new Error("Give at least a description (and a title for YouTube) and hashtags: the post goes out with exactly this text.");
+	const optimizeOn = args.optimize === true;
+	if (!optimizeOn && !text.description && !text.title) throw new Error("Give at least a description (and a title for YouTube) and hashtags — or optimize:true: the post goes out with exactly this text.");
 	const seconds = timelineSeconds(editor);
 	if (seconds <= 0) throw new Error("The timeline is empty: there is nothing to post.");
-	const issues = textIssues(platforms, text, seconds);
+	const issues = textIssues(platforms, optimizeOn ? { title: "", description: "", hashtags: "" } : text, seconds);
 	const blocking = issues.filter((i) => i.blocking);
 	const say = (i: (typeof issues)[number]) => i.message.replace(/\{(\w+)\}/g, (all, k: string) => String(i.vars[k] ?? all));
 	if (blocking.length) throw new Error(`Fix first (nothing was posted): ${blocking.map(say).join(" ")}`);
@@ -93,15 +98,48 @@ export async function postTool(args: Args): Promise<string> {
 	if (vertical && args.vertical !== true) throw new Error(`The project is ${size.width}×${size.height}, not 9:16: Shorts, Reels and TikTok take vertical video. Call again with vertical:true (a 9:16 copy is posted, the project stays as it is), or make it vertical first (edit make_vertical).`);
 	if (vertical && !mainVideoIds(editor).length) throw new Error("vertical:true needs video clips on the main track (the reframe follows the person in them).");
 	const privacy = args.privacy === "private" || args.privacy === "unlisted" ? args.privacy : "public";
-	const when = at(args.at);
+	// «Оптимизировать (Claude)»: each platform's own post (the same plan the Post sheet shows and the user can edit)
+	let plan: SmmPlan | null = null;
+	const smmLines: string[] = [];
+	if (optimizeOn) {
+		const ids = [...new Set(targets.map((a) => tableIdOf(a.platform, !vertical || args.vertical === true, seconds)))];
+		plan = await freshPlan(editor, ids, seconds);
+		if (/^\d+(\.\d+)?$/.test(String(args.cover ?? ""))) plan = { ...plan, entries: plan.entries.map((e) => ({ ...e, cover: Number(args.cover) })) };
+		for (const x of smmTargets(editor, targets, plan.entries, args.vertical === true)) {
+			if (x.spec.blocked) throw new Error(`Fix first (nothing was posted): ${say({ message: x.spec.blocked.text, vars: x.spec.blocked.vars ?? {} } as never)}`);
+			const e = x.entry;
+			if (!e) continue;
+			const d = DELIVERY[x.id];
+			smmLines.push(
+				`→ ${platformSpec(x.id)?.label} (${x.account.name})${e.title ? ` title «${e.title}»` : ""} · text «${postedDescription(e, seconds).slice(0, 140)}» · ${e.hashtags.join(" ")}${e.tags.length ? ` · tags ${e.tags.join(", ")}` : ""} · language ${e.language}${e.category ? ` · category ${e.category}` : ""} · cover ${e.cover === null ? "the platform's" : `${e.cover} s`} · AI label ${e.ai ? (d.aiField ? `on (${d.aiField})` : "on — set by hand") : "off"} · file ${specLine(x.spec, size)}`,
+			);
+		}
+	}
+	let when: number | null;
+	if (args.at === "best") {
+		const { smmTiming } = await import("@/share/smm/client");
+		const timing = await smmTiming(targets.map((a) => ({ id: a.id, platform: a.platform })));
+		const best = timing.filter((x) => x.at !== null).sort((a, b) => (a.at as number) - (b.at as number))[0];
+		if (!best || best.at === null) {
+			const why = timing.map((x) => `${PLATFORM_LABEL[x.platform]}: ${x.at === null ? (x.why === "addon" ? "Late's analytics is not on for the user's plan" : x.why === "few" ? "too few past posts" : "Late gave no numbers") : "ok"}`).join("; ");
+			throw new Error(`No numbers for the best hour (${why || "no accounts"}): nothing was posted. Give at as an ISO time, or leave it out to post now.`);
+		}
+		when = best.at;
+		smmLines.push(`best hour: ${new Date(best.at).toISOString()} — from ${best.posts} of the account's own posts (Late's analytics, ${PLATFORM_LABEL[best.platform]})`);
+	} else when = at(args.at);
 	const tiktok = targets.find((a) => a.platform === "tiktok");
 	const tiktokPick = tiktok ? await tiktokChoice(tiktok, privacy) : undefined;
 	const tags = parseHashtags(text.hashtags);
 	const caption = captionFor(text);
 	const summary = [
 		`${Math.round(seconds * 10) / 10} s ${vertical ? "9:16 copy" : `${size.width}×${size.height}`} of «${project.metadata.name}»`,
-		...targets.map((a) => `→ ${PLATFORM_LABEL[a.platform]} (${a.name})${a.platform === "youtube" ? ` title «${youtubeTitle(text, project.metadata.name)}»` : ""}${a.platform === "tiktok" && tiktokPick ? ` who can watch: ${tiktokPick.privacyLevel}` : ""}`),
-		`text (${caption.length} chars): «${caption.slice(0, 160)}${caption.length > 160 ? "…" : ""}»${tags.length ? ` · ${tags.length} hashtags` : ""}`,
+		...(plan
+			? smmLines
+			: [
+					...targets.map((a) => `→ ${PLATFORM_LABEL[a.platform]} (${a.name})${a.platform === "youtube" ? ` title «${youtubeTitle(text, project.metadata.name)}»` : ""}${a.platform === "tiktok" && tiktokPick ? ` who can watch: ${tiktokPick.privacyLevel}` : ""}`),
+					`text (${caption.length} chars): «${caption.slice(0, 160)}${caption.length > 160 ? "…" : ""}»${tags.length ? ` · ${tags.length} hashtags` : ""}`,
+				]),
+		...(plan && tiktokPick ? [`TikTok who can watch: ${tiktokPick.privacyLevel}`] : []),
 		`privacy ${privacy} · ${when ? `scheduled ${new Date(when).toISOString()}` : "now"}${args.cover !== undefined ? ` · cover from ${String(args.cover)}` : ""}`,
 		...issues.filter((i) => !i.blocking).map((i) => `note: ${say(i)}`),
 		...(stale.length ? [`skipped (reconnect in Settings → Share): ${stale.map((a) => a.name).join(", ")}`] : []),
@@ -109,8 +147,8 @@ export async function postTool(args: Args): Promise<string> {
 	if (args.confirm !== true) {
 		return `Ready to post — nothing is posted yet:\n${summary.join("\n")}\nShow this to the user and ask once («Post it?»). After their yes call post again with the same arguments and confirm:true.`;
 	}
-	const cover = await coverImage(args.cover);
-	const made = await startPost(editor, { platforms, targets, tiktok: tiktokPick, text, privacy, at: when, vertical, ...(cover ? { cover } : {}) });
+	const cover = plan ? null : await coverImage(args.cover);
+	const made = await startPost(editor, { platforms, targets, tiktok: tiktokPick, text, privacy, at: when, vertical, ...(cover ? { cover } : {}), ...(plan ? { smm: { entries: plan.entries } } : {}) });
 	const ids = new Set(made.map((p) => p.id));
 	// The rows are followed until each one is out (or failed), at most a few minutes: what is still processing then is
 	// said, and post {check:true} reads it later (the posts go on in Gaziyav either way).
@@ -130,4 +168,33 @@ export async function postTool(args: Args): Promise<string> {
 	const failed = rows.filter((p) => p.state === "failed");
 	const head = failed.length ? `${rows.length - failed.length} of ${rows.length} went out` : open.length ? "Handed over; the platforms are still processing" : when ? "Scheduled" : "Posted";
 	return `${head}:\n${rows.map((p) => `- ${row(p)}`).join("\n")}${failed.length ? "\nFix what the failure says, then post again (only the failed platforms), or the user presses Retry in Gaziyav's header." : ""}${open.length ? "\npost {check:true} in a few minutes gives the links." : ""}`;
+}
+
+/** This project's SMM plan for these platforms: the kept one when it fits the cut (the user may have edited it), else Claude makes it. */
+async function freshPlan(editor: EditorCore, ids: PlatformId[], seconds: number): Promise<SmmPlan> {
+	const { optimize, useSmm } = await import("@/share/smm/client");
+	const kept = useSmm.getState().plans[editor.project.getActive().metadata.id];
+	if (kept && Math.abs(kept.seconds - seconds) < 0.05 && ids.every((id) => kept.entries.some((e) => e.platform === id))) return kept;
+	return optimize(editor, ids);
+}
+
+/** export {optimize:true, platforms}: one file per distinct platform file, its texts and cover beside it. */
+export async function smmExportTool(args: Args): Promise<string> {
+	const editor = ed();
+	if (!editor.project.getActiveOrNull()) throw new Error("No project is open.");
+	const asked = (Array.isArray(args.platforms) ? args.platforms : args.platform ? [args.platform] : []).map(String);
+	const ids = [...new Set(asked.map((x) => platformSpec(x)?.id).filter((x): x is PlatformId => !!x))];
+	if (!ids.length) throw new Error("platforms: give where it goes — tiktok, reels, shorts, youtube, feed, vk, telegram, dzen, rutube.");
+	const seconds = timelineSeconds(editor);
+	if (seconds <= 0) throw new Error("The timeline is empty: there is nothing to export.");
+	const project = editor.project.getActive();
+	const facts = { canvas: project.settings.canvasSize, fps: project.settings.fps.numerator / project.settings.fps.denominator, seconds };
+	const specs = ids.map((id) => renderSpec(id, facts));
+	const skipped = specs.filter((x) => x.blocked).map((x) => x.blocked?.text.replace(/\{(\w+)\}/g, (all, k: string) => String(x.blocked?.vars?.[k] ?? all)));
+	const plan = await freshPlan(editor, ids, seconds);
+	const { exportForPlatforms } = await import("@/share/smm/client");
+	const out = await exportForPlatforms(editor, plan, ids, { signal: new AbortController().signal, ...(typeof args.folder === "string" && args.folder ? { folder: args.folder } : {}) });
+	const lines = out.map((o) => `- ${o.path} — ${o.platforms.map((id) => platformSpec(id)?.label).join(", ")} · ${specLine(specs.find((x) => x.platform === o.platforms[0]) ?? specs[0], facts.canvas)}`);
+	const texts = plan.entries.filter((e) => ids.includes(e.platform)).map((e) => `- ${platformSpec(e.platform)?.label}: ${e.title ? `«${e.title}» · ` : ""}${e.hashtags.join(" ")} · AI label ${e.ai ? (DELIVERY[e.platform].aiField ? "on" : "on — set it by hand when uploading") : "off"}`);
+	return [`Exported ${out.length} file${out.length > 1 ? "s" : ""} (each with its .txt texts and cover .jpg beside it):`, ...lines, "Posts:", ...texts, ...(skipped.length ? [`Not made: ${skipped.join(" ")}`] : [])].join("\n");
 }

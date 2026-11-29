@@ -15,7 +15,7 @@
 | **Speed** | Speed, speed curve, freeze, reverse ([Speed](speed.md)). |
 | **Color** | The filter on the clip, the colour correction, auto colour, colour match ([Colour](colour.md)). |
 | **Effects** | The effects on the clip, its animation, masks, remove background, chroma key, tracking and follow. |
-| **AI** | Lipsync, face swap, upscale, enhance, reduce noise, remove objects, retouch, stabilise, deflicker, make vertical; a voice for a title. |
+| **AI** | Lipsync, upscale, enhance, reduce noise, remove objects, retouch, stabilise, deflicker, make vertical; a voice for a title. |
 
 **How.**
 - In each tab one section is open (Transform, the volume, the speed, the colour correction, the effects); the others are one-line rows. Click a row to open it; it stays open.

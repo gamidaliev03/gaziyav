@@ -1,64 +1,32 @@
-// After the project's frame rate or resolution goes above the clips', offer to fill the gap with AI:
-// optical flow for more frames, Enhance + Upscale for more pixels. One toast, Accept or ignore.
-import { toast } from "sonner";
+// When the project's frame rate or frame size goes above the clips', Project settings offers to fill the gap — no
+// longer a toast that fires by itself (12 s, English only, gone before it was read), but quiet rows that stay while the
+// gap is there and start nothing until pressed (neural/components/quality-offer.tsx, WISHES 98):
+//   «N clips are smaller than the frame — Improve» opens Picture quality for those clips;
+//   «N clips are below 60 fps — Smooth frames» turns on optical flow for them (smoothClips below).
 import { EditorCore } from "@/core";
 import { renderSmooth } from "@/motion/client";
-import { applyToClip } from "@/neural/apply";
 import type { RetimeConfig, VideoElement } from "@/timeline";
 
-function videoClips() {
+/** Kept for the settings view's old call: the frame-rate row replaces the toast. Does nothing. */
+export function offerSmoothForFps(_fps: number) {}
+
+/** Kept for the settings view's old call: the resolution row replaces the toast. Does nothing. */
+export function offerEnhanceForSize(_size: { width: number; height: number }) {}
+
+/**
+ * Smooth frames (optical flow) for these clips at the project's `fps`: each clip's speed settings get smooth + the frame
+ * boost (one undo step per clip, as the Speed tab does), then the in-between frames are made on this Mac.
+ */
+export async function smoothClips(clips: ReadonlyArray<{ trackId: string; elementId: string; fps: number }>, fps: number) {
 	const editor = EditorCore.getInstance();
-	const tracks = editor.scenes.getActiveScene().tracks;
-	const all = [tracks.main, ...tracks.overlay];
-	const assets = editor.media.getAssets();
-	return all.flatMap((track) =>
-		track.elements
-			.filter((e): e is VideoElement => e.type === "video")
-			.map((element) => ({ trackId: track.id, element, asset: assets.find((a) => a.id === element.mediaId) })),
-	);
-}
-
-export function offerSmoothForFps(fps: number) {
-	const slow = videoClips().filter(({ asset }) => asset?.fps && asset.fps > 0 && asset.fps < fps - 0.5);
-	if (!slow.length) return;
-	const src = Math.round(Math.min(...slow.map(({ asset }) => asset!.fps!)));
-	toast(`Your clips are ${src} fps`, {
-		description: `Make the motion smooth at ${Math.round(fps)} fps with optical flow?`,
-		duration: 12000,
-		action: {
-			label: "Smooth",
-			onClick: async () => {
-				const editor = EditorCore.getInstance();
-				for (const { trackId, element, asset } of slow) {
-					const retime: RetimeConfig = {
-						...(element.retime ?? { rate: 1, maintainPitch: true }),
-						smooth: true,
-						fpsBoost: fps / asset!.fps!,
-					};
-					editor.timeline.updateElementRetime({ trackId, elementId: element.id, retime });
-				}
-				for (const { element } of slow) await renderSmooth(element.id);
-			},
-		},
-	});
-}
-
-export function offerEnhanceForSize(size: { width: number; height: number }) {
-	const short = Math.min(size.width, size.height);
-	const small = videoClips().filter(({ asset }) => asset?.width && asset.height && Math.min(asset.width, asset.height) * 1.15 < short);
-	if (!small.length) return;
-	const src = Math.min(...small.map(({ asset }) => Math.min(asset!.width!, asset!.height!)));
-	toast(`Your clips are ${src}p`, {
-		description: `Sharpen them up to ${short}p with Upscale?`,
-		duration: 12000,
-		action: {
-			label: "Upscale",
-			onClick: () => {
-				for (const { trackId, element, asset } of small) {
-					const ratio = short / Math.min(asset!.width!, asset!.height!);
-					applyToClip(trackId, element.id, "upscale", { scale: ratio > 2.2 ? "4" : "2" });
-				}
-			},
-		},
-	});
+	const done: string[] = [];
+	for (const clip of clips) {
+		const [found] = editor.timeline.getElementsWithTracks({ elements: [{ trackId: clip.trackId, elementId: clip.elementId }] });
+		const element = found?.element as VideoElement | undefined;
+		if (element?.type !== "video" || !(clip.fps > 0)) continue;
+		const retime: RetimeConfig = { ...(element.retime ?? { rate: 1, maintainPitch: true }), smooth: true, fpsBoost: fps / clip.fps };
+		editor.timeline.updateElementRetime({ trackId: clip.trackId, elementId: clip.elementId, retime });
+		done.push(clip.elementId);
+	}
+	for (const id of done) await renderSmooth(id);
 }

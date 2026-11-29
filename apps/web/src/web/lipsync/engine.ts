@@ -3,7 +3,7 @@
 // same stages and JobState the app's client already follows. Money: every provider request id is parked (park.ts)
 // before the page waits on it; after a reload GET jobs/<id> COLLECTS the parked request instead of submitting again,
 // and a new run of the same thing follows a request that was paid but not delivered. Other browser modules run their
-// own kinds of jobs on the same machinery (register: web/voice, web/faceswap) — one job list, one GET jobs/<id>.
+// own kinds of jobs on the same machinery (register: web/voice) — one job list, one GET jobs/<id>.
 import { falModel, type FalModel } from "@/fal/models";
 import { referenceFor } from "@/fal/reference";
 import { lipsyncInput, qwenCloneInput, qwenSpeechInput } from "@/fal/wire";
@@ -171,16 +171,16 @@ export function createEngine(d: EngineDeps) {
 			} catch (error) {
 				if ((error as Error)?.name === "AbortError") throw error;
 				if (error instanceof WebLipError && error.key === "web.network" && ++misses <= 40) {
-					patchStage(rec, stage, { detail: "waiting for fal.ai (the connection dropped; the job keeps running there)" });
+					patchStage(rec, stage, { detail: "waiting for the AI service (the connection dropped; the job keeps running there)" });
 					await sleep(pollMs * 3, signal);
 					continue;
 				}
 				throw new WebLipError(error instanceof WebLipError ? error.key : "web.network", "", true);
 			}
-			if (s.state === "queued") patchStage(rec, stage, { detail: s.position ? `waiting in the fal.ai queue · ${s.position} ahead` : "waiting in the fal.ai queue" });
+			if (s.state === "queued") patchStage(rec, stage, { detail: s.position ? `waiting in the AI service queue · ${s.position} ahead` : "waiting in the AI service queue" });
 			else if (s.state === "working") {
 				working ||= now();
-				patchStage(rec, stage, { detail: "working on fal.ai", progress: Math.min(0.95, 1 - Math.exp((-1.6 * (now() - working)) / (Math.max(5, expectSeconds) * 1000))) });
+				patchStage(rec, stage, { detail: "working on the AI service", progress: Math.min(0.95, 1 - Math.exp((-1.6 * (now() - working)) / (Math.max(5, expectSeconds) * 1000))) });
 			} else if (s.state === "done") break;
 			else {
 				// the provider failed or stopped it: not billed, nothing to come back to — a Retry is a new request
@@ -246,7 +246,7 @@ export function createEngine(d: EngineDeps) {
 	// ── the voice: a clone from the clip's own sound, then the words ──
 	const voiceStages = () => [
 		{ id: "sample" as const, title: "Cloning the voice", timeout: 900 },
-		{ id: "speech" as const, title: "Voicing on fal.ai", timeout: 900 },
+		{ id: "speech" as const, title: "Voicing on the AI service", timeout: 900 },
 		{ id: "words" as const, title: "Timing the words", timeout: 600 },
 	];
 
@@ -346,7 +346,7 @@ export function createEngine(d: EngineDeps) {
 			if (rec.input.maxUsd != null && usd > Number(rec.input.maxUsd) + 1e-9) throw new WebLipError("web.over_limit");
 			patchStage(rec, "prepare", { detail: "preparing the piece in this browser" });
 			const piece = await d.media.prepareSpan(video.blob, Number(rec.input.start), length, (p) => patchStage(rec, "prepare", { progress: Math.min(0.9, p * 0.9) }));
-			patchStage(rec, "prepare", { detail: "sending the piece to fal.ai" });
+			patchStage(rec, "prepare", { detail: "sending the piece to the AI service" });
 			const videoUrl = await d.provider.upload(piece.file, `gz_${uid().slice(0, 8)}.mp4`, signal);
 			const audioUrl = await d.provider.upload(audio.blob, `gz_${uid().slice(0, 8)}${extOf(audio.name, audio.type)}`, signal);
 			return { videoUrl, audioUrl, speech, length, usd, bytes: piece.file.size };
@@ -464,7 +464,7 @@ export function createEngine(d: EngineDeps) {
 				"lipsync",
 				[
 					{ id: "prepare", title: "Preparing the video", timeout: 1800 },
-					{ id: "lipsync", title: `Lipsync on fal.ai · ${model.title}`, timeout: 3600 },
+					{ id: "lipsync", title: `Lipsync on the AI service · ${model.title}`, timeout: 3600 },
 				],
 				runKey,
 				{ model: model.id, videoId: body.video.fileId, audioId: body.audioFileId, start: body.video.start, length, ...(body.maxUsd != null ? { maxUsd: body.maxUsd } : {}) },

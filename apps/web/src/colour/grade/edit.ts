@@ -1,0 +1,249 @@
+// Editing the grade of the target (the selected clip or adjustment layer): its grade nodes, added, removed, moved,
+// bypassed, and their settings — live while a control is dragged (no history), then one ⌘Z step per change, through
+// the same TracksSnapshotCommand the Color section uses.
+import { TracksSnapshotCommand } from "@/commands/timeline";
+import { EditorCore } from "@/core";
+import { buildDefaultEffectInstance } from "@/effects";
+import type { ColorEdit } from "@/effects/components/color-controls";
+import { commitFrom, previewParams, type Target, targetParams, tracksNow, withParams } from "@/effects/components/adjustment-view";
+import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { GRADE_EFFECT_TYPE, resetGrade } from "@/effects/definitions/studio/grade";
+import type { Effect } from "@/effects/types";
+import type { ParamValues } from "@/params";
+import type { SceneTracks, TimelineElement } from "@/timeline";
+import { isVisualElement } from "@/timeline/element-utils";
+import { generateUUID } from "@/utils/id";
+
+export type { Target as GradeTarget } from "@/effects/components/adjustment-view";
+
+export const MAX_NODES = 16;
+
+const isNode = (e: Effect) => e.type === GRADE_EFFECT_TYPE;
+
+/** The effects list that holds the target's nodes (a clip's own effects; a layer's `effects`). */
+function effectsOf(element: TimelineElement): Effect[] {
+	return ("effects" in element ? element.effects : undefined) ?? [];
+}
+
+/** The element as it is in these tracks now (the target is a snapshot from the selection). */
+export function findElement(tracks: SceneTracks | null, target: Target): TimelineElement | null {
+	if (!tracks) return null;
+	for (const track of [tracks.main, ...tracks.overlay] as Array<{ id: string; elements: TimelineElement[] }>) {
+		if (track.id !== target.trackId) continue;
+		return track.elements.find((e) => e.id === target.element.id) ?? null;
+	}
+	return null;
+}
+
+/** The target's grade nodes in render order. */
+export function gradeNodes(target: Target, tracks: SceneTracks | null = tracksNow()): Effect[] {
+	const element = findElement(tracks, target) ?? target.element;
+	return effectsOf(element).filter(isNode);
+}
+
+/** New tracks with the target's effects list replaced by `fn` of it. */
+export function withEffects(tracks: SceneTracks, target: Target, fn: (effects: Effect[]) => Effect[]): SceneTracks {
+	const patch = (element: TimelineElement): TimelineElement => {
+		if (element.id !== target.element.id) return element;
+		if (element.type !== "effect" && !isVisualElement(element)) return element;
+		return { ...element, effects: fn(effectsOf(element)) } as TimelineElement;
+	};
+	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
+		track.id === target.trackId ? ({ ...track, elements: track.elements.map(patch) } as T) : track;
+	return {
+		...tracks,
+		main: patchTrack(tracks.main),
+		overlay: tracks.overlay.map((t) => patchTrack(t as never)) as SceneTracks["overlay"],
+	};
+}
+
+/** The node list put back into the effects in the nodes' own slots (other effects keep their places). */
+export function replaceNodes(effects: Effect[], nodes: Effect[]): Effect[] {
+	const slots = effects.map((e, i) => (isNode(e) ? i : -1)).filter((i) => i >= 0);
+	const out = effects.filter((e, i) => !isNode(e) || slots.indexOf(i) < nodes.length);
+	// fill the kept slots in order, then add the rest at the end of the nodes
+	let k = 0;
+	const filled = out.map((e) => (isNode(e) ? nodes[k++] : e));
+	if (k < nodes.length) {
+		const lastNode = filled.map((e) => isNode(e)).lastIndexOf(true);
+		const colour = filled.findIndex((e) => e.type === COLOR_EFFECT_TYPE);
+		const at = lastNode >= 0 ? lastNode + 1 : colour >= 0 ? colour + 1 : filled.length;
+		filled.splice(at, 0, ...nodes.slice(k));
+	}
+	return filled;
+}
+
+function execute(before: SceneTracks, after: SceneTracks) {
+	if (before === after) return;
+	EditorCore.getInstance().command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+}
+
+/** Changes the target's node list as one ⌘Z step. */
+export function applyNodes(target: Target, fn: (nodes: Effect[]) => Effect[]) {
+	const before = tracksNow();
+	if (!before) return;
+	execute(before, withEffects(before, target, (effects) => replaceNodes(effects, fn(effects.filter(isNode)))));
+}
+
+export function newNode(params: ParamValues = {}): Effect {
+	const base = buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE });
+	return { ...base, id: generateUUID(), params: { ...base.params, ...params }, enabled: true };
+}
+
+/** Adds a node after `afterId` (or at the end); returns its id. */
+export function addNode(target: Target, afterId?: string | null): string | null {
+	if (gradeNodes(target).length >= MAX_NODES) return null;
+	const node = newNode();
+	applyNodes(target, (nodes) => {
+		const at = afterId ? nodes.findIndex((n) => n.id === afterId) : -1;
+		return at >= 0 ? [...nodes.slice(0, at + 1), node, ...nodes.slice(at + 1)] : [...nodes, node];
+	});
+	return node.id;
+}
+
+export function removeNode(target: Target, id: string) {
+	applyNodes(target, (nodes) => nodes.filter((n) => n.id !== id));
+}
+
+export function duplicateNode(target: Target, id: string): string | null {
+	const source = gradeNodes(target).find((n) => n.id === id);
+	if (!source || gradeNodes(target).length >= MAX_NODES) return null;
+	const copy: Effect = { ...source, id: generateUUID(), params: { ...source.params } };
+	applyNodes(target, (nodes) => {
+		const at = nodes.findIndex((n) => n.id === id);
+		return [...nodes.slice(0, at + 1), copy, ...nodes.slice(at + 1)];
+	});
+	return copy.id;
+}
+
+/** Moves a node to index `to` among the nodes. */
+export function moveNode(target: Target, id: string, to: number) {
+	applyNodes(target, (nodes) => {
+		const from = nodes.findIndex((n) => n.id === id);
+		if (from < 0) return nodes;
+		const next = nodes.filter((n) => n.id !== id);
+		next.splice(Math.max(0, Math.min(next.length, to)), 0, nodes[from]);
+		return next.every((n, i) => n === nodes[i]) ? nodes : next;
+	});
+}
+
+export function setNodeEnabled(target: Target, id: string, enabled: boolean) {
+	applyNodes(target, (nodes) => nodes.map((n) => (n.id === id ? { ...n, enabled } : n)));
+}
+
+export function resetNode(target: Target, id: string) {
+	applyNodes(target, (nodes) => nodes.map((n) => (n.id === id ? { ...n, params: resetGrade(n.params) } : n)));
+}
+
+/** New tracks with one node's params replaced. */
+export function withNodeParams(tracks: SceneTracks, target: Target, nodeId: string, params: ParamValues): SceneTracks {
+	return withEffects(tracks, target, (effects) => {
+		// the clip's first corrector node, shown before it exists (as in DaVinci every clip has one): the first change makes it
+		if (!effects.some((e) => e.id === nodeId) && pendingFirst.get(target.element.id) === nodeId) {
+			return replaceNodes(effects, [...effects.filter(isNode), { ...newNode(params), id: nodeId }]);
+		}
+		return effects.map((e) => (e.id === nodeId ? { ...e, params } : e));
+	});
+}
+
+/**
+ * The first corrector node of a target that has none yet: its id, kept for the target, so the wheels and curves can be
+ * shown and the first drag creates the node with it (one ⌘Z step: the snapshot before has no node).
+ */
+const pendingFirst = new Map<string, string>();
+export function firstNodeId(target: Target): string {
+	let id = pendingFirst.get(target.element.id);
+	if (!id) {
+		id = generateUUID();
+		pendingFirst.set(target.element.id, id);
+	}
+	return id;
+}
+
+/** The row the palettes show: «Clip adjust» when chosen, a node of the target, else its first node (made on the first change). */
+export function activeGradeRow(target: Target, row: string): string {
+	if (row === "colour") return "colour";
+	const nodes = gradeNodes(target);
+	if (nodes.some((n) => n.id === row)) return row;
+	return nodes[0]?.id ?? firstNodeId(target);
+}
+
+export function nodeParams(target: Target, nodeId: string): ParamValues | null {
+	const node = gradeNodes(target).find((n) => n.id === nodeId);
+	if (!node && pendingFirst.get(target.element.id) === nodeId) return { ...buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params };
+	if (!node) return null;
+	return { ...buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params, ...node.params };
+}
+
+/**
+ * The ColorEdit of one node, so every control speaks the Color section's contract: start (the tracks before) →
+ * preview (live, no history) → end (one ⌘Z step) — or apply (one step at once).
+ */
+export function nodeEdit(target: Target, nodeId: string, beforeRef: { current: SceneTracks | null }): ColorEdit {
+	const latest = () => nodeParams(target, nodeId) ?? {};
+	return {
+		start: () => {
+			beforeRef.current ??= tracksNow();
+		},
+		preview: (patch) => {
+			const tracks = tracksNow();
+			if (tracks) EditorCore.getInstance().timeline.updateTracks(withNodeParams(tracks, target, nodeId, { ...latest(), ...patch }));
+		},
+		end: () =>
+			queueMicrotask(() => {
+				commitFrom(beforeRef.current);
+				beforeRef.current = null;
+			}),
+		apply: (patch) => {
+			const before = tracksNow();
+			if (before) execute(before, withNodeParams(before, target, nodeId, { ...latest(), ...patch }));
+		},
+	};
+}
+
+/** The same contract for the target's Color effect («Clip adjust» / «Layer adjust»). */
+export function colourEdit(target: Target, beforeRef: { current: SceneTracks | null }): ColorEdit {
+	const latest = () => targetParams(refreshed(target));
+	return {
+		start: () => {
+			beforeRef.current ??= tracksNow();
+		},
+		preview: (patch) => previewParams(refreshed(target), { ...latest(), ...patch }),
+		end: () =>
+			queueMicrotask(() => {
+				commitFrom(beforeRef.current);
+				beforeRef.current = null;
+			}),
+		apply: (patch) => {
+			const before = tracksNow();
+			if (before) execute(before, withParams(before, refreshed(target), { ...latest(), ...patch }));
+		},
+	};
+}
+
+/** The target with its element (and its colour effect) as they are now. */
+export function refreshed(target: Target): Target {
+	const element = findElement(tracksNow(), target);
+	if (!element) return target;
+	if (target.kind === "layer") return { ...target, element: element as Target["element"] & { params: ParamValues } } as Target;
+	const effect = effectsOf(element).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null;
+	return { kind: "clip", trackId: target.trackId, element, effect };
+}
+
+/** Holds the picture without the target's whole grade (its Color effect and every node) — preview only. */
+export function holdOriginal(target: Target): () => void {
+	const editor = EditorCore.getInstance();
+	const saved = tracksNow();
+	if (!saved) return () => {};
+	const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
+	const t = refreshed(target);
+	let off = withEffects(saved, t, (effects) => effects.map((e) => (isNode(e) || e.type === COLOR_EFFECT_TYPE ? { ...e, enabled: false } : e)));
+	if (t.kind === "layer") off = withParams(off, t, { ...neutral, lutData: t.element.params.lutData ?? "", lutName: t.element.params.lutName ?? "" });
+	editor.timeline.updateTracks(off);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		editor.timeline.updateTracks(saved);
+	};
+}

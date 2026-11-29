@@ -1,4 +1,4 @@
-// Keys of the other AI APIs (kie.ai): encrypted with the Mac's Keychain (Electron safeStorage) exactly like the fal.ai
+// Keys of the AI APIs (WaveSpeed, kie.ai): encrypted with the Mac's Keychain (Electron safeStorage) exactly like the fal.ai
 // key in main.js, handed to the server as a message, never in its environment, never in a file in clear, never to the
 // page. The page only sets or clears a key through the `gz:` channels; the server asks for it with «provider-key-request».
 // Hooked up by one line in main.js, right after vpn.attachServer?.(server):
@@ -9,22 +9,18 @@ const { app, ipcMain, safeStorage } = require("electron");
 const sealed = require("./seal").make({ userData: () => app.getPath("userData"), test: false, safeStorage });
 
 // pexels / pixabay: free keys for stock video (B-roll for Claude's edits; Settings → AI), kept exactly like the others.
-const PROVIDERS = { kie: { file: "kie-key", name: "kie.ai" }, argo: { file: "argo-key", name: "ArgoLink" }, pexels: { file: "pexels-key", name: "Pexels" }, pixabay: { file: "pixabay-key", name: "Pixabay" } };
-// Settings → Services (21.11): the keys of the services each ability can use, kept exactly like the ones above.
+const PROVIDERS = { wavespeed: { file: "wavespeed-key", name: "WaveSpeed" }, kie: { file: "kie-key", name: "kie.ai" }, pexels: { file: "pexels-key", name: "Pexels" }, pixabay: { file: "pixabay-key", name: "Pixabay" } };
+// 22.11, the owner: the paid AI is WaveSpeed (voices, lipsync, text) and kie.ai (pictures, video) and nothing else;
+// fal.ai, ArgoLink, ElevenLabs, OpenAI, Google, Inworld, Cartesia, OpenRouter, Groq, Azure, Doubao and MiMo keys are no longer
+// taken. The search keys stay (not AI).
 Object.assign(PROVIDERS, {
-	elevenlabs: { file: "elevenlabs-key", name: "ElevenLabs", min: 8 },
-	inworld: { file: "inworld-key", name: "Inworld", min: 8 },
-	cartesia: { file: "cartesia-key", name: "Cartesia", min: 8 },
-	openai: { file: "openai-key", name: "OpenAI", min: 8 },
-	google: { file: "google-key", name: "Google", min: 8 },
-	openrouter: { file: "openrouter-key", name: "OpenRouter", min: 8 },
 	brave: { file: "brave-key", name: "Brave Search", min: 8 },
 	tavily: { file: "tavily-key", name: "Tavily", min: 8 },
-	groq: { file: "groq-key", name: "Groq", min: 8 },
-	azure: { file: "azure-key", name: "Microsoft Azure", min: 8 },
-	doubao: { file: "doubao-key", name: "Doubao", min: 8 },
-	mimo: { file: "mimo-key", name: "Xiaomi MiMo", min: 8 },
 	keenable: { file: "keenable-key", name: "Keenable", min: 8 },
+	// the own card (docs/OWN-GPU.md): the Vast.ai key that rents a GPU per session (instances + reading the balance)
+	vast: { file: "vast-key", name: "Vast.ai" },
+	// the own card's gated models (LTX-2.5, FLUX 3 Klein): the user's own Hugging Face read token, kept the same way
+	huggingface: { file: "hf-key", name: "Hugging Face", min: 8 },
 });
 
 let server = null;

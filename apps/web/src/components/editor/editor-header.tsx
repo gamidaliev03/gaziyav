@@ -16,6 +16,8 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { TrashProjectDialog } from "@/project/components/trash-project-dialog";
 import { useRouter } from "next/navigation";
+import { ChatButton } from "./chat-column";
+import { DisplaysButton } from "@/displays/menu";
 import { ExportButton } from "./export-button";
 import { toast } from "sonner";
 import { useEditor } from "@/editor/use-editor";
@@ -86,7 +88,8 @@ export function EditorHeader() {
 				// After the panel switcher has drawn its outline on the header: the move then blurs it, which clears it.
 				queueMicrotask(() => headerControls(header)[0]?.focus());
 			}}
-			className="studio-titlebar pc-header relative flex h-9 items-center justify-between gap-3 pr-3 pl-2"
+			// the chat button is the row's last: 4 px from the right as from the top (the header button rule)
+			className="studio-titlebar pc-header relative flex h-9 items-center justify-between gap-3 pr-3 pl-2 has-[[data-chat-toggle]]:pr-1"
 		>
 			{/*
 			    saved), the project name centred, then one activity icon · search · Export (Share in its ▾). Undo and Redo
@@ -115,6 +118,9 @@ export function EditorHeader() {
 					<ExportButton />
 					<ShareButton />
 				</span>
+				{/* the second display's mode (src/displays): only while one is connected */}
+				<DisplaysButton />
+				<ChatButton />
 			</nav>
 			<ProjectDialogs />
 			<ToolSearch />
@@ -407,7 +413,7 @@ function ProjectDialogs() {
 			<Dialog open={dialog === "settings"} onOpenChange={(open) => setDialog(open ? "settings" : null)}>
 				{/* Pinned at the top (not centred): its tabs are of different heights, and a centred dialog jumped 53 px on
 				    every tab switch. The header and the tabs stay put; only the bottom edge follows the content. */}
-				<DialogContent className="top-[12vh] flex max-h-[80vh] max-w-md translate-y-0 flex-col overflow-hidden p-0 [&>button:last-child]:top-3.5 [&>button:last-child]:right-3 [&_[data-settings-tabs]]:mr-9">
+				<DialogContent layout="custom" className="top-[12vh] flex max-h-[80vh] max-w-md translate-y-0 flex-col overflow-hidden p-0 [&>button:last-child]:top-3.5 [&>button:last-child]:right-3 [&_[data-settings-tabs]]:mr-9">
 					<DialogTitle className="sr-only">Project settings</DialogTitle>
 					{/* Sized to its content (no empty bottom); long tabs scroll inside. */}
 					<div className="flex min-h-0 flex-col [&>div]:h-auto [&>div]:max-h-[80vh] [&>div]:min-h-0 [&>div>div:last-child]:min-h-0 [&>div>div:last-child]:flex-1 [&>div>div:last-child]:pb-3">

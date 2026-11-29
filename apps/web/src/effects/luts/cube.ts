@@ -111,6 +111,17 @@ export function parseCube(text: string): Cube {
 	throw new Error("Not a .cube LUT: LUT_3D_SIZE is missing.");
 }
 
+/**
+ * A cube as an Adobe / Resolve `.cube` file (the format of the "Cube LUT Specification 1.0", Adobe 2013): a title,
+ * LUT_3D_SIZE, the unit domain, then one "r g b" line per entry, red fastest — what `parseCube` reads back.
+ */
+export function formatCube(cube: Cube, title: string): string {
+	const lines = [`TITLE "${title.replace(/["\r\n]/g, " ").trim() || "Gaziyav"}"`, `LUT_3D_SIZE ${cube.size}`, "DOMAIN_MIN 0.0 0.0 0.0", "DOMAIN_MAX 1.0 1.0 1.0"];
+	const f = (v: number) => clamp01(v).toFixed(6);
+	for (let i = 0; i < cube.data.length; i += 3) lines.push(`${f(cube.data[i])} ${f(cube.data[i + 1])} ${f(cube.data[i + 2])}`);
+	return `${lines.join("\n")}\n`;
+}
+
 /** 8-bit RGBA strip: width = size², height = size; slice b starts at x = b·size. */
 export function cubeToStrip(cube: Cube): Uint8ClampedArray {
 	const s = cube.size;

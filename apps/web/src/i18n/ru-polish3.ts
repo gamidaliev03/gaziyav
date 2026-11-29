@@ -146,10 +146,10 @@ export const RU_POLISH3: Record<string, string> = {
 	// looks3 A / weblip A (14.11): lines their tree-check left without Russian (added by the integrator)
 	"a mechanical transport: things dissolve in with weight (a fade and a 3 px settle), ease-in-out, a touch longer than default": "механический транспорт: всё проявляется с весом (затухание и осадка на 3 px), плавное начало и конец, чуть дольше обычного",
 	"Studio hardware: brushed metal, raised keys, amber lamp": "Студийное железо: шлифованный металл, выпуклые клавиши, янтарная лампа",
-	"waiting for fal.ai (the connection dropped; the job keeps running there)": "ждём fal.ai (связь прервалась; задача там продолжает идти)",
-	"Voicing on fal.ai": "Озвучка на fal.ai",
+	"waiting for the AI service (the connection dropped; the job keeps running there)": "ждём ИИ-сервиса (связь прервалась; задача там продолжает идти)",
+	"Voicing on the AI service": "Озвучка в ИИ-сервисе",
 	"Lipsync in the browser": "Липсинк в браузере",
-	"The fal.ai key stays in this browser and goes only to fal.ai.": "Ключ fal.ai остаётся в этом браузере и уходит только в fal.ai.",
+	"The AI key stays in this browser and goes only to the AI service.": "Ключ ИИ-сервиса остаётся в этом браузере и уходит только в ИИ-сервис.",
 	"Forget the key": "Забыть ключ",
 	// looksfix A (14.11): two descriptions left without Russian (added by the integrator)
 	"Cyberpunk: near-black, magenta action, cyan state": "Киберпанк: почти чёрный, пурпурное действие, голубое состояние",

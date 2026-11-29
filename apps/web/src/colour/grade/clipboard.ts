@@ -1,0 +1,120 @@
+// «Copy grade» / «Paste grade»: the whole grade of a clip or an adjustment layer — its Color effect's settings and its
+// grade nodes in order — onto every selected clip and layer, replacing their grade, as one ⌘Z step.
+// A node's keyframes on a clip go with it (to clips; an adjustment layer's nodes are not animated by the renderer).
+import { buildEffectParamPath, parseEffectParamPath } from "@/animation/effect-param-channel";
+import type { ElementAnimations } from "@/animation/types";
+import { TracksSnapshotCommand } from "@/commands/timeline";
+import { EditorCore } from "@/core";
+import { buildDefaultEffectInstance } from "@/effects";
+import { type Target, tracksNow, withParams } from "@/effects/components/adjustment-view";
+import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
+import type { Effect } from "@/effects/types";
+import type { ParamValues } from "@/params";
+import type { SceneTracks, TimelineElement } from "@/timeline";
+import { isVisualElement } from "@/timeline/element-utils";
+import { generateUUID } from "@/utils/id";
+import { create } from "zustand";
+import { findElement, replaceNodes, withEffects } from "./edit";
+
+export interface CopiedGrade {
+	/** The Color effect's settings (null: the source had none). */
+	color: ParamValues | null;
+	nodes: Array<{ params: ParamValues; enabled: boolean; /** The node's keyframes by setting (a clip's). */ keys?: Record<string, unknown> }>;
+}
+
+const animationsOf = (element: TimelineElement | null): ElementAnimations | undefined =>
+	element && "animations" in element ? (element.animations as ElementAnimations | undefined) : undefined;
+
+/** The keyframes of one node, by its setting's key. */
+function nodeKeys(animations: ElementAnimations | undefined, nodeId: string): Record<string, unknown> | undefined {
+	if (!animations) return undefined;
+	const out: Record<string, unknown> = {};
+	for (const [path, data] of Object.entries(animations)) {
+		const parsed = parseEffectParamPath({ propertyPath: path });
+		if (parsed?.effectId === nodeId) out[parsed.paramKey] = data;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The copied grade (one per session, like the effect clipboard). */
+export const useGradeClipboard = create<{ grade: CopiedGrade | null }>(() => ({ grade: null }));
+
+export function gradeOf(target: Target, tracks: SceneTracks | null = tracksNow()): CopiedGrade {
+	const element = findElement(tracks, target) ?? target.element;
+	const effects = ("effects" in element ? element.effects : undefined) ?? [];
+	const color =
+		target.kind === "layer" ? { ...element.params } : (effects.find((e) => e.type === COLOR_EFFECT_TYPE)?.params ?? null);
+	return {
+		color: color ? { ...color } : null,
+		nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => {
+			const keys = target.kind === "clip" ? nodeKeys(animationsOf(element), e.id) : undefined;
+			return { params: { ...e.params }, enabled: e.enabled, ...(keys ? { keys: structuredClone(keys) } : {}) };
+		}),
+	};
+}
+
+export function copyGrade(target: Target): CopiedGrade {
+	const grade = gradeOf(target);
+	useGradeClipboard.setState({ grade });
+	return grade;
+}
+
+/** Every selected element that can be graded, as a target. */
+export function selectedTargets(): Target[] {
+	const editor = EditorCore.getInstance();
+	return editor.timeline
+		.getElementsWithTracks({ elements: editor.selection.getSelectedElements() })
+		.flatMap(({ track, element }): Target[] => {
+			if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
+				return [{ kind: "layer", trackId: track.id, element: element as Extract<Target, { kind: "layer" }>["element"] }];
+			}
+			if (!isVisualElement(element)) return [];
+			return [{ kind: "clip", trackId: track.id, element, effect: (element.effects ?? []).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null }];
+		});
+}
+
+/** The tracks with `grade` put on `target` in place of its own. */
+export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrade): SceneTracks {
+	const nodes: Effect[] = grade.nodes.map((n) => ({ id: generateUUID(), type: GRADE_EFFECT_TYPE, params: { ...n.params }, enabled: n.enabled }));
+	let next = tracks;
+	const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
+	if (target.kind === "layer") {
+		next = withParams(next, target, { ...(grade.color ?? neutral) });
+	} else if (grade.color) {
+		next = withParams(next, target, { ...grade.color });
+	} else {
+		// the source had no Color effect: the target's goes too
+		next = withEffects(next, target, (effects) => effects.filter((e) => e.type !== COLOR_EFFECT_TYPE));
+	}
+	const oldIds = new Set(((findElement(tracks, target) as { effects?: Effect[] } | null)?.effects ?? []).filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => e.id));
+	next = withEffects(next, target, (effects) => replaceNodes(effects, nodes));
+	return target.kind === "clip" ? withNodeKeys(next, target, oldIds, grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys }))) : next;
+}
+
+/** The clip's animations without its old nodes' keys and with the pasted nodes' keys under their new ids. */
+function withNodeKeys(tracks: SceneTracks, target: Target, oldIds: Set<string>, added: Array<{ id: string; keys?: Record<string, unknown> }>): SceneTracks {
+	const element = findElement(tracks, target);
+	const before = animationsOf(element);
+	if (!element || (!before && added.every((a) => !a.keys))) return tracks;
+	const animations: Record<string, unknown> = {};
+	for (const [path, data] of Object.entries(before ?? {})) {
+		const parsed = parseEffectParamPath({ propertyPath: path });
+		if (!parsed || !oldIds.has(parsed.effectId)) animations[path] = data;
+	}
+	for (const { id, keys } of added) for (const [paramKey, data] of Object.entries(keys ?? {})) animations[buildEffectParamPath({ effectId: id, paramKey })] = structuredClone(data);
+	const patched = { ...element, animations: (Object.keys(animations).length > 0 ? animations : undefined) as ElementAnimations | undefined } as TimelineElement;
+	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
+		track.id === target.trackId ? ({ ...track, elements: track.elements.map((e) => (e.id === element.id ? patched : e)) } as T) : track;
+	return { ...tracks, main: patchTrack(tracks.main), overlay: tracks.overlay.map((t) => patchTrack(t as never)) as SceneTracks["overlay"] };
+}
+
+/** Puts the copied grade on every target; one ⌘Z. Returns how many were changed. */
+export function pasteGrade(targets: Target[], grade: CopiedGrade | null = useGradeClipboard.getState().grade): number {
+	if (!grade || targets.length === 0) return 0;
+	const before = tracksNow();
+	if (!before) return 0;
+	const after = targets.reduce((tracks, target) => withGrade(tracks, target, grade), before);
+	EditorCore.getInstance().command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+	return targets.length;
+}

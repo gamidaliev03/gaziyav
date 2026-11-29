@@ -8,7 +8,7 @@
 import type { EditorCore } from "@/core";
 import type { MediaAsset } from "@/media/types";
 import { resolveEffectiveAudioGain } from "@/timeline/audio-state";
-import type { AudioElement, AudioTrack } from "@/timeline/types";
+import type { AudioElement, AudioTrack, TimelineElement, TimelineTrack, VideoElement } from "@/timeline/types";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { uploadOnce } from "./api";
 import { useStudioStore } from "./studio-store";
@@ -142,4 +142,47 @@ export async function setVoiceFromAsset(projectId: string, asset: MediaAsset): P
 		voiceName: asset.name,
 		speech: { fileId: up.fileId, mediaId: asset.id, name: asset.name, seconds: up.duration, text: "", voiceId: "file" },
 	});
+}
+
+/** A clip's own sound as a voice sample: its file in Media and the piece of the file the clip plays. */
+export interface OwnSound {
+	asset: MediaAsset;
+	name: string;
+	/** Seconds into the file where the clip's piece starts, and how long the piece is. */
+	start: number;
+	length: number;
+	/** The file has no sound of its own (a silent video). */
+	silent: boolean;
+}
+
+/**
+ * The clip SELECTED on the timeline, for «＋ Add voice → From the timeline»: a video clip or an audio clip of the project's
+ * Media, with its OWN sound (the file's, at the clip's piece) — never the audio lying under it. Null: nothing that can be
+ * a voice is selected.
+ */
+export function selectedOwnSound(editor: EditorCore): OwnSound | null {
+	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+	if (!tracks) return null;
+	const selected = new Set(editor.selection.getSelectedElements().map((s) => s.elementId));
+	if (!selected.size) return null;
+	for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio] as TimelineTrack[]) {
+		for (const element of track.elements as TimelineElement[]) {
+			if (!selected.has(element.id)) continue;
+			const own = element.type === "video" || (element.type === "audio" && (element as AudioElement).sourceType === "upload") ? (element as VideoElement) : null;
+			if (!own) continue;
+			const asset = editor.media.getAssets().find((a) => a.id === own.mediaId);
+			if (!asset?.file) continue;
+			const rate = own.retime?.rate ?? 1;
+			return { asset, name: asset.name, start: sec(own.trimStart), length: sec(own.duration) * rate, silent: element.type === "video" && (asset as { hasAudio?: boolean }).hasAudio === false };
+		}
+	}
+	return null;
+}
+
+/** The selected clip's own sound on the pipeline side (the file is sent once; the job takes the clip's piece of it). */
+export async function ownSoundFile(sound: OwnSound): Promise<{ fileId: string; start: number; length: number }> {
+	if (!sound.asset.file) throw new Error("This file is not available any more. Import it again.");
+	const up = await uploadOnce(`media:${sound.asset.id}`, sound.asset.file);
+	if (!up.hasAudio) throw new Error("This clip has no sound of its own.");
+	return { fileId: up.fileId, start: sound.start, length: sound.length };
 }

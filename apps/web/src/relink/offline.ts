@@ -2,12 +2,13 @@
 // renaming or unplugging the user's originals changes nothing; a copy can still be lost (an import cut short by a crash
 // or a full disk, a damaged library, an old profile). Such a clip played and exported as black without a word. Now the
 // clip says «Offline», the project says so when it opens, the export refuses to render it black, and Relink finds the
-// files in the folder the user points at (by name and size, in any sub-folder) and puts them back under the same clips,
-// trims and effects.
+// files in the folder the user points at (by name and size, in any sub-folder; a renamed camera file by its start
+// timecode and length) and puts them back under the same clips, trims and effects.
 import { toast } from "sonner";
 import type { EditorCore } from "@/core";
 import { t } from "@/i18n";
 import { processMediaAssets } from "@/media/processing";
+import { probeMedia, type MediaProbe } from "@/media/probe";
 import type { MediaAsset } from "@/media/types";
 import { storageService } from "@/services/storage/service";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
@@ -143,6 +144,55 @@ export function pickRelinkFile(
 	return sameStem.find((file) => !!want.type && file.type.startsWith(want.type)) ?? sameStem[0] ?? null;
 }
 
+/** What a lost file is known by besides its name: its first frame's timecode and its length (engine plan E6). */
+export interface TimecodeWant {
+	timecodeStart: string | null;
+	duration?: number;
+	frameRate?: number | null;
+}
+
+/** Same length: within one frame (and a little for container rounding). */
+function sameLength(a: number, b: number, frameRate?: number | null): boolean {
+	const frame = frameRate && frameRate > 0 ? 1 / frameRate : 1 / 24;
+	return Math.abs(a - b) <= frame + 0.02;
+}
+
+/**
+ * The file for a lost one that was renamed: the same start timecode and the same length (a camera file renamed on a
+ * card reader, a clip renamed in Finder). Only a single match counts — cameras restart their timecode, and a wrong
+ * clip put under the edit is worse than none.
+ */
+export function pickRelinkByTimecode(
+	candidates: ReadonlyArray<{ file: File; probe: Pick<MediaProbe, "timecodeStart" | "duration"> | null }>,
+	want: TimecodeWant,
+): File | null {
+	if (!want.timecodeStart || !want.duration) return null;
+	const duration = want.duration;
+	const hits = candidates.filter(
+		({ probe }) => !!probe && probe.timecodeStart === want.timecodeStart && sameLength(probe.duration, duration, want.frameRate),
+	);
+	return hits.length === 1 ? hits[0].file : null;
+}
+
+/** A file in the folder that could be a camera clip (probing them all is what a timecode search costs). */
+const PROBE_CANDIDATE = /\.(mov|mp4|m4v|mxf|mts|m2ts|m2t|mkv|avi|dv|mpg|mpeg|wav|aif|aiff)$/i;
+const MAX_PROBED = 400;
+
+/** Probes the folder's possible clips once per relink, only when some lost file is to be found by timecode. */
+function folderProbes(files: readonly File[]): () => Promise<Array<{ file: File; probe: MediaProbe | null }>> {
+	let done: Promise<Array<{ file: File; probe: MediaProbe | null }>> | null = null;
+	return () => {
+		done ??= (async () => {
+			const out: Array<{ file: File; probe: MediaProbe | null }> = [];
+			for (const file of files.filter((f) => PROBE_CANDIDATE.test(f.name)).slice(0, MAX_PROBED)) {
+				out.push({ file, probe: await probeMedia(file).catch(() => null) });
+			}
+			return out;
+		})();
+		return done;
+	};
+}
+
 /**
  * Puts files back under the offline clips: each lost file is looked for among `files` (pickRelinkFile). A found file is processed as an import and stored under the old media id, so every clip that
  * used it plays again as it was edited. Returns the media ids relinked and the names not found.
@@ -152,16 +202,25 @@ export async function relinkFromFiles(editor: EditorCore, files: readonly File[]
 	if (!project) return { relinked: [], missing: [] };
 	const projectId = project.metadata.id;
 	const clips = projectOfflineClips(editor);
-	const wanted = new Map<string, { name: string; size?: number; type?: string; origin?: MediaAsset["origin"] }>();
+	const wanted = new Map<string, { name: string; size?: number; type?: string; origin?: MediaAsset["origin"]; timecode: TimecodeWant }>();
 	for (const clip of clips) {
 		if (wanted.has(clip.mediaId)) continue;
 		const meta = await storageService.loadMediaMetadata({ projectId, id: clip.mediaId });
-		wanted.set(clip.mediaId, { name: meta?.name ?? clip.name, size: meta?.size, type: meta?.type, origin: meta?.origin });
+		const probe = meta?.probe;
+		wanted.set(clip.mediaId, {
+			name: meta?.name ?? clip.name,
+			size: meta?.size,
+			type: meta?.type,
+			origin: meta?.origin,
+			timecode: { timecodeStart: probe?.timecodeStart ?? null, duration: probe?.duration || meta?.duration, frameRate: probe?.frameRate ?? meta?.fps },
+		});
 	}
 	const relinked: string[] = [];
 	const missing: string[] = [];
+	const copiesBehind: string[] = [];
+	const probes = folderProbes(files);
 	for (const [mediaId, want] of wanted) {
-		const file = pickRelinkFile(files, want);
+		const file = pickRelinkFile(files, want) ?? (want.timecode.timecodeStart ? pickRelinkByTimecode(await probes(), want.timecode) : null);
 		if (!file) {
 			missing.push(want.name);
 			continue;
@@ -169,10 +228,11 @@ export async function relinkFromFiles(editor: EditorCore, files: readonly File[]
 		try {
 			const [processed] = await processMediaAssets({ files: [file] });
 			if (!processed) throw new Error("unreadable");
-			const { editingOriginal, ...rest } = processed;
+			const { editingOriginal, copyBehind, ...rest } = processed;
 			const asset: MediaAsset = { ...rest, id: mediaId, origin: want.origin ?? "source" };
 			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 			if (editingOriginal) await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal });
+			if (copyBehind) copiesBehind.push(mediaId);
 			relinked.push(mediaId);
 		} catch (error) {
 			console.error("[relink] could not store", want.name, error);
@@ -180,6 +240,8 @@ export async function relinkFromFiles(editor: EditorCore, files: readonly File[]
 		}
 	}
 	if (relinked.length) await editor.media.loadProjectMedia({ projectId });
+	// a relinked heavy clip plays from the user's file at once; its editing copy is made behind (engine plan E6)
+	for (const assetId of copiesBehind) editor.media.queueEditingCopy({ projectId, assetId });
 	return { relinked, missing };
 }
 

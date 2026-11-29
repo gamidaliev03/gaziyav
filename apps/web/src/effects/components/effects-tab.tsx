@@ -396,9 +396,11 @@ function EffectParamRow({
 const AI_STEP_HOME: Partial<Record<string, string>> = {
 	background: "cutout.remove",
 	deflicker: "video.deflicker",
-	enhance: "fix.enhance",
-	denoise: "fix.denoise",
-	upscale: "ai.upscale",
+	// Picture quality (WISHES 98), and the old Enhance / Reduce noise / Upscale steps it shows
+	quality: "quality.picture",
+	enhance: "quality.picture",
+	denoise: "quality.picture",
+	upscale: "quality.picture",
 	retouch: "retouch.face",
 };
 

@@ -1,30 +1,48 @@
-// The AI tools of a clip in the inspector, and the AI tools on sound (an audio clip's Audio tab, a video's Audio tab):
-// Enhance voice, Separate voice and music, Voice changer — after the clip's Volume / Voice and music / Clean-up groups.
+// The picture tools of a clip in the inspector, and the tools on sound (an audio clip's own tab, a video's Audio tab):
+// Enhance voice, Separate voice and music, Voice changer — after the clip's Volume / Pan / Clean-up rows.
+import { AutoColorFromPicture } from "@/components/editor/panels/properties/sections/auto-color";
 import { registerInspectorSection } from "@/components/editor/panels/properties/slots";
 import { EditorCore } from "@/core";
+import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import type { TimelineElement } from "@/timeline";
 import { AutoColor, ColorMatch, EnhanceVoice, RemoveFlickers, RetouchFace, SeparateVoice, VoiceChanger } from "./components/ai-tools";
-import { NeuralInspector } from "./components/inspector-ai";
+import { PictureQuality } from "./components/quality";
 
-// Each AI tool in its one home (docs/EDITOR-MAP.md): Fix (Remove flickers, Enhance picture, Reduce noise), Retouch
-// (Face), Color (AI color correction, Color match), AI (Upscale). Every step made by one of them is a switch there.
+// Each tool in its one home (docs/EDITOR-MAP.md; the tab and the group are layout-places.ts placeOf(id)): Effects →
+// Quality (Picture quality — one tool for noise, detail and size since WISHES 98 — then Remove flickers), Effects → Face (Retouch), Color (AI color
+// correction, Color match). There is no «AI» tab. Every step made by one of them is a switch there.
 const isVideo = (element: TimelineElement) => element.type === "video";
-const one = (family: "enhance" | "denoise" | "upscale") =>
-	function OneTool({ element, trackId }: { element: TimelineElement; trackId: string }) {
-		return (
-			<div className="flex flex-col gap-2 px-4 pb-3" data-ai-tool={family}>
-				<NeuralInspector element={element} trackId={trackId} only={family} />
-			</div>
-		);
-	};
+/**
+ * Where a picture can be balanced (assist/target.ts colourSourceOf): a video, a photo, a compound clip — and an
+ * adjustment / filter layer, balanced from the picture under it. A text, a sticker, a shape or a generator has chosen
+ * colours, nothing to balance: its Color tab holds the correction alone.
+ */
+const hasPictureToBalance = (element: TimelineElement) =>
+	element.type === "video" ||
+	element.type === "image" ||
+	(element.type === "graphic" && element.params?.compound === true) ||
+	(element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE);
+const isPicture = (element: TimelineElement) => element.type === "video" || element.type === "image";
 
 registerInspectorSection({ id: "video.deflicker", tab: "fix", title: "Remove flickers", order: 100, appliesTo: isVideo, render: (props) => <RemoveFlickers {...props} /> });
-registerInspectorSection({ id: "fix.enhance", tab: "fix", title: "Enhance picture", order: 200, appliesTo: isVideo, render: one("enhance") });
-registerInspectorSection({ id: "fix.denoise", tab: "fix", title: "Reduce noise", order: 300, defaultOpen: false, appliesTo: isVideo, render: one("denoise") });
-registerInspectorSection({ id: "retouch.face", tab: "retouch", title: "Face", order: 50, appliesTo: isVideo, render: (props) => <RetouchFace {...props} /> });
-registerInspectorSection({ id: "adjust.autoColor", tab: "color", title: "AI color correction", order: 60, defaultOpen: false, appliesTo: isVideo, render: (props) => <AutoColor {...props} /> });
+// One tool instead of Enhance picture, Upscale and Reduce noise (their old ids map here: catalog.ts
+// LEGACY_QUALITY_SECTIONS). A photo gets it too.
+registerInspectorSection({ id: "quality.picture", tab: "fix", title: "Picture quality", order: 90, defaultOpen: false, appliesTo: isPicture, render: (props) => <PictureQuality {...props} /> });
+// «Retouch»: it stands under the caption «Face» (a row named like its caption would read twice)
+registerInspectorSection({ id: "retouch.face", tab: "retouch", title: "Retouch", order: 50, appliesTo: isVideo, render: (props) => <RetouchFace {...props} /> });
+// A video: its own step, followed over time (a processed copy of the file). A photo, a compound clip and an
+// ADJUSTMENT LAYER — which reads the picture under it — get the correction as Color parameters (assist/auto-color.ts),
+// one ⌘Z.
+registerInspectorSection({
+	id: "adjust.autoColor",
+	tab: "color",
+	title: "AI color correction",
+	order: 60,
+	defaultOpen: false,
+	appliesTo: hasPictureToBalance,
+	render: (props) => (props.element.type === "video" ? <AutoColor {...props} /> : <AutoColorFromPicture {...props} />),
+});
 registerInspectorSection({ id: "adjust.colorMatch", tab: "color", title: "Color match", order: 70, defaultOpen: false, appliesTo: isVideo, render: (props) => <ColorMatch {...props} /> });
-registerInspectorSection({ id: "ai.upscale", tab: "ai", title: "Upscale", order: 200, defaultOpen: false, appliesTo: isVideo, render: one("upscale") });
 
 const isUploadAudio = (e: TimelineElement) => e.type === "audio" && e.sourceType === "upload";
 const videoWithSound = (e: TimelineElement) =>

@@ -33,12 +33,12 @@ import {
 import { type FitChoice, fitOptions, resolveFit, serverFit } from "./fit";
 import { timelineVoiceFile } from "./voice-timeline";
 import { recordTake } from "./takes";
-import { draftKey, isRunning, loadPendingDurable, type PendingJob, placeOf, type Run, type RunKind, resolveKey, runningLipsyncs, useStudioStore, versionKey } from "./studio-store";
+import { draftKey, isRunning, type LipDest, loadPendingDurable, type PendingJob, placeOf, type Run, type RunKind, resolveKey, runningLipsyncs, useStudioStore, versionKey } from "./studio-store";
 import { mediaTimeFromSeconds, mediaTimeToSeconds } from "@/wasm";
 import { requireModel } from "@/ondevice/client";
-import { falChoice, keysOf, useFal } from "@/fal/client";
+import { falChoice, useFal } from "@/fal/client";
 import { apiOf, falModel } from "@/fal/models";
-import { onOffer } from "@/fal/video";
+import { voiceForModel } from "@/wavespeed/voice-rules";
 import { jobCenter, type PendingMedia, useJobsStore } from "@/jobs/store";
 import { registerResumer } from "@/jobs/durable";
 import { generateUUID } from "@/utils/id";
@@ -49,13 +49,13 @@ const store = () => useStudioStore.getState();
 export function chosenModel(projectId?: string, _seconds?: number): LipsyncModel {
 	// a draft key or a project id (its chosen clip)
 	const picked = projectId ? store().draft(projectId).model : "";
-	// A model picked in this window whose API has no key gives way to the pick of Settings (the default of an API with a key).
-	const usable = !picked || onOffer(keysOf(useFal.getState().status)).includes(apiOf(falModel(picked)));
-	return getModel(picked && usable ? picked : falChoice("lipsync").id);
+	// the model picked in the window runs — while it belongs to the service Lipsync runs on now (Settings / this project's
+	// Services pick); under another service the pick of THAT service (falChoice) stands, and the window's pick comes back
+	// when its service does. Never a silent swap to another service's model (the owner, 28.11: own card → LatentSync).
+	const service = falChoice("lipsync");
+	const mine = picked ? falModel(picked) : undefined;
+	return getModel(mine && String(apiOf(mine)) === String(apiOf(service)) ? picked : service.id);
 }
-
-/** kie.ai's options of its ByteDance lipsync; fal's models send nothing here. */
-const kieOptions = (id: string, draft: { kieMode?: "lite" | "basic"; kieVocals?: boolean }) => (id.startsWith("volcengine/") ? { kie: { mode: draft.kieMode ?? "lite", vocals: !!draft.kieVocals } } : {});
 
 export async function refreshServer() {
 	try {
@@ -74,7 +74,7 @@ function tellQueue() {
 	waiting.forEach((w, i) => w.onWait(i + 1 + Math.max(0, holders.size - LIPSYNC_SLOTS)));
 }
 /** A slot for this clip's run (a «voice → lipsync» run keeps its one slot through both). */
-async function takeSlot(key: string, onWait: (ahead: number) => void, signal: AbortSignal): Promise<() => void> {
+export async function takeSlot(key: string, onWait: (ahead: number) => void, signal: AbortSignal): Promise<() => void> {
 	const held = holders.get(key);
 	if (held) {
 		holders.set(key, held + 1);
@@ -327,24 +327,24 @@ export async function voiceover(
 		if (opts.resumed) ctl.local("Paid before the restart: resuming that job");
 		const text = draft.text.trim();
 		if (!text) throw new Error("Type the voice-over text (or use AI script)");
-		// The voice runs on fal.ai; the word timings on this Mac (Whisper downloads here on first use, inside this progress).
+		// The voice runs on the picked voice model; the word timings on this Mac (Whisper downloads here on first use, inside this progress).
 		{
 			ctl.local("Checking the speech model");
 			await requireModel("whisper", { signal: ctl.signal, onProgress: (f: number, label: string) => ctl.local(label, f) });
 		}
-		let source: Segment | undefined;
-		if (draft.voice === "clone") {
-			if (!clip) throw new Error("Select the video clip on the timeline to take the voice from (click it)");
-			// The person's own voice: from the original footage, also when the clip shows a lipsync version.
-			source = await clipSegment(originalOf(editor, projectId, clip), ctl);
-		}
 		ctl.local("Starting the voice-over");
 		const name = nextName(editor, `Voice · ${clip?.asset.name.replace(/\.[^.]+$/, "") || draft.voiceName || "speech"}`, ".m4a");
+		// The voice the draft holds under the voice model picked NOW: a voice of the model's platform as it is; a new draft, a
+		// voice of another platform or what an older build saved («clone», a service's voice) is the model's first ready voice
+		// — the same rule the pickers show (generate/service-voices.ts), and the draft learns it. Nothing is cloned.
+		// (the picked model must be known first: the default model must not throw out another platform's voice)
+		if (!useFal.getState().status) await useFal.getState().refresh();
+		const voiceId = voiceForModel(draft.voice, falChoice("tts").id, store().server?.voices);
+		if (voiceId !== draft.voice) store().patch(key, { voice: voiceId, voiceName: "" });
 		const r = await ctl.job<R>(
 			() =>
 				studioApi.startVoiceover({
-					source,
-					voiceId: draft.voice === "clone" ? undefined : draft.voice,
+					voiceId,
 					voiceName: draft.voiceName || clip?.asset.name.replace(/\.[^.]+$/, "") || "Voice",
 					text,
 					language: draft.dub?.text === text ? draft.dub.language : undefined, // Translate & dub (assist6)
@@ -371,7 +371,7 @@ async function completeVoice(
 		const file = await studioApi.fetchFile(r.fileId, name, ext === ".wav" ? "audio/wav" : ext === ".mp3" ? "audio/mpeg" : "audio/mp4");
 		const asset = await importToMedia(editor, file, key.split("|")[0]);
 		store().patch(key, {
-			voice: r.voiceId, // the cloned voice is reused from now on — no second clone fee
+			voice: r.voiceId, // the voice the job really spoke with
 			speech: { fileId: r.fileId, mediaId: asset.id, name, seconds: r.duration, text: r.text, voiceId: r.voiceId, words: r.words },
 		});
 		await refreshServer();
@@ -409,7 +409,7 @@ export function speechIsCurrent(projectId: string): boolean {
 	const d = store().draft(projectId);
 	if (d.voice === "file") return d.speech?.voiceId === "file"; // the user's own audio: the text doesn't matter
 	if (d.voice === "timeline") return d.speech?.voiceId === "timeline"; // the audio under the clip, taken when sent
-	return !!d.speech && d.speech.text === d.text.trim() && (d.voice === "clone" || d.speech.voiceId === d.voice);
+	return !!d.speech && d.speech.text === d.text.trim() && (d.speech.voiceId === d.voice);
 }
 
 // MARK: Pre-flight
@@ -423,7 +423,7 @@ export async function preflight(
 	projectId: string,
 	signal: AbortSignal,
 	clipId?: string | null,
-	o: { voice?: { chars: number; clone: boolean }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice } = {},
+	o: { voice?: { chars: number; clone?: boolean }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice } = {},
 ) {
 	const clip = clipFor(editor, clipId);
 	const key = keyFor(editor, projectId, clip?.elementId ?? clipId);
@@ -436,7 +436,7 @@ export async function preflight(
 		const a = clip.asset;
 		const side = a.width && a.height ? Math.min(a.width, a.height) : 0;
 		return studioApi.preflight(
-			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice: o.voice, voiceOnly: o.voiceOnly, model: model0.id, fit: serverFit(o.fit ?? "trim"), ...kieOptions(model0.id, draft) },
+			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice: o.voice, voiceOnly: o.voiceOnly, model: model0.id, fit: serverFit(o.fit ?? "trim") },
 			signal,
 		);
 	}
@@ -461,7 +461,7 @@ export async function preflight(
 	const audioFileId = await voiceFileFor(editor, key, ctl, span);
 	const model = chosenModel(key, draft.speech.seconds);
 	const { fit } = lipsyncPlan(editor, projectId, clip?.elementId);
-	return studioApi.preflight({ video, audioFileId, voice: o.voice, model: model.id, fit: serverFit(fit), ...kieOptions(model.id, draft) }, signal);
+	return studioApi.preflight({ video, audioFileId, voice: o.voice, model: model.id, fit: serverFit(fit) }, signal);
 }
 
 function firstVideoClip(editor: EditorCore): ClipRef | null {
@@ -488,8 +488,8 @@ interface LipsyncMeta {
 	piece: { start: number; end: number } | null;
 	range: { start: number; end: number } | null;
 	replace: boolean;
-	/** Where the result goes (older saved jobs have only `replace`). */
-	place?: LipPlace;
+	/** Where the result goes (older saved jobs have only `replace`); «media»: only Media, the timeline untouched. */
+	place?: LipDest;
 	muteOriginal: boolean;
 	words: Array<{ text: string; start: number; end: number }> | null;
 	/** The voice is the audio under the video on the timeline: the result plays silent over it (never doubled). */
@@ -591,7 +591,7 @@ export async function lipsync(
 				clip: clip ? { trackId: clip.trackId, elementId: clip.elementId, at: clip.at, length: clip.length } : null,
 				piece,
 				range,
-				replace: place !== "above",
+				replace: place !== "above" && place !== "media",
 				place,
 				muteOriginal: draft.muteOriginal,
 				words: draft.captions && draft.speech?.words?.length ? draft.speech.words : null,
@@ -603,7 +603,7 @@ export async function lipsync(
 				...(fit === "trim" && draft.source === "clip" && clip && sent ? { trimFrom: sent.start - clip.at } : {}),
 			};
 			const r = await ctl.job<R>(
-				() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), fresh: opts.fresh, ...(opts.maxUsd != null ? { maxUsd: opts.maxUsd } : {}), ...(opts.seed != null ? { seed: opts.seed } : {}), ...(opts.guidance != null ? { guidance: opts.guidance } : {}), ...kieOptions(model.id, draft) }),
+				() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), fresh: opts.fresh, ...(opts.maxUsd != null ? { maxUsd: opts.maxUsd } : {}), ...(opts.seed != null ? { seed: opts.seed } : {}), ...(opts.guidance != null ? { guidance: opts.guidance } : {}) }),
 				{ ...meta },
 			);
 			await completeLipsync(editor, projectId, r, meta, ctl);
@@ -666,7 +666,7 @@ export async function lipsyncSample(editor: EditorCore, projectId: string, clipI
 				const audioFileId = await voiceFileFor(editor, key, ctl, piece);
 				before = { beforeAssetId: clip.asset.id, beforeStart: video.start };
 				ctl.local("Starting the lipsync");
-				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", ...(opts.sampleModel ? { sampleModel: opts.sampleModel } : {}), ...kieOptions(model.id, draft) }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
+				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", ...(opts.sampleModel ? { sampleModel: opts.sampleModel } : {}) }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
 			}
 			store().updateRun("lipsync", { done: "Sample ready", local: undefined, sample: { fileId: r.fileId, from: r.sample?.from ?? 0, to: r.sample?.to ?? r.duration, model: r.sample?.model ?? model.id, cost: r.cost, ...before } }, skey);
 		},
@@ -705,9 +705,13 @@ async function completeLipsync(editor: EditorCore, projectId: string, r: { fileI
 	const subs = captions?.length ? " with captions" : "";
 	// A «Voice only» dub under the clip is replaced by this one (unless the lipsync speaks that very audio: silent).
 	const under = fresh && !meta.silent ? voicesUnder(editor, fresh.elementId, store().draft(key).placed) : undefined;
-	const place: LipPlace = meta.place ?? (meta.replace ? "replace" : "above");
+	const dest: LipDest = meta.place ?? (meta.replace ? "replace" : "above");
+	const place: LipPlace = dest === "media" ? "replace" : dest;
 	let landed: { trackId: string; elementId: string } | null = null;
-	if (trim && fresh) {
+	if (dest === "media") {
+		// «Only Media»: the user said the timeline stays as it is — the result waits in Media (and on its card)
+		finish("lipsync", `Done: ${name} is in Media.`);
+	} else if (trim && fresh) {
 		// New words replace the clip's speech: the clip takes the voice's length, the rest is trimmed off (one ⌘Z).
 		landed = replaceSpeech(editor, fresh, meta.trimFrom ?? 0, asset, { captions, muted: meta.silent, under, place, muteSource: meta.muteOriginal });
 		finish("lipsync", place === "above" ? `Done: ${name}${subs} is above the clip; the clip is trimmed to it and muted. ⌘Z brings it back.` : `Done: ${name}${subs} replaced the clip's speech; the rest of the clip is trimmed off. ⌘Z brings it back.`);
@@ -767,7 +771,8 @@ async function completeLipsync(editor: EditorCore, projectId: string, r: { fileI
 				beforeAssetId: meta.beforeAssetId,
 				beforeStart: meta.beforeStart ?? 0,
 				length: asset.duration ?? r.duration,
-				replaced: !!(fresh && place !== "above"),
+				replaced: dest !== "media" && !!(fresh && place !== "above"),
+				toMedia: dest === "media",
 				kept: kept.map((k) => ({ ...k, from: at + k.from, to: at + k.to })),
 				elementId: landed?.elementId,
 			},
@@ -780,7 +785,7 @@ async function completeLipsync(editor: EditorCore, projectId: string, r: { fileI
 		store().patch(draftKey(projectId, landed.elementId), { ...from, offset: 0 });
 	}
 	// lip3: the clip it landed as carries the takes (original = take 0) and what its lips follow now (stale marks)
-	if (source === "clip") recordTake(editor, { projectId, key: pieceKey, originalId: meta.beforeAssetId, offset: meta.beforeStart ?? 0, assetId: asset.id, sourceElementId: meta.clip?.elementId, elementId: landed?.elementId });
+	if (source === "clip" && dest !== "media") recordTake(editor, { projectId, key: pieceKey, originalId: meta.beforeAssetId, offset: meta.beforeStart ?? 0, assetId: asset.id, sourceElementId: meta.clip?.elementId, elementId: landed?.elementId });
 	// The result is highlighted on the timeline (selected: the panel shows it and its versions now) — only when the user
 	// is not working on another clip meanwhile (several clips run at once).
 	if (landed && (!selectedBefore.length || selectedBefore.some((x) => x.elementId === meta.clip?.elementId))) editor.selection.setSelectedElements({ elements: [landed] });

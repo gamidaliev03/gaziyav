@@ -176,6 +176,8 @@ export function SelectableSurface({
 			anchorId: selectionState.anchorId,
 			onSelectionChange: handleBoxSelectionChange,
 			shouldStartSelection,
+			// as in Finder: a box drawn with ⌘ (or Ctrl) or Shift adds to what is selected
+			getIsAdditiveSelection: (event) => event.metaKey || event.ctrlKey || event.shiftKey,
 		});
 
 	const handleBackgroundClick = useCallback(

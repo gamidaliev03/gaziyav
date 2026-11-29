@@ -1,10 +1,13 @@
-// The speech request of fal's voice models as ONE pure function (no Node imports): the Mac app's server (fal/voice.ts
-// speak) and the browser edition (web/voice) build the very same JSON from it — the language, the voice, the style.
+// The speech request of the fal wire as ONE pure function (no Node imports). Only the browser edition (web/voice,
+// web/lipsync) still builds its requests here; the Mac app's voices are WaveSpeed's (wavespeed/catalog.ts wsSpeechRequest,
+// by the platform table wavespeed/voice-platforms.ts) and never pass through this file.
 import { type FalModel, isElevenVoice, isQwenVoice, MINIMAX_VOICES } from "./models";
-import { elevenVoiceName, READY_TO_ELEVEN } from "./eleven-voices";
-import { LANGS, minimaxVoiceId } from "./model-voices";
+import { LANGS } from "./model-voices";
 import { referenceFor } from "./reference";
 import { elevenSpeechInput, minimaxSpeechInput, qwenSpeechInput } from "./wire";
+
+/** A MiniMax voice's own id from its card id (`mm:<voice_id>`), else null. */
+const minimaxVoiceId = (id: string | undefined): string | null => (id?.startsWith("mm:") && id.length > 3 ? id.slice(3) : null);
 
 /** ISO code → MiniMax's language_boost name. */
 export const BOOST: Record<string, string> = {
@@ -15,7 +18,7 @@ export const BOOST: Record<string, string> = {
 	russian: "Russian", english: "English", german: "German", french: "French", spanish: "Spanish", italian: "Italian", portuguese: "Portuguese", japanese: "Japanese", korean: "Korean", chinese: "Chinese",
 };
 
-// every language MiniMax's language_boost takes, by its ISO code too (fal schema, read 21.11; model-voices.ts LANGS)
+// every language MiniMax's language_boost takes, by its ISO code too (model-voices.ts LANGS)
 for (const l of LANGS) {
 	BOOST[l.code] ??= l.boost;
 	BOOST[l.boost.toLowerCase()] ??= l.boost;
@@ -45,8 +48,8 @@ export const EMOTION: Record<string, string> = { energetic: "happy", calm: "neut
 /** A ready voice as a fal speech model names it (null when it isn't one). */
 export function falReadyVoice(id: string | undefined, qwen: boolean, eleven = false): string | null {
 	if (!id) return null;
-	// ElevenLabs on fal: its own voices by name; the ready voices speak as the nearest of them
-	if (eleven) return elevenVoiceName(id) ?? READY_TO_ELEVEN[id] ?? null;
+	// no ElevenLabs voice speaks on the fal wire any more (22.11)
+	if (eleven) return null;
 	// a MiniMax system voice from its own list (`mm:<voice_id>`)
 	const mm = minimaxVoiceId(id);
 	if (mm) return qwen ? "Ryan" : mm;

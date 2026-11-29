@@ -3,6 +3,10 @@
 // resolves to the clip chosen in that project (the pin), so older callers (the agent, the translator) work per clip too.
 // Running jobs live here as well, so switching panels or projects never loses progress; several clips run at once.
 import type { LipPlace, PlacedVoice } from "./editor-bridge";
+
+/** Where a lipsync result goes — the user's own permission for the timeline: in the clip's place, on a new track above it,
+ * inserted (what follows moves), or only into Media (the timeline is not touched). Remembered. */
+export type LipDest = LipPlace | "media";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { JobState, StudioState } from "./api";
@@ -21,9 +25,14 @@ export interface Speech {
 
 export interface ProjectDraft {
 	text: string;
-	/** "clone" = clone from the selected clip, otherwise a saved voice id. */
+	/**
+	 * A ready voice of the picked voice model, or one of My voices added for its platform (`local:…`); "" = not chosen yet:
+	 * the model's first ready voice (wavespeed/voice-rules.ts voiceForModel). Nothing is cloned from the clip by itself.
+	 */
 	voice: string;
 	voiceName: string;
+	/** The voice last picked for typed words: «Words» gets it back after a recording was the sound. */
+	wordsVoice?: string;
 	speech?: Speech;
 	model: string;
 	replaceClip: boolean;
@@ -31,11 +40,8 @@ export interface ProjectDraft {
 	captions: boolean;
 	/** Speech longer/shorter than the piece: use more video, change the voice tempo, or loop/trim (provider). */
 	fit?: FitChoice;
-	/** kie.ai's ByteDance lipsync: Lite or Basic, and separating the voice from what is behind it. */
-	kieMode?: "lite" | "basic";
-	kieVocals?: boolean;
-	/** Where the result goes: in the clip's place, on a new track above it, or inserted (what follows moves). */
-	place?: LipPlace;
+	/** Where the result goes (LipDest). */
+	place?: LipDest;
 	/** Speech shorter than the clip: where the sent piece starts, seconds from the clip's (or In/Out's) start. */
 	offset?: number;
 	/** Whole-montage mode: mute the original clips under the result (same ⌘Z). */
@@ -78,6 +84,8 @@ export interface Run {
 		kept?: Array<{ from: number; to: number; reason: string }>;
 		/** The result's element on the timeline (its card shows for it and for the clip it came from). */
 		elementId?: string;
+		/** «Only Media»: the result is in Media, the timeline untouched. */
+		toMedia?: boolean;
 	};
 	/** lip5: a sample's answer (rule E) — it plays in the panel only, nothing lands on the timeline. */
 	sample?: { fileId: string; from: number; to: number; model: string; cost?: number; beforeAssetId?: string; beforeStart: number };
@@ -140,15 +148,19 @@ interface Store {
 	updateRun: (kind: RunKind, patch: Partial<Run>, key?: string) => void;
 	consent: (sourceId: string) => void;
 	setConfirmAbove: (usd: number) => void;
+	/** The Lipsync window's «More settings» fold: closed by default, remembered. */
+	lipMore: boolean;
+	setLipMore: (open: boolean) => void;
 	setYoutubeOpen: (open: boolean, prefill?: string) => void;
 	pin: (projectId: string, elementId: string | undefined) => void;
 	/** The last «Where» the user picked (new projects start with it). */
-	lastPlace?: LipPlace;
+	lastPlace?: LipDest;
 }
 
 export const EMPTY_DRAFT: ProjectDraft = {
 	text: "",
-	voice: "clone",
+	// no voice of one platform is the default of all of them: a new draft starts on the picked model's first ready voice
+	voice: "",
 	voiceName: "",
 	model: "",
 	replaceClip: true,
@@ -165,7 +177,7 @@ export function resolveKey(s: { pins: Record<string, string> }, key: string): st
 	return draftKey(key, s.pins[key]);
 }
 /** What a new clip's draft takes from the project (the choices, never the words, sound, price or run of another clip). */
-const CARRIED: Array<keyof ProjectDraft> = ["model", "captions", "muteOriginal", "kieMode", "kieVocals"];
+const CARRIED: Array<keyof ProjectDraft> = ["model", "captions", "muteOriginal"];
 const runKey = (kind: RunKind, key: string) => `${kind}|${key}`;
 
 export const useStudioStore = create<Store>()(
@@ -177,6 +189,8 @@ export const useStudioStore = create<Store>()(
 			clipRuns: {},
 			consents: {},
 			confirmAbove: 1,
+			lipMore: false,
+			setLipMore: (open) => set({ lipMore: open }),
 			youtubeOpen: false,
 			youtubePrefill: "",
 			pins: {},
@@ -201,7 +215,7 @@ export const useStudioStore = create<Store>()(
 				const key = resolveKey(s, id);
 				const saved = s.drafts[key];
 				if (saved) return { ...EMPTY_DRAFT, ...saved };
-				// A new clip speaks with its own voice (cloned once per sample, then reused) and takes the project's choices.
+				// A new clip starts on the picked voice model's first ready voice and takes the project's choices.
 				const project = key.includes("|") ? s.drafts[key.split("|")[0]] : undefined;
 				const carried: Partial<ProjectDraft> = {};
 				if (project) for (const k of CARRIED) if (project[k] !== undefined) (carried as Record<string, unknown>)[k] = project[k];
@@ -250,7 +264,7 @@ export const useStudioStore = create<Store>()(
 					return { pins };
 				}),
 		}),
-		{ name: "lipsync-studio", partialize: (s) => ({ drafts: s.drafts, pending: s.pending, versions: s.versions, lastPlace: s.lastPlace, lastFit: s.lastFit, consents: s.consents, confirmAbove: s.confirmAbove }) },
+		{ name: "lipsync-studio", partialize: (s) => ({ drafts: s.drafts, pending: s.pending, versions: s.versions, lastPlace: s.lastPlace, lastFit: s.lastFit, consents: s.consents, confirmAbove: s.confirmAbove, lipMore: s.lipMore }) },
 	),
 );
 
@@ -346,8 +360,20 @@ export function looksLikeYouTubeVideo(text: string): boolean {
  * Where a lipsync result goes for this draft: the user's pick (remembered), else as the timeline works now — the
  * magnet on inserts (what follows moves), off replaces in place. An old «Replace» switched off means «above».
  */
-export function placeOf(draft: ProjectDraft, rippleOn: boolean): LipPlace {
+export function placeOf(draft: ProjectDraft, rippleOn: boolean): LipDest {
 	if (draft.place) return draft.place;
 	if (draft.replaceClip === false) return "above";
 	return useStudioStore.getState().lastPlace ?? (rippleOn ? "insert" : "replace");
+}
+
+// a duplicated project starts with its source's Lipsync drafts under its own id
+if (typeof window !== "undefined") {
+	window.addEventListener("gz:project-duplicated", (e) => {
+		const d = (e as CustomEvent<{ from: string; to: string }>).detail;
+		if (!d?.from || !d.to) return;
+		const drafts = useStudioStore.getState().drafts;
+		const copied: Record<string, ProjectDraft> = {};
+		for (const [k, v] of Object.entries(drafts)) if (k === d.from || k.startsWith(`${d.from}|`)) copied[d.to + k.slice(d.from.length)] = v;
+		useStudioStore.setState({ drafts: { ...drafts, ...copied } });
+	});
 }

@@ -228,7 +228,8 @@ export function AssembleSheet() {
 	return (
 		<Dialog open onOpenChange={(v) => !v && close()}>
 			<DialogContent
-				className="flex max-h-[min(96vh,680px)] w-[min(94vw,780px)] max-w-none flex-col gap-0 overflow-hidden p-0"
+				layout="custom"
+				className="flex max-h-[min(96vh,680px)] w-[min(calc(var(--gz-editor-w,100vw)*0.94),780px)] max-w-none flex-col gap-0 overflow-hidden p-0"
 				data-assemble-sheet
 				onKeyDown={(e) => {
 					if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {

@@ -1,6 +1,8 @@
 // Local video/audio work with ffmpeg: probing, trimming, voice samples, loops, frame fitting, face check.
 import fs from "node:fs";
 import path from "node:path";
+import { type MediaProbe, parseMediaProbe } from "@/media/probe";
+import { originalFor } from "@/production/server/originals";
 import { StudioError } from "./errors";
 import { findTool, reason, run } from "./tools";
 
@@ -36,6 +38,35 @@ export async function probe(file: string, signal?: AbortSignal): Promise<Probe> 
 		hasVideo: !!v,
 		hasAudio: streams.some((s) => s.codec_type === "audio"),
 	};
+}
+
+/**
+ * The import probe (engine plan E5): one ffprobe call that reads everything the editor needs to know about a file —
+ * codec, bit depth, chroma, alpha, colour tags of both QuickTime kinds, HDR / Dolby Vision, interlace, timecode, every
+ * sound track (media/probe.ts parseMediaProbe).
+ */
+export async function probeMedia(file: string, signal?: AbortSignal): Promise<MediaProbe> {
+	const r = await run(findTool("ffprobe"), ["-v", "error", "-show_streams", "-show_format", "-of", "json", file], { timeout: 120, signal });
+	if (r.status !== 0) {
+		throw new StudioError(`This file can't be read (${reason(r)}). It may be damaged or in a format that isn't supported.`);
+	}
+	let json: Record<string, unknown> = {};
+	try {
+		json = JSON.parse(r.stdout || "{}");
+	} catch {
+		throw new StudioError("This file can't be read (the probe gave no answer). It may be damaged or in a format that isn't supported.");
+	}
+	return parseMediaProbe(json);
+}
+
+/**
+ * The page's probe of a file where it is on this Mac ({ path, size, lastModified }: the very file the window imported,
+ * the same rule as an upload by place). Never written to; nothing is copied.
+ */
+export async function probeByPlace(body: unknown, signal?: AbortSignal): Promise<{ probe: MediaProbe }> {
+	const at = originalFor(body);
+	if (!at) throw new StudioError("Not the file the editor has");
+	return { probe: await probeMedia(at, signal) };
 }
 
 const H264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"];
@@ -119,6 +150,11 @@ export async function padSpeech(input: string, seconds: number, dest: string, si
 }
 
 /** Re-encodes `length` seconds from `start` to H.264 mp4 so we only pay for the part that gets lipsynced. */
+/** The clip's last frame as a picture (the next shot of an «extend» starts from it). */
+export async function lastFrame(input: string, dest: string, signal?: AbortSignal) {
+	await ffmpeg(["-sseof", "-0.25", "-i", input, "-frames:v", "1", "-q:v", "2", "-update", "1", dest], "The clip's last frame", { signal, timeout: 120 });
+}
+
 export async function trimVideo(input: string, start: number, length: number, dest: string, signal?: AbortSignal, fps?: number) {
 	const colour = await colourTags(input, signal);
 	await ffmpeg(

@@ -1,6 +1,7 @@
 "use client";
 
 import { onFontReady } from "@/fonts/bundled";
+import { useSecondaries } from "@/colour/grade/secondaries/view";
 import { useLayerProxies } from "@/montage/layer-proxies";
 import { playbackTracks } from "@/montage/compositions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -138,11 +139,13 @@ function RenderTreeController() {
 	);
 	const scenes = useEditor((e) => e.scenes.getScenes());
 	const proxyVersion = useLayerProxies((s) => s.version);
+	// the grading window's key view (Matte / Highlight) is put into the picture by buildScene (preview only)
+	const gradeView = useSecondaries((s) => s.view);
 
 	const { width, height } = usePreviewSize();
 
 	// Inputs are immutable store snapshots: identity changes exactly when they do.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: scenes and the proxy version change the picture though the effect reads them through the editor
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scenes, the proxy version and the grade view change the picture though the effect reads them through the editor
 	useEffect(() => {
 		if (!background) return;
 
@@ -158,7 +161,7 @@ function RenderTreeController() {
 		});
 
 		editor.renderer.setRenderTree({ renderTree });
-	}, [tracks, scenes, mediaAssets, background, width, height, editor, proxyVersion]);
+	}, [tracks, scenes, mediaAssets, background, width, height, editor, proxyVersion, gradeView]);
 
 	return null;
 }

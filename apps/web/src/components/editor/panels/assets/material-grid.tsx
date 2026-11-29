@@ -1,8 +1,8 @@
 "use client";
 
 import { t } from "@/i18n";
-import { Add01Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@/components/ui/icon";
+import { Add01Icon, ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import type { CSSProperties } from "react";
 import { cn } from "@/utils/ui";
 import { stopTileDoubleClick } from "./tile-activation";
@@ -25,6 +25,55 @@ export const TILE_THUMB =
 // two lines, never one cut in half («Вращение с исчез…»); the name wraps inside the 76 px tile
 // hyphens: a long Russian word breaks at a syllable with a hyphen, not anywhere (polish3, 11.11)
 export const TILE_LABEL = "text-muted-foreground w-full line-clamp-2 break-words hyphens-auto text-left text-[11px] leading-tight";
+
+/**
+ * A heading INSIDE a scrolling list of tiles (the owner, 27.11: «заголовок мьюзик и снизу эффекты мьюзик, ниже заголовок
+ * фитнес… скроллингом, а не сверху раздел»): a topic in Effects, Transitions, Text and Motion graphics, a kind in Media
+ * («Video», «Photos», «Audio»). One quiet line, the same in every list. With `onToggle` the whole line is the button
+ * that folds its group (Media); `count` says how many it holds, so a folded group is not a mystery.
+ */
+export function ListHeading({
+	id,
+	label,
+	count,
+	open = true,
+	onToggle,
+	className,
+}: {
+	/** What the heading groups by (a topic id, a media kind): `data-list-heading`. */
+	id: string;
+	/** English; drawn in the interface language. */
+	label: string;
+	count?: number;
+	open?: boolean;
+	onToggle?: () => void;
+	className?: string;
+}) {
+	const line = "text-muted-foreground flex h-6 w-full min-w-0 items-center gap-1 text-left text-xs font-medium";
+	if (!onToggle) {
+		return (
+			<h3 data-list-heading={id} className={cn(line, className)}>
+				<span className="truncate">{t(label)}</span>
+			</h3>
+		);
+	}
+	return (
+		<h3 className={cn("m-0", className)}>
+			<button
+				type="button"
+				data-list-heading={id}
+				data-list-fold={open ? "open" : "folded"}
+				aria-expanded={open}
+				onClick={onToggle}
+				className={cn(line, "hover:text-foreground focus-visible:ring-ring rounded-sm outline-hidden transition-colors focus-visible:ring-1")}
+			>
+				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0", fold(open))} />
+				<span className="truncate">{t(label)}</span>
+				{count != null && <span className="text-muted-foreground/70 shrink-0 tabular-nums">{count}</span>}
+			</button>
+		</h3>
+	);
+}
 
 /**
  * CapCut's «+» at the thumbnail's bottom-right corner, shown on hover: adds the material at the playhead, as a
@@ -58,7 +107,8 @@ export function TileAddButton({
 			onDoubleClick={stopTileDoubleClick}
 			style={at === "tile" ? { top: thumbHeight - 22 } : undefined}
 			className={cn(
-				"bg-primary text-primary-foreground pointer-events-none absolute right-1 z-10 grid size-[18px] place-items-center rounded-[4px] opacity-0 shadow transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+				// before: the hit area is 24 px while the drawn «+» stays CapCut's 18 px (a small hover target is missed)
+				"bg-primary text-primary-foreground pointer-events-none absolute right-1 z-10 grid size-[18px] place-items-center rounded-[4px] opacity-0 shadow transition-opacity before:absolute before:-inset-[3px] before:content-[''] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
 				at === "thumb" && "bottom-1",
 			)}
 		>

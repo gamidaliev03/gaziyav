@@ -1,23 +1,7 @@
 "use client";
 
-// The mixer's place: at the right of the timeline, beside the level meter (rendered from the meter's own file, so the
-// timeline's layout is not touched). Closed, nothing of the mixer is loaded.
-import dynamic from "next/dynamic";
-import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
-import { SOUND_MIXER } from "../features";
-import { useSoundUi } from "../ui-store";
+// The mixer's place beside the level meter (timeline/components/level-meter.tsx mounts it). Since 27.11 it holds the
+// Mixer window (sound/console/host.tsx), a floating window over the editor; the docked strip view is retired.
+import { ConsoleHost } from "../console/host";
 
-const Mixer = dynamic(() => import("./mixer"), { ssr: false });
-
-/** Nothing while the mixer is switched off (sound/features.ts). */
-export const MixerDock = ({ headerHeight }: { headerHeight: number }) => (SOUND_MIXER ? <Dock headerHeight={headerHeight} /> : null);
-
-function Dock({ headerHeight }: { headerHeight: number }) {
-	const open = useSoundUi((s) => s.mixerOpen);
-	if (!open) return null;
-	return (
-		<PanelErrorBoundary name="Mixer">
-			<Mixer headerHeight={headerHeight} />
-		</PanelErrorBoundary>
-	);
-}
+export const MixerDock = (_props: { headerHeight: number }) => <ConsoleHost />;

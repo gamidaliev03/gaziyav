@@ -1,6 +1,10 @@
 // Gaziyav AI's hands: every tool is a thin call into the same editor code the buttons use (commands with ⌘Z,
 // the job center, on-device models), so what the agent does looks and undoes exactly like a manual edit.
 // Times are seconds on the timeline; elements and media are addressed by the short ids get_project prints.
+import { gradeNodeLines, masterMixLine, trackMixLine } from "@/complete/mix-line";
+import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
+import { getElementKeyframes } from "@/animation";
+import { channelOfPath, classifyInterpolation } from "@/timeline/keyframes/edit";
 import { invokeAction } from "@/actions";
 import { generateUUID } from "@/utils/id";
 import { applyDubText, translateClipSpeech } from "@/assist/dub";
@@ -12,11 +16,11 @@ import { EditorCore } from "@/core";
 import { compoundLength, mediaCompounds, placeMediaCompound } from "@/timeline/media-compounds";
 import { effectsRegistry } from "@/effects";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
-import { FACES, faceSwapClip } from "@/faceswap/run";
 import { generate } from "@/generate/run";
-import { VOICES } from "@/generate/voices";
-import { findVoice, langOf, line, modelFor, nearest, speaks, type VoiceChoice, voiceChoices } from "./voice-choice";
-import { LANGS, languagesOf } from "@/fal/model-voices";
+import { chooseVoice, ensureSavedVoices, findVoice, langOf, line, speaks, type VoiceChoice, voiceChoices } from "./voice-choice";
+import { languagesOf } from "@/fal/model-voices";
+import { platformOf, platformOfVoice, speechUsd } from "@/wavespeed/voice-platforms";
+import { VOICE_REFUSALS } from "@/wavespeed/voice-rules";
 import { formatBytes, useOndeviceStore } from "@/ondevice/client";
 import { useJobsStore } from "@/jobs/store";
 import { buildLibraryClip } from "@/library/client";
@@ -57,6 +61,7 @@ import { mainIndexAt, overlapsOnMain, reorderMainTrack } from "@/timeline/main-o
 import { ALL_TRANSITIONS } from "@/transitions/definitions";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { THIS_COMPUTER } from "@/utils/platform";
+import { t, useLang } from "@/i18n";
 import { canSee, lookAt, lookAtMedia, lookAtTimeline, watch } from "./vision";
 import { cutOutSeamless, HEAR_TOOLS, hearTranscript, seamlessTime } from "./hear-tools";
 import { PRODUCE_STEP_LABELS, PRODUCE_TOOLS, rememberSync } from "./produce-tools";
@@ -67,8 +72,8 @@ import { insertGraphic } from "@/stickers/insert-graphic";
 import { TEXT_PRESETS } from "@/text/presets";
 import { buildPresetElement } from "@/text/insert-preset";
 import { estimatePoint } from "@/cloud/client";
-import { falTts, keysOf, unitPrice, useFal } from "@/fal/client";
-import { apiOf, chosenModel, type FalModel, falModel, modelsFor, price, usd } from "@/fal/models";
+import { jobServiceNow, keysOf, serviceModelsNow, unitPrice, useFal } from "@/fal/client";
+import { apiOf, chosenModel, type FalModel, falModel, price, usd } from "@/fal/models";
 import type { AiApi } from "@/fal/video";
 import { buildDefaultMaskInstance } from "@/masks";
 import type { MaskType } from "@/masks/types";
@@ -88,6 +93,16 @@ type Args = Record<string, unknown>;
 type Run = (args: Args, signal: AbortSignal) => Promise<unknown>;
 
 const editor = () => EditorCore.getInstance();
+/** The keys of an element as the timeline's lanes and the inspector's ◆ show them: timeline seconds, value, interpolation. */
+function keyframesOf(element: TimelineElement) {
+	return getElementKeyframes({ animations: element.animations }).map((key) => ({
+		key: key.propertyPath,
+		time: sec(element.startTime + key.time),
+		value: typeof key.value === "number" ? Math.round(key.value * 1000) / 1000 : key.value,
+		interpolation: classifyInterpolation(channelOfPath(element.animations, key.propertyPath), key.id) ?? key.interpolation,
+	}));
+}
+
 const sec = (ticks: number) => Math.round((ticks / TICKS_PER_SECOND) * 100) / 100;
 const at = (seconds: unknown) => mediaTimeFromSeconds({ seconds: Math.max(0, Number(seconds) || 0) });
 const short = (id: string) => id.slice(0, 8);
@@ -250,6 +265,8 @@ function getProject(mediaLimit = 60) {
 			type: track.type,
 			...("muted" in track && track.muted ? { muted: true } : {}),
 			...("hidden" in track && track.hidden ? { hidden: true } : {}),
+			// the mixer's strip of the track (fader, pan, solo, inserts, sends, bus): one truth with the mixer (WISHES 138)
+			...(trackMixLine(track) ? { mix: trackMixLine(track) } : {}),
 			elements: elements.slice(0, 120).map((e) => describe(track, e)),
 			...(elements.length > 120 ? { more: elements.length - 120 } : {}),
 		};
@@ -265,6 +282,8 @@ function getProject(mediaLimit = 60) {
 			duration: sec(ed.timeline.getTotalDuration()),
 			playhead: sec(ed.playback.getCurrentTime()),
 			composition: scene.isMain ? undefined : scene.name,
+			// the timeline's master and its buses as the mixer holds them
+			...(masterMixLine(t) ? { master: masterMixLine(t) } : {}),
 		},
 		selected,
 		tracks: trackInfo,
@@ -291,6 +310,12 @@ function mediaCompoundList(ed: EditorCore): { compounds?: Array<{ id: string; na
 	return list.length ? { compounds: list } : {};
 }
 
+/** The grade effect's own defaults: a node's values are said as what differs from them. */
+function gradeDefaults(): Record<string, unknown> {
+	if (!effectsRegistry.has(GRADE_EFFECT_TYPE)) return {};
+	return Object.fromEntries(effectsRegistry.get(GRADE_EFFECT_TYPE).params.map((p) => [p.key, p.default]));
+}
+
 function getElement(args: Args) {
 	const { track, element } = find(args.id);
 	const params = getElementParams({ element }).map((p) => {
@@ -311,8 +336,10 @@ function getElement(args: Args) {
 		...describe(track, element),
 		track: short(track.id),
 		params,
-		effects: (e.effects ?? []).map((f) => ({ id: f.id.slice(0, 8), type: f.type, enabled: f.enabled, params: f.params })),
+			effects: (e.effects ?? []).map((f) => ({ id: f.id.slice(0, 8), type: f.type, enabled: f.enabled, params: f.params })),
+		...((e.effects ?? []).some((f) => f.type === GRADE_EFFECT_TYPE) ? { grade: gradeNodeLines(e.effects ?? [], GRADE_EFFECT_TYPE, gradeDefaults()) } : {}),
 		...(element.type === "video" || element.type === "audio" ? { retime: element.retime ?? { rate: 1 } } : {}),
+		keyframes: keyframesOf(element),
 	};
 }
 
@@ -810,18 +837,20 @@ async function webSearch(args: Args, signal: AbortSignal) {
 	return data.results?.length ? { results: data.results } : "Nothing found.";
 }
 
-/** fal.ai (the user's own key): billed video / image generations, put on the timeline when done. */
+/** WaveSpeed and kie.ai (the user's own keys): billed video / image generations. */
 async function pointReady() {
 	const st = await usePoint.getState().refresh();
-	if (!st.connected) fail("No AI key is set (fal.ai, kie.ai or ArgoLink): tell the user to add one in Gaziyav → Settings → Services, then ask again.");
+	if (!st.connected) fail("No AI key is set (WaveSpeed or kie.ai): tell the user to add one in Gaziyav → Settings → Services, then ask again.");
 	return st;
 }
 
 async function pointList(args: Args) {
 	await pointReady();
 	const kind = args.kind === "image" ? "image" : "video";
-	const list = await pointModels(kind);
-	return list.map((m) => ({ id: m.id, title: m.title, durations: m.limits?.supported_durations_seconds, aspects: m.limits?.supported_aspect_ratios, qualities: m.limits?.supported_qualities, usd: m.usd, unit: kind === "video" ? "per second" : "per picture" }));
+	// (cheapest first; a kind has hundreds of models now: the 60 cheapest are listed)
+	const list = (await pointModels(kind)).slice(0, 60);
+	// one service per job (Settings → Services, or this project's pick): the list is that service's alone
+	return list.map((m) => ({ id: m.id, title: m.title, on: m.api === "kie" ? "kie.ai" : m.api === "own" ? "Own card" : "WaveSpeed", durations: m.limits?.supported_durations_seconds, aspects: m.limits?.supported_aspect_ratios, qualities: m.limits?.supported_qualities, usd: m.usd, unit: kind === "video" ? "per second" : "per picture" }));
 }
 
 /** The last frame of a generated clip as a picture in Media (for the next shot's start frame). */
@@ -944,14 +973,14 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	const swapNote = resolved && "id" in resolved ? resolved.note : undefined;
 	// Not on a provider that can't pay now (no key, refused for an empty balance in the last 15 min) when Claude didn't name one.
 	const off = underBudget() ? await blockedApis().catch(() => new Set<AiApi>()) : new Set<AiApi>();
-	const open = models.filter((m) => !off.has((m.api ?? "fal") as AiApi));
+	const open = models.filter((m) => !off.has((m.api ?? "wavespeed") as AiApi));
 	const list = named || !open.length ? models : open;
 	/** The same step on another provider (or another model), for a refusal or a time-out: «"<id>" (Title, kie.ai)». */
 	const otherThan = (m: { id: string; api?: string }) => {
 		const cheap = (a: (typeof models)[number], b: (typeof models)[number]) => (a.usd ?? 0) - (b.usd ?? 0);
-		const rest = models.filter((x) => x.id !== m.id && (x.usd ?? 0) > 0 && !off.has((x.api ?? "fal") as AiApi)).sort(cheap);
-		const pick = rest.find((x) => (x.api ?? "fal") !== (m.api ?? "fal")) ?? rest[0];
-		return pick ? `"${pick.id}" (${pick.title}, ${API_LABEL[(pick.api ?? "fal") as AiApi]})` : undefined;
+		const rest = models.filter((x) => x.id !== m.id && (x.usd ?? 0) > 0 && !off.has((x.api ?? "wavespeed") as AiApi)).sort(cheap);
+		const pick = rest.find((x) => (x.api ?? "wavespeed") !== (m.api ?? "wavespeed")) ?? rest[0];
+		return pick ? `"${pick.id}" (${pick.title}, ${API_LABEL[(pick.api ?? "wavespeed") as AiApi]})` : undefined;
 	};
 	const canvas = editor().project.getActive().settings.canvasSize;
 	const want = String(args.aspect ?? (canvas.height >= canvas.width ? "9:16" : "16:9"));
@@ -1023,6 +1052,11 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	if (typeof args.negative === "string" && args.negative.trim()) refs.negative_prompt = args.negative.trim();
 	if (typeof args.audio === "boolean") refs.generate_audio = args.audio;
 	// One model's request: its nearest length, the asked shape and quality when it has them, the inputs above.
+	// Its name in Media in the interface's language (the checker, 28.11: an English prompt named a picture in English in the
+	// Russian interface): Claude's own short name, else — an English prompt in another interface — the kind's word.
+	const givenName = String(args.name ?? "").trim().slice(0, 60);
+	const uiCode = useLang.getState().code;
+	const resultName = givenName || (uiCode !== "en" && !/[^\u0000-\u024f]/.test(prompt) ? t(kind === "image" ? "AI picture" : "AI video") : "");
 	const inputFor = (m: (typeof list)[number]): PointInput => {
 		const aspects = m.limits?.supported_aspect_ratios ?? [];
 		const durations = m.limits?.supported_durations_seconds ?? [];
@@ -1031,10 +1065,13 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 			kind,
 			prompt,
 			model: m.id,
+			...(resultName ? { name: resultName } : {}),
 			...(aspects.includes(want) ? { aspect_ratio: want } : aspects[0] ? { aspect_ratio: aspects[0] } : {}),
 			...(kind === "video" ? { duration_seconds: durations.length ? durations.reduce((a, b) => (Math.abs(b - duration) < Math.abs(a - duration) ? b : a)) : duration } : {}),
 			...(args.quality && qualities.includes(String(args.quality)) ? { quality: String(args.quality) } : qualities[0] ? { quality: qualities[0] } : {}),
 			...refs,
+			// a WaveSpeed model's own settings, by the names its schema gives them (price_plan {kind, mode, model} prints them)
+			...(m.fields?.length && args.options && typeof args.options === "object" && !Array.isArray(args.options) ? { fields: args.options as Record<string, unknown> } : {}),
 		};
 	};
 	// model:"cheapest" = the cheapest model that takes these inputs, priced as price_plan prices it; else the one named, else the default.
@@ -1048,7 +1085,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	const input: PointInput = fit ? fit.input : inputFor(model);
 	const pickDuration = input.duration_seconds ?? duration;
 	// Claude (the connector): priced first; the price is locked. A provider that can't pay stops it (money.ts gate).
-	const api = (model.api ?? "fal") as AiApi;
+	const api = (model.api ?? "wavespeed") as AiApi;
 	const billed = inputSeconds !== undefined ? Math.max(1, Math.ceil(inputSeconds - 0.1)) : undefined;
 	const what = kind === "image" ? `a picture with ${model.title}` : inputSeconds !== undefined ? `a ${inputSeconds.toFixed(1)} s ${mode === "avatar" ? "lipsync video" : "video"} (${billed} s billed) with ${model.title}` : `a ${pickDuration} s video with ${model.title}`;
 	const passed = !named && open.length && open.length < models.length ? `${[...off].map((a) => API_LABEL[a]).join(", ")} can't pay now: picked from the other providers` : "";
@@ -1058,13 +1095,14 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	let same: { state: "running" | "succeeded"; at: number } | undefined;
 	if (quote || underBudget()) {
 		const cost = fit?.cost ?? (await estimatePoint(input).catch((error: Error) => fail(`Not run: ${forClaude(error.message)} Nothing was spent.`)));
-		if (quote) return `${what} [${model.id}] on ${API_LABEL[api]}: ${usd(cost)} (nothing spent)${soundLabel ? ` · sound: ${soundLabel}` : ""}${swapNote ? ` · ${swapNote}` : ""}${picked ? ` · ${picked}` : ""} · ${budgetLine(await readBudget())}.`;
+		if (quote) return `${what} [${model.id}] on ${API_LABEL[api]}: ${api === "own" ? "≈ " : ""}${usd(cost)} (nothing spent)${soundLabel ? ` · sound: ${soundLabel}` : ""}${swapNote ? ` · ${swapNote}` : ""}${picked ? ` · ${picked}` : ""} · ${budgetLine(await readBudget())}.`;
 		await gate(what, cost, api, otherThan(model), args.again === true);
 		({ job, same } = await startLocked(input, cost, args.again === true));
 		paid = what;
 	} else job = await usePoint.getState().start(input, { quiet: true });
 	// Followed every second (C2d: every 4 s made answers miss Claude's 45 s by a few seconds), as long as the job may run.
-	const limit = (kind === "image" ? 240 : mode === "avatar" || mode === "motion" ? 1200 : 900) + 120;
+	// (the own card: renting a card and loading its models come before the model's own time — up to half an hour more)
+	const limit = (kind === "image" ? 240 : mode === "avatar" || mode === "motion" ? 1200 : 900) + 120 + (api === "own" ? 1800 : 0);
 	const t0 = Date.now();
 	for (;;) {
 		if (signal.aborted) {
@@ -1076,7 +1114,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 			if (now?.state === "failed") return `It had failed before the stop: ${forClaude(now.error ?? "the generation failed")}`;
 			if (now?.state !== "running") {
 				await fetch(`/api/cloud/cancel/${job.id}`, { method: "POST", headers: { "X-Studio": "1" } }).catch(() => {});
-				return api === "fal" ? `Stopped before ${who} started it: nothing charged.` : `Stopped before ${who} started it: nothing charged (${who} can't cancel a waiting task: if it starts later its log shows it, and the same call again picks that one up, never paid twice).`;
+				return api === "fal" || api === "own" ? `Stopped before ${who} started it: nothing charged.` : `Stopped before ${who} started it: nothing charged (${who} can't cancel a waiting task: if it starts later its log shows it, and the same call again picks that one up, never paid twice).`;
 			}
 			return `${who} had started it (≈ ${usd(job.cost)} charged); it lands in Media → Generate when ready — the same call again returns it, never paid twice.`;
 		}
@@ -1101,21 +1139,24 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 			const spent = paid
 				? same?.state === "succeeded"
 					? // (counted for this video once, if the call that made it never got to say so)
-						`nothing new charged: made ${ago(same.at)} by the same request (again:true makes a new take) · ${(await charged(paid, real, api, job.id), budgetLine(await readBudget()))}`
-					: `${await charged(paid, real, api, job.id)}${same ? " (joined the same request already running: charged once)" : ""}`
+						`nothing new charged: made ${ago(same.at)} by the same request (again:true makes a new take) · ${(await charged(paid, real, j.note && api !== "own" ? "kie" : api, job.id), budgetLine(await readBudget()))}`
+					: `${await charged(paid, real, j.note && api !== "own" ? "kie" : api, job.id)}${same ? " (joined the same request already running: charged once)" : ""}`
 				: undefined;
 			return {
 				media: short(asset.id),
 				name: asset.name,
-				model: `${model.title} [${model.id}] on ${API_LABEL[api]}`,
+				// (an empty WaveSpeed hands the request to kie.ai's nearest model: the job's own line says which and for how much)
+				model: j.note && api !== "own" ? `${j.title ?? model.title} on ${API_LABEL.kie} (asked: ${model.title} [${model.id}])` : `${model.title} [${model.id}] on ${API_LABEL[api]}`,
+				...(j.note ? { madeOn: j.note } : {}),
 				...(swapNote ? { note: swapNote } : {}),
 				...(picked ? { picked } : {}),
 				...(soundLabel ? { sound: soundLabel } : {}),
-				costUsd: real,
+				// the own card is paid by its time (the row in Settings): no money in the answer about a job (the owner, 28.11)
+				...(api === "own" ? { paid: "by the card's time (its rate and the spend are in Settings → Services)" } : { costUsd: real }),
 				...(args.place === false ? { placed: "only in Media (place:false)" } : placed ? { placed: { clip: short(placed.elementId), start: r2(placed.start), end: r2(placed.end), track: `${short(placed.trackId)} (${placed.role}${placed.newTrack ? ", new" : ""})` }, ...(Math.abs(placed.start - asked) > 0.05 ? { moved: `asked ${r2(asked)} s, the timeline put it at ${r2(placed.start)} s` } : {}) } : { placed: "not placed: the timeline refused it (it is in Media)" }),
 				// the next shot from this one's last frame: made only when asked (C2d, A11: a «· last frame» picture per video crowded Media)
 				...(kind === "video" ? { next: `from:"${short(asset.id)}@last" starts the next shot from its last frame` } : {}),
-				...(spent ? { spent } : {}),
+				...(spent && api !== "own" ? { spent } : {}),
 			};
 		}
 		if (j?.state === "failed") {
@@ -1196,10 +1237,39 @@ async function generatorReady(kind: "voice"): Promise<string | null> {
 	return `The ${kind} generator isn't on ${THIS_COMPUTER} yet (a one-time ${formatBytes(model.downloadBytes)} download, started from the AI tab). Skip it, finish the rest, and tell the user at the end.`;
 }
 
-/** The speech model a ready voice speaks through (the pick of Settings → Services, on an API that has a key) and its price for a text. */
-function ttsPrice(chars: number): { model: FalModel; cost: number; api: AiApi } {
-	const model = chosenModel("tts", falChoices(), falKeys());
-	return { model, cost: price(model, Math.max(1, chars), unitPrice(model)), api: apiOf(model) };
+/**
+ * The speech model of a voice call: the pick of Settings → Services, or the one the call names for itself — a speech model
+ * of the list (Qwen3 TTS, MiniMax, ElevenLabs on WaveSpeed), «cheapest» for the cheapest of them. Nothing else speaks.
+ */
+function speechModelFor(named: unknown): FalModel {
+	const picked = chosenModel("tts", falChoices(), falKeys());
+	const id = typeof named === "string" ? named.trim() : "";
+	if (!id) return picked;
+	// the cheapest of the Voice job's service only (Settings → Services, or this project's pick)
+	if (id === "cheapest") return serviceModelsNow("tts").filter((m) => platformOf(m.id)).sort((a, b) => unitPrice(a) - unitPrice(b))[0] ?? picked;
+	const model = falModel(id);
+	if (!model || model.task !== "tts" || !platformOf(model.id)) return fail(`${VOICE_REFUSALS.noModel(id.slice(0, 80))} Nothing was made, nothing charged.`);
+	return model;
+}
+
+/** The speech models of the Voice job's service that speak a language, cheapest first. */
+function speakingModels(lang: Parameters<typeof speaks>[0]): FalModel[] {
+	return serviceModelsNow("tts")
+		.filter((m) => platformOf(m.id) && speaks(lang, m))
+		.sort((a, b) => unitPrice(a) - unitPrice(b));
+}
+
+/** What a text costs on a speech model: the table the server bills by (by characters, the platform's minimum charge included). */
+function ttsPrice(chars: number, model: FalModel = speechModelFor(undefined)): { model: FalModel; cost: number; api: AiApi } {
+	return { model, cost: speechUsd(model, Math.max(1, chars), unitPrice(model)), api: apiOf(model) };
+}
+
+/** The voice a call names under a speech model, or the server's own refusal with what to pass instead (voice-choice.ts). */
+async function voiceFor(said: unknown, model: FalModel, unspent: string): Promise<VoiceChoice> {
+	await ensureSavedVoices();
+	const picked = chooseVoice(typeof said === "string" ? said : "", model);
+	if ("error" in picked) return fail(`${picked.error} ${unspent}`);
+	return picked.choice;
 }
 
 async function generateThing(kind: "voice", args: Args) {
@@ -1207,36 +1277,36 @@ async function generateThing(kind: "voice", args: Args) {
 	if (missing) fail(missing);
 	const ed = editor();
 	// A voice is spoken by the provider's speech model, by characters: priced, held to the budget and counted in the
-	// video's spend like every paid step (it was called «free, on this Mac»: nine lines of a news piece went to fal.ai
-	// and none of it reached the spend Claude reports, exam 11.11).
+	// video's spend like every paid step.
 	const text = String(args.text ?? "").trim();
-	// The voice and the language, checked against the picker's own list for the chosen model (voice-choice.ts): an unknown
-	// voice is an error with the nearest real ones, a language the voice / model doesn't speak too — never a silent default.
-	const chosen = chosenModel("tts", falChoices(), falKeys());
-	const list = await voiceChoices(chosen);
-	const lang = args.language !== undefined && String(args.language).toLowerCase() !== "auto" ? (langOf(args.language) ?? fail(`Unknown language «${String(args.language)}». One of: ${languagesOf(chosen.id).map((l) => l.code).join(", ")} (or auto).`)) : undefined;
-	const said = typeof args.speaker === "string" && args.speaker.trim() ? args.speaker.trim() : "";
-	let pick = said ? findVoice(list, said) : undefined;
-	if (said && !pick) {
-		const near = nearest(list, said, lang, chosen);
-		fail(`Unknown voice «${said}»: nothing was made, nothing charged. Nearest real voices${lang ? ` (${lang.en} first)` : ""}: ${near.map(line).join(" · ")}. All of them: find_content {kind:"voice", query:"${lang?.en ?? "<language>"}"}.`);
+	// The voice and the language are judged as the server judges them (voice-choice.ts, wavespeed/voice-rules.ts): only a
+	// voice of the speech model's own platform speaks on it. Another platform's voice, an unknown name or a language the
+	// model lacks is an error that says what to pass instead — never a silent default, never a model switched by itself.
+	let chosen = speechModelFor(args.model);
+	const codes = languagesOf(chosen.id).map((l) => l.code).join(", ");
+	const allCodes = [...new Set(serviceModelsNow("tts").filter((m) => platformOf(m.id)).flatMap((m) => languagesOf(m.id).map((l) => l.code)))].join(", ");
+	const lang = args.language !== undefined && String(args.language).toLowerCase() !== "auto" ? (langOf(args.language) ?? fail(`Unknown language «${String(args.language)}».${allCodes || codes ? ` One of: ${allCodes || codes} (or auto).` : ""}`)) : undefined;
+	// A language the picked model can't speak goes to the cheapest model of the Voice service that speaks it, for this call
+	// (the checker, 28.11: never a dead end) — unless the call named its model, or named a voice of a platform that can't.
+	let switched = false;
+	if (lang && !speaks(lang, chosen)) {
+		const said = typeof args.speaker === "string" ? args.speaker.trim() : "";
+		const able = speakingModels(lang).filter((m) => !said || !platformOfVoice(said) || platformOfVoice(said)?.id === platformOf(m.id)?.id);
+		const named0 = typeof args.model === "string" && !!args.model.trim();
+		if (named0 || !able.length || (said && !platformOfVoice(said) && !said.startsWith("local:") && findVoice(voiceChoices(chosen), said))) {
+			const where = speakingModels(lang);
+			fail(`${VOICE_REFUSALS.language(chosen.title, lang.en)} It speaks: ${codes}.${where.length ? ` ${lang.en} speaks on: ${where.slice(0, 3).map((m) => `${m.title} (model:"${m.id}", voices: ${voiceChoices(m).filter((v) => v.kind === "ready").slice(0, 4).map((v) => v.id).join(", ")})`).join("; ")}.` : ""} Nothing was made, nothing charged.`);
+		}
+		chosen = able[0];
+		switched = true;
 	}
-	if (!pick && lang) {
-		// no voice named, a language asked: the language's own voice first (the model's own, then MiniMax's), else one that speaks it
-		pick = list.find((v) => v.lang === lang.code && v.runsOn === "chosen") ?? list.find((v) => v.lang === lang.code && v.runsOn !== "service") ?? list.find((v) => speaks(v, lang, chosen) && v.runsOn !== "service");
-		if (!pick) fail(`No voice speaks ${lang.en} here. ${chosen.title} speaks: ${languagesOf(chosen.id).map((l) => l.code).join(", ")}.`);
+	const voiceChoice = await voiceFor(typeof args.speaker === "string" ? args.speaker : args.trend ? `trend:${String(args.trend)}` : "", chosen, "Nothing was made, nothing charged.");
+	const named = (typeof args.model === "string" && !!args.model.trim()) || switched;
+	{
+		const { model: _model, language: _language, speaker: _speaker, trend: _trend, ...kept } = args;
+		args = { ...kept, ...(voiceChoice.id.startsWith("trend:") ? { trend: voiceChoice.id.slice(6) } : { speaker: voiceChoice.id }), ...(lang ? { lang: lang.code } : {}), ...(named ? { model: chosen.id } : {}) };
 	}
-	pick ??= list.find((v) => v.id === "ryan");
-	const voiceChoice = pick as VoiceChoice;
-	if (lang && !speaks(voiceChoice, lang, chosen)) {
-		const own = list.filter((v) => v.lang === lang.code).slice(0, 6);
-		const any = list.filter((v) => speaks(v, lang, chosen)).slice(0, 6);
-		fail(`${voiceChoice.id} doesn't speak ${lang.en}${voiceChoice.lang ? ` (it is a ${LANGS.find((l) => l.code === voiceChoice.lang)?.en ?? voiceChoice.lang} voice)` : ` on ${modelFor(voiceChoice, chosen).title}`}: nothing was made. ${lang.en} voices: ${(own.length ? own : any).map(line).join(" · ") || "none"}.`);
-	}
-	const runsOn = modelFor(voiceChoice, chosen);
-	args = { ...args, ...(voiceChoice.id.startsWith("trend:") ? { trend: voiceChoice.id.slice(6), speaker: undefined } : { speaker: voiceChoice.id }), ...(lang ? { lang: lang.code } : {}) };
-	delete args.language;
-	const tts = { model: runsOn, cost: price(runsOn, Math.max(1, text.length), unitPrice(runsOn)), api: apiOf(runsOn) };
+	const tts = ttsPrice(text.length, chosen);
 	const what = `a voice of ${text.length} characters`;
 	const quoted = await paidStep(`${what} (${tts.model.title})`, tts.cost, tts.api, args.quote);
 	if (quoted) return quoted;
@@ -1245,7 +1315,7 @@ async function generateThing(kind: "voice", args: Args) {
 	const start = args.start !== undefined ? Number(args.start) : sec(ed.playback.getCurrentTime());
 	// The same words in the same voice asked again within 30 minutes (a call re-sent after a timeout, a batch sent
 	// twice) is the voice already made: no new job, nothing charged; again:true makes a new take.
-	const key = `${projectId()}|${String(args.speaker ?? args.trend ?? "")}|${String(args.lang ?? "")}|${String(args.style ?? "")}|${text}`;
+	const key = `${projectId()}|${chosen.id}|${String(args.speaker ?? args.trend ?? "")}|${String(args.lang ?? "")}|${String(args.style ?? "")}|${text}`;
 	const known = voicesMade.get(key);
 	const kept = known && Date.now() - known.at < 30 * 60_000 && args.again !== true ? ed.media.getAssets().find((a) => a.id === known.media) : undefined;
 	if (kept) {
@@ -1263,7 +1333,7 @@ async function generateThing(kind: "voice", args: Args) {
 	const asset = made as MediaAsset | null;
 	if (!ok || !asset) fail(`The ${kind} wasn't made${why ? `: ${why}` : " (see the message in the app)"}. Nothing was charged.`);
 	const voice = asset as MediaAsset;
-	const out: Record<string, unknown> = { media: voice.id, name: voice.name, ...(voice.duration ? { seconds: Math.round(voice.duration * 100) / 100 } : {}), model: `${runsOn.title} on ${API_LABEL[apiOf(runsOn)]}${runsOn.id !== chosen.id ? ` (this voice's own model; Settings keep ${chosen.title})` : ""}`, voice: line(voiceChoice), language: lang ? `${lang.en} (${lang.code})` : "auto (from the text)", costUsd: Math.round(tts.cost * 1e4) / 1e4 };
+	const out: Record<string, unknown> = { media: voice.id, name: voice.name, ...(voice.duration ? { seconds: Math.round(voice.duration * 100) / 100 } : {}), model: `${chosen.title} on ${API_LABEL[apiOf(chosen)]}${named ? " (for this call; the pick in Settings is unchanged)" : ""}`, voice: line(voiceChoice), language: lang ? `${lang.en} (${lang.code})` : codes ? "auto (from the text)" : "read from the text", ...(apiOf(chosen) === "own" ? { paid: "by the card's time (Settings → Services)" } : { costUsd: Math.round(tts.cost * 1e4) / 1e4 }) };
 	// (principle 4) heard before it is trusted: Whisper reads the words back; for a language it reads less surely, say so
 	if (lang && lang.code !== "ru" && lang.code !== "en") out.check = `Check the words before keeping it: analyze {what:"words", id:<this clip>} (Whisper reads ${lang.en}${/^(vi|th|yue|zh|hi|ar|he)$/.test(lang.code) ? " less surely than English: tones and spelling may differ even when the voice is right — say so" : ""}).`;
 	if (underBudget()) out.spent = await charged(what, tts.cost, tts.api);
@@ -1279,10 +1349,13 @@ const NEURAL: Record<string, { family: NeuralFamilyId; values: Record<string, Pa
 	remove_background: { family: "background", values: { mode: "remove" } },
 	blur_background: { family: "background", values: { mode: "blur" } },
 	color_background: { family: "background", values: { mode: "color" } },
-	enhance: { family: "enhance", values: {} },
-	denoise: { family: "denoise", values: {} },
-	upscale_2x: { family: "upscale", values: { scale: 2 } },
-	upscale_4x: { family: "upscale", values: { scale: 4 } },
+	// Picture quality (WISHES 98): one tool — params.clean off|light|strong, params.detail off|on, params.size same|2|4;
+	// the old kinds run it with the settings they meant
+	quality: { family: "quality", values: { clean: "light", detail: "on", size: "same" } },
+	enhance: { family: "quality", values: { clean: "light", detail: "on", size: "same" } },
+	denoise: { family: "quality", values: { clean: "light", detail: "off", size: "same" } },
+	upscale_2x: { family: "quality", values: { clean: "off", detail: "off", size: "2" } },
+	upscale_4x: { family: "quality", values: { clean: "off", detail: "off", size: "4" } },
 	retouch: { family: "retouch", values: {} },
 	deflicker: { family: "deflicker", values: {} },
 	enhance_voice: { family: "voiceEnhance", values: {} },
@@ -1343,10 +1416,8 @@ const speechSeconds = (text: string) => Math.max(1, text.length / 15);
 const falChoices = () => useFal.getState().status?.choices;
 const falKeys = () => keysOf(useFal.getState().status);
 
-function voiceCost(chars: number): number {
-	const tts = falTts();
-	return price(tts, chars, unitPrice(tts)) + price(chosenModel("clone", undefined));
-}
+/** What `chars` characters cost on the speech model in use (an added voice speaks on it too). */
+const voiceCost = (chars: number): number => ttsPrice(chars).cost;
 
 function lipCost(seconds: number, model?: FalModel): { cost: number; api: AiApi } {
 	const m = model ?? chosenModel("lipsync", falChoices(), falKeys());
@@ -1361,7 +1432,8 @@ function lipCost(seconds: number, model?: FalModel): { cost: number; api: AiApi 
 function lipsyncModelFor(named: unknown, seconds: number, pid: string): FalModel {
 	const amount = seconds + LIPSYNC_TAIL_SECONDS;
 	const fits = (m: FalModel) => (m.maxSeconds === undefined || amount <= m.maxSeconds) && (m.minSeconds === undefined || amount >= m.minSeconds);
-	const list = modelsFor("lipsync", falKeys());
+	// the Lipsync job's service only (Settings → Services, or this project's pick): WaveSpeed's, kie.ai's or the own card's
+	const list = serviceModelsNow("lipsync");
 	const cost = (m: FalModel) => price(m, amount, unitPrice(m));
 	const name = typeof named === "string" ? named.trim() : "";
 	if (!name) return falModel(studioLipsyncModel(pid).id) ?? chosenModel("lipsync", falChoices(), falKeys());
@@ -1369,12 +1441,12 @@ function lipsyncModelFor(named: unknown, seconds: number, pid: string): FalModel
 	if (name === "cheapest") return [...list].filter(fits).sort((x, y) => cost(x) - cost(y))[0] ?? fail(`No lipsync model takes ${seconds.toFixed(1)} s: ${offer()}. Nothing was spent.`);
 	const low = name.toLowerCase();
 	const hit = list.find((m) => m.id === name) ?? list.find((m) => m.id.toLowerCase() === low || m.title.toLowerCase() === low) ?? list.find((m) => m.id.toLowerCase().includes(low) || m.title.toLowerCase().includes(low));
-	if (!hit) fail(`No lipsync model "${name}". With a key now: ${offer()} — or model:"cheapest". Nothing was spent.`);
+	if (!hit) fail(`No lipsync model "${name}" on ${jobServiceNow("lipsync") === "own" ? "the own card" : jobServiceNow("lipsync") === "kie" ? "kie.ai" : "WaveSpeed"} (the service chosen for Lipsync in Settings → Services): ${offer()} — or model:"cheapest". Nothing was spent.`);
 	return hit as FalModel;
 }
 
 /**
- * The studio pipeline (lipsync, revoice, dub, face swap) works on ONE pinned clip with one draft per project: two of
+ * The studio pipeline (lipsync, revoice, dub) works on ONE pinned clip with one draft per project: two of
  * its steps at once write over each other's clip and sound (a batch of two lipsyncs made both results from the second
  * clip and left the first as it was, both charged: exam 11.11). So they take turns.
  */
@@ -1383,30 +1455,6 @@ function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
 	const mine = studioTurn.catch(() => {}).then(run);
 	studioTurn = mine.catch(() => {});
 	return mine;
-}
-
-async function faceSwap(args: Args, signal: AbortSignal) {
-	const { element } = findVideo(args.id);
-	{
-		const m = chosenModel("faceswap", falChoices(), falKeys());
-		const quoted = await paidStep(`face swap of ${Math.round(clipSeconds(element))} s`, price(m, clipSeconds(element), unitPrice(m)), "fal", args.quote);
-		if (quoted) return quoted;
-	}
-	let choice: Parameters<typeof faceSwapClip>[1];
-	if (args.photo) {
-		if (args.consent !== true) fail("A real person's photo needs their permission: ask the user to confirm it, then call again with consent: true.");
-		choice = { mediaId: findMedia(args.photo).id, consent: true };
-	} else {
-		const face = FACES.find((f) => f.id === String(args.face ?? "").toLowerCase()) ?? fail(`face: one of ${FACES.map((f) => f.id).join(", ")}`);
-		choice = { preset: face.id };
-	}
-	const r = await settle(() => faceSwapClip(element.id, choice), signal);
-	if (!r.value) fail(r.jobs.join("; ") || "The face swap didn't finish.");
-	if (underBudget()) {
-		const m = chosenModel("faceswap", falChoices(), falKeys());
-		return `Face swapped on the clip; ${await charged("face swap", price(m, clipSeconds(element), unitPrice(m)), "fal")}.`;
-	}
-	return "Face swapped on the clip.";
 }
 
 async function speed(args: Args, signal: AbortSignal) {
@@ -1492,10 +1540,6 @@ async function assist(kind: "auto_color" | "split_scenes" | "beat_markers" | "re
 	};
 }
 
-/** No sound to clone from: what Claude passes instead, in its own arguments (A2: «Pick a saved voice» named a button). */
-const noVoiceToClone = (clip: string) =>
-	`There is no voice to clone in clip ${clip} (it has no sound). Give speaker (a ready voice: ${VOICES.map((v) => v.id).join(", ")}, or a saved voice's name) with text, or sound:"<Media audio id>" (a voice-over or a song; soundFrom/soundTo for its piece), or sound:"timeline" (the audio under the clip on the timeline: a song placed there is sung). Nothing was spent.`;
-
 /**
  * The song under a clip when the Studio's «audio under the clip» has none (it leaves out music on purpose: a talking mouth
  * must not move to a beat — but a singer's voice IS the song): the piece of the first audio clip of Media that plays from
@@ -1521,7 +1565,7 @@ function songUnder(from: number, to: number): ReturnType<typeof soundOf> | null 
 }
 
 /** A piece of a sound as a WAV file, cut here (only the piece is sent and billed). */
-async function soundPiece(asset: MediaAsset, trim: { from: number; length: number }): Promise<File> {
+export async function soundPiece(asset: MediaAsset, trim: { from: number; length: number }): Promise<File> {
 	const RATE = 44100;
 	const ctx = new OfflineAudioContext(1, Math.max(1, Math.ceil(trim.length * RATE)), RATE);
 	const buffer = await ctx.decodeAudioData(await asset.file.arrayBuffer());
@@ -1565,12 +1609,14 @@ async function lipsyncTo(args: Args, found: Found & { element: VideoElement }, s
 	const text = String(args.text ?? "").trim();
 	let speaker = typeof args.speaker === "string" ? args.speaker.trim() : "";
 	if (!sound && !speaker && args.cast) speaker = (await castOf(Array.isArray(args.cast) ? args.cast.slice(0, 1) : args.cast))[0]?.voice ?? "";
-	// a saved name («Ведущая» = vivian) or a ready voice; else one of the Studio's saved voices (spoken on fal, paid)
+	// a saved name («Ведущая» = vivian), then the voice as the lists of the voice model in use have it: a ready voice (or a
+	// look) of its platform, or one the user added for it. Another platform's voice or an unknown name is refused in the
+	// server's own words, with what to pass instead — nothing is cloned and no voice stands in for another.
 	const saved = speaker ? (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices.find((v) => v.name.toLowerCase() === speaker.toLowerCase()) : undefined;
 	if (saved) speaker = saved.speaker;
-	const ready = speaker ? VOICES.find((v) => v.id === speaker.toLowerCase() || v.name.toLowerCase() === speaker.toLowerCase()) : undefined;
-	const studioVoice = speaker && !ready ? (await studioApi.state().catch(() => null))?.voices.find((v) => v.name.toLowerCase() === speaker.toLowerCase() || v.id === speaker) : undefined;
-	if (speaker && !ready && !studioVoice) fail(`No voice "${speaker}": a ready voice (${VOICES.map((v) => v.id).join(", ")}) or a saved voice's name. Nothing was spent.`);
+	const spoken = speaker ? await voiceFor(speaker, speechModelFor(undefined), "Nothing was spent.") : undefined;
+	const ready = spoken && spoken.kind !== "mine" ? spoken : undefined;
+	const studioVoice = spoken?.kind === "mine" ? spoken : undefined;
 	if (speaker && !text) fail(`speaker needs text: the words ${speaker} says. Nothing was spent.`);
 	// What goes, and its seconds (the lipsync is billed by them)
 	let seconds: number;
@@ -1670,28 +1716,30 @@ async function speak(args: Args, mode: "lipsync" | "under", signal: AbortSignal)
 	const found = findVideo(args.id);
 	if (mode === "lipsync" && (args.sound || args.speaker || args.cast)) return lipsyncTo(args, found, signal);
 	const ed = editor();
-	// the clip's own voice is cloned: a clip without sound has none (said in Claude's terms before anything is spent)
-	if (findMedia(found.element.mediaId).hasAudio === false) fail(noVoiceToClone(short(found.element.id)));
 	select([found]);
 	const store = useStudioStore.getState();
 	store.pin(pid, found.element.id);
 	const text = String(args.text ?? "").trim() || fail("Give the words to say.");
-	const voiceUsd = voiceCost(text.length);
-	const lip = mode === "lipsync" ? lipCost(speechSeconds(text)) : { cost: 0, api: "fal" as AiApi };
+	// The words are spoken by a voice of the voice model in use: the one named (speaker), else its first ready voice.
+	// Nothing is cloned from the clip.
+	const tts = ttsPrice(text.length);
+	const voice = await voiceFor(args.speaker, tts.model, "Nothing was spent.");
+	const voiceUsd = tts.cost;
+	const lip = mode === "lipsync" ? lipCost(speechSeconds(text)) : { cost: 0, api: tts.api };
 	const what = mode === "lipsync" ? `lipsync of ~${Math.round(speechSeconds(text))} s` : `a voice of ${text.length} characters`;
-	const quoted = await paidStep(what, voiceUsd + lip.cost, lip.cost ? lip.api : "fal", args.quote);
+	const quoted = await paidStep(what, voiceUsd + lip.cost, lip.cost ? lip.api : tts.api, args.quote);
 	if (quoted) return quoted;
 	// this call's own defaults, never the panel's draft of the clip (its place, length choice, captions: audit bug 8)
-	store.patch(pid, { text, voice: "clone", source: "clip", audioOnly: mode === "under", dub: undefined, place: "replace", fit: undefined, offset: 0, captions: false });
+	store.patch(pid, { text, voice: voice.id, voiceName: voice.name, source: "clip", audioOnly: mode === "under", dub: undefined, place: "replace", fit: undefined, offset: 0, captions: false });
 	if (!currentClip(ed)) fail("Select the clip first.");
 	const span = { at: found.element.startTime / TICKS_PER_SECOND, end: (found.element.startTime + found.element.duration) / TICKS_PER_SECOND };
 	await voiceover(ed, pid);
 	const v = useStudioStore.getState().runs.voiceover;
-	if (v?.error) fail(/no voice to clone/i.test(v.error) ? noVoiceToClone(short(found.element.id)) : forClaude(v.error));
+	if (v?.error) fail(forClaude(v.error));
 	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
 	if (mode === "under") {
 		voiceOnly(ed, pid);
-		return `The new voice is under the clip (same voice as the clip, cloned on fal.ai).${underBudget() ? ` ${await charged(what, voiceUsd, "fal")}.` : ""}`;
+		return `The new voice is under the clip (${voice.name}, ${tts.model.title} on ${API_LABEL[tts.api]}).${underBudget() ? ` ${await charged(what, voiceUsd, tts.api)}.` : ""}`;
 	}
 	await lipsync(ed, pid);
 	const l = useStudioStore.getState().runs.lipsync;
@@ -1717,14 +1765,20 @@ async function dub(args: Args, signal: AbortSignal) {
 	const language = DUB_LANGUAGES.find((l) => l.code === args.language || l.name.toLowerCase() === String(args.language).toLowerCase()) ?? fail(`Language: one of ${DUB_LANGUAGES.map((l) => l.code).join(", ")}`);
 	// The translation's length is known only after it: priced as the clip's own speech (~15 characters a second).
 	const dubSeconds = clipSeconds(found.element);
-	const dubVoice = voiceCost(Math.round(dubSeconds * 15));
-	const dubLip = args.lipsync ? lipCost(dubSeconds) : { cost: 0, api: "fal" as AiApi };
+	// The dub is spoken by a voice of the voice model in use (speaker, else its first ready voice): nothing is cloned. A
+	// language the model has no word for is refused before the translation is paid.
+	const dubTts = ttsPrice(Math.round(dubSeconds * 15));
+	const dubLang = langOf(language.code);
+	if (dubLang && !speaks(dubLang, dubTts.model)) fail(`${VOICE_REFUSALS.language(dubTts.model.title, dubLang.en)} Nothing was spent.`);
+	const dubSpeaker = await voiceFor(args.speaker, dubTts.model, "Nothing was spent.");
+	const dubVoice = dubTts.cost;
+	const dubLip = args.lipsync ? lipCost(dubSeconds) : { cost: 0, api: dubTts.api };
 	const dubWhat = `a dub of ${Math.round(dubSeconds)} s into ${language!.name}${args.lipsync ? " with lipsync" : ""}`;
-	const dubQuote = await paidStep(dubWhat, dubVoice + dubLip.cost, dubLip.cost ? dubLip.api : "fal", args.quote);
+	const dubQuote = await paidStep(dubWhat, dubVoice + dubLip.cost, dubLip.cost ? dubLip.api : dubTts.api, args.quote);
 	if (dubQuote) return dubQuote;
 	const r = await translateClipSpeech({ editor: editor(), clip, language: language.code, signal, onStage: () => {} });
 	applyDubText(pid, r);
-	useStudioStore.getState().patch(pid, { voice: "clone", source: "clip", audioOnly: !args.lipsync });
+	useStudioStore.getState().patch(pid, { voice: dubSpeaker.id, voiceName: dubSpeaker.name, source: "clip", audioOnly: !args.lipsync });
 	await voiceover(editor(), pid);
 	const v = useStudioStore.getState().runs.voiceover;
 	if (v?.error) fail(v.error);
@@ -1733,7 +1787,7 @@ async function dub(args: Args, signal: AbortSignal) {
 		const l = useStudioStore.getState().runs.lipsync;
 		if (l?.error) fail(l.error);
 	} else voiceOnly(editor(), pid);
-	return { translated: r.text.slice(0, 400), language: language!.name, ...(underBudget() ? { spent: await charged(dubWhat, dubVoice + dubLip.cost, dubLip.api) } : {}) };
+	return { translated: r.text.slice(0, 400), language: language!.name, voice: line(dubSpeaker), model: dubTts.model.title, ...(underBudget() ? { spent: await charged(dubWhat, dubVoice + dubLip.cost, dubLip.api) } : {}) };
 }
 
 /** What is said, as numbered phrases with timeline times, per clip (hear-tools.ts: cached per file, instant after edits). */
@@ -2031,7 +2085,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_effect",
-		description: "On-device AI on a clip (free): remove_background, blur_background, color_background, enhance, denoise, upscale_2x, upscale_4x, retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo).",
+		description: "On-device AI on a clip (free): remove_background, blur_background, color_background, quality (picture quality: params.clean off|light|strong, params.detail off|on, params.size same|2|4 — one new file; enhance, denoise, upscale_2x, upscale_4x are its presets), retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo).",
 		parameters: obj({ id: S("Video id"), kind: S("Effect"), params: { type: "object" } }, ["id", "kind"]),
 		run: (a, s) => aiEffect(a, s),
 	},
@@ -2071,12 +2125,6 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 		},
 	},
 	{
-		name: "face_swap",
-		description: `Put another face on the person in a video clip (on fal.ai with the user's key, ~$0.20 per 5 s, takes a few minutes). face: one of the app's made-up faces hero, diva, rebel, noir, elf, viking, idol, sage, android. photo: a Media picture of a real person — only with consent:true after the user confirmed that person agreed; never public figures.`,
-		parameters: obj({ id: S("Video id"), face: S("Made-up face id"), photo: S("Media id of a photo (optional)"), consent: B("The person in the photo agreed") }, ["id"]),
-		run: (a, s) => oneAtATime(() => faceSwap(a, s)),
-	},
-	{
 		name: "captions",
 		description: `Captions from speech (on ${THIS_COMPUTER}). Styles: hormozi, karaoke, word-box, word-pop, clean, tiktok, neon, one-word.`,
 		parameters: obj({ style: S("Style id"), language: S("auto | en | ru | …"), id: S("Clip id: only this clip (default: the whole edit)") }),
@@ -2084,26 +2132,26 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "lipsync",
-		description: `Move the lips of the person in a video clip (paid on the user's key, ~$0.20 per 40 s; takes minutes) to: new words in their own voice (text: the voice is cloned from the clip), a ready or saved voice saying text (speaker), a sound (sound: a Media audio id — soundFrom/soundTo for its piece — or a timeline audio clip id: only its trimmed piece), or the audio under the clip on the timeline (sound:"timeline": a song placed there is sung; the result plays silent over it).`,
-		parameters: obj({ id: S("Video id"), text: S("What they should say (with speaker, or in the clip's own voice)"), sound: S("'timeline' (the audio under the clip), a Media audio id, or a timeline audio clip id"), soundFrom: N("Seconds into the Media sound: the piece's start"), soundTo: N("Seconds into the Media sound: the piece's end"), speaker: S("A ready voice (ryan, vivian…) or a saved voice's name, saying text"), cast: S("A cast name: its voice says text"), model: S("A lipsync model id (price_plan {kind:'lipsync'}) or 'cheapest'; default: the one picked in Settings → Services"), quote: B("Only the price") }, ["id"]),
+		description: `Move the lips of the person in a video clip (paid on the user's key, ~$0.20 per 40 s; takes minutes) to: new words spoken by a voice of the voice model in use (text; speaker: a voice id from find_content {kind:"voice"} or a saved voice's name, default the model's first ready voice — nothing is cloned from the clip), a sound (sound: a Media audio id — soundFrom/soundTo for its piece — or a timeline audio clip id: only its trimmed piece), or the audio under the clip on the timeline (sound:"timeline": a song placed there is sung; the result plays silent over it).`,
+		parameters: obj({ id: S("Video id"), text: S("What they should say (in the speaker's voice; no speaker: the voice model's first ready voice)"), sound: S("'timeline' (the audio under the clip), a Media audio id, or a timeline audio clip id"), soundFrom: N("Seconds into the Media sound: the piece's start"), soundTo: N("Seconds into the Media sound: the piece's end"), speaker: S("A voice of the voice model in use (find_content {kind:'voice'}) or a saved voice's name, saying text"), cast: S("A cast name: its voice says text"), model: S("A lipsync model id (price_plan {kind:'lipsync'}) or 'cheapest'; default: the one picked in Settings → Services"), quote: B("Only the price") }, ["id"]),
 		run: (a, s) => oneAtATime(() => speak(a, "lipsync", s)),
 	},
 	{
 		name: "revoice",
-		description: "New words in the clip's own voice, placed under the clip (no lip change).",
-		parameters: obj({ id: S("Video id"), text: S("Words") }, ["id", "text"]),
+		description: "New words spoken by a voice of the voice model in use (speaker; default: its first ready voice), placed under the clip (no lip change). Nothing is cloned.",
+		parameters: obj({ id: S("Video id"), text: S("Words"), speaker: S("A voice id from find_content {kind:'voice'}") }, ["id", "text"]),
 		run: (a, s) => oneAtATime(() => speak(a, "under", s)),
 	},
 	{
 		name: "dub",
-		description: "Translate a clip's speech and voice it in the same voice (lipsync: also move the lips).",
-		parameters: obj({ id: S("Video id"), language: S("en, es, pt, de, fr, it, ru, zh, ja, ko…"), lipsync: B("Also lipsync") }, ["id", "language"]),
+		description: "Translate a clip's speech and voice it with a voice of the voice model in use (speaker; default: its first ready voice); lipsync: also move the lips. Nothing is cloned.",
+		parameters: obj({ id: S("Video id"), language: S("en, es, pt, de, fr, it, ru, zh, ja, ko…"), speaker: S("A voice id from find_content {kind:'voice'}"), lipsync: B("Also lipsync") }, ["id", "language"]),
 		run: (a, s) => oneAtATime(() => dub(a, s)),
 	},
 	{
 		name: "generate_voice",
-		description: "Voice-over from text. speaker = a voice id the voice listing gives (find_content {kind:\"voice\", query:\"<language>\"}): the ready voices (ryan, vivian…), the speech model's own voices by language (mm:…, fal-el:…), the trending looks (trend:…), My voices. An unknown voice is an error with the nearest real ones. language (vi, en, de… or a name) goes to the model; a language asked without a speaker picks that language's own voice. style: excited, calm, whisper…",
-		parameters: obj({ text: S("Text"), speaker: S("Voice id from the voice listing"), language: S("ISO code or name: the language spoken (default: auto from the text)"), style: S("Optional"), start: N("Seconds") }, ["text"]),
+		description: "Voice-over from text. speaker = a voice id the voice listing gives (find_content {kind:\"voice\"}): the ready voices of the speech model in use (Qwen3 TTS: ryan, vivian…; MiniMax: mm:…; ElevenLabs: el:…), its looks (trend:…, Qwen3 TTS only) and the voices the user added for it (local:…). Only voices of the model's own platform speak on it: for another platform's voice pass that platform's model. No speaker: the model's first ready voice. A voice of another platform or an unknown one is an error that says what to pass. language (ru, en, de… or a name) goes to the model where it has a language field. style: excited, calm, whisper… (Qwen3 TTS).",
+		parameters: obj({ text: S("Text"), speaker: S("Voice id from the voice listing"), model: S("A speech model id for this call only (price_plan {kind:'voice'}) or 'cheapest'; default: the one in use"), language: S("ISO code or name: the language spoken (default: auto from the text)"), style: S("Optional"), start: N("Seconds") }, ["text"]),
 		run: (a) => generateThing("voice", a),
 	},
 	{
@@ -2144,14 +2192,14 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_models",
-		description: "fal.ai (the user's own key, paid in US dollars): the picture or video generation models with prices, durations, aspects and qualities.",
+		description: "WaveSpeed and kie.ai (the user's own keys, paid in US dollars): the picture or video generation models with prices, durations, aspects and qualities.",
 		parameters: obj({ kind: S("video | image") }, ["kind"]),
 		run: async (a) => pointList(a),
 	},
 	{
 		name: "ai_generate",
-		description: "Generate a video or a picture on fal.ai (the user's key, paid in US dollars; the app asks the user to OK the price); waits until it is ready, puts it in Media and on the timeline at `start` (place:false = only Media). Only when the user asks for it; the cheapest fitting option unless they ask for quality. Tell the user what it cost.",
-		parameters: obj({ kind: S("video | image"), prompt: S("What to generate, detailed"), model: S("Model id from ai_models (optional)"), mode: S("video: text | image | frames | reference | motion | edit | avatar | extend"), duration: N("Seconds (video)"), aspect: S("9:16, 16:9, 1:1…"), quality: S("480p, 720p or 1080p (video)"), from: S("Media id(s) of pictures to start from, comma-separated: the video's first frame (image → video) or a reference for an image"), end: S("Media picture id: the last frame (mode frames)"), refs: S("Media picture ids: references (mode reference; an image's references)"), cast: S("Cast names whose pictures are the references"), clip: S("Media or timeline clip id (motion, edit, extend)"), sound: S("avatar: a Media sound id, or a timeline audio clip id (only its trimmed piece is sent and billed)"), soundFrom: N("avatar: seconds into the Media sound, the piece's start"), soundTo: N("avatar: seconds into the Media sound, the piece's end"), seed: N("Seed"), negative: S("What to avoid"), audio: B("Video with sound"), start: N("Timeline seconds"), track: S("'new' (a new track under the titles) or a video track id"), place: B("Put it on the timeline (default true)"), again: B("A new take of a request already made (otherwise the same request returns that result, nothing charged)"), quote: B("Only the price (nothing is uploaded)") }, ["kind"]),
+		description: "Generate a video or a picture on WaveSpeed or kie.ai (the user's key, paid in US dollars; the app asks the user to OK the price); waits until it is ready, puts it in Media and on the timeline at `start` (place:false = only Media). Only when the user asks for it; the cheapest fitting option unless they ask for quality. Tell the user what it cost.",
+		parameters: obj({ kind: S("video | image"), prompt: S("What to generate, detailed"), name: S("Its name in Media in the user's interface language: 2–5 words of what it is, or the user's own words"), model: S("Model id from ai_models (optional)"), mode: S("video: text | image | frames | reference | motion | edit | avatar | extend"), duration: N("Seconds (video)"), aspect: S("9:16, 16:9, 1:1…"), quality: S("480p, 720p or 1080p (video)"), from: S("Media id(s) of pictures to start from, comma-separated: the video's first frame (image → video) or a reference for an image"), end: S("Media picture id: the last frame (mode frames)"), refs: S("Media picture ids: references (mode reference; an image's references)"), cast: S("Cast names whose pictures are the references"), clip: S("Media or timeline clip id (motion, edit, extend)"), sound: S("avatar: a Media sound id, or a timeline audio clip id (only its trimmed piece is sent and billed)"), soundFrom: N("avatar: seconds into the Media sound, the piece's start"), soundTo: N("avatar: seconds into the Media sound, the piece's end"), seed: N("Seed"), negative: S("What to avoid"), audio: B("Video with sound"), start: N("Timeline seconds"), track: S("'new' (a new track under the titles) or a video track id"), place: B("Put it on the timeline (default true)"), again: B("A new take of a request already made (otherwise the same request returns that result, nothing charged)"), quote: B("Only the price (nothing is uploaded)") }, ["kind"]),
 		run: (a, s) => pointGenerate(a, s),
 	},
 	{
@@ -2244,7 +2292,7 @@ export function stepLabel(name: string, args: Args): string {
 		case "ai_models":
 			return "Choosing an AI model";
 		case "ai_generate":
-			return `Generating ${args.kind === "image" ? "a picture" : "a video"} on fal.ai`;
+			return args.kind === "image" ? "Generating a picture" : "Generating a video";
 		case "look":
 			return args.what === "playback" ? "Watching the playback" : args.what === "timeline" ? "Looking at the timeline" : args.what === "media" ? "Looking through Media" : "Looking at the frame";
 		case "transcript":
@@ -2295,8 +2343,6 @@ export function stepLabel(name: string, args: Args): string {
 			return "Translating and dubbing";
 		case "ai_template":
 			return "Create with AI";
-		case "face_swap":
-			return "Swapping the face";
 		case "ai_effect":
 			return `AI: ${String(args.kind ?? "").replace(/_/g, " ")}`;
 		case "track":

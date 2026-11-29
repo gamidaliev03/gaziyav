@@ -15,7 +15,7 @@ export interface BrowserAi {
 }
 
 /** The areas of /api/ that are AI: they reach the adapter, never the generic «not here». */
-export const AI_AREAS = ["studio", "fal", "kie", "cloud", "voice-sample", "transcribe", "captions", "audio", "assist", "agent", "point", "faces", "generate", "ondevice", "hear"] as const;
+export const AI_AREAS = ["studio", "fal", "kie", "cloud", "voice-sample", "transcribe", "captions", "audio", "assist", "agent", "point", "generate", "ondevice", "hear"] as const;
 
 export const isAiPath = (path: string): boolean => (AI_AREAS as readonly string[]).includes(path.split("/")[2] ?? "");
 

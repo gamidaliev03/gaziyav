@@ -1,5 +1,6 @@
 import type { FrameRate } from "opencut-wasm";
 import type { TScene } from "@/timeline/types";
+import type { BoardsDoc } from "@/nodes/model";
 import type { MediaTime } from "@/wasm";
 
 export type TBackground =
@@ -44,6 +45,8 @@ export interface TProjectSettings {
 	 */
 	canvasFromClip?: boolean;
 	background: TBackground;
+	/** Project settings → Services: this project's own default of a job (job id → model or service id, src/settings/jobs.ts); a job that is absent follows Settings. */
+	defaults?: Record<string, string>;
 }
 
 export interface TTimelineViewState {
@@ -61,6 +64,8 @@ export interface TProject {
 	timelineViewState?: TTimelineViewState;
 	/** 1: one timeline, extra ones are compound clips in Media (timeline/join-timelines.ts); absent in older saves. */
 	timelineModel?: number;
+	/** The node canvas's boards (nodes/model.ts); absent until the canvas is first used. */
+	boards?: BoardsDoc;
 }
 
 export type TProjectSortKey = "createdAt" | "updatedAt" | "name" | "duration";

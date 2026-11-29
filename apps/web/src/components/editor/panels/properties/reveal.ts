@@ -1,6 +1,7 @@
-// A tool's result where the user edits it: after Auto color the clip's Color section opens with the Color groups the tool
-// changed unfolded (the panel used to stay on Video with every group closed, so the result was nowhere to be seen). The
-// inspector is one list (./layout.ts): revealing a section opens it — and the folded tools when it is one — and scrolls to it.
+// A tool's result where the user edits it: after Auto color the Color tab of the clip — or of the adjustment layer —
+// opens with the Color groups the tool changed unfolded (the panel used to stay on Video with every group closed, so
+// the result was nowhere to be seen). Revealing a section opens its tab (./layout-places.ts), unfolds its row and
+// scrolls to it.
 import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutral } from "@/effects/definitions/studio/color";
 import { EditorCore } from "@/core";
 import { isVisualElement } from "@/timeline/element-utils";
@@ -11,16 +12,22 @@ import { elementKind } from "./registry";
 import { getInspectorSection, sectionAppliesTo } from "./slots";
 import type { TimelineElement } from "@/timeline";
 
-/** The Color tab of the clip, its changed Color groups open; the clip becomes the selection when it is not. */
+/**
+ * The Color tab of the clip — or of an adjustment / filter layer, whose own parameters are the correction —, its
+ * changed Color groups open; the clip or layer becomes the selection when it is not.
+ */
 export function revealClipColor({ trackId, elementId }: { trackId: string; elementId: string }) {
 	const editor = EditorCore.getInstance();
 	const [found] = editor.timeline.getElementsWithTracks({ elements: [{ trackId, elementId }] });
-	if (!found || !isVisualElement(found.element)) return;
+	if (!found) return;
+	const element = found.element as TimelineElement;
+	const layer = element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE;
+	if (!layer && !isVisualElement(element)) return;
 	const selected = editor.selection.getSelectedElements();
 	if (!(selected.length === 1 && selected[0].elementId === elementId)) editor.selection.setSelectedElements({ elements: [{ trackId, elementId }] });
-	const params = (found.element.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params ?? {};
+	const params = element.type === "effect" ? element.params : isVisualElement(element) ? ((element.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params ?? {}) : {};
 	const changed = (Object.keys(COLOR_GROUP_KEYS) as ColorGroup[]).filter((group) => !isColorGroupNeutral(group, params));
-	revealInspectorSection("adjust.color", { trackId, elementId });
+	revealInspectorSection(layer ? "layer.color" : "adjust.color", { trackId, elementId });
 	openInspectorGroups(changed.map((group) => `color.${group}`));
 }
 
@@ -45,8 +52,8 @@ export function revealInspectorSection(sectionId: string, ref?: { trackId: strin
 	openInspectorGroups([sectionId]);
 	if (typeof window === "undefined") return true;
 	// The panel follows the selection a frame later (index.tsx): wait for the section OF THIS CLIP (the panel of the clip
-	// selected before — an audio clip has its own Lipsync — is still there for a frame), then unfold a bare one's own
-	// group, scroll to it and light it up for a moment.
+	// selected before is still there for a frame), then unfold a bare one's own group, scroll to it and light it up for
+	// a moment.
 	const started = performance.now();
 	const step = () => {
 		const node = [...document.querySelectorAll<HTMLElement>(`[data-inspector-section="${sectionId}"][data-inspector-element="${target.elementId}"]`)].find((n) => n.getBoundingClientRect().height > 0);

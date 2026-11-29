@@ -9,6 +9,8 @@ import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { KeyframeToggle } from "./keyframe-toggle";
+import { KeyframeInterpolationMenu } from "@/timeline/keyframes/ease-menu";
+import type { SelectedKeyframeRef } from "@/animation/types";
 import { type RowValueClipboard, RowValueMenu } from "./row-value-menu";
 
 const GROUPS_KEY = "inspector-groups";
@@ -163,7 +165,8 @@ export function InspectorGroup({
 					onClick={toggle}
 					className={cn(
 						// peer: the fold arrow lights up while the pointer is on the name too (the whole head folds the section)
-						"peer/title min-w-0 flex-1 truncate text-left",
+						// the whole head row is its target (36 / 32 px), not the line of text
+						"peer/title min-w-0 flex-1 self-stretch truncate text-left",
 						depth > 0 ? "text-xs" : "text-[13px]",
 						hasBody && "cursor-pointer",
 						muted
@@ -326,6 +329,8 @@ export interface RowKeyframe {
 	/** ‹ and › of an animated row (Premiere): the playhead to this parameter's previous / next key; absent, there is none. */
 	onPrev?: () => void;
 	onNext?: () => void;
+	/** The keys under the playhead: a right-click on the ◆ sets their interpolation (the timeline lanes' menu). */
+	keys?: SelectedKeyframeRef[];
 }
 
 /** ‹ or › beside the ◆ of an animated row: off when there is no key that way. */
@@ -408,19 +413,21 @@ export function InspectorRow({
 			)}
 			{stepping && <KeyStep dir="prev" onStep={keyframe?.onPrev} />}
 			{keyframe ? (
-				<KeyframeToggle
-					isActive={keyframe.isActive}
-					isAnimated={keyframe.isAnimated}
-					isDisabled={keyframe.isDisabled}
-					title={
-						keyframe.isDisabled
-							? "Move the playhead over this clip to add a keyframe"
-							: keyframe.isActive
-								? "Remove keyframe"
-								: "Add keyframe"
-					}
-					onToggle={keyframe.onToggle}
-				/>
+				<KeyframeInterpolationMenu refs={keyframe.isActive ? keyframe.keys : undefined}>
+					<KeyframeToggle
+						isActive={keyframe.isActive}
+						isAnimated={keyframe.isAnimated}
+						isDisabled={keyframe.isDisabled}
+						title={
+							keyframe.isDisabled
+								? "Move the playhead over this clip to add a keyframe"
+								: keyframe.isActive
+									? "Remove keyframe"
+									: "Add keyframe"
+						}
+						onToggle={keyframe.onToggle}
+					/>
+				</KeyframeInterpolationMenu>
 			) : (
 				<span className="size-5" aria-hidden />
 			)}
@@ -522,6 +529,7 @@ export function InspectorSlider({
 	onCommit,
 	disabled,
 	detents,
+	valueText,
 }: {
 	value: number;
 	min: number;
@@ -533,12 +541,15 @@ export function InspectorSlider({
 	disabled?: boolean;
 	/** Values a drag taps the trackpad at (haptics), e.g. the slider value of 1×. */
 	detents?: number[];
+	/** The value in the row's own notation when the slider runs on another scale (speed: «50 %»; the field's spelling). */
+	valueText?: string;
 }) {
 	// Our own slider, not Radix's: Radix's handle measured itself (offsetWidth) in a layout effect each time the clip's
 	// panel came back, which forced a style and layout pass of the page into the frame — 60 ms of a ⌘Z (perf-tracks10).
 	return (
 		<Slider
 			detents={detents}
+			valueText={valueText}
 			aria-label={label}
 			min={min}
 			max={max}
@@ -573,7 +584,8 @@ export function Segmented<T extends string>({
 	label: string;
 }) {
 	return (
-		<div role="radiogroup" aria-label={label} className="bg-accent border-border flex h-7 w-full items-center gap-0.5 rounded-md border p-0.5">
+		// the hairline drawn inside (a ring), so a segment keeps the 24 px target in the 28 px row
+		<div role="radiogroup" aria-label={label} className="bg-accent ring-border flex h-7 w-full items-center gap-0.5 rounded-md p-0.5 ring-1 ring-inset">
 			{options.map((option) => {
 				const selected = option.value === value;
 				return (

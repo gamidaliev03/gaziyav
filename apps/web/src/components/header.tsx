@@ -135,7 +135,8 @@ export function Header() {
 				</div>
 				<div
 					className={cn(
-						"bg-background/20 pointer-events-none fixed inset-0 opacity-0 backdrop-blur-3xl",
+						// the veil every modal uses (no blur on what fades in and out: DESIGN.md §8)
+						"pointer-events-none fixed inset-0 bg-[var(--gz-veil,rgb(0_0_0/0.35))] opacity-0",
 						"transition-opacity duration-150",
 						isMenuOpen && "pointer-events-auto opacity-100",
 					)}

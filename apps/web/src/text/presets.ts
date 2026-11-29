@@ -1,5 +1,5 @@
 /**
- * Text presets for the Text tab, in the groups a creator looks for: Trending, Titles, Subtitles, Lower thirds,
+ * Text presets for the Text tab, in the groups a creator looks for: Kinetic, Titles, Subtitles, Lower thirds,
  * Social, Sale & ads, Cinematic, Neon, Retro, Minimal, Handwritten. Each is a designed piece — an OFL font with
  * Cyrillic bundled in the app, a colour pair, often a motion title's layers (text/design.ts: plates, bars, icons,
  * a second line, a cursor that presses the button) and a choreographed In / Out / Loop (per letter, per word,
@@ -14,7 +14,7 @@ import { presetRecipe } from "./recipe";
 import type { Scene, Theme } from "./theme-scenes";
 
 export type TextPresetGroup =
-	| "Trending"
+	| "Kinetic"
 	| "Titles"
 	| "Subtitles"
 	| "Lower thirds"
@@ -102,11 +102,11 @@ const design = (id: string, colors: { accent: string; plate?: string; sub?: stri
 });
 
 const OWN_PRESETS: TextPreset[] = [
-	// ── Trending ──────────────────────────────────────────────────────────────────────────────────────────────
+	// ── Kinetic ──────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		id: "bold-pop",
 		name: "Bold Pop",
-		group: "Trending",
+		group: "Kinetic",
 		content: "Bold pop",
 		y: -0.2,
 		duration: 3,
@@ -115,7 +115,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "stack",
 		name: "Stack",
-		group: "Trending",
+		group: "Kinetic",
 		content: "No limits",
 		y: -0.15,
 		duration: 3,
@@ -124,7 +124,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "marker",
 		name: "Marker",
-		group: "Trending",
+		group: "Kinetic",
 		content: "The secret is here",
 		y: -0.18,
 		duration: 3,
@@ -133,7 +133,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "word-pop",
 		name: "Word Pop",
-		group: "Trending",
+		group: "Kinetic",
 		content: "one word at a time",
 		y: -0.12,
 		duration: 3,
@@ -142,7 +142,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "shimmer",
 		name: "Shimmer Gold",
-		group: "Trending",
+		group: "Kinetic",
 		content: "Premium",
 		y: -0.18,
 		duration: 3.5,
@@ -151,7 +151,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "kinetic-zoom",
 		name: "Kinetic Zoom",
-		group: "Trending",
+		group: "Kinetic",
 		content: "Wait for it",
 		y: -0.2,
 		duration: 3,
@@ -160,7 +160,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "wave-gradient",
 		name: "Wave Gradient",
-		group: "Trending",
+		group: "Kinetic",
 		content: "Summer vibes",
 		y: -0.2,
 		duration: 3.5,
@@ -692,7 +692,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "goal",
 		name: "Goal",
-		group: "Trending",
+		group: "Kinetic",
 		content: "Goal!",
 		y: -0.12,
 		duration: 3,
@@ -701,7 +701,7 @@ const OWN_PRESETS: TextPreset[] = [
 	{
 		id: "workout",
 		name: "Challenge",
-		group: "Trending",
+		group: "Kinetic",
 		content: "30-day challenge",
 		y: -0.15,
 		duration: 3,
@@ -786,7 +786,7 @@ export function presetScene(preset: TextPreset): Scene {
 	return GROUP_SCENE[preset.group] ?? theme;
 }
 
-export const TEXT_PRESET_GROUPS: TextPresetGroup[] = ["Trending", "Titles", "Subtitles", "Lower thirds", "Social", "Sale & ads", "Cinematic", "Neon", "Retro", "Minimal", "Handwritten"];
+export const TEXT_PRESET_GROUPS: TextPresetGroup[] = ["Kinetic", "Titles", "Subtitles", "Lower thirds", "Social", "Sale & ads", "Cinematic", "Neon", "Retro", "Minimal", "Handwritten"];
 
 /**
  * Element params for a preset on a frame of the given height. Plate padding is

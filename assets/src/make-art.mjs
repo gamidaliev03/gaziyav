@@ -100,16 +100,16 @@ function timeline(t, x, y, w, h, id, lang = "en") {
 const COPY = {
 	en: {
 		promise: "The video editor, reinvented with AI.",
-		promise2: "Free · open source · Claude edits right inside.",
-		chips: ["Export up to 8K", "No account, no watermark", "Claude edits for you", "MIT"],
+		promise2: "Free · open source · AI for cents on a rented card.",
+		chips: ["AI on your own card", "Node canvas", "Mixer · color", "Claude edits for you"],
 		ask: "remove the pauses",
 		who: "edit",
 		undo: "⌘Z",
 	},
 	ru: {
 		promise: "Монтажка, переизобретённая с ИИ.",
-		promise2: "Бесплатно · открытый код · Claude монтирует внутри.",
-		chips: ["Экспорт до 8K", "Без аккаунта и водяного знака", "Claude монтирует сам", "MIT"],
+		promise2: "Бесплатно · открытый код · ИИ за центы на своей карте.",
+		chips: ["ИИ на своей карте", "Канвас", "Микшер · цвет", "Claude монтирует сам"],
 		ask: "убери паузы",
 		who: "монтаж",
 		undo: "⌘Z",

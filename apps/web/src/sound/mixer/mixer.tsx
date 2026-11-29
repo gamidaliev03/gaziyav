@@ -1,5 +1,6 @@
 "use client";
 
+// (The docked mixer is retired by the Mixer window, sound/console/*, which reuses its Fader, FaderScale and meters.)
 // The mixer: a strip per track with sound, and the master — docked at the right of the timeline, beside the level
 // meter (which is the master's meter). Every control is a view of a value the project already holds (levels.ts):
 // the clips' volume and pan, the track's mute and solo, the timeline's master. A drag is previewed live through the
@@ -41,7 +42,7 @@ const THUMB_HEIGHT = 12;
  * A vertical fader on the console's law. It is grabbed where it is pressed (the level never jumps to the pointer),
  * ⇧ moves it four times finer, a double-click or ⌥-click puts it at 0 dB, the arrow keys step it by half a dB.
  */
-function Fader({
+export function Fader({
 	value,
 	label,
 	disabled = false,
@@ -166,7 +167,7 @@ function Fader({
 }
 
 /** The dB marks beside a fader: only as many as the height has room for. */
-function FaderScale() {
+export function FaderScale() {
 	return (
 		<div aria-hidden className="text-muted-foreground relative h-full w-[14px] text-[8px] leading-none tabular-nums">
 			{FADER_TICKS_DB.map((db) => (
@@ -184,7 +185,7 @@ function FaderScale() {
 
 // ───────────────────────── meters (one frame loop for every strip) ─────────────────────────
 
-interface MeterSlot {
+export interface MeterSlot {
 	canvas: HTMLCanvasElement;
 	trackId: string;
 	state: MeterState;
@@ -192,7 +193,7 @@ interface MeterSlot {
 	buffers: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
 }
 
-function drawMeter(slot: MeterSlot) {
+export function drawMeter(slot: MeterSlot) {
 	const canvas = slot.canvas;
 	const width = canvas.clientWidth;
 	const height = canvas.clientHeight;
@@ -228,7 +229,8 @@ function drawMeter(slot: MeterSlot) {
 }
 
 /** Registers strip meters and runs them while the film plays (and until they have fallen back to rest). */
-function useMeters() {
+/** Strip meters by strip id (a track's, a bus's, or «master»): `register(id, canvas)`. */
+export function useMeters() {
 	const editor = useEditor();
 	const slots = useRef(new Map<string, MeterSlot>());
 	const control = useRef<{ kick: () => void } | null>(null);
@@ -251,7 +253,7 @@ function useMeters() {
 			for (const slot of slots.current.values()) {
 				const peaks: [number, number] = [0, 0];
 				if (playing) {
-					slot.tap ??= editor.audio.acquireTrackMeter(slot.trackId);
+					slot.tap ??= editor.audio.acquireStripMeter(slot.trackId);
 					if (slot.tap) {
 						for (let c = 0; c < 2; c++) {
 							slot.tap.analysers[c].getFloatTimeDomainData(slot.buffers[c]);

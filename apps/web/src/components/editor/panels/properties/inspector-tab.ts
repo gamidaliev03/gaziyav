@@ -1,4 +1,4 @@
-// The inspector's open tab (./layout-places.ts: main · audio · speed · color · effects · tools). One choice for the
+// The inspector's open tab (./layout-places.ts: main · audio · speed · color · effects). One choice for the
 // whole editor, kept while it runs: clicking from clip to clip stays on «Color» when the next clip has it, and falls
 // back to the clip's own first tab when it has not. A section revealed from elsewhere (⌘K, a clip's menu, a filter
 // dropped on a clip — ./reveal.ts) opens its tab.

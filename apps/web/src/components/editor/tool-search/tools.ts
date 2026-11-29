@@ -1,6 +1,7 @@
 // ⌘K «Find a tool»: every function of the editor by its name in Russian or English, and where it lives
-// (docs/EDITOR-MAP.md). A clip tool opens its section in the selected clip's inspector; a library thing (an effect)
-// is applied to the selection; a place opens its Media tab and section. The e2e map test reads this same list.
+// (docs/EDITOR-MAP.md). A clip tool opens its section in the selected clip's inspector — its tab and its row
+// (properties/layout-places.ts); a library thing (an effect) is applied to the selection; a place opens its Media tab
+// and section. The e2e map test reads this same list.
 import type { Tab } from "@/components/editor/panels/assets/assets-panel-store";
 import { effectsRegistry } from "@/effects";
 import { ru } from "@/i18n/ru";
@@ -9,6 +10,9 @@ import { GENERATOR_PRESETS, generatorSpec } from "@/generators/catalog";
 import { COLOUR_TOOLS } from "@/colour/tools";
 import { SOUND_TOOLS } from "@/sound/tools";
 import { THEME_TOOLS } from "@/themes/tools";
+import { NODE_TOOLS } from "@/nodes/components/tools";
+import { ACTIONS } from "@/actions/definitions";
+import { withoutNote } from "@/actions/names";
 import { actionTools } from "./action-tools";
 
 export type ToolTarget =
@@ -48,25 +52,33 @@ const withPrimary = (tool: Tool, primary: string[]): Tool => ({ ...tool, primary
 
 export const CLIP_TOOLS: Tool[] = [
 	section("transform@basic", "Transform", "Inspector", ["position", "scale", "size", "rotate", "crop", "keyframes", "трансформ", "положение", "позиция", "масштаб", "размер", "поворот", "ключевые кадры", "ключи"]),
-	section("opacity@basic", "Blend", "Inspector", ["opacity", "blend mode", "прозрачность", "наложение", "режим смешивания", "непрозрачность"]),
+	// named as its inspector row (one name for one thing, w138 O2)
+	section("opacity@basic", "Opacity", "Inspector", ["opacity", "blend mode", "прозрачность", "наложение", "режим смешивания", "непрозрачность"]),
 	section("canvas", "Canvas: blurred background", "Inspector", ["blur", "background blur", "fill", "background colour", "размытие", "размытый фон", "размытие фона", "фон холста", "заливка фона"]),
-	withPrimary(section("cutout.remove", "Remove background", "Inspector · Tools", ["remove bg", "background removal", "cut out", "cutout", "удалить фон", "убрать фон", "вырезать фон", "вырезание", "без фона"]), ["remove bg", "remove background", "удалить фон", "убрать фон"]),
-	section("cutout.blur", "Blur background (AI)", "Inspector · Tools", ["blur", "portrait", "bokeh", "размытие", "размыть фон", "портрет", "боке"], ["cutout.remove"], { family: "background", preset: { mode: "blur" } }),
-	withPrimary(section("cutout.chroma", "Chroma key", "Inspector · Tools", ["green screen", "chromakey", "key", "хромакей", "зелёный фон", "зеленый экран", "кеинг"]), ["chroma", "chroma key", "хромакей", "green screen"]),
-	withPrimary(section("masks", "Mask", "Inspector · Tools", ["masks", "shape mask", "маска", "маски", "маскирование"]), ["mask", "маска"]),
+	withPrimary(section("cutout.remove", "Remove background", "Inspector · Effects", ["remove bg", "background removal", "cut out", "cutout", "удалить фон", "убрать фон", "вырезать фон", "вырезание", "без фона"]), ["remove bg", "remove background", "удалить фон", "убрать фон"]),
+	section("cutout.blur", "Blur background (AI)", "Inspector · Effects", ["blur", "portrait", "bokeh", "размытие", "размыть фон", "портрет", "боке"], ["cutout.remove"], { family: "background", preset: { mode: "blur" } }),
+	withPrimary(section("cutout.chroma", "Chroma key", "Inspector · Effects", ["green screen", "chromakey", "key", "хромакей", "зелёный фон", "зеленый экран", "кеинг"]), ["chroma", "chroma key", "хромакей", "green screen"]),
+	withPrimary(section("masks", "Mask", "Inspector · Effects", ["masks", "shape mask", "маска", "маски", "маскирование"]), ["mask", "маска"]),
 	section("adjust.color", "Color", "Inspector", ["colour", "grading", "adjust", "brightness", "contrast", "saturation", "temperature", "lut", "look", "filter", "hsl", "curves", "цвет", "коррекция", "цветокоррекция", "яркость", "контраст", "насыщенность", "температура", "фильтр", "лут"]),
-	section("adjust.autoColor", "AI color correction", "Inspector", ["ai color", "neural color", "ии цвет", "нейросеть цвет", "автоматическая цветокоррекция"]),
+	// one name with the clip menu and the Color tab (w138 O3); the old «Auto color» words find it too
+	section("adjust.autoColor", "AI color correction", "Inspector", ["ai color", "neural color", "ии цвет", "нейросеть цвет", "автоматическая цветокоррекция", "auto color", "balance", "автоцвет", "баланс цвета", "автобаланс"]),
 	section("adjust.colorMatch", "Color match", "Inspector", ["match", "подобрать цвет", "совпадение цвета"]),
 	section("effects", "Applied effects", "Inspector", ["effects", "fx", "эффекты", "наложенные эффекты"]),
-	section("clip.animation", "Animation", "Inspector · Tools", ["in", "out", "loop", "intro", "outro", "анимация", "появление", "исчезновение", "цикл"], ["clip.animation", "text.animation"]),
-	withPrimary(section("motion.tracker", "Tracking", "Inspector · Tools", ["tracker", "track", "follow face", "трекинг", "трекер", "отслеживание", "слежение"], ["motion.tracker", "text.tracking"]), ["tracking", "трекинг", "tracker", "трекер"]),
-	section("motion.follow", "Follow a tracker", "Inspector · Tools", ["follow", "attach", "следовать", "привязать"]),
-	section("motion.make-vertical", "Make vertical", "Inspector · Tools", ["reframe", "9:16", "vertical", "вертикальное", "вертикально", "кадрирование"]),
-	section("stabilize", "Stabilize", "Inspector · Tools", ["shake", "stabilization", "стабилизация", "стабилизировать", "тряска"]),
-	withPrimary(section("video.deflicker", "Remove flickers", "Inspector · Tools", ["deflicker", "flicker", "strobe", "мерцание", "убрать мерцание", "мерцания", "мигание"]), ["deflicker", "flicker", "мерцание", "мерцания"]),
-	section("fix.enhance", "Enhance picture", "Inspector · Tools", ["enhance", "sharpen", "quality", "улучшить", "качество", "резкость"]),
-	section("fix.denoise", "Reduce noise", "Inspector · Tools", ["denoise", "noise", "grain", "шум", "шумоподавление", "убрать шум", "зерно"]),
-	section("cleanup", "Remove objects", "Inspector · Tools", ["cleanup", "eraser", "watermark", "удалить объект", "убрать объект", "ластик", "водяной знак"]),
+	section("clip.animation", "Animation", "Inspector · Effects", ["in", "out", "loop", "intro", "outro", "анимация", "появление", "исчезновение", "цикл"], ["clip.animation", "text.animation"]),
+	withPrimary(section("motion.tracker", "Tracking", "Inspector · Effects", ["tracker", "track", "follow face", "трекинг", "трекер", "отслеживание", "слежение"], ["motion.tracker", "text.tracking"]), ["tracking", "трекинг", "tracker", "трекер"]),
+	section("motion.follow", "Follow a tracker", "Inspector · Effects", ["follow", "attach", "следовать", "привязать"]),
+	section("motion.make-vertical", "Make vertical", "Inspector · Effects", ["reframe", "9:16", "vertical", "вертикальное", "вертикально", "кадрирование"]),
+	section("stabilize", "Stabilize", "Inspector · Effects", ["shake", "stabilization", "стабилизация", "стабилизировать", "тряска"]),
+	withPrimary(section("video.deflicker", "Remove flickers", "Inspector · Effects", ["deflicker", "flicker", "strobe", "мерцание", "убрать мерцание", "мерцания", "мигание"]), ["deflicker", "flicker", "мерцание", "мерцания"]),
+	// One tool for the picture (WISHES 98): what Enhance picture, Reduce noise and Upscale were found by finds it
+	withPrimary(
+		section("quality.picture", "Picture quality", "Inspector · Effects", [
+			"enhance", "enhance picture", "sharpen", "quality", "upscale", "resolution", "4k", "denoise", "reduce noise", "noise", "grain", "detail",
+			"улучшить", "улучшить качество", "качество", "качество изображения", "резкость", "апскейл", "увеличить разрешение", "разрешение", "шум", "шумоподавление", "убрать шум", "зерно", "детали",
+		]),
+		["upscale", "enhance", "picture quality", "апскейл", "улучшить качество", "качество изображения"],
+	),
+	section("cleanup", "Remove objects", "Inspector · Effects", ["cleanup", "eraser", "watermark", "удалить объект", "убрать объект", "ластик", "водяной знак"]),
 	section("speed", "Speed", "Inspector", ["slow motion", "fast", "ramp", "скорость", "замедление", "ускорение", "слоумо"]),
 	section("audio.volume@audio", "Volume and fades", "Inspector · Audio", ["volume", "fade", "mute", "pan", "loudness", "громкость", "звук", "затухание", "фейд", "панорама"], ["audio.volume@audio", "audio.volume@basic"]),
 	section("audio.eq", "Equalizer", "Inspector · Audio", ["eq", "equaliser", "bass", "treble", "эквалайзер", "эквалайзер звука", "басы", "высокие"], ["audio.effects@audio", "audio.effects@basic"]),
@@ -81,18 +93,16 @@ export const CLIP_TOOLS: Tool[] = [
 	section("audio.separate@audio", "Separate voice and music", "Inspector · Audio", ["stems", "vocals", "разделить голос", "голос и музыка", "вокал"], ["audio.separate@audio", "audio.separate@basic"]),
 	section("audio.parts@basic", "Split into parts", "Inspector · Audio", ["stems", "multitrack", "drums", "bass", "партии", "мультитрек", "барабаны", "разложить"], ["audio.parts@basic", "audio.parts@audio"]),
 	section("audio.voiceChanger@audio", "Voice changer", "Inspector · Audio", ["voice effect", "изменить голос", "смена голоса"], ["audio.voiceChanger@audio", "audio.voiceChanger@basic"]),
-	section("retouch.face", "Retouch face", "Inspector · Tools", ["beauty", "face", "skin", "ретушь", "лицо", "кожа", "бьюти"]),
-	{ id: "studio.lipsync", title: "Lipsync", where: "Inspector", words: ["lip sync", "mouth", "липсинк", "синхронизация губ", "губы"], target: { kind: "action", action: "lipsync-open" } },
-	section("faceswap", "Face swap", "Inspector · Tools", ["swap face", "замена лица", "поменять лицо"]),
-	section("ai.upscale", "Upscale", "Inspector · Tools", ["resolution", "4k", "апскейл", "увеличить разрешение", "разрешение"]),
-	section("text.tts", "Text-to-speech", "Inspector · Tools", ["tts", "read aloud", "озвучка", "озвучить", "синтез речи"]),
-	section("text.bubble", "Bubble", "Inspector · Tools", ["plate", "пузырь", "плашка"]),
-	section("text.wordart", "Word art", "Inspector · Tools", ["text effects", "glow", "gradient text", "эффекты текста", "свечение"]),
+	section("retouch.face", "Retouch face", "Inspector · Effects", ["beauty", "face", "skin", "ретушь", "лицо", "кожа", "бьюти"]),
+	// a generator, not a section of the inspector: its window in the left panel's AI, opened on the selected clip (⌥L)
+	{ id: "studio.lipsync", title: "Lipsync", where: "AI", words: ["lip sync", "mouth", "липсинк", "синхронизация губ", "губы"], target: { kind: "action", action: "lipsync-open" } },
+	section("text.tts", "Text-to-speech", "Inspector", ["tts", "read aloud", "озвучка", "озвучить", "синтез речи"]),
+	section("text.bubble", "Bubble", "Inspector", ["plate", "пузырь", "плашка"]),
+	section("text.wordart", "Word art", "Inspector", ["text effects", "glow", "gradient text", "эффекты текста", "свечение"]),
 	section("text.font@text", "Font", "Inspector", ["typeface", "шрифт", "размер текста"]),
 	section("graphic", "Shape fill and stroke", "Inspector", ["fill", "stroke", "corners", "заливка", "обводка", "углы"]),
 	section("ai.fields", "Template fields", "Inspector", ["plate text", "поля шаблона", "текст плашки"]),
 	section("shadow@basic", "Shadow", "Inspector", ["drop shadow", "shadow", "тень", "отбросить тень", "падающая тень", "тень слоя", "тень фигуры", "тень видео"], ["shadow@basic", "text.shadow@text"]),
-	section("layer.transition", "Transition on an adjustment layer", "Inspector · Effect layer", ["adjustment layer transition", "transition on layer", "transition over everything below", "переход на корректирующем слое", "переход на слое", "корректирующий слой", "переход на слое эффекта"]),
 ];
 
 /** The places of the left panel (what you add). */
@@ -110,6 +120,9 @@ export const PLACES: Tool[] = [
 	place("text.ai", "Create with Gaziyav AI: plate or template", "Text · Yours", ["ai template", "ai plate", "generate template", "создать с ии", "создать шаблон", "плашка ии", "ии шаблон", "my templates", "мои шаблоны"], "text", "yours"),
 	place("effects.library", "Effects library", "Effects", ["effects", "fx", "эффекты", "библиотека эффектов"], "effects"),
 	place("effects.transitions", "Transitions", "Effects", ["transition", "переходы", "переход"], "transitions"),
+	// a layer's inspector has no Transition section: a transition is dropped on the layer from here, and edited by a
+	// click on its chip on the layer
+	place("layer.transition", "Transition on an adjustment layer", "Effects · Transitions", ["adjustment layer transition", "transition on layer", "transition over everything below", "переход на корректирующем слое", "переход на слое", "переход на слое эффекта"], "transitions"),
 	place("effects.filters", "Filters and LUTs", "Effects", ["filter", "lut", "look", "adjustment layer", "фильтры", "фильтр", "лут", "корректирующий слой"], "filters"),
 	place("ai.image", "AI image", "AI", ["generate image", "picture", "картинка", "изображение", "сгенерировать картинку", "ии картинка"], "avatar", "ai-image"),
 	place("ai.video", "AI video", "AI", ["generate video", "ии видео", "сгенерировать видео"], "avatar", "ai-video"),
@@ -122,8 +135,7 @@ export const PLACES: Tool[] = [
 
 /** Commands that have no panel of their own and are not actions of definitions.ts (those come generated, below). */
 const HAND_COMMANDS: Tool[] = [
-	// the timeline «⋯» Auto color (assist/auto-color.ts, by the clip's own statistics) — not the AI section above
-	{ id: "auto-color", title: "Auto color", where: "Timeline · ⋯", words: ["auto color", "balance", "автоцвет", "баланс цвета", "автобаланс"], target: { kind: "run", run: () => (void import("@/assist/auto-color").then((m) => m.autoColor()), true) } },
+	// (the timeline «⋯» Auto color is the Color tab's «AI color correction» — one function, one row: the section above)
 	// «Claude at work» (src/agentview)
 	{ id: "agent-card", title: "Claude: what was done", where: "Header · Claude", words: ["claude", "agent", "steps", "what was done", "history", "клод", "агент", "шаги", "что сделано", "что сделал"], target: { kind: "action", action: "agent-card" } },
 	{ id: "agent-stop", title: "Claude: stop", where: "Header · Claude", words: ["claude", "stop claude", "cancel", "клод", "стоп", "остановить", "прервать"], target: { kind: "action", action: "agent-stop" } },
@@ -134,12 +146,16 @@ const HAND_COMMANDS: Tool[] = [
 	...THEME_TOOLS,
 	// Sound (src/sound): the loudness meter, the mixer, the mix by the machine, sync by waveform.
 	...SOUND_TOOLS,
+	// The node canvas (src/nodes): opens over the editor.
+	...NODE_TOOLS,
 ];
 
 /** Found here by name, run like their key: the hand-made ones, then every action of definitions.ts (./action-tools.ts). */
 export const COMMANDS: Tool[] = [
 	...HAND_COMMANDS,
-	...actionTools(new Set(HAND_COMMANDS.flatMap((tool) => (tool.target.kind === "action" ? [tool.target.action] : [])))),
+	// an action that a hand-made row already offers (anywhere: the clip's tools, the places, the commands) is listed once
+	// (w138 O5: «Lipsync» twice); that row is then found by the action's own name as well
+	...actionTools(new Set([...CLIP_TOOLS, ...PLACES, ...HAND_COMMANDS].flatMap((tool) => (tool.target.kind === "action" ? [tool.target.action] : [])))),
 ];
 
 let library: Tool[] | null = null;
@@ -189,7 +205,9 @@ export function scoreTool(tool: Tool, query: string, ruTitle = ru(tool.title)): 
 	if (!q) return 0;
 	if (tool.primary?.some((word) => normalize(word) === q)) return 110;
 	const names = [normalize(tool.title), normalize(ruTitle)];
-	const words = tool.words.map(normalize);
+	// a row that runs an action is found by the action's own name too (the action's generated row is left out then)
+	const action = tool.target.kind === "action" ? (ACTIONS as Record<string, { description?: string }>)[tool.target.action]?.description : undefined;
+	const words = [...tool.words, ...(action ? [withoutNote(action), withoutNote(ru(action))] : [])].map(normalize);
 	if (names.some((n) => n === q)) return 100;
 	if (names.some((n) => n.startsWith(q))) return 80;
 	if (words.some((w) => w === q)) return 70;

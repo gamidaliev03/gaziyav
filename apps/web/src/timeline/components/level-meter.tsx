@@ -353,31 +353,35 @@ export function LevelMeter({ headerHeight }: { headerHeight: number }) {
 				className="relative flex shrink-0 items-end justify-center pb-1"
 				style={{ height: headerHeight }}
 			>
-				{/* Loudness: the number over the peak readout; the whole cell opens its numbers and the target. */}
+				{/* Loudness: the whole cell opens its numbers and the target (the peak readout is under the bars). */}
 				<LoudnessReadout />
-				<button
-					ref={readoutRef}
-					type="button"
-					tabIndex={-1}
-					data-idle="true"
-					data-clipped="false"
-					disabled
-					aria-label="Peak level"
-					title="Mix level (peak). Turns red when the mix clips; click to reset."
-					onClick={(event) => {
-						event.stopPropagation();
-						resetRef.current();
-					}}
-					onMouseDown={(event) => event.preventDefault()}
-					className="relative h-4 w-[28px] rounded-[4px] text-center text-[9px] leading-4 font-medium tabular-nums transition-colors duration-150 text-foreground/80 data-[idle=true]:text-muted-foreground/50 data-[clipped=true]:bg-[#f43f5e] data-[clipped=true]:text-white hover:bg-accent/60 data-[clipped=true]:hover:bg-[#e11d48] disabled:pointer-events-none"
-				>
-					dB
-				</button>
 			</div>
 			<div ref={barsRef} className="relative min-h-0 flex-1">
 				<canvas ref={staticRef} aria-hidden className="absolute inset-0 size-full" />
 				<canvas ref={liveRef} aria-hidden className="absolute inset-0 size-full" />
 				<LoudnessBar top={PAD_TOP} bottom={PAD_BOTTOM} />
+			</div>
+			{/* the peak readout in its own row under the bars: two controls never share the header cell (it lay under the
+			    loudness readout's click area, 28 × 16 — wish-check 128) */}
+			<div className="flex h-7 shrink-0 items-center justify-center border-t">
+				<button
+						ref={readoutRef}
+						type="button"
+						tabIndex={-1}
+						data-idle="true"
+						data-clipped="false"
+						disabled
+						aria-label="Peak level"
+						title="Mix level (peak). Turns red when the mix clips; click to reset."
+						onClick={(event) => {
+							event.stopPropagation();
+							resetRef.current();
+						}}
+						onMouseDown={(event) => event.preventDefault()}
+						className="relative h-6 w-[28px] rounded-[4px] text-center text-[9px] leading-6 font-medium tabular-nums transition-colors duration-150 text-foreground/80 data-[idle=true]:text-muted-foreground/50 data-[clipped=true]:bg-[#f43f5e] data-[clipped=true]:text-white hover:bg-accent/60 data-[clipped=true]:hover:bg-[#e11d48] disabled:pointer-events-none"
+					>
+						dB
+					</button>
 			</div>
 		</div>
 		</>

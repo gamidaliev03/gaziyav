@@ -61,7 +61,7 @@ On the default model, 20 ¢ for a line up to 40 s, then half a cent per second, 
 <details>
 <summary><b>Can I use another AI provider?</b></summary>
 
-fal.ai is the main one and covers every feature. kie.ai and ArgoLink keys add their models. The agent can use any model available through OpenRouter on fal.
+Yes. In the Mac app, WaveSpeed is the main paid provider and kie.ai a second one, each on your own key. Or skip paid providers and run open models on [your own rented card](manual/own-card.md), paying only for the card's minutes. The browser edition works on your own fal.ai key.
 </details>
 
 <details>

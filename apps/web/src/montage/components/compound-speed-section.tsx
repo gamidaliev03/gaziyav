@@ -9,7 +9,7 @@ import { NumberField } from "@/components/ui/number-field";
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
 import { COMPOUND_KEEP_PITCH, compoundRate } from "@/montage/compound-speed";
-import { parseSpeedInput, rateToDisplay } from "@/speed/speed-input";
+import { formatSpeedPercent, parseSpeedPercent, speedPercent } from "@/speed/percent";
 import { setCompoundSpeed } from "@/timeline/compound";
 import type { TimelineElement } from "@/timeline/types";
 import { TICKS_PER_SECOND } from "@/wasm";
@@ -42,6 +42,8 @@ function CompoundSpeed({ element, trackId }: { element: TimelineElement; trackId
 								step={0.5}
 								detents={ONE_X}
 								value={toSlider(shown)}
+							// the speed as the field and the bar on the clip write it («50 %»), not the slider's log position
+							valueText={formatSpeedPercent(shown)}
 								onChange={(value) => setDragged(fromSlider(value))}
 								onCommit={() => {
 									if (dragged !== null) commit(dragged);
@@ -50,19 +52,20 @@ function CompoundSpeed({ element, trackId }: { element: TimelineElement; trackId
 							/>
 						</div>
 						<NumberField
-							value={typed ?? rateToDisplay({ rate })}
-							suffix="×"
+							value={typed ?? String(speedPercent(rate))}
+							suffix="%"
 							suffixClassName="text-muted-foreground text-xs"
 							className="h-7 text-xs"
 							data-compound-speed-field
-							onFocus={() => setTyped(rateToDisplay({ rate }))}
+							onFocus={() => setTyped(String(speedPercent(rate)))}
 							onChange={(event) => setTyped(event.currentTarget.value)}
 							onKeyDown={(event) => {
 								if (event.key === "Enter") event.currentTarget.blur();
 								if (event.key === "Escape") setTyped(null);
 							}}
 							onBlur={() => {
-								const next = typed === null ? null : parseSpeedInput({ input: typed.replace(",", ".") });
+								// a percent, as the clip's retime bar and the clip's own Speed field write it (one notation, w138 O1)
+								const next = typed === null ? null : parseSpeedPercent(typed);
 								setTyped(null);
 								if (next !== null) commit(next);
 							}}

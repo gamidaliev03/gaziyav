@@ -2,7 +2,7 @@
 
 // The inspector groups that give the tabs their content (docs/EDITOR-MAP.md): Cutout (remove background, chroma key),
 // Color (the Color section itself), Motion (animation, stabilize) and, for text, Style and Voice.
-import { followVoiceModel, useLibraryCards, useVoiceFitsModel, voiceLanguage } from "@/generate/service-voices";
+import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/service-voices";
 import { VoiceLanguage } from "@/generate/components/voice-language";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -11,9 +11,15 @@ import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance, effectsRegistry } from "@/effects";
 import { ColorControls } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
-import { useSavedVoices } from "@/generate/components/my-voices";
-import { myCards, needsKey, useVoiceLang, VoicePicker } from "@/generate/components/voice-picker";
+import { AddVoiceDialog, useSavedVoices } from "@/generate/components/my-voices";
+import { myCards, useVoiceLang, VoicePicker } from "@/generate/components/voice-picker";
 import { generate } from "@/generate/run";
+import { announceInMedia } from "@/media/added-toast";
+import { unitPrice, useChoice } from "@/fal/client";
+import { usd } from "@/fal/models";
+import { speechUsd } from "@/wavespeed/voice-platforms";
+import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
+import { TICKS_PER_SECOND } from "@/wasm";
 import { useT } from "@/i18n";
 import { NeuralInspector } from "@/neural/components/inspector-ai";
 import type { TextElement, TimelineElement, VideoElement, VisualElement } from "@/timeline";
@@ -109,48 +115,47 @@ function AdjustColor({ element, trackId }: { element: TimelineElement; trackId: 
 	);
 }
 
-/** Text → Text-to-speech (CapCut): the same voice picker as Generate → Voice — chips, cards with ▶ samples, trending,
- * ready and the user's own voices — then «Read aloud» puts the voice on the timeline where the text starts. */
+/** Text → Text-to-speech (CapCut): the same voice picker as Generate → Voice — the picked voice model's ready voices and
+ * the voices added for it, «＋ Add voice» where its platform can clone — then «Read aloud» puts the voice into Media; the
+ * toast's «Add to timeline» places it where the text starts. */
 function TextToSpeech({ element }: { element: TimelineElement }) {
 	const t = useT();
-	const [voice, setVoice] = useState("ryan");
+	// "" = not chosen yet: the picked voice model's first ready voice
+	const [picked, setVoice] = useState("");
 	const [voiceLang, setVoiceLang] = useState("auto");
 	const [busy, setBusy] = useState(false);
+	const [adding, setAdding] = useState(false);
 	const content = element.type === "text" ? String(element.params.content ?? "") : "";
 	// samples in the language of the text (a Russian line plays Russian samples)
 	const lang = useVoiceLang(content);
 	const saved = useSavedVoices();
 	const library = useLibraryCards(lang.ui, lang.sample);
 	const cards = useMemo(() => [...myCards(saved), ...library], [saved, library]);
-	useVoiceFitsModel(voice, setVoice);
+	const canAdd = useCanAddVoice();
+	// the voice follows the voice model: one of its platform stays, any other is the model's first ready voice
+	const voice = useVoiceFitsModel(picked, setVoice);
+	// the list price before the paid run, as on Generate → Voice
+	const tts = useChoice("tts");
+	const chars = content.trim().length;
 	const read = async () => {
 		setBusy(true);
 		const editor = EditorCore.getInstance();
-		// the voice starts where the text does
-		editor.playback.seek({ time: element.startTime });
+		// Into Media; the toast's one button puts it where the text starts (the playhead stays where it is).
+		const at = element.startTime / TICKS_PER_SECOND;
 		try {
-			await generate("voice", voice.startsWith("trend:") ? { text: content, trend: voice.slice(6), lang: voiceLang } : { text: content, speaker: voice, style: "", lang: voiceLang }, { place: true });
+			await generate("voice", voice.startsWith("trend:") ? { text: content, trend: voice.slice(6), lang: voiceLang } : { text: content, speaker: voice, style: "", lang: voiceLang }, { toMedia: (asset) => announceInMedia(editor, asset, "Voice", { at }) });
 		} finally {
 			setBusy(false);
 		}
 	};
 	return (
 		<div className="flex flex-col gap-2 px-4 pb-3" data-tts>
-			<VoicePicker
-				label="text-tts"
-				cards={cards}
-				value={voice}
-				onPick={(id) => {
-					followVoiceModel(id);
-					const own = voiceLanguage(id);
-					if (own) setVoiceLang(own);
-					setVoice(id);
-				}}
-			/>
+			<VoicePicker label="text-tts" cards={cards} value={voice} onPick={setVoice} onAdd={canAdd ? () => setAdding(true) : undefined} />
+			<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={setVoice} />
 			<VoiceLanguage value={voiceLang} onChange={setVoiceLang} />
 			<VoiceModelSelect />
-			<Button disabled={!content.trim() || busy || !!needsKey(cards.find((c) => c.id === voice))} onClick={() => void read()} data-tts-run>
-				{busy ? t("Making the voice…") : t("Read aloud")}
+			<Button disabled={!content.trim() || busy} onClick={() => void read()} data-tts-run>
+				{busy ? t("Making the voice…") : chars ? t("Read aloud · from {price}", { price: usd(speechUsd(tts, Math.min(chars, WS_SPEECH_MAX_CHARS), unitPrice(tts))) }) : t("Read aloud")}
 			</Button>
 		</div>
 	);

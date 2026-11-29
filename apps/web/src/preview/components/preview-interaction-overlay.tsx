@@ -7,6 +7,8 @@ import { TransformHandles } from "./transform-handles";
 import { MaskHandles } from "./mask-handles";
 import { SnapGuides } from "./snap-guides";
 import { TextEditOverlay } from "./text-edit-overlay";
+// the grading window's picker and window handles on the player (colour/grade/secondaries)
+import { GradePlayerOverlay } from "@/colour/grade/secondaries/overlay";
 import { useEditor } from "@/editor/use-editor";
 import { useInspectorGroupOpen } from "@/components/editor/panels/properties/components/inspector-ui";
 import { useInspectorTab } from "@/components/editor/panels/properties/inspector-tab";
@@ -135,6 +137,7 @@ export function PreviewInteractionOverlay() {
 				</div>
 			)}
 			<SnapGuides lines={snapLines} />
+			<GradePlayerOverlay />
 		</div>
 	);
 }

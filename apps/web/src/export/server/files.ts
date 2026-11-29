@@ -13,6 +13,7 @@ import { type AudioFileFormat, audioArgs, type ExportTarget, type TranscodeExtra
 import { exactRate, rateValue } from "../frame-count";
 import { endSoundAt, findMoov } from "../mp4-edit-list";
 import { partPath, placeFile } from "./place";
+import { type CompactJob, type CompactResult, encodeCompact } from "../compact/server";
 
 /**
  * The master as the Mac's media helpers can open it. The app's export file has no media extension (`…/export`, or a
@@ -36,7 +37,7 @@ function helperInput(input: string, dir: string): string {
 /** What the ffmpeg pass makes. A video can first go through the app's own AI helpers (st10's tools, run as is):
  * `motion smooth` (Apple frame interpolation) for a higher frame rate, `neuralfx upscale` (MetalFX) for a larger size. */
 export type TranscodeJob =
-	| { target: ExportTarget; upscale?: { scale: 2 | 4 }; smooth?: { factor: number; fps: number; frames?: number; cut?: number; cuts?: number[] }; force?: ExportFallback[] }
+	| { target: ExportTarget; upscale?: { scale: 2 | 4 }; smooth?: { factor: number; fps: number; frames?: number; cut?: number; cuts?: number[] }; force?: ExportFallback[]; compact?: CompactJob }
 	| { audio: Exclude<AudioFileFormat, "wav"> };
 
 /**
@@ -243,8 +244,9 @@ export async function transcode({
 	onProgress: (progress: number) => void;
 	onStage?: (stage: string) => void;
 	signal?: AbortSignal;
-}): Promise<{ path: string; id?: string; bytes: number; fallbacks?: { step: ExportFallback; reason: string }[] }> {
+}): Promise<{ path: string; id?: string; bytes: number; fallbacks?: { step: ExportFallback; reason: string }[]; compact?: CompactResult }> {
 	const fallbacks: { step: ExportFallback; reason: string }[] = [];
+	let compact: CompactResult | undefined;
 	const fellBack = (step: ExportFallback, error: unknown) => fallbacks.push({ step, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
 	// (the folder carries this server's pid: what a kill leaves is cleared at the next start, not a day later)
 	const id = `${process.pid}-${randomUUID()}`;
@@ -259,7 +261,12 @@ export async function transcode({
 		if (!inputFile) await writeBody(body, input);
 		let args: string[];
 		let base = 0;
-		if ("audio" in job) args = audioArgs(job.audio, input, output);
+		// «Compact» (wish 118): its own two-pass encode, check and second try (export/compact/server.ts)
+		if ("target" in job && job.compact) {
+			const forceEncoder = forced(job, "hardware") ? ("videotoolbox" as const) : undefined;
+			compact = await encodeCompact({ input, output, dir, job: job.compact, seconds, masterSize: job.compact.master, onProgress, onStage, signal, forceEncoder });
+			args = [];
+		} else if ("audio" in job) args = audioArgs(job.audio, input, output);
 		else {
 			// Higher frame rate: in-between frames by frame interpolation, drawn straight at the target rate over the
 			// master's own length. (Slowed and played back faster through setpts + -r, the file got one frame more than
@@ -340,7 +347,7 @@ export async function transcode({
 	if (!inputFile) fs.rmSync(input, { force: true });
 	const bytes = fs.statSync(output).size;
 	ready.set(id, output);
-	const fell = fallbacks.length ? { fallbacks } : {};
+	const fell = { ...(fallbacks.length ? { fallbacks } : {}), ...(compact ? { compact } : {}) };
 	if (!folder) return { path: output, id, bytes, ...fell };
 	// Made; only its place is left. A folder whose disk is full or gone keeps the file here (`id`): the page waits for
 	// room, or the user picks another place, and it is placed without being encoded again.

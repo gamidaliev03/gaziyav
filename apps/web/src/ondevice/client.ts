@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { openSettings } from "@/settings/settings-store";
 import type { JobState } from "@/studio/server/jobs";
 
-export type ModelId = "whisper" | "lipsync" | "voice" | "faceswap" | "cleanup" | "denoise" | "separate" | "voicechange" | "retouch" | "hear";
+export type ModelId = "whisper" | "lipsync" | "voice" | "cleanup" | "denoise" | "separate" | "voicechange" | "retouch" | "hear";
 
 export interface ModelStatus {
 	id: ModelId;
@@ -22,7 +22,7 @@ export interface ModelStatus {
 	note?: string;
 	/** Carried by the app (the «with models» build): installs without the internet. */
 	bundled?: boolean;
-	/** Runs on another feature's download (Retouch on Face swap's files). */
+	/** Runs on another feature's download (no feature does today). */
 	sharedWith?: string;
 	job?: JobState;
 	/** Its job is the quiet background download (Settings shows one quiet line for it). */

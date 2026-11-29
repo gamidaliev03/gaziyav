@@ -181,7 +181,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 			)}
 			{hasAudio && (
 				<InspectorGroup id="audio.volume" title="Volume">
-					{row("volume", "Level", undefined, "dB")}
+					{row("volume", "Volume", undefined, "dB")}
 					{row("muted", "Mute")}
 				</InspectorGroup>
 			)}

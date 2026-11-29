@@ -188,7 +188,7 @@ export function BrainChooser({ open, onOpenChange, onReady, request, children }:
 					</Button>
 				) : (
 					<div className="flex flex-col gap-2 text-xs" data-brain-nokey>
-						<span className="text-muted-foreground">{t("Gaziyav AI thinks on your fal.ai key. Add it once in Settings → Services.")}</span>
+						<span className="text-muted-foreground">{t("Gaziyav AI thinks on your AI key. Add it once in Settings → Services.")}</span>
 						<Button
 							size="sm"
 							onClick={() => {

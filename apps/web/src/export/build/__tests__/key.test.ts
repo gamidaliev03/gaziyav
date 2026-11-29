@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { audioKey, canonical, type TracksLike, transitionReach, videoKeys } from "../key";
+import { busOf, MASTER_STRIP, newInsert, REVERB_BUS, withBus, withInsert, withInsertParams, withSend, withTrackMix } from "@/sound/console/model";
+import { withMaster } from "@/sound/master";
+import type { SceneTracks } from "@/timeline/types";
+import { assetIdentities, audioKey, canonical, KEY_VERSION, type TracksLike, transitionReach, videoKeys } from "../key";
 import { cutFrames, segmentRanges } from "../segments";
+import { sha256 } from "../sha256";
 
 const TPS = 120000;
 const TPF = 4000;
@@ -167,5 +171,91 @@ describe("what a stretch of the film is", () => {
 		const muted = project();
 		(muted.tracks.audio[0] as Record<string, unknown>).muted = true;
 		expect(await keyOf(muted)).not.toBe(base);
+	});
+});
+
+// The mixer (27.11): the strips, the buses and the master are heard and never seen.
+describe("the mix's key and the mixer", () => {
+	const audible = (p: ReturnType<typeof project>) => [...p.tracks.main.elements, ...p.tracks.audio[0].elements];
+	const keyOf = (p: ReturnType<typeof project>) => audioKey({ elements: audible(p), tracks: p.tracks, assets: p.assets, global: { lufs: -14 } });
+	/** The project with its tracks changed by the mixer's own functions. */
+	const mixed = (change: (tracks: SceneTracks) => SceneTracks) => {
+		const p = project();
+		return { ...p, tracks: change(p.tracks as unknown as SceneTracks) as unknown as TracksLike };
+	};
+
+	test("a timeline without mixer or master keeps the key it had before the mixer existed", async () => {
+		const p = project();
+		// the key as it was made on the morning of 27.11
+		const identities = await assetIdentities(p.assets);
+		const lines: string[] = [canonical({ v: KEY_VERSION, global: { lufs: -14 } })];
+		const trackOf = new Map<string, string>();
+		for (const track of [...p.tracks.overlay, p.tracks.main, ...p.tracks.audio]) for (const element of track.elements) trackOf.set(element.id, canonical({ type: track.type, muted: track.muted }));
+		const named = new Set<string>();
+		for (const element of [...audible(p)].sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))) {
+			const body = canonical(element, new Set(["name", "groupId", "beats", "buffer"]));
+			lines.push(`E:${trackOf.get(element.id) ?? ""}:${body}`);
+			for (const id of identities.keys()) if (body.includes(id)) named.add(id);
+		}
+		for (const id of [...named].sort()) lines.push(`A:${identities.get(id) ?? id}`);
+		expect(await keyOf(p)).toBe(sha256(lines.join("\n")));
+	});
+
+	test("a change of the master alone changes it: the fader, the limiter, an insert, an insert's setting", async () => {
+		const base = await keyOf(project());
+		const seen = new Set([base]);
+		const once = async (what: string, p: ReturnType<typeof project>) => {
+			const key = await keyOf(p);
+			expect(seen.has(key), what).toBe(false);
+			seen.add(key);
+		};
+		await once("fader", mixed((t) => withMaster(t, { gainDb: -3 })));
+		await once("fader, another level", mixed((t) => withMaster(t, { gainDb: -4 })));
+		await once("limiter", mixed((t) => withMaster(t, { gainDb: 0, ceilingDb: -1 })));
+		await once("limiter, another ceiling", mixed((t) => withMaster(t, { gainDb: 0, ceilingDb: -2 })));
+		await once("insert", mixed((t) => withInsert(t, MASTER_STRIP, newInsert(t, "compressor")!)));
+		await once("insert's setting", mixed((t) => withInsertParams(withInsert(t, MASTER_STRIP, newInsert(t, "compressor")!), MASTER_STRIP, "compressor-1", { ratio: 8 })));
+		// the same master again is the same key
+		expect(await keyOf(mixed((t) => withMaster(t, { gainDb: -3 })))).toBe(await keyOf(mixed((t) => withMaster(t, { gainDb: -3 }))));
+	});
+
+	test("each sounding track's strip changes it: fader, balance, insert, send, the bus a send reaches", async () => {
+		const base = await keyOf(project());
+		const seen = new Set([base]);
+		const once = async (what: string, p: ReturnType<typeof project>) => {
+			const key = await keyOf(p);
+			expect(seen.has(key), what).toBe(false);
+			seen.add(key);
+		};
+		await once("fader", mixed((t) => withTrackMix(t, "music", { gainDb: -6 })));
+		await once("balance", mixed((t) => withTrackMix(t, "music", { pan: 40 })));
+		await once("main's fader", mixed((t) => withTrackMix(t, "main", { gainDb: -6 })));
+		await once("insert", mixed((t) => withInsert(t, "music", newInsert(t, "eq")!)));
+		await once("insert's setting", mixed((t) => withInsertParams(withInsert(t, "music", newInsert(t, "eq")!), "music", "eq-1", { "b3.gain": -4 })));
+		await once("send", mixed((t) => withSend(t, "music", REVERB_BUS, { db: -12 })));
+		await once("the reached bus", mixed((t) => {
+			const sent = withSend(t, "music", REVERB_BUS, { db: -12 });
+			return withBus(sent, { ...busOf(sent, REVERB_BUS)!, gainDb: -3 });
+		}));
+	});
+
+	test("what is not heard does not change it: a name, a bus nothing reaches", async () => {
+		const base = await keyOf(project());
+		const renamed = project();
+		(renamed.tracks.audio[0] as Record<string, unknown>).name = "Score";
+		expect(await keyOf(renamed)).toBe(base);
+		expect(await keyOf(mixed((t) => withBus(t, { ...busOf(t, REVERB_BUS)!, gainDb: -3 })))).toBe(base);
+	});
+
+	test("the picture's keys never change for the mixer, the master or a solo", async () => {
+		const base = await keysOf(project());
+		const changes: Array<(t: SceneTracks) => SceneTracks> = [
+			(t) => withTrackMix(t, "main", { gainDb: -6, pan: 10 }),
+			(t) => withInsert(t, "main", newInsert(t, "compressor")!),
+			(t) => withMaster(t, { gainDb: -3, ceilingDb: -1 }),
+			(t) => withInsert(t, MASTER_STRIP, newInsert(t, "limiter")!),
+			(t) => ({ ...t, main: { ...t.main, solo: true } }),
+		];
+		for (const change of changes) expect(await keysOf(mixed(change))).toEqual(base);
 	});
 });

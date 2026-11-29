@@ -6,8 +6,6 @@ export const RU_AI: Record<string, string> = {
 	"Quick": "Быстро",
 	"The separation model on this Mac (520 MB once)": "Модель разделения на этом Mac (520 МБ один раз)",
 	"What macOS has built in: faster, rougher": "Встроенное в macOS: быстрее, грубее",
-	// Trending
-	"Apply look": "Применить стиль",
 	// Video translator (AI → Video translator) and the dub pipeline
 	"Voice only": "Только голос",
 	"Replace the original speech (off: it plays quieter under the new voice)": "Заменить оригинальную речь (выключено — она звучит тише под новым голосом)",

@@ -1,5 +1,6 @@
 import type { SceneTracks, TimelineElement } from "@/timeline";
-import { croppedSize, readCrop } from "@/timeline/crop";
+import { croppedSize } from "@/timeline/crop";
+import { cropAtTime } from "@/complete/crop-params";
 import type { MediaAsset } from "@/media/types";
 import { STICKER_INTRINSIC_SIZE_FALLBACK } from "@/stickers/intrinsic-size";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
@@ -171,7 +172,8 @@ function getElementBounds({
 		const { width: sourceWidth, height: sourceHeight } = croppedSize(
 			mediaAsset?.width ?? canvasWidth,
 			mediaAsset?.height ?? canvasHeight,
-			readCrop(element.params),
+			// (its keyframed sides at this time: complete/crop-params.ts)
+			cropAtTime({ params: element.params, animations: element.animations, localTime }) ?? null,
 		);
 		return getVisualElementBounds({
 			canvasWidth,

@@ -1,10 +1,10 @@
-// AI video on fal.ai, every mode the generators offer: a clip from text, from a start frame, between a first and a
+// AI video, every mode the generators offer (kie.ai's models are written here; WaveSpeed's come from its own schemas,
+// src/wavespeed/schema.ts): a clip from text, from a start frame, between a first and a
 // last frame, from reference pictures, a photo moving like a person in a clip (motion control), a clip changed by a
 // description, a photo talking to a sound (avatar). Each model with its exact fal inputs (read from fal.ai/models/<id>
 // /llms.txt, 11.2026) and fal's list price per second of video, so the price is known before anything runs. Shared by
 // the page (the Generate tab, its live price) and the server (the calls, the price it charges against).
 
-import { ARGO_VIDEO_DEFAULTS, ARGO_VIDEO_MODELS } from "../argo/catalog";
 import { KIE_VIDEO_DEFAULTS, KIE_VIDEO_MODELS } from "../kie/catalog";
 
 /** The modes both APIs have. */
@@ -101,7 +101,7 @@ export interface VideoModel {
 	/** It takes no description (VEED Fabric: a picture and a sound only): the page hides the field, nothing is sent. */
 	noPrompt?: boolean;
 	/** Runs on kie.ai or ArgoLink (absent: fal). */
-	api?: "kie" | "argo";
+	api?: "kie" | "argo" | "wavespeed";
 	/** Billed per clip, not per second: the price of a run. */
 	priceOf?: (o: VideoOptions) => number;
 	/** With `priceOf`: how long the clip is when it isn't the length asked for (Hailuo 2.3 at 1080P is 6 s whatever is picked). */
@@ -303,13 +303,17 @@ export const VIDEO_DEFAULTS: Record<SharedMode, string> = {
 };
 
 /** The APIs a model can run on. A model's own `api` decides where its job goes. */
-export type AiApi = "fal" | "kie" | "argo";
-const APIS: AiApi[] = ["fal", "kie", "argo"];
+export type AiApi = "fal" | "kie" | "argo" | "wavespeed" | "own";
+/** The paid APIs of the app (22.11): WaveSpeed (voices, lipsync, swap, text) and kie.ai (pictures, video). */
+const APIS: AiApi[] = ["wavespeed", "kie"];
 /** Which APIs have a key (the page before its first answer: not known, so everything is on offer). */
 export interface Keys {
-	fal: boolean;
+	fal?: boolean;
 	kie: boolean;
 	argo?: boolean;
+	wavespeed?: boolean;
+	/** The Vast.ai key of the own card (docs/OWN-GPU.md): its models are listed only with it. */
+	own?: boolean;
 }
 /** The APIs whose models are listed: those with a key; no key at all (or not known yet): all, with the prompt to add one. */
 export const onOffer = (keys?: Keys): AiApi[] => {
@@ -317,17 +321,21 @@ export const onOffer = (keys?: Keys): AiApi[] => {
 	return on.length ? on : APIS;
 };
 /** More than one API has a key: the rows say which one they run on. */
-export const manyKeys = (keys?: Keys): boolean => !!keys && [keys.fal, keys.kie, !!keys.argo].filter(Boolean).length > 1;
-const ALL_MODELS = [...VIDEO_MODELS, ...KIE_VIDEO_MODELS, ...ARGO_VIDEO_MODELS];
-const CATALOG: Record<AiApi, VideoModel[]> = { fal: VIDEO_MODELS, kie: KIE_VIDEO_MODELS, argo: ARGO_VIDEO_MODELS };
+export const manyKeys = (keys?: Keys): boolean => !!keys && [keys.wavespeed, keys.kie].filter(Boolean).length > 1;
+const ALL_MODELS = [...KIE_VIDEO_MODELS];
+const CATALOG: Record<AiApi, VideoModel[]> = { fal: [], kie: KIE_VIDEO_MODELS, argo: [], wavespeed: [], own: [] };
 export const videoCatalog = (keys?: Keys) => onOffer(keys).flatMap((a) => CATALOG[a]);
 /** Each mode's starting model: fal's cheap one when fal is on offer, else kie's, else ArgoLink's. */
 export const videoDefaultsOf = (keys?: Keys): Partial<Record<VideoMode, string>> => {
-	const on = onOffer(keys);
-	return { ...(on.includes("argo") ? ARGO_VIDEO_DEFAULTS : {}), ...(on.includes("kie") ? KIE_VIDEO_DEFAULTS : {}), ...(on.includes("fal") ? VIDEO_DEFAULTS : {}) };
+	void keys;
+	return { ...KIE_VIDEO_DEFAULTS };
 };
-/** The tabs of the AI video form: the modes the APIs with a key have models for (Extend is kie.ai's alone). */
+/**
+ * The tabs of the AI video form: with a WaveSpeed key every mode (its catalog has models for each, Extend too); with
+ * kie.ai's alone the modes kie.ai has models for.
+ */
 export const videoModes = (keys?: Keys): { id: VideoMode; label: string; note: string }[] => {
+	if (keys?.wavespeed) return [...VIDEO_MODES, ...KIE_ONLY_MODES];
 	const have = new Set(videoCatalog(keys).map((m) => m.mode));
 	return [...VIDEO_MODES, ...(keys?.kie ? KIE_ONLY_MODES : [])].filter((m) => have.has(m.id));
 };

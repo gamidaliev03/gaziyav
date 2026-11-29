@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld("studioApp", {
 	shareShow: (postId) => ipcRenderer.invoke("studio:share-show", String(postId ?? "")),
 	/** Settings → General → Appearance: "dark" | "light" | "system" (also View → Appearance). */
 	setTheme: (value) => ipcRenderer.send("studio:theme", String(value)),
+	/** The window's look as the Claude chat column's colours (web: src/themes/chat-look.ts): the column follows it. */
+	setChatLook: (look) => ipcRenderer.send("studio:chat-look", look ?? null),
 	// Settings → General → Language (the app menus follow it)
 	setLanguage: (value) => ipcRenderer.send("studio:language", String(value)),
 	/** A native folder picker; resolves to the folder's path or null. */
@@ -132,6 +134,14 @@ contextBridge.exposeInMainWorld("studioApp", {
 	chat: {
 		toggle: (open) => ipcRenderer.invoke("gz-chat:toggle", typeof open === "boolean" ? open : null),
 		state: () => ipcRenderer.invoke("gz-chat:state"),
+		/** The column as it is drawn now ({ open, width } px; width 0 when closed): the editor keeps its room clear of it. */
+		onColumn: (cb) => {
+			const on = (_e, v) => cb(v);
+			ipcRenderer.on("studio:chat-column", on);
+			return () => ipcRenderer.removeListener("studio:chat-column", on);
+		},
+		/** Where the editor's header row ends (px from the top): the column starts under it. */
+		frame: (top) => ipcRenderer.send("gz-chat:frame", Number(top) || 0),
 	},
 	/** Self-tests only (main.js answers in test mode alone): the menu bar's items, a click on one, the clipboard kept. */
 	testMenu: (op, id) => ipcRenderer.invoke("gaziyav:test-menu", String(op ?? ""), String(id ?? "")),

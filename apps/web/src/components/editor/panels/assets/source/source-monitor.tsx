@@ -13,7 +13,7 @@ import type { MediaAsset } from "@/media/types";
 import { sayFittedToVideo } from "@/sound/fitted";
 import { addAssetsAtPlayhead } from "@/timeline/placement/row-place";
 import { cn } from "@/utils/ui";
-import { SOURCE_SCOPE_ATTR, sourceControls, useSourceStore, takeOpenAt } from "./source-store";
+import { SOURCE_SCOPE_ATTR, sourceControls, useSourceStore, takeOpenAt, takePlayOnOpen } from "./source-store";
 import { useAssetUrl, useWaveformPeaks, WaveformBars } from "./tile-media";
 
 const fmt = (s: number) => {
@@ -138,6 +138,9 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 		media.current?.pause();
 	}, [stopReverse]);
 
+	// The tile's ▶ asked for this item to start playing as it opens: it starts when the media can play.
+	const wantPlay = useRef<boolean | null>(null);
+	if (wantPlay.current === null) wantPlay.current = takePlayOnOpen(asset.id);
 	const play = useCallback(
 		(rate = 1) => {
 			const m = media.current;
@@ -298,6 +301,12 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 						playsInline
 						className="size-full cursor-pointer object-contain"
 						onClick={() => sourceControls.current?.toggle()}
+						onCanPlay={() => {
+							if (wantPlay.current) {
+								wantPlay.current = false;
+								play();
+							}
+						}}
 						onPlay={() => setPlaying(true)}
 						onPause={() => setPlaying(false)}
 						onTimeUpdate={(e) => !playing && setTime(e.currentTarget.currentTime)}
@@ -313,6 +322,12 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 							}}
 							src={url ?? undefined}
 							preload="auto"
+							onCanPlay={() => {
+								if (wantPlay.current) {
+									wantPlay.current = false;
+									play();
+								}
+							}}
 							onPlay={() => setPlaying(true)}
 							onPause={() => setPlaying(false)}
 							onSeeked={(e) => setTime(e.currentTarget.currentTime)}

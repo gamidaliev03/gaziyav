@@ -54,7 +54,7 @@ Gaziyav is MIT-licensed (see `LICENSE`). It is built on [OpenCut](https://github
 | @remotion/shapes | 4.0.536 | MIT |
 | @tailwindcss/postcss | 4.2.4 | MIT | dev
 | @tailwindcss/typography | 0.5.19 | MIT | dev
-| @types/bun | 1.4.4 | MIT | dev
+| @types/bun | 1.4.5 | MIT | dev
 | @types/culori | 4.0.1 | MIT |
 | @types/node | 24.12.2 | MIT | dev
 | @types/pg | 8.20.0 | MIT | dev
@@ -62,6 +62,7 @@ Gaziyav is MIT-licensed (see `LICENSE`). It is built on [OpenCut](https://github
 | @types/react-dom | 19.2.3 | MIT | dev
 | @upstash/ratelimit | v2.0.8 | MIT |
 | @upstash/redis | 1.37.0 | MIT |
+| @xyflow/react | 12.12.1 | MIT |
 | better-auth | 1.6.9 | MIT |
 | botid | 1.5.11 | see its package |
 | class-variance-authority | 0.7.1 | Apache-2.0 |
@@ -141,7 +142,7 @@ Gaziyav is MIT-licensed (see `LICENSE`). It is built on [OpenCut](https://github
 | `apps/web/public/stickers/emoji3d/catalog.json` | 1595 | MIT ×1595 | https://github.com/microsoft/fluentui-emoji |
 | `apps/web/public/stickers/noto-animated/catalog.json` | 879 | CC BY 4.0 ×879 | https://googlefonts.github.io/noto-emoji-animation/ |
 | `apps/web/public/text-scenes/sources.json` | 20 | Unsplash License (free to use, no attribution required) ×20 | https://images.unsplash.com/photo-1545158828-4e222fdb1d5a · https://images.unsplash.com/photo-1500389723459-ca24a5564899 |
-| `apps/web/public/trending/manifest.json` | 2 | Gaziyav's own work ×1; Apache-2.0 model output; samples are Gaziyav's own work ×1 | local-faceswap.py --look <id> (shaders inside the face parser outline; no generative model) applied to the app's made-up faces public/faces/idol.jpg and public/faces/diva.jpg (made with the app's image generator) · Qwen3-TTS 1.7B (Apache-2.0) speaking from the app's ready-voice recordings (Resources/voices: the model's built-in made-up speakers), then ffmpeg treatment (studio/server/voice-fx.ts) |
+| `apps/web/public/trending/manifest.json` | 1 | Apache-2.0 model output; samples are Gaziyav's own work ×1 | Qwen3-TTS 1.7B (Apache-2.0) speaking from the app's ready-voice recordings (Resources/voices: the model's built-in made-up speakers), then ffmpeg treatment (studio/server/voice-fx.ts) |
 | `apps/web/src/fonts/remote-fonts.json` | 50 | SIL Open Font License 1.1 ×50 |  |
 | `apps/web/src/text/color-hunt-palettes.json` | 1 | Color Hunt palettes (free to use) ×1 | https://colorhunt.co/palettes/popular · https://colorhunt.co/palettes/dark |
 | `apps/web/src/transitions/gl/gl-pack.json` | 114 | MIT ×112; BSD 3 Clause ×1; BSD 2 Clause ×1 | https://github.com/gl-transitions/gl-transitions |

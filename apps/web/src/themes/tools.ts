@@ -1,4 +1,4 @@
-// ⌘K: «Themes» opens Settings → Themes (the looks, the accent colour).
+// ⌘K: «Themes» opens Settings → Themes (Minimal or Liquid glass, dark or light, the accent colour, the glass).
 import type { Tool } from "@/components/editor/tool-search/tools";
 
 export const THEME_TOOLS: Tool[] = [
@@ -6,7 +6,7 @@ export const THEME_TOOLS: Tool[] = [
 		id: "appearance",
 		title: "Themes",
 		where: "Settings · Themes",
-		words: ["theme", "themes", "look", "accent", "colour", "color", "glass", "dark", "light", "тема", "темы", "оформление", "цвет", "акцент", "стекло", "тёмная", "светлая", "минимал"],
+		words: ["theme", "themes", "look", "accent", "colour", "color", "glass", "minimal", "dark", "light", "тема", "темы", "оформление", "цвет", "акцент", "стекло", "минимал", "тёмная", "светлая"],
 		target: {
 			kind: "run",
 			run: () => {

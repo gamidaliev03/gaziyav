@@ -36,8 +36,6 @@ export function lipsyncInput(endpoint: string, video_url: string, audio_url: str
 	return input;
 }
 
-export const swapInput = (video_url: string, image_url: string): Record<string, unknown> => ({ video_url, image_url, mode: "person", resolution: "720p", original_sound_switch: true });
-
 export const qwenCloneInput = (audio_url: string, referenceText?: string): Record<string, unknown> => ({ audio_url, ...(referenceText?.trim() ? { reference_text: referenceText.trim().slice(0, 2000) } : {}) });
 
 export const minimaxCloneInput = (audio_url: string): Record<string, unknown> => ({ audio_url, noise_reduction: true, need_volume_normalization: true, text: "Ok.", model: "speech-02-hd" });

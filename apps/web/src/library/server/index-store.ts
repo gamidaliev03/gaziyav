@@ -233,6 +233,8 @@ interface BundledRow {
 	cat: string;
 	tags: string[];
 	dur: number;
+	/** The preview wave, written by scripts/generate-sfx.mjs. */
+	peaks?: string;
 }
 
 function bundled(out: Entry[]) {
@@ -253,14 +255,17 @@ function bundled(out: Entry[]) {
 				tags: [r.name, r.cat, ...(r.tags ?? [])],
 				dur: r.dur,
 				src: "bundled",
+				...(r.peaks ? { peaks: r.peaks } : {}),
 			},
 		});
 	}
 }
 
 /** One more library's rows (CC0 music and sounds, 21.11): id, kind, Gaziyav's own category, name, seconds, tags, a file
- * that ships in public/ (else it downloads on first use from its publisher, like the cloud's other files). */
-type ExtraRow = { id: string; k: LibraryKind; c: string; n: string; d: number; t: string[]; f?: string };
+ * that ships in public/ (else it downloads on first use from its publisher, like the cloud's other files) and its preview
+ * wave where it was made at build time (scripts/extra-audio-peaks.ts; a row without one gets it from library/server/peaks.ts
+ * the first time its file is on this Mac). */
+type ExtraRow = { id: string; k: LibraryKind; c: string; n: string; d: number; t: string[]; f?: string; p?: string };
 const EXTRA_HOST = () => (process.env.STUDIO_EXTRA_AUDIO_URL || "https://assets.openfilm.dev/library").replace(/\/+$/, "");
 const plain = (kind: string, name: string) => `${kind}|${name.toLowerCase().replace(/[^a-z0-9а-яё]+/g, "")}`;
 
@@ -280,7 +285,7 @@ function extra(out: Entry[]) {
 		out.push({
 			file: local && local.startsWith(pub + path.sep) ? local : cachedFile(part, row),
 			...(local ? {} : { remote: { part, row } }),
-			item: { id, kind: r.k, name: r.n, cat: r.c, tags: r.t ?? [], dur: r.d || 0, src: "kadr", license: "CC0 1.0" },
+			item: { id, kind: r.k, name: r.n, cat: r.c, tags: r.t ?? [], dur: r.d || 0, src: "kadr", license: "CC0 1.0", ...(r.p ? { peaks: r.p } : {}) },
 		});
 	}
 }
@@ -314,6 +319,11 @@ function current() {
 	return cache && Date.now() - cache.builtAt < TTL_MS ? cache : build();
 }
 
+/** Tests: the index is built again from what is on disk (and in the environment) now. */
+export function resetLibraryIndex() {
+	cache = null;
+}
+
 /** The index; a catalog item says whether its file is on this Mac yet (`remote`: it downloads on first use). */
 export function getLibraryIndex(): LibraryIndex {
 	const { index, entries } = current();
@@ -324,6 +334,11 @@ export function getLibraryIndex(): LibraryIndex {
 			return e?.remote && !fs.existsSync(e.file) && !isCached(e.remote.part, e.remote.row) ? { ...item, remote: true } : item;
 		}),
 	};
+}
+
+/** The row of an id in the library as it is now, or null (an unknown id never rebuilds the index here). */
+export function libraryItem(id: string): LibraryItem | null {
+	return current().entries.get(id)?.item ?? null;
 }
 
 /** The file behind an id — only ids from the index resolve, never client paths. Local first, then the download cache. */

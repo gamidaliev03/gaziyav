@@ -74,10 +74,10 @@ export function emptySince(api: Payer, now = Date.now()): number | null {
 	return at !== undefined && now - at < EMPTY_HOLD_MS ? at : null;
 }
 
-/** Every fal / kie / Argo that refused for an empty balance in the last 15 minutes → when. */
+/** Every API (WaveSpeed, kie.ai) that refused for an empty balance in the last 15 minutes → when. */
 export function emptyNow(now = Date.now()): Partial<Record<AiApi, number>> {
 	const out: Partial<Record<AiApi, number>> = {};
-	for (const api of (["fal", "kie", "argo"] as AiApi[]).filter((a) => a in held())) {
+	for (const api of (["wavespeed", "kie", "fal", "argo", "own"] as AiApi[]).filter((a) => a in held())) {
 		const at = emptySince(api, now);
 		if (at !== null) out[api] = at;
 	}
@@ -92,12 +92,18 @@ export function emptyView(now = Date.now()): Record<string, { since: number; hel
 	return Object.fromEntries(Object.entries(map()).map(([id, at]) => [id, { since: at, held: held()[id] !== undefined && now - (held()[id] as number) < EMPTY_HOLD_MS }]));
 }
 
-/** The quiet recheck: fal's balance read (an admin-scoped key reports it); above zero clears the mark. */
+/** The quiet recheck: WaveSpeed's balance read (and Vast.ai's for the own card); above zero clears the mark. */
 export async function recheckEmpty(): Promise<void> {
-	if (!(("fal" as string) in map())) return;
-	try {
-		const { falBalance } = await import("@/fal/server");
-		const usd = await falBalance();
-		if (usd !== null && usd > 0) clearEmpty("fal");
-	} catch {}
+	if (("wavespeed" as string) in map()) {
+		try {
+			const { wavespeedBalance } = await import("@/wavespeed/server");
+			if ((await wavespeedBalance()) > 0) clearEmpty("wavespeed");
+		} catch {}
+	}
+	if (("own" as string) in map()) {
+		try {
+			const { ownBalance } = await import("@/owngpu/provider");
+			if (((await ownBalance()) ?? 0) > 0) clearEmpty("own");
+		} catch {}
+	}
 }

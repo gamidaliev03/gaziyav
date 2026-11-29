@@ -123,6 +123,11 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 					<span className="flex min-w-0 flex-1 flex-col">
 						<span className={cn("truncate text-sm", !running && "text-muted-foreground")} data-no-translate>
 							{job.title}
+							{job.by === "claude" && (
+								<span className="text-muted-foreground ml-1.5 text-xs" data-job-by="claude">
+									· {t("by Claude")}
+								</span>
+							)}
 						</span>
 						{/* a job with no object of its own (a model's download): its measured figure, bytes, under the name */}
 						{running && !media && job.stage && /\d/.test(job.stage) && (

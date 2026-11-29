@@ -1,4 +1,4 @@
-// Every dollar the agent spends on fal.ai is the user's OK first: the price before the step, then «Allow $N» (this
+// Every dollar the agent spends on a paid model (WaveSpeed, kie.ai) is the user's OK first: the price before the step, then «Allow $N» (this
 // step), «Up to $N this session» (later steps within it go ahead, each one shown) or «Don't spend». One question at a
 // time; a session's budget is never kept between launches.
 import { toast } from "sonner";
@@ -12,7 +12,7 @@ export interface SpendAsk {
 	what: string;
 	/** The description it is made from, as the model wrote it. */
 	prompt?: string;
-	/** US dollars at fal's list price; null = not priced beforehand (then only «Allow» or «Don't spend»). */
+	/** US dollars at the API's list price; null = not priced beforehand (then only «Allow» or «Don't spend»). */
 	cost: number | null;
 }
 
@@ -47,7 +47,7 @@ function askNow(what: string, cost: number | null, prompt?: string): Promise<App
 	const s = useSpend.getState();
 	if (cost != null && s.budget != null && s.spent + cost <= s.budget) {
 		useSpend.setState({ spent: s.spent + cost });
-		toast(t("fal.ai: {cost} for {what}", { cost: bolt(cost), what }), { description: t("From this session's budget — {left} of {budget} left", { left: bolt(s.budget - s.spent - cost), budget: bolt(s.budget) }) });
+		toast(t("{cost} for {what}", { cost: bolt(cost), what }), { description: t("From this session's budget — {left} of {budget} left", { left: bolt(s.budget - s.spent - cost), budget: bolt(s.budget) }) });
 		return Promise.resolve({ usd: cost });
 	}
 	return new Promise((resolve) => {

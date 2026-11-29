@@ -35,6 +35,7 @@ describe("copies of on-device tools that no clip uses go when the project opens"
 		expect(names(unusedToolCopies({ project: project([{ mediaId: "own" }]), assets, now: NOW }))).toEqual(["old"]);
 	});
 	test("paid results and the parts of a song are never touched", () => {
+		// "ai.faceSwap": the paid result an old project still plays (the tool itself was removed, WISHES 121)
 		const assets = [asset("swap", 40, { effect: "ai.faceSwap" }), asset("vocals", 40, { effect: "ai.separate" }), asset("part", 40, { effect: "ai.parts" })];
 		expect(unusedToolCopies({ project: project([]), assets, now: NOW })).toEqual([]);
 	});

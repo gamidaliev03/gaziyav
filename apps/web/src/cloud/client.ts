@@ -1,4 +1,4 @@
-// AI image / AI video in the editor (client side, fal.ai behind it): whether the key is set, the generations of this
+// AI image / AI video in the editor (client side; WaveSpeed and kie.ai behind it): whether a key is set, the generations of this
 // Mac (kept between launches) and the way a finished one gets into the project — only when taken: + adds it to Media,
 // a drag or a double-click puts it on the timeline.
 import { create } from "zustand";
@@ -17,12 +17,18 @@ import { TICKS_PER_SECOND } from "@/wasm";
 import { approveSpend } from "./spend";
 import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
+import type { WsField } from "@/wavespeed/schema";
+import { setOwnOnOffer } from "@/owngpu/catalog";
 
 export type Kind = "video" | "image" | "audio";
 
 export interface PointStatus {
 	connected: boolean;
 	name?: string;
+	/** What each API with a key has left, in US dollars (null: no key, or it didn't say). */
+	balances?: { wavespeed: number | null; kie: number | null; own?: number | null };
+	/** The own card (docs/OWN-GPU.md): whether the Vast key is in, and the machine's state. */
+	own?: { key: boolean; state?: string };
 	balance?: number | null;
 	unit?: string;
 	error?: string | null;
@@ -37,10 +43,19 @@ export interface PointModel {
 	/** The model a feature starts on: the list is cheapest first. */
 	default?: boolean;
 	/** The API the model runs on (a job goes there). */
-	api?: "fal" | "kie";
-	/** The catalog's unit price (US dollars). */
+	api?: "wavespeed" | "kie" | "fal" | "own";
+	/** The own card's row: measured or not, a licence that needs the user's tick, the wait with the price. */
+	own?: OwnRowMark;
+	/** The list price (US dollars): a second of video at the model's start settings, or a picture. */
 	usd?: number;
 	needsImage?: boolean;
+	/** Video: the tab it is listed under. */
+	mode?: VideoMode;
+	/** WaveSpeed: the model's own inputs (its form is built from them), how it is billed, its marks. */
+	fields?: WsField[];
+	unit?: "second" | "run";
+	spicy?: boolean;
+	note?: string;
 	limits?: {
 		max_prompt_characters?: number | null;
 		max_simple_prompt_characters?: number | null;
@@ -49,6 +64,27 @@ export interface PointModel {
 		supported_durations_seconds?: number[];
 		supported_qualities?: string[];
 	};
+}
+
+/** What an own card's row carries beside its price (cloud/server.ts OwnMark). */
+export interface OwnRowMark {
+	measured: boolean;
+	licence?: { id: string; name: string; url: string; limits?: string };
+	quick?: boolean;
+	cold: boolean;
+	firstSeconds: number;
+	eachSeconds: number;
+}
+
+/** The own card's price in parts (cloud/server.ts OwnEstimate). */
+export interface OwnQuote {
+	run: number;
+	start: number;
+	tail: number;
+	cold: boolean;
+	firstSeconds: number;
+	eachSeconds: number;
+	usdHour: number;
 }
 
 export interface PointJob {
@@ -72,12 +108,21 @@ export interface PointJob {
 	input?: PointInput;
 	/** The project it was made in: each project's panel lists only its own generations (the owner, 16.11). */
 	projectId?: string;
+	/** The model's name as the server has it (a WaveSpeed id is not in the page's own tables). */
+	title?: string;
+	/** One line when it was made another way than asked (on kie.ai instead of an empty WaveSpeed). */
+	note?: string | null;
+	/** While it is not running yet on the own card: «Renting a card», «Models · 2.1 of 38 GB». */
+	stage?: string;
+	/** The own card's start ring (one percent that only grows) while its card is rented and its models load. */
+	startPct?: number;
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(`/api/cloud/${path}`, { ...init, headers: { "Content-Type": "application/json", "X-Studio": "1", ...(init?.headers ?? {}) } });
-	const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-	if (!res.ok) throw new Error(data.error || "The generator didn't answer. Check the internet connection.");
+	const data = (await res.json().catch(() => ({}))) as T & { error?: string; refused?: boolean };
+	// (a price refused is answered with 200 and `refused`: the same error for the caller, no failed request on the page)
+	if (!res.ok || data.refused) throw new Error(data.error || "The generator didn't answer. Check the internet connection.");
 	return data;
 }
 
@@ -110,11 +155,18 @@ export interface PointInput {
 	keep_sound?: boolean;
 	/** Whole seconds of the sound (audio_asset_ids), for the price before it is uploaded. */
 	reference_audio_duration_seconds?: number;
+	/** A WaveSpeed model's own settings and files, by its schema's names (files: ids from pointUpload). */
+	fields?: Record<string, unknown>;
+	media?: Record<string, string[]>;
+	/** For a price before anything is uploaded: how many files each of those inputs will get. */
+	media_counts?: Record<string, number>;
 	/** Audio: a voice of the model, the text's language, a music style, a song with words. */
 	voice?: string;
 	language_code?: string;
 	style?: string;
 	with_lyrics?: boolean;
+	/** The result's name in Media, in the interface's language (Claude's chat: the prompt may be English). Not sent. */
+	name?: string;
 }
 
 /** What the home page hands the Generate tab: the mode and the typed request. */
@@ -138,7 +190,7 @@ interface State {
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
 	refresh: () => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; replaces?: { trackId: string; elementId: string } }) => Promise<PointJob>;
+	start: (input: PointInput, options?: { quiet?: boolean; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean }) => Promise<PointJob>;
 	poll: () => Promise<void>;
 	forget: (id: string) => void;
 	/** Stops a running generation on fal (nothing more is billed for it). */
@@ -158,6 +210,8 @@ export const usePoint = create<State>()(
 			setVideo: (prefs) => set({ video: { ...get().video, ...prefs, models: { ...get().video.models, ...prefs.models } } }),
 			refresh: async () => {
 				const status = await api<PointStatus>("status").catch((e) => ({ connected: false, error: (e as Error).message }) as PointStatus);
+				// (the own card's rows are listed only with a Vast key: the page's tables learn it here)
+				if (status.own) setOwnOnOffer(status.own.key === true);
 				set({ status });
 				return status;
 			},
@@ -171,12 +225,17 @@ export const usePoint = create<State>()(
 					if (!ok) throw new Error(`The user didn't allow spending ${usd(price)} on this. Don't try again; ask what to do instead.`);
 					allowed = ok.usd ?? price;
 				}
-				const { jobId, cost } = await api<{ jobId: string; cost: number }>("generate", { method: "POST", body: JSON.stringify(allowed === undefined ? input : { ...input, allowed }) });
-				const job: PointJob = { id: jobId, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input, ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
+				const { name: _name, ...sent } = input;
+				const body = { ...sent, ...(allowed === undefined ? {} : { allowed }), ...(options?.once ? { once: true } : {}), ...(options?.again ? { again: true } : {}) };
+				const { jobId, cost, note } = await api<{ jobId: string; cost: number; note?: string }>("generate", { method: "POST", body: JSON.stringify(body) });
+				const job: PointJob = { id: jobId, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
 				const projectId = EditorCore.getInstance().project.getActiveOrNull()?.metadata.id;
 				if (projectId) job.projectId = projectId;
 				set({ jobs: [job, ...get().jobs].slice(0, 40) });
 				void get().refresh();
+				// an own-card job starts the card: the machine line reads the state now (it polls every 15 s while the card
+				// is off, so it said «Card off» through the whole start) — 1.0.74
+				if (String(input.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 				return job;
 			},
 			poll: async () => {
@@ -184,8 +243,12 @@ export const usePoint = create<State>()(
 				for (const j of active) {
 					try {
 						const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`);
-						set({ jobs: get().jobs.map((x) => (x.id === j.id ? { ...x, state: v.state, progress: v.progress, error: v.error, files: v.files, model: v.model || x.model } : x)) });
+						set({ jobs: get().jobs.map((x) => (x.id === j.id ? { ...x, state: v.state, progress: v.progress, error: v.error, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost > 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
 						if (v.state === "succeeded") void get().refresh();
+						// a run that ended may have moved the job to another service (WaveSpeed out of money → kie.ai): the word
+						// beside the model lists reads the services again, so it says where the runs go now (1.0.74)
+						if (v.state === "succeeded" || v.state === "failed") void import("@/settings/services-store").then((m) => m.useServices.getState().load()).catch(() => {});
+						if ((v.state === "succeeded" || v.state === "failed") && String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 					} catch (e) {
 						set({ jobs: get().jobs.map((x) => (x.id === j.id ? { ...x, error: (e as Error).message } : x)) });
 					}
@@ -226,7 +289,7 @@ export const usePoint = create<State>()(
  * there. The run card showed «fal-ai/bytedance/seedance/v1/pro/fast/text-to-video» until the first poll and after a
  * relaunch.
  */
-export const modelName = (id: string): string => videoModelTitle(id) ?? falModel(id)?.title ?? id;
+export const modelName = (id: string, title?: string): string => videoModelTitle(id) ?? falModel(id)?.title ?? title ?? id;
 
 /** The model a job card names: its request's model (the server's view has its title, and nothing after a relaunch). */
 export const jobModelId = (job: Pick<PointJob, "model" | "input">): string => job.input?.model || job.model;
@@ -234,12 +297,21 @@ export const jobModelId = (job: Pick<PointJob, "model" | "input">): string => jo
 /** What a generation makes, in a line («Video · Seedance 2.0 Mini · 5 s · 9:16»). */
 function describeInput(input: PointInput): string {
 	const kind = input.kind === "image" ? "Picture" : input.kind === "audio" ? "Audio" : "Video";
-	return [t(kind), modelName(input.model), input.duration_seconds ? `${input.duration_seconds} s` : "", input.aspect_ratio ?? "", input.quality ?? ""].filter(Boolean).join(" · ");
+	return [t(kind), modelName(input.model, input.model.split("/").slice(1).join(" ")), input.duration_seconds ? `${input.duration_seconds} s` : "", input.aspect_ratio ?? "", input.quality ?? ""].filter(Boolean).join(" · ");
 }
 
 /** The price shown on the Generate button (nothing is spent). */
 export async function estimatePoint(input: PointInput): Promise<number> {
-	return (await api<{ cost: number }>("estimate", { method: "POST", body: JSON.stringify(input) })).cost;
+	return (await quotePoint(input)).cost;
+}
+
+/**
+ * The price with its standing: `exact` is what will be charged (WaveSpeed's own quote), otherwise a «from» price; an own
+ * card's row has its parts and its wait (`own`: always «≈»).
+ */
+export async function quotePoint(input: PointInput): Promise<{ cost: number; exact: boolean; own?: OwnQuote }> {
+	const r = await api<{ cost: number; exact?: boolean; own?: OwnQuote }>("estimate", { method: "POST", body: JSON.stringify(input) });
+	return { cost: r.cost, exact: r.exact === true, ...(r.own ? { own: r.own } : {}) };
 }
 
 /** A picture from the project, sent to fal as a reference (30 MB at most); returns its id. */
@@ -271,8 +343,8 @@ export async function pointUpload(file: Blob, kind: Kind, trim?: { from: number;
 	return { id: data.assetId, ...(typeof data.seconds === "number" ? { seconds: data.seconds } : {}) };
 }
 
-export async function pointModels(kind: Kind): Promise<PointModel[]> {
-	const data = await api<{ models?: PointModel[] }>(`models/${kind}`);
+export async function pointModels(kind: Kind, mode?: VideoMode): Promise<PointModel[]> {
+	const data = await api<{ models?: PointModel[] }>(`models/${kind}${mode ? `?mode=${mode}` : ""}`);
 	return (data.models ?? []).filter((m) => m.kind === kind);
 }
 
@@ -299,7 +371,10 @@ async function importResult(job: PointJob, index: number): Promise<MediaAsset> {
 	const res = await fetch(`/api/cloud/file/${job.id}/${index}`, { headers: { "X-Studio": "1" } });
 	if (!res.ok) throw new Error("The result is no longer on this Mac. Generate it again.");
 	const blob = await res.blob();
-	const [processed] = await processMediaAssets({ files: [new File([blob], f.name, { type: blob.type })] });
+	// its own name when the request gave one (Claude's chat names it in the interface's language), else the server's
+	const own = job.input?.name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 60);
+	const ext = f.name.match(/\.[a-z0-9]+$/i)?.[0] ?? "";
+	const [processed] = await processMediaAssets({ files: [new File([blob], own ? `${own}${index ? ` ${index + 1}` : ""}${ext}` : f.name, { type: blob.type })] });
 	if (!processed) throw new Error("The editor couldn't read this result.");
 	const project = ed.project.getActive();
 	// Its placeholder in Media (src/jobs/point-source.ts) is taken over: the same id, the same spot.

@@ -51,8 +51,6 @@ export const modelDirs = {
 	voice: () => path.join(modelsDir(), "LocalTTS"),
 	/** Ready-made voices (text to speech with preset characters). */
 	voices: () => path.join(modelsDir(), "LocalVoices"),
-	/** Face swap (a new face on a person in a clip). */
-	faceswap: () => path.join(modelsDir(), "LocalFaceSwap"),
 	cleanup: () => path.join(modelsDir(), "LocalCleanup"),
 	/** Enhance voice: speech without noise and room (Audio → Enhance voice). */
 	denoise: () => path.join(modelsDir(), "LocalDenoise"),
@@ -60,7 +58,7 @@ export const modelDirs = {
 	separate: () => path.join(modelsDir(), "LocalSeparate"),
 	/** Voice changer: the clip's speech in another voice (Audio → Voice changer). */
 	voicechange: () => path.join(modelsDir(), "LocalVoiceChange"),
-	/** Face retouch (Video → Retouch → Face) when Face swap, which carries the same models, isn't installed. */
+	/** Face retouch (Effects → Face → Retouch). */
 	retouch: () => path.join(modelsDir(), "LocalRetouch"),
 	/** Claude's hearing models: sound ↔ words (CLAP) and the AudioSet tagger (studio/server/hear-models.ts). */
 	hear: () => path.join(modelsDir(), "LocalHearing"),

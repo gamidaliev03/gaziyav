@@ -1,5 +1,5 @@
 // Russian for the AI side of the app — lipsync and voices, Gaziyav AI compositions, the on-device tools
-// (neural catalog, models dialogs), video translator, YouTube import, face swap. Keyed by the English source text
+// (neural catalog, models dialogs), video translator, YouTube import. Keyed by the English source text
 // like ru.ts; `bun scripts/i18n-missing.mjs` lists what is missing.
 export const RU_STUDIO: Record<string, string> = {
 	// ── Lipsync
@@ -61,7 +61,6 @@ export const RU_STUDIO: Record<string, string> = {
 	"this photo becomes the avatar: a still clip in its place, then the voice and the lips below.": "это фото станет аватаром: стоп-кадр на его месте, затем голос и губы ниже.",
 	"Use this photo": "Взять это фото",
 	"Making the clip": "Делаем клип",
-	"Voice, lipsync, face swap, pictures and music are on this Mac.": "Голос, липсинк, замена лица, картинки и музыка — на этом Mac.",
 
 	// ── Script (ad text)
 	"What the ad is about: product, benefit, call to action. E.g. “30% off English courses until Friday”": "О чём реклама: товар, выгода, призыв. Например: «Скидка 30% на курсы английского до пятницы»",
@@ -139,7 +138,6 @@ export const RU_STUDIO: Record<string, string> = {
 	"Background blurred": "Фон размыт",
 	"Background replaced": "Фон заменён",
 	"Face retouched": "Лицо отретушировано",
-	"Face swapped": "Лицо заменено",
 	"Flicker removed": "Мерцание убрано",
 	"Color corrected": "Цвет исправлен",
 	"Colors matched": "Цвета подобраны",
@@ -150,11 +148,6 @@ export const RU_STUDIO: Record<string, string> = {
 	"Captions from speech, on this Mac": "Субтитры из речи — на этом Mac",
 	"Remove the background, on this Mac": "Удалить фон — на этом Mac",
 
-	// ── Face swap
-	"Remove from My faces": "Убрать из «Моих лиц»",
-	"Add a face (a photo of someone who agreed)": "Добавить лицо (фото человека, который согласился)",
-	"Add a face": "Добавить лицо",
-	"This person agreed to have their face used": "Этот человек согласился на использование своего лица",
 
 	// ── Models on this Mac
 	"Repair": "Починить",
@@ -186,8 +179,8 @@ export const RU_STUDIO: Record<string, string> = {
 	"Signed in": "Вход выполнен",
 	"Not signed in": "Вход не выполнен",
 	"Check the internet and try again.": "Проверьте интернет и попробуйте снова.",
-	"A free account: sign up or sign in on fal.ai, press Allow — and generate here.": "Бесплатный аккаунт: зарегистрируйтесь или войдите на fal.ai, нажмите «Разрешить» — и генерируйте здесь.",
-	"Top up on fal.ai": "Пополнить на fal.ai",
+	"A free account: sign up or sign in on the AI service, press Allow — and generate here.": "Бесплатный аккаунт: зарегистрируйтесь или войдите в ИИ-сервисе, нажмите «Разрешить» — и генерируйте здесь.",
+	"Top up on the AI service": "Пополнить в ИИ-сервисе",
 	"from {price}": "от {price}",
 	"Start frame: none (from text)": "Первый кадр: нет (из текста)",
 	"Style: pop, lo-fi…": "Стиль: поп, лоу-фай…",
@@ -284,8 +277,8 @@ export const RU_STUDIO: Record<string, string> = {
 	"The voice goes on a track under the clip · one ⌘Z": "Голос ляжет дорожкой под клип · один ⌘Z",
 	"Made before · the earlier result comes back": "Уже делали · вернётся прежний результат",
 	"Voice, then {model} on kie.ai · ⌘↵": "Голос, затем {model} на kie.ai · ⌘↵",
-	"Voice, then {model} on fal.ai · ⌘↵": "Голос, затем {model} на fal.ai · ⌘↵",
-	"{model} on fal.ai · usually {time} · ⌘↵": "{model} на fal.ai · обычно {time} · ⌘↵",
+	"Voice, then {model} on the AI service · ⌘↵": "Голос, затем {model} в ИИ-сервисе · ⌘↵",
+	"{model} on the AI service · usually {time} · ⌘↵": "{model} в ИИ-сервисе · обычно {time} · ⌘↵",
 	"{model} on kie.ai · usually {time} · ⌘↵": "{model} на kie.ai · обычно {time} · ⌘↵",
 	"Lipsync on {api} · {model}": "Липсинк на {api} · {model}",
 	"Voicing on {api}": "Озвучка на {api}",
@@ -293,9 +286,9 @@ export const RU_STUDIO: Record<string, string> = {
 	"Choosing the voice": "Выбираем голос",
 	"Timing the words": "Расставляем слова по времени",
 	"Preparing the video": "Готовим видео",
-	"working on fal.ai": "идёт на fal.ai",
-	"waiting in the fal.ai queue": "в очереди fal.ai",
-	"in the fal.ai queue · {n} ahead": "в очереди fal.ai · впереди {n}",
+	"working on the AI service": "идёт в ИИ-сервисе",
+	"waiting in the AI service queue": "в очереди ИИ-сервиса",
+	"in the AI service queue · {n} ahead": "в очереди ИИ-сервиса · впереди {n}",
 	"looping the video to the speech length": "видео по кругу до длины речи",
 	"playing the video forward and back to the speech length": "видео вперёд-назад до длины речи",
 	"holding the last frame to the speech length": "последний кадр до длины речи",
@@ -320,8 +313,8 @@ export const RU_STUDIO: Record<string, string> = {
 	"Select the clip on the timeline": "Выделите клип на таймлайне",
 	"The step failed": "Шаг не удался",
 	"Voice ready · {s}": "Голос готов · {s}",
-	"fal.ai didn't finish within {time}. The job was cancelled; press Retry.": "fal.ai не закончил за {time}. Задача отменена — нажмите «Повторить».",
-	"fal.ai didn't finish in time. The job was cancelled; press Retry.": "fal.ai не успел. Задача отменена — нажмите «Повторить».",
+	"The AI service didn't finish within {time}. The job was cancelled; press Retry.": "ИИ-сервис не закончил за {time}. Задача отменена — нажмите «Повторить».",
+	"The AI service didn't finish in time. The job was cancelled; press Retry.": "ИИ-сервис не успел. Задача отменена — нажмите «Повторить».",
 	"Cancelled · nothing changed": "Отменено · ничего не изменилось",
 	"almost done": "почти готово",
 	"about {n} s left": "осталось ≈ {n} с",
@@ -374,8 +367,8 @@ export const RU_STUDIO: Record<string, string> = {
 	"Encoding": "Кодируем",
 	"Finishing": "Завершаем",
 	// lipc (14.11): the server's keys, the pieces' one line, the pre-flight's price
-	"fal.ai stopped answering {time} ago. The job may still finish there: press Retry in a minute — it isn't charged twice.": "fal.ai не отвечает уже {time}. Задача может ещё закончиться там: нажмите «Повторить» через минуту — второй раз не спишется.",
-	"fal.ai stopped the job. Press Retry.": "fal.ai остановил задачу. Нажмите «Повторить».",
+	"The AI service stopped answering {time} ago. The job may still finish there: press Retry in a minute — it isn't charged twice.": "ИИ-сервис не отвечает уже {time}. Задача может ещё закончиться там: нажмите «Повторить» через минуту — второй раз не спишется.",
+	"The AI service stopped the job. Press Retry.": "ИИ-сервис остановил задачу. Нажмите «Повторить».",
 	"The step didn't finish within {time}. Press Retry — it usually works the second time.": "Шаг не закончился за {time}. Нажмите «Повторить» — обычно со второго раза получается.",
 	"{model} needs a piece of at least {n} s.": "{model} берёт куски от {n} с.",
 	"The chosen clip has no video — pick a video clip": "В выбранном клипе нет видео — выберите видеоклип",
@@ -384,7 +377,7 @@ export const RU_STUDIO: Record<string, string> = {
 	"{n} pieces · {a} of {b} goes out": "кусков: {n} · уходит {a} из {b}",
 	"Pieces ready: {done} of {n}": "Готово кусков: {done} из {n}",
 	// the lipsync's wait is not guessed (blind2: «~1 мин» for 2:38): the run's own bar counts the time and the pieces
-	"{model} on fal.ai · ⌘↵": "{model} на fal.ai · ⌘↵",
+	"{model} on the AI service · ⌘↵": "{model} в ИИ-сервисе · ⌘↵",
 	"{model} on kie.ai · ⌘↵": "{model} на kie.ai · ⌘↵",
 	"finding where somebody speaks": "ищем, где говорят",
 	"stitching the pieces into one clip": "сшиваем куски в один клип",
@@ -425,7 +418,7 @@ export const RU_STUDIO: Record<string, string> = {
 	"needs 720p or more": "нужно от 720p",
 	"the piece is too short": "кусок слишком короткий",
 	"does not fit this clip": "не подходит к этому клипу",
-	"sending the piece to fal.ai": "отправляем кусок на fal.ai",
+	"sending the piece to the AI service": "отправляем кусок в ИИ-сервисе",
 	"With": "У",
 	"a sample costs as much as the whole clip — the sample is made by": "проба стоит как весь клип — проба делается моделью",
 	"The sample is made by": "Проба сделана моделью",

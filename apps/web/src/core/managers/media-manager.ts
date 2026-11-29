@@ -8,8 +8,14 @@ import { videoCache } from "@/services/video-cache/service";
 import { waveformCache } from "@/services/waveform-cache/service";
 import { BatchCommand, RemoveMediaAssetCommand } from "@/commands";
 import { canDecodeVideoFile } from "@/media/mediabunny";
-import { splitEditingOriginals, withExportOriginals } from "@/media/editing-originals";
-import { isStoring, trackStore } from "@/media/store-tracker";
+import { splitEditingOriginals, wantsCopyBehind, withEditingCopy, withExportOriginals } from "@/media/editing-originals";
+import { isStoring, trackStore, whenStored } from "@/media/store-tracker";
+import { convertForImport } from "@/media/convert";
+import { probeMedia, type MediaProbe } from "@/media/probe";
+import { needsEditingProxy } from "@/media/editing-proxy";
+import { type ExportWatch, runOutsideExports, whenNoExport } from "@/media/copy-gate";
+import { jobCenter } from "@/jobs/store";
+import { t } from "@/i18n";
 import { unusedToolCopies } from "@/media/unused-copies";
 
 export class MediaManager {
@@ -21,6 +27,10 @@ export class MediaManager {
 	private originals = new Map<string, MediaAsset>();
 	private isLoading = false;
 	private listeners = new Set<() => void>();
+	/** Editing copies made behind imports shown from the user's file (engine plan E6), one after another: one encoder. */
+	private copyQueue: Promise<void> = Promise.resolve();
+	private copying = new Map<string, AbortController>();
+	private probing = new Map<string, Promise<MediaProbe | null>>();
 
 	constructor(private editor: EditorCore) {}
 
@@ -32,7 +42,7 @@ export class MediaManager {
 		/** `id`: the id its placeholder in Media already shows under (src/jobs/components/pending-media.tsx). */
 		asset: Omit<MediaAsset, "id"> & { id?: string; editingOriginal?: File };
 	}): Promise<MediaAsset | null> {
-		const { editingOriginal, id, ...rest } = asset;
+		const { editingOriginal, id, copyBehind, ...rest } = asset as typeof asset & { copyBehind?: boolean };
 		const newAsset: MediaAsset = {
 			...rest,
 			id: id && !this.assets.some((a) => a.id === id) ? id : generateUUID(),
@@ -56,6 +66,7 @@ export class MediaManager {
 
 		try {
 			await stored;
+			if (copyBehind && !editingOriginal) this.queueEditingCopy({ projectId, assetId: newAsset.id });
 			return newAsset;
 		} catch (error) {
 			console.error("Failed to save media asset:", error);
@@ -94,6 +105,7 @@ export class MediaManager {
 			fps: of.fps,
 			hasAudio: of.hasAudio,
 			editingOriginalOf: of.id,
+			...(of.probe ? { probe: of.probe } : {}),
 		};
 		this.originals.set(of.id, original);
 		return original;
@@ -135,6 +147,186 @@ export class MediaManager {
 	 */
 	async withExportOriginals(assets: MediaAsset[]): Promise<MediaAsset[]> {
 		return withExportOriginals({ assets, originals: this.originals, canDecode: canDecodeVideoFile });
+	}
+
+	/**
+	 * Makes the editing copy of an asset shown from the user's file, behind, and swaps it in (engine plan E6): the clip
+	 * was cuttable at once; when the copy is ready it plays from the copy and the user's file is kept as its original
+	 * for the export. Quiet — a job with Cancel; cancelled or failed, the clip simply goes on playing the user's file.
+	 */
+	queueEditingCopy({ projectId, assetId }: { projectId: string; assetId: string }): void {
+		if (this.copying.has(assetId) || this.originals.has(assetId)) return;
+		const controller = new AbortController();
+		this.copying.set(assetId, controller);
+		const run = this.copyQueue
+			.then(() => this.makeEditingCopy({ projectId, assetId, signal: controller.signal }))
+			.catch((error) => console.warn("[media] editing copy not made (the clip plays the original):", error))
+			.finally(() => {
+				if (this.copying.get(assetId) === controller) this.copying.delete(assetId);
+			});
+		this.copyQueue = run;
+	}
+
+	/** Whether an editing copy of this asset is still being made (for tests and the jobs view). */
+	isMakingEditingCopy(assetId: string): boolean {
+		return this.copying.has(assetId);
+	}
+
+	/** Resolves when every editing copy queued so far is made, failed or cancelled. */
+	whenEditingCopiesDone(): Promise<void> {
+		return this.copyQueue;
+	}
+
+	private stopEditingCopies(): void {
+		for (const controller of this.copying.values()) controller.abort();
+		this.copying.clear();
+	}
+
+	/** The asset while it is still this project's, shown from `file`. */
+	private liveAsset(projectId: string, assetId: string): MediaAsset | undefined {
+		const project = this.editor.project.getActiveOrNull();
+		if (project && project.metadata.id !== projectId) return undefined;
+		return this.assets.find((asset) => asset.id === assetId);
+	}
+
+	private async makeEditingCopy({ projectId, assetId, signal }: { projectId: string; assetId: string; signal: AbortSignal }): Promise<void> {
+		await whenStored(assetId);
+		const asset = this.liveAsset(projectId, assetId);
+		if (!asset || signal.aborted || this.originals.has(assetId) || asset.type !== "video") return;
+		const userFile = asset.file;
+		const job = jobCenter.start({
+			kind: "other",
+			title: t("Import"),
+			stage: t("Converting {name}", { name: asset.name }),
+			progress: 0,
+			tab: "media",
+			cancel: () => this.copying.get(assetId)?.abort(),
+		});
+		let copy: File;
+		try {
+			// never beside an export: it waits for one to end, and is made again after one that starts meanwhile
+			const exports = this.exportWatch();
+			copy = await runOutsideExports(exports, signal, (inner) =>
+				convertForImport({
+					file: userFile,
+					kind: "video",
+					editing: true,
+					signal: inner,
+					onProgress: (value) => jobCenter.update(job, { progress: value }),
+				}),
+			);
+			await this.whenNotPlaying(signal);
+			await whenNoExport(exports, signal);
+		} catch (error) {
+			jobCenter.remove(job);
+			if (signal.aborted) return;
+			throw error;
+		}
+		const now = this.liveAsset(projectId, assetId);
+		if (!now || now.file !== userFile || this.originals.has(assetId)) {
+			jobCenter.remove(job);
+			return;
+		}
+		try {
+			await this.swapInEditingCopy({ projectId, asset: now, copy });
+			jobCenter.finish(job, t("{name} is ready to edit", { name: now.name }));
+		} catch (error) {
+			jobCenter.remove(job);
+			throw error;
+		}
+	}
+
+	/** The project's export, as the background copy watches it (media/copy-gate.ts). */
+	private exportWatch(): ExportWatch {
+		const project = this.editor.project;
+		return { isExporting: () => project.getExportState().isExporting, subscribe: (listener) => project.subscribe(listener) };
+	}
+
+	/** The copy goes in between plays: under a playing clip its decoder would be closed mid-frame. */
+	private whenNotPlaying(signal: AbortSignal): Promise<void> {
+		const playback = this.editor.playback;
+		if (!playback?.getIsPlaying()) return Promise.resolve();
+		return new Promise((resolve, reject) => {
+			const stop = playback.subscribe(() => {
+				if (playback.getIsPlaying()) return;
+				stop();
+				resolve();
+			});
+			signal.addEventListener(
+				"abort",
+				() => {
+					stop();
+					reject(new DOMException("Cancelled", "AbortError"));
+				},
+				{ once: true },
+			);
+		});
+	}
+
+	/**
+	 * Stores the user's file as the asset's original first, then the copy under the asset's id — only then is the
+	 * asset in memory switched to the copy. A failure on the way leaves it as it was: the user's file, nothing lost.
+	 */
+	private async swapInEditingCopy({ projectId, asset, copy }: { projectId: string; asset: MediaAsset; copy: File }): Promise<void> {
+		const userFile = asset.file;
+		const url = URL.createObjectURL(copy);
+		const swapped = withEditingCopy(asset, copy, url);
+		const original = this.rememberEditingOriginal({ of: swapped, file: userFile });
+		if (asset.probe) original.probe = asset.probe;
+		const write = (async () => {
+			await storageService.saveMediaAsset({ projectId, mediaAsset: original });
+			try {
+				await storageService.saveMediaAsset({ projectId, mediaAsset: swapped });
+			} catch (error) {
+				await storageService.deleteMediaAsset({ projectId, id: original.id }).catch(() => {});
+				throw error;
+			}
+		})();
+		// what reads the whole file meanwhile reads the user's file (it is what plays until the swap)
+		trackStore(asset.id, write, userFile);
+		try {
+			await write;
+		} catch (error) {
+			this.originals.delete(asset.id);
+			if (original.url) URL.revokeObjectURL(original.url);
+			URL.revokeObjectURL(url);
+			throw error;
+		}
+		// the same object everywhere (undo snapshots hold it too): it plays the copy from now on
+		const mutable = asset as MediaAsset & { copyBehind?: boolean };
+		delete mutable.copyBehind;
+		mutable.source = undefined;
+		mutable.inPlace = undefined;
+		mutable.file = copy;
+		mutable.url = url;
+		videoCache.clearVideo({ mediaId: asset.id });
+		this.assets = [...this.assets];
+		this.notify();
+	}
+
+	/**
+	 * What the asset's file really is (engine plan E5): stored at the import; for media from before, probed now (the
+	 * original behind an editing copy, when there is one) and kept on the asset in memory. Null where nothing can probe
+	 * (the browser edition, a file without a place on this Mac).
+	 */
+	async probeOf(assetId: string): Promise<MediaProbe | null> {
+		const asset = this.assets.find((a) => a.id === assetId);
+		if (!asset) return null;
+		if (asset.probe) return asset.probe;
+		const original = this.originals.get(assetId);
+		if (original?.probe) return original.probe;
+		let pending = this.probing.get(assetId);
+		if (!pending) {
+			pending = probeMedia(original?.file ?? asset.file).catch(() => null);
+			this.probing.set(assetId, pending);
+			void pending.finally(() => this.probing.delete(assetId));
+		}
+		const probe = await pending;
+		if (probe) {
+			asset.probe = probe;
+			if (original) original.probe = probe;
+		}
+		return probe;
 	}
 
 	removeMediaAsset({ projectId, id }: { projectId: string; id: string }): void {
@@ -190,11 +382,27 @@ export class MediaManager {
 			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id));
 			this.assets = [...assets, ...writing];
 			this.notify();
+			if (opening) this.resumeEditingCopies(projectId);
 		} catch (error) {
 			console.error("Failed to load media assets:", error);
 		} finally {
 			this.isLoading = false;
 			this.notify();
+		}
+	}
+
+	/**
+	 * An import whose editing copy was still being made when the app closed opens from the user's file (nothing lost);
+	 * its copy is made again behind — known from its stored probe (media from before has none: it stays as it is).
+	 */
+	private resumeEditingCopies(projectId: string): void {
+		for (const asset of this.assets) {
+			const probe = asset.probe;
+			if (asset.type !== "video" || !probe || this.originals.has(asset.id) || !asset.width || !asset.height) continue;
+			if (!asset.inPlace && !asset.source) continue; // a copy the project holds is not the user's file
+			if (needsEditingProxy({ width: asset.width, height: asset.height, hardwareDecode: probe.hardwareDecode, transparent: probe.alpha, codec: probe.codec, probe })) {
+				this.queueEditingCopy({ projectId, assetId: asset.id });
+			}
 		}
 	}
 
@@ -214,6 +422,7 @@ export class MediaManager {
 	}
 
 	async clearProjectMedia({ projectId }: { projectId: string }): Promise<void> {
+		this.stopEditingCopies();
 		waveformCache.clearAll();
 
 		this.assets.forEach((asset) => {
@@ -243,6 +452,7 @@ export class MediaManager {
 	}
 
 	clearAllAssets(): void {
+		this.stopEditingCopies();
 		videoCache.clearAll();
 		waveformCache.clearAll();
 
@@ -297,8 +507,15 @@ export class MediaManager {
 	}
 
 	setAssets({ assets }: { assets: MediaAsset[] }): void {
+		const before = new Set(this.assets.map((asset) => asset.id));
 		this.assets = assets;
 		this.notify();
+		// an import added by a command (paste, drop on the timeline) whose editing copy is still to be made
+		const projectId = this.editor.project.getActiveOrNull()?.metadata.id;
+		if (!projectId) return;
+		for (const asset of assets) {
+			if (!before.has(asset.id) && wantsCopyBehind(asset)) this.queueEditingCopy({ projectId, assetId: asset.id });
+		}
 	}
 
 	isLoadingMedia(): boolean {

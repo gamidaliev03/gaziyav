@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import { ArrowRight01Icon, CircleIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/utils/ui";
+import { useChatInset, withChatPadding } from "./chat-inset";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 function DropdownMenu({
@@ -26,6 +28,11 @@ function DropdownMenu({
 	);
 }
 
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function DropdownMenuPortalHere(props: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <DropdownMenuPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;
@@ -81,7 +88,7 @@ const DropdownMenuSubContent = React.forwardRef<
 	React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
 >(({ className, ...props }, ref) => (
 	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
-	<DropdownMenuPrimitive.Portal>
+	<DropdownMenuPortalHere>
 		<DropdownMenuPrimitive.SubContent
 			ref={ref}
 			className={cn(
@@ -90,7 +97,7 @@ const DropdownMenuSubContent = React.forwardRef<
 			)}
 			{...props}
 		/>
-	</DropdownMenuPrimitive.Portal>
+	</DropdownMenuPortalHere>
 ));
 DropdownMenuSubContent.displayName =
 	DropdownMenuPrimitive.SubContent.displayName;
@@ -98,11 +105,16 @@ DropdownMenuSubContent.displayName =
 const DropdownMenuContent = React.forwardRef<
 	React.ElementRef<typeof DropdownMenuPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
->(({ className, sideOffset = 4, ...props }, ref) => (
-	<DropdownMenuPrimitive.Portal>
+>(({ className, sideOffset = 4, collisionPadding, ...props }, ref) => {
+	const chat = useChatInset();
+	return (
+	<DropdownMenuPortalHere>
 		<DropdownMenuPrimitive.Content
 			ref={ref}
 			sideOffset={sideOffset}
+			collisionPadding={withChatPadding(collisionPadding, chat)}
+			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+			sticky={chat ? "always" : undefined}
 			onCloseAutoFocus={(e) => {
 				e.stopPropagation();
 				e.preventDefault();
@@ -113,8 +125,9 @@ const DropdownMenuContent = React.forwardRef<
 			)}
 			{...props}
 		/>
-	</DropdownMenuPrimitive.Portal>
-));
+	</DropdownMenuPortalHere>
+	);
+});
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
 const DropdownMenuItem = React.forwardRef<

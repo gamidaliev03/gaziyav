@@ -34,7 +34,7 @@ export const RU_PUBDEMO: Record<string, string> = {
 	"beta": "бета",
 	// the browser lipsync's stage details (src/web/lipsync/engine.ts)
 	"preparing the piece in this browser": "готовим кусок в этом браузере",
-	"sending the piece to fal.ai": "отправляем кусок на fal.ai",
+	"sending the piece to the AI service": "отправляем кусок в ИИ-сервисе",
 	"no word timings in the browser": "без расстановки слов в браузере",
 	"This works in the Gaziyav app for Mac.": "Это работает в приложении Gaziyav для Mac.",
 	"No microphone access: allow the microphone for this site in the browser": "Нет доступа к микрофону: разрешите микрофон для этого сайта в браузере",

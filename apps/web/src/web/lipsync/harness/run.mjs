@@ -120,9 +120,9 @@ try {
 	const t0 = Date.now();
 	const g = await ev(`__h.golden(${JSON.stringify(TEXT)}, ${START}, ${LENGTH})`);
 	const ms = Date.now() - t0;
-	const vWant = ["sample:running", "sample:running:taking the voice from the sample", "sample:running:waiting in the fal.ai queue · 1 ahead", "sample:running:working on fal.ai", "sample:done:working on fal.ai", "speech:running", "speech:running:waiting in the fal.ai queue · 1 ahead", "speech:running:working on fal.ai", "speech:done:working on fal.ai", "words:skipped:no word timings in the browser", "job:done"];
+	const vWant = ["sample:running", "sample:running:taking the voice from the sample", "sample:running:waiting in the AI service queue · 1 ahead", "sample:running:working on the AI service", "sample:done:working on the AI service", "speech:running", "speech:running:waiting in the AI service queue · 1 ahead", "speech:running:working on the AI service", "speech:done:working on the AI service", "words:skipped:no word timings in the browser", "job:done"];
 	check("voice: every state, in order (the engine's trail)", JSON.stringify(g.voice.trail) === JSON.stringify(vWant), g.voice.trail);
-	const lWant = ["prepare:running", "prepare:running:preparing the piece in this browser", "prepare:running:sending the piece to fal.ai", "prepare:done:sending the piece to fal.ai", "lipsync:running", "lipsync:running:waiting in the fal.ai queue · 1 ahead", "lipsync:running:working on fal.ai", "lipsync:done:working on fal.ai", "job:done"];
+	const lWant = ["prepare:running", "prepare:running:preparing the piece in this browser", "prepare:running:sending the piece to the AI service", "prepare:done:sending the piece to the AI service", "lipsync:running", "lipsync:running:waiting in the AI service queue · 1 ahead", "lipsync:running:working on the AI service", "lipsync:done:working on the AI service", "job:done"];
 	check("lipsync: every state, in order (the engine's trail)", JSON.stringify(g.lip.trail) === JSON.stringify(lWant), g.lip.trail);
 	check("the app's client (followJob) saw the run and its end", g.voice.states.at(-1) === "job:done" && g.lip.states.at(-1) === "job:done" && g.lip.states.some((x) => x.startsWith("lipsync:")), { voice: g.voice.states.length, lip: g.lip.states.length });
 	check("voice result: a clone's voice id, an audio file", g.voice.result.voiceId.startsWith("webclone:") && g.voice.file.size > 1000, { voiceId: g.voice.result.voiceId.slice(0, 40), name: g.voice.result.name, duration: g.voice.result.duration });
@@ -205,7 +205,7 @@ try {
 	fake.mode.lipFail = [sub2 + 1];
 	const id3 = await ev("__h.startLip(0.5, 3)");
 	const c3 = await ev(`__h.collect(${JSON.stringify(id3)})`);
-	check("a provider failure: one Russian sentence", c3.status === "failed" && c3.error === "fal.ai не справился с задачей: нажмите «Повторить».", { status: c3.status, error: c3.error });
+	check("a provider failure: one Russian sentence", c3.status === "failed" && c3.error === "ИИ-сервис не справился с задачей: нажмите «Повторить».", { status: c3.status, error: c3.error });
 	const id4 = await ev("__h.startLip(0.5, 3)");
 	const c4 = await ev(`__h.collect(${JSON.stringify(id4)})`);
 	check("retry in place: done, one new submission", c4.status === "done" && fake.lip.submitted === sub2 + 2, { status: c4.status, submissions: fake.lip.submitted - sub2 });

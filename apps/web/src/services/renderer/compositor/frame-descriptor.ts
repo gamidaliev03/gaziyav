@@ -1,4 +1,5 @@
 import { drawCssBackground } from "@/gradients";
+import { cropAtTime } from "@/complete/crop-params";
 import { getMaskDefinition } from "@/masks";
 import { incrementCounter } from "@/diagnostics/render-perf";
 import type { AnyBaseNode } from "../nodes/base-node";
@@ -55,7 +56,7 @@ export async function buildFrameDescriptor({
 		textures,
 	});
 
-	collectAuxTextures({ items, textures });
+	collectAuxTextures({ items, textures, canvas: { width: renderer.width, height: renderer.height } });
 
 	incrementCounter({ name: "frameItems", by: items.length });
 	incrementCounter({ name: "frameTextures", by: textures.size });
@@ -342,7 +343,11 @@ async function collectVisualSourceNode({
 			: (node.resolved as ResolvedVisualSourceNodeState).sourceKey;
 	// Crop (CapCut): the kept part of the frame becomes the layer's picture and is fitted as if the media had its
 	// proportions. Drawn into the layer's own texture, so the preview and the export show the same thing.
-	const crop = node instanceof VideoNode || node instanceof ImageNode ? node.params.crop : undefined;
+	// (keyframed sides: the crop at the clip's own time — complete/crop-params.ts)
+	const crop =
+		node instanceof VideoNode || node instanceof ImageNode
+			? cropAtTime({ base: node.params.crop ?? null, animations: node.params.animations, localTime: node.resolved.localTime })
+			: undefined;
 	const shown = crop
 		? { width: Math.max(1, Math.round(sourceWidth * crop.width)), height: Math.max(1, Math.round(sourceHeight * crop.height)) }
 		: { width: sourceWidth, height: sourceHeight };

@@ -33,12 +33,14 @@ import type { EffectPass, EffectTimeContext } from "@/effects/types";
 import { whenScrollIdle } from "@/utils/scroll-idle-queue";
 import { onMemoryPressure } from "@/platform/memory-pressure";
 import { ScopesButton } from "@/colour/components/scopes-button";
+import { GradingButton } from "@/colour/components/grading-button";
+import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 
 export type Target =
 	| { kind: "clip"; trackId: string; element: TimelineElement; effect: Effect | null }
 	| { kind: "layer"; trackId: string; element: TimelineElement & { params: ParamValues } };
 
-function tracksNow(): SceneTracks | null {
+export function tracksNow(): SceneTracks | null {
 	return EditorCore.getInstance().scenes.getActiveSceneOrNull()?.tracks ?? null;
 }
 
@@ -64,16 +66,21 @@ export function targetParams(target: Target): ParamValues {
 }
 
 /** Returns new tracks with the target's color params replaced. */
-function withParams(tracks: SceneTracks, target: Target, params: ParamValues): SceneTracks {
+export function withParams(tracks: SceneTracks, target: Target, params: ParamValues): SceneTracks {
 	const patchElement = (element: TimelineElement): TimelineElement => {
 		if (element.id !== target.element.id) return element;
 		if (target.kind === "layer") return { ...element, params } as TimelineElement;
 		if (!isVisualElement(element)) return element;
 		const effects = element.effects ?? [];
 		const existing = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
+		// a new colour effect goes before the clip's grade nodes (colour/grade): the window shows it as their first row
+		const firstNode = effects.findIndex((e) => e.type === GRADE_EFFECT_TYPE);
+		const added = { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params };
 		const nextEffects = existing
 			? effects.map((e) => (e.id === existing.id ? { ...e, params, enabled: true } : e))
-			: [...effects, { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params }];
+			: firstNode >= 0
+				? [...effects.slice(0, firstNode), added, ...effects.slice(firstNode)]
+				: [...effects, added];
 		return { ...element, effects: nextEffects } as TimelineElement;
 	};
 	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
@@ -86,14 +93,14 @@ function withParams(tracks: SceneTracks, target: Target, params: ParamValues): S
 }
 
 /** Live update without history (during a slider drag). */
-function previewParams(target: Target, params: ParamValues) {
+export function previewParams(target: Target, params: ParamValues) {
 	const tracks = tracksNow();
 	if (!tracks) return;
 	EditorCore.getInstance().timeline.updateTracks(withParams(tracks, target, params));
 }
 
 /** One undo step from `before` to the current tracks. */
-function commitFrom(before: SceneTracks | null) {
+export function commitFrom(before: SceneTracks | null) {
 	const after = tracksNow();
 	if (!before || !after || before === after) return;
 	EditorCore.getInstance().command.push({ command: new TracksSnapshotCommand({ before, after }) });
@@ -323,6 +330,8 @@ export function ColorControls({ target }: { target: Target }) {
 				</button>
 				{/* the colour scopes under the player (src/colour/scopes) */}
 				<ScopesButton />
+				{/* the grading window (colour/grade) on this clip or layer */}
+				<GradingButton />
 				<span className="min-w-0 flex-1" />
 				{dirty && (
 					<button type="button" data-color-reset-all className="text-muted-foreground hover:text-foreground text-xs" onClick={() => applyParams(target, NEUTRAL())}>
@@ -501,6 +510,8 @@ export function LookTile({
 			<button
 				type="button"
 				{...tileActivation(onPick)}
+				// which look (for tests and tools; its spoken name is the aria-label below)
+				data-look-tile={id}
 				data-no-translate
 				// Dragged onto a clip it grades that clip with this look; onto empty space it becomes a filter layer.
 				draggable={id !== "none"}
@@ -553,6 +564,11 @@ export function LookTile({
 
 /** Adds a saved look (an effect stack) to the selected clip — one ⌘Z. */
 function applyLookStack(target: Target, look: StudioLook) {
+	// a look saved from the grading window («Save as look») replaces the grade, on a clip or a layer
+	if (look.effects.some((e) => e.type === GRADE_EFFECT_TYPE)) {
+		void import("@/colour/grade/gallery/actions").then((m) => m.applyGradeLook(target, look));
+		return;
+	}
 	if (target.kind !== "clip") {
 		toast.info("Select a clip to apply a look stack.");
 		return;

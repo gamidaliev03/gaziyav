@@ -1,13 +1,17 @@
-// AI layers covered by clips ABOVE them: the layer is rendered once into a transparent video (HEVC with alpha) and
-// placed at its own track position, so the clips above really cover it — in the preview and in the export. A layer
-// with nothing above it keeps the live Remotion overlay (instant while editing). Renders run in the background.
+// AI layers as transparent clips: a layer is rendered once into a transparent video (HEVC with alpha) and placed at its
+// own track position like any clip. In the preview only the layers covered by clips ABOVE them get one (so the clips
+// really cover them); a layer with nothing above keeps the live Remotion overlay (instant while editing). At export
+// EVERY layer becomes a clip (engine plan E4): the film then streams to disk in one encode, with no in-memory round
+// trip and no software x264 pass over it. Each track's layers are rendered in stretches (layer-groups.ts), not whole.
 import { create } from "zustand";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
+import { addFollowPaths } from "@/motion/follow";
 import { type Flattened, flattenCompositions } from "./flatten";
+import { planGroups, TOP_TRACK } from "./layer-groups";
 import type { MontageInput, MontageItem } from "./types";
 
 export interface LayerGroup {
@@ -25,9 +29,17 @@ interface ProxyState {
 	ready: Record<string, Ready>;
 	running: Record<string, true>;
 	version: number;
+	/** An export is laying out its tracks: every AI layer is a clip, not only the covered ones. */
+	exportAll: boolean;
 }
 
-export const useLayerProxies = create<ProxyState>(() => ({ ready: {}, running: {}, version: 0 }));
+export const useLayerProxies = create<ProxyState>(() => ({ ready: {}, running: {}, version: 0, exportAll: false }));
+
+/** The export switches every AI layer to its clip while it runs (version bumps, so the flattened tracks are rebuilt). */
+export function setExportAll(on: boolean) {
+	if (useLayerProxies.getState().exportAll === on) return;
+	useLayerProxies.setState((s) => ({ exportAll: on, version: s.version + 1 }));
+}
 
 function hash(text: string): string {
 	let h = 5381;
@@ -37,35 +49,35 @@ function hash(text: string): string {
 
 const isVisual = (e: TimelineElement) => e.type !== "audio" && !("hidden" in e && e.hidden);
 
-/** Groups of AI layers (per track) that have visible clips above them at the same time. */
+/** Groups of AI layers (per track, in stretches) drawn as clips: the covered ones, or all of them while an export runs. */
 export function coveredGroups(flat: Flattened, canvas: { width: number; height: number }, fps: number): LayerGroup[] {
+	return layerGroups(flat, canvas, fps, useLayerProxies.getState().exportAll);
+}
+
+function layerGroups(flat: Flattened, canvas: { width: number; height: number }, fps: number, all: boolean): LayerGroup[] {
 	if (!flat.items.length) return [];
 	const order = [...flat.tracks.overlay.map((t) => t.id), flat.tracks.main.id];
-	const byTrack = new Map<string, MontageItem[]>();
-	for (const it of flat.items) {
-		if (!it.zTrack) continue;
-		byTrack.set(it.zTrack, [...(byTrack.get(it.zTrack) ?? []), it]);
-	}
-	const groups: LayerGroup[] = [];
-	for (const [zTrack, items] of byTrack) {
-		const index = order.indexOf(zTrack);
-		if (index <= 0) continue; // top track (or unknown): the overlay is already right
+	// Layers that follow a tracked clip carry their path into the render (the live overlay draws the same).
+	const items = addFollowPaths(flat.items, flat.tracks, canvas);
+	const covered = (stretch: MontageItem[], _z: string, index: number) => {
 		const above = flat.tracks.overlay.slice(0, index) as TimelineTrack[];
-		const covered = items.some((it) =>
-			above.some((t) =>
-				!("hidden" in t && t.hidden) &&
-				(t.elements as TimelineElement[]).some((e) => {
-					if (!isVisual(e)) return false;
-					const a = (e.startTime as number) / TICKS_PER_SECOND;
-					const b = a + (e.duration as number) / TICKS_PER_SECOND;
-					return a < it.from + it.dur && b > it.from;
-				}),
+		return stretch.some((it) =>
+			above.some(
+				(t) =>
+					!("hidden" in t && t.hidden) &&
+					(t.elements as TimelineElement[]).some((e) => {
+						if (!isVisual(e)) return false;
+						const a = (e.startTime as number) / TICKS_PER_SECOND;
+						const b = a + (e.duration as number) / TICKS_PER_SECOND;
+						return a < it.from + it.dur && b > it.from;
+					}),
 			),
 		);
-		if (!covered) continue;
-		groups.push({ zTrack, items, key: hash(JSON.stringify({ items, w: canvas.width, h: canvas.height, fps })) });
-	}
-	return groups;
+	};
+	return planGroups({ items, order, all, covered }).map((g) => ({
+		...g,
+		key: hash(JSON.stringify({ items: g.items, w: canvas.width, h: canvas.height, fps })),
+	}));
 }
 
 /** Ids (with owner) of the items drawn by ready proxies — the live overlay and the export composite skip them. */
@@ -96,8 +108,9 @@ export function withProxies(tracks: SceneTracks, groups: LayerGroup[]): SceneTra
 			id: `ai-proxy~${g.key}`,
 			isSourceAudioEnabled: false,
 		} as TimelineElement;
-		// Right above the AI layer's track (on the main track: just above it, i.e. the bottom of the overlays).
-		const index = overlay.findIndex((t) => t.id === g.zTrack);
+		// Right above the AI layer's track (on the main track: just above it, i.e. the bottom of the overlays; on no
+		// known track: on top of everything, where the live overlay drew it).
+		const index = g.zTrack === TOP_TRACK ? 0 : overlay.findIndex((t) => t.id === g.zTrack);
 		const at = index === -1 ? overlay.length : index;
 		const track = { id: `ai-proxy-track~${g.key}`, name: "AI layer", type: "video", elements: [element], hidden: false, muted: true } as unknown as (typeof overlay)[number];
 		overlay = [...overlay.slice(0, at), track, ...overlay.slice(at)];
@@ -107,22 +120,33 @@ export function withProxies(tracks: SceneTracks, groups: LayerGroup[]): SceneTra
 
 const headers = { "X-Studio": "1" };
 
-async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" | "durationInFrames">, signal?: AbortSignal): Promise<boolean> {
-	const state = useLayerProxies.getState();
-	if (state.ready[group.key]) return true;
-	if (state.running[group.key]) {
-		while (useLayerProxies.getState().running[group.key]) {
-			if (signal?.aborted) return false;
-			await new Promise((r) => setTimeout(r, 250));
-		}
-		return !!useLayerProxies.getState().ready[group.key];
+/** A ready clip whose media is gone (the project was reopened, the asset removed) is rendered again, not trusted. */
+function dropStale(key: string) {
+	const r = useLayerProxies.getState().ready[key];
+	if (!r || EditorCore.getInstance().media.getAssets().some((a) => a.id === r.assetId)) return;
+	useLayerProxies.setState((s) => {
+		const ready = { ...s.ready };
+		delete ready[key];
+		return { ready, version: s.version + 1 };
+	});
+}
+
+async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" | "durationInFrames">, signal?: AbortSignal, onProgress?: (fraction: number) => void): Promise<boolean> {
+	dropStale(group.key);
+	// Another render of the same layer (the background one) is awaited; when it stops without a clip (cancelled as
+	// superseded, or failed) this caller renders it itself.
+	while (useLayerProxies.getState().running[group.key]) {
+		if (signal?.aborted) return false;
+		await new Promise((r) => setTimeout(r, 250));
 	}
+	if (useLayerProxies.getState().ready[group.key]) return true;
+	if (signal?.aborted) return false;
 	useLayerProxies.setState((s) => ({ running: { ...s.running, [group.key]: true } }));
 	try {
 		const end = group.items.reduce((m, it) => Math.max(m, it.from + it.dur), 0);
 		const input: MontageInput = { ...base, items: group.items, durationInFrames: Math.max(2, Math.ceil(end * base.fps) + 1) };
 		const start = await fetch("/api/montage/layer-proxy", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ input }) });
-		let job = (await start.json().catch(() => null)) as { id: string; status: string; error?: string; result?: { fileId: string; name: string; offset: number } } | null;
+		let job = (await start.json().catch(() => null)) as { id: string; status: string; error?: string; result?: { fileId: string; name: string; offset: number }; stages?: { id: string; progress?: number }[] } | null;
 		if (!start.ok || !job?.id) return false;
 		while (job.status === "running") {
 			if (signal?.aborted) {
@@ -132,8 +156,10 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 			await new Promise((r) => setTimeout(r, 300));
 			const poll: Response = await fetch(`/api/montage/jobs/${job.id}`);
 			job = ((await poll.json().catch(() => null)) as typeof job) ?? job;
+			const p = job?.stages?.find((st) => st.id === "render")?.progress;
+			if (onProgress && typeof p === "number") onProgress(p);
 		}
-		if (job.status !== "done" || !job.result) return false;
+		if (job.status !== "done" || !job.result || signal?.aborted) return false;
 		const res = await fetch(`/api/studio/file/${job.result.fileId}`);
 		if (!res.ok) return false;
 		const webm = job.result.name?.endsWith(".webm");
@@ -180,8 +206,12 @@ export function prefetchRenderer() {
 }
 
 let pending: number | null = null;
+/** Background renders by layer key: a render the timeline no longer needs (the layer was edited again) is cancelled. */
+const background = new Map<string, AbortController>();
 /** Called on every preview rebuild: renders the missing proxies a moment after the last edit. */
 export function scheduleProxies(groups: LayerGroup[]) {
+	const wanted = new Set(groups.map((g) => g.key));
+	for (const [key, controller] of background) if (!wanted.has(key)) controller.abort();
 	const missing = groups.filter((g) => !useLayerProxies.getState().ready[g.key]);
 	if (!missing.length) return;
 	if (pending) window.clearTimeout(pending);
@@ -190,31 +220,44 @@ export function scheduleProxies(groups: LayerGroup[]) {
 		const base = baseInput();
 		if (!base) return;
 		void (async () => {
-			for (const g of missing) await renderGroup(g, base);
+			for (const g of missing) {
+				if (useLayerProxies.getState().ready[g.key] || background.has(g.key)) continue;
+				const controller = new AbortController();
+				background.set(g.key, controller);
+				try {
+					await renderGroup(g, base, controller.signal);
+				} finally {
+					background.delete(g.key);
+				}
+			}
 		})();
 	}, 1500);
 }
 
-/** Export: every covered AI layer is rendered first (the export then places it like any clip). */
-export async function ensureProxies(groups: LayerGroup[], isCancelled: () => boolean): Promise<boolean> {
+/** Export: every AI layer is rendered first (the export then places it like any clip). Unchanged ones are reused. */
+export async function ensureProxies(groups: LayerGroup[], isCancelled: () => boolean, onProgress?: (fraction: number) => void): Promise<boolean> {
 	const base = baseInput();
 	if (!base) return false;
 	const controller = new AbortController();
 	const timer = window.setInterval(() => isCancelled() && controller.abort(), 200);
 	try {
-		for (const g of groups) if (!(await renderGroup(g, base, controller.signal))) return false;
+		for (let i = 0; i < groups.length; i++) {
+			const ok = await renderGroup(groups[i], base, controller.signal, (p) => onProgress?.((i + Math.min(1, Math.max(0, p))) / groups.length));
+			if (!ok) return false;
+			onProgress?.((i + 1) / groups.length);
+		}
 		return true;
 	} finally {
 		window.clearInterval(timer);
 	}
 }
 
-/** The covered AI-layer groups of what the export will render (the same tracks as the export's playbackTracks). */
+/** Every AI-layer group of what the export will render (the same tracks, and keys, as playbackTracks during it). */
 export function exportGroups(base: SceneTracks): LayerGroup[] {
 	const editor = EditorCore.getInstance();
 	const settings = editor.project.getActiveOrNull()?.settings;
 	if (!settings) return [];
 	const fps = settings.fps.denominator > 0 ? settings.fps.numerator / settings.fps.denominator : 30;
 	const flat = flattenCompositions({ tracks: base, scenes: editor.scenes.getScenes(), canvas: settings.canvasSize, fps });
-	return coveredGroups(flat, settings.canvasSize, fps);
+	return layerGroups(flat, settings.canvasSize, fps, true);
 }

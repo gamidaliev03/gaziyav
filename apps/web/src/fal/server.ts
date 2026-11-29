@@ -1,5 +1,5 @@
 // fal.ai for the server: the user's one key, the queue API (submit → status → result, cancel), uploads to fal's
-// storage, result downloads and the live prices. Every AI feature (lipsync, voice, clone, pictures, video, face swap,
+// storage, result downloads and the live prices. Every AI feature (lipsync, voice, clone, pictures, video,
 // the agent) goes through here.
 //
 // The key: the app keeps it encrypted with the Mac's Keychain (Electron safeStorage, main.js) and hands it to this
@@ -15,15 +15,17 @@ import { vpnShort } from "@/net/proxy";
 import { paidMap } from "@/ai/paid-jobs";
 import { clearEmpty, noteEmpty } from "@/ai/empty";
 import { kieKey, listenForKieKey } from "@/kie/server";
+import { addWavespeedSpend, checkWavespeedKey, listenForWavespeedKey, wavespeedBalance, wavespeedHint, wavespeedKey, wavespeedSpent } from "@/wavespeed/server";
 import { chosenModel, cloneTts, FAL_MODELS, FAL_ONLY, FAL_TASKS, type FalModel, type FalTask, liveUnit } from "./models";
 import type { Keys } from "./video";
+import { projectModelPicks } from "@/studio/server/project-scope";
 
 const QUEUE = "https://queue.fal.run";
 const REST = "https://rest.fal.ai";
 const API = "https://api.fal.ai";
 /** OpenRouter's models through fal, OpenAI-compatible (the agent, scripts, the dub's translation). */
 export const FAL_LLM_BASE = "https://fal.run/openrouter/router/openai/v1";
-const SERVICE = "fal.ai";
+const SERVICE = "The AI service";
 // (read when used, not when this file loads: the unit tests set it per file — http.ts has the same rule)
 const TEST = () => process.env.STUDIO_TEST === "1";
 
@@ -35,6 +37,7 @@ const g = globalThis as Holder;
 
 /** Listens for the key from the app (main.js sends it at start and whenever it changes in Settings). */
 export function listenForKey() {
+	listenForWavespeedKey();
 	listenForKieKey();
 	listenForArgoKey();
 	const port = (process as unknown as { parentPort?: { on: (e: string, f: (m: unknown) => void) => void; postMessage: (m: unknown) => void } }).parentPort;
@@ -52,25 +55,21 @@ export function listenForKey() {
 	port.postMessage({ type: "fal-key-request" });
 }
 
+/** The primary API's key: WaveSpeed's (fal.ai was taken out on 22.11; the name stays for the many callers). */
 export function falKey(): string | null {
 	listenForKey();
-	const k = g[SLOT];
-	if (k) return k;
-	if (TEST() && process.env.STUDIO_TEST_FAL_KEY) return process.env.STUDIO_TEST_FAL_KEY;
-	// Started from a terminal with FAL_KEY and nothing saved in Settings yet.
-	if (k === undefined && process.env.FAL_KEY) return process.env.FAL_KEY.trim() || null;
-	return null;
+	return wavespeedKey();
 }
 
 /** The key's last four characters, for Settings («…ab12»). */
 export function keyHint(): string | null {
-	const k = falKey();
-	return k ? `…${k.slice(-4)}` : null;
+	listenForKey();
+	return wavespeedHint();
 }
 
 function requireKey(): string {
 	const k = falKey();
-	if (!k) throw new StudioError("Add your fal.ai key first: Settings → Services (fal.ai).");
+	if (!k) throw new StudioError("Add your AI key first: Settings → Services.");
 	return k;
 }
 
@@ -79,13 +78,13 @@ const auth = () => ({ Authorization: `Key ${requireKey()}` });
 // ───────────────────────── the models the user picked ─────────────────────────
 
 /** Which APIs have a key now. */
-export const keysNow = (): Keys => ({ fal: !!falKey(), kie: !!kieKey(), argo: !!argoKey() });
+export const keysNow = (): Keys => ({ wavespeed: !!wavespeedKey(), kie: !!kieKey() });
 
 /**
  * The model each task runs on: ONE pick per task, whichever API it is on (`falModels` in the settings file). A file from
  * the time of the fal/kie switch is carried over once: with kie on, its pick (else the default) wins, otherwise fal's.
  */
-export function modelChoices(): Partial<Record<FalTask, string>> {
+export function globalChoices(): Partial<Record<FalTask, string>> {
 	const s = loadSettings();
 	if (s.aiApi === "kie" || Object.keys(s.kieModels).length) {
 		const picks = { ...s.falModels };
@@ -96,36 +95,29 @@ export function modelChoices(): Partial<Record<FalTask, string>> {
 	return s.falModels as Partial<Record<FalTask, string>>;
 }
 
+/** Settings' picks with the open project's own over them (Project settings → Services; studio/server/project-scope.ts). */
+export const modelChoices = (): Partial<Record<FalTask, string>> => ({ ...globalChoices(), ...projectModelPicks() });
+
 /** The model a task runs on now: the pick, or the default of an API that has a key. Its `api` is where the job goes. */
 export const modelFor = (task: FalTask): FalModel => chosenModel(task, modelChoices(), keysNow());
 
 /** fal's speech model, for the voices only fal has (clones). */
 export const chosenTts = (): FalModel => cloneTts(modelChoices());
 
-export const chooseModel = (task: FalTask, id: string) => saveSettings({ falModels: { ...modelChoices(), [task]: id } });
+// (Settings' file only: a project's pick never leaks into the app-wide one)
+export const chooseModel = (task: FalTask, id: string) => saveSettings({ falModels: { ...globalChoices(), [task]: id } });
 
 // ───────────────────────── what was spent ─────────────────────────
 
 const spendFile = () => path.join(studioHome(), "fal-spend.json");
 
 export function spent(): { total: number; byTask: Record<string, number>; tokens?: number } {
-	try {
-		const j = JSON.parse(fs.readFileSync(spendFile(), "utf8"));
-		return { total: Number(j.total) || 0, byTask: j.byTask && typeof j.byTask === "object" ? j.byTask : {}, ...(Number(j.tokens) > 0 ? { tokens: Number(j.tokens) } : {}) };
-	} catch {
-		return { total: 0, byTask: {} };
-	}
+	return wavespeedSpent();
 }
 
-/** Adds a finished run's price (fal's list price; the bill on fal.ai is the exact one). LLM steps also count their tokens. */
-export function addSpend(task: FalTask, usd: number, tokens = 0) {
-	if (!(usd > 0) && !(tokens > 0)) return;
-	const s = spent();
-	s.total += usd > 0 ? usd : 0;
-	if (usd > 0) s.byTask[task] = (s.byTask[task] ?? 0) + usd;
-	if (tokens > 0) s.tokens = (s.tokens ?? 0) + tokens;
-	fs.mkdirSync(studioHome(), { recursive: true });
-	fs.writeFileSync(spendFile(), JSON.stringify(s), { mode: 0o600 });
+/** Adds a finished run's price (WaveSpeed's list price). */
+export function addSpend(task: FalTask, usd: number, _tokens = 0) {
+	addWavespeedSpend(task, usd);
 }
 
 /** The unit price a run is billed by in «Spent»: fal's live price when known and in the catalog's unit (what the button showed), else the catalog's. */
@@ -143,8 +135,8 @@ function falDetail(body: unknown): string {
 	return d ? JSON.stringify(d).slice(0, 300) : "";
 }
 
-const BALANCE_SENTENCE = "fal.ai: the account balance is empty. Top it up on fal.ai (Billing), then press Retry. Nothing was charged.";
-const REFUSED_SENTENCE = "fal.ai's safety filter refused this request. Change the description or the picture, or pick another model.";
+const BALANCE_SENTENCE = "The AI service: the account balance is empty. Top it up on the AI service (Billing), then press Retry. Nothing was charged.";
+const REFUSED_SENTENCE = "The AI service's safety filter refused this request. Change the description or the picture, or pick another model.";
 const REFUSED = /content_policy_violation|model_moderated|content polic|safety (filter|checker|check)|flagged|nsfw|moderat/i;
 
 /** What fal's filter flagged, by the input's name: «image_url», «prompt», «audio_url»… (its 422 says it in `loc`). */
@@ -176,7 +168,7 @@ function refusedField(text: string): RefusedField | null {
 /** The safety refusal: the sentence the page shows, and in its details what was flagged (the job remembers it). */
 function refusal(text: string): StudioError {
 	const field = refusedField(text);
-	const error = new StudioError(field ? `${REFUSED_SENTENCE}\n\nDetails: fal.ai flagged ${refusedWhat(field)} (${field})` : REFUSED_SENTENCE);
+	const error = new StudioError(field ? `${REFUSED_SENTENCE}\n\nDetails: the AI service flagged ${refusedWhat(field)} (${field})` : REFUSED_SENTENCE);
 	return Object.assign(error, { refused: field ?? "request" });
 }
 
@@ -194,7 +186,7 @@ function falSentence(status: number, text: string): StudioError | null {
 	}
 	// a refused key says nothing about the balance: the earlier «empty» line gives way to this one
 	if (status === 401 || status === 403) clearEmpty("fal");
-	if (status === 401 || status === 403) return new StudioError(`fal.ai didn't accept the key. Check it in Settings → Services (fal.ai).${brief(text) ? `\n\nDetails: HTTP ${status} — ${brief(text)}` : ""}`);
+	if (status === 401 || status === 403) return new StudioError(`The AI service didn't accept the key. Check it in Settings → Services.${brief(text) ? `\n\nDetails: HTTP ${status} — ${brief(text)}` : ""}`);
 	if (status === 422) {
 		if (REFUSED.test(text)) return refusal(text);
 		let detail = "";
@@ -203,7 +195,7 @@ function falSentence(status: number, text: string): StudioError | null {
 		} catch {
 			detail = brief(text);
 		}
-		return new StudioError(`fal.ai didn't accept these settings: ${detail || "invalid input"}.`);
+		return new StudioError(`The AI service didn't accept these settings: ${detail || "invalid input"}.`);
 	}
 	return null;
 }
@@ -231,7 +223,7 @@ const SILENT_MS = () => (TEST() && Number(process.env.STUDIO_TEST_FAL_SILENT_MS)
 export async function submit(endpoint: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<FalRequest> {
 	const res = await fetchFal(`${QUEUE}/${endpoint}`, { method: "POST", headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify(input) }, { signal, retry: "submit", timeout: 60 });
 	const j = (await res.json().catch(() => ({}))) as { request_id?: string; status_url?: string; response_url?: string; cancel_url?: string };
-	if (!j.request_id) throw new StudioError("fal.ai didn't start the job. Press Retry.");
+	if (!j.request_id) throw new StudioError("The AI service didn't start the job. Press Retry.");
 	// a paid job accepted: the balance isn't empty (any more)
 	clearEmpty("fal");
 	const base = `${QUEUE}/${appOf(endpoint)}/requests/${j.request_id}`;
@@ -333,7 +325,7 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 				if (misses > 0 && lastMiss) throw lastMiss;
 				void cancel(req);
 				paidJobs.delete(key);
-				throw new StudioError(`fal.ai didn't finish within ${limitText(limit)}. The job was cancelled; press Retry.`, { key: "fal.timeout", vars: { limit: limitText(limit), seconds: Math.round(limit / 1000) } });
+				throw new StudioError(`The AI service didn't finish within ${limitText(limit)}. The job was cancelled; press Retry.`, { key: "fal.timeout", vars: { limit: limitText(limit), seconds: Math.round(limit / 1000) } });
 			}
 			// A paid job is never dropped over a bad minute of the network: polls keep trying until the time limit
 			// (each poll already retries a few times inside getJson).
@@ -348,7 +340,7 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 				throwIfAborted(o.signal);
 				silentSince ||= pollAt;
 				if (Date.now() - silentSince > SILENT_MS()) {
-					throw new StudioError(`fal.ai stopped answering ${limitText(SILENT_MS())} ago (${vpnShort() ?? "no answer from its servers"}). The job may still finish there: press Retry in a minute to pick it up, it isn't charged twice.`, { key: "fal.silent", vars: { limit: limitText(SILENT_MS()), seconds: Math.round(SILENT_MS() / 1000) } });
+					throw new StudioError(`The AI service stopped answering ${limitText(SILENT_MS())} ago (${vpnShort() ?? "no answer from its servers"}). The job may still finish there: press Retry in a minute to pick it up, it isn't charged twice.`, { key: "fal.silent", vars: { limit: limitText(SILENT_MS()), seconds: Math.round(SILENT_MS() / 1000) } });
 				}
 				if (kept && /HTTP 404\b|doesn't know this request/.test((error as Error).message)) {
 					// The request fal no longer keeps: a new one.
@@ -357,17 +349,17 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 				}
 				if (/key|balance|HTTP 4(0[0-3]|04|22)\b/.test((error as Error).message) || ++misses > 40) throw error;
 				lastMiss = error;
-				o.onStatus?.(`waiting for fal.ai (${vpnShort() ?? "the connection dropped"}; the job keeps running there)`);
+				o.onStatus?.(`waiting for the AI service (${vpnShort() ?? "the connection dropped"}; the job keeps running there)`);
 				await sleep(TEST() ? 300 : 5000, o.signal);
 				continue;
 			}
 			const state = String(s.status ?? "").toUpperCase();
 			if (state === "IN_QUEUE") {
 				const n = Number(s.queue_position);
-				o.onStatus?.(Number.isFinite(n) && n > 0 ? `waiting in the fal.ai queue · ${n} ahead` : "waiting in the fal.ai queue");
+				o.onStatus?.(Number.isFinite(n) && n > 0 ? `waiting in the AI service queue · ${n} ahead` : "waiting in the AI service queue");
 			} else if (state === "IN_PROGRESS") {
 				working ||= Date.now();
-				o.onStatus?.("working on fal.ai");
+				o.onStatus?.("working on the AI service");
 				// An ease-out towards 95 %: never stuck, never full before the answer.
 				const t = (Date.now() - working) / expect;
 				o.onProgress?.(Math.min(0.95, 1 - Math.exp(-1.6 * t)));
@@ -375,12 +367,12 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 				if (s.error) {
 					paidJobs.delete(key);
 					if (REFUSED.test(`${s.error} ${s.error_type ?? ""}`)) throw refusal(`${s.error} ${s.error_type ?? ""}`);
-					throw new StudioError(`fal.ai: ${s.error}${s.error_type ? `\n\nDetails: ${s.error_type}` : ""}`, { key: "fal.failed" });
+					throw new StudioError(`The AI service: ${s.error}${s.error_type ? `\n\nDetails: ${s.error_type}` : ""}`, { key: "fal.failed" });
 				}
 				break;
 			} else if (state && state !== "IN_QUEUE") {
 				paidJobs.delete(key);
-				throw new StudioError(`fal.ai stopped the job (${state.toLowerCase()}). Press Retry.`, { key: "fal.stopped", vars: { state: state.toLowerCase() } });
+				throw new StudioError(`The AI service stopped the job (${state.toLowerCase()}). Press Retry.`, { key: "fal.stopped", vars: { state: state.toLowerCase() } });
 			}
 			await sleep(step, o.signal);
 		}
@@ -392,7 +384,7 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 			const answerTimeout = TEST() ? 15_000 : 30_000;
 			const res = await fetch(routedUrl(req.responseUrl), { headers: auth(), signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(answerTimeout)]) : AbortSignal.timeout(answerTimeout) }).catch((error) => {
 				throwIfAborted(o.signal);
-				if (attempt >= 6) throw new StudioError(`fal.ai finished, but its answer didn't arrive. Press Retry.\n\nDetails: ${(error as Error).message}`);
+				if (attempt >= 6) throw new StudioError(`The AI service finished, but its answer didn't arrive. Press Retry.\n\nDetails: ${(error as Error).message}`);
 				return null;
 			});
 			if (res && res.ok) answer = (await res.json().catch(() => null)) as T | null;
@@ -402,7 +394,7 @@ export async function runFal<T = Record<string, unknown>>(endpoint: string, inpu
 				throw await failure(res);
 			}
 			if (!answer) {
-				if (attempt >= 6) throw new StudioError("fal.ai finished, but its answer didn't arrive. Press Retry.");
+				if (attempt >= 6) throw new StudioError("The AI service finished, but its answer didn't arrive. Press Retry.");
 				await sleep((TEST() ? 100 : 2000) * attempt, o.signal);
 			}
 		}
@@ -435,7 +427,7 @@ const TYPES: Record<string, string> = { ".mp4": "video/mp4", ".mov": "video/quic
 /** A local file on fal's storage (the models read their inputs from a link); the same file is sent once per few hours. */
 export async function uploadFile(file: string, signal?: AbortSignal): Promise<string> {
 	const st = fs.statSync(file);
-	if (st.size > 1024 * 1024 * 1024) throw new StudioError("This file is too large to send to fal.ai (1 GB at most). Use a shorter piece.");
+	if (st.size > 1024 * 1024 * 1024) throw new StudioError("This file is too large to send to the AI service (1 GB at most). Use a shorter piece.");
 	const key = crypto.createHash("sha1").update(`${file}:${st.size}:${st.mtimeMs}`).digest("hex");
 	const hit = uploads.get(key);
 	if (hit && Date.now() - hit.at < 3 * 3600 * 1000) return hit.url;
@@ -444,7 +436,7 @@ export async function uploadFile(file: string, signal?: AbortSignal): Promise<st
 	const name = `gz_${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}${ext || ".bin"}`;
 	const init = await fetchFal(`${REST}/storage/upload/initiate?storage_type=fal-cdn-v3`, { method: "POST", headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify({ content_type: type, file_name: name }) }, { signal, retry: "poll", timeout: 30 });
 	const ticket = (await init.json().catch(() => ({}))) as { upload_url?: string; file_url?: string };
-	if (!ticket.upload_url || !ticket.file_url) throw new StudioError("fal.ai didn't give a place to upload the file. Press Retry.");
+	if (!ticket.upload_url || !ticket.file_url) throw new StudioError("The AI service didn't give a place to upload the file. Press Retry.");
 	const body = await fs.promises.readFile(file);
 	await fetchFal(ticket.upload_url, { method: "PUT", headers: { "Content-Type": type }, body }, { signal, retry: "poll", timeout: uploadSeconds(st.size, 600) });
 	uploads.set(key, { url: ticket.file_url, at: Date.now() });
@@ -453,7 +445,7 @@ export async function uploadFile(file: string, signal?: AbortSignal): Promise<st
 
 /** A finished file from fal into `dest` (fal's links are public and short-lived: saved at once). */
 export async function fetchResult(url: unknown, dest: string, signal?: AbortSignal): Promise<string> {
-	if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new StudioError("fal.ai finished without a file. Press Retry.");
+	if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new StudioError("The AI service finished without a file. Press Retry.");
 	await download(url, dest, { signal, service: SERVICE });
 	for (const [key, job] of paidJobs) if (job.urls.includes(url)) paidJobs.delete(key);
 	return dest;
@@ -465,19 +457,8 @@ let priceCache: { at: number; prices: Record<string, { usd: number; unit: string
 
 /** fal's live list prices of the catalog's endpoints (an hour's cache); {} without a key or a connection. */
 export async function livePrices(): Promise<Record<string, { usd: number; unit: string }>> {
-	if (!falKey()) return {};
-	if (priceCache && Date.now() - priceCache.at < 3600 * 1000) return priceCache.prices;
-	const ids = [...new Set(FAL_MODELS.filter((m) => m.task !== "llm").flatMap((m) => [m.id, m.i2v].filter(Boolean) as string[]))];
-	const prices: Record<string, { usd: number; unit: string }> = {};
-	try {
-		const q = ids.map((id) => `endpoint_id=${encodeURIComponent(id)}`).join("&");
-		const j = (await getJson(`${API}/v1/models/pricing?${q}`, auth(), { service: SERVICE, retry: "poll", timeout: 20, attempts: 2 })) as { prices?: Array<{ endpoint_id?: string; unit_price?: number; unit?: string }> };
-		for (const p of j.prices ?? []) if (p.endpoint_id && Number.isFinite(p.unit_price)) prices[p.endpoint_id] = { usd: Number(p.unit_price), unit: String(p.unit ?? "") };
-		priceCache = { at: Date.now(), prices };
-	} catch {
-		// One unknown id makes fal refuse the whole list: the catalog's own prices stay in use.
-	}
-	return prices;
+	// the catalog's own prices (read from each model's page); WaveSpeed has no list-price API worth a call here
+	return {};
 }
 
 /**
@@ -485,12 +466,9 @@ export async function livePrices(): Promise<Record<string, { usd: number; unit: 
  * only: any other answer is no number at all, never a guess).
  */
 export async function falBalance(): Promise<number | null> {
-	if (!falKey()) return null;
+	if (!wavespeedKey()) return null;
 	try {
-		const res = await fetch(routedUrl(`${API}/v1/account/billing?expand=credits`), { headers: auth(), signal: AbortSignal.timeout(15_000) });
-		if (!res.ok) return null;
-		const v = ((await res.json()) as { credits?: { current_balance?: unknown } }).credits?.current_balance;
-		return typeof v === "number" && Number.isFinite(v) ? v : null;
+		return await wavespeedBalance();
 	} catch {
 		return null;
 	}
@@ -498,14 +476,6 @@ export async function falBalance(): Promise<number | null> {
 
 /** Whether fal accepts the key now (Settings → Check). */
 export async function checkKey(): Promise<{ ok: true } | { ok: false; error: string }> {
-	if (!falKey()) return { ok: false, error: "No key yet. Paste your fal.ai key." };
-	try {
-		const res = await fetch(routedUrl(`${API}/v1/models/pricing?endpoint_id=fal-ai/flux/schnell`), { headers: auth(), signal: AbortSignal.timeout(20_000) });
-		if (res.status === 401 || res.status === 403) return { ok: false, error: "fal.ai didn't accept this key. Copy it again from fal.ai → API Keys." };
-		if (!res.ok && res.status !== 404) return { ok: false, error: `fal.ai answered HTTP ${res.status}. Try again in a minute.` };
-		priceCache = null;
-		return { ok: true };
-	} catch (error) {
-		return { ok: false, error: `fal.ai couldn't be reached: ${(error as Error).message}. Check the internet connection.` };
-	}
+	const r = await checkWavespeedKey();
+	return r.ok ? { ok: true } : r;
 }

@@ -1,10 +1,12 @@
 // Sound library: index, files (with HTTP Range, so previews and the editor can seek), favourites and recent. Catalog
-// items not on this Mac yet are downloaded on first use and cached (remote.ts).
+// items not on this Mac yet are downloaded on first use and cached (remote.ts). Every row has a wave: the catalogs
+// carry most, the rest is made from the file once it is here and kept (peaks.ts).
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { getLibraryIndex, libraryRemote, remoteRows, resolveLibraryFile } from "@/library/server/index-store";
 import { downloading, isOffline, keyOf, progressOf, queueState } from "@/content/server/cloud";
+import { keepWebPeaks, peaksFor, withKeptPeaks } from "@/library/server/peaks";
 import { ensureCached, isCached, prefetchRows, prefetchTop } from "@/library/server/remote";
 import { addRecent, getUserState, setFavourite } from "@/library/server/user-state";
 
@@ -75,7 +77,12 @@ export async function GET(req: Request, ctx: Ctx) {
 	try {
 		switch (head) {
 			case "index":
-				return json(getLibraryIndex());
+				return json(withKeptPeaks(getLibraryIndex()));
+			case "peaks": {
+				// The rows in view whose catalog has no wave: kept ones at once, a file on this Mac is read now.
+				const ids = (new URL(req.url).searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 60);
+				return json(await peaksFor(ids));
+			}
 			case "state":
 				return json(getUserState());
 			case "progress": {
@@ -132,6 +139,9 @@ export async function POST(req: Request, ctx: Ctx) {
 				if (remote) void ensureCached(remote.part, remote.row, body?.hover ? { background: true, first: true } : undefined).catch(() => {});
 				return json({ downloading: !!remote });
 			}
+			case "peaks":
+				// A sound found on the web was listened to: the page read its wave from the file it played.
+				return json({ ok: keepWebPeaks(body?.id, body?.peaks) });
 			case "prefetch":
 				// The Audio tab opened: the 20 most used files come down in the background.
 				void prefetchTop(remoteRows());

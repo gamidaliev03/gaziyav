@@ -22,7 +22,10 @@ import { buildEnvelopeAutomation, envelopeGainAt, scheduleEnvelopeOnGain } from 
 import { buildPanAutomation, hasAnimatedPan, PAN_PATH, readPan } from "@/sounds/mix/pan";
 import { createPanStage, type PanStage, schedulePanStage, setPanStage } from "@/sounds/mix/pan-stage";
 import { masterOf } from "@/sound/master";
-import { type LoudnessBlock, type LoudnessTap, type MasterStage, acquireLoudnessTap, createMasterStage } from "@/sound/player";
+import { type LoudnessBlock, type LoudnessTap, type MasterStage, MAX_COMPENSATION_SECONDS, type StripMessage, type StripStage, acquireLoudnessTap, createMasterStage, createStripStage, glideDelay } from "@/sound/player";
+import { MASTER_STRIP, NO_CHAIN, type ResolvedMix, busOf, isDefaultBus, resolveMix, stripOf } from "@/sound/console/model";
+import { chainLatency } from "@/sound/console/kernel";
+import { LIMITER_LOOKAHEAD_MS } from "@/sound/dsp/offline";
 import { isTrackSilent, ownTrackOf, setSoloScope, silencedBySolo } from "@/sound/solo";
 import {
 	getClipTimeAtSourceTime,
@@ -56,7 +59,29 @@ interface TrackBus {
 	gain: GainNode;
 	tap: MeterTapNodes | null;
 	users: number;
+	/** The mixer's strip on this bus (only while the timeline has mixer state). */
+	stage?: StripStage | null;
+	/** Its sends, by bus id. */
+	sends?: Map<string, MixerSend>;
 }
+
+/** One send of a strip: a gain from the strip into a bus's input. */
+interface MixerSend {
+	node: GainNode;
+	from: AudioNode;
+	to: AudioNode;
+}
+
+/** A bus strip of the mixer (Reverb, Delay, a group): its input sums what is sent and routed to it. */
+interface BusStage {
+	input: GainNode;
+	stage: StripStage;
+	tap: MeterTapNodes | null;
+	users: number;
+}
+
+/** The limiter's look-ahead plus its interpolation filter (dsp/core.ts makeLimiter), samples at `rate`. */
+const limiterLatency = (rate: number) => Math.round((LIMITER_LOOKAHEAD_MS / 1000) * rate) + 12;
 
 /** A scheduled piece of a clip and its gain: a volume or fade change during playback retunes it in place. */
 interface LiveGain {
@@ -107,6 +132,25 @@ function glideTo(param: AudioParam, value: number, now: number): void {
 	param.setTargetAtTime(value, now, RETUNE_GLIDE_SECONDS / 3);
 }
 
+/**
+ * Starts a clip's buffer so it is read at whole samples (1.0.74): the start on the context's sample grid and the offset
+ * on the buffer's, moved together (at most half a sample). Started between two samples, Chromium reads the whole buffer
+ * by linear interpolation — a fraction of a sample late and duller than the export, which reads whole samples: the
+ * mixer test heard each clip 0.4 sample off its export (a −25 dB difference). The helper (sound/player.ts onSampleGrid)
+ * was written for this and never called. A retimed buffer (playbackRate ≠ 1) or one at another rate starts as asked.
+ */
+function startOnGrid(node: AudioBufferSourceNode, when: number, offset: number): void {
+	const rate = node.context.sampleRate;
+	const bufferRate = node.buffer?.sampleRate ?? rate;
+	if (node.playbackRate.value !== 1 || bufferRate !== rate) {
+		node.start(when, offset);
+		return;
+	}
+	const at = Math.round(when * rate) / rate;
+	const from = Math.max(0, Math.round((offset + (at - when)) * rate) / rate);
+	node.start(at, from);
+}
+
 export class AudioManager {
 	private audioContext: AudioContext | null = null;
 	private masterGain: GainNode | null = null;
@@ -116,6 +160,21 @@ export class AudioManager {
 	private master: MasterStage | null = null;
 	/** The mixer's per-track sums, by the open timeline's track id. */
 	private trackBuses = new Map<string, TrackBus>();
+	/** The mixer is in the graph (the timeline has mixer state, or a strip is being previewed). */
+	private mixActive = false;
+	private lastMix: ResolvedMix | null = null;
+	/** The strips' sum on its way to the mix bus, delayed by the slowest bus chain (the buses are lined up to it). */
+	private directDelay: DelayNode | null = null;
+	private directDelayTarget = 0;
+	private busStages = new Map<string, BusStage>();
+	/** Strips being previewed (a fader dragged before the project holds it). */
+	private stripPreviews = new Map<string, { gainDb?: number; pan?: number }>();
+	private stripListeners = new Map<string, Set<(message: StripMessage) => void>>();
+	private stripProbes = new Map<string, { id: string | null; post: boolean }>();
+	/** How long the mixer's chains delay the programme, seconds: the sound is scheduled this much earlier. */
+	private mixLatency = 0;
+	/** The context frame where timeline sample 0 plays (null before a Play): the mixer kernels' clock (syncOrigin). */
+	private mixOrigin: number | null = null;
 	private meterTap: MeterTapNodes | null = null;
 	private meterTapUsers = 0;
 	private playbackStartTime = 0;
@@ -190,7 +249,319 @@ export class AudioManager {
 	private syncMaster = (): void => {
 		if (!this.master) return;
 		this.master.set(masterOf(this.editor.scenes.getActiveSceneOrNull()?.tracks));
+		this.syncStrips();
 	};
+
+	// ───────── the mixer's strips (sound/console/model.ts): only in the graph while the timeline has mixer state ─────────
+
+	private emitStrip(stripId: string, message: StripMessage): void {
+		const listeners = this.stripListeners.get(stripId);
+		if (listeners) for (const listener of listeners) listener(message);
+	}
+
+	private stripHooks(stripId: string) {
+		return { onMessage: (message: StripMessage) => this.emitStrip(stripId, message), onReady: () => this.compensate() };
+	}
+
+	/**
+	 * The open timeline's mixer onto the graph. With no mixer state (and nothing previewed) nothing is built and the
+	 * graph is node for node what it was before the mixer; when the last of it goes, the strips leave again.
+	 */
+	private syncStrips(): void {
+		const ctx = this.audioContext;
+		if (!ctx || !this.mixBus || !this.master) return;
+		const tracks = this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
+		const mix = tracks ? resolveMix(tracks) : null;
+		this.master.inserts.set(mix?.master ?? NO_CHAIN);
+		if (!mix || (!mix.active && this.stripPreviews.size === 0)) {
+			if (this.mixActive) this.dropStrips();
+			return;
+		}
+		this.mixActive = true;
+		this.lastMix = mix;
+		if (!this.directDelay) {
+			const delay = ctx.createDelay(MAX_COMPENSATION_SECONDS * 2);
+			delay.delayTime.value = 0;
+			delay.connect(this.mixBus);
+			this.directDelay = delay;
+			this.directDelayTarget = 0;
+		}
+		// the buses first: the strips route and send into their inputs
+		const wanted = new Set<string>();
+		for (const bus of mix.buses) {
+			if (!bus.used) continue;
+			wanted.add(bus.id);
+			let entry = this.busStages.get(bus.id);
+			if (!entry) {
+				const input = ctx.createGain();
+				entry = { input, stage: createStripStage(ctx, input, this.mixBus, this.stripHooks(bus.id)), tap: null, users: 0 };
+				this.busStages.set(bus.id, entry);
+				const probe = this.stripProbes.get(bus.id);
+				if (probe) entry.stage.inserts.probe(probe.id, probe.post);
+			}
+			entry.stage.set({ gain: bus.muted ? 0 : bus.gain, pan: bus.pan, chain: bus.chain });
+			const preview = this.stripPreviews.get(bus.id);
+			if (preview) entry.stage.preview(preview);
+		}
+		for (const [id, entry] of this.busStages) {
+			if (wanted.has(id) || entry.users > 0) continue;
+			entry.stage.dispose();
+			entry.input.disconnect();
+			this.busStages.delete(id);
+		}
+		for (const [id, bus] of this.trackBuses) this.attachStrip(id, bus, mix);
+		this.compensate();
+		this.syncOrigin();
+	}
+
+	/**
+	 * Every mixer kernel's clock to the frame where timeline sample 0 plays — the frame startOnGrid starts a clip at
+	 * timeline time 0 — so a kernel's time-varying insert (the plate's modulation) is in the export's phase whenever its
+	 * node was made (1.0.75: the reverb send was −23 dB off the export, a free-running modulation).
+	 */
+	private syncOrigin(): void {
+		const frame = this.mixOrigin;
+		this.master?.inserts.origin(frame);
+		for (const bus of this.trackBuses.values()) bus.stage?.inserts.origin(frame);
+		for (const entry of this.busStages.values()) entry.stage.inserts.origin(frame);
+	}
+
+	private setMixOrigin(): void {
+		const ctx = this.audioContext;
+		if (!ctx) return;
+		this.mixOrigin = Math.round((this.playbackStartContextTime + this.playbackLatencyCompensationSeconds - this.playbackStartTime) * ctx.sampleRate);
+		this.syncOrigin();
+	}
+
+	/** Where a track's meter reads: after its strip when it has one. */
+	private meterSourceOf(bus: TrackBus): AudioNode {
+		return bus.stage?.output ?? bus.gain;
+	}
+
+	private moveTap(bus: TrackBus, from: AudioNode, to: AudioNode): void {
+		if (!bus.tap || from === to) return;
+		try {
+			from.disconnect(bus.tap.input);
+		} catch {}
+		to.connect(bus.tap.input);
+	}
+
+	private attachStrip(id: string, bus: TrackBus, mix: ResolvedMix): void {
+		const ctx = this.audioContext;
+		if (!ctx || !this.mixBus || !this.directDelay) return;
+		const strip = stripOf(mix, id);
+		if (!bus.stage) {
+			try {
+				bus.gain.disconnect(this.mixBus);
+			} catch {}
+			const before = this.meterSourceOf(bus);
+			bus.stage = createStripStage(ctx, bus.gain, this.directDelay, this.stripHooks(id));
+			this.moveTap(bus, before, bus.stage.output);
+			const probe = this.stripProbes.get(id);
+			if (probe) bus.stage.inserts.probe(probe.id, probe.post);
+		}
+		const stage = bus.stage;
+		stage.set({ gain: strip.gain, pan: strip.pan, chain: strip.chain });
+		const preview = this.stripPreviews.get(id);
+		if (preview) stage.preview(preview);
+		stage.route(strip.out !== MASTER_STRIP ? (this.busStages.get(strip.out)?.input ?? this.directDelay) : this.directDelay);
+		const sends = (bus.sends ??= new Map());
+		const now = ctx.currentTime;
+		const keep = new Set<string>();
+		for (const send of strip.sends) {
+			const target = this.busStages.get(send.bus);
+			if (!target) continue;
+			keep.add(send.bus);
+			const from = send.pre ? stage.pre : stage.output;
+			let entry = sends.get(send.bus);
+			if (!entry) {
+				const node = ctx.createGain();
+				node.gain.value = 0;
+				from.connect(node);
+				node.connect(target.input);
+				entry = { node, from, to: target.input };
+				sends.set(send.bus, entry);
+			} else {
+				if (entry.from !== from) {
+					try {
+						entry.from.disconnect(entry.node);
+					} catch {}
+					from.connect(entry.node);
+					entry.from = from;
+				}
+				if (entry.to !== target.input) {
+					try {
+						entry.node.disconnect(entry.to);
+					} catch {}
+					entry.node.connect(target.input);
+					entry.to = target.input;
+				}
+			}
+			glideTo(entry.node.gain, send.gain, now);
+		}
+		for (const [busId, entry] of sends) {
+			if (keep.has(busId)) continue;
+			this.dropSend(entry);
+			sends.delete(busId);
+		}
+	}
+
+	private dropSend(entry: MixerSend): void {
+		try {
+			entry.from.disconnect(entry.node);
+		} catch {}
+		entry.node.disconnect();
+	}
+
+	private detachStrip(bus: TrackBus): void {
+		if (!bus.stage) return;
+		for (const entry of bus.sends?.values() ?? []) this.dropSend(entry);
+		bus.sends?.clear();
+		const stage = bus.stage;
+		bus.stage = null;
+		this.moveTap(bus, stage.output, bus.gain);
+		stage.dispose();
+		if (this.mixBus) bus.gain.connect(this.mixBus);
+	}
+
+	/** Back to the graph without the mixer. */
+	private dropStrips(): void {
+		for (const bus of this.trackBuses.values()) this.detachStrip(bus);
+		for (const entry of this.busStages.values()) {
+			entry.stage.dispose();
+			entry.input.disconnect();
+		}
+		this.busStages.clear();
+		this.directDelay?.disconnect();
+		this.directDelay = null;
+		this.directDelayTarget = 0;
+		this.mixActive = false;
+		this.lastMix = null;
+		this.mixLatency = 0;
+	}
+
+	/**
+	 * Delay compensation (design §5, §8): every track strip is lined up with the slowest track chain, every bus with
+	 * the slowest bus chain (the direct sum waits as long), and the whole programme's delay — those two, the master's
+	 * inserts and its limiter — is how much earlier the sound is scheduled.
+	 */
+	private compensate(): void {
+		const ctx = this.audioContext;
+		if (!ctx || !this.mixActive || !this.directDelay || !this.master) return;
+		const rate = ctx.sampleRate;
+		const own = (stage: StripStage) => (stage.inserts.active() ? chainLatency(stage.inserts.spec(), rate) : 0);
+		let tracksMax = 0;
+		for (const bus of this.trackBuses.values()) if (bus.stage) tracksMax = Math.max(tracksMax, own(bus.stage));
+		let busesMax = 0;
+		for (const entry of this.busStages.values()) busesMax = Math.max(busesMax, own(entry.stage));
+		for (const bus of this.trackBuses.values()) if (bus.stage) bus.stage.setDelay((tracksMax - own(bus.stage)) / rate);
+		for (const entry of this.busStages.values()) entry.stage.setDelay((busesMax - own(entry.stage)) / rate);
+		const direct = Math.min(MAX_COMPENSATION_SECONDS, busesMax / rate);
+		if (Math.abs(this.directDelayTarget - direct) > 1e-7) {
+			this.directDelayTarget = direct;
+			glideDelay(ctx, this.directDelay.delayTime, direct);
+		}
+		const master = (this.master.inserts.active() ? chainLatency(this.master.inserts.spec(), rate) : 0) + (this.master.limiterOn() ? limiterLatency(rate) : 0);
+		this.mixLatency = Math.min(MAX_COMPENSATION_SECONDS * 2, (tracksMax + busesMax + master) / rate);
+	}
+
+	/**
+	 * A strip's fader or balance while it is dragged (a track's, a bus's or MASTER_STRIP's): heard at once, stored
+	 * by the release. Null: back to what the project holds.
+	 */
+	previewStrip(stripId: string, patch: { gainDb?: number; pan?: number } | null): void {
+		this.ensureAudioContext();
+		if (stripId === MASTER_STRIP) {
+			this.master?.preview(patch?.gainDb ?? null);
+			return;
+		}
+		if (patch) this.stripPreviews.set(stripId, patch);
+		else this.stripPreviews.delete(stripId);
+		const wasActive = this.mixActive;
+		if (patch && !wasActive) this.syncStrips();
+		const stage = this.trackBuses.get(stripId)?.stage ?? this.busStages.get(stripId)?.stage;
+		stage?.preview(patch);
+		if (!patch) this.syncStrips();
+	}
+
+	/** A processor's setting moved and not stored yet (or a transient one, Listen): kernel numbers, heard at once. */
+	previewInsert(stripId: string, insertId: string, params: Record<string, number>): void {
+		const host = stripId === MASTER_STRIP ? this.master?.inserts : (this.trackBuses.get(stripId)?.stage ?? this.busStages.get(stripId)?.stage)?.inserts;
+		host?.params(insertId, params);
+	}
+
+	/**
+	 * A send's level while its knob turns (dB; null: back to what the project holds). Heard at once when the send is
+	 * already in the graph; a send that does not exist yet is heard from the release, which stores it.
+	 */
+	previewSend(trackId: string, busId: string, db: number | null): void {
+		const ctx = this.audioContext;
+		const entry = this.trackBuses.get(trackId)?.sends?.get(busId);
+		if (!ctx || !entry) return;
+		const stored = this.lastMix ? stripOf(this.lastMix, trackId).sends.find((send) => send.bus === busId)?.gain : undefined;
+		const gain = db === null ? (stored ?? 0) : db <= -60 ? 0 : 10 ** (db / 20);
+		glideTo(entry.node.gain, gain, ctx.currentTime);
+	}
+
+	/** Which point of a strip's chain posts its spectrum (null: none). */
+	probeStrip(stripId: string, insertId: string | null, post = true): void {
+		if (insertId === null) this.stripProbes.delete(stripId);
+		else this.stripProbes.set(stripId, { id: insertId, post });
+		const host = stripId === MASTER_STRIP ? this.master?.inserts : (this.trackBuses.get(stripId)?.stage ?? this.busStages.get(stripId)?.stage)?.inserts;
+		host?.probe(insertId, post);
+	}
+
+	/** What a strip's kernel node reports (meters, reductions, the probed spectrum). Returns the release. */
+	listenStrip(stripId: string, listener: (message: StripMessage) => void): () => void {
+		let set = this.stripListeners.get(stripId);
+		if (!set) this.stripListeners.set(stripId, (set = new Set()));
+		set.add(listener);
+		return () => {
+			set.delete(listener);
+			if (set.size === 0) this.stripListeners.delete(stripId);
+		};
+	}
+
+	/** The player's sample rate (the device's; 48 kHz before the context exists). */
+	getSampleRate(): number {
+		return this.audioContext?.sampleRate ?? 48000;
+	}
+
+	/** How long the mixer's chains delay the programme now, seconds (0 without mixer state). */
+	getMixLatency(): number {
+		return this.mixLatency;
+	}
+
+	/** The meter of any strip: a track's (after its strip), a bus's, or the master's. Null while it is not in the graph. */
+	acquireStripMeter(stripId: string): MeterTap | null {
+		if (stripId === MASTER_STRIP) return this.acquireMeterTap();
+		const ctx = this.ensureAudioContext();
+		const entry = this.busStages.get(stripId);
+		if (entry && ctx) {
+			if (!entry.tap) entry.tap = this.makeTap(ctx, entry.stage.output);
+			entry.users++;
+			const tap = entry.tap;
+			let released = false;
+			return {
+				analysers: tap.analysers,
+				release: () => {
+					if (released) return;
+					released = true;
+					entry.users = Math.max(0, entry.users - 1);
+					if (entry.users > 0 || entry.tap !== tap) return;
+					try {
+						entry.stage.output.disconnect(tap.input);
+					} catch {}
+					tap.input.disconnect();
+					tap.splitter.disconnect();
+					entry.tap = null;
+				},
+			};
+		}
+		// a bus that nothing feeds yet has no meter (and must not become a track's bus by being asked for one)
+		if (isDefaultBus(stripId) || this.lastMix?.buses.some((bus) => bus.id === stripId) || busOf(this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null, stripId)) return null;
+		return this.acquireTrackMeter(stripId);
+	}
 
 	/** The master fader while it is dragged: heard at once, stored by the release (null: back to the stored one). */
 	previewMaster(gainDb: number | null): void {
@@ -219,7 +590,7 @@ export class AudioManager {
 		if (!audioContext) return null;
 		const bus = this.trackBus(trackId);
 		if (!bus) return null;
-		if (!bus.tap) bus.tap = this.makeTap(audioContext, bus.gain);
+		if (!bus.tap) bus.tap = this.makeTap(audioContext, this.meterSourceOf(bus));
 		bus.users++;
 		const tap = bus.tap;
 		let released = false;
@@ -231,7 +602,7 @@ export class AudioManager {
 				bus.users = Math.max(0, bus.users - 1);
 				if (bus.users > 0 || bus.tap !== tap) return;
 				try {
-					bus.gain.disconnect(tap.input);
+					this.meterSourceOf(bus).disconnect(tap.input);
 				} catch {}
 				tap.input.disconnect();
 				tap.splitter.disconnect();
@@ -271,6 +642,11 @@ export class AudioManager {
 			gain.connect(this.mixBus);
 			bus = { gain, tap: null, users: 0 };
 			this.trackBuses.set(id, bus);
+			// a track that sounds for the first time while the mixer is in the graph gets its strip at once
+			if (this.mixActive && this.lastMix) {
+				this.attachStrip(id, bus, this.lastMix);
+				this.compensate();
+			}
 		}
 		return bus;
 	}
@@ -282,6 +658,7 @@ export class AudioManager {
 		const alive = new Set([tracks.main.id, ...tracks.overlay.map((t) => t.id), ...tracks.audio.map((t) => t.id)]);
 		for (const [id, bus] of this.trackBuses) {
 			if (alive.has(id) || bus.users > 0) continue;
+			this.detachStrip(bus);
 			bus.gain.disconnect();
 			this.trackBuses.delete(id);
 		}
@@ -322,6 +699,12 @@ export class AudioManager {
 			this.mixBus = null;
 			this.master = null;
 			this.trackBuses.clear();
+			this.busStages.clear();
+			this.directDelay = null;
+			this.directDelayTarget = 0;
+			this.mixActive = false;
+			this.lastMix = null;
+			this.mixLatency = 0;
 			this.meterTap = null;
 			this.meterTapUsers = 0;
 		}
@@ -643,7 +1026,9 @@ export class AudioManager {
 		// ticks) stays under the closed bus, on the very first Play too.
 		this.mixBus.gain.value = 0;
 		// mix → the timeline's master (fader, limiter) → preview volume
-		this.master = createMasterStage(this.audioContext, this.mixBus, this.masterGain);
+		this.master = createMasterStage(this.audioContext, this.mixBus, this.masterGain, this.stripHooks(MASTER_STRIP));
+		const probe = this.stripProbes.get(MASTER_STRIP);
+		if (probe) this.master.inserts.probe(probe.id, probe.post);
 		this.syncMaster();
 		return this.audioContext;
 	}
@@ -767,10 +1152,14 @@ export class AudioManager {
 		this.clips = clips;
 
 		this.playbackStartTime = time;
-		this.playbackStartContextTime = this.getContextTimeForTimelineTime({
-			audioContext,
-			time,
-		});
+		// the mixer's chains delay what they are fed: it is fed that much earlier (0 without mixer state)
+		this.syncStrips();
+		this.playbackStartContextTime =
+			this.getContextTimeForTimelineTime({
+				audioContext,
+				time,
+			}) - (this.mixActive ? this.mixLatency : 0);
+		this.setMixOrigin();
 
 		this.scheduleUpcomingClips();
 
@@ -927,7 +1316,7 @@ export class AudioManager {
 				(timelineTime - this.playbackStartTime);
 
 			if (startTimestamp >= audioContext.currentTime) {
-				node.start(startTimestamp);
+				startOnGrid(node, startTimestamp, 0);
 				this.openBus(startTimestamp);
 				consecutiveDroppedBufferCount = 0;
 			} else {
@@ -952,6 +1341,7 @@ export class AudioManager {
 							this.playbackLatencyCompensationSeconds + 0.001
 						) {
 							this.playbackLatencyCompensationSeconds = nextCompensationSeconds;
+							this.setMixOrigin();
 						}
 						const resyncStartTime = this.getPlaybackTime();
 						this.clipIterators.delete(clip.id);
@@ -1054,13 +1444,13 @@ export class AudioManager {
 		let actualClipOffset = clipOffset;
 
 		if (startTimestamp >= audioContext.currentTime) {
-			node.start(startTimestamp, clipOffset);
+			startOnGrid(node, startTimestamp, clipOffset);
 			this.openBus(startTimestamp);
 		} else {
 			const lateOffset = audioContext.currentTime - startTimestamp;
 			actualStartTimestamp = audioContext.currentTime;
 			actualClipOffset = clipOffset + lateOffset;
-			node.start(actualStartTimestamp, actualClipOffset);
+			startOnGrid(node, actualStartTimestamp, actualClipOffset);
 		}
 
 		this.scheduleClipGainAutomation({

@@ -1,9 +1,12 @@
 "use client";
 
-// AI video (Media → Generate → AI video): every mode of fal's video generators on the user's own key — text, a start
-// frame, first + last frame, reference pictures, motion control, a clip changed by a description, a talking photo.
-// One compact form: the mode, only the inputs that mode needs (from Media, the selected timeline clip or a file), the
-// model with its price, the settings it takes, the price of this run live, one Generate button.
+// AI video (Media → Generate → AI video): every mode of the video generators on the user's own key — text, a start
+// frame, first + last frame, reference pictures, motion control, a clip changed by a description, a talking photo, a
+// clip continued. One list per mode, cheapest first: WaveSpeed's models (each draws its own inputs and settings from
+// its schema, schema-form.tsx) and kie.ai's (the cheap alternative, marked; the fixed form below). One compact form: the
+// mode, only the inputs the model needs (from Media, the selected timeline clip or a file), the model with its price,
+// its settings, the price of this run, one Generate button.
+import { useOwnUnfit } from "@/owngpu/components/unfit";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -14,30 +17,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ToolLayout } from "@/generate/components/tool-layout";
+import { useDraft } from "@/generate/run";
+import { useHandover } from "@/generate/handover";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { openFalSettings, useKeys } from "@/fal/client";
 import { usd } from "@/fal/models";
 import { lengthFromInput, priceParts, takesPrompt, type VideoMode, type VideoModel, type VideoOptions, videoDefaults, videoDefaultsOf, videoModel, videoModelsFor, videoModes, videoProblem } from "@/fal/video";
-import { manyKeys } from "@/fal/video";
 import { useT } from "@/i18n";
-import type { TimelineElement } from "@/timeline";
 import { cn } from "@/utils/ui";
-import { TICKS_PER_SECOND } from "@/wasm";
-import { type PointInput, pointUpload, usePoint } from "../client";
+import { type PointInput, type PointModel, pointModels, pointUpload, usePoint } from "../client";
+import { useSchemaRun } from "./schema-form";
+import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
-
-type SourceType = "image" | "video" | "audio";
-
-/** An input of a generation: a Media file, the selected timeline clip (its piece, taken when picked) or a file from the Mac. */
-type Source =
-	| { from: "media"; id: string }
-	| { from: "clip"; elementId: string; trackId?: string; mediaId: string; name: string; type: SourceType; trim?: { from: number; length: number } }
-	| { from: "file"; file: File; seconds?: number };
-
-/** One input, as a double click would send it again (the same file, clip piece or Media item). */
-const sourceSig = (x: Source | null | undefined): string =>
-	!x ? "" : x.from === "media" ? `m:${x.id}` : x.from === "clip" ? `c:${x.elementId}:${x.trim?.from ?? ""}:${x.trim?.length ?? ""}` : `f:${x.file.name}:${x.file.size}:${x.file.lastModified}`;
+import { MachineLine } from "@/owngpu/components/machine-line";
+import { QueueAction, QueueLine, useQueueable } from "@/owngpu/components/own-queue";
+import { OwnRowNote } from "./own-row-note";
+import { chooseHere } from "@/settings/project-defaults";
+import { ServiceSwitch, useJobService } from "@/settings/service-switch";
 
 const PLACEHOLDERS: Record<VideoMode, string> = {
 	text: "What happens in the shot: subject, action, camera, light, style…",
@@ -50,158 +48,9 @@ const PLACEHOLDERS: Record<VideoMode, string> = {
 	extend: "What happens next: the action, the camera, the mood…",
 };
 
-/** The selected clip of the timeline that has a file (video, picture or sound), with the piece the timeline plays. */
-function selectedClip(editor: EditorCore): { element: TimelineElement & { mediaId: string }; trackId: string; type: SourceType; from: number; length: number } | null {
-	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
-	if (!tracks) return null;
-	const picked = new Set(editor.selection.getSelectedElements().map((s) => s.elementId));
-	if (!picked.size) return null;
-	for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
-		for (const element of track.elements as TimelineElement[]) {
-			const mediaId = (element as { mediaId?: unknown }).mediaId;
-			if (!picked.has(element.id) || typeof mediaId !== "string") continue;
-			if (element.type !== "video" && element.type !== "image" && element.type !== "audio") continue;
-			return { element: element as TimelineElement & { mediaId: string }, trackId: track.id, type: element.type, from: element.trimStart / TICKS_PER_SECOND, length: element.duration / TICKS_PER_SECOND };
-		}
-	}
-	return null;
-}
-
-/** Whether a source of `type` can be taken from a file of `kind` (a sound also comes from a clip's own sound). */
-const fits = (type: SourceType, kind: string) => kind === type || (type === "audio" && kind === "video");
-
-/** A source's name and seconds now (the price before anything is uploaded). */
-function describe(editor: EditorCore, s: Source | null, type: SourceType): { name: string; seconds?: number } | null {
-	if (!s) return null;
-	if (s.from === "file") return { name: s.file.name, seconds: s.seconds };
-	if (s.from === "media") {
-		const a = editor.media.getAssets().find((x) => x.id === s.id);
-		return a ? { name: a.name, seconds: a.duration || undefined } : null;
-	}
-	if (!fits(type, s.type) || !editor.media.getAssets().some((a) => a.id === s.mediaId)) return null;
-	return { name: s.name, seconds: s.trim?.length };
-}
-
-/** A file's length in seconds, read by the browser (a clip or a sound picked from the Mac). */
-function fileSeconds(file: File): Promise<number | undefined> {
-	return new Promise((resolve) => {
-		const el = document.createElement(file.type.startsWith("audio/") ? "audio" : "video");
-		const url = URL.createObjectURL(file);
-		const done = (v?: number) => {
-			URL.revokeObjectURL(url);
-			resolve(v);
-		};
-		el.preload = "metadata";
-		el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : undefined);
-		el.onerror = () => done(undefined);
-		el.src = url;
-		window.setTimeout(() => done(undefined), 8000);
-	});
-}
-
-const ACCEPT: Record<SourceType, string> = { image: "image/png,image/jpeg,image/webp", video: "video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm", audio: "audio/*,video/mp4,video/quicktime,.mp3,.wav,.m4a,.aac" };
-
-/** Picks an input: the selected clip, a file in Media, or a file from the Mac. */
-function SourcePick({ type, value, onChange, placeholder, field, optional = false }: { type: SourceType; value: Source | null; onChange: (s: Source | null) => void; placeholder: string; field: string; optional?: boolean }) {
-	const t = useT();
-	const assets = useEditor((e) => e.media.getAssets().filter((a) => fits(type, a.type) && !a.ephemeral), ["media"]);
-	const clipKey = useEditor((e) => {
-		const c = selectedClip(e);
-		return c && fits(type, c.type) ? `${c.element.id}|${c.element.name}|${c.type}` : "";
-	});
-	const fileInput = useRef<HTMLInputElement>(null);
-	const [clipId, clipName, clipType] = clipKey.split("|");
-	const current = value?.from === "media" ? `media:${value.id}` : value?.from === "clip" ? `clip:${value.elementId}` : value?.from === "file" ? "file" : "none";
-	const soundOf = (kind: string, name: string) => (type === "audio" && kind === "video" ? t("Sound of {name}", { name }) : name);
-	return (
-		<>
-			<Select
-				value={current}
-				onValueChange={(v) => {
-					if (v === "pick-file") return fileInput.current?.click();
-					if (v === "none") return onChange(null);
-					if (v.startsWith("clip:")) {
-						// The piece the timeline plays now (selecting something else later doesn't change it).
-						const c = selectedClip(EditorCore.getInstance());
-						if (c && c.element.id === v.slice(5)) onChange({ from: "clip", elementId: c.element.id, trackId: c.trackId, mediaId: c.element.mediaId, name: c.element.name, type: c.type, ...(c.type === "image" ? {} : { trim: { from: c.from, length: c.length } }) });
-						return;
-					}
-					if (v.startsWith("media:")) return onChange({ from: "media", id: v.slice(6) });
-				}}
-			>
-				<SelectTrigger className="h-8 w-full min-w-0 overflow-hidden text-xs [&>span]:min-w-0 [&>span]:truncate" data-video-field={field}>
-					<SelectValue placeholder={placeholder} />
-				</SelectTrigger>
-				<SelectContent>
-					<SelectItem value="none" className="text-muted-foreground text-xs">
-						{optional ? t("{what}: none", { what: placeholder }) : placeholder}
-					</SelectItem>
-					{clipId && (
-						<SelectItem value={`clip:${clipId}`} className="text-xs" data-video-option="clip">
-							{t("Selected clip: {name}", { name: soundOf(clipType, clipName) })}
-						</SelectItem>
-					)}
-					{value?.from === "clip" && value.elementId !== clipId && (
-						<SelectItem value={`clip:${value.elementId}`} className="text-xs">
-							{t("Selected clip: {name}", { name: soundOf(value.type, value.name) })}
-						</SelectItem>
-					)}
-					{assets.map((a) => (
-						<SelectItem key={a.id} value={`media:${a.id}`} className="text-xs" data-video-option={`media:${a.name}`}>
-							{soundOf(a.type, a.name)}
-						</SelectItem>
-					))}
-					{value?.from === "file" && (
-						<SelectItem value="file" className="text-xs">
-							{value.file.name}
-						</SelectItem>
-					)}
-					<SelectItem value="pick-file" className="text-xs" data-video-option="file">
-						{t("From a file…")}
-					</SelectItem>
-				</SelectContent>
-			</Select>
-			<input
-				ref={fileInput}
-				type="file"
-				accept={ACCEPT[type]}
-				className="hidden"
-				data-video-file={field}
-				onChange={async (e) => {
-					const file = e.target.files?.[0];
-					e.target.value = "";
-					if (!file) return;
-					onChange({ from: "file", file, seconds: type === "image" ? undefined : await fileSeconds(file) });
-				}}
-			/>
-		</>
-	);
-}
-
-/** Small select for a setting (shape, length, resolution). */
-function Choice({ value, options, onChange, label, field, title }: { value: string; options: string[]; onChange: (v: string) => void; label?: (v: string) => string; field: string; title: string }) {
-	return (
-		<Select value={value} onValueChange={onChange}>
-			{/* never wider than the panel: a long choice is cut with «…» (at 294 px one stuck out) */}
-			<SelectTrigger className="h-7 min-w-[4.5rem] max-w-full flex-auto overflow-hidden px-2 text-xs [&>span]:min-w-0 [&>span]:truncate" data-video-field={field} title={title}>
-				<SelectValue />
-			</SelectTrigger>
-			<SelectContent>
-				{options.map((o) => (
-					<SelectItem key={o} value={o} className="text-xs" data-video-option={o}>
-						{label ? label(o) : o}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
-}
-
 /** A per-second price with its own precision: $0.0216 · $0.07 · $0.242 (two decimals would round $0.0216 to $0.02). */
 // The rate exactly as the API bills it ($0.2419/s, $0.0097/s); three digits rounded $0.2419 to $0.242.
 const perSecond = (v: number) => usd(v);
-
-const sourceKey = (s: Source | null) => (!s ? "" : s.from === "media" ? `m:${s.id}` : s.from === "clip" ? `c:${s.mediaId}:${s.trim ? `${s.trim.from.toFixed(2)}+${s.trim.length.toFixed(2)}` : ""}` : `f:${s.file.name}:${s.file.size}:${s.file.lastModified}`);
 
 /**
  * `results`: the result cards, drawn at the end of the form's own scroller. One scroller for the whole panel: with the
@@ -209,6 +58,7 @@ const sourceKey = (s: Source | null) => (!s ? "" : s.from === "media" ? `m:${s.i
  * fields sat above the panel's edge, where a wheel over them moved nothing (check-flow Reference at 1440×900, 07.11).
  */
 export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof usePoint.getState>["start"]; results?: React.ReactNode }) {
+	const unfit = useOwnUnfit();
 	const t = useT();
 	const editor = useEditor();
 	const prefs = usePoint((s) => s.video);
@@ -224,14 +74,34 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 
 	// The models of every API with a key in one list; a pick whose API has no key falls back to the default.
 	const keys = useKeys();
-	const both = manyKeys(keys);
+	// one service per job (Settings → Services, or this project's pick): every mode lists that service's models alone
+	const { service } = useJobService("video");
 	// The tabs of the APIs with a key (Extend is kie.ai's); a mode saved for a key that is gone opens as Text.
 	const modes = videoModes(keys);
 	const [savedMode, setModeState] = useState<VideoMode>(prefs.mode ?? "text");
 	const mode: VideoMode = modes.some((m) => m.id === savedMode) ? savedMode : "text";
 	const list = useMemo(() => videoModelsFor(mode, keys), [mode, keys]);
+	// The mode's list as the server has it: every WaveSpeed model (with its own inputs) and kie.ai's, cheapest first.
+	const keysSig = keys ? `${+!!keys.wavespeed}${+keys.kie}` : "";
+	const [served, setServed] = useState<{ mode: VideoMode; rows: PointModel[] } | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: keysSig is the reason to read again (a key added or removed)
+	useEffect(() => {
+		let off = false;
+		pointModels("video", mode)
+			.then((rows) => {
+				if (!off) setServed({ mode, rows });
+			})
+			.catch(() => {});
+		return () => {
+			off = true;
+		};
+	}, [mode, keysSig, service]);
+	const servedRows = served?.mode === mode ? served.rows : [];
+	// The pick of this mode, else the list's starting model (WaveSpeed's with its key; kie.ai's otherwise).
+	const pickedRow = servedRows.find((r) => r.id === prefs.models?.[mode]) ?? servedRows.find((r) => r.default);
+	const wsRow = pickedRow?.fields?.length ? pickedRow : undefined;
 	// `kie:<mode>` is where a pick was kept while the API was a switch in Settings.
-	const model: VideoModel = list.find((m) => m.id === prefs.models?.[mode]) ?? list.find((m) => m.id === prefs.models?.[`kie:${mode}`]) ?? (videoModel(videoDefaultsOf(keys)[mode]) as VideoModel);
+	const model: VideoModel = list.find((m) => m.id === (pickedRow?.id ?? prefs.models?.[mode])) ?? list.find((m) => m.id === prefs.models?.[`kie:${mode}`]) ?? (videoModel(videoDefaultsOf(keys)[mode]) as VideoModel);
 	// A mode change shows its form from the top (the panel may have been scrolled down to a result card: the new form's
 	// first fields sat above the panel's edge, and a wheel over them moved nothing — check-flow, 07.11).
 	const form = useRef<HTMLDivElement>(null);
@@ -243,23 +113,49 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			form.current?.scrollIntoView({ block: "start" });
 		});
 	};
-	const setModel = (id: string) => setPrefs({ models: { [mode]: id } });
+	// a text-to-video model picked here is the open project's pick of Video (Settings' outside a project)
+	const setModel = (id: string) => {
+		setPrefs({ models: { [mode]: id } });
+		if (mode === "text") void chooseHere("video", id).catch(() => {});
+	};
 
-	const [prompt, setPrompt] = useState(draft?.prompt ?? "");
+	const [prompt, setPrompt] = useDraft("video.prompt", "");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the home page's request is taken once
+	useEffect(() => {
+		if (draft?.prompt) setPrompt(draft.prompt);
+	}, [draft]);
 	const canvas = useEditor((e) => e.project.getActiveOrNull()?.settings.canvasSize ?? null, ["project"]);
 	const portrait = !canvas || canvas.height >= canvas.width;
 	// Settings: what the user changed; the rest is the model's default (a new model keeps what it also offers).
-	const [set, setSet] = useState<VideoOptions>({});
-	const [seed, setSeed] = useState("");
-	const [negative, setNegative] = useState("");
-	const [more, setMore] = useState(false);
+	const [set, setSet] = useDraft<VideoOptions>("video.options", {});
+	const [seed, setSeed] = useDraft("video.seed", "");
+	const [negative, setNegative] = useDraft("video.negative", "");
+	const [more, setMore] = useDraft("video.more", false);
 	// Inputs, kept across modes (the same photo serves Image, Motion and Avatar).
-	const [start, setStart] = useState<Source | null>(null);
-	const [end, setEnd] = useState<Source | null>(null);
-	const [refs, setRefs] = useState<Source[]>([]);
-	const [clip, setClip] = useState<Source | null>(null);
-	const [sound, setSound] = useState<Source | null>(null);
+	const [start, setStart] = useDraft<Source | null>("video.start", null);
+	const [end, setEnd] = useDraft<Source | null>("video.end", null);
+	const [refs, setRefs] = useDraft<Source[]>("video.refs", []);
+	const [clip, setClip] = useDraft<Source | null>("video.clip", null);
+	const [sound, setSound] = useDraft<Source | null>("video.sound", null);
 	const [busy, setBusy] = useState(false);
+	// A picture or a clip handed on from a result, Media or the timeline (generate/handover.ts): its tab, its inputs set,
+	// the words field focused — read once.
+	const handed = useHandover((h) => h.pending);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new hand-over is the reason
+	useEffect(() => {
+		if (!handed) return;
+		useHandover.setState({ pending: null });
+		const media = (id: string): Source => ({ from: "media", id });
+		setMode(handed.mode);
+		if (handed.mode === "reference") setRefs(handed.pictures.map(media));
+		else {
+			if (handed.pictures[0]) setStart(media(handed.pictures[0]));
+			if (handed.mode === "frames" && handed.pictures[1]) setEnd(media(handed.pictures[1]));
+		}
+		if (handed.clips[0]) setClip(media(handed.clips[0]));
+		if (handed.sounds?.[0]) setSound(media(handed.sounds[0]));
+		window.setTimeout(() => (document.querySelector("[data-video-composer] [data-point-field=prompt]") as HTMLTextAreaElement | null)?.focus(), 400);
+	}, [handed?.at]);
 	/** Set at once on press (state is async: a fast double click would start two paid jobs). */
 	const running = useRef(false);
 	/** When the last job was started: the second click of a double click (even after an instant answer) is ignored. */
@@ -295,6 +191,10 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const uses = { start: mode === "image" || mode === "frames" || mode === "motion" || mode === "avatar" || (mode === "edit" && !!model.picture) };
 	const problem = videoProblem(model, options, have);
 	const cost = priceParts(model, options);
+	// A WaveSpeed model: its own form (null for a kie.ai model: the fixed form below).
+	// (a press of «Queue» puts the request in the own card's batch instead of starting it, §14.4)
+	const queueable = useQueueable(onStart);
+	const run = useSchemaRun(wsRow, { kind: "video", mode, prompt, setPrompt, placeholder: PLACEHOLDERS[mode], portrait, onStart: queueable.onStart });
 
 	/** fal's ids of the inputs (uploaded once per file and piece). */
 	const send = async (s: Source | null, type: SourceType): Promise<{ id: string; seconds?: number } | undefined> => {
@@ -374,8 +274,15 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		const v = m.priceOf ? p.total / Math.max(1, p.seconds) : p.rate;
 		return v > 0 && Number.isFinite(v) ? v : Number.POSITIVE_INFINITY;
 	};
-	const rows = [...list].sort((a, b) => perSecondOf(a) - perSecondOf(b));
-	const modeNote = modes.find((m) => m.id === mode)?.note ?? "";
+	// before the server's list is in: kie.ai's written list, only when the job's service is kie.ai (never mixed)
+	const rows = service === "kie" ? [...list].filter((m) => m.api === "kie").sort((a, b) => perSecondOf(a) - perSecondOf(b)) : [];
+	// a row's price: a kie.ai model as its form prices it (per second, or per clip); a WaveSpeed model per second of video
+	const rowPrice = (m: PointModel) => {
+		const known = m.api === "kie" ? list.find((x) => x.id === m.id) : undefined;
+		// the own card is paid by its time: no per-second price in its rows (the owner, 28.11)
+		if (m.api === "own") return "";
+		return known ? rateText(known) : m.usd ? t("{price}/s", { price: perSecond(m.usd) }) : "";
+	};
 	const refHint = mode === "reference" && model.refName ? t("Name them in the text as {names}.", { names: [1, 2].map((n) => model.refName?.replace("{n}", String(n))).join(", ") }) : "";
 	const fromInput = lengthFromInput(mode);
 
@@ -384,8 +291,12 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		// (four equal columns cut them to «Im…» «Re…» «Re…»), the settings wrap two to a row. The panel is as tall as the
 		// space it has: the form scrolls inside it and the problem + Generate sit under the form, always in view and never
 		// over a control (a sticky footer covered the fields the browser had just scrolled to).
-		<div className="@container/vc flex h-full min-h-0 shrink-0 flex-col" data-video-composer data-video-mode-now={mode} data-video-model-now={model.id}>
-			<div ref={form} className="scrollbar-hidden flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-2 pb-2 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
+		<ToolLayout
+			className="@container/vc shrink-0"
+			attrs={{ "data-video-composer": "", "data-video-mode-now": mode, "data-video-model-now": wsRow?.id ?? model.id, "data-video-models": String(servedRows.length || rows.length), "data-video-served": servedRows.length ? mode : "" }}
+			results={results}
+			form={
+			<div ref={form} className="flex min-w-0 flex-col gap-2 px-2 pb-2 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
 			<div className="hidden @max-[17rem]/vc:flex">
 				<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
 					<SelectTrigger className="h-8 w-full text-xs" aria-label={t("Video mode")} data-video-mode-trigger>
@@ -419,9 +330,11 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 					</button>
 				))}
 			</div>
-			<p className="text-muted-foreground -mt-0.5 text-[11px] leading-snug">{t(modeNote)}</p>
 
-			{/* Inputs: only what this mode needs */}
+			{/* Inputs: a WaveSpeed model's own; a kie.ai model's by its mode */}
+			{run?.inputs}
+			{!run && (
+			<>
 			{(mode === "image" || mode === "frames") && <SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t(mode === "frames" ? "First frame" : "Start frame")} />}
 			{mode === "frames" && <SourcePick field="end" type="image" value={end} onChange={setEnd} placeholder={t("Last frame")} />}
 			{mode === "reference" && (
@@ -459,49 +372,63 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 					<SourcePick field="sound" type="audio" value={sound} onChange={setSound} placeholder={t("Voice or song")} />
 				</>
 			)}
+			</>
+			)}
 
-			<div className="flex items-center gap-1.5">
-			<Select value={model.id} onValueChange={setModel}>
-				<SelectTrigger className="h-8 min-w-0 flex-1 text-xs" data-video-field="model" data-point-field="model">
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent>
-					{rows.map((m) => (
-						<SelectItem key={m.id} value={m.id} className="text-xs" data-video-model={m.id}>
-							{m.title} <span className="text-muted-foreground ml-1">{`${m.maker} · ${rateText(m)}`}</span>
-							{both && <span className="text-muted-foreground/70 ml-1" data-model-api={m.api ?? "fal"}>{m.api ?? "fal"}</span>}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
-				{/* the models and the keys, on the model's own row (see point-view: the header band that held «Models» stood empty) */}
-				<button
+			<div className="flex flex-col gap-1" data-model-block>
+				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
+				<div className="flex h-6 items-center gap-1">
+					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
+					<ServiceSwitch job="video" className="h-6" />
+					<button
 					type="button"
 					onClick={openFalSettings}
 					title={t("Models and API keys")}
 					aria-label={t("Models and API keys")}
 					data-ai-open-settings
-					className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-8 shrink-0 place-items-center rounded-md border transition-colors"
+					className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md transition-colors"
 				>
 					<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
 				</button>
+				</div>
+				<Select value={wsRow?.id ?? model.id} onValueChange={setModel}>
+				<SelectTrigger className="h-8 w-full min-w-0 text-xs" data-video-field="model" data-point-field="model">
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					{servedRows.length
+						? // one service's list, cheapest first (the server's order); the service is the word beside it
+							servedRows.map((m) => (
+								<SelectItem key={m.id} value={m.id} disabled={!!unfit(m.id)} title={unfit(m.id) ?? undefined} className="text-xs" data-video-model={m.id} data-model-row={m.api ?? "wavespeed"} data-model-usd={m.usd ?? ""}>
+									{m.title} <span className="text-muted-foreground ml-1">{[m.maker, m.api === "own" ? "" : rowPrice(m)].filter(Boolean).join(" · ")}</span>
+									{m.api === "own" && (unfit(m.id) ? <span className="text-muted-foreground block text-[11px]">{unfit(m.id)}</span> : <OwnRowNote model={m} />)}
+								</SelectItem>
+							))
+						: rows.map((m) => (
+								<SelectItem key={m.id} value={m.id} className="text-xs" data-video-model={m.id}>
+									{m.title} <span className="text-muted-foreground ml-1">{String(m.id).startsWith("own/") ? m.maker : `${m.maker} · ${rateText(m)}`}</span>
+								</SelectItem>
+							))}
+				</SelectContent>
+			</Select>
 			</div>
-			<p className="text-muted-foreground -mt-1 truncate text-[11px]" title={t(model.note)}>
-				{t(model.note)}
-			</p>
+			{run?.body}
+			{!run && (
+			<>
 
 			{withPrompt && (
-				<div className="relative">
+				<div className="flex flex-col gap-1">
 					<Textarea
 						value={prompt}
 						onChange={(e) => setPrompt(e.target.value)}
 						placeholder={t(PLACEHOLDERS[mode])}
-						className={cn("resize-none pb-5 text-sm", mode === "motion" || mode === "avatar" ? "min-h-14" : "min-h-20")}
+						className="field-sizing-content min-h-20 max-h-48 shrink-0 resize-none text-sm"
 						maxLength={model.maxPrompt ?? 2000}
 						data-point-field="prompt"
 						data-video-field="prompt"
 					/>
-					{prompt.length > (model.maxPrompt ?? 2000) * 0.8 && <span className="text-muted-foreground pointer-events-none absolute right-2 bottom-1 text-[10px]">{`${prompt.length} / ${model.maxPrompt ?? 2000}`}</span>}
+					{/* the count near the limit: its own row under the field, never over the words (WISHES 125) */}
+					{prompt.length > (model.maxPrompt ?? 2000) * 0.8 && <span className="text-muted-foreground h-4 self-end text-[11px] tabular-nums" data-field-foot>{`${prompt.length} / ${model.maxPrompt ?? 2000}`}</span>}
 				</div>
 			)}
 			{withPrompt && refHint && <p className="text-muted-foreground -mt-1 text-[11px]">{refHint}</p>}
@@ -527,26 +454,22 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			{(model.sound || model.keepSound) && (
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
 					{model.sound && (
-						<span className="flex items-center gap-2">
+						<label htmlFor="video-gen-audio" className="flex h-7 cursor-pointer items-center gap-2">
 							<Switch id="video-gen-audio" checked={!!options.audio} onCheckedChange={(v) => change({ audio: v })} data-video-field="audio" />
-							<label htmlFor="video-gen-audio" className="cursor-pointer">
-								{t("Sound")}
-							</label>
-						</span>
+							{t("Sound")}
+						</label>
 					)}
 					{model.keepSound && (
-						<span className="flex items-center gap-2">
+						<label htmlFor="video-gen-keep" className="flex h-7 cursor-pointer items-center gap-2">
 							<Switch id="video-gen-keep" checked={options.keepSound ?? true} onCheckedChange={(v) => change({ keepSound: v })} data-video-field="keep-sound" />
-							<label htmlFor="video-gen-keep" className="cursor-pointer">
-								{t("Keep the clip's sound")}
-							</label>
-						</span>
+							{t("Keep the clip's sound")}
+						</label>
 					)}
 				</div>
 			)}
 			{(model.seed || model.negative) && (
 				<>
-					<button type="button" className="text-muted-foreground hover:text-foreground -my-1 self-start rounded px-1 py-1 text-[11px]" onClick={() => setMore((v) => !v)} data-video-more>
+					<button type="button" className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center self-start rounded-md px-1.5 text-[11px]" onClick={() => setMore((v) => !v)} data-video-more>
 						{t(more ? "Fewer settings" : "More settings")}
 					</button>
 					{more && (
@@ -567,13 +490,33 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 						: t("{rate}/s × {s} s", { rate: perSecond(cost.rate), s: cost.seconds })}
 					{cost.extra > 0 ? ` + ${usd(cost.extra)}` : ""}
 				</span>
-				<span className="text-foreground font-medium">{`≈ ${usd(cost.total)}`}</span>
+				<span className="text-foreground font-medium">{t("from {price}", { price: usd(cost.total) })}</span>
 			</div>
-			{/* The results, in the same scroller as the form (see `results`); they bring their own side padding. */}
-			{results && <div className="-mx-3 mt-1">{results}</div>}
+			</>
+			)}
 			</div>
-			{/* The problem and Generate stay under the form: the button is always in reach. */}
+			}
+			foot={
+			// The problem and Generate stay under the form: the button is always in reach.
 			<div className="flex shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5" data-video-footer>
+			{run ? (
+				<>
+					{run.problem && (prompt.trim() || mode !== "text") && (
+						<p className="text-[11px] text-amber-500" data-video-problem>
+							{run.problem}
+						</p>
+					)}
+					{/* the batch (own card, §14.4): «Queue» beside Generate keeps the request without starting the card */}
+					<div className="flex items-center gap-1">
+					<Button className="h-auto min-h-9 flex-1 whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+						{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
+						{run.label}
+					</Button>
+					<QueueAction own={wsRow?.api === "own"} disabled={run.busy || !run.ready} onQueue={() => queueable.queue(run.generate)} />
+					</div>
+				</>
+			) : (
+				<>
 			{problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
 				<p className="text-[11px] text-amber-500" data-video-problem>
 					{t(problem.text, problem.vars)}
@@ -581,10 +524,16 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			)}
 			<Button className="h-auto min-h-9 whitespace-normal py-1.5 leading-tight" disabled={busy || !!problem} onClick={() => void generate()} data-point-generate>
 				{busy ? <Spinner className="mr-2 size-3.5" /> : null}
-				{t("Generate · ≈ {price}", { price: usd(cost.total) })}
+				{t("Generate · from {price}", { price: usd(cost.total) })}
 			</Button>
+				</>
+			)}
+			{/* the own card's machine line, under a form whose picked model runs there */}
+			{wsRow?.api === "own" && <MachineLine />}
+			<QueueLine onStart={onStart} />
 			<ActiveJobLine kind="video" />
 			</div>
-		</div>
+			}
+		/>
 	);
 }

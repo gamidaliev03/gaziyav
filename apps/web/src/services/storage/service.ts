@@ -188,6 +188,7 @@ class StorageService {
 			version: project.version,
 			timelineViewState: project.timelineViewState,
 			...(project.timelineModel && { timelineModel: project.timelineModel }),
+			...(project.boards && { boards: project.boards }),
 		};
 	}
 
@@ -318,6 +319,7 @@ class StorageService {
 			version: serializedProject.version,
 			timelineViewState: serializedProject.timelineViewState,
 			...(serializedProject.timelineModel && { timelineModel: serializedProject.timelineModel }),
+			...(serializedProject.boards && { boards: serializedProject.boards }),
 		};
 	}
 
@@ -560,6 +562,15 @@ class StorageService {
 	async loadMediaMetadata({ projectId, id }: { projectId: string; id: string }): Promise<MediaAssetData | null> {
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
 		return mediaMetadataAdapter.get(id).catch(() => null);
+	}
+
+	/** Media → Rename: the name in the project's media list; the file itself stays as it is. */
+	async renameMediaAsset({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<void> {
+		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+		const current = await mediaMetadataAdapter.get(id);
+		if (!current || current.name === name) return;
+		await mediaMetadataAdapter.set({ key: id, value: { ...current, name } });
+		this.copyToDisk(projectId);
 	}
 
 	/** Rewrites the AI-effect info of a stored asset; its file stays as it is. */

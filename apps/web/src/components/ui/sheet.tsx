@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import { Dialog as SheetPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { cn } from "@/utils/ui";
+import { CLOSE_BUTTON_CLASS } from "./dialog-anatomy";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 function Sheet({
@@ -30,7 +32,11 @@ const SheetTrigger = SheetPrimitive.Trigger;
 
 const SheetClose = SheetPrimitive.Close;
 
-const SheetPortal = SheetPrimitive.Portal;
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function SheetPortal(props: React.ComponentProps<typeof SheetPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <SheetPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 
 const SheetOverlay = React.forwardRef<
 	React.ElementRef<typeof SheetPrimitive.Overlay>,
@@ -38,7 +44,7 @@ const SheetOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<SheetPrimitive.Overlay
 		className={cn(
-			"data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-200 bg-black/50",
+			"data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-y-0 left-0 right-[var(--gz-chat-w,0px)] z-200 bg-black/50",
 			className,
 		)}
 		{...props}
@@ -52,12 +58,12 @@ const sheetVariants = cva(
 	{
 		variants: {
 			side: {
-				top: "inset-x-0 top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
+				top: "left-0 right-[var(--gz-chat-w,0px)] top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
 				bottom:
-					"inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+					"left-0 right-[var(--gz-chat-w,0px)] bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
 				left: "inset-y-0 left-0 h-full w-3/4 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-sm",
 				right:
-					"inset-y-0 right-0 h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
+					"inset-y-0 right-[var(--gz-chat-w,0px)] h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
 			},
 		},
 		defaultVariants: {
@@ -85,8 +91,9 @@ const SheetContent = React.forwardRef<
 			}}
 			{...props}
 		>
-			<SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 cursor-pointer rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
-				<HugeiconsIcon icon={Cancel01Icon} className="size-5" />
+			{/* the app's one close button (dialog-anatomy.ts): 28 px, centred on the title's 24 px line */}
+			<SheetPrimitive.Close data-dialog-close="" className={CLOSE_BUTTON_CLASS}>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
 				<span className="sr-only">Close</span>
 			</SheetPrimitive.Close>
 			{children}
@@ -100,8 +107,9 @@ const SheetHeader = ({
 	...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
 	<div
+		data-dialog-header=""
 		className={cn(
-			"flex flex-col space-y-2 text-center sm:text-left",
+			"flex flex-col gap-1 pr-10 text-left",
 			className,
 		)}
 		{...props}
@@ -114,8 +122,9 @@ const SheetFooter = ({
 	...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
 	<div
+		data-dialog-footer=""
 		className={cn(
-			"flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-4",
+			"flex flex-wrap items-center justify-end gap-2 [&>button]:h-8",
 			className,
 		)}
 		{...props}
@@ -129,7 +138,7 @@ const SheetTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<SheetPrimitive.Title
 		ref={ref}
-		className={cn("text-foreground text-[15px] font-semibold", className)}
+		className={cn("text-foreground text-[15px] leading-6 font-semibold", className)}
 		{...props}
 	/>
 ));

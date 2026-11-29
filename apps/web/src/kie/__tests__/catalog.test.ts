@@ -38,11 +38,12 @@ describe("kie.ai's catalog: Kling 3.0 Omni, the reference modes, Extend", () => 
 		expect(m("wan/2-7-r2v#reference").durations).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
 		expect(videoModelsFor("reference", { fal: false, kie: true }).map((x) => x.id)).toEqual(expect.arrayContaining(["kling-3.0-omni/reference-to-video#reference", "happyhorse-1-1/reference-to-video#reference", "wan/2-7-r2v#reference"]));
 	});
-	test("Extend exists on kie.ai only: PixVerse V6 takes the clip and goes on, priced for the new seconds", () => {
-		expect(videoModes({ fal: false, kie: true }).map((x) => x.id)).toEqual([...VIDEO_MODES.map((x) => x.id), "extend"]);
-		expect(videoModes({ fal: true, kie: false }).map((x) => x.id)).toEqual(VIDEO_MODES.map((x) => x.id));
+	test("Extend on kie.ai: PixVerse V6 takes the clip and goes on, priced for the new seconds (the tab shows with a WaveSpeed key too: its catalog has every mode)", () => {
+		expect(videoModes({ kie: true }).map((x) => x.id)).toEqual([...VIDEO_MODES.map((x) => x.id), "extend"]);
+		expect(videoModes({ wavespeed: true, kie: false }).map((x) => x.id)).toEqual([...VIDEO_MODES.map((x) => x.id), "extend"]);
 		expect(KIE_ONLY_MODES.map((x) => x.id)).toEqual(["extend"]);
-		expect(videoModelsFor("extend", { fal: true, kie: false })).toEqual([]);
+		// (kie.ai's written models are on offer with kie.ai's key; WaveSpeed's come from its own list, cloud/server.ts models())
+		expect(videoModelsFor("extend", { wavespeed: true, kie: false })).toEqual([]);
 		expect(isVideoMode("extend")).toBe(true);
 		expect(KIE_VIDEO_DEFAULTS.extend).toBe("pixverse-v6/extend#extend");
 		const x = m("pixverse-v6/extend#extend");

@@ -8,10 +8,10 @@ import { vpnWhy } from "@/net/proxy";
 const VENDORS: Array<[RegExp, string]> = [
 	// Provider web addresses first (details of raw errors), then the names.
 	// fal.ai is the one service the user set up (Settings shows it): its name stays, only its long links go.
-	[/https?:\/\/[\w.-]*fal\.(?:ai|run|media)\/[\w./?=&%-]*/gi, "fal.ai"],
-	[/(?:https?:\/\/)?[\w.-]*(?:deepseek|sync\.so|wavespeed|aliyun(?:cs)?|dashscope)\.[\w./?=&%-]*/gi, "the service"],
+	[/https?:\/\/[\w.-]*fal\.(?:ai|run|media)\/[\w./?=&%-]*/gi, "the AI service"],
+	[/(?:https?:\/\/)?[\w.-]*(?:deepseek|sync\.so|aliyun(?:cs)?|dashscope)\.[\w./?=&%-]*/gi, "the service"],
 	[/\bDeepSeek\b/gi, "Gaziyav AI"],
-	[/\b(?:Alibaba )?DashScope\b|\bsync\.so\b|\bWaveSpeed\b/gi, "lipsync service"],
+	[/\b(?:Alibaba )?DashScope\b|\bsync\.so\b/gi, "lipsync service"],
 	[/\bMuseTalk\b/gi, "on-device lipsync"],
 	[/\bQwen(?:[ -]?TTS)?\b/gi, "on-device voice"],
 	[/\bwhisper(?:[.-]cpp|-cli)?\b/gi, "speech engine"],

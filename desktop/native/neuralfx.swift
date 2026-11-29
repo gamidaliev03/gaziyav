@@ -6,10 +6,17 @@
 //   neuralfx matte   IN OUT [--mode transparent|color|blur] [--color RRGGBB] [--blur 30] [--feather 2] [--edge 0]
 //                           [--quality fast|balanced|accurate]
 //   neuralfx enhance IN OUT [--preset enhance|denoise] [--level 0.02] [--sharpness 0.4] [--strength 1]
-//   neuralfx upscale IN OUT [--scale 2|4] [--engine metalfx|lanczos]
+//   neuralfx upscale IN OUT [--scale 2|4|1.01…4] [--engine metalfx|lanczos]
+//                           [--preset enhance|denoise --level 0.02 --sharpness 0.4 --strength 1]
+//                           (with --preset: Picture quality's one pass — clean-up and detail, then the scale — one
+//                            decode, one encode; without it the plain upscale of before. 2 and 4 as before; any other
+//                            factor is exact, both sides even)
 //   neuralfx photo   IN OUT.png [--mode transparent|color|blur] [--color RRGGBB] [--blur 30] [--feather 2] [--edge 0]
 //                           (a photo's background: Vision's subject lift on macOS 14+ — people, pets, things —
 //                            else its person segmentation; a PNG with alpha at the photo's own size)
+//   neuralfx photo   IN OUT.png --mode quality [--blur FACTOR 1…4] [--feather CLEAN 0|1|2] [--edge DETAIL 0|1]
+//                           (Picture quality on a photo: the same clean-up, detail and scale as a clip; the keys are
+//                            the ones the server already passes for a photo — factor, clean-up level, detail on/off)
 //   common: [--start s] [--duration s] [--codec auto|h264|hevc|hevc-alpha|prores4444]
 //
 // OUT is a QuickTime movie. The source audio is copied unchanged; the picture keeps the frame times of the source.
@@ -66,6 +73,67 @@ if op == "caps" {
     emit(["metalfx": metalFXAvailable(), "segmentation": true, "hevcAlpha": hevcAlpha, "gpu": device?.name ?? "none"])
     exit(0)
 }
+/// Picture quality's clean-up and detail on one picture (Kadr's Denoise, then a gentle finish scaled by `strength`:
+/// 1 = default, 0 = denoise only, 2 = twice as much — luminance sharpening, lifted shadows, a touch of contrast and
+/// colour). Pure: the video path and the photo path call it with their own settings.
+func cleanChain(_ image: CIImage, level: Double, sharpness: Double, preset: String, strength: Double) -> CIImage {
+    let e = image.extent
+    var out = image
+    if level > 0 || sharpness > 0 {
+        out = out.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": level, "inputSharpness": sharpness])
+    }
+    if preset == "enhance" {
+        let k = strength
+        out = out.applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": 0.35 * k, "inputRadius": 1.5])
+        out = out.applyingFilter("CIHighlightShadowAdjust", parameters: ["inputShadowAmount": 0.18 * k, "inputHighlightAmount": 1 - 0.04 * k])
+        out = out.applyingFilter("CIColorControls", parameters: ["inputSaturation": 1 + 0.06 * k, "inputContrast": 1 + 0.05 * k, "inputBrightness": 0.005 * k])
+        out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12 * k])
+    }
+    return out.cropped(to: e)
+}
+
+/// Even pixel sides of `side × factor` (2 and 4 exact, as the plain upscale always made them).
+func scaledSide(_ side: Int, _ factor: Double) -> Int {
+    if factor == 2 || factor == 4 { return side * Int(factor) }
+    return max(2, Int((Double(side) * factor / 2).rounded()) * 2)
+}
+
+// MARK: - Photo quality (one image, no video pipeline)
+
+if op == "photo" && argv.count >= 4 && argv.dropFirst(4).joined(separator: " ").contains("--mode quality") {
+    var popts: [String: String] = [:]
+    var k = 4
+    while k + 1 < argv.count { popts[String(argv[k].dropFirst(2))] = argv[k + 1]; k += 2 }
+    let pnum = { (key: String, def: Double, range: ClosedRange<Double>) -> Double in min(max(Double(popts[key] ?? "") ?? def, range.lowerBound), range.upperBound) }
+    let inURL = URL(fileURLWithPath: argv[2]), outURL = URL(fileURLWithPath: argv[3])
+    guard var image = CIImage(contentsOf: inURL, options: [.applyOrientationProperty: true]) else { fail("can't read the photo") }
+    image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+    let w = Int(image.extent.width.rounded()), h = Int(image.extent.height.rounded())
+    guard w >= 16, h >= 16 else { fail("the picture is too small (\(w)×\(h))") }
+    let clean = Int(pnum("feather", 1, 0...2).rounded())
+    let level = [0, 0.02, 0.05][clean]
+    let detail = pnum("edge", 1, 0...1) >= 0.5
+    var factor = pnum("blur", 1, 1...4)
+    // a photo stays within 8192 px on its long side (a 4× of a 12 MP photo would be a 190 MP PNG)
+    factor = min(factor, max(1, 8192 / Double(max(w, h))))
+    var out = image
+    if level > 0 || detail {
+        out = cleanChain(out, level: level, sharpness: level > 0 ? 0.4 : 0, preset: detail ? "enhance" : "denoise", strength: 1)
+    }
+    var ow = w, oh = h
+    if factor > 1.005 {
+        ow = scaledSide(w, factor); oh = scaledSide(h, factor)
+        let sy = Double(oh) / Double(h), sx = Double(ow) / Double(w)
+        out = out.applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": sy, "inputAspectRatio": sx / sy])
+        out = out.cropped(to: CGRect(x: 0, y: 0, width: ow, height: oh))
+    }
+    let context = device.map { CIContext(mtlDevice: $0) } ?? CIContext()
+    guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { fail("no sRGB") }
+    do { try context.writePNGRepresentation(of: out, to: outURL, format: .RGBA8, colorSpace: srgb) } catch { fail("can't write the PNG: \(error.localizedDescription)") }
+    emit(["done": true, "width": ow, "height": oh, "engine": factor > 1.005 ? "lanczos+coreimage" : "coreimage"])
+    exit(0)
+}
+
 // MARK: - Photo background (one image, no video pipeline)
 
 if op == "photo" {
@@ -169,9 +237,13 @@ let uprightH = (orientation == .left || orientation == .right) ? inW : inH
 
 // MARK: - Settings per operation
 
-let scale = op == "upscale" ? (num("scale", 2, 1...4) >= 3 ? 4 : 2) : 1
-let outW = op == "upscale" ? inW * scale : uprightW
-let outH = op == "upscale" ? inH * scale : uprightH
+// 2 and 4 as before (an integer 3 was 4); any other factor (Picture quality's «To frame») is exact.
+let scaleAsked = op == "upscale" ? num("scale", 2, 1...4) : 1
+let factor: Double = scaleAsked.rounded() == scaleAsked ? (scaleAsked >= 3 ? 4 : 2) : scaleAsked
+let outW = op == "upscale" ? scaledSide(inW, factor) : uprightW
+let outH = op == "upscale" ? scaledSide(inH, factor) : uprightH
+// Picture quality's one pass: the clean-up (and detail) before the scale, in the same run.
+let cleanFirst = op == "upscale" && opts["preset"] != nil
 let mode = opts["mode"] ?? "transparent"
 let transparent = op == "matte" && mode == "transparent"
 let codecName: String = {
@@ -362,19 +434,16 @@ func between(_ a: CIImage?, _ b: CIImage?, _ t: Double) -> CIImage? {
 }
 
 func enhance(_ pb: CVPixelBuffer) -> CIImage {
+    // The old Enhance / Denoise always ran CINoiseReduction (even at level 0): kept so their results stay the same.
     let image = upright(pb)
     let e = image.extent
-    var out = image.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": level, "inputSharpness": sharpness])
-    if preset == "enhance" {
-        // Kadr's Denoise, then a gentle finish scaled by --strength (1 = default, 0 = denoise only, 2 = twice as much):
-        // luminance sharpening, lifted shadows, a touch of contrast and colour.
-        let k = strength
-        out = out.applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": 0.35 * k, "inputRadius": 1.5])
-        out = out.applyingFilter("CIHighlightShadowAdjust", parameters: ["inputShadowAmount": 0.18 * k, "inputHighlightAmount": 1 - 0.04 * k])
-        out = out.applyingFilter("CIColorControls", parameters: ["inputSaturation": 1 + 0.06 * k, "inputContrast": 1 + 0.05 * k, "inputBrightness": 0.005 * k])
-        out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12 * k])
-    }
-    return out.cropped(to: e)
+    let denoised = image.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": level, "inputSharpness": sharpness]).cropped(to: e)
+    return cleanChain(denoised, level: 0, sharpness: 0, preset: preset, strength: strength)
+}
+
+/// Picture quality's clean-up of one frame before it is scaled (the file's own orientation: the scale keeps it).
+func cleaned(_ pb: CVPixelBuffer) -> CIImage {
+    cleanChain(CIImage(cvPixelBuffer: pb), level: level, sharpness: sharpness, preset: preset, strength: strength)
 }
 
 // MetalFX: one scaler per pass (4× is two 2× passes when a single pass isn't supported).
@@ -401,11 +470,23 @@ if op == "upscale" && engine == "metalfx" {
     if metalFXAvailable(), queue != nil, textureCache != nil {
         if let one = makePass(inW, inH, outW, outH) {
             passes = [one]
-        } else if scale == 4, let a = makePass(inW, inH, inW * 2, inH * 2), let b = makePass(inW * 2, inH * 2, outW, outH) {
+        } else if factor == 4, let a = makePass(inW, inH, inW * 2, inH * 2), let b = makePass(inW * 2, inH * 2, outW, outH) {
             passes = [a, b]
         }
     }
     if passes.isEmpty { engine = "lanczos" }
+}
+if cleanFirst { engine += "+coreimage" }
+
+/// Picture quality: the cleaned frame, in a GPU buffer of the source's size the scaler reads (one, reused: each frame
+/// is finished before the next one starts).
+var cleanBuffer: CVPixelBuffer?
+if cleanFirst && engine.hasPrefix("metalfx") {
+    CVPixelBufferCreate(nil, inW, inH, kCVPixelFormatType_32BGRA, [
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+    ] as CFDictionary, &cleanBuffer)
+    if cleanBuffer == nil { fail("out of memory for the clean-up") }
 }
 
 func texture(_ pb: CVPixelBuffer) -> MTLTexture? {
@@ -418,8 +499,17 @@ func texture(_ pb: CVPixelBuffer) -> MTLTexture? {
 /// Renders one source frame into `dst` (a writer buffer of outW×outH).
 func process(_ pb: CVPixelBuffer, into dst: CVPixelBuffer, mask: CIImage? = nil) {
     switch op {
-    case "upscale" where engine == "metalfx":
-        guard let src = texture(pb), let dstTex = texture(dst), let cb = queue?.makeCommandBuffer() else { fail("GPU textures unavailable") }
+    case "upscale" where engine.hasPrefix("metalfx"):
+        var from = pb
+        if cleanFirst, let mid = cleanBuffer {
+            let tc = nowMs()
+            let dest = CIRenderDestination(pixelBuffer: mid)
+            dest.colorSpace = nil
+            do { try ci.startTask(toRender: cleaned(pb), to: dest).waitUntilCompleted() } catch { fail("the clean-up failed: \(error.localizedDescription)") }
+            stageMs["render"]! += nowMs() - tc
+            from = mid
+        }
+        guard let src = texture(from), let dstTex = texture(dst), let cb = queue?.makeCommandBuffer() else { fail("GPU textures unavailable") }
         let t0 = nowMs()
         var input = src
         for p in passes {
@@ -435,7 +525,9 @@ func process(_ pb: CVPixelBuffer, into dst: CVPixelBuffer, mask: CIImage? = nil)
         cb.waitUntilCompleted()
         stageMs["ai"]! += nowMs() - t0
     case "upscale":
-        let image = CIImage(cvPixelBuffer: pb).applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": Double(scale), "inputAspectRatio": 1.0])
+        let sy = Double(outH) / Double(inH), sx = Double(outW) / Double(inW)
+        let base = cleanFirst ? cleaned(pb) : CIImage(cvPixelBuffer: pb)
+        let image = base.applyingFilter("CILanczosScaleTransform", parameters: ["inputScale": sy, "inputAspectRatio": sx / sy])
         let t0 = nowMs()
         ci.render(image, to: dst, bounds: CGRect(x: 0, y: 0, width: outW, height: outH), colorSpace: nil)
         stageMs["render"]! += nowMs() - t0

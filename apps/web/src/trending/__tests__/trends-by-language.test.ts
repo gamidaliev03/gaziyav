@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { faceLooksFor } from "../looks";
 import { trendSampleUrl, trendVoicesFor, TREND_VOICES } from "../voices";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,11 +15,6 @@ describe("trends by language", () => {
 		expect(en.map((v) => v.id).slice(0, 2)).toEqual(["narrator", "ugc"]);
 		expect(en.find((v) => v.id === "trailer")?.label).toBe("Movie trailer");
 		expect(new Set(ru.map((v) => v.id))).toEqual(new Set(TREND_VOICES.map((v) => v.id)));
-	});
-
-	test("looks: Russian interface → statues first, English → Halloween first", () => {
-		expect(faceLooksFor("ru").map((l) => l.label)).toEqual(["Золотая статуя", "Мраморная статуя", "Вампир", "Зомби"]);
-		expect(faceLooksFor("en").map((l) => l.id)).toEqual(["zombie", "vampire", "marble", "gold"]);
 	});
 
 	test("every voice has its 2 s sample in Russian and in English", () => {

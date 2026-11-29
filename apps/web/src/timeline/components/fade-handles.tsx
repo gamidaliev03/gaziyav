@@ -4,7 +4,9 @@
 // its sound (params fadeIn / fadeOut: audio, and video with sound; the mix envelope plays and exports them) and its
 // picture (the In / Out animation «fade»: video and pictures). The faded part is shaded as a wedge. Previewed while
 // dragging, one ⌘Z for the step.
-import { useCallback, useRef, useState } from "react";
+// A dot shows only when the pointer comes near ITS edge of the clip (about 12 frames: the owner, 27.11 — it used to
+// show on a hover anywhere over the clip), and stays shown while a fade is set or dragged.
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEditor } from "@/editor/use-editor";
 import type { TimelineElement } from "@/timeline/types";
@@ -12,7 +14,8 @@ import { TICKS_PER_SECOND } from "@/wasm";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 
-import { fadeLimit, fadeOf, fadeParams, type FadeSide as Side } from "@/timeline/fades";
+import { fadeLimit, fadeNearPx, fadeNearSide, fadeOf, fadeParams, type FadeSide as Side } from "@/timeline/fades";
+import { ticksPerFrame } from "@/timeline/trim/core";
 
 const MAX_FADE_S = 10;
 const STEP_S = 0.05;
@@ -23,7 +26,42 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 	const surface = useRef<HTMLDivElement>(null);
 	const drag = useRef<{ side: Side; pointerId: number; startX: number; start: number; other: number; pps: number; changed: boolean } | null>(null);
 	const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
+	const [near, setNear] = useState<Side | null>(null);
 	const duration = element.duration / TICKS_PER_SECOND;
+	const durationRef = useRef(duration);
+	durationRef.current = duration;
+
+	/** The side whose edge the pointer is near now (null: over the middle, or off the clip). */
+	const sideAt = useCallback(
+		(clientX: number, clientY: number): Side | null => {
+			const rect = surface.current?.getBoundingClientRect();
+			const seconds = durationRef.current;
+			if (!rect || rect.width <= 0 || seconds <= 0) return null;
+			if (clientY < rect.top || clientY > rect.bottom || clientX < rect.left - 4 || clientX > rect.right + 4) return null;
+			const fps = editor.project.getActiveOrNull()?.settings.fps;
+			const frame = fps ? ticksPerFrame(fps) / TICKS_PER_SECOND : 1 / 30;
+			return fadeNearSide(clientX - rect.left, rect.width, fadeNearPx(rect.width / seconds, frame));
+		},
+		[editor],
+	);
+
+	// The clip itself reports the pointer (this layer lets it through): near an edge that side's dot comes out.
+	useEffect(() => {
+		const clip = surface.current?.closest<HTMLElement>("[data-timeline-element-id]");
+		if (!clip) return;
+		const onMove = (event: PointerEvent) => {
+			if (!drag.current) setNear(sideAt(event.clientX, event.clientY));
+		};
+		const onLeave = () => {
+			if (!drag.current) setNear(null);
+		};
+		clip.addEventListener("pointermove", onMove);
+		clip.addEventListener("pointerleave", onLeave);
+		return () => {
+			clip.removeEventListener("pointermove", onMove);
+			clip.removeEventListener("pointerleave", onLeave);
+		};
+	}, [sideAt]);
 	const fadeIn = fadeOf(element, "in");
 	const fadeOut = fadeOf(element, "out");
 	// a side may take all the clip the other side leaves (they never cross)
@@ -41,6 +79,7 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			if (!rect || duration <= 0) return;
 			editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
 			drag.current = { side, pointerId: event.pointerId, startX: event.clientX, start: side === "in" ? fadeIn : fadeOut, other: side === "in" ? fadeOut : fadeIn, pps: rect.width / duration, changed: false };
+			setNear(side);
 			event.currentTarget.setPointerCapture(event.pointerId);
 		},
 		[duration, editor, element.id, fadeIn, fadeOut, trackId],
@@ -71,10 +110,11 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			if (!d || d.pointerId !== event.pointerId) return;
 			drag.current = null;
 			setTip(null);
+			setNear(sideAt(event.clientX, event.clientY));
 			if (d.changed) editor.timeline.commitPreview();
 			else editor.timeline.discardPreview();
 		},
-		[editor],
+		[editor, sideAt],
 	);
 
 	const stop = (event: React.SyntheticEvent) => event.stopPropagation();
@@ -86,6 +126,7 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			aria-label={t(side === "in" ? "Fade in" : "Fade out")}
 			title={t(side === "in" ? "Fade in — drag right" : "Fade out — drag left")}
 			data-fade-handle={side}
+			data-fade-shown={seconds > 0 || near === side ? "" : undefined}
 			onPointerDown={begin(side)}
 			onPointerMove={move}
 			onPointerUp={end}
@@ -93,8 +134,8 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			onMouseDown={stop}
 			onClick={stop}
 			className={cn(
-				"pointer-events-auto absolute top-4 z-10 size-2.5 -translate-x-1/2 cursor-ew-resize rounded-full border border-black/40 bg-white shadow-sm transition-opacity",
-				seconds > 0 ? "opacity-90" : "opacity-0 group-hover/clip:opacity-90",
+				"pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white shadow-sm transition-opacity before:absolute before:-inset-0.5 before:content-['']",
+				seconds > 0 || near === side ? "opacity-90" : "opacity-0",
 			)}
 			// 16 px in from the corner at least: clear of the 12 px trim handle on the clip's edge (a trim started at the top
 			// corner set a fade instead — blind test 05.11). Below the 14 px name bar: on it the dot hid the clip's name.

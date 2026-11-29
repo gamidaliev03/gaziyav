@@ -18,6 +18,7 @@ import { mediaTime, type MediaTime } from "@/wasm";
 import { getElementsUnderPlayhead, listTracks } from "./timeline-edits";
 import { deleteKeyframesInScope } from "./keyframe-scope";
 import { resetTransform } from "@/components/editor/panels/properties/hooks/reset-params";
+import { getFocusedLane } from "@/timeline/keyframes/lanes-store";
 
 type Target = { trackId: string; element: TimelineElement };
 
@@ -63,8 +64,14 @@ function toggleKeyframesAtPlayhead(editor: EditorCore): void {
 		if (now < element.startTime || now > element.startTime + element.duration) continue;
 		const localTime = mediaTime({ ticks: now - element.startTime });
 		const animated = animatedPaths(element.animations);
-		// Nothing animated yet: the basic keyframe (CapCut), on the transform this clip has.
-		const paths = animated.length > 0 ? animated : BASIC_KEYFRAME_PATHS.filter((path) => resolveAnimationTarget({ element, path }));
+		// A keyframe lane of this clip in focus (last pressed): only its parameter (the parameter in focus).
+		const focus = getFocusedLane();
+		const focused = focus?.elementId === element.id && resolveAnimationTarget({ element, path: focus.propertyPath }) ? [focus.propertyPath] : null;
+		// Nothing animated yet: the basic keyframe (CapCut), on the transform this clip has — a sound clip's is its volume.
+		const basic = BASIC_KEYFRAME_PATHS.filter((path) => resolveAnimationTarget({ element, path }));
+		const paths =
+			focused ??
+			(animated.length > 0 ? animated : basic.length > 0 ? basic : (["volume"] as AnimationPath[]).filter((path) => resolveAnimationTarget({ element, path })));
 		for (const propertyPath of paths) {
 			animatedCount++;
 			const existing = getKeyframeAtTime({ animations: element.animations, propertyPath, time: localTime });

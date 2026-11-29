@@ -37,7 +37,7 @@ const ALL_CAPTIONS_NAV: NavItem[] = [
 		key: "templates",
 		label: "Templates",
 		collapsed: true,
-		select: "tpl-trending",
+		select: "tpl-punchy",
 		children: TEMPLATE_GROUPS.map((group) => ({ key: group.key, label: group.label })),
 	},
 	{ key: "lyrics", label: "Auto lyrics" },

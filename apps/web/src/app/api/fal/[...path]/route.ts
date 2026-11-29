@@ -2,9 +2,9 @@
 //   GET  /api/fal/status          → { key, hint, choices, models: [{…, live?}], spent }
 //   POST /api/fal/check           → { ok } | { ok: false, error } (asks fal whether it takes the key)
 //   POST /api/fal/model           { task, id } → the new status
-import { checkKey, chooseModel, falBalance, keyHint, keysNow, livePrices, modelChoices, spent } from "@/fal/server";
-import { ARGO_MODELS, chosenModel, FAL_MODELS, FAL_TASKS, type FalTask, KIE_MODELS, modelsFor } from "@/fal/models";
-import { argoHint, argoSpent, checkArgoKey } from "@/argo/server";
+import { checkKey, chooseModel, falBalance, globalChoices, keyHint, keysNow, livePrices, modelChoices, spent } from "@/fal/server";
+import { chosenModel, FAL_TASKS, type FalTask, KIE_MODELS, modelsFor } from "@/fal/models";
+import { WS_MODELS } from "@/wavespeed/catalog";
 import { checkKieKey, kieHint, kieSpent } from "@/kie/server";
 import { explain, StudioError } from "@/studio/server/errors";
 import { emptyNow } from "@/ai/empty";
@@ -32,11 +32,13 @@ async function status() {
 	return {
 		key: !!keyHint(),
 		hint: keyHint(),
+		// what runs now (the open project's picks over Settings'), and Settings' own (the Settings window shows these)
 		choices: chosen,
-		models: [...FAL_MODELS.map((m) => ({ ...m, live: live[m.id] ?? (m.i2v ? live[m.i2v] : undefined) })), ...KIE_MODELS, ...ARGO_MODELS],
+		appChoices: Object.fromEntries(FAL_TASKS.map((t) => [t.id, chosenModel(t.id, globalChoices(), keys).id])),
+		models: [...WS_MODELS.map((m) => ({ ...m, live: live[m.id] })), ...KIE_MODELS],
 		spent: spent(),
 		kie: { key: !!kieHint(), hint: kieHint(), spent: kieSpent() },
-		argo: { key: !!argoHint(), hint: argoHint(), spent: argoSpent() },
+		argo: { key: false, hint: null, spent: { total: 0, byTask: {} } },
 		// providers that refused a paid job for an empty balance in the last 15 min → when (ai/empty.ts)
 		empty: emptyNow(),
 	};
@@ -62,14 +64,13 @@ export async function POST(req: Request, ctx: Ctx) {
 	try {
 		if (head === "check") return json(await checkKey());
 		if (head === "kie-check") return json(await checkKieKey());
-		if (head === "argo-check") return json(await checkArgoKey());
 		if (head === "model") {
 			const b = (await req.json()) as { task?: string; id?: string };
 			const task = FAL_TASKS.find((t) => t.id === b.task)?.id as FalTask | undefined;
 			const id = String(b.id ?? "").trim();
 			if (!task || !id) throw new StudioError("Pick a model.");
 			if (task !== "llm" && !modelsFor(task).some((m) => m.id === id)) throw new StudioError("This model isn't offered for that.");
-			if (task === "llm" && !/^[\w.-]+\/[\w.:-]+$/.test(id)) throw new StudioError("An OpenRouter model id looks like google/gemini-2.5-flash.");
+			if (task === "llm" && !/^[\w.-]+\/[\w.:-]+$/.test(id)) throw new StudioError("A model id looks like deepseek/deepseek-v4-flash.");
 			chooseModel(task, id);
 			return json(await status());
 		}

@@ -1,23 +1,20 @@
-// Voice-over for the lipsync, the dub and Text to speech, on fal.ai (Qwen3-TTS by default, or MiniMax): the text in the
-// clip's own voice (cloned from the selected clip once, then reused), in one of «My voices» or in a ready voice. The result's word
+// Voice-over for the lipsync and the dub, on the picked voice model (WaveSpeed: Qwen3 TTS, MiniMax or ElevenLabs): the text
+// in a ready voice of that model, or in a voice the user added for its platform. Nothing is cloned here, and a voice that
+// is not of the model's platform is refused in words before the job starts (fal/voice.ts pickVoice). The result's word
 // timings come from the bundled Whisper (on this Mac).
-import fs from "node:fs";
 import path from "node:path";
 import { recognize } from "@/transcribe/server/whisper";
 import { provider } from "@/ai/provider";
-import { modelFor } from "@/fal/server";
-import { cloneVoice, speak, speaksLanguage, systemVoice } from "@/fal/voice";
+import { myVoiceFor, pickVoice, speak, speechLanguage, speechModel } from "@/fal/voice";
 import { StudioError } from "./errors";
-import { getFile, newFile, workDir } from "./files";
+import { newFile, workDir } from "./files";
 import { type Job, startJob } from "./jobs";
-import { probe, voiceSample } from "./media";
+import { probe } from "./media";
 import type { Segment } from "./pipeline";
 import { loadSettings } from "./settings";
 import { applyTrendVoice } from "./voice-fx";
 import { trendVoice } from "@/trending/voices";
-import { isServiceVoice } from "./providers/voices";
-import { freeSpeechTakesOver } from "./free-speech";
-import { keepClipVoice, myVoice } from "./my-voices";
+import { myVoice } from "./my-voices";
 import { speechText } from "./speech-text";
 import { findTool, reason, run } from "./tools";
 
@@ -34,84 +31,41 @@ export async function hearSpeech(file: string, dir: string, job: Job, stage: str
 	return recognize({ wav, outDir: dir, language: "auto", duration, signal, onProgress: (p) => job.progress(stage, p) });
 }
 
-/** A clip voice's name in «My voices»: the clip's file name without the extension. */
-function clipVoiceName(fileId: string): string {
-	try {
-		return getFile(fileId).name.replace(/\.[^.]+$/, "").replace(/[_\s]+/g, " ").trim().slice(0, 60) || "Clip voice";
-	} catch {
-		return "Clip voice";
-	}
-}
-
 /** The language speechText() expects («russian», «english»…) for an ISO code or the text itself. */
 const LANG_NAMES: Record<string, string> = { ru: "russian", en: "english", de: "german", fr: "french", es: "spanish", it: "italian", pt: "portuguese", ja: "japanese", ko: "korean", zh: "chinese" };
 
-export function startVoiceoverJob({ source, voiceId, text, language }: { source?: Segment; voiceId?: string; text: string; language?: string }) {
-	if (language && !speaksLanguage(language)) throw new StudioError("The voice can't speak this language. Pick another language.");
-	// One of «My voices» (its sample is kept for good), an older clip-sample voice (`local:<fileId>`), a trending look
-	// (a ready voice + its sound) or a ready voice.
-	const mine = myVoice(voiceId);
-	const reuse = !mine && voiceId?.startsWith("local:") ? voiceId.slice(6) : null;
+export function startVoiceoverJob({ source, voiceId, text, language, model: modelId }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string }) {
+	const model = speechModel(modelId);
+	const asked = speechLanguage(model, language);
+	// One of «My voices» (its sample is kept for good), a trending look (a ready voice + its sound) or a ready voice: of
+	// the model's own platform, else refused here in one sentence — nothing is sent and nothing is charged.
 	const trend = voiceId?.startsWith("trend:") ? trendVoice(voiceId.slice(6)) : null;
-	// (a service's voice, Settings → Services, speaks on its own key through speak())
-	const ready = !mine && !reuse ? (isServiceVoice(voiceId) ? (voiceId as string) : systemVoice(trend ? trend.speaker : voiceId)) : null;
-	if (!mine && !reuse && !ready && !source) throw new StudioError("Select the clip on the timeline to take the voice from");
+	const voice = pickVoice(voiceId, model, { mine: myVoice(voiceId), look: trend ? { speaker: trend.speaker, name: trend.name } : null });
+	const mine = voice.mine;
+	void source;
 	const settings = loadSettings();
 	return startJob(
 		"voiceover",
 		[
-			{ id: "sample", title: ready ? "Choosing the voice" : "Cloning the voice", timeout: 900 },
-			// (a cloned voice is fal's whichever API is on)
-			{ id: "speech", title: `Voicing on ${provider(ready ? modelFor("tts").api : "fal").label}`, timeout: 900 },
+			{ id: "sample", title: "Choosing the voice", timeout: 900 },
+			{ id: "speech", title: `Voicing on ${provider(model.api).label}`, timeout: 900 },
 			{ id: "words", title: "Timing the words", timeout: 600 },
 		],
 		async (job) => {
 			const work = workDir();
 			try {
-				// The voice: a ready one, or a clone of a sample (the clip's, or one of «My voices»).
-				const voice = await job.step("sample", async (signal) => {
-					if (ready) return { id: "", minimax: ready, cloned: false, refText: "" };
-					let sample: { id: string; path: string };
-					if (mine) sample = { id: "", path: mine.path };
-					else if (reuse) {
-						try {
-							sample = { id: reuse, path: getFile(reuse).path };
-						} catch {
-							throw new StudioError("This voice's sample is no longer on this Mac — add the voice again in My voices, or clone it from the clip.");
-						}
-					} else {
-						// Only the selected clip: in a podcast the next seconds are often the other speaker. A clip under
-						// 10 s is repeated up to MiniMax's minimum (fal/voice.ts).
-						const m4a = path.join(work.dir, "sample.m4a");
-						const own = source!.length ?? settings.sampleLength;
-						await voiceSample(getFile(source!.fileId).path, source!.start, Math.min(30, Math.max(3, own)), m4a, signal);
-						const slot = newFile("Voice sample.m4a");
-						fs.copyFileSync(m4a, slot.path);
-						sample = { id: slot.id, path: slot.path };
-					}
-					// What the sample says: the voice is cloned closer with it (My voices keep theirs; a clip's is heard here).
-					const refText = mine?.text ?? (await hearSpeech(sample.path, work.dir, job, "sample", signal).catch(() => null))?.words.map((w) => w.text).join(" ").trim() ?? "";
-					const cloned = await cloneVoice(sample.path, work.dir, { signal, onStatus: (t) => job.detail("sample", t), onProgress: (p) => job.progress("sample", p) }, refText).catch((error) => {
-						// no money / no key for the clone: the money-free voice speaks in the sample (speak, below)
-						if (signal.aborted || !freeSpeechTakesOver(error)) throw error;
-						return { voiceId: "", cost: 0 };
-					});
-					const { voiceId: minimax, cost } = cloned;
-					if (cost) job.charge(cost);
-					else job.detail("sample", "the voice was cloned before — no clone fee");
-					// A clip's voice joins «My voices» on its first clone (paid once, picked there afterwards)
-					const kept = !mine && !reuse && source ? keepClipVoice(sample.path, refText, clipVoiceName(source.fileId), (await probe(sample.path, signal)).duration) : null;
-					return { id: sample.id, minimax, cloned: true, refText, kept: kept?.id, samplePath: sample.path };
-				});
-				const lang = language ?? (/[а-яё]/i.test(text) ? "ru" : "en");
+				// What the model's voice field gets: a ready voice as its platform names it, or the added voice (made once by «Add voice»).
+				const sent = await job.step("sample", async (signal) => (mine ? myVoiceFor(mine, model, { signal }) : (voice.voice as string)));
+				// the language asked for (the dub), else Russian for Cyrillic words, else the model's own detection
+				const lang = asked ?? (/[а-яё]/i.test(text) ? "ru" : undefined);
 				// The text as a person says it (no emoji or link mumble; «3,5 млн» as words).
-				const say = speechText(text, LANG_NAMES[lang] ?? (lang === "ru" ? "russian" : "english"));
+				const say = speechText(text, LANG_NAMES[lang ?? "en"] ?? (lang === "ru" ? "russian" : "english"));
 				// A trending look is treated after the speech (voice-fx writes WAV): the speech goes to a work file first.
 				const out = newFile(trend ? "Voice.wav" : "Voice.m4a");
 				const spoken = trend ? path.join(work.dir, "speech.wav") : out.path;
 				await job.step("speech", async (signal) => {
 					const { cost, note } = await speak(
-						{ text: say, voiceId: voice.minimax, cloned: voice.cloned, referenceText: voice.refText, language: lang, style: trend?.style, speed: settings.speechSpeed, out: spoken, ...("samplePath" in voice && voice.samplePath ? { sample: { path: voice.samplePath, text: voice.refText } } : {}) },
+						{ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang, style: trend?.style, speed: settings.speechSpeed, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text } } : {}) },
 						{ signal, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
 					);
 					job.charge(cost);
@@ -130,8 +84,8 @@ export function startVoiceoverJob({ source, voiceId, text, language }: { source?
 					}),
 				);
 				const { duration } = await probe(out.path);
-				const id = trend ? `trend:${trend.id}` : mine || ready ? String(voiceId) : (voice.kept ?? `local:${voice.id}`);
-				return { voiceId: id, fileId: out.id, name: out.name, duration, words: timed?.words ?? [], text };
+				// the voice really used: what an older build saved came out as the model's first ready voice, and the draft learns it
+				return { voiceId: voice.id, fileId: out.id, name: out.name, duration, words: timed?.words ?? [], text, voice: voice.name, model: model.title };
 			} finally {
 				work.dispose();
 			}

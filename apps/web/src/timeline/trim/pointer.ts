@@ -14,6 +14,7 @@ import { getTrackHeight } from "@/timeline/components/track-layout";
 import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
 import { isOnFrame } from "@/timeline/frame-grid";
 import type { SnapPoint } from "@/timeline/snapping";
+import { rateStretchOn } from "@/timeline/retime/tool";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { clickSelect } from "@/timeline/hooks/element/use-element-selection";
@@ -159,6 +160,8 @@ export class TrimPointer {
 	// --- zones -----------------------------------------------------------------------------------------------------
 
 	private tool(): TrimTool | null {
+		// the Rate stretch tool (R) owns the edges while it is on: no ⌥ ripple, no slip under it (timeline/retime)
+		if (rateStretchOn()) return null;
 		const tool = useTimelineStore.getState().tool;
 		return tool === "trim" ? "trim" : tool === "select" ? "select" : null;
 	}
@@ -183,8 +186,8 @@ export class TrimPointer {
 		if (!row || !trackId || !tracks) return null;
 		const track = listTracks(tracks).find((t) => t.id === trackId);
 		if (!track || track.locked) return null;
-		// Controls of their own inside a clip: the fade dots, the keyframes, the volume line.
-		if (element.closest("[data-fade-handle],[data-keyframe-refs],.cursor-ns-resize,[data-track-locked]")) return null;
+		// Controls of their own inside a clip: the fade dots, the keyframes, the volume line, the retime bar's speed and handle.
+		if (element.closest("[data-fade-handle],[data-keyframe-refs],[data-kf-control],.cursor-ns-resize,[data-track-locked],[data-retime-control]")) return null;
 		const rowBox = row.getBoundingClientRect();
 		// Under an expanded clip lie its keyframe lanes: not the clip.
 		if (event.clientY < rowBox.top || event.clientY > rowBox.top + getTrackHeight({ type: track.type })) return null;

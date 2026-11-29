@@ -2,6 +2,7 @@
 // grading, so its colour effect is listed only when it carries a look (a filter), as that filter; the chroma key is
 // Video → Cutout's and stays out of the list.
 import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, colorEffect, isColorGroupNeutral } from "@/effects/definitions/studio/color";
+import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { LOOKS } from "@/effects/luts/looks";
 import type { Effect } from "@/effects/types";
 
@@ -22,7 +23,8 @@ export function lookName(params: Effect["params"]): string {
 export function clipEffectRows(effects: readonly Effect[]): ClipEffectRow[] {
 	const rows: ClipEffectRow[] = [];
 	for (const effect of effects) {
-		if (effect.type === CHROMA_KEY_EFFECT_TYPE) continue;
+		// (grade nodes belong to the grading window, colour/grade)
+		if (effect.type === CHROMA_KEY_EFFECT_TYPE || effect.type === GRADE_EFFECT_TYPE) continue;
 		if (effect.type === COLOR_EFFECT_TYPE) {
 			const look = typeof effect.params.look === "string" ? effect.params.look : "none";
 			if (look !== "none") rows.push({ kind: "filter", effect, name: lookName(effect.params) });

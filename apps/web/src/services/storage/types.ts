@@ -1,3 +1,4 @@
+import type { MediaProbe } from "@/media/probe";
 import type { MediaType } from "@/media/types";
 import type {
 	TProject,
@@ -59,6 +60,12 @@ export interface MediaAssetData {
 	 * `source` is listed BEFORE it is written: one a crash cut short is made again from the original at the next open.
 	 */
 	inPlace?: boolean;
+	/**
+	 * What the user's file really is (engine plan E5/E6: codec, bits, chroma, colour tags, HDR, timecode, sound tracks),
+	 * probed once at the import. Of an editing copy: the probe of the original behind it. Projects from before have none;
+	 * MediaManager.probeOf fills it in lazily.
+	 */
+	probe?: MediaProbe;
 }
 
 export interface ImportSource {

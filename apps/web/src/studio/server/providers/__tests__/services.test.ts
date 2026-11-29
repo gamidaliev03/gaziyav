@@ -12,7 +12,9 @@ test("every row has Gaziyav's own way first and OpenFilm's services after", asyn
 	expect(ROWS.length).toBe(11);
 	for (const r of ROWS) expect(optionsOf(r.id)[0].id).toBe("gaziyav");
 	expect(optionsOf("image-search").map((o) => o.id)).toContain("pexels:photos");
-	expect(optionsOf("tts").some((o) => o.provider === "elevenlabs")).toBe(true);
+	// the voice row is WaveSpeed's alone; no «(model above)» label is left
+	expect(optionsOf("tts").map((o) => o.en)).toEqual(["WaveSpeed"]);
+	expect(ROWS.flatMap((r) => optionsOf(r.id)).some((o) => /model above|модель — выше/.test(o.en + o.ru))).toBe(false);
 });
 
 test("no choice = Gaziyav's own way (1.0.58); a chosen service without its key falls back to it", async () => {
@@ -67,17 +69,14 @@ test("image search goes to the chosen service (Pexels) and only its answer's fil
 	}
 });
 
-test("the services' voices: the catalog's and the listed ones, ready only with their key", async () => {
-	const { setServiceKeysForTests } = await import("../services");
-	const { serviceVoices, isServiceVoice } = await import("../voices");
-	setServiceKeysForTests({ elevenlabs: "e".repeat(20) });
-	const all = await serviceVoices();
-	expect(all.length).toBeGreaterThanOrEqual(2219 + 50);
-	expect(all.filter((v) => v.service === "elevenlabs").every((v) => v.ready)).toBe(true);
-	expect(all.filter((v) => v.service === "cartesia").some((v) => v.ready)).toBe(false);
-	expect(isServiceVoice(all[0].id)).toBe(true);
-	expect(isServiceVoice("ryan")).toBe(false);
-	setServiceKeysForTests(null);
+test("no «service» voices: a voice belongs to a voice model, and what older builds saved is the model's first voice (27.11)", async () => {
+	const { isLegacyVoice, judgeVoice } = await import("@/wavespeed/voice-rules");
+	expect(isLegacyVoice("svc:elevenlabs:21m00Tcm4TlvDq8ikWAM")).toBe(true);
+	expect(isLegacyVoice("fal-el:Rachel")).toBe(true);
+	expect(isLegacyVoice("clone")).toBe(true);
+	expect(isLegacyVoice("ryan")).toBe(false);
+	const moved = judgeVoice("svc:elevenlabs:21m00Tcm4TlvDq8ikWAM", { id: "minimax/speech-2.6-turbo", title: "MiniMax Speech 2.6 Turbo" });
+	expect(moved.ok && moved.id).toBe("mm:Determined_Man");
 });
 
 test("a run lands its files and says a refused key in one plain line", async () => {
@@ -143,28 +142,33 @@ test("the Post sheet's writer carries its language to Claude, whatever the mater
 	setBrainForTests(null);
 });
 
-test("ElevenLabs voices through fal: the request fal's schema takes, the ready voices mapped, clones stay on Qwen", async () => {
-	const { falSpeechRequest, falReadyVoice } = await import("@/fal/speech");
-	const { chosenModel, cloneTts, isElevenVoice } = await import("@/fal/models");
-	const r = falSpeechRequest({ id: "fal-ai/elevenlabs/tts/multilingual-v2" }, { text: "Привет", voiceId: "Aria", language: "ru", speed: 1 });
-	expect(r.endpoint).toBe("fal-ai/elevenlabs/tts/multilingual-v2");
-	expect(r.input).toEqual({ text: "Привет", voice: "Aria", language_code: "ru", speed: 1 });
-	expect(falReadyVoice("ryan", false, true)).toBe("Roger");
-	expect(falReadyVoice("fal-el:Sarah", false, true)).toBe("Sarah");
-	expect(falReadyVoice("ryan", false, false)).toBe("Determined_Man");
+test("ElevenLabs speaks as WaveSpeed's own voice platform; fal and kie.ai make no voices (27.11)", async () => {
+	const { FAL_MODELS, KIE_MODELS, chosenModel, cloneTts, modelsFor } = await import("@/fal/models");
+	const { platformOf } = await import("@/wavespeed/voice-platforms");
+	expect([...FAL_MODELS, ...KIE_MODELS].some((m) => /eleven/i.test(m.id) || m.maker === "ElevenLabs" || m.task === "tts" || m.task === "clone")).toBe(false);
+	expect(modelsFor("tts").every((m) => m.api === "wavespeed" && !!platformOf(m.id))).toBe(true);
+	expect(platformOf("elevenlabs/eleven-v4-turbo")?.id).toBe("eleven");
+	// a pick saved for fal's ElevenLabs runs on the default; the clone follows the voice model's platform
 	const choices = { tts: "fal-ai/elevenlabs/tts/turbo-v2.5" };
-	expect(isElevenVoice(cloneTts(choices).id)).toBe(false);
-	expect(chosenModel("clone", choices).id).toBe("fal-ai/qwen-3-tts/clone-voice/1.7b");
+	expect(chosenModel("tts", choices).id).toBe("wavespeed-ai/qwen3-tts/text-to-speech");
+	expect(cloneTts(choices).id).toBe("wavespeed-ai/qwen3-tts/text-to-speech");
+	expect(chosenModel("clone", choices).id).toBe("wavespeed-ai/qwen3-tts/voice-clone");
+	expect(chosenModel("clone", { tts: "minimax/speech-2.8-hd" }).id).toBe("minimax/voice-clone");
+	expect(platformOf("elevenlabs/eleven-v4-turbo")?.clone).toBeNull();
 });
 
-test("every speech model's own voices and languages: MiniMax's system list by language, language_boost sent", async () => {
-	const { MINIMAX_VOICE_LIST, languagesOf, voicesOf, isMinimaxVoice } = await import("@/fal/model-voices");
+test("every speech model's own voices and languages come from its platform; the fal wire still names MiniMax's voice", async () => {
+	const { languagesOf, voicesOf } = await import("@/fal/model-voices");
 	const { falSpeechRequest, falReadyVoice } = await import("@/fal/speech");
-	expect(MINIMAX_VOICE_LIST.length).toBeGreaterThan(330);
-	expect(MINIMAX_VOICE_LIST.some((v) => v.lang === "vi")).toBe(true);
-	expect(languagesOf("fal-ai/minimax/speech-02-hd").some((l) => l.code === "vi")).toBe(true);
-	expect(voicesOf("fal-ai/minimax/speech-02-hd").length).toBe(MINIMAX_VOICE_LIST.length);
-	expect(isMinimaxVoice("mm:Vietnamese_kindhearted_girl")).toBe(true);
+	expect(voicesOf("minimax/speech-2.6-turbo").length).toBe(17);
+	expect(voicesOf("minimax/speech-2.8-hd").map((v) => v.id)).toEqual(voicesOf("minimax/speech-2.6-turbo").map((v) => v.id));
+	expect(languagesOf("minimax/speech-2.6-turbo").some((l) => l.code === "vi")).toBe(true);
+	expect(languagesOf("wavespeed-ai/qwen3-tts/text-to-speech").length).toBe(10);
+	expect(languagesOf("elevenlabs/eleven-v4")).toEqual([]);
+	// a model of no platform (fal's old ids) has neither voices nor languages
+	expect(voicesOf("fal-ai/minimax/speech-02-hd")).toEqual([]);
+	expect(languagesOf("fal-ai/minimax/speech-02-hd")).toEqual([]);
+	// the browser edition's wire: a MiniMax card id is its voice id, the language is its language_boost
 	expect(falReadyVoice("mm:Vietnamese_kindhearted_girl", false)).toBe("Vietnamese_kindhearted_girl");
 	const r = falSpeechRequest({ id: "fal-ai/minimax/speech-02-hd" }, { text: "xin chào", voiceId: "Vietnamese_kindhearted_girl", language: "vi" });
 	expect((r.input as { language_boost?: string }).language_boost).toBe("Vietnamese");

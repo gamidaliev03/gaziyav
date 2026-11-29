@@ -4,6 +4,7 @@ import { KeyframeIcon } from "@hugeicons/core-free-icons";
 import { formatShortcut } from "@/actions/keybinding";
 import { useKeybindingsStore } from "@/actions/keybindings-store";
 import { cn } from "@/utils/ui";
+import { useT } from "@/i18n";
 
 /** The key that keys every animated parameter at the playhead (⌥K by default), for the tooltip. */
 function useToggleKeyframeShortcut(): string | null {
@@ -35,6 +36,7 @@ export function KeyframeToggle({
 	const iconRef = useRef<HTMLSpanElement>(null);
 	const wasActive = useRef(isActive);
 	const shortcut = useToggleKeyframeShortcut();
+	const t = useT();
 
 	// Pop (1 → 1.2 → 1, 180 ms) when a key lands under the playhead — not on mount, not with reduced motion.
 	useEffect(() => {
@@ -47,7 +49,9 @@ export function KeyframeToggle({
 		);
 	}, [isActive]);
 
-	const tooltip = !isDisabled && shortcut ? `${title} (${shortcut})` : title;
+	// the title through the dictionary first: «Remove keyframe (⌥⇧K)» as a whole is no key, the DOM translator left it English
+	const said = t(title);
+	const tooltip = !isDisabled && shortcut ? `${said} (${shortcut})` : said;
 	return (
 		<button
 			type="button"

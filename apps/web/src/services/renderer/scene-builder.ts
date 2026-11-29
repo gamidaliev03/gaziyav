@@ -1,5 +1,6 @@
 import type { SceneTracks, TimelineTrack } from "@/timeline";
 import { effectiveGraphicDefinitionId } from "@/generators/document";
+import { withGradeView } from "@/colour/grade/secondaries/view";
 import { byTier } from "@/platform/hardware-client";
 import { getSourceTimeAtClipTime } from "@/retime";
 import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
@@ -153,7 +154,8 @@ function buildTrackNodes({
 				const lane = lanes.get(element.id);
 				if (lane && node instanceof VideoNode) node.params.decoderKey = `${node.params.mediaId}${lane}`;
 				attachMotion({ node, element, mediaMap, follow });
-				if (extension && (extension.before > 0 || extension.after > 0)) extendNode(node, extension);
+				// (an adjustment layer with grade nodes adds several nodes: each is extended)
+				if (extension && (extension.before > 0 || extension.after > 0)) for (const added of trackNodes.slice(before)) extendNode(added, extension);
 			}
 		}
 
@@ -255,6 +257,18 @@ function buildElementNode({
 						duration: element.duration,
 					}),
 				);
+				// the layer's grade nodes (colour/grade): one scene effect each, so each node reads the one before
+				for (const node of element.effects ?? []) {
+					if (!node.enabled) continue;
+					nodes.push(
+						new EffectLayerNode({
+							effectType: node.type,
+							effectParams: node.params,
+							timeOffset: element.startTime,
+							duration: element.duration,
+						}),
+					);
+				}
 				return;
 			}
 
@@ -470,12 +484,14 @@ function attachMotion({
 
 export function buildScene({
 	canvasSize,
-	tracks,
+	tracks: tracksIn,
 	mediaAssets,
 	duration,
 	background,
 	isPreview,
 }: BuildSceneParams) {
+	// the grading window's key view (Matte / Highlight) reaches the player only, never an export
+	const tracks = isPreview ? withGradeView(tracksIn) : tracksIn;
 	const rootNode = new RootNode({ duration });
 	const mediaMap = new Map(mediaAssets.map((m) => [m.id, m]));
 

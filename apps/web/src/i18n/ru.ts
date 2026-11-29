@@ -39,16 +39,34 @@ import { RU_CAPTIONS } from "./ru-captions";
 import { RU_FEEL } from "./ru-feel";
 import { RU_RENDER } from "./ru-render";
 import { RU_PRO2 } from "./ru-pro2";
-import { RU_LOOKS } from "./ru-looks";
-import { RU_LOOKS3 } from "./ru-looks3";
-import { RU_LOOKS4 } from "./ru-looks4";
 import { RU_GEN } from "./ru-gen";
 import { RU_MOBILE } from "./ru-mobile";
 import { RU_INSP } from "./ru-insp";
 import { RU_THEMES } from "./ru-themes";
-import { RU_LOOKS2 } from "./ru-looks2";
 import { RU_SERVICES, RU_SERVICES_PATTERNS } from "./ru-services";
 import { RU_SOURCES, RU_SOURCES_PATTERNS } from "./ru-sources";
+import { RU_1127_GEN, RU_1127_GEN_PATTERNS } from "./ru-1127-gen";
+import { RU_1127_VOICES, RU_1127_VOICES_PATTERNS } from "./ru-1127-voices";
+import { RU_1127_INSP, RU_1127_INSP_PATTERNS } from "./ru-1127-insp";
+import { RU_1127_THEMES, RU_1127_THEMES_PATTERNS } from "./ru-1127-themes";
+import { RU_1127_LAYOUT, RU_1127_LAYOUT_PATTERNS } from "./ru-1127-layout";
+import { RU_1127_SOUNDS, RU_1127_SOUNDS_PATTERNS } from "./ru-1127-sounds";
+import { RU_1127_TIMELINE, RU_1127_TIMELINE_PATTERNS } from "./ru-1127-timeline";
+import { RU_1127_KEYFRAMES, RU_1127_KEYFRAMES_PATTERNS } from "./ru-1127-keyframes";
+import { RU_1127_MEDIA, RU_1127_MEDIA_PATTERNS } from "./ru-1127-media";
+import { RU_1127_LIPSYNC, RU_1127_LIPSYNC_PATTERNS } from "./ru-1127-lipsync";
+import { RU_1127_QUALITY, RU_1127_QUALITY_PATTERNS } from "./ru-1127-quality";
+import { RU_1127_SETTINGS, RU_1127_SETTINGS_PATTERNS } from "./ru-1127-settings";
+import { RU_1127_PLACE, RU_1127_PLACE_PATTERNS } from "./ru-1127-place";
+import { RU_1127_EXTEND, RU_1127_EXTEND_PATTERNS } from "./ru-1127-extend";
+import { RU_1127_CANVAS, RU_1127_CANVAS_PATTERNS } from "./ru-1127-canvas";
+import { RU_1127_MIXER, RU_1127_MIXER_PATTERNS } from "./ru-1127-mixer";
+import { RU_1127_DISPLAYS, RU_1127_DISPLAYS_PATTERNS } from "./ru-1127-displays";
+import { RU_1127_GRADE, RU_1127_GRADE_PATTERNS } from "./ru-1127-grade";
+import { RU_1127_OWNGPU, RU_1127_OWNGPU_PATTERNS } from "./ru-1127-owngpu";
+import { RU_1127_ENGINE, RU_1127_ENGINE_PATTERNS } from "./ru-1127-engine";
+import { RU_1128_COMPLETE, RU_1128_COMPLETE_PATTERNS } from "./ru-1128-complete";
+import { RU_1127_SMM, RU_1127_SMM_PATTERNS } from "./ru-1127-smm";
 
 /** Strings with a number or a name in them: English pattern → Russian ($1, $2 … are the parts in brackets). */
 type Replace = string | ((match: string, ...groups: string[]) => string);
@@ -58,6 +76,28 @@ const both = (a: string, b: string, sep: string, all: string) => (RU[a] === unde
 /** Mask shapes by name («Split» is the split-screen mask, not the verb). */
 const maskRu = (name: string) => ({ None: "Нет", Split: "Разделение" })[name] ?? ru(name);
 export const RU_PATTERNS: Array<[RegExp, Replace]> = [
+	...(RU_1127_GEN_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_VOICES_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_INSP_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_THEMES_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_LAYOUT_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_SOUNDS_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_TIMELINE_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_KEYFRAMES_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_MEDIA_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_LIPSYNC_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_QUALITY_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_SETTINGS_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_PLACE_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_EXTEND_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_CANVAS_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_MIXER_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_DISPLAYS_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_GRADE_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_OWNGPU_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_ENGINE_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1128_COMPLETE_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_1127_SMM_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_SERVICES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_SOURCES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_GAZIYAV_PATTERNS as Array<[RegExp, Replace]>),
@@ -147,8 +187,6 @@ export const RU: Record<string, string> = {
 	...RU_FEEL,
 	...RU_RENDER,
 	...RU_PRO2,
-	...RU_LOOKS,
-	...RU_LOOKS3,
 	...RU_INSP,
 	...RU_THEMES,
 	...RU_VOICEAI,
@@ -458,34 +496,20 @@ export const RU: Record<string, string> = {
 	"AI effect": "ИИ-эффект",
 	"AI effects": "ИИ-эффекты",
 	"Apply to clip": "Применить к клипу",
-	"Diva": "Дива",
 	"Edge position": "Положение края",
 	"Edge softness": "Мягкость края",
 	"Effect": "Эффект",
-	"Elf": "Эльф",
 	"Face": "Лицо",
-	"Face swap": "Замена лица",
 	"Faces": "Лица",
-	"Gold statue": "Золотая статуя",
-	"Idol": "Идол",
 	"Keep in frame": "Держать в кадре",
 	"Make 9:16": "Сделать 9:16",
 	"Make vertical": "Сделать вертикальным",
-	"Marble statue": "Мраморная статуя",
 	"Noir": "Нуар",
 	"Object": "Объект",
-	"Rebel": "Бунтарь",
-	"Sage": "Мудрец",
 	"Subject": "Главный объект",
-	"Swap face": "Заменить лицо",
 	"Track": "Отследить",
 	"Tracker": "Трекер",
 	"Transparent": "Прозрачный",
-	"Trending looks · your own face": "Трендовые образы · ваше лицо",
-	"Vampire": "Вампир",
-	"Viking": "Викинг",
-	"Your photo": "Ваше фото",
-	"Zombie": "Зомби",
 	"A cinematic photo of…": "Кинематографичное фото…",
 	"ASMR whisper": "АСМР-шёпот",
 	"Bright storytime voice": "Яркий голос рассказчика",
@@ -546,7 +570,6 @@ export const RU: Record<string, string> = {
 	"Pictures": "Картинки",
 	"Results land in Media and drag onto the timeline. No downloads, no browser.": "Результаты попадают в «Медиа» и перетаскиваются на таймлайн. Без скачиваний и браузера.",
 	"Seedance 2, Gemini Omni Video and more — vertical 9:16 for Reels and TikTok.": "Seedance 2, Gemini Omni Video и другие — вертикальные 9:16 для Reels и TikTok.",
-	"Sign up or sign in on fal.ai, press Allow — and generate here.": "Зарегистрируйтесь или войдите на fal.ai, нажмите «Разрешить» — и генерируйте здесь.",
 	"Songs with Suno, voice-overs with ElevenLabs.": "Песни с Suno, озвучка с ElevenLabs.",
 	"Straight into your edit": "Сразу в монтаж",
 	"The best AI models in one account — no VPN, no extra subscriptions.": "Лучшие ИИ-модели в одном аккаунте — без VPN и лишних подписок.",
@@ -651,7 +674,7 @@ export const RU: Record<string, string> = {
 	"Image search key (Pexels)": "Ключ поиска картинок (Pexels)",
 	"Kling LipSync: $0.014 per 5 s": "Kling LipSync: $0,014 за 5 с",
 	"LatentSync: $0.20 per clip up to 40 s": "LatentSync: $0,20 за клип до 40 с",
-	"Lipsync key (fal.ai)": "Ключ липсинка (fal.ai)",
+	"Lipsync key": "Ключ липсинка",
 	"More photos in Media → Web. Optional and free.": "Больше фото в «Медиа» → «Сеть». Необязательно и бесплатно.",
 	"More services ·": "Другие сервисы ·",
 	"Not added": "Не добавлен",
@@ -670,8 +693,6 @@ export const RU: Record<string, string> = {
 	"voice clone and voice-over": "клон голоса и озвучка",
 	"this Mac": "этом Mac",
 	"Voice-over": "Озвучка",
-	": captions, voices, lipsync, face swap, pictures and music. Each downloads once, then works offline.": ": субтитры, голоса, липсинк, замена лица, картинки и музыка. Каждая модель скачивается один раз и потом работает без сети.",
-	"A new face on the person in a clip, made on this Mac": "Новое лицо у человека в клипе, на этом Mac",
 	"Captions from voice, Remove pauses, word timing for voice-overs": "Субтитры из голоса, удаление пауз, тайминг слов для озвучки",
 	"Choose…": "Выбрать…",
 	"Download": "Скачать",
@@ -1674,10 +1695,30 @@ export const RU: Record<string, string> = {
 	...RU_GAZIYAV,
 	...RU_MAP,
 	...RU_PANELS,
-	...RU_LOOKS2,
 	...RU_SERVICES,
+	...RU_1127_GEN,
+	...RU_1127_VOICES,
+	...RU_1127_INSP,
+	...RU_1127_THEMES,
+	...RU_1127_LAYOUT,
+	...RU_1127_SOUNDS,
+	...RU_1127_TIMELINE,
+	...RU_1127_KEYFRAMES,
+	...RU_1127_MEDIA,
+	...RU_1127_LIPSYNC,
+	...RU_1127_QUALITY,
+	...RU_1127_SETTINGS,
+	...RU_1127_PLACE,
+	...RU_1127_EXTEND,
+	...RU_1127_CANVAS,
+	...RU_1127_MIXER,
+	...RU_1127_DISPLAYS,
+	...RU_1127_GRADE,
+	...RU_1127_OWNGPU,
+	...RU_1127_ENGINE,
+	...RU_1128_COMPLETE,
+	...RU_1127_SMM,
 	...RU_SOURCES,
-	...RU_LOOKS4,
 	...RU_GEN,
 	...RU_MOBILE,
 };

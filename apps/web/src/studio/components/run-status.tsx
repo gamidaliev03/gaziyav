@@ -9,8 +9,8 @@ import { cn } from "@/utils/ui";
 import type { Run } from "@/studio/client/studio-store";
 import type { StageState } from "@/studio/server/jobs";
 import { formatNumber, formatSeconds } from "@/studio/shared/models";
-import { cents } from "@/studio/client/money";
-import { apiOf, falModel } from "@/fal/models";
+import { falModel, usd } from "@/fal/models";
+import { OwnStartOr } from "@/owngpu/components/start-ring";
 
 /** «6.0 s» (RU: «6,0 с»). */
 const sec = (s: number) => tr("{s} s", { s: formatNumber(s, 1) });
@@ -18,13 +18,14 @@ const sec = (s: number) => tr("{s} s", { s: formatNumber(s, 1) });
 // The server's stage titles, details, checks and errors come in English (studio/server, fal/): they are put into the
 // interface language here, at the edge, by key (ru-studio.ts) or by these patterns for the ones with numbers in them.
 const PATTERNS: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
-	[/^Lipsync on (.+?) · (.+)$/, (m) => tr("Lipsync on {api} · {model}", { api: m[1], model: m[2] })],
-	[/^Voicing on (.+)$/, (m) => tr("Voicing on {api}", { api: m[1] })],
+	// the provider is never named in the window: «Lipsync · LatentSync», «Voicing»
+	[/^Lipsync on (.+?) · (.+)$/, (m) => tr("Lipsync · {model}", { model: m[2] })],
+	[/^Voicing on (.+)$/, () => tr("Voicing")],
 	[/^cutting ([\d.]+) s$/, (m) => tr("cutting {s}", { s: sec(Number(m[1])) })],
 	[/^cutting the speech to ([\d.]+) s$/, (m) => tr("cutting the speech to {s}", { s: sec(Number(m[1])) })],
 	[/^fitting the speech to ([\d.]+) s$/, (m) => tr("fitting the speech to {s}", { s: sec(Number(m[1])) })],
 	[/^keeping all ([\d.]+) s of the clip$/, (m) => tr("keeping all {s} of the clip", { s: sec(Number(m[1])) })],
-	[/^waiting in the fal\.ai queue · (\d+) ahead$/, (m) => tr("in the fal.ai queue · {n} ahead", { n: m[1] })],
+	[/^waiting in the (?:\S+ )?queue · (\d+) ahead$/, (m) => tr("in the queue · {n} ahead", { n: m[1] })],
 	[/^Low-quality source \((\d+)p\) — the result will look blurry$/, (m) => tr("Low-quality source ({p}p) — the result will look blurry", { p: m[1] })],
 	[/^The result will be ≈ ([\d.]+) s \(speech length\)$/, (m) => tr("The result will be ≈ {s}", { s: sec(Number(m[1])) })],
 	[/^(.+) takes pieces up to (\d+) s — .*$/, (m) => tr("{model} takes pieces up to {n} s — pick another model", { model: m[1], n: m[2] })],
@@ -52,27 +53,27 @@ export function keyedError(key: string | undefined, vars: Record<string, string 
 	const n = (v: unknown) => Number(v) || 0;
 	switch (key) {
 		case "fal.timeout":
-			return tr("fal.ai didn't finish within {time}. The job was cancelled; press Retry.", { time: formatSeconds(n(vars.seconds)) });
+			return tr("The provider didn't finish within {time}. The job was cancelled.", { time: formatSeconds(n(vars.seconds)) });
 		case "fal.silent":
-			return tr("fal.ai stopped answering {time} ago. The job may still finish there: press Retry in a minute — it isn't charged twice.", { time: formatSeconds(n(vars.seconds)) });
+			return tr("The provider stopped answering {time} ago. The job may still finish; a retry is not charged twice.", { time: formatSeconds(n(vars.seconds)) });
 		case "fal.stopped":
-			return tr("fal.ai stopped the job. Press Retry.");
+			return tr("The provider stopped the job.");
 		case "fal.failed":
-			return tr("The provider answered with an error. Nothing was lost — press Retry.");
+			return tr("The provider answered with an error. Nothing was lost.");
 		case "stage.timeout":
-			return tr("The step didn't finish within {time}. Press Retry — it usually works the second time.", { time: formatSeconds(n(vars.seconds)) });
+			return tr("The step didn't finish within {time}. Nothing was lost.", { time: formatSeconds(n(vars.seconds)) });
 		case "lipsync.too_long":
 			return tr("{model} takes pieces up to {n} s — pick another model", { model: String(vars.model ?? ""), n: n(vars.max) });
 		case "lipsync.too_short":
 			return tr("{model} needs a piece of at least {n} s.", { model: String(vars.model ?? ""), n: n(vars.min) });
 		case "lipsync.no_video":
-			return tr("Lipsync produced no video. Press Retry.");
+			return tr("Lipsync produced no video.");
 		case "lipsync.no_video_track":
 			return tr("The chosen clip has no video — pick a video clip");
 		case "lipsync.sample_no_speech":
 			return tr("Nobody speaks in this sound — there is nothing to sample.");
 		case "lipsync.over_limit":
-			return tr("The lipsync costs {sum} — more than agreed. Nothing was sent; press the button again to see the price.", { sum: cents(n(vars.usd)) });
+			return tr("The lipsync costs {sum} — more than agreed. Nothing was sent.", { sum: usd(n(vars.usd)) });
 		case "cancelled":
 			return tr("Cancelled · nothing changed");
 		default:
@@ -88,7 +89,7 @@ export function stageText(run: Run, s: StageState): { title: string; detail: str
 		const n = plan.requests;
 		if (s.id === "prepare") return { title: tr("Preparing the video"), detail: tr("{n} pieces · {a} of {b} goes out", { n, a: sec(plan.secondsSent ?? 0), b: sec(plan.wholeSeconds || plan.secondsSent || 0) }) }; // a sample's plan has no whole (lip5)
 		if (s.id === "lipsync") {
-			const title = m ? tr("Lipsync on {api} · {model}", { api: apiOf(m) === "kie" ? "kie.ai" : "fal.ai", model: m.title }) : sayStudio(s.title);
+			const title = m ? tr("Lipsync · {model}", { model: m.title }) : sayStudio(s.title);
 			// one line for the clip, never a list: pieces ready of all (a single piece says fal's own state)
 			const detail = n > 1 ? tr("Pieces ready: {done} of {n}", { done: plan.done ?? 0, n }) : sayStudio((s.detail ?? "").replace(/^piece 1 of 1 · /, ""));
 			return { title, detail: s.status === "pending" ? "" : detail };
@@ -108,11 +109,11 @@ export function runError(run: Run): string {
 	if (/didn't finish within \d+ min/.test(line)) {
 		const stage = run.job?.stages.find((s) => s.id === "lipsync" || s.status === "failed");
 		const waited = stage?.startedAt ? ((stage.endedAt ?? run.job?.endedAt ?? Date.now()) - stage.startedAt) / 1000 : 0;
-		return waited > 0 ? tr("fal.ai didn't finish within {time}. The job was cancelled; press Retry.", { time: formatSeconds(waited) }) : tr("fal.ai didn't finish in time. The job was cancelled; press Retry.");
+		return waited > 0 ? tr("The provider didn't finish within {time}. The job was cancelled.", { time: formatSeconds(waited) }) : tr("The provider didn't finish in time. The job was cancelled.");
 	}
 	const said = sayStudio(line);
 	// a provider's own words (English) under one Russian sentence; the words themselves stay in «Details»
-	if (/[A-Za-z]{4,}/.test(said.replace(/fal\.ai|kie\.ai|LatentSync|Sync|Kling|VEED|Qwen3?|MiniMax/g, ""))) return tr("The provider answered with an error. Nothing was lost — press Retry.");
+	if (/[A-Za-z]{4,}/.test(said.replace(/fal\.ai|kie\.ai|LatentSync|Sync|Kling|VEED|Qwen3?|MiniMax/g, ""))) return tr("The provider answered with an error. Nothing was lost.");
 	return said;
 }
 
@@ -170,12 +171,18 @@ export function RunStatus({
 						<span className={cn("flex-1", s.status === "pending" && "text-muted-foreground")}>{said.title}</span>
 						{s.startedAt && (s.status === "running" || s.endedAt) && <Elapsed since={s.startedAt} until={s.endedAt} />}
 					</div>
-					{said.detail && s.status !== "pending" && <span className="text-muted-foreground pl-5.5 text-xs">{said.detail}</span>}
+					{/* the own card's start (§11): the ring and its calm line while the card is rented and its models load */}
+					{s.status === "running" ? (
+						<OwnStartOr stage={s.detail} kind={run.kind === "lipsync" ? "video" : "audio"} runKey={`${run.job?.id}|${s.id}`}>
+							{said.detail && <span className="text-muted-foreground pl-5.5 text-xs">{said.detail}</span>}
+						</OwnStartOr>
+					) : (
+						said.detail && s.status !== "pending" && <span className="text-muted-foreground pl-5.5 text-xs">{said.detail}</span>
+					)}
 					{s.status === "running" && s.progress != null && <Progress value={s.progress * 100} className="ml-5.5 h-1" />}
 				</div>
 				);
 			})}
-			{running && stages.length > 0 && <span className="text-muted-foreground text-xs">{t("You can keep editing — this runs in the background")}</span>}
 			{running && run.cancel && (
 				<Button variant="outline" size="sm" onClick={run.cancel}>
 					{t("Stop")}

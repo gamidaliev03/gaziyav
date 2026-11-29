@@ -1,9 +1,10 @@
 // Settings → Services → «Проверить»: one light call per service with its kept key (a model list, the account, a one-word
 // search) and its answer as one human line, in Russian and English. Nothing is generated and nothing is charged, but
 // Tavily's search, which counts one credit.
-import { checkKey as checkFal } from "@/fal/server";
+import { checkWavespeedKey } from "@/wavespeed/server";
 import { checkKieKey } from "@/kie/server";
-import { checkArgoKey } from "@/argo/server";
+import { CREDIT_USD } from "@/kie/catalog";
+import type { KeyState } from "@/settings/jobs";
 import { routed } from "../http";
 import { SERVICES } from "./registry";
 import { serviceKey } from "./services";
@@ -12,6 +13,10 @@ export interface Line {
 	ok: boolean;
 	ru: string;
 	en: string;
+	/** The row's word for it (Settings → Services → API keys). */
+	state?: KeyState;
+	/** The balance in dollars, where the service reports one (WaveSpeed; kie.ai's credits × their price). */
+	usd?: number;
 }
 
 const yes = (ru = "Работает: ключ принят.", en = "Works: the key is accepted."): Line => ({ ok: true, ru, en });
@@ -39,13 +44,34 @@ async function get(url: string, headers: Record<string, string> = {}, init: Requ
 	}
 }
 
-/** The check of one service. */
+/** The word a line stands for. */
+export function stateOf(line: Line): KeyState {
+	if (line.state) return line.state;
+	if (line === NO_KEY) return "nokey";
+	if (line === BROKE) return "empty";
+	if (line === OFFLINE) return "offline";
+	if (line.ok) return /занят/.test(line.ru) ? "busy" : "works";
+	return "refused";
+}
+
+/** The check of one service, with the row's word (and the balance, where the service reports one). */
 export async function checkService(id: string): Promise<Line> {
+	const line = await checkOne(id);
+	return { ...line, state: stateOf(line) };
+}
+
+async function checkOne(id: string): Promise<Line> {
 	if (!SERVICES.some((s) => s.id === id)) return no("Такого сервиса нет.", "There is no such service.");
-	if (id === "fal" || id === "kie" || id === "argo") {
-		const r = await (id === "fal" ? checkFal() : id === "kie" ? checkKieKey() : checkArgoKey()).catch(() => ({ ok: false as const, error: "" }));
-		if (r.ok) return yes();
-		return serviceKey(id) ? REFUSED : NO_KEY;
+	if (id === "wavespeed" || id === "kie") {
+		if (!serviceKey(id)) return NO_KEY;
+		if (id === "wavespeed") {
+			const r = await checkWavespeedKey().catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? "") }));
+			if (r.ok) return { ...yes(), usd: r.balance };
+			return /fetch failed|ENOTFOUND|ECONN|timed? ?out|reach/i.test(r.error) ? OFFLINE : REFUSED;
+		}
+		const r = await checkKieKey().catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? "") }));
+		if (r.ok) return { ...yes(), usd: r.credits * CREDIT_USD };
+		return /fetch failed|ENOTFOUND|ECONN|timed? ?out|reach/i.test(r.error) ? OFFLINE : REFUSED;
 	}
 	const key = serviceKey(id);
 	if (id === "keenable") {
@@ -83,6 +109,9 @@ export async function checkService(id: string): Promise<Line> {
 			return get(`https://pixabay.com/api/?${new URLSearchParams({ key, q: "sun", per_page: "3" })}`);
 		case "brave":
 			return get("https://api.search.brave.com/res/v1/web/search?q=test&count=1", { accept: "application/json", "x-subscription-token": key });
+		case "huggingface":
+			// the own card's gated models: the user's own read token (who it belongs to is all this reads)
+			return get("https://huggingface.co/api/whoami-v2", { authorization: `Bearer ${key}` });
 		case "tavily":
 			return get("https://api.tavily.com/search", { authorization: `Bearer ${key}`, "content-type": "application/json" }, { method: "POST", body: JSON.stringify({ query: "test", max_results: 1 }) });
 	}

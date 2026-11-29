@@ -52,6 +52,6 @@ export const RU_POLISH: Record<string, string> = {
 /** Strings with a provider's own words in them (polish, 11.11): the provider's text stays as it said it, in a Russian frame. */
 export const RU_POLISH_PATTERNS: Array<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
 	// fal/server.ts: a job fal.ai failed, with fal's own message («fal.ai: Stand-in failure…»)
-	[/^fal\.ai: (?![^\n]*[А-Яа-яЁё])([\s\S]+)$/, "fal.ai ответил: «$1»"],
+	[/^fal\.ai: (?![^\n]*[А-Яа-яЁё])([\s\S]+)$/, "ИИ-сервис ответил: «$1»"],
 	[/^kie\.ai: (?![^\n]*[А-Яа-яЁё])([\s\S]+)$/, "kie.ai ответил: «$1»"],
 ];

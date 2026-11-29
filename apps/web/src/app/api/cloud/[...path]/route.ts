@@ -1,8 +1,10 @@
-// AI image and AI video on fal.ai for the editor: models, prices, generations and their results.
-//   GET  /api/cloud/status            → { connected } (the fal key is set)
-//   GET  /api/cloud/models/<kind>     → the catalog's models (shapes, lengths, prices); video: ?mode=text|image|…[&model=<id>
-//                                       → also { resolved: { id, note? } | { error } }: the model that id means in that mode]
-//   POST /api/cloud/estimate          → { cost } (US dollars)
+// AI image and AI video for the editor (WaveSpeed's models and kie.ai's): models, prices, generations and their results.
+//   GET  /api/cloud/status            → { connected, balances: { wavespeed, kie } } (a key is set; what each has left)
+//   GET  /api/cloud/models/<kind>     → the models, cheapest first (WaveSpeed's with their own inputs in `fields`); video:
+//                                       ?mode=text|image|…[&model=<id> → also { resolved: { id, note? } | { error } }: the model
+//                                       that id means in that mode]; ?q=<words> narrows by name or id; ?refresh=1 reads
+//                                       WaveSpeed's list again first
+//   POST /api/cloud/estimate          → { cost, exact } (US dollars; exact: it is what will be charged, else a «from» price)
 //   POST /api/cloud/generate          → { jobId, cost, same? } (Claude's calls send once:true — the same request again is
 //                                       that job, running or done 30 min; again:true makes a new take)
 //   POST /api/cloud/cancel/<id>
@@ -14,6 +16,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { cancelGeneration, estimate, generate, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
+import { refreshWsCatalog } from "@/wavespeed/gen-catalog";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
 
@@ -47,7 +50,8 @@ export async function GET(req: Request, ctx: Ctx) {
 			case "models": {
 				const q = new URL(req.url).searchParams;
 				const mode = q.get("mode") ?? undefined;
-				const list = models(kindOf(id), mode);
+				if (q.get("refresh") === "1") await refreshWsCatalog(true);
+				const list = await models(kindOf(id), mode, q.get("q") ?? undefined, q.get("service") ?? undefined);
 				const named = q.get("model");
 				// the one resolver of generate and price_plan: the id for this mode, a sibling said, or a refusal listing the mode's ids
 				if (named && kindOf(id) === "video") return json({ ...list, resolved: resolveVideoModel(named, isVideoMode(mode) ? mode : "text") });
@@ -77,8 +81,16 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "cancel":
 				cancelGeneration(String(id ?? ""));
 				return json({ ok: true });
-			case "estimate":
-				return json({ cost: (await estimate((await req.json()) as GenerateInput)).cost });
+			case "estimate": {
+				// a price that can't be given yet (no words typed, no key, a request refused) is an answer, not a failed
+				// request: the windows ask while the person types, and each 400 was a red line in the console (walks f1)
+				const input = (await req.json()) as GenerateInput;
+				try {
+					return json(await estimate(input));
+				} catch (error) {
+					return json({ error: error instanceof StudioError ? error.message : explain(error), refused: true });
+				}
+			}
 			case "generate": {
 				// `allowed`: what the user agreed to spend on the agent's step (the Generate tab's own button sends none).
 				const { allowed, once, again, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean };

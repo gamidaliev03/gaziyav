@@ -18,6 +18,4 @@ export const RU_INSP: Record<string, string> = {
 	"Turn on": "Включить",
 	"Apply to selected clips": "Применить к выделенным клипам",
 	"Apply to all clips on the track": "Применить ко всем клипам дорожки",
-	// ⌘K: where a tool lives now
-	"Inspector · Tools": "Инспектор · Инструменты",
 };

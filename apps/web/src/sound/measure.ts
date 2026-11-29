@@ -11,8 +11,9 @@ import { createTimelineAudioBuffer } from "@/media/audio";
 import { playbackTracks } from "@/montage/compositions";
 import type { SceneTracks, TimelineElement } from "@/timeline";
 import { MeasureCancelled, type MeasureResult, type ProgrammeLoudness, measureProgramme } from "./dsp/offline";
-import { type MasterMix, isNoMaster, masterOf, sameMaster } from "./master";
-import { isTrackSilent, silencedBySolo } from "./solo";
+import { isEmptyMix, mixOf, mixStateKey } from "./console/model";
+import { type MasterMix, isPlainMaster, masterOf, sameMaster } from "./master";
+import { isTrackSilent, ownTrackOf, silencedBySolo } from "./solo";
 
 export { MeasureCancelled };
 
@@ -41,13 +42,22 @@ export const useTimelineLoudness = create<MeasureState>()(() => ({ result: null,
 
 const SOUND_PARAMS = /^(volume|pan|muted|fadeIn|fadeOut|duckUnderVoice|voiceRole|fx\..*)$/;
 
-/** Everything about these tracks that can be heard, as a short key (the master is not part of it). */
+/**
+ * Everything about these tracks that can be heard, as a short key. The master's fader and limiter are not part of it;
+ * the mixer is — every sounding track's strip, the buses they reach and the master's inserts (they are in the mix the
+ * master's last stage gets). Tracks that never met the mixer give the key they always gave.
+ */
 export function mixKey(tracks: SceneTracks): string {
 	const silenced = silencedBySolo(tracks);
 	const parts: unknown[] = [];
-	for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) {
+	const all = [...tracks.overlay, tracks.main, ...tracks.audio];
+	const byId = new Map(all.map((track) => [track.id, track]));
+	for (const track of all) {
 		if (track.type !== "audio" && track.type !== "video") continue;
 		if (isTrackSilent(track, silenced)) continue;
+		// which strip the track's clips play through, when that strip does anything (a clip moved onto it is then heard differently)
+		const owner = byId.get(ownTrackOf(track.id)) ?? track;
+		const strip = isEmptyMix(mixOf(owner)) ? null : owner.id;
 		for (const element of track.elements as TimelineElement[]) {
 			if (element.type !== "audio" && element.type !== "video") continue;
 			const params: Record<string, unknown> = {};
@@ -66,9 +76,12 @@ export function mixKey(tracks: SceneTracks): string {
 				params,
 				animations.volume ?? null,
 				animations.pan ?? null,
+				...(strip ? [strip] : []),
 			]);
 		}
 	}
+	const mixer = mixStateKey(tracks, (track) => isTrackSilent(track, silenced));
+	if (mixer) parts.push(["mixer", mixer]);
 	// FNV-1a over the text: short, and equal only for an equal mix (in practice)
 	const text = JSON.stringify(parts);
 	let a = 0x811c9dc5;
@@ -160,7 +173,7 @@ export function measureTimeline(editor: EditorCore, { force = false }: { force?:
 				return null;
 			}
 			const channels = Array.from({ length: mix.buffer.numberOfChannels }, (_, c) => mix.buffer.getChannelData(c));
-			const withMaster = !isNoMaster(master);
+			const withMaster = !isPlainMaster(master);
 			set({ progress: 0.5, stage: "Measuring the loudness" });
 			const dry = await measureProgramme({ channels, sampleRate: mix.buffer.sampleRate, signal: controller.signal, onProgress: (share) => set({ progress: 0.5 + share * (withMaster ? 0.25 : 0.5) }) });
 			const out = withMaster

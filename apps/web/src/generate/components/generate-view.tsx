@@ -1,18 +1,20 @@
 "use client";
 
-// Left panel → Audio → Voice (and AI → Voice-over): the voice-over generator on this Mac (pictures, video and music
-// come through fal.ai). One screen, top to bottom, in the order a person works: what to say → how → WHO says it →
+// Left panel → Audio → Voice (and AI → Voice-over): the voice-over generator, on the picked voice model. One screen, top
+// to bottom, in the order a person works: what to say → how → WHO says it (a voice of that model, or one added for it) →
 // Create. The chosen voice has a place of its own above the grid and a tick on its card, so «picked» is never a guess;
-// Create stays pinned to the bottom of the panel wherever the list has scrolled. A voice-over goes onto the timeline at
-// the playhead as soon as it is ready; other takes stay under the form until taken.
-import { useEffect, useMemo, useRef } from "react";
+// Create stays pinned to the bottom of the panel wherever the list has scrolled. A take goes into Media and waits on its
+// card under the form (▶, «Add to timeline»); it never goes onto the timeline by itself.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { AiMagicIcon, Cancel01Icon, VoiceIcon } from "@hugeicons/core-free-icons";
-import { estimate, falChoice, isCloneVoice, openFalSettings, useApiKey, useApiOf, useFal, useFalTts, useKeys } from "@/fal/client";
+import { AiMagicIcon, Cancel01Icon } from "@hugeicons/core-free-icons";
+import { openFalSettings, unitPrice, useApiKey, useChoice, useFal } from "@/fal/client";
 import { VoiceModelSelect } from "@/fal/components/voice-model-select";
-import { followVoiceModel, useLibraryCards, useVoiceFitsModel, voiceLanguage } from "../service-voices";
+import { useCanAddVoice, useLibraryCards, useVoiceFitsModel, useVoicePlatform } from "../service-voices";
 import { VoiceLanguage } from "./voice-language";
-import { apiOf, price, usd } from "@/fal/models";
+import { usd } from "@/fal/models";
+import { speechUsd } from "@/wavespeed/voice-platforms";
+import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
 import { useEditor } from "@/editor/use-editor";
 import { currentClip } from "@/studio/client/editor-bridge";
 import { resolveKey, useStudioStore } from "@/studio/client/studio-store";
@@ -20,34 +22,39 @@ import { ScriptButton } from "@/studio/components/script-button";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cancelGenerate, discardResult, generate, type GeneratorKind, resultUrl, takeResult, useDraft, useGenerateStore } from "../run";
-import { SourceResult } from "@/media/source-result";
-import { useT } from "@/i18n";
-import { cn } from "@/utils/ui";
-import { AddYourVoice, removeSavedVoice, useSavedVoices } from "./my-voices";
-import { myCards, needsKey, useVoiceLang, VoicePicker } from "./voice-picker";
-import { VOICES } from "../voices";
+import { toast } from "sonner";
+import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
+import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
+import { GenCard, GenList } from "./gen-card";
+import { ToolLayout } from "./tool-layout";
+import { useLang, useT } from "@/i18n";
+import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
+import { isOwnId } from "@/owngpu/catalog";
+import { OwnStartRing, useOwnStart } from "@/owngpu/components/start-ring";
+import { myCards, useVoiceLang, VoicePicker } from "./voice-picker";
 
 export { VOICES } from "../voices";
 
-function RunButton(props: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; needsFal?: boolean; ownKey?: boolean }) {
+function RunButton(props: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string }) {
 	return <RunOrProgress {...props} />;
 }
 
-function RunOrProgress({ kind, disabled, onRun, label, needsFal = false, ownKey = false }: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; needsFal?: boolean; ownKey?: boolean }) {
+function RunOrProgress({ kind, disabled, onRun, label }: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string }) {
 	const t = useT();
 	const running = useGenerateStore((s) => s.running[kind]);
-	// No key for the voice model yet (or a cloned voice without a fal key): the button stays, off; the panel says where the key goes.
-	// (a service's voice, Settings → Services, speaks on its own key: never off for a missing fal key)
-	const noKey = useApiKey("tts") === false;
-	const unsupported = !ownKey && (noKey || needsFal);
+	// No key for the voice model yet: the button stays, off; the panel says where the key goes.
+	const unsupported = useApiKey("tts") === false;
+	// the own card's start (§11): the same ring and calm line as a job card, while the card is rented and its models load
+	const ownStart = useOwnStart(running?.stage, { own: isOwnId(useChoice("tts")?.id), runKey: running?.jobId });
 	if (running) {
 		return (
 			<div className="flex flex-col gap-1.5" data-generate-running={kind}>
+				{ownStart && <OwnStartRing ring={ownStart.ring} kind="audio" />}
 				<div className="bg-muted relative h-9 overflow-hidden rounded-lg">
 					<div className="bg-primary/25 absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${Math.round(running.progress * 100)}%` }} />
 					<div className="relative flex h-full items-center justify-between px-3 text-xs">
-						<span className="truncate">{running.stage}</span>
-						<button type="button" aria-label={t("Cancel")} className="text-muted-foreground hover:text-foreground" onClick={() => cancelGenerate(kind)}>
+						<span className="truncate">{ownStart ? t(ownStart.line) : running.stage}</span>
+						<button type="button" aria-label={t("Cancel")} title={t("Cancel")} className="text-muted-foreground hover:text-foreground hover:bg-accent -mr-2 grid size-7 shrink-0 place-items-center rounded-md" onClick={() => cancelGenerate(kind)}>
 							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 						</button>
 					</div>
@@ -63,11 +70,14 @@ function RunOrProgress({ kind, disabled, onRun, label, needsFal = false, ownKey 
 	);
 }
 
-/** The generator's results, newest first, until taken (+ → Media; drag / double-click → timeline) or discarded. */
+/** The generator's takes, newest first (already in Media): one card each (gen-card.tsx) — ▶ and the wave, «Add to
+ * timeline», Show in Media, ⋯ (Another take, Download, Remove); a drag or a double-click places one too. */
 function LastResult({ kind }: { kind: GeneratorKind }) {
 	const all = useGenerateStore((s) => s.results);
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
 	const results = useMemo(() => all.filter((r) => r.kind === kind && r.projectId === projectId), [all, kind, projectId]);
+	const editor = useEditor();
+	const busy = !!useGenerateStore((s) => s.running[kind]);
 	// A new take comes into view (it lands under the form, often below the panel's edge).
 	const box = useRef<HTMLDivElement>(null);
 	const newest = results[0]?.id;
@@ -75,21 +85,47 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 		if (newest) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	}, [newest]);
 	if (!results.length) return null;
+	const failed = (e: unknown) => toast.error((e as Error).message);
 	return (
-		<div ref={box} className="grid grid-cols-2 gap-2" data-generate-results={kind}>
-			{results.map((r) => (
-				<SourceResult key={r.id} id={r.id} name={r.name} kind="audio" url={resultUrl(r)} take={() => takeResult(r)} onDiscard={() => discardResult(r.id)} />
-			))}
+		<div ref={box}>
+			<GenList kind="audio" attrs={{ "data-generate-results": kind }}>
+				{results.map((r) => {
+					const take = () => takeResult(r);
+					return (
+						<GenCard
+							key={r.id}
+							kind="audio"
+							state="done"
+							name={r.name}
+							meta={r.meta}
+							url={resultUrl(r)}
+							attrs={{ "data-source-result": r.id }}
+							playAttrs={{ "data-source-play": "" }}
+							addAttrs={{ "data-source-to-timeline": "" }}
+							onAdd={() => void take().then((asset) => insertSourceRange({ editor, asset }), failed)}
+							onReveal={() => void take().then((asset) => useAssetsPanelStore.getState().requestRevealMedia(asset.id), failed)}
+							onAnother={r.body && !busy ? () => void generate(kind, r.body ?? {}, { meta: r.meta }) : undefined}
+							download={{ url: resultUrl(r), name: r.name }}
+							onRemove={() => discardResult(r.id)}
+							dragData={{ id: r.id, type: "source-file", name: r.name, mediaType: "audio", dur: 0, take }}
+						/>
+					);
+				})}
+			</GenList>
 		</div>
 	);
 }
 
 /** Text to speech: what to say, how it sounds, who says it, then Create. */
-function VoiceForm({ projectId, cloneNeedsFal }: { projectId: string; cloneNeedsFal: boolean }) {
+function VoiceForm({ projectId }: { projectId: string }) {
 	const t = useT();
-	// the price on «Create» follows the voice model picked above
-	useFal((s) => s.status?.choices.tts);
-	const [speaker, setSpeaker] = useDraft("voice.speaker", "ryan");
+	// the voices, the languages and the price on «Create» follow the voice model picked above
+	const tts = useChoice("tts");
+	useFal((s) => s.status?.models);
+	const platform = useVoicePlatform();
+	const canAdd = useCanAddVoice();
+	// "" = not chosen yet: the picked model's first ready voice (useVoiceFitsModel)
+	const [speaker, setSpeaker] = useDraft("voice.speaker", "");
 	const [text, setText] = useDraft("voice.text", "");
 	// The script written with Gaziyav AI (here, or in the Lipsync window) is what the voice says: it lands in this box as
 	// soon as it is written (check-flow, 06.11: it stayed in the Lipsync box and had to be copied by hand).
@@ -100,146 +136,121 @@ function VoiceForm({ projectId, cloneNeedsFal }: { projectId: string; cloneNeeds
 		const first = lastScript.current === null;
 		if (script === lastScript.current) return;
 		lastScript.current = script;
-		if (script.trim() && (!first || !text.trim())) setText(script);
+		// only a script written while the tool is open moves in (on opening, the box keeps its own words: the Lipsync
+		// words of a reopened project are not the Voice-over's — the checker, 28.11, P1)
+		if (script.trim() && !first) setText(script);
 	}, [script]);
 	const clipLen = useEditor((e) => currentClip(e)?.length ?? 0);
 	const clipName = useEditor((e) => currentClip(e)?.asset.name ?? "");
-	// A cloned voice (the clip's own, My voices) speaks on fal's speech model whatever voice model is picked: kie.ai has no
-	// clones. The button, the price and the hint say so (check-ai D1, 06.11: the button showed ElevenLabs' price, fal's Qwen ran).
-	const cloned = isCloneVoice(speaker);
-	const picked = falChoice("tts");
-	const falTts = useFalTts();
-	const tts = cloned ? falTts : picked;
 	const [style, setStyle] = useDraft("voice.style", "");
 	// A trending voice (a ready voice + its sound) or "" for a plain ready voice / one of My voices.
 	const [trend, setTrend] = useDraft("voice.trend", "");
-	// the language beside the voice: «auto» = the text's; a voice of a language sets it
+	// the language beside the voice: «auto» = the text's
 	const [voiceLang, setVoiceLang] = useDraft("voice.language", "auto");
 	const lang = useVoiceLang(text);
 	const saved = useSavedVoices();
-	const addRef = useRef<HTMLInputElement>(null);
+	const [adding, setAdding] = useState(false);
 	const library = useLibraryCards(lang.ui, lang.sample);
 	const cards = useMemo(() => [...myCards(saved), ...library], [saved, library]);
-	// the voice follows the model: a voice of fal's ElevenLabs list goes back to the default under another model
-	useVoiceFitsModel(speaker, setSpeaker);
-	// A service's voice picked earlier (1.0.59–1.0.62 listed them under every model) while «Озвучка» is not on its
-	// service: Gaziyav's default voice, as 1.0.58 had it — never a key question for a voice he can't see.
-	// (a voice still listed stays picked; one whose service has no key says so under the list and Create waits)
-	const speakerNow = speaker.startsWith("svc:") && library.length > 0 && !library.some((c) => c.id === speaker) ? "ryan" : speaker;
-	const waitsForKey = !trend && !!needsKey(library.find((c) => c.id === speakerNow));
-	// A service's voice is billed by its service to its own key: no fal price on the button.
-	const ownKey = speakerNow.startsWith("svc:") && !trend;
 	const pick = (id: string) => {
 		if (id.startsWith("trend:")) setTrend(id.slice(6));
 		else {
-			followVoiceModel(id);
-			const own = voiceLanguage(id);
-			if (own) setVoiceLang(own);
 			setSpeaker(id);
 			setTrend("");
 		}
 	};
-	const value = trend ? `trend:${trend}` : speakerNow;
-	const label = text.trim() && !ownKey
-		? `${t("Create")} · ${estimate(tts, text.trim().length)}${cloned ? ` ${t("(+ a one-time clone {p})", { p: usd(price(falChoice("clone"), 30)) })}` : ""}`
-		: t("Create");
+	// The voice follows the voice model: one that belongs to its platform stays; any other (another platform's, a look where
+	// the platform has none, what an older build saved) is the model's first ready voice.
+	const value = useVoiceFitsModel(trend ? `trend:${trend}` : speaker, pick);
+	const mine = value.startsWith("local:");
+	// The style goes where the model takes one: Qwen's free words for a ready voice (an added voice speaks as its sample does).
+	const styled = platform?.id === "qwen" && !value.startsWith("trend:") && !mine;
 	const words = text.trim().length;
+	// The list price of what is spoken (at most WS_SPEECH_MAX_CHARS; numbers are read out as words, so «from»).
+	// the own card speaks in time, never in money (the own-card rule): no price on its button or its takes
+	const own = isOwnId(tts?.id);
+	const label = words && !own ? t("Create · from {price}", { price: usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) }) : t("Create");
+	const voiceName = cards.find((c) => c.id === value)?.name ?? "";
+	const run = () =>
+		// (ui: the take's file name says its language in the interface's own words: «Русский», not «Russian» — wish-check R3)
+		void generate("voice", value.startsWith("trend:") ? { text, trend: value.slice(6), lang: voiceLang, ui: useLang.getState().lang } : { text, speaker: value, style: styled ? style : "", lang: voiceLang, ui: useLang.getState().lang }, {
+			meta: [tts?.title ?? "", voiceName, words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : ""].filter(Boolean),
+		});
 	return (
 		// One column, top to bottom, the way a person works: the words (as tall as the panel gives), how they sound, who
-		// says them, then Create — which never leaves the foot of the panel. The takes and «Your voice»'s file form sit
-		// under the voice field, so nothing important goes under the fold at 1024×640.
-		<div className="flex h-full min-h-0 flex-col" data-voice-form>
-			<div className="scrollbar-hidden flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-2 pt-1 pb-1.5">
-				{/* 1. the words: the biggest thing in the panel, because that is what a voice-over is made of */}
-				<div className="relative flex min-h-12 flex-1 flex-col">
-					<Textarea
-						value={text}
-						onChange={(e) => setText(e.target.value)}
-						placeholder={t("What should the voice say?")}
-						className="min-h-12 flex-1 resize-none pb-4 text-sm"
-						data-generate-prompt="voice"
-					/>
-					<span className="text-muted-foreground pointer-events-none absolute right-2 bottom-1 text-[10px] tabular-nums" data-voice-words>
-						{words ? t("{n} characters", { n: words }) : ""}
-					</span>
-				</div>
-				{/* 2. how it sounds */}
-				<div className="flex shrink-0 items-center gap-1.5">
-					{!trend && !cloned && (
-						<input
-							value={style}
-							onChange={(e) => setStyle(e.target.value)}
-							placeholder={t("Style (optional): excited, calm, whisper…")}
-							className="border-input placeholder:text-muted-foreground h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2.5 text-xs outline-none focus:border-primary"
-							data-voice-style
-						/>
-					)}
-					{projectId && <ScriptButton className="h-8" projectId={projectId} seconds={clipLen || 15} context={clipName || "voice-over"} />}
-				</div>
-				{cloned && !cloneNeedsFal && apiOf(picked) !== "fal" && (
-					<p className="text-muted-foreground shrink-0 text-[11px] leading-snug" data-generate-clone-note>
-						{t("A cloned voice speaks on fal.ai with {model} ({price}/1k): kie.ai has no voice clones.", { model: tts.title, price: usd(price(tts, 1000)) })}
-					</p>
-				)}
-				{/* 3. who says it: one field with the editor's own list (as the Lipsync panel), ▶ for its sample, × to remove */}
-				<div className="shrink-0">
-					<VoicePicker label="tts" title="Voice" cards={cards} value={value} onPick={pick} onAdd={() => addRef.current?.click()} onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && speaker === id && setSpeaker("ryan"))} />
-					<VoiceLanguage value={voiceLang} onChange={setVoiceLang} />
-				</div>
-				{/* 4. the takes and the clone form, under it (nothing there when there is nothing to show) */}
-				<div className="scrollbar-hidden -mx-2 max-h-48 min-h-0 shrink overflow-y-auto px-2">
-					<div className="flex flex-col gap-2">
-						<AddYourVoice inputRef={addRef} onAdded={pick} />
-						<LastResult kind="voice" />
+		// says them, then Create — which never leaves the foot. The takes lie under the form (beside it in a wide window).
+		<ToolLayout
+			attrs={{ "data-voice-form": "" }}
+			form={
+				<div className="flex shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2">
+					{/* 1. the words: the biggest thing in the panel, because that is what a voice-over is made of; the count
+					    has its own row under the field — never over the text (WISHES 125) */}
+					<div className="flex min-h-24 flex-1 flex-col gap-1">
+						<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="field-sizing-content min-h-20 max-h-48 flex-1 resize-none text-sm" data-generate-prompt="voice" />
+						<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-end text-[11px] tabular-nums" data-voice-words data-field-foot>
+							{words ? t("{n} characters", { n: words }) : ""}
+						</div>
 					</div>
+					{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
+					<div className="flex min-w-0 shrink-0 [&>div]:w-full" data-voice-model-row>
+						<VoiceModelSelect className="h-8 min-w-0 flex-1" />
+					</div>
+					{/* 3. how it sounds */}
+					{(styled || projectId) && (
+						<div className="flex shrink-0 items-center gap-2">
+							{styled && (
+								<input
+									value={style}
+									onChange={(e) => setStyle(e.target.value)}
+									placeholder={t("Style (optional): excited, calm, whisper…")}
+									className="border-input placeholder:text-muted-foreground h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2.5 text-xs outline-none focus:border-primary"
+									data-voice-style
+								/>
+							)}
+							{projectId && <ScriptButton className="h-8" projectId={projectId} seconds={clipLen || 15} context={clipName || "voice-over"} />}
+						</div>
+					)}
+					{/* 4. who says it: one field with the editor's own list (as the Lipsync panel), ▶ for its sample, × to remove */}
+					<div className="flex shrink-0 flex-col gap-2">
+						<VoicePicker label="tts" title="Voice" cards={cards} value={value} onPick={pick} onAdd={canAdd ? () => setAdding(true) : undefined} onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && speaker === id && setSpeaker(""))} />
+						<VoiceLanguage value={voiceLang} onChange={setVoiceLang} />
+					</div>
+					<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={pick} />
 				</div>
-			</div>
-			{/* 5. Create: the foot of the panel, always */}
-			<div className="bg-background flex shrink-0 flex-col gap-1.5 border-t px-2 pt-1.5 pb-2" data-voice-create>
-				<RunButton
-					kind="voice"
-					disabled={!text.trim() || waitsForKey}
-					needsFal={cloned && cloneNeedsFal}
-					ownKey={ownKey}
-					onRun={() => void generate("voice", trend ? { text, trend, lang: voiceLang } : { text, speaker: speakerNow, style, lang: voiceLang }, { place: true })}
-					label={label}
-				/>
-			</div>
-		</div>
+			}
+			results={
+				<div className="px-2 pb-2">
+					<LastResult kind="voice" />
+				</div>
+			}
+			foot={
+				// 4. Create: the foot, always
+				<div className="bg-background flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2" data-voice-create>
+					<RunButton kind="voice" disabled={!text.trim()} onRun={run} label={label} />
+				</div>
+			}
+		/>
 	);
 }
 
-/** Text to speech on its own (CapCut's place: Audio → Text to speech; also a card in the AI tab), on fal.ai with the user's key. */
+/** Text to speech on its own (CapCut's place: Audio → Text to speech; also a card in the AI tab), on the user's WaveSpeed key. */
 export function LocalGenerator({ kind }: { kind: "voice"; onPoint?: () => void }) {
 	const t = useT();
 	const missing = useApiKey("tts") === false;
-	const ai = useApiOf("tts");
-	const keys = useKeys();
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
-	const [speaker] = useDraft("voice.speaker", "ryan");
-	// A cloned voice needs the fal key: said before «Create», not after it (check-ai D5, 06.11: with only a kie key the button was on, priced, and failed).
-	const cloneNeedsFal = isCloneVoice(speaker) && !!keys && !keys.fal;
 	useEffect(() => {
 		void useFal.getState().refresh();
 	}, []);
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-local-generator={kind}>
-			<div className="flex shrink-0 items-center justify-between gap-2 px-2 pt-2 pb-1.5">
-				<span className="flex items-center gap-1.5">
-					<HugeiconsIcon icon={VoiceIcon} className="text-primary size-4" />
-					<span className="text-sm font-medium">{t("Text to speech")}</span>
-				</span>
-				<VoiceModelSelect className="h-7 w-auto max-w-[62%]" />
-			</div>
-			{(missing || cloneNeedsFal) && (
+		<div className="flex h-full min-h-0 flex-col pt-1" data-local-generator={kind}>
+			{missing && (
 				<div className="mx-2 mb-2 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug" data-generate-unsupported={kind}>
-					<span>{t(cloneNeedsFal ? "Cloning a voice runs on fal.ai: add a fal.ai key, or pick a ready voice." : ai === "kie" ? "Add your kie.ai key to voice text." : "Add your fal.ai key to voice text.")}</span>
-					<button type="button" className="text-foreground underline underline-offset-2" onClick={openFalSettings}>
-						{t("Settings")}
+					<button type="button" className="text-foreground -mx-1 inline-flex min-h-6 items-center rounded-md px-1 underline-offset-2 hover:underline" onClick={openFalSettings} data-ai-open-settings>
+						{t("Add a key in Settings → Services")}
 					</button>
 				</div>
 			)}
-			<VoiceForm projectId={projectId} cloneNeedsFal={cloneNeedsFal} />
+			<VoiceForm projectId={projectId} />
 		</div>
 	);
 }

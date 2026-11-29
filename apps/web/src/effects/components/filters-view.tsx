@@ -25,14 +25,14 @@ import { previewPhotoFor, type Theme, themesOf } from "@/effects/themes";
 
 /** CapCut's filter groups for the base looks; a designer grade carries its own (grades.ts); else «Life». */
 const CATEGORY: Record<string, string> = {
-	warmPhone: "Trending",
-	juicy: "Trending",
+	warmPhone: "Short-form",
+	juicy: "Short-form",
 	tealOrange: "Movies",
 	film90s: "Movies",
 	night: "Movies",
 	bwContrast: "Mono",
 };
-const ORDER = ["Trending", "Life", "Movies", "Film", "Retro", "Mood", "Food", "Travel", "Night", "Mono"];
+const ORDER = ["Short-form", "Life", "Movies", "Film", "Retro", "Mood", "Food", "Travel", "Night", "Mono"];
 
 const categoryOf = (look: (typeof LOOKS)[number]) => CATEGORY[look.id] ?? (look as { category?: string }).category ?? "Life";
 

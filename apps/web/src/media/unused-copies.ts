@@ -8,6 +8,7 @@ const REMAKEABLE: ReadonlySet<string> = new Set([
 	"ai.removeBackground",
 	"ai.blurBackground",
 	"ai.colorBackground",
+	"ai.quality",
 	"ai.enhance",
 	"ai.denoise",
 	"ai.upscale2x",

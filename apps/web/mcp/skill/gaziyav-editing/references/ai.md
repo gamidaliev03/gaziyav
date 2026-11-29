@@ -5,10 +5,12 @@
    `motion_layer` graphics and charts, stock video (`find_content stock`; without a Pexels/Pixabay key only Wikimedia
    answers — then skip stock), web pictures, YouTube pieces. A voice is paid too (cents, by characters). A music clip is video, not
    stills: its shots are paid image→video, and that is the right spend.
-2. Paid: the cheapest model that holds the quality. `price_plan {kind, mode}` lists that mode's models with prices
-   and typical times; `price_plan {items:[{kind, model?:"cheapest", mode?, duration?, quality?, refs?, count?}]}`
-   prices a plan; `price_plan {}` = this video's spend and the balances. `generate {…, model:"cheapest"}` makes it
-   with the same model at the same price; the answer names it and what it cost.
+2. Paid: the service and the default model chosen for the job in Settings → Services (leave `model` out; `status`
+   and `get_project` list them). Switch only when that one cannot do the step (mode, input, language) and say in one
+   line what you used instead and why; `model:"cheapest"` only when the user asks to save money. `price_plan {kind,
+   mode}` lists that service's models with prices and typical times; `price_plan {items:[{kind, mode?, duration?,
+   quality?, refs?, count?}]}` prices a plan; `price_plan {}` = this video's spend and the balances; the answer names
+   the model and the service and what it cost.
 3. The user's rule: the balance is the limit. Don't show estimates, don't ask to confirm; build, and report the spend
    per provider at the end. Ask only when the balances can't cover the plan (say how much is missing, once).
 4. A provider marked EMPTY (or «balance is empty») → the model the refusal names, or the same kind on the other provider: kie.ai and fal.ai both do
@@ -28,10 +30,30 @@
   `soundFrom`/`soundTo`) · extend `clip` (the scene goes on, kie.ai). A video's answer ends with `next: from:"<media id>@last"`: `from:"<clip or media
   id>@last"` (its last frame as it plays, made when used) starts the next shot, so a scene goes on in one look;
   `seed` repeats a look.
-- voice `{text, speaker | cast, start?}` (paid by characters: cents) · lipsync `{id, sound:"timeline", model?}` (one clip a call; `model` = an id of `price_plan {kind:"lipsync"}` or `"cheapest"`; the result keeps the clip's place and length) — the lips follow the sound under the clip
+- voice `{text, speaker | cast, start?}` (paid by characters: cents) · lipsync `{id, sound:"timeline", model?}` (one clip a call; no `model` = the one chosen in Settings; another only when it cannot do it; the result keeps the clip's place and length) — the lips follow the sound under the clip
   (a song, a recorded line) · `{id, sound:<Media audio id>}` · `{id, text, speaker}` (a ready voice says it) ·
-  `{id, text}` (the person's own voice, cloned from the clip's sound) · revoice `{id, text}` · dub `{id, language,
-  lipsync?}` · face_swap `{id, face | photo + consent}` (a real person only with their consent: ask the user).
+  `{id, text}` (the person's own voice, cloned from the clip's sound) · revoice `{id, text, speaker?}` · dub `{id,
+  language, speaker?, lipsync?}`.
+- The service: each job runs on ONE service chosen for it in Settings → Services (or for this project): WaveSpeed or
+  kie.ai (paid on the user's key) or the user's own rented card (paid by the minutes the card exists; `price_plan`
+  says each result's ≈ price and adds the start once while the card is off, so a batch of shots in one call is
+  cheapest there; `service:"own"` with `model:"own/…"` runs on it, and this project's Services pick for the job becomes that model). A model of another service is refused; when
+  WaveSpeed is out of money a picture or video moves to kie.ai's nearest model and says so.
+- `options`: a WaveSpeed model's own settings by their names, from `price_plan {kind, mode, model}` (e.g.
+  `{shot_type:"multi", resolution:"1080p"}`). `name`: the result's name in Media in the user's interface language
+  (2–5 words, or the user's own words; the prompt may stay English).
+- voice: `speaker` = an id from `find_content {kind:"voice"}` (the speech model's ready voices and the ones the user
+  added; none = its first ready voice) or `cast`; `model` = a speech model id for this call (`price_plan {kind:"voice"}`):
+  a voice speaks only on a model of its own platform (Qwen3 TTS, MiniMax, ElevenLabs); `language` (ru, de… or a name)
+  goes to the model where it has a language field. An unknown voice or one of another platform is an error that says
+  what to pass; no text = the voice list; the answer names the model, voice and language used; nothing is ever cloned
+  by a call.
+- lipsync `model` = a lipsync model id or `"cheapest"` (default: the one in Settings); `{id, sound:"<audio media or
+  timeline clip id>", soundFrom?, soundTo?}` takes only that piece.
+- Results go to Media and to the timeline at `start` (`place:false` = only Media). `items:[{…one shot}, …]` (up to 8,
+  the other arguments shared) starts every shot at once: one answer within 45 s with what finished and what still
+  runs; the same call again collects the rest, nothing runs twice. `price_plan {kind:"video"}` lists which model takes
+  which inputs.
 - Characters across projects: `memory {action:"cast", name, images:[picture ids], description, voice}` once, then
   `cast:["Name"]` in any generate call of any project.
 
@@ -147,7 +169,4 @@ Runway: «camera slowly dollies forward» (push-in) · PixVerse: «orbit shot» 
 | MiniMax Speech 2.8 HD | tts | fal | $0.10/1k-chars |
 | MiniMax Speech-02 Turbo | tts | fal | $0.06/1k-chars |
 | MiniMax Speech-02 HD | tts | fal | $0.10/1k-chars |
-| PixVerse Swap | faceswap | fal | $0.20/5s |
 | ByteDance Lip Sync | lipsync | kie | $0.04/second |
-| ElevenLabs Turbo 2.5 | tts | kie | $0.03/1k-chars |
-| ElevenLabs Multilingual 2 | tts | kie | $0.06/1k-chars |

@@ -72,6 +72,8 @@ swiftc -O -target $SWIFT_TARGET -o "$RES/bin/haptic" "$HERE/native/haptic.swift"
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/neuralfx" "$HERE/native/neuralfx.swift"
 # Claude's eye for beauty (production/server): Apple Vision aesthetics (macOS 15+), faces and eyes, horizon, saliency, image statistics.
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/framejudge" "$HERE/native/framejudge.swift"
+# A second display (modules/displays.js): EDR headroom, P3, the colour space, maker / model / serial, size of each display.
+swiftc -O -target $SWIFT_TARGET -o "$RES/bin/displayinfo" "$HERE/native/displayinfo.swift"
 # Gaziyav: lipsync, voice and face swap run on fal.ai — their on-device helpers (local-lipsync.py, local-tts.py) stay out.
 # local-faceswap.py stays: Retouch runs on it.
 # the money-free voice (21.11): when the paid speech cannot run, the same press speaks with local-tts.py (its model installed) or macOS `say`

@@ -2,9 +2,11 @@
 
 import * as React from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { cn } from "@/utils/ui";
+import { CLOSE_BUTTON_CLASS, DIALOG_INSET_PX, type DialogInset, gatherLooseIntoBody, usesAnatomy, withoutPadding } from "./dialog-anatomy";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 function Dialog({
@@ -27,7 +29,11 @@ function Dialog({
 
 const DialogTrigger = DialogPrimitive.Trigger;
 
-const DialogPortal = DialogPrimitive.Portal;
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function DialogPortal(props: React.ComponentProps<typeof DialogPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <DialogPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 
 const DialogClose = DialogPrimitive.Close;
 
@@ -38,7 +44,8 @@ const DialogOverlay = React.forwardRef<
 	<DialogPrimitive.Overlay
 		ref={ref}
 		className={cn(
-			"fixed inset-0 z-250 backdrop-blur-sm bg-black/10",
+			// the editor's room only: the chat column (chat-inset.ts) is never under the veil
+			"fixed inset-y-0 left-0 right-[var(--gz-chat-w,0px)] z-250 backdrop-blur-sm bg-black/10",
 			className,
 		)}
 		{...props}
@@ -48,15 +55,32 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 const DialogContent = React.forwardRef<
 	React.ElementRef<typeof DialogPrimitive.Content>,
-	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+		/** One inset for header, body and footer on all sides (dialog-anatomy.ts): 24 px, or 16 px for a dense dialog. */
+		inset?: DialogInset;
+		/** «custom»: the dialog draws its own whole layout (a sidebar, a search field edge to edge) and owns its insets. */
+		layout?: "anatomy" | "custom";
+	}
+>(({ className, children, inset = "regular", layout = "anatomy", style, ...props }, ref) => {
+	const PARTS = [DialogHeader, DialogBody, DialogFooter];
+	const parts = layout === "anatomy" && usesAnatomy(children, PARTS);
+	// no parts and not custom: the content is one body — the inset on all four sides, whatever padding was passed
+	const loose = layout === "anatomy" && !parts;
+	return (
 	<DialogPortal>
 		<DialogOverlay />
 		<DialogPrimitive.Content
 			ref={ref}
+			data-dialog-inset={inset}
+			data-dialog-layout={parts ? "parts" : loose ? "body" : "custom"}
+			style={{ "--dialog-inset": `${DIALOG_INSET_PX[inset]}px`, ...style } as React.CSSProperties}
 			className={cn(
-				"bg-popover fixed top-[50%] left-[50%] z-250 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-lg border shadow-lg duration-200",
-				className,
+				// centred on the editor's room (the window less the chat column)
+				"bg-popover fixed top-[50%] left-[calc((100%-var(--gz-chat-w,0px))/2)] z-250 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-var(--gz-chat-w,0px)-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-lg border shadow-lg duration-200",
+				loose && "gap-4",
+				loose ? withoutPadding(className) : className,
+				// the first line (the title) keeps room for the ×
+				loose && "p-[var(--dialog-inset)] [&>:first-child]:pr-10",
 			)}
 			onCloseAutoFocus={(e) => {
 				e.stopPropagation();
@@ -64,14 +88,19 @@ const DialogContent = React.forwardRef<
 			}}
 			{...props}
 		>
-			{children}
-			<DialogPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-6 right-6 cursor-pointer opacity-70 hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
-				<HugeiconsIcon icon={Cancel01Icon} className="size-5 text-muted-foreground" />
-				<span className="sr-only">Close</span>
+			{parts ? gatherLooseIntoBody(children, PARTS, DialogBody) : children}
+			{/* the app's one close button (dialog-anatomy.ts): 28 px, centred on the title's 24 px line */}
+			<DialogPrimitive.Close
+				data-dialog-close=""
+				aria-label="Close"
+				className={CLOSE_BUTTON_CLASS}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
 			</DialogPrimitive.Close>
 		</DialogPrimitive.Content>
 	</DialogPortal>
-));
+	);
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({
@@ -79,7 +108,9 @@ const DialogHeader = ({
 	...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
 	<div
-		className={cn("flex flex-col space-y-2 text-left border-b p-6", className)}
+		data-dialog-header=""
+		// the first line (the title) keeps room for the × (28 px + 8); what lies under it (a tab strip) runs the full width
+		className={cn("flex flex-col gap-1 border-b p-[var(--dialog-inset,24px)] text-left [&>:first-child]:pr-9", withoutPadding(className))}
 		{...props}
 	/>
 );
@@ -89,7 +120,7 @@ const DialogBody = ({
 	className,
 	...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
-	<div className={cn("p-6 flex flex-col gap-4", className)} {...props} />
+	<div data-dialog-body="" className={cn("flex min-w-0 flex-col gap-4 p-[var(--dialog-inset,24px)]", withoutPadding(className))} {...props} />
 );
 DialogBody.displayName = "DialogBody";
 
@@ -100,8 +131,9 @@ const DialogFooter = ({
 	<div
 		data-dialog-footer=""
 		className={cn(
-			"flex gap-3 flex-col-reverse sm:flex-row sm:justify-end p-6 py-5 border-t",
-			className,
+			// one line, one height (32); without room the actions wrap inside the box
+			"flex flex-wrap items-center justify-end gap-2 border-t p-[var(--dialog-inset,24px)] [&>button]:h-8",
+			withoutPadding(className),
 		)}
 		{...props}
 	/>
@@ -115,7 +147,8 @@ const DialogTitle = React.forwardRef<
 	<DialogPrimitive.Title
 		ref={ref}
 		className={cn(
-			"text-[15px] leading-none font-semibold",
+			// a 24 px line: the × (24 px) sits on its centre
+			"text-[15px] leading-6 font-semibold",
 			className,
 		)}
 		{...props}

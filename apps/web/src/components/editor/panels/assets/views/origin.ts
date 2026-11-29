@@ -13,7 +13,7 @@ export function isResultAsset(asset: MediaAsset): boolean {
 }
 
 /**
- * A clip with one of the inspector's tools applied (remove background, auto colour, enhance, retouch, face swap…): the
+ * A clip with one of the inspector's tools applied (remove background, auto colour, enhance, retouch…): the
  * tool's processed copy belongs to that CLIP — it is the clip's effect — and is not a file of its own in Media (the
  * stay in Media. The copies stay in the project while a clip may use them (switching the tool off and on again, ⌘Z).
  */

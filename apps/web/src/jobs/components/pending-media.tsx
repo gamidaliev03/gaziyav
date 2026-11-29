@@ -158,6 +158,9 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 		filter: `grayscale(${1 - p})`,
 		transition: "filter var(--gz-t3) var(--gz-ease), opacity var(--gz-t2) var(--gz-ease)",
 	};
+	const compact = variant === "compact";
+	// The two buttons never share a spot: on the square tile Retry sits in the middle and × in the corner clear of it
+	// (the corner button is smaller and Retry is stacked above it); in the compact row they sit side by side.
 	const controls = (
 		<>
 			{failed && job.retry && (
@@ -166,7 +169,10 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					data-pending-retry
 					aria-label={t("Retry")}
 					title={job.message ? `${t("Retry")} — ${job.message}` : t("Retry")}
-					className="absolute top-1/2 left-1/2 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/85"
+					className={cn(
+						"grid place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/85",
+						compact ? "size-5 shrink-0" : "absolute top-1/2 left-1/2 z-10 size-7 -translate-x-1/2 -translate-y-1/2",
+					)}
 					onClick={(e) => {
 						e.stopPropagation();
 						job.retry?.();
@@ -181,7 +187,10 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					data-pending-close
 					aria-label={failed ? t("Remove") : t("Cancel")}
 					title={failed ? t("Remove") : t("Cancel")}
-					className="absolute top-1 right-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85 focus-visible:opacity-100"
+					className={cn(
+						"grid place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85 focus-visible:opacity-100",
+						compact ? "size-5 shrink-0" : "absolute top-0.5 right-0.5 size-5",
+					)}
 					onClick={(e) => {
 						e.stopPropagation();
 						close();
@@ -204,15 +213,19 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 		"data-pending-media": media.assetId,
 		"data-pending-status": job.status,
 		"data-pending-progress": known ? String(Math.round(p * 1000) / 1000) : "",
-		title: failed && job.message ? job.message : media.name,
+		title: failed && job.message ? job.message : `${media.name}${job.by === "claude" ? ` · ${t("by Claude")}` : ""}`,
+		...(job.by === "claude" ? { "data-job-by": "claude" } : {}),
 	};
 	if (variant === "compact") {
 		return (
 			<div {...attrs} className="group relative flex h-8 w-full items-center gap-3 px-1">
 				<div className="relative size-6 shrink-0 overflow-hidden rounded-sm bg-accent">{stillBox}</div>
-				<span className={cn("w-full flex-1 truncate text-left text-sm", failed && "text-muted-foreground")}>{media.name}</span>
+				<span className={cn("w-full flex-1 truncate text-left text-sm", failed && "text-muted-foreground")}>
+					{media.name}
+					{job.by === "claude" && <span className="text-muted-foreground ml-1.5 text-xs">· {t("by Claude")}</span>}
+				</span>
 				{known && <span className="text-muted-foreground text-[11px] tabular-nums">{percent}%</span>}
-				<div className="relative size-5 shrink-0">{controls}</div>
+				<div className="flex shrink-0 items-center gap-1">{controls}</div>
 			</div>
 		);
 	}
@@ -238,6 +251,7 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 				</AspectRatio>
 				<span className="text-muted-foreground line-clamp-2 w-full text-left text-[11px] leading-tight break-words">
 					{media.name.length > 40 ? `${media.name.slice(0, 30)}…${media.name.slice(-7)}` : media.name}
+					{job.by === "claude" && <span className="block">{t("by Claude")}</span>}
 				</span>
 			</div>
 		</div>

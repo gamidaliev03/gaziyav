@@ -8,7 +8,8 @@ export const TIMELINE_TRACK_HEIGHTS_PX: Record<TrackType, number> = {
 	effect: 25,
 } as const;
 
-export const KEYFRAME_LANE_HEIGHT_PX = 20;
+// One height for every keyframe lane (timeline/keyframes): a multiple of 4, the ◆'s press target (DESIGN G1, G4).
+export const KEYFRAME_LANE_HEIGHT_PX = 24;
 export const KEYFRAME_DIAMOND_SIZE_PX = 14;
 export const EXPANDED_GROUP_HEADER_HEIGHT_PX = 18;
 

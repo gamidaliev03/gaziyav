@@ -32,7 +32,14 @@ export const LIPSYNC_MODELS: LipsyncModel[] = modelsFor("lipsync", { fal: true, 
 const KIE_LIPSYNC: LipsyncModel[] = modelsFor("lipsync", { fal: false, kie: true }).map(asLipsync);
 
 export function getModel(id?: string): LipsyncModel {
-	return LIPSYNC_MODELS.find((m) => m.id === id) ?? KIE_LIPSYNC.find((m) => m.id === id) ?? LIPSYNC_MODELS.find((m) => m.id === FAL_DEFAULTS.lipsync) ?? LIPSYNC_MODELS[0];
+	// any lipsync model the app knows by its id — the own card's too (its table is offered only once the card's key is
+	// known, after this module loaded): an own-card pick never silently became LatentSync (the owner, 28.11: «почему всё
+	// равно выбран LatentSync, что бы я другое ни выбрал»)
+	const known = LIPSYNC_MODELS.find((m) => m.id === id) ?? KIE_LIPSYNC.find((m) => m.id === id);
+	if (known) return known;
+	const any = falModel(id);
+	if (any?.task === "lipsync") return asLipsync(any);
+	return LIPSYNC_MODELS.find((m) => m.id === FAL_DEFAULTS.lipsync) ?? LIPSYNC_MODELS[0];
 }
 
 /** Seconds of held picture and silence sent after a lipsync piece, so a model that drops a piece's end drops only that

@@ -22,7 +22,7 @@ import {
 	validateShortcut,
 } from "@/actions/keybindings/shortcuts-editor";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isAppleDevice } from "@/utils/platform";
 import { cn } from "@/utils/ui";
 import { useT } from "@/i18n";
@@ -40,6 +40,9 @@ const CONTEXTUAL_KEYS: Array<[string, string]> = [
 	["Select a range of clips", "⇧ Click"],
 	["Add or remove a clip from the selection", "⌘ Click"],
 	["Duplicate a clip while dragging", "⌥ Drag"],
+	["Add a keyframe on a volume line or a keyframe lane", "⌥ Click"],
+	["Copy keyframes while dragging", "⌥ Drag"],
+	["Move a keyframe without snapping", "⇧ Drag"],
 	["Drag without snapping", "⌘ Drag"],
 	["Zoom the timeline", "⌘ / ⌥ Scroll, Pinch"],
 ];
@@ -138,13 +141,14 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 
 	return (
 		<Dialog open={isOpen} onOpenChange={(open) => (open ? onOpenChange(true) : requestClose())}>
-			<DialogContent className="flex h-[min(42rem,88vh)] max-w-4xl flex-col gap-0 overflow-hidden p-0" data-testid="shortcuts-dialog">
-				<div className="flex items-center justify-center border-b px-5 py-3">
-					<DialogTitle className="text-sm font-semibold">Shortcuts</DialogTitle>
+			<DialogContent layout="custom" inset="compact" className="flex h-[min(42rem,88vh)] max-w-4xl flex-col gap-0 overflow-hidden p-0" data-testid="shortcuts-dialog">
+				{/* the dialog's own header (its inset, the title on the ×'s line); the rest keeps the same 16 px sides */}
+				<DialogHeader className="shrink-0 items-center">
+					<DialogTitle className="pl-9">Shortcuts</DialogTitle>
 					<DialogDescription className="sr-only">Click a command, then press its new keys. Save keeps the changes.</DialogDescription>
-				</div>
+				</DialogHeader>
 
-				<div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+				<div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
 					<div className="bg-muted flex rounded-md p-0.5" role="tablist" aria-label="Shortcut groups">
 						{SHORTCUT_TABS.map(({ id, label }) => (
 							<button
@@ -255,7 +259,7 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 					)}
 				</div>
 
-				<div className="flex items-center justify-between px-5 py-3">
+				<div className="flex items-center justify-between px-4 py-3">
 					<Button
 						variant="secondary"
 						size="sm"
@@ -298,15 +302,15 @@ function ShortcutRow({
 	onClear: () => void;
 }) {
 	return (
-		<div className="group flex break-inside-avoid items-center justify-between gap-3 py-2.5" data-action={action}>
-			<button type="button" onClick={onRecord} className="min-w-0 flex-1 cursor-pointer text-left text-sm" title="Click, then press the new keys">
+		<div className="group flex break-inside-avoid items-center justify-between gap-3 py-1.5" data-action={action}>
+			<button type="button" onClick={onRecord} className="min-h-7 min-w-0 flex-1 cursor-pointer text-left text-sm" title="Click, then press the new keys">
 				{describe(action)}
 			</button>
 			<div className="flex shrink-0 items-center gap-1">
 				<button
 					type="button"
 					onClick={onRecord}
-					className={cn("flex min-h-6 cursor-pointer items-center gap-2 rounded px-1 text-sm", isRecording && "ring-primary ring-1")}
+					className={cn("flex min-h-6 min-w-6 cursor-pointer items-center justify-center gap-2 rounded px-1 text-sm", isRecording && "ring-primary ring-1")}
 					data-testid="shortcuts-keys"
 				>
 					{isRecording ? (
@@ -332,7 +336,7 @@ function ShortcutRow({
 					aria-label="Remove shortcut"
 					title="Remove shortcut"
 					onClick={onClear}
-					className={cn("text-muted-foreground hover:text-foreground invisible size-5 rounded text-xs", keys.length > 0 && "group-hover:visible")}
+					className={cn("text-muted-foreground hover:text-foreground invisible size-6 rounded text-xs", keys.length > 0 && "group-hover:visible")}
 				>
 					×
 				</button>

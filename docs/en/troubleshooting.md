@@ -12,8 +12,9 @@
 
 | You see | Do this |
 |---|---|
-| The button asks for a key | **Settings → Services → fal.ai**, paste your key, Save. |
-| «not enough balance» or similar | Add credit in your fal.ai dashboard, then **Retry** on the run. Nothing was lost. |
+| The button asks for a key | **Settings → Services**: Vast.ai for the own card, WaveSpeed or kie.ai for paid models. Paste the key, Save. |
+| «not enough balance» or similar | Add credit with that provider (Vast.ai, WaveSpeed or kie.ai), then **Retry** on the run. Nothing was lost. |
+| A model is greyed out on the own card | The card is too small for it: switch the card off and pick a stronger one in **Settings → Services → Vast.ai**. |
 | A timeout | **Retry**. The message says how long it actually waited. Long clips are split into pieces; a failed piece retries by itself once. |
 | The price shows a spinner | Gaziyav is working out the exact plan; the price appears before anything can be sent. |
 | A confirmation every time | Raise «Confirm spending above» in **Settings → Services**. |

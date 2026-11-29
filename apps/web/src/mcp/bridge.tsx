@@ -33,12 +33,26 @@ interface Call {
 const post = (route: string, body: unknown) =>
 	fetch(`/api/mcp/${route}`, { method: "POST", headers: HEADERS, body: JSON.stringify(body) }).catch(() => null);
 
-/** The job center's running line (captions, lipsync, export…): what Claude's long call is doing now. */
-function progressNow(since: number): { stage?: string; progress?: number } {
-	const running = useJobsStore
-		.getState()
-		.jobs.filter((j) => j.status === "running" && j.startedAt >= since - 1000)
-		.sort((a, b) => b.startedAt - a.startedAt)[0];
+/** Which call a running job belongs to (claimed once, by the first call of its kind that saw it after it started). */
+const claimed = new Map<string, string>();
+/** A call of voice (generate kind voice, generate_voice) owns voice jobs; any other call, the other jobs. */
+const wantsVoice = (c: Call) => c.tool === "generate_voice" || (c.tool === "generate" && c.args?.kind === "voice");
+
+/**
+ * The job center's running line (captions, lipsync, export…): what THIS long call is doing now. Several calls run at once
+ * (real run 5: every own job said «Voice-over · Waiting for the card»): a call reads only the job it claimed — the newest
+ * running one of its kind started after it, that no other call claimed.
+ */
+function progressNow(c: Call, since: number): { stage?: string; progress?: number } {
+	const jobs = useJobsStore.getState().jobs.filter((j) => j.status === "running");
+	for (const [jid] of claimed) if (!jobs.some((j) => j.id === jid)) claimed.delete(jid);
+	let running = jobs.find((j) => claimed.get(j.id) === c.id);
+	if (!running) {
+		running = jobs
+			.filter((j) => j.startedAt >= since - 1000 && !claimed.has(j.id) && (j.kind === "voice") === wantsVoice(c))
+			.sort((a, b) => b.startedAt - a.startedAt)[0];
+		if (running) claimed.set(running.id, c.id);
+	}
 	if (!running) return {};
 	return { stage: [running.title, running.stage].filter(Boolean).join(" · ").slice(0, 120), ...(typeof running.progress === "number" ? { progress: Math.max(0, Math.min(1, running.progress)) } : {}) };
 }
@@ -117,7 +131,7 @@ export function McpBridge({ page }: { page: "editor" | "projects" }) {
 					// (the editor's «Claude at work»: the pill and the card hear of every call here)
 					agentFeed.started(c, own, !!waitFor);
 					const beat = setInterval(async () => {
-						const res = await post("alive", { id: c.id, ...(state === "waiting" ? { stage: "waiting" } : progressNow(t0)) });
+						const res = await post("alive", { id: c.id, ...(state === "waiting" ? { stage: "waiting" } : progressNow(c, t0)) });
 						const said = (await res?.json().catch(() => null)) as { cancel?: string } | null;
 						if (said?.cancel && !own.signal.aborted) own.abort(new DOMException(said.cancel, "AbortError"));
 					}, 3000);

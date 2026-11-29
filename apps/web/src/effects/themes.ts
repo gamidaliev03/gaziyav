@@ -28,7 +28,9 @@ const BY_WORD: Array<[RegExp, Theme[]]> = [
 
 /** Each category's themes (effects, transitions and filters share some names: Trending, Film, Glitch, Retro…). */
 const BY_CATEGORY: Record<string, Theme[]> = {
-	Trending: ["music", "fashion", "sports"],
+	"Short-form": ["music", "fashion", "sports"],
+	Essentials: ["music", "fashion", "sports"],
+	Kinetic: ["music", "fashion", "sports"],
 	Sets: ["music", "travel", "kids"],
 	AI: ["tech", "business", "beauty"],
 	Camera: ["sports", "travel", "fitness"],

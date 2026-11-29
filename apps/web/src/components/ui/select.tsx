@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import { Select as SelectPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { ArrowUp01Icon, ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/utils/ui";
+import { useChatInset, withChatPadding } from "./chat-inset";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
@@ -27,6 +29,11 @@ function Select({
 	);
 }
 
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function SelectPortalHere(props: React.ComponentProps<typeof SelectPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <SelectPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 const SelectGroup = SelectPrimitive.Group;
 
 const SelectValue = SelectPrimitive.Value;
@@ -132,10 +139,15 @@ SelectScrollDownButton.displayName =
 const SelectContent = React.forwardRef<
 	React.ElementRef<typeof SelectPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
-	<SelectPrimitive.Portal>
+>(({ className, children, position = "popper", collisionPadding, ...props }, ref) => {
+	const chat = useChatInset();
+	return (
+	<SelectPortalHere>
 		<SelectPrimitive.Content
 			ref={ref}
+			collisionPadding={withChatPadding(collisionPadding, chat)}
+			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+			sticky={chat ? "always" : undefined}
 			className={cn(
 				"bg-popover text-popover-foreground z-[300] max-h-(--radix-select-content-available-height) min-w-32 overflow-hidden rounded-md border p-1 shadow-lg",
 				className,
@@ -162,8 +174,9 @@ const SelectContent = React.forwardRef<
 			</SelectPrimitive.Viewport>
 			{position !== "popper" && <SelectScrollDownButton />}
 		</SelectPrimitive.Content>
-	</SelectPrimitive.Portal>
-));
+	</SelectPortalHere>
+	);
+});
 SelectContent.displayName = SelectPrimitive.Content.displayName;
 
 const SelectLabel = React.forwardRef<
@@ -187,8 +200,11 @@ const SelectItem = React.forwardRef<
 		variant?: VariantProps<typeof selectItemVariants>["variant"];
 		/** A line under the item in the list only (not in the closed select). */
 		note?: React.ReactNode;
+		/** A control in ONE fixed column at the row's right edge, centred on the row (▶ of a voice…): never right after
+		 */
+		trailing?: React.ReactNode;
 	}
->(({ className, children, variant = "default", note, ...props }, ref) => (
+>(({ className, children, variant = "default", note, trailing, ...props }, ref) => (
 	<SelectPrimitive.Item
 		ref={ref}
 		className={cn(selectItemVariants({ variant }), "pl-6 pr-2", className)}
@@ -200,12 +216,21 @@ const SelectItem = React.forwardRef<
 			</SelectPrimitive.ItemIndicator>
 		</span>
 		{note ? (
-			<span className="flex flex-col">
+			<span className={cn("flex flex-col", trailing && "min-w-0 flex-1")}>
 				<SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
 				<span className="text-muted-foreground text-[11px] leading-tight">{note}</span>
 			</span>
+		) : trailing ? (
+			<span className="min-w-0 flex-1">
+				<SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+			</span>
 		) : (
 			<SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+		)}
+		{trailing && (
+			<span className="ml-2 flex shrink-0 items-center self-center" data-select-trailing>
+				{trailing}
+			</span>
 		)}
 	</SelectPrimitive.Item>
 ));

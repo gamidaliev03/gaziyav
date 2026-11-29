@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,6 +23,10 @@ import { KEY_REFUSED, LATE_KEYS_URL, LATE_PLATFORMS, type LateAccount, type TikT
 import type { Post } from "../types";
 import { Avatar, LateKeyForm } from "./share-settings";
 import { uiLocale } from "@/i18n/locale";
+import { SmmButton, SmmEditor, SmmTimingLines } from "./smm-panel";
+import { useSmm } from "../smm/client";
+import { postedDescription, tableIdOf } from "../smm/rules";
+import { smmTargets } from "../client";
 
 const NO_TIKTOK: TikTokChoice = {
 	privacyLevel: "",
@@ -166,8 +170,27 @@ function PostSheet({ close }: { close: () => void }) {
 		: undefined;
 	const tiktokBlocked = !!tiktokAccount && (!tkOptions || !tiktokChoice?.privacyLevel || !tkOptions.canPostMore || (!!tkOptions.maxSeconds && seconds > tkOptions.maxSeconds));
 	const vertical = isVertical(shownCanvas);
-	const issues = useMemo(() => textIssues(targets, text, seconds), [targets, text, seconds]);
-	const blocked = issues.some((i) => i.blocking);
+	// «Оптимизировать (Claude)»: each ticked account's platform (Shorts / Reels / TikTok / YouTube) with its own post
+	const plan = useSmm((s) => s.plans[projectId]);
+	const postsVertical = vertical || makeVertical;
+	const tableIds = [...new Set(lateTargets.map((a) => tableIdOf(a.platform, postsVertical, seconds)))];
+	const smmOn = !!plan && tableIds.some((id) => plan.entries.some((e) => e.platform === id));
+	const smmProblems = useMemo(() => {
+		if (!smmOn || !plan) return [];
+		const out: string[] = [];
+		for (const x of smmTargets(editor, lateTargets, plan.entries, makeVertical)) {
+			const name = PLATFORM_LABEL[x.account.platform];
+			if (x.spec.blocked) out.push(t(x.spec.blocked.text, x.spec.blocked.vars));
+			else if (!x.entry) out.push(t("{name}: not optimized yet — press Optimize (Claude) again.", { name }));
+			else {
+				const n = [postedDescription(x.entry, seconds), x.entry.hashtags.join(" ")].filter(Boolean).join("\n\n").length;
+				if (n > LIMITS[x.account.platform].caption) out.push(t("{name}: the text is {n} characters, {max} at most.", { name, n, max: LIMITS[x.account.platform].caption }));
+			}
+		}
+		return [...new Set(out)];
+	}, [smmOn, plan, lateTargets, makeVertical, seconds, editor, t]);
+	const issues = useMemo(() => (smmOn ? textIssues(targets, EMPTY, seconds) : textIssues(targets, text, seconds)), [smmOn, targets, text, seconds]);
+	const blocked = issues.some((i) => i.blocking) || smmProblems.length > 0;
 	const caption = captionFor(text);
 	const tagCount = parseHashtags(text.hashtags).length;
 	const scheduleAt = mode === "schedule" ? at : null;
@@ -212,6 +235,7 @@ function PostSheet({ close }: { close: () => void }) {
 				targets: lateTargets,
 				tiktok: tiktokAccount ? tiktokChoice : undefined,
 				text,
+				...(smmOn && plan ? { smm: { entries: plan.entries } } : {}),
 				privacy,
 				at: scheduleAt,
 				vertical: toVertical,
@@ -251,10 +275,12 @@ function PostSheet({ close }: { close: () => void }) {
 	const posts = share?.posts ?? [];
 
 	return (
-		<DialogContent data-post-sheet className="flex max-h-[min(46rem,92vh)] w-[min(36rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0">
-			<DialogTitle className="px-5 pt-4 pb-1 text-base">{t("Post")}</DialogTitle>
-			<DialogDescription className="text-muted-foreground px-5 pb-3 text-xs">{t("Shorts, Reels and TikTok: all at once or the ones you tick.")}</DialogDescription>
-			<div className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-4">
+		<DialogContent data-post-sheet className="flex max-h-[min(46rem,92vh)] w-[min(36rem,calc(var(--gz-editor-w,100vw)-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0">
+			<DialogHeader>
+				<DialogTitle>{t("Post")}</DialogTitle>
+				<DialogDescription className="text-xs">{t("Shorts, Reels and TikTok: all at once or the ones you tick.")}</DialogDescription>
+			</DialogHeader>
+			<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
 				{keyStep && <LateKeyStep refused={share?.late?.error === KEY_REFUSED} />}
 				{lateOn && <LateWhere accounts={lateAccounts} picked={pickedIds} pick={pick} busy={busy} connectTo={(p, reconnect) => void connectTo(p, reconnect)} />}
 
@@ -269,11 +295,16 @@ function PostSheet({ close }: { close: () => void }) {
 					</div>
 				)}
 
-				<div className="flex items-center justify-between gap-2">
-					<span className="text-muted-foreground text-xs">{t("Title, description, hashtags (for every site)")}</span>
-					<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={!!busy} onClick={() => void write()} data-post-write title={t("Gaziyav AI writes them from the project: its speech, the text on screen, the clips")}>
-						{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI")}
-					</Button>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<span className="text-muted-foreground text-xs">{smmOn ? t("Each platform's own post") : t("Title, description, hashtags (for every site)")}</span>
+					<span className="flex items-center gap-2">
+						<SmmButton platforms={tableIds} disabled={!!busy} />
+						{!smmOn && (
+							<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={!!busy} onClick={() => void write()} data-post-write title={t("Gaziyav AI writes them from the project: its speech, the text on screen, the clips")}>
+								{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI")}
+							</Button>
+						)}
+					</span>
 				</div>
 				{needsAi && (
 					<p className="text-muted-foreground -mt-2 flex items-center gap-2 text-xs" data-post-needs-ai>
@@ -281,7 +312,13 @@ function PostSheet({ close }: { close: () => void }) {
 					</p>
 				)}
 
-				<section className="flex flex-col gap-2">
+				{smmOn && plan && <SmmEditor plan={plan} only={tableIds} onDrop={() => useSmm.getState().drop(projectId)} />}
+				{smmProblems.map((line) => (
+					<p key={line} className="text-destructive text-xs" data-smm-problem>
+						{line}
+					</p>
+				))}
+				<section className={cn("flex flex-col gap-2", smmOn && "hidden")}>
 					{shown.includes("youtube") && (
 						<div className="flex flex-col gap-1">
 							<label className="text-muted-foreground text-xs" htmlFor="post-title">
@@ -357,12 +394,22 @@ function PostSheet({ close }: { close: () => void }) {
 							</p>
 						</>
 					)}
+					{smmOn && (
+						<SmmTimingLines
+							accounts={lateTargets}
+							onPick={(time) => {
+								setMode("schedule");
+								setAt(time);
+							}}
+						/>
+					)}
 				</section>
 
 				{posts.length > 0 && <PostList posts={posts} />}
-			</div>
+			</DialogBody>
+			<DialogFooter className="shrink-0 gap-3">
 			{progress && (
-				<div className="flex shrink-0 flex-col gap-1 border-t px-5 pt-3" data-post-progress>
+				<div className="flex basis-full flex-col gap-1" data-post-progress>
 					<div className="text-muted-foreground flex items-center gap-2 text-xs">
 						<span className="min-w-0 flex-1 truncate" data-post-progress-stage>
 							{cancelling ? t("Cancelling…") : progress.stage}
@@ -376,7 +423,6 @@ function PostSheet({ close }: { close: () => void }) {
 					<Progress value={progress.value * 100} className="h-1" />
 				</div>
 			)}
-			<div className="flex shrink-0 items-center gap-3 border-t px-5 py-3">
 				<p className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{keyStep ? t("Paste your Late key first") : lateTargets.length ? lateTargets.map((a) => a.name).join(" · ") : t("Tick where to post")}</p>
 				<Button variant="ghost" onClick={close}>
 					{t("Close")}
@@ -384,7 +430,7 @@ function PostSheet({ close }: { close: () => void }) {
 				<Button disabled={!postable} onClick={() => void submit()} data-post-submit>
 					{busy === "post" ? t("Exporting…") : mode === "schedule" ? t("Schedule") : t("Post now")}
 				</Button>
-			</div>
+			</DialogFooter>
 		</DialogContent>
 	);
 }
@@ -533,7 +579,7 @@ function LateKeyStep({ refused }: { refused: boolean }) {
 				</p>
 			)}
 			<LateKeyForm replacing={refused} />
-			<button type="button" className="text-primary w-fit text-xs underline" onClick={() => window.open(LATE_KEYS_URL, "_blank")} data-late-get-key>
+			<button type="button" className="relative text-primary after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] w-fit text-xs underline" onClick={() => window.open(LATE_KEYS_URL, "_blank")} data-late-get-key>
 				{t("Get a key at zernio.com")}
 			</button>
 		</section>

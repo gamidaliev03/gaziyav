@@ -1,8 +1,10 @@
 "use client";
 
-// Properties panel (the inspector): a few named TABS by sphere for the selected clip — the clip itself, its sound,
-// speed, colour, effects, AI (./layout-places.ts, the owner 14.11) — each a short list of rows. Sections come from ./slots —
-// the panel's own ones (./sections/builtin) and any feature's (./plugins). Nothing selected: the project's own settings.
+// Properties panel (the inspector): five named TABS for the selected element — the element itself, its sound, speed,
+// colour, effects (./layout-places.ts: one system for a clip, a photo, a sound, a text, a layer; no «AI» tab) — each a
+// short list of rows in captioned groups, the thing a group holds added on its caption's row. Sections come from
+// ./slots — the panel's own ones (./sections/builtin) and any feature's (./plugins). Nothing selected: the project's
+// own settings. A clicked transition — on a cut, or the chip of an adjustment layer — shows the «Transition» panel.
 import {
 	Activity,
 	Component,
@@ -37,12 +39,15 @@ import {
 } from "./slots";
 import { registerBuiltInSections } from "./sections/builtin";
 import { GroupDefaultsContext, InspectorGroup } from "./components/inspector-ui";
-import { type BlockId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
+import { type BlockId, GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
 import { EffectsHeaderButtons } from "@/effects/components/effects-tab";
 import { AudioEffectsAdd } from "@/sounds/components/audio-effects";
 import { DetailsView } from "./details-view";
 import { findCut, useSelectedCut } from "@/transitions/commands";
 import { SelectedCutSection } from "@/transitions/components/assets-view";
+import { LayerTransitionSettings } from "@/transitions/components/layer-transition-section";
+import { removeLayerTransition } from "@/transitions/layer-commands";
+import { layerWithTransition, useSelectedLayerTransition } from "@/transitions/layer-selection";
 import { registerCapcutSections } from "./sections/capcut";
 import { MultiParamsTab } from "./components/multi-params-tab";
 import "./plugins";
@@ -50,9 +55,10 @@ import "./plugins";
 registerBuiltInSections();
 registerCapcutSections();
 
-// A tab asked for from elsewhere (the timeline's fx badge, ⌘R, a tool's link — usePropertiesStore.setActiveTab): the
-// list has no tabs, so that tab's first section of the selected clip opens and scrolls into view. Read a frame later:
-// the caller usually selects the clip in the same breath.
+// A sphere asked for from elsewhere by its old tab id (the timeline's fx badge "effects", ⌘R "speed", the motion menu
+// "animation" — usePropertiesStore.setActiveTab): the first section registered under that id for the selected clip
+// opens (its tab comes forward, its row unfolds and scrolls into view). Read a frame later: the caller usually
+// selects the clip in the same breath.
 if (typeof window !== "undefined") {
 	usePropertiesStore.subscribe((state, previous) => {
 		const request = state.tabRequest;
@@ -229,29 +235,50 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 	const picked = useSelectedCut((state) => state.cut);
 	// A cut whose clips were deleted or moved apart is no cut any more: the project shows, not «Transition».
 	const cut = picked && findCut(picked) ? picked : null;
+	// The transition of an adjustment layer, picked by a click on its chip on the layer (transitions/layer-selection.ts):
+	// the same panel. The layer's own inspector has no Transition section.
+	const pickedLayer = useSelectedLayerTransition((state) => state.layer);
+	const layerPick = pickedLayer && layerWithTransition(editor.scenes.getActiveSceneOrNull()?.tracks, pickedLayer) ? pickedLayer : null;
 	useEffect(() => {
-		if (pairs.length > 0 && useSelectedCut.getState().cut) useSelectedCut.getState().setCut(null);
+		if (pairs.length === 0) return;
+		if (useSelectedCut.getState().cut) useSelectedCut.getState().setCut(null);
+		if (useSelectedLayerTransition.getState().layer) useSelectedLayerTransition.getState().setLayer(null);
 	}, [pairs.length]);
 	useEffect(() => {
-		if (!cut) return;
-		const onKey = (event: KeyboardEvent) => {
-			const target = event.target as HTMLElement | null;
-			if (event.key !== "Escape" || target?.closest("input, textarea, [contenteditable=true], [role=dialog], [role=listbox], [role=menu]")) return;
+		if (!cut && !layerPick) return;
+		const inField = (event: KeyboardEvent) => !!(event.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=listbox], [role=menu]");
+		const onEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || inField(event)) return;
 			useSelectedCut.getState().setCut(null);
+			useSelectedLayerTransition.getState().setLayer(null);
 		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [cut]);
+		// ⌫ / Delete take the picked layer's transition off, as they take a clicked cut's. The editor's own Delete knows
+		// cuts and clips only (with nothing selected it would answer «select a clip»), so the key is answered here, before it.
+		const onDelete = (event: KeyboardEvent) => {
+			if (!layerPick || (event.key !== "Backspace" && event.key !== "Delete") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || inField(event)) return;
+			if (EditorCore.getInstance().selection.getActiveSelectionKind() !== null) return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			removeLayerTransition(layerPick);
+			useSelectedLayerTransition.getState().setLayer(null);
+		};
+		window.addEventListener("keydown", onEscape);
+		window.addEventListener("keydown", onDelete, true);
+		return () => {
+			window.removeEventListener("keydown", onEscape);
+			window.removeEventListener("keydown", onDelete, true);
+		};
+	}, [cut, layerPick]);
 	const lastSingle = useRef<Pair | null>(null);
 	if (single) lastSingle.current = single;
 	const kept = single ?? lastSingle.current;
 
 	return (
 		<Shell>
-			<Activity mode={pairs.length === 0 && !cut ? "visible" : "hidden"}>
+			<Activity mode={pairs.length === 0 && !cut && !layerPick ? "visible" : "hidden"}>
 				<DetailsView />
 			</Activity>
-			{pairs.length === 0 && cut && <TransitionPanel />}
+			{pairs.length === 0 && (cut || layerPick) && <TransitionPanel />}
 			{pairs.length > 1 && <MultiPanel pairs={pairs} />}
 			{kept && (
 				<Activity mode={single ? "visible" : "hidden"}>
@@ -272,7 +299,8 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 
 	// Clicking from clip to clip of the same kind reuses the open properties (Transform, Opacity, Speed, Color: no
 	// per-clip state) with the new clip's values instead of building the list again — that rebuild was most of the cost
-	// of selecting a clip. The tools keep state per clip (lipsync, tracker, masks…): they start fresh for each clip.
+	// of selecting a clip. The tools that keep state per clip (a picked face, a tick, a drawn mark) start fresh for each
+	// clip: ./layout-places.ts marks them `fresh`.
 	const bodyKey = element.type === "video" || element.type === "image" ? element.type : element.id;
 	if (!active) return null;
 	return (
@@ -287,14 +315,15 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 });
 
 /**
- * The tabs by sphere (./layout-places.ts): named, few, the same order for every kind of clip. One alone is not drawn.
- * Every tab is always in sight: six Russian names («Видео Аудио Скорость Цвет Эффекты ИИ») are wider than the panel
- * at its usual width, and a strip that scrolled sideways with no scrollbar hid «Эффекты» and «ИИ» (the gate's
- * fit-any-window, 15.11) — so the strip takes a second row when it must, never a sideways scroll.
+ * The tabs (./layout-places.ts): five names, the same order for every kind of element. One alone is drawn too — an
+ * adjustment layer shows «Color» exactly where a clip shows it, so the panel reads the same for both.
+ * Every tab is always in sight: the Russian names («Видео Аудио Скорость Цвет Эффекты») can be wider than a narrow
+ * panel, and a strip that scrolled sideways with no scrollbar hid the last ones (the gate's fit-any-window, 15.11) —
+ * so the strip takes a second row when it must, never a sideways scroll.
  */
 function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: BlockId }) {
 	const t = useT();
-	if (blocks.length < 2) return null;
+	if (blocks.length === 0) return null;
 	return (
 		<div role="tablist" data-inspector-tabs className="bg-background sticky top-0 z-10 flex flex-wrap gap-0.5 border-b border-white/[.07] px-2 py-1.5">
 			{blocks.map((block) => {
@@ -309,8 +338,8 @@ function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: Bl
 						onClick={() => useInspectorTab.getState().setTab(block.id)}
 						className={
 							on
-								? "bg-foreground/[0.1] text-foreground shrink-0 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap"
-								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] shrink-0 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap"
+								? "bg-foreground/[0.1] text-foreground flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
+								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
 						}
 					>
 						{t(block.title)}
@@ -321,27 +350,52 @@ function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: Bl
 	);
 }
 
+/**
+ * One tab: its sections in order, each named group under its caption (./layout-places.ts GROUP_TITLE). The thing a
+ * group holds is added on the caption's own row — an effect on «Applied effects», a sound effect on «Audio effects» —
+ * so there is one place to look for «+», right over the list it adds to.
+ */
 function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string }) {
-	const tools = block.id === "tools";
-	const sections = block.sections.map(({ section, folded }) => (
-		<SectionBoundary key={tools ? `${section.id}:${element.id}` : section.id} title={section.title} resetKey={element.id}>
-			{/* scroll-mt: a section brought into view (reveal.ts) stops below the sticky tabs — two rows of them at most —, not behind them */}
-			<div data-inspector-section={section.id} data-inspector-element={element.id} className="scroll-mt-[4.75rem] transition-colors duration-500 data-[revealed]:bg-primary/10">
-				<SectionView section={section} element={element} trackId={trackId} folded={folded} />
-			</div>
-		</SectionBoundary>
-	));
-	// «+» of the tab: an effect onto the clip (Effects), a sound effect (the sound's tab)
+	const rows: ReactNode[] = [];
+	let group: GroupId | undefined;
+	for (const { section, folded, fresh, group: own } of block.sections) {
+		if (own && own !== group) rows.push(<GroupCaption key={`group:${own}`} group={own} element={element} trackId={trackId} />);
+		group = own;
+		rows.push(
+			<SectionBoundary key={fresh ? `${section.id}:${element.id}` : section.id} title={section.title} resetKey={element.id}>
+				{/* scroll-mt: a section brought into view (reveal.ts) stops below the sticky tabs — two rows of them at most —, not behind them */}
+				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-[4.75rem] transition-colors duration-500 data-[revealed]:bg-primary/10">
+					<SectionView section={section} element={element} trackId={trackId} folded={folded} />
+				</div>
+			</SectionBoundary>,
+		);
+	}
+	return (
+		<div data-inspector-block={block.id}>
+			<GroupDefaultsContext.Provider value={foldedIds(block)}>{rows}</GroupDefaultsContext.Provider>
+		</div>
+	);
+}
+
+/**
+ * A group's caption: a quiet small line over its rows, with the group's «+» at its right. The words lie directly in
+ * the row (no element of their own), so a caption is never mistaken for a section's title.
+ */
+function GroupCaption({ group, element, trackId }: { group: GroupId; element: TimelineElement; trackId: string }) {
+	const t = useT();
 	const add =
-		block.id === "effects" && hasEffectList(element) ? (
+		group === "applied" && hasEffectList(element) ? (
 			<EffectsHeaderButtons element={element} trackId={trackId} />
-		) : block.id === "audio" || (block.id === "main" && element.type === "audio") ? (
+		) : group === "audiofx" ? (
 			<AudioEffectsAdd element={element} trackId={trackId} />
 		) : null;
 	return (
-		<div data-inspector-block={block.id}>
-			{add && <div className="flex justify-end px-3 pt-1.5">{add}</div>}
-			<GroupDefaultsContext.Provider value={foldedIds(block)}>{sections}</GroupDefaultsContext.Provider>
+		<div
+			data-inspector-subhead={group}
+			className="text-muted-foreground flex h-8 items-end justify-between gap-2 pr-2 pb-1 pl-4 text-[10px] leading-4 font-semibold tracking-[0.08em] uppercase select-none"
+		>
+			{t(GROUP_TITLE[group])}
+			{add && <div className="-mb-1 flex shrink-0 items-center tracking-normal normal-case">{add}</div>}
 		</div>
 	);
 }
@@ -357,21 +411,29 @@ function foldedIds(block: InspectorBlockSpec): Record<string, boolean> {
 	return ids;
 }
 
-/** The transition at the clicked cut: its duration, options and «apply to all», as in CapCut's Transition tab. */
+/**
+ * The clicked transition: at a cut — its duration, options and «apply to all», as in CapCut's Transition tab; on an
+ * adjustment layer (its chip clicked) — its options, a swap and Remove. One panel for both.
+ */
 function TransitionPanel() {
-	// the cut is gone (a clip deleted, an undo): let go of it, the project's details come back
-	useEditor((e) => e.timeline.getPreviewTracks());
+	// the cut or the layer's transition is gone (a clip deleted, an undo): let go of it, the project's details come back
+	const tracks = useEditor((e) => e.timeline.getPreviewTracks());
 	const selected = useSelectedCut((state) => state.cut);
-	const exists = Boolean(selected && findCut(selected));
+	const layer = useSelectedLayerTransition((state) => state.layer);
+	const cutExists = Boolean(selected && findCut(selected));
+	const layerExists = Boolean(layer && layerWithTransition(tracks, layer));
 	useEffect(() => {
-		if (!exists) useSelectedCut.getState().setCut(null);
-	}, [exists]);
-	if (!exists) return null;
+		if (selected && !cutExists) useSelectedCut.getState().setCut(null);
+	}, [selected, cutExists]);
+	useEffect(() => {
+		if (layer && !layerExists) useSelectedLayerTransition.getState().setLayer(null);
+	}, [layer, layerExists]);
+	if (!cutExists && !(layer && layerExists)) return null;
 	return (
 		<>
-			<PanelHeader data-inspector-header title={<span data-transition-panel>Transition</span>} />
+			<PanelHeader data-inspector-header title={<span data-transition-panel={cutExists ? "cut" : "layer"}>Transition</span>} />
 			<div data-inspector-body data-transition-inspector className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-				<SelectedCutSection />
+				{cutExists ? <SelectedCutSection /> : layer && <LayerTransitionSettings layer={layer} />}
 			</div>
 		</>
 	);
@@ -403,8 +465,8 @@ function MultiPanel({ pairs }: { pairs: Pair[] }) {
 	);
 }
 
-/** Full-width tools that drew no header of their own (they had a tab to themselves): a header in the one list. */
-const NEEDS_HEADER = new Set(["masks", "adjust.color"]);
+/** Full-width tools that draw no header of their own: the panel gives them one (a layer's Color like a clip's Color). */
+const NEEDS_HEADER = new Set(["masks", "adjust.color", "layer.color"]);
 
 type SectionViewProps = { section: InspectorSection; element: TimelineElement; trackId: string; folded?: boolean };
 

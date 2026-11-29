@@ -27,6 +27,9 @@ import {
 	type NeuralFamily,
 	type NeuralFamilyId,
 	neuralEffect,
+	QUALITY_GROUP,
+	qualityFactor,
+	qualityRequest,
 } from "./catalog";
 import { trackExportQuality } from "./pending";
 
@@ -106,6 +109,14 @@ export function applyNeuralEffect(effectId: string, values: ParamValues): number
 export function applyToClip(trackId: string, elementId: string, family: NeuralFamilyId, values: ParamValues): boolean {
 	const editor = EditorCore.getInstance();
 	const element = findElement(editor, trackId, elementId);
+	// Picture quality on a photo: one PNG through the same helper (a video keeps its movie pass).
+	if (family === "quality" && element?.type === "image") {
+		const photo = editor.media.getAssets().find((a) => a.id === element.mediaId);
+		if (!photo?.file || !qualityRequest(values)) return false;
+		void runQualityOnPhoto(editor, trackId, element, photo, values);
+		return true;
+	}
+	if (family === "quality" && !qualityRequest(values)) return false;
 	if (!canRun(FAMILIES[family], element)) return false;
 	const asset = editor.media.getAssets().find((a) => a.id === element.mediaId);
 	if (!asset?.file) return false;
@@ -189,6 +200,85 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 }
 
 const runningOnClip = new Set<string>();
+
+/** The first media before a run of Picture quality steps (new or old Enhance / Denoise / Upscale) and the seconds
+ *  their pieces start into it: the tool always works from the user's picture, never from its own earlier result. */
+function beforeQuality(assets: MediaAsset[], asset: MediaAsset): { source: MediaAsset; shift: number } {
+	let current = asset;
+	let shift = 0;
+	for (let hops = 0; current.neural && hops < 16; hops++) {
+		const family = neuralEffect(current.neural.effect)?.family;
+		if (!family || !QUALITY_GROUP.has(family)) break;
+		const from = assets.find((a) => a.id === current.neural?.sourceId);
+		if (!from?.file) break;
+		shift += current.neural.offset ?? 0;
+		current = from;
+	}
+	return { source: current, shift };
+}
+
+/**
+ * Picture quality on a photo (WISHES 98): clean-up, detail and size in one PNG made on this Mac by the same helper
+ * (`neuralfx photo --mode quality`, through the photo route the server already has: factor, clean-up and detail ride
+ * on its blur / feather / edge keys), added to Media and shown by the photo clip in one undo step.
+ */
+async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: ImageElement, asset: MediaAsset, values: ParamValues) {
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	if (!projectId) return;
+	const family = FAMILIES.quality;
+	const { source } = beforeQuality(editor.media.getAssets(), asset);
+	const clean = String(values.clean ?? "light");
+	const params = {
+		mode: "quality",
+		blur: qualityFactor(values),
+		feather: clean === "strong" ? 2 : clean === "off" ? 0 : 1,
+		edge: String(values.detail ?? "on") === "on" ? 1 : 0,
+	};
+	const label = describe(family, values);
+	const effect = effectFor("quality", values);
+	const key = await sha([VERSION, "photo-quality", source.id, source.file.size, JSON.stringify(Object.entries(params).sort())].join("|"));
+	if (asset.neural?.key === key) {
+		toast(`${label} is already on this photo`);
+		return;
+	}
+	const runKey = `${element.id}|${key}`;
+	if (runningOnClip.has(runKey)) return;
+	runningOnClip.add(runKey);
+	const jobId = jobCenter.start({ kind: "other", title: label, stage: "Improving the picture", progress: 0.15, tab: "effects", place: { elements: [element.id] } });
+	noteJob(element.id, jobId);
+	try {
+		let result = editor.media.getAssets().find((a) => a.neural?.key === key && a.file);
+		if (!result) {
+			const query = new URLSearchParams({ key, params: JSON.stringify(params) });
+			const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
+			if (!res.ok) throw new Error("This photo couldn't be improved.");
+			jobCenter.update(jobId, { stage: "Applying to the clip", progress: 0.9 });
+			const file = new File([await res.blob()], `${baseName(source.name)} · ${effect.done}.png`, { type: "image/png" });
+			result = await addResult(editor, projectId, file, {
+				effect: effect.id,
+				key,
+				label,
+				params: values as NeuralAssetInfo["params"],
+				sourceId: source.id,
+				originalId: source.neural?.originalId ?? source.id,
+				offset: 0,
+			});
+		}
+		const now = findElement(editor, trackId, element.id);
+		const same = now?.type === "image" && now.mediaId === asset.id && editor.project.getActiveOrNull()?.metadata.id === projectId;
+		if (same) {
+			editor.command.execute({
+				command: new UpdateElementsCommand({ updates: [{ trackId, elementId: element.id, patch: { mediaId: result.id, aiOff: undefined } as Partial<TimelineElement> }] }),
+			});
+		}
+		jobCenter.finish(jobId, same ? effect.done : `${effect.done} — the photo changed meanwhile; the result is in Media → Results`);
+	} catch (error) {
+		jobCenter.fail(jobId, error instanceof Error ? error.message : `${label} failed`);
+		jobCenter.update(jobId, { retry: () => void runQualityOnPhoto(editor, trackId, element, asset, values) });
+	} finally {
+		runningOnClip.delete(runKey);
+	}
+}
 
 /** Separations (separate_voice) running, by clip id: the hearing waits for them (the clip's sound is about to change). */
 const separating = new Map<string, Promise<void>>();
@@ -401,10 +491,18 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 	const { element } = target;
 
 	const family: NeuralFamily = FAMILIES[effect.family];
+	// Picture quality picks its helper call from the settings (same size: enhance; bigger: upscale with the clean-up in
+	// the same pass); every other tool has one.
+	const request = family.id === "quality" ? qualityRequest(values) : { op: family.op, params: helperOptions(family, values) };
+	if (!request) return;
 	// Applying the same kind of AI effect again replaces the earlier one: work from the media it was made from.
 	let source = target.asset;
 	let shift = 0;
-	if (target.asset.neural && neuralEffect(target.asset.neural.effect)?.family === effect.family) {
+	if (family.id === "quality") {
+		// Picture quality replaces every quality step the clip shows (its own, or the old Enhance / Denoise / Upscale):
+		// one new step from the picture before them; one ⌘Z gives the old steps back.
+		({ source, shift } = beforeQuality(assets, target.asset));
+	} else if (target.asset.neural && neuralEffect(target.asset.neural.effect)?.family === effect.family) {
 		const from = assets.find((a) => a.id === target.asset.neural?.sourceId);
 		if (from?.file) {
 			source = from;
@@ -424,7 +522,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		start = Math.max(0, trimStart - 1);
 		length = Math.min(sourceLength - start, trimStart - start + visible + 1);
 	}
-	const params = helperOptions(family, values);
+	const params = request.params;
 	// An audio clip gets sound back (a video's picture isn't needed). Separate: the engine the user has, and the music's key.
 	const soundOnly = onSound && element.type === "audio";
 	if (soundOnly) params.kind = "audio";
@@ -435,7 +533,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 	const label = describe(family, values);
 	const keyFor = (quality: string) =>
 		sha(
-			[VERSION, source.id, source.file.size, family.op, JSON.stringify(Object.entries(params).sort()), start.toFixed(3), length.toFixed(3), quality].join("|"),
+			[VERSION, source.id, source.file.size, request.op, JSON.stringify(Object.entries(params).sort()), start.toFixed(3), length.toFixed(3), quality].join("|"),
 		);
 	const key = await keyFor(twoPass ? "balanced" : "");
 	const musicKey = family.id === "separate" ? await keyFor("music") : null;
@@ -505,7 +603,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		if (!result) {
 			stats = await processOnServer({
 				source,
-				effect: { op: family.op, name: label },
+				effect: { op: request.op, name: label },
 				params: twoPass ? { ...params, quality: "balanced" } : params,
 				key,
 				start,
@@ -827,4 +925,48 @@ export function restoreOriginal(trackId: string, elementId: string): boolean {
 	}
 	editor.command.execute({ command: new UpdateElementsCommand({ updates: [{ trackId, elementId, patch: patch as Partial<TimelineElement> }] }) });
 	return true;
+}
+
+/**
+ * A sound tool on a Media FILE off the timeline (WISHES 153: «в медиапуле выделить медиа … и использовать их в
+ * AI-инструментах»): the same server job, the same cache key rules and the same names as on a clip, but file in → file
+ * out — the result lies in Media next to its source (Separate: the voice and the music, two files), nothing is placed.
+ */
+export async function processMediaFile(asset: MediaAsset, familyId: "voiceEnhance" | "separate" | "voiceChange", values: ParamValues = {}): Promise<MediaAsset[]> {
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	if (!projectId) throw new Error("Open a project first.");
+	const family: NeuralFamily = FAMILIES[familyId];
+	const params: Record<string, string | number> = { ...helperOptions(family, values), kind: "audio" };
+	if (family.id === "separate") params.engine = values.engine === "quick" ? "apple" : await separationEngine();
+	const length = asset.duration ?? 0;
+	const label = describe(family, values);
+	const keyFor = (quality: string) => sha([VERSION, asset.id, asset.file.size, family.op, JSON.stringify(Object.entries(params).sort()), (0).toFixed(3), length.toFixed(3), quality].join("|"));
+	const key = await keyFor("");
+	const musicKey = family.id === "separate" ? await keyFor("music") : null;
+	if (musicKey) params.musicKey = musicKey;
+	const names = family.id === "separate" ? separationNames(asset.name) : null;
+	const jobId = jobCenter.start({ kind: "other", title: label, stage: "Sending the clip" });
+	const controller = new AbortController();
+	try {
+		const info: NeuralAssetInfo = { effect: family.id, key, label, params: values as NeuralAssetInfo["params"], sourceId: asset.id, originalId: asset.neural?.originalId ?? asset.id, offset: 0 };
+		const out: MediaAsset[] = [];
+		let result = editor.media.getAssets().find((a) => a.neural?.key === key && a.file);
+		if (!result) {
+			await processOnServer({ source: asset, effect: { op: family.op, name: label }, params, key, start: 0, length, signal: controller.signal, report: (progress, stage) => jobCenter.update(jobId, { progress, stage }), onServerJob: () => {} });
+			const file = await download(key, names ? names.voiceFile : `${baseName(asset.name)} · ${label}.m4a`, true);
+			result = await addResult(editor, projectId, file, info);
+		}
+		out.push(result);
+		if (musicKey) {
+			let music = editor.media.getAssets().find((a) => a.neural?.key === musicKey && a.file);
+			if (!music) music = await addResult(editor, projectId, await download(musicKey, names ? names.musicFile : `${baseName(asset.name)} · Music.m4a`, true), { ...info, key: musicKey, label: "Music" });
+			out.push(music);
+		}
+		jobCenter.finish(jobId, "Ready");
+		return out;
+	} catch (error) {
+		jobCenter.fail(jobId, (error as Error).message);
+		throw error;
+	}
 }

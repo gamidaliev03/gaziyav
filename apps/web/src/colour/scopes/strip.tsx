@@ -4,16 +4,17 @@
 // drawn from the very frame the player shows (controller.ts). A 32 px bar with a chip per scope, then the scopes; the
 // top edge drags to resize. Opened by the Color section's «Scopes» button or ⌘K «Scopes».
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@/components/ui/icon";
+import { WsHint, WsIconButton } from "@/components/ui/workspace-window";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Chip, ChipRow } from "@/components/ui/chips";
-import { Hint } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { scopesController } from "./controller";
 import type { ScopeCell } from "./engine";
 import { barTargets, PLOT_MARGIN, VEC_RADIUS } from "./math";
 import { SCOPE_KINDS, SCOPE_TITLES, SCOPES_MAX_HEIGHT, SCOPES_MIN_HEIGHT, type ScopeKind, useScopes } from "./store";
+import { useGrading } from "@/colour/grade/store";
+import { useDisplayHost } from "@/displays/host";
 
 const LEVEL_MARKS = [100, 75, 50, 25, 0];
 const levelTop = (percent: number) => `${(1 - PLOT_MARGIN - (percent / 100) * (1 - 2 * PLOT_MARGIN)) * 100}%`;
@@ -24,10 +25,19 @@ const NARROW_BELOW = 520;
 /** Mounted once in the player (preview/components/index.tsx); draws nothing while the strip is closed. */
 export function ScopesStrip() {
 	const open = useScopes((s) => s.open);
-	return open ? <Strip /> : null;
+	// the grading window holds the scopes while it is open (the controller has one mount): the picture gets the room
+	const grading = useGrading((s) => s.open);
+	// the scopes on a second display (src/displays) have the one mount
+	const out = !!useDisplayHost("scopes");
+	return open && !grading && !out ? <Strip /> : null;
 }
 
-function Strip() {
+/** The scopes filling their parent, with the chips and no resize edge or close button (the grading window's). */
+export function ScopesPanel() {
+	return <Strip embedded />;
+}
+
+function Strip({ embedded = false }: { embedded?: boolean }) {
 	const t = useT();
 	const shown = useScopes((s) => s.shown);
 	const chosenHeight = useScopes((s) => s.height);
@@ -126,10 +136,19 @@ function Strip() {
 	const drag = useRef<{ startY: number; startHeight: number } | null>(null);
 	const kinds = SCOPE_KINDS.filter((kind) => shown[kind]);
 
+	const chips = SCOPE_KINDS.map((kind) => (
+		<Chip key={kind} active={shown[kind]} className={narrow ? "px-2" : undefined} data-scope-chip={kind} onClick={() => useScopes.getState().toggleKind(kind)}>
+			{t(SCOPE_TITLES[kind])}
+		</Chip>
+	));
 	return (
-		<div ref={rootRef} className="bg-background relative flex shrink-0 flex-col border-t" data-scopes-strip={mode}>
+		<div
+			ref={rootRef}
+			className={cn("relative flex flex-col", embedded ? "size-full min-h-0" : "bg-background shrink-0 border-t")}
+			{...(embedded ? { "data-scopes-panel": mode } : { "data-scopes-strip": mode })}
+		>
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: a resize edge for the pointer; the strip's size is not needed by keyboard users */}
-			<div
+			{!embedded && <div
 				className="hover:bg-primary/40 absolute inset-x-0 -top-0.5 z-10 h-1.5 cursor-row-resize touch-none"
 				data-scopes-resize=""
 				title={t("Drag to resize the scopes")}
@@ -149,34 +168,36 @@ function Strip() {
 					drag.current = null;
 				}}
 				onDoubleClick={() => useScopes.setState({ height: 0 })}
-			/>
-			<div className="flex h-8 shrink-0 items-center gap-2 px-2" data-scopes-bar="">
+			/>}
+			<div className={cn("flex shrink-0 items-center gap-2 pr-1 pl-2", embedded && narrow ? "min-h-9 py-1" : "h-9")} data-scopes-bar="">
 				{!narrow && <span className="shrink-0 text-xs font-medium">{t("Scopes")}</span>}
-				<ChipRow aria-label={t("Scopes shown")} className="min-w-0 flex-1">
-					{SCOPE_KINDS.map((kind) => (
-						<Chip key={kind} active={shown[kind]} className={narrow ? "px-2" : undefined} data-scope-chip={kind} onClick={() => useScopes.getState().toggleKind(kind)}>
-							{t(SCOPE_TITLES[kind])}
-						</Chip>
-					))}
-				</ChipRow>
+				{embedded && narrow ? (
+					// a narrow grading window: the chips wrap onto a second line (the row's scroll arrow lay over a chip)
+					<div role="group" aria-label={t("Scopes shown")} className="flex min-w-0 flex-1 flex-wrap gap-1">
+						{chips}
+					</div>
+				) : (
+					<ChipRow aria-label={t("Scopes shown")} className="min-w-0 flex-1">
+						{chips}
+					</ChipRow>
+				)}
 				{mode === "cpu" && (
-					<span className="text-muted-foreground shrink-0 text-[11px]" data-scopes-slow="" title={t("The graphics chip's fast path is not available: the scopes update a few times a second.")}>
+					<WsHint label={t("The graphics chip's fast path is not available: the scopes update a few times a second.")}>
+					<span className="text-muted-foreground shrink-0 text-[11px]" data-scopes-slow="">
 						{t("Slower mode")}
 					</span>
+					</WsHint>
 				)}
-				<Hint label={t("Close the scopes")}>
-					<button
-						type="button"
-						aria-label={t("Close the scopes")}
-						data-scopes-close=""
-						className="text-muted-foreground hover:text-foreground hover:bg-accent grid size-6 shrink-0 place-items-center rounded-sm"
-						onClick={() => useScopes.getState().setOpen(false)}
-					>
-						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-					</button>
-				</Hint>
+				{/* the one header button (workspace-window.tsx): 28 px, 16 px glyph, 4 px from the bar's top and right */}
+				{!embedded && <WsIconButton icon={Cancel01Icon} label={t("Close the scopes")} data-scopes-close="" onClick={() => useScopes.getState().setOpen(false)} />}
 			</div>
-			<div ref={areaRef} className="relative flex min-w-0 gap-1 px-1 pb-1" style={{ height: Math.min(SCOPES_MAX_HEIGHT, height) }} data-scopes-area="">
+			<div
+				ref={areaRef}
+				// (in the grading window: two scopes a row, the window is taller than the strip)
+				className={cn("relative min-w-0 gap-1 px-1 pb-1", embedded ? "grid min-h-0 flex-1 auto-rows-fr grid-cols-2" : "flex")}
+				style={embedded ? undefined : { height: Math.min(SCOPES_MAX_HEIGHT, height) }}
+				data-scopes-area=""
+			>
 				<canvas ref={gpuRef} className={cn("pointer-events-none absolute inset-0 size-full", mode === "cpu" && "hidden")} data-scopes-canvas="gpu" />
 				<canvas ref={cpuRef} className={cn("pointer-events-none absolute inset-0 size-full", mode !== "cpu" && "hidden")} data-scopes-canvas="cpu" />
 				{kinds.map((kind) => (
@@ -193,7 +214,8 @@ function ScopeCellView({ kind }: { kind: ScopeKind }) {
 	const label = t(SCOPE_TITLES[kind]);
 	if (kind === "vectorscope") {
 		return (
-			<div role="img" aria-label={label} title={t("Vectorscope: colour and its strength. The line is where skin tones fall.")} data-scope-cell={kind} className="relative aspect-square h-full shrink-0 overflow-hidden rounded-sm">
+			<WsHint label={t("Vectorscope: colour and its strength. The line is where skin tones fall.")}>
+			<div role="img" aria-label={label} data-scope-cell={kind} className="relative aspect-square h-full shrink-0 overflow-hidden rounded-sm">
 				{TARGETS.map((target) => {
 					// each letter just outside its box, away from the centre
 					const length = Math.hypot(target.cb, target.cr) || 1;
@@ -211,6 +233,7 @@ function ScopeCellView({ kind }: { kind: ScopeKind }) {
 					);
 				})}
 			</div>
+			</WsHint>
 		);
 	}
 	if (kind === "histogram") return <HistogramCell label={label} />;
@@ -236,7 +259,8 @@ function HistogramCell({ label }: { label: string }) {
 	const readout = useScopes((s) => s.readout);
 	const percent = (share: number) => (share >= 0.1 ? Math.round(share * 100) : Math.round(share * 1000) / 10);
 	return (
-		<div role="img" aria-label={label} title={t("Histogram: how many pixels at each level, darkest on the left.")} data-scope-cell="histogram" className="relative h-full min-w-0 flex-1 overflow-hidden rounded-sm">
+		<WsHint label={t("Histogram: how many pixels at each level, darkest on the left.")}>
+		<div role="img" aria-label={label} data-scope-cell="histogram" className="relative h-full min-w-0 flex-1 overflow-hidden rounded-sm">
 			{readout && (
 				<span
 					className="text-foreground/55 pointer-events-none absolute top-1 left-1.5 text-[9px] leading-none tabular-nums select-none"
@@ -253,5 +277,6 @@ function HistogramCell({ label }: { label: string }) {
 				</span>
 			)}
 		</div>
+		</WsHint>
 	);
 }

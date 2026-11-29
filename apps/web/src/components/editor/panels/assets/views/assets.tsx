@@ -1,13 +1,18 @@
 "use client";
 
-import { materialGrid } from "@/components/editor/panels/assets/material-grid";
+import { ListHeading, materialGrid } from "@/components/editor/panels/assets/material-grid";
 import { DEMO } from "@/demo/flag";
+import { handOptions, handOver } from "@/generate/handover";
+import { AddVoiceDialog } from "@/generate/components/my-voices";
+import { MediaClipToolDialog } from "@/generate/components/media-clip-tools";
+import { MediaFileRows } from "@/complete/media-file-rows";
+import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
 import { type MediaRow, PendingMediaTile, SETTLE_CLASS, landingAssetIds, usePendingMedia, withPending } from "@/jobs/components/pending-media";
-import { type Job, jobCenter } from "@/jobs/store";
+import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
 import { generateUUID } from "@/utils/id";
 import Image from "next/image";
 import { CONVERTIBLE_ACCEPT } from "@/media/convert";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { MediaDragOverlay } from "@/components/editor/panels/assets/drag-overlay";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
@@ -27,11 +32,13 @@ import {
 	ContextMenu,
 	ContextMenuContent,
 	ContextMenuItem,
+	ContextMenuSeparator,
 	ContextMenuShortcut,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuSeparator,
@@ -69,17 +76,13 @@ import { isAppliedToolResult } from "./origin";
 import { WebImages } from "./web-images";
 import { MediaCompounds, useMediaCompoundCount } from "./media-compounds";
 import { insertMediaIntoRow } from "../source/source-monitor";
-import { mediaDelete, SOURCE_SCOPE_ATTR, useSourceStore } from "../source/source-store";
+import { mediaDelete, requestPlayOnOpen, SOURCE_SCOPE_ATTR, sourceControls, useSourceStore } from "../source/source-store";
 import { AudioTileWaveform, HoverScrubVideo, MarksBar } from "../source/tile-media";
-import { smartFilter } from "@/search/smart";
+import { searchMedia } from "@/search/media-search";
 import { Input } from "@/components/ui/input";
-
-/** Extra words so "photo", "music" or "фото" find media by kind. */
-const KIND_WORDS: Record<string, string> = {
-	image: "image photo picture",
-	video: "video clip footage",
-	audio: "audio sound music voice",
-};
+import { groupByKind, groupWithPending, kindHeading } from "./media-groups";
+import { useMediaGroupStore } from "./media-group-store";
+import { mediaFieldsOf, spokenByMedia } from "./media-search-fields";
 import { useStudioStore } from "@/studio/client/studio-store";
 import {
 	CloudUploadIcon,
@@ -94,6 +97,7 @@ import {
 	YoutubeIcon,
 	Search01Icon,
 	Add01Icon,
+	PauseIcon,
 	PlayIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
@@ -103,6 +107,8 @@ import { isTileEnter } from "@/keyboard/navigation";
 export function MediaView() {
 	const t = useT();
 	const editor = useEditor();
+	// a file's kept subtitles come with each new placement of it (subtitles/media-captions.ts)
+	useEffect(() => void import("@/subtitles/media-captions").then((m) => m.watch()), []);
 	const mediaFiles = useEditor((e) => e.media.getAssets());
 	// Only the id: the project object changes on every timeline edit.
 	const activeProjectId = useEditor((e) => e.project.getActive()?.metadata.id);
@@ -283,18 +289,30 @@ export function MediaView() {
 		setWebMode(true);
 		useAssetsPanelStore.getState().clearMediaQuery();
 	}, [mediaQuery]);
-	// Smart search (typos, RU↔EN layout, translit) over names and kinds.
-	const visibleMediaItems = useMemo(
-		() =>
-			searching
-				? smartFilter({ items: filteredMediaItems, query, fields: (item) => [item.name, KIND_WORDS[item.type] ?? item.type] })
-				: filteredMediaItems,
-		[filteredMediaItems, query, searching],
-	);
+	// Smart search (WISHES 111, src/search/media-search.ts): a kind said in words («видео», «фото», «музыка», «голос»),
+	// a name typed loosely (typos, the other layout, translit), the words spoken in a clip (the captions heard in it —
+	// nothing is transcribed for a search), what a generated item was made from, a length («длинные», «до 10 с»).
+	const visibleMediaItems = useMemo(() => {
+		if (!searching) return filteredMediaItems;
+		const spoken = spokenByMedia(editor.scenes.getScenes());
+		const prompts = new Map<string, string>();
+		for (const job of useJobsStore.getState().jobs) {
+			const id = job.place?.media?.assetId;
+			if (id && job.title) prompts.set(id, job.title);
+		}
+		return searchMedia({ items: filteredMediaItems, query, fieldsOf: (item) => mediaFieldsOf(item, spoken, (id) => prompts.get(id)) });
+	}, [filteredMediaItems, query, searching, editor]);
 	// (a generated picture, a lipsync take, a YouTube piece) are all media, in the order the user sorts by.
 	// Reversed / smooth-motion files are internal copies of a clip's media (src/motion): not listed.
 	const items = useMemo(() => visibleMediaItems.filter((item) => !item.motionProxy), [visibleMediaItems]);
-	const orderedMediaIds = useMemo(() => items.map((item) => item.id), [items]);
+	// By kind (WISHES 110): Video, Photos, Audio… under headings inside the list, each folded or open as the user left it.
+	// ⇧-click and the arrows go in the order the list shows; a folded group's items are not in it.
+	const groupedByKind = useMediaGroupStore((s) => s.groupByKind);
+	const folded = useMediaGroupStore((s) => s.folded);
+	const orderedMediaIds = useMemo(
+		() => (groupedByKind ? groupByKind(items, (item) => item.type).filter((g) => !folded.includes(g.kind)).flatMap((g) => g.items) : items).map((item) => item.id),
+		[items, groupedByKind, folded],
+	);
 	// Items on their way (a YouTube piece, a web picture, a file being read): there already, where they will land.
 	const assetIds = useMemo(() => new Set(mediaFiles.map((a) => a.id)), [mediaFiles]);
 	const pending = usePendingMedia(activeProjectId, assetIds);
@@ -387,6 +405,9 @@ export function MediaView() {
 						</div>
 					) : (
 						<SelectableSurface
+							// the box starts anywhere in the panel's empty space, its side margins too (as in Finder): the
+							// surface runs under the panel's 8 px padding (a drag from just outside the tiles selected nothing)
+							className="-mx-2 px-2"
 							ariaLabel="Media"
 							orderedIds={orderedMediaIds}
 							revealId={highlightMediaId}
@@ -404,6 +425,7 @@ export function MediaView() {
 										sortBy={mediaSortBy}
 										sortOrder={mediaSortOrder}
 										mode={mediaViewMode}
+										grouped={groupedByKind}
 										onRemove={handleRemove}
 									/>
 								)}
@@ -495,6 +517,26 @@ function MediaAssetDraggable({
 	useEffect(() => {
 		if (onlySelected === item.id) useSourceStore.getState().open(item.id);
 	}, [onlySelected, item.id]);
+	// A click on the tile that is already the only selection opens it again: after «Back to timeline», or a press in the
+	// timeline, the selection did not change, so the effect above stayed silent and the click did nothing (the owner,
+	// 22.11, «попадания мимо» in Media).
+	const onlySelectedRef = useRef(onlySelected);
+	onlySelectedRef.current = onlySelected;
+	// ▶ on the tile: opens the item in the player and PLAYS it (it only opened it, so a press looked like nothing);
+	// pressed again it pauses; the glyph is the source's own state while it shows this item.
+	const playingHere = useSourceStore((state) => state.assetId === item.id && state.playing);
+	const playFromTile = useCallback(() => {
+		const state = useSourceStore.getState();
+		if (state.assetId === item.id && sourceControls.current) {
+			sourceControls.current.toggle();
+			return;
+		}
+		requestPlayOnOpen(item.id);
+		state.open(item.id);
+	}, [item.id]);
+	const openOnClick = useCallback(() => {
+		if (onlySelectedRef.current === item.id) useSourceStore.getState().open(item.id);
+	}, [item.id]);
 
 	return (
 		<DraggableItem
@@ -508,18 +550,18 @@ function MediaAssetDraggable({
 					<button
 						type="button"
 						data-source-open
-						aria-label={`Preview ${item.name} in the player`}
-						title="Preview in the player — play it and mark In / Out"
+						aria-label={playingHere ? `Pause ${item.name} in the player` : `Play ${item.name} in the player`}
+						title={playingHere ? "Pause" : "Play in the player — mark In / Out while it plays"}
 						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden"
 						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
 						onPointerDown={(event) => event.stopPropagation()}
 						onClick={(event) => {
 							event.stopPropagation();
-							useSourceStore.getState().open(item.id);
+							playFromTile();
 						}}
 						onDoubleClick={(event) => event.stopPropagation()}
 					>
-						<HugeiconsIcon icon={PlayIcon} className="size-3" />
+						<HugeiconsIcon icon={playingHere ? PauseIcon : PlayIcon} className="size-3" />
 					</button>
 				</div>
 			}
@@ -535,6 +577,7 @@ function MediaAssetDraggable({
 						}),
 			}}
 			shouldShowPlusOnDrag={false}
+			onTileClick={openOnClick}
 			// dragged out of the window: the file itself, into Finder or a chat
 			dragOut={item.file ? { id: item.id, name: item.name, file: item.file } : undefined}
 			// «+» and a double-click add THIS tile only, whatever is selected (after an import all the files are selected:
@@ -564,10 +607,11 @@ function MediaItemWithContextMenu({
 	}) => void;
 }) {
 	const editor = useEditor();
+	const tr = useT();
+	const t = tr;
 	const { isSelected, selectedIds, orderedIds } = useSelection();
 	const idsToDelete = isSelected(item.id) ? selectedIds : [item.id];
-	const deleteLabel =
-		idsToDelete.length > 1 ? `Delete ${idsToDelete.length} items` : "Delete";
+	const deleteLabel = idsToDelete.length > 1 ? tr("Delete {n} items", { n: idsToDelete.length }) : tr("Delete");
 
 	// «Insert at the playhead»: this item; the selection's own row adds every selected item in Media's order (rule B)
 	const addAtPlayhead = () => insertMediaIntoRow({ editor, assets: [item] });
@@ -575,6 +619,9 @@ function MediaItemWithContextMenu({
 	const addSelection = () =>
 		selection && insertMediaIntoRow({ editor, assets: selection.flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []) });
 
+	const [cloning, setCloning] = useState(false);
+	const [mediaTool, setMediaTool] = useState<"lipsync" | "translate" | null>(null);
+	const handItems = (isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : [item.id]).flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []);
 	// The original file, through the app's Save dialog.
 	const saveCopy = () => {
 		const url = URL.createObjectURL(item.file);
@@ -588,6 +635,7 @@ function MediaItemWithContextMenu({
 	};
 
 	return (
+		<>
 		<ContextMenu>
 			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 			<ContextMenuContent>
@@ -598,6 +646,101 @@ function MediaItemWithContextMenu({
 						Add the selected to the timeline
 					</ContextMenuItem>
 				)}
+				{/* hand on to AI video (generate/handover.ts): this item, or the selection in Media's order */}
+				{handOptions(handItems).length > 0 && <ContextMenuSeparator />}
+				{handOptions(handItems).map((o) => (
+					<ContextMenuItem key={o.action} data-hand={o.action} onSelect={() => void handOver(o.action, handItems).catch((e) => toast.error((e as Error).message))}>
+						{t(o.label)}
+					</ContextMenuItem>
+				))}
+				{handOptions(handItems).length > 0 && <ContextMenuSeparator />}
+				{/* «В канве»: the node canvas's ready chain for what is selected (nodes/components/open-canvas.ts) */}
+				{canvasChoicesFor(handItems.filter((a) => a.type === "image" || a.type === "video").map((a) => ({ mediaId: a.id, type: a.type as "image" | "video", name: a.name }))).map((c) => (
+					<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(handItems.map((a) => ({ mediaId: a.id, type: a.type as "image" | "video", name: a.name })), c.id)}>
+						{t("In the canvas")}: {t(c.title)}
+					</ContextMenuItem>
+				))}
+				{/* a clip not on the timeline: the Lipsync and Translator services with the file itself (result into Media) */}
+				{item.type === "video" && (
+					<ContextMenuItem data-hand="lipsync" onSelect={() => setMediaTool("lipsync")}>
+						{t("Lipsync…")}
+					</ContextMenuItem>
+				)}
+				{(item.type === "video" || item.type === "audio") && (
+					<ContextMenuItem data-hand="translate" onSelect={() => setMediaTool("translate")}>
+						{t("Translate…")}
+					</ContextMenuItem>
+				)}
+				{/* a sound's tools on the FILE (neural/apply.ts processMediaFile): results into Media next to it, nothing placed;
+				    with several selected, each is processed */}
+				{(item.type === "audio" || item.type === "video") &&
+					([
+						["voiceEnhance", "Clean up the sound"],
+						["separate", "Split voice and music"],
+						["voiceChange", "Change the voice"],
+					] as const).map(([fam, label]) => (
+						<ContextMenuItem
+							key={fam}
+							data-hand={`sound-${fam}`}
+							onSelect={() => {
+								const files = handItems.length > 1 ? handItems.filter((a) => a.type === "audio" || a.type === "video") : [item];
+								void (async () => {
+									const { processMediaFile } = await import("@/neural/apply");
+									for (const f of files) await processMediaFile(f, fam).catch((e) => toast.error((e as Error).message));
+								})();
+							}}
+						>
+							{t(label)}
+						</ContextMenuItem>
+					))}
+				{/* the sound as the Lipsync tool's voice (the clip chosen there, or the one selected on the timeline) */}
+				{item.type === "audio" && (
+					<ContextMenuItem
+						data-hand="for-lipsync"
+						onSelect={() =>
+							void (async () => {
+								const pid = editor.project.getActiveOrNull()?.metadata.id;
+								if (!pid) return;
+								const { setVoiceFromAsset } = await import("@/studio/client/voice-timeline");
+								const { currentClip } = await import("@/studio/client/editor-bridge");
+								const { draftKey } = await import("@/studio/client/studio-store");
+								// the draft the Lipsync tool shows: the clip chosen there, else the project's own
+								const clip = currentClip(editor);
+								await setVoiceFromAsset(clip ? draftKey(pid, clip.elementId) : pid, item);
+								const { useAiWindows } = await import("../ai-windows-store");
+								if (!useAiWindows.getState().open.includes("photo")) {
+									const panel = useAssetsPanelStore.getState();
+									panel.setActiveTab("avatar");
+									panel.setSection("avatar", "photo");
+								}
+							})().catch((e) => toast.error((e as Error).message))
+						}
+					>
+						{t("For lipsync")}
+					</ContextMenuItem>
+				)}
+				{/* subtitles heard in the file, kept with it: captions under its clips now and every later one */}
+				{(item.type === "audio" || item.type === "video") && (
+					<ContextMenuItem
+						data-hand="subtitles"
+						onSelect={() => {
+							const id = toast.loading(t("Hearing the speech"));
+							void import("@/subtitles/media-captions")
+								.then((m) => m.subtitlesFromMediaFile(item))
+								.then((r) => toast.success(r.placed ? t("Subtitles are on the timeline under the clip") : t("Subtitles are kept with the file: they come with it onto the timeline"), { id }))
+								.catch((e) => toast.error(t((e as Error).message), { id }));
+						}}
+					>
+						{t("Subtitles from speech")}
+					</ContextMenuItem>
+				)}
+				{item.type === "audio" && (
+					<ContextMenuItem data-hand="clone-voice" onSelect={() => setCloning(true)}>
+						{t("Clone voice…")}
+					</ContextMenuItem>
+				)}
+				{/* Show in Finder · Rename… · Replace file… (complete/media-file-rows.tsx) */}
+				<MediaFileRows item={item} />
 				<ContextMenuItem onSelect={saveCopy}>Save a copy…</ContextMenuItem>
 				<ContextMenuItem
 					variant="destructive"
@@ -609,6 +752,9 @@ function MediaItemWithContextMenu({
 				</ContextMenuItem>
 			</ContextMenuContent>
 		</ContextMenu>
+		{mediaTool && <MediaClipToolDialog asset={item} kind={mediaTool} onClose={() => setMediaTool(null)} />}
+		{cloning && <AddVoiceDialog open={cloning} onOpenChange={setCloning} onAdded={() => setCloning(false)} file={item.file} />}
+		</>
 	);
 }
 
@@ -619,6 +765,7 @@ function MediaItemList({
 	sortBy = "name",
 	sortOrder = "asc",
 	mode,
+	grouped = false,
 	onRemove,
 }: {
 	items: MediaAsset[];
@@ -629,6 +776,8 @@ function MediaItemList({
 	sortBy?: string;
 	sortOrder?: "asc" | "desc";
 	mode: MediaViewMode;
+	/** Under kind headings (Video, Photos, Audio…), each folding. */
+	grouped?: boolean;
 	onRemove: ({
 		event,
 		ids,
@@ -636,6 +785,44 @@ function MediaItemList({
 		event: React.MouseEvent;
 		ids: string[];
 	}) => void;
+}) {
+	const folded = useMediaGroupStore((s) => s.folded);
+	const toggleFolded = useMediaGroupStore((s) => s.toggleFolded);
+	if (!grouped) return <MediaRows rows={withPending(items, pending, sortBy, sortOrder)} landing={landing} mode={mode} onRemove={onRemove} />;
+	// An item on its way stands in the group it lands in, where the sort puts it there.
+	const groups = groupWithPending(items, pending, (asset) => asset.type, (job) => job.place?.media?.type ?? "other");
+	return (
+		<div className="flex flex-col gap-1">
+			{groups.map((group) => {
+				const open = !folded.includes(group.kind);
+				return (
+					<section key={group.kind} data-media-group={group.kind} className={cn(open && "pb-2")}>
+						<ListHeading
+							id={group.kind}
+							label={kindHeading(group.kind)}
+							count={group.assets.length + group.pending.length}
+							open={open}
+							onToggle={() => toggleFolded(group.kind)}
+							className="mb-1"
+						/>
+						{open && <MediaRows rows={withPending(group.assets, group.pending, sortBy, sortOrder)} landing={landing} mode={mode} onRemove={onRemove} />}
+					</section>
+				);
+			})}
+		</div>
+	);
+}
+
+function MediaRows({
+	rows,
+	landing,
+	mode,
+	onRemove,
+}: {
+	rows: MediaRow<MediaAsset>[];
+	landing?: ReadonlySet<string>;
+	mode: MediaViewMode;
+	onRemove: ({ event, ids }: { event: React.MouseEvent; ids: string[] }) => void;
 }) {
 	const isGrid = mode === "grid";
 
@@ -645,7 +832,7 @@ function MediaItemList({
 			style={isGrid ? materialGrid() : undefined}
 			data-material-grid={isGrid ? "" : undefined}
 		>
-			{withPending(items, pending, sortBy, sortOrder).map((row: MediaRow<MediaAsset>) =>
+			{rows.map((row: MediaRow<MediaAsset>) =>
 				"pending" in row ? (
 					<PendingMediaTile key={row.pending.place?.media?.assetId} job={row.pending} variant={isGrid ? "grid" : "compact"} />
 				) : (
@@ -853,6 +1040,7 @@ function MediaActions({
 								<HugeiconsIcon icon={mediaViewMode === "grid" ? LeftToRightListDashIcon : GridViewIcon} />
 								{mediaViewMode === "grid" ? "List" : "Grid"}
 							</DropdownMenuItem>
+							<GroupByKindItem />
 							<DropdownMenuSeparator />
 							<SortMenuItem
 								label="Name"
@@ -862,7 +1050,7 @@ function MediaActions({
 								onSort={onSort}
 							/>
 							<SortMenuItem
-								label="Type"
+								label="By kind"
 								sortKey="type"
 								currentSortBy={sortBy}
 								currentSortOrder={sortOrder}
@@ -890,6 +1078,17 @@ function MediaActions({
 				</Tooltip>
 			</TooltipProvider>
 		</div>
+	);
+}
+
+/** «Group by kind»: a switch in the «View and sort» menu, on from the start (WISHES 110). The menu stays open. */
+function GroupByKindItem() {
+	const on = useMediaGroupStore((s) => s.groupByKind);
+	const set = useMediaGroupStore((s) => s.setGroupByKind);
+	return (
+		<DropdownMenuCheckboxItem checked={on} onCheckedChange={(value) => set(value === true)} data-media-group-switch="">
+			Group by kind
+		</DropdownMenuCheckboxItem>
 	);
 }
 

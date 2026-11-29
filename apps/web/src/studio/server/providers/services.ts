@@ -5,13 +5,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { falKey } from "@/fal/server";
+import { wavespeedKey } from "@/wavespeed/server";
 import { kieKey } from "@/kie/server";
-import { argoKey } from "@/argo/server";
+import { isServiceJob } from "@/settings/jobs";
+import { projectPicks } from "../project-scope";
 import { clearEmpty, noteEmpty } from "@/ai/empty";
 import { CancelledError, StudioError } from "../errors";
 import { studioHome } from "../settings";
-import { type Ability, isAbility, needsKeyLine, type Option, optionOf, optionsOf, OWN_KEYS } from "./registry";
+import { type Ability, isAbility, needsKeyLine, type Option, optionOf, optionsOf, OWN_KEYS, SERVICES } from "./registry";
 import azure from "./openfilm/azure.mjs";
 import brave from "./openfilm/brave.mjs";
 import cartesia from "./openfilm/cartesia.mjs";
@@ -69,7 +70,7 @@ function listen() {
 	g.__gaziyavServiceListening = true;
 	port.on("message", (m) => {
 		const d = ((m as { data?: unknown })?.data ?? m) as { type?: string; provider?: string; key?: unknown };
-		if (d?.type === "provider-key" && typeof d.provider === "string" && (OWN_KEYS.includes(d.provider) || d.provider === "pexels" || d.provider === "pixabay")) {
+		if (d?.type === "provider-key" && typeof d.provider === "string" && (OWN_KEYS.includes(d.provider) || d.provider === "vast")) {
 			(g.__gaziyavServiceKeys as Record<string, string | null>)[d.provider] = typeof d.key === "string" && d.key.trim() ? d.key.trim() : null;
 		}
 	});
@@ -94,19 +95,19 @@ export function setServiceKeysForTests(keys: Record<string, string> | null) {
 	g.__gaziyavServiceKeysTest = keys;
 }
 
-/** The key of a service ("" when none): fal.ai, kie.ai and ArgoLink are Settings → Services's own. */
+/** The key of a service ("" when none): WaveSpeed's and kie.ai's are held by their own listeners, the rest by this one. */
 export function serviceKey(id: string): string {
 	if (g.__gaziyavServiceKeysTest) return g.__gaziyavServiceKeysTest[id] ?? "";
-	if (id === "fal") return falKey() ?? "";
+	// (27.11: «wavespeed» read the listener's map, which never holds it, so every row said «needs a WaveSpeed key» with the key in)
+	if (id === "wavespeed") return wavespeedKey() ?? "";
 	if (id === "kie") return kieKey() ?? "";
-	if (id === "argo") return argoKey() ?? "";
 	listen();
 	return g.__gaziyavServiceKeys?.[id] || "";
 }
 
 /** For Settings: which keys are kept (the last four only). */
 export function keysView(): Record<string, { key: boolean; hint: string | null }> {
-	return Object.fromEntries(["fal", "kie", "argo", ...OWN_KEYS].map((id) => {
+	return Object.fromEntries(SERVICES.map((s) => s.id).map((id) => {
 		const k = serviceKey(id);
 		return [id, { key: !!k, hint: k ? `…${k.slice(-4)}` : null }];
 	}));
@@ -139,9 +140,16 @@ export function choose(ability: Ability, id: string) {
 	fs.renameSync(tmp, choiceFile());
 }
 
-/** What a row uses now: its choice while it can run (else Gaziyav's own way, so nothing that worked stops). */
+/** Settings' choices with the open project's own picks over them (Project settings → Services); a pick that isn't an option is ignored. */
+export function effectiveChoices(): Partial<Record<Ability, string>> {
+	const out = { ...readChoices() };
+	for (const [job, id] of Object.entries(projectPicks())) if (isServiceJob(job) && typeof id === "string" && optionOf(job, id)) out[job] = id;
+	return out;
+}
+
+/** What a row uses now: its choice (the project's, else Settings') while it can run (else Gaziyav's own way, so nothing that worked stops). */
 export function chosen(ability: Ability): Option {
-	const pick = optionOf(ability, readChoices()[ability]);
+	const pick = optionOf(ability, effectiveChoices()[ability]);
 	if (pick && pick.wired && usable(pick)) return pick;
 	return optionsOf(ability)[0];
 }

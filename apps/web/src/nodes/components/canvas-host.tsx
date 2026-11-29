@@ -1,0 +1,113 @@
+"use client";
+
+// The node canvas over the whole editor page (wish 108, decision 1): mounted once in the editor page, it keeps the
+// boards saved with the project at all times and draws the canvas — its own lazy chunk, in its own error boundary —
+// only while it is open. The editor stays mounted underneath, exactly as it was; its keys sleep while the canvas is up
+// (the root is an open dialog to keyboard/navigation.ts), Esc and «Back to the editor» bring it back.
+import dynamic from "next/dynamic";
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { useDisplayHost } from "@/displays/host";
+import { useEditor } from "@/editor/use-editor";
+import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
+import { useNodesStore } from "../store";
+
+const loadWindow = () => import("./canvas-window");
+const CanvasWindow = dynamic(() => loadWindow().then((m) => m.CanvasWindow), { ssr: false, loading: () => null });
+
+/** A menu, a list or another dialog is open over the canvas: Esc is theirs. */
+function overlayAbove(root: Element | null): boolean {
+	for (const el of document.querySelectorAll('[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-canvas-popup]')) {
+		if (el !== root) return true;
+	}
+	return false;
+}
+
+export function CanvasHost() {
+	const editor = useEditor();
+	const open = useNodesStore((s) => s.open);
+	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? null, ["project"]);
+	// «Канвас» on a second display (src/displays): the canvas lives in that screen's window, beside the editor — the
+	// editor keeps its keys, and a result dragged from a node lands on the timeline or in Media here
+	const host = useDisplayHost("canvas");
+
+	// where the boards are written: the project itself (TProject.boards), then the editor's own save
+	useEffect(
+		() =>
+			useNodesStore.getState().setSaver((pid, doc) => {
+				const p = editor.project.getActiveOrNull();
+				if (p?.metadata.id !== pid) return;
+				editor.project.setActiveProject({ project: { ...p, boards: doc } });
+				editor.save.markDirty();
+			}),
+		[editor],
+	);
+
+	// another project (or none): the boards of the one left are saved and forgotten
+	useEffect(() => {
+		const s = useNodesStore.getState();
+		if (s.projectId && s.projectId !== projectId) s.unload();
+	}, [projectId]);
+
+	// a Media item removed by hand: the nodes that showed it are emptied (only ids that were there and went away —
+	// never while Media is still loading)
+	useEffect(() => {
+		let known = new Set(editor.media.getAssets().map((a) => a.id));
+		return editor.media.subscribe(() => {
+			const now = new Set(editor.media.getAssets().map((a) => a.id));
+			const gone = [...known].filter((id) => !now.has(id));
+			known = now;
+			if (gone.length && useNodesStore.getState().doc) {
+				const away = new Set(gone);
+				useNodesStore.getState().pruneMedia((id) => !away.has(id));
+			}
+		});
+	}, [editor]);
+
+	// the chunk comes while the editor is idle, so the first «Canvas» opens at once
+	useEffect(() => {
+		const timer = window.setTimeout(() => void loadWindow(), 5000);
+		return () => window.clearTimeout(timer);
+	}, []);
+
+	// Esc: back to the editor (unless something above the canvas takes it)
+	useEffect(() => {
+		if (!open || host) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			const root = document.querySelector("[data-node-canvas-root]");
+			if (overlayAbove(root)) return;
+			const active = document.activeElement;
+			// Esc in a field leaves the field first
+			if (active instanceof HTMLElement && active.closest("[data-node-canvas-root]") && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)) {
+				active.blur();
+				event.preventDefault();
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+			useNodesStore.getState().close();
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, [open, host]);
+
+	if (!open || !projectId) return null;
+	if (host)
+		return createPortal(
+			<div data-node-canvas-root data-canvas-display={host.key} className="bg-background absolute inset-0 flex flex-col">
+				<PanelErrorBoundary name="Canvas">
+					<CanvasWindow />
+				</PanelErrorBoundary>
+			</div>,
+			host.root,
+		);
+	return (
+		// an open dialog to the editor's key handling (isModalOverlayOpen): Space, Delete, ⌘Z, J K L stay off the timeline
+		<div role="dialog" aria-modal="true" aria-label="Node canvas" data-state="open" data-node-canvas-root className="bg-background fixed inset-0 z-40 flex flex-col">
+			<PanelErrorBoundary name="Canvas">
+				<CanvasWindow />
+			</PanelErrorBoundary>
+		</div>
+	);
+}

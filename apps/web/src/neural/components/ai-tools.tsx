@@ -14,7 +14,9 @@ import type { NumberParamDefinition } from "@/params";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEditor } from "@/editor/use-editor";
-import { type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
+import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
+import { AddVoiceDialog, useSavedVoices } from "@/generate/components/my-voices";
+import { useCanAddVoice } from "@/generate/service-voices";
 import { useT } from "@/i18n";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
 import type { TimelineElement } from "@/timeline";
@@ -32,13 +34,14 @@ function run(trackId: string, element: TimelineElement, family: NeuralFamilyId, 
 	if (!applyToClip(trackId, element.id, family, values)) toast.error("Select a video or a sound first");
 }
 
-/** What the clip shows now (when it is this tool's result), its running jobs and the last error. */
-function ToolStatus({ element, trackId, tools }: { element: TimelineElement; trackId: string; tools: ToolId[] }) {
+/** What the clip shows now (when it is this tool's result), its running jobs and the last error. `steps`: the families
+ *  whose steps get a switch here (Picture quality also shows the old Enhance / Denoise / Upscale steps). */
+export function ToolStatus({ element, trackId, tools, steps = tools }: { element: TimelineElement; trackId: string; tools: ToolId[]; steps?: readonly NeuralFamilyId[] }) {
 	const t = useT();
 	const mediaId = "mediaId" in element ? element.mediaId : null;
 	const asset = useEditor((e) => (mediaId ? e.media.getAssets().find((a) => a.id === mediaId) : undefined), ["media"]);
 	const family = asset?.neural ? neuralEffect(asset.neural.effect)?.family : undefined;
-	const shown = family && (tools as string[]).includes(family) ? asset?.neural : undefined;
+	const shown = family && (steps as readonly string[]).includes(family) ? asset?.neural : undefined;
 	const jobIds = jobIdsOfClip(element.id);
 	const jobs = useJobsStore((s) => s.jobs);
 	const running = jobs.filter((j) => j.status === "running" && jobIds.includes(j.id) && tools.some((id) => j.title.startsWith(TOOL_FAMILIES[id].name)));
@@ -71,7 +74,7 @@ function ToolStatus({ element, trackId, tools }: { element: TimelineElement; tra
 				</p>
 			)}
 			{/* an AI step of this tool anywhere in the clip's chain: its switch (on = result, off = the clip without it) */}
-			<AiStepSwitch element={element} trackId={trackId} families={tools as NeuralFamilyId[]} />
+			<AiStepSwitch element={element} trackId={trackId} families={steps} />
 			{shown && (
 				<div className="flex justify-end" data-ai-tool-applied={shown.effect}>
 					<button
@@ -360,18 +363,29 @@ export function SeparateVoice({ element, trackId }: { element: TimelineElement; 
 	);
 }
 
-/** Audio → Voice changer: voice effects only — phone, walkie-talkie, deep and the rest (the owner, 16.11: other people's
- * voices belong to text to speech, not here). No download; the words and timing stay. */
+/** Audio → Voice changer: the voice effects — phone, megaphone, deep and the rest (no download; the words and timing
+ * stay) — and the voices he added himself for the picked voice model's platform («＋ Add voice», the same list as every
+ * voice picker): the clip's speech in that voice, on this Mac. Other ready voices belong to text to speech (the owner, 16.11). */
 export function VoiceChanger({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const t = useT();
-	const [voice, setVoice] = useState("deep");
+	const [picked, setVoice] = useState("deep");
+	const [adding, setAdding] = useState(false);
+	const saved = useSavedVoices();
+	const canAdd = useCanAddVoice();
 	const cards = useMemo<VoiceCard[]>(
-		() => VOICE_EFFECTS.map((v) => ({ id: v.id, name: t(v.name), sample: `/api/voice-sample/fx:${v.id}`, groups: ["filters" as const] })),
-		[t],
+		() => [
+			// one of My voices is "my:local:<key>" to the changer (studio/server/audio-ai.ts)
+			...myCards(saved).map((c) => ({ ...c, id: `my:${c.id}` })),
+			...VOICE_EFFECTS.map((v) => ({ id: v.id, name: t(v.name), sample: `/api/voice-sample/fx:${v.id}`, groups: ["filters" as const] })),
+		],
+		[t, saved],
 	);
+	// a voice of another platform (the voice model was changed) or one that was removed: back to the first effect
+	const voice = cards.some((c) => c.id === picked) ? picked : "deep";
 	return (
 		<div className="flex flex-col gap-2 px-4 pb-3" data-ai-tool="voiceChange">
-			<VoicePicker label="voice-changer" cards={cards} value={voice} onPick={setVoice} />
+			<VoicePicker label="voice-changer" cards={cards} value={voice} onPick={setVoice} onAdd={canAdd ? () => setAdding(true) : undefined} />
+			<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={(id) => setVoice(`my:${id}`)} />
 			<ToolStatus element={element} trackId={trackId} tools={["voiceChange"]} />
 			<Button size="sm" onClick={() => run(trackId, element, "voiceChange", { voice })} data-ai-tool-run="voiceChange">
 				{t("Change voice")}

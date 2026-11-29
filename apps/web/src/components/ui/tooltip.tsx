@@ -1,9 +1,16 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import * as React from "react";
 
 import { cn } from "@/utils/ui";
+import { useChatInset, withChatPadding } from "./chat-inset";
 
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function TooltipPortalHere(props: React.ComponentProps<typeof TooltipPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <TooltipPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 const TooltipProvider = TooltipPrimitive.Provider;
 
 const Tooltip = TooltipPrimitive.Root;
@@ -28,7 +35,7 @@ const TooltipTrigger = React.forwardRef<
 TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
 
 const tooltipVariants = cva(
-	"z-[300] overflow-visible rounded-sm text-sm shadow-md",
+	"z-[5000] overflow-visible rounded-sm text-sm shadow-md",
 	{
 		variants: {
 			variant: {
@@ -62,10 +69,17 @@ interface TooltipContentProps
 const TooltipContent = React.forwardRef<
 	React.ElementRef<typeof TooltipPrimitive.Content>,
 	TooltipContentProps
->(({ className, sideOffset = 4, variant, ...props }, ref) => (
+>(({ className, sideOffset = 4, variant, collisionPadding, ...props }, ref) => {
+	const chat = useChatInset();
+	// in a portal (on the page, over everything): a tooltip is never cut by a panel's overflow (design-owners.md)
+	return (
+	<TooltipPortalHere>
 	<TooltipPrimitive.Content
 		ref={ref}
 		sideOffset={sideOffset}
+		collisionPadding={withChatPadding(collisionPadding, chat)}
+			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+			sticky={chat ? "always" : undefined}
 		className={cn(tooltipVariants({ variant }), className)}
 		{...props}
 	>
@@ -87,7 +101,9 @@ const TooltipContent = React.forwardRef<
 		)}
 		{props.children}
 	</TooltipPrimitive.Content>
-));
+	</TooltipPortalHere>
+	);
+});
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
 
 /**

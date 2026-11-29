@@ -7,20 +7,31 @@
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
-import type { TimelineElement } from "@/timeline";
+import type { ImageElement, TimelineElement, VideoElement } from "@/timeline";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "../apply";
 import { type NeuralFamilyId, neuralEffect } from "../catalog";
 
 export function AiStepSwitch({ element, trackId, families }: { element: TimelineElement; trackId: string; families: readonly NeuralFamilyId[] }) {
-	const t = useT();
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	if (element.type !== "video" && element.type !== "image") return null;
 	const steps = aiStepsOf(assets, element);
-	const index = steps.findIndex((step) => {
+	// every step of these families (an old Enhance → Upscale chain shows both in «Picture quality»)
+	const mine = steps.flatMap((step, index) => {
 		const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
-		return !!family && families.includes(family);
+		return family && families.includes(family) ? [index] : [];
 	});
-	if (index < 0) return null;
+	if (mine.length === 0) return null;
+	return (
+		<>
+			{mine.map((index) => (
+				<StepSwitch key={steps[index].id} element={element} trackId={trackId} steps={steps} index={index} />
+			))}
+		</>
+	);
+}
+
+function StepSwitch({ element, trackId, steps, index }: { element: VideoElement | ImageElement; trackId: string; steps: ReturnType<typeof aiStepsOf>; index: number }) {
+	const t = useT();
 	const step = steps[index];
 	const last = index === steps.length - 1;
 	const on = !(last && element.aiOff === step.id);

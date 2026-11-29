@@ -29,6 +29,8 @@ type SliderProps = Omit<React.HTMLAttributes<HTMLSpanElement>, "defaultValue" | 
 	origin?: number;
 	/** Values a drag taps the trackpad at (besides the ends, the origin and 0), e.g. 1 for a speed of 1×. */
 	detents?: number[];
+	/** What the value is in words, when the slider's own number is not it (a log-scale speed: «50 %», not 34.9). */
+	valueText?: string;
 };
 
 const decimals = (step: number) => (String(step).split(".")[1] ?? "").length;
@@ -52,6 +54,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			thumbTabIndex = 0,
 			origin,
 			detents,
+			valueText,
 			"aria-label": ariaLabel,
 			onPointerDown,
 			onPointerMove,
@@ -164,6 +167,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 						aria-valuemin={min}
 						aria-valuemax={max}
 						aria-valuenow={value}
+						aria-valuetext={valueText}
 						aria-orientation="horizontal"
 						aria-disabled={disabled || undefined}
 						data-orientation="horizontal"

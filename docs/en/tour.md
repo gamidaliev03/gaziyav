@@ -150,6 +150,6 @@ Fifteen slides, two minutes. One idea per slide.
 
 <img src="../../assets/screens/en/05-lipsync.jpg" width="100%" alt="The lipsync panel with the model list open: every model with its price for this clip, LatentSync starred for a face to the camera">
 
-- Optional, never needed to edit: lipsync, voice, pictures and video, face swap on your own fal.ai key, with the price on the button. A line of lipsync costs **20 ¢**; a 3-second sample first, about 2.6 ¢.
+- Optional, never needed to edit: video, pictures, voices and lipsync with open models on [your own rented card](manual/own-card.md), for cents a clip, or on a paid model on your own WaveSpeed or kie.ai key, with the price on the button.
 - Start: [download for macOS](https://github.com/gamidaliev03/gaziyav/releases/latest) or [open it in your browser](https://gamidaliev03.github.io/gaziyav/editor/).
 - Then: [the manual](manual/README.md).

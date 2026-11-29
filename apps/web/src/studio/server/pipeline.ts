@@ -98,18 +98,21 @@ export function startVoiceover({
 	voiceId,
 	text,
 	language,
+	model,
 }: {
 	source?: Segment;
 	voiceId?: string;
 	text: string;
 	/** Translate & dub: the language the text is in (ISO code), when it differs from the clip's. */
 	language?: string;
+	/** The voice model the window picked (the Lipsync window's «Voice model»); none: Settings' / the project's. 1.0.74:
+	 *  it was dropped here, so the window's pick never reached the voice. */
+	model?: string;
 }) {
 	const dub = dubLanguage(language);
 	const words = text.trim();
 	if (!words) throw new StudioError("Type the voice-over text (or use AI script)");
-	if (!voiceId && !source) throw new StudioError("Select the clip on the timeline to take the voice from, or pick one of your voices");
-	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code });
+	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, ...(typeof model === "string" && model ? { model } : {}) });
 }
 
 // MARK: Pre-flight check before the lipsync
@@ -236,7 +239,7 @@ export async function preflight({
 	const fal = falModel(model.id);
 	const api = provider(fal?.api);
 	if (!api.hasKey()) {
-		out.blocking = fal?.api === "kie" ? "Add your kie.ai key in Settings → Services" : "Add your fal.ai key in Settings → Services (fal.ai)";
+		out.blocking = fal?.api === "kie" ? "Add your kie.ai key in Settings → Services" : "Add your AI key in Settings → Services";
 		out.checks.push({ level: "fail", text: out.blocking });
 	} else if (fal) {
 		// kie's ByteDance lipsync takes 360p–1080p: under that it refuses the job.
@@ -353,7 +356,7 @@ export function startLipsync({
 	syncMode?: unknown;
 }) {
 	const api = provider(falModel(modelId)?.api);
-	if (!api.hasKey()) throw new StudioError(api.id === "kie" ? "Add your kie.ai key first: Settings → Services." : "Add your fal.ai key first: Settings → Services (fal.ai).");
+	if (!api.hasKey()) throw new StudioError(api.id === "kie" ? "Add your kie.ai key first: Settings → Services." : "Add your AI key first: Settings → Services.");
 	// Checked before the job starts, so a request without its clip or speech gets a clear 4xx, not a job that fails later.
 	if (!video?.fileId || !audioFileId) throw new StudioError("Pick the clip and the speech to lipsync");
 	const model = getModel(modelId);

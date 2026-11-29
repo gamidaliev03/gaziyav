@@ -7,10 +7,10 @@ describe("provider sentences in Claude's terms", () => {
 	test("never «Press Retry»; «pick another model» names one", () => {
 		const kie = "kie.ai couldn't make this: internal error. Nothing was charged. Press Retry, or pick another model.";
 		expect(forClaude(kie, '"grok-imagine/image-to-video#image" (Grok Imagine, kie.ai)')).toBe('kie.ai couldn\'t make this: internal error. Nothing was charged. Send the same call again, or use "grok-imagine/image-to-video#image" (Grok Imagine, kie.ai).');
-		const fal = forClaude("fal.ai: the account balance is empty. Top it up on fal.ai (Billing), then press Retry. Nothing was charged.");
-		expect(fal).not.toMatch(/Retry/);
-		expect(fal).toMatch(/then send the same call again/);
-		expect(forClaude("The fal.ai service failed on its side. Press Retry in a couple of minutes.")).toBe("The fal.ai service failed on its side. Send the same call again in a couple of minutes.");
+		const ws = forClaude("WaveSpeed: the balance is empty. Top it up on wavespeed.ai, then press Retry. Nothing was charged.");
+		expect(ws).not.toMatch(/Retry/);
+		expect(ws).toMatch(/then send the same call again/);
+		expect(forClaude("WaveSpeed didn't start the job. Press Retry.")).toBe("WaveSpeed didn't start the job. Send the same call again.");
 	});
 
 	test("a job out of time: who, what, the bill, and what to use instead", () => {
@@ -18,7 +18,9 @@ describe("provider sentences in Claude's terms", () => {
 		expect(lateLine(ran, "picture", '"nano-banana-2" (Nano Banana 2, kie.ai)')).toBe(`kie.ai didn't finish this picture in 4 min; nothing is charged if it never started (it was running, and kie.ai can't stop it: the same call again follows that task, never paid twice); use "nano-banana-2" (Nano Banana 2, kie.ai) or reword.`);
 		const never = "kie.ai never started this task: it stayed waiting in its queue for 4 min. Nothing was charged. Press Retry, or pick another model. (kie.ai can't cancel it: if it starts later, its log shows it.)";
 		expect(lateLine(never, "picture")).toMatch(/^kie\.ai didn't finish this picture in 4 min; it never started: nothing was charged; use another model/);
-		expect(lateLine("fal.ai didn't finish within 15 min. The job was cancelled; press Retry.", "video")).toMatch(/^fal\.ai didn't finish this video in 15 min; fal\.ai cancelled it: nothing is charged for it;/);
+		// WaveSpeed's two sentences (wavespeed/server.ts): it can't stop a started job either
+		expect(lateLine("WaveSpeed didn't finish within 15 min. Press Retry to keep waiting for this job, or pick another model.", "video")).toMatch(/^WaveSpeed didn't finish this video in 15 min; nothing is charged if it never started \(it was running, and WaveSpeed can't stop it/);
+		expect(lateLine("WaveSpeed never started this job: it stayed in its queue for 15 min. Nothing was charged. Press Retry, or pick another model.", "video")).toMatch(/^WaveSpeed didn't finish this video in 15 min; it never started: nothing was charged;/);
 		expect(lateLine("Some other error", "video")).toBeNull();
 	});
 });

@@ -6,7 +6,7 @@ import { studioEffectDefinitions } from "./studio";
 const defaultEffects = [...studioEffectDefinitions, blurEffectDefinition];
 
 /** The group the Effects tab opens on (same idea as the Transitions' Trending). */
-export const EFFECT_TRENDING = "Trending";
+export const EFFECT_TRENDING = "Short-form";
 
 /** Effects tab groups, in order (the AI group from neural/catalog goes right after Trending). */
 export const EFFECT_CATEGORY_ORDER = [EFFECT_TRENDING, "Camera", "Light", "Glitch", "Retro", "Film", "Blur", "Style", "Distort", "Frame", "Weather", "Party", "Lens", "Tools"];

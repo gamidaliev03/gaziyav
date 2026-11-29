@@ -600,6 +600,8 @@ export const ACTIONS = {
 	"slip-type-plus": { description: "Slip by a typed number, right", category: "timeline" },
 	"slip-type-minus": { description: "Slip by a typed number, left", category: "timeline" },
 	"trim-play-around": { description: "Loop the picked cut and trim it while it plays (J L , .)", category: "timeline" },
+	// Rate stretch (src/timeline/retime): while the tool is on, a clip's edge changes its speed instead of trimming it
+	"tool-rate-stretch": { description: "Rate stretch tool (drag a clip's edge to change its speed)", category: "timeline" },
 	// Lipsync of the selected clip (lipa): its section first in the inspector, the caret in the words field
 	"lipsync-open": { description: "Lipsync the selected clip", category: "editing" },
 	"toggle-markup": { description: "Show / Hide Markup (social frame, TV safe, text zones, thirds)", category: "player" },
@@ -610,6 +612,26 @@ export const ACTIONS = {
 	"insert-at-playhead": { description: "Insert at the playhead", category: "editing" },
 	// The selected clip's takes (lip3): the original ↔ the newest lipsynced take, in place, one ⌘Z
 	"lipsync-take-flip": { description: "Flip the clip: original ↔ lipsynced take", category: "editing" },
+	// Extend clip (WISHES 115, src/extend): the small window at the clip — what happens next, a model, a length, how it joins
+	"extend-clip": { description: "Extend clip", category: "editing" },
+	// The colour grading window (WISHES 106, src/colour/grade): on the selected clip or adjustment layer; no key yet
+	"open-grading": { description: "Color grading", category: "view" },
+	// Each AI tool in its own large window (WISHES 125, components/editor/panels/assets/ai-windows.tsx)
+	"ai-window-image": { description: "AI image in a window", category: "view" },
+	"ai-window-video": { description: "AI video in a window", category: "view" },
+	"ai-window-voice": { description: "Voice-over in a window", category: "view" },
+	"ai-window-lipsync": { description: "Lipsync in a window", category: "view" },
+	"ai-window-translator": { description: "Translator in a window", category: "view" },
+	// The second display's mode and settings (src/displays: the header's screen button, View → Second Display)
+	"display-mode-editing": { description: "Second screen: Editing (the player and the inspector there)", category: "view" },
+	"display-mode-timeline": { description: "Second screen: Timeline (the whole timeline there)", category: "view" },
+	"display-mode-monitor": { description: "Second screen: Monitor (the clean picture there)", category: "view" },
+	"display-mode-color": { description: "Second screen: Color (the picture and the scopes there)", category: "view" },
+	"display-mode-sound": { description: "Second screen: Sound (the mixer there)", category: "view" },
+	"display-mode-ai": { description: "Second screen: AI (the AI tools there)", category: "view" },
+	"display-mode-canvas": { description: "Second screen: Node canvas (the canvas there)", category: "view" },
+	"display-mode-normal": { description: "Second screen: Normal (nothing of the editor there)", category: "view" },
+	"display-settings": { description: "Second screen settings", category: "view" },
 } as const satisfies Record<string, TActionBaseDefinition>;
 
 export type TAction = keyof typeof ACTIONS;

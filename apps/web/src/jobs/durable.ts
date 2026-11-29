@@ -27,7 +27,7 @@ export interface Resumer {
 	/** Goes on with a job of this run (the page reloaded while it ran). Without it such a job comes back failed. */
 	resume?: (record: DurableRecord) => void;
 	/** Runs it again (the retry glyph on its placeholder). */
-	retry: (record: DurableRecord) => void;
+	retry: (record: DurableRecord) => void | Promise<unknown>;
 }
 
 const resumers = new Map<string, Resumer>();
@@ -114,9 +114,13 @@ function restore(record: DurableRecord) {
 	jobCenter.fail(record.id, record.error?.message || "Stopped when the app closed");
 	if (resumer)
 		jobCenter.update(record.id, {
+			// the tile stays until the new run has really started; a refused start comes back on it with its reason
 			retry: () => {
-				jobCenter.remove(record.id);
-				resumer.retry(record);
+				jobCenter.update(record.id, { status: "running", progress: 0, retry: undefined, message: undefined } as never);
+				Promise.resolve(resumer.retry(record)).then(
+					() => jobCenter.remove(record.id),
+					(err: unknown) => jobCenter.fail(record.id, err instanceof Error ? err.message : String(err || "Stopped")),
+				);
 			},
 		});
 }

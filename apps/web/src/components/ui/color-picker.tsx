@@ -523,15 +523,16 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 				>
 					<PopoverTrigger asChild>
 						<button
-							className="size-4.5 relative cursor-pointer overflow-hidden rounded-sm border hover:ring-1 hover:ring-foreground/20"
+							// an 18 px swatch with a 24 px target around it (no overflow clip, so the margin stays)
+							className="size-4.5 relative cursor-pointer rounded-sm border hover:ring-1 hover:ring-foreground/20 after:absolute after:-inset-[4px] after:content-['']"
 							type="button"
 						>
 							<span
-								className="absolute inset-0 dark:invert"
+								className="absolute inset-0 rounded-[inherit] dark:invert"
 								style={CHECKERBOARD_STYLE}
 							/>
 							<span
-								className="absolute inset-0"
+								className="absolute inset-0 rounded-[inherit]"
 								style={{ backgroundColor: `#${value}` }}
 							/>
 						</button>

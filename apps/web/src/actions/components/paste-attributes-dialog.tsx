@@ -58,7 +58,7 @@ export function PasteAttributesDialog() {
 							: t("From “{name}” onto {n} selected clips", { name: sourceName, n: targets })}
 					</DialogDescription>
 				</DialogHeader>
-				<div className="flex flex-col gap-2.5 px-6 py-1">
+				<div className="flex flex-col gap-2.5">
 					{ATTRIBUTE_GROUPS.map((group) => (
 						<div key={group.id} className="flex items-start gap-2.5">
 							<Checkbox

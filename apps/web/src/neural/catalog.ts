@@ -9,7 +9,7 @@ import type { ModelId } from "@/ondevice/client";
 import type { ParamDefinition, ParamValues } from "@/params";
 
 export type NeuralOp = "matte" | "enhance" | "upscale" | "retouch" | "voice-enhance" | "separate" | "voice-change" | "deflicker" | "autocolor" | "colormatch";
-export type NeuralFamilyId = "background" | "enhance" | "denoise" | "upscale" | "retouch" | "voiceEnhance" | "separate" | "voiceChange" | "deflicker" | "autoColor" | "colorMatch";
+export type NeuralFamilyId = "background" | "quality" | "enhance" | "denoise" | "upscale" | "retouch" | "voiceEnhance" | "separate" | "voiceChange" | "deflicker" | "autoColor" | "colorMatch";
 
 export interface NeuralFamily {
 	id: NeuralFamilyId;
@@ -39,6 +39,9 @@ export interface NeuralEffect {
 	done: string;
 }
 
+// Enhance, Denoise and Upscale below are LEGACY (WISHES 98): one tool «Picture quality» (family `quality`) replaced their
+// three sections. They stay so the results made with them before keep their names, switches and «Use original», and
+// the chat's old kinds still run; nothing new is offered under their names.
 const VIDEO_FAMILIES: Record<"background" | "enhance" | "denoise" | "upscale", NeuralFamily> = {
 	background: {
 		id: "background",
@@ -118,7 +121,54 @@ export const VOICE_EFFECTS = [
 ];
 
 /** Retouch (Video → Retouch) and the AI tools on a clip's sound (Audio tab): the same processed-copy flow as the effects. */
-export const TOOL_FAMILIES: Record<"retouch" | "voiceEnhance" | "separate" | "voiceChange" | "deflicker" | "autoColor" | "colorMatch", NeuralFamily> = {
+export const TOOL_FAMILIES: Record<"quality" | "retouch" | "voiceEnhance" | "separate" | "voiceChange" | "deflicker" | "autoColor" | "colorMatch", NeuralFamily> = {
+	// Picture quality (WISHES 98): noise out, detail in and more pixels in ONE pass of the helper (clean → detail →
+	// scale), one new file. Its request is built by qualityRequest (the op depends on the size: same → enhance, bigger →
+	// upscale with the clean-up inside it).
+	quality: {
+		id: "quality",
+		name: "Picture quality",
+		op: "upscale",
+		tool: "video",
+		summary: "Less noise, more detail, more pixels: a new file made on this Mac, the original is kept.",
+		params: [
+			{
+				key: "clean",
+				label: "Clean-up",
+				type: "select",
+				default: "light",
+				options: [
+					{ value: "off", label: "Off" },
+					{ value: "light", label: "Mild" },
+					{ value: "strong", label: "Heavy" },
+				],
+			},
+			{
+				key: "detail",
+				label: "Detail",
+				type: "select",
+				default: "on",
+				options: [
+					{ value: "off", label: "Off" },
+					{ value: "on", label: "On" },
+				],
+			},
+			{
+				key: "size",
+				label: "Size",
+				type: "select",
+				default: "same",
+				options: [
+					{ value: "same", label: "As is" },
+					{ value: "2", label: "2×" },
+					{ value: "4", label: "4×" },
+					{ value: "frame", label: "To frame" },
+				],
+			},
+			// «To frame»: the factor the clip is drawn bigger than its file (neural/stretch.ts), set by the tool
+			{ key: "factor", label: "Factor", type: "number", default: 1, min: 1, max: 4, step: 0.01 },
+		],
+	},
 	retouch: {
 		id: "retouch",
 		name: "Retouch",
@@ -267,6 +317,7 @@ export const NEURAL_EFFECTS: NeuralEffect[] = [
 
 /** What a tool's result is called (not tiles: the tools have their own buttons). */
 export const TOOL_EFFECTS: NeuralEffect[] = [
+	{ id: "ai.quality", name: "Picture quality", family: "quality", keywords: ["enhance", "upscale", "denoise", "sharpen", "resolution"], done: "Quality improved" },
 	{ id: "ai.retouch", name: "Retouch", family: "retouch", keywords: ["face", "beauty", "skin", "restore"], done: "Face retouched" },
 	{ id: "ai.voiceEnhance", name: "Enhance voice", family: "voiceEnhance", keywords: ["noise", "voice", "clean"], done: "Voice enhanced" },
 	{ id: "ai.separate", name: "Separate voice and music", family: "separate", keywords: ["vocals", "music", "stems"], done: "Voice and music separated" },
@@ -320,10 +371,75 @@ export function helperOptions(family: NeuralFamily, values: ParamValues): Record
 
 /** "Remove Background · Blur", "Enhance", "Upscale 4×" — the name in Media and in the inspector. */
 export function describe(family: NeuralFamily, values: ParamValues): string {
+	if (family.id === "quality") {
+		const f = qualityFactor(values);
+		return f > 1 ? `Picture quality ${f}×` : "Picture quality";
+	}
 	if (family.id === "upscale") return `Upscale ${values.scale ?? "2"}×`;
 	if (family.id === "voiceChange") return `Voice changer · ${voiceName(String(values.voice ?? "deep"))}`;
 	if (family.id !== "background") return family.name;
 	const mode = String(values.mode ?? "transparent");
 	const option = family.params[0].type === "select" ? family.params[0].options.find((o) => o.value === mode) : undefined;
 	return `Remove Background · ${option?.label ?? mode}`;
+}
+
+// ---- Picture quality (WISHES 98) ----
+
+/** The inspector rows Picture quality replaced, and its own id (⌘K, saved layouts, links from the Effects tab). */
+export const QUALITY_SECTION = "quality.picture";
+export const LEGACY_QUALITY_SECTIONS: Readonly<Record<string, string>> = { "fix.enhance": QUALITY_SECTION, "fix.denoise": QUALITY_SECTION, "ai.upscale": QUALITY_SECTION };
+
+/** The families whose steps the one Picture quality tool replaces (an old Enhance → Upscale chain is redone as one). */
+export const QUALITY_GROUP: ReadonlySet<NeuralFamilyId> = new Set<NeuralFamilyId>(["quality", "enhance", "denoise", "upscale"]);
+
+/** Core Image noise level per Clean-up choice (CINoiseReduction; the old tools used 0.02). */
+const CLEAN_LEVEL: Record<string, number> = { off: 0, light: 0.02, strong: 0.05 };
+
+/** How many times bigger the new file is (1 = the same size). */
+export function qualityFactor(values: ParamValues): number {
+	const size = String(values.size ?? "same");
+	if (size === "2") return 2;
+	if (size === "4") return 4;
+	if (size === "frame") {
+		const f = Number(values.factor);
+		return Number.isFinite(f) && f > 1.005 ? Math.min(4, Math.round(f * 100) / 100) : 1;
+	}
+	return 1;
+}
+
+/**
+ * The helper call for these settings, or null when they change nothing. Same size: `enhance` (preset denoise = noise
+ * only, preset enhance = noise + detail). Bigger: `upscale` with the clean-up inside the same pass (--preset given) —
+ * one decode, one encode, one new file.
+ */
+export function qualityRequest(values: ParamValues): { op: "enhance" | "upscale"; params: Record<string, string | number> } | null {
+	const level = CLEAN_LEVEL[String(values.clean ?? "light")] ?? 0.02;
+	const detail = String(values.detail ?? "on") === "on";
+	const factor = qualityFactor(values);
+	const clean: Record<string, string | number> | null = detail
+		? { preset: "enhance", level, sharpness: level > 0 ? 0.4 : 0, strength: 1 }
+		: level > 0
+			? { preset: "denoise", level, sharpness: 0.4 }
+			: null;
+	if (factor <= 1) return clean ? { op: "enhance", params: clean } : null;
+	return { op: "upscale", params: { scale: factor, ...(clean ?? {}) } };
+}
+
+/** The tool's controls as a clip's existing quality steps (new or made by the old tools) left them, last step first. */
+export function qualityValuesOf(steps: ReadonlyArray<{ neural?: { effect: string; params: Record<string, string | number | boolean> } }>): ParamValues | null {
+	const mine = steps.filter((s) => {
+		const family = s.neural ? neuralEffect(s.neural.effect)?.family : undefined;
+		return !!family && QUALITY_GROUP.has(family);
+	});
+	if (mine.length === 0) return null;
+	const out: ParamValues = { clean: "off", detail: "off", size: "same", factor: 1 };
+	for (const step of mine) {
+		const n = step.neural as { effect: string; params: Record<string, string | number | boolean> };
+		if (n.effect === "ai.quality") Object.assign(out, n.params);
+		else if (n.effect === "ai.enhance") Object.assign(out, { clean: Number(n.params.level ?? 0.02) > 0 ? "light" : "off", detail: "on" });
+		else if (n.effect === "ai.denoise") Object.assign(out, { clean: Number(n.params.level ?? 0.02) >= 0.04 ? "strong" : "light" });
+		else if (n.effect === "ai.upscale2x") out.size = "2";
+		else if (n.effect === "ai.upscale4x") out.size = "4";
+	}
+	return out;
 }

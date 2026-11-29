@@ -1,7 +1,8 @@
-// The theme engine: a look (./families.ts) + the user's accent, tint and glass sliders → the app's own CSS variables, with
-// every text colour moved until it is readable (WCAG AA) on every surface it sits on — over the worst backdrop for glass.
-// The result is one CSS text for both modes (`html.dark[…]` / `html:not(.dark)[…]`); ./themes.css holds the rules that read
-// the variables (materials, type, icons, motion). Pure: runs on the server for the boot script's default and in the page.
+// The theme engine: a look (./families.ts: «Minimal» or «Liquid glass») + the user's accent, tint and glass sliders → the
+// app's own CSS variables, with every text colour moved until it is readable (WCAG AA) on every surface it sits on — over
+// the worst backdrop the glass can have. The result is one CSS text for both modes (`html.dark[…]` / `html:not(.dark)[…]`);
+// ./themes.css holds the rules that read the variables. Pure: runs on the server for the boot script's default and in
+// the page. The Claude chat column's colours are made from the same output (./chat-look.ts).
 import {
 	contrast,
 	ensureApca,
@@ -11,7 +12,6 @@ import {
 	labL,
 	luminance,
 	sideOf,
-	fromOklch,
 	isHex,
 	minContrast,
 	over,
@@ -21,15 +21,16 @@ import {
 	toOklch,
 	triplet,
 } from "./color";
-import { DEFAULT_FAMILY, type Family, familyById, type Material, ORIGINAL_FAMILY, type Palette } from "./families";
-import { type Guard, skinGuards, skinVars } from "./skin";
+import { DEFAULT_FAMILY, type Family, familyById, type Material, type Palette } from "./families";
 
 export type Mode = "dark" | "light";
+/** the two variants of the look */
+export const MODES: Mode[] = ["dark", "light"];
 
 /** What the user chose; stored as JSON in localStorage «gz-theme» (with the CSS made from it). */
 export interface ThemeState {
 	v: 1;
-	/** a family id, or "original" («Как было») */
+	/** the look's id: "minimal" or "glass" (a stored id of a look that is gone becomes the default, Minimal) */
 	family: string;
 	/** null: the look's own accent */
 	accent: string | null;
@@ -37,9 +38,9 @@ export interface ThemeState {
 	tint: string | null;
 	/** 0–100: how strongly the tint colours the surfaces */
 	tintAmount: number;
-	/** 0–100: glass transparency (glass looks only) */
+	/** 0–100: glass transparency (Liquid glass only; kept while Minimal is on) */
 	clarity: number;
-	/** 0–100: blur behind menus, popovers and sheets (glass looks only) */
+	/** 0–100: blur behind menus, popovers and sheets (Liquid glass only; kept while Minimal is on) */
 	blur: number;
 }
 
@@ -48,10 +49,11 @@ export const DEFAULT_STATE: ThemeState = { v: 1, family: DEFAULT_FAMILY, accent:
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : d);
 
-/** A stored or half-made state made whole and safe (unknown family → the default). */
+/** A stored or half-made state made whole and safe. Any look that is not there any more (the plain looks and the themed
+ * skins removed on 27.11, «As it was») becomes the default, Minimal; the accent, the tint and the sliders are kept. */
 export function normalizeState(raw: unknown): ThemeState {
 	const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ThemeState>;
-	const family = s.family === ORIGINAL_FAMILY || familyById(s.family) ? (s.family as string) : DEFAULT_FAMILY;
+	const family = familyById(s.family) ? (s.family as string) : DEFAULT_FAMILY;
 	return {
 		v: 1,
 		family,
@@ -63,7 +65,8 @@ export function normalizeState(raw: unknown): ThemeState {
 	};
 }
 
-export const isGlass = (m: Material) => m === "glass" || m === "frost";
+/** The material draws translucent shelves over a lit room. */
+export const isGlass = (m: Material) => m === "glass";
 
 /** A text/background pair the engine promises (the contrast test reads these). */
 export interface Check {
@@ -81,29 +84,8 @@ export interface Resolved {
 	panel: Record<string, string>;
 	float: Record<string, string>;
 	checks: Check[];
-	/** the surface levels as seen, for the rules S1–S4 (glass: every backdrop) */
+	/** the surface levels as seen, for the rules S1–S4 (over every backdrop of the glass) */
 	surfaces: { s0: string[]; s1: string[]; s2: string; s3: string[]; s4: string[]; s4Track: string; s4Card: string; line: string; lineFloat: string; lineIn: string; scrim: string; shadowFloat: string; shadowModal: string };
-	/** opaque colours for the gallery's preview tile; a look of the pack adds its skin's own tokens (the honest swatch) */
-	tile: { room: string; roomImage: string; panel: string; panelFill: string; stage: string; timeline: string; fg: string; fgMuted: string; accent: string; fill: string; fillFg: string; raised: string; border: string; skin?: TileSkin };
-	/** a look of the pack: the «does not distract from editing» guards on its numbers (./skin.ts) */
-	guards: Guard[];
-}
-
-/** What the gallery's tile draws of a skin: the same values the window gets. */
-export interface TileSkin {
-	rPanel: string;
-	rControl: string;
-	raise: string;
-	panelShadow: string;
-	head: string;
-	headCase: string;
-	clips: string[];
-	label: string;
-	sel: string;
-	selEdge: string;
-	playhead: string;
-	playheadEdge: string;
-	clipR: string;
 }
 
 const WHITE = "#ffffff";
@@ -124,23 +106,16 @@ function status(hex: string, bgs: string[]): { text: string; fg: string } {
 	return { text, fg };
 }
 
-/** C1: the player's surround of every look of the pack — the default look's dark stage, with its own neutral text. */
-export const SKIN_STAGE = "#0b0b0c";
-const SKIN_STAGE_FG = "#f5f5f7";
-const SKIN_STAGE_FG_MUTED = "#a1a1a6";
-/** a muted fill on the stage (a disabled key in the source viewer): the muted text keeps 4.5 : 1 on it */
-const SKIN_STAGE_MUTED = "#2c2c2e";
-
-export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved | null {
+export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 	const P0 = family[mode];
-	if (!P0) return null;
 	const st = normalizeState(raw);
 	const dark = mode === "dark";
 	const material = family.material;
 	const glassy = isGlass(material);
 
 	// ---- tint: surfaces lean towards a colour, their lightness kept (contrast barely moves; it is checked again below)
-	const tint = st.tint;
+	// (a control of Liquid glass's: Minimal is drawn in its own greys; the stored tint waits for glass to be picked again)
+	const tint = glassy ? st.tint : null;
 	const k = tint ? (st.tintAmount / 100) * 0.32 : 0;
 	const T = (hex: string, w = 1) => (tint ? tintKeepL(hex, tint, k * w) : hex);
 	const P: Palette = {
@@ -157,21 +132,20 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		float: T(P0.float),
 		fg: T(P0.fg, 0.25),
 		fgMuted: T(P0.fgMuted, 0.5),
-		// the player's surround stays neutral: colour is judged there — a look of the pack takes the default look's dark
-		// stage whatever its own mode (C1: the same in every look; looksfix 14.11)
-		stage: family.skin ? SKIN_STAGE : P0.stage,
+		// the player's surround stays neutral, whatever the tint: colour is judged there
+		stage: P0.stage,
 	};
-	// S1: the timeline is a panel on the frame too — ≥ 4 L* from the room, by the smallest step (not in «Высокий
-	// контраст»: there every panel is the room's black or white and the hairline carries the edge)
-	if (material !== "contrast") P.timeline = ensureDeltaL(P.timeline, [P.room], 4.3, sideOf(P.timeline, P.room, dark ? 1 : -1));
+	// S1: the timeline is a panel on the frame too — ≥ 4 L* from the room, by the smallest step
+	P.timeline = ensureDeltaL(P.timeline, [P.room], 4.3, sideOf(P.timeline, P.room, dark ? 1 : -1));
 
 	// ---- glass: how much of the room shows through the shelves and the floating things
 	const c = st.clarity / 100;
-	const panelAlpha = !glassy ? 1 : material === "glass" ? (dark ? 0.9 - 0.46 * c : 0.92 - 0.42 * c) : dark ? 0.96 - 0.3 * c : 0.97 - 0.3 * c;
-	const floatAlpha = !glassy ? P.floatAlpha : material === "glass" ? (dark ? 0.95 - 0.3 * c : 0.94 - 0.26 * c) : 0.97 - 0.2 * c;
-	const blurPx = glassy ? Math.round((material === "glass" ? 0.44 : 0.5) * st.blur + (material === "glass" ? 2 : 8)) : 0;
+	// (Minimal: opaque panels, its own menus' alpha, no blur behind the glass — the sliders do nothing there)
+	const panelAlpha = !glassy ? 1 : dark ? 0.9 - 0.46 * c : 0.92 - 0.42 * c;
+	const floatAlpha = !glassy ? P.floatAlpha : dark ? 0.95 - 0.3 * c : 0.94 - 0.26 * c;
+	const blurPx = glassy ? Math.round(0.44 * st.blur + 2) : 0;
 
-	// the room: its colour, plus two soft glows for the glass looks
+	// the room: its colour, plus two soft glows under the glass (Minimal has none)
 	const glowA = dark ? [0.56, 0.46] : [0.62, 0.52];
 	const glows = P.glow ? P.glow.map((g) => T(g, 0.6)) : [];
 	const roomImage = glows.length
@@ -195,8 +169,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	// and APCA |Lc| ≥ 61 (T2's secondary floor 60, one point of margin for the hover and the glass's tint): 4.5 : 1 alone
 	// left light-on-dark labels at Lc 48–51 in most looks (design linter, 14.11: 36 failures per context menu)
 	const SECONDARY_LC = 61;
-	// a look of the pack draws the player in its own neutral text (--gz-stage-fg*), so its text is not judged on the stage
-	const onStage = family.skin ? [] : [P.stage];
+	const onStage = [P.stage];
 	const fgMuted = ensureApca(ensureContrastAt(ensureContrast(P.fgMuted, [...surfaces, P.muted, ...onStage], 4.5), 0.85, [...surfaces, ...onStage], 4.5), [...panelSeen, P.raised, P.timeline], SECONDARY_LC);
 	const fgMutedFloat = ensureApca(ensureContrast(P.fgMuted, [...floatSeen, floatRaised], 4.5), [...floatSeen, floatRaised], SECONDARY_LC);
 
@@ -215,7 +188,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	const keyTop = P.keyTop ?? P.key;
 	const hairline = P.border;
 
-	// ---- the material's shapes
+	// ---- the material's shapes: Minimal's flat ones (as before 27.11: no edge, no sheen, no glow, 10 px panels), then glass
 	let edge = "transparent";
 	let sheen = "none";
 	let shadow = "none";
@@ -226,9 +199,9 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	let veil = dark ? "rgb(0 0 0 / 0.38)" : "rgb(0 0 0 / 0.16)";
 	let veilFilter = "blur(4px)";
 	let cardShadow = dark ? "none" : "0 1px 2px rgb(0 0 0 / 0.06)";
-	let accentGlow = "none";
+	const accentGlow = "none";
 	let keyShadow = dark ? "none" : "0 1px 2px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06)";
-	if (material === "glass") {
+	if (glassy) {
 		edge = dark ? "rgb(255 255 255 / 0.12)" : "rgb(255 255 255 / 0.7)";
 		sheen = dark
 			? "linear-gradient(135deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.015) 42%, rgb(255 255 255 / 0) 60%)"
@@ -244,51 +217,9 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		veilFilter = blurPx ? `blur(${Math.min(12, Math.round(blurPx / 3))}px)` : "none";
 		cardShadow = shadow;
 		keyShadow = dark ? "inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 3px rgb(0 0 0 / 0.4)" : "inset 0 1px 0 #ffffff, 0 1px 3px rgb(30 40 90 / 0.18)";
-	} else if (material === "frost") {
-		edge = dark ? "rgb(255 255 255 / 0.07)" : "rgb(255 255 255 / 0.6)";
-		sheen = dark ? "linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0) 140px)" : "linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 160px)";
-		shadow = dark ? "inset 0 1px 0 rgb(255 255 255 / 0.08), 0 16px 36px -24px rgb(0 0 0 / 0.85)" : "inset 0 1px 0 rgb(255 255 255 / 0.8), 0 10px 28px -18px rgb(40 50 70 / 0.22)";
-		rPanel = "14px";
-		rDialog = "16px";
-		rMenu = "10px";
-		floatFilter = blurPx ? `blur(${blurPx}px) saturate(1.15)` : "none";
-		veil = dark ? "rgb(10 12 16 / 0.36)" : "rgb(230 233 238 / 0.36)";
-		veilFilter = blurPx ? `blur(${Math.min(14, Math.round(blurPx / 2.5))}px)` : "none";
-		cardShadow = shadow;
-	} else if (material === "strict") {
-		edge = hairline;
-		rPanel = "6px";
-		rDialog = "8px";
-		rMenu = "6px";
-		floatFilter = "none";
-		veil = dark ? "rgb(0 0 0 / 0.55)" : "rgb(0 0 0 / 0.28)";
-		veilFilter = "none";
-		cardShadow = "none";
-		keyShadow = `inset 0 0 0 1px ${hairline}`;
-	} else if (material === "solid") {
-		edge = dark ? `rgb(${lamp} / 0.06)` : "rgb(0 0 0 / 0.06)";
-		sheen = dark ? `linear-gradient(180deg, rgb(${lamp} / 0.035), rgb(${lamp} / 0) 120px)` : "linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 120px)";
-		shadow = dark ? `inset 0 1px 0 rgb(${lamp} / 0.05), 0 16px 36px -22px rgb(0 0 0 / 0.95)` : "inset 0 1px 0 rgb(255 255 255 / 0.7), 0 8px 24px -16px rgb(60 40 10 / 0.25)";
-		rPanel = "14px";
-		rDialog = "16px";
-		rMenu = "10px";
-		floatFilter = "blur(22px) saturate(1.1)";
-		cardShadow = shadow;
-		accentGlow = `0 6px 16px -6px ${rgba(fill, 0.5)}`;
-		keyShadow = dark ? `inset 0 1px 0 rgb(${lamp} / 0.1), 0 1px 2px rgb(0 0 0 / 0.5)` : "inset 0 1px 0 #ffffff, 0 1px 2px rgb(60 40 10 / 0.2)";
-	} else if (material === "contrast") {
-		edge = hairline;
-		rPanel = "6px";
-		rDialog = "8px";
-		rMenu = "6px";
-		floatFilter = "none";
-		veil = dark ? "rgb(0 0 0 / 0.7)" : "rgb(255 255 255 / 0.7)";
-		veilFilter = "none";
-		cardShadow = "none";
-		keyShadow = `inset 0 0 0 1px ${fg}`;
 	}
 
-	// ── Surfaces: five levels (docs/DESIGN.md §1, S1–S5). Every look keeps its own colours where the numbers already
+	// ── Surfaces: five levels (docs/DESIGN.md §1, S1–S5). The palette keeps its own colours where the numbers already
 	// hold; a level that misses one moves by the smallest lightness step, on the side it already lies (the owner 13.11:
 	// «где путаница может возникнуть или разметки чёткой нет — поправить», not a repaint). Glass is judged over its
 	// worst backdrop (each glow of the room for panels; black and white under floating things).
@@ -297,8 +228,8 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	const s0 = P.room;
 	const s1 = panelMatte;
 	// L2: a tile or a card on a panel — ≥ 4 L* from the panel as seen
-	// glass: the panel's sheen (a 135° light from its top-left corner) lies under the first tiles too — judged with it
-	// (des2 D1: Media's first tile, next to the panel's edge since its places column went, read ΔL 2.9 in glass dark)
+	// the panel's sheen (a 135° light from its top-left corner) lies under the first tiles too — judged with it
+	// (des2 D1: Media's first tile, next to the panel's edge since its places column went, read ΔL 2.9 in the dark)
 	const sheenStop = glassy ? /rgb\(([\d\s]+)\/\s*([\d.]+)\)/.exec(sheen) : null;
 	const sheenHex = sheenStop ? `#${sheenStop[1].trim().split(/\s+/).map((x) => Number(x).toString(16).padStart(2, "0")).join("")}` : null;
 	const panelLit = sheenHex && sheenStop ? panelSeen.map((c) => over(sheenHex, Number(sheenStop[2]), c)) : [];
@@ -307,10 +238,10 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	const line = ensureContrast(hairline, [...panelSeen, s2, ...backdrops], 1.25, up);
 	// L3: menus, popovers, tooltips; L4: sheets (Settings, Export) — as seen over black and over white
 	const s3 = floatMatte;
-	// (an opaque-enough sheet of a flat look is judged over its own mode's dark or light: it never lies over the other)
+	// (Minimal's nearly opaque menus are judged over their own variant's dark or light: they never lie over the other)
 	const s3Seen = glassy ? floatSeen : [floatMatte];
 	const s4 = dialogAlpha >= 1 ? P.float : over(P.float, dialogAlpha, dark ? "#000000" : "#ffffff");
-	// glass: over black, over white, and over what really lies under a sheet — the room and a panel under the scrim
+	// over black, over white, and over what really lies under a sheet — the room and a panel under the scrim
 	const veilA = Number(/\/\s*([\d.]+)\)/.exec(veil)?.[1] ?? "0.4");
 	const s4Seen =
 		dialogAlpha >= 1 || !glassy
@@ -323,7 +254,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	let s4Track = ensureDeltaL(P.well, s4Seen, 5, sideOf(P.well, s4, up));
 	// the chosen tab's key stays a key on that track (≥ 4 L*): else the track sinks to the other side of the sheet
 	if (Math.abs(labL(s4Track) - labL(P.key)) < 5) s4Track = ensureDeltaL(P.well, [...s4Seen, P.key], 5, sideOf(P.key, s4, up) === 1 ? -1 : 1);
-	// (glass: aimed at 6 — a card lower on the sheet lies over a lighter part of the editor and read ΔL 3.8, des2 D1)
+	// (aimed at 6 — a card lower on the sheet lies over a lighter part of the editor and read ΔL 3.8, des2 D1)
 	const s4Card = ensureDeltaL(P.raised, s4Seen, glassy ? 6 : 5, sideOf(P.raised, s4, up));
 	const lineIn = ensureContrast(hairline, [...s4Seen, s4Card, s4Track], 1.35, up);
 	// the scrim under a sheet dims what is under it by ≥ 35 % (S4): the look's veil, only made deeper when it is not
@@ -341,20 +272,12 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		scrimAlpha = 0.1;
 	}
 	while (dimOf(scrimRgb, scrimAlpha) < 0.35 && scrimAlpha < 0.9) scrimAlpha = Math.round((scrimAlpha + 0.01) * 100) / 100;
-	// a look of the pack: the scrim is at least 35 % black by alpha too (each channel of the picture dims by ≥ 35 %:
-	// the critic measured «95»'s 28 % on the pixels — S4 read per channel, looksfix)
-	if (family.skin && scrimAlpha < 0.35) scrimAlpha = 0.35;
 	const scrim = scrimAlpha === veilAlpha && scrimRgb === veilRgb ? veil : `rgb(${scrimRgb} / ${scrimAlpha})`;
-	// the two shadows: floating (menus, popovers, tooltips) and modal (sheets); flat looks get a quiet one, never none
-	const flat = material === "strict" || material === "contrast";
-	const shadowFloat = flat ? "0 4px 12px -4px rgb(0 0 0 / 0.32)" : dark ? "0 12px 32px -10px rgb(0 0 0 / 0.6)" : "0 10px 28px -10px rgb(0 0 0 / 0.22)";
-	const shadowModal = flat ? "0 12px 32px -12px rgb(0 0 0 / 0.45)" : dark ? "0 24px 64px -16px rgb(0 0 0 / 0.7)" : "0 22px 56px -18px rgb(0 0 0 / 0.3)";
+	// the two shadows: floating (menus, popovers, tooltips) and modal (sheets)
+	const shadowFloat = dark ? "0 12px 32px -10px rgb(0 0 0 / 0.6)" : "0 10px 28px -10px rgb(0 0 0 / 0.22)";
+	const shadowModal = dark ? "0 24px 64px -16px rgb(0 0 0 / 0.7)" : "0 22px 56px -18px rgb(0 0 0 / 0.3)";
 	veil = scrim;
-	// a panel that sits closer than 4 L* to the frame and has no edge of its own («Полночь») gets the hairline
-	if (material === "solid" && Math.min(...backdrops.map((b, i) => Math.abs(labL(b) - labL(panelSeen[i] ?? panelSeen[0])))) < 4) edge = line;
-	// «Строгая» draws its panels by the hairline: the one that holds 1.25 : 1 to the panel and the frame
-	if (material === "strict") edge = line;
-	// a glass rim (white at a few per cent) at least 1.25 : 1 to every panel it rims, the timeline included
+	// the glass rim (white at a few per cent) at least 1.25 : 1 to every panel it rims, the timeline included
 	if (glassy && dark) {
 		const m = /\/\s*([\d.]+)\)/.exec(edge);
 		let a = m ? Number(m[1]) : 0.1;
@@ -367,7 +290,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	const floatFill = floatAlpha >= 1 ? P.float : rgba(P.float, floatAlpha);
 	const dialogFill = floatAlpha >= 1 ? P.float : rgba(P.float, dialogAlpha);
 	const sliderFill = ensureContrast(fgMuted, [P.well], 3);
-	// the light looks' thumb edge: 45 % black, deeper only where a mid-grey panel («95») needs it for 3 : 1
+	// the light variant's thumb edge: 45 % black, deeper only where a panel needs it for 3 : 1
 	let thumbA = 0.45;
 	while (!dark && thumbA < 0.8 && [...panelSeen, P.well].some((bg) => contrast(over("#000000", thumbA, bg), bg) < 3)) thumbA = Math.round((thumbA + 0.01) * 100) / 100;
 	const scroll = over(fg, dark ? 0.2 : 0.22, P.panel);
@@ -438,7 +361,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		"--gz-accent-glow": accentGlow,
 		"--gz-slider-fill": sliderFill,
 		"--gz-thumb": dark ? "#f5f5f7" : "#ffffff",
-		// the light looks' white thumb on a light track: its edge carries the 3:1 of a control
+		// the light variant's white thumb on a light track: its edge carries the 3:1 of a control
 		"--gz-thumb-ring": dark ? "rgb(0 0 0 / 0.25)" : `rgb(0 0 0 / ${thumbA})`,
 		"--gz-switch-off": P.muted,
 		"--gz-scroll": scroll,
@@ -488,46 +411,6 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		"--muted-foreground": fgMutedFloat,
 	};
 
-	// ── a look of the pack: its skin (./skin.ts) on top — every token of the contract, and the textures, bevels and
-	// shadows in the variables the existing rules already draw (the room's image, the panel's sheen, the keys)
-	const sk = family.skin;
-	let tileSkin: TileSkin | undefined;
-	let roomShown = roomImage;
-	if (sk) {
-		const sv = skinVars(sk);
-		Object.assign(vars, sv);
-		if (sk.texture.room !== "none") roomShown = sk.texture.room;
-		vars["--gz-room-image"] = roomShown;
-		vars["--gz-panel-sheen"] = sk.texture.panel;
-		vars["--gz-key-shadow"] = sk.geometry.sink;
-		vars["--gz-accent-glow"] = sk.geometry.raiseFill;
-		vars["--pc-card-shadow"] = sk.geometry.raise;
-		vars["--pc-card-shadow-hover"] = sk.geometry.raise;
-		// the filled key's label, floored on its fill (the skin's --gz-fill-fg defaults to it), and the player's own
-		// neutral text and accent (C1: the stage is the same in every look of the pack)
-		vars["--gz-on-fill"] = fillFg;
-		vars["--gz-stage-fg"] = SKIN_STAGE_FG;
-		vars["--gz-stage-fg-muted"] = SKIN_STAGE_FG_MUTED;
-		vars["--gz-stage-muted"] = SKIN_STAGE_MUTED;
-		vars["--gz-stage-accent"] = ensureContrast(primary, [P.stage], 4.5);
-		tileSkin = {
-			rPanel: sv["--gz-r-panel"],
-			rControl: sv["--gz-r-control"],
-			raise: sk.geometry.raise,
-			panelShadow: sk.geometry.panelShadow,
-			head: sk.type.head,
-			headCase: sk.type.headCase,
-			clips: [sk.clip.video, sk.clip.audio, sk.clip.text],
-			label: sk.clip.label,
-			sel: sk.clip.sel,
-			selEdge: sk.clip.selEdge,
-			playhead: sk.clip.playhead,
-			playheadEdge: sk.clip.playheadEdge,
-			clipR: sv["--gz-clip-r"],
-		};
-	}
-	const guards = sk ? skinGuards(sk, { room: P.room, panel: panelMatte, timeline: P.timeline, fg, fgMuted }) : [];
-
 	const checks: Check[] = [];
 	const pair = (what: string, f: string, bgs: string[], min: number) => {
 		for (const bg of bgs) checks.push({ what, fg: f, bg, min });
@@ -540,11 +423,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 	pair("text on the timeline", fg, [P.timeline], 4.5);
 	pair("secondary text on the timeline", fgMuted, [P.timeline], 4.5);
 	for (const bg of [...surfaces, ...onStage]) checks.push({ what: "secondary text at 85 % (the ruler)", fg: over(fgMuted, 0.85, bg), bg, min: 4.5 });
-	if (sk) {
-		pair("text on the player (the pack's neutral stage)", SKIN_STAGE_FG, [P.stage], 7);
-		pair("secondary text on the player (the pack's neutral stage)", SKIN_STAGE_FG_MUTED, [P.stage, SKIN_STAGE_MUTED], 4.5);
-		pair("accent on the player (the pack's neutral stage)", ensureContrast(primary, [P.stage], 4.5), [P.stage], 4.5);
-	} else pair("secondary text on the player", fgMuted, [P.stage], 4.5);
+	pair("secondary text on the player", fgMuted, [P.stage], 4.5);
 	pair("text on a raised fill", fg, [P.raised], 4.5);
 	pair("secondary text on a raised fill", fgMuted, [P.raised], 4.5);
 	pair("secondary text on muted", fgMuted, [P.muted], 4.5);
@@ -576,9 +455,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved |
 		panel,
 		float,
 		checks,
-		surfaces: { s0: backdrops, s1: panelSeen, s2, s3: s3Seen, s4: s4Seen, s4Track, s4Card, line, lineFloat, lineIn, scrim, shadowFloat: sk ? sk.geometry.floatShadow : shadowFloat, shadowModal: sk ? sk.geometry.modalShadow : shadowModal },
-		tile: { room: P.room, roomImage: roomShown, panel: panelMatte, panelFill, stage: P.stage, timeline: P.timeline, fg, fgMuted, accent: primary, fill, fillFg, raised: P.raised, border: hairline, skin: tileSkin },
-		guards,
+		surfaces: { s0: backdrops, s1: panelSeen, s2, s3: s3Seen, s4: s4Seen, s4Track, s4Card, line, lineFloat, lineIn, scrim, shadowFloat, shadowModal },
 	};
 }
 
@@ -587,26 +464,20 @@ const block = (selector: string, vars: Record<string, string>) =>
 		.map(([k, v]) => `${k}:${v}`)
 		.join(";")}}`;
 
-/** The CSS text for a state: the variables of each mode the look has. Empty for «Как было». */
+/** The look a state draws (a state is always made safe first, so there always is one). */
+export const familyOf = (st: ThemeState): Family => familyById(st.family) ?? (familyById(DEFAULT_FAMILY) as Family);
+
+/** The CSS text for a state: the variables of the dark and of the light variant. */
 export function themeCss(raw: ThemeState): string {
 	const st = normalizeState(raw);
-	const family = familyById(st.family);
-	if (!family) return "";
+	const family = familyOf(st);
 	let css = "";
-	for (const mode of ["dark", "light"] as const) {
+	for (const mode of MODES) {
 		const r = resolve(family, mode, st);
-		if (!r) continue;
 		const s = mode === "dark" ? `html.dark[data-gz-theme="${family.id}"]` : `html:not(.dark)[data-gz-theme="${family.id}"]`;
 		css += block(s, r.vars) + block(`${s} .panel`, r.panel) + block(`${s} .bg-popover`, r.float);
 	}
 	return css;
-}
-
-/** The modes a look has; the other mode shows «Как было» (the look stays chosen and comes back with its mode). */
-export function familyModes(id: string): Mode[] {
-	const f = familyById(id);
-	if (!f) return [];
-	return (["dark", "light"] as const).filter((m) => !!f[m]);
 }
 
 /** Everything the page needs to put a state on screen, also before React (the boot script reads this from storage). */
@@ -614,23 +485,32 @@ export interface ThemeRecord {
 	state: ThemeState;
 	css: string;
 	modes: Mode[];
-	material: Material | "";
-	/** a look of the pack: <html data-gz-skin> turns on themes.css §14 (the skin layer) */
-	skin?: boolean;
+	material: Material;
 	/** the engine's version: a record made by another version is made again by the page */
 	ev: number;
 }
 
-// 2: the surface levels (13.11 night, docs/DESIGN.md §1); 3: the looks pack's skins (14.11, WISHES 56)
-export const ENGINE_VERSION = 3;
+// 2: the surface levels (13.11 night, docs/DESIGN.md §1); 3: the looks pack's skins (14.11, WISHES 56);
+// 4: one look, Liquid glass, darker in the dark (27.11, WISHES 96 and 99); 5: Minimal back as the default beside Liquid
+// glass (28.11, WISHES 127) — a record of an older version is never shown
+export const ENGINE_VERSION = 5;
+
+/**
+ * The state a stored record stands for. A record of this engine is the person's own choice and is kept as it is
+ * (Liquid glass picked after the update stays glass for good). A record of an older engine is moved to Minimal once:
+ * 1.0.74 (version 4) put every profile on glass whatever it had chosen, so a stored «glass» there says nothing about the
+ * person — its accent, tint and sliders are kept, the look becomes the default. The variant (dark / light / as the
+ * system) is not in the record and is never touched.
+ */
+export function stateOfRecord(record: { state?: unknown; ev?: unknown } | null | undefined): ThemeState {
+	if (!record || typeof record !== "object") return { ...DEFAULT_STATE };
+	const state = normalizeState(record.state);
+	return record.ev === ENGINE_VERSION ? state : { ...state, family: DEFAULT_FAMILY };
+}
 
 export function makeRecord(raw: ThemeState): ThemeRecord {
 	const state = normalizeState(raw);
-	const family = familyById(state.family);
-	return { state, css: themeCss(state), modes: familyModes(state.family), material: family?.material ?? "", skin: !!family?.skin, ev: ENGINE_VERSION };
+	return { state, css: themeCss(state), modes: [...MODES], material: familyOf(state).material, ev: ENGINE_VERSION };
 }
-
-/** A colour from a hue for the tile previews (`oklch` in hex). */
-export const hueToHex = (h: number, l = 0.7, c = 0.15) => fromOklch({ l, c, h });
 
 export { contrast, minContrast, parseHex, isHex, clamp01 };

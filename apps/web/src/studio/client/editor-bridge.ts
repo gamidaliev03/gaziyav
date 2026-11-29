@@ -185,6 +185,20 @@ export function placeOnTimeline(editor: EditorCore, asset: MediaAsset, at: numbe
 	editor.timeline.insertElement({ element, placement: { mode: "auto" } });
 }
 
+/**
+ * A sound clip replaced in place by another sound (a translated voice): the new one on the same track at the same
+ * start, the old one gone — one ⌘Z brings it back.
+ */
+export function replaceSoundInPlace(editor: EditorCore, ref: { trackId: string; elementId: string }, asset: MediaAsset): void {
+	const tracks = editor.scenes.getActiveScene().tracks;
+	const old = [tracks.main, ...tracks.overlay, ...tracks.audio].find((t) => t.id === ref.trackId)?.elements.find((e) => e.id === ref.elementId);
+	if (!old) throw new Error("The clip is no longer on the timeline");
+	const element = buildElementFromMedia({ mediaId: asset.id, mediaType: asset.type, name: asset.name, duration: mediaTimeFromSeconds({ seconds: asset.duration ?? 5 }), startTime: old.startTime });
+	editor.command.execute({
+		command: new BatchCommand([new DeleteElementsCommand({ elements: [ref] }), new InsertElementCommand({ element, placement: { mode: "explicit", trackId: ref.trackId } })]),
+	});
+}
+
 /** The timeline In/Out range in seconds, when marked (I / O keys). */
 export function inOutSeconds(editor: EditorCore): { start: number; end: number } | null {
 	const r = getInOutRange({ duration: editor.timeline.getTotalDuration() });

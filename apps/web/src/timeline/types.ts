@@ -43,6 +43,13 @@ interface BaseTrack {
 	name: string;
 	/** CapCut 🔒: the track's clips can't be selected or edited (timeline/track-lock.ts). */
 	locked?: boolean;
+	/** The name the person gave the track (its header's menu → Rename, complete/track-actions.ts); absent = «Video 2». */
+	label?: string;
+	/**
+	 * Added by hand (its header's menu → Add track): kept while it is empty, as in DaVinci and Premiere. Every other
+	 * empty track goes after each step (core/index.ts), CapCut's way.
+	 */
+	pinned?: boolean;
 }
 
 export interface VideoTrack extends BaseTrack {
@@ -54,6 +61,8 @@ export interface VideoTrack extends BaseTrack {
 	solo?: boolean;
 	/** On the MAIN track only: the timeline's master — its fader and limiter (src/sound/master.ts). */
 	master?: MasterMix;
+	/** The track's strip in the mixer (src/sound/console/model.ts); absent = as mixed. */
+	mix?: TrackMix;
 }
 
 /** The master of a timeline: what the mix goes through last, in the player and in the export alike. */
@@ -62,6 +71,60 @@ export interface MasterMix {
 	gainDb: number;
 	/** The true-peak limiter holds the peaks at this ceiling (dBTP); absent = no limiter. */
 	ceilingDb?: number;
+	/** The master's processors, in order, before its fader and limiter (src/sound/console/model.ts). */
+	inserts?: MixInsert[];
+	/** The mixer's buses that differ from their defaults or were added by hand (the Reverb and Delay buses exist without being stored). */
+	buses?: MixBus[];
+}
+
+/** A processor on a strip of the mixer: which one (src/sound/console/registry.ts), its switch and its settings. */
+export interface MixInsert {
+	/** Its own name within the timeline («eq-1»). */
+	id: string;
+	/** A processor of the registry: "eq", "compressor", "gate", "deesser", "limiter", "saturation", "width", "delay", "reverb". */
+	type: string;
+	/** false = bypassed (absent = on). */
+	on?: boolean;
+	/** Its settings by the registry's keys: numbers, and the names of choices ("bell", "rms"). A key left out is at its default. */
+	params: Record<string, number | string>;
+}
+
+/** A strip's send to a bus. */
+export interface MixSend {
+	/** The bus's id. */
+	bus: string;
+	/** Send level, dB. */
+	db: number;
+	/** Taken before the strip's fader (absent = after it). */
+	pre?: boolean;
+}
+
+/** A track's strip in the mixer. Every field absent = the track as mixed. */
+export interface TrackMix {
+	/** The strip's fader, dB: a real gain on the whole track, after its inserts (absent = 0). */
+	gainDb?: number;
+	/** The strip's balance, −100 (left) … 100 (right), after its inserts (absent = centre). */
+	pan?: number;
+	/** The strip's processors, in order. */
+	inserts?: MixInsert[];
+	/** Its sends to buses. */
+	sends?: MixSend[];
+	/** Where the strip plays into: a bus's id (absent = the master). */
+	out?: string;
+}
+
+/** A bus of the mixer: what is sent or routed to it goes through its inserts and its fader into the master. */
+export interface MixBus {
+	id: string;
+	name: string;
+	/** "reverb" and "delay" start with that processor fully wet (fed by sends); "group" starts empty (tracks play into it). */
+	kind: "reverb" | "delay" | "group";
+	/** The bus's fader, dB. */
+	gainDb: number;
+	/** Its balance, −100 … 100 (absent = centre). */
+	pan?: number;
+	muted?: boolean;
+	inserts: MixInsert[];
 }
 
 export interface TextTrack extends BaseTrack {
@@ -76,6 +139,8 @@ export interface AudioTrack extends BaseTrack {
 	muted: boolean;
 	/** The mixer's Solo (src/sound/solo.ts). */
 	solo?: boolean;
+	/** The track's strip in the mixer (src/sound/console/model.ts); absent = as mixed. */
+	mix?: TrackMix;
 }
 
 export interface GraphicTrack extends BaseTrack {
@@ -213,6 +278,8 @@ export interface EffectElement extends BaseTimelineElement {
 	hidden?: boolean;
 	/** A transition dropped on the layer: it transitions everything below the layer over the layer's span (transitions/layer.ts). */
 	transition?: LayerTransition;
+	/** Grade nodes of the grading window (`studio.grade`, colour/grade), applied after the layer's own effect, in order. */
+	effects?: Effect[];
 }
 
 export type ElementUpdatePatch = { params?: Partial<ParamValues> };

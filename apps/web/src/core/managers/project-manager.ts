@@ -300,6 +300,9 @@ export class ProjectManager {
 		if (this.editor.media.getAssets().length > 0) return false;
 		// A project the user named is kept, even with nothing in it yet (renamed «План ролика», it vanished — test 05.11).
 		if (this.active.metadata.renamed) return false;
+		// …and so is one the user gave its own services (Project settings → Services): the picks went with it (1.0.74)
+		const picks = (this.active.settings as { defaults?: Record<string, unknown> }).defaults;
+		if (picks && Object.keys(picks).length > 0) return false;
 		return this.editor.scenes.getScenes().every((scene) => {
 			const t = scene.tracks;
 			return [t.main, ...t.overlay, ...t.audio].every((track) => !track || track.elements.length === 0);
@@ -543,11 +546,9 @@ export class ProjectManager {
 		this.exportState = { isExporting: true, progress: 0, result: null };
 		this.notify();
 
-		// Remotion AI Compositions: their AI layers are composited after the normal export (half of the progress bar).
-		// The AI layer render starts now, in parallel with OpenCut's export of the clips.
-		const { exportLayers, startAiLayers, compositeAiLayers } = await import("@/montage/export");
-		// AI layers with clips above them are rendered first and placed in the stack like clips (correct order).
-		const { ensureProxies, exportGroups } = await import("@/montage/layer-proxies");
+		// Remotion AI layers (motion templates): each is rendered first into a transparent clip (unchanged ones come from
+		// the cache) and placed in the stack like any clip, so the film streams to disk in one encode (engine plan E4).
+		const { prepareLayerClips } = await import("@/montage/export");
 		const { sliceActiveSceneToRange } = await import("@/in-out/slice");
 		const exportBase = options.range ? sliceActiveSceneToRange({ editor: this.editor, range: options.range }) : this.editor.scenes.getActiveScene().tracks;
 		// A clip whose file is lost would come out black or silent with no word: the export refuses and names it.
@@ -562,43 +563,35 @@ export class ProjectManager {
 		// an original behind an editing copy that is damaged: the copy is rendered, and the export says so (polish, 11.11)
 		const fromCopy = damagedOriginalsIn(exportBase);
 		if (fromCopy.length) toast.warning(fromCopyNotice(fromCopy), { id: "export-from-copy", duration: 12_000 });
-		const covered =options.mainTrackOnly || options.elements ? [] : exportGroups(exportBase);
-		if (covered.length && !(await ensureProxies(covered, () => this.exportCancelRequested))) {
-			const cancelled = this.exportCancelRequested;
-			this.exportState = { isExporting: false, progress: 0, result: cancelled ? { success: false, cancelled: true } : { success: false, error: "Rendering an AI layer failed. Try Export again." } };
-			this.notify();
-			return this.exportState.result as ExportResult;
-		}
-		const aiInput = options.elements ? null : exportLayers(this.editor, options);
-		const aiLayers = aiInput ? await startAiLayers(aiInput) : null;
-		if (aiLayers && "error" in aiLayers) {
-			this.exportState = { isExporting: false, progress: 0, result: { success: false, error: aiLayers.error } };
-			this.notify();
-			return this.exportState.result as ExportResult;
-		}
-		const share = aiLayers ? 0.7 : 1;
-		let result = await this.editor.renderer.exportProject({
-			// AI layers are composited over the video in memory afterwards
-			options: aiLayers ? { ...options, toFile: undefined } : options,
-			onProgress: ({ progress, etaSeconds }) => {
-				// (the time left is the renderer's own measure; with AI layers still to be laid over, it is not the whole of it)
-				this.exportState = { ...this.exportState, progress: progress * share, ...(etaSeconds !== undefined && !aiLayers ? { etaSeconds } : {}) };
+		// AI layers being rendered take the first 30 % of the bar; cached ones none.
+		const LAYER_SHARE = 0.3;
+		const layers = await prepareLayerClips({
+			base: exportBase,
+			options,
+			isCancelled: () => this.exportCancelRequested,
+			onProgress: (p) => {
+				this.exportState = { ...this.exportState, progress: p * LAYER_SHARE };
 				this.notify();
 			},
-			onCancel: () => this.exportCancelRequested,
 		});
-		if (aiLayers && !(result.success && result.buffer)) aiLayers.cancel();
-		if (aiLayers && result.success && result.buffer) {
-			result = await compositeAiLayers({
-				buffer: result.buffer,
-				layers: aiLayers,
-				format: options.format,
-				onProgress: (p) => {
-					this.exportState = { ...this.exportState, progress: 0.7 + p * 0.3 };
+		if (!layers.ok) {
+			this.exportState = { isExporting: false, progress: 0, result: layers.cancelled ? { success: false, cancelled: true } : { success: false, error: layers.error } };
+			this.notify();
+			return this.exportState.result as ExportResult;
+		}
+		const head = layers.rendered ? LAYER_SHARE : 0;
+		let result: ExportResult;
+		try {
+			result = await this.editor.renderer.exportProject({
+				options,
+				onProgress: ({ progress, etaSeconds }) => {
+					this.exportState = { ...this.exportState, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
 					this.notify();
 				},
-				isCancelled: () => this.exportCancelRequested,
+				onCancel: () => this.exportCancelRequested,
 			});
+		} finally {
+			layers.release();
 		}
 
 		this.exportState = {
@@ -887,6 +880,8 @@ export class ProjectManager {
 					storageService.saveProject({ project: newProject }),
 				),
 			);
+			// the per-project stores of the tools (their drafts) are copied under the copy's own id
+			if (typeof window !== "undefined") for (const plan of duplicationPlans) window.dispatchEvent(new CustomEvent("gz:project-duplicated", { detail: { from: plan.sourceProjectId, to: plan.newProjectId } }));
 
 			await Promise.all(
 				duplicationPlans.map(async ({ sourceProjectId, newProjectId }) => {
@@ -1160,7 +1155,10 @@ export class ProjectManager {
 				// Created and left untouched (no media, nothing on any timeline): not kept, wherever it was left from.
 				if (needsPicture && assets.length === 0) {
 					const loaded = await storageService.loadProject({ id: meta.id }).catch(() => null);
-					if (loaded && countElements(loaded.project) === 0) {
+					// (a named one, or one given its own services, is the user's: kept as isActiveEmpty keeps it — 1.0.74)
+					const picks = (loaded?.project.settings as { defaults?: Record<string, unknown> } | undefined)?.defaults;
+					const kept = !!loaded?.project.metadata.renamed || (!!picks && Object.keys(picks).length > 0);
+					if (loaded && !kept && countElements(loaded.project) === 0) {
 						emptyIds.push(meta.id);
 						continue;
 					}

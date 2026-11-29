@@ -1,9 +1,11 @@
 "use client";
 
 // AI avatar → Video translator, as in CapCut: the selected clip's speech is heard on this Mac (Whisper) and translated
-// by Gaziyav AI; the translation can be corrected; then it is spoken in the person's own voice (cloned on this Mac, with
-// their consent) and — with Lipsync on — the lips follow the new words, otherwise the new voice goes under the clip.
-// The result lands on the timeline as one ⌘Z. The Lipsync panel's own pipeline (assist/dub.ts, studio/client/actions.ts).
+// by Gaziyav AI; the translation can be corrected; then it is spoken in a voice of the picked voice model (a ready one,
+// or one added for it — nothing is cloned here) and — with Lipsync on — the lips follow the new words, otherwise the new
+// voice goes under the clip.
+// The result lands where the confirm says (the clip's own tool: the Lipsync window's «Where» for the lips, under the clip
+// for a voice only), as one ⌘Z. The Lipsync panel's own pipeline (assist/dub.ts, studio/client/actions.ts).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { applyDubText, type DubText, translateClipSpeech } from "@/assist/dub";
 import { DUB_LANGUAGES, dubLanguage } from "@/assist/languages";
@@ -11,21 +13,24 @@ import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { falChoice, isCloneVoice, unitPrice, useFal, useFalTts } from "@/fal/client";
-import { apiOf, falModel, price, usd } from "@/fal/models";
+import { unitPrice, useChoice, useFal } from "@/fal/client";
+import { falModel, price, usd } from "@/fal/models";
+import { speechUsd } from "@/wavespeed/voice-platforms";
 import { estimateSpeechSeconds, LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "../run";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { chosenModel, lipsync, refreshServer, voiceOnly, voiceover } from "@/studio/client/actions";
 import { currentClip, selectedVideoId } from "@/studio/client/editor-bridge";
-import { isRunning, resolveKey, useStudioStore } from "@/studio/client/studio-store";
+import { isRunning, placeOf, resolveKey, useStudioStore } from "@/studio/client/studio-store";
 import { RunProgress } from "@/studio/components/run-status";
-import { AddYourVoice, useSavedVoices } from "./my-voices";
-import { myCards, readyCards, trendCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
-import { followVoiceModel, useLibraryCards, useVoiceFitsModel } from "../service-voices";
+import { BalanceNote } from "@/cloud/components/money-balance";
+import { AddVoiceDialog, useSavedVoices } from "./my-voices";
+import { myCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
+import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "../service-voices";
 
 const LANG_KEY = "gaziyav.dub.language";
 const LANGUAGES = DUB_LANGUAGES.filter((l) => l.local);
@@ -39,6 +44,13 @@ function savedLanguage(): string {
 }
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const LANDS = {
+	replace: "The clip is replaced · ⌘Z undoes",
+	above: "Goes above the clip · ⌘Z undoes",
+	insert: "Goes in the clip's place, what follows moves · ⌘Z undoes",
+	media: "Goes to Media",
+	under: "The voice goes under the clip · ⌘Z undoes",
+} as const;
 const lipsyncOnNow = (draft: { audioOnly?: boolean } | undefined) => !draft?.audioOnly;
 
 export function VideoTranslator() {
@@ -57,44 +69,42 @@ export function VideoTranslator() {
 	const draft = useStudioStore((s) => s.drafts[resolveKey(s, projectId)]);
 	const { patch, pin } = useStudioStore.getState();
 
-	const [language, setLanguage] = useState(savedLanguage);
+	const [language, setLanguage] = useDraft("translator.language", savedLanguage());
 	const [stage, setStage] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [heard, setHeard] = useState<DubText | null>(null);
-	const [text, setText] = useState("");
-	const [consent, setConsent] = useState(false);
-	// The voice of the dub: the person's own (cloned from the clip, with consent) or any voice of the picker.
-	const [voice, setVoice] = useState("clone");
+	const [heard, setHeard] = useDraft<DubText | null>("translator.heard", null);
+	const [text, setText] = useDraft("translator.text", "");
+	// The voice of the dub: a ready voice of the picked voice model, or one added for it; "" = the model's first ready voice.
+	const [picked, setVoice] = useDraft("translator.voice", "");
+	const canAdd = useCanAddVoice();
 	const saved = useSavedVoices();
-	const addRef = useRef<HTMLInputElement>(null);
+	const [adding, setAdding] = useState(false);
 	const lang = useVoiceLang();
 	const own = useMemo(() => (clip?.asset.file ? URL.createObjectURL(clip.asset.file) : null), [clip]);
 	useEffect(() => () => (own ? URL.revokeObjectURL(own) : undefined), [own]);
-	// one picker everywhere: this clip's own voice, his clones, then the library by key route (as Voice-over)
+	// one picker everywhere: the voices he added for this model, then the model's own (as Voice-over)
 	const library = useLibraryCards(lang.ui);
 	const cards = useMemo<VoiceCard[]>(
-		() => [{ id: "clone", name: t("Original voice"), hint: "The person's own voice, cloned from the clip", sample: own, groups: ["clip"] }, ...myCards(saved), ...library],
-		[own, library, saved, t],
+		() => [...myCards(saved), ...library],
+		[library, saved],
 	);
-	useVoiceFitsModel(voice, setVoice);
-	const cloning = voice === "clone";
+	// the voice follows the voice model: one of its platform stays, any other is the model's first ready voice
+	const voice = useVoiceFitsModel(picked, setVoice);
 	const [dubbing, setDubbing] = useState(false);
 	const [confirm, setConfirm] = useState(false);
 	// The price before anything is spent (check-ai D2, 06.11: the dub ran for ≈ $0.20 with no price and no question): the
-	// voice (a cloned voice speaks on fal's speech model whatever voice model is picked), the clone once, the lipsync of
-	// as much video as the new speech lasts (plus the tail after the last word), on the model picked in the Lipsync window.
+	// voice on the picked voice model, and the lipsync of as much video as the new speech lasts (plus the tail after the
+	// last word), on the model picked in the Lipsync window. Nothing is cloned, so there is no clone sum.
 	useFal((s) => s.status?.choices);
-	const falTts = useFalTts();
-	const ttsModel = isCloneVoice(voice) ? falTts : falChoice("tts");
+	const ttsModel = useChoice("tts");
 	const chars = text.trim().length;
 	const speechSeconds = chars ? estimateSpeechSeconds(chars, useStudioStore.getState().server?.settings.speechSpeed ?? 1) : (clip?.length ?? 0);
 	const lipModel = chosenModel(projectId, speechSeconds);
 	const lipCatalog = falModel(lipModel.id);
 	const billSeconds = Math.min(lipCatalog?.maxSeconds ?? Number.POSITIVE_INFINITY, Math.max(1, speechSeconds + LIPSYNC_TAIL_SECONDS));
-	const voiceUsd = chars ? price(ttsModel, chars, unitPrice(ttsModel)) : 0;
-	const cloneUsd = cloning ? price(falChoice("clone")) : 0;
+	const voiceUsd = chars ? speechUsd(ttsModel, chars, unitPrice(ttsModel)) : 0;
 	const lipUsd = lipsyncOnNow(draft) && lipCatalog ? price(lipCatalog, billSeconds, unitPrice(lipCatalog)) : 0;
-	const totalUsd = voiceUsd + cloneUsd + lipUsd;
+	const totalUsd = voiceUsd + lipUsd;
 	const abort = useRef<AbortController | null>(null);
 	const lipsyncOn = !draft?.audioOnly;
 	const replaceSpeech = draft?.muteOriginal ?? true;
@@ -107,9 +117,13 @@ export function VideoTranslator() {
 	useEffect(() => {
 		if (projectId && selectedVideo) pin(projectId, selectedVideo);
 	}, [projectId, selectedVideo, pin]);
-	// Another clip: its own translation.
+	// Another clip: its own translation (the clip it belongs to is kept with it: the panel and the tool's own window
+	// share it, so drawing the form again in the other place keeps what was heard and corrected).
+	const [forClip, setForClip] = useDraft("translator.clip", "");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset when the clip changes
 	useEffect(() => {
+		if (clipKey === forClip) return;
+		setForClip(clipKey);
 		setHeard(null);
 		setText("");
 		setError(null);
@@ -149,11 +163,11 @@ export function VideoTranslator() {
 	};
 
 	const dub = async () => {
-		if (!heard || !clip || !text.trim() || (cloning && !consent) || busy) return;
+		if (!heard || !clip || !text.trim() || busy) return;
 		setDubbing(true);
 		setError(null);
 		try {
-			// The voice: the person's own (cloned from this clip) or the one picked; the corrected translation is what it says.
+			// The voice picked (a ready one of the model, or one added for it); the corrected translation is what it says.
 			patch(projectId, { source: "clip", voice });
 			applyDubText(projectId, { ...heard, text: text.trim() });
 			await voiceover(editor, projectId);
@@ -161,7 +175,8 @@ export function VideoTranslator() {
 			const run = after.runs.voiceover;
 			if (run?.error) throw new Error(run.error);
 			if (after.draft(projectId).speech?.text !== text.trim()) return; // cancelled or replaced meanwhile
-			if (lipsyncOn) await lipsync(editor, projectId);
+			// never more than the lipsync sum confirmed (above it the run is refused and says the real sum)
+			if (lipsyncOn) await lipsync(editor, projectId, undefined, { maxUsd: lipUsd });
 			else voiceOnly(editor, projectId);
 			const lip = useStudioStore.getState().runs.lipsync;
 			if (lipsyncOn && lip?.error) throw new Error(lip.error);
@@ -174,6 +189,8 @@ export function VideoTranslator() {
 	};
 
 	const target = dubLanguage(language);
+	// where the result goes, said in the confirm: the lips by the Lipsync window's «Where», a voice only under the clip
+	const lands: keyof typeof LANDS = !lipsyncOn ? "under" : confirm ? placeOf(useStudioStore.getState().draft(projectId), editor.command.isRippleEnabled) : "replace";
 	const running = isRunning(lipRun) ? lipRun : isRunning(voiceRun) ? voiceRun : undefined;
 
 	return (
@@ -186,7 +203,7 @@ export function VideoTranslator() {
 							{clip.asset.name} · {fmt(clip.length)}
 						</span>
 					) : (
-						<span className="text-muted-foreground">{t("Select the clip with the person talking on the timeline")}</span>
+						<span className="text-muted-foreground">{t("Select a clip with speech")}</span>
 					)}
 				</div>
 				<div className="flex items-center gap-2">
@@ -226,36 +243,30 @@ export function VideoTranslator() {
 						<Textarea
 							value={text}
 							onChange={(e) => setText(e.target.value)}
-							className="min-h-24 resize-none text-sm"
+							className="field-sizing-content min-h-24 max-h-48 shrink-0 resize-none text-sm"
 							aria-label={t("Translation (you can correct it)")}
 							data-translator-text
 						/>
 						<label htmlFor="translator-lipsync" className="flex items-center gap-2 text-xs">
 							<Checkbox id="translator-lipsync" checked={lipsyncOn} onCheckedChange={(v) => patch(projectId, { audioOnly: v !== true })} data-translator-lipsync />
-							{t("Lipsync: the lips follow the new words")}
+							{t("Lipsync")}
 						</label>
 						{!lipsyncOn && (
 							<label htmlFor="translator-replace" className="flex items-start gap-2 text-xs leading-snug">
 								<Checkbox id="translator-replace" checked={replaceSpeech} onCheckedChange={(v) => patch(projectId, { muteOriginal: v === true })} className="mt-px" />
-								{t("Replace the original speech (off: it plays quieter under the new voice)")}
+								{t("Replace the original speech")}
 							</label>
 						)}
 						<span className="text-xs font-medium">{t("Voice")}</span>
-						<VoicePicker label="translator" cards={cards} value={voice} onPick={(id) => { followVoiceModel(id); setVoice(id); }} onAdd={() => addRef.current?.click()} />
-						<AddYourVoice inputRef={addRef} onAdded={setVoice} />
-						{cloning && (
-							<label htmlFor="translator-consent" className="flex items-start gap-2 text-xs leading-snug">
-								<Checkbox id="translator-consent" checked={consent} onCheckedChange={(v) => setConsent(v === true)} className="mt-px" data-translator-consent />
-								{t("The person in the clip agreed to have their voice cloned")}
-							</label>
-						)}
-						<Button size="sm" className="h-auto min-h-8 justify-between gap-2 whitespace-normal py-1" disabled={busy || !text.trim() || (cloning && !consent)} onClick={() => setConfirm(true)} data-translator-dub>
+						<VoicePicker label="translator" cards={cards} value={voice} onPick={setVoice} onAdd={canAdd ? () => setAdding(true) : undefined} />
+						<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={setVoice} />
+						<Button size="sm" className="h-auto min-h-8 justify-between gap-2 whitespace-normal py-1" disabled={busy || !text.trim()} onClick={() => setConfirm(true)} data-translator-dub>
 							<span className="flex items-center">
 								{dubbing && <Spinner className="mr-1.5 size-3" />}
 								{t(`Dub into ${target?.name ?? "the language"}`)}
 							</span>
 							<span className="shrink-0 tabular-nums opacity-80" data-translator-price={totalUsd.toFixed(4)}>
-								≈ {usd(totalUsd)}
+								{t("from {price}", { price: usd(totalUsd) })}
 							</span>
 						</Button>
 					</>
@@ -273,12 +284,12 @@ export function VideoTranslator() {
 						<AlertDialogTitle>{t("Dub into {lang}?", { lang: target?.name ?? "" })}</AlertDialogTitle>
 						<AlertDialogDescription asChild>
 							<div className="flex flex-col gap-1.5 text-sm" data-translator-confirm>
-								<span>{t("{n} characters with {model} on {api}: ≈ {usd}.", { n: chars, model: ttsModel.title, api: apiOf(ttsModel) === "kie" ? "kie.ai" : "fal.ai", usd: usd(voiceUsd) })}</span>
-								{cloning && <span>{t("The voice of «{clip}» is cloned once ({usd}) and reused for free afterwards.", { clip: clip?.asset.name ?? "", usd: usd(cloneUsd) })}</span>}
+								<span>{t("{n} characters with {model}: from {usd}", { n: chars, model: ttsModel.title, usd: usd(voiceUsd) })}</span>
 								{lipsyncOn && lipCatalog && (
-									<span>{t("Lipsync with {model} on {api}, about {s} s of video: ≈ {usd}.", { model: lipModel.title, api: apiOf(lipCatalog) === "kie" ? "kie.ai" : "fal.ai", s: billSeconds.toFixed(1), usd: usd(lipUsd) })}</span>
+									<span>{t("Lipsync with {model}, about {s} s of video: up to {usd}", { model: lipModel.title, s: billSeconds.toFixed(1), usd: usd(lipUsd) })}</span>
 								)}
-								<span className="text-muted-foreground">{t("The result lands on the timeline as one step (⌘Z brings the clip back).")}</span>
+								<span className="text-muted-foreground" data-translator-lands={lands}>{t(LANDS[lands])}</span>
+								<BalanceNote cost={totalUsd} className="text-muted-foreground text-xs tabular-nums" />
 							</div>
 						</AlertDialogDescription>
 					</AlertDialogHeader>
@@ -291,7 +302,7 @@ export function VideoTranslator() {
 								void dub();
 							}}
 						>
-							{`${t("Dub")} · ≈ ${usd(totalUsd)}`}
+							{t("Dub · from {price}", { price: usd(totalUsd) })}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

@@ -1,16 +1,20 @@
-// fal.ai on the page: whether the key is set (Settings keeps it through the app, never the page), the models each
-// feature uses and their prices. One store, refreshed when Settings changes something.
+// The AI keys on the page: whether WaveSpeed's and kie.ai's are set (Settings keeps them through the app, never the
+// page), the models each feature uses and their prices. One store, refreshed when Settings changes something.
 import { create } from "zustand";
 import { openSettings } from "@/settings/settings-store";
 import { DEMO } from "@/demo/flag";
 import { useMemo } from "react";
-import { apiOf, chosenModel, cloneTts, type FalModel, type FalTask, liveUnit, price, usd } from "./models";
+import { apiOf, chosenModel, cloneTts, type FalModel, falModel, type FalTask, liveUnit, modelsFor, price, usd } from "./models";
+import { optionsOfService, rowService } from "@/settings/jobs";
+import { useServices } from "@/settings/services-store";
 import type { AiApi, Keys } from "./video";
 
 export interface FalStatus {
 	key: boolean;
 	hint: string | null;
 	choices: Record<FalTask, string>;
+	/** Settings' own picks (choices = what runs now, with the open project's picks over them). */
+	appChoices?: Record<FalTask, string>;
 	models: Array<FalModel & { live?: { usd: number; unit: string } }>;
 	spent: { total: number; byTask: Record<string, number>; tokens?: number };
 	kie: { key: boolean; hint: string | null; spent: { total: number; byTask: Record<string, number> } };
@@ -51,12 +55,13 @@ export const checkArgoKey = () => api<{ ok: boolean; error?: string; available?:
 export const checkKieKey = () => api<{ ok: boolean; error?: string; credits?: number }>("kie-check", { method: "POST" });
 
 /** Which APIs have a key (undefined until the status has come: then every model is on offer). */
-export const keysOf = (s: FalStatus | null | undefined): Keys | undefined => (s ? { fal: s.key, kie: s.kie.key, argo: s.argo.key } : undefined);
+// The status's own `key` is WaveSpeed's. `wavespeed` says so by name (the page never learned that key was in:
+// `keys.wavespeed` was undefined everywhere); `fal` stays the same flag for the callers that still read it.
+export const keysOf = (s: FalStatus | null | undefined): Keys | undefined => (s ? { wavespeed: s.key, fal: s.key, kie: s.kie.key } : undefined);
 export function useKeys(): Keys | undefined {
-	const fal = useFal((s) => s.status?.key);
+	const wavespeed = useFal((s) => s.status?.key);
 	const kie = useFal((s) => s.status?.kie.key);
-	const argo = useFal((s) => s.status?.argo.key);
-	return useMemo(() => (fal === undefined || kie === undefined || argo === undefined ? undefined : { fal, kie, argo }), [fal, kie, argo]);
+	return useMemo(() => (wavespeed === undefined || kie === undefined ? undefined : { wavespeed, fal: wavespeed, kie }), [wavespeed, kie]);
 }
 /** Whether any API has a key (null: not read yet). */
 export const useAnyKey = (): boolean | null => useFal((s) => (s.status ? s.status.key || s.status.kie.key || s.status.argo.key : null));
@@ -109,4 +114,22 @@ export function openFalSettings() {
 		return;
 	}
 	openSettings("ai");
+}
+
+/**
+ * The service a task runs on now (WISHES 122: the service is chosen per job in Settings → Services, the open project's
+ * pick over it): the job row's, else the API of the task's model in use. Claude's connector and the in-app agent read it
+ * the way the windows do.
+ */
+export function jobServiceNow(task: FalTask): string {
+	const row = useServices.getState().state?.jobs?.find((r) => r.id === task);
+	return row ? rowService(row) : String(apiOf(falChoice(task)));
+}
+
+/** The models of a task on its service only, cheapest first (the rows Settings → Services lists; never another service's). */
+export function serviceModelsNow(task: FalTask): FalModel[] {
+	const row = useServices.getState().state?.jobs?.find((r) => r.id === task);
+	const service = jobServiceNow(task);
+	const listed = row ? optionsOfService(row.options, service).map((o) => falModel(o.id)).filter((m): m is FalModel => !!m) : [];
+	return listed.length ? listed : modelsFor(task, keysOf(useFal.getState().status)).filter((m) => String(apiOf(m)) === service);
 }

@@ -25,6 +25,21 @@ interface PanelErrorBoundaryState {
  */
 export const CRASH_PANEL_EVENT = "studio:crash-panel";
 
+/**
+ * The panel's name as the person sees it, in the interface's words (the final gate: «Панель «Canvas» столкнулась с
+ * ошибкой» was English). `name` stays the panel's id for the crash event and `data-panel-error`.
+ */
+const PANEL_TITLES: Record<string, string> = {
+	Canvas: "Node canvas",
+	Preview: "Player",
+	Properties: "Inspector",
+	Header: "Top bar",
+	"Menu bridge": "Menu",
+	"Claude bridge": "Claude chat",
+	"Project update": "Project",
+};
+export const panelTitle = (name: string): string => t(PANEL_TITLES[name] ?? name);
+
 function InjectedCrash({ name }: { name: string }): never {
 	throw new Error(`Injected test failure in the ${name} panel`);
 }
@@ -97,7 +112,7 @@ export class PanelErrorBoundary extends Component<
 					}
 				>
 					<p className="text-sm font-medium">
-						{t("The {name} panel ran into a problem", { name: this.props.name })}
+						{t("The {name} panel ran into a problem", { name: panelTitle(this.props.name) })}
 					</p>
 					<p className="text-muted-foreground max-w-64 text-xs">
 						Your project is saved and the rest of the editor still works.

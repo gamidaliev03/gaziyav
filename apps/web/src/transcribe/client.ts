@@ -26,12 +26,16 @@ const BASE = "/api/transcribe";
 const OFFLINE = "Gaziyav's local server is not responding. Restart Gaziyav.";
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-	let res: Response;
-	try {
-		res = await fetch(`${BASE}/${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), "X-Studio": "1" } });
-	} catch (error) {
-		if ((error as Error)?.name === "AbortError") throw error;
-		throw new Error(OFFLINE);
+	let res: Response | null = null;
+	// a dropped connection is tried again for a few seconds (the engine busy, or back after a restart) before OFFLINE
+	for (let attempt = 0; !res; attempt++) {
+		try {
+			res = await fetch(`${BASE}/${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), "X-Studio": "1" } });
+		} catch (error) {
+			if ((error as Error)?.name === "AbortError" || init.signal?.aborted) throw error;
+			if (attempt >= 5) throw new Error(OFFLINE);
+			await new Promise((r) => setTimeout(r, 1500));
+		}
 	}
 	const data = await res.json().catch(() => null);
 	if (!res.ok) throw new Error(data?.error || `Error ${res.status}`);
@@ -55,7 +59,19 @@ export function engineStatus(): Promise<EngineStatus> {
 	return status;
 }
 
-function upload(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (p: number) => void): Promise<string> {
+/** The upload, tried again when the connection drops (as request() does). */
+async function upload(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (p: number) => void): Promise<string> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await sendOnce(blob, name, signal, onProgress);
+		} catch (error) {
+			if ((error as Error)?.name === "AbortError" || (error as Error)?.message !== OFFLINE || attempt >= 4) throw error;
+			await new Promise((r) => setTimeout(r, 1500));
+		}
+	}
+}
+
+function sendOnce(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (p: number) => void): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		xhr.open("POST", `${BASE}/upload?name=${encodeURIComponent(name)}`);

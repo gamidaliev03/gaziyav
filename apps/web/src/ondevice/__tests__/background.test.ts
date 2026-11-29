@@ -23,7 +23,7 @@ afterAll(() => {
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("the classes: speech, Claude's hearing, Enhance voice, Separate, Voice changer, CleanUp and Retouch are small (voice, lipsync and face swap run on fal)", () => {
+test("the classes: speech, Claude's hearing, Enhance voice, Separate, Voice changer, CleanUp and Retouch are small (voice and lipsync run on the paid services)", () => {
 	const cls = Object.fromEntries(MODELS.map((m) => [m.id, modelClass(m)]));
 	expect(cls).toEqual({ whisper: "small", hear: "small", denoise: "small", separate: "small", voicechange: "small", cleanup: "small", retouch: "small" });
 });

@@ -15,6 +15,16 @@ import { SourceSwitch, useSearchSource } from "../source-switch";
 import { useT } from "@/i18n";
 import { jobCenter } from "@/jobs/store";
 import { generateUUID } from "@/utils/id";
+import { toast } from "sonner";
+import { cn } from "@/utils/ui";
+import { t as tr } from "@/i18n";
+import type { EditorCore } from "@/core";
+import type { MediaAsset } from "@/media/types";
+import type { SourceFileDragData } from "@/timeline/drag";
+import { TICKS_PER_SECOND } from "@/wasm";
+import { insertMediaIntoRow } from "../source/source-monitor";
+import { placeRestAfter } from "./web-drop";
+import { nextWebSelection } from "./web-selection";
 
 /** A response body read with its progress (Content-Length known), as a Blob. */
 async function readWithProgress(res: Response, onProgress: (f: number) => void): Promise<Blob> {
@@ -132,74 +142,51 @@ export function WebImages({ query }: { query: string }) {
 		return () => window.clearTimeout(t);
 	}, [q, page, pick]);
 
-	// The picture is in Media the moment it is asked for (grey, its thumbnail), fills with colour as it downloads and goes
-	// onto the timeline at the playhead when it lands; a failure stays there with a retry glyph. No toasts (the owner, 13.11).
-	const add = async (image: WebImage, assetId = generateUUID()) => {
-		const project = editor.project.getActiveOrNull();
-		if (!project) return;
-		const projectId = project.metadata.id;
-		const at = editor.playback.getCurrentTime();
-		const controller = new AbortController();
-		const title = image.title.slice(0, 60).replace(/[/\\:]/g, " ");
-		const jobId = jobCenter.start({
-			id: `web-image:${assetId}`,
-			kind: "other",
-			title: image.title,
-			tab: "media",
-			progress: 0,
-			place: { media: { assetId, projectId, name: `${title}.jpg`, type: "image", origin: "source", still: image.thumbUrl } },
-			cancel: () => controller.abort(),
+	// A picture asked for is in Media at once (grey, its thumbnail) and fills with colour as it downloads — the same
+	// progress a download shows. «+» / a double-click put it at the playhead when it lands; a drag onto the timeline puts
+	// it where it was dropped (WISHES 112). A failed fetch leaves nothing behind and says so in one line.
+	const add = async (image: WebImage) => {
+		const got = await fetchWebImage(editor, image).catch((e: Error) => {
+			toast.error(e.message);
+			return null;
 		});
-		try {
-			let res = await fetch(`/api/images/file?u=${encodeURIComponent(image.fullUrl)}`, { signal: controller.signal });
-			if (!res.ok) res = await fetch(`/api/images/file?u=${encodeURIComponent(image.thumbUrl)}`, { signal: controller.signal });
-			if (!res.ok) {
-				const data = await res.json().catch(() => null);
-				throw new Error(data?.error || "The image could not be downloaded.");
-			}
-			const blob = await readWithProgress(res, (f) => jobCenter.update(jobId, { progress: 0.9 * f }));
-			jobCenter.update(jobId, { progress: 0.92, cancel: undefined });
-			const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : blob.type.includes("gif") ? "gif" : "jpg";
-			const name = `${title}.${ext}`;
-			const [processed] = await processMediaAssets({ files: [new File([blob], name, { type: blob.type })] });
-			if (!processed) throw new Error("The editor couldn't read this image.");
-			const asset = await editor.media.addMediaAsset({
-				projectId,
-				asset: {
-					...processed,
-					id: assetId,
-					origin: "source",
-					attribution: { title: image.title, author: image.author, license: image.license, sourceUrl: image.sourceUrl },
-				},
-			});
-			if (!asset) throw new Error("Not enough editor storage space — free some disk space and retry.");
-			if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
-				editor.timeline.insertElement({
-					element: buildElementFromMedia({
-						mediaId: asset.id,
-						mediaType: asset.type,
-						name: asset.name,
-						duration: stillDuration(),
-						startTime: at,
-					}),
-					placement: { mode: "auto" },
-				});
-			}
-			jobCenter.finish(jobId, creditLine(image));
-		} catch (e) {
-			if (controller.signal.aborted) {
-				jobCenter.cancelled(jobId);
-				return;
-			}
-			jobCenter.fail(jobId, e instanceof Error && e.message ? e.message : "The image could not be downloaded.");
-			jobCenter.update(jobId, {
-				retry: () => {
-					jobCenter.remove(jobId);
-					void add(image, assetId);
-				},
-			});
-		}
+		if (got && editor.project.getActiveOrNull()?.metadata.id === got.projectId) insertMediaIntoRow({ editor, assets: [got.asset] });
 	};
+
+	// Found pictures select as Media tiles do: a click picks one, ⌘-click adds or takes one off, ⇧-click the run from the
+	// last picked. Picked ones are dragged together and land one after another.
+	const [picked, setPicked] = useState<string[]>([]);
+	const anchor = useRef<string | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new search starts with nothing picked
+	useEffect(() => {
+		setPicked([]);
+		anchor.current = null;
+	}, [q, pick]);
+	const onPick = (event: React.MouseEvent, id: string) => {
+		const order = result?.items.map((image) => image.id) ?? [];
+		const next = nextWebSelection({ order, picked, anchor: anchor.current, id, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey });
+		setPicked(next.picked);
+		anchor.current = next.anchor;
+	};
+	const onDragStart = (event: React.DragEvent, image: WebImage) => {
+		const together = picked.includes(image.id) && picked.length > 1;
+		const images = together ? (result?.items ?? []).filter((i) => picked.includes(i.id)) : [image];
+		if (!together) {
+			setPicked([image.id]);
+			anchor.current = image.id;
+		}
+		event.dataTransfer.setDragImage(emptyDragImage(), 0, 0);
+		const dragData: SourceFileDragData = {
+			id: `web-image:${image.id}`,
+			type: "source-file",
+			name: images.length > 1 ? tr("{n} pictures", { n: images.length }) : image.title,
+			mediaType: "image",
+			dur: (Number(stillDuration()) / TICKS_PER_SECOND) * images.length,
+			take: () => takeWebImages(editor, images),
+		};
+		editor.timeline.dragSource.begin({ dataTransfer: event.dataTransfer, dragData });
+	};
+	const onDragEnd = () => editor.timeline.dragSource.end();
 
 	// A clip: in Media at once (grey, its still), filled as it downloads, on the timeline at the playhead when it lands.
 	const addClip = async (clip: WebClip, assetId = generateUUID()) => {
@@ -262,14 +249,25 @@ export function WebImages({ query }: { query: string }) {
 					<div key={image.id} className="group relative">
 						<button
 							type="button"
-							title={`${creditLine(image)}\nDouble-click to add at the playhead`}
+							title={creditLine(image)}
 							{...tileActivation(() => add(image))}
-				data-no-translate
+							onClick={(event) => onPick(event, image.id)}
+							// a press here is a pick or a drag, never the start of Media's selection box
+							onMouseDown={(event) => event.stopPropagation()}
+							draggable
+							onDragStart={(event) => onDragStart(event, image)}
+							onDragEnd={onDragEnd}
+							data-no-translate
 							data-web-image={image.id}
-							className="bg-accent relative aspect-square w-full overflow-hidden rounded-md"
+							data-selected={picked.includes(image.id) ? "" : undefined}
+							aria-pressed={picked.includes(image.id)}
+							className={cn(
+								"bg-accent relative aspect-square w-full overflow-hidden rounded-md border-2 outline-hidden [&::-webkit-drag-ghost]:opacity-0",
+								picked.includes(image.id) ? "border-primary" : "border-transparent group-hover:border-foreground/30",
+							)}
 						>
 							{/* biome-ignore lint/performance/noImgElement: remote thumbnails, no optimisation server */}
-							<img src={image.thumbUrl} alt={image.title} loading="lazy" className="size-full object-cover" />
+							<img src={image.thumbUrl} alt={image.title} loading="lazy" draggable={false} className="size-full object-cover" />
 							<SourceMark name={PROVIDER_NAME[image.provider] ?? image.provider} />
 						</button>
 						<TileAddButton onAdd={() => add(image)} />
@@ -324,4 +322,81 @@ export function WebImages({ query }: { query: string }) {
 			)}
 		</div>
 	);
+}
+
+let emptyImage: HTMLImageElement | null = null;
+function emptyDragImage(): HTMLImageElement {
+	if (!emptyImage) {
+		emptyImage = new window.Image();
+		emptyImage.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=";
+	}
+	return emptyImage;
+}
+
+/**
+ * One found picture into Media: a pending tile at once (its thumbnail, the download's progress), the asset when it
+ * lands. A failure takes the pending tile away and rejects with one line. Nothing is put on the timeline here.
+ */
+export async function fetchWebImage(editor: EditorCore, image: WebImage, assetId = generateUUID()): Promise<{ asset: MediaAsset; projectId: string }> {
+	const project = editor.project.getActiveOrNull();
+	if (!project) throw new Error(tr("The picture could not be fetched."));
+	const projectId = project.metadata.id;
+	const controller = new AbortController();
+	const title = image.title.slice(0, 60).replace(/[/\\:]/g, " ");
+	const jobId = jobCenter.start({
+		id: `web-image:${assetId}`,
+		kind: "other",
+		title: image.title,
+		tab: "media",
+		progress: 0,
+		place: { media: { assetId, projectId, name: `${title}.jpg`, type: "image", origin: "source", still: image.thumbUrl } },
+		cancel: () => controller.abort(),
+	});
+	try {
+		let res = await fetch(`/api/images/file?u=${encodeURIComponent(image.fullUrl)}`, { signal: controller.signal });
+		if (!res.ok) res = await fetch(`/api/images/file?u=${encodeURIComponent(image.thumbUrl)}`, { signal: controller.signal });
+		if (!res.ok) throw new Error();
+		const blob = await readWithProgress(res, (f) => jobCenter.update(jobId, { progress: 0.9 * f }));
+		jobCenter.update(jobId, { progress: 0.92, cancel: undefined });
+		const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : blob.type.includes("gif") ? "gif" : "jpg";
+		const name = `${title}.${ext}`;
+		const [processed] = await processMediaAssets({ files: [new File([blob], name, { type: blob.type })] });
+		if (!processed) throw new Error();
+		const asset = await editor.media.addMediaAsset({
+			projectId,
+			asset: {
+				...processed,
+				id: assetId,
+				origin: "source",
+				attribution: { title: image.title, author: image.author, license: image.license, sourceUrl: image.sourceUrl },
+			},
+		});
+		if (!asset) throw new Error(tr("Not enough disk space for the picture."));
+		jobCenter.finish(jobId, creditLine(image));
+		return { asset, projectId };
+	} catch (e) {
+		jobCenter.remove(jobId);
+		if (controller.signal.aborted) throw new Error(tr("The picture was not added."));
+		throw new Error(e instanceof Error && e.message ? e.message : tr("The picture could not be fetched."));
+	}
+}
+
+/**
+ * The drop of found pictures on the timeline (source-file → take): all fetched at once into Media; the first one is
+ * handed to the timeline, which places it where it was dropped; the others go right after it on the same track. The
+ * ones that failed are left out and said in one line; none fetched — the drop places nothing and says so.
+ */
+export async function takeWebImages(editor: EditorCore, images: readonly WebImage[]): Promise<MediaAsset> {
+	const settled = await Promise.allSettled(images.map((image) => fetchWebImage(editor, image)));
+	const got = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value.asset] : []));
+	const failed = settled.length - got.length;
+	if (got.length === 0) {
+		const first = settled.find((s) => s.status === "rejected") as PromiseRejectedResult | undefined;
+		throw new Error(images.length > 1 ? tr("The pictures could not be fetched.") : ((first?.reason as Error)?.message ?? tr("The picture could not be fetched.")));
+	}
+	if (failed > 0) toast.error(tr("Not fetched: {n} of {m} pictures.", { n: failed, m: images.length }));
+	const [first, ...rest] = got;
+	// the timeline places the first one as it handles the drop (right after this resolves); the rest follow it
+	if (rest.length > 0) window.setTimeout(() => placeRestAfter(editor, first, rest), 0);
+	return first;
 }

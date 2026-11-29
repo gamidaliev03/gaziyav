@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { stepSegment } from "../segmented";
+import { FOLD_SEGMENT_PX, segmentsThatFit, stepSegment } from "../segmented";
 
 const items = [
 	{ value: "sfx", label: "Sounds" },
@@ -34,5 +34,22 @@ describe("segmented: arrow keys", () => {
 	test("from a value that is not a segment: → the first, ← the last", () => {
 		expect(stepSegment<string>(items, "gone", 1)).toBe("sfx");
 		expect(stepSegment<string>(items, "gone", -1)).toBe("web");
+	});
+});
+
+// a label is never cut: what does not fit folds into «⋯», the chosen segment always stays in the row
+describe("segmented: lack of room", () => {
+	const w = [60, 70, 80, 90];
+	test("all fit: all shown", () => {
+		expect(segmentsThatFit(w, 300, 0)).toEqual([0, 1, 2, 3]);
+	});
+	test("too narrow: the first ones that fit beside «⋯»", () => {
+		expect(segmentsThatFit(w, 160 + FOLD_SEGMENT_PX, 0)).toEqual([0, 1]);
+	});
+	test("the chosen one takes the last place", () => {
+		expect(segmentsThatFit(w, 160 + FOLD_SEGMENT_PX, 3)).toEqual([0, 3]);
+	});
+	test("no room at all: only the chosen one", () => {
+		expect(segmentsThatFit(w, 40, 2)).toEqual([2]);
 	});
 });

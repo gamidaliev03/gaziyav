@@ -7,14 +7,43 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { explain } from "@/studio/server/errors";
-import { alive, busyLine, cancel, cancelAll, finish, heard, legacyTools, noteAddress, progressOf, result, setTools, status, submit, take, tokenOk, tools, unheard } from "@/mcp/server/hub";
+import {
+	alive,
+	busyLine,
+	cancel,
+	cancelAll,
+	finish,
+	heard,
+	legacyTools,
+	noteAddress,
+	progressOf,
+	result,
+	setTools,
+	status,
+	submit,
+	take,
+	tokenOk,
+	tools,
+	unheard,
+} from "@/mcp/server/hub";
 import { claudeStatus, claudeTestState, connectClaude, refreshInstalled, revealSkillZip } from "@/mcp/server/claude";
 import { budgetView, recordSpend, setLimit, setProjectBudget } from "@/mcp/server/budget";
 import { compileForClaude } from "@/mcp/server/compose";
 import { readNotes, saveNotes } from "@/mcp/server/notes";
 import { searchStock, stockFile, stockKeys } from "@/mcp/server/stock";
 import { isSourcePick } from "@/studio/server/providers/media-search";
-import { keepPicture, memoryData, memoryText, noteTaste, pictureFile, refreshMemoryText, saveBrand, saveCharacter, saveVoice, setTargets } from "@/mcp/server/memory";
+import {
+	keepPicture,
+	memoryData,
+	memoryText,
+	noteTaste,
+	pictureFile,
+	refreshMemoryText,
+	saveBrand,
+	saveCharacter,
+	saveVoice,
+	setTargets,
+} from "@/mcp/server/memory";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +65,7 @@ function fromWindow(req: Request): boolean {
 	return req.headers.get("x-studio") === "1";
 }
 
-const MCP_ROUTES = new Set(["call", "result", "tools", "status", "memo", "heard", "claim", "cancel"]);
+const MCP_ROUTES = new Set(["call", "result", "tools", "status", "memo", "heard", "claim", "cancel", "own", "services", "displays"]);
 noteAddress();
 
 export async function GET(req: Request, ctx: Ctx) {
@@ -46,6 +75,17 @@ export async function GET(req: Request, ctx: Ctx) {
 		if (MCP_ROUTES.has(head)) {
 			if (!local(req) || !tokenOk(req)) return json({ error: "Request refused" }, 403);
 			if (head === "status") return json(status(q.get("client") ?? "", q.get("full") === "1"));
+			// the own card's block of the connector's status (no secrets): key, balance, card, the last check's steps
+			if (head === "own") return json(await (await import("@/owngpu")).connectorBlock());
+			// the Settings → Services choices per job (the project's over Settings'), as Claude reads them
+			if (head === "services") {
+				const { jobRows } = await import("@/studio/server/providers/defaults");
+				const { servicesBlock } = await import("@/settings/services-lines");
+				const mode = (await import("@/owngpu")).prefs().mode;
+				return json({ text: servicesBlock(jobRows(), { ownMode: mode }) });
+			}
+			// the displays: each one, its mode and why, what is placed there and in which colours (src/displays)
+			if (head === "displays") return json({ text: await (await import("@/displays/connector-lines")).displaysBlock() });
 			// What Claude gets on connect: the memory as it is now (the taste profile changes without a memory write).
 			if (head === "memo") return json({ text: refreshMemoryText() });
 			if (head === "tools") return json({ tools: q.get("legacy") === "1" ? legacyTools() : tools() });
@@ -61,7 +101,9 @@ export async function GET(req: Request, ctx: Ctx) {
 			const page = q.get("page") === "editor" ? "editor" : "projects";
 			const lanes = q.get("lanes") === "background" ? "background" : "all";
 			const call = await take({ page, projectId: q.get("project") || null }, Math.min(25_000, Number(q.get("wait")) || 25_000), req.signal, lanes);
-			return call ? json({ id: call.id, tool: call.tool, args: call.args, ...(call.expect ? { expect: call.expect } : {}) }) : new Response(null, { status: 204 });
+			return call
+				? json({ id: call.id, tool: call.tool, args: call.args, ...(call.expect ? { expect: call.expect } : {}) })
+				: new Response(null, { status: 204 });
 		}
 		if (head === "budget") return json(budgetView(q.get("project")));
 		if (head === "stock" && sub === "file") return await stockFile(String(q.get("item") ?? ""));
@@ -74,7 +116,9 @@ export async function GET(req: Request, ctx: Ctx) {
 		if (head === "memory" && sub === "file") {
 			const full = pictureFile(String(q.get("path") ?? ""));
 			const ext = path.extname(full).slice(1).toLowerCase();
-			return new Response(new Uint8Array(fs.readFileSync(full)), { headers: { "Content-Type": ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg" } });
+			return new Response(new Uint8Array(fs.readFileSync(full)), {
+				headers: { "Content-Type": ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg" },
+			});
 		}
 		if (head === "memory") return json({ text: memoryText(), ...memoryData() });
 		if (head === "claude" && sub === "status") return json(claudeStatus());
@@ -89,7 +133,10 @@ export async function GET(req: Request, ctx: Ctx) {
 			// Frames of a Media file at its own seconds (the window uploaded it to the app's file store: `file` is that id).
 			const { framesAt } = await import("@/mcp/server/filecheck");
 			const { getFile } = await import("@/studio/server/files");
-			const at = String(q.get("at") ?? "").split(",").map(Number).filter((x) => Number.isFinite(x) && x >= 0);
+			const at = String(q.get("at") ?? "")
+				.split(",")
+				.map(Number)
+				.filter((x) => Number.isFinite(x) && x >= 0);
 			return json({ frames: await framesAt(getFile(String(q.get("file"))).path, at.length ? at : [0]) });
 		}
 		if (head === "filecheck") {
@@ -111,6 +158,22 @@ export async function POST(req: Request, ctx: Ctx) {
 		if (MCP_ROUTES.has(head)) {
 			if (!local(req) || !tokenOk(req)) return json({ error: "Request refused" }, 403);
 			const client = String(body.client ?? "").slice(0, 80);
+			// status {own_check}: the row's «Check» itself (the same code and hard cap; one at a time; refused in plain words)
+			if (head === "own" && body.check === true) return json(await (await import("@/owngpu")).startFlight());
+			if (head === "own" && body.probe === true) return json(await (await import("@/owngpu")).probeCard());
+			if (head === "own" && body.forget === true) return json(await (await import("@/owngpu")).forgetModels());
+			// status {own_off}: the charging switch off — the card destroyed and confirmed gone (between the groups of a run)
+			if (head === "own" && body.off === true) return json(await (await import("@/owngpu")).switchCharging(false));
+			// status {own_mode}: the row's mode (auto / hold / off), the same truth as Settings
+			if (head === "own" && (body.mode === "auto" || body.mode === "hold" || body.mode === "off")) {
+				const o = await import("@/owngpu");
+				o.setPrefs({ mode: body.mode });
+				return json({ ok: true, mode: o.prefs().mode });
+			}
+			if (head === "own" && body.giveBack === true) {
+				(await import("@/owngpu")).batchGiveBack();
+				return json({ ok: true });
+			}
 			if (head === "call") {
 				const tool = String(body.tool ?? "");
 				if (!/^[a-z_]{2,40}$/.test(tool)) return json({ error: "Unknown tool" }, 400);
@@ -119,7 +182,11 @@ export async function POST(req: Request, ctx: Ctx) {
 			}
 			// Claude got these answers (the MCP server says so after handing them over).
 			if (head === "heard") {
-				heard(Array.isArray(body.ids) ? body.ids.map(String) : [], Array.isArray(body.undelivered) ? body.undelivered.map(String) : [], Array.isArray(body.shown) ? body.shown.map(String) : []);
+				heard(
+					Array.isArray(body.ids) ? body.ids.map(String) : [],
+					Array.isArray(body.undelivered) ? body.undelivered.map(String) : [],
+					Array.isArray(body.shown) ? body.shown.map(String) : [],
+				);
 				return json({ ok: true });
 			}
 			// What finished unheard (handed out now, with the answer being given) and what still runs.
@@ -129,7 +196,12 @@ export async function POST(req: Request, ctx: Ctx) {
 			}
 			if (head === "cancel") {
 				const reason = String(body.reason ?? "stopped by the user");
-				if (body.all === true) return json({ ok: true, stopped: cancelAll(client, reason) });
+				if (body.all === true) {
+					const stopped = cancelAll(client, reason);
+					// the own card that was starting for these calls stops too (wish 164: nothing more is charged)
+					const card = await import("@/owngpu").then((m) => m.cancelJobStart()).catch(() => false);
+					return json({ ok: true, stopped, ...(card ? { cardStopped: true } : {}) });
+				}
 				return json({ ok: cancel(String(body.id ?? ""), reason) });
 			}
 			return json({ error: "Unknown request" }, 404);
@@ -141,7 +213,11 @@ export async function POST(req: Request, ctx: Ctx) {
 		if (head === "done") {
 			const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string").slice(0, 8) : undefined;
 			const project = body.project && typeof body.project === "object" ? (body.project as { id?: unknown; name?: unknown }) : null;
-			finish(String(body.id ?? ""), { ok: body.ok !== false, content: String(body.content ?? ""), images }, project?.id ? { id: String(project.id), name: String(project.name ?? "") } : null);
+			finish(
+				String(body.id ?? ""),
+				{ ok: body.ok !== false, content: String(body.content ?? ""), images },
+				project?.id ? { id: String(project.id), name: String(project.name ?? "") } : null,
+			);
 			return json({ ok: true });
 		}
 		if (head === "hello") {
@@ -156,7 +232,14 @@ export async function POST(req: Request, ctx: Ctx) {
 			const project = String(body.project ?? "");
 			if (body.spend && typeof body.spend === "object") {
 				const s = body.spend as Record<string, unknown>;
-				return json(recordSpend(project, { what: String(s.what ?? ""), usd: Number(s.usd) || 0, api: String(s.api ?? "fal"), ...(typeof s.job === "string" ? { job: s.job } : {}) }));
+				return json(
+					recordSpend(project, {
+						what: String(s.what ?? ""),
+						usd: Number(s.usd) || 0,
+						api: String(s.api ?? "fal"),
+						...(typeof s.job === "string" ? { job: s.job } : {}),
+					}),
+				);
 			}
 			if (typeof body.limit === "number") return json(setLimit(body.limit));
 			if (body.budget === null || typeof body.budget === "number") return json(setProjectBudget(project, body.budget as number | null));

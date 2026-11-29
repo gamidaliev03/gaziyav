@@ -17,8 +17,9 @@ export function ActiveJobLine({ kind }: { kind?: "video" | "image" | "audio" }) 
 		<div className="flex items-center gap-2 text-[11px]" data-point-active={job.id}>
 			<Spinner className="size-3 shrink-0" />
 			<span className="text-muted-foreground min-w-0 flex-1 truncate">{modelName(jobModelId(job))}</span>
-			<span className="tabular-nums" data-point-active-progress>
-				{job.state === "queued" ? t("Queued") : `${job.progress}%`}
+			{/* (the own card's stage while it is rented or its models load: «Renting a card», «Loading models · 42 %») */}
+			<span className="max-w-[60%] truncate tabular-nums" data-point-active-progress data-point-active-stage={job.stage ?? ""}>
+				{typeof job.startPct === "number" && job.state === "queued" ? `${job.startPct}%${job.stage ? ` · ${t(job.stage)}` : ""}` : job.stage && job.state === "queued" ? t(job.stage) : job.state === "queued" ? t("Queued") : `${job.progress}%`}
 			</span>
 			<button type="button" className="text-muted-foreground hover:text-foreground underline underline-offset-2" onClick={stop} data-point-active-stop>
 				{t("Stop")}

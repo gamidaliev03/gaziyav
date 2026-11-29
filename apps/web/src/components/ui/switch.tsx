@@ -28,7 +28,8 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
 				data-disabled={disabled ? "" : undefined}
 				disabled={disabled}
 				className={cn(
-					"peer focus-visible:ring-ring focus-visible:ring-offset-background data-[state=checked]:bg-primary data-[state=unchecked]:bg-foreground/25 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
+					// a 20 px switch with a 24 px target around it (DESIGN.md G4)
+					"relative after:absolute after:-inset-1 after:content-[''] peer focus-visible:ring-ring focus-visible:ring-offset-background data-[state=checked]:bg-primary data-[state=unchecked]:bg-foreground/25 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
 					className,
 				)}
 				{...props}

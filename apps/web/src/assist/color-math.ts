@@ -47,6 +47,53 @@ export function colorStats(px: Uint8ClampedArray | Uint8Array): ColorStats {
 	};
 }
 
+/**
+ * The pixels of a rendered frame that are picture: `px` holds whole frames of `width` × `height` RGBA (any number,
+ * one after another), as a composite of the timeline is read back. What is no picture is left out — where nothing was
+ * drawn (alpha under half) and the black bars at a frame's edges (a 16:9 clip on a 9:16 canvas is mostly bars; counted
+ * in, they would read as a very dark picture and Auto color would burn it out). Empty when a frame has nothing.
+ */
+export function pictureOnly(px: Uint8ClampedArray | Uint8Array, width: number, height: number): Uint8ClampedArray {
+	const frameSize = width * height * 4;
+	if (frameSize <= 0) return new Uint8ClampedArray(0);
+	const out = new Uint8ClampedArray(px.length);
+	let n = 0;
+	for (let base = 0; base + frameSize <= px.length; base += frameSize) {
+		const blank = (x: number, y: number) => {
+			const i = base + (y * width + x) * 4;
+			return px[i + 3] < 128 || (px[i] <= 4 && px[i + 1] <= 4 && px[i + 2] <= 4);
+		};
+		const rowBlank = (y: number) => {
+			for (let x = 0; x < width; x++) if (!blank(x, y)) return false;
+			return true;
+		};
+		let top = 0;
+		let bottom = height - 1;
+		while (top <= bottom && rowBlank(top)) top++;
+		while (bottom >= top && rowBlank(bottom)) bottom--;
+		if (top > bottom) continue;
+		const columnBlank = (x: number) => {
+			for (let y = top; y <= bottom; y++) if (!blank(x, y)) return false;
+			return true;
+		};
+		let left = 0;
+		let right = width - 1;
+		while (left <= right && columnBlank(left)) left++;
+		while (right >= left && columnBlank(right)) right--;
+		for (let y = top; y <= bottom; y++) {
+			for (let x = left; x <= right; x++) {
+				const i = base + (y * width + x) * 4;
+				if (px[i + 3] < 128) continue;
+				out[n++] = px[i];
+				out[n++] = px[i + 1];
+				out[n++] = px[i + 2];
+				out[n++] = 255;
+			}
+		}
+	}
+	return out.subarray(0, n);
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round = (v: number, step: number) => Number((Math.round(v / step) * step).toFixed(2));
 
@@ -89,5 +136,24 @@ export function autoColorParams(s: ColorStats): ParamValues {
 	}
 	// −0 → 0 (cleaner sliders)
 	for (const key of Object.keys(out)) if (out[key] === 0) out[key] = 0;
+	return out;
+}
+
+/**
+ * The correction at a strength (0…1): each of its sliders that far from neutral — «AI color correction» in the Color
+ * tab has a Strength row; the menu's Auto color applies it in full.
+ */
+export function scaleColorParams(p: ParamValues, strength: number): ParamValues {
+	const k = clamp(Number.isFinite(strength) ? strength : 1, 0, 1);
+	if (k === 1) return p;
+	const out: ParamValues = {};
+	for (const [key, value] of Object.entries(p)) {
+		if (typeof value !== "number") {
+			out[key] = value;
+			continue;
+		}
+		const scaled = key === "exposure" ? round(value * k, 0.05) : Math.round(value * k);
+		out[key] = scaled === 0 ? 0 : scaled;
+	}
 	return out;
 }

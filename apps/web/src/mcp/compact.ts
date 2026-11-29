@@ -3,9 +3,10 @@
 // in one line (for results Claude didn't hear). Pure: tested in bun, used by the window and the app's hub.
 
 export interface ProjectJson {
-	project: { name: string; width: number; height: number; fps: number; duration: number; playhead: number; composition?: string };
+	project: { name: string; width: number; height: number; fps: number; duration: number; playhead: number; composition?: string; master?: string };
 	selected?: string[];
-	tracks: Array<{ id: string; role: string; type: string; muted?: boolean; hidden?: boolean; elements: Array<Record<string, unknown>>; more?: number }>;
+	/** `mix`: the track's strip in the mixer in words (complete/mix-line.ts), absent = as mixed. */
+	tracks: Array<{ id: string; role: string; type: string; muted?: boolean; hidden?: boolean; mix?: string; elements: Array<Record<string, unknown>>; more?: number }>;
 	elementCount?: number;
 	media: Array<{ id: string; name: string; type: string; duration?: number; size?: string; onTimeline?: boolean; made?: boolean; prompt?: string; usd?: number }>;
 }
@@ -53,7 +54,7 @@ export function elementLine(e: Record<string, unknown>): string {
 const FOLD_AT = 14;
 
 export function trackLines(t: ProjectJson["tracks"][number], full = false, foldAt = FOLD_AT): string {
-	const head = `${t.id} ${t.role}${t.muted ? " (muted)" : ""}${t.hidden ? " (hidden)" : ""}`;
+	const head = `${t.id} ${t.role}${t.muted ? " (muted)" : ""}${t.hidden ? " (hidden)" : ""}${t.mix ? ` [mixer: ${t.mix}]` : ""}`;
 	if (!t.elements.length) return `${head}: empty`;
 	const total = t.elements.length + (t.more ?? 0);
 	if (!full && total > foldAt) {
@@ -95,7 +96,7 @@ export function compactProject(p: ProjectJson, opts: { track?: string; hide?: Se
 		if (!t) return `No track "${opts.track}". Tracks: ${p.tracks.map((x) => `${x.id} (${x.role})`).join(", ")}.`;
 		return trackLines(t, true);
 	}
-	const head = `"${project.name}" ${project.width}×${project.height} (${aspectOf(project.width, project.height)}) ${s1(project.fps)} fps · ${s1(project.duration)} s · playhead ${s1(project.playhead)}${project.composition ? ` · inside composition "${project.composition}"` : ""}${p.selected?.length ? ` · selected ${p.selected.join(",")}` : ""}`;
+	const head = `"${project.name}" ${project.width}×${project.height} (${aspectOf(project.width, project.height)}) ${s1(project.fps)} fps · ${s1(project.duration)} s · playhead ${s1(project.playhead)}${project.composition ? ` · inside composition "${project.composition}"` : ""}${project.master ? ` · master: ${project.master}` : ""}${p.selected?.length ? ` · selected ${p.selected.join(",")}` : ""}`;
 	const tracks = p.tracks.filter((t) => t.elements.length || t.role === "main video");
 	// The main track is the cut itself: its clips are listed whole up to 48 (a 16-shot music clip was folded to «…» and
 	// read again track by track eight times); captions and other dense tracks fold as before.
@@ -185,8 +186,17 @@ export function compactElement(json: string, detail = true): string {
 	const lines = [head, `settings (edit set {id, params:{key:value}}): ${params.map(fmt).join(" · ")}`];
 	const effects = (Array.isArray(e.effects) ? e.effects : []) as Array<{ id: string; type: string; enabled: boolean; params: Record<string, unknown> }>;
 	if (effects.length) lines.push(`effects: ${effects.map((f) => `${f.id} ${f.type}${f.enabled ? "" : " (off)"} ${JSON.stringify(f.params).slice(0, 160)}`).join(" · ")}`);
+	// the grade's nodes in order, what each changes (the grading workspace): one truth with it
+	if (Array.isArray(e.grade) && e.grade.length) lines.push(`grade nodes (in order): ${(e.grade as string[]).join(" · ")}`);
 	const rt = e.retime as { rate?: number } | undefined;
 	if (rt && rt.rate !== undefined && rt.rate !== 1) lines.push(`speed ×${rt.rate}`);
+	// the keys of the timeline's lanes and the inspector's ◆ (edit keyframes writes them)
+	const keys = (Array.isArray(e.keyframes) ? e.keyframes : []) as Array<{ key: string; time: number; value: unknown; interpolation?: string }>;
+	if (keys.length) {
+		const byKey = new Map<string, string[]>();
+		for (const k of keys.slice(0, 48)) byKey.set(k.key, [...(byKey.get(k.key) ?? []), `${s1(k.time)}s=${typeof k.value === "number" ? s1(k.value) : JSON.stringify(k.value)}${k.interpolation ? ` ${k.interpolation}` : ""}`]);
+		lines.push(`keyframes (timeline s=value interpolation): ${[...byKey].map(([key, list]) => `${key}: ${list.join(", ")}`).join(" · ")}${keys.length > 48 ? ` · … ${keys.length - 48} more` : ""}`);
+	}
 	return lines.join("\n");
 }
 

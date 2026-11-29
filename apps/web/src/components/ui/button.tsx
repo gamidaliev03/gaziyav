@@ -23,14 +23,15 @@ const buttonVariants = cva(
 					"bg-secondary text-secondary-foreground border border-secondary-border",
 				text: "bg-transparent rounded-none opacity-100 hover:opacity-75",
 				ghost: "bg-transparent hover:bg-accent",
-				link: "text-primary underline-offset-4 hover:underline !p-0 !h-auto",
+				// a word-sized link keeps a 24 px target around its line (DESIGN.md G4) by an invisible margin
+				link: "text-primary underline-offset-4 hover:underline !p-0 !h-auto relative after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']",
 			},
 			size: {
 				default: "h-9 px-4 py-2",
 				sm: "h-7 p-1 px-2.5 text-sm rounded-sm",
 				lg: "h-10 p-5 px-6",
 				icon: "size-7 rounded-sm",
-				text: "p-0",
+				text: "p-0 relative after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']",
 			},
 		},
 		defaultVariants: {

@@ -4,7 +4,7 @@
  */
 export const TEMPLATE_GROUPS = [
 	{ key: "tpl-favorites", label: "Favorites", ids: [] },
-	{ key: "tpl-trending", label: "Trending", ids: ["hormozi", "karaoke", "word-pop", "word-box", "one-word", "ad-montserrat-yellow", "ad-rubik-pop", "ad-manrope-cyan", "cc-glow-pink", "cc-words-rise", "cc-pop-up", "cc-x-beast", "cc-x-hormozi-green", "cc-x-pop-up", "cc-x-neon-pink", "cc-x-emoji-bold", "cc-x-sunset"] },
+	{ key: "tpl-punchy", label: "Punchy", ids: ["hormozi", "karaoke", "word-pop", "word-box", "one-word", "ad-montserrat-yellow", "ad-rubik-pop", "ad-manrope-cyan", "cc-glow-pink", "cc-words-rise", "cc-pop-up", "cc-x-beast", "cc-x-hormozi-green", "cc-x-pop-up", "cc-x-neon-pink", "cc-x-emoji-bold", "cc-x-sunset"] },
 	{ key: "tpl-classic", label: "Classic", ids: ["clean", "cc-classic-yellow", "cc-classic-serif", "cc-classic-outline", "cc-basic-caps", "cc-x-serif-quiet", "cc-x-typewriter", "cc-x-shadow-soft"] },
 	{ key: "tpl-new", label: "NEW", ids: ["cc-x-emoji-bold", "cc-x-emoji-pop", "cc-x-emoji-clean", "cc-x-pixel", "cc-x-glitch", "cc-x-arcade", "cc-x-shadow-pink", "cc-x-shadow-double", "cc-x-rise", "cc-x-fly-in", "cc-x-bounce", "cc-x-neon-pink", "cc-words-rise", "cc-letters-pop", "cc-karaoke-glow", "cc-pop-up", "cc-scatter", "cc-glow-pink", "cc-word-box", "cc-lyrics-gradient", "cc-aesthetic-script", "cc-boxed-black", "cc-multi-two"] },
 	{ key: "tpl-hits", label: "Hits", ids: ["hormozi", "ad-montserrat-yellow", "ad-inter-green", "ad-golos-yellow", "word-pop", "karaoke", "ad-golos-red", "cc-x-hormozi-green", "cc-x-beast", "cc-x-beast-red", "cc-x-hormozi-jump", "cc-x-violet-pop"] },

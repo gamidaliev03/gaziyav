@@ -12,7 +12,7 @@ import {
 	AlignVerticalCenterIcon,
 	ArrowTurnBackwardIcon,
 } from "@hugeicons/core-free-icons";
-import { resolveAnimationPathValueAtTime } from "@/animation";
+import { getKeyframeAtTime, resolveAnimationPathValueAtTime } from "@/animation";
 import { MIN_TRANSFORM_SCALE } from "@/animation/transform";
 import { Switch } from "@/components/ui/switch";
 import type { EditorCore } from "@/core";
@@ -32,8 +32,6 @@ import { resetParams } from "../hooks/reset-params";
 import { usePropertiesStore } from "../stores/properties-store";
 import { NumberParamField } from "../components/property-param-field";
 import { InspectorMore, InspectorRow, InspectorSlider, Split } from "../components/inspector-ui";
-import { Button } from "@/components/ui/button";
-import { openCropForSelection } from "@/timeline/components/crop-dialog";
 
 const SCALE_PERCENT_MAX = 400;
 const SCALE_TYPED_MAX = 10_000;
@@ -92,6 +90,13 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 			...state,
 			...keyStepper({ editor, element, paths: paths.map((p) => p.key), localTime }),
 			isDisabled: !isPlayheadWithinElementRange,
+			// the keys under the playhead: the ◆'s right-click sets their interpolation
+			keys: isPlayheadWithinElementRange
+				? paths.flatMap((p) => {
+						const key = getKeyframeAtTime({ animations: element.animations, propertyPath: p.key, time: localTime });
+						return key ? [{ trackId, elementId: element.id, propertyPath: p.key, keyframeId: key.id }] : [];
+					})
+				: undefined,
 			onToggle: () =>
 				toggleKeyframes({
 					editor,
@@ -272,13 +277,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						))}
 					</div>
 				</InspectorRow>
-				{(element.type === "video" || element.type === "image") && (
-					<InspectorRow rowId="crop" label="Crop" inline>
-						<Button size="sm" variant="secondary" className="h-7" data-transform-crop onClick={() => openCropForSelection(editor)}>
-							Crop…
-						</Button>
-					</InspectorRow>
-				)}
+				{/* the crop has its own group under Transform: «Cropping» (complete/crop-section.tsx) */}
 			</InspectorMore>
 		</>
 	);

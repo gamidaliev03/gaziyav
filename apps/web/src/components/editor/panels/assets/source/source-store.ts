@@ -69,6 +69,19 @@ export function isSourceActive(): boolean {
 	return active instanceof HTMLElement && !!active.closest(`[${SOURCE_SCOPE_ATTR}]`);
 }
 
+/**
+ * Is a media item showing in the player right now? Then the player's Play, Space and the palette's «Play» play THAT
+ * item, wherever the keyboard focus happens to be (the owner, 22.11: pressing the player's Play, or Space after a
+ * click on a tile that left the focus elsewhere, started the timeline — and the preview closed — so he had to click
+ * inside the Source to play). A press in the timeline closes the source itself (SourcePlayer); only keyboard focus put
+ * in the timeline (Tab) keeps Space for the timeline.
+ */
+export function isSourceShowing(): boolean {
+	if (!sourceControls.current || !useSourceStore.getState().assetId) return false;
+	const active = document.activeElement;
+	return !(active instanceof HTMLElement && active.closest('section[aria-label="Timeline"]'));
+}
+
 // ---------- the tile's hover line and the monitor's playhead are ONE playhead ----------
 // The owner, 14.11: the line stood in the middle of the thumbnail, I marked In at zero — the mark read the source
 // monitor's playhead, which the hover never moved. Now: moving over a tile moves the monitor's playhead with it (when
@@ -104,6 +117,17 @@ export function clearSkim(assetId: string): void {
 
 /** Is the pointer over a media tile's hover line? (I / O then belong to that item, wherever the focus is) */
 export const skimActive = (): boolean => skim !== null;
+
+/** The tile's ▶ opens the item in the player AND starts it: the monitor takes this once, when it has the item. */
+let playOnOpen: string | null = null;
+export function requestPlayOnOpen(assetId: string): void {
+	playOnOpen = assetId;
+}
+export function takePlayOnOpen(assetId: string): boolean {
+	const wanted = playOnOpen === assetId;
+	if (wanted) playOnOpen = null;
+	return wanted;
+}
 
 /** The second the monitor should open this item at (set by a mark on a hovered item), taken once. */
 export function takeOpenAt(assetId: string): number | null {

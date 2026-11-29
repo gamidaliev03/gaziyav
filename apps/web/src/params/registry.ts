@@ -20,6 +20,7 @@ import {
 	CORNER_RADIUS_MIN,
 } from "@/text/background";
 import { LAYER_SHADOW_PARAMS } from "@/shadow/params";
+import { CROP_ELEMENT_PARAMS } from "@/complete/crop-param-defs";
 
 export type ElementParamDefinition<TKey extends string = string> =
 	ParamDefinition<TKey> & {
@@ -704,9 +705,10 @@ export const elementParamRegistry = new DefinitionRegistry<
 
 elementParamRegistry.register({
 	key: "video",
-	definition: [...visualElementParams, ...LAYER_SHADOW_PARAMS, ...audioElementParams],
+	definition: [...visualElementParams, ...LAYER_SHADOW_PARAMS, ...audioElementParams, ...CROP_ELEMENT_PARAMS],
 });
-elementParamRegistry.register({ key: "image", definition: [...visualElementParams, ...LAYER_SHADOW_PARAMS] });
+// (the crop's four sides: keyframable like Position — complete/crop-params.ts)
+elementParamRegistry.register({ key: "image", definition: [...visualElementParams, ...LAYER_SHADOW_PARAMS, ...CROP_ELEMENT_PARAMS] });
 elementParamRegistry.register({
 	key: "text",
 	definition: [...textElementParams, ...visualElementParams],

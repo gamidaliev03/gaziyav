@@ -40,7 +40,7 @@ export interface ModelStatus {
 	note?: string;
 	/** The app carries its files (the «with models» build): it installs without the internet. */
 	bundled?: boolean;
-	/** Runs on another feature's download (Retouch on Face swap's files): nothing of its own to repair or remove. */
+	/** Runs on another feature's download: nothing of its own to repair or remove (no feature does today). */
 	sharedWith?: string;
 	job?: JobState;
 	/** The job is the quiet background download (background.ts): Settings shows it as one quiet line, no bar. */
@@ -116,9 +116,6 @@ function isVerified(spec: ModelSpec): boolean {
 
 function isInstalled(spec: ModelSpec): boolean {
 	if (spec.id === "whisper") return !!findModel();
-	// Retouch runs on Face swap's models and environment when they are here (the same files).
-	const faceswap = spec.id === "retouch" ? modelSpec("faceswap") : undefined;
-	if (faceswap && isInstalled(faceswap)) return true;
 	// No Python: the downloaded program and model are all of it.
 	if (!spec.python) return isVerified(spec) && spec.files.every((f) => f.optional || fs.existsSync(path.join(spec.root(), f.dest)));
 	if (isVerified(spec)) return fs.existsSync(pythonOf(spec));
@@ -159,7 +156,7 @@ function unsupported(spec: ModelSpec): string | undefined {
 		if (gpu.vram < spec.nvidia.minVram * 0.95) return `Needs an NVIDIA card with at least ${Math.round(spec.nvidia.minVram / 1e9)} GB of memory (${gpu.name} has ${Math.round(gpu.vram / 1e9)} GB).`;
 	}
 	if (spec.appleSiliconOnly && !APPLE_SILICON) return "Needs a Mac with Apple silicon (M1 or later). Use a cloud service under API keys instead.";
-	if (spec.minMacOS && MACOS < spec.minMacOS) return `Needs macOS ${spec.minMacOS} or later. Update macOS, or use fal.ai (Settings → Services).`;
+	if (spec.minMacOS && MACOS < spec.minMacOS) return `Needs macOS ${spec.minMacOS} or later. Update macOS, or use the AI service (Settings → Services).`;
 	// The heavy models (16 GB) are not offered on a smaller Mac at all — no «run anyway»: the basics (captions, Enhance
 	// voice, Separate, CleanUp, Voice changer) are its set, the rest runs on fal.ai.
 	if (spec.minMemory && memoryBytes() < spec.minMemory * 0.95) {
@@ -171,7 +168,6 @@ function unsupported(spec: ModelSpec): string | undefined {
 	if (spec.id === "whisper" && !findWhisper()) return "Not available in this build of the app.";
 	if (spec.id === "lipsync" && !(has("local-lipsync.py") && has(LIPMARKS))) return "Not available in this build of the app.";
 	if (spec.id === "voice" && !has("local-tts.py")) return "Not available in this build of the app.";
-	if (spec.id === "faceswap" && !(has("local-faceswap.py") && has(LIPMARKS))) return "Not available in this build of the app.";
 	if (spec.id === "cleanup" && !has("local-cleanup.py")) return "Not available in this build of the app.";
 	if ((spec.id === "separate" || spec.id === "separate-mlx") && !has("local-separate.py")) return "Not available in this build of the app.";
 	if (spec.id === "voicechange" && !has("local-voicechange.py")) return "Not available in this build of the app.";
@@ -236,7 +232,6 @@ export function ondeviceStatus(): ModelStatus[] {
 	return MODELS.map((spec) => {
 		const jobId = jobs.get(owner(spec.id) as ModelId);
 		const job = jobId ? (getJob(jobId) ?? undefined) : undefined;
-		const sharedWith = spec.id === "retouch" && !isVerified(spec) && isInstalled(spec) ? modelSpec("faceswap")?.title : undefined;
 		return {
 			id: spec.id,
 			title: spec.title,
@@ -245,8 +240,7 @@ export function ondeviceStatus(): ModelStatus[] {
 			diskBytes: spec.diskBytes,
 			installBytes: installBytes(spec),
 			installed: isInstalled(spec),
-			verified: spec.id === "whisper" || sharedWith ? isInstalled(spec) : isVerified(spec),
-			...(sharedWith ? { sharedWith, diskBytes: 0 } : {}),
+			verified: spec.id === "whisper" ? isInstalled(spec) : isVerified(spec),
 			unsupported: unsupported(spec),
 			note: note(spec),
 			bundled: isBundled(spec),
@@ -598,19 +592,6 @@ async function selfTest(spec: ModelSpec, root: string, job: Job, signal: AbortSi
 				},
 			);
 			if (r.status !== 0 || !fs.existsSync(out) || fs.statSync(out).size < 8000) throw new StudioError(`The voice self-test failed: ${error || reason(r)}`);
-		} else if (spec.id === "faceswap") {
-			// The whole pipeline once: one made-up face onto a half-second clip of another (also compiles Core ML).
-			job.detail("check", "Swapping a test face");
-			const faces = path.join(process.cwd(), "public", "faces");
-			const clip = path.join(dir, "face.mp4");
-			const encoder = WINDOWS ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"] : ["-c:v", "h264_videotoolbox", "-b:v", "4M"];
-			const made = await run(findTool("ffmpeg"), ["-y", "-v", "error", "-loop", "1", "-i", path.join(faces, "hero.jpg"), "-t", "0.5", "-r", "10", "-vf", "scale=512:512,format=yuv420p", ...encoder, clip], { timeout: 60, signal });
-			if (made.status !== 0) throw new StudioError(`The face swap self-test couldn't make its clip: ${reason(made)}`);
-			const out = path.join(dir, "swapped.mp4");
-			const args = ["-I", path.join(bin, "local-faceswap.py"), "--models", root, "--lipmarks", path.join(bin, LIPMARKS), "--ffmpeg", findTool("ffmpeg"), "--face", path.join(faces, "diva.jpg"), "--video", clip, "--out", out];
-			let r = await run(pythonOf(spec, root), args, { timeout: 900, signal });
-			if (r.status !== 0 || !fs.existsSync(out)) r = await run(pythonOf(spec, root), [...args, "--cpu"], { timeout: 900, signal });
-			if (r.status !== 0 || !fs.existsSync(out)) throw new StudioError(`The face swap self-test failed: ${reason(r)}`);
 		} else if (spec.id === "retouch") {
 			// The whole retouch once, on a half-second clip of a made-up face (also compiles Core ML).
 			job.detail("check", "Retouching a test face");

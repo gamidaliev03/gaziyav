@@ -1,4 +1,4 @@
-// One heavy on-device model at a time — pictures, music, voices, face swap, lipsync. They share the GPU and the
+// One heavy on-device model at a time — pictures, music, voices, lipsync. They share the GPU and the
 // unified memory: two at once make an 8–16 GB Mac swap and everything (the editor too) crawls. The rest waits its turn,
 // and a model kept warm for its next job (warm.ts) leaves first — unless it is the one this job uses (`keep`).
 import { evictWarm } from "./warm";

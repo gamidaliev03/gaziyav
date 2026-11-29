@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TimelineElement } from "@/timeline/types";
-import { fadeLimit, fadeOf, fadeParams } from "../fades";
+import { FADE_NEAR_FRAMES, fadeLimit, fadeNearPx, fadeNearSide, fadeOf, fadeParams } from "../fades";
 
 const el = (type: string, params: Record<string, unknown> = {}) => ({ id: "x", type, startTime: 0, duration: 120000 * 8, params }) as unknown as TimelineElement;
 
@@ -30,5 +30,26 @@ describe("fade handles", () => {
 		expect(fadeLimit(5, 9)).toBe(0); // an old project's longer other fade
 		expect(fadeLimit(0, 0)).toBe(0);
 		expect(fadeLimit(5, Number.NaN)).toBe(5);
+	});	test("a dot shows near its own edge only: about 12 frames, never the whole clip", () => {
+		// 100 px a second at 30 fps: 12 frames are 40 px
+		const band = fadeNearPx(100, 1 / 30);
+		expect(FADE_NEAR_FRAMES).toBe(12);
+		expect(band).toBeCloseTo(40, 5);
+		expect(fadeNearSide(10, 600, band)).toBe("in");
+		expect(fadeNearSide(40, 600, band)).toBe("in");
+		expect(fadeNearSide(41, 600, band)).toBe(null);
+		expect(fadeNearSide(300, 600, band)).toBe(null); // the middle of the clip: no dot
+		expect(fadeNearSide(559, 600, band)).toBe(null);
+		expect(fadeNearSide(560, 600, band)).toBe("out");
+		expect(fadeNearSide(598, 600, band)).toBe("out");
+	});
+	test("the band keeps a usable width at any zoom, and a short clip shows one dot at a time", () => {
+		expect(fadeNearPx(5, 1 / 30)).toBe(28); // zoomed far out: 12 frames are 2 px, the dot's own place still answers
+		expect(fadeNearPx(2000, 1 / 30)).toBe(64); // zoomed deep in: 12 frames are 800 px, the band does not grow with them
+		expect(fadeNearPx(100, 0)).toBeCloseTo(40, 5); // no frame rate yet: 30 a second
+		expect(fadeNearSide(20, 60, 64)).toBe("in");
+		expect(fadeNearSide(40, 60, 64)).toBe("out");
+		expect(fadeNearSide(10, 0, 40)).toBe(null);
+		expect(fadeNearSide(Number.NaN, 600, 40)).toBe(null);
 	});
 });

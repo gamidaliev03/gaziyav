@@ -1,8 +1,8 @@
 "use client";
 
-// AI avatar → Photo to avatar with a photo picked on the timeline: the lipsync moves the lips of a clip, so the photo
-// first becomes a still clip in its place (same start, length and framing; one ⌘Z) — then the Lipsync steps below make
-// it talk. As CapCut makes an avatar of a photo. The still is made on this Mac (studio/server/convert.ts, "still").
+// The Lipsync window's clip row when a photo is selected on the timeline: the lipsync moves the lips of a clip, so the
+// photo first becomes a still clip in its place (same start, length and framing; one ⌘Z) — then the window makes it
+// talk. As CapCut makes an avatar of a photo. The still is made on this Mac (studio/server/convert.ts, "still").
 import { useRef, useState } from "react";
 import { BatchCommand } from "@/commands";
 import { DeleteElementsCommand, InsertElementCommand } from "@/commands/timeline";
@@ -31,6 +31,9 @@ function selectedPhoto(editor: EditorCore): { trackId: string; element: Timeline
 	}
 	return null;
 }
+
+/** A photo is selected on the timeline (the Lipsync window shows this row in place of its clip row). */
+export const useSelectedPhoto = () => useEditor((e) => !!selectedPhoto(e));
 
 export function PhotoAvatar() {
 	const t = useT();
@@ -89,11 +92,10 @@ export function PhotoAvatar() {
 	};
 
 	return (
-		<div className="mx-3 mt-3 flex flex-col gap-2 rounded-md border p-2.5" data-photo-avatar>
-			<p className="text-xs leading-snug">
-				<span className="font-medium">{name}</span>
-				<span className="text-muted-foreground"> — {t("this photo becomes the avatar: a still clip in its place, then the voice and the lips below.")}</span>
-			</p>
+		<div className="flex flex-col gap-2 rounded-md border p-2" data-photo-avatar data-testid="clip-card">
+			<span className="truncate text-xs font-medium" data-no-translate title={name}>
+				{name}
+			</span>
 			{progress === null ? (
 				<Button size="sm" onClick={() => void run()} data-photo-avatar-run>
 					{t("Use this photo")}

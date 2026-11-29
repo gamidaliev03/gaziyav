@@ -13,15 +13,16 @@ This page is written from the code. If you find a request it does not list, plea
 - **Captions, voice clean-up, separating voice and music, the voice changer, object clean-up**: local models on your Mac.
 - **Library tracks and sounds** you have used: kept in a cache on your disk.
 - **Crash reports** stay on disk; the crash reporter is set never to upload.
-- **Your keys** (fal.ai, kie.ai, ArgoLink, Pexels, Pixabay): stored encrypted on your Mac, in the app's own folder, readable only by your user. The app shows only their last four characters.
+- **Your keys** (Vast.ai, Hugging Face, WaveSpeed, kie.ai, Pexels, Pixabay and the other services): stored encrypted on your Mac, in the app's own folder, readable only by your user. The app shows only their last four characters.
 
 ## What leaves, when, and where
 
 | You… | What is sent | To |
 |---|---|---|
-| run lipsync | the **speech parts** of the trimmed clip (re-encoded H.264) and the sound to follow; for a clone, the voice sample | fal.ai (storage, then the model) |
-| run voice, clone, a picture, video, face swap | the text, the sample, the reference picture or the clip piece that feature needs | fal.ai, or kie.ai / ArgoLink if you picked one of their models |
-| use the agent, AI scripts or a dub's translation | the text of the request and the project facts it needs (names, lengths, the transcript when asked) | fal.ai's OpenRouter endpoint → the model you chose |
+| switch the own card on or off | your Vast.ai key's requests to rent and return the card | Vast.ai |
+| run a model on the own card | the prompt and the pictures, clip piece or sound that job needs; the result comes back | the card you rented, on a Vast.ai host; the model downloads there from Hugging Face (with your Hugging Face token for the gated ones) |
+| run lipsync, voice, a clone, a picture or video on a paid model | the text, the sample, the reference picture or the clip piece that feature needs | WaveSpeed, or kie.ai if you use its key |
+| use an AI text job (titles, scripts, a dub's translation) | the text of the request and the project facts it needs | the Claude you connected, through Claude Code; or the text model you picked on your key |
 | import by link | the link (and the site's normal requests) | the site, through yt-dlp |
 | use the link downloader for the first time, or YouTube starts failing | a check for a newer yt-dlp, accepted only if signed by yt-dlp's own key, at most once a day | github.com (yt-dlp's releases) |
 | use a library track or sound for the first time | a download request | the author's Hugging Face; Mixkit items from mixkit.co; every file checked by SHA-256 |
@@ -30,11 +31,11 @@ This page is written from the code. If you find a request it does not list, plea
 | use motion graphics that need the renderer for the first time | a one-time download of a headless renderer (pinned version, SHA-256 checked) | Google's Chrome for Testing storage |
 | post | your exported video | the platform's own page, in a window where you signed in yourself |
 
-What the AI providers do with what they receive is set by their own terms: [fal.ai](https://fal.ai), and kie.ai / ArgoLink if you use them.
+What the AI providers do with what they receive is set by their own terms: [Vast.ai](https://vast.ai) and the host of the card you rent, [WaveSpeed](https://wavespeed.ai), and kie.ai if you use it. A rented card keeps nothing after you switch it off.
 
 ## Lipsync
 
-Only the parts where somebody speaks are sent, never the silence or the rest of the project. Gaziyav takes only the face region from the answer and keeps your original pixels everywhere else. Details: [Lipsync → What leaves your computer](lipsync.md#what-leaves-your-computer).
+Only the clip piece and the sound the lips follow are sent, never the rest of the project. Details: [Lipsync → What leaves your computer](lipsync.md#what-leaves-your-computer).
 
 ## The browser edition
 

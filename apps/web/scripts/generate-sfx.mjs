@@ -375,12 +375,29 @@ function wav(samples) {
 	return Buffer.concat([head, data]);
 }
 
+/**
+ * The row's preview wave for the Audio list: 48 loudness bars (RMS), 0–255, base64 — the same maths as
+ * src/library/bars.ts (this script is plain .mjs and cannot import it), so every Basic sound is drawn with its real
+ * bars from the first frame, in the Mac app and in the browser edition.
+ */
+function bars(x) {
+	const out = new Array(48).fill(0);
+	const step = Math.max(1, Math.floor(x.length / 48));
+	for (let b = 0; b < 48; b++) {
+		let sum = 0;
+		for (let i = b * step; i < Math.min(x.length, (b + 1) * step); i++) sum += x[i] * x[i];
+		out[b] = Math.sqrt(sum / step);
+	}
+	const max = Math.max(1e-6, ...out);
+	return Buffer.from(out.map((v) => Math.round((v / max) * 255))).toString("base64");
+}
+
 fs.mkdirSync(OUT, { recursive: true });
 const index = [];
 for (const [file, name, en, cat, tags, make] of PACK) {
 	const x = make();
 	fs.writeFileSync(path.join(OUT, file), wav(x));
-	index.push({ file, name, en, cat, tags, dur: Math.round((x.length / SR) * 1000) / 1000 });
+	index.push({ file, name, en, cat, tags, dur: Math.round((x.length / SR) * 1000) / 1000, peaks: bars(x) });
 }
 fs.writeFileSync(path.join(OUT, "index.json"), `${JSON.stringify(index, null, "\t")}\n`);
 fs.writeFileSync(

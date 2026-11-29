@@ -10,7 +10,7 @@
 | **Монтаж** | [Таймлайн](timeline.md) · [Подрезка](trimming.md) · [Составные клипы](compound.md) · [Маркеры](markers.md) · [Скорость](speed.md) · [Ключевые кадры](keyframes.md) |
 | **Текст, звук, вид** | [Инспектор](inspector.md) · [Титры и текст](text.md) · [Субтитры](captions.md) · [Звук](sound.md) · [Эффекты, переходы, фильтры](effects.md) · [Генераторы](generators.md) · [Цвет](colour.md) |
 | **Просмотр и экспорт** | [Плеер и разметка](player.md) · [Экспорт](export.md) · [Публикация из редактора](post.md) |
-| **ИИ** | [Claude в Gaziyav](claude.md) · [Бесплатный ИИ на устройстве](ondevice-ai.md) · [Платный ИИ на своём ключе](extras.md) |
+| **ИИ** | [Claude в Gaziyav](claude.md) · [ИИ на своей карте](own-card.md) · [Бесплатный ИИ на устройстве](ondevice-ai.md) · [Платный ИИ на своём ключе](extras.md) |
 | **Под себя** | [Темы](looks.md) · [Клавиши](keys.md) · [Настройки](settings.md) |
 | **Другое** | [Версия для браузера](browser.md) · [Если что-то не так](troubleshooting.md) |
 

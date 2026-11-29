@@ -373,7 +373,7 @@ export function createGenerator(d: EngineDeps) {
 	}
 
 	return {
-		status: () => (d.hasKey() ? { connected: true as const, name: "fal.ai" } : { connected: false as const, error: "Paste your fal.ai key above: it stays in this browser." }),
+		status: () => (d.hasKey() ? { connected: true as const, name: "The AI service" } : { connected: false as const, error: "Paste your AI key above: it stays in this browser." }),
 		models,
 		resolveVideoModel,
 		estimate,
@@ -390,7 +390,7 @@ export function createGenerator(d: EngineDeps) {
 		},
 
 		async generate(g: GenerateInput): Promise<{ jobId: string; cost: number }> {
-			if (!d.hasKey()) throw new GenerateError("Paste your fal.ai key above: it stays in this browser.");
+			if (!d.hasKey()) throw new GenerateError("Paste your AI key above: it stays in this browser.");
 			const { cost } = await estimate(g);
 			const request = await buildRequest(g);
 			const id = `gen-${now().toString(36)}-${rand()}`;

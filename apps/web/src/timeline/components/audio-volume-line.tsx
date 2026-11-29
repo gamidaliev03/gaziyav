@@ -21,6 +21,8 @@ import {
 	snapToStep,
 } from "@/utils/math";
 import { cn } from "@/utils/ui";
+import { t } from "@/i18n";
+import { addVolumeKeyFromPointer, VOLUME_LINE_HINT, VolumeKeyLine } from "@/timeline/keyframes/volume-keys";
 
 const HIT_AREA_HEIGHT_PX = 14;
 const TOOLTIP_OFFSET_PX = 10;
@@ -96,10 +98,12 @@ export function AudioVolumeLine({
 				.join(" ")
 		: "";
 
-	const volumeLabel = `${formatNumberForDisplay({
-		value: currentVolume,
-		fractionDigits: VOLUME_FRACTION_DIGITS,
-	})} dB`;
+	const volumeLabel = t("{n} dB", {
+		n: formatNumberForDisplay({
+			value: currentVolume,
+			fractionDigits: VOLUME_FRACTION_DIGITS,
+		}),
+	});
 
 	const previewVolume = useCallback(
 		(nextVolume: number) => {
@@ -192,6 +196,12 @@ export function AudioVolumeLine({
 
 			event.preventDefault();
 			event.stopPropagation();
+			// ⌥-click: the line's first point (Final Cut); the line then bends through its points (keyframes/volume-keys)
+			if (event.altKey) {
+				const rect = surfaceRef.current?.getBoundingClientRect();
+				if (rect) addVolumeKeyFromPointer({ trackId, element, clientX: event.clientX, rect, free: event.shiftKey });
+				return;
+			}
 			editor.selection.setSelectedElements({
 				elements: [{ trackId, elementId: element.id }],
 			});
@@ -204,7 +214,7 @@ export function AudioVolumeLine({
 			grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: currentVolume }) };
 			setTooltipClientPos({ x: event.clientX + TOOLTIP_OFFSET_PX, y: event.clientY - TOOLTIP_OFFSET_PX });
 		},
-		[currentVolume, editor.selection, element.id, trackId, updateFromPointer],
+		[currentVolume, editor.selection, element, trackId, updateFromPointer],
 	);
 
 	const handlePointerMove = useCallback(
@@ -264,7 +274,7 @@ export function AudioVolumeLine({
 	}, [finishDrag]);
 
 	if (hasAnimatedEnvelope) {
-		return null;
+		return <VolumeKeyLine element={element} trackId={trackId} samples={samples} hitAreaPx={hitAreaPx} />;
 	}
 
 	return (
@@ -306,7 +316,7 @@ export function AudioVolumeLine({
 					onPointerUp={handlePointerUp}
 					onPointerCancel={handlePointerCancel}
 					onLostPointerCapture={handleLostPointerCapture}
-					title="Drag to adjust clip volume"
+					title={VOLUME_LINE_HINT}
 				/>
 				{isDragging &&
 					tooltipClientPos &&
@@ -318,7 +328,7 @@ export function AudioVolumeLine({
 							}}
 						>
 							{volumeLabel}
-							<span className="ml-1.5 font-normal text-white/60">{"⇧ fine"}</span>
+							<span className="ml-1.5 font-normal text-white/60">{t("⇧ fine")}</span>
 						</div>,
 						document.body,
 					)}

@@ -141,6 +141,8 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     onProject: on('gz-chat:project'),
     onOpen: on('gz-chat:open'),
     onLanguage: on('gz-chat:language'),
+    /* the editor's look as this column's colours (agent-host.js lookChanged): { dark, light, mode? } */
+    onLook: on('gz-chat:look'),
     /* the skills screen (agent-host.js gz-skills:*): the catalog with each switch, one turned on or off, the starter cards */
     skills: {
       list: () => ipcRenderer.invoke('gz-skills:list'),

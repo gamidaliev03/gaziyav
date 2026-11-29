@@ -1,6 +1,6 @@
 "use client";
 
-// Inspector → Fix → Remove objects (CleanUp): on the frame at the playhead, click the object (⌥-click: keep this) or paint over it; the
+// Inspector → Effects → Cutout → Remove objects (CleanUp): on the frame at the playhead, click the object (⌥-click: keep this) or paint over it; the
 // outline shows in red; Remove takes it out of the whole clip (or the photo) on this Mac.
 import { useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";

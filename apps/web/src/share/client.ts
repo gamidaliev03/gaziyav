@@ -20,6 +20,10 @@ import { TICKS_PER_SECOND } from "@/wasm";
 import { PLATFORM_LABEL, type Platform, type PostText } from "./caption";
 import { KEY_REFUSED, type LateAccount, type TikTokChoice } from "./late";
 import { postJob, scheduledTime } from "./post-job";
+import { renderSpec, type RenderSpec } from "@/platforms/delivery";
+import type { PlatformId } from "@/platforms/table";
+import { postedDescription, tableIdOf } from "./smm/rules";
+import type { PostExtra, SmmEntry } from "./smm/types";
 import type { Accounts, LateView, Post } from "./types";
 
 interface ShareState {
@@ -212,7 +216,7 @@ export class PostCancelled extends Error {
  * done outside ⌘Z, and the returned `restore` takes it back exactly once the export is made. (Posting left the
  * project at 1080×1920 with the clips at 316 % and their keyframes, and one more step in the history.)
  */
-async function verticalForExport(editor: EditorCore, stopped: () => boolean): Promise<() => void> {
+export async function verticalForExport(editor: EditorCore, stopped: () => boolean): Promise<() => void> {
 	const plan: Array<{ elementId: string; tracker: Tracker | null; isNew?: boolean }> = [];
 	for (const elementId of mainVideoIds(editor)) {
 		const clip = locate(editor, elementId)?.element as VideoElement | undefined;
@@ -294,6 +298,88 @@ export interface PostInput {
 	signal?: AbortSignal;
 	/** The cover the posted file opens with (the Export window's «Add video cover at the beginning»; Claude's post tool). */
 	cover?: { image: CanvasImageSource & { width: number; height: number }; seconds: number };
+	/** «Оптимизировать (Claude)»: each platform's own text, AI label, cover and file (one render per distinct file). */
+	smm?: { entries: SmmEntry[] };
+}
+
+/** The ticked accounts with their platform's entry and file (the table platform: Shorts, Reels, TikTok, YouTube…). */
+export function smmTargets(editor: EditorCore, targets: LateAccount[], entries: SmmEntry[], vertical: boolean) {
+	const project = editor.project.getActive();
+	const canvas = project.settings.canvasSize;
+	const seconds = timelineSeconds(editor);
+	const facts = { canvas, fps: project.settings.fps.numerator / project.settings.fps.denominator, seconds };
+	const upright = isVerticalCanvas(canvas);
+	return targets.map((account) => {
+		const id: PlatformId = tableIdOf(account.platform, upright || vertical, seconds);
+		const entry = entries.find((e) => e.platform === id);
+		let spec: RenderSpec = renderSpec(id, facts);
+		// «Make it vertical» unticked: the file goes as it is
+		if (!upright && !vertical && spec.vertical) spec = { ...spec, vertical: false, key: `as-is:${spec.key}` };
+		return { account, id, entry, spec };
+	});
+}
+
+const isVerticalCanvas = (size: { width: number; height: number }) => size.height > size.width && Math.abs(size.width / size.height - 9 / 16) < 0.02;
+
+/** The SMM way: one render per distinct file, each handed over once; each account with its own text and fields. */
+async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortController, progress: (p: number, stage: string) => void) {
+	const { renderFor, frameJpeg, uploadCover } = await import("./smm/client");
+	const seconds = timelineSeconds(editor);
+	const list = smmTargets(editor, input.targets, input.smm?.entries ?? [], !!input.vertical);
+	const blocked = list.find((x) => x.spec.blocked);
+	if (blocked?.spec.blocked) throw new Error(t(blocked.spec.blocked.text, blocked.spec.blocked.vars));
+	const groups = new Map<string, typeof list>();
+	for (const x of list) groups.set(x.spec.key, [...(groups.get(x.spec.key) ?? []), x]);
+	const out: Array<Record<string, unknown>> = [];
+	let n = 0;
+	for (const group of groups.values()) {
+		const stage = group[0].spec.vertical ? t("Making it vertical…") : t("Exporting the video");
+		const covers = new Map<string, string>();
+		const file = await renderFor(
+			editor,
+			group[0].spec,
+			(p) => progress(((n + p) / groups.size) * 0.9, stage),
+			abort.signal,
+			async () => {
+				// YouTube's cover: a picture of the posted frame (TikTok and Instagram take the frame's time instead)
+				for (const x of group) {
+					if (x.account.platform !== "youtube" || x.entry?.cover === null || x.entry?.cover === undefined || covers.has(x.account.id)) continue;
+					const blob = await frameJpeg(editor, x.entry.cover, editor.project.getActive().settings.canvasSize).catch(() => null);
+					const id = blob ? await uploadCover(blob).catch(() => null) : null;
+					if (id) covers.set(x.account.id, id);
+				}
+			},
+		);
+		n++;
+		if (abort.signal.aborted) throw new PostCancelled();
+		progress(Math.min(0.92, (n / groups.size) * 0.9), t("Handing the video over"));
+		const { id } = await (file.disk
+			? call<{ id: string }>(`video?from=${encodeURIComponent(await file.disk.path())}`, { method: "POST", signal: abort.signal })
+			: call<{ id: string }>("video", { method: "POST", headers: { "Content-Type": "video/mp4" }, body: file.buffer as ArrayBuffer, signal: abort.signal })
+		).finally(() => file.disk?.discard());
+		for (const x of group) {
+			const e = x.entry;
+			const extra: PostExtra | undefined = e
+				? {
+						...(e.ai ? { ai: true } : {}),
+						...(e.cover !== null ? { coverMs: Math.round(e.cover * 1000) } : {}),
+						...(covers.get(x.account.id) ? { coverImage: covers.get(x.account.id) } : {}),
+						...(e.category ? { category: e.category } : {}),
+						...(e.language ? { language: e.language } : {}),
+						...(e.audioLanguage ? { audioLanguage: e.audioLanguage } : {}),
+					}
+				: undefined;
+			out.push({
+				platform: x.account.platform,
+				accountId: x.account.id,
+				accountName: x.account.name,
+				video: id,
+				...(e ? { text: { title: e.title, description: postedDescription(e, seconds), hashtags: e.hashtags.join(" "), tags: e.tags } } : {}),
+				...(extra ? { extra } : {}),
+			});
+		}
+	}
+	return { video: String(out[0]?.video ?? ""), targets: out };
 }
 
 /**
@@ -319,6 +405,22 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 	jobCenter.remove(POST_JOB);
 	jobCenter.start({ id: POST_JOB, kind: "export", title: t("Post"), stage: first, progress: 0, cancel });
 	try {
+		if (input.smm?.entries.length) {
+			const handed = await smmHandOver(editor, input, abort, (p, stage) => {
+				jobCenter.update(POST_JOB, { progress: p, stage });
+				input.onProgress?.(p, stage);
+			});
+			if (stopped()) throw new PostCancelled();
+			const { posts } = await post<{ posts: Post[] }>("post", { video: handed.video, project: project.metadata.name, platforms: input.platforms, text: input.text, privacy: input.privacy, at: input.at, targets: handed.targets, tiktok: input.tiktok });
+			if (stopped()) {
+				await Promise.all(posts.map((p) => shareApi.cancel(p.id).catch(() => {})));
+				throw new PostCancelled();
+			}
+			input.onProgress?.(1, t("Handed over"));
+			jobCenter.remove(POST_JOB);
+			await useShare.getState().refresh();
+			return posts;
+		}
 		let rendered: ArrayBuffer | DiskExport;
 		let restore: (() => void) | null = null;
 		try {

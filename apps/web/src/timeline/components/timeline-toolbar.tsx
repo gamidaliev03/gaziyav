@@ -27,6 +27,9 @@ import { cn } from "@/utils/ui";
 import { NestedTimelineBar } from "./nested-timeline-bar";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { TrimToolIcon } from "@/timeline/trim/components/trim-icon";
+import { RateStretchIcon } from "@/timeline/retime/icon";
+import { useRateStretchTool } from "@/timeline/retime/tool";
+import { setRateStretchTool } from "@/timeline/retime/use-rate-stretch-tool";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
 	ArrowDown01Icon,
@@ -107,7 +110,8 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 			{/* CapCut's sizes: a 32 px row, buttons every 36 px, 14 px line icons. */}
 			<div
 				data-timeline-toolbar=""
-				className="flex h-8 items-center justify-between border-b px-2 [&_button_svg]:size-3.5"
+				// the two sides never touch (8 px at the least)
+				className="flex h-8 items-center justify-between gap-2 border-b px-2 [&_button_svg]:size-3.5"
 			>
 				<ToolbarLeftSection />
 
@@ -228,10 +232,14 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	);
 });
 
-/** Select (A) or Split (B): with Split, a click on a clip cuts it there (CapCut's blade). */
+/**
+ * Select (A), Split (B), Trim (T) or Rate stretch (R): with Split, a click on a clip cuts it there (CapCut's blade);
+ * with Rate stretch, a clip's edge changes its speed instead of trimming it (timeline/retime).
+ */
 function ToolSelector() {
 	useT();
-	const tool = useTimelineStore((s) => s.tool);
+	const storeTool = useTimelineStore((s) => s.tool);
+	const tool = useRateStretchTool((s) => s.on) ? "rate" : storeTool;
 	useKeybindingsStore((state) => state.keybindings);
 	const label = (action: TActionWithOptionalArgs) => getActionShortcutLabel({ action });
 	return (
@@ -241,16 +249,32 @@ function ToolSelector() {
 					variant="text"
 					size="sm"
 					className="h-7 gap-0.5 rounded-sm px-1.5"
-					aria-label={tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool"}
-					title={tool === "trim" ? "Trim tool: drag a cut to roll it, an edge to ripple it, a clip to slip it (⌥: slide)" : tool === "split" ? "Split tool: click a clip to cut it" : "Select tool"}
+					aria-label={tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool"}
+					title={
+						tool === "rate"
+							? "Rate stretch tool: drag a clip's edge to change its speed"
+							: tool === "trim"
+								? "Trim tool: drag a cut to roll it, an edge to ripple it, a clip to slip it (⌥: slide)"
+								: tool === "split"
+									? "Split tool: click a clip to cut it"
+									: "Select tool"
+					}
 					data-timeline-tool={tool}
 				>
-					{tool === "trim" ? <TrimToolIcon /> : <HugeiconsIcon icon={tool === "split" ? ScissorIcon : Cursor01Icon} />}
+					{tool === "rate" ? <RateStretchIcon /> : tool === "trim" ? <TrimToolIcon /> : <HugeiconsIcon icon={tool === "split" ? ScissorIcon : Cursor01Icon} />}
 					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3 opacity-70" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start">
-				<DropdownMenuRadioGroup value={tool} onValueChange={(value) => useTimelineStore.getState().setTool(value as "select" | "split" | "trim")}>
+				<DropdownMenuRadioGroup
+					value={tool}
+					onValueChange={(value) => {
+						// one tool at a time: Rate stretch sits on Select, any other choice lets it go
+						if (value === "rate") return setRateStretchTool(true);
+						setRateStretchTool(false);
+						useTimelineStore.getState().setTool(value as "select" | "split" | "trim");
+					}}
+				>
 					<DropdownMenuRadioItem value="select" data-tool-option="select">
 						{actionName("tool-select")} <span className="text-muted-foreground ml-auto pl-4 text-xs">{label("tool-select")}</span>
 					</DropdownMenuRadioItem>
@@ -259,6 +283,9 @@ function ToolSelector() {
 					</DropdownMenuRadioItem>
 					<DropdownMenuRadioItem value="trim" data-tool-option="trim">
 						{actionName("tool-trim")} <span className="text-muted-foreground ml-auto pl-4 text-xs">{label("tool-trim")}</span>
+					</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem value="rate" data-tool-option="rate">
+						{actionName("tool-rate-stretch")} <span className="text-muted-foreground ml-auto pl-4 text-xs">{label("tool-rate-stretch")}</span>
 					</DropdownMenuRadioItem>
 				</DropdownMenuRadioGroup>
 			</DropdownMenuContent>
@@ -498,7 +525,8 @@ function ToolbarButton({
 			disabled={disabled}
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
-				"h-7 w-8 rounded-sm",
+				// one box for every toolbar button (the header button rule: 28 × 28)
+				"size-7 rounded-sm",
 				disabled ? "cursor-not-allowed opacity-40" : "",
 				!disabled && className,
 			)}

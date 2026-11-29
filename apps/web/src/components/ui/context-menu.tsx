@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
+import { useDisplayPortalContainer } from "@/displays/host";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/utils/ui";
+import { useChatInset, withChatPadding } from "./chat-inset";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
 	Tick02Icon,
@@ -28,7 +30,11 @@ const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 
 const ContextMenuGroup = ContextMenuPrimitive.Group;
 
-const ContextMenuPortal = ContextMenuPrimitive.Portal;
+// (inside a second display's window it opens there: src/displays/host.ts; the hook runs only while rendering)
+function ContextMenuPortal(props: React.ComponentProps<typeof ContextMenuPrimitive.Portal>) {
+	const here = useDisplayPortalContainer();
+	return <ContextMenuPrimitive.Portal {...props} container={props.container ?? here} />;
+}
 
 const ContextMenuSub = ContextMenuPrimitive.Sub;
 
@@ -94,7 +100,7 @@ const ContextMenuSubContent = React.forwardRef<
 	React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
 >(({ className, ...props }, ref) => (
 	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
-	<ContextMenuPrimitive.Portal>
+	<ContextMenuPortal>
 		<ContextMenuPrimitive.SubContent
 			ref={ref}
 			className={cn(
@@ -103,7 +109,7 @@ const ContextMenuSubContent = React.forwardRef<
 			)}
 			{...props}
 		/>
-	</ContextMenuPrimitive.Portal>
+	</ContextMenuPortal>
 ));
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
@@ -112,21 +118,26 @@ const ContextMenuContent = React.forwardRef<
 	React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content> & {
 		container?: HTMLElement | null;
 	}
->(({ className, container, collisionPadding = 8, ...props }, ref) => (
-	<ContextMenuPrimitive.Portal container={container ?? undefined}>
+>(({ className, container, collisionPadding = 8, ...props }, ref) => {
+	const chat = useChatInset();
+	return (
+	<ContextMenuPortal container={container ?? undefined}>
 		{/* 8 px from the window's edges, and never taller than the room there: a long clip menu scrolls instead of
 		    touching the bottom edge. */}
 		<ContextMenuPrimitive.Content
 			ref={ref}
-			collisionPadding={collisionPadding}
+			collisionPadding={withChatPadding(collisionPadding, chat)}
+			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
+			sticky={chat ? "always" : undefined}
 			className={cn(
 				"bg-popover text-popover-foreground z-[300] min-w-48 max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
 				className,
 			)}
 			{...props}
 		/>
-	</ContextMenuPrimitive.Portal>
-));
+	</ContextMenuPortal>
+	);
+});
 ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName;
 
 const ContextMenuItem = React.forwardRef<

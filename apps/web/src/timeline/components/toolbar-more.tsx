@@ -126,7 +126,7 @@ export function TimelineMoreMenu() {
 				<Tooltip delayDuration={200}>
 					<TooltipTrigger asChild>
 						<DropdownMenuTrigger asChild>
-							<Button variant="text" size="icon" className="h-7 w-8 rounded-sm" aria-label="More" data-toolbar-more="" data-assist-menu="">
+							<Button variant="text" size="icon" className="size-7 rounded-sm" aria-label="More" data-toolbar-more="" data-assist-menu="">
 								<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 							</Button>
 						</DropdownMenuTrigger>
@@ -221,7 +221,7 @@ export function TimelineMoreMenu() {
 						</DropdownMenuItem>
 					)}
 					<DropdownMenuItem icon={icon(AiMagicIcon)} disabled={!picture} onSelect={() => void autoColor()} data-assist="auto-color">
-						Auto color
+						AI color correction
 					</DropdownMenuItem>
 					<DropdownMenuItem icon={icon(MusicNote01Icon)} disabled={!sound} onSelect={() => sound && void markBeats({ trackId: sound.trackId, elementId: sound.element.id })} data-assist="beat-markers">
 						Beat markers

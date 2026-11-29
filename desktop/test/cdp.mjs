@@ -21,7 +21,7 @@ export async function launch({ fresh = true } = {}) {
 	// STUDIO_TEST_MODELS=Models,LocalTTS…: copy-on-write clones of this Mac's installed models in the test profile
 	// (cp -c: no disk used, the user's own folders only read), so a test runs the real model, not its download offer.
 	for (const dir of (process.env.STUDIO_TEST_MODELS || "").split(",").filter(Boolean)) {
-		const from = ["Gaziyav"].map((app) => path.join(os.homedir(), "Library", "Application Support", app, dir)).find((d) => fs.existsSync(d)) ?? "";
+		const from = path.join(os.homedir(), "Library", "Application Support", "Gaziyav", dir);
 		const to = path.join(base, "userdata", dir);
 		if (!fs.existsSync(from) || fs.existsSync(to)) continue;
 		fs.mkdirSync(path.dirname(to), { recursive: true });

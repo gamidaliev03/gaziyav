@@ -2,6 +2,10 @@
 
 import { NativeBridge } from "@/components/editor/native-bridge";
 import { McpBridge } from "@/mcp/bridge";
+import { CanvasHost } from "@/nodes/components/canvas-host";
+import { AiToolWindows } from "@/components/editor/panels/assets/ai-windows";
+import { DisplaysBridge } from "@/displays/bridge";
+import { displayLayout, registerPanelHosts, useDisplayAway } from "@/displays/host";
 import { useParams } from "next/navigation";
 import {
 	ResizablePanelGroup,
@@ -12,10 +16,14 @@ import { AssetsPanel } from "@/components/editor/panels/assets";
 import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { Timeline } from "@/timeline/components";
 import { PreviewPanel } from "@/preview/components";
+import { ChatColumnBridge } from "@/components/editor/chat-column";
+// a duplicated project keeps its grading stills (listens for «gz:project-duplicated»)
+import "@/colour/grade/gallery/stills-duplicate";
 import { EditorHeader } from "@/components/editor/editor-header";
 import { EditorProvider } from "@/components/providers/editor-provider";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
 import { MigrationDialog } from "@/project/components/migration-dialog";
+import { GradingDock } from "@/colour/grade/dock";
 import { LAYOUT_SIZES, LAYOUTS, type LayoutId, type LayoutNode, type PanelKey, usePanelStore } from "@/editor/panel-store";
 import { CompactTabs, useCompactSideFollows } from "@/components/editor/layout/compact-side";
 import { usePasteMedia } from "@/media/use-paste-media";
@@ -52,17 +60,29 @@ export default function Editor() {
 				<PanelErrorBoundary name="Header" className={COMPACT_ERROR}>
 					<EditorHeader />
 				</PanelErrorBoundary>
-				<div className="min-h-0 min-w-0 flex-1">
+				{/* the editor's own area: under the header row, ending where the Claude chat column begins (a column of the
+				    frame, components/ui/chat-inset.ts) — the area itself narrows, nothing of it lies under the column */}
+				<main data-editor-root="" className="min-h-0 min-w-0 flex-1" style={{ marginRight: "var(--gz-chat-w, 0px)" }}>
 					<EditorLayout />
-				</div>
+				</main>
 				<PanelErrorBoundary name="Menu bridge" className={COMPACT_ERROR}>
 					<NativeBridge />
+					<ChatColumnBridge />
 				</PanelErrorBoundary>
 				<PanelErrorBoundary name="Claude bridge" className={COMPACT_ERROR}>
 					<McpBridge page="editor" />
 				</PanelErrorBoundary>
 				<PanelErrorBoundary name="Project update" className={COMPACT_ERROR}>
 					<MigrationDialog />
+				</PanelErrorBoundary>
+				{/* the colour grading window (src/colour/grade), loaded when opened */}
+				<GradingDock />
+				<CanvasHost />
+				{/* each AI tool in its own window, when asked (WISHES 125) */}
+				<AiToolWindows />
+				{/* a second display's windows and their surfaces (src/displays) */}
+				<PanelErrorBoundary name="Second screen" className={COMPACT_ERROR}>
+					<DisplaysBridge />
 				</PanelErrorBoundary>
 			</div>
 		</EditorProvider>
@@ -108,7 +128,9 @@ function useAreaBox(ref: RefObject<HTMLDivElement | null>) {
 		const el = ref.current;
 		if (!el) return;
 		const read = () => setBox((old) => {
-			const w = Math.max(1, el.clientWidth - 16), h = Math.max(1, el.clientHeight - 8);
+			// inside the padding — the right one holds the chat column's room (components/ui/chat-inset.ts)
+			const cs = getComputedStyle(el);
+			const w = Math.max(1, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)), h = Math.max(1, el.clientHeight - 8);
 			return old.w === w && old.h === h ? old : { w, h };
 		});
 		read();
@@ -153,7 +175,10 @@ function usePanelHosts(): Hosts | null {
 			element.dataset.panelHost = panel;
 			return element;
 		};
-		setHosts({ media: make("media"), player: make("player"), details: make("details"), timeline: make("timeline") });
+		const next = { media: make("media"), player: make("player"), details: make("details"), timeline: make("timeline") };
+		// a second display's window takes these very elements in (src/displays/host.ts)
+		registerPanelHosts(next);
+		setHosts(next);
 	}, []);
 	return hosts;
 }
@@ -180,7 +205,10 @@ function Arrangement({ hosts }: { hosts: Hosts }) {
 	const resetGroup = usePanelStore((state) => state.resetGroup);
 	const area = useRef<HTMLDivElement>(null);
 	const box = useAreaBox(area);
-	const compact = box.w < COMPACT_BELOW_PX;
+	// panels on a second display (src/displays) leave this arrangement; with the timeline there, the player and the
+	// side column folded to its tabs (the compact arrangement's top row) fill the screen
+	const away = useDisplayAway();
+	const compact = away.includes("timeline") || (box.w < COMPACT_BELOW_PX && !away.length);
 	useCompactSideFollows(compact);
 	const render = (node: LayoutNode, at: { w: number; h: number }): ReactNode => {
 		if ("panel" in node) return <PanelSlot host={hosts[node.panel]} />;
@@ -216,7 +244,7 @@ function Arrangement({ hosts }: { hosts: Hosts }) {
 	};
 	return (
 		<div ref={area} className="size-full px-2 pb-2" data-layout-class={compact ? "compact" : "regular"}>
-			{compact ? <CompactArrangement hosts={hosts} box={box} /> : render(LAYOUTS[layout as LayoutId] ?? LAYOUTS.default, box)}
+			{compact ? <CompactArrangement hosts={hosts} box={box} timeline={!away.includes("timeline")} /> : render(displayLayout(LAYOUTS[layout as LayoutId] ?? LAYOUTS.default, away) ?? LAYOUTS.default, box)}
 		</div>
 	);
 }
@@ -226,7 +254,7 @@ function Arrangement({ hosts }: { hosts: Hosts }) {
  * columns). The side column shows Media or the inspector under their two tabs; folded, only the tabs stay, as a rail.
  * Its splits are remembered apart from the wide layout's (and a short window's apart again), as R3 asks.
  */
-function CompactArrangement({ hosts, box }: { hosts: Hosts; box: { w: number; h: number } }) {
+function CompactArrangement({ hosts, box, timeline = true }: { hosts: Hosts; box: { w: number; h: number }; timeline?: boolean }) {
 	const layout = usePanelStore((state) => state.layout);
 	const revision = usePanelStore((state) => state.revision);
 	const sizes = usePanelStore((state) => state.sizes);
@@ -243,6 +271,50 @@ function CompactArrangement({ hosts, box }: { hosts: Hosts; box: { w: number; h:
 	const top = saved?.length === 2 ? saved : COMPACT_SIZES.top;
 	const topW = folded ? box.w - 41 : box.w;
 	const sideMin = pct(COMPACT_MIN.side, topW);
+	const topRow = (
+		<div className="flex size-full min-h-0 min-w-0 gap-[5px]">
+			{folded && <CompactTabs rail />}
+			<ResizablePanelGroup
+				key={`compact-top:${folded ? "folded" : "open"}`}
+				direction="horizontal"
+				className="min-w-0 flex-1 gap-[5px]"
+				data-layout-group="compact-top"
+				onLayout={(next) => next.length === 2 && next[0] >= sideMin && setGroupSizes("compact-top", next)}
+			>
+				{!folded && (
+					<ResizablePanel
+						id="compact-side"
+						order={0}
+						defaultSize={Math.max(sideMin, top[0])}
+						minSize={sideMin}
+						collapsible
+						collapsedSize={0}
+						onCollapse={() => setFolded(true)}
+						className="min-h-0 min-w-0"
+					>
+						<div className="flex size-full min-h-0 min-w-0 flex-col gap-[5px]" data-compact-side={side}>
+							<CompactTabs />
+							<div className="min-h-0 min-w-0 flex-1">
+								<PanelSlot key={side} host={hosts[side]} />
+							</div>
+						</div>
+					</ResizablePanel>
+				)}
+				{!folded && <ResizableHandle onDoubleClick={() => resetGroup("compact-top")} />}
+				<ResizablePanel
+					id="compact-player"
+					order={1}
+					defaultSize={folded ? 100 : 100 - Math.max(sideMin, top[0])}
+					minSize={pct(COMPACT_MIN.player, topW)}
+					className="min-h-0 min-w-0"
+				>
+					<PanelSlot host={hosts.player} />
+				</ResizablePanel>
+			</ResizablePanelGroup>
+		</div>
+	);
+	// the timeline on a second display (src/displays): the top row is the whole screen
+	if (!timeline) return topRow;
 	return (
 		<ResizablePanelGroup
 			key={`compact:${layout}:${revision}${short ? ":short" : ""}`}
@@ -252,46 +324,7 @@ function CompactArrangement({ hosts, box }: { hosts: Hosts; box: { w: number; h:
 			onLayout={(next) => setGroupSizes(rowsKey, next)}
 		>
 			<ResizablePanel id="compact-top" order={0} defaultSize={rows[0]} minSize={pct(COMPACT_MIN.top, box.h)} className="min-h-0 min-w-0">
-				<div className="flex size-full min-h-0 min-w-0 gap-[5px]">
-					{folded && <CompactTabs rail />}
-					<ResizablePanelGroup
-						key={`compact-top:${folded ? "folded" : "open"}`}
-						direction="horizontal"
-						className="min-w-0 flex-1 gap-[5px]"
-						data-layout-group="compact-top"
-						onLayout={(next) => next.length === 2 && next[0] >= sideMin && setGroupSizes("compact-top", next)}
-					>
-						{!folded && (
-							<ResizablePanel
-								id="compact-side"
-								order={0}
-								defaultSize={Math.max(sideMin, top[0])}
-								minSize={sideMin}
-								collapsible
-								collapsedSize={0}
-								onCollapse={() => setFolded(true)}
-								className="min-h-0 min-w-0"
-							>
-								<div className="flex size-full min-h-0 min-w-0 flex-col gap-[5px]" data-compact-side={side}>
-									<CompactTabs />
-									<div className="min-h-0 min-w-0 flex-1">
-										<PanelSlot key={side} host={hosts[side]} />
-									</div>
-								</div>
-							</ResizablePanel>
-						)}
-						{!folded && <ResizableHandle onDoubleClick={() => resetGroup("compact-top")} />}
-						<ResizablePanel
-							id="compact-player"
-							order={1}
-							defaultSize={folded ? 100 : 100 - Math.max(sideMin, top[0])}
-							minSize={pct(COMPACT_MIN.player, topW)}
-							className="min-h-0 min-w-0"
-						>
-							<PanelSlot host={hosts.player} />
-						</ResizablePanel>
-					</ResizablePanelGroup>
-				</div>
+				{topRow}
 			</ResizablePanel>
 			<ResizableHandle onDoubleClick={() => resetGroup(rowsKey)} />
 			<ResizablePanel id="compact-timeline" order={1} defaultSize={rows[1]} minSize={pct(COMPACT_MIN.timeline, box.h)} className="min-h-0 min-w-0">

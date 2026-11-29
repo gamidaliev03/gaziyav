@@ -8,7 +8,7 @@ export type StageId = string;
 
 export interface ParkedJob {
 	id: string;
-	/** voiceover, lipsync, or a kind another browser module registered (generate-voice, voice-clone, faceswap). */
+	/** voiceover, lipsync, or a kind another browser module registered (generate-voice, voice-clone). */
 	kind: string;
 	/** What this run makes (inputs + model): a second run of the same thing follows the paid request, never pays again. */
 	runKey: string;

@@ -77,7 +77,24 @@ export function pickClip(editor: EditorCore, ref: ClipRef | undefined, accept: (
 }
 
 export const isVideoClip = (c: ResolvedClip) => c.element.type === "video" && !!c.asset?.file;
-export const isPictureClip = (c: ResolvedClip) => (c.element.type === "video" || c.element.type === "image") && !!c.asset?.file;
+/**
+ * What Auto color reads to balance an element, null when it has nothing to balance:
+ * - "file": a video's or a photo's own file (a few frames of the clip's piece);
+ * - "under": an adjustment or filter layer has no picture of its own — the composite of the tracks under it (the
+ * - "alone": a compound clip — a clip made of clips, it has no file — is drawn alone.
+ * A text, a sticker, a shape, a generator or a template is NOT balanced: its colours are chosen, not shot — a
+ * correction worked out from white letters or a flat fill would only grey them.
+ */
+export type ColourSource = "file" | "under" | "alone";
+export function colourSourceOf(c: ResolvedClip): ColourSource | null {
+	const element = c.element;
+	if (element.type === "video" || element.type === "image") return c.asset?.file ? "file" : null;
+	// "studio.color": effects/definitions/studio/color.ts COLOR_EFFECT_TYPE
+	if (element.type === "effect") return element.effectType === "studio.color" ? "under" : null;
+	return element.type === "graphic" && element.params?.compound === true ? "alone" : null;
+}
+/** A clip Auto color works on (the menus offer it by this): a picture of its own, or the picture under a colour layer. */
+export const isPictureClip = (c: ResolvedClip) => colourSourceOf(c) !== null;
 export const isSoundClip = (c: ResolvedClip) =>
 	(c.element.type === "audio" && (c.element.sourceType === "library" || !!c.asset?.file)) ||
 	(c.element.type === "video" && !!c.asset?.file && c.asset.hasAudio !== false);

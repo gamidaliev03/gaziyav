@@ -26,6 +26,8 @@ import { setTarget, useTarget } from "../target-pref";
 import { DESTINATIONS, TARGET_MAX, TARGET_MIN, ceilingFor, formatDelta, formatLufs, formatTarget, isDestination, isOnTarget } from "../targets";
 import { Ring, Seal } from "../ui";
 import { useSoundUi } from "../ui-store";
+import { SOUND_MIXER } from "../features";
+import { useConsole } from "../console/store";
 import "../diagnostics";
 
 /** Timelines up to this long are measured as soon as the numbers are opened; longer ones wait for the button. */
@@ -74,6 +76,8 @@ export function LoudnessReadout() {
 	const fresh = useFreshMeasure();
 	const open = useSoundUi((s) => s.loudnessOpen);
 	const setOpen = useSoundUi((s) => s.setLoudnessOpen);
+	const openMixer = useSoundUi((s) => s.setMixerOpen);
+	const setTab = useConsole((s) => s.setTab);
 	const letterRef = useRef<HTMLSpanElement>(null);
 	const valueRef = useRef<HTMLSpanElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -139,7 +143,19 @@ export function LoudnessReadout() {
 					data-loudness-readout=""
 					data-state="idle"
 					aria-label={t("Loudness")}
-					title={t("Loudness (LUFS): short-term while playing, the whole timeline at rest. Click for the numbers and the target.")}
+					title={SOUND_MIXER ? t("Loudness (LUFS): short-term while playing, the whole timeline at rest. Click: the mixer; ⌥-click or right-click: the target.") : t("Loudness (LUFS): short-term while playing, the whole timeline at rest. Click for the numbers and the target.")}
+					onClick={(event) => {
+						// the mixer's master, Loudness in front; ⌥-click keeps the small popover with the target
+						if (!SOUND_MIXER || event.altKey) return;
+						event.preventDefault();
+						setTab("loudness");
+						openMixer(true);
+					}}
+					onContextMenu={(event) => {
+						if (!SOUND_MIXER) return;
+						event.preventDefault();
+						setOpen(true);
+					}}
 					className="hover:bg-accent/60 focus-visible:ring-ring group absolute inset-0 flex cursor-pointer items-start justify-center rounded-[4px] pt-1 outline-hidden focus-visible:ring-1"
 				>
 					<span className="text-foreground/85 group-data-[state=idle]:text-muted-foreground group-data-[state=on-target]:text-constructive flex items-baseline gap-[2px] text-[9px] leading-[14px] font-medium tabular-nums">
@@ -153,6 +169,12 @@ export function LoudnessReadout() {
 			</PopoverContent>
 		</Popover>
 	);
+}
+
+/** The popover's numbers and tools, as the Mixer window's Loudness tab holds them. */
+export function LoudnessTools() {
+	const fresh = useFreshMeasure();
+	return <LoudnessPanel fresh={fresh} close={() => {}} bare />;
 }
 
 /** The momentary loudness as a thin bar on the meter's own scale, and a tick where the target is. */
@@ -206,9 +228,10 @@ function Stat({ id, label, value, unit, tone }: { id: string; label: string; val
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
 			<span className="text-muted-foreground truncate text-[11px]">{label}</span>
-			<span data-loudness-stat={id} className={cn("text-[13px] font-medium tabular-nums", tone === "warn" && "text-caution", tone === "good" && "text-constructive")}>
+			{/* in a narrow column the unit goes under its number, never past the cell (1024 × 640: «dBTP» cut) */}
+			<span data-loudness-stat={id} className={cn("flex flex-wrap items-baseline gap-x-1 text-[13px] font-medium tabular-nums", tone === "warn" && "text-caution", tone === "good" && "text-constructive")}>
 				{value}
-				{unit && <span className="text-muted-foreground ml-1 text-[11px] font-normal">{unit}</span>}
+				{unit && <span className="text-muted-foreground text-[11px] font-normal">{unit}</span>}
 			</span>
 		</div>
 	);
@@ -242,7 +265,8 @@ function TargetPicker() {
 							setTarget(Number(next));
 						}
 					}}
-					items={[...DESTINATIONS.map((d) => ({ value: String(d.value), label: `${t(d.label)} ${formatTarget(d.value)}`, title: t(d.hint) })), { value: "custom", label: t("Custom"), title: t("Any level from −36 to −6 LUFS") }]}
+					// the name alone (the hint and the button carry the level): «Web −14» was cut to «Web …» in the Mixer's narrow panel (1.0.74)
+					items={[...DESTINATIONS.map((d) => ({ value: String(d.value), label: t(d.label), title: t(d.hint) })), { value: "custom", label: t("Custom"), title: t("Any level from −36 to −6 LUFS") }]}
 					itemProps={(id) => ({ "data-loudness-target": id })}
 				/>
 			</div>
@@ -278,7 +302,7 @@ function TargetPicker() {
 	);
 }
 
-function LoudnessPanel({ fresh, close }: { fresh: FreshMeasure | null; close: () => void }) {
+function LoudnessPanel({ fresh, close, bare = false }: { fresh: FreshMeasure | null; close: () => void; bare?: boolean }) {
 	const editor = useEditor();
 	const t = useT();
 	const target = useTarget();
@@ -317,7 +341,7 @@ function LoudnessPanel({ fresh, close }: { fresh: FreshMeasure | null; close: ()
 	return (
 		<div className="flex flex-col text-xs">
 			<div className="flex flex-col gap-2.5 px-3 pt-3 pb-2.5">
-				<span className="text-[13px] font-medium">{t("Loudness")}</span>
+				{!bare && <span className="text-[13px] font-medium">{t("Loudness")}</span>}
 				<TargetPicker />
 			</div>
 
@@ -351,7 +375,7 @@ function LoudnessPanel({ fresh, close }: { fresh: FreshMeasure | null; close: ()
 					</div>
 				) : now ? (
 					<>
-						<div className="flex items-baseline gap-2">
+						<div className="flex flex-wrap items-baseline gap-x-2">
 							<span data-loudness-stat="integrated" className={cn("text-[17px] leading-6 font-semibold tabular-nums", onTarget && "text-constructive")}>
 								{formatLufs(now.integrated)}
 							</span>

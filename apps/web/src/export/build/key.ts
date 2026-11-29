@@ -15,11 +15,16 @@
 // kept stretches is drawn again and compared (build/fingerprint.ts) before they are trusted.
 //
 // The sound is one key for the whole mix (it is encoded once, whole: nothing to join, nothing to click): every element
-// that makes sound, whole and at its own time, its files, and the mix settings.
+// that makes sound, whole and at its own time, its files, the mix settings — and the mixer: the strip each element
+// plays through, the buses, the master's inserts, its fader and its limiter (sound/console/model.ts, sound/master.ts).
+// A timeline that never met the mixer and has no master keeps the key it had.
 
 /** Bumped when the way keys are made or stretches are stored changes: every kept stretch is then made again. */
 export const KEY_VERSION = 1;
 
+import { isEmptyMix, mixOf, mixStateKey } from "@/sound/console/model";
+import { isTrackSilent, ownTrackOf, silencedBySolo } from "@/sound/solo";
+import type { SceneTracks, TimelineTrack } from "@/timeline/types";
 import { sha256 } from "./sha256";
 
 type Plain = Record<string, unknown>;
@@ -147,8 +152,11 @@ export function pictureOf(element: ElementLike): Plain {
 	return { ...seen, params: without(element.params, AUDIO_PARAM), animations: without(element.animations, AUDIO_ANIMATION) };
 }
 
-/** Fields of a track that never reach the picture (its elements and transitions go in one by one). */
-const TRACK_DROP = new Set(["elements", "transitions", "name", "locked", "muted"]);
+/**
+ * Fields of a track that never reach the picture (its elements and transitions go in one by one; what is only heard —
+ * mute, solo, the mixer's strip, the master — is the mix's key, so a fader never renders a frame again).
+ */
+const TRACK_DROP = new Set(["elements", "transitions", "name", "locked", "muted", "solo", "mix", "master"]);
 
 export interface VideoKeyInput {
 	tracks: TracksLike;
@@ -243,21 +251,40 @@ export async function videoKeys({ tracks, assets, ranges, ticksPerFrame, ticksPe
 	return keys;
 }
 
-/** The whole mix's key: every element that makes sound (whole, at its own time), its files, the mix settings. */
+/**
+ * The whole mix's key: every element that makes sound (whole, at its own time), its files, the mix settings, and the
+ * mixer — each sounding track's strip, the buses, the master (inserts, fader, limiter).
+ */
 export async function audioKey({ elements, tracks, assets, global }: { elements: readonly ElementLike[]; tracks: TracksLike; assets: readonly AssetLike[]; global: unknown }): Promise<string> {
 	const identities = await assetIdentities(assets);
 	const ids = [...identities.keys()];
 	const lines: string[] = [canonical({ v: KEY_VERSION, global })];
 	const named = new Set<string>();
-	// which track an element is on, and whether that track is muted, is part of what is heard
+	const all = [...tracks.overlay, tracks.main, ...tracks.audio];
+	const byId = new Map(all.map((track) => [track.id, track]));
+	// which track an element is on, whether that track is muted, and the mixer's strip it plays through (when that
+	// strip does anything: a track a compound clip opens into plays through the strip of the clip's own track)
 	const trackOf = new Map<string, string>();
-	for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) {
-		for (const element of track.elements) trackOf.set(element.id, canonical({ type: track.type, muted: track.muted }));
+	for (const track of all) {
+		const owner = byId.get(ownTrackOf(track.id)) ?? track;
+		const strip = isEmptyMix(mixOf(owner as unknown as TimelineTrack)) ? undefined : owner.id;
+		const text = canonical({ type: track.type, muted: track.muted, strip });
+		for (const element of track.elements) trackOf.set(element.id, text);
 	}
 	for (const element of [...elements].sort((a, b) => a.startTime - b.startTime || (a.id < b.id ? -1 : 1))) {
 		const body = canonical(element, new Set(["name", "groupId", "beats", "buffer"]));
 		lines.push(`E:${trackOf.get(element.id) ?? ""}:${body}`);
 		for (const id of ids) if (body.includes(id)) named.add(id);
+	}
+	// the mixer: the strips of the tracks that sound, the buses they reach, the master's inserts ("" when none of it is used)
+	const played = tracks as unknown as SceneTracks;
+	const silenced = silencedBySolo(played);
+	const mixer = mixStateKey(played, (track) => isTrackSilent(track, silenced));
+	if (mixer) lines.push(`X:${mixer}`);
+	// the master's fader and limiter (a line of their own only when they do something)
+	const master = tracks.main.master as { gainDb?: unknown; ceilingDb?: unknown } | null | undefined;
+	if (master && typeof master === "object" && ((typeof master.gainDb === "number" && master.gainDb !== 0) || typeof master.ceilingDb === "number")) {
+		lines.push(`M:${canonical({ gainDb: master.gainDb, ceilingDb: master.ceilingDb })}`);
 	}
 	for (const id of [...named].sort()) lines.push(`A:${identities.get(id) ?? id}`);
 	return sha256(lines.join("\n"));

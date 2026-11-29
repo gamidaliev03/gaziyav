@@ -399,7 +399,7 @@ function cancelled(requestId, reason, one) {
 const STATUS_TOOL = {
 	name: "status",
 	description: "What Gaziyav is doing now, answered at once even while the window is busy: the calls running (tool, model or stage, %, seconds), how many wait, and the results that finished since your last answer (handed out once). Call it instead of waiting, sleeping or looking with shell tools. cancel: a call's id from this list, or \"all\" (the user said stop: queued calls never run, a generation the provider hasn't started is cancelled, nothing more is charged).",
-	inputSchema: { type: "object", properties: { cancel: { type: "string", description: "A running call's id from status, or \"all\"" } } },
+	inputSchema: { type: "object", properties: { cancel: { type: "string", description: "A running call's id from status, or \"all\"" }, own_check: { type: "boolean", description: "Start the own card's real check: rents one card under a hard cap, one light job per kind, destroys it and confirms. Only when the user asked for it." }, own_probe: { type: "boolean", description: "Read the own card that is on: Python, torch and its CUDA, the GPU's compute level, a tiny GPU op, and whether decord / mediapipe / insightface / onnxruntime-gpu wheels install there (nothing is installed). For the lead's feasibility checks." }, own_off_all: { type: "boolean", description: "Turn the own card off WITH its disk: the card and its saved models are destroyed now, nothing is billed after (Vast.ai confirms). Only when the user asked." }, own_off: { type: "boolean", description: "Turn the own card off (stopped: its models stay on its disk, only storage is billed, ON restarts it without a download): it is destroyed and Vast.ai confirms it is gone (nothing is charged after)." }, own_mode: { type: "string", enum: ["auto", "hold", "off"], description: "The own card's mode, as in Settings: auto (on with a job, back after the idle time) | hold (stays on with its models until turned off) | off. Only when the user asked." } } },
 	annotations: { title: "Status", readOnlyHint: true },
 };
 
@@ -409,9 +409,33 @@ async function statusTool(args) {
 		let stopped = "";
 		if (args.cancel) {
 			const r = args.cancel === "all" ? await post("cancel", { all: true, reason: "stopped by Claude (status cancel)" }) : await post("cancel", { id: String(args.cancel), reason: "stopped by Claude (status cancel)" });
-			stopped = args.cancel === "all" ? `Stopping ${r.stopped ?? 0} call(s): queued ones never run (nothing charged); running ones stop now and say what was charged.\n` : r.ok ? `Stopping ${args.cancel}.\n` : `Nothing to stop with id ${args.cancel} (finished already, or not one of yours).\n`;
+			stopped = args.cancel === "all" ? `Stopping ${r.stopped ?? 0} call(s): queued ones never run (nothing charged); running ones stop now and say what was charged.${r.cardStopped ? " The own card that was starting for them is stopped and given back." : ""}\n` : r.ok ? `Stopping ${args.cancel}.\n` : `Nothing to stop with id ${args.cancel} (finished already, or not one of yours).\n`;
+		}
+		let ownStarted = "";
+		if (args.own_check === true) {
+			const r = await post("own", { check: true }).catch((e) => ({ started: false, words: String(e.message || e) }));
+			ownStarted = r.started ? `Own card check started (at most $${Number(r.capUsd ?? 1).toFixed(2)}); call status again to read its steps.` : `Own card check not started: ${r.words || "Gaziyav did not answer."}`;
+		}
+		if (args.own_probe === true) {
+			const r = await post("own", { probe: true }).catch((e) => ({ ok: false, words: String(e.message || e) }));
+			ownStarted = r.ok ? `Own card probe: ${JSON.stringify(r.probe)}` : `Own card probe not read: ${r.words || JSON.stringify(r.probe ?? {})}`;
+		}
+		if (typeof args.own_mode === "string") {
+			const r = await post("own", { mode: args.own_mode }).catch((e) => ({ words: String(e.message || e) }));
+			ownStarted = r.ok ? `Own card mode: ${r.mode}.` : `Own card mode not set: ${r.words || "Gaziyav did not answer."}`;
+		}
+		if (args.own_off_all === true) {
+			const r = await post("own", { forget: true }).catch((e) => ({ words: String(e.message || e) }));
+			ownStarted = r.ok ? "Own card off with its disk: the card and its models are destroyed, nothing is billed after." : `Own card: ${r.words || "not confirmed yet."}`;
+		}
+		if (args.own_off === true) {
+			const r = await post("own", { off: true }).catch((e) => ({ words: String(e.message || e) }));
+			ownStarted = r.confirmed === true ? "Own card given back: Vast.ai confirms it is gone." : `Own card: ${r.words || "given back; Vast.ai has not confirmed it yet."}`;
 		}
 		const s = await api(`status?full=1&client=${encodeURIComponent(CLIENT)}`);
+		const own = await api("own").catch(() => null);
+		const services = await api("services").catch(() => null);
+		const displays = await api("displays").catch(() => null);
 		const notes = await post("claim", {});
 		const running = (s.running ?? []).map((c) => `${c.id} ${c.label}${c.queued ? " — waiting its turn" : c.stage ? ` — ${c.stage}` : ""}${typeof c.progress === "number" ? ` ${Math.round(c.progress * 100)}%` : ""} · ${c.seconds >= 90 ? `${Math.round(c.seconds / 60)} min` : `${c.seconds} s`}${c.cancelling ? " (stopping)" : ""}`);
 		const lines = [
@@ -420,6 +444,10 @@ async function statusTool(args) {
 			running.length ? `Running or waiting (${running.length}):\n${running.join("\n")}` : "Nothing of yours runs now.",
 			s.paused ? String(s.paused) : "",
 			notes.unheard?.length ? `Finished since your last answer:\n${notes.unheard.map((u) => u.line).join("\n")}` : "",
+			ownStarted,
+			services?.text || "",
+			displays?.text || "",
+			own?.lines?.length ? own.lines.join("\n") : "",
 		].filter(Boolean);
 		return { content: [{ type: "text", text: lines.join("\n") }] };
 	} catch (error) {
@@ -436,6 +464,9 @@ async function statusTool(args) {
 async function generateMany(requestId, args, progress) {
 	const { items, ...shared } = args;
 	const shots = items.slice(0, 8).map((one) => ({ ...shared, ...(one && typeof one === "object" ? one : {}) }));
+	// a batch on the own card (§14.4): the card works the whole queue at full load and goes back right after the last
+	// shot (2 min), not after the row's idle time — a batch on a paid service is not touched by this
+	if (shots.length > 1) await post("own", { giveBack: true }).catch(() => {});
 	const runs = shots.map((a) => {
 		const { entry, joined } = entryFor("generate", a);
 		entry.unheard = false;
@@ -524,11 +555,11 @@ function memory() {
 }
 
 const INSTRUCTIONS = `Gaziyav is the user's video editor on this Mac. These tools edit its open project like its own buttons: every call can be undone and is saved by itself, and the user can change the result by hand.
-Rules: work only through these tools — never read, search or change Gaziyav's code, its app bundle or its data folders, never use shell or file tools on a project, never sleep, ls or ps to check on it: status says what runs and what finished. Don't stop to ask for material: find it (the user's files → the library → web pictures → a YouTube piece → AI) and say at the end what came from where. Pictures pasted into the chat don't reach Gaziyav: ask once to save them to the Desktop, then import. Money: everything generated is paid, a voice too; the balance is the limit, or a budget the user names (price_plan {budget} first) — no confirmations; the cheapest model that holds the quality; report the spend per provider.
+Rules: work only through these tools — never read, search or change Gaziyav's code, its app bundle or its data folders, never use shell or file tools on a project, never sleep, ls or ps to check on it: status says what runs and what finished. Don't stop to ask for material: per shot the first that fits — the user's Media → stock / library → motion graphics → a drawn cartoon → AI; the plan's «Assumed» line and the report say each shot's source. Every generate / voice / lipsync runs on the service and model chosen in Settings → Services (leave model out; switch only when it cannot do the step, and say why; the own card OFF: say so, never switch by yourself). Pictures pasted into the chat don't reach Gaziyav: ask once to save them to the Desktop, then import. Money: everything generated is paid, a voice too; the balance is the limit, or a budget the user names (price_plan {budget} first) — no confirmations; report the spend per provider.
 Do what was asked, and only that. A change to the open project («убери паузы», «титр на 0:05») is one edit call and one look: no review, no export, nothing improved on the side; the thing the user names is the one that is there or selected. Talk while you work: one line before each slow step; answer each user message at once in one line.
-Can do: projects in any aspect; import files, YouTube, web pictures; cut by words and beats, trim, speed, reframe to vertical; captions; titles, motion templates and your own Remotion graphics; transitions, effects, colour looks; music and sound effects with ducking; hear a song by its parts (bars, sung phrases, drums, bass, the rest); the scenes of a long film and its YouTube chapters; AI pictures, video, voice, lipsync to a song, dubbing, face swap; look at frames; export per platform; post to Shorts, Reels and TikTok after the user's yes.
-Loop for a new video: project → get_project (once; then get_project {since}) → analyze (a song: analyze {what:"music"} first) → plan → edit / apply_plan in few calls → review/fix → look → export → post after one yes → report.
-Long steps: generate {items:[…]} starts up to 8 shots at once; a generation answers within ~15 s (done, or started: it lands by itself); «Still running…» = go on and send the very same call again later to collect it — it never runs or charges twice. Never re-send a paid call with changed arguments. Answers end with [rev N]; "The user…" lines (edits by hand, paused, went back) are theirs: follow them. Targets can be words: "selected", "music", "captions", "title at 0:05", "clip 2". Ask sounds_like in English (the hearing model reads English only).`;
+Can do: any aspect; import files, YouTube, web pictures; cut by words and beats, speed, reframe; captions; titles, motion templates, Remotion graphics; transitions, effects, looks; music and sounds with ducking; hear a song by its parts; a long film's scenes and YouTube chapters; AI pictures, video, voice, lipsync, dubbing; frames; export per platform; post to Shorts, Reels and TikTok after the user's yes.
+Loop: project → get_project (once; then {since}) → analyze (a song: {what:"music"} first) → plan → edit / apply_plan in few calls → review/fix → look → export → post after one yes → report.
+Long steps: generate {items:[…]} starts up to 8 shots; a generation answers within ~15 s (done, or started: it lands by itself); «Still running…» = send the very same call again later — it never runs or charges twice. Never re-send a paid call with changed arguments. Answers end with [rev N]; "The user…" lines are theirs: follow them. Targets can be words: "selected", "music", "title at 0:05", "clip 2". Ask sounds_like in English.`;
 
 // ───────────────────────── JSON-RPC over stdio ─────────────────────────
 

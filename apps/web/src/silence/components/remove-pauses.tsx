@@ -130,7 +130,7 @@ export function RemovePauses({ language = "auto" }: { language?: string }) {
 
 				<button
 					type="button"
-					className="text-muted-foreground hover:text-foreground self-start text-xs"
+					className="text-muted-foreground hover:text-foreground min-h-6 self-start text-xs"
 					onClick={() => setMore((v) => !v)}
 				>
 					{more ? "Less" : "More"}

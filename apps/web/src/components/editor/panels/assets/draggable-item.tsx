@@ -26,6 +26,8 @@ export interface DraggableItemProps {
 	dragData: TimelineDragData;
 	onDragStart?: ({ e }: { e: React.DragEvent }) => void;
 	onAddToTimeline?: ({ currentTime }: { currentTime: MediaTime }) => void;
+	/** A click on the tile (not on a button inside it, not a drag). */
+	onTileClick?: () => void;
 	aspectRatio?: number;
 	className?: string;
 	containerClassName?: string;
@@ -46,6 +48,7 @@ export function DraggableItem({
 	dragData,
 	onDragStart,
 	onAddToTimeline,
+	onTileClick,
 	aspectRatio = 16 / 9,
 	className = "",
 	containerClassName,
@@ -65,7 +68,10 @@ export function DraggableItem({
 	};
 
 	// One click selects the tile, a double-click adds / applies it (never a stray single click).
-	const activation = onAddToTimeline ? tileActivation(handleAddToTimeline) : { "data-asset-tile": "" };
+	const activation = {
+		...(onAddToTimeline ? tileActivation(handleAddToTimeline) : { "data-asset-tile": "" }),
+		...(onTileClick ? { onClick: onTileClick } : {}),
+	};
 	// the name only: double-click / drag is how every tile works, it is not said on each one (the owner, 12.11)
 	const tileTitle = name;
 	// The name under the thumbnail is the same tile: the same hand cursor and the same double-click.

@@ -19,10 +19,12 @@ import type { ElementRef } from "@/timeline/types";
 import { mediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { useInOutStore, resolveInOutRange } from "@/in-out/store";
 import { useShellStore } from "@/components/editor/shell-store";
+import { isSourceShowing, routeSourceAction } from "@/components/editor/panels/assets/source/source-store";
 import { focusPanel, focusPanelSearch } from "@/keyboard/navigation";
 import { ShuttleController, shuttleStopKey } from "./shuttle";
 import { useKadrActions } from "./use-kadr-actions";
 import { useCapcutTools } from "./use-capcut-tools";
+import { useRateStretchActions } from "@/timeline/retime/use-rate-stretch-tool";
 import { cutSelectedKeyframes } from "./keyframe-scope";
 import { useKeyframeActions } from "./use-keyframe-actions";
 import { useCapCutActions } from "./use-capcut-actions";
@@ -98,6 +100,8 @@ export function useHotkeyActions() {
 		};
 	}, []);
 	useCapcutTools();
+	// R: the Rate stretch tool (timeline/retime)
+	useRateStretchActions();
 
 	const stopAtOutRef = useRef<(() => void) | null>(null);
 	useEffect(() => () => stopAtOutRef.current?.(), []);
@@ -114,6 +118,8 @@ export function useHotkeyActions() {
 	useActionHandler(
 		"toggle-play",
 		() => {
+			// a media item shows in the player (the Source preview): Play / Space play it, not the timeline behind it
+			if (isSourceShowing() && routeSourceAction("toggle-play")) return;
 			if (shuttle.isShuttling()) {
 				shuttle.stop();
 				return;
@@ -128,9 +134,9 @@ export function useHotkeyActions() {
 		seekTicks(editor, editor.playback.getCurrentTime() + frames * getTicksPerFrame(editor));
 	};
 	// (while a picked cut loops — timeline/trim/loop.ts — J and L move the cut a frame: the shuttle stays out)
-	useActionHandler("shuttle-forward", () => (trimLoop.on ? undefined : shuttleStopKey.isHeld() ? stepWithStopHeld(1) : shuttle.forward()), undefined);
-	useActionHandler("shuttle-backward", () => (trimLoop.on ? undefined : shuttleStopKey.isHeld() ? stepWithStopHeld(-1) : shuttle.backward()), undefined);
-	useActionHandler("shuttle-stop", () => shuttle.stop(), undefined);
+	useActionHandler("shuttle-forward", () => (isSourceShowing() && routeSourceAction("shuttle-forward") ? undefined : trimLoop.on ? undefined : shuttleStopKey.isHeld() ? stepWithStopHeld(1) : shuttle.forward()), undefined);
+	useActionHandler("shuttle-backward", () => (isSourceShowing() && routeSourceAction("shuttle-backward") ? undefined : trimLoop.on ? undefined : shuttleStopKey.isHeld() ? stepWithStopHeld(-1) : shuttle.backward()), undefined);
+	useActionHandler("shuttle-stop", () => (isSourceShowing() && routeSourceAction("shuttle-stop") ? undefined : shuttle.stop()), undefined);
 
 	useActionHandler(
 		"frame-step-forward-large",

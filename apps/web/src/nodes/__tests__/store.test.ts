@@ -1,0 +1,111 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { freshness, nodeSig, validateBoards } from "../model";
+import { canRedo, canUndo, shownBoard, useNodesStore } from "../store";
+
+const S = () => useNodesStore.getState();
+const board = () => shownBoard(S()) ?? (() => { throw new Error("no board"); })();
+
+beforeEach(() => {
+	S().unload();
+});
+
+describe("the canvas store", () => {
+	test("open a project with no boards: one starter board by the hint", () => {
+		S().openFor("p1", undefined, "voice");
+		expect(S().open).toBe(true);
+		expect(board().nodes.map((n) => n.kind)).toEqual(["text", "voice"]);
+		expect(board().edges.length).toBe(1);
+		S().close();
+		expect(S().open).toBe(false);
+		expect(S().doc).not.toBeNull();
+	});
+
+	test("every edit is one undo step; typing into one setting merges", () => {
+		S().openFor("p1", undefined);
+		const id = S().addNode("text", { x: 10, y: 20 });
+		S().setParams(id, { text: "H" });
+		S().setParams(id, { text: "He" });
+		S().setParams(id, { text: "Hey" });
+		expect(board().nodes[0].output?.text).toBe("Hey");
+		S().moveNodes({ [id]: { x: 50, y: 60 } });
+		S().undo();
+		expect(board().nodes[0]).toMatchObject({ x: 10, y: 20 });
+		S().undo();
+		expect(board().nodes[0].params.text).toBeUndefined();
+		S().undo();
+		expect(board().nodes.length).toBe(0);
+		expect(canUndo(S())).toBe(false);
+		S().redo();
+		S().redo();
+		expect(board().nodes[0].params.text).toBe("Hey");
+		expect(canRedo(S())).toBe(true);
+	});
+
+	test("connect refuses wrong types; a result survives undo", () => {
+		S().openFor("p1", undefined);
+		const t = S().addNode("text", { x: 0, y: 0 }, { params: { text: "Hi" } });
+		const v = S().addNode("voice", { x: 0, y: 0 });
+		const a = S().addNode("audio", { x: 0, y: 0 });
+		expect(S().connect({ node: a, port: "out" }, { node: v, port: "text" })).toEqual({ ok: false, reason: "type" });
+		expect(S().connect({ node: t, port: "out" }, { node: v, port: "text" }).ok).toBe(true);
+		const sig = nodeSig(board(), v);
+		S().setOutput(v, { type: "audio", mediaId: "m1", madeAt: 1, sig });
+		expect(freshness(board(), v)).toBe("fresh");
+		S().undo(); // the wire
+		S().redo();
+		expect(board().nodes.find((n) => n.id === v)?.output?.mediaId).toBe("m1");
+		S().setOutput(v, { type: "audio", mediaId: "m2", madeAt: 2, sig });
+		expect(board().nodes.find((n) => n.id === v)?.takes?.[0].mediaId).toBe("m1");
+		S().pickTake(v, 0);
+		expect(board().nodes.find((n) => n.id === v)?.output?.mediaId).toBe("m1");
+	});
+
+	test("a picked Media asset is the node's output; removing it from Media empties the node", () => {
+		S().openFor("p1", undefined);
+		const id = S().addNode("video", { x: 0, y: 0 }, { mode: "media" });
+		S().setSource(id, { from: "media", id: "a1" });
+		expect(board().nodes[0].output).toMatchObject({ type: "video", mediaId: "a1" });
+		S().pruneMedia((m) => m !== "a1");
+		expect(board().nodes[0].output).toBeUndefined();
+		expect(board().nodes[0].source).toBeUndefined();
+	});
+
+	test("changing the mode drops wires the new mode has no port for", () => {
+		S().openFor("p1", undefined);
+		const t = S().addNode("text", { x: 0, y: 0 });
+		const p = S().addNode("picture", { x: 0, y: 0 }, { mode: "generate" });
+		S().connect({ node: t, port: "out" }, { node: p, port: "prompt" });
+		S().setMode(p, "media");
+		expect(board().edges.length).toBe(0);
+	});
+
+	test("boards are saved through the saver, delayed, and come back after a reload", () => {
+		const saved: unknown[] = [];
+		const off = S().setSaver((_p, doc) => saved.push(JSON.parse(JSON.stringify(doc))));
+		S().openFor("p1", undefined);
+		S().addNode("picture", { x: 1, y: 2 }, { mode: "generate", params: { prompt: "cat" } });
+		S().addBoard("Second");
+		expect(saved.length).toBe(0);
+		S().flushSave();
+		expect(saved.length).toBe(1);
+		S().flushSave();
+		expect(saved.length).toBe(1);
+		off();
+		S().unload();
+		const doc = validateBoards(saved[0]);
+		expect(doc?.list.map((b) => b.name)).toEqual(["Board 1", "Second"]);
+		S().openFor("p1", saved[0]);
+		expect(shownBoard(S())?.name).toBe("Second");
+		S().showBoard(doc?.list[0].id ?? "");
+		expect(board().nodes[0].params.prompt).toBe("cat");
+	});
+
+	test("run statuses", () => {
+		S().openFor("p1", undefined);
+		S().setRun("n", { status: "running", progress: 0.5 });
+		S().setRun("n", { stage: "Uploading" });
+		expect(S().runs.n).toEqual({ status: "running", progress: 0.5, stage: "Uploading" });
+		S().setRun("n", null);
+		expect(S().runs.n).toBeUndefined();
+	});
+});

@@ -1,9 +1,9 @@
-// The on-device AI on Windows: the same features as on a Mac, on an NVIDIA graphics card (CUDA); face swap runs on
+// The on-device AI on Windows: the same features as on a Mac, on an NVIDIA graphics card (CUDA); Retouch runs on
 // DirectML (any DirectX 12 GPU). What differs per model: the Python environment (locks-win.ts), the weights of the
 // models the Mac runs on MLX (the original PyTorch / GGUF releases of the same models), and the card it needs.
 // Everything still downloads in the app with one click: no CUDA toolkit, no Python, nothing else to install.
 import path from "node:path";
-import { FACESWAP_LOCK_WIN, LIPSYNC_LOCK_WIN, SEPARATE_LOCK_WIN, VOICE_LOCK_WIN, VOICECHANGE_LOCK_WIN } from "./locks-win";
+import { ONNX_LOCK_WIN, LIPSYNC_LOCK_WIN, SEPARATE_LOCK_WIN, VOICE_LOCK_WIN, VOICECHANGE_LOCK_WIN } from "./locks-win";
 import type { ModelFile, ModelSpec } from "./manifest";
 
 /** Where a Windows model's weights live under its root folder (loaded from there, offline). */
@@ -59,10 +59,8 @@ export function windowsSpec(spec: ModelSpec): ModelSpec {
 			return { ...base, files: base.files.filter((f) => !f.optional) };
 		case "lipsync":
 			return { ...base, nvidia: { minVram: 6e9 }, minMemory: 16e9, python: env(LIPSYNC_LOCK_WIN), credit: spec.credit + MEDIAPIPE, diskBytes: spec.diskBytes + 2.5e9 };
-		case "faceswap":
-			return { ...base, python: env(FACESWAP_LOCK_WIN, 160_000_000), credit: spec.credit.replace("ONNX Runtime (Microsoft, MIT)", "ONNX Runtime with DirectML (Microsoft, MIT)") + MEDIAPIPE };
 		case "cleanup":
-			return { ...base, python: env(FACESWAP_LOCK_WIN, 160_000_000) };
+			return { ...base, python: env(ONNX_LOCK_WIN, 160_000_000) };
 		case "voice":
 			return { ...base, nvidia: { minVram: 6e9 }, minMemory: 16e9, files: VOICE_FILES, python: env(VOICE_LOCK_WIN), credit: "Qwen3-TTS 12Hz 1.7B Base (Alibaba Qwen, Apache-2.0), qwen-tts (Apache-2.0), PyTorch (BSD)", diskBytes: sum(VOICE_FILES) + 5e9 };
 		case "denoise":
@@ -75,7 +73,7 @@ export function windowsSpec(spec: ModelSpec): ModelSpec {
 				],
 			};
 		case "retouch":
-			return { ...base, python: env(FACESWAP_LOCK_WIN, 160_000_000), credit: spec.credit.replace("ONNX Runtime (Microsoft, MIT)", "ONNX Runtime with DirectML (Microsoft, MIT)") + MEDIAPIPE };
+			return { ...base, python: env(ONNX_LOCK_WIN, 160_000_000), credit: spec.credit.replace("ONNX Runtime (Microsoft, MIT)", "ONNX Runtime with DirectML (Microsoft, MIT)") + MEDIAPIPE };
 		case "separate":
 			return { ...base, python: env(SEPARATE_LOCK_WIN) };
 		case "voicechange":

@@ -1,4 +1,4 @@
-// The agent's paid picture for the AI Composition: when its plan needs a picture nobody has, fal.ai makes it (the
+// The agent's paid picture for the AI Composition: when its plan needs a picture nobody has, a paid model makes it (the
 // first image model of the catalog, the project's frame shape) after the user's OK on the price (usePoint.start asks).
 import { type PointJob, pointModels, usePoint } from "./client";
 

@@ -108,7 +108,7 @@ const PLACE_NOW: Record<Placed, Phrase> = {
 
 // ───────────────────────── the steps of `edit` ─────────────────────────
 
-type Group = "cut_words" | "pauses" | "cut" | "captions" | "title" | "music" | "clips" | "adjust" | "camera" | "speed" | "transition" | "effect" | "colour" | "beats" | "scenes" | "parts" | "vertical" | "track" | "picture" | "voice" | "background" | "graphics" | "tidy" | "none";
+type Group = "cut_words" | "pauses" | "cut" | "captions" | "title" | "music" | "clips" | "adjust" | "camera" | "speed" | "transition" | "effect" | "colour" | "beats" | "scenes" | "parts" | "vertical" | "track" | "picture" | "voice" | "background" | "graphics" | "tidy" | "sync" | "none";
 
 /** One editing step (an op of `edit`, or the same operation called by its own older name) → its group. */
 function groupOf(op: string, a: Args): Group {
@@ -139,7 +139,12 @@ function groupOf(op: string, a: Args): Group {
 		}
 		case "add_graphic":
 		case "add_motion":
+		case "add_generator":
 			return "graphics";
+		case "stabilize":
+			return "picture";
+		case "sync_waveform":
+			return "sync";
 		case "set":
 		case "set_element":
 		case "keyframes":
@@ -206,6 +211,7 @@ const GROUP_NOW: Record<Group, Phrase> = {
 	background: P("removing the background"),
 	graphics: P("adding graphics"),
 	tidy: P("tidying the timeline"),
+	sync: P("lining up clips by their sound"),
 	none: P("editing"),
 };
 
@@ -308,6 +314,8 @@ function groupDone(g: Group, n: number, ops: Args[]): Phrase {
 			return one(k, P("Added graphics"), P("Added {n} graphic {n|layer|layers}", { n: k }));
 		case "tidy":
 			return P("Tidied the timeline");
+		case "sync":
+			return P("Lined up the clips by their sound");
 		default:
 			return P("Edited in {n} {n|step|steps}", { n: k });
 	}
@@ -361,7 +369,6 @@ const GENERATE_NOW: Record<string, Phrase> = {
 	lipsync: P("syncing the lips"),
 	revoice: P("re-voicing the clip"),
 	dub: P("dubbing into another language"),
-	face_swap: P("swapping the face"),
 	design: P("designing graphics"),
 };
 
@@ -538,8 +545,6 @@ export function wordsFor(tool: string, rawArgs: Args | null | undefined): CallWo
 			return does(P("re-voicing the clip"), { paid: true });
 		case "dub":
 			return does(P("dubbing into another language"), { paid: true });
-		case "face_swap":
-			return does(P("swapping the face"), { paid: true });
 		// ── out ──
 		case "export":
 		case "export_project":
@@ -639,7 +644,6 @@ const GENERATED: Record<string, [named: string, plain: string]> = {
 	lipsync: ["Lipsync «{name}»", "Lipsync"],
 	revoice: ["New voice «{name}»", "A new voice for the clip"],
 	dub: ["Dubbing", "Dubbing"],
-	face_swap: ["Face swap", "Face swap"],
 	design: ["Graphics «{name}»", "Graphics"],
 };
 
@@ -778,7 +782,6 @@ export function doneFor(tool: string, rawArgs: Args | null | undefined, answer: 
 		case "lipsync":
 		case "revoice":
 		case "dub":
-		case "face_swap":
 			return out(generated(tool, a));
 		case "export":
 		case "export_project":

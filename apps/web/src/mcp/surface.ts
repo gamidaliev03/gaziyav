@@ -32,20 +32,18 @@ export type EditOp = (typeof EDIT_OPS)[number];
 /** An op's own tool: `set` is set_element, the rest keep their names. */
 export const opTool = (op: string) => (op === "set" ? "set_element" : op);
 
-const EDIT_DOC = `Change the open project: a list of steps run in order (each one ⌘Z; stops at the first error and says which steps were done). Times are timeline seconds; "$1" in a step = the id step 1 made, "$prev" = the step before's, and a step with as:"s18" is "$s18" later. The main track has no gaps: a clip placed or moved there stands after the one before; a free place is a track above (track:"new").
+const EDIT_DOC = `Change the open project: steps run in order (each one ⌘Z; stops at the first error and says which were done). Times are timeline seconds; "$1" = the id step 1 made, "$prev" = the step before's, a step with as:"s18" is "$s18" later. The main track has no gaps (a clip there stands after the one before); a free place is track:"new". Every key and value: editing_guide {topic:"tools"}.
 Steps ({op, …}):
-- place {item, at?, on?, text?, duration?, fields?} anything from find_content (item "music:…", "text:…", "motion:…", "transition:…", "filter:…", "effect:…", "sticker:…", "template:…", "local:/path", "image:…", "stock:…") or media {media, at, duration?, sourceFrom?, track?:"main"}; a plain title: {text, at}
-- captions {style?, language?} word-timed captions from the speech (on this Mac)
-- split {time, ids?} · trim {id, start?, end?, closeGap?, exact?} · move {id, start?, track? "new"|id} · delete {ids, closeGap?} · duplicate {ids} · reorder {id, index}
-- cut_out {ranges:[{from,to}]} every track, gaps closed · remove_pauses {id} silences and fillers (captions and titles follow; music is not cut)
-- set {id|ids, params} keys from get_project {id}: volume dB, pan, fadeIn, fadeOut, duckUnderVoice, fx.denoise|fx.voice|fx.compressor… true, fx.voice.bands "voice"|"podcast"; transform.positionX/Y (px from the centre, +Y down), transform.scaleX/Y (1 = fitted to the frame), transform.rotate, opacity, blendMode; content, color, fontSize (frame-height units: 3 small, 5 title, 8 big, 12 max), fontFamily; anim.in/out fade|pop|rise|drop|slam (text), anim.inDuration; mask "ellipse"|"rectangle"|"heart"|"split"|"none", mask.feather
+- place {item, at?, on?, text?, duration?, fields?} (an item from find_content) or {media, at, duration?, sourceFrom?, track?:"main"}; a plain title {text, at}
+- captions {style?, language?} word-timed, from the speech (on this Mac)
+- split {time, ids?} · trim {id, start?, end?, closeGap?, exact?} · move {id, start?, track?} · delete {ids, closeGap?} · duplicate {ids} · reorder {id, index}
+- cut_out {ranges:[{from,to}]} every track · remove_pauses {id} silences and fillers
+- set {id|ids, params} the keys get_project {id} lists (volume dB, fades, duckUnderVoice, fx.*, transform.*, opacity, blendMode, content, color, fontSize 3–12, anim.*, mask, shadow.*)
 - keyframes {id, key, points:[{time,value}], interpolation?} · camera {id, move push_in|pull_out|pan_left|pan_right|tilt_up|tilt_down|ken_burns|shake|punch_in, amount?, from?, to?}
 - speed {id, rate?, keepPitch?, opticalFlow?} · freeze_frame {id, at?} · reverse {id}
-- set_effect {id, effect, params?, remove?} · auto_color {id} · beat_markers {id} · split_scenes {id} · make_vertical {ids?, aspect?} · track {id, kind? face|object, effect? blur|pixelate} · follow {id, clip}
-- ai_effect {id, kind} free, on this Mac: remove_background, blur_background, color_background, enhance, denoise, upscale_2x, retouch, deflicker, enhance_voice, separate_voice, voice_changer {params:{voice}}, color_match {params:{ref: the clip id whose colours to take}}
-- stabilize {id, level? recommended|mincrop|most, off?} · sync_waveform {ids?} clips lined up by their sound · add_generator {name, start?} solids, gradients, backgrounds, particles, light leaks, REC/VHS
-- more of the inspector by set_effect / set: chroma key = add_effect {id, type:"kadr.effect.chromaKey", params:{keyColor:"#00ff00", tolerance 0–1, softness 0–1, spill 0–1}} (set_effect changes it later); a text's shadow = set {params:{"shadow.enabled":true, "shadow.color", "shadow.blur", "shadow.offsetX", "shadow.offsetY"}}; colour and sound sliders and any other key = the keys get_project {id} lists
-- split_parts {id, solo?} a song's four parts (vocals, drums, bass, other) as muted tracks under it, in sync; solo "drums"|…|"mix"
+- set_effect {id, effect, params?, remove?} · add_effect {id, type, params} (chroma key, colour) · auto_color {id} · beat_markers {id} · split_scenes {id} · make_vertical {ids?, aspect?} · track {id, kind?, effect?} · follow {id, clip}
+- ai_effect {id, kind, params?} free, on this Mac: remove_background, blur_background, color_background, quality, retouch, deflicker, enhance_voice, separate_voice, voice_changer, color_match
+- stabilize {id, level?, off?} · sync_waveform {ids?} · add_generator {name, start?} · split_parts {id, solo?} a song's four parts as muted tracks
 - action {name, ids?} create-compound, dismiss-compound, group-selected, mirror-selected, reset-transform, toggle-source-audio, split-left, split-right, extract-in-out, lift-in-out`;
 
 const FIND_KINDS = ["transition", "effect", "filter", "text", "caption", "motion", "template", "sticker", "music", "sound", "voice", "local", "youtube", "image", "stock", "facts"] as const;
@@ -54,7 +52,7 @@ const FIND_KINDS_SHOWN = STICKERS ? FIND_KINDS : FIND_KINDS.filter((k) => k !== 
 /** The steps the edit tool offers in this edition (add_graphic is the sticker packs' step). */
 const EDIT_OPS_SHOWN = STICKERS ? EDIT_OPS : EDIT_OPS.filter((op) => op !== "add_graphic");
 
-const GENERATE_KINDS = ["image", "video", "voice", "lipsync", "revoice", "dub", "face_swap", "design"] as const;
+const GENERATE_KINDS = ["image", "video", "voice", "lipsync", "revoice", "dub", "design"] as const;
 
 export const SURFACE = [
 	{
@@ -83,7 +81,7 @@ export const SURFACE = [
 	},
 	{
 		name: "find_content",
-		description: noStickers(`Find anything to use, by kind and words. Library: transition, effect, filter (colour looks), text (title designs), caption (caption styles), motion (animated templates: lower thirds, CTAs, counters…), template (multi-layer packs), sticker, music, sound (whoosh, pop, riser…), voice (ready voices). Sources: local (the user's files on this Mac), stock (free stock video for B-roll), youtube, image (free web pictures), facts (Wikipedia, for true facts on screen). Each hit is an item id for place.`),
+		description: noStickers(`Find anything to use, by kind and words. Library: transition, effect, filter (colour looks), text (title designs), caption (caption styles), motion (animated templates: lower thirds, CTAs, counters…), template (multi-layer packs), sticker, music, sound (whoosh, pop, riser…), voice (the voices of the speech model in use). Sources: local (the user's files on this Mac), stock (free stock video for B-roll), youtube, image (free web pictures), facts (Wikipedia, for true facts on screen). Each hit is an item id for place.`),
 		parameters: obj({ kind: E(FIND_KINDS_SHOWN, "What to look for"), query: S("English words, e.g. 'whip', 'warm film', 'lower third', 'upbeat pop', 'whoosh'; empty = the first ones") }, ["kind"]),
 		annotations: { title: "Find content", readOnlyHint: true },
 		examples: [{ kind: "music", query: "upbeat pop" }, { kind: "stock", query: "city night" }, { kind: "local", query: "interview" }],
@@ -104,7 +102,7 @@ export const SURFACE = [
 	{
 		name: "edit",
 		description: `${noStickers(EDIT_DOC)}
-Targets: an id, or words: "selected" (what the user selected), "playhead" for a time, "music", "voice", "captions" (all of them), "title" / "title at 0:05", "text at 5", "clip 2" / "second clip" / "last clip", "clip at 0:12". Numbers may be relative: "+=3", "-=3", "*=1.2", "+=20%" (set). Colour of a clip: add_effect {id, type:"studio.color", params:{exposure, contrast, saturation, temperature…}} (get_project {id} after shows its keys).`,
+Targets: an id or words — "selected", "playhead", "music", "voice", "captions", "title at 0:05", "clip 2", "last clip", "clip at 0:12"; set numbers may be relative: "+=3", "*=1.2", "+=20%".`,
 		parameters: obj(
 			{
 				ops: {
@@ -130,8 +128,8 @@ Targets: an id, or words: "selected" (what the user selected), "playhead" for a 
 	{
 		name: "generate",
 		description:
-			"Make with AI. Everything here is paid on the user's fal.ai / kie.ai / ArgoLink key (a voice too: cents, by characters) — it runs while the provider's balance covers it (or within a budget the user named for this video) and says what it charged; a repeat of the same paid call within 30 min returns that result, nothing charged (again:true = a new take). quote:true = the price only. kind: image {prompt, refs?|cast? (edits/follows those pictures)} · video {prompt, mode? text|image (from = first frame)|frames (from + end)|reference (refs/cast, several)|motion (from photo + clip)|edit (clip)|avatar (from photo + sound: a timeline audio clip id = only its trimmed piece is sent and billed, or a Media sound + soundFrom/soundTo)|extend (clip, the scene goes on), duration?, aspect?, quality?, seed?, negative?, audio?} — a video's answer ends with next: from:'<media id>@last' to start the next shot from (from:'<clip id>@last' = a timeline clip's last frame) · model:'cheapest' picks the cheapest model that takes the inputs and says which · voice {text, speaker? (an id from find_content {kind:'voice', query:'<language>'}: the picker's voices for the speech model, by language) or cast, language? (vi, de… or a name: sent to the model; asked alone it picks that language's own voice), start?} — an unknown voice is an error with the nearest real ones; no text = the voice list for that language; the answer says the model, voice and language used · lipsync {id, sound:'timeline'} (the song or voice under the clip drives the lips) | {id, sound:'<audio media or timeline clip id>', soundFrom?, soundTo?} | {id, text, speaker?}; model = a lipsync model id or 'cheapest' (default: the one in Settings); one clip a call, the result keeps the clip's place and length · revoice {id, text} · dub {id, language, lipsync?} · face_swap {id, face|photo+consent} · design {prompt}. price_plan {kind:'video'} lists which model takes which inputs. Results go to Media and (place:false = only Media) the timeline at start. items:[{…one shot's arguments}, … up to 8] starts every shot at once (the other arguments are shared): one answer within 45 s with what finished and what still runs (the same call again collects the rest, nothing runs twice).",
-		parameters: obj({ kind: E(GENERATE_KINDS, "What to make"), prompt: S("What to make (image, video, design)"), text: S("Words (voice, lipsync, revoice)"), id: S("Clip id (lipsync, revoice, dub, face_swap)"), model: S("Model id from price_plan, or 'cheapest' (the cheapest model that takes these inputs)"), mode: S("video: text | image | frames | reference | motion | edit | avatar | extend"), duration: N("Seconds (video)"), aspect: S("9:16 | 16:9 | 1:1…"), quality: S("480p | 720p | 1080p (video)"), from: S("Media picture id(s): the start frame / the photo; '<clip id>@last' = that clip's last frame"), end: S("Media picture id: the last frame (frames)"), refs: { type: "array", items: { type: "string" }, description: "Media picture ids: references" }, cast: { type: "array", items: { type: "string" }, description: "Cast names (project cast): their pictures / voice" }, clip: S("Media or timeline clip id (motion, edit, extend)"), sound: S("avatar / lipsync: 'timeline' (the sound under the clip), a timeline audio clip id (its trimmed piece) or a Media sound id"), soundFrom: N("Seconds into a Media sound (its piece only)"), soundTo: N("Seconds into a Media sound"), again: B("A new take of a call already made (otherwise a repeat within 30 min returns that result, free)"), seed: N("Seed (the same look again)"), negative: S("What to avoid"), audio: B("Video with its own sound"), language: S("dub / voice: en, es, de, fr, ru, vi… (voice: the language spoken, sent to the model)"), lipsync: B("dub: also move the lips"), speaker: S("voice: a voice id from find_content {kind:'voice', query:'<language>'} (unknown = an error with the nearest)"), style: S("voice: excited, calm, whisper…"), face: S("face_swap: hero | diva | rebel | noir | elf | viking | idol | sage | android"), photo: S("face_swap: Media photo id of a real person"), consent: B("face_swap: that person agreed (ask the user)"), start: N("Timeline seconds"), place: B("Put it on the timeline (default true)"), quote: B("Only the price, nothing is spent"), items: { type: "array", maxItems: 8, items: { type: "object" }, description: "Several shots at once: [{prompt, from?, start?, …}, …] (each one a generate of its own)" } }, ["kind"]),
+			"Make with AI on the ONE service chosen for the job in Settings → Services (WaveSpeed, kie.ai or the user's own rented card; leave model out; a model of another service is refused). Paid while the balance (or this video's budget) covers it; the answer says what it charged; the same paid call within 30 min returns that result free (again:true = a new take); quote:true = the price only. kind: image {prompt, refs?|cast?} · video {prompt, mode? text|image|frames|reference|motion|edit|avatar|extend + that mode's inputs, duration?, aspect?, quality?} (its answer ends with next: from:'<media id>@last' for the next shot) · voice {text, speaker?|cast, model?, language?} (nothing is ever cloned) · lipsync {id, sound:'timeline'|<audio id>} or {id, text, speaker?} (one clip a call, keeps its place and length) · revoice {id, text} · dub {id, language, lipsync?} · design {prompt}. Results land in Media and on the timeline at start (place:false = Media only). items:[… up to 8 shots] starts them at once; the same call again collects the rest. Every kind's inputs, voices, the own card and the money rules: editing_guide {topic:'ai'}.",
+		parameters: obj({ kind: E(GENERATE_KINDS, "What to make"), prompt: S("What to make"), name: S("Its name in Media, in the user's language (2–5 words)"), text: S("Words (voice, lipsync, revoice)"), id: S("Clip id (lipsync, revoice, dub)"), model: S("Model id from price_plan, or 'cheapest'"), options: { type: "object", description: "A WaveSpeed model's own settings (price_plan {kind, mode, model})" }, mode: S("video: text | image | frames | reference | motion | edit | avatar | extend"), duration: N("Seconds (video)"), aspect: S("9:16 | 16:9 | 1:1…"), quality: S("480p | 720p | 1080p (video)"), from: S("Media picture id(s): start frame / photo; '<clip id>@last'"), end: S("Media picture id: the last frame"), refs: { type: "array", items: { type: "string" }, description: "Media picture ids: references" }, cast: { type: "array", items: { type: "string" }, description: "Cast names: their pictures / voice" }, clip: S("Media or timeline clip id (motion, edit, extend)"), sound: S("avatar / lipsync: 'timeline', a timeline audio clip id or a Media sound id"), soundFrom: N("Seconds into a Media sound"), soundTo: N("Seconds into a Media sound"), again: B("A new take"), seed: N("Seed"), negative: S("What to avoid"), audio: B("Video with its own sound"), language: S("dub / voice: en, ru, de…"), lipsync: B("dub: also move the lips"), speaker: S("voice: an id from find_content {kind:'voice'}"), style: S("voice: excited, calm, whisper…"), start: N("Timeline seconds"), place: B("On the timeline too (default true)"), quote: B("Only the price"), service: S("'own' = the user's own card with model:'own/…'"), items: { type: "array", maxItems: 8, items: { type: "object" }, description: "Several shots: [{prompt, from?, start?, …}, …]" } }, ["kind"]),
 		annotations: { title: "Generate", openWorldHint: true },
 	},
 	{
@@ -141,11 +139,13 @@ Targets: an id, or words: "selected" (what the user selected), "playhead" for a 
 		parameters: obj({
 			items: {
 				type: "array",
-				items: obj({ kind: E(["image", "video", "voice", "lipsync", "face_swap"], "What"), model: S("Model id or 'cheapest'"), mode: S("video: text | image (from a picture) | frames | reference | motion | avatar"), duration: N("Seconds (video, lipsync, face_swap)"), quality: S("video: 480p | 720p | 1080p"), aspect: S("9:16 | 16:9 | 1:1"), count: N("How many, default 1"), chars: N("voice: characters of text"), audio: B("video: with sound"), refs: N("Reference pictures with it (cast photos, a style)") }, ["kind"]),
+				items: obj({ kind: E(["image", "video", "voice", "lipsync"], "What"), model: S("Model id or 'cheapest'"), mode: S("video: text | image (from a picture) | frames | reference | motion | avatar"), duration: N("Seconds (video, lipsync)"), quality: S("video: 480p | 720p | 1080p"), aspect: S("9:16 | 16:9 | 1:1"), count: N("How many, default 1"), chars: N("voice: characters of text"), audio: B("video: with sound"), refs: N("Reference pictures with it (cast photos, a style)") }, ["kind"]),
 				description: "Planned generations",
 			},
 			budget: N("This video's budget in US dollars (the user's words)"),
-			kind: E(["image", "video", "voice", "lipsync", "face_swap"], "No items: list the models of this kind"),
+			kind: E(["image", "video", "voice", "lipsync"], "No items: list the models of this kind"),
+			query: S("With kind image / video: only the models whose name or id has these words (a mode lists hundreds)"),
+			model: S("With kind image / video and no items: this model's own inputs and settings"),
 			mode: S("With kind video: only the models that take this mode (text | image | frames | reference | motion | avatar | extend)"),
 		}),
 		annotations: { title: "Price a plan", readOnlyHint: true },
@@ -154,20 +154,20 @@ Targets: an id, or words: "selected" (what the user selected), "playhead" for a 
 	{
 		name: "export",
 		description: "Render the open project to a file and say where it is. platform sets size, quality and loudness; or set quality, resolution (short side px), fps, format. from/to = only that range; cover = seconds on the timeline (or a Media picture id): that frame goes before the video as the file's first 0.1 s (the picture platforms show).",
-		parameters: obj({ platform: S("tiktok | reels | shorts | youtube | feed | vk | telegram"), quality: S("low | medium | high | very_high"), resolution: N("720 | 1080 | 1440 | 2160"), fps: N("24 | 25 | 30 | 50 | 60"), format: S("mp4 | mov | webm"), from: N("Seconds"), to: N("Seconds"), loudness: B("Bring the sound to −14 LUFS (on with a platform)"), cover: S("Seconds of the timeline or a Media picture id"), name: S("File name without extension"), folder: S("Absolute folder (default ~/Movies/Gaziyav)") }),
+		parameters: obj({ platform: S("tiktok | reels | shorts | youtube | feed | vk | telegram"), platforms: { type: "array", items: { type: "string" }, description: "With optimize: several (+ dzen, rutube)" }, optimize: B("Each platform its own post and file, texts and cover beside it (editing_guide export)"), quality: S("low | medium | high | very_high"), resolution: N("720 | 1080 | 1440 | 2160"), fps: N("24 | 25 | 30 | 50 | 60"), format: S("mp4 | mov | webm"), from: N("Seconds"), to: N("Seconds"), loudness: B("Bring the sound to −14 LUFS (on with a platform)"), cover: S("Seconds of the timeline or a Media picture id"), name: S("File name without extension"), folder: S("Absolute folder (default ~/Movies/Gaziyav)") }),
 		annotations: { title: "Export", openWorldHint: false },
 	},
 	{
 		name: "post",
 		description:
 			"Publish the open project through Share → Post to the user's connected accounts (YouTube Shorts, Instagram Reels, TikTok). Without confirm it checks everything and says exactly what would go out (nothing is posted): show that to the user once; after their yes send it again with confirm:true: it renders, posts and returns each link. check:true = the state of recent posts.",
-		parameters: obj({ platforms: { type: "array", items: E(["youtube", "instagram", "tiktok"], "Platform"), description: "Default: every connected account" }, title: S("Title (YouTube)"), description: S("Description / caption"), hashtags: S("Hashtags, e.g. '#travel #sunset'"), privacy: E(["public", "unlisted", "private"], "Default public"), at: S("Schedule: ISO time (default now)"), cover: S("Seconds of the timeline or a Media picture id: the first frames"), vertical: B("Post a 9:16 copy of a non-vertical project"), confirm: B("The user said yes: post now"), check: B("Only report recent posts") }),
+		parameters: obj({ platforms: { type: "array", items: E(["youtube", "instagram", "tiktok"], "Platform"), description: "Default: every connected account" }, optimize: B("Each platform its own texts, cover, AI label and file; no text args (editing_guide post)"), title: S("Title (YouTube)"), description: S("Description / caption"), hashtags: S("Hashtags, e.g. '#travel #sunset'"), privacy: E(["public", "unlisted", "private"], "Default public"), at: S("ISO time (default now) or 'best' (the account's own best hour)"), cover: S("Seconds of the timeline or a Media picture id: the first frames"), vertical: B("Post a 9:16 copy of a non-vertical project"), confirm: B("The user said yes: post now"), check: B("Only report recent posts") }),
 		annotations: { title: "Post", openWorldHint: true, destructiveHint: true },
 	},
 	{
 		name: "memory",
-		description: "What Gaziyav remembers about this user across projects (you got it on connect): read | cast {name, images:[Media picture ids], description?, voice?} keeps a character for every project (generate {cast:[name]} uses its pictures) | voice {name, speaker} names a ready voice. remove:true forgets one. The brand kit, platform, preset and budget are the taste profile: taste_profile {set}.",
-		parameters: obj({ action: E(["read", "cast", "voice"], "What to do"), name: S("Character / voice name"), images: { type: "array", items: { type: "string" }, description: "Media picture ids (cast)" }, description: S("Who the character is, how they look (cast)"), voice: S("cast: a ready voice id"), speaker: S("voice: a ready voice id"), remove: B("Forget it") }),
+		description: "What Gaziyav remembers about this user across projects (you got it on connect): read | cast {name, images:[Media picture ids], description?, voice?} keeps a character for every project (generate {cast:[name]} uses its pictures) | voice {name, speaker} names a voice (an id from find_content {kind:'voice'}; it speaks on the models of its own platform). remove:true forgets one. The brand kit, platform, preset and budget are the taste profile: taste_profile {set}.",
+		parameters: obj({ action: E(["read", "cast", "voice"], "What to do"), name: S("Character / voice name"), images: { type: "array", items: { type: "string" }, description: "Media picture ids (cast)" }, description: S("Who the character is, how they look (cast)"), voice: S("cast: a voice id from find_content {kind:'voice'}"), speaker: S("voice: a voice id from find_content {kind:'voice'}"), remove: B("Forget it") }),
 		annotations: { title: "Memory" },
 	},
 	{
@@ -210,7 +210,7 @@ export const LEGACY_PROJECT: Record<string, string> = {
 export const UNLISTED = new Set([
 	...Object.keys(LEGACY_PROJECT),
 	"export_project", "export_media", "get_element", "list_effects", "list_transitions", "find_sound", "find_graphic", "local_files", "import_file",
-	"youtube", "web_image", "web_search", "ai_models", "ai_generate", "generate_voice", "lipsync", "revoice", "dub", "face_swap", "ai_template",
+	"youtube", "web_image", "web_search", "ai_models", "ai_generate", "generate_voice", "lipsync", "revoice", "dub", "ai_template",
 	"project_settings", "transcript", "listen", "cut_point", "hear_music", "camera", "playhead", ...EDIT_OPS.map(opTool),
 ]);
 
@@ -224,7 +224,6 @@ export const GENERATE_TOOL: Record<(typeof GENERATE_KINDS)[number], string> = {
 	lipsync: "lipsync",
 	revoice: "revoice",
 	dub: "dub",
-	face_swap: "face_swap",
 	design: "ai_template",
 };
 

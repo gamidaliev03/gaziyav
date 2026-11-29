@@ -2,7 +2,7 @@
 // - Small models (a download up to 1 GB: speech recognition first, then Enhance voice, Separate, Voice changer,
 //   CleanUp, Retouch) come by themselves once the first project has been opened — a couple of minutes after it, so the
 //   first project opens and plays as fast as ever; on every later launch a couple of minutes after the start.
-// - Large models (voice, lipsync, face swap, pictures, music) only when Settings → Services → «Download large models in the
+// - Large models (voice, lipsync, pictures, music) only when Settings → Services → «Download large models in the
 //   background» is on (off by default); otherwise they download on first use, inside the feature's own progress.
 // - One model at a time, at a capped speed (3 MB/s), and never beside the user's own work: while an export, any AI
 //   tool or a download the user asked for runs, the download stands still (the connection is let go, the bytes stay on
@@ -38,7 +38,7 @@ const BUSY_TTL_MS = 15_000;
 
 /** The small models in the order they help most: captions first, then Claude's hearing (sounds_like, listen). */
 const SMALL_ORDER: ModelId[] = ["whisper", "hear", "denoise", "separate", "voicechange", "cleanup", "retouch"];
-const LARGE_ORDER: ModelId[] = ["voice", "lipsync", "faceswap"];
+const LARGE_ORDER: ModelId[] = ["voice", "lipsync"];
 
 export type BackgroundState = "off" | "waiting-project" | "scheduled" | "downloading" | "paused" | "done";
 

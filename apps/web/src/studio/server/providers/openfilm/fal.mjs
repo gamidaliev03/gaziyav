@@ -11,7 +11,7 @@ import { RATIO_SIZE, billedBy, call, clamp, dataUri, download, extOf, landing, l
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').RunContext} RunContext */
 
-const NAME = 'fal.ai';
+const NAME = 'The AI service';
 /** the models it makes each kind of media with, the default first (each model's page on fal.ai/models) */
 const MODELS = {
   image: [{ id: 'fal-ai/flux-2-pro', name: 'FLUX.2 [pro]' }, { id: 'fal-ai/flux-2-max', name: 'FLUX.2 [max]' }],

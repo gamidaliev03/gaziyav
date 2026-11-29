@@ -1,0 +1,66 @@
+// Russian for the 27.11 list, area «displays» (a second display: src/displays). One file per area so the areas never
+// edit the same table. Exact strings: English → Russian. (Editing, Timeline, Color, Sound, AI, Node canvas, Normal,
+// Auto, None, Off, Change, AI image, AI video, Voice-over, Lipsync, Translator have their lines in the older tables.)
+export const RU_1127_DISPLAYS: Record<string, string> = {
+	// ── the modes (src/displays/modes.ts) ──
+	"Monitor": "Монитор",
+	"The player and the inspector there, the timeline and Media here": "Плеер и инспектор — там, таймлайн и медиа — здесь",
+	"The whole timeline there, the player and Media here": "Весь таймлайн — там, плеер и медиа — здесь",
+	"The project's clean picture there, full screen": "Чистая картинка проекта — там, на весь экран",
+	"The picture in its colour standard and the scopes there, the grading here": "Картинка в цветах экрана и скопы — там, цветокоррекция — здесь",
+	"The mixer there": "Микшер — там",
+	"The AI tools open there": "Инструменты ИИ открываются там",
+	"The canvas lives there: drag results onto the timeline here": "Канвас живёт там: результаты перетаскиваются на таймлайн здесь",
+	"Nothing of the editor there": "Там ничего от редактора",
+	// ── why a mode was picked by itself (the line on connect) ──
+	"As you chose for this screen": "Как вы выбрали для этого экрана",
+	"A screen turned upright: the vertical picture, full height": "Экран повёрнут: вертикальная картинка во всю высоту",
+	"A TV: the project's clean picture": "Телевизор: чистая картинка проекта",
+	"An HDR reference screen: the clean picture in its own colours": "HDR-экран: чистая картинка в его цветах",
+	"A bigger screen: the player there, a bigger timeline here": "Экран больше: плеер — там, таймлайн здесь крупнее",
+	"A second screen: the project's clean picture": "Второй экран: чистая картинка проекта",
+	"Mirrored: both screens show the same": "Повтор экрана: оба показывают одно и то же",
+	"This mode is on another screen already": "Этот режим уже на другом экране",
+	// ── colours on that screen ──
+	"sRGB — as the main screen": "sRGB — как основной экран",
+	"Rec.709 — gamma 2.4": "Rec.709 — гамма 2,4",
+	"P3-D65 — gamma 2.6": "P3-D65 — гамма 2,6",
+	"HDR PQ — 1000 nits": "HDR PQ — 1000 нит",
+	"HDR HLG — 1000 nits": "HDR HLG — 1000 нит",
+	"HDR screen": "HDR-экран",
+	"Colors on this screen": "Цвета на этом экране",
+	"Calibration LUT…": "Калибровочный LUT…",
+	"Another calibration LUT…": "Другой калибровочный LUT…",
+	"Remove the LUT": "Убрать LUT",
+	// ── over the picture ──
+	"Over the picture": "Поверх картинки",
+	"Safe areas": "Безопасные зоны",
+	"TV safe areas": "Зоны для ТВ",
+	"False color": "Ложный цвет",
+	"Zebras": "Зебра",
+	"Timecode": "Таймкод",
+	"Scopes beside the picture": "Скопы рядом с картинкой",
+	// ── the header's button, the window, the quiet lines ──
+	"Second screen": "Второй экран",
+	"Second screens": "Вторые экраны",
+	"Show on this screen again": "Снова показывать на этом экране",
+	"No second screen is connected": "Второй экран не подключён",
+	"A wide project on an upright screen: fitted to its width": "Горизонтальный проект на повёрнутом экране: по ширине",
+	"The picture could not be shown on this screen": "Картинку не удалось показать на этом экране",
+	"The mixer is closed": "Микшер закрыт",
+	"Open the mixer": "Открыть микшер",
+	"AI tools open on this screen": "Инструменты ИИ открываются на этом экране",
+	"Opening the canvas…": "Открываю канвас…",
+	// ── ⌘K (actions/definitions.ts) ──
+	"Second screen: Editing (the player and the inspector there)": "Второй экран: Монтаж (плеер и инспектор там)",
+	"Second screen: Timeline (the whole timeline there)": "Второй экран: Таймлайн (весь таймлайн там)",
+	"Second screen: Monitor (the clean picture there)": "Второй экран: Монитор (чистая картинка там)",
+	"Second screen: Color (the picture and the scopes there)": "Второй экран: Цвет (картинка и скопы там)",
+	"Second screen: Sound (the mixer there)": "Второй экран: Звук (микшер там)",
+	"Second screen: AI (the AI tools there)": "Второй экран: ИИ (инструменты ИИ там)",
+	"Second screen: Node canvas (the canvas there)": "Второй экран: Канвас (канвас там)",
+	"Second screen: Normal (nothing of the editor there)": "Второй экран: Обычный (ничего от редактора)",
+	"Second screen settings": "Настройки второго экрана",
+};
+
+export const RU_1127_DISPLAYS_PATTERNS: Array<[RegExp, string]> = [];

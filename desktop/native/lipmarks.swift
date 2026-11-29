@@ -2,7 +2,7 @@
 // VideoToolbox. Prints {"w":W,"h":H,"frames":[{"outer","inner","contour","nose","crest":[[x,y]…],"hands":[[x,y,w,h]…],
 // "handpts":[[[x,y]…]…],"box":[x,y,w,h],"yaw","roll","pitch","conf"} | null, …]} in pixels, top-left origin, display orientation.
 // Head pose is in radians (nil → 0); handpts are the confident joints of each hand, for a hand-shaped mask.
-// "leye"/"reye" are the eye outlines (face swap aligns the face by them). `--nohands` skips the hand check (faster);
+// "leye"/"reye" are the eye outlines (Retouch aligns the face by them). `--nohands` skips the hand check (faster);
 // a picture (png/jpg/heic…) gives one frame.
 import AVFoundation
 import CoreText

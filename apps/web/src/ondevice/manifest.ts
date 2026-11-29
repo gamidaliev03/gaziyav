@@ -5,11 +5,11 @@
 // The names of the models stay here and in About → Licenses; the UI only says what a feature does.
 import path from "node:path";
 import { modelDirs } from "@/platform/paths";
-import { BEATS_LOCK, FACESWAP_LOCK, LIPSYNC_LOCK, SEPARATE_LOCK, SEPARATE_MLX_LOCK, VOICE_LOCK, VOICECHANGE_LOCK } from "./locks";
+import { BEATS_LOCK, ONNX_LOCK, LIPSYNC_LOCK, SEPARATE_LOCK, SEPARATE_MLX_LOCK, VOICE_LOCK, VOICECHANGE_LOCK } from "./locks";
 import { windowsSpec } from "./manifest-win";
 import { IS_WINDOWS } from "@/platform/os";
 
-export type ModelId = "whisper" | "lipsync" | "voice" | "faceswap" | "cleanup" | "denoise" | "separate" | "voicechange" | "retouch" | "hear" | "separate-mlx" | "separate-beats";
+export type ModelId = "whisper" | "lipsync" | "voice" | "cleanup" | "denoise" | "separate" | "voicechange" | "retouch" | "hear" | "separate-mlx" | "separate-beats";
 
 export interface ModelFile {
 	url: string;
@@ -53,7 +53,7 @@ export interface ModelSpec {
 	/** Lowest macOS major version (the pinned wheels need macOS 14 for torch and MLX). */
 	minMacOS?: number;
 	/** Memory the feature needs to run (bytes). */
-	/** Memory the model wants (bytes): 16e9 marks the heavy ones (voice, lipsync, face swap, pictures, music), which a Mac under 16 GB is not offered at all. */
+	/** Memory the model wants (bytes): 16e9 marks the heavy ones (voice, lipsync, pictures, music), which a Mac under 16 GB is not offered at all. */
 	minMemory?: number;
 	/** Windows: needs an NVIDIA graphics card (CUDA) with at least this much memory (bytes). */
 	nvidia?: { minVram: number };
@@ -91,7 +91,7 @@ export const PC_REV = "main";
 const pcFile = (file: string, dest: string, size: number, sha256: string, alt: ModelFile): ModelFile => ({ ...hfFile(PC_REPO, PC_REV, file, dest, size, sha256), alt });
 /**
  * Our copy of `original` (the same bytes at `<folder>/<dest>` of PC_REPO), the original as the fallback. One copy per
- * original file: Retouch shares Face swap's. A file that already is ours (the UNet) stays as it is.
+ * original file. A file that already is ours (the UNet) stays as it is.
  */
 const mirrored = new Map<ModelFile, ModelFile>();
 function mirror(folder: string, original: ModelFile): ModelFile {
@@ -162,10 +162,9 @@ const SAM2_REV = "814a066640debee5a91e70aa401fb8e17e030503";
 const LAMA_REV = "c3c0c9e468934d62e79c329e35d82dd09ff8c444";
 const samFile = (file: string, size: number, sha256: string): ModelFile => hfFile(SAM2_REPO, SAM2_REV, `onnx/${file}`, `sam2/onnx/${file}`, size, sha256);
 
-/** Face swap models as FaceFusion publishes them (ONNX), pinned to a commit of each model repo. */
+/** Retouch's models as FaceFusion publishes them (ONNX), pinned to a commit of the model repo. */
 const FACEFUSION_300 = "728b9659bd9691bf32cbf7f61af478d94b7ba81e";
-const FACEFUSION_330 = "6271ab1c4619ceb2e534d65e0ec973f22a9aec38";
-/** The face restorer and parser of Face swap, also Retouch's (the same files: Retouch uses Face swap's when it is here). */
+/** Retouch's face restorer and face parser. */
 const GFPGAN_FILE = hfFile("facefusion/models-3.0.0", FACEFUSION_300, "gfpgan_1.4.onnx", "gfpgan_1.4.onnx", 340_299_087, "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385");
 const BISENET_FILE = hfFile("facefusion/models-3.0.0", FACEFUSION_300, "bisenet_resnet_34.onnx", "bisenet_resnet_34.onnx", 93_632_546, "4a0b8c958a3c938913bd06a8365dbb3c8761afba6ecbf0d14b3b1f77eb230c96");
 
@@ -295,24 +294,6 @@ const MAC_ORIGINALS: ModelSpec[] = [
 		diskBytes: 3_200_000_000,
 	},
 	{
-		id: "faceswap",
-		title: "Face swap",
-		purpose: "A new face on the person in a clip, made on this Mac",
-		appleSiliconOnly: true,
-		minMacOS: 14,
-		minMemory: 16e9,
-		root: modelDirs.faceswap,
-		files: [
-			hfFile("facefusion/models-3.3.0", FACEFUSION_330, "hyperswap_1b_256.onnx", "hyperswap_1b_256.onnx", 402_742_682, "5124031789c42f71b9558fb71954ef7aedb6da7ed9fac79293e23c61a792a73e"),
-			hfFile("facefusion/models-3.0.0", FACEFUSION_300, "arcface_w600k_r50.onnx", "arcface_w600k_r50.onnx", 174_388_474, "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1"),
-			GFPGAN_FILE,
-			BISENET_FILE,
-		],
-		python: { env: "env", lock: FACESWAP_LOCK, bytes: 70_000_000 },
-		credit: "HyperSwap 1b (FaceFusion, ResearchRAIL), ArcFace w600k face recognition (InsightFace, non-commercial research license), GFPGAN 1.4 (Tencent ARC, Apache-2.0), BiSeNet face parser (MIT), ONNX Runtime (Microsoft, MIT), OpenCV (Apache-2.0)",
-		diskBytes: 1_100_000_000,
-	},
-	{
 		id: "cleanup",
 		title: "CleanUp",
 		purpose: "Removes an object, a person or a caption from a photo or a clip and fills in the background, on this Mac",
@@ -327,8 +308,8 @@ const MAC_ORIGINALS: ModelSpec[] = [
 			samFile("prompt_encoder_mask_decoder.onnx_data", 20_958_208, "e9874d900dd4134ed60eab1e97910327c2419e0b2954485d8fd6e7f1a1470f47"),
 			hfFile("Carve/LaMa-ONNX", LAMA_REV, "lama_fp32.onnx", "lama/lama_fp32.onnx", 208_044_816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"),
 		],
-		// The same small environment as Face swap (ONNX Runtime, OpenCV, NumPy).
-		python: { env: "env", lock: FACESWAP_LOCK, bytes: 70_000_000 },
+		// The same small environment as Retouch (ONNX Runtime, OpenCV, NumPy).
+		python: { env: "env", lock: ONNX_LOCK, bytes: 70_000_000 },
 		credit: "SAM 2.1 Hiera tiny (Meta, Apache-2.0; ONNX by onnx-community), LaMa big-lama (Samsung AI, Apache-2.0; ONNX by Carve), ONNX Runtime (Microsoft, MIT), OpenCV (Apache-2.0)",
 		diskBytes: 450_000_000,
 	},
@@ -401,14 +382,14 @@ const MAC_ORIGINALS: ModelSpec[] = [
 	{
 		id: "retouch",
 		title: "Retouch",
-		purpose: "Sharper eyes and smoother skin on the person's own face, on this Mac (nothing to download when Face swap is here)",
+		purpose: "Sharper eyes and smoother skin on the person's own face, on this Mac",
 		appleSiliconOnly: true,
 		minMacOS: 14,
 		minMemory: 8e9,
 		root: modelDirs.retouch,
 		files: [GFPGAN_FILE, BISENET_FILE],
-		// The same small environment as Face swap (ONNX Runtime, OpenCV, NumPy).
-		python: { env: "env", lock: FACESWAP_LOCK, bytes: 70_000_000 },
+		// The same small environment as CleanUp (ONNX Runtime, OpenCV, NumPy).
+		python: { env: "env", lock: ONNX_LOCK, bytes: 70_000_000 },
 		credit: "GFPGAN 1.4 (Tencent ARC, Apache-2.0; ONNX by FaceFusion), BiSeNet face parser (MIT), ONNX Runtime (Microsoft, MIT), OpenCV (Apache-2.0)",
 		diskBytes: 510_000_000,
 	},
@@ -426,17 +407,18 @@ const MAC_ORIGINALS: ModelSpec[] = [
 ];
 
 /**
- * Gaziyav keeps only the light models on this Mac; lipsync, voice and face swap (5.6 + 3.2 + 1.1 GB) run on fal.ai
+ * Gaziyav keeps only the light models on this Mac; lipsync and voice (5.6 + 3.2 GB) run on the paid services
  * (src/fal) — their specs stay above for reference only (docs/GAZIYAV.md).
  */
-export const CLOUD_INSTEAD: ReadonlySet<ModelId> = new Set<ModelId>(["lipsync", "voice", "faceswap"]);
+export const CLOUD_INSTEAD: ReadonlySet<ModelId> = new Set<ModelId>(["lipsync", "voice"]);
 
 /** Not in our copy on Hugging Face (added after it was made): downloaded from the original, pinned and sha256-checked. */
 export const NOT_MIRRORED: ReadonlySet<ModelId> = new Set<ModelId>(["hear"]);
 
-// Retouch's two files are Face swap's (one copy in the repository, under faceswap/): with Face swap gone from this
-// list they must still come from there, not from a retouch/ folder that was never uploaded.
-const mirrorFolder = (id: ModelId) => (id === "retouch" ? "faceswap" : id);
+// Retouch's two files sit in our copy on Hugging Face under the folder name they were uploaded with (a tool
+// that shared them was removed, WISHES 121): not in a retouch/ folder, which was never uploaded.
+export const RETOUCH_FOLDER = "faceswap";
+const mirrorFolder = (id: ModelId) => (id === "retouch" ? RETOUCH_FOLDER : id);
 const MAC_MODELS: ModelSpec[] = MAC_ORIGINALS.filter((spec) => !CLOUD_INSTEAD.has(spec.id)).map((spec) => (NOT_MIRRORED.has(spec.id) ? spec : { ...spec, files: spec.files.map((f) => mirror(mirrorFolder(spec.id), f)) }));
 
 /** The features of this system: Windows gets the CUDA / DirectML versions (manifest-win.ts). */
@@ -457,7 +439,7 @@ export function downloadBytes(spec: ModelSpec): number {
 /**
  * The two classes of the download policy (docs/AI-DOWNLOAD.md). Small (a download up to 1 GB: speech recognition,
  * Enhance voice, Separate, Voice changer, CleanUp, Retouch): comes by itself in the background once the first project
- * has been opened (background.ts). Large (lipsync, voice, pictures, music, face swap): downloads on first use, inside
+ * has been opened (background.ts). Large (lipsync, voice, pictures, music): downloads on first use, inside
  * the feature's own progress — or in the background too, when Settings → Services says so.
  */
 export const SMALL_LIMIT = 1_000_000_000;

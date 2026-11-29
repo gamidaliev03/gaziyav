@@ -13,6 +13,9 @@
    saffron gold #E8A33D as the one interactive colour, glacier teal #2BB3A6 as its rare partner. The logo is three
    mountains (gold, teal, snow). Light is the same system on paper. */
 :root {
+  /* the editor's width: the window less the Claude chat column (components/ui/chat-inset.ts sets --gz-chat-w);
+     a dialog or popover is sized by this, never by 100vw («--gz-room» is the look's room colour, not this) */
+  --gz-editor-w: calc(100vw - var(--gz-chat-w, 0px));
   --background: #ffffff;
   --foreground: #121214;
   --card: #ffffff;

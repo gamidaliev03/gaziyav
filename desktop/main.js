@@ -45,6 +45,8 @@ const exportIpc = require("./modules/export-ipc");
 const jobsJournal = require("./modules/jobs-journal");
 // The Claude chat column beside the editor (OpenFilm's chat and agent host, MIT): its own page and view, loaded lazily.
 const agentHost = require("./modules/agent-host");
+// A second display: what it is, its mode («Монтаж», «Монитор», «Цвет»…), the windows on it (modules/displays.js).
+const displays = require("./modules/displays");
 
 // Everything the app keeps lives in ~/Library/Application Support/Gaziyav: the browser profile (projects in
 // IndexedDB/OPFS of http://127.0.0.1:47831 — the port never changes), settings, working files and models.
@@ -218,7 +220,8 @@ function applyTheme() {
 	return theme;
 }
 function themeBackground() {
-	return nativeTheme.shouldUseDarkColors ? "#07090c" : "#ffffff";
+	// the glass room of each variant (themes/families.ts): no white flash before a light page paints
+	return nativeTheme.shouldUseDarkColors ? "#07090d" : "#e9edf6";
 }
 
 function savedBounds() {
@@ -334,6 +337,8 @@ async function startServer() {
 	});
 	vpn.attachServer?.(server);
 	require("./modules/provider-keys").attachServer(server, { fromApp, test: TEST });
+	// the own card (rented GPU): quit / sleep / wake hand-off and the power-save blocker while its jobs run (modules/own-gpu.js)
+	require("./modules/own-gpu").attachServer(server, { origin: ORIGIN, test: TEST, log: studioLog });
 	// One brain: the server's text jobs go to the chat's one-shot Claude call (modules/providers-ai-text.js)
 	try {
 		require("./modules/providers-ai-text").attachServer(server, {
@@ -567,6 +572,7 @@ function createWindow() {
 	const wc = win.webContents;
 	watchFreezes(win);
 	agentHost.attach(win); // the chat column follows this window (its project, its size)
+	displays.attach(win); // which display is the main one follows this window (modules/displays.js)
 	let shown = false;
 	// Tests run hidden; STUDIO_TEST_SHOW=1 shows the window without focus (real frames for performance runs).
 	const showInTest = TEST && process.env.STUDIO_TEST_SHOW === "1";
@@ -702,10 +708,15 @@ function createWindow() {
 	wc.on("will-prevent-unload", (event) => event.preventDefault());
 
 	// in Safari/Chrome, which would carry a work link past the VPN into the Mac's own history. The owner's own edition
-	wc.setWindowOpenHandler(({ url }) => {
+	wc.setWindowOpenHandler((details) => {
+		// a second-display window of the editor's own page (about:blank, `gz-display:<key>`): placed by modules/displays.js
+		const own = displays.openHandler(details);
+		if (own) return own;
+		const { url } = details;
 		if (!isInternal(url) && /^https?:/.test(url)) openOutside(url);
 		return { action: "deny" };
 	});
+	wc.on("did-create-window", (child, details) => displays.adopt(child, details));
 	// Files dropped where the editor doesn't take them must never replace the editor with the file.
 	wc.on("will-navigate", (event, url) => {
 		if (isInternal(url)) return;
@@ -789,6 +800,9 @@ const CHAT_EDIT = new Set(["undo", "redo", "cut", "copy", "paste", "selectAll"])
 async function commandOrChat(name, event) {
 	const chat = CHAT_EDIT.has(name) ? agentHost.focusedChat() : null;
 	if (chat) return NATIVE_FALLBACK[name](chat);
+	// a text field on the second display has the keyboard: the edit command is the field's (modules/displays.js)
+	const field = CHAT_EDIT.has(name) ? await displays.editTarget() : null;
+	if (field) return NATIVE_FALLBACK[name](field);
 	return command(name, event);
 }
 
@@ -888,6 +902,9 @@ function buildMenu() {
 				{ type: "separator" },
 				// the Claude chat column at the right of the editor (modules/agent-host.js)
 				{ id: "chat", label: L("Claude Chat"), type: "checkbox", checked: agentHost.isOpen(), accelerator: "Control+Command+K", click: () => agentHost.toggle() },
+				{ type: "separator" },
+				// the second display's mode and its settings (modules/displays.js)
+				displays.menuItem(),
 			],
 		},
 		{
@@ -1111,6 +1128,12 @@ ipcMain.on("studio:theme", (event, value) => {
 	buildMenu();
 });
 
+// The window's look for the Claude chat column: its variant, accent and tint as the column's own colours
+// (modules/agent-host.js checks every name and value before the column's page sees them).
+ipcMain.on("studio:chat-look", (event, look) => {
+	if (fromApp(event)) agentHost.lookChanged(look);
+});
+
 ipcMain.on("studio:context", (event, context) => {
 	if (fromApp(event)) setMenuContext(String(context));
 });
@@ -1138,6 +1161,8 @@ ipcMain.on("studio:reveal", (event, file) => {
 	if (!fromApp(event) || typeof file !== "string" || !path.isAbsolute(file) || !fs.existsSync(file)) return;
 	// Finder would open the hidden decrypted volume and remember it in «Recent Folders», readable after the lock.
 	if (insideSpace(file)) return;
+	// a test reads where it would have gone (no Finder window over the owner's screen)
+	if (TEST) return void (testState.revealed ??= []).push(file);
 	shell.showItemInFolder(file);
 });
 
@@ -1929,6 +1954,12 @@ app.whenReady().then(async () => {
 		});
 	} catch (error) {
 		studioLog(`[chat] not started: ${error?.message ?? error}`);
+	}
+	// a second display: detected now and on every connect / disconnect / change (modules/displays.js)
+	try {
+		displays.register({ getMain: () => mainWindow, test: TEST, log: studioLog, language: menuCode, rebuildMenu: buildMenu, origin: ORIGIN });
+	} catch (error) {
+		studioLog(`[displays] not started: ${error?.message ?? error}`);
 	}
 	// the user's media used where they are, handed to the window as files when a project opens (modules/originals.js)
 	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData")] });

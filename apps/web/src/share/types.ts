@@ -1,6 +1,7 @@
 // What the server tells the Post sheet, and the site accounts as the Mac app's Share window sees them.
 import type { Platform } from "./caption";
 import type { LateAccount, TikTokChoice } from "./late";
+import type { PostExtra } from "./smm/types";
 
 /** queued: waits for the Share window now; manual: the window waits for the person to finish on the site. */
 export type PostState = "queued" | "scheduled" | "uploading" | "manual" | "done" | "failed" | "cancelled";
@@ -37,6 +38,8 @@ export interface Post {
 	accountId?: string;
 	accountName?: string;
 	tiktok?: TikTokChoice;
+	/** «Оптимизировать (Claude)»: the AI label, the cover, YouTube's category and languages sent with it. */
+	extra?: PostExtra;
 	createdAt: number;
 	finishedAt?: number;
 }

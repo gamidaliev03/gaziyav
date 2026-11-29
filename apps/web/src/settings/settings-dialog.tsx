@@ -5,7 +5,6 @@
 // Cancel drops them; the cache bins act at once. CapCut's cloud rows (sync, spaces, downloads) are not here, and its
 // Performance → «Rendering cache» neither: Draft → Cache size is the one place every cache is cleared from. The
 // Shortcuts window is its own (⌘/ and the keyboard button), as in CapCut.
-import { HelpCircleIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Delete02Icon, FolderOpenIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,7 +12,7 @@ import type { ReactNode } from "react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { create } from "zustand";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -27,6 +26,10 @@ import { LanguageList } from "@/i18n/language-choice";
 import { cn } from "@/utils/ui";
 import { type SettingsSection, useSettingsStore } from "./settings-store";
 import { AiSection } from "./ai-section";
+import { Group, Help, SettingRow } from "./parts";
+import { ProjectDefaultsSync } from "./project-defaults";
+import { OndeviceSlot } from "./ondevice-slot";
+import { ClaudeSection } from "@/mcp/claude-section";
 import { ShareSettings } from "@/share/components/share-settings";
 import { LibraryRow } from "@/ondevice/components/ondevice-dialogs";
 import { THIS_COMPUTER } from "@/utils/platform";
@@ -42,6 +45,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 	{ id: "performance", label: "Performance" },
 	{ id: "general", label: "General" },
 	{ id: "appearance", label: "Themes" },
+	// «Сервисы» (WISHES 101, 27.11): two lists, the API keys and the defaults (id "ai": every old link lands here)
 	{ id: "ai", label: "Services" },
 	{ id: "share", label: "Share" },
 	...(FAMILY_SETTINGS ? [{ id: "calls" as const, label: "Calls" }] : []),
@@ -72,9 +76,16 @@ export function SettingsDialog() {
 	const section = useSettingsStore((s) => s.section);
 	const { setOpen, setSection } = useSettingsStore.getState();
 	const { setTheme } = useTheme();
-	// On-device models, API keys and Claude are groups of one AI section now; old links to them land there.
-	const aliased: SettingsSection = section === "ondevice" || section === "claude" || section === "pointagent" || section === "services" ? "ai" : section;
+	// Old links: the models on this Mac are in Performance, Claude in General, the keys and defaults in Services.
+	const aliased: SettingsSection = section === "ondevice" ? "performance" : section === "claude" || section === "pointagent" ? "general" : section === "services" ? "ai" : section;
 	const current = SECTIONS.some((s) => s.id === aliased) ? aliased : "projects";
+	// …and the group they named is scrolled into view
+	useEffect(() => {
+		if (!open || (section !== "ondevice" && section !== "claude" && section !== "pointagent")) return;
+		const id = section === "ondevice" ? "ondevice" : "claude";
+		const timer = window.setTimeout(() => document.querySelector(`[data-settings-group="${id}"]`)?.scrollIntoView({ block: "start" }), 120);
+		return () => window.clearTimeout(timer);
+	}, [open, section]);
 
 	// Outside the Mac app (no menu bar) ⌘, opens Settings from the keyboard.
 	useEffect(() => {
@@ -105,14 +116,18 @@ export function SettingsDialog() {
 	};
 
 	return (
+		<>
+		{/* the open project's own defaults, told to the server (Project settings → Services) */}
+		<ProjectDefaultsSync />
 		<Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
 			<DialogContent
 				data-settings
-				className="flex h-[min(44rem,90vh)] w-[min(42rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0"
+				className="flex h-[min(44rem,90vh)] w-[min(42rem,calc(var(--gz-editor-w,100vw)-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0"
 			>
-				<DialogTitle className="px-5 pt-4 pb-3 text-[15px]">{t("Settings")}</DialogTitle>
+				<DialogHeader className="shrink-0 gap-3">
+				<DialogTitle>{t("Settings")}</DialogTitle>
 				<DialogDescription className="sr-only">Draft, editing, performance, general preferences and on-device AI</DialogDescription>
-				<nav className="bg-foreground/[0.05] mx-5 flex shrink-0 gap-0.5 rounded-lg p-0.5" aria-label={t("Settings")} data-settings-tabs>
+				<nav className="bg-foreground/[0.05] flex shrink-0 gap-0.5 rounded-lg p-0.5" aria-label={t("Settings")} data-settings-tabs>
 					{SECTIONS.map((s) => (
 						<button
 							key={s.id}
@@ -129,7 +144,8 @@ export function SettingsDialog() {
 						</button>
 					))}
 				</nav>
-				<div className="scrollbar-thin mt-3 min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5 sm:px-7" data-settings-body>
+				</DialogHeader>
+				<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" data-settings-body>
 					{current === "projects" && <DraftSection />}
 					{current === "edit" && <EditSection />}
 					{current === "performance" && <PerformanceSection />}
@@ -138,56 +154,18 @@ export function SettingsDialog() {
 					{current === "ai" && <AiSection />}
 					{current === "share" && <ShareSettings />}
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
-				</div>
-				<div className="flex shrink-0 gap-3 border-t px-5 py-3" data-settings-footer>
+				</DialogBody>
+				<DialogFooter className="shrink-0 flex-nowrap" data-settings-footer>
 					<Button variant="outline" className="flex-1" onClick={close} data-settings-cancel>
 						{t("Cancel")}
 					</Button>
 					<Button className="flex-1" onClick={save} data-settings-save>
 						{t("Save")}
 					</Button>
-				</div>
+				</DialogFooter>
 			</DialogContent>
 		</Dialog>
-	);
-}
-
-/** CapCut's (?) beside a setting: what it does, on hover. */
-function Help({ children }: { children: string }) {
-	return (
-		<span className="text-muted-foreground inline-flex cursor-help" role="img" title={children} aria-label={children} data-settings-help>
-			<HugeiconsIcon icon={HelpCircleIcon} className="size-3.5" />
-		</span>
-	);
-}
-
-/** One CapCut settings row: the name on the left, the control (and CapCut's grey line under it) on the right. */
-function SettingRow({ label, children, note, help }: { label: string; children: ReactNode; note?: ReactNode; help?: string }) {
-	const t = useT();
-	return (
-		// 13rem: CapCut's longest label («Step forward or back many», RU «Большой шаг вперёд или назад») on one line.
-		<div className="grid grid-cols-[13rem_1fr] items-start gap-4 py-2.5" data-setting-row={label}>
-			<span className="text-muted-foreground flex items-center gap-1 pt-1.5 text-sm">
-				{t(label)}
-				{help && <Help>{t(help)}</Help>}
-			</span>
-			<div className="flex min-w-0 flex-col gap-1.5">
-				{children}
-				{note && <p className="text-muted-foreground text-xs leading-snug">{note}</p>}
-			</div>
-		</div>
-	);
-}
-
-/** A headed group of rows on its own card (S3: an object on the sheet), the way General and AI draw theirs: a tab never
- */
-function Group({ title, id, children }: { title: string; id: string; children: ReactNode }) {
-	const t = useT();
-	return (
-		<section className="flex flex-col gap-2.5" data-settings-group={id}>
-			<h3 className="text-[13px] font-semibold">{t(title)}</h3>
-			<div className="bg-foreground/[0.04] flex flex-col rounded-lg px-3 py-1">{children}</div>
-		</section>
+		</>
 	);
 }
 
@@ -330,6 +308,11 @@ function GeneralSection() {
 					<FAMILY_SETTINGS.WorkshopThemeRow />
 				</section>
 			)}
+			{true && (
+				<section className="flex flex-col gap-2.5" data-settings-group="claude">
+					<ClaudeSection />
+				</section>
+			)}
 			<section className="flex flex-col gap-3">
 				<h3 className="text-[0.95rem] font-medium">{t("About")}</h3>
 				<div className="bg-foreground/[0.03] ring-foreground/[0.06] flex items-center gap-4 rounded-xl p-4 ring-1">
@@ -379,9 +362,8 @@ function Credits() {
 						Built on OpenCut (MIT license, © OpenCut contributors). Fonts: Golos Text and Unbounded and the caption fonts (SIL Open Font
 						License). Transitions: GL Transitions (MIT). Emoji: Fluent Emoji (MIT, Microsoft). Speech recognition: whisper.cpp (MIT). Media
 						tools: FFmpeg (LGPL), yt-dlp (Unlicense). AI layers rendered with Remotion. On-device lipsync: MuseTalk (MIT). On-device voices:
-						Qwen3-TTS (Apache 2.0). Face swap: HyperSwap
-						(FaceFusion, ResearchRAIL) with ArcFace face recognition (InsightFace, non-commercial research license), GFPGAN 1.4 (Apache
-						2.0) and the BiSeNet face parser (MIT). ML runtimes: MLX (MIT), PyTorch (BSD), ONNX Runtime (MIT).
+						Qwen3-TTS (Apache 2.0). Retouch: GFPGAN 1.4
+						(Apache 2.0) and the BiSeNet face parser (MIT). ML runtimes: MLX (MIT), PyTorch (BSD), ONNX Runtime (MIT).
 						Settings → Services, its voices and the extra music and sounds: from OpenFilm (MIT license, © OpenFilm contributors; its
 						sounds and music CC0 1.0).
 					</p>
@@ -650,6 +632,10 @@ function PerformanceSection() {
 					</CheckRow>
 				</SettingRow>
 			</Group>
+			{/* the models that run on this Mac (captions, pauses, cleanup, voice fixes): their list, sizes and downloads */}
+			<section className="flex flex-col gap-2.5" data-settings-group="ondevice">
+				<OndeviceSlot />
+			</section>
 		</div>
 	);
 }

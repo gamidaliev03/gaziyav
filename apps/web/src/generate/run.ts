@@ -1,9 +1,11 @@
-// AI → Generate: runs one generator job on the app's server (fal.ai behind it), shows it in
-// the job center with progress and Cancel, then keeps the result under its form. It goes into Media only when the
-// user takes it (+, a drag onto the timeline or a double-click) — the takes nobody wanted never clutter Media.
+// AI → Generate: runs one generator job on the app's server (the picked voice model behind it), shows it in
+// the job center with progress and Cancel, then keeps the result under its form. A paid take goes into Media at once
+// (the list under the form lives in memory only); it reaches the timeline only by the user's own act — the card's
+// «Add to timeline», its drag or double-click, or the toast's button. Nothing is ever placed by this runner.
 import { toast } from "sonner";
+import { useCallback, useRef } from "react";
 import { create } from "zustand";
-import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
+import { persist } from "zustand/middleware";
 import { takeOnce } from "@/media/source-result";
 import type { MediaAsset } from "@/media/types";
 import { EditorCore } from "@/core";
@@ -32,18 +34,61 @@ export interface GenResult {
 	name: string;
 	/** The project it was made in (each project lists its own takes). */
 	projectId?: string;
+	/** What made it, for the card's quiet line (model, voice, price). */
+	meta?: string[];
+	/** What was asked: «Another take» asks it again. */
+	body?: Record<string, unknown>;
 }
 
 export const useGenerateStore = create<GenerateState>(() => ({ running: {}, results: [] }));
 
 export const resultUrl = (r: GenResult) => `/api/studio/file/${r.id}`;
 
-const useDrafts = create<{ values: Record<string, unknown> }>(() => ({ values: {} }));
+const useDrafts = create<{ values: Record<string, unknown> }>()(
+	persist(() => ({ values: {} as Record<string, unknown> }), { name: "gaziyav.tool-drafts", partialize: (s) => ({ values: s.values }) }),
+);
 
-/** Like useState for the generator forms, but kept while the AI tab is closed (a typed prompt was lost on a tab switch). */
-export function useDraft<T>(key: string, initial: T): [T, (value: T) => void] {
+/** The open project's id: every tool's draft is the project's own (the checker, 28.11: the Voice-over text of one
+ * project showed up in its copy, and typing there emptied the original's). */
+const projectOf = (): string => {
+	try {
+		return EditorCore.getInstance().project.getActiveOrNull()?.metadata.id ?? "";
+	} catch {
+		return "";
+	}
+};
+
+/** A duplicated project starts with its source's tool drafts and the Lipsync tool's clip drafts (keyed by its own id). */
+export function copyToolDrafts(from: string, to: string) {
+	const values = useDrafts.getState().values;
+	const copied: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(values)) if (k.startsWith(`${from}:`)) copied[`${to}:${k.slice(from.length + 1)}`] = v;
+	useDrafts.setState({ values: { ...values, ...copied } });
+}
+if (typeof window !== "undefined") {
+	window.addEventListener("gz:project-duplicated", (e) => {
+		const d = (e as CustomEvent<{ from: string; to: string }>).detail;
+		if (d?.from && d.to) copyToolDrafts(d.from, d.to);
+	});
+}
+
+/** Like useState for the generator forms, but kept while the AI tab is closed (a typed prompt was lost on a tab switch)
+ * and SHARED by the tool's two places — the left panel and its own window draw the same form from the same values
+ * (WISHES 125). The setter takes a value or an updater, like useState's. */
+export function useDraft<T>(name: string, initial: T): [T, (value: T | ((current: T) => T)) => void] {
+	const key = `${projectOf()}:${name}`;
 	const value = useDrafts((s) => (key in s.values ? (s.values[key] as T) : initial));
-	return [value, (next: T) => useDrafts.setState((s) => ({ values: { ...s.values, [key]: next } }))];
+	const first = useRef(initial);
+	const set = useCallback(
+		(next: T | ((current: T) => T)) =>
+			useDrafts.setState((s) => {
+				const cur = (key in s.values ? s.values[key] : first.current) as T;
+				const v = typeof next === "function" ? (next as (c: T) => T)(cur) : next;
+				return Object.is(v, cur) ? s : { values: { ...s.values, [key]: v } };
+			}),
+		[key],
+	);
+	return [value, set];
 }
 
 /** A result into the open project's Media (once). */
@@ -77,8 +122,8 @@ async function post(path: string, body: unknown): Promise<JobState> {
 	return data as JobState;
 }
 
-/** Generates and keeps the result under its form; with `place` (Gaziyav AI) it also goes onto the timeline at the
- * playhead. Resolves with true when it was made (and placed). */
+/** Generates, keeps the result under its form and puts it into Media (never onto the timeline: `toMedia` hears of the
+ * asset, e.g. to offer «Add to timeline»). Resolves with true when it was made. */
 /** About how long a take takes on an M1-class Mac (the bar's pace while the generator tells nothing). */
 const TYPICAL_SECONDS: Record<GeneratorKind, number> = { voice: 12 };
 
@@ -90,11 +135,12 @@ export async function generate(
 	kind: GeneratorKind,
 	body: Record<string, unknown>,
 	options?: {
-		place?: boolean;
 		queue?: boolean;
 		toMedia?: (asset: MediaAsset) => void;
 		/** Why it wasn't made, for a caller that shows its own words (Claude's tools: «The voice wasn't made: …»). */
 		onFail?: (reason: string) => void;
+		/** What made it, kept on the result's card (model, voice, price). */
+		meta?: string[];
 	},
 ): Promise<boolean> {
 	if (options?.queue) {
@@ -148,12 +194,12 @@ export async function generate(
 		}
 		if (done.status !== "done") throw new Error(done.error || "The generator stopped");
 		const out = done.result as { fileId: string; name: string };
-		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId: editor.project.getActiveOrNull()?.metadata.id };
+		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId: editor.project.getActiveOrNull()?.metadata.id, meta: options?.meta, body };
 		useGenerateStore.setState((s) => ({ results: [result, ...s.results].slice(0, 30) }));
 		jobCenter.finish(center, "Ready");
 		if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
-			if (options?.place) insertSourceRange({ editor, asset: await takeResult(result) });
-			else if (options?.toMedia) options.toMedia(await takeResult(result));
+			const asset = await takeResult(result).catch(() => null);
+			if (asset) options?.toMedia?.(asset);
 		}
 		return true;
 	} catch (error) {

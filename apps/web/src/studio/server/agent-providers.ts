@@ -21,10 +21,10 @@ export interface ProviderInfo {
 /** fal.ai: OpenRouter's models through fal's OpenAI-compatible endpoint, on the one fal key (Settings → Services (fal.ai)). */
 const FAL: ProviderInfo = {
 	id: "fal",
-	name: "fal.ai",
+	name: "The AI service",
 	base: "https://fal.run/openrouter/router/openai/v1",
 	keyUrl: "https://fal.ai/dashboard/keys",
-	keyHost: "fal.ai → API Keys",
+	keyHost: "The AI service → API Keys",
 	prefer: [/^google\/gemini-2\.5-flash$/],
 };
 

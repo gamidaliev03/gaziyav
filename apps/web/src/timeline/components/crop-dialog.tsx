@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
 import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
@@ -18,11 +18,11 @@ import {
 	MAX_CROP_ROTATION,
 	normalizeCrop,
 	readCrop,
-	withCrop,
 	type CropRect,
 } from "@/timeline/crop";
 import type { ElementRef, TimelineElement } from "@/timeline/types";
 import { TICKS_PER_SECOND } from "@/wasm";
+import { cropPatch, cropShownAt } from "@/complete/crop-edit";
 import { cn } from "@/utils/ui";
 
 const FULL: CropRect = { x: 0, y: 0, width: 1, height: 1 };
@@ -76,8 +76,9 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 		() => (element?.mediaId ? (editor.media.getAssets().find((a) => a.id === element.mediaId) ?? null) : null),
 		[editor, element],
 	);
+	// the crop shown at the playhead (its keyframes where it has them: complete/crop-edit.ts)
 	const [crop, setCrop] = useState<CropRect>(() => {
-		const saved = element ? readCrop(element.params) : null;
+		const saved = element ? cropShownAt(element, editor.playback.getCurrentTime()) : null;
 		return saved ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : FULL;
 	});
 	const [rotation, setRotation] = useState(() => (element ? (readCrop(element.params)?.rotation ?? 0) : 0));
@@ -172,7 +173,8 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 
 	const confirm = () => {
 		editor.timeline.updateElements({
-			updates: [{ trackId: target.trackId, elementId: target.elementId, patch: { params: withCrop(element.params, { ...crop, rotation }) } }],
+			// a keyframed crop gets a keyframe at the playhead, a plain one its new value (complete/crop-edit.ts)
+			updates: [{ trackId: target.trackId, elementId: target.elementId, patch: cropPatch(element, { ...crop, rotation }, editor.playback.getCurrentTime()) }],
 		});
 		onClose();
 	};
@@ -199,7 +201,7 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 				<DialogTitle>Crop</DialogTitle>
 				<DialogDescription>Drag the frame or its handles; Confirm crops the clip.</DialogDescription>
 			</DialogHeader>
-			<div className="px-6">
+			<DialogBody className="gap-0">
 				<div ref={setBoxEl} className="relative h-[52vh] max-h-[460px] min-h-[220px] w-full overflow-hidden rounded-md bg-black select-none">
 					<div
 						className="absolute overflow-hidden"
@@ -288,7 +290,7 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 						{rotation}°
 					</span>
 				</div>
-			</div>
+			</DialogBody>
 			<DialogFooter>
 				<Button
 					variant="text"

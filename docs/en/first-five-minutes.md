@@ -38,4 +38,4 @@ Press <kbd>⌘E</kbd>. The defaults suit the project (1080 × 1920, H.264, your 
 
 In the Mac app, open the chat at the right (**View → Claude Chat**, <kbd>⌃⌘K</kbd>), press **Connect** (you need Claude Code from [claude.com/download](https://claude.com/download), signed in) and write «remove the pauses and add bold captions». Claude edits this same project step by step, and <kbd>⌘Z</kbd> undoes each step. See [Claude inside Gaziyav](manual/claude.md).
 
-Optional, on your own fal.ai key, for cents: to make a face say new words, select the clip and press <kbd>⌥L</kbd>. See [Lipsync](lipsync.md).
+Optional, for cents: to make a face say new words, select the clip and press <kbd>⌥L</kbd>; it runs on [your own rented card](manual/own-card.md) or on a paid model. See [Lipsync](lipsync.md).

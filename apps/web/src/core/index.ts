@@ -55,8 +55,9 @@ export class EditorCore {
 			const tracks = activeScene.tracks;
 			const prunedTracks = {
 				...tracks,
-				overlay: tracks.overlay.filter((track) => track.elements.length > 0),
-				audio: tracks.audio.filter((track) => track.elements.length > 0),
+				// (a track added by hand stays while empty: complete/track-actions.ts addTrackBeside)
+				overlay: tracks.overlay.filter((track) => track.elements.length > 0 || track.pinned === true),
+				audio: tracks.audio.filter((track) => track.elements.length > 0 || track.pinned === true),
 			};
 			if (
 				prunedTracks.overlay.length !== tracks.overlay.length ||

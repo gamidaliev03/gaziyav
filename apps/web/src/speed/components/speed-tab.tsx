@@ -13,7 +13,9 @@ import { buildConstantRetime } from "@/retime";
 import { DEFAULT_RETIME_RATE, MAX_RETIME_RATE, clampRetimeRate, canMaintainPitch } from "@/retime/rate";
 import type { AudioElement, RetimeConfig, VideoElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { constantRetimeFrom, isSpeedChange, MIN_SPEED, parseSpeedInput, rateToDisplay, SPEED_STEP } from "../speed-input";
+import { commitConstantSpeed, committedRetimeOf } from "../commit";
+import { formatSpeedPercent, parseSpeedPercent, speedPercent } from "../percent";
+import { constantRetimeFrom, isSpeedChange, MIN_SPEED } from "../speed-input";
 
 function buildRetime({ rate, maintainPitch }: { rate: number; maintainPitch: boolean }) {
 	if (rate === DEFAULT_RETIME_RATE && !maintainPitch) return undefined;
@@ -33,28 +35,21 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 	const maintainPitch = element.retime?.maintainPitch ?? false;
 	const pendingRateRef = useRef(rate);
 	// The clip as saved, not as the inspector shows it: while typing or dragging, the inspector shows the live preview.
-	const committedRetime = (): RetimeConfig | undefined => {
-		const [found] = editor.timeline.getElementsWithTracks({ elements: [{ trackId, elementId: element.id }] });
-		const committed = found?.element;
-		return committed && (committed.type === "video" || committed.type === "audio") ? committed.retime : element.retime;
-	};
+	const committedRetime = (): RetimeConfig | undefined => committedRetimeOf(editor, { trackId, elementId: element.id }, element.retime);
 
+	// A typed speed is constant (no curve); optical flow and frame-rate settings stay (read from the saved clip: the
+	// previewed one has lost them). The same step the bar on the clip makes (speed/commit.ts): one value, two places.
 	const commitRetime = ({ rate: nextRate, maintainPitch: nextMaintainPitch }: { rate: number; maintainPitch: boolean }) => {
-		// A typed speed is constant (no curve); optical flow and frame-rate settings stay (read from the saved
-		// clip: the previewed one has lost them).
-		editor.timeline.updateElementRetime({
-			trackId,
-			elementId: element.id,
-			retime: constantRetimeFrom({ committed: committedRetime(), rate: nextRate, maintainPitch: nextMaintainPitch }),
-		});
+		commitConstantSpeed({ editor, trackId, elementId: element.id, rate: nextRate, maintainPitch: nextMaintainPitch, fallback: element.retime, force: true });
 	};
 
 	const speedDraft = usePropertyDraft({
-		displayValue: rateToDisplay({ rate }),
-		parse: (input) => parseSpeedInput({ input }),
-		// «1,5» is 1.5×; ↑/↓ change it by 0.01× (Shift 0.1×)
+		// the clip writes it («50 %», «200 %»); «2x» / «0.5×» typed still read as a multiplier
+		displayValue: String(speedPercent(rate)),
+		parse: (input) => parseSpeedPercent(input),
 		numeric: true,
-		nudge: { step: SPEED_STEP, format: (nextRate) => rateToDisplay({ rate: nextRate }) },
+		// ↑/↓ change it by 1 % (Shift 10 %)
+		nudge: { step: 1, format: (nextRate) => String(speedPercent(nextRate)) },
 		onPreview: (nextRate) => {
 			pendingRateRef.current = nextRate;
 			editor.timeline.previewElements({
@@ -81,7 +76,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 		<>
 			<InspectorRow rowId="speed.rate" label="Speed" isDefault={rate === DEFAULT_RETIME_RATE} onReset={() => commitRetime({ rate: DEFAULT_RETIME_RATE, maintainPitch })}>
 				<Split slider>
-					<div data-speed-slider className="min-w-0">
+					<div data-speed-slider data-speed-percent={speedPercent(shown)} className="min-w-0">
 						<InspectorSlider
 							label="Speed"
 							min={0}
@@ -89,6 +84,8 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 							step={0.5}
 							detents={ONE_X}
 							value={toSlider(shown)}
+							// the speed as the field and the bar on the clip write it («50 %»), not the slider's log position
+							valueText={formatSpeedPercent(shown)}
 							onChange={(value) => {
 								const next = clampRetimeRate({ rate: fromSlider(value) });
 								dragging.current = next;
@@ -109,14 +106,14 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 					</div>
 					<NumberField
 						value={speedDraft.displayValue}
-						suffix="×"
+						suffix="%"
 						suffixClassName="text-muted-foreground text-xs"
 						className="h-7 text-xs"
 						scrubRanges={[
-							{ from: MIN_SPEED, to: 1, pixelsPerUnit: 160 },
-							{ from: 1, to: 5, pixelsPerUnit: 48 },
+							{ from: MIN_SPEED * 100, to: 100, pixelsPerUnit: 1.6 },
+							{ from: 100, to: 500, pixelsPerUnit: 0.48 },
 						]}
-						scrubClamp={{ min: MIN_SPEED, max: MAX_RETIME_RATE }}
+						scrubClamp={{ min: MIN_SPEED * 100, max: MAX_RETIME_RATE * 100 }}
 						onFocus={() => {
 							pendingRateRef.current = rate;
 							speedDraft.onFocus();

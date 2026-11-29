@@ -14,8 +14,8 @@
 | `apply_plan` | build a whole edit (or a production script) | `{brief:"промо для товара, дорого"}` · `{recipe:"reel-talking-head", platform:"reels", seconds:30, beats:[{quote:1},{quote:3}], cta:"Follow"}` |
 | `edit` | every change, batched | `{ops:[{op:"split", time:3.2}, {op:"delete", ids:["clip 2"], closeGap:true}, {op:"set", id:"music", params:{volume:"-=3"}}]}` |
 | `motion_layer` | graphics, charts, kinetic type | `{kind:"Counter", props:{value:250, suffix:"K"}, start:4}` · `{code, component:"BarChart", props:{data:[…]}, start:6, duration:4}` |
-| `generate` | AI (priced, within budget) | `{kind:"image", prompt, cast:["Anna"], place:false}` · `{kind:"video", mode:"image", from:"<id>", duration:5, model:"cheapest"}` · `{…, from:"<clip id>@last"}` (the next shot) · `{kind:"voice", text, speaker:"ryan", start:12}` (paid by characters) · `{kind:"lipsync", id, sound:"timeline", model:"cheapest"}` (one clip a call) |
-| `price_plan` | before paid steps | `{budget:5, items:[{kind:"image", model:"cheapest", refs:2, count:6}]}` · `{kind:"video"}` (models) |
+| `generate` | AI (priced, within budget) | `{kind:"image", prompt, cast:["Anna"], place:false}` · `{kind:"video", mode:"image", from:"<id>", duration:5}` (the model chosen in Settings) · `{…, from:"<clip id>@last"}` (the next shot) · `{kind:"voice", text, speaker:"ryan", start:12}` (paid by characters) · `{kind:"lipsync", id, sound:"timeline"}` (one clip a call) |
+| `price_plan` | before paid steps | `{budget:5, items:[{kind:"image", refs:2, count:6}]}` · `{kind:"video"}` (models) |
 | `review` | the quality gate | `{platform:"reels"}` · `{fix:true}` · `{waive:["<check id>"]}` (the user's choice) |
 | `check_cuts` | every audio cut by ear | `{}` · `{fix:true}` |
 | `fix_sound` / `fit_music` | a sound problem / music to the cut's length | `{id, what:"noise"}` · `{id:"music", length:30}` |
@@ -36,3 +36,33 @@ Batch generation: `generate {items:[{kind:"video", mode:"image", from:"<pic>", p
 starts up to 8 shots at once and answers within 45 s with what finished (ids) and what still runs; the same call
 again collects the rest. Steps in `edit {ops}` / `place {items}`: `"$prev"` is the id the step before made;
 `{…, as:"s1"}` names one for a later `"$s1"`. Unknown arguments are refused with the valid ones: read them, don't guess.
+
+## `edit` steps: every key (the tool's own list is short)
+- place: any find_content item — `"music:…"`, `"text:…"`, `"motion:…"`, `"transition:…"`, `"filter:…"`, `"effect:…"`,
+  `"sticker:…"`, `"template:…"`, `"local:/path"`, `"image:…"`, `"stock:…"` — or `{media, at, duration?, sourceFrom?,
+  track?:"main"}`; a plain title `{text, at}`. move `track`: `"new"` or a track id.
+- cut_out: every track, the gaps closed. remove_pauses: silences and filler words; captions and titles follow, music
+  is not cut.
+- set `{id|ids, params}` — the keys `get_project {id}` lists: `volume` dB, `pan`, `fadeIn`, `fadeOut`, `duckUnderVoice`,
+  `fx.denoise` | `fx.voice` | `fx.compressor`… true, `fx.voice.bands` `"voice"` | `"podcast"`; `transform.positionX/Y`
+  (px from the centre, +Y down), `transform.scaleX/Y` (1 = fitted to the frame), `transform.rotate`, `opacity`,
+  `blendMode`; `content`, `color`, `fontSize` (frame-height units: 3 small, 5 title, 8 big, 12 max), `fontFamily`;
+  `anim.in/out` fade|pop|rise|drop|slam (text), `anim.inDuration`; `mask` `"ellipse"`|`"rectangle"`|`"heart"`|`"split"`|
+  `"none"`, `mask.feather`; a text's shadow: `"shadow.enabled":true`, `"shadow.color"`, `"shadow.blur"`,
+  `"shadow.offsetX"`, `"shadow.offsetY"`; colour and sound sliders and any other key: the ones `get_project {id}` lists.
+- camera moves: push_in, pull_out, pan_left, pan_right, tilt_up, tilt_down, ken_burns, shake, punch_in.
+- track `{id, kind? face|object, effect? blur|pixelate}`.
+- add_effect: chroma key `{id, type:"kadr.effect.chromaKey", params:{keyColor:"#00ff00", tolerance 0–1, softness 0–1,
+  spill 0–1}}` (set_effect changes it later); a clip's colour `{id, type:"studio.color", params:{exposure, contrast,
+  saturation, temperature…}}` (`get_project {id}` after shows its keys).
+- ai_effect `{id, kind}` (free, on this Mac): remove_background, blur_background, color_background, quality
+  `{params:{clean:"off|light|strong", detail:"off|on", size:"same|2|4"}}` (enhance, denoise, upscale_2x are its
+  presets), retouch, deflicker, enhance_voice, separate_voice, voice_changer `{params:{voice}}`, color_match
+  `{params:{ref: the clip id whose colours to take}}`.
+- stabilize `level` recommended|mincrop|most, `off`. sync_waveform: clips lined up by their sound. add_generator:
+  solids, gradients, backgrounds, particles, light leaks, REC/VHS. split_parts: a song's four parts (vocals, drums,
+  bass, other) as muted tracks under it, in sync; `solo` "drums"|…|"mix".
+- Targets: an id, or words — `"selected"`, `"playhead"` (a time), `"music"`, `"voice"`, `"captions"` (all of them),
+  `"title"` / `"title at 0:05"`, `"text at 5"`, `"clip 2"` / `"second clip"` / `"last clip"`, `"clip at 0:12"`.
+  Numbers may be relative in set: `"+=3"`, `"-=3"`, `"*=1.2"`, `"+=20%"`.
+- A library search that finds nothing says where the words do match (lower thirds are `text:lt-…`).

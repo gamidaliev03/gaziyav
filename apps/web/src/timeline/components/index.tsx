@@ -72,7 +72,6 @@ import {
 	TIMELINE_CONTENT_TOP_PADDING_PX,
 	TIMELINE_TRACK_GAP_PX,
 	TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX,
-	KEYFRAME_LANE_HEIGHT_PX,
 } from "./layout";
 import { useElementInteraction } from "@/timeline/hooks/element/use-element-interaction";
 import {
@@ -92,7 +91,6 @@ import { SELECTED_TRACK_ROW_CLASS } from "./theme";
 import {
 	computeTrackExpansionHeight,
 	getTrackExpandedRows,
-	getPropertyLabel,
 	type ExpandedRow,
 } from "./expanded-layout";
 import { TIMELINE_HORIZONTAL_WHEEL_STEP_PX } from "./interaction";
@@ -133,10 +131,14 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuSub,
 	DropdownMenuSubContent,
+	DropdownMenuSeparator,
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toggleTrackLock, useLockedTrackSelectionGuard } from "@/timeline/track-lock";
+// the header's Rename / Add / Delete / Solo (WISHES 150): its right-click menu, the main track's ⋯, the S button
+import { TrackMenuItems, TrackSoloButton } from "@/complete/track-menu";
+import { trackLabel } from "@/complete/track-actions";
 import { useEditor } from "@/editor/use-editor";
 import { useScrollBucket } from "@/timeline/hooks/use-scroll-position";
 import { useRenderWindow } from "@/timeline/hooks/use-render-window";
@@ -1094,7 +1096,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 		[selectedElements],
 	);
 	// "Main", "Video 2", "Audio": the headers showed only icons, so which row is which was a guess.
-	const trackLabels = useMemo(() => {
+	const defaultLabels = useMemo(() => {
 		const total = new Map<string, number>();
 		for (const track of tracks) {
 			if (track.id !== scene?.tracks.main.id) total.set(track.type, (total.get(track.type) ?? 0) + 1);
@@ -1108,6 +1110,8 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 			return (total.get(track.type) ?? 0) > 1 ? `${name} ${n}` : name;
 		});
 	}, [tracks, scene]);
+	// a name the person gave a track (its menu → Rename) is what the header says
+	const trackLabels = useMemo(() => tracks.map((track, i) => trackLabel(track) ?? defaultLabels[i]), [tracks, defaultLabels]);
 
 	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
 	const trackExpandedRowsMap = useMemo(
@@ -1156,11 +1160,15 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 											height: `${baseHeight + getTrackExpansionHeight(index)}px`,
 										}}
 									>
+										{/* right-click on a header: the track's menu (complete/track-menu.tsx) */}
+										<ContextMenu>
+										<ContextMenuTrigger asChild>
 										{/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- track header: a click selects the track's clips (⌘/⇧ adds them); ⌘A selects all from the keyboard */}
 										{/* biome-ignore lint/a11y/noStaticElementInteractions: a click on the header selects the track's clips; ⌘A does it from the keyboard */}
 										{/* biome-ignore lint/a11y/useKeyWithClickEvents: as above */}
 										<div
 											data-track-header={track.id}
+											data-track-name={trackLabel(track) ?? undefined}
 											className="flex shrink-0 cursor-default items-center gap-1 px-2"
 											style={{ height: `${baseHeight}px` }}
 											title={`${trackLabels[index]} — click to select its clips, ⌘-click to add them`}
@@ -1205,9 +1213,22 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 											) : (
 												<span className="size-5 shrink-0" />
 											)}
+											{/* S: the mixer's Solo, beside the sound (DaVinci's header) */}
+											{canTrackHaveAudio(track) ? <TrackSoloButton track={track} /> : <span className="size-5 shrink-0" />}
 											{/* CapCut: ⋯ only on the main track's header (overlay and sticker tracks end with the eye). */}
-											{track.id === scene?.tracks.main.id && <TrackOptionsMenu />}
+											{track.id === scene?.tracks.main.id && <TrackOptionsMenu track={track} shown={trackLabels[index]} />}
+											{/* a name the person gave: in the room left after the buttons (the columns stay where they are), whole on hover */}
+											{trackLabel(track) && (
+												<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]" data-track-label-text="">
+													{trackLabel(track)}
+												</span>
+											)}
 										</div>
+										</ContextMenuTrigger>
+										<ContextMenuContent className="w-56" data-track-menu-for={track.id}>
+											<TrackMenuItems kind="context" track={track} shown={trackLabels[index]} isMain={track.id === scene?.tracks.main.id} />
+										</ContextMenuContent>
+										</ContextMenu>
 										{expandedRows.length > 0 && (
 											<PropertyTree rows={expandedRows} />
 										)}
@@ -1524,8 +1545,8 @@ function TrackIcon({ track }: { track: TimelineTrack }) {
 	return <>{TRACK_ICONS[track.type]}</>;
 }
 
-/** CapCut ⋯ on the main track: Track height (Short / Default / Tall) and Audio waveform size (30 / 60 / 100 %). */
-function TrackOptionsMenu() {
+/** CapCut ⋯ on the main track: the track's own rows (its header menu's), Track height and Audio waveform size. */
+function TrackOptionsMenu({ track, shown }: { track: TimelineTrack; shown: string }) {
 	const trackHeight = useTimelineStore((s) => s.trackHeight);
 	const setTrackHeight = useTimelineStore((s) => s.setTrackHeight);
 	const waveformSize = useTimelineStore((s) => s.waveformSize);
@@ -1543,7 +1564,9 @@ function TrackOptionsMenu() {
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
 				</button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-48">
+			<DropdownMenuContent align="start" className="w-56">
+				<TrackMenuItems kind="dropdown" track={track} shown={shown} isMain />
+				<DropdownMenuSeparator />
 				<DropdownMenuSub>
 					<DropdownMenuSubTrigger>Track height</DropdownMenuSubTrigger>
 					<DropdownMenuSubContent>
@@ -1606,20 +1629,10 @@ function TrackHeaderButton({
 	);
 }
 
+/**
+ * Beside an open clip's keyframe lanes the header stays quiet: each lane names itself at its left edge
+ * (timeline/keyframes/lanes.tsx), so two open clips of one track with different parameters never show wrong names here.
+ */
 function PropertyTree({ rows }: { rows: ExpandedRow[] }) {
-	return (
-		<div className="flex flex-col overflow-hidden">
-			{rows.map((row) => (
-				<div
-					key={row.propertyPath}
-					className={cn("flex shrink-0 items-center px-3 bg-muted/50")}
-					style={{ height: `${KEYFRAME_LANE_HEIGHT_PX}px` }}
-				>
-					<span className="text-muted-foreground truncate text-xs leading-none">
-						{getPropertyLabel(row.propertyPath)}
-					</span>
-				</div>
-			))}
-		</div>
-	);
+	return <div aria-hidden className="bg-muted/40 flex-1" data-keyframe-lanes-header={rows.length} />;
 }

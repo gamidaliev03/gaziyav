@@ -133,7 +133,8 @@ PY
 )"
 [[ -z "$leaks" ]] || { hdiutil detach "$M" -quiet; rm -f "$DMG"; printf 'the DMG carries something personal (image removed):\n%s\n' "$leaks" >&2; exit 1; }
 # A friend's first launch: a copy with the download flag Safari leaves must only lack the notarization (macOS then
-# offers «Open Anyway» in Privacy & Security), never fail its signature («is damaged and can't be opened»).
+# offers «Open Anyway» in Privacy & Security), never fail its signature («is damaged and can't be opened»). Newer
+# syspolicy_check also reports «Adhoc Signed App» / «Only one signature found» for an ad-hoc signed app: expected here.
 # LOW_DISK=1: no room for a second copy of the app — the signature is checked inside the mounted image instead.
 if [[ -n "${LOW_DISK:-}" ]]; then
 	quarantined="$(codesign --verify --deep --strict "$M/$APPNAME.app" 2>&1 || true)"
@@ -141,7 +142,7 @@ else
 	Q="$(mktemp -d)"
 	ditto "$M/$APPNAME.app" "$Q/$APPNAME.app"
 	xattr -w -r com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$Q/$APPNAME.app"
-	quarantined="$(codesign --verify --deep --strict "$Q/$APPNAME.app" 2>&1 && syspolicy_check distribution "$Q/$APPNAME.app" 2>&1 | grep -E '^[A-Z]' | grep -v -E '^(App has failed|Notary Ticket Missing)' || true)"
+	quarantined="$(codesign --verify --deep --strict "$Q/$APPNAME.app" 2>&1 && syspolicy_check distribution "$Q/$APPNAME.app" 2>&1 | grep -E '^[A-Z]' | grep -v -E '^(App has failed|Notary Ticket Missing|Adhoc Signed App|Only one signature found)' || true)"
 	rm -rf "${Q:?}"
 fi
 [[ -z "$quarantined" ]] || { hdiutil detach "$M" -quiet; rm -f "$DMG"; printf 'a downloaded copy would not open with «Open Anyway» (image removed):\n%s\n' "$quarantined" >&2; exit 1; }

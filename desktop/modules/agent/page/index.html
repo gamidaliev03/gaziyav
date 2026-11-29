@@ -5,16 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gaziyav AI</title>
 <script>
-  /* Gaziyav's theme (its «Вид → Оформление» drives the system's colour scheme in every page of the app) before the first paint */
+  /* The editor's look before the first paint. Dark or light: the app's own setting drives the system's colour scheme in
+     every page of the app. The colours: the look the editor sent last (its accent, its tint), kept in this page's
+     storage; none kept — brand/theme.css draws the default Minimal. The editor then sends the look live
+     (bridge.ts → window.__gzChatLook). Only the chat's own token names with a plain colour value are ever written. */
   (function () {
+    var root = document.documentElement;
+    /* (-2: 28.11 the look moved to Minimal once; the glass kept under the old key is never painted) */
+    var KEY = 'gz-chat-look-2';
+    var NAMES = ['--bg-app', '--bg-titlebar', '--bg-panel', '--bg-viewer', '--bg-raised', '--dock-line', '--bg-field', '--bg-hover', '--bg-pressed', '--bg-selected', '--bg-picked', '--text', '--text-muted', '--text-faint', '--text-selection', '--border', '--border-strong', '--primary', '--primary-hover', '--on-primary', '--accent', '--accent-soft', '--on-accent', '--switch-on', '--ok', '--warn', '--err'];
+    var VALUE = /^(#[0-9a-f]{6}|rgb\(\d{1,3} \d{1,3} \d{1,3} \/ (0|1|0?\.\d{1,3})\))$/;
     var m = matchMedia('(prefers-color-scheme: dark)');
-    var set = function () { document.documentElement.dataset.theme = m.matches ? 'dark' : 'light'; };
+    var set = function () { root.dataset.theme = m.matches ? 'dark' : 'light'; };
     set();
     m.addEventListener('change', set);
+    /* the tokens of one variant that may be written: this page's own names, each a plain colour */
+    var clean = function (tokens) {
+      var out = {};
+      if (tokens && typeof tokens === 'object') for (var i = 0; i < NAMES.length; i++) {
+        var v = tokens[NAMES[i]];
+        if (typeof v === 'string' && VALUE.test(v)) out[NAMES[i]] = v;
+      }
+      return out;
+    };
+    var block = function (tokens) { return Object.keys(tokens).map(function (k) { return k + ':' + tokens[k]; }).join(';'); };
+    /* look = { dark: {token: colour}, light: {…}, mode?: 'dark' | 'light' }; keep = remember it for the next start */
+    var apply = function (look, keep) {
+      if (!look || typeof look !== 'object') return;
+      var dark = clean(look.dark), light = clean(look.light);
+      if (Object.keys(dark).length === NAMES.length && Object.keys(light).length === NAMES.length) {
+        var style = document.getElementById('gz-look');
+        if (!style) { style = document.createElement('style'); style.id = 'gz-look'; document.head.appendChild(style); }
+        var css = "html[data-theme='dark']:root{" + block(dark) + "}html[data-theme='light']:root{" + block(light) + '}';
+        if (style.textContent !== css) style.textContent = css;
+        if (keep) try { localStorage.setItem(KEY, JSON.stringify({ dark: dark, light: light })); } catch (e) {}
+      }
+      /* the variant the editor shows right now (the same as the system's, said by the editor itself) */
+      if (look.mode === 'dark' || look.mode === 'light') root.dataset.theme = look.mode;
+    };
+    window.__gzChatLook = apply;
+    try { apply(JSON.parse(localStorage.getItem(KEY) || 'null'), false); } catch (e) {}
   })();
 </script>
-  <script type="module" crossorigin src="./assets/index-CrNGQVtD.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CV66SZ2z.css">
+  <script type="module" crossorigin src="./assets/index-s_0Q-YoO.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BFQ_ZF8o.css">
 </head>
 <body>
 <!-- the chat's column (the whole page: the app docks it at the right of the editor) and its layer for what floats -->

@@ -33,6 +33,7 @@ import { CANVAS_FORMATS, formatOf, sizeInFormat } from "@/preview/canvas-format"
 import { dimensionToAspectRatio } from "@/utils/geometry";
 import { cn } from "@/utils/ui";
 import { useShellStore } from "@/components/editor/shell-store";
+import { useSourceStore } from "@/components/editor/panels/assets/source/source-store";
 import { MarkupButton } from "./markup";
 import { effectiveQuality, type PlaybackQuality, usePlaybackQuality } from "@/preview/playback-quality";
 import { useT } from "@/i18n";
@@ -289,9 +290,14 @@ function LoopButton() {
 }
 
 function PlayPauseButton() {
-	const isPlaying = useEditor((e) => e.playback.getIsPlaying());
-	// An empty timeline has nothing to play: greyed out, as in CapCut (not a button that does nothing).
-	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0);
+	const timelinePlaying = useEditor((e) => e.playback.getIsPlaying());
+	// A media item showing in the player (the Source preview) is what Play plays, and what the button reflects.
+	const sourceShown = useSourceStore((s) => s.assetId !== null);
+	const sourcePlaying = useSourceStore((s) => s.assetId !== null && s.playing);
+	const isPlaying = sourceShown ? sourcePlaying : timelinePlaying;
+	// An empty timeline has nothing to play: greyed out, as in CapCut (not a button that does nothing). Not while a
+	// media item is open in the player: that item plays.
+	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0) && !sourceShown;
 
 	return (
 		<Button

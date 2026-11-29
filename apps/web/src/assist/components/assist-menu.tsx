@@ -47,7 +47,7 @@ export function AssistClipMenuItems({ trackId, element }: { trackId: string; ele
 			)}
 			{picture && (
 				<ContextMenuItem icon={icon(AiMagicIcon)} onClick={(e: React.MouseEvent) => (stop(e), void autoColor(ref))} data-assist="auto-color">
-					Auto color
+					AI color correction
 				</ContextMenuItem>
 			)}
 			{music && (
@@ -90,7 +90,7 @@ export function AssistToolbarMenu() {
 					Split scenes
 				</DropdownMenuItem>
 				<DropdownMenuItem icon={icon(AiMagicIcon)} disabled={!picture} title={hint(picture, "video or image clips")} onSelect={() => void autoColor()}>
-					Auto color
+					AI color correction
 				</DropdownMenuItem>
 				<DropdownMenuItem icon={icon(MusicNote01Icon)} disabled={!sound} title={hint(!!sound, "a music clip")} onSelect={() => sound && void markBeats({ trackId: sound.trackId, elementId: sound.element.id })}>
 					Beat markers

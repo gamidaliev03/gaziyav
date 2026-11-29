@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { IconSvgElement } from "@/components/ui/icon";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { EditorCore } from "@/core";
 import { smartFilter } from "@/search/smart";
 import { toast } from "sonner";
 import { MigrationDialog } from "@/project/components/migration-dialog";
@@ -70,6 +71,8 @@ import { TrashView } from "./trash-view";
 import { McpBridge } from "@/mcp/bridge";
 import { t, useT } from "@/i18n";
 import { SectionSwitch } from "@/platform/desktop-sections";
+// a duplicated project keeps its grading stills (listens for «gz:project-duplicated»)
+import "@/colour/grade/gallery/stills-duplicate";
 
 const formatProjectDuration = (duration: number | undefined): string | null => {
 	if (duration === undefined || duration <= 0) return null;
@@ -111,20 +114,60 @@ function announceTrashed(count: number) {
 	});
 }
 
+/**
+ * The page's first read of the projects (storage migrations, projects brought back from their disk copies, the list):
+ * a new project is written after it, never in the middle of it (the final gate, 28.11: once in 30 runs «Новый проект»
+ * pressed right after the page came up opened nothing). Resolves at once when it is done; gives up waiting after 15 s.
+ */
+function whenProjectsRead(editor: EditorCore, timeoutMs = 15_000): Promise<void> {
+	const done = () => editor.project.getIsInitialized() && !editor.project.getIsLoading();
+	if (done()) return Promise.resolve();
+	return new Promise((resolve) => {
+		const finish = () => {
+			window.clearTimeout(timer);
+			off();
+			resolve();
+		};
+		const timer = window.setTimeout(finish, timeoutMs);
+		const off = editor.project.subscribe(() => done() && finish());
+	});
+}
+
+/** How long the editor may take to come up after the press before the page goes there by itself (a dropped push). */
+const OPEN_WATCH_MS = 12_000;
+
 /** The bundled sample video (public/samples/sample.json names it), for a first result in a minute. */
 function useStartProject() {
 	const editor = useEditor();
 	const router = useRouter();
 	const [starting, setStarting] = useState(false);
+	// the press is taken once, also by a handler of an older render (⌘N, the Mac menu, a drop) — the state lags a render
+	const busy = useRef(false);
+	// the watch ends with this page: a push that went through unmounts it (and a later visit is another page)
+	const watch = useRef<number | null>(null);
+	useEffect(() => () => {
+		if (watch.current !== null) window.clearTimeout(watch.current);
+	}, []);
 	const start = async (opts: StartOptions = {}) => {
-		if (starting) return;
+		if (busy.current) return;
+		busy.current = true;
 		setStarting(true);
 		try {
-			const id = await createProject(editor, { format: opts.format, files: opts.files });
+			await whenProjectsRead(editor);
+			// a storage hiccup at the first write (the list being read at the same moment) is tried once more
+			const id = await createProject(editor, { format: opts.format, files: opts.files }).catch(async () => {
+				await new Promise((r) => window.setTimeout(r, 400));
+				return createProject(editor, { format: opts.format, files: opts.files });
+			});
 			if (opts.tab && opts.section) useAssetsPanelStore.getState().openSection(opts.tab, opts.section);
 			else if (opts.tab) useAssetsPanelStore.getState().setActiveTab(opts.tab);
 			router.push(`/editor/${id}`);
+			// the router can drop a push made while the page is still settling: still here after a while, go there directly
+			watch.current = window.setTimeout(() => {
+				if (window.location.pathname.startsWith("/projects")) window.location.assign(`/editor/${id}`);
+			}, OPEN_WATCH_MS);
 		} catch (error) {
+			busy.current = false;
 			setStarting(false);
 			toast.error("Couldn't create a project", {
 				description: error instanceof Error ? error.message : "Free up some disk space and try again.",
@@ -259,7 +302,7 @@ export default function ProjectsPage() {
 				</div>
 			</div>
 			{dragging && (
-				<div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-primary/70 bg-background/70 backdrop-blur-md">
+				<div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-primary/70 bg-background/90">
 					<div className="flex flex-col items-center gap-3 text-center">
 						<PointMark className="size-14" />
 						<p className="font-display text-xl font-semibold tracking-[-0.03em]">New project</p>
@@ -554,7 +597,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 			}}
 			onCheckedChange={() => {}}
 			className={cn(
-				"bg-background/70 size-5 shrink-0 backdrop-blur transition-opacity",
+				"bg-background/90 size-5 shrink-0 transition-opacity",
 				viewMode === "grid" && "absolute top-2 left-2 z-10",
 				viewMode === "grid" && !isSelected && !selecting && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
 			)}

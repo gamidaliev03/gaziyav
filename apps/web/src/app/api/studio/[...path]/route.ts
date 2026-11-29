@@ -1,7 +1,6 @@
 // Local API of the lipsync pipeline (the app's own server; nothing here is reachable from outside the Mac).
 import { agentStep } from "@/studio/server/agent-chat";
 import { startGenerateVoice } from "@/studio/server/generate";
-import { startFaceSwap } from "@/studio/server/faceswap";
 import { startCleanup, startCleanupPreview } from "@/studio/server/cleanup";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,8 +13,10 @@ import { originalFor } from "@/production/server/originals";
 import { getFile, mimeFor, newFile, removeFile, withExtension } from "@/studio/server/files";
 import { cancelJob, getJob } from "@/studio/server/jobs";
 import { parseConvertKind, startConvert } from "@/studio/server/convert";
+import { parseConvertKind as parseConvert73Kind, startConvert as startConvert73 } from "@/studio/server/convert-73";
+import { engineImportServerOn } from "@/studio/server/import-engine";
 import { readJournal, removeJournal, writeJournal } from "@/studio/server/journal";
-import { probe } from "@/studio/server/media";
+import { probe, probeByPlace } from "@/studio/server/media";
 import { writeDragCopy } from "@/studio/server/drag-copy";
 import { photoMatte } from "@/studio/server/photo-matte";
 import { LENGTH_FITS, preflight, startFragment, startLipsync, startVoiceover } from "@/studio/server/pipeline";
@@ -120,6 +121,9 @@ export async function GET(req: Request, ctx: Ctx) {
 				const raw = readJournal(id ?? "") ?? "null";
 				return new Response(raw, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 			}
+			case "import-engine":
+				// the new import path's switch (media/import-engine.ts), for the page
+				return json({ on: engineImportServerOn() });
 			case "motion":
 				return json(await motionCapabilities());
 			case "jobs": {
@@ -171,6 +175,13 @@ export async function POST(req: Request, ctx: Ctx) {
 	const parts = (await ctx.params).path;
 	const route = parts.join("/");
 	try {
+		// engine plan E5: the page's probe of a file on this Mac, read where it is (the upload-path rule: that path,
+		// that size and date) — every import asked it and got a 404 until 1.0.74
+		// the import probe is part of the new import path: with its switch off there is none, as in 1.0.73
+		if (route === "probe-path") {
+			if (!engineImportServerOn()) return json({ error: "Not found" }, 404);
+			return json(await probeByPlace(await req.json().catch(() => null), req.signal));
+		}
 		if (route === "upload-path") {
 			// perf, 13.11: a clip whose file is on this Mac (an original used where it is — rel3), by its place
 			// (studio/client/api.ts uploadFile): every AI step on a clip streamed the whole file through the page and this
@@ -245,7 +256,8 @@ export async function POST(req: Request, ctx: Ctx) {
 				removeFile(slot.id);
 				throw error;
 			}
-			return json(startConvert(slot, parseConvertKind(params.get("kind"))));
+			// the new converter (E5) only with the new import path on; else 1.0.73's, unchanged
+			return json(engineImportServerOn() ? startConvert(slot, parseConvertKind(params.get("kind"))) : startConvert73(slot, parseConvert73Kind(params.get("kind"))));
 		}
 
 		if (route === "neural") {
@@ -317,8 +329,6 @@ export async function POST(req: Request, ctx: Ctx) {
 				return json({ files: searchLocalFiles(String(body.query ?? ""), body.kind ? String(body.kind) : undefined) });
 			case "web/search":
 				return json({ results: await webSearch(String(body.query ?? ""), body.lang ? String(body.lang) : undefined, req.signal) });
-			case "jobs/faceswap":
-				return json(startFaceSwap(body));
 			case "jobs/cleanup-preview":
 				return json(startCleanupPreview(body));
 			case "jobs/cleanup":

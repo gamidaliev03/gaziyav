@@ -1,11 +1,9 @@
 "use client";
 
 import { ClipProgress } from "@/jobs/components/clip-progress";
-import { DEMO } from "@/demo/flag";
+import { ExtendOnClip } from "@/extend/on-clip";
 import { ClipLipsync } from "@/studio/components/clip-lipsync";
 import { isMographKind } from "@/montage/mograph";
-import { EditorCore } from "@/core";
-import { openExportClips } from "@/components/editor/export-button";
 import {
 	createContext,
 	memo,
@@ -14,7 +12,6 @@ import {
 	useRef,
 } from "react";
 import { useEditor } from "@/editor/use-editor";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { AudioWaveform, WAVEFORM_GAIN_SAMPLE_COUNT } from "./audio-waveform";
 import { TIMELINE_LAYERS } from "./layers";
 import { VideoFilmstrip } from "@/timeline/filmstrip/video-filmstrip";
@@ -26,14 +23,14 @@ import {
 	type KeyframeDragState,
 } from "@/timeline/hooks/element/use-keyframe-drag";
 import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
-import { useKeyframeBoxSelect } from "@/timeline/hooks/element/use-keyframe-box-select";
-import { SelectionBox } from "@/selection/selection-box";
+import { KeyframeLanes } from "@/timeline/keyframes/lanes";
+import { KeyframeDisclosure } from "@/timeline/keyframes/disclosure";
+import { laneLabel } from "@/timeline/keyframes/labels";
+import { useExtraLanes } from "@/timeline/keyframes/lanes-store";
 import { getElementKeyframes } from "@/animation";
 import {
-	canElementHaveAudio,
 	canElementBeHidden,
 	hasElementEffects,
-	hasMediaId,
 	timelineTimeToPixels,
 	timelineTimeToSnappedPixels,
 } from "@/timeline";
@@ -45,11 +42,6 @@ import {
 } from "./theme";
 import { doesElementHaveEnabledAudio } from "@/timeline/audio-separation";
 import { useDuckedGainSamples } from "@/sounds/mix/use-duck-gain";
-import {
-	ContextMenuItem,
-	ContextMenuSeparator,
-} from "@/components/ui/context-menu";
-import type { SelectionBoxBounds } from "@/selection/types";
 import type {
 	TimelineElement as TimelineElementType,
 	TimelineTrack,
@@ -58,11 +50,6 @@ import type {
 	AudioElement,
 } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
-import { mediaSupportsAudio } from "@/media/media-utils";
-import {
-	canToggleSourceAudio,
-	getSourceAudioActionLabel,
-} from "@/timeline/audio-separation";
 import {
 	buildWaveformGainSamples,
 	isElementMuted,
@@ -75,71 +62,42 @@ import {
 	notifyClipsMoved,
 } from "@/timeline/live-pps";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
-import { type MediaTime, roundFrameTicks, TICKS_PER_SECOND } from "@/wasm";
+import { type MediaTime, TICKS_PER_SECOND } from "@/wasm";
 import { formatFrameTimecode } from "@/fps/timecode";
-import { useAttributesClipboard } from "@/actions/attributes-clipboard";
 import {
 	isActionWithOptionalArgs,
 	type TAction,
-	type TActionWithOptionalArgs,
-	invokeAction,
 } from "@/actions";
 import { getActionShortcutLabel } from "@/actions/keybindings-store";
-import { actionName } from "@/actions/names";
-import { useT } from "@/i18n";
-import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
 import { resolveStickerId } from "@/stickers";
 import { buildGraphicPreviewUrl } from "@/graphics";
 import Image from "next/image";
 import {
-	ScissorIcon,
 	GroupItemsIcon,
 	Layers01Icon,
-	Delete02Icon,
-	Download04Icon,
-	Copy01Icon,
-	ViewIcon,
-	ViewOffSlashIcon,
-	VolumeHighIcon,
-	VolumeOffIcon,
-	Search01Icon,
-	KeyframeIcon,
 	MagicWand05Icon,
 	ArrowLeftRightIcon,
-	AlignLeftIcon,
-	AlignRightIcon,
-	ScissorRectangleIcon,
-	ClipboardIcon,
-	Unlink02Icon,
-	SilenceIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { removePausesInClip } from "@/silence/clip";
 import { getTransitionDefinition } from "@/transitions/definitions";
+import { selectLayerTransition, useSelectedLayerTransition } from "@/transitions/layer-selection";
 import { selectCutUnder } from "@/transitions/components/cut-markers";
-import { useMemo, type ComponentProps, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { SelectedKeyframeRef, ElementKeyframe } from "@/animation/types";
 import { cn } from "@/utils/ui";
-import { AiBadge, CompositionElementMenuItem, handleCompositionDoubleClick } from "@/montage/components/timeline-menu";
+import { AiBadge, handleCompositionDoubleClick } from "@/montage/components/timeline-menu";
 import { elementKind } from "@/components/editor/panels/properties/registry";
-import { MotionMenuItems } from "@/motion/components/menu-items";
-import { SavePresetMenuItem } from "@/presets/components/save-preset-menu-item";
-import { LipsyncMenuItem } from "@/studio/components/lipsync-menu-item";
-import { AssistClipMenuItems } from "@/assist/components/assist-menu";
-import { PartsMenuItems } from "@/hear/components/parts-menu";
-import { SyncMenuItems } from "@/sound/sync/menu";
 import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
 import { getTrackTypeForElementType } from "@/timeline/placement/compatibility";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { MissingLibraryBadge } from "@/library/components/missing-badge";
 import { OfflineMediaBadge } from "@/relink/offline-badge";
-import { KEYFRAME_LANE_HEIGHT_PX } from "./layout";
+import { RetimeBar, RetimeStripes } from "@/timeline/retime/retime-bar";
 import {
 	getExpandedRows,
 	getExpansionHeight,
 	type ExpandedRow,
 } from "./expanded-layout";
-
 
 const KEYFRAME_INDICATOR_MIN_WIDTH_PX = 40;
 const ELEMENT_RING_WIDTH_PX = 1.5;
@@ -271,8 +229,15 @@ interface TimelineElementProps {
 	dragOffsetY?: number;
 	isDropTarget?: boolean;
 	/** The stretches of this clip that another clip shows too, and their colour (timeline/duplicate-sources.ts). */
-	duplicate?: { color: string; segments: Array<{ from: number; to: number }> };
+	duplicate?: DuplicateLine;
 }
+
+/** The reuse line of a clip: its colour, what is repeated (a video, a sound, a photo, an effect layer) and where. */
+type DuplicateLine = { color: string; kind?: string; segments: Array<{ from: number; to: number }> };
+/** A hairline of shade over the line: it reads on a clip of any colour (the sound's teal, a layer's blue). */
+const DUPLICATE_LINE_SHADE = "0 -1px 0 rgb(0 0 0 / 0.45)";
+/** A clip with a speed (video, sound): the Rate stretch tool's pointer and edge bars find it by this mark (timeline/retime/cursor.ts). */
+const retimableMark = (element: TimelineElementType): "" | undefined => (element.type === "video" || element.type === "audio" ? "" : undefined);
 
 /** Narrower than this a video clip shows its colour only (the filmstrip's MIN_STRIP_WIDTH_PX: `data-narrow`). */
 const LITE_VIDEO_MAX_PX = 24;
@@ -445,12 +410,16 @@ function TimelineElementImpl({
 	const isExpanded = useTimelineStore((s) =>
 		s.expandedElementIds.has(element.id),
 	);
+	// the lanes added with «+» (no key yet) count as rows too
+	const extraLanes = useExtraLanes(element.id);
 	const expandedRows = useMemo(
 		() =>
-			isExpanded ? getExpandedRows({ animations: element.animations }) : [],
-		[isExpanded, element.animations],
+			isExpanded ? getExpandedRows({ animations: renderElement.animations, elementId: element.id }) : [],
+		// extraLanes: a lane added or taken away
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[isExpanded, renderElement.animations, element.id, extraLanes],
 	);
-	const expansionHeight = getExpansionHeight({ rows: expandedRows });
+	const expansionHeight = isExpanded ? getExpansionHeight({ rows: expandedRows }) : 0;
 	const baseTrackHeight = getTrackHeight({ type: track.type });
 
 	// See moveShiftedClips: this clip's `left` as last written (by a render or by the positioner), and
@@ -503,15 +472,13 @@ function TimelineElementImpl({
 				data-group-id={element.groupId}
 				data-touch={touch}
 				data-linked={linked ? "" : undefined}
+				data-retimable={retimableMark(element)}
 				style={{
 					// Zoom-independent positioning (see areTimelineElementPropsEqual):
 					// seconds × --timeline-pps, set once on the tracks container.
 					left: 0,
 					width: `calc(${displayedDuration / TICKS_PER_SECOND} * var(--timeline-pps) * 1px)`,
-					height:
-						expandedRows.length > 0
-							? `${baseTrackHeight + expansionHeight}px`
-							: "100%",
+					height: isExpanded ? `${baseTrackHeight + expansionHeight}px` : "100%",
 					transform: clipTransformStyle(
 						displayedStartTime,
 						isBeingDragged ? dragOffsetY : undefined,
@@ -533,6 +500,7 @@ function TimelineElementImpl({
 						track={track}
 						zoomLevel={zoomLevel}
 						isSelected={isSelected}
+						isExpanded={isExpanded}
 						expandedRows={expandedRows}
 						baseTrackHeight={baseTrackHeight}
 						displayedStartTime={displayedStartTime}
@@ -589,7 +557,7 @@ interface LiteClipProps {
 	dragOffsetY?: number;
 	isDropTarget?: boolean;
 	/** The stretches of this clip that another clip shows too (timeline/duplicate-sources.ts). */
-	duplicate?: { color: string; segments: Array<{ from: number; to: number }> };
+	duplicate?: DuplicateLine;
 }
 
 /**
@@ -629,6 +597,7 @@ export const LiteClip = memo(function LiteClip({
 			data-lite=""
 			data-touch={touch}
 			data-linked={linked ? "" : undefined}
+			data-retimable={retimableMark(element)}
 			// a narrow video clip carries the mark its filmstrip gave it
 			data-narrow={isVideo ? "" : undefined}
 			style={{
@@ -656,7 +625,15 @@ export const LiteClip = memo(function LiteClip({
 					onClick={(event) => onElementClick({ event, element })}
 					onMouseDown={(event) => onElementMouseDown({ event, element })}
 				/>
-				{duplicate && <span aria-hidden data-duplicate-line={duplicate.color} className="pointer-events-none absolute inset-x-0 bottom-0 z-[3]" style={{ height: 2, backgroundColor: duplicate.color, opacity: 0.95 }} />}
+				{duplicate && (
+					<span
+						aria-hidden
+						data-duplicate-line={duplicate.color}
+						data-duplicate-kind={duplicate.kind}
+						className="pointer-events-none absolute inset-x-0 bottom-0 z-[3]"
+						style={{ height: 2, backgroundColor: duplicate.color, opacity: 0.95, boxShadow: DUPLICATE_LINE_SHADE }}
+					/>
+				)}
 			</div>
 			{linked && <span aria-hidden data-linked-mark="" className={LINKED_MARK_CLASS} />}
 			{track && onResizeStart && (
@@ -696,6 +673,7 @@ interface TimelineElementBodyProps {
 	track: TimelineTrack;
 	zoomLevel: number;
 	isSelected: boolean;
+	isExpanded: boolean;
 	expandedRows: ExpandedRow[];
 	baseTrackHeight: number;
 	displayedStartTime: MediaTime;
@@ -705,7 +683,7 @@ interface TimelineElementBodyProps {
 	onElementClick: TimelineElementProps["onElementClick"];
 	mediaAsset: MediaAsset | null;
 	isDropTarget: boolean;
-	duplicate?: { color: string; segments: Array<{ from: number; to: number }> };
+	duplicate?: DuplicateLine;
 }
 
 function areBodyPropsEqual(
@@ -714,7 +692,7 @@ function areBodyPropsEqual(
 ): boolean {
 	// Keyframe indicators / lanes (selected or expanded clips) are positioned from
 	// the start time and the zoom level; a plain clip's body depends on neither.
-	const isExpanded = next.expandedRows.length > 0;
+	const isExpanded = next.isExpanded;
 	const positionMatters = next.isSelected || isExpanded;
 	if (positionMatters) {
 		if (
@@ -735,7 +713,8 @@ function areBodyPropsEqual(
 		prev.track.id === next.track.id &&
 		prev.track.type === next.track.type &&
 		prev.isSelected === next.isSelected &&
-		(prev.expandedRows.length > 0) === isExpanded &&
+		prev.isExpanded === isExpanded &&
+		prev.expandedRows === next.expandedRows &&
 		prev.baseTrackHeight === next.baseTrackHeight &&
 		prev.displayedDuration === next.displayedDuration &&
 		prev.onResizeStart === next.onResizeStart &&
@@ -756,6 +735,7 @@ function TimelineElementBodyImpl({
 	track,
 	zoomLevel,
 	isSelected,
+	isExpanded,
 	expandedRows,
 	baseTrackHeight,
 	displayedStartTime,
@@ -775,7 +755,7 @@ function TimelineElementBodyImpl({
 		time: displayedStartTime,
 		zoomLevel,
 	});
-	const keyframeIndicators = isSelected
+	const keyframeIndicators = isSelected && !isExpanded
 		? getKeyframeIndicators({
 				keyframes: getElementKeyframes({ animations: element.animations }),
 				trackId: track.id,
@@ -796,64 +776,55 @@ function TimelineElementBodyImpl({
 		zoomLevel,
 		element,
 		displayedStartTime,
-		// Keyframes are drawn only on a selected or expanded clip.
-		active: isSelected || expandedRows.length > 0,
+		// Keyframes are drawn on the row of a selected clip whose lanes are closed.
+		active: isSelected && !isExpanded,
 	});
 
-	const elementKeyframes = getElementKeyframes({
-		animations: element.animations,
-	});
-
-	const {
-		containerRef: expandedLanesRef,
-		selectionBox: keyframeSelectionBox,
-		isBoxSelecting: isKeyframeBoxSelecting,
-		handleExpandedAreaMouseDown,
-		handleExpandedAreaClick,
-	} = useKeyframeBoxSelect({
-		trackId: track.id,
-		elementId: element.id,
-		rows: expandedRows,
-		keyframes: elementKeyframes,
-		displayedStartTime,
-		zoomLevel,
-		elementLeft,
-		active: expandedRows.length > 0,
-	});
-
-	const expandedContent =
-		expandedRows.length > 0 ? (
-			<ExpandedKeyframeLanes
-				rows={expandedRows}
-				keyframes={elementKeyframes}
+	const hasKeys = useMemo(
+		() => getElementKeyframes({ animations: renderElement.animations }).length > 0,
+		[renderElement.animations],
+	);
+	const laneRows = useMemo(
+		() => expandedRows.map((row) => ({ propertyPath: row.propertyPath, label: laneLabel(renderElement, row.propertyPath) })),
+		[expandedRows, renderElement],
+	);
+	const expandedContent = isExpanded ? (
+		<div className="absolute inset-x-0 bg-muted/40" style={{ top: baseTrackHeight }} data-keyframe-lanes-box="">
+			<KeyframeLanes
+				element={renderElement}
 				trackId={track.id}
-				elementId={element.id}
-				displayedStartTime={displayedStartTime}
 				zoomLevel={zoomLevel}
-				elementLeft={elementLeft}
-				keyframeDragState={keyframeDragState}
-				onKeyframeMouseDown={handleKeyframeMouseDown}
-				onKeyframeClick={handleKeyframeClick}
-				getVisualOffsetPx={getVisualOffsetPx}
-				containerRef={expandedLanesRef}
-				onLaneMouseDown={handleExpandedAreaMouseDown}
-				onLaneClick={handleExpandedAreaClick}
-				selectionBox={keyframeSelectionBox}
-				isBoxSelecting={isKeyframeBoxSelecting}
+				rows={laneRows}
+				width={Math.max(0, elementWidth - 2 * ELEMENT_RING_WIDTH_PX)}
 			/>
-		) : null;
+		</div>
+	) : null;
+
 
 	return (
 		<>
-			{/* The reuse mark: a hairline along the clip's bottom edge, ONLY over the stretch another clip shows too. */}
+			{/* The reuse mark: a hairline along the clip's bottom edge, ONLY over the stretch another clip shows too (a video,
+			    a sound); a photo or an effect layer used again is marked whole (timeline/duplicate-sources.ts). */}
 			{duplicate && duplicate.segments.length > 0 && (
-				<span aria-hidden data-duplicate-line={duplicate.color} className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] block" style={{ height: 2 }}>
+				<span
+					aria-hidden
+					data-duplicate-line={duplicate.color}
+					data-duplicate-kind={duplicate.kind}
+					className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] block"
+					style={{ height: 2 }}
+				>
 					{duplicate.segments.map((segment, index) => (
 						<span
 							key={`${segment.from}:${index}`}
 							data-duplicate-segment={`${segment.from.toFixed(4)}:${segment.to.toFixed(4)}`}
 							className="absolute top-0 bottom-0 rounded-[1px]"
-							style={{ left: `${segment.from * 100}%`, width: `${Math.max(0.4, (segment.to - segment.from) * 100)}%`, backgroundColor: duplicate.color, opacity: 0.95 }}
+							style={{
+								left: `${segment.from * 100}%`,
+								width: `${Math.max(0.4, (segment.to - segment.from) * 100)}%`,
+								backgroundColor: duplicate.color,
+								opacity: 0.95,
+								boxShadow: DUPLICATE_LINE_SHADE,
+							}}
 						/>
 					))}
 				</span>
@@ -863,9 +834,10 @@ function TimelineElementBodyImpl({
 				displayElement={renderElement}
 				track={track}
 				isSelected={isSelected}
-				isExpanded={expandedRows.length > 0}
+				isExpanded={isExpanded}
 				baseTrackHeight={baseTrackHeight}
 				expandedContent={expandedContent}
+				hasKeys={hasKeys}
 				onElementClick={onElementClick}
 				onElementMouseDown={onElementMouseDown}
 				onResizeStart={onResizeStart}
@@ -892,221 +864,8 @@ function TimelineElementBodyImpl({
 	);
 }
 
-/**
- * Context menu of a timeline element. The timeline mounts ONE menu for all
- * elements and renders this content only while it is open, so the hundreds of
- * elements don't each carry a Radix menu tree.
- */
-export function TimelineElementContextMenuContent({
-	trackId,
-	elementId,
-}: {
-	trackId: string;
-	elementId: string;
-}) {
-	const attributesCopied = useAttributesClipboard((s) => !!s.source);
-	const element = useEditor(
-		(e) =>
-			e.timeline
-				.getTrackById({ trackId })
-				?.elements.find((candidate) => candidate.id === elementId) ?? null,
-		["timeline", "scenes"],
-	);
-	const mediaAsset = useEditor(
-		(e) =>
-			element && hasMediaId(element)
-				? (e.media.getAssets().find((asset) => asset.id === element.mediaId) ??
-					null)
-				: null,
-		["media"],
-	);
-	const { selectedElements } = useElementSelection();
-	const requestRevealMedia = useAssetsPanelStore((s) => s.requestRevealMedia);
-	const isExpanded = useTimelineStore((s) => s.expandedElementIds.has(elementId));
-	const toggleElementExpanded = useTimelineStore(
-		(s) => s.toggleElementExpanded,
-	);
-	if (!element) return null;
-
-	const hasAudio = mediaSupportsAudio({ media: mediaAsset });
-	const isCurrentElementSelected = selectedElements.some(
-		(selected) =>
-			selected.elementId === element.id && selected.trackId === trackId,
-	);
-	const handleRevealInMedia = ({ event }: { event: React.MouseEvent }) => {
-		event.stopPropagation();
-		if (hasMediaId(element)) {
-			requestRevealMedia(element.mediaId);
-		} else if (element.type === "audio" && element.sourceType === "library") {
-			const copy = EditorCore.getInstance().media.getAssets().find((a) => a.librarySourceUrl === element.sourceUrl);
-			if (copy) requestRevealMedia(copy.id);
-		}
-	};
-	const isMuted = canElementHaveAudio(element) && isElementMuted({ element });
-	const canToggleCurrentSourceAudio =
-		selectedElements.length === 1 &&
-		isCurrentElementSelected &&
-		canToggleSourceAudio(element, mediaAsset);
-	const sourceAudioLabel =
-		element.type === "video"
-			? getSourceAudioActionLabel({ element })
-			: "Extract audio";
-	const hasKeyframes =
-		getElementKeyframes({ animations: element.animations }).length > 0;
-
-	// CapCut 9.5's clip menu, in its order (docs/capcut/compare/clip-menu-capcut.jpg): the assistant on top (EditPilot),
-	// then Copy, Cut, Copy / Paste attributes, Delete; the clip's own edits; compound clip, preset, group; Deactivate.
-	// Only what works here is listed: no greyed «coming soon» rows.
-	return (
-		<>
-			<AssistClipMenuItems trackId={trackId} element={element} />
-			<LipsyncMenuItem trackId={trackId} element={element} />
-			<PartsMenuItems trackId={trackId} element={element} />
-			<SyncMenuItems trackId={trackId} element={element} />
-			<CompositionElementMenuItem trackId={trackId} element={element} />
-			<ContextMenuSeparator />
-			<CopyMenuItem />
-			<ActionMenuItem action="cut-selected" icon={<HugeiconsIcon icon={ScissorRectangleIcon} />} />
-			<ActionMenuItem action="copy-attributes" icon={<HugeiconsIcon icon={Copy01Icon} />} />
-			{/* Nothing to paste before something was copied (it was clickable and did nothing — targeted test 05.11). */}
-			<ActionMenuItem action="paste-attributes" icon={<HugeiconsIcon icon={ClipboardIcon} />} disabled={!attributesCopied} />
-			{/* groups of at most seven, the frequent first (register C4, DESIGN E2): the clipboard, the deletes, the cuts */}
-			<ContextMenuSeparator />
-			<DeleteMenuItem />
-			{/* Delete left / right (Q / W) and Ripple delete: a narrow toolbar steps them aside, the menu keeps them at every
-			    width. Like Split, they cut where the clip was right-clicked when the playhead is not over it. */}
-			<ContextMenuItem
-				icon={<HugeiconsIcon icon={AlignLeftIcon} />}
-				textRight={getDisplayShortcut({ action: "split-left" })}
-				data-clip-menu="delete-left"
-				onClick={(event: React.MouseEvent) => {
-					event.stopPropagation();
-					selectMenuClip();
-					seekIntoClipIfOutside(element);
-					invokeAction("split-left");
-				}}
-			>
-				{actionName("split-left")}
-			</ContextMenuItem>
-			<ContextMenuItem
-				icon={<HugeiconsIcon icon={AlignRightIcon} />}
-				textRight={getDisplayShortcut({ action: "split-right" })}
-				data-clip-menu="delete-right"
-				onClick={(event: React.MouseEvent) => {
-					event.stopPropagation();
-					selectMenuClip();
-					seekIntoClipIfOutside(element);
-					invokeAction("split-right");
-				}}
-			>
-				{actionName("split-right")}
-			</ContextMenuItem>
-			<ActionMenuItem action="ripple-delete" icon={<HugeiconsIcon icon={Delete02Icon} />} data-clip-menu="ripple-delete" />
-			<ContextMenuSeparator />
-			<ContextMenuItem
-				icon={<HugeiconsIcon icon={ScissorIcon} />}
-				textRight={getDisplayShortcut({ action: "split" })}
-				onClick={(event: React.MouseEvent) => {
-					event.stopPropagation();
-					splitAtPlayheadOrClick(element);
-				}}
-			>
-				{actionName("split")}
-			</ContextMenuItem>
-			{selectedElements.length === 1 && (
-				<ActionMenuItem action="duplicate-selected" icon={<HugeiconsIcon icon={Copy01Icon} />} />
-			)}
-			{canToggleCurrentSourceAudio && (
-				<ContextMenuItem
-					icon={<HugeiconsIcon icon={Unlink02Icon} />}
-					textRight={getDisplayShortcut({ action: "toggle-source-audio" })}
-					onClick={(event: React.MouseEvent) => {
-						event.stopPropagation();
-						invokeAction("toggle-source-audio");
-					}}
-				>
-					{sourceAudioLabel}
-				</ContextMenuItem>
-			)}
-			<ContextMenuSeparator />
-			{canElementHaveAudio(element) && hasAudio && (
-				<MuteMenuItem
-					isMultipleSelected={selectedElements.length > 1}
-					isCurrentElementSelected={isCurrentElementSelected}
-					isMuted={isMuted}
-				/>
-			)}
-			{canElementHaveAudio(element) && hasAudio && selectedElements.length <= 1 && (
-				<ContextMenuItem
-					icon={<HugeiconsIcon icon={SilenceIcon} />}
-					onClick={(event: React.MouseEvent) => {
-						event.stopPropagation();
-						void removePausesInClip({ trackId, elementId: element.id });
-					}}
-				>
-					Remove pauses
-				</ContextMenuItem>
-			)}
-			{hasKeyframes && (
-				<ContextMenuItem
-					icon={<HugeiconsIcon icon={KeyframeIcon} />}
-					onClick={(event: React.MouseEvent) => {
-						event.stopPropagation();
-						toggleElementExpanded(element.id);
-					}}
-				>
-					{isExpanded ? "Collapse keyframes" : "Expand keyframes"}
-				</ContextMenuItem>
-			)}
-			<MotionMenuItems trackId={trackId} element={element} />
-			<ContextMenuSeparator />
-			{/* CapCut: Create compound clip (subproject) ⌥G, Save preset, Group ⌘G, Ungroup ⇧⌘G. */}
-			<ActionMenuItem action="create-compound" icon={<HugeiconsIcon icon={Layers01Icon} />} />
-			{element.type === "graphic" && element.params.compound === true && (
-				<ActionMenuItem action="dismiss-compound" icon={<HugeiconsIcon icon={Layers01Icon} />} />
-			)}
-			<SavePresetMenuItem trackId={trackId} element={element} />
-			{selectedElements.length > 1 && (
-				<ActionMenuItem action="group-selected" icon={<HugeiconsIcon icon={GroupItemsIcon} />} />
-			)}
-			{element.groupId && (
-				<ActionMenuItem action="ungroup-selected" icon={<HugeiconsIcon icon={GroupItemsIcon} />} />
-			)}
-			<ContextMenuSeparator />
-			{/* CapCut: Export selected clips (each clip its own file), Deactivate clip V. */}
-			{/* the browser edition exports the whole film from its own Export menu (no clips window) */}
-			{!DEMO && (
-			<ContextMenuItem
-				icon={<HugeiconsIcon icon={Download04Icon} />}
-				onClick={(event: React.MouseEvent) => {
-					event.stopPropagation();
-					if (!isCurrentElementSelected) {
-						EditorCore.getInstance().selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
-					}
-					openExportClips();
-				}}
-			>
-				Export selected clips
-			</ContextMenuItem>
-			)}
-			{canElementBeHidden(element) && (
-				<VisibilityMenuItem
-					element={element}
-					isMultipleSelected={selectedElements.length > 1}
-					isCurrentElementSelected={isCurrentElementSelected}
-				/>
-			)}
-			{selectedElements.length === 1 && hasMediaId(element) && (
-				<ContextMenuItem
-					icon={<HugeiconsIcon icon={Search01Icon} />}
-					onClick={(event: React.MouseEvent) => handleRevealInMedia({ event })}
-				>
-					{actionName("match-frame")}
-				</ContextMenuItem>
-			)}
-		</>
-	);
-}
+/** The clip's right-click menu (one for all clips, rendered only while open): src/extend/clip-menu.tsx. */
+export { ClipContextMenuContent as TimelineElementContextMenuContent } from "@/extend/clip-menu";
 
 /** Shallow-equal two elements ignoring startTime (a ripple shift only moves the clip). */
 function isSameElementIgnoringStart(
@@ -1158,12 +917,15 @@ function ElementInnerImpl({
 	isExpanded,
 	baseTrackHeight,
 	expandedContent,
+	hasKeys = false,
 	onElementClick,
 	onElementMouseDown,
 	onResizeStart,
 	isDropTarget = false,
 	mediaAsset,
 }: {
+	/** The clip has keys: its keyframe disclosure stays shown (otherwise only while the pointer is over the clip). */
+	hasKeys?: boolean;
 	mediaAsset: MediaAsset | null;
 	element: TimelineElementType;
 	displayElement?: TimelineElementType;
@@ -1189,6 +951,8 @@ function ElementInnerImpl({
 	isDropTarget?: boolean;
 }) {
 	const visibleElement = displayElement ?? element;
+	// the keyframe disclosure: a tag after the clip's name, only on a clip with keys (or with its lanes open)
+	const keyTag = hasKeys || isExpanded ? <KeyframeDisclosure element={visibleElement} isExpanded={isExpanded} /> : null;
 	const isReducedOpacity =
 		(canElementBeHidden(visibleElement) && visibleElement.hidden) ||
 		isDropTarget;
@@ -1235,16 +999,19 @@ function ElementInnerImpl({
 						style={{ height: `${baseTrackHeight}px` }}
 					>
 						<div className="flex flex-1 min-h-0 h-full items-center overflow-hidden">
-							<ElementContent
-								element={visibleElement}
-								track={track}
-								mediaAsset={mediaAsset}
-							/>
+								<ElementContent
+									element={visibleElement}
+									track={track}
+									mediaAsset={mediaAsset}
+									keyTag={keyTag}
+								/>
 						</div>
 					</div>
-					{expandedContent}
 				</button>
+				{/* the keyframe lanes: under the clip's row, outside its button (a press on a lane is not a press on the clip) */}
+				{expandedContent}
 				<ClipProgress elementId={element.id} />
+				<ExtendOnClip trackId={track.id} elementId={element.id} />
 				<ClipLipsync trackId={track.id} elementId={element.id} />
 			</div>
 
@@ -1267,7 +1034,12 @@ function ElementInnerImpl({
 			{(visibleElement.type === "video" || visibleElement.type === "audio" || visibleElement.type === "image") && (
 				<FadeHandles element={visibleElement} trackId={track.id} />
 			)}
-		</>
+			{/* A clip that does not play at 100 %: its speed on the striped bar along its top, and the bar's end to drag
+			    (timeline/retime/retime-bar.tsx). After the trim handles: the bar's end lies over the top of the right one. */}
+			{(visibleElement.type === "video" || visibleElement.type === "audio") && (
+				<RetimeBar retime={visibleElement.retime} trackId={track.id} elementId={element.id} grouped={!!element.groupId} />
+			)}
+</>
 	);
 }
 
@@ -1380,7 +1152,7 @@ function KeyframeIndicators({
 			<button
 				key={indicator.time}
 				type="button"
-				className="pointer-events-auto absolute top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-grab mr-0.5"
+				className="pointer-events-auto absolute top-1/2 flex size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center"
 				style={{ left: visualOffsetPx }}
 				data-keyframe-refs={JSON.stringify(indicator.keyframes)}
 				onMouseDown={(event) =>
@@ -1396,224 +1168,94 @@ function KeyframeIndicators({
 				}
 				aria-label="Select keyframe"
 			>
-				<HugeiconsIcon
-					icon={KeyframeIcon}
+				{/* the ◆ of the lanes (timeline/keyframes): 8 px, the accent when selected */}
+				<span
+					aria-hidden
 					className={cn(
-						"size-3.5 text-black",
-						isIndicatorSelected ? "fill-primary" : "fill-white",
+						"block size-1.5 rotate-45 rounded-[1px] ring-1",
+						isIndicatorSelected ? "bg-primary ring-white" : "bg-white ring-black/50",
 					)}
-					strokeWidth={1.5}
 				/>
 			</button>
 		);
 	});
 }
 
-function ExpandedKeyframeLanes({
-	rows,
-	keyframes,
-	trackId,
-	elementId,
-	displayedStartTime,
-	zoomLevel,
-	elementLeft,
-	keyframeDragState,
-	onKeyframeMouseDown,
-	onKeyframeClick,
-	getVisualOffsetPx,
-	containerRef,
-	onLaneMouseDown,
-	onLaneClick,
-	selectionBox,
-	isBoxSelecting,
-}: {
-	rows: ExpandedRow[];
-	keyframes: ElementKeyframe[];
-	trackId: string;
-	elementId: string;
-	displayedStartTime: MediaTime;
-	zoomLevel: number;
-	elementLeft: number;
-	keyframeDragState: KeyframeDragState;
-	onKeyframeMouseDown: (params: {
-		event: React.MouseEvent;
-		keyframes: SelectedKeyframeRef[];
-	}) => void;
-	containerRef: React.RefObject<HTMLDivElement | null>;
-	onLaneMouseDown: (event: React.MouseEvent) => void;
-	onLaneClick: (event: React.MouseEvent) => void;
-	selectionBox: {
-		bounds: SelectionBoxBounds;
-	} | null;
-	isBoxSelecting: boolean;
-	onKeyframeClick: (params: {
-		event: React.MouseEvent;
-		keyframes: SelectedKeyframeRef[];
-		orderedKeyframes: SelectedKeyframeRef[];
-		indicatorTime: MediaTime;
-	}) => void;
-	getVisualOffsetPx: (params: {
-		indicatorTime: MediaTime;
-		indicatorOffsetPx: number;
-		isBeingDragged: boolean;
-		displayedStartTime: MediaTime;
-		elementLeft: number;
-	}) => number;
-}) {
-	const { isKeyframeSelected } = useKeyframeSelection();
-
-	const orderedKeyframes = useMemo(
-		() =>
-			[...keyframes]
-				.sort(
-					(a, b) =>
-						a.time - b.time || a.propertyPath.localeCompare(b.propertyPath),
-				)
-				.map((kf) => ({
-					trackId,
-					elementId,
-					propertyPath: kf.propertyPath,
-					keyframeId: kf.id,
-				})),
-		[keyframes, trackId, elementId],
-	);
-
-	return (
-		// eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- spatial gesture surface (keyframe lanes); keyboard control over keyframes is via global timeline shortcuts, not per-element focus.
-		<div
-			ref={containerRef}
-			className="relative flex flex-col"
-			onMouseDown={onLaneMouseDown}
-			onClick={onLaneClick}
-		>
-			{rows.map((row) => {
-				const laneKeyframes = keyframes.filter(
-					(kf) => kf.propertyPath === row.propertyPath,
-				);
-				return (
-					<div
-						key={row.propertyPath}
-						className={cn("relative flex items-center bg-muted/50")}
-						style={{ height: `${KEYFRAME_LANE_HEIGHT_PX}px` }}
-					>
-						{laneKeyframes.map((kf) => {
-							const keyframeRef: SelectedKeyframeRef = {
-								trackId,
-								elementId,
-								propertyPath: row.propertyPath,
-								keyframeId: kf.id,
-							};
-							const isBeingDragged = keyframeDragState.draggingKeyframeIds.has(
-								kf.id,
-							);
-							const kfLeft = timelineTimeToSnappedPixels({
-								time: displayedStartTime + kf.time,
-								zoomLevel,
-							});
-							const offsetPx = kfLeft - elementLeft;
-							const visualOffset = getVisualOffsetPx({
-								indicatorTime: kf.time,
-								indicatorOffsetPx: offsetPx,
-								isBeingDragged,
-								displayedStartTime,
-								elementLeft,
-							});
-							const isSelected = isKeyframeSelected({
-								keyframe: keyframeRef,
-							});
-
-							return (
-								<button
-									key={kf.id}
-									type="button"
-									className={cn(
-										"pointer-events-auto absolute top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-grab",
-										isBoxSelecting && "pointer-events-none",
-									)}
-									style={{ left: visualOffset }}
-									data-keyframe-refs={JSON.stringify([keyframeRef])}
-									onMouseDown={(event) => {
-										event.stopPropagation();
-										onKeyframeMouseDown({
-											event,
-											keyframes: [keyframeRef],
-										});
-									}}
-									onClick={(event) => {
-										event.stopPropagation();
-										onKeyframeClick({
-											event,
-											keyframes: [keyframeRef],
-											orderedKeyframes,
-											indicatorTime: kf.time,
-										});
-									}}
-									aria-label="Select keyframe"
-								>
-									<HugeiconsIcon
-										icon={KeyframeIcon}
-										className={cn(
-											"size-3.5 text-black mr-1",
-											isSelected ? "fill-primary" : "fill-white",
-										)}
-										strokeWidth={1.5}
-									/>
-								</button>
-							);
-						})}
-					</div>
-				);
-			})}
-			{selectionBox && <SelectionBox bounds={selectionBox.bounds} />}
-		</div>
-	);
-}
-
 interface ElementContentProps {
 	element: TimelineElementType;
 	track: TimelineTrack;
 	mediaAsset: MediaAsset | null;
+	/** The keyframe disclosure (timeline/keyframes/disclosure.tsx), drawn after the clip's name; null on a clip without keys. */
+	keyTag?: ReactNode;
 }
 
 function TextElementContent({
 	element,
+	keyTag,
 }: {
 	element: Extract<TimelineElementType, { type: "text" }>;
+	keyTag?: ReactNode;
 }) {
 	return (
-		<div className="flex size-full items-center justify-start pl-2">
+		<div className="@container/clipname flex size-full items-center justify-start pl-2">
 			<span className="truncate text-xs text-white">
 				{typeof element.params.content === "string" ? element.params.content : ""}
 			</span>
+			{keyTag}
 		</div>
 	);
 }
 
 function EffectElementContent({
 	element,
+	keyTag,
 }: {
 	element: Extract<TimelineElementType, { type: "effect" }>;
+	keyTag?: ReactNode;
 }) {
 	return (
-		<div className="flex size-full items-center justify-start gap-1 pl-2">
+		<div className="@container/clipname flex size-full items-center justify-start gap-1 pl-2">
 			<HugeiconsIcon
 				icon={MagicWand05Icon}
 				className="size-4 shrink-0 text-white"
 			/>
 			<span className="truncate text-xs text-white">{element.name}</span>
-			{element.transition && <LayerTransitionBadge type={element.transition.type} />}
+			{keyTag}
+			{element.transition && <LayerTransitionBadge type={element.transition.type} elementId={element.id} />}
 		</div>
 	);
 }
 
-/** The transition on an adjustment layer (transitions/layer.ts), as a clip transition's chip: its name. */
-function LayerTransitionBadge({ type }: { type: string }) {
+/**
+ * The transition on an adjustment layer (transitions/layer.ts), as a clip transition's chip: its name. A click on it
+ * opens the transition in the inspector's «Transition» panel, the one a clicked cut opens (transitions/layer-selection.ts)
+ * — the layer's own inspector has no Transition section. The press stays on the chip: it neither selects nor drags the layer.
+ */
+function LayerTransitionBadge({ type, elementId }: { type: string; elementId: string }) {
 	const name = getTransitionDefinition(type)?.name ?? type;
+	const picked = useSelectedLayerTransition((state) => state.layer?.elementId === elementId);
 	return (
+		// a span, not a button: the chip lies inside the layer's own button
+		// biome-ignore lint/a11y/useSemanticElements: a button may not be nested in the element's button
 		<span
+			role="button"
+			tabIndex={-1}
 			data-layer-transition-badge={type}
+			data-selected={picked ? "" : undefined}
+			aria-pressed={picked}
 			title={name}
-			className="ml-auto mr-1 flex max-w-[60%] shrink items-center gap-1 overflow-hidden rounded-sm border border-white/60 bg-black/55 px-1 text-[10px] font-medium leading-4 text-white"
+			onMouseDown={(event) => {
+				// the left button only: a right-click still reaches the layer and opens its menu
+				if (event.button === 0) event.stopPropagation();
+			}}
+			onClick={(event) => {
+				event.stopPropagation();
+				selectLayerTransition(elementId);
+			}}
+			className={cn(
+				"ml-auto mr-1 flex max-w-[60%] shrink cursor-pointer items-center gap-1 overflow-hidden rounded-sm border bg-black/55 px-1 text-[10px] font-medium leading-4 text-white",
+				picked ? "border-primary ring-primary ring-1" : "border-white/60 hover:border-white",
+			)}
 		>
 			<HugeiconsIcon icon={ArrowLeftRightIcon} className="size-2.5 shrink-0" aria-hidden />
 			<span className="truncate">{name}</span>
@@ -1623,11 +1265,13 @@ function LayerTransitionBadge({ type }: { type: string }) {
 
 function StickerElementContent({
 	element,
+	keyTag,
 }: {
 	element: Extract<TimelineElementType, { type: "sticker" }>;
+	keyTag?: ReactNode;
 }) {
 	return (
-		<div className="flex size-full items-center gap-2 pl-2">
+		<div className="@container/clipname flex size-full items-center gap-2 pl-2">
 			<Image
 				src={resolveStickerId({
 					stickerId: element.stickerId,
@@ -1640,19 +1284,22 @@ function StickerElementContent({
 				unoptimized
 			/>
 			<span className="truncate text-xs text-white">{element.name}</span>
+			{keyTag}
 		</div>
 	);
 }
 
 function GraphicElementContent({
 	element,
+	keyTag,
 }: {
 	element: Extract<TimelineElementType, { type: "graphic" }>;
+	keyTag?: ReactNode;
 }) {
 	// A compound clip is an ordinary nest: the layers icon and its name, no AI artwork or badge on it.
 	const compound = element.params.compound === true;
 	return (
-		<div className="flex size-full items-center gap-2 pl-2">
+		<div className="@container/clipname flex size-full items-center gap-2 pl-2">
 			{!compound && (
 				<Image
 					src={buildGraphicPreviewUrl({
@@ -1674,6 +1321,7 @@ function GraphicElementContent({
 				element.definitionId.startsWith("ai.") && !isMographKind(element.definitionId.slice("ai.".length)) && <AiBadge />
 			)}
 			<span className="truncate text-xs text-white">{element.name}</span>
+			{keyTag}
 		</div>
 	);
 }
@@ -1682,10 +1330,12 @@ function AudioElementContent({
 	element,
 	trackId,
 	mediaAsset: resolvedMediaAsset,
+	keyTag,
 }: {
 	element: AudioElement;
 	trackId: string;
 	mediaAsset: MediaAsset | null;
+	keyTag?: ReactNode;
 }) {
 	const pixelsPerSecond = useContext(PixelsPerSecondContext);
 	if (pixelsPerSecond === null) {
@@ -1719,7 +1369,7 @@ function AudioElementContent({
 	if (audioBuffer || audioUrl || sourceFile) {
 		return (
 			<div className="group/audio relative size-full">
-				<MediaElementHeader name={mediaLabel} />
+				<MediaElementHeader name={mediaLabel} trailing={keyTag} />
 				<MissingLibraryBadge element={element} trackId={trackId} />
 				<div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: CLIP_NAME_BAR_PX }}>
 					<AudioWaveform
@@ -1749,10 +1399,11 @@ function AudioElementContent({
 
 	return (
 		<div className="group/audio relative size-full">
-			<div className="flex size-full items-center pl-2">
+			<div className="@container/clipname flex size-full items-center pl-2">
 				<span className="text-foreground/80 truncate text-xs">
 					{element.name}
 				</span>
+				{keyTag}
 			</div>
 			<AudioVolumeLine element={element} trackId={trackId} />
 		</div>
@@ -1794,10 +1445,12 @@ function TiledMediaContent({
 	element,
 	track,
 	mediaAsset,
+	keyTag,
 }: {
 	element: VideoElement | ImageElement;
 	track: TimelineTrack;
 	mediaAsset: MediaAsset | null;
+	keyTag?: ReactNode;
 }) {
 	useTimelineStore((s) => s.trackHeight);
 	const waveformSize = useTimelineStore((s) => s.waveformSize);
@@ -1861,6 +1514,7 @@ function TiledMediaContent({
 			<MediaElementHeader
 				name={mediaAsset?.name}
 				duration={element.duration}
+				trailing={keyTag}
 				leading={
 					hasElementEffects({ element }) ? (
 						<EffectsButton element={element} track={track} />
@@ -1956,21 +1610,24 @@ function MediaElementHeader({
 	name,
 	duration,
 	leading,
+	trailing,
 }: {
 	name?: string | null;
 	/** The clip's length, shown after its name as CapCut does (00:00:13:00). */
 	duration?: number;
 	leading?: ReactNode;
+	/** Right after the name: the keyframe disclosure of a clip with keys. */
+	trailing?: ReactNode;
 }) {
 	const fps = useEditor((e) => e.project.getActiveOrNull()?.settings.fps ?? null, ["project"]);
-	if (!name && !leading) {
+	if (!name && !leading && !trailing) {
 		return null;
 	}
 
 	return (
 		<div
 			data-clip-name-bar=""
-			className="absolute top-0 left-0 flex w-full items-center"
+			className="@container/clipname absolute top-0 left-0 flex w-full items-center"
 			style={{ height: CLIP_NAME_BAR_PX }}
 		>
 			{leading && <div className="flex pl-1">{leading}</div>}
@@ -1980,6 +1637,7 @@ function MediaElementHeader({
 					{name}
 				</span>
 			)}
+			{trailing}
 			{name && duration !== undefined && fps ? (
 				// the name only; the length shows while the pointer is over the clip (the owner, 12.11)
 				<span
@@ -1993,23 +1651,26 @@ function MediaElementHeader({
 	);
 }
 
-function ElementContent({ element, track, mediaAsset }: ElementContentProps) {
+function ElementContent({ element, track, mediaAsset, keyTag = null }: ElementContentProps) {
 	switch (element.type) {
 		case "text":
-			return <TextElementContent element={element} />;
+			return <TextElementContent element={element} keyTag={keyTag} />;
 		case "effect":
-			return <EffectElementContent element={element} />;
+			return <EffectElementContent element={element} keyTag={keyTag} />;
 		case "sticker":
-			return <StickerElementContent element={element} />;
+			return <StickerElementContent element={element} keyTag={keyTag} />;
 		case "graphic":
-			return <GraphicElementContent element={element} />;
+			return <GraphicElementContent element={element} keyTag={keyTag} />;
 		case "audio":
 			return (
 				<>
+					{/* the retime bar's stripes, under the clip's name (drawn first: the name and the rest lie over them) */}
+					<RetimeStripes retime={element.retime} />
 					<AudioElementContent
 						element={element}
 						trackId={track.id}
 						mediaAsset={mediaAsset}
+						keyTag={keyTag}
 					/>
 					{/* a clip whose media file is lost says so (relink/offline.ts) */}
 					<OfflineMediaBadge element={element} />
@@ -2019,172 +1680,15 @@ function ElementContent({ element, track, mediaAsset }: ElementContentProps) {
 		case "image":
 			return (
 				<>
+					{element.type === "video" && <RetimeStripes retime={element.retime} />}
 					<TiledMediaContent
 						element={element}
 						track={track}
 						mediaAsset={mediaAsset}
+						keyTag={keyTag}
 					/>
 					<OfflineMediaBadge element={element} />
 				</>
 			);
 	}
-}
-
-function CopyMenuItem() {
-	return (
-		<ActionMenuItem
-			action="copy-selected"
-			icon={<HugeiconsIcon icon={Copy01Icon} />}
-		>
-			Copy
-		</ActionMenuItem>
-	);
-}
-
-function MuteMenuItem({
-	isMultipleSelected,
-	isCurrentElementSelected,
-	isMuted,
-}: {
-	isMultipleSelected: boolean;
-	isCurrentElementSelected: boolean;
-	isMuted: boolean;
-}) {
-	const getIcon = () => {
-		if (isMultipleSelected && isCurrentElementSelected) {
-			return <HugeiconsIcon icon={VolumeOffIcon} />;
-		}
-		return isMuted ? (
-			<HugeiconsIcon icon={VolumeOffIcon} />
-		) : (
-			<HugeiconsIcon icon={VolumeHighIcon} />
-		);
-	};
-
-	return (
-		<ActionMenuItem action="toggle-elements-muted-selected" icon={getIcon()}>
-			{isMuted ? "Unmute" : "Mute"}
-		</ActionMenuItem>
-	);
-}
-
-function VisibilityMenuItem({
-	element,
-	isMultipleSelected,
-	isCurrentElementSelected,
-}: {
-	element: TimelineElementType;
-	isMultipleSelected: boolean;
-	isCurrentElementSelected: boolean;
-}) {
-	const isHidden = canElementBeHidden(element) && element.hidden;
-
-	const getIcon = () => {
-		if (isMultipleSelected && isCurrentElementSelected) {
-			return <HugeiconsIcon icon={ViewOffSlashIcon} />;
-		}
-		return isHidden ? (
-			<HugeiconsIcon icon={ViewIcon} />
-		) : (
-			<HugeiconsIcon icon={ViewOffSlashIcon} />
-		);
-	};
-
-	return (
-		<ActionMenuItem
-			action="toggle-elements-visibility-selected"
-			icon={getIcon()}
-		>
-			{isHidden ? "Activate clip" : "Deactivate clip"}
-		</ActionMenuItem>
-	);
-}
-
-/** One name for ⌫ everywhere («Удалить»): the menu, the shortcuts table and ⌘K say the same (register B1). */
-function DeleteMenuItem() {
-	return (
-		<ActionMenuItem
-			action="delete-selected"
-			variant="destructive"
-			icon={<HugeiconsIcon icon={Delete02Icon} />}
-		>
-			{actionName("delete-selected")}
-		</ActionMenuItem>
-	);
-}
-
-// Where the clip was right-clicked: Split cuts there when the playhead isn't over the clip (never a silent no-op).
-let lastContextClientX = 0;
-if (typeof window !== "undefined") {
-	window.addEventListener(
-		"contextmenu",
-		(event) => {
-			lastContextClientX = event.clientX;
-			const node = (event.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-timeline-element-id]");
-			menuClip = node?.dataset.timelineElementId && node.dataset.timelineTrackId ? { trackId: node.dataset.timelineTrackId, elementId: node.dataset.timelineElementId } : null;
-		},
-		true,
-	);
-}
-
-/** The clip right-clicked last: its menu's commands act on it, so it is selected first unless it already is. */
-let menuClip: { trackId: string; elementId: string } | null = null;
-function selectMenuClip() {
-	if (!menuClip) return;
-	const selection = EditorCore.getInstance().selection;
-	const clip = menuClip;
-	if (!selection.getSelectedElements().some((ref) => ref.elementId === clip.elementId)) selection.setSelectedElements({ elements: [clip] });
-}
-
-function splitAtPlayheadOrClick(element: TimelineElementType) {
-	seekIntoClipIfOutside(element);
-	invokeAction("split");
-}
-
-/** The playhead inside the right-clicked clip, at the click, when it was somewhere else (Split, Delete left / right). */
-function seekIntoClipIfOutside(element: TimelineElementType) {
-	const editor = EditorCore.getInstance();
-	const now = editor.playback.getCurrentTime() as number;
-	const start = element.startTime as number;
-	const end = start + (element.duration as number);
-	if (!(now > start && now < end)) {
-		const rect = document.querySelector(`[data-timeline-element-id="${element.id}"]`)?.getBoundingClientRect();
-		if (rect && rect.width > 0) {
-			const at = start + ((lastContextClientX - rect.left) / rect.width) * (element.duration as number);
-			// On a frame, like every other cut: a cut between frames left both halves' edges off the frame grid.
-			const fps = editor.project.getActive()?.settings.fps;
-			const onFrame = fps ? roundFrameTicks({ ticks: Math.round(at), fps }) : Math.round(at);
-			const frame = fps ? (TICKS_PER_SECOND * fps.denominator) / fps.numerator : 1;
-			const inside =
-				onFrame > start && onFrame < end
-					? onFrame
-					: Math.round(Math.min(end - 1, Math.max(start + 1, onFrame + (onFrame <= start ? frame : -frame))));
-			editor.playback.seek({ time: inside as never });
-		}
-	}
-}
-
-function ActionMenuItem({
-	action,
-	children,
-	...props
-}: Omit<ComponentProps<typeof ContextMenuItem>, "onClick" | "textRight"> & {
-	action: TActionWithOptionalArgs;
-	/** The row's text; by default the action's one name (actions/names.ts). */
-	children?: ReactNode;
-}) {
-	useT();
-	return (
-		<ContextMenuItem
-			onClick={(event: React.MouseEvent) => {
-				event.stopPropagation();
-				selectMenuClip();
-				invokeAction(action);
-			}}
-			textRight={getDisplayShortcut({ action })}
-			{...props}
-		>
-			{children ?? actionName(action)}
-		</ContextMenuItem>
-	);
 }

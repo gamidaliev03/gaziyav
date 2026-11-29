@@ -1,106 +1,73 @@
-// The services' voices (Settings → Services → Voice-over) as cards of the voice picker, beside Gaziyav's own: read once
-// from the app (/api/services/voices) and again when Settings changes a key. A card whose service has no key yet is
-// listed under «<service> · needs a key»; voicing with it asks for the key in one line.
+// The voices of the voice model that is picked, and only its (the owner: «выбрал минимакс — голоса минимакса в списке,
+// выбрал елевенлабс — голоса от елевенлабса; чтобы не смешивались голоса между платформами»): the ready voices of the
+// model's platform (wavespeed/voice-platforms.ts: Qwen3 TTS, MiniMax or ElevenLabs — exactly the voices its page names),
+// beside the voices added for that platform («＋ Add voice», never by itself). A voice of another platform is not in the
+// list; changing the model keeps a voice that belongs to the new one and moves any other to its first ready voice.
+// kie.ai makes no voices, and no «service» voices exist.
 import { useEffect, useMemo } from "react";
-import { create } from "zustand";
-import { useLang } from "@/i18n";
-import { type VoiceCard, readyCards, trendCards } from "./components/voice-picker";
-import { ELEVEN_FAL_VOICES, ELEVEN_PREFIX, isFalElevenVoice } from "@/fal/eleven-voices";
-import { ELEVEN_DEFAULT, isElevenVoice } from "@/fal/models";
-import { familyOf, isMinimaxVoice, langByCode, MINIMAX_DEFAULT, MINIMAX_VOICE_LIST } from "@/fal/model-voices";
-import { falChoice, useChoice, useFal, useKeys } from "@/fal/client";
+import { platformCards, type VoiceCard } from "./components/voice-picker";
+import { unitPrice, useChoice, useFal, useKeys } from "@/fal/client";
+import { apiOf, modelsFor } from "@/fal/models";
+import { useStudioStore } from "@/studio/client/studio-store";
+import { firstVoiceOf, platformOf, VOICE_PLATFORMS, type VoicePlatform } from "@/wavespeed/voice-platforms";
+import { voiceForModel } from "@/wavespeed/voice-rules";
+import { useAllSavedVoices } from "./components/my-voices";
 
-type Voice = { id: string; name: string; service: string; serviceName: string; gender: "f" | "m" | ""; language: string; sample: string | null; ready: boolean };
+/** The platform of the picked voice model (undefined: a model that makes no voices). */
+export const useVoicePlatform = (): VoicePlatform | undefined => platformOf(useChoice("tts").id);
 
-const useVoices = create<{ voices: Voice[] | null; at: number }>(() => ({ voices: null, at: 0 }));
+/** Whether a voice can be added for the picked voice model («＋ Add voice» is in the list only then). */
+export const useCanAddVoice = (): boolean => !!useVoicePlatform()?.clone;
 
-async function load() {
-	if (useVoices.getState().at && Date.now() - useVoices.getState().at < 30_000) return;
-	useVoices.setState({ at: Date.now() });
-	try {
-		const r = await fetch("/api/services/voices", { headers: { "X-Studio": "1" } });
-		const j = (await r.json()) as { voices?: Voice[] };
-		if (Array.isArray(j.voices)) useVoices.setState({ voices: j.voices });
-	} catch {}
-}
+/** The first ready voice of a model: where a new draft starts. */
+export const defaultVoiceFor = (modelId: string): string => firstVoiceOf(modelId);
 
-/** The services' voices as picker cards (none outside the app, or until they are read). */
-export function useServiceCards(): VoiceCard[] {
-	const voices = useVoices((s) => s.voices);
-	const ru = useLang((s) => s.lang) === "ru";
-	useEffect(() => {
-		void load();
-	}, []);
-	return useMemo(() => (voices ?? []).map((v): VoiceCard => ({
-		id: v.id,
-		name: v.name,
-		hint: [v.gender === "f" ? (ru ? "Женский" : "Woman") : v.gender === "m" ? (ru ? "Мужской" : "Man") : "", v.language].filter(Boolean).join(" · ") || undefined,
-		sample: v.sample,
-		groups: ["service"],
-		service: { id: v.service, name: v.serviceName, ready: v.ready },
-	})), [voices, ru]);
-}
-
-/** ElevenLabs' own voices through fal (fal's key): picking one switches the voice model to fal's ElevenLabs model. */
-export function useFalElevenCards(): VoiceCard[] {
-	const keys = useKeys();
-	const ru = useLang((s) => s.lang) === "ru";
-	const ready = keys === undefined ? true : keys.fal;
-	return useMemo(
-		() =>
-			ELEVEN_FAL_VOICES.map((v): VoiceCard => ({
-				id: `${ELEVEN_PREFIX}${v.name}`,
-				name: v.name,
-				hint: `${v.gender === "f" ? (ru ? "Женский" : "Woman") : v.gender === "m" ? (ru ? "Мужской" : "Man") : ru ? "Нейтральный" : "Neutral"} · ${v.accent}`,
-				sample: v.catalog ? `/api/services/voice-sample?p=elevenlabs&v=${v.catalog}` : null,
-				groups: ["service"],
-				service: { id: "fal-eleven", name: "ElevenLabs · fal.ai", ready, key: "fal.ai" },
-			})),
-		[ready, ru],
-	);
-}
-
-/** MiniMax's own system voices (fal-ai/minimax/speech-*), one group per language: picking one switches to MiniMax. */
-export function useMinimaxCards(): VoiceCard[] {
-	const keys = useKeys();
-	const ru = useLang((s) => s.lang) === "ru";
-	const ready = keys === undefined ? true : keys.fal;
-	return useMemo(
-		() =>
-			MINIMAX_VOICE_LIST.map((v): VoiceCard => {
-				const lang = langByCode(v.lang);
-				return { id: v.id, name: v.name, hint: lang ? (ru ? lang.ru : lang.en) : undefined, sample: null, groups: ["service"], service: { id: `mm-${v.lang}`, name: `MiniMax · ${lang ? (ru ? lang.ru : lang.en) : v.lang}`, ready, key: "fal.ai" } };
-			}),
-		[ready, ru],
-	);
-}
-
-/** The library every voice picker offers after the clip's and his own voices: the looks, the ready voices, every speech
- * model's own voices (MiniMax by language, ElevenLabs on fal), then each service's (its key's route). */
+/**
+ * The ready voices of the picked model (with the looks where its platform has them): the same cards and samples in every
+ * voice picker. «My voices» of the same platform come from useSavedVoices() (generate/components/my-voices.tsx).
+ */
 export function useLibraryCards(ui: "en" | "ru", sample: "en" | "ru" = ui): VoiceCard[] {
-	const eleven = useFalElevenCards();
-	const minimax = useMinimaxCards();
-	const services = useServiceCards();
-	return useMemo(() => [...trendCards(ui, sample), ...readyCards(), ...minimax, ...eleven, ...services], [ui, sample, minimax, eleven, services]);
-}
-
-/** The language a voice speaks (a MiniMax voice's own), for the language control beside the picker. */
-export const voiceLanguage = (id: string): string | null => MINIMAX_VOICE_LIST.find((v) => v.id === id)?.lang ?? null;
-
-/** A voice of another model switches the voice model to it (its name and price then show where the model does). */
-export function followVoiceModel(id: string) {
-	if (isFalElevenVoice(id) && !isElevenVoice(falChoice("tts").id)) void useFal.getState().choose("tts", ELEVEN_DEFAULT).catch(() => {});
-	if (isMinimaxVoice(id) && familyOf(falChoice("tts").id) !== "minimax") void useFal.getState().choose("tts", MINIMAX_DEFAULT).catch(() => {});
+	const model = useChoice("tts").id;
+	// the voices of EVERY voice model he can use, one group per platform, the picked model's first (the owner, 28.11,
+	// WISHES 165: «просто список голосов каждой модели и мои созданные голоса» — and no invented «Trending» looks); a
+	// voice of another model carries that model: picking it switches the voice model (generate/components/voice-picker.tsx)
+	void ui;
+	void sample;
+	const keys = useKeys();
+	return useMemo(() => {
+		const here = platformOf(model);
+		const usable = modelsFor("tts").filter((m) => platformOf(m.id) && (apiOf(m) === "own" || (apiOf(m) === "kie" ? !!keys?.kie : keys?.wavespeed !== false)));
+		const groupOf = (id: string): VoiceCard["groups"][number] => `platform:${id}`;
+		const own: VoiceCard[] = platformCards(model).map((c) => ({ ...c, groups: [...c.groups, groupOf(here?.id ?? "")] }));
+		const others: VoiceCard[] = VOICE_PLATFORMS.filter((p) => p.id !== here?.id).flatMap((p) => {
+			const m = usable.filter((x) => platformOf(x.id)?.id === p.id).sort((a, b) => unitPrice(a) - unitPrice(b))[0];
+			return m ? platformCards(m.id).map((c) => ({ ...c, model: m.id, groups: [groupOf(p.id)], ...(c.make ? { make: { model: m.id } } : {}) })) : [];
+		});
+		// only the picked model's own voices; the others stay in their own models
+		void others;
+		return own;
+	}, [model, keys]);
 }
 
 /**
- * The picked voice still fits the voice model (a model offers its own voices): a voice of fal's ElevenLabs list under
- * another model goes back to the default voice when the model is changed away from ElevenLabs.
+ * The voice a picker shows and sends under the picked voice model. A voice of the model's platform stays as it is — also
+ * through a change of the model inside one platform; a voice of another platform (a ready one, a look, one of My voices)
+ * or one that no list has any more goes to the model's first ready voice, and `set` is told so. Nothing is judged before
+ * the picked model is known (a MiniMax voice must not be thrown out while the default model stands in for it).
  */
-export function useVoiceFitsModel(voice: string, reset: (id: string) => void) {
+export function useVoiceFitsModel(voice: string, set: (id: string) => void): string {
 	const model = useChoice("tts").id;
+	const known = useFal((s) => !!s.status);
+	const saved = useAllSavedVoices();
+	const read = useStudioStore((s) => !!s.server);
+	// the picked model is read where a picker opens before anything else asked for it (the inspector, the translator)
 	useEffect(() => {
-		if ((isFalElevenVoice(voice) && !isElevenVoice(model)) || (isMinimaxVoice(voice) && familyOf(model) !== "minimax")) reset("ryan");
-		// biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the model re-checks
-	}, [model]);
+		if (!useFal.getState().status) void useFal.getState().refresh();
+	}, []);
+	const fit = known ? voiceForModel(voice, model, read ? saved : undefined) : voice;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a voice that no longer fits is replaced
+	useEffect(() => {
+		if (fit !== voice) set(fit);
+	}, [fit, voice]);
+	return fit;
 }

@@ -19,6 +19,8 @@ import {
 	SectionTitle,
 } from "@/components/section";
 import { BackgroundContent } from "./background";
+import { DefaultsList } from "@/settings/defaults-list";
+import { FrameRateSmoothRow, ResolutionQualityRow } from "@/neural/components/quality-offer";
 import { offerEnhanceForSize, offerSmoothForFps } from "./upgrade-prompts";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -34,10 +36,10 @@ import { OcSquarePlusIcon } from "@/components/icons";
 import type { TCanvasSize } from "@/project/types";
 import type { FrameRate } from "opencut-wasm";
 
-type SettingsView = "project-info" | "background";
+type SettingsView = "project-info" | "background" | "services";
 
 function isSettingsView(value: string): value is SettingsView {
-	return value === "project-info" || value === "background";
+	return value === "project-info" || value === "background" || value === "services";
 }
 
 const PRESET_LABELS: Record<string, string> = {
@@ -269,6 +271,8 @@ export function SettingsView() {
 					<TabsList>
 						<TabsTrigger value="project-info">General</TabsTrigger>
 						<TabsTrigger value="background">Background</TabsTrigger>
+						{/* this project's own defaults (Settings → Services keeps the app's) */}
+						<TabsTrigger value="services" data-project-services-tab>Services</TabsTrigger>
 					</TabsList>
 				</Tabs>
 			}
@@ -307,6 +311,7 @@ export function SettingsView() {
 							</Select>
 						</SectionHeader>
 					</Section>
+					<FrameRateSmoothRow />
 					<Section showTopBorder={false}>
 						<SectionHeader className="justify-between">
 							<SectionTitle className="flex-1">Resolution</SectionTitle>
@@ -324,6 +329,7 @@ export function SettingsView() {
 							</Select>
 						</SectionHeader>
 					</Section>
+					<ResolutionQualityRow />
 					<Section
 						showTopBorder={false}
 						collapsible
@@ -380,6 +386,7 @@ export function SettingsView() {
 				</div>
 			)}
 			{view === "background" && <BackgroundContent />}
+			{view === "services" && <DefaultsList scope="project" />}
 		</PanelView>
 	);
 }

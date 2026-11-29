@@ -10,7 +10,6 @@ import { LocalGenerator } from "@/generate/components/generate-view";
 import { PointView } from "@/cloud/components/point-view";
 import { SoundsPanel } from "@/sounds/components/library-view";
 import { LipsyncView } from "@/studio/components/lipsync-view";
-import { PhotoAvatar } from "@/studio/components/photo-avatar";
 import { VideoTranslator } from "@/generate/components/video-translator";
 import { DownloadsView, useWithDownloads } from "@/platform/desktop-sections";
 import { ToolHub, ToolRow, type Tool } from "./ai-hub";
@@ -36,12 +35,14 @@ const AUDIO_TOOLS: Tool[] = AUDIO_NAV.map((item): Tool => {
 	return { key: item.key, label: item.label, icon, ...(item.badge ? { badge: item.badge } : {}) };
 });
 
-const AI_TOOLS: Tool[] = [
-	{ key: "ai-image", label: "AI image", line: "A picture from a description", icon: Image01Icon },
-	{ key: "ai-video", label: "AI video", line: "A short clip from a description", icon: Video01Icon },
-	{ key: "photo", label: "Lipsync", line: "Make a face say new words", icon: Mic01Icon },
-	{ key: "translator", label: "Translator", line: "Dub a clip into another language", icon: TranslateIcon },
-	{ key: "voice", label: "Voice-over", line: "Text to a voice, 10 languages", icon: VoiceIcon, badge: "AI" },
+// The AI shelf in the order the tools feed each other: a picture → a clip → a voice → the lips → the dub. No line under
+// the names (the owner, 27.11: no explaining texts). Lipsync keeps its old key «photo» (stored places, ⌘K, the tests).
+export const AI_TOOLS: Tool[] = [
+	{ key: "ai-image", label: "AI image", icon: Image01Icon },
+	{ key: "ai-video", label: "AI video", icon: Video01Icon },
+	{ key: "voice", label: "Voice-over", icon: VoiceIcon, badge: "AI" },
+	{ key: "photo", label: "Lipsync", icon: Mic01Icon },
+	{ key: "translator", label: "Translator", icon: TranslateIcon },
 ];
 
 export function MediaTab() {
@@ -75,33 +76,30 @@ export function AudioTab() {
 	);
 }
 
-export function AvatarTab() {
-	return (
-		<ToolHub
-			tab="avatar"
-			tools={AI_TOOLS}
-			render={(section) =>
-				section === "ai-image" ? (
-					<PointView key="image" kind="image" title="AI image" />
-				) : section === "ai-video" ? (
-					<PointView key="video" kind="video" title="AI video" />
-				) : section === "translator" ? (
-					<div className="min-h-0 flex-1 overflow-y-auto" data-avatar-section="translator">
-						<VideoTranslator />
-					</div>
-				) : section === "voice" ? (
-					<div className="min-h-0 flex-1" data-avatar-section="voice" data-tts>
-						<LocalGenerator kind="voice" />
-					</div>
-				) : (
-					<div className="min-h-0 flex-1 overflow-y-auto" data-avatar-section={section}>
-						{section === "photo" && <PhotoAvatar />}
-						<LipsyncView />
-					</div>
-				)
-			}
-		/>
+/** One AI tool, drawn the same in the left panel and in its own window (ai-windows.tsx). */
+export function renderAiTool(section: string) {
+	return section === "ai-image" ? (
+		<PointView key="image" kind="image" title="AI image" />
+	) : section === "ai-video" ? (
+		<PointView key="video" kind="video" title="AI video" />
+	) : section === "translator" ? (
+		<div className="min-h-0 flex-1 overflow-y-auto" data-avatar-section="translator">
+			<VideoTranslator />
+		</div>
+	) : section === "voice" ? (
+		<div className="min-h-0 flex-1" data-avatar-section="voice" data-tts>
+			<LocalGenerator kind="voice" />
+		</div>
+	) : (
+		// the Lipsync window scrolls its own form and keeps its button at the foot (a photo's «Use this photo» is its clip row)
+		<div className="flex min-h-0 flex-1 flex-col" data-avatar-section={section}>
+			<LipsyncView />
+		</div>
 	);
+}
+
+export function AvatarTab() {
+	return <ToolHub tab="avatar" tools={AI_TOOLS} render={renderAiTool} />;
 }
 
 // Captions (Auto captions · Templates · Auto lyrics · Add captions): subtitles/components/captions-tab.tsx.

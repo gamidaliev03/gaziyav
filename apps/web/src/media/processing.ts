@@ -11,6 +11,8 @@ import {
 	mustConvertBeforeImport,
 } from "./convert";
 import { needsEditingProxy } from "./editing-proxy";
+import { engineImportOn } from "./import-engine";
+import { probeMedia, type MediaProbe } from "./probe";
 import { importSourceOf } from "./originals";
 import { NoVideoTrackError, readAudioFile, readVideoFile } from "./mediabunny";
 import type { VideoFileData } from "./mediabunny";
@@ -19,8 +21,26 @@ import { normalizeMediaFps } from "@/fps/utils";
 import { t } from "@/i18n";
 
 export interface ProcessedMediaAsset extends Omit<MediaAsset, "id"> {
-	/** The user's own file when `file` is an editing copy of it: the export renders from it (MediaManager keeps it). */
+	/**
+	 * The user's own file when `file` is a copy of it (an editing copy, or the copy of a format the page can't read):
+	 * kept beside it, never dropped; the export renders from it where it can (MediaManager keeps it).
+	 */
 	editingOriginal?: File;
+	/**
+	 * `file` is the user's own file, shown at once; its editing copy is still to be made: MediaManager makes it behind
+	 * and swaps it in (engine plan E6). Never stored.
+	 */
+	copyBehind?: boolean;
+}
+
+/** The import's probe never holds an import up: what isn't answered by then is filled in later (MediaManager.probeOf). */
+const PROBE_WAIT_MS = 4000;
+
+function probeSoon(file: File): Promise<MediaProbe | null> {
+	return Promise.race([
+		probeMedia(file).catch(() => null),
+		new Promise<null>((resolve) => setTimeout(() => resolve(null), PROBE_WAIT_MS)),
+	]);
 }
 
 const getUnsupportedVideoDescription = ({
@@ -116,10 +136,13 @@ async function convertWithJob({
 	repair = false,
 	editing = false,
 	job,
+	onProbe,
 }: {
 	file: File;
 	kind: MediaType;
 	repair?: boolean;
+	/** The source's probe the server made for the conversion. */
+	onProbe?: (probe: MediaProbe) => void;
 	/** An editing copy (the original is kept for the export), not the file the export will render from. */
 	editing?: boolean;
 	/** The job of the file's placeholder in Media: the conversion shows on it (its caller ends it). */
@@ -147,6 +170,7 @@ async function convertWithJob({
 			kind,
 			repair,
 			editing,
+			onProbe,
 			signal: controller.signal,
 			onProgress: (value) => {
 				const percent = Math.floor(value * 100);
@@ -194,11 +218,19 @@ export async function processMediaAssets({
 	const total = fileArray.length;
 	let completed = 0;
 
+	// the new import path (E5 / E6: probe, the user's file behind every copy, the copy made behind) or 1.0.73's
+	const engine = await engineImportOn();
 	for (const originalFile of fileArray) {
 		let file = originalFile;
 		let fileType =
 			getMediaTypeFromFile({ file }) ?? mediaTypeFromExtension(file.name);
 		let wasConverted = false;
+		// The user's file behind a copy of it: kept for the export (and the frame server to come), never dropped.
+		let editingOriginal: File | undefined;
+		let probe: MediaProbe | null = null;
+		const takeProbe = (found: MediaProbe) => {
+			probe = found;
+		};
 
 		if (!fileType) {
 			toast.error(t("Couldn't import {name}", { name: file.name }), {
@@ -210,8 +242,9 @@ export async function processMediaAssets({
 		// Formats the editor can't decode at all go through the local proxy first.
 		const forcedKind = mustConvertBeforeImport(file);
 		if (forcedKind) {
-			const converted = await convertWithJob({ file, kind: forcedKind, job });
+			const converted = await convertWithJob({ file, kind: forcedKind, job, onProbe: takeProbe });
 			if (!converted) continue;
+			if (engine) editingOriginal = originalFile;
 			file = converted;
 			fileType = forcedKind;
 			wasConverted = true;
@@ -242,14 +275,18 @@ export async function processMediaAssets({
 		let height: number | undefined;
 		let fps: number | undefined;
 		let hasAudio: boolean | undefined;
-		let editingOriginal: File | undefined;
+		let copyBehind = false;
+		// one ffprobe of the user's file, beside mediabunny's read (the forced copy above already brought the server's)
+		const probing = engine && !wasConverted && (fileType === "video" || fileType === "audio") ? probeSoon(file) : Promise.resolve(null);
 
 		// Swaps in a converted copy when the editor can't read the original.
 		const fallBackToProxy = async (kind: MediaType, repair = false, editing = false): Promise<boolean> => {
 			if (wasConverted) return false;
-			const converted = await convertWithJob({ file, kind, repair, editing, job });
+			const converted = await convertWithJob({ file, kind, repair, editing, job, onProbe: takeProbe });
 			if (!converted) return false;
 			URL.revokeObjectURL(url);
+			// a cut-off file is repaired, not kept; any other copy keeps the user's file behind it
+			if (!repair && engine) editingOriginal = file;
 			file = converted;
 			url = URL.createObjectURL(file);
 			wasConverted = true;
@@ -281,6 +318,8 @@ export async function processMediaAssets({
 					else console.warn("[import] can't read video, converting", error);
 				}
 				// HEVC/HDR, ProRes and odd containers: make an H.264 proxy automatically.
+				// (it is the user's file: its probe, before a forced copy replaces it)
+				if (!probe) probe = await probing;
 				if (fileType === "video" && (!videoData || !videoData.canDecode) && (await fallBackToProxy("video"))) {
 					// The converter found sound only (a picture stream that was cover art): import the sound.
 					if (file.type.startsWith("audio/")) fileType = "audio";
@@ -302,15 +341,21 @@ export async function processMediaAssets({
 							description: t("Only the first {cut} of {full} are in the file: the download or copy was cut off. That part was imported.", { cut: seconds(cut), full: seconds(full) }),
 						});
 					}
-					// Decoded in software (AV1 on M1/M2, H.264 10-bit): seeks took up to 1.6 s. Edit an H.264 copy the graphics
-					// chip decodes, with a key frame every half second. Cancelling the conversion keeps the original.
-					// The user's file stays for the export (CapCut: the copy is for the preview only).
-					// Quiet (perf round B, the owner: no «proxy / not proxy» to think about): the conversion is the tile's own
-					// progress, nothing is asked and nothing is announced; the export renders from the user's file.
-					const userFile = file;
-					if (needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
-						editingOriginal = userFile;
-						videoData = await readVideoFile({ file });
+					// Decoded in software (AV1 on M1/M2, H.264 10-bit): seeks took up to 1.6 s. Edit a copy the graphics
+					// chip decodes, with a key frame every half second; the user's file stays for the export (CapCut: the
+					// copy is for the preview only). Engine plan E6: the clip is in Media and on the timeline at once, from
+					// the user's file; the copy is made behind (MediaManager) and swapped in. Quiet (perf round B): nothing is
+					// asked and nothing is announced.
+					if (engine) {
+						if (!wasConverted && needsEditingProxy({ ...videoData, probe })) copyBehind = true;
+					} else {
+						// 1.0.73: the editing copy is made at the import (the tile's own progress), the user's file kept for the
+						// export; cancelling the conversion keeps the original
+						const userFile = file;
+						if (needsEditingProxy(videoData) && (await fallBackToProxy("video", false, true))) {
+							editingOriginal = userFile;
+							videoData = await readVideoFile({ file });
+						}
 					}
 					duration = videoData.duration;
 					width = videoData.width;
@@ -331,6 +376,7 @@ export async function processMediaAssets({
 			if (fileType === "audio") {
 				// Played and mixed through the same decoder: what it can't read (WMA, AMR, AIFF…) gets an AAC copy.
 				let audioData = await readAudioFile({ file }).catch(() => null);
+				if (!probe) probe = await probing;
 				if (!audioData?.canDecode && (await fallBackToProxy("audio"))) {
 					audioData = await readAudioFile({ file }).catch(() => null);
 				}
@@ -357,6 +403,8 @@ export async function processMediaAssets({
 				fps,
 				hasAudio,
 				...(editingOriginal ? { editingOriginal } : {}),
+				...(copyBehind ? { copyBehind } : {}),
+				...(probe ? { probe } : {}),
 			});
 
 			await new Promise((resolve) => setTimeout(resolve, 0));

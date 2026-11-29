@@ -8,12 +8,13 @@ import os from "node:os";
 import path from "node:path";
 import { CancelledError, StudioError } from "@/studio/server/errors";
 import { dataDir, getFile, newFile } from "@/studio/server/files";
-import { getJob, type Job, startJob } from "@/studio/server/jobs";
+import { cancelJob, getJob, type Job, startJob } from "@/studio/server/jobs";
 import { appNode, isPackaged, resourcesDir } from "@/platform/paths";
 import { ARCH, IS_MAC, IS_WINDOWS } from "@/platform/os";
 import { ensureComponent } from "@/studio/server/components";
 import { findTool, reason, run } from "@/studio/server/tools";
 import { LOOPBACK_ONLY_SOURCE, VIA_VPN_SOURCE } from "@/net/remotion-proxy";
+import { coveredFrames, fitsOnDisk, layerDiskBytes, layerTimeouts } from "../layer-groups";
 import type { MontageInput } from "../types";
 
 const RENDER_SCRIPT = `
@@ -112,8 +113,40 @@ function cacheDir(): string {
 				if (stale || path.basename(p).startsWith("tmp-")) fs.rmSync(p, { recursive: true, force: true });
 			}
 		} catch {}
+		cleanOrphanRenders();
 	}
 	return dir;
+}
+
+/** Remotion's own work folders left by a render that was killed (`react-motion-render*`, one ProRes each) go too. */
+function cleanOrphanRenders() {
+	try {
+		const tmp = os.tmpdir();
+		const now = Date.now();
+		for (const name of fs.readdirSync(tmp)) {
+			if (!name.startsWith("react-motion-render")) continue;
+			const p = path.join(tmp, name);
+			if (now - fs.statSync(p).mtimeMs > 6 * 3600 * 1000) fs.rmSync(p, { recursive: true, force: true });
+		}
+	} catch {}
+}
+
+/** Free bytes on the disk that holds `dir` (null when the system does not say). */
+function freeBytes(dir: string): number | null {
+	try {
+		const st = fs.statfsSync(dir);
+		return Number(st.bavail) * Number(st.bsize);
+	} catch {
+		return null;
+	}
+}
+
+/** Refuses a render that would fill the disk (a ten-minute layer once took 15 GB), with the size it needs. */
+function checkDisk(dir: string, frames: number, width: number, height: number) {
+	const free = freeBytes(dir);
+	if (fitsOnDisk(free, frames, width, height)) return;
+	const gb = Math.max(1, Math.ceil(layerDiskBytes(frames, width, height) / 1e9));
+	throw new StudioError(`Not enough free disk space to render the AI layer: it needs about ${gb} GB. Free up space and export again.`, { key: "montage.disk", vars: { gb } });
 }
 
 /** A reused render counts as fresh (the week starts again). */
@@ -121,14 +154,6 @@ function touch(file: string) {
 	try {
 		fs.utimesSync(file, new Date(), new Date());
 	} catch {}
-}
-
-/** Frames the layers cover (nothing is rendered outside them). */
-function coveredFrames(input: MontageInput): [number, number] {
-	const first = Math.max(0, Math.floor(Math.min(...input.items.map((i) => i.from)) * input.fps));
-	const end = Math.max(...input.items.map((i) => i.from + i.dur));
-	const last = Math.min(input.durationInFrames - 1, Math.max(first, Math.ceil(end * input.fps) - 1));
-	return [first, last];
 }
 
 const inflight: Map<string, string> = ((globalThis as any).__montageLayerJobs as Map<string, string>) ?? ((globalThis as any).__montageLayerJobs = new Map());
@@ -145,11 +170,13 @@ export function startLayerRender(body: { input: MontageInput }) {
 	const cached = path.join(cacheDir(), `${hash}.mov`);
 	const running = inflight.get(hash);
 	if (running && getJob(running)?.status === "running") return getJob(running)!;
+	const frames = range[1] - range[0] + 1;
+	const limits = layerTimeouts(frames, input.width, input.height);
 	const job = startJob(
 		"montage-layer",
 		[
 			{ id: "browser", title: "Getting the motion graphics renderer", timeout: 3600 },
-			{ id: "render", title: "Rendering AI layers", timeout: 1800 },
+			{ id: "render", title: "Rendering AI layers", timeout: limits.render },
 		],
 		async (job: Job) => {
 			const result = { overlay: cached, offset: range[0] / input.fps, cached: false };
@@ -168,6 +195,7 @@ export function startLayerRender(body: { input: MontageInput }) {
 					browser = await ensureComponent("chrome", (fraction) => job.progress("browser", fraction));
 				});
 			await job.step("render", async (signal) => {
+				checkDisk(cacheDir(), frames, input.width, input.height);
 				const dir = fs.mkdtempSync(path.join(cacheDir(), "tmp-"));
 				try {
 					const out = path.join(dir, "overlay.mov");
@@ -179,7 +207,7 @@ export function startLayerRender(body: { input: MontageInput }) {
 					fs.writeFileSync(args, JSON.stringify({ remotionDir: engine, browserExecutable: browser, serveUrl: bundle, input, out, concurrency, frameRange: range }));
 					const node = nodeCommand(script, args);
 					const r = await run(node.bin, node.argv, {
-						timeout: 1800,
+						timeout: limits.render,
 						signal,
 						onLine: (line) => {
 							const m = /^PROGRESS ([\d.]+)/.exec(line);
@@ -200,16 +228,27 @@ export function startLayerRender(body: { input: MontageInput }) {
 	return job;
 }
 
-/** Keeps the cache small: the newest 6 layer renders. */
+/**
+ * Keeps the cache small: the newest renders up to 2 GB, and every one used in the last hour whatever its size (an
+ * export with many layer clips must not lose the first ones while it renders the last).
+ */
 function pruneCache(keep: string) {
 	try {
 		const dir = cacheDir();
+		const now = Date.now();
 		const files = fs
 			.readdirSync(dir)
-			.filter((f) => f.endsWith(".mov"))
-			.map((f) => ({ f: path.join(dir, f), t: fs.statSync(path.join(dir, f)).mtimeMs }))
+			.filter((f) => f.endsWith(".mov") || f.endsWith(".webm"))
+			.map((f) => {
+				const st = fs.statSync(path.join(dir, f));
+				return { f: path.join(dir, f), t: st.mtimeMs, size: st.size };
+			})
 			.sort((a, b) => b.t - a.t);
-		for (const { f } of files.slice(6)) if (f !== keep) fs.rmSync(f, { force: true });
+		let total = 0;
+		for (const { f, t, size } of files) {
+			total += size;
+			if (f !== keep && total > CACHE_MAX_BYTES && now - t > 3600 * 1000) fs.rmSync(f, { force: true });
+		}
 	} catch {}
 }
 
@@ -256,41 +295,112 @@ export function startComposite(body: { fileId: string; layerJob: string; format?
 	});
 }
 
+/** How many layer-clip jobs wait on each layer render: the render is cancelled when the last of them is. */
+const waiters: Map<string, number> = ((globalThis as any).__montageLayerWaiters as Map<string, number>) ?? ((globalThis as any).__montageLayerWaiters = new Map());
+
+// HEVC with alpha is Apple's (encoder and decoder); Windows gets VP9 with alpha in WebM, which Chromium plays there.
+// q 80 (was 45): the graphic must not look re-encoded once it is in the film (measured on a 1080p test card: luma
+// 44 → 45.5 dB, the file 2.7× larger, still a fraction of the ProRes it comes from). The name changes with the quality.
+const CLIP_SUFFIX = IS_MAC ? ".hevc80.mov" : ".vp9.webm";
+
+/** The cached clip of a layer (null while it isn't made). */
+function cachedClip(input: MontageInput): string | null {
+	try {
+		const stamp = fs.statSync(path.join(bundleDir(), "bundle.js")).mtimeMs;
+		const n = { ...input, durationInFrames: Math.max(1, Math.round(input.durationInFrames || 1)) };
+		const hash = crypto.createHash("sha1").update(JSON.stringify({ input: n, stamp })).digest("hex").slice(0, 20);
+		const file = path.join(cacheDir(), `${hash}${CLIP_SUFFIX}`);
+		return fs.existsSync(file) ? file : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The clip handed to the page: a hard link to the cache when the disk allows (no second copy), else a copy. */
+function handOut(cached: string) {
+	const out = newFile(IS_MAC ? "AI layer.mov" : "AI layer.webm");
+	try {
+		fs.linkSync(cached, out.path);
+	} catch {
+		fs.copyFileSync(cached, out.path);
+	}
+	return out;
+}
+
 /**
  * An AI layer as a regular transparent video (HEVC with alpha, Apple's hardware encoder), so the editor can place it
- * at its own track position: clips laid ABOVE an AI layer then really cover it, in the preview and in the export.
- * Converted copies are cached by the layer render they come from.
+ * at its own track position like any clip — in the preview (covered layers) and at export (every layer).
+ * Clips are cached by the layer's content; the ProRes intermediate is deleted once its clip is made (it is ~10× larger).
  */
 export function startLayerProxy(body: { input: MontageInput }) {
-	const render = startLayerRender(body);
-	return startJob("montage-layer-proxy", [{ id: "render", title: "Rendering the AI layer", timeout: 1800 }, { id: "convert", title: "Preparing it for the timeline", timeout: 600 }], async (job: Job) => {
-		const { overlay, offset } = await job.step("render", async (signal) => {
-			for (;;) {
-				const r = getJob(render.id);
-				if (r?.stages?.[0]?.progress != null) job.progress("render", r.stages[0].progress);
-				if (signal.aborted) throw new CancelledError();
-				if (!r) throw new StudioError("The AI layer render was lost. Try again.");
-				if (r.status === "done") return r.result as { overlay: string; offset: number };
-				if (r.status === "failed" || r.status === "cancelled") throw new StudioError(r.error || "Rendering the AI layer failed.");
-				await new Promise((res) => setTimeout(res, 150));
-			}
+	const input = body.input;
+	if (!input?.items?.length) throw new StudioError("Nothing to render: there are no AI layers.");
+	const ready = cachedClip(input);
+	if (ready) {
+		return startJob("montage-layer-proxy", [{ id: "render", title: "Rendering the AI layer", timeout: 60 }, { id: "convert", title: "Preparing it for the timeline", timeout: 60 }], async (job: Job) => {
+			touch(ready);
+			job.skip("render", "Unchanged — reused");
+			job.skip("convert", "Unchanged — reused");
+			const out = handOut(ready);
+			return { fileId: out.id, name: out.name, offset: coveredFrames({ ...input, durationInFrames: Math.max(1, Math.round(input.durationInFrames || 1)) })[0] / input.fps };
 		});
-		// HEVC with alpha is Apple's (encoder and decoder); Windows gets VP9 with alpha in WebM, which Chromium plays there.
-		const mac = IS_MAC;
-		const cached = overlay.replace(/\.mov$/, mac ? ".hevc.mov" : ".vp9.webm");
+	}
+	const render = startLayerRender(body);
+	const range = coveredFrames(input);
+	const limits = layerTimeouts(range[1] - range[0] + 1, input.width, input.height);
+	waiters.set(render.id, (waiters.get(render.id) ?? 0) + 1);
+	let released = false;
+	const release = (cancel: boolean) => {
+		if (released) return;
+		released = true;
+		const n = (waiters.get(render.id) ?? 1) - 1;
+		if (n > 0) waiters.set(render.id, n);
+		else {
+			waiters.delete(render.id);
+			// nobody waits for it any more (the layer was edited again, or the export was cancelled): stop the browser
+			if (cancel) cancelJob(render.id);
+		}
+	};
+	return startJob("montage-layer-proxy", [{ id: "render", title: "Rendering the AI layer", timeout: limits.render }, { id: "convert", title: "Preparing it for the timeline", timeout: limits.convert }], async (job: Job) => {
+		let overlay: string;
+		let offset: number;
+		try {
+			({ overlay, offset } = await job.step("render", async (signal) => {
+				for (;;) {
+					const r = getJob(render.id);
+					if (r?.stages?.[1]?.progress != null) job.progress("render", r.stages[1].progress);
+					if (signal.aborted) throw new CancelledError();
+					if (!r) throw new StudioError("The AI layer render was lost. Try again.");
+					if (r.status === "done") return r.result as { overlay: string; offset: number };
+					if (r.status === "failed" || r.status === "cancelled") throw new StudioError(r.error || "Rendering the AI layer failed.");
+					await new Promise((res) => setTimeout(res, 150));
+				}
+			}));
+		} catch (error) {
+			release(true);
+			throw error;
+		}
+		release(false);
+		const cached = overlay.replace(/\.mov$/, CLIP_SUFFIX);
 		if (!fs.existsSync(cached)) {
 			await job.step("convert", async (signal) => {
-				const tmp = mac ? `${cached}.tmp.mov` : `${cached}.tmp.webm`;
-				const codec = mac
-					? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "0.9", "-pix_fmt", "bgra", "-q:v", "45", "-tag:v", "hvc1"]
-					: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "28", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-auto-alt-ref", "0"];
-				const c = await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", overlay, ...codec, "-an", tmp], { timeout: 600, signal });
+				const tmp = IS_MAC ? `${cached}.tmp.mov` : `${cached}.tmp.webm`;
+				const codec = IS_MAC
+					? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "1", "-pix_fmt", "bgra", "-q:v", "80", "-tag:v", "hvc1"]
+					: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "20", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-auto-alt-ref", "0"];
+				if (!fs.existsSync(overlay)) throw new StudioError("The AI layer render was lost. Try again.");
+				const c = await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", overlay, ...codec, "-an", tmp], { timeout: limits.convert, signal });
 				if (c.status !== 0 || !fs.existsSync(tmp)) throw new StudioError(`Preparing the AI layer failed: ${reason(c)}`);
 				fs.renameSync(tmp, cached);
 			});
-		} else job.skip("convert", "Unchanged — reused");
-		const out = newFile(mac ? "AI layer.mov" : "AI layer.webm");
-		fs.copyFileSync(cached, out.path);
+			// The ProRes intermediate is ~10× the clip: gone once the clip exists, unless another job is still reading it.
+			if (!waiters.has(render.id)) fs.rmSync(overlay, { force: true });
+		} else {
+			touch(cached);
+			job.skip("convert", "Unchanged — reused");
+		}
+		pruneCache(cached);
+		const out = handOut(cached);
 		return { fileId: out.id, name: out.name, offset };
 	});
 }

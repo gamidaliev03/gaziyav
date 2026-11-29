@@ -3,8 +3,8 @@ import { contrast, labL } from "../color";
 import { DEFAULT_STATE, resolve, type ThemeState } from "../engine";
 import { FAMILIES } from "../families";
 
-// The surface levels of every look (docs/DESIGN.md §1) as the engine makes them, over every backdrop a glass look has,
-// for the default state, every tint and both ends of the glass slider: S1 (ΔL* ≥ 4 between levels that touch), S2 (a
+// The surface levels of the look (docs/DESIGN.md §1) as the engine makes them, over every backdrop the glass has, for
+// the default state, every tint and both ends of the glass slider: S1 (ΔL* ≥ 4 between levels that touch), S2 (a
 // hairline ≥ 1.25 : 1 to both its neighbours), S4 (the scrim dims ≥ 35 %). The pixel proof is test/design-surfaces.mjs.
 const dL = (a: string, b: string) => Math.abs(labL(a) - labL(b));
 const lum = (hex: string) => {
@@ -23,17 +23,15 @@ const scrimOver = (scrim: string, bg: string) => {
 	return `#${[r, g, b].map((x, i) => Math.round(x * a + B[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
 };
 
-describe("surfaces S1–S4 of every look", () => {
+describe("surfaces S1–S4 of Liquid glass", () => {
 	for (const family of FAMILIES) {
 		for (const mode of ["dark", "light"] as const) {
-			if (!family[mode]) continue;
 			test(`${family.id} · ${mode}`, () => {
 				const bad: string[] = [];
 				for (const tint of [null, "#ff0000", "#0a84ff", "#30d158"])
 					for (const clarity of [0, 50, 100]) {
 						const st: ThemeState = { ...DEFAULT_STATE, tint, clarity };
 						const r = resolve(family, mode, st);
-						if (!r) continue;
 						const s = r.surfaces;
 						const tag = `${tint ?? "-"}/${clarity}`;
 						// L1 ↔ L2 (a tile on a panel), over every backdrop
@@ -58,10 +56,12 @@ describe("surfaces S1–S4 of every look", () => {
 			});
 		}
 	}
-	test("a look whose numbers held keeps its colours («Минимал» dark: tiles and panels untouched)", () => {
-		const f = FAMILIES.find((x) => x.id === "minimal");
-		const r = f && resolve(f, "dark", DEFAULT_STATE);
-		expect(r?.surfaces.s2).toBe(f?.dark?.raised);
-		expect(r?.vars["--gz-panel-matte"]).toBe(f?.dark?.panel);
+	test("S1: the timeline is a panel on the frame — ≥ 4 L* from the room in both variants, at every tint", () => {
+		for (const family of FAMILIES)
+			for (const mode of ["dark", "light"] as const)
+				for (const tint of [null, "#ff0000", "#0a84ff", "#30d158"]) {
+					const r = resolve(family, mode, { ...DEFAULT_STATE, tint, tintAmount: 100 });
+					expect(dL(r.vars["--gz-timeline"], r.vars["--gz-room"])).toBeGreaterThanOrEqual(4);
+				}
 	});
 });

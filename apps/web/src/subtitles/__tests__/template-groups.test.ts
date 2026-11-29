@@ -6,7 +6,7 @@ describe("Captions → Templates", () => {
 	test("CapCut 9.5's groups, in its order", () => {
 		expect(TEMPLATE_GROUPS.map((group) => group.label)).toEqual([
 			"Favorites",
-			"Trending",
+			"Punchy",
 			"Classic",
 			"NEW",
 			"Hits",

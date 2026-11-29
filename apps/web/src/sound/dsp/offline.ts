@@ -1,6 +1,7 @@
 // The core (dsp/core.ts) run over whole buffers on the page: the measure of a mix, and the master's gain and limiter
 // applied to the export's buffer. Long buffers are worked a second of sound at a time and the page gets the thread
 // back between pieces, so a measure of an hour never freezes the editor and can be cancelled.
+import { type ChainCore, type ChainSpec, chainCore } from "./chain";
 import { soundCore } from "./core";
 
 /** The page's own instance of the arithmetic the worklet runs. */
@@ -59,8 +60,15 @@ export class MeasureCancelled extends Error {
 	}
 }
 
+/** The page's own instance of the mixer's kernel (dsp/chain.ts), on the same core. */
+let kernelMade: ChainCore | null = null;
+export function kernel(): ChainCore {
+	kernelMade ??= chainCore(core);
+	return kernelMade;
+}
+
 /** Hands the thread back when this piece of work has held it for a frame. */
-function pacer(signal?: AbortSignal) {
+export function pacer(signal?: AbortSignal) {
 	let since = typeof performance !== "undefined" ? performance.now() : 0;
 	return async () => {
 		if (signal?.aborted) throw new MeasureCancelled();
@@ -268,4 +276,39 @@ export function stretchLoudness(energies: Float64Array, from: number, to: number
 		momentary = Math.max(momentary, sum / part.length);
 	}
 	return { loudness, momentary: momentary > 0 ? core.lufs(momentary) : Number.NEGATIVE_INFINITY, seconds: heard / 10 };
+}
+
+/**
+ * A strip's chain (dsp/chain.ts) over a whole stereo buffer, in place, a second at a time. The chain's delay is
+ * taken out again — sample n of the result is sample n of the source — and its tail is cut at the buffer's end.
+ */
+export async function applyChainInPlace({ channels, sampleRate, spec, signal }: { channels: Float32Array[]; sampleRate: number; spec: ChainSpec; signal?: AbortSignal }): Promise<{ latency: number }> {
+	const length = channels[0]?.length ?? 0;
+	if (length === 0 || spec.inserts.length === 0) return { latency: 0 };
+	const left = channels[0];
+	const right = channels[1] ?? channels[0];
+	const chain = kernel().makeChain(sampleRate, spec);
+	const delay = chain.latency();
+	const step = Math.max(1, Math.round(sampleRate));
+	const workL = new Float32Array(step);
+	const workR = new Float32Array(step);
+	const pace = pacer(signal);
+	// the chain gives sample n at step n + delay: each piece lands `delay` earlier than it was read
+	for (let start = 0; start < length + delay; start += step) {
+		const n = Math.min(length + delay, start + step) - start;
+		for (let i = 0; i < n; i++) {
+			const at = start + i;
+			workL[i] = at < length ? left[at] : 0;
+			workR[i] = at < length ? right[at] : 0;
+		}
+		chain.process(workL, workR, 0, n);
+		for (let i = 0; i < n; i++) {
+			const index = start + i - delay;
+			if (index < 0 || index >= length) continue;
+			left[index] = workL[i];
+			if (right !== left) right[index] = workR[i];
+		}
+		await pace();
+	}
+	return { latency: delay };
 }

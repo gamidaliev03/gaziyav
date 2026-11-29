@@ -1,24 +1,23 @@
-// The chat's voices (principle 5, 21.11): Claude gets the SAME voices the app's picker offers for the chosen speech model,
-// by language — read from the one list the pickers use (fal/model-voices.ts), the ready voices, the trending looks, the
-// services' voices and «My voices» — and a voice it names is checked against that list: an unknown name is an error with
-// the nearest real ones, never a silent default (the owner's Vietnamese voice-over, 21.11: a MiniMax name typed from
-// memory was taken silently and spoken by another voice). The language goes to the model (MiniMax language_boost, Qwen
-// language, ElevenLabs language_code) and the answer says the model, voice and language really used.
-import { familyOf, LANGS, type Lang, languagesOf, MINIMAX_DEFAULT, MINIMAX_VOICE_LIST, MM_PREFIX, voicesOf } from "@/fal/model-voices";
-import { ELEVEN_FAL_VOICES, ELEVEN_PREFIX } from "@/fal/eleven-voices";
-import { ELEVEN_DEFAULT, type FalModel, falModel } from "@/fal/models";
-import { VOICES } from "@/generate/voices";
-import { TREND_VOICES } from "@/trending/voices";
+// The chat's voices: Claude gets exactly the voices the app's picker offers under a speech model — the ready voices of the
+// model's platform (wavespeed/voice-platforms.ts), the looks where the platform has them, and the voices the user added
+// for that platform — and a voice it names is judged by the very rule the server judges it by (wavespeed/voice-rules.ts):
+// a voice of another platform, an unknown name or a voice that is gone is refused in the same sentence, never spoken in a
+// stand-in voice (the owner's Vietnamese voice-over, 21.11: a name typed from memory was taken silently and spoken by
+// another voice). No voice of another platform is listed, none switches the model by itself: a call that wants another
+// platform's voice names that platform's model for itself (`model`).
+import type { FalModel } from "@/fal/models";
+import { LANGS, type Lang, languagesOf } from "@/fal/model-voices";
+import { studioApi } from "@/studio/client/api";
 import { useStudioStore } from "@/studio/client/studio-store";
+import { TREND_VOICES } from "@/trending/voices";
+import { isPlatformId, platformOf, platformOfVoice, sharesVoices, type VoicePlatform, type VoicePlatformId, VOICE_PLATFORMS } from "@/wavespeed/voice-platforms";
+import { isLegacyVoice, judgeVoice } from "@/wavespeed/voice-rules";
 
 export interface VoiceChoice {
 	/** What generate {kind:"voice", speaker} takes (the picker's card id). */
 	id: string;
 	name: string;
-	/** ISO code of the voice's own language; "" = speaks every language of its model. */
-	lang: string;
-	/** The model family it runs on: the chosen one, or the one it switches to (MiniMax / ElevenLabs voices). */
-	runsOn: "chosen" | "minimax" | "eleven" | "service" | "clone";
+	kind: "ready" | "look" | "mine";
 	note?: string;
 }
 
@@ -29,51 +28,41 @@ export function langOf(word: unknown): Lang | undefined {
 	return LANGS.find((l) => l.code === w || l.en.toLowerCase() === w || l.ru.toLowerCase() === w || l.boost.toLowerCase() === w) ?? LANGS.find((l) => w.length > 3 && (l.en.toLowerCase().startsWith(w.slice(0, 5)) || l.ru.toLowerCase().startsWith(w.slice(0, 5))));
 }
 
-type ServiceVoice = { id: string; name: string; service: string; serviceName: string; gender: string; language: string; ready: boolean };
-let services: { at: number; list: ServiceVoice[] } = { at: 0, list: [] };
-async function serviceVoices(): Promise<ServiceVoice[]> {
-	if (Date.now() - services.at < 60_000) return services.list;
-	try {
-		const r = await fetch("/api/services/voices", { headers: { "X-Studio": "1" } });
-		const j = (await r.json()) as { voices?: ServiceVoice[] };
-		services = { at: Date.now(), list: Array.isArray(j.voices) ? j.voices : [] };
-	} catch {
-		services = { at: Date.now(), list: [] };
-	}
-	return services.list;
+type Saved = { id: string; name: string; platform: VoicePlatformId };
+/** «My voices» as the page's server state lists them (a record of an older build without a platform is a Qwen voice). */
+const savedVoices = (): Saved[] => (useStudioStore.getState().server?.voices ?? []).map((v) => ({ id: v.id, name: v.name, platform: isPlatformId(v.platform) ? v.platform : "qwen" }));
+
+/** «My voices» are read once when a call comes before any voice list was opened in the app. */
+export async function ensureSavedVoices(): Promise<void> {
+	if (useStudioStore.getState().server) return;
+	await studioApi
+		.state()
+		.then((s) => useStudioStore.getState().setServer(s))
+		.catch(() => {});
 }
 
-/** Every voice the picker offers under this speech model (its own first), each with its language. */
-export async function voiceChoices(model: FalModel): Promise<VoiceChoice[]> {
-	const family = familyOf(model.id);
-	const mine = (useStudioStore.getState().server as { voices?: Array<{ id: string; name: string }> } | null)?.voices ?? [];
-	const own = voicesOf(model.id).map((v): VoiceChoice => ({ id: v.id, name: v.name, lang: family === "eleven" || family === "kie" ? "" : v.lang, runsOn: "chosen" }));
-	const minimax = family === "minimax" ? [] : MINIMAX_VOICE_LIST.map((v): VoiceChoice => ({ id: v.id, name: v.name, lang: v.lang, runsOn: "minimax" }));
-	const eleven = family === "eleven" || family === "kie" ? [] : ELEVEN_FAL_VOICES.map((v): VoiceChoice => ({ id: `${ELEVEN_PREFIX}${v.name}`, name: v.name, lang: "", runsOn: "eleven", note: v.accent }));
-	const svc = (await serviceVoices()).map((v): VoiceChoice => ({ id: v.id, name: v.name, lang: langOf(v.language)?.code ?? "", runsOn: "service", note: `${v.serviceName}${v.ready ? "" : ", needs its key"}` }));
+const readyOf = (platform: VoicePlatform): VoiceChoice[] => platform.voices.map((v) => ({ id: v.id, name: v.name, kind: "ready", ...(v.tone ? { note: v.tone } : {}) }));
+
+/** Every voice the picker offers under this speech model: the voices added for its platform, its looks, its ready voices. */
+export function voiceChoices(model: Pick<FalModel, "id">): VoiceChoice[] {
+	const platform = platformOf(model.id);
+	if (!platform) return [];
 	return [
-		...mine.map((v): VoiceChoice => ({ id: v.id, name: v.name, lang: "", runsOn: "clone", note: "my voice" })),
-		...VOICES.map((v): VoiceChoice => ({ id: v.id, name: v.name, lang: "", runsOn: "chosen", note: v.tone })),
-		...TREND_VOICES.map((v): VoiceChoice => ({ id: `trend:${v.id}`, name: v.name, lang: "", runsOn: "chosen", note: `${v.use} (${v.speaker})` })),
-		...own,
-		...minimax,
-		...eleven,
-		...svc,
+		...savedVoices().filter((v) => sharesVoices(v.platform, platform.id)).map((v): VoiceChoice => ({ id: v.id, name: v.name, kind: "mine", note: "my voice" })),
+		...readyOf(platform),
 	];
 }
 
-/** The model a voice really speaks on (a MiniMax or ElevenLabs voice switches to its model, as the picker does). */
-export function modelFor(choice: VoiceChoice, chosen: FalModel): FalModel {
-	if (choice.runsOn === "minimax") return falModel(MINIMAX_DEFAULT) ?? chosen;
-	if (choice.runsOn === "eleven") return falModel(ELEVEN_DEFAULT) ?? chosen;
-	return chosen;
-}
+/** The first ready voice of a model (what a call without a speaker speaks with). */
+export const firstChoice = (model: Pick<FalModel, "id">): VoiceChoice | undefined => voiceChoices(model).find((v) => v.kind === "ready");
 
-/** Whether the voice is of that language (or speaks every language of a model that takes it). */
-export const speaks = (choice: VoiceChoice, lang: Lang, chosen: FalModel) =>
-	choice.runsOn === "service" ? !choice.lang || choice.lang === lang.code : (choice.lang ? choice.lang === lang.code : true) && languagesOf(modelFor(choice, chosen).id).some((l) => l.code === lang.code);
+/** Whether the model speaks that language: by its own language list, or any language where it has no language field (ElevenLabs). */
+export const speaks = (lang: Lang, model: Pick<FalModel, "id">): boolean => {
+	const langs = languagesOf(model.id);
+	return !langs.length ? !!platformOf(model.id) : langs.some((l) => l.code === lang.code);
+};
 
-const norm = (s: string) => s.toLowerCase().replace(/^(mm:|fal-el:|trend:)/, "").replace(/[\s_-]+/g, "");
+const norm = (s: string) => s.toLowerCase().replace(/^(mm:|el:|trend:|local:)/, "").replace(/[\s_-]+/g, "");
 /** Edit distance, for «the nearest real names». */
 function distance(a: string, b: string): number {
 	const d = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -89,45 +78,79 @@ function distance(a: string, b: string): number {
 	return d[b.length];
 }
 
-/** The voice a name means: the card id, a model's own id without the prefix (Vietnamese_kindhearted_girl), or a name. */
+/** The voice a name means in a list: the card id, a model's own id without the prefix (Calm_Woman, Roger), or a name. */
 export function findVoice(list: VoiceChoice[], said: string): VoiceChoice | undefined {
 	const s = said.trim();
 	const n = norm(s);
-	return list.find((v) => v.id === s) ?? list.find((v) => v.id === `${MM_PREFIX}${s}` || v.id === `${ELEVEN_PREFIX}${s}`) ?? list.find((v) => norm(v.id) === n) ?? list.find((v) => norm(v.name) === n);
+	return list.find((v) => v.id === s) ?? list.find((v) => v.id.slice(v.id.indexOf(":") + 1) === s) ?? list.find((v) => norm(v.id) === n) ?? list.find((v) => norm(v.name) === n);
 }
 
-/** The nearest real voices to a name that isn't one (those of the language first). */
-export function nearest(list: VoiceChoice[], said: string, lang?: Lang, chosen?: FalModel, n = 6): VoiceChoice[] {
+/** The nearest real voices to a name that isn't one. */
+export function nearest(list: VoiceChoice[], said: string, n = 6): VoiceChoice[] {
 	const s = norm(said);
-	const pool = lang && chosen ? list.filter((v) => speaks(v, lang, chosen) && v.lang === lang.code) : [];
 	const scored = list.map((v) => ({ v, d: Math.min(distance(s, norm(v.id)), distance(s, norm(v.name))) / Math.max(4, s.length) }));
 	const near = scored.filter((x) => x.d < 0.5).sort((a, b) => a.d - b.d).map((x) => x.v);
-	return [...new Set([...pool.slice(0, 4), ...near, ...(pool.length ? [] : list.slice(0, 4))])].slice(0, n);
+	return [...new Set([...near, ...list.filter((v) => v.kind === "ready").slice(0, 4)])].slice(0, n);
 }
 
-export const line = (v: VoiceChoice) => `${v.id} (${[v.name !== v.id ? v.name : "", v.lang ? langOfCode(v.lang) : "", v.note ?? "", v.runsOn === "minimax" ? "MiniMax" : v.runsOn === "eleven" ? "ElevenLabs, any language" : ""].filter(Boolean).join(", ")})`;
-const langOfCode = (code: string) => LANGS.find((l) => l.code === code)?.en ?? code;
+export const line = (v: VoiceChoice) => `${v.id}${v.name !== v.id || v.note ? ` (${[v.name !== v.id ? v.name : "", v.note ?? ""].filter(Boolean).join(", ")})` : ""}`;
 
-/** find_content {kind:"voice", query}: the voices for the chosen model, by language (and gender / name words). */
-export async function voiceListing(query: string, chosen: FalModel, saved: Array<{ name: string; speaker: string }>): Promise<string> {
-	const list = await voiceChoices(chosen);
+/**
+ * The voice a call names, under a speech model: the choice, or the refusal — the server's own sentence
+ * (wavespeed/voice-rules.ts), with what Claude passes instead: the model of that voice's platform for this call, or the
+ * nearest voices of this one. An empty name, or what older builds saved, is the model's first ready voice.
+ */
+export function chooseVoice(said: string, model: Pick<FalModel, "id" | "title">): { choice: VoiceChoice } | { error: string } {
+	const list = voiceChoices(model);
+	if (isLegacyVoice(said.trim())) {
+		const first = judgeVoice(undefined, model);
+		return first.ok ? { choice: { id: first.id, name: first.kind === "ready" ? first.name : first.id, kind: "ready" } } : { error: first.message };
+	}
+	const hit = findVoice(list, said);
+	if (hit) return { choice: hit };
+	// the same name in another platform's lists (a ready voice, or one of My voices made for it): the id the rule judges
+	const elsewhere = VOICE_PLATFORMS.filter((p) => p.id !== platformOf(model.id)?.id).flatMap((p) => [...readyOf(p), ...savedVoices().filter((v) => v.platform === p.id && !sharesVoices(v.platform, platformOf(model.id)?.id)).map((v): VoiceChoice => ({ id: v.id, name: v.name, kind: "mine" }))]);
+	const other = findVoice(elsewhere, said);
+	const id = other?.id ?? said.trim();
+	const own = savedVoices().find((v) => v.id === id);
+	const verdict = judgeVoice(id, model, { own: own ? { name: own.name, platform: own.platform } : null, look: id.startsWith("trend:") && TREND_VOICES.some((v) => `trend:${v.id}` === id) });
+	if (verdict.ok) return { choice: { id: verdict.id, name: verdict.kind === "ready" ? verdict.name : id, kind: verdict.kind } };
+	const theirs = own ? VOICE_PLATFORMS.find((p) => p.id === own.platform) : (platformOfVoice(id) ?? (id.startsWith("trend:") ? VOICE_PLATFORMS.find((p) => p.looks) : undefined));
+	if (verdict.why === "other-platform" && theirs) return { error: `${verdict.message} For this call only: model:"${theirs.models[0]}".` };
+	if (verdict.why === "unknown") return { error: `${verdict.message} Nearest: ${nearest(list, said).map(line).join(" · ")}. All of them: find_content {kind:"voice"}.` };
+	return { error: verdict.message };
+}
+
+/** find_content {kind:"voice", query}: the voices of the chosen speech model (by gender / name words), and its languages. */
+export async function voiceListing(query: string, chosen: FalModel, saved: Array<{ name: string; speaker: string }>, others0?: FalModel[]): Promise<string> {
+	await ensureSavedVoices();
+	const platform = platformOf(chosen.id);
+	if (!platform) {
+		const none = judgeVoice(undefined, chosen);
+		return none.ok ? "" : none.message;
+	}
+	const list = voiceChoices(chosen);
 	const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
 	const lang = words.map(langOf).find(Boolean);
 	const rest = words.filter((w) => !langOf(w));
-	const gender = rest.find((w) => /^(wom|fem|girl|lady|жен|дев)/.test(w)) ? /woman|girl|lady|female|wise|calm|sweet|lively|exuberant|inspir/i : rest.find((w) => /^(man|male|guy|boy|муж|пар)/.test(w)) ? /man|guy|boy|male|knight|deep|patient|determined|elegant/i : null;
+	const gender = rest.find((w) => /^(wom|fem|girl|lady|жен|дев)/.test(w)) ? /woman|girl|lady|female/i : rest.find((w) => /^(man|male|guy|boy|муж|пар)/.test(w)) ? /\bman\b|guy|boy|\bmale/i : null;
 	const other = rest.filter((w) => !/^(wom|fem|girl|lady|жен|дев|man|male|guy|boy|муж|пар|voice|голос)/.test(w));
-	let hits = lang ? list.filter((v) => speaks(v, lang, chosen)) : list;
-	// a language's own voices before the ones that speak every language
-	if (lang) hits = [...hits.filter((v) => v.lang === lang.code), ...hits.filter((v) => v.lang !== lang.code)];
+	const langs = languagesOf(chosen.id);
+	const head = `Speech model in use: ${chosen.title} (${chosen.id}), a ${platform.title} model — ${langs.length ? `speaks ${langs.map((l) => l.code).join(", ")}` : "reads the language from the text (no language field)"}. Only ${platform.title} voices speak on it.`;
+	const others = VOICE_PLATFORMS.filter((p) => p.id !== platform.id).map((p) => `${p.title}: ${p.voices.length} voices (${p.models[0]})`).join("; ");
+	const how = `generate {kind:"voice", text, speaker:"<id>"${langs.length ? ', language:"<code>"' : ""}}. Other voice models, for one call with model:"<id>" and a voice of that model: ${others}; their lists: price_plan {kind:"voice"}.`;
+	if (lang && !speaks(lang, chosen)) {
+		// never a dead end: the models of the Voice service that speak it, with their voices (a call without model:
+		// and without a speaker goes to the first of them by itself)
+		const able = (others0 ?? []).filter((m) => platformOf(m.id) && speaks(lang, m));
+		if (!able.length) return `${head}\n${chosen.title} has no ${lang.en} language, and no other voice model here speaks it. ${how}`;
+		const m = able[0];
+		const voices = voiceChoices(m).filter((v) => v.kind === "ready");
+		return `${head}\n${chosen.title} has no ${lang.en} language. ${lang.en} (${lang.code}) speaks on ${able.map((x) => `${x.title} (${x.id})`).slice(0, 3).join(", ")}: generate {kind:"voice", text, language:"${lang.code}"} goes there by itself; with a voice: model:"${m.id}", speaker one of: ${voices.slice(0, 60).map(line).join(" · ")}.`;
+	}
+	let hits = list;
 	if (gender) hits = hits.filter((v) => gender.test(`${v.id} ${v.name} ${v.note ?? ""}`));
 	if (other.length) hits = hits.filter((v) => other.some((w) => `${v.id} ${v.name} ${v.note ?? ""}`.toLowerCase().includes(w)));
-	const head = `Speech model in Settings: ${chosen.title} (${chosen.id}) — speaks ${languagesOf(chosen.id).map((l) => l.code).join(", ")}.`;
-	const how = `generate {kind:"voice", text, speaker:"<id>", language:"<code>"} — the language goes to the model; a MiniMax (mm:) or ElevenLabs (fal-el:) voice switches the speech model to its own, as the picker does.`;
-	if (!lang && !other.length && !gender) {
-		const byLang = new Map<string, number>();
-		for (const v of list) if (v.lang) byLang.set(v.lang, (byLang.get(v.lang) ?? 0) + 1);
-		return `${head}\nReady voices (every language of the model): ${list.filter((v) => !v.lang && (v.runsOn === "chosen" || v.runsOn === "clone")).slice(0, 24).map(line).join(" · ")}\nVoices by language (ask find_content {kind:"voice", query:"<language>"}): ${[...byLang].map(([c, k]) => `${c} ${k}`).join(", ")}; ElevenLabs on fal: ${ELEVEN_FAL_VOICES.length} voices for any language.${saved.length ? `\nSaved: ${saved.map((v) => `${v.name}=${v.speaker}`).join(", ")}` : ""}\n${how}`;
-	}
-	if (!hits.length) return `${head}\nNo voice for «${query}»${lang && !languagesOf(chosen.id).some((l) => l.code === lang.code) ? ` (${chosen.title} doesn't speak ${lang.en})` : ""}. ${how}`;
-	return `${head}\n${lang ? `${lang.en} (${lang.code}): ` : ""}${hits.slice(0, 40).map(line).join(" · ")}${hits.length > 40 ? ` · … ${hits.length - 40} more (add a word: woman, man, a name)` : ""}\n${how}`;
+	if (!hits.length) return `${head}\nNo voice for «${query}». ${how}`;
+	return `${head}\n${lang ? `${lang.en} (${lang.code}), any of: ` : ""}${hits.slice(0, 60).map(line).join(" · ")}${hits.length > 60 ? ` · … ${hits.length - 60} more (add a word: woman, man, a name)` : ""}${saved.length ? `\nSaved names: ${saved.map((v) => `${v.name}=${v.speaker}`).join(", ")}` : ""}\n${how}`;
 }

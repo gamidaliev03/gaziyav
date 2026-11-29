@@ -6,6 +6,7 @@ import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { hasListedClipEffects } from "@/effects/clip-effect-list";
 import { ClipEffectsTab, StandaloneEffectTab } from "@/effects/components/effects-tab";
+import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { isAiDefinition } from "@/montage/catalog";
@@ -38,6 +39,8 @@ const isShape = (e: TimelineElement): e is GraphicElement => e.type === "graphic
 const isVisual = (e: TimelineElement): e is VisualElement =>
 	["video", "image", "text", "sticker", "graphic"].includes(e.type);
 const isMaskable = (e: TimelineElement): e is MaskableElement => ["video", "image", "graphic"].includes(e.type);
+/** An adjustment layer or a filter layer: an effect element whose effect is the colour correction. */
+export const isColorLayer = (e: TimelineElement): e is EffectElement => e.type === "effect" && e.effectType === COLOR_EFFECT_TYPE;
 // A text gets its Effects list once an effect is on it (dropped from Effects, ⌘K, pasted): it renders, so it needs a
 // place to be edited and removed (audit 21.11); a plain title keeps its short row of tabs.
 const hasEffects = (e: TimelineElement): e is VisualElement =>
@@ -279,7 +282,8 @@ const AUDIO_GROUPS: GroupSpec[] = [
 		title: "Volume",
 		rows: [
 			// Premiere's words: Volume › Level, Panner › Balance (a row never repeats its section's title)
-			{ key: "volume", label: "Level", unit: "dB" },
+			// «Громкость» everywhere (⌘K, the menus, the clip's line: w138 O4)
+			{ key: "volume", label: "Volume", unit: "dB" },
 			{ key: "muted", label: "Mute" },
 			{ key: "fadeIn", label: "Fade in", unit: "s" },
 			{ key: "fadeOut", label: "Fade out", unit: "s" },
@@ -449,13 +453,25 @@ export function registerBuiltInSections() {
 		appliesTo: isAi,
 		render: ({ element, trackId }) => <GraphicTab element={element as GraphicElement} trackId={trackId} />,
 	});
+	// A layer on the timeline has the same tabs a clip has (the owner, 27.11: «единая система и для корректирующего
+	// слоя, и для клипа»): an adjustment or filter layer IS a colour correction — its «Color» tab, the same controls a
+	// clip's Color has; any other effect layer IS that effect — its «Effects» tab, the effect's own settings.
 	registerInspectorSection({
-		id: "effect",
+		id: "layer.color",
+		tab: "color",
+		title: "Color",
+		order: 100,
+		bare: true,
+		appliesTo: isColorLayer,
+		render: ({ element, trackId }) => <StandaloneEffectTab element={element as EffectElement} trackId={trackId} />,
+	});
+	registerInspectorSection({
+		id: "layer.effect",
 		tab: "effects",
 		title: "Effect",
 		order: 100,
 		bare: true,
-		appliesTo: (e) => e.type === "effect",
+		appliesTo: (e) => e.type === "effect" && !isColorLayer(e),
 		render: ({ element, trackId }) => <StandaloneEffectTab element={element as EffectElement} trackId={trackId} />,
 	});
 }

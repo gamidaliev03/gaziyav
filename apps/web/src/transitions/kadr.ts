@@ -5,7 +5,7 @@ import type { TransitionDefinition, TransitionNumberParam } from "./types";
 // Kadr's built-in and creative transitions (Kadr's own Swift code, ported to
 // WGSL by formula: BuiltinTransitions.swift / CreativeTransitions.swift).
 // Kadr ids are kept (kadr.transition.<id>) so presets map 1:1.
-// Kadr's Whip Pan, Zoom Punch, Spin, Glitch and Flash are the Trending ones in
+// Kadr's Whip Pan, Zoom Punch, Spin, Glitch and Flash are the Essentials ones in
 // definitions.ts; the Core Image-only ones (ripple, page curl, bars swipe,
 // mod) map to their GL Transitions equivalents in the GL pack.
 
@@ -64,7 +64,7 @@ export const KADR_TRANSITIONS: TransitionDefinition[] = [
 	{
 		type: "kadr.transition.shakeZoom",
 		name: "Shake Zoom",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.4,
 		wgsl: wgsl(/* wgsl */ `
 fn effect(uv: vec2f) -> vec4f {
@@ -89,7 +89,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "kadr.transition.flashZoom",
 		name: "Flash Zoom",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.4,
 		wgsl: wgsl(/* wgsl */ `
 fn effect(uv: vec2f) -> vec4f {
@@ -110,7 +110,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "kadr.transition.swipeBlur",
 		name: "Swipe Blur",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.4,
 		params: [DIRECTION_PARAM],
 		pack: (values) => [directionIndex(values)],
@@ -131,7 +131,7 @@ fn effect(uv: vec2f) -> vec4f {
 	{
 		type: "kadr.transition.stretch",
 		name: "Stretch",
-		category: "Trending",
+		category: "Essentials",
 		defaultDuration: 0.35,
 		wgsl: wgsl(/* wgsl */ `
 fn effect(uv: vec2f) -> vec4f {

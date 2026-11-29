@@ -97,6 +97,7 @@ const WORDS: Partial<Record<TAction, string[]>> = {
 	"toggle-loop": ["loop", "repeat", "playback", "цикл", "повтор", "зациклить", "по кругу", "воспроизведение"],
 	// the trim model (src/timeline/trim)
 	"tool-trim": ["trim", "roll", "ripple", "slip", "slide", "trim tool", "подрезка", "тримминг", "трим", "ролл", "рипл", "слип", "слайд", "совмещение", "сдвиг", "прокрутка", "скольжение", "склейка"],
+	"tool-rate-stretch": ["rate stretch", "stretch", "retime", "speed tool", "растянуть", "растягивание", "растяжка", "скорость краем", "ретайм", "ускорить", "замедлить"],
 	"trim-select-roll": ["roll", "cut", "edit point", "both edges", "ролл", "совмещение", "склейка", "оба края", "точка монтажа"],
 	"trim-select-out": ["ripple", "out point", "left edge", "tail", "рипл", "сдвиг", "конец клипа", "левый край склейки"],
 	"trim-select-in": ["ripple", "in point", "right edge", "head", "рипл", "сдвиг", "начало клипа", "правый край склейки"],

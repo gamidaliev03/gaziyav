@@ -1,6 +1,7 @@
 "use client";
 
-import { MATERIAL_TILE, materialGrid } from "@/components/editor/panels/assets/material-grid";
+import { ListHeading, MATERIAL_TILE, materialGrid } from "@/components/editor/panels/assets/material-grid";
+import { groupByTopic } from "@/components/editor/panels/assets/topics";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -54,6 +55,9 @@ function useStickyMaxHeight(ref: React.RefObject<HTMLElement | null>): number | 
  * A tile library as in CapCut's materials panel (Effects, Transitions, Filters, Templates): the categories down the
  * left, search and the grid on the right. «All» shows every group, one after the other (the column names them); a
  * category shows only its tiles. `flat`: no column (a short list needs no categories).
+ * With `getTopic` the list on the right is laid out under topic headings («Music» and its tiles, below it «Fitness»
+ * and its tiles — WISHES 109): the column picks the category, the headings are the one hierarchy inside the list, no
+ * control for topics over it. The search looks through every topic of what the column shows.
  * Filtering is in-memory; tiles render their thumbnails lazily.
  */
 export function FxBrowser<T>({
@@ -63,6 +67,9 @@ export function FxBrowser<T>({
 	getCategory,
 	getKeywords,
 	categoryOrder,
+	getTopic,
+	topicOrder,
+	topicLabel,
 	renderTile,
 	renderGroupFooter,
 	placeholder,
@@ -75,6 +82,12 @@ export function FxBrowser<T>({
 	getCategory: (item: T) => string;
 	getKeywords?: (item: T) => string[];
 	categoryOrder?: string[];
+	/** The item's topic (its first one: «music», «fitness»…); none — it stands before the headings. */
+	getTopic?: (item: T) => string | null | undefined;
+	/** The order of the topic headings (topics with no items are not drawn). */
+	topicOrder?: readonly string[];
+	/** A topic's English name for its heading (drawn in the interface language). */
+	topicLabel?: (topic: string) => string;
 	renderTile: (item: T) => ReactNode;
 	/** Shown under a group's tiles (e.g. the settings of the AI tile that is open). */
 	renderGroupFooter?: (category: string) => ReactNode;
@@ -114,6 +127,13 @@ export function FxBrowser<T>({
 			.filter(([, list]) => list.length > 0);
 	}, [items, q, category, categories, getName, getCategory, getKeywords]);
 
+	// What the list draws: a section per category (no heading: the column names them), or — with topics — a section per
+	// topic under its heading, the tiles inside in the column's category order (an item once, under its first topic).
+	const sections = useMemo(() => {
+		if (!getTopic) return groups.map(([name, list]) => ({ key: `category:${name}`, topic: null as string | null, category: name as string | null, list: [...list] }));
+		return groupByTopic(groups.flatMap(([, list]) => list), getTopic, topicOrder).map(({ topic, items: list }) => ({ key: `topic:${topic ?? ""}`, topic, category: null as string | null, list }));
+	}, [groups, getTopic, topicOrder]);
+
 	const total = groups.reduce((n, [, list]) => n + list.length, 0);
 	const [shown, setShown] = useState(TILES_PER_FRAME);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new category or search starts from the first frame again
@@ -128,14 +148,15 @@ export function FxBrowser<T>({
 	const navMax = useStickyMaxHeight(navRef);
 
 	return (
-		<div className="flex min-h-full gap-2" data-fx-browser>
+		<div className="@container/fx flex min-h-full gap-2" data-fx-browser>
+			{/* lack of room (the rule, 28.11): under 20rem the category column gives way to one category field over the tiles */}
 			<nav
 				ref={navRef}
 				hidden={flat}
 				aria-label="Categories"
 				data-fx-categories
 				style={navMax ? { maxHeight: navMax } : undefined}
-				className="scrollbar-hidden sticky top-0 flex w-[7.25rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5"
+				className="scrollbar-hidden sticky top-0 flex w-[7.25rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5 @max-[20rem]/fx:hidden"
 			>
 				{/* no group header (polish3 D, 13.11): the tab's switch above already names the group — «Переходы» twice */}
 				{!flat && ["All", ...categories].map((name) => (
@@ -159,6 +180,21 @@ export function FxBrowser<T>({
 			<div className="flex min-w-0 flex-1 flex-col gap-2">
 				{/* Sticks over the panel's top padding too: tiles never show above the search while scrolling. */}
 				<div className="bg-background sticky -top-2 z-10 -mt-2 pt-2 pb-1">
+					{!flat && (
+						<select
+							aria-label={t("Categories")}
+							data-fx-category-select=""
+							value={category}
+							onChange={(event) => setCategory(event.target.value)}
+							className="border-input bg-background mb-1.5 hidden h-7 w-full rounded-md border px-2 text-xs @max-[20rem]/fx:block"
+						>
+							{["All", ...categories].map((name) => (
+								<option key={name} value={name}>
+									{t(name)}
+								</option>
+							))}
+						</select>
+					)}
 					<div className="relative">
 						<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
 						<input
@@ -197,11 +233,13 @@ export function FxBrowser<T>({
 						)}
 					</div>
 				)}
-				{groups.map(([name, list]) => (
-					<section key={name} className="pb-2">
-						{/* no heading per category: the column on the left names them (polish3 D, 13.11: said once) */}
+				{sections.map((section) => (
+					<section key={section.key} className="pb-2" data-fx-topic={getTopic ? (section.topic ?? "") : undefined}>
+						{/* no heading per category: the column on the left names them (polish3 D, 13.11: said once); a topic
+						    has one — it is the list's own order (WISHES 109), not a second filter */}
+						{section.topic && <ListHeading id={section.topic} label={topicLabel?.(section.topic) ?? section.topic} className="mb-1" />}
 						<div style={materialGrid(tile)} data-material-grid>
-							{list.map((item) => {
+							{section.list.map((item) => {
 								// a tile not mounted yet keeps its square, so the list does not grow under the pointer
 								const ready = index++ < shown;
 								return (
@@ -211,7 +249,7 @@ export function FxBrowser<T>({
 								);
 							})}
 						</div>
-						{renderGroupFooter?.(name)}
+						{section.category && renderGroupFooter?.(section.category)}
 					</section>
 				))}
 			</div>

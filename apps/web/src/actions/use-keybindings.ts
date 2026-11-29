@@ -3,11 +3,13 @@ import { invokeAction } from "@/actions";
 import { useEditor } from "@/editor/use-editor";
 import { useKeybindingsStore } from "@/actions/keybindings-store";
 import { isTypableDOMElement } from "@/utils/browser";
+import { toolSpace } from "@/generate/space";
 import type { TActionWithOptionalArgs } from "@/actions";
 import { FIELD_SAFE_ACTIONS, OWN_ARROW_ROLES } from "@/actions/keybinding-scope";
 import { deleteSelectedMedia, isSourceActive, routeSourceAction, skimActive } from "@/components/editor/panels/assets/source/source-store";
 import { shuttleStopKey } from "@/actions/shuttle";
 import {
+
 	handleDialogEnter,
 	handleTileKey,
 	installTilePointerTracking,
@@ -20,6 +22,9 @@ import {
 	spacePressesFocused,
 	tabStaysInInspector,
 } from "@/keyboard/navigation";
+
+/** Timeline edits a floating window's own keys must never reach (its fields and slots handle ⌫, ⌘C / ⌘V, ⌘A). */
+const WINDOW_OWNED: ReadonlySet<string> = new Set(["delete-selected", "ripple-delete", "cut-selected", "copy-selected", "paste-copied", "select-all", "duplicate-selected", "delete-keyframes-parameter", "delete-keyframes-clip"]);
 
 /** Actions that keep firing while the key is held (others run once per press). */
 const REPEATABLE_ACTIONS: ReadonlySet<TActionWithOptionalArgs> = new Set([
@@ -116,6 +121,13 @@ export function useKeybindingsListener() {
 			const playBinding = getKeybindingString(ev);
 			if (playBinding && keybindings.get(playBinding) === "toggle-play") {
 				if (isTextEntryElement(document.activeElement) || isModalOverlayOpen() || spacePressesFocused({ element: document.activeElement, reachedWithTab: isFocusFromTab() })) return;
+				// inside an AI tool, Space plays the take chosen there (generate/space.ts), not the timeline
+				if (!ev.repeat && toolSpace()) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					handledCodes.add(ev.code);
+					return;
+				}
 				ev.preventDefault();
 				ev.stopPropagation();
 				handledCodes.add(ev.code);
@@ -150,8 +162,14 @@ export function useKeybindingsListener() {
 				return;
 			}
 
+			// Esc inside a floating tool window (grading, mixer…) is the window's own «close»: it must not also clear the
+			// timeline's selection (this listener runs first, in capture) — 1.0.74, the grading window reopened on nothing
+			if (normalizedKey === "escape" && activeElement instanceof HTMLElement && activeElement.closest("[data-tool-window]")) return;
 			if (!binding) return;
 			if (!boundAction) return;
+			// keys pressed inside a floating window (the mixer, grading, an AI tool) are the window's own: the timeline's
+			// edits stay out — ⌫ on a mixer insert slot also deleted the selected clip, and its strip with it (layout 28.11)
+			if (WINDOW_OWNED.has(boundAction) && activeElement instanceof HTMLElement && activeElement.closest("[data-tool-window]")) return;
 
 			if (isTextInput && !FIELD_SAFE_ACTIONS.has(boundAction)) return;
 			if ((boundAction === "focus-next-panel" || boundAction === "focus-previous-panel") && tabStaysInInspector(ev)) return;

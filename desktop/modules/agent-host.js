@@ -20,7 +20,10 @@ const PAGE_DIR = path.join(__dirname, "agent", "page");
 const AGENT_DIR = path.join(__dirname, "agent");
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 720;
-const EDITOR_MIN = 640;
+/** The editor's own minimum (the app window's minimum width): with less room beside the column, the column closes. */
+const EDITOR_MIN = 720;
+/** The editor's header row, which runs whole across the top; the column starts under it (the page says where, 28.11). */
+let headerBottom = 36;
 
 // before the app is ready: the chat's page is served from its own scheme (modules load from it as from a site)
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -58,6 +61,65 @@ function saveLayout() {
 }
 function clampWidth(w) {
 	return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(w)));
+}
+
+// ---------- the editor's look in the column ----------
+// One design (27.11): the editor makes the column's colours from its own theme (web: src/themes/chat-look.ts) and sends
+// them here (studio:chat-look); the column's page lays them over its defaults. The chat page is a privileged page and
+// the values become CSS there, so only the column's own token names with a plain colour pass.
+const LOOK_TOKENS = ["--bg-app", "--bg-titlebar", "--bg-panel", "--bg-viewer", "--bg-raised", "--dock-line", "--bg-field", "--bg-hover", "--bg-pressed", "--bg-selected", "--bg-picked", "--text", "--text-muted", "--text-faint", "--text-selection", "--border", "--border-strong", "--primary", "--primary-hover", "--on-primary", "--accent", "--accent-soft", "--on-accent", "--switch-on", "--ok", "--warn", "--err"];
+const LOOK_VALUE = /^(#[0-9a-f]{6}|rgb\(\d{1,3} \d{1,3} \d{1,3} \/ (0|1|0?\.\d{1,3})\))$/;
+/** the column's pane before a look is known: the default Minimal (chat/brand/theme.css --bg-panel) */
+const LOOK_PANE = { dark: "#161618", light: "#e8e8ea" };
+let look = null; // { dark: {token: colour}, light: {…}, mode?: "dark" | "light" }
+// (look-2: 28.11 the look moved to Minimal once — the glass kept by 1.0.74 in look.json is never shown again)
+const lookFile = () => path.join(dataDir(), "look-2.json");
+
+/** What of a look may reach the page: every token of both variants, each a plain colour; anything else → null. */
+function cleanLook(raw) {
+	if (!raw || typeof raw !== "object") return null;
+	const out = {};
+	for (const mode of ["dark", "light"]) {
+		const from = raw[mode];
+		if (!from || typeof from !== "object") return null;
+		out[mode] = {};
+		for (const name of LOOK_TOKENS) {
+			const value = from[name];
+			if (typeof value !== "string" || !LOOK_VALUE.test(value)) return null;
+			out[mode][name] = value;
+		}
+	}
+	if (raw.mode === "dark" || raw.mode === "light") out.mode = raw.mode;
+	return out;
+}
+function readLook() {
+	if (look) return; // the running editor already said it
+	try {
+		const kept = cleanLook(JSON.parse(fs.readFileSync(lookFile(), "utf8")));
+		// the variant is the running editor's to say, never a remembered one
+		if (kept) look = { dark: kept.dark, light: kept.light };
+	} catch {}
+}
+/** The view's own colour (seen while its page loads): the column's pane in the variant shown. */
+function paintView() {
+	if (!view || view.webContents.isDestroyed()) return;
+	const mode = look?.mode ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light");
+	const pane = look?.[mode]?.["--bg-panel"];
+	view.setBackgroundColor(pane?.startsWith("#") ? pane : LOOK_PANE[mode]);
+}
+/** The editor's look changed (its accent, its tint, dark or light): the column follows at once and remembers it. */
+function lookChanged(raw) {
+	const next = cleanLook(raw);
+	if (!next) return;
+	const same = look && JSON.stringify(look) === JSON.stringify(next);
+	look = next;
+	if (same) return;
+	try {
+		fs.mkdirSync(dataDir(), { recursive: true });
+		fs.writeFileSync(lookFile(), JSON.stringify({ dark: look.dark, light: look.light }));
+	} catch {}
+	paintView();
+	tell("gz-chat:look", look);
 }
 
 /**
@@ -150,7 +212,7 @@ function ensureView(win) {
 			backgroundThrottling: false,
 		},
 	});
-	view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#0b0d10" : "#ffffff");
+	paintView();
 	view.webContents.loadURL(`${SCHEME}://chat/index.html`).catch((e) => log("page", e.message));
 	// links in replies open in the browser, never in the column
 	view.webContents.setWindowOpenHandler(({ url }) => {
@@ -170,50 +232,54 @@ function ensureView(win) {
 	return view;
 }
 
-/** Puts the column at the right of the window (or takes it away) and tells the editor how wide it is now. */
+/**
+ * or takes it away, and tells the editor page how wide it is: the page keeps its room clear of it (components/ui/
+ * chat-inset.ts — the layout, dialogs, veils, menus, tool and workspace windows). The page itself keeps the whole
+ * window, so the header row stays whole across the top and nothing is squeezed or re-laid out by an emulated viewport.
+ * A window too narrow for the editor's minimum beside the column's closes the column (the editor is never squeezed).
+ */
 function place() {
 	const win = opts?.getWindow?.();
 	if (!win || win.isDestroyed()) return;
 	const p = projectOf(win);
-	const want = layout.open && Boolean(p);
 	if (p && (!project || project.id !== p.id || project.name !== p.name)) {
 		project = p;
 		tell("gz-chat:project", project);
 	}
 	const wc = win.webContents;
 	const [w, h] = win.getContentSize();
+	if (layout.open && p && w - MIN_WIDTH < EDITOR_MIN) {
+		layout.open = false;
+		saveLayout();
+		tell("gz-chat:open", false);
+		for (const l of listeners) l(false);
+	}
+	const want = layout.open && Boolean(p);
+	const column = (open, width) => {
+		try {
+			if (!wc.isDestroyed()) wc.send("studio:chat-column", { open, width });
+		} catch {}
+	};
 	if (!want) {
 		if (docked) {
 			try {
 				win.contentView.removeChildView(view);
 			} catch {}
 			docked = false;
-			try {
-				wc.disableDeviceEmulation();
-			} catch {}
 		}
 		shown = false;
+		column(false, 0);
 		return;
 	}
 	const v = ensureView(win);
-	const width = Math.min(clampWidth(layout.width), Math.max(0, w - EDITOR_MIN));
+	const width = Math.min(clampWidth(layout.width), Math.max(MIN_WIDTH, w - EDITOR_MIN));
 	if (!docked) {
 		win.contentView.addChildView(v);
 		docked = true;
 	}
-	v.setBounds({ x: w - width, y: 0, width, height: h });
-	try {
-		wc.enableDeviceEmulation({
-			screenPosition: "desktop",
-			screenSize: { width: 0, height: 0 },
-			viewPosition: { x: 0, y: 0 },
-			deviceScaleFactor: 0,
-			viewSize: { width: w - width, height: h },
-			scale: 1,
-		});
-	} catch (e) {
-		log("emulation", e.message);
-	}
+	const top = Math.max(0, Math.min(120, Math.round(headerBottom)));
+	v.setBounds({ x: w - width, y: top, width, height: Math.max(0, h - top) });
+	column(true, width);
 	if (!shown) {
 		shown = true;
 		void loadHost().catch((e) => log("host", e.message));
@@ -467,6 +533,8 @@ function registerPageIpc() {
 			fullScreen: false,
 			language: language(),
 			theme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
+			// the editor's look as the column's tokens (lookChanged), or null: the page's own defaults
+			look,
 			project,
 		};
 	});
@@ -484,6 +552,14 @@ function registerPageIpc() {
 		layout.width = clampWidth(width);
 		place();
 		if (done) saveLayout();
+	});
+	// the editor page: where its header row ends (the column starts under it)
+	ipcMain.on("gz-chat:frame", (event, top) => {
+		const win = opts.getWindow?.();
+		if (!win || event.sender !== win.webContents || !Number.isFinite(top)) return;
+		if (Math.round(top) === headerBottom) return;
+		headerBottom = Math.round(top);
+		place();
 	});
 	ipcMain.on("gz-chat:set-open", (event, open) => {
 		if (trusted(event)) setOpen(open === true);
@@ -504,7 +580,7 @@ function registerPageIpc() {
 	ipcMain.handle("gz-chat:state", (event) => {
 		const win = opts.getWindow?.();
 		if (!win || event.sender !== win.webContents) return null;
-		return { open: layout.open, width: layout.width };
+		return { open: layout.open && docked, width: docked && view ? view.getBounds().width : 0 };
 	});
 }
 
@@ -639,6 +715,8 @@ function words() {
 function register(o) {
 	opts = o;
 	readLayout();
+	readLook();
+	nativeTheme.on("updated", paintView);
 	protocol.handle(SCHEME, (req) => {
 		const u = new URL(req.url);
 		const rel = decodeURIComponent(u.pathname).replace(/^\/+/, "") || "index.html";
@@ -678,6 +756,8 @@ module.exports = {
 	toggle: () => setOpen(!layout.open),
 	/** the editor's language changed (Settings → General → Language): the chat's words follow it */
 	languageChanged: () => tell("gz-chat:language", language()),
+	/** the editor's look as the column's tokens (Settings → Themes: the variant, the accent, the glass's tint) */
+	lookChanged,
 	isOpen: () => layout.open,
 	onOpen: (l) => listeners.add(l),
 	busy: () => Boolean(lipc?.isBusy?.()),

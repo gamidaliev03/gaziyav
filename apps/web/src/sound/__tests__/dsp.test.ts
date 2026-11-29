@@ -1,7 +1,9 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { soundCore } from "../dsp/core";
 import { applyMasterInPlace, core, measureProgramme, toDb } from "../dsp/offline";
-import { LIMITER_PROCESSOR, METER_PROCESSOR, workletSource } from "../dsp/worklet";
+import { LIMITER_PROCESSOR, METER_PROCESSOR, STRIP_PROCESSOR, type StripMeterMessage, workletSource } from "../dsp/worklet";
+import { chainCore } from "../dsp/chain";
+import { resolveParams } from "../console/registry";
 
 const RATE = 48000;
 // a minute of sound is measured in a second on a quiet Mac; the Mac is not always quiet
@@ -251,7 +253,7 @@ describe("the worklet's text", () => {
 		}
 		// only what a worklet scope has
 		new Function("sampleRate", "registerProcessor", "AudioWorkletProcessor", workletSource())(RATE, (name: string, ctor: never) => registered.set(name, ctor), FakeProcessor);
-		expect([...registered.keys()].sort()).toEqual([LIMITER_PROCESSOR, METER_PROCESSOR].sort());
+		expect([...registered.keys()].sort()).toEqual([LIMITER_PROCESSOR, METER_PROCESSOR, STRIP_PROCESSOR].sort());
 
 		const x = join(sine(-23, 2), noise(2, 5).map((v) => v * 0.3));
 		const Meter = registered.get(METER_PROCESSOR)!;
@@ -285,5 +287,71 @@ describe("the worklet's text", () => {
 		const want = [new Float32Array(loud.length), new Float32Array(loud.length)];
 		page.process([loud, loud], want, 0, loud.length - (loud.length % 128), 0);
 		for (let i = 0; i < loud.length - (loud.length % 128); i += 97) expect(got[i]).toBe(want[0][i]);
+	});
+
+	test("its strip processor is the page's chain: the same samples for the same spec and input, and meters 30 times a second", () => {
+		const registered = new Map<string, new (options?: unknown) => { port: { onmessage: ((e: { data: unknown }) => void) | null; posted: unknown[] }; process: (i: Float32Array[][], o: Float32Array[][]) => boolean }>();
+		class FakeProcessor {
+			port = {
+				onmessage: null as ((e: { data: unknown }) => void) | null,
+				posted: [] as unknown[],
+				postMessage(message: unknown) {
+					this.posted.push(message);
+				},
+			};
+		}
+		new Function("sampleRate", "registerProcessor", "AudioWorkletProcessor", workletSource())(RATE, (name: string, ctor: never) => registered.set(name, ctor), FakeProcessor);
+		const spec = {
+			inserts: [
+				{ id: "eq-1", type: "eq", on: true, params: { ...resolveParams("eq"), "b3.gain": 6, "b1.on": 1 } },
+				{ id: "compressor-1", type: "compressor", on: true, params: { ...resolveParams("compressor"), threshold: -30, lookahead: 2 } },
+				{ id: "deesser-1", type: "deesser", on: true, params: resolveParams("deesser") },
+				{ id: "saturation-1", type: "saturation", on: true, params: resolveParams("saturation") },
+				{ id: "width-1", type: "width", on: true, params: { ...resolveParams("width"), width: 140 } },
+				{ id: "delay-1", type: "delay", on: true, params: resolveParams("delay") },
+				{ id: "reverb-1", type: "reverb", on: true, params: resolveParams("reverb") },
+				{ id: "limiter-1", type: "limiter", on: true, params: { ...resolveParams("limiter"), gain: 6 } },
+			],
+		};
+		const Strip = registered.get(STRIP_PROCESSOR)!;
+		const node = new Strip({ processorOptions: { chain: spec } });
+		const left = noise(1, 21);
+		const right = noise(1, 22);
+		const frames = left.length - (left.length % 128);
+		const gotL = new Float32Array(frames);
+		const gotR = new Float32Array(frames);
+		for (let i = 0; i < frames; i += 128) {
+			// a setting moved on the way, as a panel's drag would post it
+			if (i === 128 * 100) node.port.onmessage?.({ data: { set: { id: "compressor-1", params: { threshold: -40 } } } });
+			const out = [new Float32Array(128), new Float32Array(128)];
+			node.process([[left.subarray(i, i + 128), right.subarray(i, i + 128)]], [out]);
+			gotL.set(out[0], i);
+			gotR.set(out[1], i);
+		}
+		// the page's own kernel over the whole buffer at once
+		const page = chainCore(core).makeChain(RATE, spec);
+		const l = left.slice(0, frames);
+		const r = right.slice(0, frames);
+		page.process(l, r, 0, 128 * 100);
+		page.set("compressor-1", { threshold: -40 });
+		page.process(l, r, 128 * 100, frames);
+		let worst = 0;
+		for (let i = 0; i < frames; i++) worst = Math.max(worst, Math.abs(gotL[i] - l[i]), Math.abs(gotR[i] - r[i]));
+		expect(worst).toBeLessThan(1e-6);
+		const meters = node.port.posted as StripMeterMessage[];
+		// every whole quantum at or past 1/30 s: 13 × 128 frames at 48 kHz
+		expect(meters.length).toBe(Math.floor(frames / (Math.ceil(1600 / 128) * 128)));
+		expect(Object.keys(meters[0].gr)).toEqual(spec.inserts.map((insert) => insert.id));
+		expect(meters[meters.length - 1].latency).toBe(page.latency());
+		expect(meters[meters.length - 1].peak[0]).toBeGreaterThan(0);
+		// a probe posts spectra; "stop" ends the node
+		node.port.onmessage?.({ data: { probe: { id: "", post: true } } });
+		let alive = true;
+		for (let i = 0; i < 1600 * 2; i += 128) alive = node.process([[left.subarray(0, 128), right.subarray(0, 128)]], [[new Float32Array(128), new Float32Array(128)]]);
+		expect(alive).toBe(true);
+		const last = node.port.posted[node.port.posted.length - 1] as StripMeterMessage;
+		expect(last.spectrum?.length).toBe(1024);
+		node.port.onmessage?.({ data: "stop" });
+		expect(node.process([[left.subarray(0, 128)]], [[new Float32Array(128), new Float32Array(128)]])).toBe(false);
 	});
 });

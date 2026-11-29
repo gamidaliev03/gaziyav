@@ -3,6 +3,7 @@
 // Late's answer means for the post's row. Fields and values are the ones in Late's API reference
 // (https://zernio.com/openapi.json: POST /v1/posts, Post, PlatformTarget, YouTubePlatformData, TikTokPlatformData).
 import type { Platform } from "./caption";
+import type { PostExtra } from "./smm/types";
 
 export const LATE_API = "https://zernio.com/api/v1";
 /** Where the person gets the key (Late's dashboard → API keys). */
@@ -43,7 +44,13 @@ export interface LateTarget {
 	tags: string[];
 	privacy: "public" | "unlisted" | "private";
 	tiktok?: TikTokChoice;
+	/** «Оптимизировать (Claude)»: the AI label, the cover, YouTube's category and languages, in the platform's own fields. */
+	extra?: PostExtra;
+	/** YouTube's cover picture, uploaded to Late's storage (its public URL). */
+	thumbnail?: string;
 }
+
+const LANG = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 
 /** The body of POST /v1/posts for one account: the uploaded video, its text, and Post now or a time (ms). */
 export function lateBody(t: LateTarget, mediaUrl: string, at: number | null): Record<string, unknown> {
@@ -51,11 +58,24 @@ export function lateBody(t: LateTarget, mediaUrl: string, at: number | null): Re
 		platform: t.platform,
 		accountId: t.accountId,
 	};
+	const x = t.extra ?? {};
+	const coverMs = Number.isFinite(x.coverMs) ? Math.max(0, Math.round(x.coverMs as number)) : undefined;
 	if (t.platform === "youtube")
 		target.platformSpecificData = {
 			title: t.title,
 			visibility: t.privacy,
 			madeForKids: false,
+			// Late's YouTubePlatformData: «AI-generated content disclosure… YouTube may add a label».
+			...(x.ai ? { containsSyntheticMedia: true } : {}),
+			...(x.category && /^\d{1,3}$/.test(x.category) ? { categoryId: x.category } : {}),
+			...(x.language && LANG.test(x.language) ? { defaultLanguage: x.language } : {}),
+			...(x.audioLanguage && LANG.test(x.audioLanguage) ? { defaultAudioLanguage: x.audioLanguage } : {}),
+		};
+	// A single video on Instagram is a Reel: only the AI label (isAiGenerated) and the cover frame (thumbOffset) to add.
+	if (t.platform === "instagram" && (x.ai || coverMs !== undefined))
+		target.platformSpecificData = {
+			...(x.ai ? { isAiGenerated: true } : {}),
+			...(coverMs !== undefined ? { thumbOffset: coverMs } : {}),
 		};
 	if (t.platform === "tiktok") {
 		if (!t.tiktok?.privacyLevel) throw new Error("TikTok: choose who can watch.");
@@ -67,12 +87,13 @@ export function lateBody(t: LateTarget, mediaUrl: string, at: number | null): Re
 			// The person saw the video and pressed Post next to TikTok's own consent line (TikTok requires both).
 			contentPreviewConfirmed: true,
 			expressConsentGiven: true,
+			...(x.ai ? { videoMadeWithAi: true } : {}),
+			...(coverMs !== undefined ? { videoCoverTimestampMs: coverMs } : {}),
 		};
 	}
-	// A single video on Instagram is a Reel (shareToFeed defaults to true): nothing to add.
 	const body: Record<string, unknown> = {
 		content: t.caption,
-		mediaItems: [{ type: "video", url: mediaUrl }],
+		mediaItems: [{ type: "video", url: mediaUrl, ...(t.platform === "youtube" && t.thumbnail ? { thumbnail: t.thumbnail } : {}) }],
 		platforms: [target],
 	};
 	if (t.platform === "youtube" && t.tags.length) body.tags = t.tags;

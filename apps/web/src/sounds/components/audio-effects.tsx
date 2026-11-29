@@ -286,7 +286,7 @@ function FxCard({
 	};
 	const hasBody = def.params.length > 0 || def.id === "voice";
 	return (
-		<div className={cn("rounded-md border border-white/[.07]", enabled ? "bg-accent/40" : "bg-transparent")} data-audio-fx={def.id} data-audio-fx-on={enabled ? "on" : "off"}>
+		<div className={cn("rounded-md border border-foreground/[.08]", enabled ? "bg-accent/40" : "bg-transparent")} data-audio-fx={def.id} data-audio-fx-on={enabled ? "on" : "off"}>
 			<div className="flex h-8 items-center gap-2 px-2.5">
 				<Switch
 					aria-label={t("{name} on", { name: t(def.label) })}
@@ -402,7 +402,7 @@ function EqEditor({ params, write, preview, commit }: { params: Params; write: (
 			<svg
 				ref={svgRef}
 				viewBox={`0 0 ${W} ${H}`}
-				className="bg-background/60 w-full touch-none rounded border border-white/[.07]"
+				className="bg-background/60 w-full touch-none rounded border border-foreground/[.08]"
 				onPointerMove={(event) => {
 					if (drag === null) return;
 					const p = pointAt(event);
@@ -422,9 +422,9 @@ function EqEditor({ params, write, preview, commit }: { params: Params; write: (
 			>
 				<title>{t("Equalizer curve")}</title>
 				{[100, 1000, 10000].map((f) => (
-					<line key={f} x1={xOf(f)} x2={xOf(f)} y1={0} y2={H} className="stroke-white/10" />
+					<line key={f} x1={xOf(f)} x2={xOf(f)} y1={0} y2={H} className="stroke-foreground/10" />
 				))}
-				<line x1={0} x2={W} y1={H / 2} y2={H / 2} className="stroke-white/15" />
+				<line x1={0} x2={W} y1={H / 2} y2={H / 2} className="stroke-foreground/15" />
 				<path d={curve} className="stroke-primary fill-none" strokeWidth={1.6} />
 				{bands.map((b, i) => (
 					<circle
@@ -484,7 +484,7 @@ function NumberBox({ label, value, unit, min, max, step, disabled, onChange }: {
 		if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, Math.round(v / step) * step)));
 	};
 	return (
-		<label className={cn("bg-background/60 flex h-6 min-w-0 items-center rounded border border-white/[.07] px-1", disabled && "opacity-40")} title={label}>
+		<label className={cn("bg-background/60 flex h-6 min-w-0 items-center rounded border border-foreground/[.08] px-1", disabled && "opacity-40")} title={label}>
 			<input
 				aria-label={label}
 				disabled={disabled}
@@ -515,9 +515,9 @@ function CompressorGraph({ values }: { values: Record<string, number> }) {
 	}).join("");
 	return (
 		<div className="flex items-end gap-2" data-compressor-graph="">
-			<svg viewBox={`0 0 ${size} ${size}`} className="bg-background/60 size-24 shrink-0 rounded border border-white/[.07]">
+			<svg viewBox={`0 0 ${size} ${size}`} className="bg-background/60 size-24 shrink-0 rounded border border-foreground/[.08]">
 				<title>{t("Compressor curve")}</title>
-				<line x1={0} y1={size} x2={size} y2={0} className="stroke-white/15" strokeDasharray="2 2" />
+				<line x1={0} y1={size} x2={size} y2={0} className="stroke-foreground/15" strokeDasharray="2 2" />
 				<line x1={pos(values.threshold)} x2={pos(values.threshold)} y1={0} y2={size} className="stroke-white/20" />
 				<path d={path} className="stroke-primary fill-none" strokeWidth={1.6} />
 			</svg>

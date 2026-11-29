@@ -84,6 +84,14 @@ export const TRIM_KEYS: PresetTable = [
 ];
 
 /**
+ * R is the Rate stretch tool (src/timeline/retime), in every preset — Premiere's key, and the one CapCut users know for
+ * speed (its ⌘R opens Speed, kept here as «Speed and duration»). Plain R is free in both keymaps: CapCut 9.5 binds
+ * nothing to it, and Final Cut's own R (the Range Selection tool) is a tool this editor does not have (its ranges are
+ * I / O). A saved keymap that gave R to something else keeps it (keybindings/persistence.ts withNewDefaults).
+ */
+export const RETIME_KEYS: PresetTable = [["tool-rate-stretch", ["r"]]];
+
+/**
  * tlc2: the next / previous clip on the track selected, the playhead on its start — ⌘← / ⌘→ beside ← → (a frame), ⇧← ⇧→
  * (ten), ⌥← ⌥→ (nudge) and ↑ ↓ (the cuts): the arrows walk, ⌘ walks by clips. Free in both presets; nothing that plays,
  * cuts or undoes.
@@ -241,6 +249,7 @@ const CAPCUT_EXTRAS: PresetTable = [
 	// The trim model. «,» «.» are Final Cut's nudge keys (free in CapCut): the picked edge or the selected clip a frame
 	// earlier / later. [ and ] are CapCut's «select every clip left / right», so the edge keys take ⇧.
 	...TRIM_KEYS,
+	...RETIME_KEYS,
 	["nudge-left", [","]],
 	["nudge-right", ["."]],
 	["nudge-left-large", ["shift+,"]],
@@ -328,6 +337,7 @@ const FINAL_CUT: PresetTable = [
 	// playhead; «,» «.» above then move it. T takes the Trim tool, A gives the Select tool back, B the Blade (Final Cut's
 	// own tool keys).
 	...TRIM_KEYS,
+	...RETIME_KEYS,
 	["tool-select", ["a"]],
 	["tool-split", ["b"]],
 	["trim-select-out", ["["]],
