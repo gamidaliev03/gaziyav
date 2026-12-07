@@ -137,6 +137,7 @@ describe("Retry of a generation restored after a restart", () => {
 		client.usePoint.setState({ jobs: [previous] });
 		let request: Record<string, unknown> | undefined;
 		const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (_url: RequestInfo | URL, init?: RequestInit) => {
+			if (String(_url).endsWith("/job/" + previous.id)) return Response.json({ ...previous, state: "queued", error: null });
 			request = JSON.parse(String(init?.body));
 			return Response.json({ jobId: previous.id, backend: "modal", cost: previous.cost });
 		}) as unknown as typeof fetch);
@@ -149,4 +150,58 @@ describe("Retry of a generation restored after a restart", () => {
 			fetchMock.mockRestore();
 		}
 	});
+	test("ordinary Generate reconciles the existing failed card with the server after a restart", async () => {
+		const input = { kind: "video" as const, model: "modal/h3-video-quick", prompt: "a cat" };
+		const card = generation({ id: "interrupted-video", kind: "video", state: "failed", error: "interrupted", input, projectId: "project", sceneId: "scene" });
+		const files = [{ path: "saved.mp4", name: "saved.mp4", kind: "video" as const }];
+		client.usePoint.setState({ jobs: [card] });
+		const calls: string[] = [];
+		const net = spyOn(globalThis, "fetch").mockImplementation((async (url: RequestInfo | URL) => {
+			const path = String(url);
+			if (path.endsWith("/generate")) {
+				calls.push("submit");
+				return Response.json({ jobId: card.id, cost: card.cost });
+			}
+			if (path.endsWith("/job/" + card.id)) {
+				calls.push("read");
+				return Response.json({ ...card, state: "succeeded", files, error: null });
+			}
+			return Response.json({});
+		}) as unknown as typeof fetch);
+		try {
+			const resolved = await client.usePoint.getState().start(input, { projectId: "project", sceneId: "scene" });
+			expect(resolved).toMatchObject({ id: card.id, state: "succeeded", files, projectId: "project", sceneId: "scene" });
+			expect(client.usePoint.getState().jobs).toEqual([resolved]);
+			expect(calls).toEqual(["submit", "read"]);
+		} finally {
+			net.mockRestore();
+		}
+	});
+
+	test("an interrupted status polled before Generate cannot overwrite the resumed job", async () => {
+		const input = { kind: "video" as const, model: "modal/h3-video-quick", prompt: "a cat" };
+		const card = generation({ id: "overlapping-status", kind: "video", state: "running", input, projectId: "project" });
+		client.usePoint.setState({ jobs: [card] });
+		let releaseStale!: (response: Response) => void;
+		const stale = new Promise<Response>((resolve) => { releaseStale = resolve; });
+		let reads = 0;
+		const net = spyOn(globalThis, "fetch").mockImplementation((async (url: RequestInfo | URL) => {
+			if (String(url).endsWith("/generate")) return Response.json({ jobId: card.id, cost: card.cost });
+			if (++reads === 1) return stale;
+			return Response.json({ ...card, progress: 57 });
+		}) as unknown as typeof fetch);
+		try {
+			const oldRead = client.usePoint.getState().poll(card.id);
+			const resumed = await client.usePoint.getState().start(input, { projectId: "project", sceneId: "scene" });
+			releaseStale(Response.json({ ...card, state: "failed", error: "interrupted before resume" }));
+			await oldRead;
+			expect(reads).toBe(2);
+			expect(resumed).toMatchObject({ state: "running", progress: 57 });
+			expect(client.usePoint.getState().jobs[0]).toMatchObject({ state: "running", progress: 57, error: null });
+		} finally {
+			releaseStale(Response.json(card));
+			net.mockRestore();
+		}
+	});
+
 });

@@ -234,7 +234,7 @@ interface State {
 export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
 
 let statusRevision = 0;
-const pollingJobs = new Map<string, Promise<void>>();
+const pollingJobs = new WeakMap<PointJob, Promise<void>>();
 
 export const usePoint = create<State>()(
 	persist(
@@ -312,18 +312,14 @@ export const usePoint = create<State>()(
 				const { jobId, cost, note, take, backend: acceptedBackend, same } = result;
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
-					if (options?.retry && same?.state === "succeeded" && existing.state === "failed") {
-						const result = await api<Omit<PointJob, "prompt" | "at">>(`job/${jobId}`);
-						const restored = { ...existing, ...result };
-						set({ jobs: get().jobs.map((job) => job.id === jobId ? restored : job) });
-						return { ...restored, same };
-					}
-					if (options?.retry && (!same || same.state === "running") && existing.state === "failed") {
-						const resumed: PointJob = { ...existing, state: "queued", error: null };
-						set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
-						return { ...resumed, same };
-					}
-					return same ? { ...existing, same } : existing;
+					if (existing.state === "succeeded" && same?.state === "succeeded") return { ...existing, same };
+					// Submit accepted this ID again. Reconcile its receipt even when an earlier
+					// status read marked the local card interrupted during startup.
+					const resumed: PointJob = isActive(existing) ? { ...existing } : { ...existing, state: "queued", error: null, progress: 0, files: [] };
+					set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
+					await get().poll(jobId);
+					const current = get().jobs.find((job) => job.id === jobId) ?? resumed;
+					return same ? { ...current, same } : current;
 				}
 				const pinned = acceptedBackend ?? backend;
 				const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
@@ -339,22 +335,23 @@ export const usePoint = create<State>()(
 			poll: async (id) => {
 				const active = get().jobs.filter((job) => isActive(job) && (!id || job.id === id));
 				await Promise.all(active.map((j) => {
-					const existing = pollingJobs.get(j.id);
+					const existing = pollingJobs.get(j);
 					if (existing) return existing;
 					const read = (async () => {
 						try {
 							const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.timeout(12_000) });
-							set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, state: v.state, progress: v.progress, error: v.error, canResume: v.canResume, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
+							if (!get().jobs.includes(j)) return;
+							set({ jobs: get().jobs.map((x) => (x === j ? { ...x, state: v.state, progress: v.progress, error: v.error, canResume: v.canResume, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
 							if (v.state === "succeeded") void get().refresh();
 							if (v.state === "succeeded" || v.state === "failed") {
 								void import("@/settings/services-store").then((m) => m.useServices.getState().load()).catch(() => {});
 								if (String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 							}
 						} catch (e) {
-							set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, error: (e as Error).message } : x)) });
+							set({ jobs: get().jobs.map((x) => (x === j ? { ...x, error: (e as Error).message } : x)) });
 						}
-					})().finally(() => pollingJobs.delete(j.id));
-					pollingJobs.set(j.id, read);
+					})().finally(() => pollingJobs.delete(j));
+					pollingJobs.set(j, read);
 					return read;
 				}));
 			},
