@@ -95,6 +95,21 @@ describe("layer transition timing", () => {
 		expect(L.layerTransitionMode("kadr.transition.wipe")).toBe("pair");
 		expect(L.layerTransitionMode("studio.transition.slide")).toBe("pair");
 	});
+
+	test.each([
+		"studio.transition.glitch",
+		"studio.transition.lightLeak",
+		"kadr.transition.pixelate",
+		"kadr.transition.zoom",
+		"pro.transition.rgbSplit",
+		"pro.transition.liquid",
+		"pro.transition.heatHaze",
+		"pro.transition.frameStutter",
+		"gl.transition.Revolve_Left",
+		"gl.transition.zoomInOut",
+	])("%s retains both clip inputs through its midpoint", (type) => {
+		expect(L.layerTransitionMode(type)).toBe("pair");
+	});
 });
 
 describe("A/B source times", () => {

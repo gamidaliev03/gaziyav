@@ -169,11 +169,9 @@ export function sideSourceTime({
 }
 
 /**
- * The single-image transitions (one picture warped, or a hard switch from A to B on the middle): on an adjustment
- * layer they warp the live composite below it. Every other transition is a "pair" (it shows A and B at once).
- * Decided per transition in docs/LAYER-TRANSITIONS.md: GaziyavShell/test/gaziyav-transition-kinds.mjs draws each one from
- * green A to blue B (a single one shows no B before 30 % and no A after 70 % of its length), then by reading the shader:
- * reveals and strips that show both pictures at the cut are pairs; switches through white / black / light are singles.
+ * A single-input shader samples only the outgoing picture before the cut and only the incoming one after it.
+ * Crossfades, staggered switches and effects that alternate the source frame need both inputs, even if
+ * the blend is visible for just a few frames. The default pair path preserves both clips' handles.
  */
 export const LAYER_TRANSITION_SINGLE: ReadonlySet<string> = new Set([
 	// ours
@@ -181,34 +179,23 @@ export const LAYER_TRANSITION_SINGLE: ReadonlySet<string> = new Set([
 	"studio.transition.zoomThrough",
 	"studio.transition.flash",
 	"studio.transition.spin",
-	"studio.transition.glitch",
 	"studio.transition.dipBlack",
 	"studio.transition.shake",
-	"studio.transition.lightLeak",
 	// Kadr's
 	"kadr.transition.shakeZoom",
 	"kadr.transition.flashZoom",
 	"kadr.transition.stretch",
-	"kadr.transition.pixelate",
-	"kadr.transition.zoom",
 	"kadr.transition.dipToWhite",
 	// the pro pack
 	"pro.transition.pullBack",
 	"pro.transition.spinZoom",
 	"pro.transition.cameraRoll",
-	"pro.transition.rgbSplit",
 	"pro.transition.lumaSmear",
 	"pro.transition.glitchZoom",
-	"pro.transition.liquid",
-	"pro.transition.heatHaze",
 	"pro.transition.lensWarp",
 	"pro.transition.seamlessZoom",
 	"pro.transition.seamlessSpin",
 	"pro.transition.seamlessStretch",
-	"pro.transition.frameStutter",
-	// GL Transitions (every other one blends or reveals two pictures)
-	"gl.transition.Revolve_Left",
-	"gl.transition.zoomInOut",
 ]);
 
 export function layerTransitionMode(type: string): LayerTransitionMode {
