@@ -3,6 +3,7 @@
 // really cover them); a layer with nothing above keeps the live Remotion overlay (instant while editing). At export
 // EVERY layer becomes a clip (engine plan E4): the film then streams to disk in one encode, with no in-memory round
 // trip and no software x264 pass over it. Each track's layers are rendered in stretches (layer-groups.ts), not whole.
+import { t } from "@/i18n";
 import { create } from "zustand";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
@@ -160,7 +161,7 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 		const input: MontageInput = { ...base, items: group.items, durationInFrames: Math.max(2, Math.ceil(end * base.fps) + 1) };
 		const start = await fetch("/api/montage/layer-proxy", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ input }) });
 		let job = (await start.json().catch(() => null)) as { id: string; status: string; error?: string; result?: { fileId: string; name: string; offset: number }; stages?: { id: string; progress?: number }[] } | null;
-		if (!start.ok || !job?.id) return false;
+		if (!start.ok || !job?.id) throw new Error(job?.error || t("The graphics renderer could not start."));
 		while (job.status === "running") {
 			if (signal?.aborted) {
 				await fetch(`/api/montage/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => {});
@@ -168,11 +169,16 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 			}
 			await new Promise((r) => setTimeout(r, 300));
 			const poll: Response = await fetch(`/api/montage/jobs/${job.id}`);
-			job = ((await poll.json().catch(() => null)) as typeof job) ?? job;
+			const updated = (await poll.json().catch(() => null)) as typeof job | null;
+			if (!poll.ok || !updated?.status) throw new Error(updated?.error || t("The graphics renderer lost the job status. Try Export again."));
+			job = updated;
 			const p = job?.stages?.find((st) => st.id === "render")?.progress;
 			if (onProgress && typeof p === "number") onProgress(p);
 		}
-		if (job.status !== "done" || !job.result) return false;
+		if (job.status !== "done" || !job.result) {
+			if (job.error) throw new Error(job.error);
+			return false;
+		}
 		handout = `/api/studio/file/${job.result.fileId}`;
 		if (signal?.aborted) return false;
 		const webm = job.result.name?.endsWith(".webm");
@@ -181,13 +187,17 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 		pendingUrl = processed?.url;
 		if (!processed || signal?.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) return false;
 		const asset = await editor.media.addMediaAsset({ projectId, asset: { ...processed, ephemeral: true }, useStoredFile: !!temp.release });
-		if (!asset) return false;
+		if (!asset) throw new Error(t("There is not enough disk space to save the graphics layer. Free some space and export again."));
 		pendingUrl = undefined;
 		if (signal?.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) return false;
 		useLayerProxies.setState((s) => ({ ready: { ...s.ready, [group.key]: { assetId: asset.id, offset: job!.result!.offset } }, version: s.version + 1 }));
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		if (signal?.aborted) return false;
+		if (error instanceof DOMException && error.name === "QuotaExceededError") {
+			throw new Error(t("There is not enough disk space to save the graphics layer. Free some space and export again."));
+		}
+		throw error;
 	} finally {
 		if (pendingUrl?.startsWith("blob:")) URL.revokeObjectURL(pendingUrl);
 		await temp?.release?.().catch(() => {});
@@ -239,7 +249,7 @@ export function scheduleProxies(groups: LayerGroup[]) {
 				const controller = new AbortController();
 				background.set(g.key, controller);
 				try {
-					await renderGroup(g, base, controller.signal);
+					await renderGroup(g, base, controller.signal).catch(() => false);
 				} finally {
 					background.delete(g.key);
 				}

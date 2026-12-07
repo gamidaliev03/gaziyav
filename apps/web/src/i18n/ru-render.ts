@@ -1,5 +1,8 @@
 // Russian text of this area, keyed by the English source text like ru.ts.
 export const RU_RENDER: Record<string, string> = {
+	"The graphics renderer could not start.": "Не удалось запустить обработку графики.",
+	"The graphics renderer lost the job status. Try Export again.": "Не удалось получить состояние обработки графики. Повторите экспорт.",
+	"There is not enough disk space to save the graphics layer. Free some space and export again.": "Чтобы сохранить графический слой, освободите место на диске и повторите экспорт.",
 	// a full disk, in the export's words (export/space.ts)
 	"Not enough space on the disk: this export needs about {need}, {free} is free — {short} more is needed. Free some space, choose another folder or a lower quality, then try again.":
 		"На диске не хватает места: экспорту нужно около {need}, свободно {free} — не хватает {short}. Освободите место, выберите другую папку или качество пониже и попробуйте снова.",
