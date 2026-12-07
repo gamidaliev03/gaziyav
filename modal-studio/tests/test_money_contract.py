@@ -500,3 +500,30 @@ def test_admission_reads_settled_cost_once_and_preserves_active_and_legacy_reser
     assert [key for key in data.reads if key.startswith("settled")] == ["settled:terminal"]
     assert store.get("active")["modal_function_call_id"] == "fc-active"
     assert store.budget_jobs()[0]["model_id"] == "qwen3-tts"
+
+
+def test_accepted_job_reaches_worker_and_client_before_output_cleanup(tmp_path, monkeypatch):
+    from studio.result_retention import ResultRetention
+
+    events = []
+    def spawn(job_id):
+        events.append("worker dispatched")
+        return "fc-retention-test"
+
+    monkeypatch.setattr(ResultRetention, "sweep", lambda self: events.append("cleanup"))
+    original, _, _ = make_client(tmp_path, monkeypatch, spawn=spawn)
+
+    async def observe_send(scope, receive, send):
+        async def capture(message):
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                events.append("response sent")
+        await original.app(scope, receive, capture)
+
+    client = TestClient(observe_send)
+    assert submit(client).status_code == 200
+    assert events == ["worker dispatched", "response sent", "cleanup"]
+    events.clear()
+    response = client.get("/api/stats", headers={"X-Studio-Key": "secret"})
+    assert response.status_code == 200
+    assert events == ["response sent", "cleanup"]

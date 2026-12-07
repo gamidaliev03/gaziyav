@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -408,8 +408,8 @@ def create_app(runtime: Runtime) -> FastAPI:
         }
 
     @app.get("/api/stats", dependencies=[Depends(check_key)])
-    def stats() -> Dict[str, Any]:
-        collect_results()
+    def stats(background: BackgroundTasks) -> Dict[str, Any]:
+        background.add_task(collect_results)
         jobs = None
         try:
             with runtime.budget_lock:
@@ -840,9 +840,11 @@ def create_app(runtime: Runtime) -> FastAPI:
             return runtime.store.get(job_id) or job
 
     @app.post("/api/jobs", dependencies=[Depends(check_key)])
-    def create_job(payload: JobRequest) -> Dict[str, Any]:
-        collect_results()
-        return _submit_job(payload)
+    def create_job(payload: JobRequest, background: BackgroundTasks) -> Dict[str, Any]:
+        job = _submit_job(payload)
+        # An unrelated storage sweep must never delay dispatch or the accepted job ID.
+        background.add_task(collect_results)
+        return job
 
     @app.get("/api/jobs", dependencies=[Depends(check_key)])
     def list_jobs(limit: int = Query(default=20, ge=1, le=100)) -> Dict[str, Any]:
