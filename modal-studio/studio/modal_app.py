@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.95")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.96")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -178,7 +178,7 @@ def _rate(gpu: str) -> float:
 
 def _update(store: Any, job_id: str, **fields: Any) -> None:
     try:
-        store.update(job_id, **fields)
+        store.update(job_id, return_job=False, **fields)
     except Exception:  # noqa: BLE001
         pass
 
@@ -189,7 +189,7 @@ def _register_current_call(store: Any, job_id: str, *, tbdub_gpu: bool = False) 
     call_id = modal.current_function_call_id()
     if call_id:
         field = "tbdub_gpu_call_id" if tbdub_gpu else "modal_function_call_id"
-        store.update(job_id, **{field: call_id})
+        store.update(job_id, return_job=False, **{field: call_id})
 
 
 def _tbdub_cpu_budget(job: Dict[str, Any]) -> int:

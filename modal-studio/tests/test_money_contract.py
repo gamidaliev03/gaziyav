@@ -279,6 +279,32 @@ def test_cancel_during_cpu_handoff_waits_for_the_gpu_call_id(tmp_path, monkeypat
     assert canceled == ["fc-gpu"]
 
 
+def test_progress_write_skips_readback_but_keeps_terminal_guard():
+    class CountReads(LocalDict):
+        def __init__(self):
+            super().__init__()
+            self.reads = []
+
+        def get(self, key, default=None):
+            self.reads.append(key)
+            return super().get(key, default)
+
+    data = CountReads()
+    store = DictStore("jobs", jobs=data)
+    store.put({"id": "job", "task": "tts", "status": "running", "prepare_weights": True})
+    data.reads.clear()
+    assert store.update("job", stage="loading")["stage"] == "loading"
+    with_result = len(data.reads)
+    data.reads.clear()
+    assert store.update("job", stage="generating", return_job=False) is None
+    assert len(data.reads) < with_result
+    assert "job:terminal" in data.reads
+    assert store.get("job")["stage"] == "generating"
+    store.update("job", status="done", stage="saved")
+    store.update("job", status="running", stage="late callback", return_job=False)
+    assert store.get("job")["stage"] == "saved"
+
+
 def test_cancel_before_tbdub_handoff_blocks_gpu_spawn(tmp_path, monkeypatch):
     canceled = []
     client, store, _ = make_client(tmp_path, monkeypatch, cancel=canceled.append)

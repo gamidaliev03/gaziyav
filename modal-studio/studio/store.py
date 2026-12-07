@@ -128,14 +128,14 @@ class MemoryStore:
             copy["modal_function_call_id"] = copy["tbdub_gpu_call_id"]
         return copy
 
-    def update(self, job_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+    def update(self, job_id: str, *, return_job: bool = True, **fields: Any) -> Optional[Dict[str, Any]]:
         with self._lock:
             job = self._data.get(job_id)
             if not job:
                 return None
             job.update(fields)
             self._data[job_id] = job
-            return self._with_gpu_call(job)
+            return self._with_gpu_call(job) if return_job else None
 
     def claim_dispatch(self, job_id: str) -> bool:
         with self._lock:
@@ -368,14 +368,14 @@ class DictStore:
             return None
         return self._merge(job_id, row)
 
-    def update(self, job_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+    def update(self, job_id: str, *, return_job: bool = True, **fields: Any) -> Optional[Dict[str, Any]]:
         row = self._dict.get(job_id)
         if row is None:
             return None
         previous = self._dict.get(job_id + self.STATUS_SUFFIX) or row
         terminal_key = job_id + self.TERMINAL_SUFFIX
         if not fields or previous.get("status") in TERMINAL_STATUSES or self._dict.get(terminal_key):
-            return self._merge(job_id, row)
+            return self._merge(job_id, row) if return_job else None
         if fields.get("status") in TERMINAL_STATUSES:
             # The whole terminal result is a write-once value. A competing
             # worker, cancel or sweeper can neither change its status nor
@@ -383,7 +383,7 @@ class DictStore:
             terminal = {key: row[key] for key in ("stage", "progress", "error", "outputs", "finished_at") if key in row}
             terminal.update(fields)
             self._claim(terminal_key, terminal)
-            return self.get(job_id)
+            return self.get(job_id) if return_job else None
         groups: Dict[str, Dict[str, Any]] = {}
         for name, value in fields.items():
             groups.setdefault(self.FIELD_SUFFIX.get(name, ""), {})[name] = value
@@ -407,7 +407,7 @@ class DictStore:
                     continue
             current.update(values)
             self._dict[key] = current
-        return self.get(job_id)
+        return self.get(job_id) if return_job else None
 
     def claim_dispatch(self, job_id: str) -> bool:
         """Authorize either dispatch or closure before dispatch, exactly once."""
