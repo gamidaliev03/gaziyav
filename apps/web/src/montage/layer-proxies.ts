@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
+import { downloadMediaFile } from "@/media/download-file";
 import type { OverlayTrack, SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
@@ -151,6 +152,9 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 	if (useLayerProxies.getState().ready[group.key]) return true;
 	if (signal?.aborted) return false;
 	useLayerProxies.setState((s) => ({ running: { ...s.running, [group.key]: true } }));
+	let handout: string | undefined;
+	let temp: Awaited<ReturnType<typeof downloadMediaFile>> | undefined;
+	let pendingUrl: string | undefined;
 	try {
 		const end = group.items.reduce((m, it) => Math.max(m, it.from + it.dur), 0);
 		const input: MontageInput = { ...base, items: group.items, durationInFrames: Math.max(2, Math.ceil(end * base.fps) + 1) };
@@ -168,21 +172,26 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 			const p = job?.stages?.find((st) => st.id === "render")?.progress;
 			if (onProgress && typeof p === "number") onProgress(p);
 		}
-		if (job.status !== "done" || !job.result || signal?.aborted) return false;
-		const res = await fetch(`/api/studio/file/${job.result.fileId}`);
-		if (!res.ok) return false;
+		if (job.status !== "done" || !job.result) return false;
+		handout = `/api/studio/file/${job.result.fileId}`;
+		if (signal?.aborted) return false;
 		const webm = job.result.name?.endsWith(".webm");
-		const file = new File([await res.blob()], webm ? "AI layer.webm" : "AI layer.mov", { type: webm ? "video/webm" : "video/quicktime" });
-		void fetch(`/api/studio/file/${job.result.fileId}`, { method: "DELETE", headers }).catch(() => {});
-		const [processed] = await processMediaAssets({ files: [file] });
+		temp = await downloadMediaFile({ url: handout, name: webm ? "AI layer.webm" : "AI layer.mov", type: webm ? "video/webm" : "video/quicktime", signal });
+		const [processed] = await processMediaAssets({ files: [temp.file] });
+		pendingUrl = processed?.url;
 		if (!processed || signal?.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) return false;
-		const asset = await editor.media.addMediaAsset({ projectId, asset: { ...processed, ephemeral: true } });
+		const asset = await editor.media.addMediaAsset({ projectId, asset: { ...processed, ephemeral: true }, useStoredFile: !!temp.release });
 		if (!asset) return false;
+		pendingUrl = undefined;
+		if (signal?.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) return false;
 		useLayerProxies.setState((s) => ({ ready: { ...s.ready, [group.key]: { assetId: asset.id, offset: job!.result!.offset } }, version: s.version + 1 }));
 		return true;
 	} catch {
 		return false;
 	} finally {
+		if (pendingUrl?.startsWith("blob:")) URL.revokeObjectURL(pendingUrl);
+		await temp?.release?.().catch(() => {});
+		if (handout) await fetch(handout, { method: "DELETE", headers, signal: AbortSignal.timeout(3000) }).catch(() => {});
 		useLayerProxies.setState((s) => {
 			const running = { ...s.running };
 			delete running[group.key];

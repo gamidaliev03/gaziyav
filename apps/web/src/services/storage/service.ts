@@ -560,6 +560,13 @@ class StorageService {
 		return (await mediaAssetsAdapter.list()).length > 0;
 	}
 
+	/** The finished copy on disk, even while the MediaManager still exposes the file it wrote from. */
+	async loadStoredMediaFile({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<File | null> {
+		const { mediaAssetsAdapter } = this.getProjectMediaAdapters({ projectId });
+		const stored = await mediaAssetsAdapter.get(id);
+		return stored ? asNamedFile(stored, name) : null;
+	}
+
 	/** What the project's media list says of a file (its name and size), also when the file itself is gone (relink). */
 	async loadMediaMetadata({ projectId, id }: { projectId: string; id: string }): Promise<MediaAssetData | null> {
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });

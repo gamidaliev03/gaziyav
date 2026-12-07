@@ -37,8 +37,11 @@ export class MediaManager {
 	async addMediaAsset({
 		projectId,
 		asset,
+		useStoredFile,
 	}: {
 		projectId: string;
+		/** The source file is temporary and its caller will delete it after this operation. */
+		useStoredFile?: boolean;
 		/** `id`: the id its placeholder in Media already shows under (src/jobs/components/pending-media.tsx). */
 		asset: Omit<MediaAsset, "id"> & { id?: string; editingOriginal?: File };
 	}): Promise<MediaAsset | null> {
@@ -55,6 +58,18 @@ export class MediaManager {
 		// (the background brief's upload) waits until the copy is written (media/store-tracker.ts).
 		const stored = (async () => {
 			const saved = await storageService.saveMediaAsset({ projectId, mediaAsset: newAsset });
+			if (useStoredFile) {
+				try {
+					const file = await storageService.loadStoredMediaFile({ projectId, id: newAsset.id, name: newAsset.name });
+					if (!file || file.size !== newAsset.file.size) throw new Error("The stored media copy is incomplete");
+					if (newAsset.url?.startsWith("blob:")) URL.revokeObjectURL(newAsset.url);
+					newAsset.file = file;
+					newAsset.url = URL.createObjectURL(file);
+				} catch (error) {
+					await storageService.deleteMediaAsset({ projectId, id: newAsset.id }).catch(() => {});
+					throw error;
+				}
+			}
 			// used where it is (no copy in the project), or copied with where it came from
 			if (saved.source) newAsset.source = saved.source;
 			if (saved.inPlace) newAsset.inPlace = true;
