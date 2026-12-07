@@ -70,6 +70,7 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	} catch {}
 	log.push({ method, host: url.host, path: url.pathname, json: parsed });
 	if (url.host !== "modal.test") return json({ error: `unexpected host ${url.host}` }, 500);
+	if (url.pathname === "/api/connection") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/health") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/catalog") return json({ models: modalGenModels() });
 	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote });
@@ -206,7 +207,7 @@ describe("local prices and validation", () => {
 
 	test("status checks the Modal deployment, not legacy keys or balances", async () => {
 		expect(await S.status()).toMatchObject({ connected: true, name: "Modal", balances: { wavespeed: null, kie: null } });
-		expect(log.map((line) => line.path)).toEqual(["/api/health", "/api/catalog"]);
+		expect(log.map((line) => line.path)).toEqual(["/api/connection"]);
 	});
 });
 

@@ -7,11 +7,12 @@ import path from "node:path";
 import { generationBackend } from "@/ai/backend-settings";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
-import { modalAccountMark } from "@/modal/connection";
-import { checkModalConnection, hasModalKey, quoteModal, uploadToModal } from "@/modal/provider";
+import { hasModalConnection, modalAccountMark, modalConnection } from "@/modal/connection";
+import { probeModalConnection, quoteModal, uploadToModal } from "@/modal/provider";
 import { genDefault } from "@/studio/server/providers/defaults";
+import { keysReady } from "@/studio/server/providers/services";
 import { generationCatalog, generationCatalogInfo, generationQuote, loadGenerationCatalog } from "@/wavespeed/gen-catalog-server";
-import { checkWavespeedKey, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt } from "@/wavespeed/server";
+import { checkWavespeedKey, hasWavespeedKey, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt } from "@/wavespeed/server";
 import { type WsField, type WsGenModel, wsDefaults, wsFromGeneric, wsInput, wsLimits, wsListPrice, wsProblem, wsRate, type WsValues } from "@/wavespeed/schema";
 import { type AiApi, isVideoMode, type VideoMode } from "@/fal/video";
 import { CancelledError, StudioError } from "@/studio/server/errors";
@@ -54,19 +55,25 @@ export interface CloudModel {
 type Balances = { wavespeed: number | null; kie: number | null };
 const EMPTY_BALANCES: Balances = { wavespeed: null, kie: null };
 
-export async function status(backend = generationBackend()) {
+export async function status(backend = generationBackend(), checkConnection = true) {
+	await keysReady();
 	if (backend === "wavespeed") {
-		const account = await checkWavespeedKey();
-		const balance = account.ok ? account.balance : null;
-		return { connected: account.ok, name: "WaveSpeed", backend, balance, balances: { ...EMPTY_BALANCES, wavespeed: balance }, error: account.ok ? null : account.error };
+		const view = { configured: hasWavespeedKey(), name: "WaveSpeed", backend, balances: EMPTY_BALANCES };
+		if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect WaveSpeed first: Settings → Services." };
+		if (!checkConnection) return { ...view, connected: false };
+		const account = await checkWavespeedKey(undefined, AbortSignal.timeout(10_000));
+		if (account.ok) return { ...view, connected: true, balance: account.balance, balances: { ...EMPTY_BALANCES, wavespeed: account.balance } };
+		const rejected = account.status === 401 || account.status === 403;
+		return { ...view, connected: false, problem: rejected ? "auth" : "offline", error: rejected ? "WaveSpeed rejected the saved key. Check it in Settings." : "WaveSpeed is temporarily unavailable. Your key is saved." };
 	}
-	if (!hasModalKey()) return { connected: false as const, backend, error: "Connect Modal first: Settings → Services.", balances: EMPTY_BALANCES };
-	try {
-		const connection = await checkModalConnection();
-		return { connected: connection.ok, name: "Modal", backend, balances: EMPTY_BALANCES, error: connection.ok ? null : "Modal health check failed." };
-	} catch (error) {
-		return { connected: false as const, name: "Modal", backend, balances: EMPTY_BALANCES, error: (error as Error).message };
-	}
+	const connection = modalConnection();
+	const view = { configured: !!connection || hasModalConnection(), name: "Modal", backend, balances: EMPTY_BALANCES };
+	if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect Modal first: Settings → Services." };
+	if (!connection) return { ...view, connected: false, problem: "deploy", error: "Your Modal tokens are saved. Finish setup in Settings." };
+	if (!checkConnection) return { ...view, connected: false };
+	const problem = await probeModalConnection(connection);
+	if (!problem) return { ...view, connected: true };
+	return { ...view, connected: false, problem, error: problem === "auth" ? "Modal rejected this connection. Check it in Settings." : "Modal is temporarily unavailable. Your tokens are saved." };
 }
 
 /** A Modal model as the lists show it: its local unit estimate and schema inputs. */
@@ -390,8 +397,7 @@ function readMeta(jobId: string, strict = false): JobMeta | null {
 }
 
 /**
- * model (A11: «AI Nano Banana 2 c90fd9.jpg» told Claude and the owner nothing; the model stays in the name, review reads
- * avatar/lipsync shots by it); no prompt: the model and the job.
+ * A result's name in Media uses the first words of the prompt and the model. Without a prompt it includes the time.
  */
 export function resultName(prompt: string, title: string, jobId: string, index: number, ext: string): string {
 	const words = String(prompt ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ").slice(0, 48).trim();
@@ -618,8 +624,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			},
 			onProgress: (progress) => {
 				view.state = "running";
-				view.stage = undefined;
-				view.progress = Math.round(progress * 100);
+				view.progress = Math.min(99, Math.round(progress * 100));
 			},
 		});
 	void (async () => {
@@ -634,6 +639,9 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 				r = await runOnce((await buildRequest(g, (ref) => refUrl(ref, api, expectedAccount))).input);
 			}
 			record.job = r.job ?? record.job;
+			view.state = "running";
+			view.progress = 99;
+			view.stage = "Saving the result to this Mac…";
 			const urls = [...new Set((job.task === "video" ? [r.video?.url, ...(r.images ?? []).map((x) => x.url)] : [...(r.images ?? []).map((x) => x.url), r.image?.url]).filter(Boolean))];
 			fs.mkdirSync(resultsDir(), { recursive: true });
 			const files: SavedFile[] = [];

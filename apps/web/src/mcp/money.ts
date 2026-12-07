@@ -64,6 +64,7 @@ export function budgetLine(b: Budget): string {
 
 export interface Balance {
 	key: boolean;
+	reachable?: boolean;
 	/** Modal does not report a prepaid balance through this API, so this stays null. */
 	usd: number | null;
 	note?: string;
@@ -84,11 +85,11 @@ export const emptyLine = (api: AiApi, at: number) => `${apiLabel(api)}: EMPTY (r
 async function cloud<T>(path: string, body?: unknown): Promise<T> {
 	const res = await fetch(`/api/cloud/${path}`, { method: body === undefined ? "GET" : "POST", headers: HEADERS, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 	const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-	if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
+	if (!res.ok || (j.error && !path.startsWith("status"))) throw new Error(j.error || `HTTP ${res.status}`);
 	return j;
 }
 
-type ModelStatus = { connected?: boolean; backend?: GenerationBackend; balance?: number | null; error?: string | null };
+type ModelStatus = { connected?: boolean; configured?: boolean; backend?: GenerationBackend; balance?: number | null; error?: string | null };
 type ServicesWithEmpty = { empty?: Record<string, { since?: number; held?: boolean }> };
 
 async function modalView(): Promise<ModalView | null> {
@@ -107,7 +108,8 @@ export async function balances(backend = activePointBackend()): Promise<Balances
 	const held = services?.empty?.modal;
 	const out: Balances = {
 		modal: {
-			key: backend === "modal" && status.backend !== "wavespeed" ? status.connected === true : view?.configured === true,
+			key: backend === "modal" && status.backend === "modal" ? status.configured ?? status.connected === true : view?.configured === true,
+			...(status.backend === "modal" && { reachable: status.connected }),
 			usd: null,
 			spent: view?.spent ?? null,
 			...(typeof view?.limit === "number" ? { limit: view.limit } : {}),
@@ -117,7 +119,7 @@ export async function balances(backend = activePointBackend()): Promise<Balances
 	if (held?.held && typeof held.since === "number") out.modal.empty = held.since;
 	if (backend === "wavespeed" || status.backend === "wavespeed") {
 		const wave = services?.empty?.wavespeed;
-		out.wavespeed = { key: status.connected === true, usd: status.balance ?? null, note: status.error ?? undefined, ...(wave?.held && typeof wave.since === "number" && { empty: wave.since }) };
+		out.wavespeed = { key: status.configured ?? status.connected === true, reachable: status.connected, usd: status.balance ?? null, note: status.error ?? undefined, ...(wave?.held && typeof wave.since === "number" && { empty: wave.since }) };
 	}
 	return out;
 }
@@ -127,11 +129,13 @@ const balanceText = (b: Balances) => {
 	if (wave) {
 		if (wave.empty) return emptyLine("wavespeed", wave.empty);
 		if (!wave.key) return `WaveSpeed not connected${wave.note ? ` (${wave.note})` : ""}`;
+		if (wave.reachable === false) return wave.note || "WaveSpeed key saved. Connection could not be checked.";
 		return `WaveSpeed connected${wave.usd === null ? "" : ` · ${usd(wave.usd)} credits available`}`;
 	}
 	const m = b.modal;
 	if (m.empty) return emptyLine("modal", m.empty);
 	if (!m.key) return `Modal not connected${m.note ? ` (${m.note})` : ""}`;
+	if (m.reachable === false) return m.note || "Modal connection saved. Connection could not be checked.";
 	const today = typeof m.spent === "number" ? ` · ${usd(m.spent)} today` : "";
 	const cap = typeof m.limit === "number" ? ` · daily cap ${usd(m.limit)}` : "";
 	return `Modal connected · pay as you go${today}${cap}`;

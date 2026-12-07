@@ -52,4 +52,32 @@ describe("Modal connection", () => {
 			connection.clearModalConnection();
 		}
 	});
+
+	test("a cloud timeout keeps configured keys and the same deployment until it answers again", async () => {
+		delete process.env.MODAL_TEST_URL;
+		services.setServiceKeysForTests({ "modal-token-id": "ak-id", "modal-token-secret": "ak-secret" });
+		connection.saveModalConnection({ baseUrl: "https://example.modal.run", studioKey: "private-key" });
+		const { status } = await import("@/cloud/server");
+		let outcome: "timeout" | "unauthorized" | "old-backend" = "timeout";
+		const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (target: string | URL | Request) => {
+			if (outcome === "timeout") throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+			if (outcome === "unauthorized") return Response.json({ detail: "key" }, { status: 401 });
+			if (String(target).endsWith("/api/connection")) return Response.json({}, { status: 404 });
+			return Response.json({ models: [{ id: "example" }] });
+		}) as unknown as typeof fetch);
+		try {
+			expect(await status("modal", false)).toMatchObject({ configured: true, connected: false });
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(await status("modal")).toMatchObject({ configured: true, connected: false, problem: "offline" });
+			outcome = "unauthorized";
+			expect(await status("modal")).toMatchObject({ configured: true, connected: false, problem: "auth" });
+			outcome = "old-backend";
+			expect(await status("modal")).toMatchObject({ configured: true, connected: true });
+			expect(connection.modalConnection()?.baseUrl).toBe("https://example.modal.run");
+			expect(connection.modalTokenPair()).toEqual({ id: "ak-id", secret: "ak-secret" });
+		} finally {
+			fetchMock.mockRestore();
+			connection.clearModalConnection();
+		}
+	});
 });

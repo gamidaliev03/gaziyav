@@ -57,6 +57,8 @@ def test_auth_required(tmp_path, monkeypatch):
     config.ensure_dirs()
     runtime = Runtime(store=MemoryStore(), spawn=lambda job_id: None, mode="test", auth_key="secret")
     client = TestClient(create_app(runtime))
+    assert client.get("/api/connection").status_code == 401
+    assert client.get("/api/connection", headers={"X-Studio-Key": "secret"}).json()["ok"] is True
     assert client.get("/api/catalog").status_code == 401
     assert client.get("/api/catalog", headers={"X-Studio-Key": "secret"}).status_code == 200
 

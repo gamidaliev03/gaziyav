@@ -337,6 +337,10 @@ def create_app(runtime: Runtime) -> FastAPI:
             "time": time.time(),
         }
 
+    @app.get("/api/connection", dependencies=[Depends(check_key)])
+    def connection() -> Dict[str, Any]:
+        return {"ok": True, "version": runtime.version}
+
     @app.get("/api/catalog", dependencies=[Depends(check_key)])
     def catalog() -> Dict[str, Any]:
         data = registry.public_catalog(runtime.missing_weights_gb)
@@ -369,11 +373,13 @@ def create_app(runtime: Runtime) -> FastAPI:
     @app.get("/api/stats", dependencies=[Depends(check_key)])
     def stats() -> Dict[str, Any]:
         collect_results()
+        jobs = None
         try:
-            _sweep_jobs(runtime, runtime.store.budget_jobs())
+            with runtime.budget_lock:
+                jobs = _sweep_jobs(runtime, runtime.store.budget_jobs())
         except Exception:  # noqa: BLE001
             pass
-        result = runtime.store.stats()
+        result = runtime.store.stats(jobs)
         result["mode"] = runtime.mode
         try:
             usage = shutil.disk_usage(str(config.DATA_DIR))

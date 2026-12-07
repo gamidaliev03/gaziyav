@@ -154,6 +154,7 @@ function modalView(
 	const limit = modalDailyLimit();
 	return {
 		configured: hasModalConnection(),
+		deployed: !!connection,
 		credentials: !!pair,
 		tokenIdHint: pair ? hint(pair.id) : null,
 		tokenSecretHint: pair ? hint(pair.secret) : null,
@@ -176,7 +177,10 @@ async function verifyModal(
 	const checked = await checkModalConnection({ dayCapUsd: dailyLimit, forceDeploy: redeploy, deployIfMissing: connect });
 	if (!checked.ok)
 		throw new StudioError("Modal connected, but its health check failed.");
-	let stats = await modalStats();
+	let stats = await modalStats().catch((error) => {
+		if (connect && rawLimit !== undefined) throw error;
+		return null;
+	});
 	if (connect && rawLimit !== undefined) {
 		if (stats?.daily_cap_usd !== dailyLimit) stats = await setModalDailyLimit(dailyLimit);
 		saveModalDailyLimit(dailyLimit);

@@ -13,6 +13,8 @@ export type ModalPhase =
 export interface ModalView {
 	/** A saved token pair or an already prepared private deployment. */
 	configured: boolean;
+	/** The local profile holds a deployment URL and access key, even during an outage. */
+	deployed?: boolean;
 	/** Whether the Mac app has handed both Modal tokens to the server. Never includes either token. */
 	credentials: boolean;
 	/** Last-four hints are the only credential details the services API may return. */

@@ -125,7 +125,7 @@ export function ModalConnection() {
 					action,
 					redeploy,
 					dailyLimit,
-				}, action === "connect" ? 46 * 60_000 : 40_000);
+				}, action === "connect" ? 46 * 60_000 : 65_000);
 				if (!alive.current) return;
 				setView(next);
 				setLimit(String(next.limit));
@@ -147,7 +147,7 @@ export function ModalConnection() {
 				if (canceled) return;
 				setView(current);
 				setLimit(String(current.limit));
-				if (current.configured) await verify("check", "checking");
+				if (current.configured && current.deployed !== false) await verify("check", "checking");
 				else setPhase("disconnected");
 			} catch (cause) {
 				if (canceled) return;
@@ -293,8 +293,8 @@ export function ModalConnection() {
 				: phase === "ready"
 					? "Ready"
 					: phase === "error"
-						? "Connection error"
-						: "Not connected";
+						? view?.configured ? "Connection check failed · keys saved" : "Connection error"
+						: view?.credentials ? "Setup pending · keys saved" : "Not connected";
 	const tone =
 		phase === "ready"
 			? "bg-emerald-500"
@@ -432,14 +432,16 @@ export function ModalConnection() {
 							<Button
 								size="sm"
 								variant="ghost"
-								// A ready connection only re-checks. A configured one that is NOT ready re-deploys from the tokens
-								// already in the Mac key store: before this, a deployment that went away left Retry re-checking the
-								// same dead address for ever, and the only way out was re-typing both tokens.
-								onClick={() => void (!view.credentials || (view.ready && !view.updateAvailable) ? verify("check", "checking") : verify("connect", "deploying", true))}
+								onClick={() => void (view.credentials && (view.updateAvailable || view.deployed === false) ? verify("connect", "deploying", !!view.updateAvailable) : verify("check", "checking"))}
 								disabled={busy}
 								data-modal-retry
 							>
-								{t(view.updateAvailable && view.credentials ? "Update Modal" : "Retry")}
+								{t(view.updateAvailable && view.credentials ? "Update Modal" : view.credentials && view.deployed === false ? "Finish setup" : "Retry")}
+							</Button>
+						)}
+						{phase === "error" && view?.deployed && view.credentials && (
+							<Button size="sm" variant="ghost" onClick={() => void verify("connect", "deploying", true)} data-modal-restore>
+								{t("Redeploy Modal")}
 							</Button>
 						)}
 						{view?.configured && (

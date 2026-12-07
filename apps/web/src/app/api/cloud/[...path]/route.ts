@@ -46,8 +46,9 @@ export async function GET(req: Request, ctx: Ctx) {
 	try {
 		switch (head) {
 			case "status": {
-				const service = new URL(req.url).searchParams.get("service");
-				return json(await status(service === "modal" || service === "wavespeed" ? service : undefined));
+				const query = new URL(req.url).searchParams;
+				const service = query.get("service");
+				return json(await status(service === "modal" || service === "wavespeed" ? service : undefined, query.get("check") !== "0"));
 			}
 			case "models": {
 				const q = new URL(req.url).searchParams;

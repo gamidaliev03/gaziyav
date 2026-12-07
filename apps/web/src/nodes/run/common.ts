@@ -77,8 +77,8 @@ export function keyProblem(model: Pick<FalModel, "api">): string | undefined {
 	const fal = useFal.getState().status;
 	if (model.api === "wavespeed") return fal?.wavespeed === false ? "Connect WaveSpeed first: Settings → Services." : undefined;
 	const status = usePoint.getState().status;
-	if (!status || status.connected) return undefined;
-	return status.error || "Connect Modal first: Settings → Services.";
+	if (fal?.modal === false) return "Connect Modal first: Settings → Services.";
+	return status?.backend === "modal" && (status.problem === "missing" || status.problem === "deploy") ? status.error ?? undefined : undefined;
 }
 
 export const mimeOfAudio = (name: string) => (/\.wav$/i.test(name) ? "audio/wav" : /\.mp3$/i.test(name) ? "audio/mpeg" : "audio/mp4");

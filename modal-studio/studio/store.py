@@ -172,17 +172,18 @@ class MemoryStore:
             self._billed.add(job_id)
             return True
 
-    def stats(self) -> Dict[str, Any]:
-        with self._lock:
-            jobs = list(self._data.values())
+    def stats(self, jobs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        if jobs is None:
+            with self._lock:
+                jobs = list(self._data.values())
         done = [j for j in jobs if j.get("status") == "done"]
         return {
             "jobs": len(jobs),
             "done": len(done),
             "gpu_seconds": round(sum(float(j.get("gpu_seconds") or 0) for j in jobs), 1),
             "spent_usd": round(sum(float(j.get("cost_usd") or 0) for j in jobs if j.get("status") in TERMINAL_STATUSES), 4),
-            "spent_today_usd": self.spent_today(),
-            "committed_today_usd": self.committed_today(),
+            "spent_today_usd": actual_spend_today(jobs),
+            "committed_today_usd": committed_spend_today(jobs),
             "daily_cap_usd": config.DAILY_CAP_USD,
         }
 
@@ -540,8 +541,9 @@ class DictStore:
     def committed_today(self) -> float:
         return committed_spend_today(self.budget_jobs())
 
-    def stats(self) -> Dict[str, Any]:
-        jobs = self.budget_jobs()
+    def stats(self, jobs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        if jobs is None:
+            jobs = self.budget_jobs()
         daily_cost = actual_spend_today(jobs)
         stats = dict(self._dict.get(self.STATS_KEY) or {})
         day = _utc_day()

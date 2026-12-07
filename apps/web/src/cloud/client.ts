@@ -26,6 +26,8 @@ export type Kind = "video" | "image" | "audio";
 
 export interface PointStatus {
 	connected: boolean;
+	configured?: boolean;
+	problem?: "missing" | "deploy" | "offline" | "auth";
 	backend?: GenerationBackend;
 	name?: string;
 	/** What each API with a key has left, in US dollars (null: no key, or it didn't say). */
@@ -198,7 +200,7 @@ interface State {
 	video: VideoPrefs;
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
-	refresh: () => Promise<PointStatus>;
+	refresh: (waitForCheck?: boolean) => Promise<PointStatus>;
 	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
 	poll: () => Promise<void>;
 	forget: (id: string) => void;
@@ -210,6 +212,8 @@ interface State {
 
 export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
 
+let statusRevision = 0;
+
 export const usePoint = create<State>()(
 	persist(
 		(set, get) => ({
@@ -219,12 +223,28 @@ export const usePoint = create<State>()(
 			video: {},
 			setDraft: (draft) => set({ draft }),
 			setVideo: (prefs) => set({ video: { ...get().video, ...prefs, models: { ...get().video.models, ...prefs.models } } }),
-			refresh: async () => {
-				const status = await api<PointStatus>("status").catch((e) => ({ connected: false, error: (e as Error).message }) as PointStatus);
-				// (the own card's rows are listed only with a Vast key: the page's tables learn it here)
-				if (status.own) setOwnOnOffer(status.own.key === true);
-				set({ status });
-				return status;
+			refresh: async (waitForCheck = false) => {
+				const revision = ++statusRevision;
+				const local = await api<PointStatus>("status?check=0", { signal: AbortSignal.timeout(5_000) }).catch(() => null);
+				const previous = get().status;
+				const unavailable: PointStatus = { ...previous, connected: false, problem: "offline", error: "Could not check the connection. Try again." };
+				if (revision !== statusRevision) return previous ?? local ?? unavailable;
+				if (!local) {
+					set({ status: unavailable });
+					return unavailable;
+				}
+				if (local.own) setOwnOnOffer(local.own.key === true);
+				// A new check keeps the last catalog and balance visible for the same configured service.
+				const visible = !local.problem && previous?.backend === local.backend && previous?.configured === true ? previous : local;
+				set({ status: visible });
+				if (local.problem || local.configured !== true) return visible;
+				const probe = api<PointStatus>(`status?service=${local.backend}`, { signal: AbortSignal.timeout(60_000) })
+					.catch((): PointStatus => ({ ...local, connected: false, problem: "offline", error: "Could not check the connection. Try again." }))
+					.then((checked) => {
+						if (revision === statusRevision) set({ status: checked });
+						return checked;
+					});
+				return waitForCheck ? probe : visible;
 			},
 			start: async (input, options) => {
 				const editor = EditorCore.getInstance();

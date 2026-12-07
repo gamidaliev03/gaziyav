@@ -49,9 +49,10 @@ const bolt = (n: number | null | undefined) => (n == null ? "" : usd(n));
 export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string } = {}) {
 	const { status, jobs: allJobs, refresh, start, poll } = usePoint();
 	const t = useT();
+	const [checking, setChecking] = useState(false);
 	// Each project sees only the generations made in it (the owner, 16.11: no list of other projects' results).
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
-	const jobs = useMemo(() => allJobs.filter((j) => j.projectId === projectId), [allJobs, projectId]);
+	const jobs = useMemo(() => allJobs.filter((j) => j.projectId === projectId && (!kind || j.kind === kind)), [allJobs, kind, projectId]);
 	// Settings is a dialog over this panel: a key saved there fires no window focus, the panel follows the key itself.
 	const keySet = useAnyKey();
 	const keys = useKeys();
@@ -75,8 +76,18 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			void refresh();
 		};
 		window.addEventListener("focus", onFocus);
-		return () => window.removeEventListener("focus", onFocus);
+		window.addEventListener("online", onFocus);
+		return () => {
+			window.removeEventListener("focus", onFocus);
+			window.removeEventListener("online", onFocus);
+		};
 	}, [refresh]);
+
+	useEffect(() => {
+		if (status?.problem !== "offline" || checking) return;
+		const timer = window.setTimeout(() => void refresh(), 20_000);
+		return () => window.clearTimeout(timer);
+	}, [checking, refresh, status]);
 
 	// Active generations are followed every few seconds while the tab is open.
 	useEffect(() => {
@@ -95,14 +106,14 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 		);
 	}
 
-	if (!status.connected) {
+	if (status.problem === "missing" || status.problem === "deploy") {
 		return (
 			<PanelView title={title}>
-				<div className="flex flex-col items-center gap-3 px-4 pt-6 pb-4 text-center" data-ai-nokey>
+				<div className="flex flex-col items-center gap-3 px-4 pt-6 pb-4 text-center" data-ai-nokey={status.problem === "missing" ? "" : undefined}>
 					<p className="text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
 					<Button onClick={openFalSettings} data-ai-open-settings>
 						<HugeiconsIcon icon={Settings01Icon} className="mr-1.5 size-3.5" />
-						{t("Add a key")}
+						{t(status.problem === "deploy" ? "Open Settings" : "Add a key")}
 					</Button>
 				</div>
 				<Results jobs={jobs} kind={kind ?? "image"} />
@@ -122,8 +133,21 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			// the video form is as tall as the panel (its form scrolls inside, Generate stays under it); Results lie below
 			contentClassName="flex h-full flex-col"
 			// No header row of its own: it held one small word («Models»), and it stood as an empty band above the form
+			// (the owner, 17.11: «зазор для надписи Models слишком большой»). The gear sits on the model row instead.
 			hideHeader
 		>
+			{(status.problem === "offline" || status.problem === "auth") && (
+				<div className="mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2" role="status" data-ai-connection-problem={status.problem}>
+					<span className="text-xs text-muted-foreground">{t(status.error ?? "Could not check the connection. Try again.")}</span>
+					<Button size="sm" variant="ghost" className="shrink-0" disabled={checking} onClick={() => {
+						if (status.problem === "auth") return openFalSettings();
+						setChecking(true);
+						void refresh(true).finally(() => setChecking(false));
+					}} data-ai-check-connection>
+						{t(status.problem === "auth" ? "Open Settings" : checking ? "Checking…" : "Retry")}
+					</Button>
+				</div>
+			)}
 			{/* Video: the results live inside the form's scroller (one scroller under the pinned Generate bar). */}
 			{kind === "video" ? (
 				<VideoComposer onStart={startAndReveal} results={<Results jobs={jobs} kind="video" />} />
@@ -536,6 +560,7 @@ function ResultCard({ job }: { job: PointJob }) {
 					{title}
 				</span>,
 				job.duration && job.kind !== "image" ? t("{s} s", { s: job.duration }) : "",
+				// the own card is paid by its time, never priced per result (the owner, 28.11: «откуда эту цену взял»)
 				String(modelId ?? "").startsWith("own/") ? t("Own card") : bolt(job.cost),
 			]}
 			url={src}

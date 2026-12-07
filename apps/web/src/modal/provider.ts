@@ -807,9 +807,11 @@ export async function modalStats() {
 }
 
 async function verifyModalConnection(c: ModalConnection) {
-	const health = await request<{ ok?: boolean; mode?: string; version?: string }>(c, "/api/health", {}, 12);
+	const [health, catalog] = await Promise.all([
+		request<{ ok?: boolean; mode?: string; version?: string }>(c, "/api/health", {}, 45),
+		request<{ models?: unknown[] }>(c, "/api/catalog", {}, 45),
+	]);
 	if (health.ok !== true) throw new StudioError("The Modal backend did not pass its health check.");
-	const catalog = await request<{ models?: unknown[] }>(c, "/api/catalog", {}, 12);
 	if (!catalog.models?.length) throw new StudioError("The Modal backend returned no usable models.");
 	return { ok: true as const, version: health.version ?? "", models: catalog.models.length, baseUrl: c.baseUrl };
 }
@@ -817,6 +819,23 @@ async function verifyModalConnection(c: ModalConnection) {
 export async function checkModalConnection(options: Parameters<typeof ensureModalConnection>[0] = { deployIfMissing: false }) {
 	const existing = await ensureModalConnection(options);
 	return verifyModalConnection(existing);
+}
+
+/** Read-only check. A network error must never change the saved deployment or credentials. */
+export async function probeModalConnection(connection: ModalConnection) {
+	try {
+		try {
+			const health = await request<{ ok?: boolean }>(connection, "/api/connection", {}, 45);
+			if (health?.ok !== true) return "offline" as const;
+		} catch (error) {
+			// Existing personal deployments can be an earlier version than the editor.
+			if (!(error instanceof ModalHttpError) || error.status !== 404) throw error;
+			await request(connection, "/api/catalog", {}, 12);
+		}
+		return null;
+	} catch (error) {
+		return error instanceof ModalHttpError && (error.status === 401 || error.status === 403) ? "auth" as const : "offline" as const;
+	}
 }
 
 export const modalProvider: Provider = {

@@ -267,7 +267,7 @@ export function GenCard(props: GenCardProps) {
 					)}
 					{state === "running" && (
 						<span className="text-muted-foreground absolute inset-0 grid place-items-center text-xs tabular-nums" data-point-percent>
-							{Math.round(progress)}%
+							{progress >= 99 ? t("Finishing") : `${Math.round(progress)}%`}
 						</span>
 					)}
 				</>
