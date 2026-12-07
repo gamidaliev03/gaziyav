@@ -55,7 +55,7 @@ const log: Log[] = [];
 const remote = new Map<string, Remote>();
 const cancelled = new Set<string>();
 const realFetch = globalThis.fetch;
-const net = { hold: false, stage: "Generating", cost: 0.123456, quote: null as number | null, quoteCapability: true };
+const net = { hold: false, stage: "Generating", cost: 0.123456, quote: null as number | null, quoteFields: {} as Record<string, unknown>, quoteCapability: true };
 let ids = 0;
 let pictureIds = 0;
 
@@ -75,7 +75,7 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	if (url.pathname === "/api/connection") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/health") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/catalog") return json({ models: modalGenModels() });
-	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote, cost_limit_usd: net.quote * 1.5, capabilities: { approved_max_usd: net.quoteCapability } });
+	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote, cost_limit_usd: net.quote * 1.5, capabilities: { approved_max_usd: net.quoteCapability }, ...net.quoteFields });
 	if (url.pathname === "/api/upload" && method === "POST") return json({ rel: `uploads/input-${++ids}.png`, name: "input.png" });
 	if (url.pathname === "/api/jobs" && method === "POST") {
 		const id = `modal-${++ids}`;
@@ -140,6 +140,7 @@ beforeEach(() => {
 	net.stage = "Generating";
 	net.cost = 0.123456;
 	net.quote = null;
+	net.quoteFields = {};
 	net.quoteCapability = true;
 });
 
@@ -436,6 +437,7 @@ test("the Modal variant confirms the full reservation and sends that ceiling wit
 	try {
 		const quote = await S.estimateVariant(input);
 		expect(quote.cost).toBeCloseTo(0.06, 8);
+		expect(log.map((call) => call.path)).toEqual(["/api/quote"]);
 		const preview = log.filter((line) => line.path === "/api/quote").at(-1);
 		expect(preview?.json?.params).not.toHaveProperty("prompt");
 		const start = await S.generate(input, quote.cost, { again: true, take: crypto.randomUUID(), variantAccount: quote.account, scope: "variant-cap" });
@@ -460,18 +462,19 @@ async function mediaGenerate(input: Parameters<Server["generate"]>[0], scope: st
 test("ordinary Media image asks for the reservation, submits its approved cap, and reopens without a price check", async () => {
 	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "ordinary Media image spend cap" };
 	const scope = "approval-image-cache";
-	const forecast = (await S.estimate({ ...input, live: false })).cost;
+	const localForecast = (await S.estimate({ ...input, live: false })).cost;
 	expect(log).toHaveLength(0);
 	net.quote = 0.04;
 	const first = await mediaGenerate(input, scope);
 	expect(first.status).toBe(200);
-	expect(first.body.approval.forecast).toBe(forecast);
+	expect(first.body.approval.forecast).toBe(0.04);
+	expect(first.body.approval.forecast).not.toBe(localForecast);
 	expect(first.body.approval.maxUsd).toBe(0.06);
 	expect(first.body.approval.account).toMatch(/^[a-f0-9]{64}$/);
 	expect(posts()).toHaveLength(0);
-	expect(log.every((call) => call.path === "/api/quote")).toBe(true);
+	expect(log.map((call) => call.path)).toEqual(["/api/quote"]);
 	const second = await mediaGenerate(input, scope, first.body.approval);
-	expect(second.body).toMatchObject({ cost: forecast });
+	expect(second.body).toMatchObject({ cost: 0.04 });
 	expect((await settled(second.body.jobId)).cost).toBe(net.cost);
 	expect(posts()).toHaveLength(1);
 	expect(posts()[0]?.json?.approved_max_usd).toBe(0.06);
@@ -486,12 +489,17 @@ test("ordinary Media video checks its price before uploading a reference and doe
 	const photo = await picture();
 	const input = { kind: "video" as const, backend: "modal" as const, mode: "image" as const, model: VIDEO, prompt: "ordinary Media video spend cap", image_asset_ids: [photo] };
 	const scope = "approval-video-start-frame";
-	net.quote = 0.2;
+	const localForecast = (await S.estimate({ ...input, live: false })).cost;
+	net.quote = 0.111571;
+	net.quoteFields = { cost_limit_usd: 0.1674 };
 	const first = await mediaGenerate(input, scope);
-	expect(first.body.approval.maxUsd).toBeCloseTo(0.3);
-	expect(log.some((call) => call.path === "/api/upload")).toBe(false);
+	expect(first.body.approval).toMatchObject({ forecast: 0.111571, maxUsd: 0.1674 });
+	expect(first.body.approval.forecast).not.toBe(localForecast);
+	expect(log.map((call) => call.path)).toEqual(["/api/quote"]);
 	net.quote = 0.4;
+	net.quoteFields = {};
 	const changed = await mediaGenerate(input, scope, first.body.approval);
+	expect(changed.body.approval.forecast).toBe(0.4);
 	expect(changed.body.approval.maxUsd).toBeCloseTo(0.6);
 	expect(posts()).toHaveLength(0);
 	expect(log.some((call) => call.path === "/api/upload")).toBe(false);
@@ -515,6 +523,12 @@ test("a new ordinary generation fails closed without a live ceiling or support f
 	net.quoteCapability = false;
 	expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);
 	net.quoteCapability = true;
+	// A current cap-capable workspace always returns cost_usd from the same plan as its limit.
+	for (const quoteFields of [{ cost_usd: undefined }, { cost_usd: -1 }, { cost_usd: 0.1 }, { cost_limit_usd: 0 }]) {
+		net.quoteFields = quoteFields;
+		expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);
+	}
+	net.quoteFields = {};
 	try {
 		process.env.MODAL_TEST_URL = "https://modal.test/second-workspace";
 		expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);

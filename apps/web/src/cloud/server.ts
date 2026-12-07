@@ -536,12 +536,14 @@ async function modalGenerationApproval(g: GenerateInput, launch: JobRequest, acc
 		g.reference_audio_duration_seconds,
 	].filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0);
 	const seconds = durations.length ? Math.max(...durations) : undefined;
-	const forecast = wsListPrice(model, request.values, seconds);
 	const reservation = await quoteModalReservation(launch.endpoint, launch.task, launch.input, seconds);
 	if (reservation.account !== account || accountOf("modal") !== account) {
 		throw new StudioError("The Modal workspace changed. Check the price before submitting.");
 	}
-	return { forecast, maxUsd: reservation.usd, account };
+	if (reservation.forecast === null || reservation.forecast > reservation.usd) {
+		throw new StudioError("The generation price is unavailable.");
+	}
+	return { forecast: reservation.forecast, maxUsd: reservation.usd, account };
 }
 
 export interface GenerateOptions {

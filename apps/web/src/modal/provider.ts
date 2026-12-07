@@ -364,7 +364,7 @@ export async function quoteModal(endpoint: string, input: Record<string, unknown
 	}
 }
 
-/** A charge ceiling with backend support, rather than a forecast of actual compute. */
+/** A server-enforceable charge ceiling and the compute forecast from the same quote. */
 export async function quoteModalReservation(endpoint: string, output: Output, input: Record<string, unknown>, seconds?: number, signal?: AbortSignal) {
 	const connection = modalConnection();
 	if (!connection) throw new StudioError("Connect Modal first: Settings → Services.");
@@ -377,7 +377,7 @@ export async function quoteModalReservation(endpoint: string, output: Output, in
 	delete params.tts_ref_text;
 	delete params.tts_instruct;
 	const query = seconds == null ? "" : `?input_seconds=${encodeURIComponent(seconds)}`;
-	const reply = await request<{ cost_limit_usd?: number; capabilities?: { approved_max_usd?: boolean } }>(connection, `/api/quote${query}`, {
+	const reply = await request<{ cost_usd?: number; cost_limit_usd?: number; capabilities?: { approved_max_usd?: boolean } }>(connection, `/api/quote${query}`, {
 		method: "POST", headers: jsonHeaders, body: JSON.stringify({ model_id, params }), signal,
 	}, 45);
 	const limit = reply.cost_limit_usd;
@@ -386,7 +386,8 @@ export async function quoteModalReservation(endpoint: string, output: Output, in
 	}
 	const account = modalAccountMark(connection);
 	if (!account) throw new StudioError("Connect Modal first: Settings → Services.");
-	return { usd: limit, account };
+	const cost = reply.cost_usd;
+	return { usd: limit, account, forecast: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null };
 }
 
 function answerFor(jobId: string, job: ModalJob, output: Output, connection: ModalConnection): Answer {
