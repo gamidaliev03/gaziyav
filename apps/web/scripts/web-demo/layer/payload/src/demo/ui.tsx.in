@@ -4,7 +4,7 @@
 // — new project, open my files, project files, the projects of this browser —, the language, the themes, help), the
 // Export menu (any length: Chrome / Edge write the file straight to disk), the one quiet card where the visitor looks
 // for lipsync, and the small «Try it in a minute» card. Everything else on screen is the editor itself.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useEditor } from "@/editor/use-editor";
 import { EditorCore } from "@/core";
+import { importThroughPaste } from "@/mobile/shell/photos-button";
 import { setLanguage, useLang, useT } from "@/i18n";
 import { downloadBuffer, type ExportFileWriter } from "@/export";
 import { mediaTimeToSeconds } from "@/wasm";
@@ -84,6 +85,7 @@ export function DemoBar() {
 	const editor = useEditor();
 	const code = useLang((s) => s.code);
 	const ru = code !== "en";
+	const mediaInput = useRef<HTMLInputElement>(null);
 	const [projects, setProjects] = useState<TProjectMetadata[]>([]);
 	const activeId = editor.project.getActiveOrNull()?.metadata.id;
 	// In the desktop app the YouTube dialog (absent here) re-attaches to paid jobs after a reload; here the bar does it,
@@ -121,6 +123,11 @@ export function DemoBar() {
 			<a href="../" className="text-foreground mr-1 text-[13px] font-semibold tracking-tight hover:opacity-80" data-demo-home title={tr("Everything runs in your browser — your files never leave it.")}>
 				Gaziyav
 			</a>
+			<input ref={mediaInput} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => {
+				const files = Array.from(event.currentTarget.files ?? []);
+				event.currentTarget.value = "";
+				if (!importThroughPaste(files)) toast.error(tr("Couldn't import the files"));
+			}} />
 			<DropdownMenu onOpenChange={(open) => open && void storageService.loadAllProjectsMetadata().then(setProjects).catch(() => {})}>
 				<DropdownMenuTrigger asChild>
 					<button type="button" data-demo-file className="text-muted-foreground hover:text-foreground h-6 rounded px-1.5 text-[12px] font-medium">
@@ -131,7 +138,7 @@ export function DemoBar() {
 					<DropdownMenuItem onClick={newProject} data-demo-new>
 						{tr("New project")}
 					</DropdownMenuItem>
-					<DropdownMenuItem onClick={() => invokeAction("import-media")} data-demo-import>
+					<DropdownMenuItem onSelect={() => mediaInput.current?.click()} data-demo-import>
 						{tr("Open my files…")}
 					</DropdownMenuItem>
 					<DropdownMenuSeparator />
