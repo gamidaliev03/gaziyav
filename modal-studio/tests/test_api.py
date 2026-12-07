@@ -348,3 +348,117 @@ def test_invalid_numeric_parameter_is_rejected_before_spawning(tmp_path, monkeyp
     })
     assert response.status_code == 400
     assert not store.list()
+
+
+@pytest.mark.parametrize("literal", [
+    "null", "true", "false", '"0.10"', "-0.01", "NaN", "Infinity", "-Infinity", "1e400", "[]", "{}",
+])
+def test_invalid_explicit_job_approval_fails_closed(tmp_path, monkeypatch, literal):
+    spawned = []
+    client, store = make_client(tmp_path, monkeypatch, spawn=spawned.append)
+    response = client.post(
+        "/api/jobs",
+        content=('{"model_id":"h3-image-quick","params":{"prompt":"test"},"approved_max_usd":' + literal + '}'),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_approved_max_usd"}}
+    assert store.list() == []
+    assert spawned == []
+
+
+@pytest.mark.parametrize("approved", [1, 1.0])
+def test_job_approval_advertisement_and_accepted_positive_numbers(tmp_path, monkeypatch, approved):
+    spawned = []
+    client, store = make_client(tmp_path, monkeypatch, auth_key="secret", spawn=spawned.append)
+    headers = {"X-Studio-Key": "secret"}
+    payload = {"model_id": "h3-image-quick", "params": {"prompt": "test"}, "approved_max_usd": approved}
+    assert client.get("/api/connection").status_code == 401
+    assert client.post("/api/quote", json=payload).status_code == 401
+    expected = {"approved_max_usd": True}
+    assert client.get("/api/connection", headers=headers).json()["capabilities"] == expected
+    quote = client.post("/api/quote", headers=headers, json=payload).json()
+    assert quote["capabilities"] == expected
+    assert isinstance(quote["cost_usd"], float) and isinstance(quote["cost_limit_usd"], float)
+    response = client.post("/api/jobs", headers=headers, json=payload)
+    assert response.status_code == 200
+    row = response.json()
+    assert row["cost_limit_usd"] <= approved
+    assert store.get(row["id"])["approved_max_usd"] == approved
+    assert spawned == [row["id"]]
+
+
+def test_lipsync_admission_rechecks_uploaded_lengths_and_cold_weight_reserve(tmp_path, monkeypatch):
+    from studio import api
+
+    spawned = []
+    missing = 0.0
+    client, store = make_client(tmp_path, monkeypatch, spawn=spawned.append)
+    client.app.state.runtime.missing_weights_gb = lambda _model, _params: missing
+    files = {"video": ("clip.mp4", 5.28), "audio": ("voice.wav", 4.48)}
+    for name, _ in files.values():
+        (config.UPLOAD_DIR / name).write_bytes(b"asset")
+    monkeypatch.setattr(api, "asset_descriptor", lambda rel, path: next(
+        {"kind": kind, "name": name, "duration": duration, "width": 720, "height": 1280, "channels": 1}
+        for kind, (name, duration) in files.items() if path.name == name
+    ))
+    payload = {
+        "model_id": "tbdub-student",
+        "params": {"lipsync_steps": 2},
+        "inputs": {kind: [{"rel": f"uploads/{name}"}] for kind, (name, _) in files.items()},
+        "meta": {"idempotencyKey": "quote-on-warm-inputs"},
+    }
+    old = client.post("/api/quote?input_seconds=4.48", json=payload).json()
+    missing = 15.27
+    fresh = client.post("/api/quote?input_seconds=5.28", json=payload).json()
+    assert fresh["tbdub_weight_download_seconds"] > 0
+    assert fresh["cost_limit_usd"] > old["cost_limit_usd"]
+
+    rejected = client.post("/api/jobs", json={**payload, "approved_max_usd": old["cost_limit_usd"]})
+    assert rejected.status_code == 409
+    assert rejected.json() == {"detail": {
+        "code": "approved_max_usd_exceeded",
+        "approved_max_usd": old["cost_limit_usd"],
+        "cost_limit_usd": fresh["cost_limit_usd"],
+        "cost_usd": fresh["cost_usd"],
+    }}
+    assert spawned == []
+    assert store.list() == []
+    assert store.committed_today() == 0
+
+    accepted = client.post("/api/jobs", json={**payload, "approved_max_usd": fresh["cost_limit_usd"]})
+    assert accepted.status_code == 200
+    assert accepted.json()["cost_limit_usd"] == fresh["cost_limit_usd"]
+    assert spawned == [accepted.json()["id"]]
+
+
+@pytest.mark.parametrize("state", ["queued", "done"])
+def test_existing_job_is_attached_without_a_new_approval_or_daily_reserve(tmp_path, monkeypatch, state):
+    spawned = []
+    client, store = make_client(tmp_path, monkeypatch, spawn=spawned.append)
+    body = {"model_id": "h3-image-quick", "params": {"prompt": "test"}, "meta": {"idempotencyKey": "hold"}}
+    first = client.post("/api/jobs", json={**body, "approved_max_usd": 0.8}).json()
+    if state == "done":
+        store.update(first["id"], status="done", finished_at=time.time())
+    monkeypatch.setattr(config, "DAILY_CAP_USD", 0.000001)
+    monkeypatch.setattr(config, "MAX_JOB_COST_USD", 0.000001)
+
+    followed = client.post("/api/jobs", json={**body, "approved_max_usd": 0})
+    assert followed.status_code == 200
+    assert followed.json()["id"] == first["id"]
+    assert followed.json()["approved_max_usd"] == 0.8
+    assert followed.json()["deduplicated"] is True
+    assert spawned == [first["id"]]
+
+
+def test_terminal_error_successor_needs_its_own_approval(tmp_path, monkeypatch):
+    spawned = []
+    client, store = make_client(tmp_path, monkeypatch, spawn=spawned.append)
+    body = {"model_id": "h3-image-quick", "params": {"prompt": "test"}, "meta": {"idempotencyKey": "retry"}}
+    first = client.post("/api/jobs", json=body).json()
+    store.update(first["id"], status="error", finished_at=time.time())
+    rejected = client.post("/api/jobs", json={**body, "approved_max_usd": 0})
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "approved_max_usd_exceeded"
+    assert spawned == [first["id"]]
+    assert len(store.list()) == 1

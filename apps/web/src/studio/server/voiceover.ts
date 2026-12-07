@@ -5,7 +5,7 @@
 import path from "node:path";
 import { recognize } from "@/transcribe/server/whisper";
 import { provider } from "@/ai/provider";
-import { myVoiceFor, pickVoice, speak, speechLanguage, speechModel } from "@/fal/voice";
+import { myVoiceFor, pickVoice, quoteVoiceOver, speak, speechLanguage, speechModel } from "@/fal/voice";
 import { StudioError } from "./errors";
 import { newFile, workDir } from "./files";
 import { type Job, startJob } from "./jobs";
@@ -45,7 +45,14 @@ export function voiceInstruction({ voiceId, trendStyle, language }: { voiceId: s
 	return base ? base.replace(/Speak natural [A-Za-z]+ with clear pronunciation\.$/, instruction) : instruction;
 }
 
-export function startVoiceoverJob({ source, voiceId, text, language, model: modelId }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string }) {
+export async function quoteVoiceoverJob(o: { voiceId?: string; text: string; language?: string; model?: string; signal?: AbortSignal }) {
+	const model = speechModel(o.model);
+	const lang = speechLanguage(model, o.language) ?? detectSpeechLanguage(o.text);
+	const text = speechText(o.text, SPEECH_LANGUAGE_NAMES[lang ?? "en"] ?? "english");
+	return quoteVoiceOver({ model: model.id, text, voiceId: o.voiceId, cloned: !!myVoice(o.voiceId), signal: o.signal });
+}
+
+export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number }) {
 	const model = speechModel(modelId);
 	const api = provider(model.api);
 	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
@@ -79,7 +86,7 @@ export function startVoiceoverJob({ source, voiceId, text, language, model: mode
 				await job.step("speech", async (signal) => {
 					const { cost, note } = await speak(
 						{ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang, style: voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang }), speed: settings.speechSpeed, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text } } : {}) },
-						{ signal, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
+						{ signal, approvedMaxUsd, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
 					);
 					job.charge(cost);
 					if (note) job.detail("speech", note);

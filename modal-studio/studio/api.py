@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import config, registry, voice_presets
 from .job_limits import SpawnRejected, tbdub_cpu_accounting
@@ -24,6 +24,7 @@ from .result_retention import RESULT_POLICY, ResultRetention
 from .store import asset_descriptor, new_id, now, resolve_rel, retry_job_id
 
 MAX_UPLOAD = config.MAX_UPLOAD_BYTES
+JOB_CAPABILITIES = {"approved_max_usd": True}
 TERMINAL_STATUSES = ("done", "error", "canceled")
 # Non-terminal states that still own a budget reservation. A retry with the
 # same idempotency key returns such a job instead of buying a second run.
@@ -71,6 +72,20 @@ class JobRequest(BaseModel):
     params: Dict[str, Any] = Field(default_factory=dict)
     inputs: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
     meta: Dict[str, Any] = Field(default_factory=dict)
+    approved_max_usd: Optional[float] = None
+
+    @field_validator("approved_max_usd", mode="before")
+    @classmethod
+    def validate_approved_max_usd(cls, value: Any) -> float:
+        # Missing is the legacy request shape. An explicit null (for example
+        # a JavaScript NaN serialized to JSON) must not remove an approval.
+        try:
+            if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+                return float(value)
+        except OverflowError:
+            pass
+        # Use a serializable error even if the raw JSON contained Infinity/NaN.
+        raise HTTPException(status_code=422, detail={"code": "invalid_approved_max_usd"})
 
 
 class CopiedOutput(BaseModel):
@@ -348,7 +363,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     @app.get("/api/connection", dependencies=[Depends(check_key)])
     def connection() -> Dict[str, Any]:
-        return {"ok": True, "version": runtime.version}
+        return {"ok": True, "version": runtime.version, "capabilities": JOB_CAPABILITIES}
 
     @app.get("/api/catalog", dependencies=[Depends(check_key)])
     def catalog() -> Dict[str, Any]:
@@ -382,6 +397,7 @@ def create_app(runtime: Runtime) -> FastAPI:
             "cost_limit_usd": cost_limit,
             "estimated_seconds": plan["total_seconds"],
             "gpu": plan["gpu"],
+            "capabilities": JOB_CAPABILITIES,
         }
 
     @app.get("/api/stats", dependencies=[Depends(check_key)])
@@ -735,6 +751,8 @@ def create_app(runtime: Runtime) -> FastAPI:
             "cancel_requested": False,
             "meta": safe_meta,
         }
+        if payload.approved_max_usd is not None:
+            job["approved_max_usd"] = payload.approved_max_usd
         if idempotency_key:
             job["idempotency_key"] = idempotency_key
         with runtime.budget_lock:
@@ -743,6 +761,13 @@ def create_app(runtime: Runtime) -> FastAPI:
             held = _deduplicated_job(runtime, existing)
             if held:
                 return {**held, "deduplicated": True}
+            if payload.approved_max_usd is not None and cost_limit > payload.approved_max_usd:
+                raise HTTPException(status_code=409, detail={
+                    "code": "approved_max_usd_exceeded",
+                    "approved_max_usd": payload.approved_max_usd,
+                    "cost_limit_usd": cost_limit,
+                    "cost_usd": plan["cost_usd"],
+                })
             committed = (
                 runtime.store.committed_today()
                 if hasattr(runtime.store, "committed_today")

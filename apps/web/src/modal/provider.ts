@@ -98,7 +98,15 @@ async function request<T>(c: ModalConnection, route: string, init: RequestInit =
 		const text = await response.text();
 		let body: unknown = null;
 		try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-		if (!response.ok) throw new ModalHttpError(`Modal: ${detail(body, `HTTP ${response.status}`)}`, response.status);
+		if (!response.ok) {
+			const refusal = (body as { detail?: { code?: string; cost_limit_usd?: number } } | null)?.detail;
+			if (refusal?.code === "approved_max_usd_exceeded" && typeof refusal.cost_limit_usd === "number") {
+				throw new StudioError("Modal pricing has changed. Review the new price and try again.", {
+					key: "modal.approval_exceeded", vars: { usd: refusal.cost_limit_usd },
+				});
+			}
+			throw new ModalHttpError(`Modal: ${detail(body, `HTTP ${response.status}`)}`, response.status);
+		}
 		return body as T;
 	} catch (error) {
 		if (init.signal?.aborted) throw new CancelledError();
@@ -355,6 +363,28 @@ export async function quoteModal(endpoint: string, input: Record<string, unknown
 	}
 }
 
+/** A charge ceiling with backend support, rather than a forecast of actual compute. */
+export async function quoteModalReservation(endpoint: string, output: Output, input: Record<string, unknown>, seconds?: number, signal?: AbortSignal) {
+	const connection = modalConnection();
+	if (!connection) throw new StudioError("Connect Modal first: Settings → Services.");
+	const { model_id, params } = makeRequest(endpoint, input, output);
+	// Modal needs the text length and voice mode to price speech. The actual words and reference stay on this Mac.
+	if (typeof params.tts_text === "string") params.tts_text = ".".repeat(Array.from(params.tts_text).length);
+	delete params.tts_ref_text;
+	delete params.tts_instruct;
+	const query = seconds == null ? "" : `?input_seconds=${encodeURIComponent(seconds)}`;
+	const reply = await request<{ cost_limit_usd?: number; capabilities?: { approved_max_usd?: boolean } }>(connection, `/api/quote${query}`, {
+		method: "POST", headers: jsonHeaders, body: JSON.stringify({ model_id, params }), signal,
+	}, 45);
+	const limit = reply.cost_limit_usd;
+	if (reply.capabilities?.approved_max_usd !== true || typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) {
+		throw new StudioError("Update the Modal workspace in Settings → Services to confirm this price.");
+	}
+	const account = modalAccountMark(connection);
+	if (!account) throw new StudioError("Connect Modal first: Settings → Services.");
+	return { usd: limit, account };
+}
+
 function answerFor(jobId: string, job: ModalJob, output: Output, connection: ModalConnection): Answer {
 	const outputs = (job.outputs ?? []).filter((item) => !!item.rel);
 	if (!outputs.length) throw new StudioError("Modal finished without a file.");
@@ -436,7 +466,10 @@ async function postJob(c: ModalConnection, endpoint: string, input: Record<strin
 		prepared = await continueFromLastFrame(input);
 	}
 	o.onStatus?.("Preparing the model on Modal");
-	const payload = makeRequest(endpoint, prepared, output, key);
+	const payload = {
+		...makeRequest(endpoint, prepared, output, key),
+		...(o.approvedMaxUsd === undefined ? {} : { approved_max_usd: o.approvedMaxUsd }),
+	};
 	for (let attempt = 1; ; attempt++) {
 		try {
 			const created = await request<ModalJob>(c, "/api/jobs", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }, 90);

@@ -3,21 +3,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fitNote, getModel, LIPSYNC_TAIL_SECONDS as TAIL_SECONDS, type LipsyncModelId } from "@/studio/shared/models";
-import { hasCached, lipsyncKey, putCached, takeCached } from "./cache";
+import { hasCached, lipsyncKey, lipsyncTakeKey, putCached, takeCached } from "./cache";
 import { StudioError } from "./errors";
 import type { KeptOriginal } from "./local-provider";
-import { falLipsync, lipsyncModel } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel, quoteModalLipsync } from "@/fal/lipsync";
 import { provider } from "@/ai/provider";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { falModel, price, usd } from "@/fal/models";
 import { getFile, newFile, removeFile, workDir } from "./files";
 import { startJob } from "./jobs";
 import { faceCheck, loopVideo, padSpeech, probe, trimVideo, colourTags, matchColour, retimeSpeech, pingpongVideo, freezeVideo, cutSpeech, endAt } from "./media";
-import { startVoiceoverJob } from "./voiceover";
+import { quoteVoiceoverJob, startVoiceoverJob } from "./voiceover";
 import { checkVideoLink, downloadSection, ensureCheckedLink } from "./youtube";
 import { dubLanguage } from "@/assist/languages";
 import { lipOptions, lipOptionsKey } from "@/fal/wire";
-import { lipSettings, piecesVariant, preflightExtras, runPieces } from "./lip-run";
+import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, runPieces } from "./lip-run";
 import { PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { ladder } from "./lip-ladder";
 import { voiceQuote } from "@/fal/voice";
@@ -99,6 +99,7 @@ export function startVoiceover({
 	text,
 	language,
 	model,
+	maxUsd,
 }: {
 	source?: Segment;
 	voiceId?: string;
@@ -108,11 +109,15 @@ export function startVoiceover({
 	/** The voice model the window picked (the Lipsync window's «Voice model»); none: Settings' / the project's. 1.0.74:
 	 *  it was dropped here, so the window's pick never reached the voice. */
 	model?: string;
+	maxUsd?: number;
 }) {
+	if (maxUsd !== undefined && (typeof maxUsd !== "number" || !Number.isFinite(maxUsd) || maxUsd < 0)) {
+		throw new StudioError("Invalid approved voice budget.");
+	}
 	const dub = dubLanguage(language);
 	const words = text.trim();
 	if (!words) throw new StudioError("Type the voice-over text (or use AI script)");
-	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, ...(typeof model === "string" && model ? { model } : {}) });
+	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, approvedMaxUsd: maxUsd, ...(typeof model === "string" && model ? { model } : {}) });
 }
 
 // MARK: Pre-flight check before the lipsync
@@ -177,7 +182,7 @@ export async function preflight({
 	/** The typed words' estimated voice length in seconds (no sound yet), the piece's length and smaller side (nothing uploaded). */
 	estimate?: { seconds?: unknown; length?: unknown; side?: unknown; fps?: unknown };
 	/** The words still to voice: the voice's price joins the total. */
-	voice?: { chars?: unknown; clone?: unknown; model?: unknown };
+	voice?: { chars?: unknown; clone?: unknown; model?: unknown; text?: string; voiceId?: string; language?: string };
 	/** «Voice under the clip»: only the voice's price. */
 	voiceOnly?: unknown;
 	model: LipsyncModelId;
@@ -195,7 +200,12 @@ export async function preflight({
 	const out: Preflight = { checks: [], seconds: 0, typical: model.typical };
 	const count = Number(voice?.chars);
 	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
-	const speechQuote = voice && chars > 0 ? voiceQuote(chars, typeof voice.model === "string" ? voice.model : undefined) : undefined;
+	const voiceModel = typeof voice?.model === "string" ? voice.model : undefined;
+	const speechQuote = voice && chars > 0
+		? (typeof voice.text === "string" && voice.text.trim()
+			? await quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal })
+			: voiceQuote(chars, voiceModel))
+		: undefined;
 	const voiceUsd = speechQuote?.usd ?? 0;
 	if (voice) out.voiceUsd = voiceUsd;
 	if (speechQuote?.estimated) out.voiceEstimated = true;
@@ -203,7 +213,7 @@ export async function preflight({
 		out.total = voiceUsd;
 		return out;
 	}
-	if (!audioFileId || !video) return estimatePreflight(out, { model: model.id, fit, seconds: Number(estimate?.seconds) || 0, length: Number(estimate?.length) || 0, side: Number(estimate?.side) || 0, fps: Number(estimate?.fps) || 25, voiceUsd });
+	if (!audioFileId || !video) return estimatePreflight(out, { model: model.id, fit, seconds: Number(estimate?.seconds) || 0, length: Number(estimate?.length) || 0, side: Number(estimate?.side) || 0, fps: Number(estimate?.fps) || 25, voiceUsd, signal });
 	const src = await probe(getFile(video.fileId).path, signal);
 	const speech = (await probe(getFile(audioFileId).path, signal)).duration;
 	const length = Math.max(0, video.length ?? src.duration - video.start);
@@ -262,19 +272,40 @@ export async function preflight({
 		}
 		const bill = Math.max(speech, fal.id.includes("kling") ? length : speech);
 		let total = price(fal, bill);
+		let pricingPlans: Awaited<ReturnType<typeof preflightExtras>>["pricingPlans"] | undefined;
 		// the pieces plan: what the run will send and charge (the same function, the same files)
 		if (src.hasVideo && lipSettings().pieces) {
 			const work = workDir();
 			try {
 				const x = await preflightExtras({ source: getFile(video.fileId).path, start: video.start, pieceSeconds: Math.max(0.1, length), audio: getFile(audioFileId).path, fit, model: fal, cuts: numbers(cuts), variant: piecesVariant(lipsyncVariant(model.id, fit, kie), options), sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, dir: work.dir, signal });
-				Object.assign(out, x);
-				total = x.plan.usd;
+				const { pricingPlans: plans, ...view } = x;
+				pricingPlans = plans;
+				Object.assign(out, view);
+				total = view.plan.usd;
 				out.checks.push({ level: "ok", key: "lipsync.pieces", text: `Only the speech goes out: ${x.plan.requests} piece(s), ${x.plan.secondsSent.toFixed(1)} s of ${x.plan.wholeSeconds.toFixed(1)} s` });
 			} catch (error) {
 				// the plan is a saving, never a blocker: the run plans again (and falls back to the whole piece)
 				out.checks.push({ level: "warn", key: "lipsync.plan_failed", text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent` });
 			} finally {
 				work.dispose();
+			}
+		}
+		if (fal.api === "modal") {
+			if (pricingPlans && out.plan) {
+				const current = quoteModalLipsyncPlan(pricingPlans.current, fal, signal);
+				const fresh = pricingPlans.current === pricingPlans.fresh ? current : quoteModalLipsyncPlan(pricingPlans.fresh, fal, signal);
+				const sample = out.sample;
+				const [quoted, newTake, sampleQuote] = await Promise.all([
+					current, fresh,
+					sample ? quoteModalLipsync(lipsyncModel(sample.model), sample.seconds, signal).catch(() => null) : null,
+				]);
+				total = quoted.usd;
+				out.plan = { ...out.plan, usd: total, freshUsd: newTake.usd };
+				out.sample = sample && sampleQuote ? { ...sample, usd: sampleQuote.usd } : null;
+			} else {
+				const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" || fit === "cut" ? Math.min(speech, length) : speech;
+				const seconds = Math.min(fal.maxSeconds ?? Infinity, Math.max(wanted, fal.minSeconds ?? 0) + TAIL_SECONDS);
+				total = (await quoteModalLipsync(fal, seconds, signal)).usd;
 			}
 		}
 		out.usd = total;
@@ -288,7 +319,7 @@ export async function preflight({
  * The words are typed, the voice is not made: the lipsync is priced on the voice's estimated length, spoken all along,
  * through the same plan the run uses (lip-plan.ts) — the run then plans the real voice. The button shows «≈».
  */
-function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number }): Preflight {
+async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number; signal?: AbortSignal }): Promise<Preflight> {
 	out.estimated = true;
 	const fal = lipsyncModel(o.model);
 	const api = provider(fal.api);
@@ -306,10 +337,11 @@ function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: Leng
 	const s = lipSettings();
 	const input = { duration: wanted, fps: Math.min(120, Math.max(1, o.fps)), speech: [{ start: 0, end: voiced }], cuts: [], model: fal, rules: { pack: s.pack, tail: TAIL_SECONDS } };
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
-	out.usd = plan.usd;
+	const budget = fal.api === "modal" ? await quoteModalLipsyncPlan(plan, fal, o.signal) : null;
+	out.usd = budget?.usd ?? plan.usd;
 	// every fal model's price for the same estimate (the model list compares them; lipb's ladder, the same plan)
 	out.models = ladder({ plan: { duration: input.duration, fps: input.fps, speech: input.speech, cuts: [], rules: { ...PLAN_RULES, ...input.rules } }, pieces: s.pieces, side: o.side, api: fal.api }).map((m) => ({ ...m, recommended: false }));
-	out.total = o.voiceUsd + plan.usd;
+	out.total = o.voiceUsd + out.usd;
 	return out;
 }
 
@@ -334,6 +366,7 @@ export function startLipsync({
 	model: modelId,
 	fit = "loop",
 	fresh = false,
+	takeId: rawTakeId,
 	kie,
 	mode,
 	sampleAt,
@@ -348,8 +381,9 @@ export function startLipsync({
 	/** The most this run may charge (the press agreed to an estimate): a plan above it stops before anything is sent. */
 	maxUsd?: unknown;
 	fit?: LengthFit;
-	/** A new take: the cache is not asked (the new result replaces the cached one). */
+	/** A new take: the ordinary cache is skipped. Retry supplies the same ID. */
 	fresh?: boolean;
+	takeId?: unknown;
 	kie?: VolcengineOptions;
 	/** "sample": only the hardest ~3 s (or the one at `sampleAt`), on the cheapest per-second model or `sampleModel`. */
 	mode?: unknown;
@@ -363,6 +397,10 @@ export function startLipsync({
 	syncMode?: unknown;
 }) {
 	const selected = lipsyncModel(modelId);
+	const approvedMaxUsd = maxUsd == null ? undefined : maxUsd;
+	if (approvedMaxUsd !== undefined && (typeof approvedMaxUsd !== "number" || !Number.isFinite(approvedMaxUsd) || approvedMaxUsd < 0)) {
+		throw new StudioError("Invalid approved Lipsync budget.");
+	}
 	const api = provider(selected.api);
 	if (!api.hasKey()) throw new StudioError("Connect " + api.label + " first: Settings → Services.");
 	// Checked before the job starts, so a request without its clip or speech gets a clear 4xx, not a job that fails later.
@@ -370,6 +408,9 @@ export function startLipsync({
 	const model = getModel(selected.id);
 	const options = lipOptions(rest);
 	const sample = mode === "sample";
+	const takeId = fresh && typeof rawTakeId === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rawTakeId) ? rawTakeId.toLowerCase() : undefined;
+	if (rawTakeId != null && (!takeId || sample)) throw new StudioError("Invalid lipsync take. Confirm another take and try again.");
+	const bypassCache = fresh && !takeId;
 	if (sample && typeof sampleModel === "string" && lipsyncModel(sampleModel).api !== selected.api) {
 		throw new StudioError("Pick a sample model from the same generation service.");
 	}
@@ -390,18 +431,23 @@ export function startLipsync({
 					const fullLength = Math.max(0.1, video.length ?? sourceInfo.duration - video.start);
 					const variant = piecesVariant(lipsyncVariant(model.id, fit, kie), options);
 					const key = await lipsyncKey(source, video.start, fullLength, audio, variant);
+					const attemptKey = lipsyncTakeKey(key, takeId);
 					if (!sample) {
 						// a result made before (by this path, or by the one-request path of before with the same knobs)
-						const old = lipOptionsKey(options) ? null : await lipsyncKey(source, video.start, fullLength, audio, lipsyncVariant(model.id, fit, kie));
-						const hit = fresh ? null : (takeCached(key, "Lipsync.mp4") ?? (old ? takeCached(old, "Lipsync.mp4") : null));
+						const old = fresh || lipOptionsKey(options) ? null : await lipsyncKey(source, video.start, fullLength, audio, lipsyncVariant(model.id, fit, kie));
+						const hit = bypassCache ? null : (takeCached(attemptKey, "Lipsync.mp4") ?? (old ? takeCached(old, "Lipsync.mp4") : null));
 						if (hit) {
 							for (const id of ["prepare", "lipsync"]) job.skip(id, "made before — from the cache");
 							const info = await probe(hit.path, job.signal);
 							return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 						}
 					}
-					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, dir: work.dir, maxUsd: Number.isFinite(Number(maxUsd)) && maxUsd !== null && maxUsd !== undefined ? Number(maxUsd) : undefined });
-					if (!sample) putCached(key, getFile(r.fileId).path);
+					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd });
+					if (!sample) {
+						const result = getFile(r.fileId).path;
+						if (takeId) putCached(attemptKey, result);
+						putCached(key, result);
+					}
 					return r;
 				} finally {
 					work.dispose();
@@ -423,7 +469,8 @@ export function startLipsync({
 				const sourceColour = await colourTags(source, job.signal);
 				const fullLength = Math.max(0.1, video.length ?? (await probe(source, job.signal)).duration - video.start);
 				const key = await lipsyncKey(source, video.start, fullLength, audio, lipsyncVariant(model.id, fit, kie));
-				const hit = fresh ? null : takeCached(key, "Lipsync.mp4");
+				const attemptKey = lipsyncTakeKey(key, takeId);
+				const hit = bypassCache ? null : takeCached(attemptKey, "Lipsync.mp4");
 				if (hit) {
 					for (const id of ["prepare", "lipsync"]) job.skip(id, "made before — from the cache");
 					const info = await probe(hit.path, job.signal);
@@ -502,7 +549,9 @@ export function startLipsync({
 							audio: inputAudio,
 							out: slot.path,
 							model: model.id,
-							resumeKey: key,
+							resumeKey: attemptKey,
+							separateAttempt: !!takeId,
+							approvedMaxUsd,
 							kie,
 							options,
 							onStatus: (t) => job.detail("lipsync", t),
@@ -514,6 +563,7 @@ export function startLipsync({
 						await tagColour(slot.path, sourceColour, work.dir, signal);
 						const info = await probe(slot.path, signal);
 						if (!info.hasVideo) throw new StudioError("Lipsync produced no video. Press Retry.");
+						if (takeId) putCached(attemptKey, slot.path);
 						putCached(key, slot.path);
 						return { fileId: slot.id, name: slot.name, duration: info.duration, cost } satisfies FileResult & { cost: number };
 					} catch (error) {

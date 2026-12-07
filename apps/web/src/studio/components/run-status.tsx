@@ -72,6 +72,10 @@ export function keyedError(key: string | undefined, vars: Record<string, string 
 			return tr("The chosen clip has no video — pick a video clip");
 		case "lipsync.sample_no_speech":
 			return tr("Nobody speaks in this sound — there is nothing to sample.");
+		case "modal.approval_exceeded":
+			return tr("Modal requires a budget of {sum}. Check the new price.", { sum: usd(n(vars.usd)) });
+		case "voice.over_limit":
+			return tr("The voice needs a budget of {sum}. Check the new price.", { sum: usd(n(vars.usd)) });
 		case "lipsync.over_limit":
 			return tr("The lipsync costs {sum} — more than agreed. Nothing was sent.", { sum: usd(n(vars.usd)) });
 		case "cancelled":

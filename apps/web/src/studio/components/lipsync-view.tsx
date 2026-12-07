@@ -293,7 +293,8 @@ export function LipsyncView() {
 	const askSeconds = text ? estimateSeconds : videoSeconds || 5;
 	const estimateFit = needVoice && lastFit === "pad" ? "pad" : "trim";
 	// A finished lipsync is checked again: the same one now comes from the cache (free), and the price must say so.
-	const checkKey = [key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${voiceAsk?.chars}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
+	const [quoteRevision, setQuoteRevision] = useState(0);
+	const checkKey = [quoteRevision, key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${text}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: checkKey lists everything the pre-flight depends on
 	useEffect(() => {
 		if (!checkMode) {
@@ -394,12 +395,12 @@ export function LipsyncView() {
 	// The pre-flight is an estimate; completed jobs keep the actual cost returned by Modal.
 	const voiceUsd = pf?.voiceUsd ?? 0;
 	const lipUsd = pf?.usd ?? 0;
-	const newTakeUsd = Math.max(lipUsd, pf?.plan?.wholeUsd ?? 0);
+	const newTakeUsd = Math.max(lipUsd, pf?.plan?.freshUsd ?? pf?.plan?.wholeUsd ?? 0);
 	const total = heldLip ? 0 : (pf?.total ?? 0);
 	const exact = !!pf && !pf.estimated;
 	const money = usd;
 	const priced = !checkMode ? !needVoice : !!pf && !(needVoice && !text);
-	const displayedTotal = pf?.voiceEstimated ? `≈ ${money(total)}` : exact ? money(total) : t("up to {price}", { price: money(total) });
+	const displayedTotal = pf?.voiceEstimated ? `≈ ${money(total)}` : exact && falModel(model.id)?.api !== "modal" ? money(total) : t("up to {price}", { price: money(total) });
 	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : t("free")) : displayedTotal;
 	const ready = !problem && checked && priced && !busy;
 	const allows = (press: Press) => !busy && (press.voiceOnly ? !!pf && needVoice && !!text : ready);
@@ -439,20 +440,20 @@ export function LipsyncView() {
 			return;
 		}
 		if (o.voiceOnly) {
-			void voiceover(editor, projectId, undefined, { clipId: id });
+			void voiceover(editor, projectId, undefined, { clipId: id, maxUsd: agreed });
 			return;
 		}
 		if (audioOnly) {
 			void (async () => {
 				if (needVoice) {
-					const v = await voiceover(editor, projectId, undefined, { clipId: id });
+					const v = await voiceover(editor, projectId, undefined, { clipId: id, maxUsd: agreed });
 					if (!v?.done) return;
 				}
 				voiceOnly(editor, projectId, id);
 			})();
 			return;
 		}
-		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: heldLip ? undefined : agreed });
+		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: heldLip && !o.fresh ? undefined : agreed, voiceBudget: needVoice ? voiceUsd : undefined });
 	};
 	/** The button: no question under the limit of Settings → Services; above it, one dialog with the total. A press while the
 	 * pre-flight is still answering waits for its price (⌘↵ right after the typing is never lost, never unpriced). */
@@ -479,6 +480,18 @@ export function LipsyncView() {
 	}, [queued, checked, pressKey]);
 
 	const footerRun: Run | undefined = busyVoice ? voiceRun : busyLip ? lipRun : busySample ? sampleRun : lipRun?.error ? lipRun : sampleRun?.error ? sampleRun : voiceRun?.error ? voiceRun : undefined;
+	const retryRun = () => {
+		if (!footerRun) return;
+		const reason = footerRun.job?.errorKey;
+		if (reason === "modal.approval_exceeded" || reason === "lipsync.over_limit" || reason === "voice.over_limit") {
+			setQuoteRevision((rev) => rev + 1);
+			return;
+		}
+		if (footerRun.retry) footerRun.retry();
+		else if (footerRun === sampleRun) go({ sample: true });
+		else if (footerRun.kind === "voiceover" && !footerRun.chain) go({ voiceOnly: true });
+		else go();
+	};
 	const label = audioOnly ? (needVoice ? "Voice it under the clip" : "Put the voice under the clip") : needVoice ? "Voice and lipsync" : "Lipsync";
 	// «voice → lipsync» as one run: the voice's steps first, then the lipsync's
 	const chainSteps = (r: Run) => (r.kind === "voiceover" ? (r.chain ? { offset: 0, total: (r.job?.stages.length ?? 3) + 2 } : undefined) : voiceRun?.chain && voiceRun.done ? { offset: voiceRun.job?.stages.length ?? 3, total: (voiceRun.job?.stages.length ?? 3) + (r.job?.stages.length ?? 2) } : undefined);
@@ -817,7 +830,7 @@ export function LipsyncView() {
 				{footerRun && isRunning(footerRun) && <RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />}
 				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}
 				{footerRun?.error && !busy && (
-					<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={() => (footerRun === sampleRun ? go({ sample: true }) : footerRun.kind === "voiceover" && !footerRun.chain ? go({ voiceOnly: true }) : go())} />
+					<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
 				)}
 				{!busy && (
 					<>
@@ -867,13 +880,13 @@ export function LipsyncView() {
 			<AlertDialog open={confirmation !== null} onOpenChange={(o) => !o && setConfirm(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>{t("Spend {sum}?", { sum: money(confirmation?.usd ?? 0) })}</AlertDialogTitle>
+						<AlertDialogTitle>{t("Approve up to {sum}?", { sum: money(confirmation?.usd ?? 0) })}</AlertDialogTitle>
 						<AlertDialogDescription asChild>
 							<div className="flex flex-col gap-1.5 text-sm" data-lipsync-confirm>
 								{needVoice && <span>{t("Voice: {n} characters, {model} · {sum}", { n: text.length, model: tts.title, sum: money(voiceUsd) })}</span>}
 								{confirmation?.press.sample && sampleOffer && <span>{t("Sample by {model}", { model: sampleTitle(sampleOffer.model) })}</span>}
 								{!confirmation?.press.voiceOnly && !confirmation?.press.sample && !audioOnly && <span>{t("Lipsync: {s} of video, {model} · {sum}", { s: sec(pf?.plan?.secondsSent ?? pf?.seconds ?? sentVideo), model: model.title, sum: money(confirmation?.press.fresh ? newTakeUsd : lipUsd) })}</span>}
-								{confirmation && confirmation.usd > limit + 1e-9 && <span className="text-muted-foreground text-xs">{t("Above the limit of Settings → Services ({sum})", { sum: money(limit) })}</span>}
+								{confirmation && confirmation.usd > limit + 1e-9 && <span className="text-muted-foreground text-xs">{t("Your confirmation threshold is {sum} in Settings → Services", { sum: money(limit) })}</span>}
 							</div>
 						</AlertDialogDescription>
 					</AlertDialogHeader>

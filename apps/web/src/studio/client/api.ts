@@ -42,17 +42,17 @@ export const studioApi = {
 	youtubeInfo: (url: string, signal?: AbortSignal) => post<YouTubeInfo>("youtube/info", { url }, signal),
 	youtubeSearch: (query: string, signal?: AbortSignal) => post<YouTubeHit[]>("youtube/search", { query, count: 6 }, signal),
 	/** The pre-flight: the checks and THE price (`total` = voice still to make + lipsync). No sound yet: `estimate` + `voice`. */
-	preflight: (body: { video?: Segment; audioFileId?: string; estimate?: { seconds: number; length?: number; side?: number; fps?: number }; voice?: { chars: number; clone?: boolean; model?: string }; voiceOnly?: boolean; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; kie?: { mode?: "lite" | "basic"; vocals?: boolean } }, signal?: AbortSignal) =>
+	preflight: (body: { video?: Segment; audioFileId?: string; estimate?: { seconds: number; length?: number; side?: number; fps?: number }; voice?: { chars: number; clone?: boolean; model?: string; text?: string; voiceId?: string; language?: string }; voiceOnly?: boolean; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; kie?: { mode?: "lite" | "basic"; vocals?: boolean } }, signal?: AbortSignal) =>
 		post<Preflight>("preflight", body, signal),
 	script: (
 		body: { action: { kind: "write"; idea: string } | { kind: "improve" } | { kind: "fit" }; current: string; seconds: number; context: string },
 		signal?: AbortSignal,
 	) => post<{ text: string }>("ai/script", body, signal),
 	startFragment: (body: { url: string; start: number; end: number; title?: string; full?: boolean }) => post<JobState>("jobs/fragment", body),
-	startVoiceover: (body: { source?: Segment; voiceId?: string; voiceName?: string; text: string; language?: string; model?: string }) =>
+	startVoiceover: (body: { source?: Segment; voiceId?: string; voiceName?: string; text: string; language?: string; model?: string; maxUsd?: number }) =>
 		post<JobState>("jobs/voiceover", body),
 	/** `fresh`: a new take even when this lipsync was made before (else the earlier result comes back free). */
-	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; maxUsd?: number; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
+	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; takeId?: string; maxUsd?: number; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
 		post<JobState>("jobs/lipsync", body),
 	/**
 	 * «＋ Add voice»: 10–30 s of someone's speech (an uploaded file, or `length` seconds of it from `start`) becomes one of

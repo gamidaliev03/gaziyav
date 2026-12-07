@@ -1,5 +1,6 @@
 // Modal lipsync: upload the prepared video and speech, then send their handles as direct `{video, audio}` inputs.
 import { provider } from "@/ai/provider";
+import { quoteModalReservation } from "@/modal/provider";
 import { modalBaseId, modalRawModel } from "@/modal/models";
 import { StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
@@ -16,6 +17,12 @@ export function lipsyncModel(id?: string): FalModel {
 		throw new StudioError(`There is no lipsync model «${String(id ?? "").slice(0, 80)}». Choose a model in Settings → Services.`);
 	}
 	return model;
+}
+
+/** Round up for one encoded video frame and the AAC container's timestamp rounding. */
+export function quoteModalLipsync(model: FalModel, seconds: number, signal?: AbortSignal) {
+	const paddedSeconds = Math.ceil((seconds + 0.1) * 10) / 10;
+	return quoteModalReservation(model.id, "video", {}, paddedSeconds, signal);
 }
 
 export async function falLipsync(
@@ -45,14 +52,29 @@ export async function falLipsync(
 	if (model.maxSeconds && info.duration > model.maxSeconds + 0.05) throw new StudioError(`${model.title} takes pieces up to ${model.maxSeconds} s (this one is ${info.duration.toFixed(1)} s). Pick another model.`, { key: "lipsync.too_long", vars: { model: model.title, max: model.maxSeconds, seconds: Number(info.duration.toFixed(1)) } });
 	if (model.minSeconds && info.duration < model.minSeconds - 0.05) throw new StudioError(`${model.title} needs a piece of at least ${model.minSeconds} s.`, { key: "lipsync.too_short", vars: { model: model.title, min: model.minSeconds } });
 	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
+	const billed = model.api === "wavespeed" ? paidSyncSeconds(model.id, info.duration, audioSeconds, o.options?.syncMode) : o.billSeconds ?? seconds;
+	let approvedMaxUsd = o.approvedMaxUsd;
+	let expectedAccount = o.expectedAccount;
+	if (approvedMaxUsd != null && (model.api === "wavespeed" || !expectedAccount)) {
+		const quote = model.api === "modal" ? await quoteModalLipsync(model, seconds, o.signal) : undefined;
+		const usd = quote?.usd ?? price(model, billed);
+		if (usd > approvedMaxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${usd.toFixed(4)}.`, {
+			key: "lipsync.over_limit", vars: { usd, max: approvedMaxUsd },
+		});
+		if (quote) {
+			approvedMaxUsd = quote.usd;
+			expectedAccount = quote.account;
+		}
+	}
 	o.onStatus?.(`sending the piece to ${api.label}`);
 	const [video, audio] = [await api.upload(o.video, o.signal), await api.upload(o.audio, o.signal)];
 	const input: Record<string, unknown> = model.api === "wavespeed" ? wsLipsyncInput(model.id, video, audio, o.options) : { video, audio };
 	if (o.options?.seed != null) input.seed = o.options.seed;
 	if (o.options?.guidance != null) input.lipsync_guidance = o.options.guidance;
 	const expectSeconds = 20 + 6 * seconds;
-	const r = await api.run(model.id, input, "video", { ...o, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)) });
-	const billed = model.api === "wavespeed" ? paidSyncSeconds(model.id, info.duration, audioSeconds, o.options?.syncMode) : o.billSeconds ?? seconds;
+	const r = await api.run(model.id, input, "video", {
+		...o, approvedMaxUsd, expectedAccount, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)),
+	});
 	const cost = r.usd ?? price(model, billed);
 	// The job's id comes with the answer: a result handed back again (a retry, a joined call) is the same generation.
 	api.spend("lipsync", cost, r.job);

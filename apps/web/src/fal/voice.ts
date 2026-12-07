@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { provider } from "@/ai/provider";
 import { MODAL_TTS } from "@/modal/models";
+import { quoteModalReservation } from "@/modal/provider";
 import { StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
 import { findTool, reason, run } from "@/studio/server/tools";
@@ -127,7 +128,22 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 	const req = wsSpeechRequest(model, { text, voice: s.voiceId, cloned: s.cloned, referenceText: s.referenceText, iso, style: s.style, speed: s.speed });
 	// The caller's own key wins; without one, a voice that speaks from a sample is named by the sample's content.
 	const resumeKey = o.resumeKey ?? speechKey(model, text, s.sample?.path);
-	const r = await api.run(req.endpoint, req.input, "audio", { expectSeconds: req.expectSeconds, ...o, ...(resumeKey ? { resumeKey } : {}) });
+	let approvedMaxUsd = o.approvedMaxUsd;
+	let expectedAccount = o.expectedAccount;
+	if (approvedMaxUsd != null) {
+		const quote = model.api === "modal" ? await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal) : null;
+		const usd = quote?.usd ?? speechUsd(model, Array.from(text).length);
+		if (usd > approvedMaxUsd + 1e-9) throw new StudioError(`Voice needs a budget of $${usd.toFixed(4)}.`, {
+			key: "voice.over_limit", vars: { usd, max: approvedMaxUsd },
+		});
+		if (quote) {
+			approvedMaxUsd = quote.usd;
+			expectedAccount = quote.account;
+		}
+	}
+	const r = await api.run(req.endpoint, req.input, "audio", {
+		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, ...(resumeKey ? { resumeKey } : {}),
+	});
 	const cost = r.usd ?? speechUsd(model, Array.from(text).length);
 	api.spend("tts", cost, r.job);
 	const raw = `${s.out}.download`;
@@ -146,6 +162,14 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 export function voiceQuote(chars: number, model?: string): { usd: number; estimated: boolean } {
 	const speech = speechModel(model);
 	return { usd: speechUsd(speech, chars), estimated: speech.unit === "speech" };
+}
+
+export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; signal?: AbortSignal }) {
+	const model = speechModel(o.model);
+	if (model.api !== "modal") return voiceQuote(Array.from(o.text).length, model.id);
+	const req = wsSpeechRequest(model, { text: o.text, voice: o.voiceId || "default", cloned: o.cloned });
+	const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
+	return { usd: quote.usd, estimated: false };
 }
 
 /** Sample-based clones use the same speech quote without a separate training charge. */

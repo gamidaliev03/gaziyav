@@ -6,11 +6,11 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { falModel, type FalModel, price } from "@/fal/models";
-import { falLipsync, lipsyncModel } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel, quoteModalLipsync } from "@/fal/lipsync";
 import { type LipOptions, lipOptionsKey } from "@/fal/wire";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
-import { cachedJson, cachedPath, fileHash, putCached, putCachedJson } from "./cache";
+import { cachedJson, cachedPath, fileHash, lipsyncTakeKey, putCached, putCachedJson } from "./cache";
 import { CancelledError, StudioError } from "./errors";
 import { newFile, removeFile } from "./files";
 import type { Job } from "./jobs";
@@ -182,6 +182,21 @@ export function planFor(a: Analysis, model: FalModel, s: LipSettings, made?: Arr
 	return planLipsync(input);
 }
 
+/** Get a ceiling for each piece so parallel submissions cannot each use the entire approval. */
+export async function quoteModalLipsyncPlan(plan: Plan, model: FalModel, signal?: AbortSignal) {
+	const pending = new Map<number, ReturnType<typeof quoteModalLipsync>>();
+	const pieces = await Promise.all(plan.requests.map(({ seconds }) => {
+		let quote = pending.get(seconds);
+		if (!quote) {
+			quote = quoteModalLipsync(model, seconds, signal);
+			pending.set(seconds, quote);
+		}
+		return quote;
+	}));
+	const usd = Math.round(pieces.reduce((total, piece) => total + piece.usd, 0) * 10000) / 10000;
+	return { usd, pieces };
+}
+
 /** The plan as the page reads it (seconds, not frames). */
 export function planData(p: Plan, model: FalModel) {
 	return {
@@ -224,8 +239,10 @@ export async function preflightExtras(o: {
 	const rec = recommendedModel(faces, o.model);
 	const window = sampleWindow({ duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, levels: a.levels, levelStep: 0.01, at: o.sampleAt });
 	const sample = window ? sampleOffer(window, a.info.fps, o.model) : null;
+	const freshPlan = made.length ? planFor(a, o.model, s) : plan;
 	return {
-		plan: { ...planData(plan, o.model), cutsKnown: a.cutsKnown, cuts: a.cuts },
+		plan: { ...planData(plan, o.model), freshUsd: freshPlan.usd, cutsKnown: a.cutsKnown, cuts: a.cuts },
+		pricingPlans: { current: plan, fresh: freshPlan },
 		models: models.map((m) => ({ ...m, recommended: m.id === rec.id })),
 		recommended: rec,
 		faces,
@@ -293,6 +310,7 @@ export async function runPieces(job: Job, o: {
 	sampleAt?: number;
 	sampleModel?: string;
 	fresh: boolean;
+	takeId?: string;
 	dir: string;
 	/** The most the run may charge: a plan above it stops here, before anything is sent. */
 	maxUsd?: number;
@@ -314,8 +332,8 @@ export async function runPieces(job: Job, o: {
 			model = named?.task === "lipsync" && named.api === full.api ? named : (cheap?.model ?? full);
 		}
 		const variant = model.id === full.id ? o.variant : o.variant.replace(full.id, model.id);
-		const key = await baseKey(o.source, o.start, o.pieceSeconds, a.lengths.audio, variant);
-		const made = o.fresh ? [] : madeOf(key);
+		const key = lipsyncTakeKey(await baseKey(o.source, o.start, o.pieceSeconds, a.lengths.audio, variant), o.takeId);
+		const made = o.fresh && !o.takeId ? [] : madeOf(key);
 		let plan: Plan;
 		if (window) {
 			const frames = window.b - window.a;
@@ -334,12 +352,20 @@ export async function runPieces(job: Job, o: {
 				wholeUsd: 0,
 			};
 		} else plan = planFor(a, model, s, made.map((m) => ({ a: m.a, b: m.b })));
-		if (o.maxUsd != null && plan.usd > o.maxUsd + 1e-9) throw new StudioError(`The lipsync costs ${(plan.usd * 100).toFixed(1)} ¢ — more than agreed (${(o.maxUsd * 100).toFixed(1)} ¢). Nothing was sent.`, { key: "lipsync.over_limit", vars: { usd: plan.usd, max: o.maxUsd } });
-		// the plan's price is stated before anything is sent
+		const budget = model.api === "modal" && o.maxUsd != null ? await quoteModalLipsyncPlan(plan, model, signal) : undefined;
+		const cost = budget?.usd ?? plan.usd;
+		if (o.maxUsd != null && cost > o.maxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${cost.toFixed(4)}.`, {
+			key: "lipsync.over_limit", vars: { usd: cost, max: o.maxUsd },
+		});
+		if (budget) plan = {
+			...plan,
+			usd: cost,
+			requests: plan.requests.map((piece, index) => ({ ...piece, usd: budget.pieces[index].usd })),
+		};
 		job.detail("prepare", `${plan.requests.length} piece(s) · ${plan.secondsSent.toFixed(1)} s of ${a.lengths.wanted.toFixed(1)} s · ${plan.mode}`);
-		return { a, model, key, made, plan, window };
+		return { a, model, key, made, plan, window, budget };
 	});
-	const { a, model, key, made, plan, window } = prep;
+	const { a, model, key, made, plan, window, budget } = prep;
 	const state = plan.requests.map((r) => ({ from: r.segments[0].from / plan.fps, to: r.segments.at(-1)!.to / plan.fps, seconds: r.seconds, usd: r.usd, state: "waiting" as "waiting" | "sending" | "working" | "done" | "failed" | "cached", tries: 0 }));
 	const publish = () => job.data("lipsync", { ...planData(plan, model), requestsState: state, done: state.filter((x) => x.state === "done" || x.state === "cached").length });
 	publish();
@@ -350,7 +376,7 @@ export async function runPieces(job: Job, o: {
 		const one = async (ri: number) => {
 			const r = plan.requests[ri];
 			const rk = requestKey(ri);
-			const hit = o.fresh ? null : cachedPath(rk);
+			const hit = o.fresh && !o.takeId ? null : cachedPath(rk);
 			if (hit) {
 				state[ri].state = "cached";
 				counters.fromCache++;
@@ -381,7 +407,10 @@ export async function runPieces(job: Job, o: {
 						kie: o.kie,
 						options: o.options,
 						billSeconds: r.seconds,
+						approvedMaxUsd: budget?.pieces[ri].usd ?? (o.maxUsd == null ? undefined : r.usd),
+						expectedAccount: budget?.pieces[ri].account,
 						resumeKey: rk,
+						separateAttempt: !!o.takeId,
 						onStatus: (t) => job.detail("lipsync", `piece ${ri + 1} of ${plan.requests.length} · ${t}`),
 						signal,
 					});
@@ -391,7 +420,7 @@ export async function runPieces(job: Job, o: {
 				} catch (error) {
 					// one more try for this piece alone (the others are not sent again); a refusal, the balance, the key: no. A one-request
 					// run fails as before (the error and Retry in the panel; Retry takes the finished pieces from the cache).
-					if (error instanceof CancelledError || signal.aborted || attempt >= 2 || plan.requests.length < 2 || /balance|API key|flagged|content checker|HTTP 40[123]/i.test((error as Error).message)) {
+					if (error instanceof CancelledError || signal.aborted || o.maxUsd != null || attempt >= 2 || plan.requests.length < 2 || /balance|API key|flagged|content checker|HTTP 40[123]/i.test((error as Error).message)) {
 						state[ri].state = "failed";
 						publish();
 						throw error;

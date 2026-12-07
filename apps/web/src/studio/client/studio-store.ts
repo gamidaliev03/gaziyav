@@ -70,6 +70,8 @@ export interface Run {
 	/** Local steps before the server job starts (sending the clip, exporting the timeline). */
 	local?: { title: string; progress?: number };
 	error?: string;
+	/** Repeat an explicitly approved take with its original inputs and provider identity. */
+	retry?: () => void;
 	done?: string;
 	/** Lipsync: where the result landed on the timeline (for "▶ Watch"). */
 	resultAt?: number;

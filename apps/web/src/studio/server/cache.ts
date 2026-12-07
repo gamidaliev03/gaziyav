@@ -48,6 +48,11 @@ export async function lipsyncKey(source: string, start: number, length: number, 
 	return crypto.createHash("sha256").update(parts.join("|")).digest("hex");
 }
 
+/** An explicit take has a separate result and provider identity. Ordinary keys stay compatible with the cache. */
+export function lipsyncTakeKey(base: string, takeId?: string): string {
+	return takeId ? crypto.createHash("sha256").update(JSON.stringify(["lipsync-take", base, takeId])).digest("hex") : base;
+}
+
 function entry(key: string) {
 	return path.join(cacheDir(), `${key}.mp4`);
 }

@@ -322,11 +322,20 @@ async function timelineSegment(
 
 // MARK: Voice-over
 
+interface VoiceChainApproval {
+	total?: number;
+	voiceMax?: number;
+	lipsyncModel: string;
+	fresh?: boolean;
+	seed?: number;
+	guidance?: number;
+}
+
 export async function voiceover(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: { name: string; key?: string; clipId?: string; chain?: boolean } },
-	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string } = {},
+	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string; maxUsd?: number; chainApproval?: VoiceChainApproval } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clipId ?? (resume?.meta.key?.split("|")[1] || undefined);
 	const clip = clipFor(editor, clipId);
@@ -369,8 +378,9 @@ export async function voiceover(
 					voiceName: draft.voiceName || clip?.asset.name.replace(/\.[^.]+$/, "") || "Voice",
 					text,
 					language: draft.dub?.text === text ? draft.dub.language : undefined, // Translate & dub (assist6)
+					maxUsd: opts.maxUsd,
 				}),
-			{ name, key, clipId: clip?.elementId, chain },
+			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: voiceModel.id, voiceMaxUsd: opts.maxUsd },
 		);
 		await completeVoice(editor, key, r, name, ctl);
 	}, resume?.startedAt, key, { chain });
@@ -449,7 +459,13 @@ export async function preflight(
 	const clip = clipFor(editor, clipId);
 	const key = keyFor(editor, projectId, clip?.elementId ?? clipId);
 	const draft = store().draft(key);
-	const voice = o.voice ? { ...o.voice, model: falChoice("tts").id } : undefined;
+	const voiceModel = falChoice("tts").id;
+	const text = draft.text.trim();
+	const voice = o.voice ? {
+		...o.voice, model: voiceModel, text,
+		voiceId: voiceForModel(draft.voice, voiceModel, store().server?.voices),
+		language: draft.dub?.text === text ? draft.dub.language : undefined,
+	} : undefined;
 	if (o.estimateSeconds != null || o.voiceOnly) {
 		if (!clip) return null;
 		// nothing is sent for an estimate: the server needs only the piece's length and the picture's smaller side
@@ -524,6 +540,8 @@ interface LipsyncMeta {
 	key?: string;
 	/** New words replace the clip's speech: the clip takes the result's length (fit «trim»); seconds into the clip it starts. */
 	trimFrom?: number;
+	/** The approved new take, with its original model, inputs, id and ceiling. */
+	takeRequest?: Parameters<typeof studioApi.startLipsync>[0];
 }
 
 /**
@@ -562,12 +580,18 @@ export async function lipsync(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: LipsyncMeta },
-	opts: { fresh?: boolean; resumed?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
+	opts: { fresh?: boolean; takeId?: string; resumed?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clip?.elementId;
 	const plan = lipsyncPlan(editor, projectId, clipId);
 	const { draft, clip: shown, range, piece: marked, sent, videoSeconds, speech, fit, place } = plan;
 	const key = resume?.meta.key ?? keyFor(editor, projectId, shown?.elementId ?? clipId);
+	const takeId = opts.fresh ? opts.takeId ?? generateUUID() : undefined;
+	let takeMeta = resume?.meta.takeRequest ? resume.meta : undefined;
+	const retry = takeId || takeMeta ? () => {
+		if (takeMeta) void retryLipsyncTake(editor, projectId, takeMeta);
+		else void lipsync(editor, projectId, undefined, { ...opts, takeId });
+	} : undefined;
 	// A clip that shows a version is lipsynced again from its original footage (the new version joins the same list).
 	const clip = shown ? originalOf(editor, projectId, shown) : null;
 	const model = opts.modelId ? getModel(opts.modelId) : chosenModel(key, draft.speech?.seconds);
@@ -624,30 +648,53 @@ export async function lipsync(
 				// new words replace the clip's speech: the whole clip goes, the result stands where it started
 				...(fit === "trim" && draft.source === "clip" && clip && sent ? { trimFrom: sent.start - clip.at } : {}),
 			};
-			const r = await ctl.job<R>(
-				() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), fresh: opts.fresh, ...(opts.maxUsd != null ? { maxUsd: opts.maxUsd } : {}), ...(opts.seed != null ? { seed: opts.seed } : {}), ...(opts.guidance != null ? { guidance: opts.guidance } : {}) }),
-				{ ...meta },
-			);
+			const request = {
+				video, audioFileId, model: model.id, fit: serverFit(fit),
+				...(takeId && { fresh: true, takeId }),
+				...(opts.maxUsd != null && { maxUsd: opts.maxUsd }),
+				...(opts.seed != null && { seed: opts.seed }),
+				...(opts.guidance != null && { guidance: opts.guidance }),
+			};
+			if (takeId) {
+				meta.takeRequest = request;
+				takeMeta = meta;
+			}
+			const r = await ctl.job<R>(() => studioApi.startLipsync(request), { ...meta });
 			await completeLipsync(editor, projectId, r, meta, ctl);
 		},
 		resume?.startedAt,
 		key,
+		{ retry },
 	);
 	return store().clipRuns[`lipsync|${key}`];
+}
+
+async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: LipsyncMeta) {
+	const request = meta.takeRequest;
+	const key = meta.key;
+	if (!request?.takeId || !key || !isActiveProject(editor, projectId) || isRunning(store().clipRuns[`lipsync|${key}`])) return;
+	await operate("lipsync", projectId, async (ctl) => {
+		const result = await ctl.job<{ fileId: string; duration: number }>(() => studioApi.startLipsync(request), { ...meta });
+		await completeLipsync(editor, projectId, result, meta, ctl);
+	}, undefined, key, { retry: () => void retryLipsyncTake(editor, projectId, meta) });
 }
 
 /**
  * The podcast's one button (rule J): the new words are voiced in the clip's own voice, then the clip speaks them — one
  * run for the clip, its stages visible, one slot of the three. The voice is skipped when it is already made.
  */
-export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; seed?: number; guidance?: number } = {}): Promise<Run | undefined> {
+export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; voiceBudget?: number; seed?: number; guidance?: number } = {}): Promise<Run | undefined> {
 	const key = draftKey(projectId, clipId);
 	if (!useFal.getState().status) await useFal.getState().refresh();
 	const voiceModel = falChoice("tts");
 	const lipModel = chosenModel(key);
 	let maxUsd = opts.agreedUsd;
 	if (!speechIsCurrent(key)) {
-		const v = await voiceover(editor, projectId, undefined, { clipId, chain: true, modelId: voiceModel.id });
+		const voiceMax = opts.voiceBudget ?? opts.agreedUsd;
+		const v = await voiceover(editor, projectId, undefined, {
+			clipId, chain: true, modelId: voiceModel.id, maxUsd: voiceMax,
+			chainApproval: { total: opts.agreedUsd, voiceMax, lipsyncModel: lipModel.id, fresh: opts.fresh, seed: opts.seed, guidance: opts.guidance },
+		});
 		if (!v?.done || !speechIsCurrent(key)) {
 			chainSlots.get(key)?.();
 			chainSlots.delete(key);
@@ -655,7 +702,7 @@ export async function speakAndLipsync(editor: EditorCore, projectId: string, cli
 		}
 		// the press agreed to an estimate: the lipsync of the real voice may cost what is left of it, never more (the
 		// server plans it and stops before sending anything above — errorKey lipsync.over_limit)
-		if (opts.agreedUsd != null) maxUsd = Math.max(0, opts.agreedUsd - (v.job?.cost ?? 0));
+		if (opts.agreedUsd != null) maxUsd = Math.max(0, opts.agreedUsd - (v.job?.cost ?? opts.voiceBudget ?? opts.agreedUsd));
 	}
 	return lipsync(editor, projectId, undefined, { clipId, modelId: lipModel.id, fresh: opts.fresh, maxUsd, seed: opts.seed, guidance: opts.guidance });
 }
@@ -856,7 +903,10 @@ function resumeAll(editor: EditorCore) {
  * «Lipsync failed: Job not found» with the paid job alive at fal (check-flow A7, 06.11).
  */
 async function resumePaid(editor: EditorCore, job: PendingJob) {
-	const meta = job.meta as { clip?: { elementId?: string } | null; clipId?: string; key?: string; chain?: boolean };
+	const meta = job.meta as {
+		clip?: { elementId?: string } | null; clipId?: string; key?: string;
+		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceMaxUsd?: number;
+	};
 	// The clip the job was for (the selection is empty after a relaunch): by its id, whatever is selected.
 	const clipId = meta.clip?.elementId ?? meta.clipId ?? (meta.key?.split("|")[1] || undefined);
 	const known = await studioApi.job(job.jobId).then(() => true).catch((e: Error) => !/not found|no longer known|restarted/i.test(e.message));
@@ -873,8 +923,15 @@ async function resumePaid(editor: EditorCore, job: PendingJob) {
 		return lipsyncSample(editor, job.projectId, m.clipId as string | undefined, undefined, { sampleModel: m.sampleModel as string | undefined });
 	}
 	const then = async (v: Run | undefined) => {
-		// a «voice → lipsync» run picked up after a restart goes on to its lipsync
-		if (job.kind === "voiceover" && meta.chain && v?.done && clipId) await lipsync(editor, job.projectId, undefined, { clipId });
+		if (job.kind !== "voiceover" || !meta.chain || !v?.done || !clipId) return;
+		const agreement = meta.chainApproval;
+		// Older saved runs can recover the paid voice. A new lipsync needs an active approval.
+		if (!agreement || agreement.total == null) return;
+		const spent = v.job?.cost ?? agreement.voiceMax ?? agreement.total;
+		await lipsync(editor, job.projectId, undefined, {
+			clipId, modelId: agreement.lipsyncModel, fresh: agreement.fresh,
+			maxUsd: Math.max(0, agreement.total - spent), seed: agreement.seed, guidance: agreement.guidance,
+		});
 	};
 	if (known) {
 		if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, job as never));
@@ -883,7 +940,11 @@ async function resumePaid(editor: EditorCore, job: PendingJob) {
 	store().removePending(job.jobId);
 	if (editor.project.getActiveOrNull()?.metadata.id !== job.projectId) return;
 	if (clipId) store().pin(job.projectId, clipId);
-	if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, undefined, { resumed: true, clipId, chain: meta.chain }));
+	if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, undefined, {
+		resumed: true, clipId, chain: meta.chain, chainApproval: meta.chainApproval, modelId: meta.modelId, maxUsd: meta.voiceMaxUsd,
+	}));
+	const saved = job.meta as unknown as LipsyncMeta;
+	if (saved.takeRequest) return retryLipsyncTake(editor, job.projectId, saved);
 	return lipsync(editor, job.projectId, undefined, { resumed: true, clipId });
 }
 
