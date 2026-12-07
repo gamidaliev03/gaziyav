@@ -10,7 +10,7 @@ Choose a project format such as 9:16 for vertical video. Import with ⌘I or dro
 
 ## Connect the editing assistant
 
-Open **Settings → General** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.
+Open **Settings → Claude / Codex** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.
 
 In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 seconds.” Review the new title on the timeline. Use ⌘Z to undo the edit. To make an opening and a closing title from spoken material, add captions and choose **Text → Add text → Add AI titles from captions**. Both titles use the captions' language and undo together.
 
@@ -18,11 +18,11 @@ In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 s
 
 | Action | Where to do it |
 | --- | --- |
-| Deploy to Modal | Under **Settings → AI**, enter the **Token ID** and **Token Secret** for your Modal workspace and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
-| Use WaveSpeed | Save your own API key under **Settings → AI → WaveSpeed**. In **AI generation**, choose WaveSpeed. Switch back to Modal in the same setting. |
+| Deploy to Modal | Under **Settings → Services**, enter the **Token ID** and **Token Secret** for your Modal workspace and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
+| Use WaveSpeed | Save your own API key under **Settings → Services → WaveSpeed**. In **AI generation**, choose WaveSpeed. Switch back to Modal in the same setting. |
 | Review costs | The Modal section shows Gaziyav job spend, a daily limit and the workspace usage data the account can read. See the Modal dashboard for credits and invoices. WaveSpeed settings display available credit. The WaveSpeed dashboard lists payments and bills. |
 
-On a second Mac, enter the workspace tokens in **Settings → AI → Modal**. Gaziyav pairs that editor with the existing deployment and keeps the other Mac connected. If setup stops midway, reopen Settings and choose **Finish setup**. When switching workspaces, the previous connection stays active until the new one passes its connection check.
+On a second Mac, enter the workspace tokens in **Settings → Services → Modal**. Gaziyav pairs that editor with the existing deployment and keeps the other Mac connected. If setup stops midway, reopen Settings and choose **Finish setup**. When switching workspaces, the previous connection stays active until the new one passes its connection check.
 
 In **Media → AI image** or **AI video**, the button shows an estimate. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
 

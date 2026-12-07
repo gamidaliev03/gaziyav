@@ -16,11 +16,11 @@ A free video editor for independent creators. Cut clips, animate with keyframes,
 
 ## Editing through chat
 
-On Mac, open **Editing assistant** in the top right. In **Settings → General**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.
+On Mac, open **Editing assistant** in the top right. In **Settings → Claude / Codex**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.
 
 ## Cloud generation
 
-Choose your service under **Settings → AI generation**.
+Choose your service under **Settings → Services → AI generation**.
 
 | Service | How it works |
 | --- | --- |
