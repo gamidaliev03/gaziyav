@@ -373,6 +373,7 @@ export function startLipsync({
 	sampleModel,
 	cuts,
 	maxUsd,
+	recoverOnly,
 	...rest
 }: {
 	video: Segment;
@@ -380,6 +381,7 @@ export function startLipsync({
 	model: LipsyncModelId;
 	/** The most this run may charge (the press agreed to an estimate): a plan above it stops before anything is sent. */
 	maxUsd?: unknown;
+	recoverOnly?: unknown;
 	fit?: LengthFit;
 	/** A new take: the ordinary cache is skipped. Retry supplies the same ID. */
 	fresh?: boolean;
@@ -397,6 +399,7 @@ export function startLipsync({
 	syncMode?: unknown;
 }) {
 	const selected = lipsyncModel(modelId);
+	const recoverModal = selected.api === "modal" && recoverOnly === true;
 	const approvedMaxUsd = maxUsd == null ? undefined : maxUsd;
 	if (approvedMaxUsd !== undefined && (typeof approvedMaxUsd !== "number" || !Number.isFinite(approvedMaxUsd) || approvedMaxUsd < 0)) {
 		throw new StudioError("Invalid approved Lipsync budget.");
@@ -442,7 +445,7 @@ export function startLipsync({
 							return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 						}
 					}
-					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd });
+					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, recoverOnly: recoverModal });
 					if (!sample) {
 						const result = getFile(r.fileId).path;
 						if (takeId) putCached(attemptKey, result);
@@ -552,6 +555,7 @@ export function startLipsync({
 							resumeKey: attemptKey,
 							separateAttempt: !!takeId,
 							approvedMaxUsd,
+							recoverOnly: recoverModal,
 							kie,
 							options,
 							onStatus: (t) => job.detail("lipsync", t),

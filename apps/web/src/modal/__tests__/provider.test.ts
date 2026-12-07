@@ -66,7 +66,7 @@ describe("Modal provider", () => {
 		const answer = await provider.runModal("modal/h3-video-quick/text", { prompt: "a cat", resolution: "480p" }, "video", { resumeKey: "video-480" });
 		const submitted = requests.find((request) => request.path === "/api/jobs");
 		expect(submitted?.body?.params).toMatchObject({ prompt: "a cat", resolution: "480p" });
-		expect(answer.video?.url).toBe("modal-result:job-local/0");
+		expect(answer.video?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-local\/0$/);
 		expect(answer.usd).toBe(0.012);
 		const destination = path.join(directory, "result.mp4");
 		await provider.fetchModalResult(answer.video?.url, destination);
@@ -88,7 +88,7 @@ describe("Modal provider", () => {
 		failPoll = false;
 		const answer = await provider.runModal("modal/h3-image-quick", { prompt: "a cat" }, "image", { resumeKey: "resume-image" });
 		expect(requests.filter((request) => request.path === "/api/jobs").length).toBe(1);
-		expect(answer.images?.[0]?.url).toBe("modal-result:job-local/0");
+		expect(answer.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-local\/0$/);
 	});
 
 	test("a result can be recovered from its job id without in-memory state", async () => {
@@ -259,7 +259,7 @@ describe("money safety: one paid job for one request", () => {
 		const second = provider.runModal("modal/h3-image-quick", { prompt: "same words" }, "image", { resumeKey: "dedupe-same-key" });
 		const [a, b] = await Promise.all([first, second]);
 		expect(requests.filter((request) => request.path === "/api/jobs" && request.method === "POST")).toHaveLength(1);
-		expect(a.images?.[0]?.url).toBe("modal-result:job-local/0");
+		expect(a.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-local\/0$/);
 		expect(b.images?.[0]?.url).toBe(a.images?.[0]?.url);
 		expect(a.usd).toBe(0.02);
 		const submitted = requests.find((request) => request.path === "/api/jobs");
@@ -290,8 +290,8 @@ describe("money safety: one paid job for one request", () => {
 		releaseSubmit?.();
 		const [a, b] = await Promise.all([first, second]);
 		expect(requests.filter((request) => request.path === "/api/jobs" && request.method === "POST")).toHaveLength(1);
-		expect(a.images?.[0]?.url).toBe("modal-result:job-shared/0");
-		expect(b.images?.[0]?.url).toBe("modal-result:job-shared/0");
+		expect(a.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-shared\/0$/);
+		expect(b.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-shared\/0$/);
 	});
 
 	test("a finished take does not answer a different browser job: «another take» still runs", async () => {
@@ -316,7 +316,7 @@ describe("money safety: one paid job for one request", () => {
 		const abort = new AbortController();
 		setTimeout(() => abort.abort(), 60);
 		const answer = await provider.runModal("modal/h3-image-quick", { prompt: "race" }, "image", { signal: abort.signal, resumeKey: "cancel-race" });
-		expect(answer.images?.[0]?.url).toBe("modal-result:race-job/0");
+		expect(answer.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:race-job\/0$/);
 		// Retry with the same key returns the same paid result and submits nothing new.
 		const again = await provider.runModal("modal/h3-image-quick", { prompt: "race" }, "image", { resumeKey: "cancel-race" });
 		expect(again.images?.[0]?.url).toBe(answer.images?.[0]?.url);
@@ -339,7 +339,7 @@ describe("money safety: one paid job for one request", () => {
 		});
 		await expect(provider.runModal("modal/h3-image-quick", { prompt: "canceled" }, "image", { resumeKey: "canceled-remote" })).rejects.toThrow("Cancelled");
 		const answer = await provider.runModal("modal/h3-image-quick", { prompt: "canceled" }, "image", { resumeKey: "canceled-remote" });
-		expect(answer.images?.[0]?.url).toBe("modal-result:fresh-job/0");
+		expect(answer.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:fresh-job\/0$/);
 		expect(posts).toBe(2);
 	});
 

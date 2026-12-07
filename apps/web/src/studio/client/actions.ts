@@ -542,6 +542,8 @@ interface LipsyncMeta {
 	trimFrom?: number;
 	/** The approved new take, with its original model, inputs, id and ceiling. */
 	takeRequest?: Parameters<typeof studioApi.startLipsync>[0];
+	/** The original request provides stable inputs for a server restart. */
+	recoveryRequest?: Parameters<typeof studioApi.startLipsync>[0];
 }
 
 /**
@@ -580,7 +582,7 @@ export async function lipsync(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: LipsyncMeta },
-	opts: { fresh?: boolean; takeId?: string; resumed?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
+	opts: { fresh?: boolean; takeId?: string; resumed?: boolean; recoverOnly?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clip?.elementId;
 	const plan = lipsyncPlan(editor, projectId, clipId);
@@ -652,6 +654,7 @@ export async function lipsync(
 				video, audioFileId, model: model.id, fit: serverFit(fit),
 				...(takeId && { fresh: true, takeId }),
 				...(opts.maxUsd != null && { maxUsd: opts.maxUsd }),
+				...(opts.recoverOnly && { recoverOnly: true }),
 				...(opts.seed != null && { seed: opts.seed }),
 				...(opts.guidance != null && { guidance: opts.guidance }),
 			};
@@ -659,6 +662,7 @@ export async function lipsync(
 				meta.takeRequest = request;
 				takeMeta = meta;
 			}
+			meta.recoveryRequest = request;
 			const r = await ctl.job<R>(() => studioApi.startLipsync(request), { ...meta });
 			await completeLipsync(editor, projectId, r, meta, ctl);
 		},
@@ -669,14 +673,14 @@ export async function lipsync(
 	return store().clipRuns[`lipsync|${key}`];
 }
 
-async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: LipsyncMeta) {
-	const request = meta.takeRequest;
+async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: LipsyncMeta, recoverOnly = false) {
+	const request = meta.takeRequest ?? (recoverOnly ? meta.recoveryRequest : undefined);
 	const key = meta.key;
-	if (!request?.takeId || !key || !isActiveProject(editor, projectId) || isRunning(store().clipRuns[`lipsync|${key}`])) return;
+	if (!request || (!recoverOnly && !request.takeId) || !key || !isActiveProject(editor, projectId) || isRunning(store().clipRuns[`lipsync|${key}`])) return;
 	await operate("lipsync", projectId, async (ctl) => {
-		const result = await ctl.job<{ fileId: string; duration: number }>(() => studioApi.startLipsync(request), { ...meta });
+		const result = await ctl.job<{ fileId: string; duration: number }>(() => studioApi.startLipsync(recoverOnly ? { ...request, recoverOnly: true } : request), { ...meta });
 		await completeLipsync(editor, projectId, result, meta, ctl);
-	}, undefined, key, { retry: () => void retryLipsyncTake(editor, projectId, meta) });
+	}, undefined, key, { retry: () => void retryLipsyncTake(editor, projectId, meta, recoverOnly) });
 }
 
 /**
@@ -715,7 +719,7 @@ export const sampleKey = (key: string) => `${key}#sample`;
  * piece, sound and model, `mode: "sample"`) and the answer plays in the panel — nothing is placed, no undo step. A job
  * like any other: progress, stop, an error in one line, picked up again after a quit (resumePaid).
  */
-export async function lipsyncSample(editor: EditorCore, projectId: string, clipId?: string | null, resume?: { jobId: string; startedAt: number; meta: Record<string, unknown> }, opts: { sampleModel?: string; maxUsd?: number } = {}): Promise<Run | undefined> {
+export async function lipsyncSample(editor: EditorCore, projectId: string, clipId?: string | null, resume?: { jobId: string; startedAt: number; meta: Record<string, unknown> }, opts: { sampleModel?: string; maxUsd?: number; recoverOnly?: boolean } = {}): Promise<Run | undefined> {
 	const plan = lipsyncPlan(editor, projectId, clipId);
 	const { draft, clip: shown, sent, fit } = plan;
 	const key = (resume?.meta.owner as string | undefined) ?? keyFor(editor, projectId, shown?.elementId ?? clipId);
@@ -738,7 +742,7 @@ export async function lipsyncSample(editor: EditorCore, projectId: string, clipI
 				const audioFileId = await voiceFileFor(editor, key, ctl, piece);
 				before = { beforeAssetId: clip.asset.id, beforeStart: video.start };
 				ctl.local("Starting the lipsync");
-				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", sampleModel: opts.sampleModel, maxUsd: opts.maxUsd }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
+				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", sampleModel: opts.sampleModel, maxUsd: opts.maxUsd, recoverOnly: opts.recoverOnly }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
 			}
 			store().updateRun("lipsync", { done: "Sample ready", local: undefined, sample: { fileId: r.fileId, from: r.sample?.from ?? 0, to: r.sample?.to ?? r.duration, model: r.sample?.model ?? model.id, cost: r.cost, ...before } }, skey);
 		},
@@ -902,7 +906,16 @@ function resumeAll(editor: EditorCore) {
  * holds on disk for 3 hours (fal/server.ts, studio/server/pipeline.ts) — nothing is charged twice. It used to end as
  * «Lipsync failed: Job not found» with the paid job alive at fal (check-flow A7, 06.11).
  */
-async function resumePaid(editor: EditorCore, job: PendingJob) {
+const resumingPaid = new Set<string>();
+
+export async function resumePaid(editor: EditorCore, job: PendingJob) {
+	if (resumingPaid.has(job.jobId)) return;
+	resumingPaid.add(job.jobId);
+	try { return await recoverPaid(editor, job); }
+	finally { resumingPaid.delete(job.jobId); }
+}
+
+async function recoverPaid(editor: EditorCore, job: PendingJob) {
 	const meta = job.meta as {
 		clip?: { elementId?: string } | null; clipId?: string; key?: string;
 		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceMaxUsd?: number;
@@ -920,7 +933,7 @@ async function resumePaid(editor: EditorCore, job: PendingJob) {
 		if (known) return lipsyncSample(editor, job.projectId, m.clipId as string | undefined, job as never);
 		store().removePending(job.jobId);
 		if (editor.project.getActiveOrNull()?.metadata.id !== job.projectId) return;
-		return lipsyncSample(editor, job.projectId, m.clipId as string | undefined, undefined, { sampleModel: m.sampleModel as string | undefined });
+		return lipsyncSample(editor, job.projectId, m.clipId as string | undefined, undefined, { sampleModel: m.sampleModel as string | undefined, recoverOnly: true });
 	}
 	const then = async (v: Run | undefined) => {
 		if (job.kind !== "voiceover" || !meta.chain || !v?.done || !clipId) return;
@@ -944,8 +957,8 @@ async function resumePaid(editor: EditorCore, job: PendingJob) {
 		resumed: true, clipId, chain: meta.chain, chainApproval: meta.chainApproval, modelId: meta.modelId, maxUsd: meta.voiceMaxUsd,
 	}));
 	const saved = job.meta as unknown as LipsyncMeta;
-	if (saved.takeRequest) return retryLipsyncTake(editor, job.projectId, saved);
-	return lipsync(editor, job.projectId, undefined, { resumed: true, clipId });
+	if (saved.takeRequest || saved.recoveryRequest) return retryLipsyncTake(editor, job.projectId, saved, true);
+	return lipsync(editor, job.projectId, undefined, { resumed: true, recoverOnly: true, clipId });
 }
 
 /** 0:03 */

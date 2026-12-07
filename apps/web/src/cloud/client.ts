@@ -202,7 +202,7 @@ interface State {
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
 	refresh: (waitForCheck?: boolean) => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
+	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; variantAccount?: string; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
 	poll: (id?: string) => Promise<void>;
 	forget: (id: string) => void;
 	/** Requests a stop. Polling reports the outcome from the server. */
@@ -262,7 +262,7 @@ export const usePoint = create<State>()(
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, scope: projectId };
+				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, scope: projectId };
 				const { jobId, cost, note, take, backend, same } = await api<{ jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } }>("generate", { method: "POST", body: JSON.stringify(body) });
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
@@ -358,10 +358,10 @@ export async function estimatePoint(input: PointInput): Promise<number> {
  * The price with its standing: `exact` is what will be charged (WaveSpeed's own quote), otherwise a «from» price; an own
  * card's row has its parts and its wait (`own`: always «≈»).
  */
-export async function quotePoint(input: PointInput): Promise<{ cost: number; exact: boolean; own?: OwnQuote }> {
-	const r = await api<{ cost?: number; exact?: boolean; own?: OwnQuote; error?: string }>("estimate", { method: "POST", body: JSON.stringify(input) });
+export async function quotePoint(input: PointInput, forVariant = false): Promise<{ cost: number; exact: boolean; own?: OwnQuote; account?: string }> {
+	const r = await api<{ cost?: number; exact?: boolean; own?: OwnQuote; error?: string; account?: string }>(forVariant ? "estimate-variant" : "estimate", { method: "POST", body: JSON.stringify(input) });
 	if (typeof r.cost !== "number" || !Number.isFinite(r.cost) || r.cost < 0) throw new Error(r.error ?? "The generation price is unavailable.");
-	return { cost: r.cost, exact: r.exact === true, ...(r.own ? { own: r.own } : {}) };
+	return { cost: r.cost, exact: r.exact === true, ...(r.own ? { own: r.own } : {}), ...(r.account ? { account: r.account } : {}) };
 }
 
 /** A picture from the project, sent to fal as a reference (30 MB at most); returns its id. */

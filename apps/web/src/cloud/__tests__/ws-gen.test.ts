@@ -43,12 +43,13 @@ let catalog: typeof import("@/wavespeed/gen-catalog");
 
 type Payload = {
 	model_id?: string;
+	approved_max_usd?: number;
 	params?: Record<string, unknown>;
 	inputs?: Record<string, Array<{ rel?: string }>>;
 	meta?: { gaziyavEndpoint?: string; output?: string; idempotencyKey?: string };
 };
 type Log = { method: string; host: string; path: string; json?: Payload };
-type Remote = { id: string; payload: Payload; output: "image" | "video" };
+type Remote = { id: string; workspace: string; payload: Payload; output: "image" | "video" };
 
 const log: Log[] = [];
 const remote = new Map<string, Remote>();
@@ -62,7 +63,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 async function fake(input: string | URL | Request, init?: RequestInit): Promise<Response> {
 	const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-	if (url.pathname.startsWith("/second-workspace/")) url.pathname = url.pathname.slice("/second-workspace".length);
+	const workspace = url.pathname.startsWith("/second-workspace/") ? "second" : "first";
+	if (workspace === "second") url.pathname = url.pathname.slice("/second-workspace".length);
 	const method = init?.method ?? "GET";
 	let parsed: Payload | undefined;
 	try {
@@ -73,12 +75,12 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	if (url.pathname === "/api/connection") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/health") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/catalog") return json({ models: modalGenModels() });
-	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote });
+	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote, cost_limit_usd: net.quote * 1.5, capabilities: { approved_max_usd: true } });
 	if (url.pathname === "/api/upload" && method === "POST") return json({ rel: `uploads/input-${++ids}.png`, name: "input.png" });
 	if (url.pathname === "/api/jobs" && method === "POST") {
 		const id = `modal-${++ids}`;
 		const output = parsed?.meta?.output === "image" ? "image" : "video";
-		remote.set(id, { id, payload: parsed ?? {}, output });
+		remote.set(id, { id, workspace, payload: parsed ?? {}, output });
 		return json({ id, status: "queued" });
 	}
 	const cancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(url.pathname);
@@ -89,7 +91,7 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	const status = /^\/api\/jobs\/([^/]+)$/.exec(url.pathname);
 	if (status && method === "GET") {
 		const job = remote.get(status[1]);
-		if (!job) return json({ detail: "unknown job" }, 404);
+		if (!job || job.workspace !== workspace) return json({ detail: "unknown job" }, 404);
 		if (net.hold && !cancelled.has(job.id)) return json({ id: job.id, status: "running", stage: "Generating", progress: 0.4 });
 		const ext = job.output === "image" ? "png" : "mp4";
 		return json({ id: job.id, status: "done", progress: 1, cost_usd: net.cost, outputs: [{ rel: `results/${job.id}.${ext}`, kind: job.output }] });
@@ -405,4 +407,20 @@ describe("unchanged file helpers", () => {
 		expect(S.sniff(PNG_BYTES.subarray(0, 16))).toBe("png");
 		expect(S.sniff(MP4_BYTES.subarray(0, 16))).toBe("mp4");
 	});
+});
+
+test("the Modal variant confirms the full reservation and sends that ceiling with its purchase", async () => {
+	const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "one bounded paid variant" };
+	net.quote = 0.04;
+	try {
+		const quote = await S.estimateVariant(input);
+		expect(quote.cost).toBeCloseTo(0.06, 8);
+		const preview = log.filter((line) => line.path === "/api/quote").at(-1);
+		expect(preview?.json?.params).not.toHaveProperty("prompt");
+		const start = await S.generate(input, quote.cost, { again: true, take: crypto.randomUUID(), variantAccount: quote.account, scope: "variant-cap" });
+		expect((await settled(start.jobId)).state).toBe("succeeded");
+		expect(posts().at(-1)?.json?.approved_max_usd).toBe(quote.cost);
+	} finally {
+		net.quote = null;
+	}
 });

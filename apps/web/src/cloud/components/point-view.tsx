@@ -17,6 +17,7 @@ import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-pa
 import { Settings01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointModels, pointReference, quotePoint, resultToMedia, resultToTimeline, usePoint } from "../client";
+import { startCardVariant } from "../card-variant";
 import { approveSpend } from "../spend";
 import { useT } from "@/i18n";
 import { GenCard, GenList } from "@/generate/components/gen-card";
@@ -519,7 +520,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			const next = await run();
 			if (next) revealGeneration(next.id);
 		} catch (error) {
-			toast.error((error as Error).message);
+			toast.error(t((error as Error).message));
 		} finally {
 			action.current = false;
 			setSubmitting(false);
@@ -529,10 +530,16 @@ function ResultCard({ job }: { job: PointJob }) {
 		if (!job.input) return;
 		const backend = job.backend ?? job.input.backend ?? "modal";
 		const input = { ...job.input, backend };
-		const { cost } = await quotePoint(input);
-		const consent = await approveSpend(title, cost, job.prompt, backend);
-		if (consent?.usd == null) return;
-		return usePoint.getState().start(input, { again: true, allowed: consent.usd, projectId: job.projectId, sceneId: job.sceneId, replaces: job.replaces });
+		const projectId = job.projectId ?? EditorCore.getInstance().project.getActiveOrNull()?.metadata.id;
+		if (!projectId) throw new Error("Open the source project before creating a variant.");
+		return startCardVariant({ id: job.id, projectId, backend }, async () => {
+			const { cost, account } = await quotePoint(input, true);
+			if (!account) throw new Error("Reconnect the generation service and check its price.");
+			const consent = await approveSpend(title, cost, job.prompt, backend);
+			return consent?.usd == null ? undefined : { allowed: consent.usd, variantAccount: account };
+		}, purchase => usePoint.getState().start(input, {
+			...purchase, again: true, projectId, sceneId: job.sceneId, replaces: job.replaces,
+		}));
 	});
 	const add = async (where: "timeline" | "media") => {
 		setAdding(true);

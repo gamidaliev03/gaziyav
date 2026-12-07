@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { cancelGeneration, estimate, generate, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
+import { cancelGeneration, estimate, estimateVariant, generate, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
@@ -86,21 +86,27 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "cancel-on-close":
 				await stopModalJobsOnClose();
 				return json({ ok: true });
+			case "estimate-variant":
 			case "estimate": {
 				// a price that can't be given yet (no words typed, no key, a request refused) is an answer, not a failed
 				// request: the windows ask while the person types, and each 400 was a red line in the console (walks f1)
 				const input = (await req.json()) as GenerateInput;
 				try {
-					return json(await estimate(input));
+					return json(head === "estimate-variant" ? await estimateVariant(input) : await estimate(input));
 				} catch (error) {
 					return json({ error: error instanceof StudioError ? error.message : explain(error), refused: true });
 				}
 			}
 			case "generate": {
 				// `allowed`: what the user agreed to spend on the agent's step (the Generate tab's own button sends none).
-				const { allowed, once, again, retry, resumeOnly, scope, take, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string };
+				const { allowed, once, again, retry, resumeOnly, scope, take, variantAccount, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string; variantAccount?: string };
+				if (variantAccount !== undefined && (again !== true || typeof variantAccount !== "string" ||
+					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {
+					throw new StudioError("Cannot verify the previous variant purchase.");
+				}
 				return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
 					once: once === true,
+					variantAccount,
 					again: again === true,
 					retry: retry === true,
 					resumeOnly: resumeOnly === true,

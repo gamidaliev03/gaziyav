@@ -54,7 +54,7 @@ describe("one paid job for one request", () => {
 		abort.abort();
 		await expect(first).rejects.toThrow(/Cancelled/);
 		const answer = await second;
-		expect(answer.images?.[0]?.url).toBe("modal-result:job-local/0");
+		expect(answer.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-local\/0$/);
 		expect(posts()).toHaveLength(1);
 		// the job belongs to the second caller now: it was not stopped under it
 		expect(cancels()).toHaveLength(0);
@@ -85,7 +85,7 @@ describe("one paid job for one request", () => {
 		await expect(runningJob).rejects.toThrow(/did not confirm cancellation/);
 		polls = [...running(2), done];
 		const answer = await provider.runModal("modal/h3-image-quick", { prompt: "not confirmed" }, "image", { resumeKey: "kept" });
-		expect(answer.images?.[0]?.url).toBe("modal-result:job-local/0");
+		expect(answer.images?.[0]?.url).toMatch(/^modal-result:[0-9a-f]{20}:job-local\/0$/);
 		expect(posts()).toHaveLength(1);
 	});
 
@@ -97,4 +97,61 @@ describe("one paid job for one request", () => {
 		expect(spent.total).toBeCloseTo(0.05, 6);
 		expect(spent.byTask.image).toBeCloseTo(0.05, 6);
 	});
+});
+
+test("a held result stays with the workspace that paid, including after key rotation", async () => {
+	const original = process.env.MODAL_TEST_URL!;
+	const key = process.env.MODAL_TEST_KEY;
+	const options = { resumeKey: "switch-workspace" };
+	const run = () => provider.runModal("modal/h3-image-quick", { prompt: "workspace check" }, "image", options);
+	polls = [done];
+	try {
+		const first = await run();
+		const result = first.images![0].url;
+		const before = requests.length;
+		process.env.MODAL_TEST_URL = "https://other.modal.test";
+		await expect(run()).rejects.toThrow(/Reconnect the Modal workspace/);
+		await expect(provider.fetchModalResult(result, path.join(directory, "wrong.png"))).rejects.toThrow(/Reconnect the Modal workspace/);
+		expect(requests.length).toBe(before);
+		expect(fs.existsSync(path.join(directory, "wrong.png"))).toBe(false);
+		process.env.MODAL_TEST_URL = original;
+		process.env.MODAL_TEST_KEY = "rotated";
+		expect((await run()).images![0].url).toBe(result);
+		await provider.fetchModalResult(result, path.join(directory, "right.png"));
+		expect(fs.readFileSync(path.join(directory, "right.png"), "utf8")).toBe("picture-bytes");
+		expect(posts()).toHaveLength(1);
+	} finally {
+		process.env.MODAL_TEST_URL = original;
+		process.env.MODAL_TEST_KEY = key;
+	}
+});
+
+test("an unscoped job from an older editor survives a 404 on the wrong workspace", async () => {
+	const { paidMap } = await import("@/ai/paid-jobs");
+	const ledger = paidMap<{ id: string; at: number; scope?: string }>("modal");
+	const resumeKey = "old-editor-job";
+	const original = process.env.MODAL_TEST_URL!;
+	ledger.set(resumeKey, { id: "legacy-paid", at: Date.now() });
+	const calls: string[] = [];
+	fetchMock.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input));
+		calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
+		if (url.origin === original && url.pathname === "/api/jobs/legacy-paid") return Response.json({ id: "legacy-paid", ...done });
+		return Response.json({}, { status: 404 });
+	}) as typeof fetch);
+	const run = () => provider.runModal("modal/h3-image-quick", {}, "image", { resumeKey });
+	try {
+		process.env.MODAL_TEST_URL = "https://other.modal.test";
+		await expect(run()).rejects.toThrow(/Reconnect the Modal workspace/);
+		expect(ledger.get(resumeKey)?.id).toBe("legacy-paid");
+		process.env.MODAL_TEST_URL = original;
+		expect((await run()).job).toBe("legacy-paid");
+		expect(ledger.has(resumeKey)).toBe(false);
+		const { PaidMap } = await import("@/ai/paid-jobs");
+		const restored = new PaidMap<{ id: string; at: number; scope?: string }>("modal");
+		expect([...restored.values()].find((row) => row.id === "legacy-paid")?.scope).toMatch(/^[a-f0-9]{20}$/);
+		expect(calls).toEqual(["GET /api/jobs/legacy-paid", "GET /api/jobs/legacy-paid"]);
+	} finally {
+		process.env.MODAL_TEST_URL = original;
+	}
 });

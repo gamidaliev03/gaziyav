@@ -8,11 +8,11 @@ import { generationBackend } from "@/ai/backend-settings";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
 import { hasModalConnection, modalAccountMark, modalConnection } from "@/modal/connection";
-import { probeModalConnection, quoteModal, uploadToModal } from "@/modal/provider";
+import { fetchModalResult, probeModalConnection, quoteModal, quoteModalReservation, uploadToModal } from "@/modal/provider";
 import { genDefault } from "@/studio/server/providers/defaults";
 import { keysReady } from "@/studio/server/providers/services";
 import { generationCatalog, generationCatalogInfo, generationQuote, loadGenerationCatalog } from "@/wavespeed/gen-catalog-server";
-import { checkWavespeedKey, hasWavespeedKey, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt } from "@/wavespeed/server";
+import { checkWavespeedKey, hasWavespeedKey, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, WaveSpeedTerminalError } from "@/wavespeed/server";
 import { type WsField, type WsGenModel, wsDefaults, wsFromGeneric, wsInput, wsLimits, wsListPrice, wsProblem, wsRate, type WsValues } from "@/wavespeed/schema";
 import { type AiApi, isVideoMode, type VideoMode } from "@/fal/video";
 import { CancelledError, StudioError } from "@/studio/server/errors";
@@ -239,7 +239,7 @@ const first = (ids?: string[]) => (ids?.length ? ids[0] : undefined);
 type LinkOf = (id: string) => Promise<string | undefined>;
 
 /** A local Modal estimate before anything is spent. The job card replaces it with Modal's measured cost on completion. */
-export async function estimate(g: GenerateInput): Promise<{ cost: number; exact: boolean }> {
+export async function estimate(g: GenerateInput, expectedAccount?: string, requireReservation = false): Promise<{ cost: number; exact: boolean }> {
 	refuse(g);
 	await check(g);
 	const model = inputModel(g);
@@ -247,17 +247,22 @@ export async function estimate(g: GenerateInput): Promise<{ cost: number; exact:
 	const request = wsRequest(model, g);
 	const seconds = wsMediaSeconds(g, request.media);
 	const list = wsListPrice(model, request.values, seconds);
-	if (g.live === false) return { cost: list, exact: false };
+	if (g.live === false && !requireReservation) return { cost: list, exact: false };
 	if (model.api !== "wavespeed") {
 		const planned = await buildRequest(g, hashLink);
+		if (requireReservation) {
+			const reserve = await quoteModalReservation(planned.endpoint, planned.task, planned.input, seconds);
+			if (reserve.account !== expectedAccount) throw new StudioError("The generation account changed. Check the variant price again.");
+			return { cost: reserve.usd, exact: false };
+		}
 		const live = await quoteModal(planned.endpoint, planned.input, planned.task, seconds);
 		return { cost: live ?? list, exact: false };
 	}
 	const complete = model.fields.every((field) => !field.media || (request.have[field.name] ?? 0) <= (request.media[field.name]?.length ?? 0));
 	const input = complete
-		? (await buildRequest(g, (id) => refUrl(id, provider("wavespeed")))).input
+		? (await buildRequest(g, (id) => refUrl(id, provider("wavespeed"), expectedAccount))).input
 		: wsInput(model, request.values);
-	const quote = await generationQuote(model.id, input);
+	const quote = await generationQuote(model.id, input, expectedAccount);
 	if (quote === null && (complete || !(list > 0))) throw new StudioError("WaveSpeed could not quote this generation. Try again before submitting.");
 	return { cost: quote ?? list, exact: quote !== null && complete };
 }
@@ -367,7 +372,7 @@ type SavedFile = { filename: string; name: string; kind: Kind };
 type JobMeta = {
 	kind: Kind; model: string; api: AiApi; task: "image" | "video"; cost: number; spent: boolean;
 	note?: string | null; job?: string; at?: number; state?: "pending" | "succeeded" | "failed";
-	files?: SavedFile[]; error?: string; take?: string; rejected?: boolean; canResume?: boolean;
+	files?: SavedFile[]; error?: string; take?: string; rejected?: boolean; canResume?: boolean; terminal?: boolean;
 };
 const metaFile = (jobId: string) => path.join(resultsDir(), `${jobId}.json`);
 const scopedJob = /^gen-v2-[a-f0-9]{32}$/;
@@ -499,7 +504,17 @@ const clock = (at: number) => new Date(at).toTimeString().slice(0, 5);
 const BAD_AUDIO = /audio (format|file)[^.]*(invalid|unsupported|not supported)|invalid audio|unsupported audio|audio[^.]*could not be (read|decoded)/i;
 
 /** Claude's call (`once`): the same request again is the same job. `again`: a new take all the same. */
+export async function estimateVariant(input: GenerateInput) {
+	const backend = inputBackend(input);
+	const account = accountOf(backend);
+	if (!account) throw new StudioError("Connect the generation service before checking the variant price.");
+	const quote = await estimate(input, account, backend === "modal");
+	if (accountOf(backend) !== account) throw new StudioError("The generation account changed. Check the variant price again.");
+	return { ...quote, account };
+}
+
 export interface GenerateOptions {
+	variantAccount?: string;
 	once?: boolean;
 	again?: boolean;
 	retry?: boolean;
@@ -529,6 +544,8 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	const api = provider(backend);
 	if (!api.hasKey()) throw new StudioError(backend === "wavespeed" ? "Connect WaveSpeed first: Settings → Services." : "Connect Modal first: Settings → Services.");
 	const account = accountOf(backend);
+	if (o.variantAccount !== undefined && allowed === undefined) throw new StudioError("Check the price before generating a new variant.");
+	if (o.variantAccount !== undefined && o.variantAccount !== account) throw new StudioError("The variant belongs to a different connection. Restore that connection to continue.");
 	if (!account) throw new StudioError(backend === "wavespeed" ? "Connect WaveSpeed first: Settings → Services." : "Connect Modal first: Settings → Services.");
 	if (allowed !== undefined && (!Number.isFinite(allowed) || allowed < 0)) throw new StudioError("The approved generation price is invalid.");
 	await check(g);
@@ -551,14 +568,15 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	const live = jobs.get(id)?.view;
 	const view = live ?? (prior ? job(id) : undefined);
 	const reusable = view?.state === "succeeded" && view.files.length > 0 && view.files.every((file) => fs.existsSync(file.path));
-	if (o.resumeOnly && (backend !== "modal" || !prior?.job || o.again)) {
-		throw new StudioError("The previous Modal job could not be matched. Nothing new was submitted.");
+	const waveCanResume = o.resumeOnly && backend === "wavespeed" ? wavespeedHasAttempt(launch.endpoint, attempt) : undefined;
+	if (o.resumeOnly && (o.again || !(backend === "wavespeed" ? waveCanResume : prior?.job))) {
+		throw new StudioError(backend === "wavespeed" ? "The previous WaveSpeed job could not be matched. Nothing new was submitted." : "The previous Modal job could not be matched. Nothing new was submitted.");
 	}
 	if (view && (view.state === "running" || (live && view.state === "queued") || reusable)) {
 		return { jobId: id, backend, cost: view.cost, take, same: { state: reusable ? "succeeded" : "running", at: prior?.at ?? Date.now() } };
 	}
 	if (view?.state === "failed" && prior?.state === "failed" && !o.retry) return { jobId: id, backend, cost: view.cost, take };
-	const waveAttempt = backend === "wavespeed" && wavespeedHasAttempt(launch.endpoint, attempt);
+	const waveAttempt = waveCanResume ?? (backend === "wavespeed" && wavespeedHasAttempt(launch.endpoint, attempt));
 	if (o.retry && !prior && !waveAttempt) throw new StudioError("This generation could not be matched to the current account and project. Retry did not submit a new request.");
 	if (!prior && !take && !waveAttempt && hasPreviousGeneration(backend, launch, scope)) {
 		throw new StudioError("This request already has a generation from an earlier version. Open it from the results or choose New variant to generate again.");
@@ -572,7 +590,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 		const at = refused_.get(`${g.model}|${id}`);
 		if (at !== undefined && Date.now() - at < REFUSED_HOLD_MS) throw new StudioError(`${api.label}'s content filter refused this picture on ${launch.title} at ${clock(at)}: it isn't sent again (nothing was spent). Use another picture, or another model.`);
 	}
-	const started = start(variantInput(g, launch, identity, take), { id, allowed, take, launch, resuming, attempt, prior, account });
+	const started = start(variantInput(g, launch, identity, take), { id, allowed, take, launch, resuming, attempt, prior, account, variantLimit: backend === "modal" && o.variantAccount ? allowed : undefined, resumeOnly: o.resumeOnly });
 	starting_.set(key, started);
 	if (o.again && !o.take) void started.then((v) => activeVariants.set(identity, v), () => {});
 	void started.finally(() => starting_.get(key) === started && starting_.delete(key)).catch(() => {});
@@ -583,7 +601,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 const starting_ = new Map<string, Promise<Started>>();
 const activeVariants = new Map<string, Started>();
 
-type StartOptions = { id: string; allowed?: number; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string };
+type StartOptions = { id: string; allowed?: number; variantLimit?: number; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string; resumeOnly?: boolean };
 
 async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	const backend = inputBackend(g);
@@ -592,7 +610,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	let cost = o.prior?.cost ?? o.allowed ?? 0;
 	if (backend === "modal" && !o.resuming) {
 		cost = (await estimate(g)).cost;
-		if (o.allowed !== undefined && cost > o.allowed + 1e-9) throw new StudioError(`This now costs $${cost.toFixed(3)} (you allowed $${o.allowed.toFixed(3)}). Nothing was spent — ask again.`);
+		if (o.variantLimit === undefined && o.allowed !== undefined && cost > o.allowed + 1e-9) throw new StudioError(`This now costs $${cost.toFixed(3)} (you allowed $${o.allowed.toFixed(3)}). Nothing was spent — ask again.`);
 	}
 	const job = o.resuming ? o.launch : await buildRequest(g, (id) => refUrl(id, api, expectedAccount));
 	if (g.backend === "wavespeed" && !o.resuming) {
@@ -604,6 +622,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 		cost = quoted;
 	}
 	if (accountOf(backend) !== expectedAccount) throw new StudioError(`The ${api.label} account changed. Check the price before submitting.`);
+	const deliveryConnection = backend === "modal" ? modalConnection() : null;
 	const { id } = o;
 	const view: JobView = { id, backend, kind: g.kind, model: job.title, state: "queued", progress: 0, cost, error: null, files: [] };
 	const abort = new AbortController();
@@ -617,8 +636,10 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			timeoutSeconds: limitSeconds(job.task, job.mode),
 			resumeKey: o.attempt,
 			expectedAccount,
+			approvedMaxUsd: o.variantLimit,
 			separateAttempt: true,
 			resumeJobId: backend === "modal" ? o.prior?.job : undefined,
+			resumeOnly: o.resumeOnly,
 			onSubmitted: ({ requestId }) => {
 				record.job = requestId;
 				try { writeMeta(id, record); } catch { /* Keep following the accepted job if local storage is temporarily unavailable. */ }
@@ -653,7 +674,9 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			for (const [i, url] of urls.entries()) {
 				const ext = (String(url).split("?")[0].match(/\.(mp4|mov|webm|png|jpe?g|webp)$/i)?.[1] ?? (job.task === "video" ? "mp4" : "png")).toLowerCase();
 				const filename = `${id}-${i}.${ext}`;
-				await api.save(url, path.join(resultsDir(), filename));
+				const dest = path.join(resultsDir(), filename);
+				if (deliveryConnection) await fetchModalResult(url, dest, undefined, deliveryConnection);
+				else await api.save(url, dest);
 				files.push({ filename, name: resultName(g.prompt, job.title, id, i, ext), kind: g.kind });
 			}
 			if (!files.length) throw new StudioError(`${api.label} finished without a file. Press Retry.`);
@@ -675,9 +698,10 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			view.stage = undefined;
 			view.error = error instanceof CancelledError ? "Cancelled" : (error as Error).message;
 			const status = (error as { status?: number }).status;
-			view.canResume = backend === "modal" && !!record.job && (error instanceof StudioError && error.transient);
-			const rejected = !record.job && typeof status === "number" && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(status);
-			try { writeMeta(id, { ...record, state: "failed", error: view.error, rejected, canResume: view.canResume }); } catch { /* The original pending record still stops a second dispatch. */ }
+			const rejected = !record.job && ((typeof status === "number" && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(status)) || (error instanceof StudioError && error.key === "modal.approval_exceeded"));
+			const terminal = error instanceof WaveSpeedTerminalError;
+			view.canResume = backend === "wavespeed" ? !rejected && !terminal : !!record.job && error instanceof StudioError && error.transient;
+			try { writeMeta(id, { ...record, state: "failed", error: view.error, rejected, canResume: view.canResume, terminal }); } catch { /* The original pending record still stops a second dispatch. */ }
 			// A picture the filter refused on this model: not sent to it again for 3 hours (C13).
 			const field = (error as { refused?: unknown }).refused;
 			if (typeof field === "string" && /image|frame|photo|picture/i.test(field)) for (const pic of pictureIds(g)) refused_.set(`${g.model}|${pic}`, Date.now());
@@ -710,7 +734,7 @@ export function job(jobId: string): JobView {
 					writeMeta(jobId, { ...meta, spent: true });
 				} catch { /* A later read can reconcile the receipt for this same provider ID. */ }
 			}
-			const canResume = !done && meta.api === "modal" && !!meta.job && (meta.state !== "failed" || meta.canResume === true);
+			const canResume = !done && (meta.api === "wavespeed" ? !meta.rejected && !meta.terminal : !!meta.job && (meta.state !== "failed" || meta.canResume === true));
 			return { id: jobId, backend: meta.api === "wavespeed" ? "wavespeed" : "modal", kind: meta.kind, model: meta.model, state: done ? "succeeded" : "failed", progress: done ? 100 : 0, cost: meta.cost, files: done ? files : [], error: done ? null : meta.error ?? (meta.state === "succeeded" ? "The saved generation is missing. Retry fetches the same job." : "This generation was interrupted. Press Retry to check the same job."), note: meta.note, canResume };
 		}
 	}

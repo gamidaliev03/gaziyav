@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { provider } from "@/ai/provider";
 import { GET as servicesGet, POST as servicesPost } from "@/app/api/services/[[...path]]/route";
+import { POST as cloudPost } from "@/app/api/cloud/[...path]/route";
+import { startCardVariant, type CardVariantPurchase } from "@/cloud/card-variant";
 import { estimate, generate, job, models } from "@/cloud/server";
 import { modalProvider } from "@/modal/provider";
 import { setServiceKeysForTests } from "@/studio/server/providers/services";
@@ -111,6 +113,14 @@ test("same paid attempt submits once and retries only the documented result GET"
 	expect(posts).toEqual([`/api.wavespeed.ai/api/v3/${model}`]);
 	expect(reads.length).toBeGreaterThanOrEqual(2);
 	expect(reads.every((pathname) => pathname.endsWith("/predictions/paid/result"))).toBe(true);
+});
+
+test("resume-only with no WaveSpeed journal is rejected inside the adapter before any network request", async () => {
+	let requests = 0;
+	handle = () => { requests++; return new Response(null, { status: 500 }); };
+	await expect(runWavespeed(model, { prompt: "cloud" }, { resumeOnly: true, resumeKey: "missing" })).rejects.toThrow("Nothing new was submitted");
+	expect(wavespeedHasAttempt(model, "missing")).toBe(false);
+	expect(requests).toBe(0);
 });
 
 test("a server error at submission never creates a replacement on Retry", async () => {
@@ -306,6 +316,72 @@ test("WaveSpeed cloud takes survive restart, separate accounts, and send a disti
 });
 
 
+test("card variant recovers a lost generate reply across reload, pinned to its source and account", async () => {
+	const posts: string[] = [];
+	const seeds: number[] = [];
+	handle = async request => {
+		const path = new URL(request.url).pathname;
+		if (path.endsWith("/models")) return response([{ model_id: model, name: "Test", type: "text-to-image", base_price: .05, unit: "image", api_schema: { api_schemas: [{ request_schema: { properties: { prompt: { type: "string" }, seed: { type: "integer" } }, required: ["prompt"] } }] } }]);
+		if (path.endsWith("/model/price")) return response({ price: .05 });
+		if (request.method === "POST" && path.endsWith("/" + model)) {
+			posts.push(path);
+			seeds.push((await request.json()).seed);
+			return response({ id: "paid-" + posts.length, status: "completed", outputs: [output] });
+		}
+		if (path.endsWith("/output.png")) return new Response("image");
+		return new Response(null, { status: 404 });
+	};
+	const input = { backend: "wavespeed", model, kind: "image", prompt: "card variant" };
+	const route = async (endpoint: string, body: unknown) => {
+		const reply = await cloudPost(new Request("http://127.0.0.1/api/cloud/" + endpoint, {
+			method: "POST", headers: { host: "127.0.0.1", "x-studio": "1", "Content-Type": "application/json" }, body: JSON.stringify(body),
+		}), { params: Promise.resolve({ path: [endpoint] }) });
+		const value = await reply.json();
+		if (!reply.ok || value.error) throw Error(value.error);
+		return value;
+	};
+	const source = { id: "source-a", projectId: "project-a", backend: "wavespeed" };
+	let disk: Record<string, string> = {};
+	const storage = () => ({
+		getItem: (key: string) => disk[key] ?? null,
+		setItem: (key: string, value: string) => { disk[key] = value; },
+		removeItem: (key: string) => { delete disk[key]; },
+	});
+	let approvals = 0;
+	const approve = async () => {
+		const q = await route("estimate-variant", input);
+		approvals++;
+		return { allowed: q.cost, variantAccount: q.account };
+	};
+	const submit = (purchase: CardVariantPurchase) => route("generate", { ...input, ...purchase, again: true, scope: source.projectId });
+	let accepted = "";
+	await expect(startCardVariant(source, approve, async p => {
+		accepted = (await submit(p)).jobId;
+		throw Error("lost reply");
+	}, storage())).rejects.toThrow("lost reply");
+	for (let i = 0; i < 100 && job(accepted).state !== "succeeded"; i++) await Bun.sleep(15);
+	expect(job(accepted).state).toBe("succeeded");
+	disk = JSON.parse(JSON.stringify(disk));
+	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(accepted);
+	setServiceKeysForTests({ wavespeed: "rotated" });
+	await expect(startCardVariant(source, approve, submit, storage())).rejects.toThrow("different connection");
+	expect(posts).toHaveLength(1);
+	for (const other of [{ ...source, id: "other" }, { ...source, projectId: "other" }]) {
+		const ask = async () => undefined;
+		expect(await startCardVariant(other, ask, () => { throw Error("unexpected submit"); }, storage())).toBeUndefined();
+	}
+	setServiceKeysForTests({ wavespeed: secret });
+	expect((await startCardVariant(source, approve, submit, storage())).jobId).toBe(accepted);
+	expect(posts).toHaveLength(1);
+	expect(approvals).toBe(1);
+	expect(disk).toEqual({});
+	const next = await startCardVariant(source, approve, submit, storage());
+	expect(next.jobId).not.toBe(accepted);
+	for (let i = 0; i < 100 && job(next.jobId).state !== "succeeded"; i++) await Bun.sleep(15);
+	expect(posts).toHaveLength(2);
+	expect(seeds[0]).not.toBe(seeds[1]);
+});
+
 test("editor prices actual reference media and blocks added charges before submitting", async () => {
 	const video = "wavespeed-ai/test/reference-video";
 	const clip = "https://files.example/reference.mp4";
@@ -351,4 +427,44 @@ test("editor prices actual reference media and blocks added charges before submi
 	rotateAtQuote = true;
 	await expect(generate({ ...full, prompt: "Another preview" }, 0.45, options)).rejects.toThrow("The WaveSpeed key changed");
 	expect(submitted).toBe(1);
+});
+
+test("Canvas can resume an interrupted explicit WaveSpeed take across a restart with no quote or new inference", async () => {
+	const input = { backend: "wavespeed" as const, model, kind: "image" as const, prompt: "interrupted explicit take" };
+	const scope = "canvas-recovery";
+	let paid = 0;
+	let quotes = 0;
+	let reachable = false;
+	handle = (request) => {
+		const pathname = new URL(request.url).pathname;
+		if (pathname.endsWith("/models")) return response([{
+			model_id: model, name: "QA canvas image", type: "text-to-image", base_price: 0.05, unit: "image",
+			api_schema: { api_schemas: [{ request_schema: {
+				properties: { prompt: { type: "string" } }, required: ["prompt"],
+			} }] },
+		}]);
+		if (pathname.endsWith("/model/price")) { quotes++; return response({ price: 0.05 }); }
+		if (request.method === "POST" && pathname.endsWith(`/${model}`)) {
+			paid++;
+			return response({ id: "accepted-before-restart", status: "created" });
+		}
+		if (pathname.endsWith("/predictions/accepted-before-restart/result")) {
+			if (!reachable) return new Response(null, { status: 429, headers: { "Retry-After": "10" } });
+			return response({ status: "completed", outputs: [output] });
+		}
+		if (pathname.endsWith("/output.png")) return new Response("mock png", { headers: { "Content-Type": "image/png" } });
+		return new Response(null, { status: 404 });
+	};
+	await models("image", undefined, undefined, "wavespeed", true);
+	const initial = await generate(input, 0.05, { scope, again: true });
+	for (let i = 0; i < 60 && job(initial.jobId).state !== "failed"; i++) await Bun.sleep(20);
+	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
+	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(initial.jobId);
+	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
+	reachable = true;
+	await expect(generate(input, undefined, { scope: "different-project", retry: true, resumeOnly: true, take: initial.take })).rejects.toThrow("Nothing new was submitted");
+	expect(await generate(input, undefined, { scope, retry: true, resumeOnly: true, take: initial.take })).toMatchObject({ jobId: initial.jobId });
+	for (let i = 0; i < 60 && job(initial.jobId).state !== "succeeded"; i++) await Bun.sleep(20);
+	expect(job(initial.jobId)).toMatchObject({ state: "succeeded" });
+	expect({ paid, quotes }).toEqual({ paid: 1, quotes: 1 });
 });

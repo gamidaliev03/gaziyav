@@ -49,7 +49,7 @@ export function SpendDialog() {
 	return (
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
-				<DialogTitle>{ask.cost != null ? t("Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
+				<DialogTitle>{ask.cost != null ? t(manual === "modal" ? "Allow up to {cost} on Modal?" : "Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
 				<DialogDescription>{manual
 					? t("Create a new variant with {model} on {service}.", { model: ask.what, service: manual === "modal" ? "Modal" : "WaveSpeed" })
 					: t("The agent wants to make: {what}", { what: ask.what })}</DialogDescription>
@@ -64,7 +64,7 @@ export function SpendDialog() {
 				</div>
 				<div className="flex flex-col gap-2 pt-1">
 					<Button disabled={short || checking} onClick={() => answerSpend("once")} data-point-spend-once>
-						{ask.cost != null ? t("Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
+						{ask.cost != null ? t(manual === "modal" ? "Allow up to {cost}" : "Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
 					</Button>
 					{!manual && ask.cost != null && (
 						<div className="flex items-center gap-2 text-xs">

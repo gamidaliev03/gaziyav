@@ -34,7 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useEditor } from "@/editor/use-editor";
 import { cn } from "@/utils/ui";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
-import { aiScript, applyLipVersion, chosenModel, lipsyncPlan, lipsyncSample, preflight, refreshServer, sampleKey, speakAndLipsync, speechIsCurrent, voiceOnly, voiceover } from "@/studio/client/actions";
+import { aiScript, applyLipVersion, chosenModel, lipsyncPlan, lipsyncSample, preflight, refreshServer, resumePaid, sampleKey, speakAndLipsync, speechIsCurrent, voiceOnly, voiceover } from "@/studio/client/actions";
 import { type Preflight, studioApi } from "@/studio/client/api";
 import { type ClipRef, currentClip, placeOnTimeline, projectFps, videoClipCount } from "@/studio/client/editor-bridge";
 import { showTake, takesOf } from "@/studio/client/takes";
@@ -251,7 +251,11 @@ export function LipsyncView() {
 	// Every price comes from the pre-flight (the server's table, the run's own plan): the page computes none.
 	const tts = falChoice("tts");
 	// A lipsync of this clip paid before the window reloaded and not picked up yet: it comes back, nothing is charged again.
-	const heldLip = useStudioStore((s) => Object.values(s.pending).some((j) => j.kind === "lipsync" && j.projectId === projectId && ((j.meta as { key?: string }).key === key || (j.meta as { clip?: { elementId?: string } }).clip?.elementId === clipId)));
+	const pendingLip = useStudioStore((s) => Object.values(s.pending).find((j) => {
+		const meta = j.meta as { key?: string; clip?: { elementId?: string }; sample?: boolean };
+		return j.kind === "lipsync" && !meta.sample && j.projectId === projectId && (meta.key === key || (!!clipId && meta.clip?.elementId === clipId));
+	}));
+	const heldLip = !audioOnly && !!pendingLip;
 	// What goes (and is paid): as long as the speech — the clip is cut to it, or made as long — except the whole clip
 	// (pad), the voice fitted to the clip (speed) or cut to it (cut). Before the voice exists: its estimated length.
 	const sentVideo = needVoice
@@ -286,7 +290,7 @@ export function LipsyncView() {
 	// Pre-flight: re-checked whenever the clip, the words, the speech or the model changes. It holds THE price: the voice
 	// still to make (typed words) and the lipsync of what goes — the run's own plan (only the speech, in pieces).
 	// «estimate»: the words are not voiced yet; «voice»: the voice under the clip only; «real»: the sound exists.
-	const checkMode: "real" | "estimate" | "voice" | null = !projectId || !clip || waitingRecording ? null : needVoice ? (audioOnly ? (text ? "voice" : null) : "estimate") : speech && current && !audioOnly ? "real" : null;
+	const checkMode: "real" | "estimate" | "voice" | null = heldLip || !projectId || !clip || waitingRecording ? null : needVoice ? (audioOnly ? (text ? "voice" : null) : "estimate") : speech && current && !audioOnly ? "real" : null;
 	const [check, setCheck] = useState<{ loading: boolean; result?: Preflight | null; error?: string; for?: string }>({ loading: false });
 	const voiceAsk = needVoice && text ? { chars: Array.from(text).length } : undefined;
 	// no words yet: every model's price for the whole clip (the list compares them); the button stays without a price
@@ -401,8 +405,8 @@ export function LipsyncView() {
 	const money = usd;
 	const priced = !checkMode ? !needVoice : !!pf && !(needVoice && !text);
 	const displayedTotal = pf?.voiceEstimated ? `≈ ${money(total)}` : exact && falModel(model.id)?.api !== "modal" ? money(total) : t("up to {price}", { price: money(total) });
-	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : t("free")) : displayedTotal;
-	const ready = !problem && checked && priced && !busy;
+	const priceText = heldLip || !checked || !priced ? "" : total <= 0 ? (remade ? t("free · made before") : t("free")) : displayedTotal;
+	const ready = !busy && (heldLip || (!problem && checked && priced));
 	const allows = (press: Press) => !busy && (press.voiceOnly ? !!pf && needVoice && !!text : ready);
 	/** What a press costs, as the server states it: a sample its `sample.usd`; a new take the lipsync again. */
 	const pressSum = (o: Press) => (o.voiceOnly ? voiceUsd : o.sample ? (sampleOffer?.usd ?? 0) : o.fresh ? voiceUsd + newTakeUsd : total);
@@ -414,7 +418,7 @@ export function LipsyncView() {
 	const sampleTitle = (id: string) => falModel(id)?.title ?? id;
 	const sampleShown = sampleRun?.sample && !busy ? sampleRun : undefined;
 	// a reason in place of the label when the press can't run for want of words or sound (the button never lies)
-	const reasonOnButton = problem === "No sound under the clip — type the words or choose a sound";
+	const reasonOnButton = !heldLip && problem === "No sound under the clip — type the words or choose a sound";
 
 	const watch = () => {
 		editor.playback.seek({ time: mediaTimeFromSeconds({ seconds: cardRun?.resultAt ?? 0 }) });
@@ -453,12 +457,16 @@ export function LipsyncView() {
 			})();
 			return;
 		}
-		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: heldLip && !o.fresh ? undefined : agreed, voiceBudget: needVoice ? voiceUsd : undefined });
+		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: agreed, voiceBudget: needVoice ? voiceUsd : undefined });
 	};
 	/** The button: no question under the limit of Settings → Services; above it, one dialog with the total. A press while the
 	 * pre-flight is still answering waits for its price (⌘↵ right after the typing is never lost, never unpriced). */
 	const go = (o: Press = {}) => {
 		if (busy) return;
+		if (heldLip && pendingLip) {
+			if (!o.fresh && !o.sample && !o.voiceOnly) void resumePaid(editor, pendingLip);
+			return;
+		}
 		if (checkMode && !checked) {
 			setQueued({ key: pressKey, press: o });
 			return;
@@ -492,7 +500,7 @@ export function LipsyncView() {
 		else if (footerRun.kind === "voiceover" && !footerRun.chain) go({ voiceOnly: true });
 		else go();
 	};
-	const label = audioOnly ? (needVoice ? "Voice it under the clip" : "Put the voice under the clip") : needVoice ? "Voice and lipsync" : "Lipsync";
+	const label = heldLip ? "Resume Lipsync" : audioOnly ? (needVoice ? "Voice it under the clip" : "Put the voice under the clip") : needVoice ? "Voice and lipsync" : "Lipsync";
 	// «voice → lipsync» as one run: the voice's steps first, then the lipsync's
 	const chainSteps = (r: Run) => (r.kind === "voiceover" ? (r.chain ? { offset: 0, total: (r.job?.stages.length ?? 3) + 2 } : undefined) : voiceRun?.chain && voiceRun.done ? { offset: voiceRun.job?.stages.length ?? 3, total: (voiceRun.job?.stages.length ?? 3) + (r.job?.stages.length ?? 2) } : undefined);
 
@@ -822,7 +830,7 @@ export function LipsyncView() {
 			<>
 			{/* the foot: the problem in one line, the one button with its price, the quiet second actions */}
 			<div className="bg-background flex shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5" data-lipsync-footer>
-				{problem && !reasonOnButton && (
+				{problem && !heldLip && !reasonOnButton && (
 					<p className="text-[11px] leading-snug text-amber-500" data-testid="footer-hint">
 						{t(problem)}
 					</p>
@@ -844,7 +852,7 @@ export function LipsyncView() {
 								</span>
 							)}
 						</Button>
-						{((source === "text" && !audioOnly && needVoice && text && !problem) || (sampleOffer && ready) || (remade && !audioOnly && ready && pf?.usd != null && !cardRun?.done)) && (
+						{!heldLip && ((source === "text" && !audioOnly && needVoice && text && !problem) || (sampleOffer && ready) || (remade && !audioOnly && ready && pf?.usd != null && !cardRun?.done)) && (
 							<div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[11px]">
 								{/* the words voiced only (listen first) */}
 								{source === "text" && !audioOnly && needVoice && text && !problem && (

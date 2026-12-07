@@ -320,12 +320,15 @@ describe("the node engine", () => {
 		expect(runs).toBe(1);
 	});
 
-	test("retry follows an accepted job after the temporary connection error", async () => {
+	test("retry follows an accepted job even if a new quote is offline", async () => {
 		const b = lipsyncBoard();
 		let runs = 0;
 		let pickups = 0;
 		const voice: NodeRunner = {
-			price: () => ({ usd: 0.01, steps: 1 }),
+			price: () => {
+				if (runs) throw new Error("Prices are offline");
+				return { usd: 0.01, steps: 1 };
+			},
 			run: async (_node, _inputs, ctl) => {
 				runs++;
 				ctl.onJob?.({ api: "voice", id: "accepted-voice", startedAt: 1, sig: ctl.sig });
@@ -344,6 +347,53 @@ describe("the node engine", () => {
 		expect(await e.run(e.plan(b.board, b.ids.voice))).toMatchObject({ done: [b.ids.voice], usd: 0 });
 		expect(b.board.nodes.find((node) => node.id === b.ids.voice)?.output?.mediaId).toBe("recovered");
 		expect({ runs, pickups }).toEqual({ runs: 1, pickups: 1 });
+	});
+
+	test("stopping the wait preserves the accepted cloud job and Retry only follows it", async () => {
+		const b = lipsyncBoard();
+		let submissions = 0;
+		let accepted!: () => void;
+		const started = new Promise<void>((resolve) => { accepted = resolve; });
+		const runner: NodeRunner = {
+			price: () => ({ usd: 0.05, steps: 1 }),
+			run: async (_node, _inputs, ctl) => {
+				submissions++;
+				ctl.onJob?.({ api: "cloud", id: "already-accepted", startedAt: 10, sig: ctl.sig });
+				accepted();
+				await new Promise<never>((_, reject) => ctl.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true }));
+				throw new Error("unreachable");
+			},
+			reattach: async (_node, job) => {
+				expect(job.id).toBe("already-accepted");
+				return out("audio", { mediaId: "same-cloud-output" });
+			},
+		};
+		const engine = createEngine({ voice: runner }, b.hooks);
+		const initial = engine.run(engine.plan(b.board, b.ids.voice));
+		await started;
+		engine.cancel(b.ids.voice);
+		expect((await initial).cancelled).toBe(true);
+		expect(b.runs[b.ids.voice]).toMatchObject({ status: "cancelled", stage: "Stopped waiting. Retry checks the same job." });
+		expect(b.board.nodes.find((node) => node.id === b.ids.voice)?.job?.id).toBe("already-accepted");
+		expect(await engine.run(engine.plan(b.board, b.ids.voice))).toMatchObject({ done: [b.ids.voice], usd: 0 });
+		expect(submissions).toBe(1);
+	});
+
+	test("a saved job that ends without a result never submits a replacement on the same Run", async () => {
+		const b = lipsyncBoard();
+		b.hooks.setJob(b.board.id, b.ids.voice, { api: "cloud", id: "saved-ended", startedAt: 1, sig: "saved" });
+		let submissions = 0;
+		const runner: NodeRunner = {
+			price: () => ({ usd: 0.05, steps: 1 }),
+			run: async () => { submissions++; return out("audio"); },
+			reattach: async () => null,
+		};
+		const engine = createEngine({ voice: runner }, b.hooks);
+		const result = await engine.run(engine.plan(b.board, b.ids.voice));
+		expect(result.failed?.error).toContain("previous job ended without a result");
+		expect(submissions).toBe(0);
+		expect(await engine.run(engine.plan(b.board, b.ids.voice))).toMatchObject({ done: [b.ids.voice] });
+		expect(submissions).toBe(1);
 	});
 
 	test("after a reload a saved job is followed again: its result lands on the node, the job is cleared", async () => {

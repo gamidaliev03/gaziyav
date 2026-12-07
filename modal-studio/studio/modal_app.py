@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.92")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.93")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -458,7 +458,7 @@ def _run_comfy(job_id: str, server: ComfyServer, started_at: Optional[float] = N
         return
     model = registry.get_model(job["model_id"]) or {}
     started = started_at if started_at is not None else time.time()
-    gpu = _job_gpu(store, job_id, model)
+    gpu = str(job.get("gpu") or registry.resolve_gpu(model))
     _register_current_call(store, job_id, tbdub_gpu=bool(job.get("task") == "tbdub" or job.get("prepare_weights")))
     _update(store, job_id, status="running", started_at=started, gpu_started_at=started_at if started_at is not None else started, stage="Проверяю веса", progress=0.01)
     try:
@@ -469,13 +469,13 @@ def _run_comfy(job_id: str, server: ComfyServer, started_at: Optional[float] = N
         except Exception:  # noqa: BLE001
             pass
         params = job["params"]
-        _weights_required(model, params, job)
         files = downloads.materialize(
             model,
             lambda stage, fraction: _stage(
                 store, job_id, started, gpu, stage, round(0.02 + fraction * 0.06, 3)
             ),
             params=params,
+            local_only="prepare_weights" in job,
         )
         _check_limits(store, job_id, started, gpu)
         for _attempt in range(16):

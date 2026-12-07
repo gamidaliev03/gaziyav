@@ -2,7 +2,7 @@
 	"name": "gaziyav",
 	"productName": "Gaziyav",
 	"private": true,
-	"version": "1.0.92",
+	"version": "1.0.93",
 	"main": "main.js",
 	"devDependencies": {
 		"electron": "^44.9.1"

@@ -120,7 +120,7 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 			aborted(ctl.signal);
 			await store().poll(id);
 			const job = store().jobs.find((j) => j.id === id);
-			if (!job) throw new Error("Lost track of the generation. Generate it again.");
+			if (!job) throw new Error("The previous job could not be verified. Retry follows the same job.");
 			if (job.state === "succeeded") return job;
 			if (job.state === "failed") throw new Error(job.error || "The generation failed");
 			if (job.error) {
@@ -195,7 +195,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			const job = await usePoint.getState().start(input, { projectId: ctl.projectId, sceneId, once: true, allowed, ...(ctl.again ? { again: true } : {}) });
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);
-			ctl.onStage("Into Media", 1);
+			ctl.onStage("Importing the result into Media…", 0.97);
 			return cloudResult(done, ctl.projectId, type);
 		},
 		async reattach(_node: BoardNode, job: NodeJob, ctl) {
@@ -204,23 +204,29 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			let known = usePoint.getState().jobs.find((j) => j.id === job.id);
 			if (!known) {
 				const res = await fetch(`/api/cloud/job/${job.id}`, { headers: { "X-Studio": "1" } });
-				if (res.status === 404 || res.status === 410) return null;
-				if (!res.ok) throw new Error("The saved generation could not be picked up. Try again.");
+				if (!res.ok) throw new Error("The previous job could not be verified. Retry follows the same job.");
 				const v = (await res.json().catch(() => null)) as Omit<PointJob, "prompt" | "at"> | null;
-				if (!v) return null;
+				if (!v || v.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
 				known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
-				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs].slice(0, 40) }));
+				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs.filter((item) => item.id !== job.id)] }));
 			}
 			if (known.state === "queued" || known.state === "running") {
 				await usePoint.getState().poll(known.id);
 				known = usePoint.getState().jobs.find((item) => item.id === job.id) ?? known;
 			}
 			if (known.state === "failed" && known.canResume) {
-				if (!known.input) throw new Error("The previous Modal job is saved, but its project inputs are missing. Open the original generation card or check the Modal workspace.");
+				if (!known.input) throw new Error("The previous job is saved, but its inputs are missing. Check the provider's history.");
 				known = await usePoint.getState().retry(known.id, true);
+				if (known.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
 			}
-			if (known.state === "failed") return null;
+			if (known.state === "failed") {
+				if (!known.backend || /no longer known|interrupted|saved generation is missing/i.test(known.error ?? "")) {
+					throw new Error(known.error ?? "The previous job could not be verified. Retry follows the same job.");
+				}
+				return null;
+			}
 			const done = known.state === "succeeded" ? known : await followCloud(known.id, ctl);
+			ctl.onStage("Importing the result into Media…", 0.97);
 			return cloudResult(done, ctl.projectId, type);
 		},
 	};

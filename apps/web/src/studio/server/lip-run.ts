@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { falModel, type FalModel, price } from "@/fal/models";
 import { falLipsync, lipsyncModel, quoteModalLipsync } from "@/fal/lipsync";
+import { acceptedModalLipsync } from "@/modal/lipsync-recovery";
 import { type LipOptions, lipOptionsKey } from "@/fal/wire";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
@@ -183,9 +184,10 @@ export function planFor(a: Analysis, model: FalModel, s: LipSettings, made?: Arr
 }
 
 /** Get a ceiling for each piece so parallel submissions cannot each use the entire approval. */
-export async function quoteModalLipsyncPlan(plan: Plan, model: FalModel, signal?: AbortSignal) {
+export async function quoteModalLipsyncPlan(plan: Plan, model: FalModel, signal?: AbortSignal, reusable?: ReadonlySet<number>) {
 	const pending = new Map<number, ReturnType<typeof quoteModalLipsync>>();
-	const pieces = await Promise.all(plan.requests.map(({ seconds }) => {
+	const pieces = await Promise.all(plan.requests.map(({ seconds }, index) => {
+		if (reusable?.has(index)) return undefined;
 		let quote = pending.get(seconds);
 		if (!quote) {
 			quote = quoteModalLipsync(model, seconds, signal);
@@ -193,7 +195,7 @@ export async function quoteModalLipsyncPlan(plan: Plan, model: FalModel, signal?
 		}
 		return quote;
 	}));
-	const usd = Math.round(pieces.reduce((total, piece) => total + piece.usd, 0) * 10000) / 10000;
+	const usd = Math.round(pieces.reduce((total, piece) => total + (piece?.usd ?? 0), 0) * 10000) / 10000;
 	return { usd, pieces };
 }
 
@@ -314,6 +316,7 @@ export async function runPieces(job: Job, o: {
 	dir: string;
 	/** The most the run may charge: a plan above it stops here, before anything is sent. */
 	maxUsd?: number;
+	recoverOnly?: boolean;
 }): Promise<PiecesResult> {
 	const s = lipSettings();
 	const prep = await job.step("prepare", async (signal) => {
@@ -352,31 +355,36 @@ export async function runPieces(job: Job, o: {
 				wholeUsd: 0,
 			};
 		} else plan = planFor(a, model, s, made.map((m) => ({ a: m.a, b: m.b })));
-		const budget = model.api === "modal" && o.maxUsd != null ? await quoteModalLipsyncPlan(plan, model, signal) : undefined;
+		const requests = plan.requests.map((request) => {
+			const resumeKey = sha(key, JSON.stringify(request.segments.map((g) => [g.from, g.to])), LIPSYNC_TAIL_SECONDS, a.picture.how, a.picture.pixFmt, String(plan.fps));
+			const cached = o.fresh && !o.takeId ? null : cachedPath(resumeKey);
+			return { resumeKey, cached, accepted: cached || model.api !== "modal" ? undefined : acceptedModalLipsync(resumeKey) };
+		});
+		const recovery = !!o.recoverOnly || requests.some((request) => !!request.accepted);
+		const reusable = new Set(requests.flatMap((request, index) => request.cached ? [index] : []));
+		const budget = !recovery && model.api === "modal" && o.maxUsd != null ? await quoteModalLipsyncPlan(plan, model, signal, reusable) : undefined;
 		const cost = budget?.usd ?? plan.usd;
-		if (o.maxUsd != null && cost > o.maxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${cost.toFixed(4)}.`, {
+		if (!recovery && o.maxUsd != null && cost > o.maxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${cost.toFixed(4)}.`, {
 			key: "lipsync.over_limit", vars: { usd: cost, max: o.maxUsd },
 		});
 		if (budget) plan = {
 			...plan,
 			usd: cost,
-			requests: plan.requests.map((piece, index) => ({ ...piece, usd: budget.pieces[index].usd })),
+			requests: plan.requests.map((piece, index) => ({ ...piece, usd: budget.pieces[index]?.usd ?? 0 })),
 		};
 		job.detail("prepare", `${plan.requests.length} piece(s) · ${plan.secondsSent.toFixed(1)} s of ${a.lengths.wanted.toFixed(1)} s · ${plan.mode}`);
-		return { a, model, key, made, plan, window, budget };
+		return { a, model, key, made, plan, window, budget, requests, recovery };
 	});
-	const { a, model, key, made, plan, window, budget } = prep;
+	const { a, model, key, made, plan, window, budget, requests, recovery } = prep;
 	const state = plan.requests.map((r) => ({ from: r.segments[0].from / plan.fps, to: r.segments.at(-1)!.to / plan.fps, seconds: r.seconds, usd: r.usd, state: "waiting" as "waiting" | "sending" | "working" | "done" | "failed" | "cached", tries: 0 }));
 	const publish = () => job.data("lipsync", { ...planData(plan, model), requestsState: state, done: state.filter((x) => x.state === "done" || x.state === "cached").length });
 	publish();
 	const counters = { submitted: 0, fromCache: 0, retried: 0, cost: 0 };
 	return await job.step("lipsync", async (signal) => {
 		const answers = new Map<number, { file: string; marks?: Array<FaceMark | null> | null }>();
-		const requestKey = (ri: number) => sha(key, JSON.stringify(plan.requests[ri].segments.map((g) => [g.from, g.to])), LIPSYNC_TAIL_SECONDS, a.picture.how, a.picture.pixFmt, String(plan.fps));
 		const one = async (ri: number) => {
 			const r = plan.requests[ri];
-			const rk = requestKey(ri);
-			const hit = o.fresh && !o.takeId ? null : cachedPath(rk);
+			const { resumeKey: rk, cached: hit, accepted } = requests[ri];
 			if (hit) {
 				state[ri].state = "cached";
 				counters.fromCache++;
@@ -398,7 +406,7 @@ export async function runPieces(job: Job, o: {
 					state[ri].tries = attempt;
 					state[ri].state = "working";
 					publish();
-					counters.submitted++;
+					if (!accepted) counters.submitted++;
 					const { cost } = await falLipsync({
 						video,
 						audio: sound,
@@ -407,9 +415,11 @@ export async function runPieces(job: Job, o: {
 						kie: o.kie,
 						options: o.options,
 						billSeconds: r.seconds,
-						approvedMaxUsd: budget?.pieces[ri].usd ?? (o.maxUsd == null ? undefined : r.usd),
-						expectedAccount: budget?.pieces[ri].account,
+						approvedMaxUsd: budget?.pieces[ri]?.usd ?? (o.maxUsd == null ? undefined : r.usd),
+						expectedAccount: budget?.pieces[ri]?.account,
 						resumeKey: rk,
+						accepted,
+						recoverOnly: recovery,
 						separateAttempt: !!o.takeId,
 						onStatus: (t) => job.detail("lipsync", `piece ${ri + 1} of ${plan.requests.length} · ${t}`),
 						signal,
@@ -420,7 +430,7 @@ export async function runPieces(job: Job, o: {
 				} catch (error) {
 					// one more try for this piece alone (the others are not sent again); a refusal, the balance, the key: no. A one-request
 					// run fails as before (the error and Retry in the panel; Retry takes the finished pieces from the cache).
-					if (error instanceof CancelledError || signal.aborted || o.maxUsd != null || attempt >= 2 || plan.requests.length < 2 || /balance|API key|flagged|content checker|HTTP 40[123]/i.test((error as Error).message)) {
+					if (error instanceof CancelledError || signal.aborted || recovery || o.maxUsd != null || attempt >= 2 || plan.requests.length < 2 || /balance|API key|flagged|content checker|HTTP 40[123]/i.test((error as Error).message)) {
 						state[ri].state = "failed";
 						publish();
 						throw error;
@@ -438,11 +448,12 @@ export async function runPieces(job: Job, o: {
 			job.progress("lipsync", state.filter((x) => x.state === "done" || x.state === "cached").length / Math.max(1, state.length));
 		};
 		// several at once, up to the cap; the first failure stops the queue (the finished pieces stay cached)
+		const queue = requests.flatMap((request, index) => !recovery || request.cached || request.accepted ? [index] : []);
 		let next = 0;
 		let failure: unknown = null;
 		const lane = async () => {
-			while (next < plan.requests.length && !failure) {
-				const ri = next++;
+			while (next < queue.length && !failure) {
+				const ri = queue[next++];
 				try {
 					await one(ri);
 				} catch (error) {
@@ -450,8 +461,11 @@ export async function runPieces(job: Job, o: {
 				}
 			}
 		};
-		await Promise.all(Array.from({ length: Math.min(s.parallel, plan.requests.length) }, lane));
+		await Promise.all(Array.from({ length: Math.min(s.parallel, queue.length) }, lane));
 		if (failure) throw failure;
+		if (recovery && queue.length < requests.length) {
+			throw new StudioError("Check the price to start the remaining lipsync pieces. Recovered pieces are saved.");
+		}
 		// samples made before: their answers lie in the cache
 		const extra: StitchPart[] = [];
 		for (const u of plan.units.filter((x) => x.made)) {
@@ -484,7 +498,7 @@ export async function runPieces(job: Job, o: {
 			const stats = await stitch({ base: a.base.file, k0, fps: plan.fps, frames, width: a.info.width, height: a.info.height, picture: a.picture, parts: stitchParts, audio, seconds, composite: s.composite, lossless: s.lossless, out: slot.path, signal });
 			if (window && plan.requests.length) {
 				// remembered: the full run of this model takes these frames from here
-				const rk = requestKey(0);
+				const rk = requests[0].resumeKey;
 				const list = (cachedJson<Made[]>(madeKey(key)) ?? []).filter((m) => !(m.a === window.a && m.b === window.b));
 				putCachedJson(madeKey(key), [...list, { a: window.a, b: window.b, request: rk }]);
 			}

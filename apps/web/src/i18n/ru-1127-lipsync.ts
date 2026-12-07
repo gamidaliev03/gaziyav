@@ -38,6 +38,7 @@ export const RU_1127_LIPSYNC: Record<string, string> = {
 	"Realistic, billed by the length of the speech": "Реалистично, цена по длине речи",
 	// an estimate before the voice is made: an upper bound (the bill follows the real speech)
 	"up to {price}": "до {price}",
+	"Resume Lipsync": "Продолжить липсинк",
 	"≈ {p} per short line": "≈ {p} за короткую реплику",
 };
 

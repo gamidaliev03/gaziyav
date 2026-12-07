@@ -65,6 +65,8 @@ export interface Engine extends NodeEngine {
 }
 
 const NOT_HERE = "This node cannot run here";
+const NO_RECOVERY = "The previous job ended without a result. Check the price before starting it again.";
+const STOP_WAITING = "Stopped waiting. Retry checks the same job.";
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)) || "Something went wrong";
 const isAbort = (e: unknown) => !!e && typeof e === "object" && (e as { name?: string }).name === "AbortError";
@@ -92,6 +94,10 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 		const runner = node && runnerFor(table, node);
 		if (!node || !runner) {
 			blocking ??= NOT_HERE;
+			continue;
+		}
+		if (node.job && runner.reattach) {
+			perNode[node.id] = { usd: 0, steps: 0, cached: true };
 			continue;
 		}
 		let q: PriceQuote;
@@ -161,6 +167,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 		const board = hooks.board(boardId) as Board;
 		const sig = nodeSig(board, node.id);
 		const sourceClip = videoSourceOfNode(board, node.id);
+		let savedCloudJob = false;
 		setRun(projectId, node.id, { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined });
 		const done = (async () => {
 			try {
@@ -172,7 +179,10 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					onStage: (stage, progress, extra) => {
 						if (!ac.signal.aborted) setRun(projectId, node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
 					},
-					onJob: (job: NodeJob) => setJob(projectId, boardId, node.id, { ...job, sig, ...(sourceClip && { sourceClip }) }),
+					onJob: (job: NodeJob) => {
+						savedCloudJob = job.api === "cloud" && !!job.id;
+						setJob(projectId, boardId, node.id, { ...job, sig, ...(sourceClip && { sourceClip }) });
+					},
 				} as StepCtl);
 				if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 				const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig, madeAt: out.madeAt || Date.now(), ...(sourceClip && { sourceClip }) };
@@ -184,8 +194,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				return output;
 			} catch (e) {
 				if (ac.signal.aborted || isAbort(e)) {
-					setJob(projectId, boardId, node.id, undefined);
-					setRun(projectId, node.id, { status: "cancelled", stage: undefined, progress: undefined });
+					if (!savedCloudJob) setJob(projectId, boardId, node.id, undefined);
+					setRun(projectId, node.id, { status: "cancelled", stage: savedCloudJob ? STOP_WAITING : undefined, progress: undefined });
 					throw new DOMException("Cancelled", "AbortError");
 				}
 				if (!runner.reattach) setJob(projectId, boardId, node.id, undefined);
@@ -281,8 +291,12 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					if (node.job && runner.reattach) {
 						await engine.reattach(board, id);
 						const resumed = hooks.board(plan.boardId);
-						if (resumed && nodeById(resumed, id)?.job) throw new Error("The previous job could not be verified. Retry follows the same job.");
-						continue;
+						const next = resumed && nodeById(resumed, id);
+						if (next?.job) throw new Error("The previous job could not be verified. Retry follows the same job.");
+						if (!next?.output || next.output === node.output) throw new Error(NO_RECOVERY);
+						finished.add(id);
+						report.done.push(id);
+						return;
 					}
 					const inputs = readyInputs(board, node);
 					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd }, chain.ac.signal);
@@ -392,19 +406,20 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 							onJob: (next: NodeJob) => setJob(projectId, board.id, node.id, { ...next, sig: job.sig, ...(job.sourceClip && { sourceClip: job.sourceClip }) }),
 						} as StepCtl);
 						if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-						setJob(projectId, board.id, node.id, undefined);
 						if (!out) {
-							setRun(projectId, node.id, null);
+							setJob(projectId, board.id, node.id, undefined);
+							setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: NO_RECOVERY });
 							return null;
 						}
 						const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig: job.sig, madeAt: out.madeAt || Date.now(), ...(job.sourceClip && { sourceClip: job.sourceClip }) };
 						if (isActive(projectId)) hooks.setOutput(board.id, node.id, output);
+						setJob(projectId, board.id, node.id, undefined);
 						setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1 });
 						return output;
 					} catch (e) {
 						if (ac.signal.aborted || isAbort(e)) {
-							setJob(projectId, board.id, node.id, undefined);
-							setRun(projectId, node.id, { status: "cancelled", stage: undefined, progress: undefined });
+							if (job.api !== "cloud") setJob(projectId, board.id, node.id, undefined);
+							setRun(projectId, node.id, { status: "cancelled", stage: job.api === "cloud" ? STOP_WAITING : undefined, progress: undefined });
 						} else {
 							// A pickup error can be transient. Keep the service id so the next resume can retry instead of paying again.
 							setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });

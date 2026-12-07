@@ -52,7 +52,7 @@ export const studioApi = {
 	startVoiceover: (body: { source?: Segment; voiceId?: string; voiceName?: string; text: string; language?: string; model?: string; maxUsd?: number }) =>
 		post<JobState>("jobs/voiceover", body),
 	/** `fresh`: a new take even when this lipsync was made before (else the earlier result comes back free). */
-	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; takeId?: string; maxUsd?: number; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
+	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; takeId?: string; maxUsd?: number; recoverOnly?: boolean; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
 		post<JobState>("jobs/lipsync", body),
 	/**
 	 * «＋ Add voice»: 10–30 s of someone's speech (an uploaded file, or `length` seconds of it from `start`) becomes one of

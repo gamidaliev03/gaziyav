@@ -28,6 +28,13 @@ function verifyAccount(key: string, expected: string | undefined): void {
 	}
 }
 
+/** An accepted prediction the provider has confirmed cannot produce a result. */
+export class WaveSpeedTerminalError extends StudioError {
+	constructor(text: string) {
+		super(text, { plain: true });
+	}
+}
+
 class WaveSpeedError extends StudioError {
 	constructor(text: string, readonly status: number, readonly retryAfter: number | null = null, readonly rejected = false) {
 		super(text, { plain: true });
@@ -316,6 +323,7 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	let predicted = attempt?.prediction;
 	let pending = submitting.get(file);
 	if (!predicted && !pending && !attempt) {
+		if (options.resumeOnly) throw message("The previous WaveSpeed job could not be matched. Nothing new was submitted.");
 		verifyAccount(key, options.expectedAccount);
 		if (claimAttempt(file)) {
 			pending = submit(model, input, key, file);
@@ -341,14 +349,14 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 			const status = predicted.status?.toLowerCase() ?? "";
 			if (status === "completed") {
 				const urls = urlsOf(predicted.outputs);
-				if (!urls.length) throw message(`WaveSpeed prediction ${job} completed without a downloadable file.`);
+				if (!urls.length) throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job} completed without a downloadable file.`);
 				rememberPrediction(file, predicted);
 				options.onProgress?.(1);
 				return { urls, job };
 			}
 			if (done.has(status)) {
 				rememberPrediction(file, predicted);
-				throw message(`WaveSpeed prediction ${job}: ${status}.${predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
+				throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job}: ${status}.${predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
 			}
 			const remaining = deadline - Date.now();
 			if (remaining <= delay) throw message(`WaveSpeed prediction ${job} may still be running. Retry to continue waiting for the same prediction.`);

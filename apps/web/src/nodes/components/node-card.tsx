@@ -167,7 +167,7 @@ function RunLine({ nodeId }: { nodeId: string }) {
 		);
 	}
 	const pct = run.progress !== undefined ? Math.round(run.progress * 100) : null;
-	const words = run.status === "waiting" ? t("Waiting its turn") : run.status === "cancelled" ? t("Stopped") : `${t(run.stage ?? "Working")}${pct !== null ? ` · ${pct}%` : ""}`;
+	const words = run.status === "waiting" ? t("Waiting its turn") : run.status === "cancelled" ? t(run.stage ?? "Stopped") : `${t(run.stage ?? "Working")}${pct !== null ? ` · ${pct}%` : ""}`;
 	return (
 		<p className="text-muted-foreground truncate text-[11px] tabular-nums" data-node-stage={run.status}>
 			{words}
@@ -179,7 +179,8 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 	const t = useT();
 	const run = useNodesStore((s) => s.runs[node.id]);
 	const busy = run?.status === "running" || run?.status === "waiting";
-	const price = useChainPrice(board, node.id, !busy);
+	const canRetry = !!node.job?.id;
+	const price = useChainPrice(board, node.id, !busy && !canRetry);
 	const fresh = freshness(board, node.id);
 	// every hook before the busy branch (React error #300: «Создать» made the card render one hook fewer while it ran)
 	const held = useBoardRun((s) => s.preview?.held[node.id]);
@@ -198,13 +199,17 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 			</button>
 		);
 	}
-	const blocking = price?.blocking;
+	const blocking = canRetry ? undefined : price?.blocking;
 	// the card's own need is said once, on its state line; here only a reason that lies elsewhere (a card before it)
 	const saidAbove = !!blocking && (blocking === held || blocking === BLOCK_TEXT.pick || blocking === BLOCK_TEXT.input);
 	const press = async () => {
 		const engine = nodeEngine();
 		const current = shownBoard(useNodesStore.getState());
 		if (!current) return;
+		if (nodeById(current, node.id)?.job?.id) {
+			await engine.reattach(current, node.id);
+			return;
+		}
 		const plan = engine.plan(current, node.id, "node");
 		if (plan.blocked.length) {
 			toast.error(t(BLOCK_TEXT[plan.blocked[0].reason]));
@@ -220,11 +225,12 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 				disabled={!!blocking}
 				onClick={() => void press()}
 				className={cn(FIELD, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-8 rounded-md px-3 text-xs font-medium transition-colors")}
-				data-node-make
-				data-node-price={price?.usd ?? ""}
-				data-node-steps={price?.steps ?? ""}
+				data-node-make={!canRetry ? "" : undefined}
+				data-node-retry={canRetry ? "" : undefined}
+				data-node-price={canRetry ? "" : price?.usd ?? ""}
+				data-node-steps={canRetry ? "" : price?.steps ?? ""}
 			>
-				{makeLabel(t, price, fresh)}
+				{canRetry ? t("Retry") : makeLabel(t, price, fresh)}
 			</button>
 			{blocking && !saidAbove && (
 				<p className="text-muted-foreground text-[11px] leading-snug" data-node-blocked>

@@ -72,6 +72,8 @@ export interface RunOptions {
 	separateAttempt?: boolean;
 	/** An accepted Modal job to follow with GET only, including after a restart. */
 	resumeJobId?: string;
+	/** Follow an existing WaveSpeed attempt. Never reserve or submit a new prediction. */
+	resumeOnly?: boolean;
 	/** An approved upper bound for a new Modal submission, in USD. */
 	approvedMaxUsd?: number;
 }

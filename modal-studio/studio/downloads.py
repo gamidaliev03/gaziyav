@@ -116,7 +116,8 @@ def ensure_weight(weight_id: str, progress: Progress = None, label: str = "") ->
 
 
 def materialize(
-    model: Dict[str, Any], progress: Progress = None, params: Optional[Dict[str, Any]] = None
+    model: Dict[str, Any], progress: Progress = None, params: Optional[Dict[str, Any]] = None,
+    *, local_only: bool = False,
 ) -> Dict[str, str]:
     """Download the selected mode's weights and map roles to absolute paths."""
     ids = registry.required_weights(model, params)
@@ -128,7 +129,12 @@ def materialize(
         def scoped(stage: str, fraction: float, _base=base, _total=total) -> None:
             _emit(progress, stage, _base + fraction / _total)
 
-        paths = ensure_weight(weight_id, scoped, label=weight_id)
+        if local_only:
+            if not is_present(weight_id):
+                raise RuntimeError("Model weights are not ready; retry to prepare them before GPU rental.")
+            paths = weight_paths(weight_id)
+        else:
+            paths = ensure_weight(weight_id, scoped, label=weight_id)
         resolved[weight_id] = [str(p) for p in paths]
 
     files: Dict[str, str] = {}

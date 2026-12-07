@@ -1,6 +1,7 @@
 // Modal lipsync: upload the prepared video and speech, then send their handles as direct `{video, audio}` inputs.
-import { provider } from "@/ai/provider";
+import { type Answer, provider } from "@/ai/provider";
 import { quoteModalReservation } from "@/modal/provider";
+import { acceptedModalLipsync, type AcceptedModalLipsync } from "@/modal/lipsync-recovery";
 import { modalBaseId, modalRawModel } from "@/modal/models";
 import { StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
@@ -36,10 +37,28 @@ export async function falLipsync(
 		options?: LipOptions;
 		/** Planned seconds used only when Modal does not return actual `usd`. */
 		billSeconds?: number;
+		/** A snapshot taken before planning the pieces, so an expired local cache row cannot trigger a purchase. */
+		accepted?: AcceptedModalLipsync;
+		recoverOnly?: boolean;
 	} & RunOptions,
 ): Promise<{ cost: number; model: FalModel }> {
 	const model = lipsyncModel(o.model);
 	const api = provider(model.api);
+	const save = async (result: Answer, billed: number) => {
+		const cost = result.usd ?? price(model, billed);
+		api.spend("lipsync", cost, result.job);
+		await api.save(result.video?.url, o.out, o.signal);
+		return { cost, model };
+	};
+	const accepted = model.api === "modal" ? o.accepted ?? acceptedModalLipsync(o.resumeKey) : undefined;
+	if (accepted) {
+		o.onStatus?.("Recovering the accepted Modal lipsync");
+		const result = await api.run(model.id, {}, "video", {
+			...o, resumeJobId: accepted.id, expectedAccount: accepted.account, separateAttempt: true, approvedMaxUsd: undefined,
+		});
+		return save(result, o.billSeconds ?? 1);
+	}
+	if (o.recoverOnly) throw new StudioError("No accepted lipsync could be recovered. Check the price before starting the remaining work.");
 	const raw = model.api === "modal" ? modalRawModel(modalBaseId(model.id)) : undefined;
 	if (model.api === "modal" && !raw) throw new StudioError(`Modal has no lipsync model for ${model.id}.`);
 	const supported = new Set(raw?.params ?? []);
@@ -75,9 +94,6 @@ export async function falLipsync(
 	const r = await api.run(model.id, input, "video", {
 		...o, approvedMaxUsd, expectedAccount, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)),
 	});
-	const cost = r.usd ?? price(model, billed);
 	// The job's id comes with the answer: a result handed back again (a retry, a joined call) is the same generation.
-	api.spend("lipsync", cost, r.job);
-	await api.save(r.video?.url, o.out, o.signal);
-	return { cost, model };
+	return save(r, billed);
 }

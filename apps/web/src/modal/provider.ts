@@ -42,7 +42,7 @@ const localFiles = new Map<string, string>();
 const uploadCache = new Map<string, string>();
 const results = new Map<string, Asset>();
 
-type PaidJob = { id: string; at: number; answer?: Answer; saved?: string[]; following?: boolean };
+type PaidJob = { id: string; at: number; scope?: string; answer?: Answer; saved?: string[]; following?: boolean };
 const paidJobs = paidMap<PaidJob>("modal");
 
 /**
@@ -370,6 +370,9 @@ export async function quoteModalReservation(endpoint: string, output: Output, in
 	const { model_id, params } = makeRequest(endpoint, input, output);
 	// Modal needs the text length and voice mode to price speech. The actual words and reference stay on this Mac.
 	if (typeof params.tts_text === "string") params.tts_text = ".".repeat(Array.from(params.tts_text).length);
+	delete params.prompt;
+	delete params.negative;
+	delete params.seed;
 	delete params.tts_ref_text;
 	delete params.tts_instruct;
 	const query = seconds == null ? "" : `?input_seconds=${encodeURIComponent(seconds)}`;
@@ -388,8 +391,8 @@ export async function quoteModalReservation(endpoint: string, output: Output, in
 function answerFor(jobId: string, job: ModalJob, output: Output, connection: ModalConnection): Answer {
 	const outputs = (job.outputs ?? []).filter((item) => !!item.rel);
 	if (!outputs.length) throw new StudioError("Modal finished without a file.");
-	const scope = job.result_retention_policy === 1 ? modalResultScope(connection.baseUrl) : undefined;
-	if (scope) void stageResult(connection, jobId, outputs).catch(() => { /* saving retries the same transfer */ });
+	const scope = modalResultScope(connection.baseUrl);
+	if (job.result_retention_policy === 1) void stageResult(connection, jobId, outputs).catch(() => { /* saving retries the same transfer */ });
 	const urls = outputs.map((asset, index) => {
 		const url = modalResultUrl(jobId, index, scope);
 		results.set(url, asset);
@@ -526,22 +529,50 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 	throwIfAborted(o.signal);
 	const inputIdentity = contentKey(endpoint, input);
 	const baseKey = o.resumeKey ?? inputIdentity;
-	const c = await ensureModalConnection();
+	const c = await ensureModalConnection({ deployIfMissing: !o.resumeJobId });
 	throwIfAborted(o.signal);
 	if (o.expectedAccount && modalAccountMark(c) !== o.expectedAccount) {
 		throw new StudioError("The Modal workspace changed. Check the price before submitting.");
 	}
 	const identity = `${modalAccountMark(c)}:${o.separateAttempt ? baseKey : inputIdentity}`;
-	const cached = paidJobs.get(baseKey);
-	const held: PaidJob | undefined = o.resumeJobId && cached?.id !== o.resumeJobId ? { id: o.resumeJobId, at: Date.now() } : cached;
-	if (held?.answer) {
+	const scope = modalResultScope(c.baseUrl);
+	const storageKey = `${scope}:${baseKey}`;
+	const scoped = paidJobs.get(storageKey);
+	const legacy = scoped ? undefined : paidJobs.get(baseKey);
+	const cached = scoped ?? legacy;
+	const reconnect = () => new StudioError("Reconnect the Modal workspace that accepted this generation to recover its result.");
+	// An unsaved paid attempt on another workspace remains recoverable there.
+	if (!cached && [...paidJobs].some(([key, row]) => row.scope && key === `${row.scope}:${baseKey}`)) throw reconnect();
+	let verified: ModalJob | undefined;
+	if (cached) {
+		const owner = cached.scope ?? parseModalResult(answerUrls(cached.answer)[0])?.scope;
+		if (owner && owner !== scope) throw reconnect();
+		if (!owner) {
+			// Older editors wrote the job ID without its workspace. A read-only lookup establishes
+			// ownership before a retry may use, overwrite or cancel that job.
+			try {
+				verified = await request<ModalJob>(c, `/api/jobs/${encodeURIComponent(cached.id)}`, { signal: o.signal });
+			} catch (error) {
+				if (error instanceof ModalHttpError && error.status === 404) throw reconnect();
+				throw error;
+			}
+			if (verified.id !== cached.id) throw reconnect();
+		}
+	}
+	if (legacy) {
+		paidJobs.set(storageKey, { ...legacy, scope, ...(verified ? { answer: undefined } : {}) });
+		paidJobs.delete(baseKey);
+	}
+	const held: PaidJob | undefined = o.resumeJobId && cached?.id !== o.resumeJobId
+		? { id: o.resumeJobId, at: Date.now(), scope } : cached;
+	if (held?.answer && !verified) {
 		o.onProgress?.(1);
 		// The result was paid for already: its job id comes with it, so the ledger counts this generation once.
 		return { ...held.answer, job: held.id };
 	}
 	const known = submissions.get(identity);
-	const joinable = !!known && !known.state && Date.now() - known.at < SUBMISSION_TTL;
-	const at = paidJobs.get(baseKey)?.at ?? held?.at ?? Date.now();
+	const joinable = !!known && !known.state && (!held || known.job?.id === held.id) && Date.now() - known.at < SUBMISSION_TTL;
+	const at = paidJobs.get(storageKey)?.at ?? held?.at ?? Date.now();
 	let sub: Submission | undefined;
 	let job: ModalJob;
 	let abandoned = false;
@@ -551,7 +582,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			sub = joinable ? known! : { connection: c, posted: Promise.resolve({ id: held.id }), job: { id: held.id }, watchers: 0, at: Date.now() };
 			if (!joinable) submissions.set(identity, sub);
 			sub.watchers++;
-			job = { id: held.id };
+			job = verified?.id === held.id ? verified : { id: held.id };
 		} else if (joinable) {
 			// The identical request is being sent right now (a double click, a second window, React's double mount):
 			// wait for its job id and follow that job. One paid generation, two progress reporters.
@@ -566,7 +597,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			void sub.posted.then(
 				(j) => {
 					sub!.job = j;
-					if (!paidJobs.get(baseKey)) paidJobs.set(baseKey, { id: j.id, at: Date.now(), following: true });
+					if (!paidJobs.get(storageKey)) paidJobs.set(storageKey, { id: j.id, scope, at: Date.now(), following: true });
 					// Nobody follows this job any more (its only caller stopped): the remote run is stopped too.
 					if (sub!.watchers <= 0) cancelSubmission(sub!, j.id, c);
 				},
@@ -577,7 +608,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			);
 			job = await withAbort(sub.posted, o.signal);
 		}
-		paidJobs.set(baseKey, { id: job.id, at, following: true });
+		paidJobs.set(storageKey, { id: job.id, scope, at, following: true });
 		o.onSubmitted?.({
 			endpoint,
 			requestId: job.id,
@@ -605,7 +636,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 				// A confirmed stop (or a lost record) starts from scratch on retry; a cancel that was not confirmed keeps
 				// the id: the remote job may still be running, and a retry has to follow it, not buy a second one.
 				if (isFinalState(state)) {
-					paidJobs.delete(baseKey);
+					paidJobs.delete(storageKey);
 					closeSubmission(identity, sub!, "canceled");
 				}
 				if (!isFinalState(state)) throw new StudioError("Modal did not confirm the stop after the time limit. Retry follows the same job.");
@@ -614,13 +645,13 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			if (job.status === "done" && (job.finished_at || !("finished_at" in job))) { closeSubmission(identity, sub!, "done"); break; }
 			if (job.status === "done") o.onStatus?.("Finalizing the job and its actual cost");
 			if (job.status === "error" || job.status === "failed") {
-				paidJobs.delete(baseKey);
+				paidJobs.delete(storageKey);
 				closeSubmission(identity, sub!, "error");
 				throw new StudioError(job.error || "Modal did not finish this generation.");
 			}
 			if (job.status === "canceled" || job.status === "cancelled") {
 				// Stopped (here or on another surface): a retry must be a new run, not a dead end on a canceled id.
-				paidJobs.delete(baseKey);
+				paidJobs.delete(storageKey);
 				closeSubmission(identity, sub!, "canceled");
 				throw new CancelledError();
 			}
@@ -635,7 +666,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 				if (error instanceof ModalHttpError && error.status === 404) {
 					// The backend no longer knows this job (a deploy or a store/volume reset swept its record). The id can
 					// never be followed to a result: forget it so Retry starts ONE fresh run instead of a 404 loop for ever.
-					paidJobs.delete(baseKey);
+					paidJobs.delete(storageKey);
 					closeSubmission(identity, sub!, "error");
 					throw new StudioError("Modal no longer knows this job (its record was lost). Press Retry to start it again.", { key: "modal.job_gone" });
 				}
@@ -646,12 +677,12 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 		}
 		if (!(job.outputs ?? []).some((item) => !!item.rel)) {
 			// A job that ended without a file cannot be followed to a result: its row must not block a retry.
-			paidJobs.delete(baseKey);
+			paidJobs.delete(storageKey);
 			closeSubmission(identity, sub!, "error");
 			throw new StudioError("Modal finished without a file. Run it again.");
 		}
 		const answer = answerFor(job.id, job, output, c);
-		paidJobs.set(baseKey, { id: job.id, at, answer, saved: held?.saved ?? [], following: false });
+		paidJobs.set(storageKey, { id: job.id, scope, at, answer, saved: held?.saved ?? [], following: false });
 		o.onProgress?.(1);
 		return answer;
 	} catch (error) {
@@ -668,24 +699,24 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 				// The job finished in the same moment as the cancel: return its paid result rather than throw it away.
 				try {
 					const answer = answerFor(knownId, state, output, c);
-					paidJobs.set(baseKey, { id: knownId, at, answer, saved: held?.saved ?? [], following: false });
+					paidJobs.set(storageKey, { id: knownId, scope, at, answer, saved: held?.saved ?? [], following: false });
 					o.onProgress?.(1);
 					return answer;
 				} catch {
-					paidJobs.delete(baseKey);
+					paidJobs.delete(storageKey);
 					throw new CancelledError();
 				}
 			}
 			// A confirmed stop (or a job that is gone) starts from scratch on retry; a cancel that was not confirmed keeps
 			// the id: the remote job may still be running, and a retry has to follow it, not buy a second one.
 			if (!isFinalState(state)) throw new StudioError("Modal did not confirm cancellation. Retry follows the same job.");
-			paidJobs.delete(baseKey);
+			paidJobs.delete(storageKey);
 			closeSubmission(identity, sub!, "canceled");
 			throw new CancelledError();
 		}
 		throw error;
 	} finally {
-		const current = paidJobs.get(baseKey);
+		const current = paidJobs.get(storageKey);
 		if (current) {
 			current.following = false;
 			paidJobs.save();
@@ -748,7 +779,7 @@ function noteSavedResult(url: string) {
 	}
 }
 
-export async function fetchModalResult(url: unknown, dest: string, signal?: AbortSignal): Promise<string> {
+export async function fetchModalResult(url: unknown, dest: string, signal?: AbortSignal, acceptedConnection?: ModalConnection): Promise<string> {
 	throwIfAborted(signal);
 	const ref = parseModalResult(url);
 	if (!ref) throw new StudioError("Modal finished without a file.");
@@ -757,14 +788,15 @@ export async function fetchModalResult(url: unknown, dest: string, signal?: Abor
 	const local = scope ? readStagedOutput(scope, id, index) ?? (transfer ? await withAbort(transfer, signal) : undefined) : undefined;
 	if (scope && local) {
 		await copyStagedModalOutput({ scope, id, index, record: local, dest, signal });
-		if (hasModalConnection()) void ensureModalConnection().then((c) => {
+		if (acceptedConnection && scope === modalResultScope(acceptedConnection.baseUrl)) acknowledgeResult(acceptedConnection, id);
+		else if (hasModalConnection()) void ensureModalConnection({ deployIfMissing: false }).then((c) => {
 			if (scope === modalResultScope(c.baseUrl)) acknowledgeResult(c, id);
 		}).catch(() => {});
 		noteSavedResult(url as string);
 		return dest;
 	}
 
-	const c = await ensureModalConnection();
+	const c = acceptedConnection ?? await ensureModalConnection({ deployIfMissing: false });
 	const currentScope = modalResultScope(c.baseUrl);
 	if (scope && scope !== currentScope) throw new StudioError("Reconnect the Modal workspace that produced this result to download it.");
 	let asset = results.get(url as string);

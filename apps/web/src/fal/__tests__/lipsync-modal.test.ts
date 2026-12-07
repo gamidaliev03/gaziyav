@@ -20,6 +20,8 @@ const state = {
 	usd: undefined as number | undefined,
 	run: undefined as { model: string; inputs: Record<string, unknown> } | undefined,
 	uploads: 0,
+	requests: [] as string[],
+	missingAccepted: false,
 	spend: undefined as { task: string; usd: number } | undefined,
 };
 
@@ -28,6 +30,11 @@ spyOn(media, "probe").mockImplementation(async (file: string) => ({ format: "mov
 spyOn(media, "lastFrame").mockImplementation(async (_source, destination) => { fs.writeFileSync(destination, "last-frame"); });
 const { falLipsync } = await import("../lipsync");
 const { modalProvider } = await import("@/modal/provider");
+const { acceptedModalLipsync } = await import("@/modal/lipsync-recovery");
+const { modalResultScope } = await import("@/modal/results");
+const { paidMap } = await import("@/ai/paid-jobs");
+const paid = paidMap<{ id: string; at: number; scope?: string }>("modal");
+const scope = modalResultScope("https://modal.test");
 const latent = falModel(MODAL_TBDUB)!;
 let fetchMock: ReturnType<typeof spyOn>;
 let spendMock: ReturnType<typeof spyOn>;
@@ -36,11 +43,15 @@ beforeEach(() => {
 	state.usd = undefined;
 	state.run = undefined;
 	state.uploads = 0;
+	state.requests = [];
+	state.missingAccepted = false;
 	state.spend = undefined;
 	spendMock = spyOn(modalProvider, "spend").mockImplementation((task, usd) => { state.spend = { task, usd }; });
 	fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
 		const method = init?.method ?? "GET";
+		state.requests.push(`${method} ${url.pathname}`);
+		if (url.pathname === "/api/quote") return Response.json({ detail: "Price service unavailable" }, { status: 503 });
 		if (url.pathname === "/api/upload" && method === "POST") {
 			state.uploads++;
 			const form = init?.body as FormData;
@@ -54,6 +65,10 @@ beforeEach(() => {
 			return Response.json({ id: "lipsync-job", status: "queued" });
 		}
 		if (url.pathname === "/api/jobs/lipsync-job") return Response.json({ id: "lipsync-job", status: "done", outputs: [{ rel: "out/lipsync.mp4", kind: "video" }], ...(state.usd !== undefined ? { cost_usd: state.usd } : {}) });
+		if (url.pathname === "/api/jobs/accepted-resume" && !state.missingAccepted) return Response.json({
+			id: "accepted-resume", status: "done", outputs: [{ rel: "out/resumed.mp4", kind: "video" }], cost_usd: 0.036,
+		});
+		if (url.pathname === "/api/files/out/resumed.mp4") return new Response(new Uint8Array([1, 2, 3]));
 		if (url.pathname === "/api/files/out/lipsync.mp4") return new Response(new Uint8Array([1, 2, 3]));
 		return Response.json({ detail: `${method} ${url.pathname}` }, { status: 404 });
 	}) as unknown as typeof fetch);
@@ -98,5 +113,49 @@ describe("Modal lipsync execution", () => {
 		expect(state.uploads).toBe(0);
 		expect(state.run).toBeUndefined();
 		expect(state.spend).toBeUndefined();
+	});
+
+	test("a scoped accepted take is downloaded while quote and uploads are unavailable", async () => {
+		const key = "existing-scoped-take";
+		paid.set(`${scope}:${key}`, { id: "accepted-resume", scope, at: Date.now() });
+		const out = path.join(directory, "recovered.mp4");
+		const result = await falLipsync({ video: "unavailable.mp4", audio: "unavailable.wav", out, model: MODAL_TBDUB, resumeKey: key, approvedMaxUsd: 0 });
+		expect(result.cost).toBe(0.036);
+		expect(fs.readFileSync(out)).toEqual(Buffer.from([1, 2, 3]));
+		expect(state.requests).toContain("GET /api/jobs/accepted-resume");
+		expect(state.requests.every((request) => request.startsWith("GET "))).toBe(true);
+	});
+
+	test("a legacy accepted ID is verified with GET instead of asking for a new quote", async () => {
+		const key = "existing-legacy-take";
+		paid.set(key, { id: "accepted-resume", at: Date.now() });
+		const result = await falLipsync({ video: "gone.mp4", audio: "gone.wav", out: path.join(directory, "legacy.mp4"), model: MODAL_TBDUB, resumeKey: key, recoverOnly: true });
+		expect(result.cost).toBe(0.036);
+		expect(state.requests).toContain("GET /api/jobs/accepted-resume");
+		expect(state.requests.every((request) => request.startsWith("GET "))).toBe(true);
+	});
+
+	test("a disappeared durable record still supplies only the explicit accepted job ID", async () => {
+		const key = "record-removed-before-reattaching";
+		paid.set(`${scope}:${key}`, { id: "accepted-resume", scope, at: Date.now() });
+		const accepted = acceptedModalLipsync(key)!;
+		expect(accepted?.id).toBe("accepted-resume");
+		paid.delete(`${scope}:${key}`);
+		state.missingAccepted = true;
+		await expect(falLipsync({ video: sourceVideo, audio: sourceAudio, out: path.join(directory, "gone.mp4"), model: MODAL_TBDUB, resumeKey: key, accepted, approvedMaxUsd: 0.4, recoverOnly: true })).rejects.toThrow();
+		expect(state.requests).toEqual(["GET /api/jobs/accepted-resume"]);
+	});
+
+	test("an unknown recovery and a legacy row from another workspace make no network request", async () => {
+		const base = { video: sourceVideo, audio: sourceAudio, out: path.join(directory, "unknown.mp4"), model: MODAL_TBDUB, recoverOnly: true };
+		await expect(falLipsync({ ...base, resumeKey: "unknown-id" })).rejects.toThrow("No accepted lipsync");
+		paid.set("foreign-id", { id: "accepted-resume", scope: "other-scope", at: Date.now() });
+		await expect(falLipsync({ ...base, resumeKey: "foreign-id" })).rejects.toThrow("Reconnect the Modal workspace");
+		expect(state.requests).toEqual([]);
+	});
+
+	test("a new approval still refuses to upload when its quote is unavailable", async () => {
+		await expect(falLipsync({ video: sourceVideo, audio: sourceAudio, out: path.join(directory, "new.mp4"), model: MODAL_TBDUB, resumeKey: "new-take", approvedMaxUsd: 0.4 })).rejects.toThrow();
+		expect(state.requests).toEqual(["POST /api/quote"]);
 	});
 });
