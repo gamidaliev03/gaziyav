@@ -33,7 +33,7 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 | What you need | What happened in a matched test |
 | --- | --- |
 | Spend less on a five-second MiniMax H3 video at 480p | With weights already downloaded, Modal delivered the file in 159 s and the job meter recorded $0.0463. WaveSpeed charged $0.10 and delivered its file in 41 s. |
-| Get a short voice-over quickly | For a 48-character English line read by Ryan in Qwen3 TTS, WaveSpeed charged $0.005 and delivered an MP3 in 15 s. In a 1.0.97 test, Modal recorded $0.0092 for the same line. Delivery, saving and full WAV validation took 81 s from submission. This run preceded the change that moved storage cleanup after the response. |
+| Get a short voice-over quickly | For the same 48-character English line read by Ryan, WaveSpeed charged $0.005 and delivered an MP3 in 15 s. With the weights already available, Gaziyav’s updated 1.0.97 Modal service recorded $0.0083 and delivered a fully validated WAV in 51 s. The generated performances were different. Both spoke the nine words of the input. |
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
 
