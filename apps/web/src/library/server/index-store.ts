@@ -266,7 +266,8 @@ function bundled(out: Entry[]) {
  * wave where it was made at build time (scripts/extra-audio-peaks.ts; a row without one gets it from library/server/peaks.ts
  * the first time its file is on this Mac). */
 type ExtraRow = { id: string; k: LibraryKind; c: string; n: string; d: number; t: string[]; f?: string; p?: string };
-const EXTRA_HOST = () => (process.env.STUDIO_EXTRA_AUDIO_URL || "https://assets.openfilm.dev/library").replace(/\/+$/, "");
+// The 20 bundled sound files are also available from this immutable release of the publisher's CC0 library.
+const BUNDLED_EXTRA_SOURCE = "https://raw.githubusercontent.com/openfilm/openfilm/051168605ae1b41e27a024d1cce68f10bbfa5ce0/packages/openfilm/library";
 const plain = (kind: string, name: string) => `${kind}|${name.toLowerCase().replace(/[^a-z0-9а-яё]+/g, "")}`;
 
 /** The extra rows into the existing categories, after Gaziyav's own; one with the name of an item already there is left out. */
@@ -279,11 +280,13 @@ function extra(out: Entry[]) {
 		have.add(key);
 		const id = `xa-${shortHash(r.id)}`;
 		const part = r.k === "music" ? "Music" : "Sound Effects";
-		const local = r.f ? path.resolve(pub, r.f) : null;
+		const candidate = r.f ? path.resolve(pub, r.f) : null;
+		const local = candidate?.startsWith(pub + path.sep) && fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() ? candidate : null;
 		const file = `extra/${path.basename(r.id)}`;
-		const row: RemoteRow = { file, url: `${EXTRA_HOST()}/${r.id.split("/").map(encodeURIComponent).join("/")}` };
+		const host = (process.env.STUDIO_EXTRA_AUDIO_URL || (r.f ? BUNDLED_EXTRA_SOURCE : "https://assets.openfilm.dev/library")).replace(/\/+$/, "");
+		const row: RemoteRow = { file, url: `${host}/${r.id.split("/").map(encodeURIComponent).join("/")}` };
 		out.push({
-			file: local && local.startsWith(pub + path.sep) ? local : cachedFile(part, row),
+			file: local ?? cachedFile(part, row),
 			...(local ? {} : { remote: { part, row } }),
 			item: { id, kind: r.k, name: r.n, cat: r.c, tags: r.t ?? [], dur: r.d || 0, src: "kadr", license: "CC0 1.0", ...(r.p ? { peaks: r.p } : {}) },
 		});

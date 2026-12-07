@@ -60,6 +60,30 @@ describe("media library from the network", () => {
 		expect(Object.values(hits).reduce((a, b) => a + b, 0)).toBe(0);
 	});
 
+	test("a missing bundled extra is offered from its publisher and a present one stays local", async () => {
+		const { getLibraryIndex, libraryRemote, resetLibraryIndex, resolveLibraryFile } = await import("@/library/server/index-store");
+		const cwd = process.cwd();
+		const dir = path.join(tmp, "extra-fixture");
+		const folder = path.join(dir, "public", "sfx-extra");
+		fs.mkdirSync(folder, { recursive: true });
+		const file = path.join(folder, "whoosh.m4a");
+		try {
+			process.chdir(dir);
+			resetLibraryIndex();
+			const item = getLibraryIndex().items.find((row) => row.id.startsWith("xa-") && row.name === "Whoosh");
+			expect(item?.remote).toBe(true);
+			if (!item) throw new Error("Whoosh missing from the library");
+			expect(libraryRemote(item.id)?.row.url).toBe("https://raw.githubusercontent.com/openfilm/openfilm/051168605ae1b41e27a024d1cce68f10bbfa5ce0/packages/openfilm/library/sounds/whoosh.m4a");
+			fs.writeFileSync(file, sound);
+			resetLibraryIndex();
+			expect(libraryRemote(item.id)).toBeNull();
+			expect(resolveLibraryFile(item.id)).toBe(fs.realpathSync(file));
+		} finally {
+			process.chdir(cwd);
+			resetLibraryIndex();
+		}
+	});
+
 	test("a clip's address (placed at once with the catalog length) serves the real file once downloaded", async () => {
 		const { libraryFileUrl } = await import("@/library/types");
 		expect(libraryFileUrl("ks-1")).toBe("/api/library/file/ks-1");
