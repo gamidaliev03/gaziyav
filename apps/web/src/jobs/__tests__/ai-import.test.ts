@@ -70,6 +70,43 @@ describe("a finished generation that could not be brought into Media", () => {
 		start.mockRestore();
 	});
 
+	test.each([true, false])("temporary result is released after project storage settles (saved=%s)", async (saved) => {
+		const { EditorCore } = await import("@/core");
+		const downloads = await import("@/media/download-file");
+		const processing = await import("@/media/processing");
+		const { storageService } = await import("@/services/storage/service");
+		const ed = EditorCore.getInstance();
+		const job = generation({ id: `temporary-${saved}`, projectId: "origin", files: [{ path: "result.mp4", name: "result.mp4", kind: "video" }] });
+		const temp = new File(["result bytes"], "result.mp4", { type: "video/mp4" });
+		const stored = new File([temp], temp.name, { type: temp.type });
+		const processed = { name: temp.name, file: temp, type: "video" as const };
+		const events: string[] = [];
+		const previous = spyOn(storageService, "loadMediaAsset").mockResolvedValue(null);
+		const get = spyOn(downloads, "downloadMediaFile").mockResolvedValue({ file: temp, release: async () => { events.push("release"); } });
+		const process = spyOn(processing, "processMediaAssets").mockResolvedValue([processed]);
+		const add = spyOn(ed.media, "addMediaAsset").mockImplementation(async ({ useStoredFile, projectId, asset }) => {
+			expect(useStoredFile).toBe(true);
+			expect(projectId).toBe("origin");
+			expect(asset.file).toBe(temp);
+			await Promise.resolve();
+			events.push("save");
+			return saved ? { ...processed, file: stored, id: client.resultMediaId(job.id) } : null;
+		});
+		try {
+			const result = client.resultToMedia(job);
+			if (saved) expect((await result).file).toBe(stored);
+			else await expect(result).rejects.toThrow("Not enough disk space");
+			expect(get).toHaveBeenCalledWith({ url: `/api/cloud/file/${job.id}/0`, name: temp.name, headers: { "X-Studio": "1" } });
+			expect(process).toHaveBeenCalledWith({ files: [temp] });
+			expect(events).toEqual(["save", "release"]);
+		} finally {
+			add.mockRestore();
+			process.mockRestore();
+			get.mockRestore();
+			previous.mockRestore();
+		}
+	});
+
 	test("a quiet one whose import never comes stops being «running»", async () => {
 		store.jobCenter.start({ id: "ai:j5", kind: "other", title: "a cat", resume: { type: "ai", jobId: "j5" }, place: { media: { assetId: "asset-5", name: "a cat", type: "image", origin: "result" } } });
 		source.watchQuietImport({ id: "ai:j5", job: generation({ id: "j5" }), graceMs: 0 });

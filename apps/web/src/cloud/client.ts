@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { EditorCore } from "@/core";
+import { downloadMediaFile, MediaDownloadError } from "@/media/download-file";
 import { processMediaAssets } from "@/media/processing";
 import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
 import type { MediaAsset } from "@/media/types";
@@ -521,19 +522,25 @@ async function importResultBody({ job, index, placeholder, projectId }: { job: P
 	}
 	const f = job.files[index];
 	if (!f) throw new Error("This result has no file.");
-	const res = await fetch(`/api/cloud/file/${job.id}/${index}`, { headers: { "X-Studio": "1" } });
-	if (!res.ok) throw new Error("The result is no longer on this Mac. Generate it again.");
-	const blob = await res.blob();
-	// its own name when the request gave one (Claude's chat names it in the interface's language), else the server's
+	// Use the requested name when the generator supplied one.
 	const own = job.input?.name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 60);
 	const ext = f.name.match(/\.[a-z0-9]+$/i)?.[0] ?? "";
-	const [processed] = await processMediaAssets({ files: [new File([blob], own ? `${own}${index ? ` ${index + 1}` : ""}${ext}` : f.name, { type: blob.type })] });
-	if (!processed) throw new Error("The editor couldn't read this result.");
-	if (!projectId) throw new Error(t("Open the project to add this result."));
-	const asset = await ed.media.addMediaAsset({ projectId, asset: { ...processed, origin: "result", id: assetId } });
-	if (!asset) throw new Error("Not enough disk space.");
-	if (placeholder?.status === "running") jobCenter.finish(placeholder.id, asset.name);
-	return asset;
+	const name = own ? `${own}${index ? ` ${index + 1}` : ""}${ext}` : f.name;
+	const download = await downloadMediaFile({ url: `/api/cloud/file/${job.id}/${index}`, name, headers: { "X-Studio": "1" } }).catch((error: unknown) => {
+		if (error instanceof MediaDownloadError && error.status === 404) throw new Error("The result is no longer on this Mac. Generate it again.");
+		throw error;
+	});
+	try {
+		const [processed] = await processMediaAssets({ files: [download.file] });
+		if (!processed) throw new Error("The editor couldn't read this result.");
+		if (!projectId) throw new Error(t("Open the project to add this result."));
+		const asset = await ed.media.addMediaAsset({ projectId, asset: { ...processed, origin: "result", id: assetId }, useStoredFile: !!download.release });
+		if (!asset) throw new Error("Not enough disk space.");
+		if (placeholder?.status === "running") jobCenter.finish(placeholder.id, asset.name);
+		return asset;
+	} finally {
+		await download.release?.().catch(() => {});
+	}
 }
 
 /**
