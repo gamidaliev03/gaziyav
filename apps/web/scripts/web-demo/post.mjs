@@ -84,6 +84,26 @@ for (const [name, digest] of Object.entries(resources)) {
 }
 fs.copyFileSync(new URL("./sound-library.json", import.meta.url), path.join(editor, "sound-library.json"));
 for (const p of PRUNE_DEEP) fs.rmSync(path.join(editor, p), { recursive: true, force: true });
+const voiceSource = [
+	path.resolve(webDir, "../../desktop/native/voices"),
+	path.resolve(webDir, "../../../GaziyavShell-modal/native/voices"),
+].find((dir) => fs.existsSync(path.join(dir, "voices.json")));
+if (!voiceSource) throw new Error("Could not find the packaged Qwen voice samples");
+const readyDir = path.join(editor, "voice-samples", "ready");
+fs.mkdirSync(readyDir, { recursive: true });
+const voiceSamples = JSON.parse(fs.readFileSync(new URL("./ready-voice-samples.json", import.meta.url), "utf8"));
+for (const [speaker, digest] of Object.entries(voiceSamples)) {
+	if (!/^[a-z_]{2,20}$/.test(speaker)) throw new Error("Invalid packaged voice sample id");
+	const source = path.join(voiceSource, speaker + "-neutral.m4a");
+	if (!fs.lstatSync(source).isFile()) throw new Error("Invalid packaged voice sample: " + speaker);
+	const audio = fs.readFileSync(source);
+	if (audio.subarray(4, 8).toString("ascii") !== "ftyp" || blobHash(audio) !== digest) {
+		throw new Error("Unexpected packaged voice sample: " + speaker);
+	}
+	fs.writeFileSync(path.join(readyDir, speaker + ".m4a"), audio);
+}
+fs.writeFileSync(path.join(readyDir, "..", "NOTICE.txt"),
+	"These synthetic speech examples were generated with Qwen3-TTS CustomVoice (Apache-2.0). https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice\n");
 fs.cpSync(path.join(webDir, "src/demo/static/demo-boot.js"), path.join(editor, "demo-boot.js"));
 const sampleDir = path.join(editor, "sample");
 fs.mkdirSync(sampleDir, { recursive: true });

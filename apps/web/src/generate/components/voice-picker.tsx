@@ -7,6 +7,7 @@
 // The voices are the picked voice model's own (generate/service-voices.ts); where its platform can clone, the list ends
 // with «＋ Add voice» (27.11) — the one way a new voice comes.
 import { Cancel01Icon, PencilEdit02Icon, PlayIcon, StopIcon, VoiceIcon } from "@hugeicons/core-free-icons";
+import { DEMO } from "@/demo/flag";
 import { studioApi } from "@/studio/client/api";
 import { useStudioStore } from "@/studio/client/studio-store";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -59,7 +60,8 @@ export function platformCards(modelId: string): VoiceCard[] {
 	if (!platform) return [];
 	return platform.voices.map((v) => {
 		const speaker = v.id.replace(/^own:/, "");
-		return { id: v.id, name: v.name, hint: v.tone, sample: `/api/voice-sample/${speaker}`, groups: groupsOf(speaker, speaker) };
+		const sample = DEMO ? `./voice-samples/ready/${speaker}.m4a` : `/api/voice-sample/${speaker}`;
+		return { id: v.id, name: v.name, hint: v.tone, sample, groups: groupsOf(speaker, speaker) };
 	});
 }
 

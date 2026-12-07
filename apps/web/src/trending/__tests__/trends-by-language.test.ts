@@ -17,8 +17,17 @@ describe("trends by language", () => {
 		expect(new Set(ru.map((v) => v.id))).toEqual(new Set(TREND_VOICES.map((v) => v.id)));
 	});
 
-	test("every voice has its 2 s sample in Russian and in English", () => {
+	test("every listed voice has bundled Russian and English audio", () => {
 		const pub = path.join(import.meta.dir, "..", "..", "..", "public");
-		for (const v of TREND_VOICES) for (const lang of ["ru", "en"] as const) expect(fs.existsSync(path.join(pub, trendSampleUrl(v.id, lang)))).toBe(true);
+		const hashes = new Set<bigint>();
+		for (const voice of TREND_VOICES) {
+			for (const language of ["ru", "en"] as const) {
+				const bytes = fs.readFileSync(path.join(pub, trendSampleUrl(voice.id, language)));
+				expect(bytes.length).toBeGreaterThan(1000);
+				expect(bytes.subarray(4, 8).toString()).toBe("ftyp");
+				hashes.add(Bun.hash(bytes));
+			}
+		}
+		expect(hashes.size).toBe(2 * TREND_VOICES.length);
 	});
 });

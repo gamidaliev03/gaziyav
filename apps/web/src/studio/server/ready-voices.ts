@@ -7,9 +7,12 @@ import path from "node:path";
 export const READY_STYLES = ["neutral", "energetic", "calm", "serious"] as const;
 export type ReadyStyle = (typeof READY_STYLES)[number];
 
-const dir = () => process.env.STUDIO_BIN_DIR
-	? path.join(process.env.STUDIO_BIN_DIR, "..", "voices")
-	: path.resolve(process.cwd(), "../../../GaziyavShell-modal/native/voices");
+const dirs = () => process.env.STUDIO_BIN_DIR
+	? [path.join(process.env.STUDIO_BIN_DIR, "..", "voices")]
+	: [
+		path.resolve(process.cwd(), "../../desktop/native/voices"),
+		path.resolve(process.cwd(), "../../../GaziyavShell-modal/native/voices"),
+	];
 
 /** The style a free-text request asks for ("excited", "спокойно", "like a news anchor"…), else "neutral". */
 export function styleOf(text: string): ReadyStyle {
@@ -22,12 +25,15 @@ export function styleOf(text: string): ReadyStyle {
 
 /** The recording and its words for a voice and a style (null when this build has no recordings). */
 export function readyVoice(speaker: string, style: string): { ref: string; text: string } | null {
-	try {
-		const meta = JSON.parse(fs.readFileSync(path.join(dir(), "voices.json"), "utf8")) as { text: string; speakers: string[] };
-		if (!meta.speakers.includes(speaker)) return null;
-		const ref = path.join(dir(), `${speaker}-${styleOf(style)}.m4a`);
-		return fs.existsSync(ref) ? { ref, text: meta.text } : null;
-	} catch {
-		return null;
+	for (const directory of dirs()) {
+		try {
+			const meta = JSON.parse(fs.readFileSync(path.join(directory, "voices.json"), "utf8")) as { text: string; speakers: string[] };
+			if (!meta.speakers.includes(speaker)) continue;
+			const ref = path.join(directory, `${speaker}-${styleOf(style)}.m4a`);
+			if (fs.existsSync(ref)) return { ref, text: meta.text };
+		} catch {
+			// This checkout may not provide the recordings at this location.
+		}
 	}
+	return null;
 }

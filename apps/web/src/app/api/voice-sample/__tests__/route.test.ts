@@ -72,3 +72,27 @@ test("bundled VoiceDesign audio serves the byte ranges Chromium requests", async
 	const invalid = await GET(request(id, { headers: { Range: "bytes=" + bytes.length + "-" } }), context(id));
 	expect(invalid.status).toBe(416);
 });
+
+test("the desktop layout finds VoiceDesign audio inside Resources/modal-backend", async () => {
+	const preset = "vd-english-female-adult-warm-calm";
+	const id = "vd:" + preset;
+	const { bundledVoiceDesignSample } = await import("@/studio/server/voice-design-samples");
+	const original = bundledVoiceDesignSample(preset);
+	expect(original).not.toBeNull();
+	const bytes = fs.readFileSync(original!);
+	const resources = path.join(directory, "Resources");
+	const packaged = path.join(resources, "modal-backend", "studio", "voice_samples", preset, "sample.m4a");
+	fs.mkdirSync(path.dirname(packaged), { recursive: true });
+	fs.writeFileSync(packaged, bytes);
+	const previous = process.env.STUDIO_BIN_DIR;
+	process.env.STUDIO_BIN_DIR = path.join(resources, "bin");
+	try {
+		expect(bundledVoiceDesignSample(preset)).toBe(packaged);
+		const result = await GET(request(id, { headers: { Range: "bytes=0-15" } }), context(id));
+		expect(result.status).toBe(206);
+		expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes.subarray(0, 16));
+	} finally {
+		if (previous === undefined) delete process.env.STUDIO_BIN_DIR;
+		else process.env.STUDIO_BIN_DIR = previous;
+	}
+});
