@@ -14,8 +14,8 @@ afterEach(() => {
 
 function disk() {
 	const entries = new Map<string, File | null>();
-	const writes = mock((chunk: Uint8Array) => parts.push(chunk));
-	const parts: Uint8Array[] = [];
+	const parts: Array<Uint8Array<ArrayBuffer>> = [];
+	const writes = mock((chunk: Uint8Array) => { parts.push(new Uint8Array(chunk)); });
 	const directory = {
 		keys: async function* () { yield* entries.keys(); },
 		getFileHandle: async (name: string) => {
@@ -24,7 +24,7 @@ function disk() {
 				getFile: async () => entries.get(name),
 				createWritable: async () => new WritableStream<Uint8Array>({
 					write: writes,
-					close: () => { entries.set(name, new File(parts.map((part) => new Uint8Array(part)), name)); },
+					close: () => { entries.set(name, new File(parts, name)); },
 				}),
 			};
 		},
