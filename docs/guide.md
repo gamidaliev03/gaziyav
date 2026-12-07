@@ -37,6 +37,8 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
 
+To stop an active generation, use **Stop** beside its progress. Gaziyav 1.0.96 follows the job from CPU model preparation to its GPU call. The service can take a few seconds to confirm the stop. Work completed before cancellation can still appear in workspace billing.
+
 ### What one result cost on Modal
 
 Each row is a completed request in Gaziyav 1.0.95. Time to file includes the GPU queue, processing and delivery. For jobs with reference files, timing starts after input upload. The job meter covers compute assigned to the request. Modal bills storage and other workspace charges separately.
