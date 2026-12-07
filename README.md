@@ -29,7 +29,7 @@ Choose your service under **Settings → Services → AI generation**.
 
 ### What did a five-second shot cost?
 
-We generated a sunrise over a lake twice with MiniMax H3 using the same prompt, seed and 480p setting. Both services delivered 124 frames with stereo audio.
+We generated a sunrise over a lake twice with MiniMax H3 using the same prompt, seed and 480p setting. Both delivered 124 frames with stereo audio. The Modal clip was 864 × 480 and the WaveSpeed clip was 832 × 480.
 
 | Service | Cost for this run | Click to local file |
 | --- | ---: | ---: |
