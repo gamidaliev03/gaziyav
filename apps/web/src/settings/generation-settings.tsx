@@ -13,16 +13,19 @@ import { serviceCredential } from "./modal-shared";
 import { servicesCall, useServices } from "./services-store";
 
 type Account = { balance: number | null; error?: string };
+type BalanceQuery = { hint: string };
 type KeyBridge = { invoke: (channel: string, ...args: string[]) => Promise<{ ok: boolean; error?: string }> };
 const bridge = () => (window as unknown as { studioApp?: { gz?: KeyBridge } }).studioApp?.gz;
-const accountInfo = () => servicesCall<Account>("/wavespeed-account");
+const accountInfo = () => servicesCall<Account>("/wavespeed-account", undefined, 12_000);
 const fetchMode = () => servicesCall<GenerationBackendView>("/generation");
 const amount = (n: number) => new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 5 }).format(n);
 
 export function GenerationSettings() {
 	const t = useT();
 	const [view, setView] = useState<GenerationBackendView | null>(null);
-	const [account, setAccount] = useState<Account | null>(null);
+	const [balanceQuery, setBalanceQuery] = useState<BalanceQuery | null>(null);
+	const [balanceResult, setBalanceResult] = useState<{ query: BalanceQuery; account: Account } | null>(null);
+	const account = balanceQuery && balanceResult?.query === balanceQuery ? balanceResult.account : null;
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(true);
 	const [error, setError] = useState("");
@@ -31,16 +34,21 @@ export function GenerationSettings() {
 	const load = async () => {
 		const current = await fetchMode();
 		setView(current);
-		if (!current.waveSpeedKeyHint) {
-			setAccount(null);
-			return;
-		}
-		try {
-			setAccount(await accountInfo());
-		} catch (error) {
-			setAccount({ balance: null, error: error instanceof Error ? error.message : String(error) });
-		}
+		setBalanceQuery(current.waveSpeedKeyHint ? { hint: current.waveSpeedKeyHint } : null);
 	};
+
+	useEffect(() => {
+		if (!balanceQuery) return;
+		let active = true;
+		const publish = (account: Account) => {
+			if (active) setBalanceResult({ query: balanceQuery, account });
+		};
+		void accountInfo().then(publish, (error) => {
+			publish({ balance: null, error: error instanceof Error ? error.message : String(error) });
+		});
+		return () => { active = false; };
+	}, [balanceQuery]);
+
 	const run = async (action: () => Promise<void>, provider = false) => {
 		setProviderError(provider);
 		setBusy(true);
@@ -78,7 +86,7 @@ export function GenerationSettings() {
 			: await mac.invoke("gz:keys:clear", "wavespeed");
 		if (!result.ok) throw new Error(result.error || t("The key couldn't be saved."));
 		setKey("");
-		if (remove) setAccount(null);
+		setBalanceQuery(null);
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const current = await fetchMode();
 			if (remove ? !current.waveSpeedKeyHint : current.waveSpeedKeyHint?.endsWith(candidate.slice(-4))) break;
@@ -109,7 +117,7 @@ export function GenerationSettings() {
 				<div className="flex flex-col gap-2.5 py-2.5" data-wavespeed-connection>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<span className="text-sm">{t("Available credit")}</span>
-						<span className="text-sm font-medium tabular-nums" data-wavespeed-balance>{account?.balance == null ? "—" : amount(account.balance)}</span>
+						<span className="text-sm font-medium tabular-nums" data-wavespeed-balance aria-busy={Boolean(balanceQuery && !account)}>{balanceQuery && !account ? <Spinner className="size-3.5" /> : account?.balance == null ? "—" : amount(account.balance)}</span>
 					</div>
 					<form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (!busy && key.trim()) saveKey(); }}>
 						<Input

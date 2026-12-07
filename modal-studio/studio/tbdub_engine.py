@@ -8,6 +8,7 @@ hooks report model-load and inference timings independently.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib.util
 import os
@@ -16,7 +17,10 @@ import signal
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -26,103 +30,153 @@ TEACHER_STEPS = 30
 STUDENT_STEPS = 2
 REF_CFG_SCALE = 2.0
 AUDIO_CFG_SCALE = 6.0
-FACE_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 _PIPELINE: Dict[str, Any] = {}
 _OFFICIAL_MODULE = None
+_TBDUB_REPO = "TaoLiveAIGC/TBDub"
+_HUBERT_REPO = "facebook/hubert-large-ll60k"
+_FACE_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+_REVISIONS = {
+    _TBDUB_REPO: "b1ac43698859d35bca475301834be9d6133472e2",
+    "KlingTeam/X-Dub": "c84e9612b7c1160f06ea609882e12efd83cacbbe",
+    _HUBERT_REPO: "ff022d095678a2995f3c49bab18a96a9e553f782",
+}
 
 
-def checkpoint_files(mode: str):
-    """Selected DiT and shared HF files. Sizes are decimal-GB planning inputs, not hashes."""
-    if mode not in ("student", "teacher"):
+@dataclass(frozen=True)
+class Checkpoint:
+    repo: str
+    relative: str
+    size: int
+    sha256: str
+
+
+# The upstream TBDub V1.1 manifest and the pinned Hugging Face trees identify the
+# binaries by exact byte count and SHA-256. The JSON hashes are of the raw files.
+_MANIFEST = Checkpoint(_TBDUB_REPO, "config.json", 1855,
+                       "6d4cab684c9173ac024d0e5a26c05d555fc819521ddb43beae83e8c6efdf499e")
+_PROMPT = Checkpoint(_TBDUB_REPO, "null_prompt_emb.pt", 4_195_524,
+                     "57d6955bbb65afb6f013189edc7db55dd4f55a9964d8d5fc2c77524147386cb1")
+_DIT = {
+    "teacher": Checkpoint(_TBDUB_REPO, "tbdub_teacher.safetensors", 12_591_523_040,
+                          "e73483dfde3b960d3d22f85e356c378067ccd3cff81f3b668d92167b8de605d0"),
+    "student": Checkpoint(_TBDUB_REPO, "tbdub_student.safetensors", 12_591_523_048,
+                          "4e86900f9744b3650bfe58451ae89b3afba758233a3edf5947516268c1ea11e6"),
+}
+_SHARED = (
+    Checkpoint("KlingTeam/X-Dub", "Wan2.2_VAE.safetensors", 1_409_401_152,
+               "0e913a2ca571c75fcb63385a8edadcca73454af5842596cb1ad11e4142590996"),
+    Checkpoint(_HUBERT_REPO, "hubert-large-ll60k/config.json", 1600,
+               "52e48f7f44bf7f1be327cc3e82368681acf0cc8c5538d757eae9e6685bfe2b16"),
+    Checkpoint(_HUBERT_REPO, "hubert-large-ll60k/preprocessor_config.json", 212,
+               "a2254a5b58f72cd4de3632f8eee64f3f098b7c1402128d2f419e7d00ae13e335"),
+    Checkpoint(_HUBERT_REPO, "hubert-large-ll60k/pytorch_model.bin", 1_261_920_069,
+               "45a299050945479a68cffe2ab7a63fd08931718ba18f05a42dbb86a5164178e0"),
+)
+_FACE = Checkpoint("", "face_landmarker.task", 3_758_596,
+                   "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff")
+
+
+def checkpoint_files(mode: str) -> tuple[Checkpoint, ...]:
+    if mode not in _DIT:
         raise ValueError("Неизвестный режим TBDub")
-    return (
-        ("TaoLiveAIGC/TBDub", "config.json", "config.json", 0.000002),
-        ("TaoLiveAIGC/TBDub", "null_prompt_emb.pt", "null_prompt_emb.pt", 0.0042),
-        ("TaoLiveAIGC/TBDub", f"tbdub_{mode}.safetensors", f"tbdub_{mode}.safetensors", 12.6),
-        ("KlingTeam/X-Dub", "Wan2.2_VAE.safetensors", "Wan2.2_VAE.safetensors", 1.41),
-        ("facebook/hubert-large-ll60k", "config.json", "hubert-large-ll60k/config.json", 0.000002),
-        ("facebook/hubert-large-ll60k", "preprocessor_config.json", "hubert-large-ll60k/preprocessor_config.json", 0.000001),
-        ("facebook/hubert-large-ll60k", "pytorch_model.bin", "hubert-large-ll60k/pytorch_model.bin", 1.262),
-    )
+    return (_MANIFEST, _PROMPT, _DIT[mode], *_SHARED)
+
+
+def _fingerprint(target: Path, checkpoint: Checkpoint) -> Optional[str]:
+    try:
+        if target.is_file():
+            stat = target.stat()
+            if stat.st_size == checkpoint.size:
+                return f"{checkpoint.sha256} {stat.st_size} {stat.st_mtime_ns}\n"
+    except OSError:
+        pass
+    return None
 
 
 def missing_checkpoint_gb(mode: str) -> float:
-    files = [(name, size) for _, _, name, size in checkpoint_files(mode)]
-    files.append(("face_landmarker.task", 0.004))
-    missing = 0.0
-    for name, size in files:
-        target = CKPT / name
-        try:
-            if target.is_file() and target.stat().st_size > 0:
-                continue
-        except OSError:
-            pass
-        missing += size
-    return missing
+    # The quote uses sizes only. CPU preparation verifies SHA-256 before GPU
+    # handoff, since a quote must not read all 15 GB every time it opens.
+    missing = sum(c.size for c in (*checkpoint_files(mode), _FACE) if not _fingerprint(CKPT / c.relative, c))
+    return missing / 1_000_000_000
 
 
-def _download(url: str, dest: Path) -> None:
+def _materialize(checkpoint: Checkpoint, fetch: Callable[[Path], Path]) -> None:
+    target = CKPT / checkpoint.relative
+    marker = target.with_name(f".{target.name}.verified")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Lock cooperating processes on this host. Unique staging and atomic rename
+    # still protect the destination if separate Volume mounts download in parallel.
+    lock_key = hashlib.sha256(os.fsencode(target)).hexdigest()
+    lock_path = Path(tempfile.gettempdir()) / f"gaziyav-tbdub-{lock_key}.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = _fingerprint(target, checkpoint)
+        if current:
+            try:
+                if marker.read_text(encoding="ascii") == current:
+                    return
+            except (OSError, UnicodeError):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix=f".{target.name}-", dir=target.parent) as directory:
+            staged = Path(directory)
+            if not current or video_digest(str(target)) != checkpoint.sha256 or _fingerprint(target, checkpoint) != current:
+                downloaded = fetch(staged / target.name)
+                expected = _fingerprint(downloaded, checkpoint)
+                if not expected or video_digest(str(downloaded)) != checkpoint.sha256:
+                    raise RuntimeError(f"TBDub: размер или SHA-256 не совпадает для {checkpoint.relative}")
+                downloaded.replace(target)
+                current = expected
+            stamped = staged / "verified"
+            stamped.write_text(current, encoding="ascii")
+            stamped.replace(marker)
+
+
+def _download(url: str, dest: Path) -> Path:
     import requests
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and dest.stat().st_size > 0:
-        return
     with requests.get(url, stream=True, timeout=120) as response:
         response.raise_for_status()
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        with tmp.open("wb") as handle:
+        with dest.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=1 << 20):
                 if chunk:
                     handle.write(chunk)
-        tmp.replace(dest)
+    return dest
 
 
-def _fetch(repo: str, name: str, target: Path) -> None:
+def _fetch(checkpoint: Checkpoint) -> None:
     from huggingface_hub import hf_hub_download
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists() and target.stat().st_size > 0:
-        return
-    downloaded = Path(hf_hub_download(repo_id=repo, filename=name, local_dir=str(target.parent)))
-    if downloaded.resolve() != target.resolve():
-        downloaded.replace(target)
+    def download(staged: Path) -> Path:
+        return Path(hf_hub_download(repo_id=checkpoint.repo, filename=staged.name,
+                                    revision=_REVISIONS[checkpoint.repo], local_dir=str(staged.parent)))
+
+    _materialize(checkpoint, download)
 
 
 def _ensure_face_landmarker() -> None:
-    target = CKPT / "face_landmarker.task"
-    _download(
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-        target,
-    )
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    if digest != FACE_SHA256:
-        target.unlink(missing_ok=True)
-        raise RuntimeError("TBDub Face Landmarker имеет неверную SHA-256 контрольную сумму")
+    _materialize(_FACE, lambda staged: _download(_FACE_URL, staged))
 
 
 def ensure_preprocess_checkpoints(on_stage=None) -> None:
     """Only the manifest and CPU face detector are needed for preprocessing."""
-    CKPT.mkdir(parents=True, exist_ok=True)
     if on_stage:
         on_stage("Проверяю TBDub CPU preprocessing")
-    _fetch("TaoLiveAIGC/TBDub", "config.json", CKPT / "config.json")
+    _fetch(_MANIFEST)
     _ensure_face_landmarker()
 
 
 def ensure_checkpoints(on_stage=None, *, include_preprocessor: bool = False, mode: str = "teacher") -> None:
     """Fetch only the selected BF16 DiT and the shared weights."""
-    if mode not in ("teacher", "student"):
-        raise ValueError("Неизвестный режим TBDub")
-    CKPT.mkdir(parents=True, exist_ok=True)
-    if on_stage:
-        on_stage(f"Скачиваю TBDub {mode.title()} BF16 (12.6 ГБ)")
     checkpoints = checkpoint_files(mode)
-    for repo, name, relative, _size in checkpoints[:3]:
-        _fetch(repo, name, CKPT / relative)
+    if on_stage:
+        on_stage(f"Проверяю TBDub {mode.title()} BF16 (12.6 ГБ)")
+    for checkpoint in checkpoints[:3]:
+        _fetch(checkpoint)
     if on_stage:
         on_stage("Проверяю общие VAE и HuBERT")
-    for repo, name, relative, _size in checkpoints[3:]:
-        _fetch(repo, name, CKPT / relative)
+    for checkpoint in checkpoints[3:]:
+        _fetch(checkpoint)
     if include_preprocessor:
         _ensure_face_landmarker()
 
@@ -286,8 +340,6 @@ def video_digest(video: str) -> str:
 
 
 def _valid_preprocess_cache(cache_path: Path) -> bool:
-    if not cache_path.is_file() or cache_path.stat().st_size < 1:
-        return False
     try:
         with cache_path.open("rb") as handle:
             cached = pickle.load(handle)
@@ -296,7 +348,9 @@ def _valid_preprocess_cache(cache_path: Path) -> bool:
             isinstance(cached, dict)
             and cached.get("preprocess_backend") == "mediapipe"
             and cached.get("preprocess_backend_revision") == revision
-            and all(key in cached for key in ("raw_video", "reference_video", "bboxes"))
+            and cached["reference_video"]
+            and len(cached["raw_video"]) == len(cached["reference_video"]) == len(cached["bboxes"])
+            and all(len(bbox) == 4 for bbox in cached["bboxes"])
         )
     except Exception:  # A partial, old or foreign cache is simply regenerated.
         return False
@@ -322,8 +376,7 @@ def preprocess(
     ensure_preprocess_checkpoints(on_stage)
     output_dir.mkdir(parents=True, exist_ok=True)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cache_path.with_name(f"{cache_path.name}.{os.getpid()}.part")
-    temporary.unlink(missing_ok=True)
+    temporary = cache_path.with_name(f"{cache_path.name}.{uuid.uuid4().hex}.part")
     command = build_preprocess_command(video=video, output_dir=output_dir, cache_path=temporary)
     if on_stage:
         on_stage("TBDub CPU: поиск лица и выравнивание")
@@ -355,9 +408,12 @@ def preprocess(
         _terminate_process_group(proc)
         temporary.unlink(missing_ok=True)
         raise
-    if proc.returncode != 0 or not temporary.exists():
+    if proc.returncode != 0:
         temporary.unlink(missing_ok=True)
         raise RuntimeError(f"TBDub preprocessing failed: {(output or '')[-1600:]}")
+    if not _valid_preprocess_cache(temporary):
+        temporary.unlink(missing_ok=True)
+        raise RuntimeError("TBDub CPU preprocessing создал повреждённый или несовместимый cache")
     temporary.replace(cache_path)
     timing = _benchmark(benchmark_hook, "cpu_preprocess", started, cache_hit=False)
     return {"cache_path": str(cache_path), "cache_hit": False, "timings": [timing]}

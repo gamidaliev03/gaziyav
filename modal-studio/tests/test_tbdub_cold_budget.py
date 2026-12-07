@@ -13,14 +13,16 @@ def test_probe_counts_only_selected_dit_and_shared_files(tmp_path, monkeypatch):
     model = registry.get_model("tbdub-student")
     missing = modal_app._missing_weights_for_workflow(model, {})
     assert 15.27 < missing < 15.29
-    for _, _, name, _ in tbdub_engine.checkpoint_files("teacher"):
-        target = tmp_path / name
+    for checkpoint in (*tbdub_engine.checkpoint_files("teacher"), tbdub_engine._FACE):
+        target = tmp_path / checkpoint.relative
         target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_bytes(b"fixture")
-    (tmp_path / "face_landmarker.task").write_bytes(b"fixture")
-    assert modal_app._missing_weights_for_workflow(model, {}) == 12.6
+        with target.open("wb") as handle:
+            handle.truncate(checkpoint.size)
+    student = tbdub_engine._DIT["student"]
+    assert modal_app._missing_weights_for_workflow(model, {}) == student.size / 1e9
     assert tbdub_engine.missing_checkpoint_gb("teacher") == 0
-    (tmp_path / "tbdub_student.safetensors").write_bytes(b"fixture")
+    with (tmp_path / student.relative).open("wb") as handle:
+        handle.truncate(student.size)
     assert modal_app._missing_weights_for_workflow(model, {}) == 0
     assert len(calls) == 2
     (tmp_path / "tbdub_student.safetensors").unlink()

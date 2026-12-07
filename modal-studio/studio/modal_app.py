@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.94")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.95")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -348,6 +348,22 @@ def _worker_timeout_seconds(job: Dict[str, Any], gpu: str) -> int:
     if timeout_seconds < 1:
         raise ValueError("Лимита стоимости не хватает на минимальное время запуска GPU")
     return timeout_seconds
+
+
+def _remaining_gpu_seconds(job: Dict[str, Any], started: float, finished: float) -> int:
+    remaining = math.floor(float(job.get("timeout_seconds") or JOB_TIMEOUT) - max(0.0, finished - started))
+    if remaining < 1:
+        raise JobTimeout("После подготовки не осталось времени для запуска GPU")
+    return remaining
+
+
+def _record_cpu_stage(store: Any, job_id: str, **fields: Any) -> None:
+    current = store.update(job_id, **fields)
+    if current is None:
+        raise RuntimeError("Не удалось сохранить лимит GPU перед запуском")
+    check_job_state(current)
+    if any(current.get(key) != value for key, value in fields.items()):
+        raise RuntimeError("Не удалось сохранить лимит GPU перед запуском")
 
 
 def _prepare_images(job: Dict[str, Any], job_id: str) -> Dict[str, List[str]]:
@@ -1095,16 +1111,11 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
             tbdub_preprocess_cache_hit=bool(prepared.get("cache_hit")),
         )
         data_vol.commit()
-        remaining = max(1, int(float(job.get("timeout_seconds") or JOB_TIMEOUT) - (time.time() - started)))
-        cpu_seconds = round(time.time() - started, 2)
-        store.update(job_id, timeout_seconds=remaining, tbdub_cpu_seconds=cpu_seconds)
         check_cpu()
-        gpu_job = {**job, "timeout_seconds": remaining}
         gpu = _job_gpu(store, job_id, registry.get_model(job["model_id"]) or {})
         worker = TBDUB_WORKERS.get(gpu)
         if worker is None:
             raise ValueError(f"Нет TBDub worker для GPU {gpu}")
-        worker_timeout = _worker_timeout_seconds(gpu_job, gpu)
         # The cancel endpoint and this worker atomically choose who gets
         # to cross the handoff boundary. Once this worker owns it, the
         # API waits for the GPU id rather than killing this CPU container.
@@ -1113,6 +1124,12 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
                 raise JobCanceled("Отменено пользователем")
             return
         check_cpu()
+        finished = time.time()
+        remaining = _remaining_gpu_seconds(job, started, finished)
+        _record_cpu_stage(store, job_id, timeout_seconds=remaining, tbdub_cpu_seconds=round(max(0.0, finished - started), 2))
+        check_cpu()
+        allowed = min(remaining, _remaining_gpu_seconds(job, started, time.time()))
+        worker_timeout = _worker_timeout_seconds({**job, "timeout_seconds": allowed}, gpu)
         spawning_gpu = True
         function_call_id = _spawn_worker(worker, job_id, worker_timeout)
         store.update(job_id, tbdub_gpu_call_id=function_call_id)
@@ -1268,24 +1285,27 @@ def prepare_weights_then_generate(job_id: str) -> None:
 
     try:
         check()
-        _update(store, job_id, status="running", started_at=started, weight_prep_started_at=started,
-                stage="Preparing model weights on CPU", progress=0.02)
+        _record_cpu_stage(store, job_id, status="running", started_at=started, weight_prep_started_at=started,
+                          stage="Preparing model weights on CPU", progress=0.02)
         data_vol.reload()
+        check()
         if downloads.missing_weights_gb(model, params):
             downloads.materialize(model, on_progress, params=params)
             data_vol.commit()
         check()
-        prep_seconds = min(float(budget), time.time() - started)
-        remaining = max(1, int(float(job["timeout_seconds"]) - prep_seconds))
         worker = _worker_for_job(job["task"], gpu)
-        worker_timeout = _worker_timeout_seconds({**job, "timeout_seconds": remaining}, gpu)
-        _update(store, job_id, weight_prep_seconds=round(prep_seconds, 2), timeout_seconds=remaining,
-                stage="Model ready · starting GPU", progress=0.09)
         if not store.claim_tbdub_handoff(job_id, "gpu"):
             if store.tbdub_handoff_owner(job_id) == "cancel":
                 raise JobCanceled("Отменено пользователем")
             return
         check()
+        finished = time.time()
+        remaining = _remaining_gpu_seconds(job, started, finished)
+        _record_cpu_stage(store, job_id, weight_prep_seconds=round(max(0.0, finished - started), 2),
+                          timeout_seconds=remaining, stage="Model ready · starting GPU", progress=0.09)
+        check()
+        allowed = min(remaining, _remaining_gpu_seconds(job, started, time.time()))
+        worker_timeout = _worker_timeout_seconds({**job, "timeout_seconds": allowed}, gpu)
         spawning_gpu = True
         function_call_id = _spawn_worker(worker, job_id, worker_timeout)
         store.update(job_id, tbdub_gpu_call_id=function_call_id)

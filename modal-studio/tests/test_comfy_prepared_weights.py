@@ -27,6 +27,10 @@ def test_h3_prepared_weights_produce_identical_graph_without_remote_progress(tmp
     monkeypatch.setattr(config, "COMFY_MODELS", tmp_path)
     monkeypatch.setattr(config, "ensure_dirs", lambda: None)
     for weight in registry.required_weights(model, params):
+        entry = registry.weights_registry()[weight]
+        sizes = downloads.FILE_BYTES[entry["repo"]]
+        for name in entry["files"]:
+            monkeypatch.setitem(sizes, name, len(b"fixture"))
         for path in downloads.weight_paths(weight):
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_bytes(b"fixture")
@@ -50,7 +54,7 @@ def test_h3_prepared_weights_produce_identical_graph_without_remote_progress(tmp
     assert counts[1] == {}
     print(f"cached materialization dict calls: {counts} — identical {len(graphs[1])}-node H3 graph")
     paths = downloads.weight_paths("h3-video-int8")
-    paths[0].write_bytes(b"")
+    paths[0].write_bytes(b"cut")
     with pytest.raises(RuntimeError, match="weights are not ready"):
         downloads.materialize(model, params=params, local_only=True)
 

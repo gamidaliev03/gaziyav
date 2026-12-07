@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("modal")
 
 from studio import modal_app, registry
+from studio.store import MemoryStore
 
 
 class FakeStore:
@@ -33,6 +34,95 @@ class FakeWorker:
     def spawn(self, job_id):
         self.spawned.append(job_id)
         return SimpleNamespace(object_id=self.function_call_id)
+
+
+@pytest.fixture
+def cold_cpu_job(monkeypatch):
+    store = MemoryStore()
+    store.put({
+        "id": "cold", "model_id": "h3-image-quick", "task": "h3_image",
+        "gpu": "H100", "status": "queued", "params": {},
+        "prepare_weights": True, "timeout_seconds": 100, "weight_prep_budget_seconds": 60,
+        "cost_limit_usd": 0.06, "gpu_cost_limit_usd": 0.05,
+    })
+    now = [100.0]
+    worker = FakeWorker("fc-prepared-gpu")
+    monkeypatch.setattr(modal_app, "_store", lambda: store)
+    monkeypatch.setattr(modal_app, "_worker_for_job", lambda *_: worker)
+    monkeypatch.setattr(modal_app, "_register_current_call", lambda *_: None)
+    monkeypatch.setattr(modal_app.time, "time", lambda: now[0])
+    monkeypatch.setattr(modal_app, "data_vol", SimpleNamespace(reload=lambda: None, commit=lambda: None))
+    monkeypatch.setattr(modal_app.downloads, "missing_weights_gb", lambda *_: 1)
+    monkeypatch.setattr(modal_app.downloads, "materialize", lambda *_, **__: now.__setitem__(0, 115.0))
+    return store, worker, now
+
+
+def test_cold_cpu_persists_elapsed_and_preserves_gpu_cost_limit(cold_cpu_job):
+    store, worker, _ = cold_cpu_job
+    modal_app.prepare_weights_then_generate.local("cold")
+    job = store.get("cold")
+    assert job["weight_prep_seconds"] == 15
+    assert job["timeout_seconds"] == 85
+    assert job["gpu_cost_limit_usd"] == 0.05
+    assert job["tbdub_gpu_call_id"] == "fc-prepared-gpu"
+    assert worker.options == [{"timeout": int(0.05 / modal_app._rate("H100"))}]
+    assert worker.spawned == ["cold"]
+
+
+def test_cold_cpu_cannot_buy_even_one_gpu_second_after_job_deadline(cold_cpu_job):
+    store, worker, _ = cold_cpu_job
+    store.update("cold", timeout_seconds=10)
+    modal_app.prepare_weights_then_generate.local("cold")
+    job = store.get("cold")
+    assert job["status"] == "error"
+    assert "не осталось времени" in job["error"]
+    assert job["weight_prep_seconds"] == 15
+    assert job["gpu_seconds"] == 0
+    assert not worker.spawned
+
+
+def test_cold_cpu_cannot_dispatch_when_persisting_gpu_limits_fails(cold_cpu_job, monkeypatch):
+    store, worker, _ = cold_cpu_job
+    update = store.update
+
+    def unavailable(job_id, **fields):
+        if "timeout_seconds" in fields:
+            raise TimeoutError("simulated lost budget write")
+        return update(job_id, **fields)
+
+    monkeypatch.setattr(store, "update", unavailable)
+    modal_app.prepare_weights_then_generate.local("cold")
+    assert store.get("cold")["status"] == "error"
+    assert not worker.spawned
+
+
+def test_cold_cpu_does_not_spawn_after_cancellation_during_reload(cold_cpu_job, monkeypatch):
+    store, worker, _ = cold_cpu_job
+    downloads = []
+    monkeypatch.setattr(modal_app.data_vol, "reload", lambda: store.update("cold", cancel_requested=True))
+    monkeypatch.setattr(modal_app.downloads, "materialize", lambda *_, **__: downloads.append(True))
+    modal_app.prepare_weights_then_generate.local("cold")
+    assert store.get("cold")["status"] == "canceled"
+    assert not worker.spawned
+    assert not downloads
+
+
+def test_cold_cpu_cannot_dispatch_again_after_gpu_spawn_acknowledgement_is_lost(cold_cpu_job, monkeypatch):
+    store, worker, _ = cold_cpu_job
+
+    def uncertain(job_id):
+        worker.spawned.append(job_id)
+        raise TimeoutError("simulated lost GPU acknowledgement")
+
+    monkeypatch.setattr(worker, "spawn", uncertain)
+    modal_app.prepare_weights_then_generate.local("cold")
+    modal_app.prepare_weights_then_generate.local("cold")
+    job = store.get("cold")
+    assert worker.spawned == ["cold"]
+    assert store.tbdub_handoff_owner("cold") == "gpu"
+    assert job["status"] == "running"
+    assert job["stage"] == "Запуск GPU не подтверждён"
+    assert not job.get("tbdub_gpu_call_id")
 
 
 def test_modal_volume_is_reused():

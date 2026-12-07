@@ -13,11 +13,13 @@ them, so the $30 Starter credits are spent on GPU seconds, not downloads.
 from __future__ import annotations
 
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config, registry
+from .weight_integrity import FILE_BYTES, REVISIONS
 
 Progress = Optional[Callable[[str, float], None]]
 
@@ -46,25 +48,26 @@ def _snapshot_dir(weight: Dict[str, Any]) -> Path:
     return config.DATA_DIR / "models" / weight.get("target", weight["repo"].split("/")[-1])
 
 
-_TTS_SNAPSHOT_FILES = (
-    "config.json", "generation_config.json", "merges.txt", "model.safetensors",
-    "preprocessor_config.json", "tokenizer_config.json", "vocab.json",
-    "speech_tokenizer/config.json", "speech_tokenizer/configuration.json",
-    "speech_tokenizer/model.safetensors", "speech_tokenizer/preprocessor_config.json",
-)
+def _valid_file(path: Path, size: Optional[int]) -> bool:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode) and (info.st_size == size if size is not None else info.st_size > 0)
 
 
-def _missing_snapshot_files(weight_id: str, target: Path) -> List[str]:
-    required = _TTS_SNAPSHOT_FILES if weight_id.startswith("qwen3-tts-") else ()
-    return [name for name in required if not (target / name).is_file() or (target / name).stat().st_size == 0]
+def _missing_files(weight: Dict[str, Any], root: Path) -> List[str]:
+    sizes = FILE_BYTES.get(weight["repo"])
+    names = sizes if weight.get("kind") == "snapshot" and sizes else weight.get("files", [])
+    return [name for name in names if not _valid_file(root / name, sizes[name] if sizes is not None else None)]
 
 
 def is_present(weight_id: str) -> bool:
     weight = registry.weights_registry()[weight_id]
     if weight.get("kind") == "snapshot":
         target = _snapshot_dir(weight)
-        return (target / ".complete").is_file() and not _missing_snapshot_files(weight_id, target)
-    return all(_file_path(weight, name).is_file() and _file_path(weight, name).stat().st_size > 0 for name in weight.get("files", []))
+        return (target / ".complete").is_file() and not _missing_files(weight, target)
+    return not _missing_files(weight, config.COMFY_MODELS)
 
 
 def missing_weights_gb(model: Dict[str, Any], params: Optional[Dict[str, Any]] = None) -> float:
@@ -83,51 +86,56 @@ def weight_paths(weight_id: str) -> List[Path]:
 
 
 def ensure_weight(weight_id: str, progress: Progress = None, label: str = "") -> List[Path]:
-    hf_hub_download, snapshot_download = _ensure_hf()
     weight = registry.weights_registry()[weight_id]
     label = label or weight_id
     config.ensure_dirs()
 
+    repo = weight["repo"]
+    revision = {"revision": REVISIONS[repo]} if repo in REVISIONS else {}
     if weight.get("kind") == "snapshot":
         target = _snapshot_dir(weight)
         target.mkdir(parents=True, exist_ok=True)
         marker = target / ".complete"
-        if not is_present(weight_id):
+        missing = _missing_files(weight, target)
+        if missing or not marker.is_file():
             marker.unlink(missing_ok=True)
-            _emit(progress, f"Скачиваю {label} ({weight.get('size_gb', '?')} ГБ)", 0.02)
-            snapshot_download(
-                repo_id=weight["repo"],
-                local_dir=str(target),
-                allow_patterns=weight.get("allow"),
-                max_workers=4,
-            )
-            missing_files = _missing_snapshot_files(weight_id, target)
-            if missing_files:
-                raise RuntimeError(f"Incomplete snapshot {weight_id}: {', '.join(missing_files)}")
+            if missing or not revision:
+                _emit(progress, f"Скачиваю {label} ({weight.get('size_gb', '?')} ГБ)", 0.02)
+                # Request only missing runtime files. Force past stale HF metadata if a local file is truncated.
+                _, snapshot_download = _ensure_hf()
+                snapshot_download(
+                    repo_id=repo, local_dir=str(target), allow_patterns=missing or weight.get("allow"),
+                    force_download=any((target / name).exists() for name in missing),
+                    max_workers=4, **revision,
+                )
+            incomplete = _missing_files(weight, target)
+            if incomplete:
+                raise RuntimeError(f"Incomplete snapshot {weight_id}: {', '.join(incomplete)}")
             marker.write_text(str(int(time.time())), encoding="utf-8")
         _emit(progress, f"{label} на месте", 1.0)
         return [target]
 
-    files: List[Path] = weight.get("files", [])
-    missing = [name for name in files if not _file_path(weight, name).is_file() or _file_path(weight, name).stat().st_size == 0]
-    if missing:
-        total = len(files)
-        for index, name in enumerate(files):
-            path = _file_path(weight, name)
-            if name not in missing:
-                continue
-            path.unlink(missing_ok=True)
-            _emit(
-                progress,
-                f"Скачиваю {label} · {name.split('/')[-1]} ({weight.get('size_gb', '?')} ГБ)",
-                0.02 + 0.9 * (index / max(1, total)),
-            )
-            path.parent.mkdir(parents=True, exist_ok=True)
-            hf_hub_download(
-                repo_id=weight["repo"],
-                filename=name,
-                local_dir=str(config.COMFY_MODELS),
-            )
+    files: List[str] = weight.get("files", [])
+    missing = _missing_files(weight, config.COMFY_MODELS)
+    if not missing:
+        _emit(progress, f"{label} на месте", 1.0)
+        return [_file_path(weight, name) for name in files]
+    hf_hub_download, _ = _ensure_hf()
+    for index, name in enumerate(missing):
+        path = _file_path(weight, name)
+        _emit(
+            progress,
+            f"Скачиваю {label} · {name.split('/')[-1]} ({weight.get('size_gb', '?')} ГБ)",
+            0.02 + 0.9 * index / len(missing),
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        hf_hub_download(
+            repo_id=repo, filename=name, local_dir=str(config.COMFY_MODELS),
+            force_download=path.exists(), **revision,
+        )
+    incomplete = _missing_files(weight, config.COMFY_MODELS)
+    if incomplete:
+        raise RuntimeError(f"Incomplete weights {weight_id}: {', '.join(incomplete)}")
     _emit(progress, f"{label} на месте", 1.0)
     return [_file_path(weight, name) for name in files]
 

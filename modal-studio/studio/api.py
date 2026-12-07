@@ -121,16 +121,18 @@ def _job_budget(model: Dict[str, Any], plan: Dict[str, Any]) -> tuple[float, flo
     timeout_seconds = min(config.MAX_JOB_SECONDS, int(model.get("timeout_seconds") or config.MAX_JOB_SECONDS))
     if not math.isfinite(float(plan["total_seconds"])) or float(plan["total_seconds"]) > timeout_seconds:
         raise HTTPException(status_code=429, detail=f"Оценка длительности превышает жёсткий лимит {timeout_seconds} с")
-    prep_max = timeout_seconds - math.ceil(plan["gpu_seconds"]) if tbdub else config.WEIGHT_PREP_MAX_SECONDS
+    prep_max = max(0, timeout_seconds - math.ceil(plan["gpu_seconds"]))
+    if not tbdub:
+        prep_max = min(prep_max, config.WEIGHT_PREP_MAX_SECONDS)
     gpu_estimate = float(plan["gpu_cost_usd"])
     prep_seconds = min(prep_max, math.ceil(prep_estimate * safety_factor))
     if max_job_cost > 0:
         # A tight cap must leave time for inference as well as weight preparation.
         # Spend margin on CPU only after reserving the expected GPU runtime.
         prep_seconds = min(prep_seconds, math.floor(max(0.0, max_job_cost - gpu_estimate) / rate) - idle)
-        if prep_seconds < prep_estimate:
-            raise HTTPException(status_code=429, detail="Лимита не хватает на подготовку модели и запуск GPU")
-    prep_budget = (math.ceil((prep_seconds + idle) * rate * 10000) / 10000 if tbdub else round(prep_seconds * rate, 4))
+    if prep_seconds < prep_estimate:
+        raise HTTPException(status_code=429, detail="Лимита не хватает на подготовку модели и запуск GPU")
+    prep_budget = math.ceil((prep_seconds + idle) * rate * 10000) / 10000
     gpu_budget = gpu_estimate * safety_factor
     cost_limit = gpu_budget + prep_budget
     if max_job_cost > 0:
@@ -176,12 +178,17 @@ def _stale_deadline(job: Dict[str, Any]) -> Optional[float]:
     if status not in ACTIVE_STATUSES:
         return None
     limit = float(job.get("timeout_seconds") or getattr(config, "MAX_JOB_SECONDS", 1800) or 1800)
-    cpu_started = job.get("tbdub_cpu_started_at")
-    if cpu_started and not job.get("gpu_started_at"):
-        if job.get("tbdub_cpu_seconds") is None:
-            return float(cpu_started) + float(job.get("tbdub_cpu_budget_seconds") or limit)
-        # The CPU finished and the GPU may be waiting for capacity.
-        return float(cpu_started) + float(job["tbdub_cpu_seconds"]) + 2 * limit
+    if not job.get("gpu_started_at"):
+        for stage in ("tbdub_cpu", "weight_prep"):
+            cpu_started = job.get(f"{stage}_started_at")
+            if not cpu_started:
+                continue
+            cpu_seconds = job.get(f"{stage}_seconds")
+            if cpu_seconds is None:
+                return float(cpu_started) + float(job.get(f"{stage}_budget_seconds") or limit)
+            # The reduced execution timeout starts on the GPU, not on the
+            # CPU work or the time spent waiting for a GPU.
+            return float(cpu_started) + float(cpu_seconds) + 2 * limit
     if status == "running":
         started = float(job.get("started_at") or job.get("created_at") or 0)
         # A running worker is bounded by Modal's own per-call timeout.
