@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/spinner";
+import { ModalConnection } from "./modal-connection";
 import { Group } from "./parts";
 import { RemoveKeyButton } from "./keys-list";
 import { serviceCredential } from "./modal-shared";
@@ -20,9 +21,12 @@ const accountInfo = () => servicesCall<Account>("/wavespeed-account", undefined,
 const fetchMode = () => servicesCall<GenerationBackendView>("/generation");
 const amount = (n: number) => new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 5 }).format(n);
 
-export function GenerationSettings() {
+export function GenerationSettings({ view, setView, providers }: {
+	view: GenerationBackendView | null;
+	setView: (view: GenerationBackendView) => void;
+	providers: GenerationBackend[];
+}) {
 	const t = useT();
-	const [view, setView] = useState<GenerationBackendView | null>(null);
 	const [balanceQuery, setBalanceQuery] = useState<BalanceQuery | null>(null);
 	const [balanceResult, setBalanceResult] = useState<{ query: BalanceQuery; account: Account } | null>(null);
 	const account = balanceQuery && balanceResult?.query === balanceQuery ? balanceResult.account : null;
@@ -113,30 +117,32 @@ export function GenerationSettings() {
 					<span>{t(error)}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(load, true)}>{t("Try again")}</Button>
 				</div>}
 			</Group>
-			<Group title="WaveSpeed" id="wavespeed">
-				<div className="flex flex-col gap-2.5 py-2.5" data-wavespeed-connection>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<span className="text-sm">{t("Available credit")}</span>
-						<span className="text-sm font-medium tabular-nums" data-wavespeed-balance aria-busy={Boolean(balanceQuery && !account)}>{balanceQuery && !account ? <Spinner className="size-3.5" /> : account?.balance == null ? "—" : amount(account.balance)}</span>
+			{providers.map((provider) => provider === "modal" ? <ModalConnection key="modal" /> : (
+				<Group key="wavespeed" title="WaveSpeed" id="wavespeed">
+					<div className="flex flex-col gap-2.5 py-2.5" data-wavespeed-connection>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="text-sm">{t("Available credit")}</span>
+							<span className="text-sm font-medium tabular-nums" data-wavespeed-balance aria-busy={Boolean(balanceQuery && !account)}>{balanceQuery && !account ? <Spinner className="size-3.5" /> : account?.balance == null ? "—" : amount(account.balance)}</span>
+						</div>
+						<form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (!busy && key.trim()) saveKey(); }}>
+							<Input
+								type="password" value={key} onChange={(event) => setKey(event.target.value)}
+								data-keep-enter="" data-wavespeed-key=""
+								aria-label={t("WaveSpeed API key")} autoComplete="off" spellCheck={false}
+								placeholder={view?.waveSpeedKeyHint ?? t("WaveSpeed API key")}
+								className="min-w-36 flex-1 text-xs"
+							/>
+							<Button size="sm" type="submit" disabled={busy || !key.trim()}>{t("Save key")}</Button>
+							{view?.waveSpeedKeyHint && <RemoveKeyButton provider="WaveSpeed" site="wavespeed.ai" disabled={busy} onConfirm={() => saveKey(true)} attrs={{ "data-wavespeed-remove": "" }} />}
+						</form>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<a className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline" href="https://wavespeed.ai/top-up" target="_blank" rel="noreferrer">{t("Invoices and payments")}</a>
+							<Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(load)}>{t("Refresh")}</Button>
+						</div>
+						{((!providerError && error) || account?.error) && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t((!providerError && error) || account?.error || "")}</p>}
 					</div>
-					<form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (!busy && key.trim()) saveKey(); }}>
-						<Input
-							type="password" value={key} onChange={(event) => setKey(event.target.value)}
-							data-keep-enter="" data-wavespeed-key=""
-							aria-label={t("WaveSpeed API key")} autoComplete="off" spellCheck={false}
-							placeholder={view?.waveSpeedKeyHint ?? t("WaveSpeed API key")}
-							className="min-w-36 flex-1 text-xs"
-						/>
-						<Button size="sm" type="submit" disabled={busy || !key.trim()}>{t("Save key")}</Button>
-						{view?.waveSpeedKeyHint && <RemoveKeyButton provider="WaveSpeed" site="wavespeed.ai" disabled={busy} onConfirm={() => saveKey(true)} attrs={{ "data-wavespeed-remove": "" }} />}
-					</form>
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<a className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline" href="https://wavespeed.ai/top-up" target="_blank" rel="noreferrer">{t("Invoices and payments")}</a>
-						<Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(load)}>{t("Refresh")}</Button>
-					</div>
-					{((!providerError && error) || account?.error) && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t((!providerError && error) || account?.error || "")}</p>}
-				</div>
-			</Group>
+				</Group>
+			))}
 		</>
 	);
 }
