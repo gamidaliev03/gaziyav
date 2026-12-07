@@ -17,6 +17,8 @@ export interface SpendAsk {
 	cost: number | null;
 	/** Provider of a manual variant, kept even when the current generation service has changed. */
 	manual?: GenerationBackend;
+	/** The Media form's estimated cost, displayed beside the separately confirmed maximum. */
+	forecast?: number;
 }
 
 interface SpendState {
@@ -40,13 +42,13 @@ let nextId = 1;
 export const bolt = (n: number) => usd(n);
 
 /** The user's OK for one paid step (null = not allowed: nothing may be spent). */
-export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false): Promise<Approval | null> {
-	const run = queue.then(() => askNow(what, cost, prompt, confirm));
+export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false, options?: { forecast: number }): Promise<Approval | null> {
+	const run = queue.then(() => askNow(what, cost, prompt, confirm, options?.forecast));
 	queue = run.catch(() => {});
 	return run;
 }
 
-function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend): Promise<Approval | null> {
+function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend, forecast?: number): Promise<Approval | null> {
 	const s = useSpend.getState();
 	if (!confirm && cost != null && s.budget != null && s.spent + cost <= s.budget) {
 		useSpend.setState({ spent: s.spent + cost });
@@ -56,7 +58,7 @@ function askNow(what: string, cost: number | null, prompt: string | undefined, c
 	return new Promise((resolve) => {
 		settle = resolve;
 		const manual = typeof confirm === "string" ? confirm : undefined;
-		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual } });
+		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual, ...(forecast !== undefined ? { forecast } : {}) } });
 	});
 }
 

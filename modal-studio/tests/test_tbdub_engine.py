@@ -12,7 +12,6 @@ from studio import tbdub_engine
 def test_teacher_weights_are_selective_and_hubert_is_isolated(tmp_path, monkeypatch):
     fetched = []
     monkeypatch.setattr(tbdub_engine, "CKPT", tmp_path)
-    monkeypatch.setattr(tbdub_engine, "_MODEL_READY", set())
 
     def fetch(repo, name, target):
         fetched.append((repo, name, target))
@@ -68,7 +67,6 @@ def test_student_uses_official_two_step_latent_motion_and_selective_weights(tmp_
     assert command[command.index("--dit-checkpoint") + 1].endswith("tbdub_student.safetensors")
     fetched = []
     monkeypatch.setattr(tbdub_engine, "CKPT", tmp_path)
-    monkeypatch.setattr(tbdub_engine, "_MODEL_READY", set())
     monkeypatch.setattr(tbdub_engine, "_fetch", lambda repo, name, target: fetched.append(name))
     tbdub_engine.ensure_checkpoints(mode="student")
     assert "tbdub_student.safetensors" in fetched
@@ -267,3 +265,16 @@ def test_cpu_preprocess_replaces_bad_cache_atomically(tmp_path, monkeypatch):
     temporary = cache.with_name(f"{cache.name}.{os.getpid()}.part")
     assert processes[0].command[processes[0].command.index("--preprocess-cache") + 1] == str(temporary)
     assert not temporary.exists()
+
+
+def test_reused_worker_repairs_missing_checkpoint_before_handoff(tmp_path, monkeypatch):
+    monkeypatch.setattr(tbdub_engine, "CKPT", tmp_path)
+    def fetch(repo, name, target):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"weight")
+    monkeypatch.setattr(tbdub_engine, "_fetch", fetch)
+    tbdub_engine.ensure_checkpoints(mode="student")
+    checkpoint = tmp_path / "tbdub_student.safetensors"
+    checkpoint.unlink()
+    tbdub_engine.ensure_checkpoints(mode="student")
+    assert checkpoint.is_file()

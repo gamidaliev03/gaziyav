@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { cancelGeneration, estimate, estimateVariant, generate, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
+import { cancelGeneration, estimate, estimateVariant, generate, GenerationApprovalRequired, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
@@ -98,21 +98,31 @@ export async function POST(req: Request, ctx: Ctx) {
 				}
 			}
 			case "generate": {
-				// `allowed`: what the user agreed to spend on the agent's step (the Generate tab's own button sends none).
-				const { allowed, once, again, retry, resumeOnly, scope, take, variantAccount, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string; variantAccount?: string };
+				const { allowed, once, again, retry, resumeOnly, scope, take, variantAccount, confirmModal, approvalAccount, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string };
 				if (variantAccount !== undefined && (again !== true || typeof variantAccount !== "string" ||
 					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {
 					throw new StudioError("Cannot verify the previous variant purchase.");
 				}
-				return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
-					once: once === true,
-					variantAccount,
-					again: again === true,
-					retry: retry === true,
-					resumeOnly: resumeOnly === true,
-					scope: typeof scope === "string" ? scope.slice(0, 200) : undefined,
-					take: typeof take === "string" && /^[a-f0-9-]{36}$/.test(take) ? take : undefined,
-				}));
+				if (approvalAccount !== undefined && (confirmModal !== true || typeof approvalAccount !== "string" ||
+					!/^[a-f0-9]{64}$/.test(approvalAccount) || typeof allowed !== "number" || !Number.isFinite(allowed) || allowed <= 0)) {
+					throw new StudioError("The approved Modal spending limit is invalid.");
+				}
+				try {
+					return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
+						once: once === true,
+						variantAccount,
+						confirmModal: confirmModal === true,
+						approvalAccount,
+						again: again === true,
+						retry: retry === true,
+						resumeOnly: resumeOnly === true,
+						scope: typeof scope === "string" ? scope.slice(0, 200) : undefined,
+						take: typeof take === "string" && /^[a-f0-9-]{36}$/.test(take) ? take : undefined,
+					}));
+				} catch (error) {
+					if (error instanceof GenerationApprovalRequired) return json({ approval: error.approval });
+					throw error;
+				}
 			}
 			case "reference": {
 				const u = new URL(req.url);

@@ -1,5 +1,10 @@
 // Russian for what Gaziyav added: fal.ai (the key, the models, prices), the Lipsync window, the generators on fal.
 export const RU_GAZIYAV: Record<string, string> = {
+	"Estimated cost {cost}": "Примерная стоимость {cost}",
+	"The approved Modal spending limit is invalid.": "Недействительный лимит расходов Modal.",
+	"The Modal model is unavailable.": "Модель Modal недоступна.",
+	"The bundled Modal runtime could not start. Reinstall Gaziyav and try again.": "Встроенная среда Modal не запустилась. Переустановите Gaziyav.",
+	"The bundled Modal SDK could not load. Reinstall Gaziyav and try again.": "Встроенные компоненты Modal не загрузились. Переустановите Gaziyav.",
 	"Allow up to {cost} on Modal?": "Разрешить расходы до {cost} в Modal?",
 	"Allow up to {cost}": "Разрешить до {cost}",
 	"Check the price before generating a new variant.": "Перед заказом нового варианта проверьте цену.",

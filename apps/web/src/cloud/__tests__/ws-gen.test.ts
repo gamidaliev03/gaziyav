@@ -55,7 +55,7 @@ const log: Log[] = [];
 const remote = new Map<string, Remote>();
 const cancelled = new Set<string>();
 const realFetch = globalThis.fetch;
-const net = { hold: false, cost: 0.123456, quote: null as number | null };
+const net = { hold: false, cost: 0.123456, quote: null as number | null, quoteCapability: true };
 let ids = 0;
 let pictureIds = 0;
 
@@ -75,7 +75,7 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	if (url.pathname === "/api/connection") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/health") return json({ ok: true, version: "test" });
 	if (url.pathname === "/api/catalog") return json({ models: modalGenModels() });
-	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote, cost_limit_usd: net.quote * 1.5, capabilities: { approved_max_usd: true } });
+	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote, cost_limit_usd: net.quote * 1.5, capabilities: { approved_max_usd: net.quoteCapability } });
 	if (url.pathname === "/api/upload" && method === "POST") return json({ rel: `uploads/input-${++ids}.png`, name: "input.png" });
 	if (url.pathname === "/api/jobs" && method === "POST") {
 		const id = `modal-${++ids}`;
@@ -139,6 +139,7 @@ beforeEach(() => {
 	net.hold = false;
 	net.cost = 0.123456;
 	net.quote = null;
+	net.quoteCapability = true;
 });
 
 afterEach(() => {
@@ -423,4 +424,102 @@ test("the Modal variant confirms the full reservation and sends that ceiling wit
 	} finally {
 		net.quote = null;
 	}
+});
+
+async function mediaGenerate(input: Parameters<Server["generate"]>[0], scope: string, approved?: { maxUsd: number; account: string }) {
+	const { POST } = await import("@/app/api/cloud/[...path]/route");
+	const request = new Request("http://localhost/api/cloud/generate", {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Host: "localhost", "X-Studio": "1" },
+		body: JSON.stringify({ ...input, once: true, confirmModal: true, scope, ...(approved && { allowed: approved.maxUsd, approvalAccount: approved.account }) }),
+	});
+	const response = await POST(request, { params: Promise.resolve({ path: ["generate"] }) });
+	return { status: response.status, body: await response.json() };
+}
+
+test("ordinary Media image asks for the reservation, submits its approved cap, and reopens without a price check", async () => {
+	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "ordinary Media image spend cap" };
+	const scope = "approval-image-cache";
+	const forecast = (await S.estimate({ ...input, live: false })).cost;
+	expect(log).toHaveLength(0);
+	net.quote = 0.04;
+	const first = await mediaGenerate(input, scope);
+	expect(first.status).toBe(200);
+	expect(first.body.approval.forecast).toBe(forecast);
+	expect(first.body.approval.maxUsd).toBe(0.06);
+	expect(first.body.approval.account).toMatch(/^[a-f0-9]{64}$/);
+	expect(posts()).toHaveLength(0);
+	expect(log.every((call) => call.path === "/api/quote")).toBe(true);
+	const second = await mediaGenerate(input, scope, first.body.approval);
+	expect(second.body).toMatchObject({ cost: forecast });
+	expect((await settled(second.body.jobId)).cost).toBe(net.cost);
+	expect(posts()).toHaveLength(1);
+	expect(posts()[0]?.json?.approved_max_usd).toBe(0.06);
+	net.quote = null;
+	log.length = 0;
+	const cached = await mediaGenerate(input, scope);
+	expect(cached.body).toMatchObject({ jobId: second.body.jobId, same: { state: "succeeded" } });
+	expect(log).toHaveLength(0);
+});
+
+test("ordinary Media video checks its price before uploading a reference and does not purchase after a price increase", async () => {
+	const photo = await picture();
+	const input = { kind: "video" as const, backend: "modal" as const, mode: "image" as const, model: VIDEO, prompt: "ordinary Media video spend cap", image_asset_ids: [photo] };
+	const scope = "approval-video-start-frame";
+	net.quote = 0.2;
+	const first = await mediaGenerate(input, scope);
+	expect(first.body.approval.maxUsd).toBeCloseTo(0.3);
+	expect(log.some((call) => call.path === "/api/upload")).toBe(false);
+	net.quote = 0.4;
+	const changed = await mediaGenerate(input, scope, first.body.approval);
+	expect(changed.body.approval.maxUsd).toBeCloseTo(0.6);
+	expect(posts()).toHaveLength(0);
+	expect(log.some((call) => call.path === "/api/upload")).toBe(false);
+	const accepted = await mediaGenerate(input, scope, changed.body.approval);
+	expect((await settled(accepted.body.jobId)).state).toBe("succeeded");
+	expect(posts()).toHaveLength(1);
+	expect(posts()[0]?.json?.approved_max_usd).toBe(changed.body.approval.maxUsd);
+	expect(posts()[0]?.json?.inputs?.first_frame).toHaveLength(1);
+});
+
+test("a new ordinary generation fails closed without a live ceiling or support for enforcing it", async () => {
+	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "ordinary fail closed without quote" };
+	const scope = "approval-fail-closed";
+	expect((await mediaGenerate(input, scope)).status).toBe(400);
+	net.quote = 0.04;
+	const first = await mediaGenerate(input, scope);
+	expect(first.body.approval.maxUsd).toBe(0.06);
+	net.quote = null;
+	expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);
+	net.quote = 0.04;
+	net.quoteCapability = false;
+	expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);
+	net.quoteCapability = true;
+	try {
+		process.env.MODAL_TEST_URL = "https://modal.test/second-workspace";
+		expect((await mediaGenerate(input, scope, first.body.approval)).status).toBe(400);
+	} finally {
+		process.env.MODAL_TEST_URL = "https://modal.test";
+	}
+	expect(posts()).toHaveLength(0);
+	expect(log.some((call) => call.path === "/api/upload")).toBe(false);
+});
+
+test("a previously accepted ordinary Media job restores its remote ID without another quote, upload, or purchase", async () => {
+	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "ordinary accepted Modal Media restart" };
+	const scope = "approval-resume";
+	net.quote = 0.04;
+	net.hold = true;
+	const first = await mediaGenerate(input, scope);
+	const started = await mediaGenerate(input, scope, first.body.approval);
+	const file = path.join(dir, "ai-results", `${started.body.jobId}.json`);
+	await waitFor(() => !!JSON.parse(fs.readFileSync(file, "utf8")).job);
+	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(started.body.jobId);
+	log.length = 0;
+	net.quote = null;
+	const resumed = await mediaGenerate(input, scope);
+	net.hold = false;
+	expect(resumed.body.jobId).toBe(started.body.jobId);
+	expect((await settled(resumed.body.jobId)).state).toBe("succeeded");
+	expect(log.every((call) => call.method === "GET")).toBe(true);
 });

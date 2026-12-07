@@ -124,7 +124,7 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	}
 
 	const startAndReveal: typeof start = async (input, options) => {
-		const result = await start(input, options);
+		const result = await start(input, { ...options, confirmModal: (input.backend ?? status.backend ?? "modal") === "modal" });
 		if (result.same?.state === "succeeded") toast.info(t("Showing the existing result"));
 		revealGeneration(result.id);
 		return result;
@@ -275,7 +275,7 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		if (!input.prompt || !input.model || model?.fields?.length) return;
 		if (timer.current) window.clearTimeout(timer.current);
 		timer.current = window.setTimeout(() => {
-			estimatePoint(input).then(setPrice).catch(() => setPrice(null));
+			estimatePoint({ ...input, live: backend === "modal" ? false : undefined }).then(setPrice).catch(() => setPrice(null));
 		}, 450);
 		return () => {
 			if (timer.current) window.clearTimeout(timer.current);
@@ -322,6 +322,7 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			if (project.getActiveOrNull()?.metadata.id !== projectId || scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			await onStart(request, { projectId, sceneId });
 		} catch (e) {
+			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: "Settings", onClick: openFalSettings } });
 			else toast.error(message);
@@ -441,7 +442,7 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 					) : (
 						<Button className="h-9 w-full" disabled={backend === "wavespeed" || busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
 							{busy && <Spinner className="mr-2 size-3.5" />}
-							{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · from {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}
+							{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · ≈ {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}
 						</Button>
 					)}
 					</GenerationActions>
@@ -520,7 +521,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			const next = await run();
 			if (next) revealGeneration(next.id);
 		} catch (error) {
-			toast.error(t((error as Error).message));
+			if ((error as Error).name !== "AbortError") toast.error(t((error as Error).message));
 		} finally {
 			action.current = false;
 			setSubmitting(false);
@@ -569,7 +570,8 @@ function ResultCard({ job }: { job: PointJob }) {
 				</span>,
 				job.duration && job.kind !== "image" ? t("{s} s", { s: job.duration }) : "",
 				// the own card is paid by its time, never priced per result (the owner, 28.11: «откуда эту цену взял»)
-				String(modelId ?? "").startsWith("own/") ? t("Own card") : bolt(job.cost),
+				String(modelId ?? "").startsWith("own/") ? t("Own card") :
+					(job.backend ?? job.input?.backend) === "modal" && (job.state === "queued" || job.state === "running") ? `≈ ${bolt(job.cost)}` : bolt(job.cost),
 			]}
 			url={src}
 			progress={job.progress}

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { serviceKey } from "@/studio/server/providers/services";
@@ -19,7 +19,47 @@ export interface ModalTokenPair {
 const file = () => path.join(studioHome(), "modal-connection.json");
 let connectionGeneration = 0;
 
+type PairingStore = { pending?: string; pairs: Record<string, ModalTokenPair> };
+
+function pairingStore(): PairingStore {
+	const raw = serviceKey("modal-pairing");
+	return raw ? JSON.parse(raw) : { pairs: {} };
+}
+
+export function pendingModalPairing(): string | undefined {
+	const pending = pairingStore().pending;
+	return pending && pending !== readManaged()?.pairingId ? pending : undefined;
+}
+
+export async function promoteModalPairing(pending: string, dayCapUsd: number) {
+	if (!/^[a-f0-9-]{36}$/.test(pending)) throw new StudioError("Modal credentials changed. Retry.");
+	const effective = modalConnection();
+	if (effective && effective.source !== "managed") throw new StudioError("An externally configured Modal connection is active.");
+	let store = pairingStore();
+	// The renderer IPC acknowledgement and the utility-process key notification use different ports.
+	for (let n = 0; n < 20 && !store.pairs[pending]; n++) {
+		await new Promise(resolve => setTimeout(resolve, 50));
+		store = pairingStore();
+	}
+	const pair = Object.hasOwn(store.pairs, pending) ? store.pairs[pending] : null;
+	if (!pending || !pair || pending !== store.pending) throw new StudioError("Modal credentials changed. Retry.");
+	const generation = connectionGeneration;
+	const { deployModalStudio } = await import("./manager");
+	const made = await deployModalStudio(pair, { dayCapUsd });
+	const { probeModalConnection } = await import("./provider");
+	if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(made.baseUrl) || !made.studioKey ||
+		await probeModalConnection({ ...made, source: "managed" })) throw new StudioError("Modal connected, but its health check failed.");
+	if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
+	saveModalConnection(made, pending);
+	connectionGeneration++;
+	// A crash before cleanup leaves the selected pair readable on the next launch.
+	const port = (process as unknown as { parentPort?: { postMessage: (message: unknown) => void } }).parentPort;
+	try { port?.postMessage({ type: "modal-pair-promoted", pending }); } catch {}
+}
+
 export function modalTokenPair(value?: string): ModalTokenPair | null {
+	const binding = value === undefined ? readManaged()?.pairingId : undefined;
+	if (binding) return pairingStore().pairs[binding] ?? null;
 	const id = serviceKey("modal-token-id").trim();
 	const secret = serviceKey("modal-token-secret").trim();
 	const text = value !== undefined ? value.trim() : id && secret ? JSON.stringify({ id, secret }) : serviceKey("modal").trim();
@@ -42,12 +82,12 @@ export function modalTokenPair(value?: string): ModalTokenPair | null {
 	return null;
 }
 
-function readManaged(): ModalConnection | null {
+function readManaged(): (ModalConnection & { pairingId?: string }) | null {
 	try {
-		const data = JSON.parse(fs.readFileSync(file(), "utf8")) as { baseUrl?: unknown; studioKey?: unknown };
+		const data = JSON.parse(fs.readFileSync(file(), "utf8")) as { baseUrl?: unknown; studioKey?: unknown; pairingId?: unknown };
 		const baseUrl = String(data.baseUrl ?? "").replace(/\/$/, "");
 		const studioKey = String(data.studioKey ?? "");
-		if (/^https:\/\/[\w.-]+\.modal\.run$/.test(baseUrl) && studioKey) return { baseUrl, studioKey, source: "managed" };
+		if (/^https:\/\/[\w.-]+\.modal\.run$/.test(baseUrl) && studioKey) return { baseUrl, studioKey, source: "managed", ...(typeof data.pairingId === "string" ? { pairingId: data.pairingId } : {}) };
 	} catch {}
 	return null;
 }
@@ -72,11 +112,18 @@ export function modalAccountMark(connection = modalConnection()): string | null 
 	return createHash("sha256").update(`modal-workspace\n${origin}${pathname}`).digest("hex");
 }
 
-export function saveModalConnection(connection: { baseUrl: string; studioKey: string }): ModalConnection {
+export function saveModalConnection(connection: { baseUrl: string; studioKey: string }, pairingId = readManaged()?.pairingId): ModalConnection {
 	fs.mkdirSync(studioHome(), { recursive: true });
 	const target = file();
-	fs.writeFileSync(`${target}.tmp`, JSON.stringify({ ...connection, updatedAt: Date.now() }), { mode: 0o600 });
-	fs.renameSync(`${target}.tmp`, target);
+	const temp = `${target}.${randomUUID()}.tmp`;
+	try {
+		const fd = fs.openSync(temp, "wx", 0o600);
+		try {
+			fs.writeFileSync(fd, JSON.stringify({ ...connection, pairingId, updatedAt: Date.now() }));
+			fs.fsyncSync(fd);
+		} finally { fs.closeSync(fd); }
+		fs.renameSync(temp, target);
+	} finally { fs.rmSync(temp, { force: true }); }
 	return { ...connection, source: "managed" };
 }
 

@@ -25,7 +25,7 @@ type GzBridge = {
 	invoke: (
 		channel: string,
 		...args: unknown[]
-	) => Promise<{ ok: boolean; error?: string }>;
+	) => Promise<{ ok: boolean; error?: string; pending?: string }>;
 };
 const gz = () =>
 	typeof window === "undefined"
@@ -40,38 +40,13 @@ const money = (value: number | null): string =>
 const message = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
-async function credentialsArrived(): Promise<ModalView | null> {
-	for (let attempt = 0; attempt < 20; attempt++) {
-		const view = await servicesCall<ModalView>("/modal");
-		if (view.credentials) return view;
-		await new Promise((resolve) => setTimeout(resolve, 150));
-	}
-	return null;
-}
-
 async function clearTokens(bridge: GzBridge): Promise<boolean> {
 	const results = await Promise.all([
+		bridge.invoke("gz:modal:clear"),
 		bridge.invoke("gz:keys:clear", MODAL_TOKEN_ID_KEY),
 		bridge.invoke("gz:keys:clear", MODAL_TOKEN_SECRET_KEY),
 	]);
 	return results.every((result) => result.ok);
-}
-
-async function saveTokens(
-	bridge: GzBridge,
-	id: string,
-	secret: string,
-): Promise<boolean> {
-	const savedId = await bridge.invoke("gz:keys:set", MODAL_TOKEN_ID_KEY, id);
-	if (!savedId.ok) return false;
-	const savedSecret = await bridge.invoke(
-		"gz:keys:set",
-		MODAL_TOKEN_SECRET_KEY,
-		secret,
-	);
-	if (savedSecret.ok) return true;
-	await clearTokens(bridge);
-	return false;
 }
 
 export function ModalConnection() {
@@ -176,53 +151,34 @@ export function ModalConnection() {
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
 		setError("");
-		if (view?.credentials) {
-			setPhase("checking");
-			try {
-				await servicesCall("/modal", { action: "verify-credentials", tokenId: id, tokenSecret: secret });
-			} catch (cause) {
-				if (!alive.current) return;
-				setPhase(view.ready ? "ready" : "error");
-				setError(message(cause));
-				return;
-			}
-		}
-		if (!alive.current) return;
 		setPhase("deploying");
 		try {
-			// Replacing a pair must not verify the previous managed deployment. Clear the old local link before the new pair arrives.
-			if (view?.configured) {
-				if (!(await clearTokens(bridge)))
-					throw new Error(t("Modal could not be disconnected. Try again."));
-				await servicesCall<ModalView>("/modal", { action: "disconnect" });
+			const staged = await bridge.invoke("gz:modal:stage", id, secret);
+			if (!staged.ok || !staged.pending) throw new Error(t("That doesn't look like a whole key. Copy it again."));
+			if (alive.current) {
+				setView(current => current && ({ ...current, pendingPairing: staged.pending }));
+				setTokenId("");
+				setTokenSecret("");
 			}
-			if (!(await saveTokens(bridge, id, secret)))
-				throw new Error(
-					t("That doesn't look like a whole key. Copy it again."),
-				);
-			if (!alive.current) return;
-			setTokenId("");
-			setTokenSecret("");
-			setView({
-				configured: true,
-				credentials: true,
-				ready: false,
-				spent: null,
-				limit: dailyLimit,
-				tokenIdHint: null,
-				tokenSecretHint: null,
-			});
-			const arrived = await credentialsArrived();
-			if (!arrived)
-				throw new Error(
-					t(
-						"The tokens were saved, but the Mac app has not shared them yet. Retry.",
-					),
-				);
-			if (alive.current) setView(arrived);
-			await verify("connect", "deploying", true, dailyLimit);
+			await finishPairing(staged.pending);
 		} catch (cause) {
 			fail(cause);
+		}
+	};
+
+	const finishPairing = async (pending: string) => {
+		setPhase("deploying");
+		setError("");
+		try {
+			const next = await servicesCall<ModalView>("/modal", { action: "pair", pending }, 46 * 60_000);
+			if (!alive.current) return;
+			setView(next);
+			setLimit(String(next.limit));
+			setPhase("ready");
+		} catch (cause) {
+			if (!alive.current) return;
+			setPhase(view?.ready ? "ready" : "error");
+			setError(message(cause));
 		}
 	};
 
@@ -242,6 +198,7 @@ export function ModalConnection() {
 			// The shell announces cleared keys a moment later; the user's Disconnect takes effect in this view immediately.
 			setView({
 				...next,
+				pendingPairing: undefined,
 				configured: false,
 				credentials: false,
 				ready: false,
@@ -424,11 +381,14 @@ export function ModalConnection() {
 						<Button
 							size="sm"
 							onClick={() => void connect()}
-							disabled={busy || !tokenId.trim() || !tokenSecret.trim()}
+							disabled={busy || limitBusy || !tokenId.trim() || !tokenSecret.trim()}
 							data-modal-connect
 						>
 							{t("Connect")}
 						</Button>
+						{view?.pendingPairing && (
+							<Button size="sm" variant="ghost" disabled={busy} onClick={() => void finishPairing(view.pendingPairing!)} data-modal-finish>{t("Finish setup")}</Button>
+						)}
 						{view?.configured && (
 							<Button
 								size="sm"
@@ -440,12 +400,12 @@ export function ModalConnection() {
 								{t(view.updateAvailable && view.credentials ? "Update Modal" : view.credentials && view.deployed === false ? "Finish setup" : "Retry")}
 							</Button>
 						)}
-						{phase === "error" && view?.deployed && view.credentials && (
+						{phase === "error" && view?.deployed && view.credentials && !view.pendingPairing && (
 							<Button size="sm" variant="ghost" onClick={() => void verify("connect", "deploying", true)} data-modal-restore>
 								{t("Redeploy Modal")}
 							</Button>
 						)}
-						{view?.configured && (
+						{(view?.configured || view?.pendingPairing) && (
 							<AlertDialog>
 								<AlertDialogTrigger asChild>
 									<Button size="sm" variant="ghost" disabled={busy} data-modal-disconnect>{t("Disconnect")}</Button>

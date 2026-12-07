@@ -15,6 +15,7 @@ export interface ModalView {
 	configured: boolean;
 	/** The local profile holds a deployment URL and access key, even during an outage. */
 	deployed?: boolean;
+	pendingPairing?: string;
 	/** Whether the Mac app has handed both Modal tokens to the server. Never includes either token. */
 	credentials: boolean;
 	/** Last-four hints are the only credential details the services API may return. */

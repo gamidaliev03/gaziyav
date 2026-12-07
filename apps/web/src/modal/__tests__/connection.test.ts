@@ -53,6 +53,50 @@ describe("Modal connection", () => {
 		}
 	});
 
+	test("staged pairing preserves the active account across failed deploy, probe and disk commit", async () => {
+		delete process.env.MODAL_TEST_URL;
+		const pending = "e14be614-cf14-4ef1-98ce-febad23916ae";
+		const old = { id: "old-id", secret: "old-secret" };
+		const next = { id: "candidate-id", secret: "candidate-secret" };
+		services.setServiceKeysForTests({ "modal-token-id": old.id, "modal-token-secret": old.secret,
+			"modal-pairing": JSON.stringify({ pending, pairs: { [pending]: next } }) });
+		connection.saveModalConnection({ baseUrl: "https://old.modal.run", studioKey: "old-key" });
+		const file = path.join(directory, "modal-connection.json");
+		const original = fs.readFileSync(file, "utf8");
+		let deployFails = true;
+		const deploy = mock(async () => {
+			if (deployFails) throw new Error("deploy failed");
+			return { baseUrl: "https://candidate.modal.run", studioKey: "candidate-key" };
+		});
+		mock.module("@/modal/manager", () => ({ deployModalStudio: deploy }));
+		let healthy = false;
+		const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
+			expect(String(url)).toBe("https://candidate.modal.run/api/connection");
+			expect(init?.method ?? "GET").toBe("GET");
+			return Response.json({ ok: healthy });
+		}) as typeof fetch);
+		try {
+			for (const failure of ["deploy", "health", "disk"]) {
+				deployFails = failure === "deploy";
+				healthy = failure === "disk";
+				const rename = healthy ? spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("disk full"); }) : null;
+				try { await expect(connection.promoteModalPairing(pending, 0.8)).rejects.toThrow(); }
+				finally { rename?.mockRestore(); }
+				expect(fs.readFileSync(file, "utf8")).toBe(original);
+				expect(connection.modalTokenPair()).toEqual(old);
+				expect(connection.pendingModalPairing()).toBe(pending);
+			}
+			await connection.promoteModalPairing(pending, 0.8);
+			expect(connection.modalTokenPair()).toEqual(next);
+			expect(connection.modalConnection()?.baseUrl).toBe("https://candidate.modal.run");
+			expect(connection.pendingModalPairing()).toBeUndefined();
+			expect(fs.readFileSync(file, "utf8")).not.toContain(next.secret);
+		} finally {
+			fetchMock.mockRestore();
+			connection.clearModalConnection();
+		}
+	});
+
 	test("a cloud timeout keeps configured keys and the same deployment until it answers again", async () => {
 		delete process.env.MODAL_TEST_URL;
 		services.setServiceKeysForTests({ "modal-token-id": "ak-id", "modal-token-secret": "ak-secret" });

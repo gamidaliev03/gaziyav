@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import math
 import mimetypes
 import shutil
@@ -18,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from .editor_access import accepts_editor_key
 from . import config, registry, voice_presets
 from .job_limits import SpawnRejected, tbdub_cpu_accounting
 from .result_retention import RESULT_POLICY, ResultRetention
@@ -346,7 +346,7 @@ def create_app(runtime: Runtime) -> FastAPI:
                 raise HTTPException(status_code=503, detail="STUDIO_KEY не настроен; API закрыт")
             return
         supplied = request.headers.get("x-studio-key") or request.query_params.get("key") or ""
-        if not hmac.compare_digest(supplied, runtime.auth_key):
+        if not accepts_editor_key(runtime.auth_key, supplied):
             raise HTTPException(status_code=401, detail="Неверный ключ доступа")
 
     # ------------------------------------------------------------- meta

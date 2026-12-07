@@ -3,6 +3,7 @@
 // Hooked up by one line in main.js, right after vpn.attachServer?.(server):
 //   require("./modules/provider-keys").attachServer(server, { fromApp, test: TEST });
 const fs = require("node:fs");
+const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { app, ipcMain, safeStorage } = require("electron");
 const sealed = require("./seal").make({ userData: () => app.getPath("userData"), test: false, safeStorage });
@@ -37,15 +38,41 @@ function read(id) {
 	}
 }
 
+const pairingFile = () => path.join(app.getPath("userData"), options.test ? "modal-pairing.test.bin" : "modal-pairing.bin");
+
+function pairingData() {
+	const file = pairingFile();
+	if (!fs.existsSync(file)) return null;
+	const data = sealed.read(file);
+	if (!data) throw new Error("The local key store cannot be read.");
+	return data;
+}
+
 function send(id) {
 	try {
-		server?.postMessage({ type: "provider-key", provider: id, key: read(id) ?? "" });
+		server?.postMessage({ type: "provider-key", provider: id, key: (id === "modal-pairing" ? pairingData() : read(id)) ?? "" });
 	} catch {}
 }
 
 function register() {
 	if (registered) return;
 	registered = true;
+	ipcMain.handle("gz:modal:stage", (event, id, secret) => {
+		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value))) return { ok: false };
+		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
+		const pending = randomUUID();
+		store.pairs[pending] = { id, secret };
+		store.pending = pending;
+		sealed.write(pairingFile(), JSON.stringify(store));
+		send("modal-pairing");
+		return { ok: true, pending };
+	});
+	ipcMain.handle("gz:modal:clear", (event) => {
+		if (!options.fromApp(event)) return { ok: false };
+		fs.rmSync(pairingFile(), { force: true });
+		send("modal-pairing");
+		return { ok: true };
+	});
 	ipcMain.handle("gz:keys:set", (event, id, value) => {
 		if (!options.fromApp(event) || !PROVIDERS[id]) return { ok: false, error: "Refused" };
 		const key = String(value ?? "").trim().replace(/^Bearer\s+/i, "");
@@ -74,9 +101,23 @@ function attachServer(next, opts) {
 	server = next;
 	register();
 	next.on("message", (m) => {
-		if (m?.type === "provider-key-request" && PROVIDERS[m.provider]) send(m.provider);
+		if (m?.type === "modal-pair-promoted" && typeof m.pending === "string") {
+			try {
+				const store = JSON.parse(pairingData() ?? "{}");
+				if (store.pending === m.pending && store.pairs?.[m.pending]) {
+					store.pairs = { [m.pending]: store.pairs[m.pending] };
+					sealed.write(pairingFile(), JSON.stringify(store));
+					for (const id of ["modal-token-id", "modal-token-secret"]) {
+						fs.rmSync(keyFile(id), { force: true });
+						send(id);
+					}
+					send("modal-pairing");
+				}
+			} catch { /* The committed pointer already selects the correct pair. */ }
+		}
+		if (m?.type === "provider-key-request" && (PROVIDERS[m.provider] || m.provider === "modal-pairing")) send(m.provider);
 	});
-	for (const id of Object.keys(PROVIDERS)) send(id);
+	for (const id of [...Object.keys(PROVIDERS), "modal-pairing"]) send(id);
 }
 
 module.exports = { attachServer };

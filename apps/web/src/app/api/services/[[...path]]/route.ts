@@ -47,7 +47,7 @@ import {
 } from "@/studio/server/providers/defaults";
 import { projectScope, setProjectScope } from "@/studio/server/project-scope";
 import { studioHome } from "@/studio/server/settings";
-import { clearModalConnection, hasModalConnection, modalConnection, modalTokenPair } from "@/modal/connection";
+import { pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, modalConnection, modalTokenPair } from "@/modal/connection";
 import { checkModalConnection, modalStats, setModalDailyLimit, syncModalVoicePresetSamples } from "@/modal/provider";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
@@ -154,6 +154,7 @@ function modalView(
 	const limit = modalDailyLimit();
 	return {
 		configured: hasModalConnection(),
+		pendingPairing: pendingModalPairing(),
 		deployed: !!connection,
 		credentials: !!pair,
 		tokenIdHint: pair ? hint(pair.id) : null,
@@ -281,6 +282,7 @@ export async function POST(req: Request, ctx: Ctx) {
 			key?: unknown;
 			tokenId?: unknown;
 			tokenSecret?: unknown;
+			pending?: unknown;
 		};
 		await keysReady();
 		if (head === "wavespeed-account") {
@@ -298,6 +300,10 @@ export async function POST(req: Request, ctx: Ctx) {
 		}
 		if (head === "modal") {
 			const action = String(body.action ?? "check");
+			if (action === "pair") {
+				await promoteModalPairing(String(body.pending ?? ""), modalDailyLimit());
+				return json(modalView(true, await modalStats().catch(() => null)));
+			}
 			if (action === "verify-credentials") {
 				const id = serviceCredential(body.tokenId);
 				const secret = serviceCredential(body.tokenSecret);

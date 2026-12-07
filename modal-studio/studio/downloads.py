@@ -46,11 +46,24 @@ def _snapshot_dir(weight: Dict[str, Any]) -> Path:
     return config.DATA_DIR / "models" / weight.get("target", weight["repo"].split("/")[-1])
 
 
+_TTS_SNAPSHOT_FILES = (
+    "config.json", "generation_config.json", "merges.txt", "model.safetensors",
+    "preprocessor_config.json", "tokenizer_config.json", "vocab.json",
+    "speech_tokenizer/config.json", "speech_tokenizer/configuration.json",
+    "speech_tokenizer/model.safetensors", "speech_tokenizer/preprocessor_config.json",
+)
+
+
+def _missing_snapshot_files(weight_id: str, target: Path) -> List[str]:
+    required = _TTS_SNAPSHOT_FILES if weight_id.startswith("qwen3-tts-") else ()
+    return [name for name in required if not (target / name).is_file() or (target / name).stat().st_size == 0]
+
+
 def is_present(weight_id: str) -> bool:
     weight = registry.weights_registry()[weight_id]
     if weight.get("kind") == "snapshot":
         target = _snapshot_dir(weight)
-        return (target / ".complete").is_file()
+        return (target / ".complete").is_file() and not _missing_snapshot_files(weight_id, target)
     return all(_file_path(weight, name).is_file() and _file_path(weight, name).stat().st_size > 0 for name in weight.get("files", []))
 
 
@@ -79,7 +92,8 @@ def ensure_weight(weight_id: str, progress: Progress = None, label: str = "") ->
         target = _snapshot_dir(weight)
         target.mkdir(parents=True, exist_ok=True)
         marker = target / ".complete"
-        if not marker.exists():
+        if not is_present(weight_id):
+            marker.unlink(missing_ok=True)
             _emit(progress, f"Скачиваю {label} ({weight.get('size_gb', '?')} ГБ)", 0.02)
             snapshot_download(
                 repo_id=weight["repo"],
@@ -87,6 +101,9 @@ def ensure_weight(weight_id: str, progress: Progress = None, label: str = "") ->
                 allow_patterns=weight.get("allow"),
                 max_workers=4,
             )
+            missing_files = _missing_snapshot_files(weight_id, target)
+            if missing_files:
+                raise RuntimeError(f"Incomplete snapshot {weight_id}: {', '.join(missing_files)}")
             marker.write_text(str(int(time.time())), encoding="utf-8")
         _emit(progress, f"{label} на месте", 1.0)
         return [target]

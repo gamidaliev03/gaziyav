@@ -237,6 +237,7 @@ test("connect/check verifies health and catalog and returns today's spend and ca
 			return Response.json({ ok: true, version: "test-v1" });
 		if (url.endsWith("/api/catalog"))
 			return Response.json({ models: [{ id: "a" }, { id: "b" }] });
+		if (url.endsWith("/api/spend-summary")) return new Response(null, { status: 404 });
 		if (url.endsWith("/api/stats"))
 			return Response.json({ today_usd: 1.23, daily_cap_usd: 2.35 });
 		throw new Error(`Unexpected URL ${url}`);

@@ -35,17 +35,19 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.93")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.94")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
 
 app = modal.App(APP_NAME)
 data_vol = modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True)
-secret = modal.Secret.from_name("studio-secrets")
+SECRET_NAME = os.environ.get("STUDIO_SECRET_NAME", "studio-secrets")
+secret = modal.Secret.from_name(SECRET_NAME)
 
 _BASE_ENV = {
     "STUDIO_DATA_DIR": "/data",
+    "STUDIO_SECRET_NAME": SECRET_NAME,
     "STUDIO_WEB_DIR": "/root/web",
     "HF_HOME": "/data/hf",
     "HF_HUB_ENABLE_HF_TRANSFER": "1",
@@ -364,6 +366,14 @@ def _prepare_images(job: Dict[str, Any], job_id: str) -> Dict[str, List[str]]:
             names.append(name)
         out[slot] = names
     return out
+
+
+@app.function(image=WEB_IMAGE, secrets=[secret], cpu=0.125, memory=128, timeout=30, scaledown_window=2)
+def pair_editor():
+    """Issue an editor credential to an authenticated workspace member. No public web route."""
+    from .editor_access import issue_editor_key
+
+    return {"studioKey": issue_editor_key(os.environ.get("STUDIO_KEY", "")), "secretName": SECRET_NAME}
 
 
 @app.function(

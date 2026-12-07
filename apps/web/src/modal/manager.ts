@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { MODAL_BACKEND_VERSION } from "@/ai/generation-backend";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { StudioError } from "@/studio/server/errors";
 import { studioHome } from "@/studio/server/settings";
@@ -77,12 +76,15 @@ async function run(command: string, args: string[], o: { env?: NodeJS.ProcessEnv
 }
 
 async function firstPython(): Promise<string> {
-	for (const candidate of pythonCandidates()) {
+	const resources = (process as unknown as { resourcesPath?: string }).resourcesPath;
+	const packaged = process.env.MODAL_PYTHON || (resources && path.join(resources, "modal-runtime", "bin", "python3"));
+	for (const candidate of packaged ? [packaged] : pythonCandidates()) {
 		try {
 			const answer = await run(candidate, ["-c", "import sys; print(sys.version_info >= (3, 10))"], { timeoutMs: 10_000 });
 			if (answer.trim() === "True") return candidate;
 		} catch {}
 	}
+	if (packaged) throw new StudioError("The bundled Modal runtime could not start. Reinstall Gaziyav and try again.");
 	throw new StudioError("Python 3.10+ is needed to prepare Modal. Gaziyav could not find it on this Mac.");
 }
 
@@ -104,6 +106,16 @@ async function ensureModalPackage(python: string, backend: string): Promise<stri
 		cwd: backend,
 		timeoutMs: 30_000,
 	});
+	if (process.env.MODAL_PYTHON_PACKAGES || (process as unknown as { resourcesPath?: string }).resourcesPath) {
+		const bundled = bundledModalPackages();
+		if (bundled) {
+			try {
+				await verify(bundled);
+				return bundled;
+			} catch { /* A packaged desktop must never fall back to a pip install on the user's Mac. */ }
+		}
+		throw new StudioError("The bundled Modal SDK could not load. Reinstall Gaziyav and try again.");
+	}
 	for (const dir of [bundledModalPackages(), target]) {
 		if (!dir || !fs.existsSync(dir)) continue;
 		try {
@@ -119,11 +131,25 @@ async function ensureModalPackage(python: string, backend: string): Promise<stri
 
 const redact = (text: string, secrets: string[]) => secrets.reduce((out, secret) => secret ? out.split(secret).join("•••") : out, text).slice(-1600);
 
+type WorkspaceDiscovery =
+	| { state: "new" | "legacy" }
+	| { state: "ready"; baseUrl: string; studioKey: string; secretName: string };
+
+function readDiscovery(raw: string): WorkspaceDiscovery {
+	const data = JSON.parse(raw.split("\n").at(-1) ?? "") as Partial<Record<"state" | "baseUrl" | "studioKey" | "secretName", unknown>>;
+	if (data.state === "new" || data.state === "legacy") return { state: data.state };
+	if (data.state === "ready" && typeof data.baseUrl === "string" && /^https:\/\/[\w.-]+\.modal\.run$/.test(data.baseUrl) &&
+		typeof data.studioKey === "string" && /^gz1\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(data.studioKey) &&
+		(data.secretName === "gaziyav-editor" || data.secretName === "studio-secrets")) {
+		return { state: "ready", baseUrl: data.baseUrl, studioKey: data.studioKey, secretName: data.secretName };
+	}
+	throw new Error("Modal returned incomplete pairing information.");
+}
+
 async function deploy(pair: ModalTokenPair, options: DeployOptions): Promise<{ baseUrl: string; studioKey: string }> {
 	const backend = backendDir();
 	const python = await firstPython();
 	const packagePath = await ensureModalPackage(python, backend);
-	const studioKey = options.existingKey?.trim() || crypto.randomBytes(24).toString("hex");
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		MODAL_TOKEN_ID: pair.id,
@@ -140,29 +166,33 @@ async function deploy(pair: ModalTokenPair, options: DeployOptions): Promise<{ b
 	};
 	options.onStatus?.("Preparing your private Modal deployment");
 	try {
-		if (!options.existingKey) {
-			const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-modal-secret-"));
-			try {
-				const secretFile = path.join(directory, "secret.json");
-				fs.writeFileSync(secretFile, JSON.stringify({ STUDIO_KEY: studioKey }), { mode: 0o600 });
-				await run(python, ["-m", "modal", "secret", "create", "studio-secrets", "--from-json", secretFile, "--force"], { env, timeoutMs: 120_000 });
-			} finally {
-				fs.rmSync(directory, { recursive: true, force: true });
-			}
+		const discover = async () => readDiscovery(await run(python, ["-m", "studio.provision", "discover"], { cwd: backend, env, timeoutMs: 120_000 }));
+		const current = await discover();
+		if (current.state === "ready" && !options.existingKey) return { baseUrl: current.baseUrl, studioKey: current.studioKey };
+		env.STUDIO_SECRET_NAME = current.state === "ready" ? current.secretName : current.state === "legacy" ? "studio-secrets" : "gaziyav-editor";
+		if (current.state === "new") {
+			await run(python, ["-m", "studio.provision", "create-secret"], { cwd: backend, env, timeoutMs: 120_000 });
 		}
+
 		await run(python, ["-m", "modal", "deploy", "app.py"], {
 			env,
 			cwd: backend,
 			timeoutMs: 45 * 60_000,
 			onLine: (line) => { if (/created|deploy|building|image|mounted/i.test(line)) options.onStatus?.("Deploying Gaziyav models on Modal"); },
 		});
-		const script = "import modal; print(modal.Function.from_name('gaziyav-modal','web').get_web_url())";
-		const baseUrl = (await run(python, ["-c", script], { env, timeoutMs: 60_000 })).split(/\r?\n/).filter(Boolean).at(-1)?.trim() ?? "";
-		if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(baseUrl)) throw new Error("Modal returned no web URL");
-		options.onStatus?.("Modal is connected");
-		return { baseUrl, studioKey };
+		// Modal may keep the previous revision visible briefly during rollout.
+		for (let attempt = 0; attempt < 8; attempt++) {
+			const result = await discover();
+			if (result.state === "ready") {
+				options.onStatus?.("Modal is connected");
+				return { baseUrl: result.baseUrl, studioKey: result.studioKey };
+			}
+			if (attempt < 7) await new Promise(resolve => setTimeout(resolve, 1500));
+		}
+		throw new Error("The workspace is deploying. Retry to finish connecting.");
+
 	} catch (error) {
-		throw new StudioError(`Modal could not be prepared: ${redact((error as Error).message, [pair.id, pair.secret, studioKey])}`);
+		throw new StudioError(`Modal could not be prepared: ${redact((error as Error).message.replace(/gz1\.[a-f0-9]{32}\.[a-f0-9]{64}/g, "•••"), [pair.id, pair.secret])}`);
 	}
 }
 

@@ -35,6 +35,7 @@ import { type Board, type BoardNode, edgesInto, modeOf } from "../model";
 import { nodeLipModel, nodeLipModels, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
 import { useNodesStore } from "../store";
 import { selectedClipFor } from "./clip-source";
+import { NodeModelSelect } from "./model-select";
 
 /** Everything inside a card that takes the pointer is «nodrag nowheel»: the board does not move under a press there. */
 export const FIELD = "nodrag nowheel";
@@ -345,20 +346,20 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 					</Button>
 				</div>
 			)}
-			<Select value={unsupported ? picked : model?.id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id, [PARAM.fields]: undefined })}>
-				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model data-node-models={models?.length ?? 0} title={noteOf(model?.note)} aria-label={t("Model")}>
-					<SelectValue placeholder={t(models ? "No models for this" : "Loading models…")} />
-				</SelectTrigger>
-				<SelectContent>
-					{unsupported && <SelectItem value={picked} disabled className="text-xs">{picked}</SelectItem>}
-					{(models ?? []).map((m) => (
-						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
-							{m.title}
-							<span className="text-muted-foreground ml-1">{[m.maker, typeof m.usd === "number" && m.usd > 0 ? (m.unit === "second" ? t("{price}/s", { price: usd(m.usd) }) : usd(m.usd)) : ""].filter(Boolean).join(" · ")}</span>
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			<NodeModelSelect
+				label={t("Model")}
+				placeholder={t(models ? "No models for this" : "Loading models…")}
+				value={model?.id}
+				unsupported={unsupported ? picked : undefined}
+				models={(models ?? []).map((m) => ({
+					id: m.id,
+					title: m.title,
+					maker: m.maker,
+					note: noteOf(m.note),
+					price: typeof m.usd === "number" && m.usd > 0 ? (m.unit === "second" ? t("{price}/s", { price: usd(m.usd) }) : usd(m.usd)) : undefined,
+				}))}
+				onChange={(id) => setParams(node.id, { [PARAM.model]: id, [PARAM.fields]: undefined })}
+			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
 			{!promptWired && (!ws || ws.fields.some((f) => f.role === "prompt")) && <Words node={node} name={PARAM.prompt} maxLength={model?.limits?.max_prompt_characters ?? modalParam("prompt").max_length} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />}
 			{ws ? (
@@ -463,20 +464,15 @@ function NodeVoiceModelSelect({ node, models, value }: { node: BoardNode; models
 	}
 	return (
 		<>
-			<Select value={unsupported ? picked : value.id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
-				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model data-voice-model-trigger aria-label={t("Voice model")}>
-					<SelectValue placeholder={t("Model")} />
-				</SelectTrigger>
-				<SelectContent>
-					{unsupported && <SelectItem value={picked} disabled className="text-xs">{picked}</SelectItem>}
-					{models.map((m) => (
-						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
-							{m.title}
-							<span className="text-muted-foreground ml-1 tabular-nums">{priceLine(m, unitPrice(m), t)}</span>
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			<NodeModelSelect
+				voice
+				label={t("Voice model")}
+				placeholder={t("Model")}
+				value={value.id}
+				unsupported={unsupported ? picked : undefined}
+				models={models.map((m) => ({ id: m.id, title: m.title, price: priceLine(m, unitPrice(m), t) }))}
+				onChange={(id) => setParams(node.id, { [PARAM.model]: id })}
+			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
 		</>
 	);
@@ -536,20 +532,14 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 	return (
 		<div className="flex flex-col gap-1">
 			<ModelLine />
-			<Select value={current} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
-				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model aria-label={t("Lipsync model")}>
-					<SelectValue placeholder={t("Model")} />
-				</SelectTrigger>
-				<SelectContent>
-					{unsupported && <SelectItem value={value} disabled className="text-xs">{value}</SelectItem>}
-					{models.map((m) => (
-						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
-							{m.title}
-							<span className="text-muted-foreground ml-1">{usd(unitPrice(m))}</span>
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			<NodeModelSelect
+				label={t("Lipsync model")}
+				placeholder={t("Model")}
+				value={current}
+				unsupported={unsupported ? value : undefined}
+				models={models.map((m) => ({ id: m.id, title: m.title, price: priceLine(m, unitPrice(m), t) }))}
+				onChange={(id) => setParams(node.id, { [PARAM.model]: id })}
+			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(value))}</span>}
 		</div>
 	);

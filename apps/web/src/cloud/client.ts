@@ -16,6 +16,7 @@ import { storageService } from "@/services/storage/service";
 const BODY_LIMIT = 64e6;
 import { TICKS_PER_SECOND } from "@/wasm";
 import { approveSpend } from "./spend";
+import type { ModalGenerationApproval } from "./server";
 import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
 import type { WsField } from "@/wavespeed/schema";
@@ -202,7 +203,7 @@ interface State {
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
 	refresh: (waitForCheck?: boolean) => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; variantAccount?: string; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
+	start: (input: PointInput, options?: { quiet?: boolean; confirmModal?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; variantAccount?: string; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
 	poll: (id?: string) => Promise<void>;
 	forget: (id: string) => void;
 	/** Requests a stop. Polling reports the outcome from the server. */
@@ -262,8 +263,27 @@ export const usePoint = create<State>()(
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, scope: projectId };
-				const { jobId, cost, note, take, backend, same } = await api<{ jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } }>("generate", { method: "POST", body: JSON.stringify(body) });
+				const body = { ...sent, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal: options?.confirmModal, scope: projectId };
+				type Accepted = { jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } };
+				let approvalAccount: string | undefined;
+				const submit = () => api<Accepted | { approval: ModalGenerationApproval }>("generate", {
+					method: "POST", body: JSON.stringify({ ...body, allowed, approvalAccount }),
+				});
+				let result = await submit();
+				while ("approval" in result) {
+					const { account, forecast, maxUsd } = result.approval;
+					if (!options?.confirmModal || !/^[a-f0-9]{64}$/.test(account) || !Number.isFinite(forecast) || forecast < 0 || !Number.isFinite(maxUsd) || maxUsd <= 0) {
+						throw new Error("The generation price is unavailable.");
+					}
+					const consent = await approveSpend(describeInput(input), maxUsd, input.prompt, "modal", { forecast });
+					if (consent?.usd == null || projectId !== editor.project.getActiveOrNull()?.metadata.id || sceneId !== editor.scenes.getActiveSceneOrNull()?.id) {
+						throw new DOMException("Generation was not started.", "AbortError");
+					}
+					allowed = Math.min(consent.usd, maxUsd);
+					approvalAccount = account;
+					result = await submit();
+				}
+				const { jobId, cost, note, take, backend, same } = result;
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
 					if (options?.retry && same?.state === "succeeded" && existing.state === "failed") {
@@ -321,7 +341,7 @@ export const usePoint = create<State>()(
 				const old = get().jobs.find((j) => j.id === id);
 				if (!old?.input) throw new Error("This generation can't be repeated: start it again from the form.");
 				const backend = old.backend ?? old.input.backend ?? "modal";
-				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, ...(backend === "wavespeed" && { allowed: old.cost }) });
+				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, ...(backend === "wavespeed" ? { allowed: old.cost } : { confirmModal: true }) });
 				// The new run takes the old card's place.
 				if (job.id !== id) get().forget(id);
 				return job;

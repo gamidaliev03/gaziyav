@@ -27,7 +27,6 @@ STUDENT_STEPS = 2
 REF_CFG_SCALE = 2.0
 AUDIO_CFG_SCALE = 6.0
 FACE_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
-_MODEL_READY: set[str] = set()
 _PIPELINE: Dict[str, Any] = {}
 _OFFICIAL_MODULE = None
 
@@ -115,8 +114,6 @@ def ensure_checkpoints(on_stage=None, *, include_preprocessor: bool = False, mod
     if mode not in ("teacher", "student"):
         raise ValueError("Неизвестный режим TBDub")
     CKPT.mkdir(parents=True, exist_ok=True)
-    if mode in _MODEL_READY and (CKPT / "config.json").exists():
-        return
     if on_stage:
         on_stage(f"Скачиваю TBDub {mode.title()} BF16 (12.6 ГБ)")
     checkpoints = checkpoint_files(mode)
@@ -128,7 +125,6 @@ def ensure_checkpoints(on_stage=None, *, include_preprocessor: bool = False, mod
         _fetch(repo, name, CKPT / relative)
     if include_preprocessor:
         _ensure_face_landmarker()
-    _MODEL_READY.add(mode)
 
 
 def _base_command() -> list[str]:

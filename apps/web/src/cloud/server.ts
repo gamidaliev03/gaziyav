@@ -513,8 +513,41 @@ export async function estimateVariant(input: GenerateInput) {
 	return { ...quote, account };
 }
 
+export interface ModalGenerationApproval {
+	forecast: number;
+	maxUsd: number;
+	account: string;
+}
+
+export class GenerationApprovalRequired extends StudioError {
+	constructor(readonly approval: ModalGenerationApproval) {
+		super("Confirm the Modal spending limit before generating.");
+	}
+}
+
+async function modalGenerationApproval(g: GenerateInput, launch: JobRequest, account: string): Promise<ModalGenerationApproval> {
+	const model = inputModel(g);
+	if (!model || model.api !== "modal") throw new StudioError("The Modal model is unavailable.");
+	const request = wsRequest(model, g);
+	const durations = [
+		...Object.values(request.media).flatMap((ids) => ids.map((id) => findReference(id)?.seconds)),
+		g.reference_video_duration_seconds,
+		g.reference_audio_duration_seconds,
+	].filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0);
+	const seconds = durations.length ? Math.max(...durations) : undefined;
+	const forecast = wsListPrice(model, request.values, seconds);
+	const reservation = await quoteModalReservation(launch.endpoint, launch.task, launch.input, seconds);
+	if (reservation.account !== account || accountOf("modal") !== account) {
+		throw new StudioError("The Modal workspace changed. Check the price before submitting.");
+	}
+	return { forecast, maxUsd: reservation.usd, account };
+}
+
 export interface GenerateOptions {
 	variantAccount?: string;
+	/** The Media form requests confirmation only when a new paid job is necessary. */
+	confirmModal?: boolean;
+	approvalAccount?: string;
 	once?: boolean;
 	again?: boolean;
 	retry?: boolean;
@@ -586,11 +619,21 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	}
 	const resuming = !!prior?.job || waveAttempt;
 	if (backend === "wavespeed" && !resuming && allowed === undefined) throw new StudioError("Confirm the WaveSpeed quote before submitting.");
+	const confirmModal = backend === "modal" && !resuming && o.confirmModal === true;
+	if (confirmModal) {
+		if (o.approvalAccount !== undefined && o.approvalAccount !== account) throw new StudioError("The Modal workspace changed. Check the price before submitting.");
+		if (allowed === undefined || o.approvalAccount !== account) {
+			throw new GenerationApprovalRequired(await modalGenerationApproval(g, launch, account));
+		}
+	}
 	if (!resuming) for (const id of pictureIds(g)) {
 		const at = refused_.get(`${g.model}|${id}`);
 		if (at !== undefined && Date.now() - at < REFUSED_HOLD_MS) throw new StudioError(`${api.label}'s content filter refused this picture on ${launch.title} at ${clock(at)}: it isn't sent again (nothing was spent). Use another picture, or another model.`);
 	}
-	const started = start(variantInput(g, launch, identity, take), { id, allowed, take, launch, resuming, attempt, prior, account, variantLimit: backend === "modal" && o.variantAccount ? allowed : undefined, resumeOnly: o.resumeOnly });
+	const started = start(variantInput(g, launch, identity, take), {
+		id, allowed, take, launch, resuming, attempt, prior, account, confirmModal,
+		approvedMaxUsd: confirmModal || (backend === "modal" && o.variantAccount) ? allowed : undefined, resumeOnly: o.resumeOnly,
+	});
 	starting_.set(key, started);
 	if (o.again && !o.take) void started.then((v) => activeVariants.set(identity, v), () => {});
 	void started.finally(() => starting_.get(key) === started && starting_.delete(key)).catch(() => {});
@@ -601,7 +644,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 const starting_ = new Map<string, Promise<Started>>();
 const activeVariants = new Map<string, Started>();
 
-type StartOptions = { id: string; allowed?: number; variantLimit?: number; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string; resumeOnly?: boolean };
+type StartOptions = { id: string; allowed?: number; approvedMaxUsd?: number; confirmModal: boolean; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string; resumeOnly?: boolean };
 
 async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	const backend = inputBackend(g);
@@ -609,8 +652,14 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	const expectedAccount = o.account;
 	let cost = o.prior?.cost ?? o.allowed ?? 0;
 	if (backend === "modal" && !o.resuming) {
-		cost = (await estimate(g)).cost;
-		if (o.variantLimit === undefined && o.allowed !== undefined && cost > o.allowed + 1e-9) throw new StudioError(`This now costs $${cost.toFixed(3)} (you allowed $${o.allowed.toFixed(3)}). Nothing was spent — ask again.`);
+		if (o.confirmModal) {
+			const approval = await modalGenerationApproval(g, o.launch, expectedAccount);
+			if (o.approvedMaxUsd === undefined || approval.maxUsd > o.approvedMaxUsd) throw new GenerationApprovalRequired(approval);
+			cost = approval.forecast;
+		} else {
+			cost = (await estimate(g)).cost;
+			if (o.approvedMaxUsd === undefined && o.allowed !== undefined && cost > o.allowed + 1e-9) throw new StudioError(`This now costs $${cost.toFixed(3)} (you allowed $${o.allowed.toFixed(3)}). Nothing was spent — ask again.`);
+		}
 	}
 	const job = o.resuming ? o.launch : await buildRequest(g, (id) => refUrl(id, api, expectedAccount));
 	if (g.backend === "wavespeed" && !o.resuming) {
@@ -636,7 +685,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			timeoutSeconds: limitSeconds(job.task, job.mode),
 			resumeKey: o.attempt,
 			expectedAccount,
-			approvedMaxUsd: o.variantLimit,
+			approvedMaxUsd: o.approvedMaxUsd,
 			separateAttempt: true,
 			resumeJobId: backend === "modal" ? o.prior?.job : undefined,
 			resumeOnly: o.resumeOnly,

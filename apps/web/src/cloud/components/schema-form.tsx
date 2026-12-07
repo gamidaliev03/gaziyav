@@ -171,7 +171,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	useEffect(() => {
 		if (!priced) return;
 		const timer = window.setTimeout(() => {
-			quotePoint(priced)
+			quotePoint({ ...priced, live: priced.backend === "modal" ? false : undefined })
 				.then((r) => { setQuote((current) => current?.key === key && current.exact && !r.exact ? current : { key, ...r }); setQuoteError(null); })
 				.catch((error) => setQuoteError({ key, message: (error as Error).message }));
 		}, 600);
@@ -241,6 +241,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			}
 			await o.onStart(submission, { projectId, sceneId, ...(still && { replaces: still }), ...(ws.api === "wavespeed" && shown && { allowed: shown.cost }) });
 		} catch (e) {
+			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
 			else toast.error(message);
@@ -377,7 +378,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const exact = !!shown?.exact;
 	// the own card (docs/OWN-GPU.md §11): «≈» always, and the wait said with the price
 	const ownWords = model?.api === "own" && shown?.own && price !== null && price > 0 ? generateWords(usd(price), shown.own) : null;
-	const label = ownWords ? t(ownWords.text, ownWords.vars) : price === null || !(price > 0) ? t("Generate") : exact ? t("Generate · {price}", { price: usd(price) }) : t("Generate · from {price}", { price: usd(price) });
+	const label = ownWords ? t(ownWords.text, ownWords.vars) : price === null || !(price > 0) ? t("Generate") : exact ? t("Generate · {price}", { price: usd(price) }) : t(ws.api === "modal" ? "Generate · ≈ {price}" : "Generate · from {price}", { price: usd(price) });
 	const failure = quoteError?.key === key ? quoteError.message : null;
 	const reset = () => {
 		setSet({});

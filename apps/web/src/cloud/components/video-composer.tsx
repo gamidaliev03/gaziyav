@@ -253,6 +253,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			await onStart(request, { projectId, sceneId, ...(still && { replaces: still }) });
 		} catch (e) {
+			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
 			else toast.error(message);
@@ -519,7 +520,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			)}
 			<Button className="h-auto min-h-9 whitespace-normal py-1.5 leading-tight" disabled={backend === "wavespeed" || busy || !!problem} onClick={() => void generate()} data-point-generate>
 				{busy ? <Spinner className="mr-2 size-3.5" /> : null}
-				{backend === "wavespeed" ? t("Loading models…") : t("Generate · from {price}", { price: usd(cost.total) })}
+				{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}
 			</Button>
 				</>
 			)}

@@ -50,7 +50,7 @@ export const SERVICES: Service[] = [
 export const HIDDEN_WITHOUT_KEY: ReadonlySet<string> = new Set(["elevenlabs"]);
 
 /** Secure values the Mac app hands this listener. Modal values are requested together but never included in keysView(). */
-export const OWN_KEYS = ["modal-token-id", "modal-token-secret", "wavespeed", "pexels", "pixabay", "brave", "tavily", "keenable"];
+export const OWN_KEYS = ["modal-pairing", "modal-token-id", "modal-token-secret", "wavespeed", "pexels", "pixabay", "brave", "tavily", "keenable"];
 
 export interface Option {
 	/** "gaziyav" (Gaziyav's own way), a provider id, or "<provider>:<model>". */
