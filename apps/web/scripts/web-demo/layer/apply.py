@@ -223,7 +223,6 @@ edit(
     's.id === "appearance");',
     regex=True,
 )
-edit(S, 'SECTIONS.some((s) => s.id === aliased) ? aliased : "projects";', 'SECTIONS.some((s) => s.id === aliased) ? aliased : DEMO ? "appearance" : "projects";', 'DEMO ? "appearance" : "projects"')
 
 # 6. storage: the browser edition's own database / folder names
 V = "src/services/storage/service.ts"
