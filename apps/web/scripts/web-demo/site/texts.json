@@ -9,7 +9,7 @@
 		"t_h1": "A free video editor for Reels, TikToks and Shorts",
 		"t_lead": "Open source, an alternative to CapCut. Try it right here: nothing to install, no account.",
 		"t_open": "Open the editor",
-		"t_privacy": "Your files stay in this browser. Only lipsync, AI image and AI video, when you run them on your own key, send what they need to fal.ai.",
+		"t_privacy": "Editing and export run locally in this browser. Cloud generation in the Mac app uses your own Modal or WaveSpeed account.",
 		"t_h_edit": "One set of rules for every clip",
 		"t_p_edit": "Cut, trim, ripple, snap and undo work the same on every clip. Titles, transitions, effects, 311 music tracks and 2,514 sounds, looks, frame-exact export.",
 		"t_h_lip": "Claude edits inside Gaziyav",
@@ -28,7 +28,7 @@
 		"t_mac_hero": "Download for macOS",
 		"t_tour": "The tour",
 		"t_extras": "Also in the browser",
-		"t_x1": "On your own fal.ai key (beta): lipsync (type a new line and the same face says it), AI image and AI video. The price shows before every run. Lipsync is cheaper in the Mac app, because it sends only the speech.",
+		"t_x1": "Use Modal or WaveSpeed in the Mac app for cloud generation. The static browser editor has no generation backend.",
 		"t_x2": "Install it from the browser's menu to open it like an app. It works offline.",
 		"t_other": "On Windows, Linux or any other computer, use it right here in your browser."
 	},
@@ -42,7 +42,7 @@
 		"t_h1": "Бесплатная монтажка для рилсов, тиктоков и шортсов",
 		"t_lead": "Открытый код, альтернатива CapCut. Попробуйте прямо здесь: ничего не нужно ставить, аккаунт не нужен.",
 		"t_open": "Открыть редактор",
-		"t_privacy": "Ваши файлы остаются в этом браузере. Только липсинк, ИИ-фото и ИИ-видео, если вы запускаете их своим ключом, отправляют в fal.ai то, что им нужно.",
+		"t_privacy": "Монтаж и экспорт работают локально в этом браузере. Облачная генерация в приложении для Mac использует ваш аккаунт Modal или WaveSpeed.",
 		"t_h_edit": "Одни правила для любого клипа",
 		"t_p_edit": "Резка, подрезка, сдвиг, прилипание и отмена работают одинаково для любого клипа. Титры, переходы, эффекты, 311 музыкальных треков и 2514 звуков, темы, экспорт точно до кадра.",
 		"t_h_lip": "Claude монтирует прямо в Gaziyav",
@@ -61,7 +61,7 @@
 		"t_mac_hero": "Скачать для macOS",
 		"t_tour": "Экскурсия",
 		"t_extras": "Ещё в браузере",
-		"t_x1": "На вашем ключе fal.ai (бета): липсинк (напишите новую реплику, и то же лицо её произнесёт), ИИ-фото и ИИ-видео. Цена видна до каждого запуска. В приложении для Mac липсинк дешевле: оно отправляет только речь.",
+		"t_x1": "Для облачной генерации подключите Modal или WaveSpeed в приложении для Mac. У статического браузерного редактора нет сервера генерации.",
 		"t_x2": "Установите редактор из меню браузера, чтобы открывать его как приложение. Он работает и без интернета.",
 		"t_other": "На Windows, Linux и любом другом компьютере работайте прямо здесь, в браузере."
 	}
