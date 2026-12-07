@@ -11,7 +11,8 @@
 			"transition",
 			"air"
 		],
-		"dur": 0.45
+		"dur": 0.45,
+		"peaks": "AAIFCg0VISw2N1B1g3uQv7zVxdL/9Mv4xNnOy6mqtp1ydFpHMCUUDAQBAAAAAAAA"
 	},
 	{
 		"file": "whoosh-long.wav",
@@ -24,7 +25,8 @@
 			"переход",
 			"slow"
 		],
-		"dur": 0.9
+		"dur": 0.9,
+		"peaks": "AAEFBw4YHicvQkhaZIytqJ7F4uD09vf69fnz/9GjsZmEY15LNygaDAQBAAAAAAAA"
 	},
 	{
 		"file": "swoosh.wav",
@@ -38,7 +40,8 @@
 			"swipe",
 			"быстрый"
 		],
-		"dur": 0.22
+		"dur": 0.22,
+		"peaks": "AAIFCBMeHS0/PFVoX4mHpZ3Kxr7/2um+0djIy7WKgXdmXD8wLh4SCAMAAAAAAAAA"
 	},
 	{
 		"file": "impact.wav",
@@ -52,7 +55,8 @@
 			"бум",
 			"boom"
 		],
-		"dur": 1.2
+		"dur": 1.2,
+		"peaks": "///z9O/ZtJCFjX9rcF9hWVBSST0zLCclIh4aGBYVExEPDgwLCgkICAcGBgUFBAQD"
 	},
 	{
 		"file": "punch.wav",
@@ -65,7 +69,8 @@
 			"удар",
 			"акцент"
 		],
-		"dur": 0.35
+		"dur": 0.35,
+		"peaks": "//zjyNCjqn17cmBQRTsyKSUkIBgTEhEPCwkICAcFBAQEAwICAgICAQEBAQEBAAAA"
 	},
 	{
 		"file": "sub-drop.wav",
@@ -79,7 +84,8 @@
 			"bass",
 			"бум"
 		],
-		"dur": 1.6
+		"dur": 1.6,
+		"peaks": "//vp3MW9q6CWin57bGdgWVJPR0E+OjQwLisoJCEhHRwYGBYUEhEQDw4NDAsKCgkI"
 	},
 	{
 		"file": "pop.wav",
@@ -92,7 +98,8 @@
 			"пузырь",
 			"bubble"
 		],
-		"dur": 0.12
+		"dur": 0.12,
+		"peaks": "5P/YvJiIbV9SQjkwKyMdGBUUDg4KCggGBgQEAwMDAgIBAQEBAQEBAQAAAAAAAAAA"
 	},
 	{
 		"file": "pop-high.wav",
@@ -104,7 +111,8 @@
 			"поп",
 			"появление"
 		],
-		"dur": 0.09
+		"dur": 0.09,
+		"peaks": "v//kxbKejnZwX1RLQjg2KykkHxsYFhQQEA0LCwkIBwYGBQQEBAMDAgICAgEBAQEA"
 	},
 	{
 		"file": "click.wav",
@@ -118,7 +126,8 @@
 			"tap",
 			"кнопка"
 		],
-		"dur": 0.05
+		"dur": 0.05,
+		"peaks": "/8mGYUkzKh8ZEw8LCQcFBAMCAgIBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	},
 	{
 		"file": "riser.wav",
@@ -132,7 +141,8 @@
 			"build",
 			"напряжение"
 		],
-		"dur": 2.6
+		"dur": 2.6,
+		"peaks": "AAAAAQECAgMEBQcJDREWFxcXFxgbIy49QjkzN0hlalJPcZFydrGOlNGo6rz/7/7a"
 	},
 	{
 		"file": "downlifter.wav",
@@ -145,7 +155,8 @@
 			"падение",
 			"fall"
 		],
-		"dur": 2.2
+		"dur": 2.2,
+		"peaks": "sP/v593SzsW6sqqmmpaOhIB6cWxmX1pVT0hFPzs2MS4pJCAdGRYSDwwKCAUEAgEA"
 	},
 	{
 		"file": "glitch.wav",
@@ -159,7 +170,8 @@
 			"цифровой",
 			"digital"
 		],
-		"dur": 0.55
+		"dur": 0.55,
+		"peaks": "57F3eYa40enp7v/////Ttbm4t8Dq6urpl5CWopCBp7K2tra2qwAc6+rq3amqqpMA"
 	},
 	{
 		"file": "ding.wav",
@@ -173,7 +185,8 @@
 			"звонок",
 			"дзынь"
 		],
-		"dur": 1.8
+		"dur": 1.8,
+		"peaks": "//Dbzbyvo5eMg3pyamNdVlFLRkI9OTYyLywpJyQiHx0cGhgXFRQTERAPDg0NDAsK"
 	},
 	{
 		"file": "chime.wav",
@@ -187,7 +200,8 @@
 			"успех",
 			"success"
 		],
-		"dur": 1.7
+		"dur": 1.7,
+		"peaks": "18q8rtf/6tnNva+mm46Hf3ZuaGFaVVFKRkM+OjczMC0rKCUkHxkXFhQTEhEQDw0A"
 	},
 	{
 		"file": "notification.wav",
@@ -200,7 +214,8 @@
 			"сообщение",
 			"message"
 		],
-		"dur": 0.6
+		"dur": 0.6,
+		"peaks": "9t61k3dhTkA0kP/OqIhuWkg8MCcfGhURDgsJBwYFBAMDAgIBAQEBAQAAAAAAAAAA"
 	},
 	{
 		"file": "shutter.wav",
@@ -214,7 +229,8 @@
 			"фото",
 			"затвор"
 		],
-		"dur": 0.3
+		"dur": 0.3,
+		"peaks": "/1sWBQIBAAAAAAAAAAAAAADazEUXBwMBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	},
 	{
 		"file": "typing.wav",
@@ -228,6 +244,7 @@
 			"клавиатура",
 			"текст"
 		],
-		"dur": 1.6
+		"dur": 1.6,
+		"peaks": "wRAAAACakgCbAwDbAgAAAINlAQAJiwEAAP8BAAAAggEA7gIAAO4BAAAAowPoCAAA"
 	}
 ]

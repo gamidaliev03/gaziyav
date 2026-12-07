@@ -65,6 +65,10 @@
 			b.addEventListener("click", function () { location.reload(); });
 			document.body.appendChild(b);
 		});
-		window.addEventListener("load", function () { navigator.serviceWorker.register("../sw.js", { scope: "../" }).catch(function () {}); });
+		function registerWorker() {
+			if (navigator.onLine) navigator.serviceWorker.register("../sw.js", { scope: "../" }).catch(function () {});
+			else window.addEventListener("online", registerWorker, { once: true });
+		}
+		window.addEventListener("load", registerWorker);
 	}
 })();
