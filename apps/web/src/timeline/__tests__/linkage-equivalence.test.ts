@@ -233,5 +233,5 @@ describe("the cost of one edit's linkage on a long talk", () => {
 		expect((got.overlay[0].elements as unknown as El[]).filter((caption, i) => caption.startTime !== (before.overlay[0].elements as unknown as El[])[i]?.startTime).length).toBeGreaterThan(450);
 		console.log(`linkage of one trim, 400 pieces × 500 captions: was ${(t1 - t0).toFixed(0)} ms, is ${(t2 - t1).toFixed(1)} ms`);
 		expect(t2 - t1).toBeLessThan((t1 - t0) / 10);
-	});
+	}, 30_000); // The slow reference runs before the measured editor implementation.
 });
