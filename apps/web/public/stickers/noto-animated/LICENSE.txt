@@ -1,0 +1,4 @@
+Noto Animated Emoji — Google. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+https://googlefonts.github.io/noto-emoji-animation/
+64 px WebP previews are still frames made from the original animations.
+License documentation: https://googlefonts.github.io/noto-emoji-files/?view=docs

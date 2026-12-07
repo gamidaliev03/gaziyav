@@ -81,12 +81,12 @@ describe("ready-made motion graphics", () => {
 
 	test("every ready-made Lottie ships its file and names where it came from", () => {
 		const dir = path.join(import.meta.dir, "../../../public/mograph/lottie");
-		const sources = JSON.parse(fs.readFileSync(path.join(dir, "sources.json"), "utf8")) as Record<string, { source: string; author: string }>;
+		const sources = JSON.parse(fs.readFileSync(path.join(dir, "sources.json"), "utf8")) as Record<string, { source: string; author: string; license: string }>;
 		const lottie = MOGRAPH_KINDS.filter((k) => k.lottie);
 		expect(lottie.length).toBeGreaterThanOrEqual(25);
 		const files = new Set([...lottie.map((k) => k.lottie?.file ?? ""), ...MOGRAPH_EMOJI.map(([file]) => file)]);
 		for (const k of lottie) {
-			expect(k.lottie?.source).toMatch(/^https:\/\//);
+			expect(k.lottie?.source).toBe(sources[`${k.lottie?.file}.json`]?.source);
 			expect(k.lottie?.author).toBeTruthy();
 		}
 		for (const file of files) {
@@ -94,6 +94,7 @@ describe("ready-made motion graphics", () => {
 			expect(json.w).toBeGreaterThan(0);
 			expect(json.layers.length).toBeGreaterThan(0);
 			expect(sources[`${file}.json`]?.source).toMatch(/^https:\/\//);
+			expect(sources[`${file}.json`]?.license).toBeTruthy();
 		}
 		// Every emoji tile offers all the emoji, its own first by default.
 		for (const k of MOGRAPH_KINDS.filter((x) => x.lottie?.file.startsWith("emoji-"))) {

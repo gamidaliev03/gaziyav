@@ -23,10 +23,12 @@ describe("public files", () => {
 		expect(files.filter((file) => !/^[\x20-\x7e]+$/.test(file))).toEqual([]);
 	});
 
-	test("Fluent 3D stickers point at files that exist", () => {
+	test("Fluent 3D sticker IDs resolve to the catalogued cloud files", () => {
 		const dir = path.join(PUBLIC, "stickers/emoji3d");
 		const catalog = JSON.parse(fs.readFileSync(path.join(dir, "catalog.json"), "utf8")) as { id: string; file: string }[];
-		expect(catalog.filter((entry) => entry.file !== `${entry.id}.png` || !fs.existsSync(path.join(dir, entry.file)))).toEqual([]);
+		const files = new Set((JSON.parse(fs.readFileSync(path.join(dir, "cloud.json"), "utf8")) as { file: string }[]).map((entry) => entry.file));
+		expect(catalog.length).toBeGreaterThan(0);
+		expect(catalog.filter((entry) => entry.file !== `${entry.id}.png` || !files.has(entry.file))).toEqual([]);
 	});
 
 	test("cloud sticker sets: every sticker has its 64 px picture in the app and its file in cloud.json (size + checksum)", () => {

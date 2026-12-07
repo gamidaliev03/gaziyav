@@ -1,0 +1,328 @@
+{
+ "confetti-pop.json": {
+  "kind": "MgPartyConfetti",
+  "label": "Party confetti",
+  "source": "https://github.com/gamidaliev03/gaziyav",
+  "author": "Gaziyav contributors",
+  "license": "Gaziyav project license",
+  "site": "https://github.com/gamidaliev03/gaziyav"
+ },
+ "money-rain.json": {
+  "kind": "MgMoneyRain",
+  "label": "Money rain",
+  "source": "https://lucide.dev/icons/banknote-arrow-down",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "sparkles.json": {
+  "kind": "MgTwinkle",
+  "label": "Twinkle stars",
+  "source": "https://lucide.dev/icons/sparkles",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "like-bar.json": {
+  "kind": "MgLikeButton",
+  "label": "Like button",
+  "source": "https://lucide.dev/icons/thumbs-up",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "yt-subscribe.json": {
+  "kind": "MgSubscribeLike",
+  "label": "Subscribe & like",
+  "source": "https://lucide.dev/icons/bell-ring",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "bell.json": {
+  "kind": "MgBellRing",
+  "label": "Bell ring",
+  "source": "https://lucide.dev/icons/bell",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "tap-hand.json": {
+  "kind": "MgTapHand",
+  "label": "Tap here",
+  "source": "https://lucide.dev/icons/mouse-pointer-click",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "sale-badge.json": {
+  "kind": "MgSaleBadge",
+  "label": "Sale badge",
+  "source": "https://lucide.dev/icons/badge-percent",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "discount-tag.json": {
+  "kind": "MgDiscountTag",
+  "label": "Discount tag",
+  "source": "https://lucide.dev/icons/tag",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "heart-burst.json": {
+  "kind": "MgHeartTap",
+  "label": "Heart tap",
+  "source": "https://lucide.dev/icons/heart",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "chat-bubbles.json": {
+  "kind": "MgChatBubbles",
+  "label": "Chat bubbles",
+  "source": "https://lucide.dev/icons/message-circle-more",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "success.json": {
+  "kind": "MgSuccessCheck",
+  "label": "Success check",
+  "source": "https://lucide.dev/icons/badge-check",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "gift.json": {
+  "kind": "MgGiftBox",
+  "label": "Gift box",
+  "source": "https://lucide.dev/icons/gift",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "rocket.json": {
+  "kind": "MgRocketLaunch",
+  "label": "Rocket launch",
+  "source": "https://lucide.dev/icons/rocket",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "flame.json": {
+  "kind": "MgFlame",
+  "label": "Flame",
+  "source": "https://lucide.dev/icons/flame",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "ring-loader.json": {
+  "kind": "MgRingLoader",
+  "label": "Loading ring",
+  "source": "https://lucide.dev/icons/loader-circle",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "pin.json": {
+  "kind": "MgMapPin",
+  "label": "Map pin",
+  "source": "https://lucide.dev/icons/map-pin",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "stopwatch.json": {
+  "kind": "MgStopwatch",
+  "label": "Stopwatch",
+  "source": "https://lucide.dev/icons/timer",
+  "author": "Lucide contributors; animation by Gaziyav",
+  "license": "See LICENSE-Lucide.txt",
+  "site": "https://lucide.dev"
+ },
+ "emoji-fire.json": {
+  "label": "🔥 Fire",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-joy.json": {
+  "label": "😂 Laughing",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-heart-eyes.json": {
+  "label": "😍 Heart eyes",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-mind-blown.json": {
+  "label": "🤯 Mind blown",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-scream.json": {
+  "label": "😱 Shocked",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-clap.json": {
+  "label": "👏 Clapping",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-hundred.json": {
+  "label": "💯 Hundred",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-party-popper.json": {
+  "label": "🎉 Party popper",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-red-heart.json": {
+  "label": "❤️ Heart",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-thumbs-up.json": {
+  "label": "👍 Thumbs up",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-skull.json": {
+  "label": "💀 Skull",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-partying.json": {
+  "label": "🥳 Party face",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-rocket.json": {
+  "label": "🚀 Rocket",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-money-mouth.json": {
+  "label": "🤑 Money",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-eyes.json": {
+  "label": "👀 Eyes",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-sunglasses.json": {
+  "label": "😎 Cool",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-sparkles.json": {
+  "label": "✨ Sparkles",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "emoji-sob.json": {
+  "label": "😭 Crying",
+  "source": "https://googlefonts.github.io/noto-emoji-animation/",
+  "author": "Google (Noto Emoji Animation)",
+  "site": "fonts.gstatic.com/s/e/notoemoji/latest/<codepoint>/lottie.json",
+  "license": "CC BY 4.0"
+ },
+ "weather-clear-day.json": {
+  "kind": "MgWeather",
+  "label": "Sunny",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/clear-day.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-partly-cloudy-day.json": {
+  "kind": "MgWeather",
+  "label": "Partly cloudy",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/partly-cloudy-day.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-overcast-day.json": {
+  "kind": "MgWeather",
+  "label": "Cloudy",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/overcast-day.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-rain.json": {
+  "kind": "MgWeather",
+  "label": "Rain",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/rain.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-thunderstorms-day-rain.json": {
+  "kind": "MgWeather",
+  "label": "Storm",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/thunderstorms-day-rain.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-snow.json": {
+  "kind": "MgWeather",
+  "label": "Snow",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/snow.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ },
+ "weather-clear-night.json": {
+  "kind": "MgWeather",
+  "label": "Clear night",
+  "source": "https://cdn.jsdelivr.net/npm/@meteocons/lottie@3.0.0-next.10/fill/clear-night.json",
+  "author": "Bas Milius (Meteocons, MIT)",
+  "site": "https://github.com/basmilius/weather-icons",
+  "license": "MIT"
+ }
+}
