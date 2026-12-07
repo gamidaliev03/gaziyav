@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,10 +21,16 @@ async function videoTrackOf(bytes: Uint8Array) {
 }
 
 describe.skipIf(!ffmpeg)("readableUntil", () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "readable-until-"));
-	const file = path.join(dir, "clip.mp4");
-	execFileSync(ffmpeg as string, ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "4", "-c:v", "libx264", "-g", "30", "-movflags", "+faststart", file]);
-	const bytes = new Uint8Array(fs.readFileSync(file));
+	let bytes: Uint8Array;
+	let dir: string;
+	beforeAll(() => {
+		if (!ffmpeg) throw new Error("FFmpeg is required for the video fixture");
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "readable-until-"));
+		const file = path.join(dir, "clip.mp4");
+		execFileSync(ffmpeg, ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-t", "4", "-c:v", "libx264", "-g", "30", "-movflags", "+faststart", file]);
+		bytes = new Uint8Array(fs.readFileSync(file));
+	});
+	afterAll(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
 	test("a complete file → null", async () => {
 		const { input, track } = await videoTrackOf(bytes);

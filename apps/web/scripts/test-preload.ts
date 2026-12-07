@@ -4,6 +4,23 @@
 // the editor's timeline instead of the timeline under test — the same check then passes or fails depending on the order
 // the files run in. The scope belongs to a live editor, not to the mix: it is cleared before every file. Nothing here
 // weakens a check — it only puts every file in the same starting state.
+import { plugin } from "bun";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { setSoloScope } from "@/sound/solo";
 
 setSoloScope(null);
+
+// Bun imports .wasm as a file path. Instantiate the editor's actual WASM with the same bindings as the browser.
+plugin({
+	name: "editor-wasm-tests",
+	setup(build) {
+		build.onLoad({ filter: /[/\\]opencut_wasm_bg\.wasm$/ }, async ({ path }) => {
+			const glue = "./opencut_wasm_bg.js";
+			const bindings = await import(new URL(glue, pathToFileURL(path)).href);
+			const module = new WebAssembly.Module(readFileSync(path));
+			const instance = new WebAssembly.Instance(module, { [glue]: bindings });
+			return { loader: "object", exports: { ...instance.exports } };
+		});
+	},
+});
