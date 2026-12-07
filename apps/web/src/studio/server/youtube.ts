@@ -240,9 +240,6 @@ const LEAD_IN = 1;
  */
 const FFMPEG_NET = ["--downloader-args", "ffmpeg_i:-rw_timeout 20000000 -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 4"];
 
-/** A download whose files haven't grown (and yt-dlp hasn't said anything) for this long is stopped as stalled. */
-const STALL_MS = process.env.STUDIO_TEST === "1" && process.env.STUDIO_FAKE_TIMEOUT ? Number(process.env.STUDIO_FAKE_TIMEOUT) * 1000 : 60_000;
-
 /** Bytes on disk of a download in progress (yt-dlp's .part files, the pieces it merges). */
 function bytesOf(dir: string, stem: string): number {
 	let total = 0;
@@ -280,6 +277,7 @@ export async function downloadSection(
 	} = {},
 ): Promise<string> {
 	const { audioOnly = false, full = false, onProgress, signal } = opts;
+	const stallMs = process.env.STUDIO_TEST === "1" && process.env.STUDIO_FAKE_TIMEOUT ? Number(process.env.STUDIO_FAKE_TIMEOUT) * 1000 : 60_000;
 	fs.mkdirSync(dir, { recursive: true });
 	const clear = () => {
 		for (const f of fs.readdirSync(dir)) if (f.startsWith(`${name}.`)) fs.rmSync(path.join(dir, f), { force: true });
@@ -300,8 +298,8 @@ export async function downloadSection(
 			if (now !== bytes) {
 				bytes = now;
 				alive = Date.now();
-			} else if (Date.now() - alive > STALL_MS) stall.abort();
-		}, Math.min(5000, STALL_MS / 3));
+			} else if (Date.now() - alive > stallMs) stall.abort();
+		}, Math.min(5000, stallMs / 3));
 		let r: Awaited<ReturnType<typeof runYtdlp>>;
 		try {
 			r = await runYtdlp(ytArgs, {
@@ -316,7 +314,7 @@ export async function downloadSection(
 			});
 		} catch (error) {
 			if (stall.signal.aborted && !signal?.aborted) {
-				throw new StudioError(`${siteOf(link)} stopped sending the video (nothing arrived for ${Math.round(STALL_MS / 1000)} s). Press Retry.`);
+				throw new StudioError(`${siteOf(link)} stopped sending the video (nothing arrived for ${Math.round(stallMs / 1000)} s). Press Retry.`);
 			}
 			throw error;
 		} finally {
