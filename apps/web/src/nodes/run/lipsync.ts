@@ -15,7 +15,7 @@ import { getModel, LIPSYNC_TAIL_SECONDS, type LipsyncModel } from "@/studio/shar
 import type { BoardNode, NodeJob, NodeOutput } from "../model";
 import { nodeLipModel } from "../params";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, activeIs, assetInProject, budgetOf, editor, followStudio, hasAsset, keyProblem, outputOf, secondsOf, soundFileId, str, studioFile, studioJobOrNull, studioMediaKey, toMedia, verifyRun } from "./common";
+import { aborted, activeIs, assetInProject, budgetOf, editor, followStudio, hasAsset, keyProblem, outputOf, secondsOf, soundFileId, str, studioFile, studioJobOrNull, studioMediaKey, studioResultToMedia, verifyRun } from "./common";
 import { takeLipsyncSlot } from "./slot";
 
 type ServerFit = ReturnType<typeof serverFit>;
@@ -100,8 +100,7 @@ export async function lipsyncResult(result: unknown, cost: number | undefined, p
 	const r = result as { fileId?: string; name?: string; duration?: number; cached?: boolean } | undefined;
 	if (!r?.fileId) throw new Error("The lipsync stopped");
 	const name = activeIs(projectId) ? nextName(editor(), base, ".mp4") : `${base}.mp4`;
-	const file = await studioApi.fetchFile(r.fileId, name, "video/mp4");
-	const asset = await toMedia(file, projectId);
+	const asset = await studioResultToMedia(r.fileId, name, "video/mp4", projectId);
 	return outputOf("video", asset, { ...(cost ? { costUsd: cost } : {}), ...(model ? { model } : {}), ...(r.duration ? { seconds: r.duration } : {}) });
 }
 

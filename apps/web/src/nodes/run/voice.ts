@@ -5,13 +5,12 @@
 import { falChoice, falTts, isCloneVoice, unitPrice } from "@/fal/client";
 import { type FalModel, falModel } from "@/fal/models";
 import { modalParam } from "@/modal/models";
-import { studioApi } from "@/studio/client/api";
 import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
 import { platformOf, speechUsd } from "@/wavespeed/voice-platforms";
 import type { BoardNode, NodeInputs, NodeJob, NodeOutput } from "../model";
 import { nodeVoiceId, nodeVoiceModel, unsupportedNodeModel } from "../params";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, followStudio, keyProblem, mimeOfAudio, outputOf, startStudioJob, str, studioJobOrNull, toMedia } from "./common";
+import { aborted, followStudio, keyProblem, mimeOfAudio, outputOf, startStudioJob, str, studioJobOrNull, studioResultToMedia } from "./common";
 
 /** The selected Modal model is always explicit, so a later Settings change cannot reroute this node. */
 const nodeModelId = (node: BoardNode): string => nodeVoiceModel(node.params, falChoice("tts")).id;
@@ -83,8 +82,7 @@ export async function voiceResult(result: unknown, cost: number | undefined, pro
 	const r = result as { fileId?: string; name?: string; duration?: number; made?: { model?: string } } | undefined;
 	if (!r?.fileId) throw new Error("The generator stopped");
 	const name = r.name || "Voice.m4a";
-	const file = await studioApi.fetchFile(r.fileId, name, mimeOfAudio(name));
-	const asset = await toMedia(file, projectId);
+	const asset = await studioResultToMedia(r.fileId, name, mimeOfAudio(name), projectId);
 	return outputOf("audio", asset, { ...(cost ? { costUsd: cost } : {}), ...(r.made?.model ? { model: r.made.model } : {}), ...(r.duration ? { seconds: r.duration } : {}) });
 }
 

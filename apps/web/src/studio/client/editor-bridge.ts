@@ -132,19 +132,20 @@ export async function importToMedia(
 	origin: "source" | "result" = "result",
 	/** The id its placeholder in Media shows under (src/jobs/components/pending-media.tsx). */
 	id?: string,
+	useStoredFile = false,
 ): Promise<MediaAsset> {
-	if (projectId && !isActiveProject(editor, projectId)) {
+	if (!useStoredFile && projectId && !isActiveProject(editor, projectId)) {
 		const [processed] = await processMediaAssets({ files: [file] });
 		if (!processed) throw new Error("The editor couldn't read the result file");
 		const asset: MediaAsset = { ...processed, id: id ?? generateUUID(), origin };
 		await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 		return asset;
 	}
-	const project = editor.project.getActive();
-	if (!project) throw new Error("No project is open");
+	const destination = projectId || editor.project.getActiveOrNull()?.metadata.id;
+	if (!destination) throw new Error("No project is open");
 	const [processed] = await processMediaAssets({ files: [file] });
 	if (!processed) throw new Error("The editor couldn't read the result file");
-	const asset = await editor.media.addMediaAsset({ projectId: project.metadata.id, asset: { ...processed, origin, id } });
+	const asset = await editor.media.addMediaAsset({ projectId: destination, useStoredFile, asset: { ...processed, origin, id } });
 	if (!asset) throw new Error("Not enough editor storage space — free some disk space and retry");
 	return asset;
 }

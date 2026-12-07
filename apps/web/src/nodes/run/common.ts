@@ -6,6 +6,7 @@ import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
 import type { FalModel } from "@/fal/models";
 import { jobCenter } from "@/jobs/store";
+import { downloadMediaFile } from "@/media/download-file";
 import type { MediaAsset } from "@/media/types";
 import { type JobState, studioApi, uploadOnce } from "@/studio/client/api";
 import { importToMedia, isActiveProject } from "@/studio/client/editor-bridge";
@@ -68,6 +69,16 @@ export function outputOf(type: PortType, asset: MediaAsset, extra: Partial<NodeO
 /** A result into Media of the project the press started in (another project open by then: saved there, as the panels do). */
 export function toMedia(file: File, projectId: string, origin: "source" | "result" = "result"): Promise<MediaAsset> {
 	return importToMedia(editor(), file, projectId || undefined, origin);
+}
+
+/** Consume a local Studio result before releasing its temporary download. */
+export async function studioResultToMedia(fileId: string, name: string, type: string, projectId: string): Promise<MediaAsset> {
+	const download = await downloadMediaFile({ url: studioApi.fileUrl(fileId), name, type });
+	try {
+		return await importToMedia(editor(), download.file, projectId, "result", undefined, !!download.release);
+	} finally {
+		await download.release?.().catch(() => {});
+	}
 }
 
 export const activeIs = (projectId: string) => !projectId || isActiveProject(editor(), projectId);
