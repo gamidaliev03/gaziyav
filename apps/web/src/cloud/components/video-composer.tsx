@@ -44,38 +44,56 @@ const PLACEHOLDERS: Record<VideoMode, string> = {
 	extend: "What happens next: the action, the camera, the mood…",
 };
 
-/** Focus the newly rendered form only while no other control claims focus. */
+/** Focus the handover's prompt until the user chooses another control. */
 function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMode) {
 	const previous = document.activeElement;
 	const listeners = new AbortController();
 	let frame: number;
+	let focusedPrompt: HTMLTextAreaElement | undefined;
+	let observer: MutationObserver | undefined;
 	const cancel = () => {
 		window.cancelAnimationFrame(frame);
 		listeners.abort();
+		observer?.disconnect();
 	};
 	const capture = { capture: true, signal: listeners.signal };
 	document.addEventListener("pointerdown", cancel, capture);
 	document.addEventListener("keydown", cancel, capture);
-	document.addEventListener("focusin", cancel, capture);
+	document.addEventListener("focusin", (event) => {
+		if (event.target !== focusedPrompt) cancel();
+	}, capture);
 	document.addEventListener("visibilitychange", cancel, capture);
 
-	// Let React commit the selected mode and close the context menu before moving focus.
-	frame = window.requestAnimationFrame(() => {
-		frame = window.requestAnimationFrame(() => {
-			cancel();
-			const form = getForm();
-			const tool = form?.closest<HTMLElement>("[data-video-composer]");
-			const prompt = form?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]");
-			if (tool?.dataset.videoModeNow !== mode || !prompt?.getClientRects().length || prompt.disabled) return;
-			const active = document.activeElement;
-			if (active !== previous && active !== document.body) return;
-			if (active?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=combobox], [role=listbox]")) return;
-			const activeDialog = active?.closest("[role=dialog], [role=alertdialog]");
-			if (activeDialog && !activeDialog.contains(tool)) return;
-			if (document.querySelector('[role=dialog][aria-modal=true][data-state=open], [role=alertdialog][data-state=open]')) return;
-			prompt.focus({ preventScroll: true });
+	const focus = () => {
+		const form = getForm();
+		const tool = form?.closest<HTMLElement>("[data-video-composer]");
+		if (!form || tool?.dataset.videoModeNow !== mode) return cancel();
+		const prompt = form.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]");
+		if (!prompt?.getClientRects().length || prompt.disabled) {
+			if (!focusedPrompt) cancel();
+			return;
+		}
+		const active = document.activeElement;
+		if (active !== previous && active !== document.body) return cancel();
+		if (active?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=combobox], [role=listbox]")) return cancel();
+		const activeDialog = active?.closest("[role=dialog], [role=alertdialog]");
+		if (activeDialog && !activeDialog.contains(tool)) return cancel();
+		if (document.querySelector('[role=dialog][aria-modal=true][data-state=open], [role=alertdialog][data-state=open]')) return cancel();
+
+		focusedPrompt = prompt;
+		prompt.focus({ preventScroll: true });
+		if (document.activeElement !== prompt || observer) return cancel();
+		// The live catalog can replace the local prompt. Restore it only if that
+		// removal left focus on the body and nothing else has claimed it.
+		observer = new MutationObserver(() => {
+			if (focusedPrompt?.isConnected) return;
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(focus);
 		});
-	});
+		observer.observe(form, { childList: true, subtree: true });
+	};
+	// Let React commit the selected mode and close the context menu before moving focus.
+	frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(focus); });
 	return cancel;
 }
 
