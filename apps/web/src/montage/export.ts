@@ -3,6 +3,7 @@
 // export places it at its own track position like any other clip. The film then streams to disk in one encode, in any
 // format the export writes — no in-memory copy of the film, no software x264 pass laid over it afterwards.
 // Only ever runs from «Export».
+import { t } from "@/i18n";
 import type { ExportOptions } from "@/export";
 import { jobCenter } from "@/jobs/store";
 import { EditorCore } from "@/core";
@@ -47,16 +48,16 @@ export async function prepareLayerClips({
 		ok = await ensureProxies(groups, snapshot.settings, isCancelled, missing ? onProgress : undefined);
 	} catch (error) {
 		if (isCancelled()) return { ok: false, cancelled: true };
-		return { ok: false, error: error instanceof Error && error.message ? error.message : "Rendering an AI layer failed. Try Export again." };
+		return { ok: false, error: error instanceof Error && error.message ? error.message : t("Rendering an AI layer failed. Try Export again.") };
 	}
-	if (!ok || isCancelled()) return isCancelled() ? { ok: false, cancelled: true } : { ok: false, error: "Rendering an AI layer failed. Try Export again." };
+	if (!ok || isCancelled()) return isCancelled() ? { ok: false, cancelled: true } : { ok: false, error: t("Rendering an AI layer failed. Try Export again.") };
 	setExportAll(true);
 	// A layer missing from the tracks the export draws would leave a silently wrong file: checked, never assumed.
 	const drawn = new Set<string>();
 	for (const t of playbackTracks(EditorCore.getInstance(), base, snapshot).overlay) for (const e of t.elements as TimelineElement[]) drawn.add(e.id);
 	if (groups.some((g) => !drawn.has(`ai-proxy~${g.key}`))) {
 		setExportAll(false);
-		return { ok: false, error: "Rendering an AI layer failed. Try Export again." };
+		return { ok: false, error: t("Rendering an AI layer failed. Try Export again.") };
 	}
 	return { ok: true, rendered: missing, release: () => setExportAll(false) };
 }
