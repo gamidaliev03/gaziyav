@@ -54,13 +54,16 @@ for (const entry of fs.readdirSync(outDir)) {
 	if (PRUNE.has(entry)) continue;
 	fs.cpSync(path.join(outDir, entry), path.join(editor, entry), { recursive: true, dereference: true });
 }
-// On source-only builds the desktop effects photo may be absent. Use the attributed
-// film still also shown in the browser's text panel for the effect preview.
-const effectPhoto = path.join(editor, "effects", "preview.jpg");
-if (!fs.existsSync(effectPhoto)) {
-	fs.mkdirSync(path.dirname(effectPhoto), { recursive: true });
-	fs.copyFileSync(path.join(webDir, "public", "text-scenes", "film.jpg"), effectPhoto);
+// Tie every lazy-loaded palette asset to the licensed public source projection.
+const resources = JSON.parse(fs.readFileSync(new URL("./editor-assets.json", import.meta.url), "utf8"));
+for (const [name, digest] of Object.entries(resources)) {
+	const data = fs.readFileSync(path.join(webDir, "public", name));
+	const hash = crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+	if (hash !== digest) throw new Error(`Unexpected browser asset: ${name}`);
+	fs.mkdirSync(path.dirname(path.join(editor, name)), { recursive: true });
+	fs.writeFileSync(path.join(editor, name), data);
 }
+fs.copyFileSync(new URL("./sound-library.json", import.meta.url), path.join(editor, "sound-library.json"));
 for (const p of PRUNE_DEEP) fs.rmSync(path.join(editor, p), { recursive: true, force: true });
 fs.cpSync(path.join(webDir, "src/demo/static/demo-boot.js"), path.join(editor, "demo-boot.js"));
 const sampleDir = path.join(editor, "sample");
@@ -248,9 +251,14 @@ fs.writeFileSync(path.join(site, ".nojekyll"), "");
 	const files = walk(site)
 		.map((f) => path.relative(site, f).split(path.sep).join("/"))
 		.filter((f) => !f.startsWith(".") && f !== "sw.js" && f !== "404.html" && !f.startsWith("og-") && !f.startsWith("tour/") && !f.startsWith("editor/ort/")); // the tour (slides, PDFs) is read online, not kept; the speech runtime (21 MB) is kept after its first use
-	const version = crypto.createHash("sha256").update(files.map((f) => `${f}:${fs.statSync(path.join(site, f)).size}`).join("\n")).digest("hex").slice(0, 12);
+	const worker = fs.readFileSync(path.join(S, "sw.template.js"), "utf8");
+	const digest = crypto.createHash("sha256").update(worker);
+	for (const file of files.sort()) {
+		digest.update(file).update("\0").update(crypto.createHash("sha256").update(fs.readFileSync(path.join(site, file))).digest());
+	}
+	const version = digest.digest("hex").slice(0, 12);
 	const list = files.map((f) => (f.endsWith("/index.html") ? f.slice(0, -"index.html".length) : f === "index.html" ? "./" : f));
-	fs.writeFileSync(path.join(site, "sw.js"), fs.readFileSync(path.join(S, "sw.template.js"), "utf8").replace("__VERSION__", version).replace("__FILES__", JSON.stringify(list)));
+	fs.writeFileSync(path.join(site, "sw.js"), worker.replace("__VERSION__", version).replace("__FILES__", JSON.stringify(list)));
 }
 
 // 7. checks: sizes, no symlinks, no file over 50 MB (the words are the leak scan's: GZ_LEAK_SCAN=<leak-scan.mjs>)

@@ -29,8 +29,9 @@ const served = [];
 let online = true;
 const server = http.createServer((req, res) => {
 	const url = new URL(req.url ?? "/", "http://x");
-	served.push({ t: Date.now(), path: url.pathname });
+	served.push({ t: Date.now(), path: url.pathname, workerUpdate: req.headers["service-worker"] === "script" });
 	if (!online) {
+		console.log("OFFLINE request", url.pathname);
 		req.socket.destroy();
 		return;
 	}
@@ -425,7 +426,7 @@ try {
 		// with the copy complete: every panel again, the looks, the export menu — not one request reaches the server
 		const s0 = served.length;
 		const r0 = requests.length;
-		for (const g of ["media", "text", "effects", "avatar", "text"]) await click(`[data-tab-group="${g}"]`);
+		for (const g of ["media", "sounds", "text", "effects", "avatar", "text"]) await click(`[data-tab-group="${g}"]`);
 		await click("[data-demo-looks]");
 		await sleep(800);
 		await key("Escape", "Escape");
@@ -433,12 +434,48 @@ try {
 		const net = requests.slice(r0).filter((r) => r.local === false && /^https?:/.test(r.url));
 		check("with the worker's copy in place: 0 requests reach the network (every panel, looks)", served.length - s0 === 0 && net.length === 0, `server ${served.length - s0} ${served.slice(s0, s0 + 5).map((r) => r.path.replace(BASE, "")).join(" ")}, page ${requests.length - r0} asked (${net.length} not marked as the worker's: ${net.slice(0, 3).map((r) => r.url.replace(SITE_URL, "")).join(" ")})`);
 		online = false;
+		if (process.env.GZ_OFFLINE_LISTENER !== "1") { server.close(); server.closeAllConnections(); }
 		await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 		const before = served.length;
 		await send("Page.reload", { ignoreCache: false });
 		await sleep(1000);
 		await waitFor(`document.documentElement.dataset.demoReady === "1"`, 120000, "offline ready");
 		await waitFor(`!!document.querySelector("[data-timeline-element-id]")`, 30000, "offline timeline");
+		await click('[data-tab-group="sounds"]');
+		await click('[data-nav-item="music"]');
+		const music = '[data-library-id="km-gaziyav-sample"]';
+		await waitFor(`document.querySelector('[data-library-list="music"]')?.dataset.libraryCount==="1"`,5000,"only locally playable music");
+		await waitFor(`!!document.querySelector('${music}')`,5000,"offline music row");
+		await click(music+' [data-sound-row-play]');
+		const played = await evaluate(`+document.querySelector('${music} [data-library-wave-playhead]')?.dataset.libraryWavePlayhead || 0`);
+		const oldCount = (await state()).audio.length;
+		await click(music+' [data-tile-add]');
+		await waitFor(`${TR}.audio.flatMap(x=>x.elements).length > ${oldCount}`,5000,"offline music added");
+		check("offline Music Preview and Add use the local 12-second generated sample",played>0 && (await state()).audio.length===oldCount+1,`playhead ${played}/1000`);
+		await click('[data-nav-item="sfx"]');
+		const sound='[data-library-id="b-whoosh"]';
+		await waitFor(`document.querySelector('[data-library-list="sfx"]')?.dataset.libraryCount==="17"`,5000,"only locally playable sounds");
+		await waitFor(`!!document.querySelector('${sound}')`,5000,"offline sound row");
+		await click(sound+' [data-tile-add]');
+		check("offline Sounds Add puts a bundled WAV on the timeline",(await state()).audio.length===oldCount+2);
+		for (const g of ["text", "effects"]) await click(`[data-tab-group="${g}"]`);
+		const decoded = await evaluate(`(async () => {
+			const fetchLocal = async name => {const r = await fetch(new URL(name,document.baseURI)); if(!r.ok) throw Error(name); return r};
+			const audio = new AudioContext();
+			const ranged=await fetch(new URL("sample/music.m4a",document.baseURI),{headers:{Range:"bytes=2-4"}});
+			if(ranged.status!==206 || (await ranged.arrayBuffer()).byteLength!==3) throw Error("offline audio range");
+			const soundPlayer=new Audio(new URL("sample/music.m4a",document.baseURI)); soundPlayer.muted=true; await soundPlayer.play(); await new Promise(resolve=>setTimeout(resolve,250)); soundPlayer.pause(); if(!soundPlayer.currentTime)throw Error("offline audio playback");
+			const sounds = await (await fetchLocal("sfx/index.json")).json();
+			for(const row of sounds) { const b=await audio.decodeAudioData(await (await fetchLocal("sfx/"+row.file)).arrayBuffer()); if(!b.duration) throw Error(row.file); }
+			await audio.close();
+			const urls = (await (await caches.open((await caches.keys()).find(k=>k.startsWith("gz-")))).keys()).map(r=>new URL(r.url).pathname);
+			const images=urls.filter(u=>u.includes("/mograph/themes/") && u.endsWith(".jpg") || u.includes("/fonts/font-chunk-") || u.endsWith("/effects/preview.jpg"));
+			for(const url of images){const img=new Image(); img.src=url; await img.decode(); if(!img.naturalWidth)throw Error(url)}
+			const fonts=urls.filter(u=>u.includes("/fonts/bundled/") && u.endsWith(".ttf"));
+			for(const url of fonts){await new FontFace("check",await (await fetchLocal(url)).arrayBuffer()).load()}
+			return [sounds.length,images.length,fonts.length,(await (await fetchLocal("sound-library.json")).json()).length];
+		})()`);
+		check("offline Sounds/Text/Effects panels, 17 WAVs, 31 decoded thumbnails, 8 fonts and credited sound catalog", String(decoded)==="17,31,8,693" && served.slice(before).every(r=>r.path === BASE+"/sw.js" && r.workerUpdate), JSON.stringify(decoded)+"; browser worker-update probes: "+served.slice(before).filter(r=>r.workerUpdate).length);
 		const offState = await state();
 		check("offline: the editor opens from the worker's copy with the project (no server, no network)", offState.main.length >= 3, `${cached} files kept; main ${offState.main.length}; server hits while offline ${served.length - before} (refused)`);
 		await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { DEMO } from "@/demo/flag";
 import { stopTileDoubleClick } from "@/components/editor/panels/assets/tile-activation";
 import { SoundRowAdd, SoundRowView } from "./sound-row-view";
 import { Add01Icon, ArrowDown01Icon, Cancel01Icon, CloudDownloadIcon, PauseIcon, PlayIcon, StarIcon } from "@hugeicons/core-free-icons";
@@ -269,7 +270,19 @@ function LibraryList({ kind }: { kind: "sfx" | "music" }) {
 	const add = useAddAtPlayhead();
 	const searchKind = kind === "sfx" ? "sound" : "music";
 	const { pick } = useSearchSource(searchKind);
-	const web = query.trim().length >= 2 && pick !== "library";
+	const [offline, setOffline] = useState(false);
+	useEffect(() => {
+		if (!DEMO) return;
+		const update = () => setOffline(!navigator.onLine);
+		update();
+		window.addEventListener("online", update);
+		window.addEventListener("offline", update);
+		return () => {
+			window.removeEventListener("online", update);
+			window.removeEventListener("offline", update);
+		};
+	}, []);
+	const web = !offline && query.trim().length >= 2 && pick !== "library";
 	const libraryShown = pick !== "web" || !web;
 	const replacing = useMissingLibrary((s) => (s.replacing?.kind === kind ? s.replacing : null));
 	useEffect(() => {
@@ -277,7 +290,9 @@ function LibraryList({ kind }: { kind: "sfx" | "music" }) {
 		setQuery(replacing.name);
 		setPurpose(null);
 	}, [replacing]);
-	const items = useMemo(() => (index?.items ?? []).filter((item) => item.kind === kind), [index, kind]);
+	const items = useMemo(() => (index?.items ?? []).filter((item) =>
+		item.kind === kind && (!offline || new URL(libraryFileUrl(item.id), document.baseURI).origin === location.origin)
+	), [index, kind, offline]);
 	// Only the filters that find something in this library (an empty one is clutter).
 	const main = useMemo(() => (kind === "sfx" ? SFX_PURPOSES : MUSIC_PURPOSES).filter((p) => items.some((i) => matchesPurpose(i, p))), [kind, items]);
 	const more = useMemo(() => (kind === "sfx" ? SFX_MORE : MUSIC_MORE).filter((p) => items.some((i) => matchesPurpose(i, p))), [kind, items]);
