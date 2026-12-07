@@ -42,7 +42,7 @@ const p = await launch();
 try {
   const origin = new URL(await p.eval("location.href")).origin;
   const api = (route, body) => fetch(origin + route, {
-    headers: { "X-Studio": "1", "Content-Type": "application/json" },
+    headers: { "X-Studio": "1", "Content-Type": "application/json", Connection: "close" },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(60000),
   });
@@ -93,9 +93,9 @@ try {
       const entry = { id, wanted, actual, neutral, alphaMax, maxColorError: difference(actual, wanted) };
       console.log("MEASURE", JSON.stringify(entry));
       measurements.push(entry);
+      fs.writeFileSync(path.join(out, "motion-proxy-color.json"), JSON.stringify(measurements, null, 2) + "\n");
     }
   }
-  fs.writeFileSync(path.join(out, "motion-proxy-color.json"), JSON.stringify(measurements, null, 2) + "\n");
   assert.ok(measurements.every(row => row.maxColorError <= 3), "the SDR motion proxy shifts the label color");
   console.log("PASS 720p and 360p Remotion colors, gray control and transparent edges");
 } finally {
