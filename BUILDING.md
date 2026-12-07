@@ -56,8 +56,8 @@ Not in the tree:
   drops it again.
 - **Local voice recordings** from `desktop/native/voices/`. English and Russian synthetic VoiceDesign presets ship
   with `modal-studio/`; their source and checksums are recorded in the voice manifest.
-- **AI keys.** Connect your Modal account or add a WaveSpeed key in Settings. Saved credentials stay in the macOS
-  Keychain. The local Claude and Codex chat use the respective agent's sign-in.
+- **AI keys.** Connect your Modal account or add a WaveSpeed key in Settings. Gaziyav encrypts saved provider tokens in its local macOS app profile.
+  Claude and Codex use their own sign-in.
 
 ### Run it
 
