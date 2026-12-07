@@ -300,8 +300,8 @@ const waiters: Map<string, number> = ((globalThis as any).__montageLayerWaiters 
 
 // HEVC with alpha is Apple's (encoder and decoder); Windows gets VP9 with alpha in WebM, which Chromium plays there.
 // q 80 (was 45): the graphic must not look re-encoded once it is in the film (measured on a 1080p test card: luma
-// 44 → 45.5 dB, the file 2.7× larger, still a fraction of the ProRes it comes from). The name changes with the quality.
-const CLIP_SUFFIX = IS_MAC ? ".hevc80.mov" : ".vp9.webm";
+// 44 → 45.5 dB, the file 2.7× larger, still a fraction of the ProRes it comes from).
+const CLIP_SUFFIX = IS_MAC ? ".hevc80-bt709.mov" : ".vp9.webm";
 
 /** The cached clip of a layer (null while it isn't made). */
 function cachedClip(input: MontageInput): string | null {
@@ -385,8 +385,10 @@ export function startLayerProxy(body: { input: MontageInput }) {
 		if (!fs.existsSync(cached)) {
 			await job.step("convert", async (signal) => {
 				const tmp = IS_MAC ? `${cached}.tmp.mov` : `${cached}.tmp.webm`;
+				// Remotion writes limited-range SDR ProRes with BT.709 coefficients and no matrix tag.
+				// Declare its input matrix when converting to BGRA for VideoToolbox, which keeps the alpha channel.
 				const codec = IS_MAC
-					? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "1", "-pix_fmt", "bgra", "-q:v", "80", "-tag:v", "hvc1"]
+					? ["-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=bgra", "-c:v", "hevc_videotoolbox", "-alpha_quality", "1", "-pix_fmt", "bgra", "-q:v", "80", "-tag:v", "hvc1"]
 					: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "20", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-auto-alt-ref", "0"];
 				if (!fs.existsSync(overlay)) throw new StudioError("The AI layer render was lost. Try again.");
 				const c = await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", overlay, ...codec, "-an", tmp], { timeout: limits.convert, signal });
