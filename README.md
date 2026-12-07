@@ -27,7 +27,18 @@ Choose your service under **Settings → Services → AI generation**.
 | **Modal** | Enter a token ID and secret. Gaziyav includes its Python runtime and Modal SDK, prepares model weights on CPU, and chooses a GPU using cost and measured runtime. The app shows a job estimate and respects your daily limit. |
 | **WaveSpeed** | Enter your own API key. Gaziyav shows available credit and prices jobs before submission. Billing and payment records live in your WaveSpeed account. |
 
-In one release check, MiniMax H3 delivered **5.17 s of 480p video with audio in 107 s**. Gaziyav estimated the compute at **$0.0527**. The rate depends on the model, input, GPU, and current vendor pricing. Compare [Modal's rates](https://modal.com/pricing) and the [WaveSpeed H3 listing](https://wavespeed.ai/docs/docs-api/wavespeed-ai/minimax-h3/text-to-video).
+### What did a five-second shot cost?
+
+We generated a sunrise over a lake twice with MiniMax H3 using the same prompt, seed and 480p setting. Both services delivered 124 frames with stereo audio.
+
+| Service | Cost for this run | Click to local file |
+| --- | ---: | ---: |
+| Modal · L40S | $0.0463 estimated GPU compute | 159 s |
+| WaveSpeed | $0.10 deducted from the account | 41 s |
+
+Modal used 83.7 GPU seconds. Its figure excludes storage and other account charges. Input, startup time and provider pricing affect the result. [Modal rates](https://modal.com/pricing) · [WaveSpeed MiniMax H3](https://wavespeed.ai/docs/docs-api/wavespeed-ai/minimax-h3/text-to-video)
+
+![Three frames from each provider's output, Modal above and WaveSpeed below](assets/h3-provider-comparison.jpg)
 
 The editor is free. Cloud generation uses your provider account, and only a job's required inputs go to the selected service. Saved outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
 
