@@ -22,6 +22,10 @@ In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 s
 | Use WaveSpeed | Save your own API key under **Settings → AI → WaveSpeed**. In **AI generation**, choose WaveSpeed. Switch back to Modal in the same setting. |
 | Review costs | The Modal section shows Gaziyav job spend, a daily limit and the workspace usage data the account can read. See the Modal dashboard for credits and invoices. WaveSpeed settings display available credit. The WaveSpeed dashboard lists payments and bills. |
 
+On a second Mac, enter the workspace tokens in **Settings → AI → Modal**. Gaziyav pairs that editor with the existing deployment and keeps the other Mac connected. If setup stops midway, reopen Settings and choose **Finish setup**. When switching workspaces, the previous connection stays active until the new one passes its connection check.
+
+In **Media → AI image** or **AI video**, the button shows an estimate. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
+
 Modal prepares weights on CPU where possible and rents a GPU for inference. A model's first run may take longer. Check the estimate and options before generating. Model, resolution, duration and inputs affect the price. Once the app confirms a local copy, the remote Modal output becomes eligible for cleanup after a grace period.
 
 ## Reference media, voices and lip sync
