@@ -4,6 +4,7 @@
 // adjustment or filter layer IS a colour correction: the result goes into the layer's own parameters. A layer has no
 // picture of its own, so it is balanced from the picture UNDER it: the composite of every track below the layer's
 // track, without the layer and without anything above it.
+import { withColorEffect } from "@/effects/effect-order";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import type { SceneTracks, TimelineElement } from "@/timeline";
@@ -39,10 +40,10 @@ export function withColorParams(tracks: SceneTracks, changes: readonly ColorChan
 		const existing = effects.find((effect) => effect.type === COLOR_EFFECT);
 		const next = existing
 			? effects.map((effect) => (effect.id === existing.id ? { ...effect, enabled: true, params: { ...effect.params, ...change.params } } : effect))
-			: [...effects, (() => {
+			: withColorEffect(effects, (() => {
 					const made = newColorEffect();
 					return { ...made, params: { ...made.params, ...change.params } };
-				})()];
+				})());
 		return { ...element, effects: next } as TimelineElement;
 	};
 	const patchTrack = <T extends { elements: TimelineElement[] }>(track: T): T => {

@@ -1,6 +1,6 @@
 // On-device AI on a clip's sound, in CapCut's places (Inspector → Audio): Enhance voice (DeepFilterNet 3), Separate voice
 // and music (Demucs v4 — or, before that download, Apple's voice isolation with the music as what is left), Voice changer
-// (voice filters without a model, or another voice with OpenVoice v2). And Retouch (Video → Retouch → Face): the person's
+// (voice filters without a model, or another voice with OpenVoice v2 on this Mac). And Retouch (Video → Retouch → Face): the person's
 // own face restored by GFPGAN (its own download). Each makes a processed copy of the clip's media through the AI-effect
 // cache (neural.ts); a video keeps its picture as it is (copied, not re-encoded) with the new sound. ⌘Z or "Use original"
 // brings the original back (the editor side is neural/apply.ts).
@@ -134,10 +134,7 @@ async function enhanceVoice(r: AiRun, dir: string, frames: number): Promise<{ wa
 	return { wav, engine: "DeepFilterNet 3" };
 }
 
-/** The reference recording of a target voice: one of the ready-made voices ("ready:<id>") or one of My voices ("my:<id>"). */
 function targetRecording(voice: string): string {
-	// at the FIRST colon only: a voice of «My voices» is "my:local:<key>", and JavaScript's split(":", 2) cut its id
-	// down to "local" — every one of them answered «isn't on this Mac any more» (the owner's «ell», 14.11)
 	const at = voice.indexOf(":");
 	const kind = voice.slice(0, at);
 	const id = voice.slice(at + 1);
@@ -146,50 +143,15 @@ function targetRecording(voice: string): string {
 	return file;
 }
 
-/** The voice job runs on the own card (Settings → Services, the project's pick over Settings') and its key is here. */
-async function ownVoiceChosen(): Promise<boolean> {
-	try {
-		const { jobService } = await import("./providers/defaults");
-		const { hasOwnKey } = await import("@/owngpu/provider");
-		return jobService("tts") === "own" && hasOwnKey();
-	} catch {
-		return false;
-	}
-}
-
-/** The voice changer on the own card: the clip's speech and the target voice's sample go to the card, the result back. */
-async function ownChangeVoice(r: AiRun, dir: string, frames: number, reference: string, wav: string): Promise<{ wav: string; engine: string }> {
-	const { runOwn, uploadToOwn, fetchOwnResult } = await import("@/owngpu/provider");
-	const speech = path.join(dir, "speech-own.wav");
-	const sample = path.join(dir, "target-own.wav");
-	await ffmpeg(["-i", r.source, "-vn", "-map", "0:a:0", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", speech], "Couldn't read the clip's sound", r.signal);
-	await ffmpeg(["-i", reference, "-vn", "-ac", "1", "-ar", "24000", "-t", "15", "-c:a", "pcm_s16le", sample], "Couldn't read the voice sample", r.signal);
-	r.job.detail("process", "Changing the voice on the own card");
-	const answer = await runOwn("own/chatterbox-vc", { audio: await uploadToOwn(speech, r.signal), voice: await uploadToOwn(sample, r.signal) }, "audio", {
-		signal: r.signal,
-		onStatus: (line) => r.job.detail("process", line),
-	});
-	const url = answer.audio?.url;
-	if (!url) throw new StudioError("The card finished without a file.");
-	const got = path.join(dir, "changed-own.wav");
-	await fetchOwnResult(url, got, r.signal);
-	await toWav(got, null, frames, wav, r.signal);
-	return { wav, engine: "Chatterbox VC · own card" };
-}
-
-/** Voice changer: a voice effect (filters) or another voice (OpenVoice v2, the clip's own timing and intonation). */
 async function changeVoice(r: AiRun, dir: string, frames: number): Promise<{ wav: string; engine: string }> {
 	const voice = String(r.params.voice ?? "");
 	const wav = path.join(dir, "changed.wav");
 	if (VOICE_FILTERS[voice]) {
 		r.job.detail("process", "Changing the voice");
-		// The pitch shifts count on 48 kHz in.
 		await toWav(r.source, null, frames, wav, r.signal, `aresample=${RATE},${VOICE_FILTERS[voice]}`);
 		return { wav, engine: "Voice effect" };
 	}
 	if (!voice.includes(":")) throw new StudioError("Pick a voice first.");
-	// the own card is the chosen voice service: the clip re-spoken there (Chatterbox VC), its timing kept (parity, 28.11)
-	if (await ownVoiceChosen()) return ownChangeVoice(r, dir, frames, targetRecording(voice), wav);
 	const why = ondeviceUnavailable("voicechange");
 	if (why) throw new StudioError(why);
 	const reference = targetRecording(voice);
@@ -199,16 +161,7 @@ async function changeVoice(r: AiRun, dir: string, frames: number): Promise<{ wav
 	await decode(r.source, speech, 22050, 1, r.signal);
 	await decode(reference, target, 22050, 1, r.signal);
 	const seconds = frames / RATE;
-	const res = await heavy(() =>
-		runHelper(
-			r.job,
-			ondevicePython("voicechange"),
-			"local-voicechange.py",
-			["--models", modelDirs.voicechange(), "--input", speech, "--target", target, "--out", changed],
-			r.signal,
-			Math.max(600, seconds * 20),
-		),
-	);
+	const res = await heavy(() => runHelper(r.job, ondevicePython("voicechange"), "local-voicechange.py", ["--models", modelDirs.voicechange(), "--input", speech, "--target", target, "--out", changed], r.signal, Math.max(600, seconds * 20)));
 	if (!res.ok || !fs.existsSync(changed)) throw new StudioError(`Voice changer: ${res.error}`);
 	await toWav(changed, { rate: 22050, channels: 1 }, frames, wav, r.signal);
 	return { wav, engine: "OpenVoice v2" };

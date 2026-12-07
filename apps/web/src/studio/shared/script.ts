@@ -3,7 +3,7 @@
 // and the browser edition (web/agent) write a script the same way, each through its own chat (and its own error type).
 /** One chat answer as text (the Mac: DeepSeek.chat; the browser: fal's OpenRouter from the page). */
 export interface ScriptChat {
-	chat(o: { system: string; user: string; json: boolean; temperature?: number; maxTokens?: number; thinking?: boolean; signal?: AbortSignal }): Promise<string>;
+	chat(o: { task?: string; lang?: string; system: string; user: string; json: boolean; temperature?: number; maxTokens?: number; thinking?: boolean; signal?: AbortSignal }): Promise<string>;
 }
 
 export const SCRIPT_SYSTEM = `Напиши текст для короткого видео (Reels, TikTok, Shorts): обучающего, истории, обзора, личного или рекламного. Пиши ТОЛЬКО то, что человек в кадре скажет вслух своим голосом — это сразу уйдёт в синтез речи.
@@ -76,7 +76,7 @@ export async function writeScript(
 			break;
 	}
 	const ask = (u: string, temperature: number) =>
-		ds.chat({ system: SCRIPT_SYSTEM, user: u, json: true, temperature, maxTokens: 1500, thinking: false, signal });
+		ds.chat({ task: "script", lang: "source", system: SCRIPT_SYSTEM, user: u, json: true, temperature, maxTokens: 1500, thinking: false, signal });
 	let text = cleanSpeech(await ask(user, 0.9));
 	// One quick correction when the length is off by more than 15%.
 	if (text.length < chars * 0.85 || text.length > chars * 1.15) {

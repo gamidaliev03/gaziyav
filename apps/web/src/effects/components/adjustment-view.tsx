@@ -34,6 +34,7 @@ import { whenScrollIdle } from "@/utils/scroll-idle-queue";
 import { onMemoryPressure } from "@/platform/memory-pressure";
 import { ScopesButton } from "@/colour/components/scopes-button";
 import { GradingButton } from "@/colour/components/grading-button";
+import { withColorEffect } from "@/effects/effect-order";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 
 export type Target =
@@ -74,13 +75,10 @@ export function withParams(tracks: SceneTracks, target: Target, params: ParamVal
 		const effects = element.effects ?? [];
 		const existing = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
 		// a new colour effect goes before the clip's grade nodes (colour/grade): the window shows it as their first row
-		const firstNode = effects.findIndex((e) => e.type === GRADE_EFFECT_TYPE);
 		const added = { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params };
 		const nextEffects = existing
 			? effects.map((e) => (e.id === existing.id ? { ...e, params, enabled: true } : e))
-			: firstNode >= 0
-				? [...effects.slice(0, firstNode), added, ...effects.slice(firstNode)]
-				: [...effects, added];
+			: withColorEffect(effects, added);
 		return { ...element, effects: nextEffects } as TimelineElement;
 	};
 	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>

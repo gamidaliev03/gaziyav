@@ -81,6 +81,14 @@ describe("where the result is written", () => {
 		expect(find(after, "a").effects).toEqual([{ id: "new-color", type: COLOR_EFFECT, enabled: true, params: { exposure: 0.3, contrast: 9, temperature: 0, tint: 0, vibrance: 0 } }]);
 		expect(find(after, "b").effects).toBeUndefined();
 	});
+	test("a clip with a grade node: the colour correction goes before it (the colourist's order)", () => {
+		const base = tracks();
+		const main = base.main as unknown as { elements: Array<Record<string, unknown>> };
+		main.elements[0].effects = [{ id: "grade-1", type: "studio.grade", enabled: true, params: {} }];
+		const after = withColorParams(base, [{ trackId: "t-main", elementId: "a", params: { exposure: 0.3 } }], newEffect);
+		const effects = find(after, "a").effects as Effect[];
+		expect(effects.map((effect) => effect.type)).toEqual(["studio.color", "studio.grade"]);
+	});
 	test("a clip and a layer in one change: both in the same tracks (one step)", () => {
 		const after = withColorParams(
 			tracks(),

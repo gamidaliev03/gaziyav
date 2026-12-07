@@ -4,6 +4,9 @@ export const RU_1127_MEDIA: Record<string, string> = {
 	Photos: "Фото",
 	"Group by kind": "Группировать по типу",
 	"By kind": "По типу",
+	"Date modified": "Дата изменения",
+	"Source or result": "Источник или результат",
+	"Search media and web images": "Поиск медиа и картинок в интернете",
 	// web pictures dragged onto the timeline (112)
 	"{n} pictures": "{n, plural, one {# картинка} few {# картинки} other {# картинок}}",
 	"The picture could not be fetched.": "Картинка не загрузилась.",

@@ -37,21 +37,21 @@ export function startPoint(onStart: StartProject, kind: Kind, prompt?: string) {
  */
 export function NewProjectButton({ onStart, starting }: { onStart: StartProject; starting: boolean }) {
 	const t = useT();
-	const [last, setLast] = useState<ProjectFormat>("16:9");
+	const [last, setLast] = useState<ProjectFormat | null>(null);
 	const [open, setOpen] = useState(false);
-	// localStorage is read after the mount (the page is rendered once without it).
+	// Enable the split button once it can receive clicks and knows the saved format.
 	useEffect(() => setLast(lastFormat() ?? "16:9"), []);
 	return (
 		<div className="flex shrink-0 items-center gap-px" data-home-new>
 			<Hint label="New project" shortcut="⌘N">
-				<Button type="button" data-testid="new-project" disabled={starting} onClick={() => onStart()} className="h-8 shrink-0 gap-1.5 rounded-r-none px-3 text-[13px]">
+				<Button type="button" data-testid="new-project" disabled={starting || last === null} onClick={() => onStart()} className="h-8 shrink-0 gap-1.5 rounded-r-none px-3 text-[13px]">
 					<HugeiconsIcon icon={Add01Icon} className="size-4" strokeWidth={2.2} />
 					New project
 				</Button>
 			</Hint>
 			<Popover open={open} onOpenChange={setOpen}>
 				<PopoverTrigger asChild>
-					<Button type="button" disabled={starting} aria-label="New project format" title={last} data-home-format-menu className="h-8 w-7 shrink-0 rounded-l-none px-0">
+					<Button type="button" disabled={starting || last === null} aria-label="New project format" title={last ?? undefined} data-home-format-menu className="h-8 w-7 shrink-0 rounded-l-none px-0">
 						<HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5" />
 					</Button>
 				</PopoverTrigger>

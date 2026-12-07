@@ -84,6 +84,8 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 	const commit = () => editor.timeline.commitPreview();
 	// ↺ of a row: its keys go and the default comes back, one ⌘Z (it used to add a key with the default instead).
 	const reset = (entries: Array<{ param: NumberParam; value: number }>) => resetParams({ editor, trackId, element, entries });
+	const resetScale = () => reset([{ param: scaleX, value: signX * scaleX.default }, { param: scaleY, value: signY * scaleY.default }]);
+	const resetRotation = () => reset([{ param: rotate, value: rotate.default }]);
 	const keyframe = (paths: NumberParam[], values: number[]) => {
 		const state = keyframeState({ element, paths: paths.map((p) => p.key), localTime, isPlayheadWithinElementRange });
 		return {
@@ -151,8 +153,22 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 				keyframe={keyframe([posX, posY], [x, y])}
 			>
 				<Split stackWhenNarrow>
-					<NumberParamField param={posX} value={x} icon="X" onPreview={(v) => write([{ param: posX, value: v }])} onCommit={commit} />
-					<NumberParamField param={posY} value={y} icon="Y" onPreview={(v) => write([{ param: posY, value: v }])} onCommit={commit} />
+					<NumberParamField
+						param={posX}
+						value={x}
+						icon="X"
+						onPreview={(v) => write([{ param: posX, value: v }])}
+						onCommit={commit}
+						onReset={() => reset([{ param: posX, value: posX.default }])}
+					/>
+					<NumberParamField
+						param={posY}
+						value={y}
+						icon="Y"
+						onPreview={(v) => write([{ param: posY, value: v }])}
+						onCommit={commit}
+						onReset={() => reset([{ param: posY, value: posY.default }])}
+					/>
 				</Split>
 			</InspectorRow>
 
@@ -163,12 +179,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 					isDefault={isDefaultScale}
 					// Both axes back to the default (a flip stays a flip): setUniformScale keeps the X/Y ratio of a
 					// non-uniform scale, so 200/100 reset to 100/50 and never to default.
-					onReset={() =>
-						reset([
-							{ param: scaleX, value: signX * scaleX.default },
-							{ param: scaleY, value: signY * scaleY.default },
-						])
-					}
+					onReset={resetScale}
 					keyframe={keyframe([scaleX, scaleY], [sx, sy])}
 					onLabelPointerDown={labelScrub({ value: Math.abs(sx) * 100, perPixel: 1, onPreview: (v) => setUniformScale(Math.round(v)), onCommit: commit })}
 				>
@@ -181,8 +192,9 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							value={Math.abs(sx) * 100}
 							onChange={(v) => setUniformScale(v)}
 							onCommit={commit}
+							onReset={resetScale}
 						/>
-						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} />
+						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} onReset={resetScale} />
 					</Split>
 				</InspectorRow>
 			) : (
@@ -208,6 +220,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									value={Math.abs(v) * 100}
 									onChange={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
+									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 								<NumberParamField
 									param={percentParam(param, label)}
@@ -215,6 +228,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									unit="%"
 									onPreview={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
+									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 							</Split>
 						</InspectorRow>
@@ -224,7 +238,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 				rowId="rotation"
 				label="Rotate"
 				isDefault={rot === rotate.default}
-				onReset={() => reset([{ param: rotate, value: rotate.default }])}
+				onReset={resetRotation}
 				keyframe={keyframe([rotate], [rot])}
 				onLabelPointerDown={labelScrub({
 					value: rot,
@@ -242,8 +256,9 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						value={rot}
 						onChange={(v) => write([{ param: rotate, value: v }])}
 						onCommit={commit}
+						onReset={resetRotation}
 					/>
-					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} />
+					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} onReset={resetRotation} />
 				</Split>
 			</InspectorRow>
 

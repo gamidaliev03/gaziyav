@@ -256,8 +256,8 @@ export class RateStretchController {
 	private handleMouseUp(event?: MouseEvent): void {
 		const session = this.session;
 		if (!session) return;
-		// the release commits from its own position (the last move may lie before it)
-		if (event?.clientX && event.clientX !== session.lastClientX) this.dragTo(event.clientX);
+		// The release commits from its own position (the last move may lie before it); clientX 0 is the window's left edge.
+		if (event && event.clientX !== session.lastClientX) this.dragTo(event.clientX);
 		const { editor } = this.host;
 		const result = session.result;
 		editor.timeline.discardPreview();

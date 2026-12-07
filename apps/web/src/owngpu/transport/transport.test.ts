@@ -9,7 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
-import { makeCert, startMiniWorker } from "../../../../../../GaziyavShell/test/fake-vast.mjs";
+import { makeCert, startMiniWorker } from "../../../../../desktop/test/fake-vast.mjs";
 import { hello, type Link, RoadError, send, sendJson } from "./client";
 import { download, sha256File, upload } from "./files";
 

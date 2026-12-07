@@ -1,6 +1,12 @@
-import { expect, test } from "bun:test";
-import { sameDragOver } from "@/timeline/controllers/drag-drop-controller";
+import { beforeAll, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { MediaTime } from "@/wasm";
+
+let sameDragOver: typeof import("@/timeline/controllers/drag-drop-controller").sameDragOver;
+beforeAll(async () => {
+	await installOpenCutWasm();
+	({ sameDragOver } = await import("@/timeline/controllers/drag-drop-controller"));
+});
 
 const t = (n: number) => n as MediaTime;
 const base = {

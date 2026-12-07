@@ -1,12 +1,8 @@
-// Settings → Services on the server: the keys (the app keeps them like the fal.ai key and hands them over as messages,
-// GaziyavShell/modules/provider-keys.js), the choice of each row (services.json beside the settings; a row with no
-// choice is Gaziyav's own way, as in 1.0.58), and one run of a ported OpenFilm provider (openfilm/*.mjs) whose errors come
-// back as one plain line.
+// Settings → Services on the server: secure values arrive from GaziyavShell/modules/provider-keys.js; only search/stock
+// values are exposed as key rows. Search/stock choices live in services.json and run through the ported providers.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { wavespeedKey } from "@/wavespeed/server";
-import { kieKey } from "@/kie/server";
 import { isServiceJob } from "@/settings/jobs";
 import { projectPicks } from "../project-scope";
 import { clearEmpty, noteEmpty } from "@/ai/empty";
@@ -18,8 +14,8 @@ import brave from "./openfilm/brave.mjs";
 import cartesia from "./openfilm/cartesia.mjs";
 import doubao from "./openfilm/doubao.mjs";
 import elevenlabs from "./openfilm/elevenlabs.mjs";
-import fal from "./openfilm/fal.mjs";
 import google from "./openfilm/google.mjs";
+
 import groq from "./openfilm/groq.mjs";
 import inworld from "./openfilm/inworld.mjs";
 import keenable from "./openfilm/keenable.mjs";
@@ -54,7 +50,7 @@ export interface RunResult {
 }
 
 export const PORTED: Record<string, PortedProvider> = Object.fromEntries(
-	[elevenlabs, inworld, cartesia, openai, google, fal, openrouter, pexels, pixabay, brave, tavily, groq, azure, doubao, mimo, keenable].map((p) => [(p as unknown as PortedProvider).id, p as unknown as PortedProvider]),
+	[elevenlabs, inworld, cartesia, openai, google, openrouter, pexels, pixabay, brave, tavily, groq, azure, doubao, mimo, keenable].map((p) => [(p as unknown as PortedProvider).id, p as unknown as PortedProvider]),
 );
 
 // ───────────────────────── keys ─────────────────────────
@@ -70,7 +66,7 @@ function listen() {
 	g.__gaziyavServiceListening = true;
 	port.on("message", (m) => {
 		const d = ((m as { data?: unknown })?.data ?? m) as { type?: string; provider?: string; key?: unknown };
-		if (d?.type === "provider-key" && typeof d.provider === "string" && (OWN_KEYS.includes(d.provider) || d.provider === "vast")) {
+		if (d?.type === "provider-key" && typeof d.provider === "string" && OWN_KEYS.includes(d.provider)) {
 			(g.__gaziyavServiceKeys as Record<string, string | null>)[d.provider] = typeof d.key === "string" && d.key.trim() ? d.key.trim() : null;
 		}
 	});
@@ -95,26 +91,26 @@ export function setServiceKeysForTests(keys: Record<string, string> | null) {
 	g.__gaziyavServiceKeysTest = keys;
 }
 
-/** The key of a service ("" when none): WaveSpeed's and kie.ai's are held by their own listeners, the rest by this one. */
+/** A secure value from the Mac app ("" when none). Modal uses two independent values under this same listener. */
 export function serviceKey(id: string): string {
 	if (g.__gaziyavServiceKeysTest) return g.__gaziyavServiceKeysTest[id] ?? "";
-	// (27.11: «wavespeed» read the listener's map, which never holds it, so every row said «needs a WaveSpeed key» with the key in)
-	if (id === "wavespeed") return wavespeedKey() ?? "";
-	if (id === "kie") return kieKey() ?? "";
 	listen();
 	return g.__gaziyavServiceKeys?.[id] || "";
 }
 
-/** For Settings: which keys are kept (the last four only). */
-export function keysView(): Record<string, { key: boolean; hint: string | null }> {
-	return Object.fromEntries(SERVICES.map((s) => s.id).map((id) => {
-		const k = serviceKey(id);
-		return [id, { key: !!k, hint: k ? `…${k.slice(-4)}` : null }];
-	}));
+/** Presence and a last-four hint only; never the secure value itself. */
+export function serviceKeyView(id: string): { key: boolean; hint: string | null } {
+	const key = serviceKey(id);
+	return { key: !!key, hint: key ? `…${key.slice(-4)}` : null };
 }
 
-/** Whether an option can run now: a key it needs is kept, or it needs none. */
-export const usable = (o: Option) => o.free || !o.keys.length || o.keys.some((k) => !!serviceKey(k));
+/** Public key rows deliberately exclude Modal's two secure values; its connection card asks for their views directly. */
+export function keysView(): Record<string, { key: boolean; hint: string | null }> {
+	return Object.fromEntries(SERVICES.map((s) => s.id).map((id) => [id, serviceKeyView(id)]));
+}
+
+/** Whether an option can run now: every secure value it needs is kept, or it needs none. */
+export const usable = (o: Option) => o.free || !o.keys.length || o.keys.every((k) => !!serviceKey(k));
 
 // ───────────────────────── the choices ─────────────────────────
 
@@ -218,7 +214,7 @@ export async function runService(
 			});
 		} catch (error) {
 			if (signal.aborted) throw new CancelledError();
-			// an empty account is remembered for its key row (ai/empty.ts), as fal's, kie's and Argo's are
+			// an empty search/stock account is remembered for its key row
 			if ((error as { code?: string })?.code === "balance") noteEmpty(providerId);
 			throw new StudioError(plainLine(error));
 		}

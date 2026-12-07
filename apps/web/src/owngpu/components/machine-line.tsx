@@ -5,11 +5,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useServices } from "@/settings/services-store";
 import { rowService } from "@/settings/jobs";
-import { usdCents } from "@/fal/models";
 import { useT } from "@/i18n";
 import { type MachineState, fallbackStart, FALLBACK_RATE, ringPlan, StartRing } from "../price";
-import { type OwnMachine, useOwn, useOwnStatus } from "./own-status";
-import { Ring } from "./start-ring";
+import { type OwnMachine, useOwnStatus } from "./own-status";
 
 const STARTING: MachineState[] = ["renting", "booting"];
 
@@ -37,8 +35,6 @@ export function useMachineRing(m: OwnMachine | undefined): { pct: number; line: 
 	// the machine's own percent (package A's, weighted by the host book) is the floor: both rings say the same number
 	return { pct: Math.max(ring.current.at(), Math.min(99, m.percent ?? 0)), line: ring.current.line() };
 }
-
-const HELD: MachineState[] = ["renting", "booting", "ready", "busy", "idle"];
 
 /** The state in words, for t(): an exact English line, or one with its numbers. */
 export function stateWords(m: OwnMachine, now = Date.now()): { text: string; vars?: Record<string, string | number> } {
@@ -91,59 +87,6 @@ export function OwnResumeLine({ job }: { job?: string } = {}) {
 	);
 }
 
-export function MachineLine() {
-	const t = useT();
-	const status = useOwnStatus();
-	const [, tick] = useState(0);
-	const idle = status?.machine.state === "idle" && !!status.machine.idleReturnsAt;
-	// the give-back clock counts down by the second
-	useEffect(() => {
-		if (!idle) return;
-		const timer = window.setInterval(() => tick((n) => n + 1), 1000);
-		return () => window.clearInterval(timer);
-	}, [idle]);
-	const [giving, setGiving] = useState(false);
-	const ring = useMachineRing(status?.machine);
-	if (!status?.key) return null;
-	const m = status.machine;
-	const w = stateWords(m);
-	// «My machine» (§14.2): no session cost, no balance, nothing to give back — its name and its card
-	const my = !!status.my;
-	const state = ring
-		? `${t("The card is starting")} · ${t(ring.line)}`
-		: my && (m.state === "off" || m.state === "ready" || m.state === "idle")
-			? [t("My machine"), m.card ?? status.my?.card].filter(Boolean).join(" · ")
-			: t(w.text, w.vars);
-	// no money in the tools (the owner, 28.11: the rate and the spend live in Settings → Services)
-	const parts = [state].filter(Boolean);
-	return (
-		<>
-			<OwnResumeLine />
-			<p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px] tabular-nums" data-own-machine={m.state}>
-				{ring && <Ring pct={ring.pct} size={20} />}
-				<span className="min-w-0 flex-1 truncate" title={m.usdHour ? t("{usd} an hour", { usd: usdCents(m.usdHour) }) : undefined}>
-					{parts.join(" · ")}
-				</span>
-				{HELD.includes(m.state) && !my && (
-					<button
-						type="button"
-						className="hover:text-foreground shrink-0 underline-offset-2 hover:underline disabled:opacity-50"
-						disabled={giving}
-						onClick={() => {
-							setGiving(true);
-							void useOwn
-								.getState()
-								.release()
-								.finally(() => setGiving(false));
-						}}
-						data-own-give-back
-						data-own-cancel-start={ring ? "" : undefined}
-					>
-						{/* wish 164: while it starts the same press is «Cancel»: the start stops, what was rented goes, nothing more is charged */}
-						{ring ? t("Cancel") : t("Give back")}
-					</button>
-				)}
-			</p>
-		</>
-	);
-}
+// The old «machine line» (the card's state under a Generate form) is gone: nothing mounted it, and the machine's
+// own line is the one in the card's row (own-row.tsx). The line the tools show is OwnResumeLine above — what the card
+// will do before it starts.

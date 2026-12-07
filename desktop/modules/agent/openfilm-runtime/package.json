@@ -1,0 +1,14 @@
+{
+  "name": "openfilm",
+  "private": true,
+  "type": "module",
+  "description": "The parts of OpenFilm (MIT, \u00a9 OpenFilm contributors) the chat's agent host uses: skills, product, problems.",
+  "license": "MIT",
+  "exports": {
+    "./product": "./src/product.mjs",
+    "./problems": "./src/problems.mjs",
+    "./skills": "./src/skills.mjs",
+    "./package.json": "./package.json",
+    "./skills-cli": "./src/skills-cli.mjs"
+  }
+}

@@ -184,8 +184,15 @@ export function buildCurve(preset: SpeedCurvePresetId, points?: ReadonlyArray<Pt
 	return { preset, points: normalizeCurvePoints(base) };
 }
 
-/** The part [s0, s1] of a curve as a curve of its own (for split). */
-export function subCurve(curve: SpeedCurve, s0: number, s1: number): SpeedCurve {
+/**
+ * The part [s0, s1] of a curve as a curve of its own (for split).
+ *
+ * With `rate`: the same shape at that speed. The piece is re-fitted (its points are sampled again), so its own
+ * average is not the original's average over the same piece — the two halves of a split would then cover more source
+ * than the whole, and the last one would ask the file for frames past its end. The speed is scaled, not the shape:
+ * the piece still speeds up and slows down as the original does.
+ */
+export function subCurve(curve: SpeedCurve, s0: number, s1: number, rate?: number): SpeedCurve {
 	const table = getCurveTable(curve);
 	const span = Math.max(1e-6, s1 - s0);
 	const inner = normalizeCurvePoints(curve.points).filter((p) => p.x > s0 + 1e-4 && p.x < s1 - 1e-4);
@@ -196,5 +203,14 @@ export function subCurve(curve: SpeedCurve, s0: number, s1: number): SpeedCurve 
 		x: (p.x - s0) / span,
 		y: p.y,
 	}));
-	return { preset: "custom", points: normalizeCurvePoints(pts) };
+	const points = normalizeCurvePoints(pts);
+	if (rate === undefined || !Number.isFinite(rate) || rate <= 0) return { preset: "custom", points };
+	const own = getCurveTable({ points }).rate;
+	if (!Number.isFinite(own) || own <= 0) return { preset: "custom", points };
+	// the factor that keeps the speeds inside the table's limits (0.1…10): a speed held back would change the shape
+	const fastest = Math.max(...points.map((point) => point.y));
+	const slowest = Math.min(...points.map((point) => point.y));
+	const factor = Math.min(rate / own, MAX_CURVE_SPEED / fastest, slowest / MIN_CURVE_SPEED);
+	if (!Number.isFinite(factor) || factor <= 0) return { preset: "custom", points };
+	return { preset: "custom", points: points.map((point) => ({ x: point.x, y: point.y * factor })) };
 }

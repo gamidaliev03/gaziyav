@@ -47,7 +47,7 @@ export function createGenerateAdapter(engine: Generator, { fileOfUpload, cut }: 
 			const method = (init?.method ?? "GET").toUpperCase();
 			const tail = path.split("?")[0].split("/").slice(3);
 			try {
-				if (tail[0] === "status") return json(engine.status());
+				if (tail[0] === "status") return json(await engine.status());
 				if (tail[0] === "models") {
 					const mode = url.searchParams.get("mode") ?? undefined;
 					const named = url.searchParams.get("model");

@@ -55,9 +55,10 @@ export function useTimelineDragDrop({
 		getActiveProjectId: () =>
 			editor.project.getActiveOrNull()?.metadata.id ?? null,
 		getSceneTracks: () => editor.scenes.getActiveScene().tracks,
+		getActiveSceneId: () => editor.scenes.getActiveSceneOrNull()?.id,
 		getCurrentPlayheadTime: () => editor.playback.getCurrentTime(),
 		getMediaAssets: () => editor.media.getAssets(),
-		originalSizeOf: (id) => editor.media.getEditingOriginal(id)?.file.size,
+		originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
 		dragSource: editor.timeline.dragSource,
 		addMediaAsset: (args) => editor.media.addMediaAsset(args),
 		executeCommand: (command) => editor.command.execute({ command }),

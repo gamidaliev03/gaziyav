@@ -1,9 +1,6 @@
-// AI image and AI video in the browser edition, on the visitor's own fal.ai key: what the Mac app's server does for
-// /api/cloud (cloud/server.ts) — the catalog's models and prices, the price before anything runs, the job and its
-// files — done inside the page with the browser's provider and job store (web/lipsync/provider.ts, park.ts).
-// fal.ai's models only: the page holds one key. The catalogs and the request builders are the app's own
-// (fal/models.ts, fal/video.ts, fal/wire.ts) — one list of models, one wire format for both editions; what is mirrored
-// here from cloud/server.ts is only the thin part around them (the checks, the job).
+// AI image and AI video in the browser edition through the same-origin Gaziyav Modal proxy. The app's /api/cloud
+// response shapes, model limits, preflight estimate, JobView and result files stay unchanged. Modal's bundled schemas
+// build every request; browser IndexedDB keeps the request and idempotency key before the first paid submission.
 import { chosenModel, type FalModel, falModel, modelsFor, price, refsFee } from "@/fal/models";
 import {
 	endpointOf,
@@ -24,14 +21,16 @@ import {
 	videoProblem,
 	videoRate,
 } from "@/fal/video";
-import { imageInput } from "@/fal/wire";
+import { modalGenModel } from "@/modal/gen-catalog";
+import { wsDefaults, wsFromGeneric, wsInput, wsLimits } from "@/wavespeed/schema";
 import type { Park } from "../lipsync/park";
 import type { Provider, QueuedRequest } from "../lipsync/provider";
+import { isModalFile, migrateModelId } from "../models";
 
 export type Kind = "video" | "image" | "audio";
 
-/** The page's one key is fal.ai's. */
-const KEYS: Keys = { fal: true, kie: false, argo: false };
+/** The catalog has one execution backend: the server-managed Modal deployment. */
+const KEYS: Keys = { modal: true, fal: false, wavespeed: false, kie: false, argo: false };
 
 /** A model as the Generate tab lists it (cloud/server.ts CloudModel). */
 export interface WebModel {
@@ -49,7 +48,7 @@ export interface WebModel {
 	};
 	needsImage?: boolean;
 	default?: boolean;
-	api: "fal";
+	api: "modal";
 	mode?: VideoMode;
 	family?: string;
 }
@@ -97,20 +96,22 @@ const VIDEO_SHAPES = ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"];
 
 function view(m: FalModel): WebModel {
 	const kind: Kind = m.task === "video" ? "video" : "image";
-	const refs = m.id === "fal-ai/flux/schnell" ? 0 : kind === "video" ? 1 : m.id === "fal-ai/nano-banana" ? 3 : 6;
+	const raw = modalGenModel(m.id);
+	const limits = raw ? wsLimits(raw) : null;
+	const needsImage = raw?.fields.some((field) => field.media === "image" && field.required) ?? m.needsImage;
 	return {
 		id: m.id,
 		kind,
-		api: "fal",
+		api: "modal",
 		title: m.title,
 		maker: m.maker,
 		usd: m.usd,
-		needsImage: m.needsImage,
+		needsImage,
 		limits: {
-			max_prompt_characters: kind === "video" ? 2000 : 4000,
-			max_reference_images: refs,
-			supported_aspect_ratios: m.needsImage ? [] : kind === "video" ? VIDEO_SHAPES : IMAGE_SHAPES,
-			...(kind === "video" ? { supported_durations_seconds: [5, 10], supported_qualities: m.id.includes("seedance") ? ["720p", "1080p", "480p"] : [] } : {}),
+			max_prompt_characters: limits?.max_prompt_characters ?? (kind === "video" ? 2000 : 4000),
+			max_reference_images: limits?.max_reference_images ?? 0,
+			supported_aspect_ratios: limits?.supported_aspect_ratios ?? (kind === "video" ? VIDEO_SHAPES : IMAGE_SHAPES),
+			...(kind === "video" ? { supported_durations_seconds: limits?.supported_durations_seconds ?? [], supported_qualities: limits?.supported_qualities ?? [] } : {}),
 		},
 	};
 }
@@ -120,7 +121,7 @@ function videoView(m: VideoModel): WebModel {
 	return {
 		id: m.id,
 		kind: "video",
-		api: "fal",
+		api: "modal",
 		title: m.title,
 		maker: m.maker,
 		usd: videoRate(m, videoDefaults(m)),
@@ -154,8 +155,9 @@ export function models(kind: Kind, mode?: string): { models: WebModel[] } {
 export function resolveVideoModel(id: string, mode: VideoMode): { id: string; note?: string } | { error: string } {
 	const list = videoModelsFor(mode, KEYS);
 	const ids = () => list.slice(0, 24).map((m) => m.id).join(", ");
-	const named = videoModel(id) ?? videoModel(`${id}#${mode}`) ?? videoCatalog(KEYS).find((m) => endpointOf(m) === id && m.mode === mode) ?? videoCatalog(KEYS).find((m) => endpointOf(m) === id);
-	if (!named) return { error: `There is no video model «${id}». Models for ${mode}: ${ids()}` };
+	const migrated = migrateModelId(id, "video");
+	const named = migrated ? videoModel(migrated) ?? videoCatalog(KEYS).find((m) => endpointOf(m) === migrated && m.mode === mode) ?? videoCatalog(KEYS).find((m) => endpointOf(m) === migrated) : undefined;
+	if (!named) return { error: `The saved video model «${id}» has no Modal equivalent. Models for ${mode}: ${ids()}` };
 	const own = inMode(named, mode);
 	if (!own) return { error: `${named.title} [${named.id}] has no ${mode} mode. Models for ${mode}: ${ids()}` };
 	if (!list.some((m) => m.id === own.id)) return { error: `${own.title} [${own.id}] is not among the models of this page. Models for ${mode}: ${ids()}` };
@@ -167,8 +169,9 @@ const pictures = (g: GenerateInput) => [...new Set([...(g.image_asset_ids ?? [])
 const pictureCount = (g: GenerateInput) => pictures(g).length || Math.max(0, Math.round(Number(g.reference_count) || 0));
 
 function imageModel(g: GenerateInput): FalModel {
-	const m = falModel(g.model);
-	if (!m || m.task !== "image" || (m.api ?? "fal") !== "fal") throw new GenerateError(`There is no image model «${g.model}». Pick one from the list.`);
+	const migrated = migrateModelId(g.model, "image");
+	const m = migrated ? falModel(migrated) : undefined;
+	if (!m || m.task !== "image" || m.api !== "modal") throw new GenerateError(`The saved image model «${g.model}» has no Modal equivalent. Pick one from the list.`);
 	return m;
 }
 
@@ -176,6 +179,8 @@ export interface EngineDeps {
 	provider: Provider;
 	park: Park;
 	hasKey: () => boolean;
+	/** Live server connection for /api/cloud/status; no browser credential is involved. */
+	connection?: Provider["statusConnection"];
 	/** Seconds of a clip or a sound (a reference's length sets a job's price). */
 	seconds?: (blob: Blob) => Promise<number | undefined>;
 	pollMs?: number;
@@ -193,6 +198,9 @@ interface Ref {
 interface Kept {
 	view: JobView;
 	req?: QueuedRequest;
+	/** Kept before submit so an interrupted response can be retried with the same idempotency key. */
+	endpoint?: string;
+	input?: Record<string, unknown>;
 	task: "image" | "video";
 	prompt: string;
 	expect: number;
@@ -214,19 +222,21 @@ export function createGenerator(d: EngineDeps) {
 	const pollMs = d.pollMs ?? 1500;
 	const refs = new Map<string, Ref>();
 	const live = new Map<string, { kept: Kept; abort: AbortController }>();
+	const resuming = new Map<string, Promise<void>>();
 
 	async function refOf(id: string): Promise<Ref | undefined> {
 		const hit = refs.get(id);
 		if (hit) return hit;
 		const stored = await d.park.getFact<Ref>(REF(id));
-		if (stored) refs.set(id, { kind: stored.kind, seconds: stored.seconds });
+		if (stored) refs.set(id, { kind: stored.kind, seconds: stored.seconds, ...(isModalFile(stored.url) ? { url: stored.url } : {}) });
 		return refs.get(id);
 	}
 
 	/** The model, the settings and what was given, for a video request (cloud/server.ts videoRequest). */
 	async function videoRequest(g: GenerateInput): Promise<{ model: VideoModel; options: VideoOptions; have: { image: boolean; end: boolean; images: number; video: boolean; audio: boolean } }> {
-		const picked = videoModel(g.model);
-		if (!picked || (picked.api ?? "fal") !== "fal") throw new GenerateError(`There is no video model «${g.model}». Pick one from the list.`);
+		const migrated = migrateModelId(g.model, "video");
+		const picked = migrated ? videoModel(migrated) : undefined;
+		if (!picked || picked.api !== "modal") throw new GenerateError(`The saved video model «${g.model}» has no Modal equivalent. Pick one from the list.`);
 		const given = g.reference_asset_ids ?? [];
 		const mode: VideoMode = isVideoMode(g.mode) ? g.mode : picked.mode === "text" && g.image_asset_ids?.length ? "image" : picked.mode;
 		const model = inMode(picked, mode);
@@ -274,7 +284,7 @@ export function createGenerator(d: EngineDeps) {
 		if (g.prompt.length > v.limits.max_prompt_characters) throw new GenerateError(`The description is too long for ${m.title}: ${g.prompt.length} characters, ${v.limits.max_prompt_characters} at most.`);
 		const given = pictureCount(g);
 		if (given > v.limits.max_reference_images) throw new GenerateError(v.limits.max_reference_images === 0 ? `${m.title} doesn't take reference pictures. Remove them or pick another model.` : `${m.title} takes ${v.limits.max_reference_images} reference pictures at most.`);
-		if (m.needsImage && !given) throw new GenerateError(`${m.title} makes a clip from a picture: pick the start frame.`);
+		if (m.needsImage && !given) throw new GenerateError(`${m.title} changes a picture: pick the picture first.`);
 		if (g.video_asset_ids?.length || g.audio_asset_ids?.length) throw new GenerateError("These models don't take reference clips or sounds.");
 	}
 
@@ -297,6 +307,7 @@ export function createGenerator(d: EngineDeps) {
 		const file = await d.park.getFile(id);
 		if (!file) return undefined;
 		ref.url = await d.provider.upload(file.blob, file.name, signal);
+		await d.park.putFact(REF(id), ref);
 		return ref.url;
 	}
 
@@ -322,7 +333,16 @@ export function createGenerator(d: EngineDeps) {
 		const m = imageModel(g);
 		const links = (await Promise.all(pictures(g).map((id) => linkOf(id, signal)))).filter((u): u is string => !!u);
 		if (links.length < pictures(g).length) throw new GenerateError("A reference picture is no longer known. Pick it again.");
-		return { ...imageInput(m, g.prompt, g.aspect_ratio && IMAGE_SHAPES.includes(g.aspect_ratio) ? g.aspect_ratio : "9:16", links), title: m.title, task: "image", expect: 12 };
+		const raw = modalGenModel(m.id);
+		if (!raw) throw new GenerateError(`The image model «${m.id}» is not in the Modal catalog.`);
+		const generic = wsFromGeneric(raw, {
+			prompt: g.prompt,
+			aspect_ratio: g.aspect_ratio && IMAGE_SHAPES.includes(g.aspect_ratio) ? g.aspect_ratio : "9:16",
+			seed: g.seed,
+			negative_prompt: g.negative_prompt,
+			image_asset_ids: links,
+		});
+		return { endpoint: raw.id, input: wsInput(raw, { ...wsDefaults(raw), ...generic.values }, generic.media), title: m.title, task: "image", expect: 12 };
 	}
 
 	const keep = (kept: Kept) => d.park.putFact(FACT(kept.view.id), kept);
@@ -343,8 +363,8 @@ export function createGenerator(d: EngineDeps) {
 					if (status.state === "failed") throw new GenerateError(status.refused ? "The provider's safety filter refused this request. Change the description or the picture." : status.error || "The provider could not finish this job. Press Retry.");
 					if (status.state === "stopped") throw new GenerateError(`The provider stopped the job (${status.status}). Press Retry.`);
 					view.state = status.state === "queued" ? "queued" : "running";
-					// (the provider gives no percent: the bar follows the time such a job takes, and waits at 95)
-					if (view.state === "running") view.progress = Math.min(95, Math.round(((now() - started) / 1000 / kept.expect) * 100));
+					// Prefer Modal's real progress; the old estimate remains until the backend reports a number.
+					if (view.state === "running") view.progress = status.state === "working" && typeof status.progress === "number" ? Math.min(95, Math.round(status.progress * 100)) : Math.min(95, Math.round(((now() - started) / 1000 / kept.expect) * 100));
 					await new Promise((r) => setTimeout(r, pollMs));
 				}
 				const answer = await d.provider.answer<{ video?: { url?: string }; images?: Array<{ url?: string }>; image?: { url?: string } }>(req, abort.signal);
@@ -352,7 +372,7 @@ export function createGenerator(d: EngineDeps) {
 				let index = 0;
 				for (const url of urls) {
 					if (!url) continue;
-					const blob = await d.provider.download(url, abort.signal);
+					const blob = await d.provider.download(url, abort.signal, kept.task);
 					const ext = (String(url).split("?")[0].match(/\.(mp4|mov|webm|png|jpe?g|webp)$/i)?.[1] ?? (kept.task === "video" ? "mp4" : "png")).toLowerCase();
 					const name = resultName(kept.prompt, view.model, index, ext);
 					await d.park.putFile({ id: `${view.id}-${index}`, name, type: blob.type || (kept.task === "video" ? "video/mp4" : `image/${ext === "jpg" ? "jpeg" : ext}`), blob, at: now() });
@@ -372,8 +392,38 @@ export function createGenerator(d: EngineDeps) {
 		})();
 	}
 
+	/** A lost submit response is safe: the proxy and runModal both receive this browser job's stable idempotency key. */
+	async function accept(kept: Kept): Promise<void> {
+		if (kept.req && !kept.req.statusUrl.startsWith("/api/modal/")) {
+			kept.req = undefined;
+			await keep(kept);
+		}
+		if (kept.req) return;
+		if (!kept.endpoint || !kept.input) throw new GenerateError("This old generation has no Modal request to resume. Start it again.");
+		kept.req = await d.provider.submit(kept.endpoint, kept.input, undefined, { resumeKey: kept.view.id, output: kept.task });
+		await keep(kept);
+	}
+
+	function resume(kept: Kept): Promise<void> {
+		if (live.has(kept.view.id)) return Promise.resolve();
+		const pending = resuming.get(kept.view.id);
+		if (pending) return pending;
+		const made = (async () => {
+			try {
+				await accept(kept);
+				follow(kept);
+			} catch (error) {
+				kept.view.state = "failed";
+				kept.view.error = error instanceof GenerateError ? error.message : (error as Error)?.message || "The generation could not be resumed.";
+				await keep(kept).catch(() => {});
+			}
+		})().finally(() => resuming.delete(kept.view.id));
+		resuming.set(kept.view.id, made);
+		return made;
+	}
+
 	return {
-		status: () => (d.hasKey() ? { connected: true as const, name: "The AI service" } : { connected: false as const, error: "Paste your AI key above: it stays in this browser." }),
+		status: async () => d.connection ? d.connection() : d.hasKey() ? { connected: true as const, name: "Gaziyav Modal" } : { connected: false as const, name: "Gaziyav Modal", error: "Modal is not connected on the server." },
 		models,
 		resolveVideoModel,
 		estimate,
@@ -390,14 +440,29 @@ export function createGenerator(d: EngineDeps) {
 		},
 
 		async generate(g: GenerateInput): Promise<{ jobId: string; cost: number }> {
-			if (!d.hasKey()) throw new GenerateError("Paste your AI key above: it stays in this browser.");
+			if (!d.hasKey()) throw new GenerateError("Modal is not connected on the server.");
 			const { cost } = await estimate(g);
 			const request = await buildRequest(g);
 			const id = `gen-${now().toString(36)}-${rand()}`;
-			const kept: Kept = { view: { id, kind: g.kind, model: request.title, state: "queued", progress: 0, cost, error: null, files: [] }, task: request.task, prompt: g.prompt ?? "", expect: request.expect, at: now() };
-			// the paid request is written down the moment the provider names it: a reload follows it, never pays twice
-			kept.req = await d.provider.submit(request.endpoint, request.input);
+			const kept: Kept = {
+				view: { id, kind: g.kind, model: request.title, state: "queued", progress: 0, cost, error: null, files: [] },
+				task: request.task,
+				endpoint: request.endpoint,
+				input: request.input,
+				prompt: g.prompt ?? "",
+				expect: request.expect,
+				at: now(),
+			};
+			// The request and its idempotency key are durable before the first paid submission.
 			await keep(kept);
+			try {
+				await accept(kept);
+			} catch (error) {
+				kept.view.state = "failed";
+				kept.view.error = (error as Error)?.message || "The generation could not be submitted.";
+				await keep(kept).catch(() => {});
+				throw error;
+			}
 			follow(kept);
 			return { jobId: id, cost };
 		},
@@ -407,9 +472,9 @@ export function createGenerator(d: EngineDeps) {
 			if (running) return running.kept.view;
 			const kept = await d.park.getFact<Kept>(FACT(id));
 			if (!kept) return null;
-			// a job this page lost sight of (a reload) and the provider still runs: followed again
-			if ((kept.view.state === "queued" || kept.view.state === "running") && kept.req && d.hasKey()) {
-				follow(kept);
+			// A reload either follows the parked request or repeats submit with the same idempotency key.
+			if ((kept.view.state === "queued" || kept.view.state === "running") && d.hasKey()) {
+				await resume(kept);
 				return kept.view;
 			}
 			return kept.view;

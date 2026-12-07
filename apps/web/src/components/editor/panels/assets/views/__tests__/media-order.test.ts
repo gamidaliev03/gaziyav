@@ -3,6 +3,8 @@ import { groupByTopic, topicSearchWords } from "../../topics";
 import { groupByKind, groupWithPending, kindHeading } from "../media-groups";
 import { mediaFieldsOf, spokenByMedia } from "../media-search-fields";
 import { nextWebSelection } from "../web-selection";
+import { compareMedia } from "@/search/media-sort";
+import { searchMedia } from "@/search/media-search";
 
 describe("topics as headings inside the list (WISHES 109)", () => {
 	const items = [
@@ -71,6 +73,28 @@ describe("what Media's search knows (WISHES 111)", () => {
 		const f = mediaFieldsOf({ id: "m1", name: "a.mp4", type: "video", duration: 12, origin: "result", attribution: { title: "Ocean" } }, new Map([["m1", "кофе"]]), () => "a calm sea");
 		expect(f).toEqual({ name: "a.mp4", kind: "video", seconds: 12, generated: true, titles: ["Ocean"], prompt: "a calm sea", spoken: "кофе" });
 		expect(mediaFieldsOf({ id: "p", name: "p.png", type: "image", duration: 5 }, new Map()).seconds).toBeUndefined();
+	});
+
+	test("renamed originals and existing metadata are searchable without reading file contents", () => {
+		const assets = [
+			{ id: "m1", name: "Take 1.mp4", type: "video", source: { path: "/clips/October interview.mov" }, probe: { codec: "prores", make: null, model: null, hdr: "hlg", alpha: false } },
+			{ id: "m2", name: "Version 3.mp4", type: "video", origin: "result" as const, neural: { effect: "ai.removeBackground", label: "Remove Background" } },
+		];
+		const matches = (query: string) => searchMedia({ items: assets, query, fieldsOf: (a) => mediaFieldsOf(a, new Map()) }).map((asset) => asset.id);
+		expect(matches("исходники prores")).toEqual(["m1"]);
+		expect(matches("october video")).toEqual(["m1"]);
+		expect(matches("результаты background")).toEqual(["m2"]);
+	});
+
+	test("natural order, date and source keep copy names and results predictable", () => {
+		const picks = [
+			{ name: "Clip 10", type: "video", file: { size: 10, lastModified: 40 }, origin: "source" as const },
+			{ name: "Clip 2", type: "video", file: { size: 8, lastModified: 30 }, origin: "result" as const },
+			{ name: "Clip 1", type: "video", file: { size: 30, lastModified: 50 }, origin: "source" as const },
+		];
+		expect([...picks].sort((a, b) => compareMedia(a, b, "name", "asc")).map((a) => a.name)).toEqual(["Clip 1", "Clip 2", "Clip 10"]);
+		expect([...picks].sort((a, b) => compareMedia(a, b, "date", "desc")).map((a) => a.name)).toEqual(["Clip 1", "Clip 10", "Clip 2"]);
+		expect([...picks].sort((a, b) => compareMedia(a, b, "origin", "desc")).map((a) => a.name)).toEqual(["Clip 2", "Clip 1", "Clip 10"]);
 	});
 });
 

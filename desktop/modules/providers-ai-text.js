@@ -1,5 +1,5 @@
 // One brain (the owner, 21.11): the web server's text jobs (titles, captions, the Post sheet's texts, the words to speak,
-// AI Composition's plan — apps/web/src/studio/server/brain.ts) are answered by the chat's one-shot Claude call. This
+// AI Composition's plan — apps/web/src/studio/server/brain.ts) are answered by the sidebar's selected agent. This
 // only carries the messages between the server and that call; it holds no key and no model choice.
 //   server → app  { type: "ai-text-request", id, task, prompt, json }   app → server  { type: "ai-text", id, ok, text | error }
 //     (+ optional `images: [{ data: base64, mime }]`, up to 6 pictures the answer is about, and `model`: «haiku» default,
@@ -9,11 +9,11 @@
 //   require("./modules/providers-ai-text").attachServer(server, { text: (req) => <one-shot>(req), status: () => <status>() });
 // `text({ task, prompt, json })` resolves to the answer's text; `status()` resolves to { connected } (or a boolean);
 // `language()` (optional) the interface's language code, said to Claude when the feature names none.
-const OFF = "Gaziyav AI isn't connected: open the chat on the right and connect Claude.";
+const OFF = "Gaziyav AI isn't connected. Connect Claude or Codex in the right sidebar.";
 const MISS = "Gaziyav AI didn't manage this — nothing was changed.";
-const SIGN_IN = "Sign in to Claude in the chat on the right.";
-const OFFLINE = "No connection to Claude — check the internet. Nothing was changed.";
-const LIMIT = "Claude's limit is used up for now — nothing was changed.";
+const SIGN_IN = "Sign in to the AI account selected in the right sidebar.";
+const OFFLINE = "The selected AI service couldn't be reached. Check your internet connection.";
+const LIMIT = "The selected AI account has reached its usage limit.";
 
 /**
  * Why a call failed, as one line (the web side has each in Russian): from the call's code when it gives one
@@ -58,7 +58,8 @@ const NAMES = { ru: "Russian", en: "English", av: "Avar", ce: "Chechen", dar: "D
 
 /** The language the user's words are written in: the feature's own (`lang`), else the interface's (`options.language`). */
 function languageLine(m) {
-	let code = typeof m.lang === "string" && m.lang ? m.lang : "";
+	let code = typeof m.lang === "string" ? m.lang.trim() : "";
+	if (code === "source") return "";
 	if (!code) {
 		try {
 			code = String(options.language?.() ?? "");
@@ -70,7 +71,8 @@ function languageLine(m) {
 }
 
 async function ask(m) {
-	const r = await options.text({ task: String(m.task ?? "text").slice(0, 40), system: `${String(m.system ?? "")}${languageLine(m)}`.trim(), prompt: String(m.prompt ?? ""), json: false, ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}), ...(typeof m.model === "string" && m.model ? { model: m.model } : {}) });
+	// the job's own id travels with the call: the app's ceiling of asks per job is counted by it
+	const r = await options.text({ task: String(m.task ?? "text").slice(0, 40), system: `${String(m.system ?? "")}${languageLine(m)}`.trim(), prompt: String(m.prompt ?? ""), json: false, ...(m.id ? { id: String(m.id) } : {}), ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}), ...(typeof m.model === "string" && m.model ? { model: m.model } : {}) });
 	if (typeof r === "string") return { ok: true, text: r };
 	if (r && typeof r === "object") {
 		if (r.ok === false) return { ok: false, error: typeof r.error === "string" ? r.error : "", code: r.code };

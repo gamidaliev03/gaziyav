@@ -17,7 +17,7 @@ import { useT } from "@/i18n";
 import { TRANSLATE_LANGUAGES, translateLines } from "@/subtitles/translate";
 import type { TextElement } from "@/timeline/types";
 
-const useTextTranslate = create<{ open: { trackId: string; elementId: string } | null; language: string }>(() => ({ open: null, language: "" }));
+export const useTextTranslate = create<{ open: { trackId: string; elementId: string } | null; language: string }>(() => ({ open: null, language: "" }));
 export const openTextTranslate = (trackId: string, elementId: string) => useTextTranslate.setState({ open: { trackId, elementId } });
 const close = () => useTextTranslate.setState({ open: null });
 

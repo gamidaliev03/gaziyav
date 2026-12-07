@@ -70,12 +70,14 @@ mock.module("@/owngpu", () => ({
 	release: async () => {},
 }));
 
+const catalog = await import("../catalog");
 const p = await import("../provider");
 
 const picture = path.join(dir, "ref.png");
 fs.writeFileSync(picture, "a picture");
 
 beforeEach(() => {
+	catalog.setOwnRowsForTest(FIXTURE);
 	Object.assign(fake, {
 		state: "off",
 		stages: [],

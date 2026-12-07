@@ -5,7 +5,8 @@
 // onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder. The clip's grading lives in Color,
 // so a colour effect without a look is not listed, and the chroma key is a tool (effects/clip-effect-list.ts). «+» and
 // «paste» sit on the list's heading (EffectsHeaderButtons). An effect layer shows the same settings under its own name.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { useT } from "@/i18n";
 import { buildEffectParamPath } from "@/animation/effect-param-channel";
 import { resolveAnimationPathValueAtTime } from "@/animation";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
@@ -34,13 +35,15 @@ import {
 	ClipboardPaste,
 	Add01Icon,
 	ArrowTurnBackwardIcon,
+	ViewIcon,
+	ViewOffIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { ColorControls } from "./adjustment-view";
-import { clipEffectRows } from "../clip-effect-list";
-import { aiStepsOf, removeAiStep } from "@/neural/apply";
+import { clipEffectRows, effectCategory } from "../clip-effect-list";
+import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { neuralEffect } from "@/neural/catalog";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
 
@@ -51,6 +54,7 @@ function ItemButton({
 	label,
 	title,
 	on = false,
+	disabled,
 	onClick,
 	...data
 }: {
@@ -59,6 +63,7 @@ function ItemButton({
 	title?: string;
 	/** Drawn as pressed (the eye of an effect that is on). */
 	on?: boolean;
+	disabled?: boolean;
 	onClick?: () => void;
 } & Record<`data-${string}`, string>) {
 	return (
@@ -67,9 +72,10 @@ function ItemButton({
 				type="button"
 				aria-label={label}
 				onClick={onClick}
+				disabled={disabled}
 				{...data}
 				className={cn(
-					"hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1",
+					"hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1 disabled:opacity-40",
 					on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
 				)}
 			>
@@ -164,14 +170,19 @@ function FxSwitch({ on, name, onToggle }: { on: boolean; name: string; onToggle:
 }
 
 export function ClipEffectsTab({ element, trackId }: { element: VisualElement; trackId: string }) {
-	const [dragIndex, setDragIndex] = useState<number | null>(null);
-	const [dropIndex, setDropIndex] = useState<number | null>(null);
+	const t = useT();
+	const [dragId, setDragId] = useState<string | null>(null);
+	const [dropId, setDropId] = useState<string | null>(null);
 	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
 
 	const effects: Effect[] = element.effects ?? [];
 	// The clip's filter / LUT is in its Color section (one home): the list holds the video effects only.
-	const rows = clipEffectRows(effects).filter((row) => row.kind !== "filter");
+	const rows = clipEffectRows(effects).filter((row) => row.kind !== "filter").map((row) => {
+		const definition = effectsRegistry.has(row.effect.type) ? effectsRegistry.get(row.effect.type) : undefined;
+		return { ...row, definition, category: effectCategory(row.effect.type, definition?.category) };
+	});
+	const dragIndex = effects.findIndex((effect) => effect.id === dragId);
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	const aiSteps = element.type === "video" || element.type === "image" ? aiStepsOf(assets, element) : [];
 
@@ -212,109 +223,121 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 		});
 	};
 
-	const drop = (toIndex: number) => {
-		if (dragIndex !== null && dragIndex !== toIndex) {
+	const drop = (effectId: string) => {
+		const toIndex = effects.findIndex((effect) => effect.id === effectId);
+		if (dragIndex >= 0 && toIndex >= 0 && dragIndex !== toIndex) {
 			editor.timeline.reorderClipEffects({ trackId, elementId: element.id, fromIndex: dragIndex, toIndex });
 		}
-		setDragIndex(null);
-		setDropIndex(null);
+		setDragId(null);
+		setDropId(null);
 	};
 
 	if (rows.length === 0 && aiSteps.length === 0) return null;
 	return (
 		<div className="flex flex-col" data-effect-list="">
 			{(element.type === "video" || element.type === "image") && <AiEffectRows trackId={trackId} element={element} steps={aiSteps} />}
-			{rows.map((row) => {
+			{rows.map((row, rowIndex) => {
 				const index = effects.indexOf(row.effect);
-				const isDropTarget = dropIndex === index && dragIndex !== null && dragIndex !== index;
-				const { effect } = row;
-				const definition = effectsRegistry.get(effect.type);
+				const { effect, category, definition } = row;
+				const name = definition?.name ?? effect.type;
+				const isDropTarget = dropId === effect.id && dragIndex >= 0 && dragIndex !== index;
 				const apply = (scope: ClipScope) => {
 					const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, scope);
-					if (changed > 0) toast.success(`${definition.name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
+					if (changed > 0) toast.success(`${name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
 				};
 				return (
-					<InspectorGroup
-						key={effect.id}
-						id={`effect.${effect.id}`}
-						title={definition.name}
-						muted={!effect.enabled}
-						leading={<FxSwitch on={effect.enabled} name={definition.name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id })} />}
-						sectionProps={{
-							"data-clip-effect": effect.type,
-							onDragOver: (event: React.DragEvent) => {
-								if (dragIndex === null) return;
-								event.preventDefault();
-								if (index !== dropIndex) setDropIndex(index);
-							},
-							onDrop: () => drop(index),
-							className: cn(
-								dragIndex === index && "opacity-40",
-								isDropTarget && index < (dragIndex ?? -1) && "border-t-2 border-t-primary",
-								isDropTarget && index > (dragIndex ?? -1) && "border-b-2 border-b-primary",
-							),
-						}}
-						headerProps={{
-							draggable: true,
-							onDragStart: (event) => {
-								event.dataTransfer.effectAllowed = "move";
-								setDragIndex(index);
-							},
-							onDragEnd: () => {
-								setDragIndex(null);
-								setDropIndex(null);
-							},
-							className: "cursor-grab active:cursor-grabbing",
-						}}
-						trailing={
-							<>
-								{!isDefaultEffect(effect) && (
-									<ItemButton icon={ArrowTurnBackwardIcon} label={`Reset ${definition.name}`} title="Reset" data-reset-effect="" onClick={() => resetEffect(effect)} />
-								)}
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
-										<ItemButton icon={MoreHorizontalIcon} label={`Apply ${definition.name} to other clips`} title="More" data-effect-apply-menu="" />
-									</DropdownMenuTrigger>
-									<DropdownMenuContent align="end">
-										<DropdownMenuItem data-effect-apply="selected" onSelect={() => apply("selected" satisfies ClipScope)}>
-											Apply to selected clips
-										</DropdownMenuItem>
-										<DropdownMenuItem data-effect-apply="track" onSelect={() => apply("track" satisfies ClipScope)}>
-											Apply to all clips on the track
-										</DropdownMenuItem>
-										<DropdownMenuItem
-											data-copy-effect={effect.type}
-											onSelect={() => {
-												if (editor.clipboard.copyEffect({ element, effectId: effect.id })) toast.success(`${definition.name} copied: select clips and press ⌘V`);
-											}}
-										>
-											Copy
-										</DropdownMenuItem>
-									</DropdownMenuContent>
-								</DropdownMenu>
-								<ItemButton icon={Cancel01Icon} label={`Remove ${definition.name}`} title="Remove" data-remove-effect="" onClick={() => remove(effect.id)} />
-							</>
-						}
-					>
-						<div className={cn("flex flex-col gap-2", !effect.enabled && "opacity-50")}>
-							{definition.params.map((param) => (
-								<EffectParamRow
-									key={param.key}
-									element={element}
-									trackId={trackId}
-									effectId={effect.id}
-									param={param}
-									base={renderParamsOf(effect.id)[param.key] ?? param.default}
-									onPreviewBase={previewParamOf(effect.id)(param.key)}
-									onCommit={commit}
-								/>
-							))}
-						</div>
-					</InspectorGroup>
+					<Fragment key={effect.id}>
+						{category !== rows[rowIndex - 1]?.category && <EffectSectionLabel label={t(category)} />}
+						<InspectorGroup
+							id={`effect.${effect.id}`}
+							title={t(name)}
+							muted={!effect.enabled}
+							leading={<FxSwitch on={effect.enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id })} />}
+							sectionProps={{
+								"data-clip-effect": effect.type,
+								"data-effect-category": category,
+								onDragOver: (event: React.DragEvent) => {
+									if (dragIndex < 0) return;
+									event.preventDefault();
+									if (effect.id !== dropId) setDropId(effect.id);
+								},
+								onDrop: (event) => {
+									if (!dragId) return;
+									event.preventDefault();
+									drop(effect.id);
+								},
+								className: cn(
+									dragIndex === index && "opacity-40",
+									isDropTarget && index < dragIndex && "border-t-2 border-t-primary",
+									isDropTarget && index > dragIndex && "border-b-2 border-b-primary",
+								),
+							}}
+							headerProps={{
+								draggable: true,
+								onDragStart: (event) => {
+									event.dataTransfer.effectAllowed = "move";
+									setDragId(effect.id);
+								},
+								onDragEnd: () => {
+									setDragId(null);
+									setDropId(null);
+								},
+								className: "cursor-grab active:cursor-grabbing",
+							}}
+							trailing={
+								<>
+									{definition && !isDefaultEffect(effect) && (
+										<ItemButton icon={ArrowTurnBackwardIcon} label={`Reset ${name}`} title="Reset" data-reset-effect="" onClick={() => resetEffect(effect)} />
+									)}
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<ItemButton icon={MoreHorizontalIcon} label={`Apply ${name} to other clips`} title="More" data-effect-apply-menu="" />
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end">
+											<DropdownMenuItem data-effect-apply="selected" onSelect={() => apply("selected" satisfies ClipScope)}>
+												Apply to selected clips
+											</DropdownMenuItem>
+											<DropdownMenuItem data-effect-apply="track" onSelect={() => apply("track" satisfies ClipScope)}>
+												Apply to all clips on the track
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												data-copy-effect={effect.type}
+												onSelect={() => {
+													if (editor.clipboard.copyEffect({ element, effectId: effect.id })) toast.success(`${name} copied: select clips and press ⌘V`);
+												}}
+											>
+												Copy
+											</DropdownMenuItem>
+										</DropdownMenuContent>
+									</DropdownMenu>
+									<ItemButton icon={Cancel01Icon} label={`Remove ${name}`} title="Remove" data-remove-effect="" onClick={() => remove(effect.id)} />
+								</>
+							}
+						>
+							{definition && <div className={cn("flex flex-col gap-2", !effect.enabled && "opacity-50")}>
+								{definition.params.map((param) => (
+									<EffectParamRow
+										key={param.key}
+										element={element}
+										trackId={trackId}
+										effectId={effect.id}
+										param={param}
+										base={renderParamsOf(effect.id)[param.key] ?? param.default}
+										onPreviewBase={previewParamOf(effect.id)(param.key)}
+										onCommit={commit}
+									/>
+								))}
+							</div>}
+						</InspectorGroup>
+					</Fragment>
 				);
 			})}
 		</div>
 	);
+}
+
+function EffectSectionLabel({ label }: { label: string }) {
+	return <div className="border-border text-muted-foreground border-b px-4 pt-2 pb-1 text-[11px] font-medium" data-effect-section={label}>{label}</div>;
 }
 
 /**
@@ -409,32 +432,39 @@ const AI_STEP_HOME: Partial<Record<string, string>> = {
  * the clip unseen; each leads to its own section, where its switch turns it off (the clip as it was) and back on.
  */
 function AiEffectRows({ trackId, element, steps }: { trackId: string; element: Extract<VisualElement, { type: "video" | "image" }>; steps: ReturnType<typeof aiStepsOf> }) {
+	const t = useT();
+	const [updating, setUpdating] = useState(false);
 	if (steps.length === 0) return null;
 	const off = element.aiOff !== undefined;
+	const remove = async (stepId: string) => {
+		setUpdating(true);
+		try { await removeAiStep(trackId, element.id, stepId); }
+		finally { setUpdating(false); }
+	};
 	return (
 		<>
-			{steps
-				.slice()
-				.reverse()
-				.map((step, index) => {
-					const last = index === 0;
-					const name = step.neural?.label ?? step.name;
-					const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
-					const home = family ? AI_STEP_HOME[family] : undefined;
-					return (
-						<InspectorGroup
-							key={step.id}
-							id={`ai-step.${step.id}`}
-							title={
-								<span className="flex min-w-0 items-center gap-1.5">
-									<span className="truncate">{name}</span>
-									<span className="bg-primary/15 text-primary shrink-0 rounded px-1 text-[10px] font-semibold">AI</span>
-								</span>
-							}
-							muted={last && off}
-							sectionProps={{ "data-ai-effect": step.neural?.effect ?? "" }}
-							trailing={
-								home ? (
+			<EffectSectionLabel label={t("AI effects") + " · " + t("On this Mac")} />
+			{steps.map((step, index) => {
+				const last = index === steps.length - 1;
+				const name = step.neural?.label ?? step.name;
+				const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
+				const home = family ? AI_STEP_HOME[family] : undefined;
+				return (
+					<InspectorGroup
+						key={step.id}
+						id={`ai-step.${step.id}`}
+						title={
+							<span className="flex min-w-0 items-center gap-1.5">
+								<span className="truncate">{name}</span>
+								<span className="bg-primary/15 text-primary shrink-0 rounded px-1 text-[10px] font-semibold">AI</span>
+							</span>
+						}
+						muted={last && off}
+						leading={last ? <ItemButton icon={off ? ViewOffIcon : ViewIcon} label={`Toggle ${name}`} title={off ? "Enable" : "Disable"} on={!off} disabled={updating} onClick={() => toggleAiResult(trackId, element.id)} /> : undefined}
+						sectionProps={{ "data-ai-effect": step.neural?.effect ?? "" }}
+						trailing={
+							<>
+								{home && (
 									<button
 										type="button"
 										className="text-primary px-1 text-[11px] hover:underline"
@@ -444,13 +474,20 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 									>
 										Open
 									</button>
-								) : (
-									<ItemButton icon={Cancel01Icon} label={`Remove ${name}`} title="Remove" onClick={() => removeAiStep(trackId, element.id, step.id)} />
-								)
-							}
-						/>
-					);
-				})}
+								)}
+								<ItemButton
+									icon={Cancel01Icon}
+									label={`Remove ${name}`}
+									title="Remove"
+									data-remove-effect=""
+									disabled={updating}
+									onClick={() => void remove(step.id)}
+								/>
+							</>
+						}
+					/>
+				);
+			})}
 		</>
 	);
 }

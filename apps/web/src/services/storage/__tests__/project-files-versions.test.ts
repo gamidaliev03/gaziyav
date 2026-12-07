@@ -46,3 +46,11 @@ test("removing a project removes its copies and versions", () => {
 	expect(pf.readProjectFile("p1")).toBeNull();
 	expect(fs.existsSync(path.join(dir, "projects", "versions", "p1"))).toBe(false);
 });
+
+test("the project is recoverable from a previous-only snapshot left by an interrupted old save", () => {
+	pf.writeProjectFile("older", JSON.stringify({ n: 4 }));
+	const main = path.join(dir, "projects", "older.json");
+	fs.renameSync(main, `${main}.prev`);
+	expect(pf.listProjectFiles().filter(({ id }) => id === "older")).toHaveLength(1);
+	expect(JSON.parse(pf.readProjectFile("older") ?? "null").n).toBe(4);
+});

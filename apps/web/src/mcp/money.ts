@@ -1,30 +1,28 @@
-// Claude's money: every paid step priced from the app's own tables before it runs (the same numbers the buttons show:
-// fal.ai, kie.ai, ArgoLink), the providers' balances, and this video's budget. By default (the taste profile's "balance"
-// mode, A7) there is no per-video cap: a paid step stops only when its provider can't pay for it — its balance is lower,
-// or it refused a job for an empty balance in the last 15 min (ai/empty.ts: «fal.ai: EMPTY (refused 02:09)»). A budget the
-// user names for a video (price_plan {budget}), or the "video" mode, caps it. A step that runs says what it charged. The
-// app's own buttons and Gaziyav AI keep asking the user in the app (cloud/spend.ts): none of this applies to them.
+// Claude's money: every paid step is estimated from the same bundled Modal catalog the Generate buttons use, checked
+// against this video's budget, then recorded at Modal's measured job cost. Modal has no prepaid-balance endpoint here:
+// status means a verified private deployment, with today's reported spend and its daily cap when the backend provides them.
+import type { GenerationBackend } from "@/ai/generation-backend";
+import { activePointBackend } from "@/cloud/client";
 import { EditorCore } from "@/core";
-import { checkArgoKey, checkKieKey, falBalance, jobServiceNow, keysOf, serviceModelsNow, unitPrice, useFal } from "@/fal/client";
-import { SERVICE_NAMES } from "@/settings/jobs";
-import { useServices } from "@/settings/services-store";
-import { type FalModel, type FalTask, apiOf, chosenModel, falModel, price, usd } from "@/fal/models";
+import { serviceModelsNow } from "@/fal/client";
+import { type FalModel, type FalTask, chosenModel, falModel, price, usd } from "@/fal/models";
 import type { AiApi } from "@/fal/video";
+import type { ModalView } from "@/settings/modal-shared";
+import { useServices } from "@/settings/services-store";
 import { platformOf, speechUsd } from "@/wavespeed/voice-platforms";
-import { CREDIT_USD } from "@/kie/catalog";
 import { chosenModel as studioLipsyncModel } from "@/studio/client/actions";
 import { LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
 import { claudeCall } from "./context";
-import { OWN_TABLE_SECONDS } from "@/owngpu/catalog";
-import { useOwn } from "@/owngpu/components/own-status";
-import { FALLBACK_RATE, fallbackStart, waitText } from "@/owngpu/price";
 
 const HEADERS = { "X-Studio": "1", "Content-Type": "application/json" };
-export const API_LABEL: Record<AiApi, string> = { fal: "The AI service", kie: "kie.ai", argo: "ArgoLink", wavespeed: "WaveSpeed", own: "Own card" };
+/** Only current media routing is labelled; old ids in historical spend remain readable as raw ids. */
+export const API_LABEL: Partial<Record<AiApi, string>> = { modal: "Modal", wavespeed: "WaveSpeed" };
+const apiLabel = (api: string) => API_LABEL[api as AiApi] ?? api;
 
 export interface Budget {
 	limit: number;
 	budget: number;
+	/** Whether the user named this project's own budget. */
 	own: boolean;
 	spent: number;
 	left: number;
@@ -48,131 +46,135 @@ async function budgetCall(init?: RequestInit, query = ""): Promise<Budget> {
 	return j;
 }
 
-export const readBudget = () => budgetCall(undefined, `?project=${encodeURIComponent(projectId())}`);
+export const readBudget = (project = projectId()) => budgetCall(undefined, `?project=${encodeURIComponent(project)}`);
 export const saveBudget = (usd: number) => budgetCall({ method: "POST", body: JSON.stringify({ project: projectId(), budget: usd }) });
-const recordSpend = (what: string, usd: number, api: AiApi, job?: string) => budgetCall({ method: "POST", body: JSON.stringify({ project: projectId(), spend: { what, usd, api, ...(job ? { job } : {}) } }) });
+const recordSpend = (what: string, usd: number, api: AiApi, job?: string, project = projectId()) => budgetCall({ method: "POST", body: JSON.stringify({ project, spend: { what, usd, api, ...(job ? { job } : {}) } }) });
 
-/** «$0.40 of $1.00 spent, $0.60 left (fal.ai $0.30, kie.ai $0.10)»; in balance mode «$2.38 spent (…) · no per-video cap». */
+/** «$0.40 of $1.00 spent, $0.60 left (Modal $0.40)»; in balance mode there is no per-video cap. */
 export function budgetLine(b: Budget): string {
 	const by = Object.entries(b.byApi)
 		.filter(([, v]) => v > 0)
-		.map(([api, v]) => `${API_LABEL[api as AiApi] ?? api} ${usd(v)}`)
+		.map(([api, v]) => `${apiLabel(api)} ${usd(v)}`)
 		.join(", ");
-	if (!isCapped(b)) return `this video: ${usd(b.spent)} spent${by ? ` (${by})` : ""} · no per-video cap: paid steps run while the provider's balance covers them`;
+	if (!isCapped(b)) return `this video: ${usd(b.spent)} spent${by ? ` (${by})` : ""} · no per-video cap: paid steps run while the selected service accepts them`;
 	return `this video: ${usd(b.spent)} of ${usd(b.budget)} spent, ${usd(b.left)} left${by ? ` (${by})` : ""}${b.own ? "" : " — the default budget; the user can name another"}`;
 }
 
-// ───────────────────────── balances ─────────────────────────
+// ───────────────────────── Modal status ─────────────────────────
 
 export interface Balance {
 	key: boolean;
+	/** Modal does not report a prepaid balance through this API, so this stays null. */
 	usd: number | null;
 	note?: string;
+	/** Today's backend-reported spend, when available (never invented as zero). */
+	spent?: number | null;
+	/** The configured daily backend cap, when available. */
+	limit?: number;
 	/** When it refused a paid job for an empty balance (the last 15 min): its models are blocked until then. */
 	empty?: number;
 }
 
-const clock = (at: number) => new Date(at).toTimeString().slice(0, 5);
-/** «fal.ai: EMPTY (refused 02:09) — fal.ai models blocked». */
-export const emptyLine = (api: AiApi, at: number) => `${API_LABEL[api]}: EMPTY (refused ${clock(at)}) — ${API_LABEL[api]} models blocked`;
+export type Balances = { modal: Balance } & Partial<Record<AiApi, Balance>>;
 
-/** Which providers have a key, and what each has left (null: the provider doesn't say). */
-export async function balances(): Promise<Record<AiApi, Balance>> {
-	const s = await useFal.getState().refresh();
-	const out: Record<AiApi, Balance> = { fal: { key: false, usd: null }, kie: { key: !!s?.kie.key, usd: null }, argo: { key: false, usd: null }, wavespeed: { key: !!s?.key, usd: null }, own: { key: false, usd: null } };
-	// the own card: the Vast.ai balance and the machine's state in a word (docs/OWN-GPU.md §11)
-	const own = await useOwn.getState().load().catch(() => null);
-	if (own?.key) out.own = { key: true, usd: own.balance, note: ownNote(own.machine) };
-	for (const [api, at] of Object.entries(s?.empty ?? {}) as Array<[AiApi, number]>) if (out[api] && typeof at === "number") out[api].empty = at;
-	await Promise.all([
-		out.wavespeed.key
-			? falBalance().then((v) => {
-					out.wavespeed.usd = v;
-				})
-			: null,
-		out.kie.key
-			? checkKieKey()
-					.then((r) => {
-						if (r.ok && typeof r.credits === "number") Object.assign(out.kie, { usd: r.credits * CREDIT_USD, note: `${Math.round(r.credits)} credits` });
-						else out.kie.note = r.error;
-					})
-					.catch(() => {})
-			: null,
-		out.argo.key
-			? checkArgoKey()
-					.then((r) => {
-						if (r.ok && typeof r.available === "number") out.argo.usd = r.available;
-						else out.argo.note = r.error;
-					})
-					.catch(() => {})
-			: null,
+const clock = (at: number) => new Date(at).toTimeString().slice(0, 5);
+/** «Modal: EMPTY (refused 02:09) — Modal models blocked». */
+export const emptyLine = (api: AiApi, at: number) => `${apiLabel(api)}: EMPTY (refused ${clock(at)}) — ${apiLabel(api)} models blocked`;
+
+async function cloud<T>(path: string, body?: unknown): Promise<T> {
+	const res = await fetch(`/api/cloud/${path}`, { method: body === undefined ? "GET" : "POST", headers: HEADERS, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	const j = (await res.json().catch(() => ({}))) as T & { error?: string };
+	if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
+	return j;
+}
+
+type ModelStatus = { connected?: boolean; backend?: GenerationBackend; balance?: number | null; error?: string | null };
+type ServicesWithEmpty = { empty?: Record<string, { since?: number; held?: boolean }> };
+
+async function modalView(): Promise<ModalView | null> {
+	const res = await fetch("/api/services/modal", { headers: HEADERS }).catch(() => null);
+	if (!res?.ok) return null;
+	return (await res.json().catch(() => null)) as ModalView | null;
+}
+
+/** Modal's verified connection and usage status. No legacy media keys or balances are read. */
+export async function balances(backend = activePointBackend()): Promise<Balances> {
+	const [status, view] = await Promise.all([
+		cloud<ModelStatus>(backend === "modal" ? "status" : "status?service=wavespeed").catch((error): ModelStatus => ({ connected: false, error: (error as Error).message })),
+		modalView(),
 	]);
-	// a balance read now says more than a refusal remembered: a positive one (a top-up) lifts the EMPTY mark
-	for (const b of Object.values(out)) if (b.empty && b.usd !== null && b.usd > 0) delete b.empty;
+	const services = (await useServices.getState().load().catch(() => null)) as ServicesWithEmpty | null;
+	const held = services?.empty?.modal;
+	const out: Balances = {
+		modal: {
+			key: backend === "modal" && status.backend !== "wavespeed" ? status.connected === true : view?.configured === true,
+			usd: null,
+			spent: view?.spent ?? null,
+			...(typeof view?.limit === "number" ? { limit: view.limit } : {}),
+			note: status.connected === true ? "pay as you go; each job reports its measured cost" : status.error || "Connect Modal in Settings → Services",
+		},
+	};
+	if (held?.held && typeof held.since === "number") out.modal.empty = held.since;
+	if (backend === "wavespeed" || status.backend === "wavespeed") {
+		const wave = services?.empty?.wavespeed;
+		out.wavespeed = { key: status.connected === true, usd: status.balance ?? null, note: status.error ?? undefined, ...(wave?.held && typeof wave.since === "number" && { empty: wave.since }) };
+	}
 	return out;
 }
 
-/** The machine in the balances line: «card off (the first own step adds the start)» / «card on (RTX 5090, $0.81/h), gives back in 4 min». */
-function ownNote(m: { state: string; card?: string; usdHour?: number; idleReturnsAt?: number }): string {
-	if (m.state === "off" || m.state === "failed") return "Vast.ai · card off: the first own step adds the start once";
-	if (m.state === "renting" || m.state === "booting") return "Vast.ai · the card is starting";
-	if (m.state === "returning") return "Vast.ai · the card is being given back";
-	const back = m.idleReturnsAt ? Math.max(0, Math.round((m.idleReturnsAt - Date.now()) / 60000)) : null;
-	return `Vast.ai · card on${m.card ? ` (${m.card}${m.usdHour ? `, ${usd(m.usdHour)}/h` : ""})` : ""}${back !== null && m.state === "idle" ? `, gives back in ${back} min` : ""}`;
-}
-
-/** Whether the own card is off now (the start is added once per plan). */
-const ownCold = () => {
-	const st = useOwn.getState().status?.machine.state ?? "off";
-	return st === "off" || st === "failed" || st === "returning";
+const balanceText = (b: Balances) => {
+	const wave = b.wavespeed;
+	if (wave) {
+		if (wave.empty) return emptyLine("wavespeed", wave.empty);
+		if (!wave.key) return `WaveSpeed not connected${wave.note ? ` (${wave.note})` : ""}`;
+		return `WaveSpeed connected${wave.usd === null ? "" : ` · ${usd(wave.usd)} credits available`}`;
+	}
+	const m = b.modal;
+	if (m.empty) return emptyLine("modal", m.empty);
+	if (!m.key) return `Modal not connected${m.note ? ` (${m.note})` : ""}`;
+	const today = typeof m.spent === "number" ? ` · ${usd(m.spent)} today` : "";
+	const cap = typeof m.limit === "number" ? ` · daily cap ${usd(m.limit)}` : "";
+	return `Modal connected · pay as you go${today}${cap}`;
 };
 
-const balanceText = (b: Record<AiApi, Balance>) =>
-	// (the APIs the app pays, and the own card when its key is in: the old ids stay in the record only for marks kept from before)
-	(["wavespeed", "kie", ...(b.own?.key ? ["own"] : [])] as AiApi[])
-		.map((api) => (b[api].key && b[api].empty ? emptyLine(api, b[api].empty as number) : b[api].key && b[api].usd !== null && (b[api].usd as number) <= 0 ? `${API_LABEL[api]}: EMPTY (${usd(0)}) — ${API_LABEL[api]} models blocked` : `${API_LABEL[api]} ${!b[api].key ? "no key" : b[api].usd === null ? "balance not reported" : `${usd(b[api].usd as number)}${b[api].note ? ` (${b[api].note})` : ""}`}`))
-		.join(" · ");
-
-/** A provider that can't pay for anything now: no key, refused for an empty balance lately, or a balance read at $0. */
+/** Whether Modal can't take a paid step now (not connected, a recent refusal, or a reported balance at $0). */
 const dry = (b: Balance) => !b.key || !!b.empty || (b.usd !== null && b.usd <= 0);
-/** Whether a provider can't take a paid step now: dry, or a balance under `cost`. */
 const blocked = (b: Balance, cost: number) => dry(b) || (b.usd !== null && b.usd + 1e-9 < cost);
+const unavailable = (): Balance => ({ key: false, usd: null });
 
 // ───────────────────────── the gate on every paid Claude step ─────────────────────────
 
-/**
- * Throws (nothing spent) when this step would pass the video's budget (when it has a cap) or its provider can't pay for it.
- * `other`: the same step on another provider, named in the refusal («use … instead»).
- */
-export async function gate(what: string, cost: number, api: AiApi, other?: string, again = false): Promise<Budget> {
-	const b = await readBudget();
+/** Throws before upload when the step exceeds the video's cap or Modal cannot accept it. */
+export async function gate(what: string, cost: number, api: AiApi, other?: string, again = false, project?: string): Promise<Budget> {
+	const b = await readBudget(project);
 	if (isCapped(b) && cost > b.left + 1e-9) {
 		throw new Error(
-			`Not run: ${what} costs ${usd(cost)} on ${API_LABEL[api]}, more than this video's budget has left (${usd(b.left)} of ${usd(b.budget)}). Nothing was spent. Pick a cheaper option (price_plan with model:"cheapest", shorter, lower quality) or ask the user once whether to raise the budget; if yes, price_plan {budget: <new total>} and call again.`,
+			`Not run: ${what} costs ${usd(cost)} on ${apiLabel(api)}, more than this video's budget has left (${usd(b.left)} of ${usd(b.budget)}). Nothing was spent. Pick a cheaper option (price_plan with model:"cheapest", shorter, lower quality) or ask the user once whether to raise the budget; if yes, price_plan {budget: <new total>} and call again.`,
 		);
 	}
-	const bal = (await balances())[api];
-	const instead = other ? ` Use ${other} instead.` : " Use a model on another provider (price_plan {kind, mode} lists them).";
-	if (!bal.key) throw new Error(`Not run: there is no ${API_LABEL[api]} key.${instead} Or tell the user to add it in Gaziyav → Settings → Services.`);
-	// (again:true: the user says it was topped up — one more try; a refusal marks it again, a job taken clears it)
-	if (bal.empty && !again) throw new Error(`Not run: ${emptyLine(api, bal.empty)} (it refused a paid job for an empty balance; kept 15 min). Nothing was spent.${instead} Or tell the user to top it up; once they have, the same call with again:true tries it.`);
-	if (bal.usd !== null && bal.usd + 1e-9 < cost) throw new Error(`Not run: ${API_LABEL[api]} has ${usd(bal.usd)} left, this costs ${usd(cost)}. Nothing was spent.${instead} Or tell the user to top it up.`);
+	if (api !== "modal" && api !== "wavespeed") throw new Error(`Not run: ${api} is not an available media provider. Use a model from price_plan. Nothing was spent.`);
+	const bal = (await balances(api))[api] ?? unavailable();
+	const label = apiLabel(api);
+	const instead = other ? ` Use ${other} instead.` : ` Pick another ${label} model (price_plan {kind, mode} lists them).`;
+	if (!bal.key) throw new Error(`Not run: ${label} is not connected${bal.note ? ` (${bal.note})` : ""}.${instead} Or tell the user to connect it in Gaziyav → Settings → Services.`);
+	if (bal.empty && !again) throw new Error(`Not run: ${emptyLine(api, bal.empty)} (it refused a paid job; kept 15 min). Nothing was spent.${instead} Once the user has fixed the limit or account, the same call with again:true tries it.`);
+	if (bal.usd !== null && bal.usd + 1e-9 < cost) throw new Error(`Not run: ${label} has ${usd(bal.usd)} left, this costs ${usd(cost)}. Nothing was spent.${instead}`);
 	return b;
 }
 
-/** The providers that can't take a paid step now (no key, empty lately): models on them are passed over when picking. */
+/** The media APIs that cannot take a paid step now. */
 export async function blockedApis(): Promise<Set<AiApi>> {
 	const b = await balances();
-	return new Set((Object.keys(b) as AiApi[]).filter((api) => dry(b[api])));
+	return new Set((Object.keys(b) as AiApi[]).filter((api) => dry(b[api] ?? unavailable())));
 }
 
-/** After a paid step ran: what it charged, kept for this video (once per generation: `job`); the line Claude reports. */
-export async function charged(what: string, cost: number, api: AiApi, job?: string): Promise<string> {
-	const b = await recordSpend(what, cost, api, job);
-	return `charged ${usd(cost)} on ${API_LABEL[api]} · ${budgetLine(b)}`;
+/** After a paid step ran: record Modal's measured cost once per generation and return the line Claude reports. */
+export async function charged(what: string, cost: number, api: AiApi, job?: string, project?: string): Promise<string> {
+	const b = await recordSpend(what, cost, api, job, project);
+	return `charged ${usd(cost)} on ${apiLabel(api)} · ${budgetLine(b)}`;
 }
 
-/** A Claude call (not the user's buttons or Gaziyav AI): only then the budget applies. */
+/** A Claude call (not the user's buttons or Gaziyav AI): only then the connector budget applies. */
 export const underBudget = () => claudeCall() !== null;
 
 // ───────────────────────── prices of planned steps ─────────────────────────
@@ -187,7 +189,7 @@ export interface PlanItem {
 	count?: number;
 	chars?: number;
 	audio?: boolean;
-	/** How many reference pictures go with it (cast photos, a style): some models follow fewer, some charge per picture. */
+	/** How many reference pictures go with it (cast photos, a style). */
 	refs?: number;
 }
 
@@ -206,17 +208,10 @@ interface CloudModel {
 	api?: AiApi;
 	usd?: number;
 	limits?: { supported_durations_seconds?: number[]; supported_qualities?: string[]; supported_aspect_ratios?: string[] };
-	/** WaveSpeed: the model's own inputs (generate's `options` are set by these names), and its marks. */
+	/** Modal schema inputs (generate's `options` are set by these names) and model marks. */
 	fields?: Array<{ name: string; role: string; type: string; required: boolean; default?: unknown; options?: Array<string | number>; min?: number; max?: number; maxItems?: number }>;
 	unit?: "second" | "run";
 	spicy?: boolean;
-}
-
-async function cloud<T>(path: string, body?: unknown): Promise<T> {
-	const res = await fetch(`/api/cloud/${path}`, { method: body === undefined ? "GET" : "POST", headers: HEADERS, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-	const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-	if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
-	return j;
 }
 
 const canvasAspect = () => {
@@ -229,17 +224,13 @@ async function cloudModels(kind: "image" | "video", mode?: string, query?: strin
 	return (await cloud<{ models?: CloudModel[] }>(`models/${kind}${q ? `?${q}` : ""}`)).models ?? [];
 }
 
-/** What the server's one resolver (cloud/server.ts resolveVideoModel) says a named id means for a mode. */
+/** What the server's one resolver says a named id means for a mode. */
 export type Resolved = { id: string; note?: string } | { error: string };
 
-/**
- * A kind's (and a video mode's) models, and the model a named id means there — generate and price_plan pick with this,
- * so a plan is generated and charged the same: an id of another mode is its family's model of this mode (said), any
- * other unknown id is refused with the mode's ids before anything is paid (B4/A20/C9).
- */
-export async function cloudModelsFor(kind: "image" | "video", mode: string | undefined, named?: string): Promise<{ list: CloudModel[]; resolved?: Resolved }> {
+/** A kind's (and video mode's) Modal models, plus the resolution of a named id used by both pricing and generation. */
+export async function cloudModelsFor(kind: "image" | "video", mode: string | undefined, named?: string, backend = activePointBackend()): Promise<{ list: CloudModel[]; resolved?: Resolved }> {
 	const m = kind === "video" ? mode || "text" : undefined;
-	const q = [m ? `mode=${encodeURIComponent(m)}` : "", named && named !== "cheapest" && kind === "video" ? `model=${encodeURIComponent(named)}` : ""].filter(Boolean).join("&");
+	const q = [m ? `mode=${encodeURIComponent(m)}` : "", `service=${backend}`, named && named !== "cheapest" && kind === "video" ? `model=${encodeURIComponent(named)}` : ""].filter(Boolean).join("&");
 	const j = await cloud<{ models?: CloudModel[]; resolved?: Resolved }>(`models/${kind}${q ? `?${q}` : ""}`);
 	const list = j.models ?? [];
 	if (!named || named === "cheapest") return { list };
@@ -264,34 +255,24 @@ export interface Fit<M, I> {
 	model: M;
 	cost: number;
 	input: I;
-	/** How many of the models could do it, and whether the winner makes the length, quality and shape as asked. */
 	of: number;
 	exact: boolean;
 }
 
-/**
- * The cheapest of these models (one kind, one video mode, the APIs with a key) that takes the request: each model's own
- * request (`build`) is priced by the server's estimate, which also refuses what the model can't take (more pictures than
- * it follows, no last frame, a clip that is too long). The price compared is the one that would be charged, and a model
- * that makes the asked length, quality and shape exactly wins over one that would round them. price_plan and generate
- * both pick with this, so a plan priced «cheapest» is generated and charged the same.
- */
+/** The cheapest compatible Modal model, priced locally by the same estimator used before generation. */
 export async function cheapestOf<M extends Limited, I extends object>(kind: "image" | "video", list: M[], want: Want, build: (m: M) => I): Promise<Fit<M, I>> {
-	// A mode's list is hundreds of models now: the 40 cheapest by their list price are tried, each priced from the list
-	// (`live:false`: no call to the API per model); the winner then gets the API's own quote, which is the price locked.
 	const listed = (m: M) => (m.usd && m.usd > 0 ? m.usd : Number.POSITIVE_INFINITY);
 	const tried = await Promise.all(
-		[...list].sort((a, b) => listed(a) - listed(b)).slice(0, 40).map(async (m) => {
+		[...list].sort((a, b) => listed(a) - listed(b)).slice(0, activePointBackend() === "wavespeed" ? 8 : 40).map(async (m) => {
 			try {
 				const input = build(m);
-				return { m, input, cost: (await cloud<{ cost: number }>("estimate", { ...input, live: false })).cost, why: "" };
+				return { m, input, cost: (await cloud<{ cost: number }>("estimate", input)).cost, why: "" };
 			} catch (error) {
 				return { m, input: {} as I, cost: Number.NaN, why: (error as Error).message };
 			}
 		}),
 	);
-	// A model without a known price (0) never wins «cheapest».
-	const fits = tried.filter((t) => Number.isFinite(t.cost) && t.cost > 0);
+	const fits = tried.filter((t) => Number.isFinite(t.cost) && t.cost >= 0);
 	if (!fits.length) throw new Error(`no ${kind} model takes these inputs${tried.find((t) => t.why)?.why ? ` (${tried.find((t) => t.why)?.why})` : ""}`);
 	const asked = (m: M) => {
 		const d = m.limits?.supported_durations_seconds ?? [];
@@ -301,8 +282,7 @@ export async function cheapestOf<M extends Limited, I extends object>(kind: "ima
 	};
 	const exact = fits.filter((t) => asked(t.m));
 	const best = (exact.length ? exact : fits).reduce((a, b) => (b.cost < a.cost ? b : a));
-	const cost = await cloud<{ cost: number }>("estimate", best.input).then((r) => (r.cost > 0 ? r.cost : best.cost), () => best.cost);
-	return { model: best.m, cost, input: best.input, of: fits.length, exact: exact.length > 0 };
+	return { model: best.m, cost: best.cost, input: best.input, of: fits.length, exact: exact.length > 0 };
 }
 
 /** A planned step's request for one model, priced before anything is uploaded (the inputs as counts). */
@@ -313,18 +293,17 @@ function planInput(kind: "image" | "video", m: CloudModel, it: PlanItem): Record
 	const aspect = it.aspect || canvasAspect();
 	const mode = kind === "video" && it.mode && it.mode !== "text" ? it.mode : undefined;
 	const refs = Math.max(0, Math.round(Number(it.refs) || 0));
-	const input: Record<string, unknown> = { kind, prompt: "price", model: m.id };
+	const input: Record<string, unknown> = { kind, prompt: "price", model: m.id, backend: m.api === "wavespeed" ? "wavespeed" : "modal", live: false };
 	if (kind === "video") {
 		input.duration_seconds = duration;
 		if (mode) input.mode = mode;
 		if (it.audio !== undefined) input.generate_audio = it.audio;
-		// What the mode needs, without uploading it: the start (and last) frame, the pictures, the clip's or sound's length.
 		if (mode === "image" || mode === "frames") input.reference_count = 1;
 		if (mode === "frames") input.end_image_asset_ids = ["planned"];
+		if (mode === "edit" || mode === "extend" || mode === "motion") input.reference_video_duration_seconds = duration;
+		if (mode === "avatar") input.reference_audio_duration_seconds = duration;
+		if (mode === "motion" || mode === "avatar") input.reference_count = 1;
 		if (mode === "reference") input.reference_count = Math.max(1, refs);
-		if (mode === "motion" || mode === "avatar") input.image_asset_ids = ["planned"];
-		if (mode === "motion" || mode === "edit" || mode === "extend") input.reference_video_duration_seconds = want;
-		if (mode === "avatar") input.reference_audio_duration_seconds = want;
 	} else if (refs) input.reference_count = refs;
 	if (m.limits?.supported_aspect_ratios?.includes(aspect)) input.aspect_ratio = aspect;
 	const q = m.limits?.supported_qualities ?? [];
@@ -333,13 +312,10 @@ function planInput(kind: "image" | "video", m: CloudModel, it: PlanItem): Record
 	return input;
 }
 
-/** One plan's own card start: added once, to the first own item, while the machine is off. */
-type PlanState = { ownStarted: boolean };
-
-async function priceCloud(it: PlanItem, n: number, plan: PlanState = { ownStarted: false }): Promise<Priced> {
+async function priceCloud(it: PlanItem, n: number): Promise<Priced> {
 	const kind = it.kind as "image" | "video";
 	const { list, resolved } = await cloudModelsFor(kind, kind === "video" ? it.mode : undefined, it.model);
-	if (!list.length) return { line: `${kind}: no model${it.mode && it.mode !== "text" ? ` does "${it.mode}"` : ""} (add a WaveSpeed or kie.ai key in Settings → Services)`, each: 0, total: 0, api: null, error: "no model" };
+	if (!list.length) return { line: `${kind}: no model${it.mode && it.mode !== "text" ? ` does "${it.mode}"` : ""} (connect the service in Settings → Services)`, each: 0, total: 0, api: null, error: "no model" };
 	let picks = list;
 	let note = "";
 	if (it.model && it.model !== "cheapest") {
@@ -348,99 +324,68 @@ async function priceCloud(it: PlanItem, n: number, plan: PlanState = { ownStarte
 		if (!m) return { line: `${kind}: no model "${it.model}" (price_plan {kind:"${kind}"${it.mode ? `, mode:"${it.mode}"` : ""}} lists them)`, each: 0, total: 0, api: null, error: "unknown model" };
 		picks = [m];
 		note = resolved.note ? ` (${resolved.note})` : "";
-	} else {
-		// Not on a provider that can't pay now (no key, empty lately): the cheapest of the rest; no model named: the default.
-		const off = await blockedApis();
-		const open = list.filter((x) => !off.has((x.api ?? "wavespeed") as AiApi));
-		const pool = open.length ? open : list;
-		const d = !it.model ? pool.find((x) => (x as CloudModel & { default?: boolean }).default) : undefined;
-		picks = d ? [d] : pool;
+	} else if (!it.model) {
+		const d = list.find((x) => (x as CloudModel & { default?: boolean }).default);
+		if (d) picks = [d];
 	}
 	let fit: Fit<CloudModel, Record<string, unknown>>;
 	try {
-		fit = await cheapestOf(kind, picks, { duration: kind === "video" ? Number(it.duration) || 5 : undefined, quality: it.quality, aspect: it.aspect || canvasAspect() }, (m) => ({ ...planInput(kind, m, it), plan_count: n, ...(plan.ownStarted ? { plan_warm: true } : {}) }));
+		fit = await cheapestOf(kind, picks, { duration: kind === "video" ? Number(it.duration) || 5 : undefined, quality: it.quality, aspect: it.aspect || canvasAspect() }, (m) => planInput(kind, m, it));
 	} catch (error) {
 		return { line: `${kind}: can't price (${(error as Error).message})`, each: 0, total: 0, api: null, error: (error as Error).message };
 	}
-	const api = (fit.model.api ?? "wavespeed") as AiApi;
 	const made = fit.input.duration_seconds ?? it.duration ?? 5;
 	const what = kind === "video" ? `${made} s${fit.input.quality ? ` ${fit.input.quality}` : ""}${it.mode && it.mode !== "text" ? ` from ${it.mode}` : ""}` : `picture${it.refs ? ` with ${it.refs} reference${it.refs === 1 ? "" : "s"}` : ""}`;
 	const which = picks.length > 1 ? ` · the cheapest of ${fit.of} that take it${fit.exact ? "" : " (none makes it exactly as asked: the nearest)"}` : "";
-	if (api === "own") {
-		// the own card: the card's time per result, and the start once per plan while the machine is off (§11)
-		const q = await cloud<{ cost: number; own?: { run: number; start: number; tail: number; cold: boolean; firstSeconds: number; eachSeconds: number } }>("estimate", { ...fit.input, plan_count: n, ...(plan.ownStarted ? { plan_warm: true } : {}) }).catch(() => null);
-		const o = q?.own;
-		const once = o && o.start + o.tail > 0 ? o.start + o.tail : 0;
-		if (once > 0) plan.ownStarted = true;
-		const each = o ? o.run : fit.cost;
-		const total = each * n + once;
-		// the own card is paid by its time (the owner, 28.11: no price per result anywhere): the time only; the money stays
-		// in Settings (rate, spend) — the totals here are internal
-		const start = once > 0 && o ? ` (+ the card's start and the model's download the first time: the first result in ≈ ${waitText(o.firstSeconds)})` : "";
-		return { line: `${kind} ×${n} · ${fit.model.title} [${fit.model.id}] (${API_LABEL.own}) · ${what} · ≈ ${waitText(o?.eachSeconds ?? 0)} each on the card, paid by the card's time${start}${which}${note}`, each: total / n, total, api, model: fit.model.id };
-	}
-	return { line: `${kind} ×${n} · ${fit.model.title} [${fit.model.id}] (${API_LABEL[api]}) · ${what} · ${usd(fit.cost)} each${which}${note}`, each: fit.cost, total: fit.cost * n, api, model: fit.model.id };
+	const api = fit.model.api === "wavespeed" ? "wavespeed" : "modal";
+	return { line: `${kind} ×${n} · ${fit.model.title} [${fit.model.id}] (${apiLabel(api)}) · ${what} · ≈ ${usd(fit.cost)} each${which}${note}`, each: fit.cost, total: fit.cost * n, api, model: fit.model.id };
+}
+
+/** The app-level or project-level model pick, preserved by the compatibility catalog. */
+function preferredModel(task: FalTask): FalModel {
+	const row = useServices.getState().state?.jobs?.find((r) => r.id === task);
+	return falModel(row?.project ?? row?.app) ?? chosenModel(task, undefined);
 }
 
 function choose(task: FalTask, it: PlanItem, amount: number): FalModel | null {
-	const s = useFal.getState().status;
 	if (it.model && it.model !== "cheapest") return falModel(it.model) ?? null;
-	// (lipsync with no model named: the one the pipeline will really run — this project's pick, else Settings → Services)
-	if (!it.model && task === "lipsync") return falModel(studioLipsyncModel(projectId()).id) ?? chosenModel(task, s?.choices, keysOf(s));
+	if (!it.model && task === "lipsync") return falModel(studioLipsyncModel(projectId()).id) ?? preferredModel(task);
 	const fits = (m: FalModel) => (m.maxSeconds === undefined || amount <= m.maxSeconds) && (m.minSeconds === undefined || amount >= m.minSeconds);
 	if (it.model === "cheapest") {
-		// the cheapest of the job's service only (Settings → Services, or this project's pick)
 		const list = serviceModelsNow(task).filter(fits);
-		return list.sort((a, b) => price(a, amount, unitPrice(a)) - price(b, amount, unitPrice(b)))[0] ?? null;
+		return list.sort((a, b) => price(a, amount, a.usd) - price(b, amount, b.usd))[0] ?? null;
 	}
-	return chosenModel(task, s?.choices, keysOf(s));
+	return preferredModel(task);
 }
 
-/** A speech model's platform in a price row: whose voices it speaks, how many are ready, and what adding one's own costs. */
+/** A speech model's platform in a price row: ready voices and sample-based voice support. */
 function voiceNote(m: FalModel): string {
 	const platform = platformOf(m.id);
 	if (!platform) return "";
-	const add = platform.clone ? (platform.clone.usd > 0 ? `, own voice ${usd(platform.clone.usd)} once` : ", own voice free") : ", no own voices";
+	const add = platform.clone ? (platform.clone.usd > 0 ? `, own voice ${usd(platform.clone.usd)} once` : ", own voice from a sample") : ", no own voices";
 	return ` · ${platform.title} voices (${platform.voices.length} ready${add})`;
 }
 
-/** A table row on the own card (voice, lipsync): its start once per plan while the machine is off (the host layer's figure is the server's; this is the fallback). */
-function ownStartOnce(m: FalModel, plan: PlanState): number {
-	if (apiOf(m) !== "own" || plan.ownStarted || !ownCold()) return 0;
-	const row = OWN_TABLE_SECONDS[m.id];
-	plan.ownStarted = true;
-	const rate = FALLBACK_RATE[row?.cls ?? "fast"];
-	const idle = useOwn.getState().status?.prefs.idleMinutes ?? 5;
-	return fallbackStart(row?.downloadGb ?? 20, rate).usd + (idle * rate) / 60;
-}
-
-function priceTable(it: PlanItem, n: number, plan: PlanState = { ownStarted: false }): Priced {
+function priceTable(it: PlanItem, n: number): Priced {
 	const chars = Math.max(1, Math.round(Number(it.chars) || 300));
 	const seconds = Math.max(1, Number(it.duration) || (it.chars ? chars / 15 : 10));
 	if (it.kind === "voice") {
 		const m = choose("tts", it, chars);
-		// only a speech model of a voice platform speaks (Qwen3 TTS, MiniMax, ElevenLabs on WaveSpeed)
 		if (!m || m.task !== "tts" || !platformOf(m.id)) return { line: `voice: no speech model "${it.model}"`, each: 0, total: 0, api: null, error: "unknown model" };
-		// by characters, the platform's minimum charge included (the table the server bills by)
-		const each = speechUsd(m, chars, unitPrice(m));
-		const once = ownStartOnce(m, plan);
-		return { line: `voice ×${n} · ${m.title} (${API_LABEL[apiOf(m)]}) · ${chars} characters · ${apiOf(m) === "own" ? "≈ " : ""}${usd(each)} each${once ? ` (+ the start once ≈ ${usd(once)})` : ""}`, each: each + once / n, total: each * n + once, api: apiOf(m), model: m.id };
+		const each = speechUsd(m, chars, m.usd);
+		return { line: `voice ×${n} · ${m.title} (Modal) · ${chars} characters · ≈ ${usd(each)} each`, each, total: each * n, api: "modal", model: m.id };
 	}
-	// a kind this table doesn't price (an old call's "face_swap": the tool was removed) is said, not priced as lipsync
 	if (it.kind !== "lipsync") return { line: `${String(it.kind)}: not a kind of price_plan (image, video, voice, lipsync)`, each: 0, total: 0, api: null, error: "unknown kind" };
 	const lip = choose("lipsync", it, seconds + LIPSYNC_TAIL_SECONDS);
 	if (!lip) return { line: `lipsync: no model "${it.model}"`, each: 0, total: 0, api: null, error: "unknown model" };
-	const lipUsd = price(lip, seconds + LIPSYNC_TAIL_SECONDS, unitPrice(lip));
-	// New words: spoken first by a voice of the speech model in use (its price by characters; nothing is cloned).
-	const s = useFal.getState().status;
-	const tts = chosenModel("tts", s?.choices, keysOf(s));
-	const voiceUsd = it.chars ? speechUsd(tts, chars, unitPrice(tts)) : 0;
+	const lipUsd = price(lip, seconds + LIPSYNC_TAIL_SECONDS, lip.usd);
+	const tts = preferredModel("tts");
+	const voiceUsd = it.chars ? speechUsd(tts, chars, tts.usd) : 0;
 	const each = lipUsd + voiceUsd;
-	const once = ownStartOnce(lip, plan);
-	return { line: `lipsync ×${n} · ${lip.title} (${API_LABEL[apiOf(lip)]}) · ${Math.round(seconds)} s${it.chars ? ` + the voice ${usd(voiceUsd)}` : ""} · ${apiOf(lip) === "own" ? "≈ " : ""}${usd(each)} each${once ? ` (+ the start once ≈ ${usd(once)})` : ""}`, each: each + once / n, total: each * n + once, api: apiOf(lip), model: lip.id };
+	return { line: `lipsync ×${n} · ${lip.title} (Modal) · ${Math.round(seconds)} s${it.chars ? ` + the voice ≈ ${usd(voiceUsd)}` : ""} · ≈ ${usd(each)} each`, each, total: each * n, api: "modal", model: lip.id };
 }
 
-/** price_plan: every item priced, the total against the budget, the balances; `budget` saves the user's budget first. */
+/** price_plan: every item estimated, the total against the budget, and Modal status; `budget` saves first. */
 export async function pricePlan(args: Record<string, unknown>): Promise<string> {
 	if (args.budget !== undefined) {
 		const v = Number(args.budget);
@@ -450,17 +395,15 @@ export async function pricePlan(args: Record<string, unknown>): Promise<string> 
 	const items = (Array.isArray(args.items) ? args.items : []) as PlanItem[];
 	const [b, bal] = await Promise.all([readBudget(), balances()]);
 	if (!items.length) {
-		if (!args.kind) return `Spent: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.${args.budget !== undefined ? "" : "\nGive items to price a plan, or kind (and mode) to list the models with prices."}`;
+		if (!args.kind) return `Spent: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.${args.budget !== undefined ? "" : "\nGive items to price a plan, or kind (and mode) to list the models with estimates."}`;
 		return `${await modelList(String(args.kind), typeof args.mode === "string" ? args.mode : undefined, typeof args.query === "string" ? args.query : undefined, typeof args.model === "string" ? args.model : undefined)}\nBudget: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.`;
 	}
-	await Promise.all([useFal.getState().refresh(), useServices.getState().load()]);
+	await useServices.getState().load();
 	const priced: Priced[] = [];
-	// (the own card's start is added once per plan, to its first own item, while the machine is off)
-	const plan: PlanState = { ownStarted: false };
 	for (const it of items.slice(0, 40)) {
 		const n = Math.max(1, Math.min(50, Math.round(Number(it.count) || 1)));
 		try {
-			priced.push(it.kind === "image" || it.kind === "video" ? await priceCloud(it, n, plan) : priceTable(it, n, plan));
+			priced.push(it.kind === "image" || it.kind === "video" ? await priceCloud(it, n) : priceTable(it, n));
 		} catch (error) {
 			priced.push({ line: `${it.kind}: can't price (${(error as Error).message})`, each: 0, total: 0, api: null, error: (error as Error).message });
 		}
@@ -468,28 +411,29 @@ export async function pricePlan(args: Record<string, unknown>): Promise<string> 
 	const total = priced.reduce((sum, p) => sum + p.total, 0);
 	const byApi: Partial<Record<AiApi, number>> = {};
 	for (const p of priced) if (p.api && p.total) byApi[p.api] = (byApi[p.api] ?? 0) + p.total;
-	const short = (Object.keys(byApi) as AiApi[]).filter((api) => blocked(bal[api], byApi[api] ?? 0));
+	const billedServices = Object.keys(byApi) as AiApi[];
+	const short = billedServices.filter((api) => blocked(bal[api] ?? unavailable(), byApi[api] ?? 0));
 	const capped = isCapped(b);
 	const over = capped && total > b.left + 1e-9;
 	const fits = !over && !short.length && !priced.some((p) => p.error);
-	const lines = priced.map((p, i) => `${i + 1}. ${p.line}${p.total && p.total !== p.each ? ` = ${usd(p.total)}` : ""}`);
-	lines.push(`Total ${usd(total)} · ${budgetLine(b)}.`);
+	const lines = priced.map((p, i) => `${i + 1}. ${p.line}${p.total && p.total !== p.each ? ` = ≈ ${usd(p.total)}` : ""}`);
+	lines.push(`Total ${usd(total)} (estimate) · ${budgetLine(b)}.`);
 	lines.push(
 		fits
 			? capped
-				? `Fits: ${usd(b.left - total)} would be left. Go ahead; each paid call says what it charged.`
-				: "The balances cover it. Go ahead; each paid call says what it charged."
+				? `Fits: ${usd(b.left - total)} would be left. Go ahead; each paid call records the service's reported cost.`
+				: `${billedServices.length === 1 ? apiLabel(billedServices[0]) : "The selected service"} can take it. Each paid call records the service's reported cost.`
 			: over
 				? `Over the budget by ${usd(total - b.left)}: use free sources (library, motion layers, web images, the user's media) or cheaper items (model:"cheapest", shorter, lower quality); or ask the user once to raise the budget (price_plan {budget}).`
 				: short.length
-					? `Can't pay on ${short.map((a) => (bal[a].empty ? emptyLine(a, bal[a].empty as number) : !bal[a].key ? `${API_LABEL[a]} (no key)` : `${API_LABEL[a]} (balance ${usd(bal[a].usd as number)})`)).join("; ")}: pick models on another provider (model:"cheapest" passes over it), or the user tops it up.`
+					? `Can't run on ${short.map((a) => { const row = bal[a] ?? unavailable(); return row.empty ? emptyLine(a, row.empty) : !row.key ? `${apiLabel(a)} (not connected)` : `${apiLabel(a)} (balance ${usd(row.usd as number)})`; }).join("; ")}: connect it or adjust its limit; another media provider is never substituted.`
 					: "Some items can't be priced: fix them (see above).",
 	);
 	lines.push(`Balances: ${balanceText(bal)}.`);
 	return lines.join("\n");
 }
 
-/** A WaveSpeed model's own inputs in a line: «prompt*, image*, last_image, duration 4–15, resolution 480p|720p, seed». */
+/** A Modal model's own inputs in a line: «prompt*, image*, last_image, duration 4–15, resolution 480p|720p, seed». */
 export function inputsLine(fields: NonNullable<CloudModel["fields"]>): string {
 	return fields
 		.map((f) => {
@@ -499,49 +443,28 @@ export function inputsLine(fields: NonNullable<CloudModel["fields"]>): string {
 		.join(", ");
 }
 
-/** How many rows of a list one answer prints (a mode has hundreds of models; `query` narrows it). */
+/** How many rows of a list one answer prints (`query` narrows it). */
 const LIST_ROWS = 40;
 
-/**
- * « on WaveSpeed (the service chosen for this job: Settings → Services, or this project)» — a list names only one
- * service's models (WISHES 122); WaveSpeed out of money says that the runs go to kie.ai.
- */
-function serviceLine(task: FalTask | "image" | "video"): string {
-	const service = jobServiceNow(task as FalTask);
-	const row = useServices.getState().state?.jobs?.find((r) => r.id === task);
-	const moved = row?.moved === "kie" ? "; WaveSpeed is out of money: runs go to kie.ai's nearest model" : "";
-	return service ? ` on ${SERVICE_NAMES[service] ?? service} (the service chosen for this job in Settings → Services or this project; only its models are listed${moved})` : "";
-}
-
-/** The models of a kind (a video mode's) with their prices, cheapest first (what the pickers show). */
+/** The models of a kind (a video mode's) with their estimates, cheapest first. */
 async function modelList(kind: string, mode?: string, query?: string, model?: string): Promise<string> {
 	await useServices.getState().load();
 	if (kind === "image" || kind === "video") {
 		const m = kind === "video" ? mode || "text" : undefined;
 		const list = await cloudModels(kind, m, query);
-		const on = serviceLine(kind);
-		// One model named: its own inputs (generate {options} sets them by these names; files go by from / end / refs / clip / sound).
+		const label = apiLabel(list[0]?.api ?? activePointBackend());
 		const one = model ? list.find((x) => x.id === model) : undefined;
-		if (model && !one) return `No ${kind}${m ? ` ${m}-mode` : ""} model "${model}" (price_plan {kind:"${kind}"${m ? `, mode:"${m}"` : ""}} lists them).`;
-		if (one) return `${one.id} · ${one.title} (${API_LABEL[(one.api ?? "wavespeed") as AiApi]}) ${one.api === "own" ? ownTimeNote(one).trim() : `${one.usd ? usd(one.usd) : "?"}${kind === "video" ? "/s" : ""}`}${one.fields?.length ? `\ntakes (* = needed; [x] = its default): ${inputsLine(one.fields)}\nSettings other than prompt, duration, aspect, quality, seed, negative and audio go in generate {options:{name: value}}.` : ""}`;
+		if (model && !one) return `No ${kind}${m ? ` ${m}-mode` : ""} model "${model}" on ${label} (price_plan {kind:"${kind}"${m ? `, mode:"${m}"` : ""}} lists them).`;
+		if (one) return `${one.id} · ${one.title} (${label}) ≈ ${one.usd ? usd(one.usd) : "?"}${one.unit === "second" ? "/s" : ""}${one.fields?.length ? `\ntakes (* = needed; [x] = its default): ${inputsLine(one.fields)}\nSettings other than prompt, duration, aspect, quality, seed, negative and audio go in generate {options:{name: value}}.` : ""}`;
 		const row = (x: CloudModel) =>
-			`- ${x.id} · ${x.title} (${API_LABEL[(x.api ?? "wavespeed") as AiApi]}) ${x.api === "own" ? ownTimeNote(x).trim() : x.usd ? usd(x.usd) : "?"}${kind === "video" && x.limits?.supported_durations_seconds?.length ? ` · ${x.limits.supported_durations_seconds.length > 6 ? `${Math.min(...x.limits.supported_durations_seconds)}–${Math.max(...x.limits.supported_durations_seconds)}` : x.limits.supported_durations_seconds.join("/")} s` : ""}${x.limits?.supported_qualities?.length ? ` · ${x.limits.supported_qualities.join("/")}` : ""}${x.spicy ? " · uncensored" : ""}${(x as CloudModel & { default?: boolean }).default ? " · default" : ""}`;
+			`- ${x.id} · ${x.title} (${label}) ${x.usd ? `≈ ${usd(x.usd)}` : "?"}${kind === "video" && x.limits?.supported_durations_seconds?.length ? ` · ${x.limits.supported_durations_seconds.length > 6 ? `${Math.min(...x.limits.supported_durations_seconds)}–${Math.max(...x.limits.supported_durations_seconds)}` : x.limits.supported_durations_seconds.join("/")} s` : ""}${x.limits?.supported_qualities?.length ? ` · ${x.limits.supported_qualities.join("/")}` : ""}${x.spicy ? " · uncensored" : ""}${(x as CloudModel & { default?: boolean }).default ? " · default" : ""}`;
 		const more = list.length > LIST_ROWS ? `\n… ${list.length - LIST_ROWS} more: price_plan {kind:"${kind}"${m ? `, mode:"${m}"` : ""}, query:"<words of a name>"} narrows the list; price_plan {kind, ${m ? "mode, " : ""}model:"<id>"} prints a model's own inputs.` : "";
-		return `${kind}${m ? ` ${m}-mode` : ""} models${query ? ` matching "${query}"` : ""}${on} (${list.length}, cheapest first; price per ${kind === "video" ? "second at the model's start settings" : "picture"}${kind === "video" ? "; other modes: price_plan {kind:\"video\", mode}" : ""}):\n${list.slice(0, LIST_ROWS).map(row).join("\n")}${more}`;
+		return `${kind}${m ? ` ${m}-mode` : ""} models on ${label}${query ? ` matching "${query}"` : ""} (${list.length}, cheapest first; estimate per ${kind === "video" ? "second at the model's start settings" : "picture"}${kind === "video" ? "; other modes: price_plan {kind:\"video\", mode}" : ""}):\n${list.slice(0, LIST_ROWS).map(row).join("\n")}${more}`;
 	}
+	if (kind !== "voice" && kind !== "lipsync") return `Unknown price_plan kind "${kind}": image, video, voice or lipsync.`;
 	const task: FalTask = kind === "voice" ? "tts" : "lipsync";
-	const s = useFal.getState().status ?? (await useFal.getState().refresh());
-	const pick = chosenModel(task, s?.choices, keysOf(s));
-	return `${kind} models${serviceLine(task)} (cheapest first):\n${serviceModelsNow(task)
-		.map((m) => `- ${m.id} · ${m.title} (${API_LABEL[apiOf(m)]}) ${apiOf(m) === "own" ? "≈ " : ""}${usd(unitPrice(m))}/${m.unit}${kind === "voice" ? voiceNote(m) : ""}${m.id === pick.id ? " · in use" : ""}`)
-		.join("\n")}${kind === "voice" ? "\n(generate kind:voice speaks through the one in use, or through model:\"<id>\" for one call; paid by characters. A model speaks only its own platform's voices — find_content {kind:\"voice\"} lists those of the one in use. A voice of the user's own is added by the user in the app (＋ Add voice), never by a call here.)" : kind === "lipsync" ? "\n(generate kind:lipsync takes model: one of these ids or \"cheapest\"; without it the one in use runs.)" : ""}`;
-}
-
-/** An own-card row's time on the card (the price is that time × the card's rate, with the start while it is off). */
-function ownTimeNote(x: unknown): string {
-	const o = (x as { own?: { eachSeconds?: unknown; firstSeconds?: unknown; cold?: unknown } }).own;
-	if (!o) return " (by the card's time)";
-	const each = typeof o.eachSeconds === "number" ? Math.round(o.eachSeconds) : null;
-	const first = typeof o.firstSeconds === "number" ? Math.round(o.firstSeconds) : null;
-	return ` (by the card's time${each ? `: ≈ ${each} s each` : ""}${o.cold === true && first ? `, the first in ≈ ${Math.max(1, Math.round(first / 60))} min while the card starts` : ""})`;
+	const pick = preferredModel(task);
+	return `${kind} models on Modal (cheapest first):\n${serviceModelsNow(task)
+		.map((m) => `- ${m.id} · ${m.title} (Modal) ≈ ${usd(m.usd)}/${m.unit}${kind === "voice" ? voiceNote(m) : ""}${m.id === pick.id ? " · in use" : ""}`)
+		.join("\n")}${kind === "voice" ? "\n(generate kind:voice speaks through the one in use, or through model:\"<id>\" for one call; estimated by characters. A model speaks only its own platform's voices — find_content {kind:\"voice\"} lists those of the one in use. Sample-based voices added by the user remain available; adding one is done in the app, never by a call here.)" : "\n(generate kind:lipsync takes model: one of these ids or \"cheapest\"; without it the one in use runs.)"}`;
 }

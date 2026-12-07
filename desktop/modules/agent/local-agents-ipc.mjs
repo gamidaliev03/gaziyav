@@ -265,7 +265,7 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
     const open = resume ? [...sessions].find(([, e]) => e.agent === agent && e.cwd === cwd && e.info?.sessionId === resume && e.sender === event.sender) : null;
     if (open) {
       open[1].lastUsed = Date.now();
-      return { ok: true, key: open[0], info: { ...open[1].info, resumed: true, authMethods: [], mcp: false } };
+      return { ok: true, key: open[0], info: { ...open[1].info, resumed: true, authMethods: [] } };
     }
     const key = randomUUID();
     const pending = new Map();
@@ -315,7 +315,7 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
       event.sender.once('destroyed', () => close(key));
       const info = await entry.session.start();
       entry.info = info;
-      return { ok: true, key, info: { ...info, authMethods: [], mcp: false } };
+      return { ok: true, key, info: { ...info, authMethods: [] } };
     } catch (e) {
       /* Gaziyav: what the person reads is one plain line in the UI's language (`explain`); the raw error goes to the log */
       const result = { ok: false, error: explain(e), ...(e?.code ? { code: String(e.code) } : {}) };

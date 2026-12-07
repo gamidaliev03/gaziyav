@@ -3,9 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// No keys in files: whatever an old settings.json holds, nothing reads a cloud key from it, the page never sees one,
-// the app carries no key of its own. Gaziyav's AI — the agent and lipsync included — runs on the one fal.ai key the
-// app hands the server (fal/server.ts; in test runs STUDIO_TEST_FAL_KEY). Test mode: never the real Keychain.
+// No keys in files: old settings never expose a cloud key. Generative media runs on Modal;
+// the separately configured text-agent key stays in the test keychain and appears only as a mask.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-nokeys-"));
 const saved = { LIPSYNC_HOME: process.env.LIPSYNC_HOME, STUDIO_TEST: process.env.STUDIO_TEST };
 process.env.STUDIO_TEST = "1";
@@ -41,33 +40,22 @@ describe("no API keys", () => {
 		expect(fs.readFileSync(path.join(home, "settings.json"), "utf8")).not.toContain("sk-injected");
 	});
 
-	test("the fal key sets Gaziyav AI up and shows only as a mask", async () => {
+	test("the separate text-agent key is used and shown only as a mask", async () => {
 		const keys = await import("../agent-keys");
 		const { loadSettings, publicSettings } = await import("../settings");
-		// The key the app handed over (other test files may have set one): none, as on a Mac without a key.
-		const slot = globalThis as { __gaziyavFalKey?: string | null };
-		const before = slot.__gaziyavFalKey;
-		slot.__gaziyavFalKey = null;
-		// A key left in the old Keychain file is not Gaziyav's: only fal's key (from the app) counts.
 		fs.writeFileSync(path.join(home, "test-keychain.json"), JSON.stringify({ deepseek: "sk-test-0123456789abcdef" }));
-		expect(keys.activeAgent()).toBeNull();
-		slot.__gaziyavFalKey = "fal-test-0123456789abcdef";
-		try {
-			const a = keys.activeAgent();
-			expect(a?.provider).toBe("fal");
-			expect(a?.key).toBe("fal-test-0123456789abcdef");
-			expect(a?.base).toBe("https://fal.run/openrouter/router/openai/v1");
-			const setup = keys.agentSetup();
-			expect(setup.providers.map((p) => p.id)).toEqual(["fal"]);
-			expect(setup.providers[0].mask).toBe("•••• cdef");
-			expect(JSON.stringify(setup)).not.toContain("0123456789");
-			const pub = publicSettings(loadSettings());
-			expect(pub.agent).toBe(true);
-			expect(pub.brain?.name).toBe("Gaziyav AI"); // one brain: no model or provider name outside the chat (21.11)
-			expect(JSON.stringify(pub)).not.toContain("0123456789");
-		} finally {
-			slot.__gaziyavFalKey = before;
-		}
+		const a = keys.activeAgent();
+		expect(a?.provider).toBe("deepseek");
+		expect(a?.key).toBe("sk-test-0123456789abcdef");
+		expect(a?.base).toBe("https://api.deepseek.com");
+		const setup = keys.agentSetup();
+		expect(setup.providers.some((p) => p.id === "deepseek" && p.mask === "•••• cdef")).toBe(true);
+		expect(setup.providers.some((p) => p.id === "fal")).toBe(false);
+		expect(JSON.stringify(setup)).not.toContain("0123456789");
+		const pub = publicSettings(loadSettings());
+		expect(pub.agent).toBe(true);
+		expect(pub.brain?.name).toBe("Gaziyav AI");
+		expect(JSON.stringify(pub)).not.toContain("0123456789");
 	});
 
 	test("no code reads a key carried by the app", () => {
@@ -85,15 +73,15 @@ describe("no API keys", () => {
 		expect(hits).toEqual([]);
 	});
 
-	test("lipsync runs on fal: its models, LatentSync by default (an old model id falls back to it)", async () => {
+	test("lipsync runs on Modal and old local ids migrate to its visible default", async () => {
 		const { LIPSYNC_MODELS, getModel } = await import("@/studio/shared/models");
-		expect(LIPSYNC_MODELS.length).toBeGreaterThan(1);
-		expect(LIPSYNC_MODELS.every((m) => /^(fal-ai|veed)\//.test(m.id))).toBe(true);
-		expect(getModel("localLipsync").id).toBe("fal-ai/latentsync");
-		expect(getModel("syncDirect2").id).toBe("fal-ai/latentsync");
+		expect(LIPSYNC_MODELS.length).toBeGreaterThan(0);
+		expect(LIPSYNC_MODELS.every((m) => m.id.startsWith("modal/"))).toBe(true);
+		expect(getModel("localLipsync").id).toBe("modal/tbdub-teacher");
+		expect(getModel("syncDirect2").id).toBe("modal/tbdub-teacher");
 	});
 
-	// fal's key is Gaziyav's one key (fal/server.ts falKey(), from the app): only the old per-service keys are banned.
+	// The WaveSpeed module is only a safe Modal compatibility surface, checked by wavespeed/server.test.ts.
 	test("no code reads a cloud key any more", () => {
 		const root = path.join(import.meta.dir, "..", "..", "..");
 		const hits: string[] = [];
@@ -102,7 +90,7 @@ describe("no API keys", () => {
 				const p = path.join(dir, d.name);
 				if (d.isDirectory()) {
 					if (d.name !== "__tests__" && d.name !== "node_modules") walk(p);
-				} else if (/\.(ts|tsx)$/.test(d.name) && !/i18n\//.test(p)) {
+				} else if (/\.(ts|tsx)$/.test(d.name) && !/i18n\//.test(p) && !p.endsWith(path.join("wavespeed", "server.ts"))) {
 					const text = fs.readFileSync(p, "utf8");
 					if (/\b(minimaxKey|syncKey|wavespeedKey|dashscopeKey|pexelsKey|freesoundKey|getFreesoundKey|openSettings\("keys"\))\b/.test(text)) hits.push(path.relative(root, p));
 				}

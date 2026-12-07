@@ -1,19 +1,14 @@
-// fal.ai for the page: whether the key is set (never the key), the models and their prices, the user's choices.
-//   GET  /api/fal/status          → { key, hint, choices, models: [{…, live?}], spent }
-//   POST /api/fal/check           → { ok } | { ok: false, error } (asks fal whether it takes the key)
-//   POST /api/fal/model           { task, id } → the new status
-import { checkKey, chooseModel, falBalance, globalChoices, keyHint, keysNow, livePrices, modelChoices, spent } from "@/fal/server";
-import { chosenModel, FAL_TASKS, type FalTask, KIE_MODELS, modelsFor } from "@/fal/models";
-import { WS_MODELS } from "@/wavespeed/catalog";
-import { checkKieKey, kieHint, kieSpent } from "@/kie/server";
+import { checkKey, chooseModel, falBalance, globalChoices, keyHint, keysNow, modelChoices, spent } from "@/fal/server";
+import { chosenModel, FAL_TASKS, type FalTask, modelsFor } from "@/fal/models";
 import { explain, StudioError } from "@/studio/server/errors";
-import { emptyNow } from "@/ai/empty";
+import { fetchModalVoicePreset, getModalVoiceJob, hasModalKey, listModalVoicePresets, makeModalVoicePresetSample } from "@/modal/provider";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ path: string[] }> };
 const json = (data: unknown, status = 200) => Response.json(data, { status });
+const none = { key: false, hint: null, spent: { total: 0, byTask: {} } };
 
 function forbidden(req: Request): Response | null {
 	const host = (req.headers.get("host") ?? "").toLowerCase();
@@ -24,23 +19,22 @@ function forbidden(req: Request): Response | null {
 	return null;
 }
 
-async function status() {
-	const live = await livePrices();
+function status() {
 	const choices = modelChoices();
 	const keys = keysNow();
-	const chosen = Object.fromEntries(FAL_TASKS.map((t) => [t.id, chosenModel(t.id, choices, keys).id]));
 	return {
-		key: !!keyHint(),
+		key: (keys.backend === "wavespeed" ? keys.wavespeed : keys.modal) === true,
+		backend: keys.backend,
+		modal: keys.modal,
+		wavespeed: keys.wavespeed,
 		hint: keyHint(),
-		// what runs now (the open project's picks over Settings'), and Settings' own (the Settings window shows these)
-		choices: chosen,
-		appChoices: Object.fromEntries(FAL_TASKS.map((t) => [t.id, chosenModel(t.id, globalChoices(), keys).id])),
-		models: [...WS_MODELS.map((m) => ({ ...m, live: live[m.id] })), ...KIE_MODELS],
+		choices: Object.fromEntries(FAL_TASKS.map((task) => [task.id, chosenModel(task.id, choices, keys).id])),
+		appChoices: Object.fromEntries(FAL_TASKS.map((task) => [task.id, chosenModel(task.id, globalChoices(), keys).id])),
+		models: FAL_TASKS.filter((task) => task.id !== "llm").flatMap((task) => modelsFor(task.id, keys)),
 		spent: spent(),
-		kie: { key: !!kieHint(), hint: kieHint(), spent: kieSpent() },
-		argo: { key: false, hint: null, spent: { total: 0, byTask: {} } },
-		// providers that refused a paid job for an empty balance in the last 15 min → when (ai/empty.ts)
-		empty: emptyNow(),
+		kie: none,
+		argo: none,
+		empty: {},
 	};
 }
 
@@ -49,7 +43,17 @@ export async function GET(req: Request, ctx: Ctx) {
 	if (denied) return denied;
 	const [head] = (await ctx.params).path;
 	try {
-		if (head === "status") return json(await status());
+		if (head === "status") return json(status());
+		if (head === "voice-presets") {
+			const query = new URL(req.url).searchParams;
+			const job = query.get("job");
+			if (job) return json(await getModalVoiceJob(job));
+			const sample = query.get("sample");
+			if (sample) return await fetchModalVoicePreset(sample);
+			// Without Modal there are no presets, and that is not a failure: the picker keeps the voices it ships with.
+			if (!hasModalKey()) return json({ total: 0, items: [] });
+			return json(await listModalVoicePresets(query.get("language") === "russian" ? "russian" : "english"));
+		}
 		if (head === "balance") return json({ balance: await falBalance() });
 		return json({ error: "Unknown request" }, 404);
 	} catch (error) {
@@ -63,16 +67,20 @@ export async function POST(req: Request, ctx: Ctx) {
 	const [head] = (await ctx.params).path;
 	try {
 		if (head === "check") return json(await checkKey());
-		if (head === "kie-check") return json(await checkKieKey());
+		if (head === "voice-presets") {
+			if (keysNow().backend === "wavespeed") throw new StudioError("Voice samples are available from the bundled library.");
+			const body = (await req.json()) as { preset?: string };
+			return json(await makeModalVoicePresetSample(String(body.preset ?? "")));
+		}
 		if (head === "model") {
-			const b = (await req.json()) as { task?: string; id?: string };
-			const task = FAL_TASKS.find((t) => t.id === b.task)?.id as FalTask | undefined;
-			const id = String(b.id ?? "").trim();
+			const body = (await req.json()) as { task?: string; id?: string };
+			const task = FAL_TASKS.find((item) => item.id === body.task)?.id as FalTask | undefined;
+			const id = String(body.id ?? "").trim();
 			if (!task || !id) throw new StudioError("Pick a model.");
-			if (task !== "llm" && !modelsFor(task).some((m) => m.id === id)) throw new StudioError("This model isn't offered for that.");
-			if (task === "llm" && !/^[\w.-]+\/[\w.:-]+$/.test(id)) throw new StudioError("A model id looks like deepseek/deepseek-v4-flash.");
+			if (task !== "llm" && !modelsFor(task, keysNow()).some((model) => model.id === id)) throw new StudioError("This model isn't offered for that.");
+			if (task === "llm") throw new StudioError("Choose the text agent in its own settings.");
 			chooseModel(task, id);
-			return json(await status());
+			return json(status());
 		}
 		return json({ error: "Unknown request" }, 404);
 	} catch (error) {

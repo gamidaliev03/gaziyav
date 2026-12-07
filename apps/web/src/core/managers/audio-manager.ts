@@ -462,7 +462,7 @@ export class AudioManager {
 			glideDelay(ctx, this.directDelay.delayTime, direct);
 		}
 		const master = (this.master.inserts.active() ? chainLatency(this.master.inserts.spec(), rate) : 0) + (this.master.limiterOn() ? limiterLatency(rate) : 0);
-		this.mixLatency = Math.min(MAX_COMPENSATION_SECONDS * 2, (tracksMax + busesMax + master) / rate);
+		this.mixLatency = (tracksMax + busesMax + master) / rate;
 	}
 
 	/**

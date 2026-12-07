@@ -501,6 +501,7 @@ async function resolveVideoNode({
 		source,
 		// pooled decoder canvases are reused for other frames: key the upload by timestamp too
 		sourceKey: smoothFrame ? `${sourceKey}:smooth` : sourceKey,
+		sourceSeconds,
 		sourceWidth: frame.canvas.width,
 		sourceHeight: frame.canvas.height,
 	};

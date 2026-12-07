@@ -177,23 +177,29 @@ function failTarget(args: string): string {
 const READ_TOOLS = new Set(["get_project", "get_element", "list_effects", "list_transitions"]);
 
 async function step(messages: WireMessage[], extraTools: unknown[], signal: AbortSignal): Promise<ApiMessage> {
-	const send = () =>
+	// The ceiling of the step: the server asks the model at most this many times for one step of the conversation.
+	const send = (attempts: number) =>
 		fetch("/api/studio/agent/chat", {
 			method: "POST",
 			headers: { "Content-Type": "application/json", "X-Studio": "1" },
-			body: JSON.stringify({ messages, tools: [...TOOL_SPECS, ...extraTools] }),
+			body: JSON.stringify({ messages, tools: [...TOOL_SPECS, ...extraTools], attempts }),
 			signal,
 		});
 	let res: Response;
+	const started = Date.now();
 	try {
-		res = await send();
+		res = await send(2);
 	} catch (error) {
 		if (signal.aborted) throw error;
 		// The app's own engine dropped the request (it restarts after a crash): a step only asks the model, nothing
-		// was edited yet, so it is asked once more.
+		// was edited yet, so it is asked once more — but only when the engine was not answering at all (it failed at
+		// once, before the model could be asked). A request that was in flight may already have been paid for, and it
+		// is not asked again: the ceiling of the step is two asks of the model.
+		const engineWasDown = Date.now() - started < 400;
 		await new Promise((r) => setTimeout(r, 1500));
 		if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-		res = await send().catch((again) => {
+		if (!engineWasDown) throw new Error("Gaziyav AI lost the connection to the app's engine while it was answering; the model may already have answered (and been paid for). Send your message again; if it repeats, restart Gaziyav.");
+		res = await send(2).catch((again) => {
 			if (signal.aborted) throw again;
 			throw new Error("Gaziyav AI lost the connection to the app's engine. Send your message again; if it repeats, restart Gaziyav.");
 		});

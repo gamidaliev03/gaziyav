@@ -1,6 +1,6 @@
 // The text features' writer (the name is historical): every answer comes from Gaziyav AI, the connected Claude (brain.ts).
 import { activeAgent } from "./agent-keys";
-import { BRAIN_OFF, brainChat } from "./brain";
+import { BRAIN_OFF, brainChat, hasBrainBridge } from "./brain";
 import { claudeComplete } from "./claude";
 import { StudioError } from "./errors";
 import { compatChat } from "./openai-compat";
@@ -14,6 +14,7 @@ export class DeepSeek {
 
 	/** V4.1 Flash is a reasoning model: thinking tokens count against max_tokens, so short tasks run with thinking off. */
 	async chat({
+		task = "text",
 		system,
 		user,
 		json,
@@ -23,6 +24,7 @@ export class DeepSeek {
 		signal,
 		lang,
 	}: {
+		task?: string;
 		system: string;
 		user: string;
 		json: boolean;
@@ -40,9 +42,9 @@ export class DeepSeek {
 			{ role: "user" as const, content: user },
 		];
 		try {
-			return await brainChat("text", messages, { json, signal, lang });
+			return await brainChat(task, messages, { json, signal, lang });
 		} catch (error) {
-			const a = (error as Error)?.message === BRAIN_OFF ? activeAgent() : null;
+			const a = !hasBrainBridge() && (error as Error)?.message === BRAIN_OFF ? activeAgent() : null;
 			if (!a) throw error;
 			if (a.provider === "anthropic") return claudeComplete({ system, messages: [{ role: "user", content: user }], json, maxTokens, signal });
 			const r = await compatChat(a.provider === "deepseek" ? { ...a, model: this.model || a.model } : a, { messages, json, maxTokens, temperature, thinking, signal });

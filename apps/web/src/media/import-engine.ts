@@ -11,6 +11,8 @@
 //
 // Tests turn it on for themselves only: GZ_TEST_ENGINE_IMPORT=1 in the app's environment, read by the server only
 // when STUDIO_TEST=1 (studio/server/import-engine.ts); the page asks the server (GET /api/studio/import-engine).
+import { DEMO } from "@/demo/flag";
+
 export const ENGINE_IMPORT = false;
 
 let known: boolean | null = null;
@@ -18,6 +20,7 @@ let asking: Promise<boolean> | null = null;
 
 /** Whether the new import path is on (the switch, or a test that turned it on for itself). */
 export function engineImportOn(): Promise<boolean> {
+	if (DEMO) return Promise.resolve(false);
 	if (ENGINE_IMPORT) return Promise.resolve(true);
 	if (known !== null) return Promise.resolve(known);
 	asking ??= fetch("/api/studio/import-engine")

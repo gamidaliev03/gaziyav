@@ -42,7 +42,7 @@ const NEEDS: Record<string, Array<{ arg: string; what: string; has: (a: Args) =>
 		text: [prompt("what happens in the shot")],
 		image: [from("Media picture: the first frame (or '<clip id>@last')"), prompt("what happens")],
 		frames: [from("Media picture: the first frame"), { arg: "end", what: "Media picture: the last frame", has: has("end") }, prompt("what happens between them")],
-		reference: [{ arg: "refs or cast", what: "reference pictures", has: (a) => has("refs")(a) || has("cast")(a) }, prompt("what happens")],
+		reference: [{ arg: "refs, cast, clip or sound", what: "a reference picture, video or audio", has: (a) => ["refs", "cast", "from", "clip", "sound"].some((key) => has(key)(a)) }, prompt("what happens")],
 		motion: [from("Media photo of the character"), clip("the motion: a Media video or a timeline clip")],
 		edit: [clip("the clip to change: a Media video or a timeline clip"), prompt("what to change")],
 		avatar: [from("Media photo of the person"), { arg: "sound", what: "a Media sound (soundFrom/soundTo for a piece) or a timeline audio clip (only its trimmed piece is sent)", has: has("sound") }],

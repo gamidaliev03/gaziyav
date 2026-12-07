@@ -1,8 +1,7 @@
-// Paid jobs whose file isn't on this Mac yet (fal/server.ts, kie/server.ts, argo/server.ts keep them so that «Retry» comes
-// back to the job instead of paying for a second one). They lived in memory only: when Gaziyav restarted in the middle of a
-// job — the switch to the VPN starts it again, a crash, ⌘Q — the provider kept working and billing, and Generate paid a second
-// time for the same picture. Now every change is written to <Gaziyav's data>/paid-jobs.json (request ids and result links
-// only: no key, no prompt, no file), and a restarted server takes the rows back. A row older than 3 hours is dropped.
+// Jobs whose result isn't on this Mac yet are kept so Retry returns to the same remote job
+// instead of starting and charging for another one. Every change is written beside the app's
+// settings (request ids and result links only: no key, prompt or media). A restarted server
+// takes recent rows back; an expired row is dropped.
 import fs from "node:fs";
 import path from "node:path";
 // (not studio/server/settings: it leads back to the API clients that make these maps while they load)
@@ -11,7 +10,7 @@ import { supportDir } from "@/platform/paths";
 const studioHome = () => process.env.LIPSYNC_HOME || supportDir();
 
 const HOLD_MS = 3 * 3600 * 1000;
-type Api = "fal" | "kie" | "argo" | "wavespeed" | "own";
+type Api = "fal" | "kie" | "argo" | "wavespeed" | "own" | "modal";
 type Row = { at: number; following?: boolean } & Record<string, unknown>;
 
 const file = () => path.join(studioHome(), "paid-jobs.json");

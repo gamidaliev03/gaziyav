@@ -13,6 +13,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { applyDubText, translateClipSpeech } from "@/assist/dub";
 import { DUB_LANGUAGES } from "@/assist/languages";
+import { resolveClip } from "@/assist/target";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,6 +25,7 @@ import { unitPrice, useChoice } from "@/fal/client";
 import { falModel, price, usd } from "@/fal/models";
 import { cloneSelectedClipVoice } from "@/generate/components/my-voices";
 import { useT } from "@/i18n";
+import { openCanvasWith } from "@/nodes/components/open-canvas";
 import { chosenModel, lipsync, voiceOnly, voiceover } from "@/studio/client/actions";
 import { currentClip } from "@/studio/client/editor-bridge";
 import { useStudioStore } from "@/studio/client/studio-store";
@@ -33,11 +35,20 @@ import { platformOf, speechUsd } from "@/wavespeed/voice-platforms";
 import { useAnchor } from "./on-clip";
 import { isOwnId } from "@/owngpu/catalog";
 import { OwnResumeLine } from "@/owngpu/components/machine-line";
+import { canvasPickFor } from "./canvas-pick";
 
 type ToolKind = "lipsync" | "translate" | "clone" | "talk" | "translate-sound";
 
 export const useClipTool = create<{ open: { kind: ToolKind; trackId: string; elementId: string } | null }>(() => ({ open: null }));
-export const openClipTool = (kind: ToolKind, trackId: string, elementId: string) => useClipTool.setState({ open: { kind, trackId, elementId } });
+export const openClipTool = (kind: ToolKind, trackId: string, elementId: string) => {
+	// Lipsync is one main creation surface, not a second miniature workflow. The clicked clip is selected and pinned;
+	// no file picker and no generation happen here — words or a recording are still required before Run.
+	if (kind === "lipsync") {
+		openLipsync({ trackId, elementId });
+		return;
+	}
+	useClipTool.setState({ open: { kind, trackId, elementId } });
+};
 const close = () => useClipTool.setState({ open: null });
 
 const LANGUAGES = DUB_LANGUAGES.filter((l) => l.local);
@@ -160,65 +171,6 @@ function CloneRow({ on, setOn, consent, setConsent, price: cloneUsd, can }: { on
 	);
 }
 
-function LipsyncTool({ trackId, elementId }: { trackId: string; elementId: string }) {
-	const t = useT();
-	const [text, setText] = useState("");
-	const [clone, setClone] = useState(true);
-	const [consent, setConsent] = useState(false);
-	const [busy, setBusy] = useState<string | null>(null);
-	const [problem, setProblem] = useState<string | null>(null);
-	const clip = currentClip(EditorCore.getInstance());
-	const p = usePrices(text.trim().length, clip?.length ?? 0, clone, true);
-	const canClone = !!p.platform?.clone;
-	const cloning = canClone && clone;
-	const go = async () => {
-		if (busy) return;
-		if (!text.trim()) return setProblem(t("Type what they say"));
-		if (cloning && !consent) return setProblem(t("This is my voice, or the person agreed to have it cloned"));
-		setProblem(null);
-		const editor = EditorCore.getInstance();
-		const projectId = chooseClip(trackId, elementId);
-		try {
-			const patch = useStudioStore.getState().patch;
-			if (cloning) {
-				setBusy(t("Cloning the voice"));
-				const voice = await cloneSelectedClipVoice(editor, p.platform?.id ?? "", p.cloneUsd, `${clip?.asset.name.replace(/\.[^.]+$/, "") ?? "Clip"} · voice`, (s) => s && setBusy(t(s)));
-				patch(projectId, { voice });
-			}
-			// typed words (not the timeline's or a file's sound): the voice says them
-			if (!cloning && ["timeline", "file"].includes(useStudioStore.getState().draft(projectId).voice)) patch(projectId, { voice: "" });
-			patch(projectId, { text: text.trim() });
-			close();
-			// the Lipsync tool's own run (it shows there, lands as its «Where» says, its result in Media)
-			const voiced = await voiceover(editor, projectId);
-			if (voiced?.error) throw new Error(voiced.error);
-			await lipsync(editor, projectId, undefined, { maxUsd: p.lipUsd });
-		} catch (e) {
-			toast.error((e as Error).message.split("\n\nDetails:")[0]);
-		} finally {
-			setBusy(null);
-		}
-	};
-	return (
-		<Shell elementId={elementId} label={t("Lipsync")} data="lipsync" onSubmit={() => void go()}>
-			<Textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What they say")} className="min-h-14 resize-none text-xs" maxLength={2000} data-clip-tool-text />
-			<span className="text-muted-foreground truncate px-0.5 text-[11px]" data-clip-tool-model>
-				{p.lipModel.title}
-			</span>
-			<CloneRow on={clone} setOn={setClone} consent={consent} setConsent={setConsent} price={p.cloneUsd} can={canClone} />
-			{problem && <p className="text-destructive text-[11px] leading-snug">{problem}</p>}
-			<OwnResumeLine job="lipsync" />
-			<Button size="sm" className="h-7 w-full justify-between text-xs" disabled={!!busy} onClick={() => void go()} data-clip-tool-run data-clip-tool-usd={p.total}>
-				<span>{busy ?? t("Lipsync")}</span>
-				<span className="tabular-nums opacity-80">{busy ? <Spinner className="size-3" /> : text.trim() && !p.own ? t("up to {price}", { price: usd(p.total) }) : ""}</span>
-			</Button>
-			<button type="button" className="text-muted-foreground hover:text-foreground inline-flex h-6 items-center self-start text-[11px] underline-offset-2 hover:underline" onClick={() => { close(); openLipsync({ trackId, elementId }); }} data-clip-tool-more>
-				{t("More settings")}
-			</button>
-		</Shell>
-	);
-}
-
 function TranslateTool({ trackId, elementId }: { trackId: string; elementId: string }) {
 	const t = useT();
 	const [language, setLanguage] = useState("en");
@@ -337,39 +289,30 @@ function CloneTool({ trackId, elementId }: { trackId: string; elementId: string 
 	);
 }
 
-/** «Make it talk…» on a picture: the words in the Voice-over tool's voice, then AI video's Avatar tab with the picture
- * and that voice set — its model, its price, its Generate (the main tools; nothing runs on its own here but the voice). */
+/** Feed the chosen clip and the words into the canvas's existing Voice → Lipsync pipeline. */
 function TalkTool({ trackId, elementId }: { trackId: string; elementId: string }) {
 	const t = useT();
 	const [text, setText] = useState("");
-	const [busy, setBusy] = useState<string | null>(null);
-	const tts = useChoice("tts");
-	const chars = text.trim().length;
-	const voiceUsd = chars ? speechUsd(tts, chars, unitPrice(tts)) : 0;
-	const go = async () => {
-		if (busy || !text.trim()) return;
+	const [problem, setProblem] = useState<string | null>(null);
+	const go = () => {
+		const words = text.trim();
+		if (!words) return;
 		const editor = EditorCore.getInstance();
-		const element = elementOf(elementId);
-		const picture = element?.mediaId ? editor.media.getAssets().find((a) => a.id === element.mediaId) : undefined;
-		if (!picture) return;
-		setBusy(t("Voicing the words"));
-		const { generate } = await import("@/generate/run");
-		let voice: import("@/media/types").MediaAsset | null = null;
-		const made = await generate("voice", { text: text.trim(), speaker: "", lang: "auto" }, { toMedia: (a) => (voice = a) });
-		setBusy(null);
-		if (!made || !voice) return;
-		close();
-		const { handOver } = await import("@/generate/handover");
-		await handOver("talk", [picture], [voice]);
+		const clip = resolveClip(editor, { trackId, elementId });
+		if (!clip?.asset || (clip.element.type !== "image" && clip.element.type !== "video")) {
+			setProblem(t("The clip is gone. Right-click a clip on the timeline."));
+			return;
+		}
+		if (openCanvasWith([canvasPickFor(clip.element, trackId, clip.asset)], "clip-lipsync", words)) {
+			close();
+		}
 	};
 	return (
-		<Shell elementId={elementId} label={t("Make it talk")} data="talk" onSubmit={() => void go()}>
+		<Shell elementId={elementId} label={t("Make it talk")} data="talk" onSubmit={go}>
 			<Textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="min-h-14 resize-none text-xs" maxLength={2000} data-clip-tool-text />
-			<span className="text-muted-foreground truncate px-0.5 text-[11px]">{tts.title}</span>
-			<OwnResumeLine job="tts" />
-			<Button size="sm" className="h-7 w-full justify-between text-xs" disabled={!!busy || !chars} onClick={() => void go()} data-clip-tool-run data-clip-tool-usd={voiceUsd}>
-				<span className="truncate">{busy ?? t("Voice it, then the avatar")}</span>
-				<span className="tabular-nums opacity-80">{busy ? <Spinner className="size-3" /> : chars && !isOwnId(tts.id) ? t("from {price}", { price: usd(voiceUsd) }) : ""}</span>
+			{problem && <p className="text-destructive text-[11px] leading-snug">{problem}</p>}
+			<Button size="sm" className="h-7 w-full text-xs" disabled={!text.trim()} onClick={go} data-clip-tool-run>
+				{t("Open in the canvas")}
 			</Button>
 		</Shell>
 	);
@@ -447,10 +390,10 @@ export async function subtitlesFromSpeech(trackId: string, elementId: string): P
 	const editor = EditorCore.getInstance();
 	const kept = editor.selection.getSelectedElements();
 	editor.selection.setSelectedElements({ elements: [{ trackId, elementId }] });
-	const { generateLocalCaptions } = await import("@/transcribe/captions");
-	const { insertCaptionChunksAsTextTrack } = await import("@/subtitles/insert");
 	const id = toast.loading("…");
 	try {
+		const { generateLocalCaptions } = await import("@/transcribe/captions");
+		const { insertCaptionChunksAsTextTrack } = await import("@/subtitles/insert");
 		const chunks = await generateLocalCaptions({ editor, language: "auto", signal: new AbortController().signal });
 		if (!chunks?.length) throw new Error("No speech found in this clip — pick a clip where the person talks.");
 		insertCaptionChunksAsTextTrack({ editor, captions: chunks });
@@ -458,14 +401,16 @@ export async function subtitlesFromSpeech(trackId: string, elementId: string): P
 	} catch (e) {
 		toast.error((e as Error).message, { id });
 	} finally {
-		editor.selection.setSelectedElements({ elements: kept });
+		// The old selection comes back only if it is still the one this call chose: a newer choice is the user's.
+		const now = editor.selection.getSelectedElements();
+		const ours = now.length === 1 && now[0]?.trackId === trackId && now[0]?.elementId === elementId;
+		if (ours) editor.selection.setSelectedElements({ elements: kept });
 	}
 }
 
 /** Mounted with a clip (timeline-element's ExtendOnClip): the small window open at it, if any. */
 export function ClipToolOn({ trackId, elementId }: { trackId: string; elementId: string }) {
 	const open = useClipTool((s) => (s.open?.elementId === elementId && s.open.trackId === trackId ? s.open.kind : null));
-	if (open === "lipsync") return <LipsyncTool trackId={trackId} elementId={elementId} />;
 	if (open === "translate") return <TranslateTool trackId={trackId} elementId={elementId} />;
 	if (open === "clone") return <CloneTool trackId={trackId} elementId={elementId} />;
 	if (open === "talk") return <TalkTool trackId={trackId} elementId={elementId} />;

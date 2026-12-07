@@ -1,10 +1,13 @@
 // «Did the sound change?» — the key the whole-timeline measure is checked against (sound/measure.ts mixKey).
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { SceneTracks } from "@/timeline/types";
 import { busOf, MASTER_STRIP, newInsert, REVERB_BUS, withBus, withInsert, withInsertParams, withSend, withTrackMix } from "../console/model";
 import { withMaster } from "../master";
-import { withSoloToggled } from "../solo";
+import { setSoloScope, withSoloToggled } from "../solo";
+
+beforeEach(() => setSoloScope(null));
+afterEach(() => setSoloScope(null));
 
 // (measure.ts reaches the editor's engine through the export's mixer: bun needs the wasm handed to it first)
 await installOpenCutWasm();

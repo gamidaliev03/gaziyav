@@ -624,3 +624,19 @@ html.studio-desktop .select-text {
   }
   .pc-header > div:first-child { flex-shrink: 0; }
 }
+
+
+.gaziyav-progress-wait {
+  inset-inline-start: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gaziyav-progress-wait {
+    animation: gaziyav-progress-wait 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes gaziyav-progress-wait {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}

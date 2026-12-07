@@ -508,7 +508,7 @@ export async function makeVoiceLibrary(
 		fs.mkdirSync(to, { recursive: true });
 		ship = to;
 	}
-	const { runOwn, fetchOwnResult } = await import("./provider");
+	const { runModal, fetchModalResult } = await import("@/modal/provider");
 	fs.mkdirSync(libraryDir(), { recursive: true });
 	const made: string[] = [];
 	const failed: Array<{ id: string; why: string }> = [];
@@ -520,9 +520,9 @@ export async function makeVoiceLibrary(
 			continue;
 		}
 		try {
-			const a = await runOwn("own/qwen3-tts-design", { text: v.line, language: v.lang, instruct: v.instruct }, "audio", { signal: o.signal });
+			const a = await runModal("modal/qwen3-tts-design", { text: v.line, language: v.lang, instruct: v.instruct, tts_mode: "design" }, "audio", { signal: o.signal });
 			if (!a.audio?.url) throw new Error("no file");
-			await fetchOwnResult(a.audio.url, path.join(libraryDir(), `${v.id}.wav`), o.signal);
+			await fetchModalResult(a.audio.url, path.join(libraryDir(), `${v.id}.wav`), o.signal);
 			made.push(v.id);
 			if (ship) fs.copyFileSync(path.join(libraryDir(), `${v.id}.wav`), path.join(ship, `${v.id}.wav`));
 		} catch (e) {

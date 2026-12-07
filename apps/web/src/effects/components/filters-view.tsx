@@ -16,6 +16,7 @@ import { buildEffectElement } from "@/timeline/element-utils";
 import { addColorLayer, applyParams, LookTile, resolveTarget, targetParams } from "./adjustment-view";
 import { materialGrid, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import { EFFECT_TARGET_ELEMENT_TYPES } from "@/effects";
 import { encodeCube, parseCube } from "@/effects/luts/cube";
 import type { ParamValues } from "@/params";
@@ -73,6 +74,7 @@ export function FiltersView() {
 	};
 	return (
 		<PanelView title={t("Filters")}>
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			<AdjustTiles onImport={importLut} />
 			<FxBrowser
 				groupLabel="Filters"

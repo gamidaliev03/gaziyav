@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
+import { compareMedia, type SortableMedia } from "@/search/media-sort";
 import { type Job, type PendingMedia, type SpriteFrame, jobCenter, useJobsStore } from "../store";
 
 /** The class a just-landed Media item mounts with (tailwindcss-animate): it settles in from its placeholder. */
@@ -49,39 +50,14 @@ export function landingAssetIds(now = Date.now()): Set<string> {
 	return ids;
 }
 
-interface Sortable {
-	name: string;
-	type: string;
-	duration?: number;
-	size: number;
-}
-
-const assetKey = (a: { name: string; type: string; duration?: number; file?: { size: number } }): Sortable => ({
-	name: a.name,
-	type: a.type,
-	duration: a.duration,
-	size: a.file?.size ?? 0,
-});
-
-function compare(a: Sortable, b: Sortable, by: string): number {
-	switch (by) {
-		case "name":
-			return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0;
-		case "type":
-			return a.type < b.type ? -1 : a.type > b.type ? 1 : 0;
-		case "duration":
-			return (a.duration ?? 0) - (b.duration ?? 0);
-		case "size":
-			return a.size - b.size;
-		default:
-			return 0;
-	}
-}
-
 export type MediaRow<T> = { asset: T } | { pending: Job };
+const pendingSort = (job: Job): SortableMedia => {
+	const info = job.place?.media;
+	return { name: info?.name ?? job.title, type: info?.type ?? "", duration: info?.duration, origin: info?.origin, file: { size: 0, lastModified: job.startedAt } };
+};
 
 /** The list as it will be once the pending items land: each one where the panel's sort puts it (else at the end). */
-export function withPending<T extends { name: string; type: string; duration?: number; file?: { size: number } }>(
+export function withPending<T extends SortableMedia>(
 	items: T[],
 	pending: Job[],
 	sortBy: string,
@@ -89,16 +65,10 @@ export function withPending<T extends { name: string; type: string; duration?: n
 ): MediaRow<T>[] {
 	const rows: MediaRow<T>[] = items.map((asset) => ({ asset }));
 	if (!pending.length) return rows;
-	const sign = order === "asc" ? 1 : -1;
 	for (const job of pending) {
-		const m = job.place?.media as PendingMedia;
-		const key: Sortable = { name: m.name, type: m.type, duration: m.duration, size: 0 };
-		let at = rows.length;
-		if (sortBy === "name" || sortBy === "type" || sortBy === "duration") {
-			const k = rows.findIndex((r) => "asset" in r && sign * compare(key, assetKey(r.asset), sortBy) < 0);
-			if (k >= 0) at = k;
-		}
-		rows.splice(at, 0, { pending: job });
+		const key = pendingSort(job);
+		const at = sortBy === "size" ? -1 : rows.findIndex((row) => compareMedia(key, "asset" in row ? row.asset : pendingSort(row.pending), sortBy, order) < 0);
+		rows.splice(at < 0 ? rows.length : at, 0, { pending: job });
 	}
 	return rows;
 }

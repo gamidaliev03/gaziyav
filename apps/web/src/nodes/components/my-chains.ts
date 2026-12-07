@@ -2,7 +2,7 @@
 // board (one press builds it again, in any project). Kept on this Mac (the page's storage, read in try/catch): the
 // steps, their settings and their wires — never what they made or the Media items they held (those are the project's).
 import { create } from "zustand";
-import { type Board, type BoardEdge, type BoardNode, emptyBoard, makeEdge, makeNode, MODES, type NodeKind, type NodeMode, NODE_KINDS } from "../model";
+import { type Board, type BoardEdge, type BoardNode, emptyBoard, makeEdge, makeNode, migrateNodeParams, MODES, type NodeKind, type NodeMode, NODE_KINDS } from "../model";
 import { guessSize, tidyLayout } from "./flow";
 import { kindName } from "./kinds";
 
@@ -80,7 +80,7 @@ export function buildSaved(chain: SavedChain, at: { x: number; y: number }): { n
 	const map = new Map<string, BoardNode>();
 	const nodes = chain.nodes.map((n) => {
 		const mode = n.mode && MODES[n.kind].includes(n.mode) ? n.mode : undefined;
-		const made = makeNode(n.kind, { x: at.x + n.x, y: at.y + n.y }, { ...(mode && { mode }), params: JSON.parse(JSON.stringify(n.params ?? {})) });
+		const made = makeNode(n.kind, { x: at.x + n.x, y: at.y + n.y }, { ...(mode && { mode }), params: migrateNodeParams(n.kind, JSON.parse(JSON.stringify(n.params ?? {}))) });
 		map.set(n.key, made);
 		return made;
 	});

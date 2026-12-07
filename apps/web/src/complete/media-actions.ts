@@ -11,9 +11,14 @@ import type { EditorCore } from "@/core";
 import { t } from "@/i18n";
 import { processMediaAssets } from "@/media/processing";
 import type { MediaAsset } from "@/media/types";
+import { replaceBoardsMedia } from "@/nodes/model";
+import { useNodesStore } from "@/nodes/store";
+import { getSourceSpanAtClipTime } from "@/retime";
 import { storageService } from "@/services/storage/service";
+import { isRetimableElement } from "@/timeline";
 import type { SceneTracks, TimelineElement, TimelineTrack, TScene } from "@/timeline/types";
 import { type MediaTime, TICKS_PER_SECOND } from "@/wasm";
+import { toast } from "sonner";
 
 type StudioApp = { reveal?: (file: string) => void; platform?: string };
 const studio = (): StudioApp | undefined => (globalThis as unknown as { studioApp?: StudioApp }).studioApp;
@@ -24,6 +29,20 @@ export function revealablePath(asset: MediaAsset): string | null {
 	return asset.source?.path ?? null;
 }
 
+/** A converted editing copy can use a different format from the user's file. */
+export function mediaOriginal(editor: EditorCore, asset: MediaAsset): MediaAsset {
+	return editor.media.getEditingOriginal(asset.id) ?? asset;
+}
+
+export function mediaCopy(editor: EditorCore, asset: MediaAsset): { file: File; name: string } {
+	const original = mediaOriginal(editor, asset);
+	const file = original.file;
+	const extensionOf = (name: string | undefined) => name && /\.[a-z0-9]+$/i.exec(name)?.[0];
+	const extension = extensionOf(original.source?.path.split(/[\\/]/).at(-1)) || extensionOf(file.name) || extensionOf(original.name);
+	if (!extension || asset.name.toLowerCase().endsWith(extension.toLowerCase())) return { file, name: asset.name };
+	return { file, name: asset.name.replace(/\.[a-z0-9]+$/i, "") + extension };
+}
+
 export const revealLabel = (): string => (studio()?.platform === "win32" ? "Show in Explorer" : "Show in Finder");
 
 export function revealInFinder(asset: MediaAsset): boolean {
@@ -32,6 +51,9 @@ export function revealInFinder(asset: MediaAsset): boolean {
 	studio()?.reveal?.(path);
 	return true;
 }
+
+/** The renames on disk, one after another: the last name typed is the one that stays. */
+let mediaMetadataWrites: Promise<unknown> = Promise.resolve();
 
 const tracksOf = (tracks: SceneTracks): TimelineTrack[] => [...tracks.overlay, tracks.main, ...tracks.audio];
 const usesMedia = (element: TimelineElement, id: string) =>
@@ -109,7 +131,16 @@ export function renameMedia(editor: EditorCore, id: string, name: string): boole
 	if (!projectId || !asset || !next || next === asset.name) return false;
 	const old = asset.name;
 	const scenesBefore = editor.scenes.getScenes();
-	const write = (to: string) => void storageService.renameMediaAsset({ projectId, id, name: to }).catch((error) => console.error("[media rename]", error));
+	// The name on disk follows the presses in their order (two renames in a row, or a rename and its ⌘Z, could land the
+	// other way round), and a write that fails says so instead of leaving the new name to vanish at the next launch.
+	const write = (to: string) => {
+		mediaMetadataWrites = mediaMetadataWrites
+			.then(() => storageService.renameMediaAsset({ projectId, id, name: to }))
+			.catch((error: unknown) => {
+				console.error("[media rename]", error);
+				toast.error(t("Couldn't save the new name: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
+			});
+	};
 	run(editor, {
 		assetsBefore: assets,
 		assetsAfter: assets.map((a) => (a.id === id ? { ...a, name: next } : a)),
@@ -121,10 +152,14 @@ export function renameMedia(editor: EditorCore, id: string, name: string): boole
 	return true;
 }
 
-/** Where the timeline's clips end in the file (seconds): the new file must be at least this long. */
-function usedSeconds(element: TimelineElement): number {
+/**
+ * Where the timeline's clips end in the file (seconds): the new file must be at least this long. A clip that never
+ * remembered its file's length is measured by what it plays, speed included (a 2× clip of 5 s plays 10 s of the file).
+ */
+export function usedSeconds(element: TimelineElement): number {
 	const e = element as TimelineElement & { trimStart: number; trimEnd: number; sourceDuration?: number };
-	const end = e.sourceDuration != null ? e.sourceDuration - e.trimEnd : e.trimStart + e.duration;
+	const retime = isRetimableElement(element) ? element.retime : undefined;
+	const end = e.sourceDuration != null ? e.sourceDuration - e.trimEnd : e.trimStart + getSourceSpanAtClipTime({ clipTime: e.duration, retime, duration: e.duration });
 	return end / TICKS_PER_SECOND;
 }
 
@@ -156,57 +191,112 @@ const PICK_ANOTHER: Record<MediaAsset["type"], string> = {
 	audio: "Pick a sound to replace this one.",
 };
 
-/**
- * Replace file (one ⌘Z): `file` under every clip of item `id`, on every timeline. Throws with the reason in words when it
- * can't be (another kind of file, shorter than the timeline uses it, unreadable).
- */
-export async function replaceMediaFile(editor: EditorCore, id: string, file: File): Promise<MediaAsset> {
-	const projectId = editor.project.getActiveOrNull()?.metadata.id;
-	const old = editor.media.getAssets().find((a) => a.id === id);
-	if (!projectId || !old) throw new Error(t("This file is no longer in Media."));
-	const [processed] = await processMediaAssets({ files: [file] });
-	if (!processed) throw new Error(t("This file can't be read."));
-	if (processed.type !== old.type) throw new Error(t(PICK_ANOTHER[old.type]));
-	const uses = usesOf(editor, id);
-	const needs = uses.length && old.type !== "image" ? Math.max(...uses.map(usedSeconds)) : 0;
-	const has = processed.duration ?? 0;
-	if (needs > 0 && has + 0.05 < needs) {
+function remapCanvasMedia(editor: EditorCore, projectId: string, from: MediaAsset, to: MediaAsset): void {
+	const project = editor.project.getActiveOrNull();
+	if (project?.metadata.id !== projectId) return;
+	const canvas = useNodesStore.getState();
+	const boards = canvas.replaceMedia(projectId, from, to)
+		?? (project.boards && replaceBoardsMedia(project.boards, from, to));
+	if (!boards || project.boards === boards) return;
+	editor.project.setActiveProject({ project: { ...project, boards } });
+	editor.save.markDirty();
+}
+
+function replacementFits(editor: EditorCore, asset: MediaAsset, duration: number): void {
+	if (asset.type === "image") return;
+	const uses = usesOf(editor, asset.id);
+	const needs = uses.reduce((end, element) => Math.max(end, usedSeconds(element)), 0);
+	if (needs > 0 && duration + 0.05 < needs) {
 		throw new Error(t("The new file is shorter than the timeline uses: it needs at least {s} s.", { s: needs.toFixed(1) }));
 	}
-	// stored as a new item first (its editing copy, its original behind it, as an import), then put in the old one's place
+}
+
+/** Replace a source on every timeline and board with one undo step. */
+export async function replaceMediaFile(editor: EditorCore, id: string, file: File, projectId = editor.project.getActiveOrNull()?.metadata.id): Promise<MediaAsset> {
+	const old = editor.media.getAssets().find((a) => a.id === id);
+	const current = () => editor.project.getActiveOrNull()?.metadata.id === projectId && editor.media.getAssets().some((a) => a.id === id && a.file === old?.file);
+	const unavailable = () => new Error(t("This file is no longer in Media."));
+	if (!projectId || !old || !current()) throw unavailable();
+	const [processed] = await processMediaAssets({ files: [file] });
+	if (!current()) throw unavailable();
+	if (!processed) throw new Error(t("This file can't be read."));
+	if (processed.type !== old.type) throw new Error(t(PICK_ANOTHER[old.type]));
+	const has = processed.duration ?? 0;
+	replacementFits(editor, old, has);
+
 	const added = await editor.media.addMediaAsset({ projectId, asset: { ...processed, origin: old.origin ?? "source" } });
 	if (!added) throw new Error(t("Couldn't store the new file."));
-	const now = editor.media.getAssets();
-	const assetsBefore = now.filter((a) => a.id !== added.id);
-	const assetsAfter = assetsBefore.map((a) => (a.id === id ? added : a));
+	const hold = (asset: string, held: boolean) => holdOutOfUseMedia(projectId, asset, held);
+	try {
+		if (!current()) throw unavailable();
+		replacementFits(editor, old, has);
+	} catch (error) {
+		hold(added.id, true);
+		if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
+			const original = editor.media.getEditingOriginal(added.id);
+			if (original) hold(original.id, true);
+			editor.media.setAssets({ assets: editor.media.getAssets().filter((a) => a !== added) });
+		}
+		throw error;
+	}
+	const assetsBefore = editor.media.getAssets().filter((a) => a !== added);
+	const previous = assetsBefore.find((asset) => asset.id === id) ?? old;
+	// Already rendered results still depend on the exact file used to make them. Keep that historical source
+	// available to their AI-effect switches and to export after the replacement.
+	const keepPrevious = assetsBefore.some((a) => a.id !== id && (
+		a.neural?.sourceId === id || a.neural?.originalId === id || a.neural?.exportId === id || a.motionProxy?.of === id
+	));
+	const assetsAfter = assetsBefore.flatMap((a) => {
+		if (a.id !== id) return [a];
+		return keepPrevious ? [{ ...a, ephemeral: true }, added] : [added];
+	});
 	const scenesBefore = editor.scenes.getScenes();
 	const newTicks = Math.round(has * TICKS_PER_SECOND);
 	const scenesAfter = mapUses(scenesBefore, id, (e) => {
-		const next = { ...e, mediaId: added.id, ...(e.name === old.name ? { name: added.name } : {}) } as TimelineElement & { trimEnd: number; sourceDuration?: number };
+		const next = {
+			...e,
+			mediaId: added.id,
+			...(e.name === previous.name ? { name: added.name } : {}),
+			...("aiOff" in e ? { aiOff: undefined } : {}),
+		} as TimelineElement & { trimEnd: number; sourceDuration?: number };
 		if (old.type !== "image" && newTicks > 0) {
-			// the same piece of the file: the start stays, the end is counted from the new file's end
 			const usedEnd = Math.round(usedSeconds(e) * TICKS_PER_SECOND);
 			next.sourceDuration = newTicks as MediaTime;
 			next.trimEnd = Math.max(0, newTicks - usedEnd) as MediaTime;
 		}
-		return next as TimelineElement;
+		return next;
 	});
 	const original = editor.media.getEditingOriginal(id);
-	const hold = (asset: string, held: boolean) => holdOutOfUseMedia(projectId, asset, held);
+	const addedOriginal = editor.media.getEditingOriginal(added.id);
+	const setPreviousVisibility = (ephemeral?: boolean) => {
+		mediaMetadataWrites = mediaMetadataWrites
+			.then(() => storageService.setMediaEphemeral({ projectId, id, ephemeral }))
+			.catch(() => toast.error(t("Couldn't save the project")));
+	};
 	run(editor, {
 		assetsBefore,
 		assetsAfter,
 		scenesBefore,
 		scenesAfter,
 		onDo: () => {
-			hold(id, true);
-			if (original) hold(original.id, true);
+			if (keepPrevious) setPreviousVisibility(true);
+			else {
+				hold(id, true);
+				if (original) hold(original.id, true);
+			}
 			hold(added.id, false);
+			if (addedOriginal) hold(addedOriginal.id, false);
+			remapCanvasMedia(editor, projectId, previous, added);
 		},
 		onUndo: () => {
-			hold(id, false);
-			if (original) hold(original.id, false);
+			if (keepPrevious) setPreviousVisibility(previous.ephemeral);
+			else {
+				hold(id, false);
+				if (original) hold(original.id, false);
+			}
 			hold(added.id, true);
+			if (addedOriginal) hold(addedOriginal.id, true);
+			remapCanvasMedia(editor, projectId, added, previous);
 		},
 	});
 	return added;

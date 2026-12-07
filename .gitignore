@@ -11,6 +11,13 @@ next-env.d.ts
 desktop/vendor/
 desktop/dist/
 apps/web/public/montage-bundle/
+apps/web/public/montage-fonts/
+apps/web/.content-collections/
+desktop/modal-backend/
+__pycache__/
+.pytest_cache/
+.venv*/
+modal-studio/.data/
 # local settings and secrets
 .env
 .env.*

@@ -634,6 +634,9 @@ export const LiteClip = memo(function LiteClip({
 						style={{ height: 2, backgroundColor: duplicate.color, opacity: 0.95, boxShadow: DUPLICATE_LINE_SHADE }}
 					/>
 				)}
+				<ClipProgress elementId={element.id} />
+				<ExtendOnClip trackId={trackId} elementId={element.id} />
+				<ClipLipsync trackId={trackId} elementId={element.id} />
 			</div>
 			{linked && <span aria-hidden data-linked-mark="" className={LINKED_MARK_CLASS} />}
 			{track && onResizeStart && (

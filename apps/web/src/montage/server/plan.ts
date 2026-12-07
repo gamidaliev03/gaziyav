@@ -3,7 +3,7 @@
 // composition's own conversation and its current layers. Quick mode returns kit layers in the composition's style
 // (one fast call); full mode (agent.ts) writes its own components. A fact guard rejects names and numbers nobody said,
 // "do only what is asked" drops extras, the layout guard keeps text off the face.
-import { BRAIN_OFF, brainReadyNow } from "@/studio/server/brain";
+import { BRAIN_OFF, brainReadyNow, hasBrainBridge } from "@/studio/server/brain";
 import { agentReady } from "@/studio/server/agent-keys";
 import { transform } from "sucrase";
 import { StudioError } from "@/studio/server/errors";
@@ -396,7 +396,7 @@ export function onlyWhatIsAsked(request: string, result: { layers: PlannedLayer[
 /** Quick mode: kit layers in one DeepSeek call (+ one repair call only when it broke the rules or invented facts). */
 export async function planQuick(r: PlanRequest, face: Box | null, log: Log, signal?: AbortSignal): Promise<PlanResult> {
 	const s = loadSettings();
-	if (!brainReadyNow() && !agentReady()) throw new StudioError(BRAIN_OFF);
+	if (!brainReadyNow() && (hasBrainBridge() || !agentReady())) throw new StudioError(BRAIN_OFF);
 	const user = `${context(r, face)}\n${historyText(r.history)}\nRequest: ${r.request.trim() || DEFAULT_REQUEST}`;
 	const facts = factSource(r);
 	const temperature = r.mode === "variation" ? 0.95 : 0.6;

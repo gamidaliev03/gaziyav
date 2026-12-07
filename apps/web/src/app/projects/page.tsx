@@ -199,6 +199,7 @@ export default function ProjectsPage() {
 
 	const isLoading = useEditor((e) => e.project.getIsLoading());
 	const isInitialized = useEditor((e) => e.project.getIsInitialized());
+	const projectListFailed = useEditor((e) => e.project.getProjectListFailed(), ["project"]);
 	const sortedProjects = useEditor((e) => e.project.getFilteredAndSortedProjects({ searchQuery: "", sortOption }));
 	const totalProjects = sortedProjects.length;
 	// Smart search (typos, RU↔EN layout, translit): best match first.
@@ -276,9 +277,15 @@ export default function ProjectsPage() {
 								<h1 className="sr-only">Projects</h1>
 								<section aria-label="Your projects" className="flex flex-col gap-4">
 									<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} />
+									{projectListFailed && (
+										<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-foreground/5 px-3 py-2">
+											<p className="text-muted-foreground text-sm">{t("Couldn't read the project list.")}</p>
+											<Button variant="outline" size="sm" onClick={() => void editor.project.loadAllProjects()}>{t("Try again")}</Button>
+										</div>
+									)}
 									{!ready ? (
 										<ProjectsSkeleton />
-									) : totalProjects === 0 ? (
+									) : projectListFailed && totalProjects === 0 ? null : totalProjects === 0 ? (
 										<FirstProject onStart={start} starting={starting} />
 									) : projectsToDisplay.length === 0 ? (
 										<NoResults />
@@ -479,10 +486,8 @@ function ProjectActions() {
 				variant="ghost"
 				size="sm"
 				className="h-7 gap-1.5 rounded-md px-2.5"
-				onClick={async () => {
-					await editor.project.duplicateProjects({ ids: selectedProjectIds });
-					clearSelectedProjects();
-				}}
+				onClick={() => void editor.project.duplicateProjects({ ids: selectedProjectIds })
+					.then(() => clearSelectedProjects(), () => {})}
 			>
 				<HugeiconsIcon icon={Copy01Icon} className="size-4" />
 				Duplicate
@@ -497,9 +502,9 @@ function ProjectActions() {
 				projectNames={names}
 				onConfirm={async () => {
 					setConfirming(false);
-					await editor.project.trashProjects({ ids: selectedProjectIds });
-					clearSelectedProjects();
-					announceTrashed(selectedProjectIds.length);
+					const moved = await editor.project.trashProjects({ ids: selectedProjectIds });
+					if (moved.length === selectedProjectIds.length) clearSelectedProjects();
+					if (moved.length) announceTrashed(moved.length);
 				}}
 			/>
 		</>
@@ -568,7 +573,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 	const actions = {
 		open: () => router.push(href),
 		rename: () => setRenaming(true),
-		duplicate: () => void editor.project.duplicateProjects({ ids: [project.id] }),
+		duplicate: () => void editor.project.duplicateProjects({ ids: [project.id] }).catch(() => {}),
 		trash: () => setTrashing(true),
 		info: () => setInfo(true),
 		versions: () => setVersions(true),
@@ -700,8 +705,8 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 				projectNames={[project.name]}
 				onConfirm={async () => {
 					setTrashing(false);
-					await editor.project.trashProjects({ ids: [project.id] });
-					announceTrashed(1);
+					const moved = await editor.project.trashProjects({ ids: [project.id] });
+					if (moved.length) announceTrashed(moved.length);
 				}}
 			/>
 			<ProjectInfoDialog isOpen={info} onOpenChange={setInfo} project={project} />

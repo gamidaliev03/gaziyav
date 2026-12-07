@@ -157,13 +157,39 @@ describe("strip stage", () => {
 		stage.setDelay(0.003);
 		expect((stage.pre as unknown as FakeNode).delayTime.value).toBeCloseTo(0.003);
 		stage.setDelay(1);
-		expect((stage.pre as unknown as FakeNode).delayTime.value).toBeCloseTo(0.05);
+		expect((stage.pre as unknown as FakeNode).delayTime.value).toBeCloseTo(0.08);
 		stage.dispose();
 		expect(linked(input, stage.pre as unknown as FakeNode)).toBe(false);
 	});
 });
 
 describe("compensation delay", () => {
+	test("a full chain on a track, a bus and the master keeps its whole latency in the preview", async () => {
+		const { AudioManager } = await import("@/core/managers/audio-manager");
+		const { chainLatency } = await import("../kernel");
+		const chain: ChainSpec = {
+			inserts: Array.from({ length: 8 }, (_, i) => ({ id: `compressor-${i}`, type: "compressor", on: true, params: { lookahead: 10 } })),
+		};
+		expect(chainLatency(chain, 48000) / 48000).toBeCloseTo(0.08);
+		const inserts = { active: () => true, spec: () => chain };
+		const stage = { inserts, setDelay: () => {} };
+		const manager = Object.create(AudioManager.prototype) as unknown as InstanceType<typeof AudioManager>;
+		const directDelay = new FakeNode("direct");
+		Object.assign(manager, {
+			audioContext: fakeContext(),
+			mixActive: true,
+			trackBuses: new Map([["track", { stage }]]),
+			busStages: new Map([["bus", { stage }]]),
+			directDelay,
+			directDelayTarget: 0,
+			master: { inserts, limiterOn: () => false },
+			mixLatency: 0,
+		});
+		(manager as unknown as { compensate: () => void }).compensate();
+		expect(directDelay.delayTime.value).toBeCloseTo(0.08);
+		expect(manager.getMixLatency()).toBeCloseTo(0.24);
+	});
+
 	test("set at once at rest, ramped while playing (a jump of a delay clicks)", () => {
 		const rest = new FakeParam();
 		glideDelay({ currentTime: 0, state: "suspended" } as unknown as BaseAudioContext, rest as unknown as AudioParam, 0.004);

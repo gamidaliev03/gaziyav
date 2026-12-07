@@ -138,7 +138,7 @@ export function canRemux(p: SourceInfo): boolean {
 	if (!p.hasVideo || isInterlaced(p) || p.alpha || p.hdr === "dv") return false;
 	if (/^mov,mp4/.test(p.container)) return false; // already MP4 / MOV: the page refused the stream itself
 	if (p.chroma !== "420") return false;
-	if (p.codec === "h264") return (p.bitDepth ?? 8) === 8 && !/(10|4:2:2|4:4:4|Intra)/i.test(p.profile ?? "");
+	if (p.codec === "h264") return (p.bitDepth ?? 8) === 8 && !/(4:2:2|4:4:4|Intra|High 10)/i.test(p.profile ?? "");
 	if (p.codec === "hevc") return (p.bitDepth ?? 8) <= 10 && /^Main( 10)?$/.test(p.profile ?? "Main");
 	return false;
 }

@@ -1,26 +1,22 @@
-// Lipsync on fal.ai: the prepared piece and the speech go to the chosen model (LatentSync by default), the result
-// comes back as a file. What each model takes: LatentSync loops the video when the speech is longer; Sync has its own
-// length modes; Kling takes 2–10 s pieces.
-import { StudioError } from "@/studio/server/errors";
-import fs from "node:fs";
-import { fitBitrate, probe } from "@/studio/server/media";
-import { falModel, type FalModel, price } from "./models";
-import { type VolcengineOptions, volcengineInput } from "../kie/catalog";
+// Modal lipsync: upload the prepared video and speech, then send their handles as direct `{video, audio}` inputs.
 import { provider } from "@/ai/provider";
+import { modalBaseId, modalRawModel } from "@/modal/models";
+import { StudioError } from "@/studio/server/errors";
+import { probe } from "@/studio/server/media";
+import type { VolcengineOptions } from "../kie/catalog";
+import { falModel, type FalModel, price } from "./models";
 import { modelFor, type RunOptions } from "./server";
-import { type LipOptions, lipsyncInput } from "./wire";
-import { wsLipsyncInput } from "../wavespeed/catalog";
+import type { LipOptions } from "./wire";
+import { wsLipsyncInput } from "@/wavespeed/catalog";
+import { PAID_SYNC_2, paidSyncSeconds } from "@/wavespeed/paid-speech";
 
 export function lipsyncModel(id?: string): FalModel {
-	const m = falModel(id);
-	return m && m.task === "lipsync" ? m : modelFor("lipsync");
+	const model = id ? falModel(id) : modelFor("lipsync");
+	if (!model || model.task !== "lipsync" || (model.api !== "modal" && model.api !== "wavespeed")) {
+		throw new StudioError(`There is no lipsync model «${String(id ?? "").slice(0, 80)}». Choose a model in Settings → Services.`);
+	}
+	return model;
 }
-
-/** kie's page for ByteDance lipsync: the video's bit rate, in bits per second. */
-const KIE_BITRATE = { min: 1_000_000, max: 30_000_000 };
-
-/** Seconds of processing on fal per second of video (the progress bar's pace; measured on fal's own examples). */
-const PACE: Record<string, number> = { "fal-ai/latentsync": 4, "fal-ai/sync-lipsync": 5, "fal-ai/sync-lipsync/v2": 6, "fal-ai/sync-lipsync/v2/pro": 10, "fal-ai/kling-video/lipsync/audio-to-video": 30, "bytedance/latentsync": 4, "veed/lipsync-v2": 5, "sync/lipsync-2": 6 };
 
 export async function falLipsync(
 	o: {
@@ -28,39 +24,38 @@ export async function falLipsync(
 		audio: string;
 		out: string;
 		model?: string;
+		/** Legacy call sites may still carry this field; it never selects a provider or changes the Modal request. */
 		kie?: VolcengineOptions;
-		/** The take's knobs (seed, lip strength, Sync's mode). */
 		options?: LipOptions;
-		/** The seconds the plan priced this request at: the charge is the estimate (no rounding of container lengths). */
+		/** Planned seconds used only when Modal does not return actual `usd`. */
 		billSeconds?: number;
 	} & RunOptions,
 ): Promise<{ cost: number; model: FalModel }> {
 	const model = lipsyncModel(o.model);
+	const api = provider(model.api);
+	const raw = model.api === "modal" ? modalRawModel(modalBaseId(model.id)) : undefined;
+	if (model.api === "modal" && !raw) throw new StudioError(`Modal has no lipsync model for ${model.id}.`);
+	const supported = new Set(raw?.params ?? []);
+	if (o.options?.seed != null && !supported.has("seed")) throw new StudioError(`${model.title} does not support a seed. Run another take without a seed.`);
+	if (o.options?.guidance != null && !supported.has("lipsync_guidance")) throw new StudioError(`${model.title} does not support lip guidance.`);
+	if (model.id !== PAID_SYNC_2 && o.options?.syncMode && o.options.syncMode !== "cut_off") throw new StudioError(`${model.title} does not support Sync length modes. Choose the length in the editor.`);
 	const info = await probe(o.video, o.signal);
-	const seconds = Math.max(0.5, (await probe(o.audio, o.signal)).duration, info.duration);
+	const audioSeconds = (await probe(o.audio, o.signal)).duration;
+	const seconds = Math.max(0.5, audioSeconds, info.duration);
 	if (model.maxSeconds && info.duration > model.maxSeconds + 0.05) throw new StudioError(`${model.title} takes pieces up to ${model.maxSeconds} s (this one is ${info.duration.toFixed(1)} s). Pick another model.`, { key: "lipsync.too_long", vars: { model: model.title, max: model.maxSeconds, seconds: Number(info.duration.toFixed(1)) } });
 	if (model.minSeconds && info.duration < model.minSeconds - 0.05) throw new StudioError(`${model.title} needs a piece of at least ${model.minSeconds} s.`, { key: "lipsync.too_short", vars: { model: model.title, min: model.minSeconds } });
-	// kie's page: 240 s in lite, 210 s in basic.
-	if (o.kie?.mode === "basic" && seconds > 210) throw new StudioError(`${model.title} in Basic takes up to 210 s (this one is ${seconds.toFixed(0)} s). Pick Lite or mark a shorter piece.`);
-	const api = provider(model.api);
-	// kie's ByteDance lipsync takes 1–30 Mbit/s of video, and a still talking head is cut at a few hundred kbit/s: it is
-	// raised here, before the upload, and said in the job's status, not refused by kie after the upload.
-	const fitted = model.api === "kie" ? await fitBitrate(o.video, `${o.video}.kie.mp4`, KIE_BITRATE, o.signal) : undefined;
-	if (fitted?.changed) o.onStatus?.(`${model.title} needs video of ${KIE_BITRATE.min / 1e6}–${KIE_BITRATE.max / 1e6} Mbit/s (this was ${(fitted.from / 1e6).toFixed(2)}): encoding it at ${(fitted.to / 1e6).toFixed(1)}`);
-	let video_url: string;
-	let audio_url: string;
-	try {
-		o.onStatus?.(`sending the piece to ${api.label}`);
-		[video_url, audio_url] = [await api.upload(fitted?.file ?? o.video, o.signal), await api.upload(o.audio, o.signal)];
-	} finally {
-		if (fitted?.changed) fs.rmSync(fitted.file, { force: true });
-	}
-	const input = model.api === "kie" ? volcengineInput(video_url, audio_url, o.kie) : model.api === "wavespeed" ? wsLipsyncInput(model.id, video_url, audio_url, o.options) : lipsyncInput(model.id, video_url, audio_url, o.options);
-	const expect = 20 + (PACE[model.id] ?? 6) * seconds;
-	// 20 min for a shot (B1: an hour's limit held Claude and the window); a long piece gets twice its usual time.
-	const r = await api.run(model.id, input, "video", { ...o, expectSeconds: expect, timeoutSeconds: Math.max(1200, Math.round(2 * expect)) });
+	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
+	o.onStatus?.(`sending the piece to ${api.label}`);
+	const [video, audio] = [await api.upload(o.video, o.signal), await api.upload(o.audio, o.signal)];
+	const input: Record<string, unknown> = model.api === "wavespeed" ? wsLipsyncInput(model.id, video, audio, o.options) : { video, audio };
+	if (o.options?.seed != null) input.seed = o.options.seed;
+	if (o.options?.guidance != null) input.lipsync_guidance = o.options.guidance;
+	const expectSeconds = 20 + 6 * seconds;
+	const r = await api.run(model.id, input, "video", { ...o, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)) });
+	const billed = model.api === "wavespeed" ? paidSyncSeconds(model.id, info.duration, audioSeconds, o.options?.syncMode) : o.billSeconds ?? seconds;
+	const cost = r.usd ?? price(model, billed);
+	// The job's id comes with the answer: a result handed back again (a retry, a joined call) is the same generation.
+	api.spend("lipsync", cost, r.job);
 	await api.save(r.video?.url, o.out, o.signal);
-	const cost = r.usd ?? price(model, o.billSeconds ?? (model.id.includes("kling") ? info.duration : seconds));
-	api.spend("lipsync", cost);
 	return { cost, model };
 }

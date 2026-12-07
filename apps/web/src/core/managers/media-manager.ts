@@ -43,12 +43,14 @@ export class MediaManager {
 		asset: Omit<MediaAsset, "id"> & { id?: string; editingOriginal?: File };
 	}): Promise<MediaAsset | null> {
 		const { editingOriginal, id, copyBehind, ...rest } = asset as typeof asset & { copyBehind?: boolean };
+		const current = () => this.editor.project.getActiveOrNull()?.metadata.id === projectId;
+		const visible = current();
 		const newAsset: MediaAsset = {
 			...rest,
-			id: id && !this.assets.some((a) => a.id === id) ? id : generateUUID(),
+			id: id && (!visible || !this.assets.some((a) => a.id === id)) ? id : generateUUID(),
 		};
 
-		this.assets = [...this.assets, newAsset];
+		if (visible) this.assets = [...this.assets, newAsset];
 		// The tile shows now and the project's copy is written behind it: whatever else would read the whole file
 		// (the background brief's upload) waits until the copy is written (media/store-tracker.ts).
 		const stored = (async () => {
@@ -56,22 +58,24 @@ export class MediaManager {
 			// used where it is (no copy in the project), or copied with where it came from
 			if (saved.source) newAsset.source = saved.source;
 			if (saved.inPlace) newAsset.inPlace = true;
-			this.editor.project.ratchetFpsForImportedMedia({
-				importedAssets: [newAsset],
-			});
+			if (current()) this.editor.project.ratchetFpsForImportedMedia({ importedAssets: [newAsset] });
 			if (editingOriginal) await this.keepEditingOriginal({ projectId, of: newAsset, file: editingOriginal });
 		})();
-		trackStore(newAsset.id, stored, newAsset.file);
-		this.notify();
+		if (visible) {
+			trackStore(newAsset.id, stored, newAsset.file);
+			this.notify();
+		}
 
 		try {
 			await stored;
-			if (copyBehind && !editingOriginal) this.queueEditingCopy({ projectId, assetId: newAsset.id });
+			if (current() && copyBehind && !editingOriginal) this.queueEditingCopy({ projectId, assetId: newAsset.id });
 			return newAsset;
 		} catch (error) {
 			console.error("Failed to save media asset:", error);
-			this.assets = this.assets.filter((asset) => asset.id !== newAsset.id);
-			this.notify();
+			if (current()) {
+				this.assets = this.assets.filter((asset) => asset !== newAsset);
+				this.notify();
+			}
 
 			if (storageService.isQuotaExceededError({ error })) {
 				toast.error("Not enough browser storage", {
@@ -85,7 +89,10 @@ export class MediaManager {
 
 	/** Stores the user's file behind an editing copy; without room for it a reopened project exports from the copy. */
 	async keepEditingOriginal({ projectId, of, file }: { projectId: string; of: MediaAsset; file: File }): Promise<void> {
-		await this.storeEditingOriginal({ projectId, original: this.rememberEditingOriginal({ of, file }) });
+		const visible = this.editor.project.getActiveOrNull()?.metadata.id === projectId;
+		const original = this.makeEditingOriginal(of, file, visible);
+		if (visible) this.originals.set(of.id, original);
+		await this.storeEditingOriginal({ projectId, original });
 	}
 
 	/**
@@ -93,12 +100,18 @@ export class MediaManager {
 	 * (586 MB: seconds; a day's footage: minutes), when an export started meanwhile rendered the copy (pro-heavy, 09.11).
 	 */
 	rememberEditingOriginal({ of, file }: { of: MediaAsset; file: File }): MediaAsset {
-		const original: MediaAsset = {
+		const original = this.makeEditingOriginal(of, file);
+		this.originals.set(of.id, original);
+		return original;
+	}
+
+	private makeEditingOriginal(of: MediaAsset, file: File, visible = true): MediaAsset {
+		return {
 			id: generateUUID(),
 			name: file.name,
 			type: of.type,
 			file,
-			url: URL.createObjectURL(file),
+			url: visible ? URL.createObjectURL(file) : undefined,
 			width: of.width,
 			height: of.height,
 			duration: of.duration,
@@ -107,17 +120,21 @@ export class MediaManager {
 			editingOriginalOf: of.id,
 			...(of.probe ? { probe: of.probe } : {}),
 		};
-		this.originals.set(of.id, original);
-		return original;
 	}
 
 	/** Not stored (no room): this session still renders the user's file, a reopened project the copy. */
 	async storeEditingOriginal({ projectId, original }: { projectId: string; original: MediaAsset }): Promise<void> {
 		try {
-			await storageService.saveMediaAsset({ projectId, mediaAsset: original });
+			await this.saveEditingOriginal(projectId, original);
 		} catch (error) {
 			console.warn("The original behind an editing copy wasn't stored (after a reopen the export renders the copy):", error);
 		}
+	}
+
+	private async saveEditingOriginal(projectId: string, original: MediaAsset): Promise<void> {
+		const stored = await storageService.saveMediaAsset({ projectId, mediaAsset: original });
+		if (stored.source) original.source = stored.source;
+		if (stored.inPlace) original.inPlace = true;
 	}
 
 	/** An import undone: the user's file behind its copy leaves storage with it. */
@@ -274,7 +291,7 @@ export class MediaManager {
 		const original = this.rememberEditingOriginal({ of: swapped, file: userFile });
 		if (asset.probe) original.probe = asset.probe;
 		const write = (async () => {
-			await storageService.saveMediaAsset({ projectId, mediaAsset: original });
+			await this.saveEditingOriginal(projectId, original);
 			try {
 				await storageService.saveMediaAsset({ projectId, mediaAsset: swapped });
 			} catch (error) {
@@ -298,7 +315,10 @@ export class MediaManager {
 		mutable.source = undefined;
 		mutable.inPlace = undefined;
 		mutable.file = copy;
+		// the url of the user's file goes with it: nobody reads it any more (the original has its own)
+		const oldUrl = mutable.url;
 		mutable.url = url;
+		if (oldUrl && oldUrl !== url && oldUrl.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
 		videoCache.clearVideo({ mediaId: asset.id });
 		this.assets = [...this.assets];
 		this.notify();

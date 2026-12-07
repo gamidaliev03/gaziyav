@@ -40,6 +40,8 @@ export interface RunCtl {
 	onJob?(job: NodeJob): void;
 	/** The project the run started in: results are imported there, never into another open one. */
 	projectId: string;
+	/** Recheck before another paid call after asynchronous preparation. */
+	stillCurrent?(): boolean;
 	/** The node's sig at the start: the output must carry it. */
 	sig: string;
 	/** A new take: the service must not hand back the previous result (cloud again: true, lipsync fresh: true). */
@@ -78,6 +80,7 @@ export interface NodeRun {
 
 export interface ChainPlan extends PlanStepsOf {
 	boardId: string;
+	projectId?: string;
 	target: string;
 	scope: RunScope;
 }
@@ -128,6 +131,12 @@ export const BLOCK_TEXT: Record<PlanBlock["reason"], string> = {
 	pick: "Pick a source first",
 	input: "Connect the inputs first",
 };
+
+export function onCancel(signal: AbortSignal, cancel: () => void): () => void {
+	if (signal.aborted) cancel();
+	else signal.addEventListener("abort", cancel, { once: true });
+	return () => signal.removeEventListener("abort", cancel);
+}
 
 /** Sums the runners' prices of a plan. Inputs not made yet are empty: the runner prices by estimate. */
 export async function priceChain(table: RunnerTable, plan: ChainPlan, board: Board): Promise<ChainPrice> {

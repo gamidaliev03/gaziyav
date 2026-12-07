@@ -3,8 +3,7 @@
 // AI image / AI video (Media → Generate): pictures and clips from WaveSpeed's models (and kie.ai's, the cheap
 // alternative) on the user's own keys, the price on the button before anything runs. Finished results stay on their
 // cards until taken: into Media, or dragged onto the timeline like files.
-import { useOwnUnfit } from "@/owngpu/components/unfit";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
@@ -15,9 +14,10 @@ import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { Alert02Icon, Cancel01Icon, Settings01Icon } from "@hugeicons/core-free-icons";
+import { Settings01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointModels, pointReference, resultToMedia, resultToTimeline, usePoint } from "../client";
+import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointModels, pointReference, quotePoint, resultToMedia, resultToTimeline, usePoint } from "../client";
+import { approveSpend } from "../spend";
 import { useT } from "@/i18n";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
@@ -26,13 +26,10 @@ import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
 import { ActiveJobLine } from "./active-job";
 import { useSchemaRun } from "./schema-form";
+import { ModelPicker, type ModelOption } from "./model-picker";
 import { VideoComposer } from "./video-composer";
-import { MachineLine } from "@/owngpu/components/machine-line";
-import { OwnRowNote } from "./own-row-note";
 import { chooseHere } from "@/settings/project-defaults";
-import { ServiceSwitch, useJobService } from "@/settings/service-switch";
-import { StartRingCard } from "@/owngpu/components/start-ring";
-import { QueueAction, QueueLine, useQueueable } from "@/owngpu/components/own-queue";
+import { GenerationActions, revealGeneration } from "./generation-actions";
 
 /** A refusal for an empty balance (WaveSpeed, kie.ai, a service): the card offers the same words free. */
 const EMPTY_BALANCE = /balance|баланс|exhausted|top (it )?up|пополн|no money|нет денег/i;
@@ -51,13 +48,14 @@ const bolt = (n: number | null | undefined) => (n == null ? "" : usd(n));
  * mode there and `title` names the place; without a fal key it says where the key goes. */
 export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string } = {}) {
 	const { status, jobs: allJobs, refresh, start, poll } = usePoint();
+	const t = useT();
 	// Each project sees only the generations made in it (the owner, 16.11: no list of other projects' results).
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
 	const jobs = useMemo(() => allJobs.filter((j) => j.projectId === projectId), [allJobs, projectId]);
 	// Settings is a dialog over this panel: a key saved there fires no window focus, the panel follows the key itself.
 	const keySet = useAnyKey();
 	const keys = useKeys();
-	const keysSig = keys ? `${+!!keys.wavespeed}${+keys.kie}` : "";
+	const keysSig = keys ? [keys.backend, keys.wavespeed, keys.kie].join(":") : "";
 	// read the keys each time the panel opens: a key saved outside Settings (the connector, another window) changes the tabs
 	useEffect(() => {
 		void useFal.getState().refresh();
@@ -101,16 +99,23 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 		return (
 			<PanelView title={title}>
 				<div className="flex flex-col items-center gap-3 px-4 pt-6 pb-4 text-center" data-ai-nokey>
-					<p className="text-sm font-semibold">Pictures and clips from text</p>
+					<p className="text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
 					<Button onClick={openFalSettings} data-ai-open-settings>
 						<HugeiconsIcon icon={Settings01Icon} className="mr-1.5 size-3.5" />
-						Add a key
+						{t("Add a key")}
 					</Button>
 				</div>
+				<Results jobs={jobs} kind={kind ?? "image"} />
 			</PanelView>
 		);
 	}
 
+	const startAndReveal: typeof start = async (input, options) => {
+		const result = await start(input, options);
+		if (result.same?.state === "succeeded") toast.info(t("Showing the existing result"));
+		revealGeneration(result.id);
+		return result;
+	};
 	return (
 		<PanelView
 			title={title}
@@ -121,9 +126,9 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 		>
 			{/* Video: the results live inside the form's scroller (one scroller under the pinned Generate bar). */}
 			{kind === "video" ? (
-				<VideoComposer onStart={start} results={<Results jobs={jobs} kind="video" />} />
+				<VideoComposer onStart={startAndReveal} results={<Results jobs={jobs} kind="video" />} />
 			) : (
-				<ToolLayout form={<Composer onStart={start} kind={kind} />} results={<Results jobs={jobs} kind={kind ?? "image"} scrollToNew />} />
+				<Composer onStart={startAndReveal} kind={kind} results={<Results jobs={jobs} kind={kind ?? "image"} scrollToNew />} />
 			)}
 		</PanelView>
 	);
@@ -152,20 +157,19 @@ function MediaPick({ type, value, onChange, placeholder, exclude = [], field }: 
 	);
 }
 
-function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoint.getState>["start"]; kind?: Kind }) {
-	const unfit = useOwnUnfit();
+function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeof usePoint.getState>["start"]; kind?: Kind; results: ReactNode }) {
 	const t = useT();
 	// A request started on the home page (AI tiles) opens here in its mode, already typed.
 	const [draft] = useState(() => usePoint.getState().draft);
 	const [kindPick, setKind] = useDraft<Kind>("point.kind", draft?.kind ?? "video");
 	const kind: Kind = fixed ?? kindPick;
-	const [models, setModels] = useState<PointModel[]>([]);
-	const [modelId, setModelId] = useDraft(`point.${kind}.model`, "");
+	const [loaded, setModels] = useState<{ kind: Kind; backend: "modal" | "wavespeed"; rows: PointModel[] } | null>(null);
 	const keys = useKeys();
-	const keysSig = keys ? `${+!!keys.wavespeed}${+keys.kie}` : "";
-	// one service per job (Settings → Services, or this project's pick): the list is that service's alone
+	const connected = usePoint((state) => state.status?.backend);
+	const backend = connected ?? keys?.backend ?? "modal";
+	const [modelId, setModelId] = useDraft(backend === "modal" ? `point.${kind}.model` : `point.${kind}.wavespeed-model`, "");
+	const models = loaded?.backend === backend && loaded.kind === kind ? loaded.rows : [];
 	const job = kind === "video" ? "video" : "image";
-	const { service } = useJobService(job);
 	const [prompt, setPrompt] = useDraft(`point.${kind}.prompt`, "");
 	const [aspect, setAspect] = useDraft(`point.${kind}.aspect`, "");
 	const [duration, setDuration] = useDraft(`point.${kind}.duration`, 0);
@@ -195,24 +199,19 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 
 	useEffect(() => {
 		let off = false;
-		setModels([]);
-		pointModels(kind)
+		pointModels(kind, undefined, backend)
 			.then((list) => {
 				if (off) return;
-				setModels(list);
+				setModels({ backend, kind, rows: list });
 			})
 			.catch((e) => toast.error((e as Error).message));
 		return () => {
 			off = true;
 		};
-	}, [kind, keysSig, service]);
+	}, [kind, backend]);
 
 	const shown = models;
-	useEffect(() => {
-		setModelId((cur) => (shown.some((m) => m.id === cur) ? cur : (shown.find((m) => m.default) ?? shown[0])?.id ?? ""));
-	}, [shown]);
-
-	const model = useMemo(() => shown.find((m) => m.id === modelId), [shown, modelId]);
+	const model = shown.find((m) => m.id === modelId) ?? shown.find((m) => m.default) ?? shown[0];
 	const aspects = model?.limits?.supported_aspect_ratios ?? [];
 	const durations = model?.limits?.supported_durations_seconds ?? [];
 	const qualities = model?.limits?.supported_qualities ?? [];
@@ -233,8 +232,9 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 	const refs = kind === "video" ? (startFrame ? [startFrame] : []) : kind === "image" ? pictures : [];
 	const input: PointInput = {
 		kind,
+		backend,
 		prompt: prompt.trim(),
-		model: modelId,
+		model: model?.id ?? "",
 		...(aspect ? { aspect_ratio: aspect } : {}),
 		...(kind === "video" && duration ? { duration_seconds: duration } : {}),
 		...(kind === "video" && quality ? { quality } : {}),
@@ -277,7 +277,10 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 		// A double click is the same request twice within a second: dropped. New words or settings pressed right after a run
 		// are a new request and go (ai-matrix on v63k: a new prompt pressed 0.7 s after the last run did nothing at all).
 		const sig = JSON.stringify([input, pictures, startFrame]);
-		if (running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		if (backend === "wavespeed" || running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		const { project, scenes } = EditorCore.getInstance();
+		const projectId = project.getActiveOrNull()?.metadata.id;
+		const sceneId = scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
 		lastStart.current = Date.now();
 		lastSig.current = sig;
@@ -290,7 +293,8 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 				request.image_asset_ids = await upload(pictures, "image");
 			}
 			// Everything stays as it is: the same settings can be generated again or changed a little.
-			await onStart(request);
+			if (project.getActiveOrNull()?.metadata.id !== projectId || scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+			await onStart(request, { projectId, sceneId });
 		} catch (e) {
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: "Settings", onClick: openFalSettings } });
@@ -303,9 +307,18 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 
 	const placeholder = KINDS.find((k) => k.id === kind)?.placeholder;
 	// A WaveSpeed model draws its own inputs and settings from its schema (null for a kie.ai model: the fixed form below).
-	// (a press of «Queue» puts the request in the own card's batch instead of starting it, §14.4)
-	const queueable = useQueueable(onStart);
-	const run = useSchemaRun(model?.fields?.length ? model : undefined, { kind, prompt, setPrompt, placeholder: placeholder ?? "", portrait, onStart: queueable.onStart });
+	const run = useSchemaRun(model?.fields?.length ? model : undefined, { kind, prompt, setPrompt, placeholder: placeholder ?? "", portrait, onStart });
+	const reset = () => {
+		setPrompt("");
+		setStartFrame("");
+		setPictures([]);
+		const shape = portrait ? "9:16" : "16:9";
+		setAspect(aspects.includes(shape) ? shape : (aspects[0] ?? ""));
+		setDuration(durations.includes(5) ? 5 : (durations[0] ?? 0));
+		setQuality(qualities[0] ?? "");
+		setPrice(null);
+		run?.reset();
+	};
 	// a model picked here is the open project's pick of the job (Settings' outside a project): the next form starts on it
 	const pickModel = (id: string) => {
 		setModelId(id);
@@ -313,7 +326,9 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 	};
 
 	return (
-		<div className="flex flex-col gap-2 px-2 pb-2.5">
+		<ToolLayout
+			form={
+			<div className="flex shrink-0 grow flex-col gap-2 p-3" data-point-form>
 			{!fixed && <div className="bg-accent/60 grid grid-cols-2 gap-1 rounded-lg p-1">
 				{KINDS.map((k) => (
 					<button
@@ -322,7 +337,7 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 						onClick={() => setKind(k.id)}
 						className={cn("rounded-md py-1.5 text-xs font-medium", kind === k.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
 					>
-						{k.label}
+						{t(k.label)}
 					</button>
 				))}
 			</div>}
@@ -332,7 +347,6 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
 				<div className="flex h-6 items-center gap-1">
 					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
-					<ServiceSwitch job={job} className="h-6" />
 					<button
 					type="button"
 					onClick={openFalSettings}
@@ -344,37 +358,15 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 					<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
 				</button>
 				</div>
-				<Select value={modelId} onValueChange={pickModel}>
-				<SelectTrigger className="h-8 w-full min-w-0 text-xs" data-point-field="model" data-point-models={shown.length}>
-					<SelectValue placeholder={models.length ? "Model" : "Loading models…"} />
-				</SelectTrigger>
-				<SelectContent>
-					{/* one service's list, cheapest first (the server's order); the service is the word beside it */}
-					{shown.map((m) => (
-						<SelectItem key={m.id} value={m.id} disabled={!!unfit(m.id)} title={unfit(m.id) ?? undefined} className="text-xs" data-point-model={m.id} data-model-row={m.api ?? "wavespeed"} data-model-usd={m.usd ?? ""}>
-							{m.title} <span className="text-muted-foreground ml-1">{[m.maker, fromPrice(m) && m.api !== "own" ? `${m.kind === "video" ? t("{price}/s", { price: bolt(fromPrice(m)) }) : bolt(fromPrice(m))}` : ""].filter(Boolean).join(" · ")}</span>
-							{m.api === "own" && (unfit(m.id) ? <span className="text-muted-foreground block text-[11px]">{unfit(m.id)}</span> : <OwnRowNote model={m} />)}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+				<ModelPicker kind="image" value={model?.id} onChange={pickModel} models={shown.map((row): ModelOption => ({
+					id: row.id, title: row.title, note: row.note, provider: row.api ?? "modal", usd: row.usd,
+					detail: [row.maker, fromPrice(row) ? bolt(fromPrice(row)) : ""].filter(Boolean).join(" · "),
+					recommended: row.default,
+				}))} />
 			</div>
 			{run && (
 				<>
 					{run.body}
-					{run.problem && prompt.trim() && (
-						<p className="text-[11px] text-amber-500" data-video-problem>
-							{run.problem}
-						</p>
-					)}
-					{/* the batch (own card, §14.4): «Queue» beside Generate keeps the request without starting the card */}
-					<div className="flex items-center gap-1">
-					<Button className="flex-1" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
-						{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
-						{run.label}
-					</Button>
-					<QueueAction own={model?.api === "own"} disabled={run.busy || !run.ready} onQueue={() => queueable.queue(run.generate)} />
-					</div>
 				</>
 			)}
 			{!run && (
@@ -395,9 +387,9 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 					))}
 				</div>
 			)}
-			<div className="relative">
-				<Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={placeholder} className="min-h-24 resize-none pb-5 text-sm" maxLength={maxChars} data-point-field="prompt" />
-				{prompt.length > maxChars * 0.8 && <span className="text-muted-foreground pointer-events-none absolute right-2 bottom-1 text-[10px]">{`${prompt.length} / ${maxChars}`}</span>}
+			<div className="flex flex-col gap-1">
+				<Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={placeholder} className="field-sizing-content min-h-24 max-h-56 resize-none text-sm" maxLength={maxChars} data-point-field="prompt" />
+				<span className="text-muted-foreground h-4 self-end text-[11px] tabular-nums">{prompt.length > maxChars * 0.8 ? `${prompt.length} / ${maxChars}` : ""}</span>
 			</div>
 			{(aspects.length > 1 || (kind === "video" && durations.length > 1) || (kind === "video" && qualities.length > 1)) && (
 				<div className="flex gap-1.5">
@@ -406,18 +398,31 @@ function Composer({ onStart, kind: fixed }: { onStart: ReturnType<typeof usePoin
 					{kind === "video" && qualities.length > 1 && <Options field="quality" value={quality} options={qualities} onChange={setQuality} />}
 				</div>
 			)}
-			<Button disabled={busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
-				{busy ? <Spinner className="mr-2 size-3.5" /> : null}
-				{/* kie.ai's list price (it quotes nothing beforehand): «from»; the card shows what it charged */}
-				{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · from {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}
-			</Button>
 			</>
 			)}
-			{/* the own card's machine line, under a form whose picked model runs there */}
-			{model?.api === "own" && <MachineLine />}
-			<QueueLine onStart={onStart} />
-			<ActiveJobLine kind={kind} />
-		</div>
+			</div>
+			}
+			results={results}
+			foot={
+				<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-point-footer>
+					{run?.problem && prompt.trim() && <p className="text-caution text-[11px] leading-4" data-video-problem>{run.problem}</p>}
+					<GenerationActions onReset={reset} busy={busy || !!run?.busy}>
+					{run ? (
+						<Button className="h-9 w-full" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+							{run.busy && <Spinner className="mr-2 size-3.5" />}
+							{run.label}
+						</Button>
+					) : (
+						<Button className="h-9 w-full" disabled={backend === "wavespeed" || busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
+							{busy && <Spinner className="mr-2 size-3.5" />}
+							{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · from {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}
+						</Button>
+					)}
+					</GenerationActions>
+					<ActiveJobLine kind={kind} />
+				</div>
+			}
+		/>
 	);
 }
 
@@ -462,18 +467,18 @@ function ResultCard({ job }: { job: PointJob }) {
 	const t = useT();
 	const forget = usePoint((s) => s.forget);
 	const active = job.state === "queued" || job.state === "running";
-	// Stop frees the queue: the card goes and the form keeps every setting, so the same Generate runs it again. A provider
-	// that may still bill a started job (kie.ai) keeps the card with that one line.
 	const stop = () =>
 		void usePoint
 			.getState()
 			.cancel(job.id)
 			.then(() => {
 				const now = usePoint.getState().jobs.find((j) => j.id === job.id);
-				if (!now?.error || now.error === "Cancelled") forget(job.id);
+				if (now?.state === "failed" && now.error === "Cancelled") forget(job.id);
 			})
 			.catch((e) => toast.error((e as Error).message));
 	const [adding, setAdding] = useState(false);
+	const [submitting, setSubmitting] = useState(false);
+	const action = useRef(false);
 	const ready = job.state === "succeeded" && job.files.length > 0;
 	// The model's title on the card, its id in the tooltip.
 	const modelId = jobModelId(job);
@@ -481,6 +486,29 @@ function ResultCard({ job }: { job: PointJob }) {
 	const src = ready ? `/api/cloud/file/${job.id}/0` : null;
 	const fileName = job.files[0]?.name ?? `${job.prompt.slice(0, 40) || title}`;
 	const name = job.input?.name?.trim() || job.prompt.trim() || title;
+	const runAction = async (run: () => Promise<PointJob | undefined>) => {
+		if (action.current) return;
+		action.current = true;
+		setSubmitting(true);
+		try {
+			const next = await run();
+			if (next) revealGeneration(next.id);
+		} catch (error) {
+			toast.error((error as Error).message);
+		} finally {
+			action.current = false;
+			setSubmitting(false);
+		}
+	};
+	const another = () => void runAction(async () => {
+		if (!job.input) return;
+		const backend = job.backend ?? job.input.backend ?? "modal";
+		const input = { ...job.input, backend };
+		const { cost } = await quotePoint(input);
+		const consent = await approveSpend(title, cost, job.prompt, backend);
+		if (consent?.usd == null) return;
+		return usePoint.getState().start(input, { again: true, allowed: consent.usd, projectId: job.projectId, sceneId: job.sceneId, replaces: job.replaces });
+	});
 	const add = async (where: "timeline" | "media") => {
 		setAdding(true);
 		try {
@@ -514,7 +542,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			progress={job.progress}
 			stage={job.stage ? t(job.stage) : undefined}
 			error={error}
-			busy={adding}
+			busy={adding || submitting}
 			extra={
 				<>
 					{/* made another way than asked (kie.ai instead of an empty WaveSpeed): its one line */}
@@ -523,15 +551,16 @@ function ResultCard({ job }: { job: PointJob }) {
 							{t(job.note)}
 						</p>
 					)}
-					{/* the own card's start while the job is not running yet: the ring with one growing percent and a calm line (§11) */}
-					{typeof job.startPct === "number" && job.state === "queued" && <StartRingCard pct={job.startPct} line={job.stage} kind={job.kind} />}
 				</>
 			}
 			failedAction={
-				// An empty balance: the same words free — Media's web pictures and stock clips, one press
 				EMPTY_BALANCE.test(job.error ?? "") && job.prompt?.trim() ? (
 					<Button size="sm" variant="outline" className="h-7 min-w-0 px-2.5 text-xs" title={t("Find it free on the web")} onClick={() => useAssetsPanelStore.getState().searchMedia(job.prompt)} data-point-free>
 						<span className="truncate">{t("Find it free on the web")}</span>
+					</Button>
+				) : job.input ? (
+					<Button size="sm" variant="outline" disabled={submitting} onClick={() => void runAction(() => usePoint.getState().retry(job.id))} data-point-retry>
+						{t("Retry")}
 					</Button>
 				) : null
 			}
@@ -539,14 +568,16 @@ function ResultCard({ job }: { job: PointJob }) {
 			addLabel={job.replaces ? "Replace the picture" : "Add to timeline"}
 			addTitle={job.replaces ? "Put it in the picture's place" : undefined}
 			onReveal={() => void add("media")}
+			revealLabel="Show existing result in Media"
 			hand={ready && job.kind !== "audio" ? () => resultToMedia(job) : undefined}
-			onAnother={job.input ? () => void usePoint.getState().start(job.input as PointInput).catch((e) => toast.error((e as Error).message)) : undefined}
+			onAnother={ready && job.input && !submitting ? another : undefined}
+			anotherLabel="New variant"
 			download={src ? { url: src, name: fileName } : undefined}
 			onRemove={() => {
-				// A running job is stopped too (nothing more is billed), then removed.
 				if (active) stop();
-				forget(job.id);
+				else forget(job.id);
 			}}
+			removeLabel="Hide result"
 			onStop={stop}
 			dragData={ready ? { id: job.id, type: "source-file", name: job.prompt.slice(0, 40) || title, mediaType: job.kind, dur: job.kind === "image" ? 0 : (job.duration ?? 5), take: () => resultToMedia(job) } : undefined}
 			attrs={{ "data-point-result": job.id, "data-point-state": job.state, title: undefined }}

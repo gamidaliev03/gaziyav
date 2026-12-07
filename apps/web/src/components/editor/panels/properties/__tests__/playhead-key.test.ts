@@ -1,6 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { playheadKey } from "@/components/editor/panels/properties/hooks/use-element-playhead";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { MediaTime } from "@/wasm";
+
+let playheadKey: typeof import("@/components/editor/panels/properties/hooks/use-element-playhead").playheadKey;
+beforeAll(async () => {
+	await installOpenCutWasm();
+	({ playheadKey } = await import("@/components/editor/panels/properties/hooks/use-element-playhead"));
+});
 
 const t = (n: number) => n as MediaTime;
 const clip = { startTime: t(1000), duration: t(500) };

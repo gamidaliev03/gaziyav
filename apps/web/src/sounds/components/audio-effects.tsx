@@ -31,6 +31,7 @@ import {
 	MAX_EQ_BANDS,
 	readEqBands,
 	readFxSettings,
+	fxHasBody,
 } from "@/sounds/mix/fx";
 import type { TimelineElement } from "@/timeline";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
@@ -144,7 +145,7 @@ function FxSection({
 	const ownKeys = Object.keys(params).filter((k) => k.startsWith(`fx.${def.id}.`) && params[k] !== null);
 	const reset = () => write(Object.fromEntries(ownKeys.map((k) => [k, null])));
 	const remove = () => write({ [def.param]: false, ...Object.fromEntries(ownKeys.map((k) => [k, null])) });
-	const hasBody = def.params.length > 0 || def.id === "voice";
+	const hasBody = fxHasBody(def);
 	return (
 		<InspectorGroup
 			id={`audio.fx.${def.id}`}
@@ -254,7 +255,7 @@ function FxBody({
 	);
 }
 
-function FxCard({
+export function FxCard({
 	def,
 	params,
 	write,
@@ -284,7 +285,7 @@ function FxCard({
 		const preset = def.presets?.find((p) => p.id === id);
 		if (preset) write({ [def.param]: true, ...Object.fromEntries(Object.entries(preset.values).map(([k, v]) => [fxKey(def.id, k), v])) });
 	};
-	const hasBody = def.params.length > 0 || def.id === "voice";
+	const hasBody = fxHasBody(def);
 	return (
 		<div className={cn("rounded-md border border-foreground/[.08]", enabled ? "bg-accent/40" : "bg-transparent")} data-audio-fx={def.id} data-audio-fx-on={enabled ? "on" : "off"}>
 			<div className="flex h-8 items-center gap-2 px-2.5">
@@ -297,14 +298,20 @@ function FxCard({
 					}}
 					data-audio-fx-switch=""
 				/>
-				<button
-					type="button"
-					className={cn("min-w-0 flex-1 truncate text-left text-xs font-medium", !enabled && "text-muted-foreground")}
-					onClick={() => hasBody && setOpen(!open)}
-					aria-expanded={hasBody ? open : undefined}
-				>
-					{t(def.label)}
-				</button>
+				{hasBody ? (
+					<button
+						type="button"
+						className={cn("min-w-0 flex-1 truncate text-left text-xs font-medium", !enabled && "text-muted-foreground")}
+						onClick={() => setOpen(!open)}
+						aria-expanded={open}
+					>
+						{t(def.label)}
+					</button>
+				) : (
+					// Nothing of its own to open (the voice isolation has no settings): a word, not a control that
+					// answers nothing when it is pressed.
+					<span className={cn("min-w-0 flex-1 truncate text-left text-xs font-medium", !enabled && "text-muted-foreground")}>{t(def.label)}</span>
+				)}
 				{presets.length > 0 && (
 					<Select value="" onValueChange={applyPreset}>
 						<SelectTrigger aria-label={t("Preset")} title={t("Preset")} className="h-6 w-auto gap-1 border-none bg-transparent px-1.5 text-[11px] @max-[17.5rem]/insp:[&>span:first-child]:hidden" data-audio-fx-presets="">

@@ -87,6 +87,8 @@ export interface NodeOutput {
 	seconds?: number;
 	costUsd?: number;
 	model?: string;
+	/** The timeline clip a Lipsync or Dub result was made from. */
+	sourceClip?: Extract<SourceRef, { from: "clip" }>;
 	madeAt: number;
 	/** nodeSig() of the node when this was made: differs from the current one → stale. */
 	sig: string;
@@ -97,8 +99,11 @@ export interface NodeJob {
 	api: "studio" | "cloud" | "voice";
 	id?: string;
 	startedAt: number;
+	modelId?: string;
+	nextLipsyncModelId?: string;
 	/** The sig the result will carry. */
 	sig: string;
+	sourceClip?: Extract<SourceRef, { from: "clip" }>;
 }
 
 export interface BoardNode {
@@ -407,6 +412,26 @@ export function freshness(board: Board, nodeId: string): Freshness {
 	return of(nodeId, new Set());
 }
 
+export function videoSourceOfNode(board: Board, nodeId: string): Extract<SourceRef, { from: "clip" }> | undefined {
+	const node = nodeById(board, nodeId);
+	const port = node?.kind === "lipsync" ? "face" : node?.kind === "dub" ? "video" : undefined;
+	if (!port) return undefined;
+	const wire = edgesInto(board, nodeId).find((edge) => edge.to.port === port);
+	const source = wire && nodeById(board, wire.from.node)?.source;
+	return source?.from === "clip" && source.type === "video" ? source : undefined;
+}
+
+/** Only the current take may replace the video clip that fed a Lipsync or Dub node. */
+export function replacementSource(board: Board | undefined, nodeId: string, output: NodeOutput | undefined): Extract<SourceRef, { from: "clip" }> | undefined {
+	if (!board || !output?.mediaId) return undefined;
+	const node = nodeById(board, nodeId);
+	if (!node?.output || outputKey(node.output) !== outputKey(output) || freshness(board, nodeId) !== "fresh") return undefined;
+	const source = videoSourceOfNode(board, nodeId);
+	const original = output.sourceClip;
+	if (!source || (original && stableJson(source) !== stableJson(original))) return undefined;
+	return source;
+}
+
 /** Media-node modes whose value is picked, not made: without a pick nothing can make it. */
 export function isPicked(node: BoardNode): boolean {
 	const m = modeOf(node);
@@ -637,6 +662,35 @@ export function emptyDoc(hint?: StarterHint): BoardsDoc {
 
 // ─── loading a saved document ─────────────────────────────────────────────────────────────────────────────────────
 
+const LEGACY_NODE_MODELS: Partial<Record<NodeKind, Readonly<Record<string, string>>>> = {
+	picture: {
+		"own/qwen-image-21": "modal/qwen-image-2.1",
+		"own/h3-image": "modal/h3-image",
+		"own/h3-image-quick": "modal/h3-image-quick",
+	},
+	video: {
+		"own/minimax-h3-t2v": "modal/h3-video/text",
+		"own/minimax-h3-t2v-quick": "modal/h3-video-quick/text",
+	},
+	voice: {
+		"own/qwen3-tts": "modal/qwen3-tts",
+		"wavespeed-ai/qwen3-tts/text-to-speech": "modal/qwen3-tts",
+	},
+	lipsync: { "own/latentsync16": "modal/latentsync-1.6" },
+	dub: { "own/latentsync16": "modal/latentsync-1.6" },
+};
+
+/** Legacy provider choices are discarded; only exact model equivalents migrate. Unknown models stay visible and are refused. */
+export function migrateNodeParams(kind: NodeKind, saved: Record<string, unknown>): Record<string, unknown> {
+	const params = { ...saved };
+	delete params.service;
+	if (typeof params.model === "string") {
+		const model = LEGACY_NODE_MODELS[kind]?.[params.model];
+		if (model) params.model = model;
+	}
+	return params;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
@@ -688,12 +742,15 @@ export function readOutput(v: unknown): NodeOutput | undefined {
 	if (cost !== undefined) out.costUsd = cost;
 	const model = optStr(v.model);
 	if (model !== undefined) out.model = model;
+	const sourceClip = readSource(v.sourceClip);
+	if (sourceClip?.from === "clip" && sourceClip.type === "video") out.sourceClip = sourceClip;
 	return out;
 }
 
 function readJob(v: unknown): NodeJob | undefined {
 	if (!isObj(v) || (v.api !== "studio" && v.api !== "cloud" && v.api !== "voice")) return undefined;
-	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "" };
+	const sourceClip = readSource(v.sourceClip);
+	return { api: v.api, ...(isStr(v.id) && { id: v.id }), startedAt: num(v.startedAt, 0), sig: optStr(v.sig) ?? "", ...(isStr(v.modelId) && { modelId: v.modelId }), ...(isStr(v.nextLipsyncModelId) && { nextLipsyncModelId: v.nextLipsyncModelId }), ...(sourceClip?.from === "clip" && sourceClip.type === "video" && { sourceClip }) };
 }
 
 /** Plain JSON only (drops functions, Files, Blobs, cycles), at most 64 KB a node. */
@@ -712,7 +769,7 @@ function readParams(v: unknown): Record<string, unknown> {
 function readNode(v: unknown): BoardNode | undefined {
 	if (!isObj(v) || !isStr(v.id) || !NODE_KINDS.includes(v.kind as NodeKind)) return undefined;
 	const kind = v.kind as NodeKind;
-	const node: BoardNode = { id: v.id, kind, x: num(v.x, 0), y: num(v.y, 0), params: readParams(v.params) };
+	const node: BoardNode = { id: v.id, kind, x: num(v.x, 0), y: num(v.y, 0), params: migrateNodeParams(kind, readParams(v.params)) };
 	const modes = MODES[kind];
 	if (modes.length) node.mode = modes.includes(v.mode as NodeMode) ? (v.mode as NodeMode) : modes[0];
 	const w = optNum(v.w);
@@ -779,6 +836,34 @@ export function validateBoards(v: unknown): BoardsDoc | undefined {
 	if (!list.length) return undefined;
 	const shown = isStr(v.shown) && ids.has(v.shown) ? v.shown : list[0].id;
 	return { v: 1, shown, list };
+}
+
+type MediaIdentity = { id: string; name: string };
+
+export function replaceBoardMedia(board: Board, from: MediaIdentity, to: MediaIdentity): Board {
+	const clip = (source?: Extract<SourceRef, { from: "clip" }>) =>
+		source?.mediaId === from.id
+			? { ...source, mediaId: to.id, name: source.name === from.name ? to.name : source.name }
+			: source;
+	const output = (value: NodeOutput): NodeOutput =>
+		value.mediaId === from.id
+			? { ...value, mediaId: to.id, name: value.name === from.name ? to.name : value.name }
+			: value;
+	const nodes = board.nodes.map((node) => {
+		const source = node.source?.from === "media" && node.source.id === from.id
+			? { ...node.source, id: to.id }
+			: node.source?.from === "clip" ? clip(node.source) : node.source;
+		const result = node.output && output(node.output);
+		const takes = node.takes?.map(output);
+		if (source === node.source && result === node.output && takes?.every((take, i) => take === node.takes?.[i]) !== false) return node;
+		return { ...node, source, output: result, takes };
+	});
+	return nodes.every((node, i) => node === board.nodes[i]) ? board : settle({ ...board, nodes });
+}
+
+export function replaceBoardsMedia(doc: BoardsDoc, from: MediaIdentity, to: MediaIdentity): BoardsDoc {
+	const list = doc.list.map((board) => replaceBoardMedia(board, from, to));
+	return list.every((board, i) => board === doc.list[i]) ? doc : { ...doc, list };
 }
 
 /** Outputs whose Media asset is gone (removed from Media) are emptied; takes too. Returns the same board when nothing changed. */

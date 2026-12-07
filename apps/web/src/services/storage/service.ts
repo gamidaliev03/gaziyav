@@ -500,6 +500,8 @@ class StorageService {
 			neural: mediaAsset.neural,
 			motionProxy: mediaAsset.motionProxy,
 			editingOriginalOf: mediaAsset.editingOriginalOf,
+			// what the file really is (codec, colour, timecode, tracks): without it the project opens without it
+			probe: mediaAsset.probe,
 			...(where ? { source: where.source } : {}),
 			...(where?.inPlace ? { inPlace: true } : {}),
 		};
@@ -573,6 +575,15 @@ class StorageService {
 		this.copyToDisk(projectId);
 	}
 
+	/** Media → Replace file: keep an old source available to rendered effects without showing a second tile. */
+	async setMediaEphemeral({ projectId, id, ephemeral }: { projectId: string; id: string; ephemeral?: boolean }): Promise<void> {
+		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+		const current = await mediaMetadataAdapter.get(id);
+		if (!current || current.ephemeral === ephemeral) return;
+		await mediaMetadataAdapter.set({ key: id, value: { ...current, ephemeral } });
+		this.copyToDisk(projectId);
+	}
+
 	/** Rewrites the AI-effect info of a stored asset; its file stays as it is. */
 	async updateMediaNeuralInfo({
 		projectId,
@@ -634,6 +645,7 @@ class StorageService {
 			neural: metadata.neural,
 			motionProxy: metadata.motionProxy,
 			editingOriginalOf: metadata.editingOriginalOf,
+			...(metadata.probe ? { probe: metadata.probe } : {}),
 			...(metadata.source ? { source: metadata.source } : {}),
 			...(metadata.inPlace ? { inPlace: true } : {}),
 		};

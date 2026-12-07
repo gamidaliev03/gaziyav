@@ -33,6 +33,7 @@ const tracks = (): SceneTracks =>
 
 function setup() {
 	const committed: unknown[] = [];
+	const discarded: unknown[] = [];
 	const config = {
 		zoomLevel: 1, // 50 px a second: 2 px a frame at 25 fps
 		snappingEnabled: false,
@@ -43,7 +44,9 @@ function setup() {
 		getScrollLeft: () => 0,
 		getRippleTrackId: () => null,
 		selectedElements: [],
-		discardPreview: () => {},
+		discardPreview: () => {
+			discarded.push(1);
+		},
 		previewElements: () => {},
 		commitElements: (updates: unknown[]) => committed.push(updates),
 	};
@@ -53,7 +56,7 @@ function setup() {
 		const element = t.main.elements.find((e) => e.id === id) as never;
 		controller.onResizeStart({ event: { clientX, metaKey: false, shiftKey: false, stopPropagation() {}, preventDefault() {} } as never, element, track: t.main, side });
 	};
-	return { controller, committed, press };
+	return { controller, committed, discarded, press };
 }
 const durationOf = (committed: unknown[]) => {
 	const updates = committed[0] as Array<{ elementId: string; patch: { duration?: number } }>;
@@ -79,6 +82,25 @@ describe("the edge trim (resize-controller) commits from the release", () => {
 		const { committed, press } = setup();
 		press(100, "right");
 		fire("mouseup", 100);
+		expect(committed.length).toBe(0);
+	});
+	test("a real release at the window's left edge (clientX 0) wins over the last move", () => {
+		const { committed, press } = setup();
+		press(100, "right");
+		fire("mousemove", 40);
+		fire("mouseup", 0);
+		expect(committed.length).toBe(1);
+		expect(durationOf(committed)).toBe(F);
+	});
+	test("a destroyed controller ends the trim: the preview is dropped, nothing is committed", () => {
+		const { controller, committed, discarded, press } = setup();
+		press(100, "right");
+		fire("mousemove", 80);
+		expect(controller.isResizing).toBe(true);
+		const before = discarded.length;
+		controller.destroy();
+		expect(controller.isResizing).toBe(false);
+		expect(discarded.length).toBe(before + 1);
 		expect(committed.length).toBe(0);
 	});
 });

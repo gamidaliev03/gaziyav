@@ -4,7 +4,7 @@
 export type Lang = "ru" | "en";
 
 export const SENTENCES = {
-	"web.no_key": { ru: "Добавьте свой ключ ИИ-сервиса — он хранится только в этом браузере.", en: "Add your AI key — it is kept only in this browser." },
+	"web.no_key": { ru: "Modal не подключён на сервере: настройте серверное подключение и нажмите «Повторить».", en: "Modal is not connected on the server: configure the server connection and press Retry." },
 	"web.key_refused": { ru: "ИИ-сервис не принял ключ: проверьте его и нажмите «Повторить».", en: "The AI service didn't accept the key: check it and press Retry." },
 	"web.balance": { ru: "На счёте ИИ-сервиса нет денег: пополните его и нажмите «Повторить» — ничего не списано.", en: "The AI service balance is empty: top it up and press Retry — nothing was charged." },
 	"web.refused": { ru: "Фильтр ИИ-сервиса отклонил этот запрос: возьмите другой кусок или другую модель.", en: "The AI service's safety filter refused this request: take another piece or another model." },
@@ -19,7 +19,7 @@ export const SENTENCES = {
 	"web.no_video": { ru: "В выбранном клипе нет видео — выберите клип с лицом.", en: "The chosen clip has no video — pick a clip with a face." },
 	"web.no_sound": { ru: "В клипе нет звука, чтобы взять голос: выберите готовый голос или клип со звуком.", en: "The clip has no sound to take the voice from: pick a ready voice or a clip with sound." },
 	"web.too_short": { ru: "Слишком короткий звук для голоса: нужно хотя бы 3 секунды речи.", en: "The sound is too short for a voice: at least 3 seconds of speech are needed." },
-	"web.model_app_only": { ru: "Эта модель работает только в приложении: выберите модель ИИ-сервиса.", en: "This model works only in the app: pick a the AI service model." },
+	"web.model_app_only": { ru: "Сохранённая модель недоступна в Modal: выберите её замену из текущего каталога Modal.", en: "This saved model is unavailable on Modal: pick its replacement from the current Modal catalog." },
 	"web.too_long": { ru: "Кусок длиннее, чем берёт модель: выберите кусок короче или другую модель.", en: "The piece is longer than the model takes: pick a shorter piece or another model." },
 	"web.unknown_job": { ru: "Эта задача больше не известна странице.", en: "This job is no longer known to the page." },
 	"web.no_text": { ru: "Напишите, что должен сказать голос.", en: "Type what the voice should say." },
@@ -41,7 +41,7 @@ export type SentenceKey = keyof typeof SENTENCES;
 export const say = (key: SentenceKey, lang: Lang = "ru"): string => SENTENCES[key][lang];
 
 /** The quiet line beside the price: the honest difference from the desktop app. */
-export const APP_CHEAPER: Record<Lang, string> = { ru: "в приложении дешевле: платите только за речь", en: "cheaper in the app: you pay only for speech" };
+export const APP_CHEAPER: Record<Lang, string> = { ru: "оценка по каталогу Modal; итог — по фактическому GPU-времени", en: "estimated from the Modal catalog; the final cost uses actual GPU time" };
 
 /** A failure the page knows by key, with the provider's raw words kept apart (never shown as the sentence). */
 export class WebLipError extends Error {

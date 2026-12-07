@@ -8,6 +8,7 @@
 // does not change while the node's own correction moves the colour.
 import type { ParamDefinition, ParamValues } from "@/params";
 import { KB, KG, KR } from "@/colour/scopes/math";
+import { COLOR_MASK_TRACK_KEY } from "./tracked-mask";
 
 // ---- hue curves (OKLCh) ----
 
@@ -79,15 +80,16 @@ const QUALIFIER_LABELS: Record<string, string> = {
 /** The node's params for the secondaries (added to the node's own list in grade.ts). */
 export const SECONDARY_PARAMS: ParamDefinition[] = [
 	...HUE_CURVE_KEYS.map((key): ParamDefinition => ({ key, label: key, type: "text", default: FLAT_CURVE })),
-	{ key: "qOn", label: "Qualifier", type: "boolean", default: false },
+	{ key: "qOn", label: "Color Mask", type: "boolean", default: false },
 	{ key: "qInvert", label: "Invert", type: "boolean", default: false },
 	...Object.entries(QUALIFIER_NUMBERS).map(([key, spec]) => num(key, QUALIFIER_LABELS[key] ?? key, spec)),
+	{ key: COLOR_MASK_TRACK_KEY, label: "Track Color Mask", type: "text", default: "" },
 	{ key: WINDOWS_KEY, label: "Windows", type: "text", default: "" },
 ];
 
 export const SECONDARY_GROUP_KEYS = {
 	hueCurves: [...HUE_CURVE_KEYS],
-	qualifier: [...QUALIFIER_FLAGS, ...Object.keys(QUALIFIER_NUMBERS)],
+	qualifier: [...QUALIFIER_FLAGS, ...Object.keys(QUALIFIER_NUMBERS), COLOR_MASK_TRACK_KEY],
 	windows: [WINDOWS_KEY],
 } as const;
 

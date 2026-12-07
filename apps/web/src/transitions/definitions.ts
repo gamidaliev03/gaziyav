@@ -286,6 +286,7 @@ fn effect(uv: vec2f) -> vec4f {
 		name: "Shake",
 		category: "Essentials",
 		defaultDuration: 0.5,
+		previewProgress: 0.6,
 		// П3 «Impact»: A runs untouched into the cut, B lands with a hit: position noise 4 % of the width at ~13 Hz
 		// decaying with τ = 0.1 s (3 frames at 30), ±1.5° roll, scale 1.08 → 1 (easeOutCubic), RGB split 6 px → 0 and a
 		// short motion blur between this frame's shake and the previous one. Edges mirrored.

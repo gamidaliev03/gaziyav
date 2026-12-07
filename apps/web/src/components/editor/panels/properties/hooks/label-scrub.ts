@@ -1,3 +1,5 @@
+import { registerCanceller } from "@/editor/cancel-interaction";
+
 /** How much one pixel of a label drag counts: Shift ×10, ⌥ ×0.1 (read on every move, so it can change mid-drag). */
 export function scrubModifier({ shiftKey, altKey }: { shiftKey: boolean; altKey: boolean }): number {
 	if (shiftKey) return 10;
@@ -10,6 +12,7 @@ export function scrubModifier({ shiftKey, altKey }: { shiftKey: boolean; altKey:
  * grip glyph in each field read as Pause). The value previews while the pointer moves and is committed on release:
  * one undo step. Returns the label's onPointerDown, or undefined when the row has nothing to scrub. The callbacks are
  * the ones of the render the drag started in (as NumberField's own scrub does): each move previews from them.
+ * Esc (editor/cancel-interaction) lets go of the drag: the value it started from comes back, nothing is committed.
  */
 export function labelScrub({
 	value,
@@ -33,8 +36,16 @@ export function labelScrub({
 		let pixels = 0;
 		let firstMove = true;
 		let released = false;
+		let cancelled = false;
 		let lastX = event.clientX;
 		const target = event.currentTarget;
+		let stopCanceller: () => void = () => {};
+		const stop = () => {
+			document.removeEventListener("pointermove", move);
+			document.removeEventListener("pointerup", up);
+			document.exitPointerLock?.();
+			stopCanceller();
+		};
 		// Can be refused (window not focused, right after an Esc): the cursor then moves and is read where it is. It can
 		// also arrive after the button is up (a quick click): it is let go at once, or the cursor stayed hidden.
 		target
@@ -44,6 +55,7 @@ export function labelScrub({
 			})
 			?.catch?.(() => {});
 		const move = (moveEvent: PointerEvent) => {
+			if (cancelled) return;
 			const fromCursor = moveEvent.clientX - lastX;
 			lastX = moveEvent.clientX;
 			// the first movementX after a pointer lock often carries the cursor's jump
@@ -56,12 +68,20 @@ export function labelScrub({
 			onPreview(start + pixels * perPixel);
 		};
 		const up = () => {
+			if (released || cancelled) return;
 			released = true;
-			document.removeEventListener("pointermove", move);
-			document.removeEventListener("pointerup", up);
-			if (document.pointerLockElement) document.exitPointerLock();
+			stop();
 			onCommit();
 		};
+		const cancel = () => {
+			if (released || cancelled) return;
+			cancelled = true;
+			released = true;
+			stop();
+			// The value the drag started from, previewed only: no undo step for a drag the user let go of with Esc.
+			onPreview(start);
+		};
+		stopCanceller = registerCanceller({ fn: cancel });
 		document.addEventListener("pointermove", move);
 		document.addEventListener("pointerup", up);
 	};

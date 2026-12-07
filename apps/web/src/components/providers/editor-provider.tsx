@@ -69,22 +69,23 @@ export function EditorProvider({ projectId, children }: EditorProviderProps) {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a retry loads the project again
 	useEffect(() => {
-		let cancelled = false;
+		const loading = new AbortController();
 		const editor = EditorCore.getInstance();
 
 		const loadProject = async () => {
 			try {
 				setIsLoading(true);
 				await initializeGpuRenderer();
+				if (loading.signal.aborted) return;
 				editor.renderer.setDegraded(!isGpuAvailable());
-				await editor.project.loadProject({ id: projectId });
+				await editor.project.loadProject({ id: projectId, signal: loading.signal });
 
-				if (cancelled) return;
+				if (loading.signal.aborted) return;
 
 				setIsLoading(false);
 				loadFontAtlas();
 			} catch (err) {
-				if (cancelled) return;
+				if (loading.signal.aborted) return;
 
 				const isNotFound =
 					err instanceof Error &&
@@ -121,9 +122,7 @@ export function EditorProvider({ projectId, children }: EditorProviderProps) {
 
 		loadProject();
 
-		return () => {
-			cancelled = true;
-		};
+		return () => loading.abort();
 	}, [projectId, router, retryCount]);
 
 	if (error) {

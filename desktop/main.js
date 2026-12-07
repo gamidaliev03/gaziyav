@@ -253,6 +253,12 @@ function serverEnv() {
 		STUDIO_DATA_DIR: path.join(app.getPath("userData"), "Studio"),
 		STUDIO_SUPPORT_DIR: app.getPath("userData"),
 		STUDIO_BIN_DIR: path.join(process.resourcesPath, "bin"),
+		STUDIO_VERSION: app.getVersion(),
+		MODAL_BACKEND_DIR: process.env.MODAL_BACKEND_DIR || path.join(process.resourcesPath, "modal-backend"),
+		MODAL_PYTHON: process.env.MODAL_PYTHON || path.join(process.resourcesPath, "modal-runtime", "bin", "python3"),
+		MODAL_PYTHON_PACKAGES: process.env.MODAL_PYTHON_PACKAGES || path.join(process.resourcesPath, "modal-python-packages"),
+		PYTHONDONTWRITEBYTECODE: "1",
+		PYTHONPYCACHEPREFIX: path.join(app.getPath("userData"), "Cache", "modal-python"),
 		// The app's own tools first: opened from the Dock the PATH is only /usr/bin:/bin…, and the AI helpers' audio
 		// loaders look for ffmpeg there («ffmpeg not found» stopped every voice-over). Tests launched from a terminal
 		// had Homebrew's ffmpeg and never saw it.
@@ -262,18 +268,32 @@ function serverEnv() {
 	};
 }
 
-function ping() {
+// What is on our port: the editor server itself (its /api/health answers «OK»), another program (it answers
+// something else — the DevTools endpoint of a test copy, for one), or nothing at all.
+function portState() {
 	return new Promise((resolve) => {
 		const req = http.get(`${ORIGIN}/api/health`, (res) => {
-			res.resume();
-			resolve(res.statusCode !== undefined && res.statusCode < 500);
+			let body = "";
+			res.setEncoding("utf8");
+			res.on("data", (chunk) => { body += chunk; });
+			res.on("end", () => {
+				res.resume();
+				resolve(res.statusCode === 200 && body.trim() === "OK" ? "ours" : "other");
+			});
 		});
-		req.on("error", () => resolve(false));
+		// Nothing listens here (the usual case). A slow answer is not an answer: the server starts anyway and says
+		// what is wrong if it cannot bind the port.
+		req.on("error", () => resolve("none"));
 		req.setTimeout(1000, () => {
 			req.destroy();
-			resolve(false);
+			resolve("none");
 		});
 	});
+}
+
+// The editor server itself is up — not just any program that happens to answer on the port.
+async function ping() {
+	return (await portState()) === "ours";
 }
 
 // The built-in server crashed while the app was running: restart it (3 tries per minute) and reload the windows,
@@ -293,7 +313,9 @@ async function recoverServer(code) {
 				await startServer();
 				serverReady = true;
 				studioLog(`[server] restarted after exit code ${code}`);
-				for (const win of BrowserWindow.getAllWindows()) reloadTelling(win, "server");
+				// the new engine knows nothing of the heat of the Mac: it is told the level that is now
+				if (thermalLevel) publishThermal(thermalLevel);
+				for (const win of editorWindows()) reloadTelling(win, "server");
 				return;
 			} catch (error) {
 				studioLog("[server] restart failed", String(error?.message ?? error).slice(0, 3000));
@@ -317,9 +339,15 @@ async function recoverServer(code) {
 }
 
 async function startServer() {
-	if (await ping()) {
+	const state = await portState();
+	if (state === "ours") {
 		throw new Error(
-			`Port ${PORT} is used by another program. Quit it (or another copy of Gaziyav) and open the app again.`,
+			`Port ${PORT} is held by another Gaziyav editor server (a second copy of the app?). Quit it and open the app again.`,
+		);
+	}
+	if (state === "other") {
+		throw new Error(
+			`Port ${PORT} is used by another program. Quit it and open the app again.`,
 		);
 	}
 	const dir = webDir();
@@ -339,17 +367,10 @@ async function startServer() {
 	require("./modules/provider-keys").attachServer(server, { fromApp, test: TEST });
 	// the own card (rented GPU): quit / sleep / wake hand-off and the power-save blocker while its jobs run (modules/own-gpu.js)
 	require("./modules/own-gpu").attachServer(server, { origin: ORIGIN, test: TEST, log: studioLog });
-	// One brain: the server's text jobs go to the chat's one-shot Claude call (modules/providers-ai-text.js)
+	// Text tools use the same selected assistant as the editing sidebar.
 	try {
 		require("./modules/providers-ai-text").attachServer(server, {
-			// oneShot answers { ok, text, json?, error, code }: the server wants the text itself. A failed answer is asked
-			// once more by the app; only a missing connection is said to the person.
-			text: async (req) => {
-				let r = await agentHost.oneShot(req);
-				if (!r?.ok && !["not-installed", "sign-in", "not-ready", "empty", "offline", "limit"].includes(r?.code)) r = await agentHost.oneShot(req);
-				if (!r?.ok) throw Object.assign(new Error(r?.error || ""), { code: r?.code });
-				return req?.json && r.json !== undefined ? JSON.stringify(r.json) : String(r.text ?? "");
-			},
+			text: (request) => agentHost.oneShot(request),
 			status: () => agentHost.oneShotStatus(),
 			language: () => menuCode(),
 		});
@@ -505,6 +526,17 @@ const RELOAD_WHY = {
 	gpuRepeat: ["The graphics process stopped several times in a minute. Gaziyav stays open; if the preview stays blank, restart Gaziyav.", "Графический процесс упал несколько раз за минуту. Газияв работает дальше; если просмотр пустой — перезапустите Газияв."],
 	page: ["The editor reloaded after a crash while this ran. Start it again.", "Редактор перезагрузился после сбоя, пока это шло. Запустите ещё раз."],
 };
+/**
+ * The windows of the editor itself: its own pages (the app's origin). A Share window, a sign-in window and the windows
+ * of the second display (their content the editor writes into them) are not the editor and must not be reloaded with it.
+ */
+function editorWindows() {
+	return BrowserWindow.getAllWindows().filter((win) => {
+		if (win.isDestroyed()) return false;
+		if (win === mainWindow) return true;
+		return isInternal(win.webContents.getURL() ?? "");
+	});
+}
 async function reloadTelling(win, why) {
 	if (win.isDestroyed()) return;
 	// The server came back, and an export runs in the page (it needs the server only to hand the file over): the
@@ -593,6 +625,8 @@ function createWindow() {
 	win.once("ready-to-show", show);
 	wc.on("did-finish-load", () => {
 		if (isInternal(wc.getURL())) show();
+		// The menu bar's shortcuts follow this page's keymap from now on (WATCH_MENU_KEYS: sent again when it changes).
+		if (isInternal(wc.getURL())) wc.executeJavaScript(WATCH_MENU_KEYS).catch(() => {});
 		// Pinch never zooms the whole UI (the timeline gets its own ctrl+wheel zoom events).
 		wc.setVisualZoomLevelLimits(1, 1).catch(() => {});
 		wc.setZoomLevel(0);
@@ -698,7 +732,10 @@ function createWindow() {
 		closeReady = true;
 		// The page writes a recovery journal first, so a short wait is safe even if the save is slow.
 		const timeout = new Promise((r) => setTimeout(r, 2500));
-		Promise.race([wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"), timeout])
+		Promise.race([Promise.allSettled([
+			wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"),
+			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" } }),
+		]), timeout])
 			.catch(() => {})
 			.finally(() => {
 				if (!win.isDestroyed()) win.close();
@@ -809,10 +846,97 @@ async function commandOrChat(name, event) {
 const item = (id, label, accelerator, extra = {}) => ({
 	id,
 	label,
-	accelerator,
+	// the key the page's keymap gives this command (see MENU_ACTION), else the build's default
+	accelerator: acceleratorFor(id, accelerator),
 	click: (_menuItem, _window, event) => commandOrChat(id, event),
 	...extra,
 });
+
+// The page's keymap is the ONE source of the menu bar's shortcuts (register B3/C3). The Shortcuts window may switch the
+// preset (CapCut · Final Cut) or bind any command to another key; a menu bar that kept showing — and owning! — the
+// CapCut default keys then lied, worse, it took the key the person had bound to another command (⌘E exported instead
+// of what the keymap said). So the page hands its persisted map (opencut-keybindings) over whenever it changes and the
+// menu is built from it; a command unbound in the keymap shows no shortcut at all.
+const MENU_ACTION = {
+	"new-project": "new-project",
+	import: "import-media",
+	youtube: "import-link",
+	export: "export-project",
+	projects: "show-projects",
+	"close-project": "close-project",
+	undo: "undo",
+	redo: "redo",
+	cut: "cut-selected",
+	copy: "copy-selected",
+	paste: "paste-copied",
+	selectAll: "select-all",
+	shortcuts: "show-shortcuts",
+};
+const MENU_MOD = { cmd: "CmdOrCtrl", command: "CmdOrCtrl", ctrl: "Control", control: "Control", alt: "Alt", option: "Alt", shift: "Shift" };
+const MENU_KEY_NAMES = { space: "Space", left: "Left", right: "Right", up: "Up", down: "Down", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown", backspace: "Backspace", delete: "Delete", escape: "Escape", enter: "Return", tab: "Tab" };
+/** The page's keymap as action → key combo (from studio:menu-keys), or null until the page has sent it. */
+let pageKeys = null;
+/** A combo the menu bar cannot register: the build's own defaults are used for the rest of the run (never repeated). */
+let pageKeysUnsupported = false;
+const MENU_ACTIONS = new Set(Object.values(MENU_ACTION));
+
+/** «shift+cmd+y» (the keymap's spelling) → «CmdOrCtrl+Shift+Y» (Electron's); null when the menu bar cannot show it. */
+function toAccelerator(combo) {
+	if (typeof combo !== "string" || combo.length > 40) return null;
+	const parts = combo.split("+");
+	const key = parts.pop();
+	if (!key || !parts.length) return null;
+	const mods = parts.map((mod) => MENU_MOD[mod]);
+	if (mods.some((mod) => !mod)) return null;
+	// ⌘ / ⌃ / ⌥ only: a bare (or ⇧-only) key registered as a menu accelerator would swallow typing everywhere
+	if (!parts.some((mod) => mod !== "shift")) return null;
+	let name;
+	if (/^[a-z]$/.test(key)) name = key.toUpperCase();
+	else if (/^[0-9]$/.test(key)) name = key;
+	else if (MENU_KEY_NAMES[key]) name = MENU_KEY_NAMES[key];
+	else if (/^f([1-9]|1\d|2[0-4])$/.test(key)) name = key.toUpperCase();
+	else if (key.length === 1 && "`-=[]\\;',./".includes(key)) name = key;
+	else return null;
+	return [...mods, name].join("+");
+}
+
+/** The accelerator a menu item shows: the page keymap's own key for its command, else the build's default. */
+function acceleratorFor(id, fallback) {
+	const action = MENU_ACTION[id];
+	if (!action || !pageKeys || pageKeysUnsupported) return fallback;
+	const combo = pageKeys[action];
+	// a command the keymap leaves unbound gets no shortcut (showing the old default would be a lie and would take that key)
+	if (combo === undefined) return undefined;
+	return toAccelerator(combo) ?? fallback;
+}
+
+// Read in the page after it loads: the persisted keymap the Shortcuts window saves (zustand's opencut-keybindings),
+// as action → the first key bound to it. Sent only when it changes; the menu is rebuilt from it (rarely: a save).
+const WATCH_MENU_KEYS = `(() => {
+	if (window.__gzMenuKeysWatch) return false;
+	window.__gzMenuKeysWatch = true;
+	let sent = "";
+	const read = () => {
+		try {
+			const raw = localStorage.getItem("opencut-keybindings");
+			if (!raw) return "";
+			const keybindings = JSON.parse(raw)?.state?.keybindings;
+			if (!keybindings || typeof keybindings !== "object") return "";
+			const byAction = {};
+			for (const [key, action] of Object.entries(keybindings)) if (typeof action === "string" && !byAction[action]) byAction[action] = key;
+			return JSON.stringify(byAction);
+		} catch { return ""; }
+	};
+	const tick = () => {
+		const now = read();
+		if (!now || now === sent) return;
+		sent = now;
+		try { window.studioApp?.menuKeys?.(JSON.parse(now)); } catch {}
+	};
+	tick();
+	setInterval(tick, 2000);
+	return true;
+})()`;
 
 // ---------- Menu language (Settings → General → Language; the page tells us, else the Mac's language) ----------
 
@@ -823,7 +947,7 @@ const MENU_RU = {
 	Undo: "Отменить", Redo: "Повторить", Cut: "Вырезать", Copy: "Копировать", Paste: "Вставить", "Select All": "Выделить всё", View: "Вид",
 	Appearance: "Оформление", Dark: "Тёмное", Light: "Светлое", System: "Как в системе", "Enter Full Screen": "Перейти в полноэкранный режим", Window: "Окно",
 	Minimize: "Свернуть", Zoom: "Изменить масштаб", "Bring All to Front": "Все окна — на передний план", Help: "Справка",
-	"Keyboard Shortcuts": "Сочетания клавиш", "Claude Chat": "Чат с Claude", "Lock Gaziyav": "Заблокировать Gaziyav", "Lock When the Mac Locks or Sleeps": "Блокировать вместе с Mac (экран, сон)", "Reload (development)": "Перезагрузить (разработка)", "Developer Tools": "Инструменты разработчика",
+	"Keyboard Shortcuts": "Сочетания клавиш", "Editing assistant": "Помощник по монтажу", "Lock Gaziyav": "Заблокировать Gaziyav", "Lock When the Mac Locks or Sleeps": "Блокировать вместе с Mac (экран, сон)", "Reload (development)": "Перезагрузить (разработка)", "Developer Tools": "Инструменты разработчика",
 };
 // The language the page shows (any of src/i18n/languages.ts with words in modules/i18n/<code>.json); the older
 // code reads menuLang(): "ru" for every language but English (Russian is the fallback).
@@ -840,6 +964,12 @@ const L = (label) => {
 	return code === "en" ? label : (shellI18n.word(code, label) ?? MENU_RU[label] ?? label);
 };
 
+// Which page the menu is built for ("editor" / "projects"). A rebuild (language, theme, a second display, a new window)
+// must keep it: buildMenu() used to end with setMenuContext("projects"), so switching the theme or the language in
+// Settings while a project was open silently disabled File → Import/Export, «Import from Link» and Help → Shortcuts
+// (they are editor-only) until the page reloaded. The page still sends studio:context whenever it changes.
+let menuContext = "projects";
+
 function buildMenu() {
 	// About Gaziyav: name, version and the open-source / service credits (the only place besides Settings → API keys).
 	app.setAboutPanelOptions({
@@ -847,10 +977,10 @@ function buildMenu() {
 		applicationVersion: app.getVersion(),
 		copyright: "© Gaziyav",
 		credits:
-			"Built on OpenCut (MIT, © OpenCut contributors). Fonts: Golos Text, Unbounded (OFL). FFmpeg (LGPL), yt-dlp (Unlicense), whisper.cpp (MIT), GL Transitions (MIT), Fluent Emoji (MIT). AI layers: Remotion. AI services on your own key: fal.ai (LatentSync, Sync, Qwen3-TTS, MiniMax, Seedream, Seedance, PixVerse, OpenRouter)." +
+			"Built on OpenCut (MIT, © OpenCut contributors). Fonts: Golos Text, Unbounded (OFL). FFmpeg (LGPL), yt-dlp (Unlicense), whisper.cpp (MIT), GL Transitions (MIT), Fluent Emoji (MIT). AI layers: Remotion. AI models run on your own Modal account: Qwen3-TTS, MiniMax H3, TBDub lipsync, Qwen-Image and the rest of the models the app ships with." +
 			"",
 	});
-	const template = [
+	const template = () => ([
 		{
 			label: app.name,
 			submenu: [
@@ -901,7 +1031,7 @@ function buildMenu() {
 				{ role: "togglefullscreen", label: L("Enter Full Screen") },
 				{ type: "separator" },
 				// the Claude chat column at the right of the editor (modules/agent-host.js)
-				{ id: "chat", label: L("Claude Chat"), type: "checkbox", checked: agentHost.isOpen(), accelerator: "Control+Command+K", click: () => agentHost.toggle() },
+				{ id: "chat", label: L("Editing assistant"), type: "checkbox", checked: agentHost.isOpen(), accelerator: "Control+Command+K", click: () => agentHost.toggle() },
 				{ type: "separator" },
 				// the second display's mode and its settings (modules/displays.js)
 				displays.menuItem(),
@@ -931,25 +1061,44 @@ function buildMenu() {
 					: []),
 			],
 		},
-	];
-	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-	setMenuContext("projects");
+	]);
+	let menu;
+	try {
+		menu = Menu.buildFromTemplate(template());
+	} catch (error) {
+		// A key of the page's keymap the menu bar cannot register (a keymap is free-form): the build's own keys are shown
+		// and the sync stays off for this run — a failing rebuild must never leave the app without a menu bar.
+		pageKeysUnsupported = true;
+		pageKeys = null;
+		studioLog("[menu] the page keymap is not usable for the menu bar; showing the build's keys", String(error?.message ?? error));
+		try {
+			menu = Menu.buildFromTemplate(template());
+		} catch (fatal) {
+			studioLog("[menu] the menu bar could not be built", String(fatal?.message ?? fatal));
+			return;
+		}
+	}
+	Menu.setApplicationMenu(menu);
+	setMenuContext(menuContext);
 }
 
 // Editor-only items are greyed out on the projects page.
 function setMenuContext(context) {
+	menuContext = context === "editor" ? "editor" : "projects";
 	const menu = Menu.getApplicationMenu();
 	if (!menu) return;
-	// (YouTube adds to a project's Media; the shortcut table belongs to the editor; All Projects is Home itself)
-	for (const id of ["import", "export", "youtube", "shortcuts", "projects"]) {
+	// (YouTube adds to a project's Media; the shortcut table and the Claude chat column belong to the editor; All
+	// Projects is Home itself. The chat toggle did nothing at Home — the column only exists beside an open project
+	// (modules/agent-host.js place(): want = layout.open && project) — so it is honestly disabled there, not a dead item.)
+	for (const id of ["import", "export", "youtube", "shortcuts", "projects", "chat"]) {
 		const entry = menu.getMenuItemById(id);
-		if (entry) entry.enabled = context === "editor";
+		if (entry) entry.enabled = menuContext === "editor";
 	}
 	// ⌘W: Close Project in the editor, Close Window at Home (only one of the two is live)
 	const project = menu.getMenuItemById("close-project");
 	const closeWindow = menu.getMenuItemById("close-window");
-	if (project) project.visible = project.enabled = context === "editor";
-	if (closeWindow) closeWindow.visible = closeWindow.enabled = context !== "editor";
+	if (project) project.visible = project.enabled = menuContext === "editor";
+	if (closeWindow) closeWindow.visible = closeWindow.enabled = menuContext !== "editor";
 }
 
 // ---------- Messages from the page ----------
@@ -1138,18 +1287,48 @@ ipcMain.on("studio:context", (event, context) => {
 	if (fromApp(event)) setMenuContext(String(context));
 });
 
+// The page's keymap, as action → key combo (WATCH_MENU_KEYS above): the menu bar's shortcuts follow the Shortcuts
+// window's preset and any re-bound key. Only the editor's commands and plain key combos get through.
+ipcMain.on("studio:menu-keys", (event, map) => {
+	if (!fromApp(event) || !map || typeof map !== "object" || pageKeysUnsupported) return;
+	const next = {};
+	for (const [action, combo] of Object.entries(map)) {
+		if (MENU_ACTIONS.has(action) && typeof combo === "string" && combo.length <= 40) next[action] = combo;
+	}
+	if (JSON.stringify(next) === JSON.stringify(pageKeys)) return;
+	pageKeys = next;
+	buildMenu();
+});
+
 // Dock progress bar while an export or a lipsync runs.
+const progressRunners = new Map(); // the window (its id) → what it last reported: a job of that window runs
 ipcMain.on("studio:progress", (event, value) => {
 	if (!fromApp(event) || !mainWindow) return;
 	const p = typeof value === "number" && Number.isFinite(value) ? (value > 1 ? 2 : Math.max(0, value)) : -1;
 	if (TEST) testState.progress.push(p);
-	mainWindow.setProgressBar(p);
+	// Each window reports the jobs of its own page: one window's «nothing runs any more» must not end the blocker of
+	// a window whose job still goes on — the Mac stays awake while any of them runs.
+	const who = event.sender.id;
+	if (p >= 0) {
+		if (!progressRunners.has(who)) {
+			// the window is gone (closed, its page crashed): its job is not running any more
+			event.sender.once("destroyed", () => {
+				progressRunners.delete(who);
+				if (!progressRunners.size) letMacSleep();
+			});
+		}
+		progressRunners.set(who, p);
+	} else progressRunners.delete(who);
+	// The bar shows what all the windows do together: a window that has nothing running does not hide the bar of
+	// the window whose job still goes on.
+	const running = [...progressRunners.values()];
+	mainWindow.setProgressBar(running.length ? (running.some((v) => v > 1) ? 2 : Math.max(...running)) : -1);
 	// While the bar shows (an export, a lipsync), the Mac does not go to sleep; the screen still may.
-	if (p >= 0 && awakeBlock === null) awakeBlock = powerSaveBlocker.start("prevent-app-suspension");
-	else if (p < 0) letMacSleep();
+	if (progressRunners.size > 0 && awakeBlock === null) awakeBlock = powerSaveBlocker.start("prevent-app-suspension");
+	else if (!progressRunners.size) letMacSleep();
 });
 let awakeBlock = null;
-/** The window that ran the job is gone (closed, its page crashed): nothing keeps the Mac awake any more. */
+/** Every window that ran a job is gone (closed, its page crashed): nothing keeps the Mac awake any more. */
 function letMacSleep() {
 	if (awakeBlock === null) return;
 	powerSaveBlocker.stop(awakeBlock);
@@ -1693,7 +1872,7 @@ app.on("child-process-gone", (_event, details) => {
 	const wait = gpuLosses.length >= 3 ? 3000 : 500;
 	if (gpuLosses.length >= 3) studioLog(`[studio] the GPU process was lost ${gpuLosses.length} times in a minute; the app stays open`);
 	setTimeout(() => {
-		for (const win of BrowserWindow.getAllWindows()) reloadTelling(win, "gpu");
+		for (const win of editorWindows()) reloadTelling(win, "gpu");
 	}, wait);
 });
 
@@ -1826,13 +2005,17 @@ if (TEST) globalThis.__studioTest.memoryPressure = memoryPressure;
  * heats); in test mode __studioTest.thermal(level) is the same report.
  */
 let thermalLevel = null;
+/** The level the server (and the page) is told about: it is sent again when the server comes back — a new engine knows nothing of it. */
+function publishThermal(level) {
+	fetch(`${ORIGIN}/api/ondevice/thermal`, { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify({ level }) }).catch(() => {});
+	for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send("studio:thermal", level);
+}
 function thermal(level) {
 	if (!/^(nominal|fair|serious|critical)$/.test(level) || level === thermalLevel) return;
 	thermalLevel = level;
 	studioLog(`[studio] thermal: ${level}`);
 	if (TEST) (testState.thermal ??= []).push(level);
-	fetch(`${ORIGIN}/api/ondevice/thermal`, { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify({ level }) }).catch(() => {});
-	for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send("studio:thermal", level);
+	publishThermal(level);
 }
 function watchThermal() {
 	const fake = String(process.env.STUDIO_FAKE_THERMAL || "").trim().toLowerCase();
@@ -1962,13 +2145,17 @@ app.whenReady().then(async () => {
 		studioLog(`[displays] not started: ${error?.message ?? error}`);
 	}
 	// the user's media used where they are, handed to the window as files when a project opens (modules/originals.js)
-	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData")] });
+	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData")], fromApp });
 	// «ТВ и кино»: a channel's official page in Safari when it can't play inside Gaziyav (modules/tv.js)
 	// edition never loads it (its files stay on disk untouched: modules/edition.js WORKSPACE)
 	try {
 		await startServer();
 	} catch (error) {
-		dialog.showErrorBox("Gaziyav could not start", String(error?.message ?? error));
+		const message = String(error?.message ?? error);
+		// The reason goes to the log, not only into the dialog: a test copy has nobody to click the box away (it
+		// would hang on the splash for ever), and the owner's own crash log must say why the editor never came up.
+		studioLog("[server] the editor server did not start:", message);
+		if (!TEST) dialog.showErrorBox("Gaziyav could not start", message);
 		quitting = true;
 		server?.kill();
 		app.quit();

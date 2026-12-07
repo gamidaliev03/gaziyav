@@ -4,7 +4,7 @@
 //            fonts, sounds, web images) → write its own TSX → compile + render still frames with the export engine →
 //            art-director look at the frames → fix → present.
 // Everything a run sees comes from its own request: no state is shared between runs, projects or compositions.
-import { BRAIN_OFF, brainReadyNow } from "@/studio/server/brain";
+import { BRAIN_OFF, brainReadyNow, hasBrainBridge } from "@/studio/server/brain";
 import { agentReady } from "@/studio/server/agent-keys";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -237,7 +237,7 @@ async function runFull(r: PlanRequest, face: Box | null, ctx: FullCtx): Promise<
 	const plateModel = r.preset ? "sonnet" : undefined;
 	const { log, signal } = ctx;
 	const s = loadSettings();
-	if (!brainReadyNow() && !agentReady()) throw new StudioError(BRAIN_OFF);
+	if (!brainReadyNow() && (hasBrainBridge() || !agentReady())) throw new StudioError(BRAIN_OFF);
 	let calls = 0;
 	/** One reasoner call → JSON; an unreadable answer gets one "valid JSON only" repair call before giving up. */
 	const thinkJson = async (messages: Message[], budget: { tokens: number; timeout: number }): Promise<{ text: string; json: any }> => {

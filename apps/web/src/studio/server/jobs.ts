@@ -157,6 +157,35 @@ export function startJob<T>(
 	return state;
 }
 
+/** The running job of an identical request, by the request's own key (kept on globalThis like the job store). */
+const onceIds: Map<string, string> =
+	((globalThis as any).__studioJobOnce as Map<string, string>) ??
+	((globalThis as any).__studioJobOnce = new Map());
+
+/**
+ * Starts a job unless the identical request is already running. A double click, a second panel drawing the same form or a
+ * repeated press while the first call is still on its way answers with the running job instead of starting (and paying
+ * for) a second one. Once the job ends, an explicit repeat is a new run.
+ */
+export function startJobOnce(key: string, start: () => JobState): JobState {
+	const id = onceIds.get(key);
+	if (id) {
+		const running = getJob(id);
+		if (running && running.status === "running") return running;
+		onceIds.delete(key);
+	}
+	const started = start();
+	onceIds.set(key, started.id);
+	if (onceIds.size > 200) {
+		for (const [k, jobId] of onceIds) {
+			const job = getJob(jobId);
+			if (!job || job.status !== "running") onceIds.delete(k);
+			if (onceIds.size <= 100) break;
+		}
+	}
+	return started;
+}
+
 export function getJob(id: string): JobState | null {
 	return store.get(id)?.state ?? null;
 }

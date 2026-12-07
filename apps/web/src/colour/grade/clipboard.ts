@@ -16,6 +16,7 @@ import { isVisualElement } from "@/timeline/element-utils";
 import { generateUUID } from "@/utils/id";
 import { create } from "zustand";
 import { findElement, replaceNodes, withEffects } from "./edit";
+import { COLOR_MASK_TRACK_KEY, colorMaskTrack } from "./secondaries/tracked-mask";
 
 export interface CopiedGrade {
 	/** The Color effect's settings (null: the source had none). */
@@ -76,7 +77,13 @@ export function selectedTargets(): Target[] {
 
 /** The tracks with `grade` put on `target` in place of its own. */
 export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrade): SceneTracks {
-	const nodes: Effect[] = grade.nodes.map((n) => ({ id: generateUUID(), type: GRADE_EFFECT_TYPE, params: { ...n.params }, enabled: n.enabled }));
+	const element = findElement(tracks, target);
+	const nodes: Effect[] = grade.nodes.map((n) => {
+		const params = { ...n.params };
+		const track = colorMaskTrack(params);
+		if (track && (element?.type !== "video" || element.mediaId !== track.mediaId)) delete params[COLOR_MASK_TRACK_KEY];
+		return { id: generateUUID(), type: GRADE_EFFECT_TYPE, params, enabled: n.enabled };
+	});
 	let next = tracks;
 	const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 	if (target.kind === "layer") {

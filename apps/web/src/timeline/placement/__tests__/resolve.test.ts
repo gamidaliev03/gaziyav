@@ -588,6 +588,17 @@ describe("resolveTrackPlacement", () => {
 		});
 	});
 
+	test("auto placement keeps new graphics above an active effect layer; an explicit drop can still go below", () => {
+		const effect = {
+			...buildTrack({ id: "effect-1", type: "graphic" }),
+			type: "effect",
+			elements: [{ ...buildElement({ id: "fx", type: "graphic", startTime: 0, duration: 10 }), type: "effect", effectType: "kadr.effect.blackWhite" }],
+		} as unknown as OverlayTrack;
+		const tracks = buildSceneTracks({ overlay: [effect, buildTrack({ id: "graphic-1", type: "graphic" })] });
+		expect(resolveTrackPlacement({ tracks, elementType: "graphic", timeSpans: [buildTimeSpan({ startTime: 3, duration: 3 })], strategy: { type: "firstAvailable" } })).toEqual({ kind: "newTrack", trackType: "graphic", insertIndex: 0, insertPosition: null });
+		expect(resolveTrackPlacement({ tracks, elementType: "graphic", timeSpans: [buildTimeSpan({ startTime: 3, duration: 3 })], strategy: { type: "explicit", trackId: "graphic-1" } })).toMatchObject({ kind: "existingTrack", trackId: "graphic-1" });
+	});
+
 	test("handles main-only timelines, single tracks, and track-type derivation", () => {
 		expect(
 			resolveTrackPlacement({

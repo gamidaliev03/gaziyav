@@ -2,15 +2,17 @@
 // follows (with Stop), results into Media of the project the press started in — never onto the timeline.
 import { soundPiece } from "@/agent/tools";
 import { EditorCore } from "@/core";
+import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
-import { apiOf, type FalModel } from "@/fal/models";
+import type { FalModel } from "@/fal/models";
 import { jobCenter } from "@/jobs/store";
 import type { MediaAsset } from "@/media/types";
 import { type JobState, studioApi, uploadOnce } from "@/studio/client/api";
 import { importToMedia, isActiveProject } from "@/studio/client/editor-bridge";
+import { storageService } from "@/services/storage/service";
 import type { NodeOutput, PortType } from "../model";
 import type { StepCtl } from "../engine";
-import type { RunCtl } from "../types";
+import { onCancel, type RunCtl } from "../types";
 
 export const editor = () => EditorCore.getInstance();
 
@@ -21,11 +23,28 @@ export function aborted(signal: AbortSignal) {
 	if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 }
 
+export function verifyRun(ctl: RunCtl): void {
+	aborted(ctl.signal);
+	if (ctl.stillCurrent && !ctl.stillCurrent()) throw new Error("An input changed during the run. Check the price and run again.");
+}
+
 export const budgetOf = (ctl: RunCtl): number | undefined => (ctl as StepCtl).budgetUsd;
 
-/** A Media asset of the open project by id, or a plain sentence when it is gone. */
-export function assetOf(mediaId: string | undefined): MediaAsset {
+/** A Media asset of the open project (the timeline's own media). */
+export function assetOfOpen(mediaId: string | undefined): MediaAsset {
 	const asset = mediaId ? editor().media.getAssets().find((a) => a.id === mediaId) : undefined;
+	if (!asset?.file) throw new Error("A file was removed from Media. Pick it again.");
+	return asset;
+}
+
+/**
+ * A Media asset of the project the run was started in, by id: from that project's own storage when it is not the open
+ * one (the user opened another project meanwhile — the file is not looked for in the open project's Media).
+ */
+export async function assetInProject(projectId: string, mediaId: string | undefined): Promise<MediaAsset> {
+	if (!mediaId) throw new Error("A file was removed from Media. Pick it again.");
+	if (!projectId || activeIs(projectId)) return assetOfOpen(mediaId);
+	const asset = await storageService.loadMediaAsset({ projectId, id: mediaId });
 	if (!asset?.file) throw new Error("A file was removed from Media. Pick it again.");
 	return asset;
 }
@@ -53,14 +72,13 @@ export function toMedia(file: File, projectId: string, origin: "source" | "resul
 
 export const activeIs = (projectId: string) => !projectId || isActiveProject(editor(), projectId);
 
-/** Why the service picked for this job in Settings cannot run now (no key), or undefined. */
+/** Why the chosen service cannot run, if the connection status is known. */
 export function keyProblem(model: Pick<FalModel, "api">): string | undefined {
-	const s = useFal.getState().status;
-	if (!s) return undefined;
-	const api = apiOf(model as FalModel);
-	if (api === "own") return undefined;
-	const has = api === "kie" ? s.kie.key : api === "argo" ? s.argo.key : s.key;
-	return has ? undefined : "Add a key in Settings → Services";
+	const fal = useFal.getState().status;
+	if (model.api === "wavespeed") return fal?.wavespeed === false ? "Connect WaveSpeed first: Settings → Services." : undefined;
+	const status = usePoint.getState().status;
+	if (!status || status.connected) return undefined;
+	return status.error || "Connect Modal first: Settings → Services.";
 }
 
 export const mimeOfAudio = (name: string) => (/\.wav$/i.test(name) ? "audio/wav" : /\.mp3$/i.test(name) ? "audio/mpeg" : "audio/mp4");
@@ -80,7 +98,7 @@ export async function startStudioJob(path: string, body: unknown): Promise<JobSt
 export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "onStage">, o: { title: string; kind?: "voice" | "lipsync" | "other"; typical?: number } = { title: "AI" }): Promise<JobState> {
 	const stop = () => void studioApi.cancel(job.id).catch(() => {});
 	const center = jobCenter.start({ kind: o.kind ?? "other", title: o.title, stage: "Starting", cancel: stop });
-	ctl.signal.addEventListener("abort", stop, { once: true });
+	const offCancel = onCancel(ctl.signal, stop);
 	const t0 = Date.now();
 	let shown = 0;
 	let misses = 0;
@@ -114,7 +132,7 @@ export async function followStudio(job: JobState, ctl: Pick<RunCtl, "signal" | "
 		else jobCenter.fail(center, (e as Error).message);
 		throw e;
 	} finally {
-		ctl.signal.removeEventListener("abort", stop);
+		offCancel();
 	}
 }
 
@@ -123,25 +141,41 @@ export async function studioJobOrNull(id: string | undefined): Promise<JobState 
 	if (!id) return null;
 	try {
 		return await studioApi.job(id);
-	} catch {
-		return null;
+	} catch (e) {
+		if (e instanceof Error && e.message.startsWith("Job not found")) return null;
+		throw e;
 	}
+}
+
+const fileKeys = new WeakMap<File, number>();
+let nextFileKey = 0;
+export function studioMediaKey(file: File): number {
+	let key = fileKeys.get(file);
+	if (key === undefined) {
+		key = ++nextFileKey;
+		fileKeys.set(file, key);
+	}
+	return key;
 }
 
 /** An input file on the studio side (memoised per session, by place on disk when it is one). */
 export async function studioFile(asset: MediaAsset, ctl: Pick<RunCtl, "onStage">, stage = "Sending the clip"): Promise<{ fileId: string; duration: number; hasAudio: boolean; hasVideo: boolean }> {
 	ctl.onStage(stage, 0);
-	return uploadOnce(`media:${asset.id}`, asset.file, (p) => ctl.onStage(stage, p));
+	return uploadOnce(`node:media:${studioMediaKey(asset.file)}`, asset.file, (p) => ctl.onStage(stage, p));
 }
 
 /** A piece of a sound (or of a clip's sound) as a mono 44.1 kHz WAV: Claude's own (agent/tools.ts). */
 export { soundPiece };
 
 /** A sound input (a sound, or a clip's own sound; whole or its piece) as a studio file id. */
-export async function soundFileId(o: NodeOutput, ctl: Pick<RunCtl, "onStage">): Promise<{ fileId: string; seconds: number }> {
-	const asset = assetOf(o.mediaId);
+export async function soundFileId(o: NodeOutput, ctl: Pick<RunCtl, "onStage" | "projectId">): Promise<{ fileId: string; seconds: number }> {
+	const asset = await assetInProject(ctl.projectId, o.mediaId);
 	ctl.onStage("Sending the sound", 0);
-	const up = o.trim ? await soundPiece(asset, o.trim).then((file) => uploadOnce(`voice-piece:${asset.id}:${o.trim?.from.toFixed(3)}:${o.trim?.length.toFixed(3)}`, file)) : await uploadOnce(`media:${asset.id}`, asset.file, (p) => ctl.onStage("Sending the sound", p));
+	const key = studioMediaKey(asset.file);
+	const trim = o.trim;
+	const up = trim
+		? await soundPiece(asset, trim).then((file) => uploadOnce(`node:voice-piece:${key}:${trim.from.toFixed(3)}:${trim.length.toFixed(3)}`, file))
+		: await studioFile(asset, ctl, "Sending the sound");
 	if (!up.hasAudio) throw new Error("This file has no sound");
 	return { fileId: up.fileId, seconds: up.duration || o.trim?.length || asset.duration || 0 };
 }

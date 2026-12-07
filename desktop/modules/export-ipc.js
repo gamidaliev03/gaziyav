@@ -121,10 +121,10 @@ function register(deps) {
 	 * full then), no dialog. The page hears the end as «studio:download» { name, path, state, reason?, needBytes?, freeBytes? }.
 	 * Returns true when the file is in its place.
 	 */
-	async function saveThroughDialog({ key, source, name, again = false, onPlaced }) {
+	async function saveThroughDialog({ key, source, name, again = false, saveId, onPlaced }) {
 		const target = (again && lastTarget.get(key)) || (await chooseTarget(name));
 		if (!target) {
-			tell({ name, path: "", state: "cancelled" });
+			tell({ name, saveId, path: "", state: "cancelled" });
 			return false;
 		}
 		lastTarget.set(key, target);
@@ -132,14 +132,14 @@ function register(deps) {
 			await save.placeFile(source, target);
 		} catch (error) {
 			log(`[studio] couldn't save ${name}: ${String(error?.code ?? error?.message ?? error)}`);
-			tell({ name, path: target, state: "interrupted", ...(await whyNot(error, source, target)) });
+			tell({ name, saveId, path: target, state: "interrupted", ...(await whyNot(error, source, target)) });
 			return false;
 		}
 		lastTarget.delete(key);
 		await onPlaced?.();
 		// (a file kept inside the space is not shown in Finder: the volume stays out of Finder's sight and recents)
 		if (!test && !deps.insideSpace(target)) shell.showItemInFolder(target);
-		tell({ name, path: target, state: "completed" });
+		tell({ name, saveId, path: target, state: "completed" });
 		return true;
 	}
 
@@ -175,7 +175,7 @@ function register(deps) {
 		if (!entry?.handle || !(data instanceof Uint8Array) || !Number.isSafeInteger(position) || position < 0) throw new Error("bad export write");
 		// Test mode: <user data>/test-disk-full.txt makes every write fail as a full disk does, while it is there.
 		if (test && testFile("test-disk-full.txt") !== null) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-		await entry.handle.write(data, 0, data.byteLength, position);
+		await save.writeChunk(entry.handle, data, position);
 	});
 	// The file starts again from nothing (the renderer fell back to its other way of writing the same export).
 	ipcMain.handle("studio:export-file-reset", async (event, id) => {
@@ -206,22 +206,22 @@ function register(deps) {
 		const stat = await fs.promises.stat(folder).catch(() => null);
 		if (!stat) throw new Error(`The folder «${path.basename(folder)}» isn't there any more. Choose another one.`);
 		if (!stat.isDirectory()) throw new Error("Choose a folder to export to.");
-		const target = save.freeTarget(folder, save.cleanName(filename));
+		const name = save.cleanName(filename);
 		theJournal().rememberFolder(folder);
-		// (another volume: copied beside its place under a part name and renamed when whole)
-		await save.placeFile(entry.file, target);
+		// (the name is taken in one step: two exports of one name never land on each other)
+		const target = await save.placeFileFree(entry.file, folder, name);
 		await remove(id);
 		return target;
 	});
 	// No folder chosen: the Save dialog, then the same one step. A closed dialog keeps the file for «Save again».
-	ipcMain.handle("studio:export-file-save", async (event, id, filename, again) => {
+	ipcMain.handle("studio:export-file-save", async (event, id, filename, again, saveId) => {
 		const entry = fromApp(event) ? files.get(id) : null;
 		if (!entry) throw new Error("This export is gone: export it again");
 		await closeWhole(entry);
-		await saveThroughDialog({ key: id, source: entry.file, name: save.cleanName(filename), again: again === true, onPlaced: () => remove(id) });
+		await saveThroughDialog({ key: id, source: entry.file, name: save.cleanName(filename), saveId, again: again === true, onPlaced: () => remove(id) });
 	});
 	// The same for a file the app's server holds (the result of the ffmpeg pass): only its own work folder can be named.
-	ipcMain.handle("studio:export-file-save-from", async (event, file, filename, again) => {
+	ipcMain.handle("studio:export-file-save-from", async (event, file, filename, again, saveId) => {
 		if (!fromApp(event)) throw new Error("not allowed");
 		const real = (p) => {
 			try {
@@ -233,7 +233,7 @@ function register(deps) {
 		const source = real(String(file || ""));
 		const work = real(path.join(os.tmpdir(), "Gaziyav-export-work"));
 		if (!source || !work || !source.startsWith(work + path.sep) || !fs.statSync(source).isFile()) throw new Error("This export is gone: export it again");
-		await saveThroughDialog({ key: source, source, name: save.cleanName(filename), again: again === true });
+		await saveThroughDialog({ key: source, source, name: save.cleanName(filename), saveId, again: again === true });
 	});
 	// Before an export starts: is there room for it — where it grows and where it lands? { ok, needBytes, freeBytes,
 	// shortBytes, folder } of the volume that is shortest; a check that cannot be made never blocks an export.

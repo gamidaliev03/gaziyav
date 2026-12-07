@@ -27,8 +27,8 @@ const GLIDE_SECONDS = 0.03;
 
 /** The strip processor's name in the worklet (dsp/worklet.ts registers it from dsp/chain.ts). */
 export const STRIP_PROCESSOR = "gz-strip";
-/** The longest compensation delay a strip can carry, seconds (the mixer refuses more: design §8). */
-export const MAX_COMPENSATION_SECONDS = 0.05;
+/** The longest compensation delay a strip can carry: eight inserts at up to 10 ms each. */
+export const MAX_COMPENSATION_SECONDS = 0.08;
 
 /** What a strip's kernel node posts (about 30 times a second; a spectrum only while it is probed). */
 export interface StripMessage {

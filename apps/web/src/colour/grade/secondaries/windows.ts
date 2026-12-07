@@ -9,7 +9,9 @@ import type { ParamValues } from "@/params";
 import { type AuxTextureContext, registerAuxTextureProvider } from "@/services/renderer/compositor/aux-textures";
 import type { QuadTransformDescriptor, TextureUploadDescriptor } from "@/services/renderer/compositor/types";
 import { onMemoryPressure } from "@/platform/memory-pressure";
-import { MAX_WINDOWS, WINDOWS_KEY } from "./params";
+import { MAX_WINDOWS, qualifierOn, WINDOWS_KEY } from "./params";
+
+import { COLOR_MASK_TRACK_KEY, colorMaskTrack, type ColorMaskTrack, trackedMaskPose } from "./tracked-mask";
 
 export type GradeWindow = Mask & { off?: boolean };
 
@@ -66,15 +68,21 @@ function hashAll(text: string): string {
 	return (h >>> 0).toString(36);
 }
 
-const windowsById = new Map<string, GradeWindow[]>();
+const windowsById = new Map<string, { list: GradeWindow[]; track: ColorMaskTrack | null }>();
+const trackId = new WeakMap<ColorMaskTrack, string>();
 onMemoryPressure(() => windowsById.clear());
 
 /** The id of the node's window texture, or null without an active window. */
 export function windowsTextureId(p: ParamValues): string | null {
 	const list = activeWindows(p);
-	if (list.length === 0) return null;
-	const id = `${WINDOWS_TEXTURE_PREFIX}${hashAll(JSON.stringify(list.map(({ off: _off, ...mask }) => mask)))}`;
-	if (!windowsById.has(id)) windowsById.set(id, list);
+	const track = qualifierOn(p) ? colorMaskTrack(p) : null;
+	if (list.length === 0 && !track) return null;
+	if (track && !trackId.has(track)) trackId.set(track, hashAll(String(p[COLOR_MASK_TRACK_KEY])));
+	const id = `${WINDOWS_TEXTURE_PREFIX}${hashAll(JSON.stringify(list.map(({ off: _off, ...mask }) => mask)))}${track ? `:${trackId.get(track)}` : ""}`;
+	if (!windowsById.has(id)) {
+		if (windowsById.size >= 256) windowsById.delete(windowsById.keys().next().value as string);
+		windowsById.set(id, { list, track });
+	}
 	return id;
 }
 
@@ -83,17 +91,23 @@ const quadKey = (q: QuadTransformDescriptor) => `${q.centerX}:${q.centerY}:${q.w
 /** The texture as the compositor stores it: one per layer (so two clips never share one), redrawn when the quad moves. */
 export function windowsTexture(id: string, ctx: AuxTextureContext): TextureUploadDescriptor | null {
 	if (!id.startsWith(WINDOWS_TEXTURE_PREFIX)) return null;
-	const list = windowsById.get(id);
-	if (!list) return null;
+	const key = windowsById.get(id);
+	if (!key) return null;
+	const { list, track } = key;
+	const pose = track ? trackedMaskPose(track, ctx.maskSource) : null;
 	const { width, height } = ctx.canvas;
 	const quad = ctx.quad ?? { centerX: width / 2, centerY: height / 2, width, height, rotationDegrees: 0, flipX: false, flipY: false };
 	return {
 		kind: "rendered",
 		id: `${id}@${ctx.owner}`,
-		contentHash: `${id}:${quadKey(quad)}:${width}x${height}:${masks ? "drawn" : "empty"}`,
+		contentHash: `${id}:${quadKey(quad)}:${width}x${height}:${masks ? "drawn" : "empty"}:${pose ? JSON.stringify(pose) : "static"}`,
 		width,
 		height,
-		draw: (out) => drawWindows(out, list, quad, width, height),
+		draw: (out) => {
+			if (list.length) drawWindows(out, list, quad, width, height);
+			if (pose) drawColorMaskTrack(out, quad, pose, width, height, list.length > 0);
+			else if (!list.length) { out.fillStyle = "#fff"; out.fillRect(0, 0, width, height); }
+		},
 	};
 }
 
@@ -155,6 +169,38 @@ export function drawWindows(out: Ctx2D, list: readonly GradeWindow[], quad: Quad
 		out.save();
 		out.globalCompositeOperation = "lighten";
 		out.drawImage(layer.canvas, 0, 0);
+		out.restore();
+	}
+}
+
+const surfaces = new WeakMap<Ctx2D, NonNullable<ReturnType<typeof surface>>>();
+
+function drawColorMaskTrack(out: Ctx2D, quad: QuadTransformDescriptor, pose: NonNullable<ReturnType<typeof trackedMaskPose>>, width: number, height: number, intersect: boolean) {
+	let mask = intersect ? surfaces.get(out) : undefined;
+	if (intersect && (!mask || mask.canvas.width !== width || mask.canvas.height !== height)) {
+		mask = surface(width, height) ?? undefined;
+		if (!mask) return;
+		surfaces.set(out, mask);
+	}
+	const ctx = mask?.ctx ?? out;
+	ctx.fillStyle = "#000";
+	ctx.fillRect(0, 0, width, height);
+	ctx.save();
+	ctx.translate(quad.centerX, quad.centerY);
+	ctx.rotate(quad.rotationDegrees * Math.PI / 180);
+	ctx.scale(quad.width * (quad.flipX ? -1 : 1), quad.height * (quad.flipY ? -1 : 1));
+	ctx.translate(-0.5, -0.5);
+	ctx.transform(pose.u.x, pose.u.y, pose.v.x, pose.v.y, pose.at.x, pose.at.y);
+	const feather = ctx.createRadialGradient(0, 0, 0.78, 0, 0, 1);
+	feather.addColorStop(0, "#fff");
+	feather.addColorStop(1, "#000");
+	ctx.fillStyle = feather;
+	ctx.fillRect(-1, -1, 2, 2);
+	ctx.restore();
+	if (mask) {
+		out.save();
+		out.globalCompositeOperation = "multiply";
+		out.drawImage(mask.canvas, 0, 0);
 		out.restore();
 	}
 }

@@ -9,21 +9,30 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/i18n";
+import { generationFunds } from "../balance";
 import { answerSpend, bolt, suggestedBudget, useSpend } from "../spend";
 import { usePoint } from "../client";
-import { BalanceNote, shortOf, useBalances } from "./money-balance";
+import { BalanceNote, shortOf } from "./money-balance";
 
 export function SpendDialog() {
 	const t = useT();
 	const ask = useSpend((s) => s.ask);
 	const busy = useAgentStore((s) => s.busy);
 	const [budget, setBudget] = useState("");
-	const balances = useBalances();
+	const balances = usePoint((s) => s.status?.balances ?? null);
+	const [funds, setFunds] = useState<{ id: number; remaining: number | null }>();
 	const fromAgent = useRef(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once per question
 	useEffect(() => {
 		if (!ask) return;
-		fromAgent.current = useAgentStore.getState().busy;
+		fromAgent.current = !ask.manual && useAgentStore.getState().busy;
+		if (ask.manual) {
+			let ignored = false;
+			void generationFunds(ask.manual).catch(() => null).then((remaining) => {
+				if (!ignored) setFunds({ id: ask.id, remaining });
+			});
+			return () => { ignored = true; };
+		}
 		// the balance as it is now (a job may have finished since the last read)
 		void usePoint.getState().refresh().catch(() => {});
 		setBudget(ask.cost != null ? String(suggestedBudget(ask.cost)) : "");
@@ -32,22 +41,32 @@ export function SpendDialog() {
 		if (ask && fromAgent.current && !busy) answerSpend("no");
 	}, [ask, busy]);
 	if (!ask) return null;
-	const short = shortOf(balances, ask.cost);
+	const manual = ask.manual;
+	const checking = !!manual && funds?.id !== ask.id;
+	const remaining = funds?.id === ask.id ? funds.remaining : null;
+	const short = manual ? remaining != null && ask.cost != null && remaining + 1e-9 < ask.cost : shortOf(balances, ask.cost);
 	const n = Number(budget);
 	return (
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
 				<DialogTitle>{ask.cost != null ? t("Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
-				<DialogDescription>{t("The agent wants to make: {what}", { what: ask.what })}</DialogDescription>
+				<DialogDescription>{manual
+					? t("Create a new variant with {model} on {service}.", { model: ask.what, service: manual === "modal" ? "Modal" : "WaveSpeed" })
+					: t("The agent wants to make: {what}", { what: ask.what })}</DialogDescription>
 				{ask.prompt && <p className="bg-muted line-clamp-3 rounded-md px-2 py-1.5 text-xs">{ask.prompt}</p>}
 				<div data-point-spend-balance>
-					<BalanceNote cost={ask.cost} />
+					{manual ? (
+						<p className="text-muted-foreground text-xs tabular-nums" data-generation-funds={manual}>
+							{checking ? t("Checking…") : remaining == null ? t("The available amount is not reported.") : t(manual === "modal" ? "Modal daily limit remaining: {usd}" : "WaveSpeed balance: {usd}", { usd: bolt(remaining) })}
+							{short && <span className="text-amber-500"> · {t("Not enough on the balance")}</span>}
+						</p>
+					) : <BalanceNote cost={ask.cost} />}
 				</div>
 				<div className="flex flex-col gap-2 pt-1">
-					<Button disabled={short} onClick={() => answerSpend("once")} data-point-spend-once>
+					<Button disabled={short || checking} onClick={() => answerSpend("once")} data-point-spend-once>
 						{ask.cost != null ? t("Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
 					</Button>
-					{ask.cost != null && (
+					{!manual && ask.cost != null && (
 						<div className="flex items-center gap-2 text-xs">
 							<Button variant="secondary" className="flex-1" disabled={short || !(n >= ask.cost)} onClick={() => answerSpend({ budget: n })} data-point-spend-budget>
 								{t("Allow up to ${n} this session", { n: Number.isFinite(n) && n > 0 ? n : "…" })}

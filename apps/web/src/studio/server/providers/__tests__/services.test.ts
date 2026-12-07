@@ -12,8 +12,8 @@ test("every row has Gaziyav's own way first and OpenFilm's services after", asyn
 	expect(ROWS.length).toBe(11);
 	for (const r of ROWS) expect(optionsOf(r.id)[0].id).toBe("gaziyav");
 	expect(optionsOf("image-search").map((o) => o.id)).toContain("pexels:photos");
-	// the voice row is WaveSpeed's alone; no «(model above)» label is left
-	expect(optionsOf("tts").map((o) => o.en)).toEqual(["WaveSpeed"]);
+	// Generative rows name the single Modal connection; no «(model above)» label is left.
+	expect(optionsOf("tts").map((o) => o.en)).toEqual(["Modal"]);
 	expect(ROWS.flatMap((r) => optionsOf(r.id)).some((o) => /model above|модель — выше/.test(o.en + o.ru))).toBe(false);
 });
 
@@ -75,8 +75,9 @@ test("no «service» voices: a voice belongs to a voice model, and what older bu
 	expect(isLegacyVoice("fal-el:Rachel")).toBe(true);
 	expect(isLegacyVoice("clone")).toBe(true);
 	expect(isLegacyVoice("ryan")).toBe(false);
-	const moved = judgeVoice("svc:elevenlabs:21m00Tcm4TlvDq8ikWAM", { id: "minimax/speech-2.6-turbo", title: "MiniMax Speech 2.6 Turbo" });
-	expect(moved.ok && moved.id).toBe("mm:Determined_Man");
+	const { MODAL_TTS } = await import("@/modal/models");
+	const moved = judgeVoice("svc:elevenlabs:21m00Tcm4TlvDq8ikWAM", { id: MODAL_TTS, title: "Qwen3 TTS" });
+	expect(moved.ok && moved.id).toBe("own:ryan");
 });
 
 test("a run lands its files and says a refused key in one plain line", async () => {
@@ -142,35 +143,31 @@ test("the Post sheet's writer carries its language to Claude, whatever the mater
 	setBrainForTests(null);
 });
 
-test("ElevenLabs speaks as WaveSpeed's own voice platform; fal and kie.ai make no voices (27.11)", async () => {
+test("Qwen speech and sample cloning use Modal; legacy hosted voice ids have no live platform", async () => {
 	const { FAL_MODELS, KIE_MODELS, chosenModel, cloneTts, modelsFor } = await import("@/fal/models");
+	const { MODAL_CLONE, MODAL_TTS } = await import("@/modal/models");
 	const { platformOf } = await import("@/wavespeed/voice-platforms");
-	expect([...FAL_MODELS, ...KIE_MODELS].some((m) => /eleven/i.test(m.id) || m.maker === "ElevenLabs" || m.task === "tts" || m.task === "clone")).toBe(false);
-	expect(modelsFor("tts").every((m) => m.api === "wavespeed" && !!platformOf(m.id))).toBe(true);
-	expect(platformOf("elevenlabs/eleven-v4-turbo")?.id).toBe("eleven");
-	// a pick saved for fal's ElevenLabs runs on the default; the clone follows the voice model's platform
+	expect([...FAL_MODELS, ...KIE_MODELS].some((m) => m.task === "tts" || m.task === "clone")).toBe(false);
+	expect(modelsFor("tts").every((m) => m.api === "modal" && !!platformOf(m.id))).toBe(true);
+	expect(platformOf("elevenlabs/eleven-v4-turbo")).toBeUndefined();
 	const choices = { tts: "fal-ai/elevenlabs/tts/turbo-v2.5" };
-	expect(chosenModel("tts", choices).id).toBe("wavespeed-ai/qwen3-tts/text-to-speech");
-	expect(cloneTts(choices).id).toBe("wavespeed-ai/qwen3-tts/text-to-speech");
-	expect(chosenModel("clone", choices).id).toBe("wavespeed-ai/qwen3-tts/voice-clone");
-	expect(chosenModel("clone", { tts: "minimax/speech-2.8-hd" }).id).toBe("minimax/voice-clone");
-	expect(platformOf("elevenlabs/eleven-v4-turbo")?.clone).toBeNull();
+	expect(chosenModel("tts", choices).id).toBe(MODAL_TTS);
+	expect(cloneTts(choices).id).toBe(MODAL_TTS);
+	expect(chosenModel("clone", choices).id).toBe(MODAL_CLONE);
+	expect(chosenModel("clone", { tts: "minimax/speech-2.8-hd" }).id).toBe(MODAL_CLONE);
+	expect(platformOf("elevenlabs/eleven-v4-turbo")?.clone).toBeUndefined();
 });
 
-test("every speech model's own voices and languages come from its platform; the fal wire still names MiniMax's voice", async () => {
+test("Qwen voices and languages come from its one Modal platform and its own wire builder", async () => {
+	const { MODAL_TTS } = await import("@/modal/models");
 	const { languagesOf, voicesOf } = await import("@/fal/model-voices");
 	const { falSpeechRequest, falReadyVoice } = await import("@/fal/speech");
-	expect(voicesOf("minimax/speech-2.6-turbo").length).toBe(17);
-	expect(voicesOf("minimax/speech-2.8-hd").map((v) => v.id)).toEqual(voicesOf("minimax/speech-2.6-turbo").map((v) => v.id));
-	expect(languagesOf("minimax/speech-2.6-turbo").some((l) => l.code === "vi")).toBe(true);
-	expect(languagesOf("wavespeed-ai/qwen3-tts/text-to-speech").length).toBe(10);
+	expect(voicesOf(MODAL_TTS).length).toBe(9);
+	expect(languagesOf(MODAL_TTS).length).toBe(10);
+	expect(voicesOf("minimax/speech-2.6-turbo")).toEqual([]);
 	expect(languagesOf("elevenlabs/eleven-v4")).toEqual([]);
-	// a model of no platform (fal's old ids) has neither voices nor languages
-	expect(voicesOf("fal-ai/minimax/speech-02-hd")).toEqual([]);
-	expect(languagesOf("fal-ai/minimax/speech-02-hd")).toEqual([]);
-	// the browser edition's wire: a MiniMax card id is its voice id, the language is its language_boost
-	expect(falReadyVoice("mm:Vietnamese_kindhearted_girl", false)).toBe("Vietnamese_kindhearted_girl");
-	const r = falSpeechRequest({ id: "fal-ai/minimax/speech-02-hd" }, { text: "xin chào", voiceId: "Vietnamese_kindhearted_girl", language: "vi" });
-	expect((r.input as { language_boost?: string }).language_boost).toBe("Vietnamese");
-	expect(((r.input as { voice_setting?: { voice_id?: string } }).voice_setting ?? {}).voice_id).toBe("Vietnamese_kindhearted_girl");
+	expect(falReadyVoice("own:ryan", true)).toBe("Ryan");
+	const r = falSpeechRequest({ id: MODAL_TTS }, { text: "Привет", voiceId: "own:ryan", language: "ru" });
+	expect(r.endpoint).toBe(MODAL_TTS);
+	expect(r.input).toMatchObject({ text: "Привет", voice_id: "own:ryan", language: "Russian" });
 });

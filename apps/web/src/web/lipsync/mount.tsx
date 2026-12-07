@@ -6,5 +6,7 @@ import { KeyPanel } from "./key-panel";
 const lang = () => (typeof document !== "undefined" && /^en/i.test(document.documentElement.lang) ? "en" : "ru");
 
 export function mountBrowserLipsync(register: (a: WebAiAdapter) => void) {
-	return mountWebLipsync(register, { lang, panel: () => <KeyPanel lang={lang()} /> });
+	// Capture the native fetch before the demo adapter shim is installed: /api/modal must reach the same-origin server.
+	const fetch = typeof window === "undefined" ? undefined : window.fetch.bind(window);
+	return mountWebLipsync(register, { fetch, lang, panel: () => <KeyPanel lang={lang()} /> });
 }

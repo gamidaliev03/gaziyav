@@ -2,8 +2,8 @@
 
 // The on/off of an AI step on a clip, in that tool's own section (docs/EDITOR-MAP.md: a modification never silently
 // replaces the clip). An AI step makes a new file from the clip's media; the clip keeps the media it was made from, so
-// the switch shows the result (on) or the clip as it was (off). A step with later steps made from it can only be taken
-// off together with them (one ⌘Z brings them all back) — the line under the switch says so.
+// the switch shows the result (on) or the clip as it was (off). Removing an earlier step recomputes every later step
+// from the nearest kept source in the same order (one ⌘Z restores the previous chain).
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -38,7 +38,7 @@ function StepSwitch({ element, trackId, steps, index }: { element: VideoElement 
 	const later = steps.length - 1 - index;
 	const flip = () => {
 		if (last) toggleAiResult(trackId, element.id);
-		else removeAiStep(trackId, element.id, step.id);
+		else void removeAiStep(trackId, element.id, step.id);
 	};
 	return (
 		<div className="bg-accent/50 flex flex-col gap-1 rounded-md px-2.5 py-1.5" data-ai-step={step.neural?.effect} data-ai-step-on={on ? "on" : "off"}>
@@ -48,7 +48,7 @@ function StepSwitch({ element, trackId, steps, index }: { element: VideoElement 
 			</div>
 			<span className="text-muted-foreground text-[11px] leading-snug">
 				{later > 0
-					? t("Made as a new file. Off also takes off the {n} AI step(s) made after it (⌘Z brings them back).", { n: later })
+					? t("Made as a new file. Off recomputes the {n} later AI step(s) without it (⌘Z restores the chain).", { n: later })
 					: on
 						? t("Made as a new file; your original is kept. Switch off to see the clip without it.")
 						: t("Off: the clip shows your original. Switch on to see the result again.")}

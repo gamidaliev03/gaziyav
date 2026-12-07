@@ -58,6 +58,9 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     allowSkill: (id, name, allowed) => ipcRenderer.invoke('desktop:skills:allow', { agent: id, name, allowed: allowed === true }),
     allowMcp: (id, name, allowed) => ipcRenderer.invoke('desktop:agents:mcp-allow', { id, name, allowed: allowed === true }),
     onChange: on('desktop:agents'),
+    selected: () => ipcRenderer.invoke('desktop:agents:selected'),
+    select: (id) => ipcRenderer.invoke('desktop:agents:select', id),
+    onSelected: on('desktop:agents:selected'),
   },
   /* the agents' turns (local-agents-ipc.mjs) */
   localAgents: {

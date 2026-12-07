@@ -1,306 +1,405 @@
-// WaveSpeed as the base of the picture and video generators, server side (27.11): the list is WaveSpeed's own (read with
-// the key, kept on disk), in one price order with kie.ai's; a request is built from the model's schema and sent under the
-// model's own id; the price is WaveSpeed's quote; an empty WaveSpeed hands the request to kie.ai's nearest model and
-// says so. The network is a fetch stand-in (WaveSpeed, kie.ai); nothing leaves the Mac.
-const ENV_BEFORE = { STUDIO_TEST: process.env.STUDIO_TEST, STUDIO_FAKE_TIMEOUT: process.env.STUDIO_FAKE_TIMEOUT, LIPSYNC_HOME: process.env.LIPSYNC_HOME };
+// The cloud image/video path against a local Modal stand-in: bundled catalog, local estimates, schema-shaped jobs,
+// measured job cost, saved results, cancellation and one-shot dedupe. No WaveSpeed/kie/Vast request is possible here.
+const ENV_BEFORE = {
+	STUDIO_TEST: process.env.STUDIO_TEST,
+	LIPSYNC_HOME: process.env.LIPSYNC_HOME,
+	MODAL_TEST_URL: process.env.MODAL_TEST_URL,
+	MODAL_TEST_KEY: process.env.MODAL_TEST_KEY,
+};
 process.env.STUDIO_TEST = "1";
-process.env.STUDIO_FAKE_TIMEOUT = "5";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, setDefaultTimeout, test } from "bun:test";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import snapshot from "../../wavespeed/snapshot.json";
-import type { WsRaw } from "../../wavespeed/schema";
+import { modalGenModels, modalGenModelsFor } from "@/modal/gen-catalog";
+import { videoModelsFor } from "@/fal/video";
+import { wsDefaults, wsFromGeneric, wsInput } from "@/wavespeed/schema";
 
-setDefaultTimeout(60_000);
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-gen-"));
+setDefaultTimeout(15_000);
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "modal-cloud-"));
 process.env.LIPSYNC_HOME = dir;
-const slots = globalThis as Record<string, unknown>;
+process.env.MODAL_TEST_URL = "https://modal.test";
+process.env.MODAL_TEST_KEY = "test-key";
+
+const VIDEO = "modal/h3-video-quick/image";
+const TEXT_VIDEO = "modal/h3-video-quick/text";
+const IMAGE = "modal/h3-image-edit-quick";
+const TEXT_IMAGE = "modal/h3-image-quick";
+const QWEN_IMAGE = "modal/qwen-image-2.1";
+const REFERENCE_VIDEO = "modal/h3-video-ref-quick/reference";
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+const MP4_BYTES = Buffer.alloc(32);
+MP4_BYTES.write("ftyp", 4);
+MP4_BYTES.write("isom", 8);
+const WAV_BYTES = Buffer.alloc(44);
+WAV_BYTES.write("RIFF", 0);
+WAV_BYTES.write("WAVE", 8);
 
 type Server = typeof import("../server");
 let S: Server;
-let empty: typeof import("@/ai/empty");
 let catalog: typeof import("@/wavespeed/gen-catalog");
 
-const FF = (args: string[]) => execFileSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", ...args]);
-const PNG = path.join(dir, "face.png");
-const MP4 = path.join(dir, "clip.mp4");
-
-// ── WaveSpeed's rows the stand-in lists: real ones, as its API gives them (no `unit`) ──
-const I2V = "bytedance/seedance-2.0-mini/image-to-video";
-const T2V = "bytedance/seedance-2.0-mini/text-to-video";
-const HOT = "alibaba/wan-2.7/image-to-video-spicy";
-const PIC = "bytedance/seedream-v5.5";
-const EDIT = "google/nano-banana-2/edit";
-const AVATAR = "kwaivgi/kling-v2-ai-avatar-standard";
-const IDS = [I2V, T2V, HOT, PIC, EDIT, AVATAR, "google/veo3.1-fast/text-to-video", "kwaivgi/kling-v3.0-std/image-to-video", "wavespeed-ai/wan-2.2-spicy/image-to-video-lora", "google/veo3.1-lite/start-end-to-video"];
-const ALL = (snapshot as unknown as { models: WsRaw[] }).models;
-const ROWS = ALL.filter((m) => IDS.includes(m.model_id));
-const row = (id: string) => ROWS.find((m) => m.model_id === id) as WsRaw;
-const propsOf = (id: string) => Object.keys(row(id).api_schema?.api_schemas?.[0]?.request_schema?.properties ?? {});
-/** The stand-in's price: the base for a run; base × seconds for a per-second model. */
-const priceOf = (id: string, input: Record<string, unknown> = {}) => {
-	const r = row(id);
-	const d = r.api_schema?.api_schemas?.[0]?.request_schema?.properties?.duration;
-	return Math.round(Number(r.base_price) * (r.unit === "second" ? Number(input.duration ?? d?.default ?? 5) : 1) * 1e6) / 1e6;
+type Payload = {
+	model_id?: string;
+	params?: Record<string, unknown>;
+	inputs?: Record<string, Array<{ rel?: string }>>;
+	meta?: { gaziyavEndpoint?: string; output?: string; idempotencyKey?: string };
 };
+type Log = { method: string; host: string; path: string; json?: Payload };
+type Remote = { id: string; payload: Payload; output: "image" | "video" };
 
-type Log = { method: string; host: string; path: string; json?: Record<string, unknown> };
 const log: Log[] = [];
+const remote = new Map<string, Remote>();
+const cancelled = new Set<string>();
 const realFetch = globalThis.fetch;
-const net = { wsEmpty: false, priceFail: false, modelsFail: false, discount: 100 };
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const net = { hold: false, cost: 0.123456, quote: null as number | null };
 let ids = 0;
-const predictions = new Map<string, string>();
+let pictureIds = 0;
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 async function fake(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-	const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+	const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+	if (url.pathname.startsWith("/second-workspace/")) url.pathname = url.pathname.slice("/second-workspace".length);
 	const method = init?.method ?? "GET";
-	let parsed: Record<string, unknown> | undefined;
+	let parsed: Payload | undefined;
 	try {
-		parsed = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+		parsed = typeof init?.body === "string" ? JSON.parse(init.body) as Payload : undefined;
 	} catch {}
-	log.push({ method, host: u.host, path: u.pathname, json: parsed });
-	if (u.host === "api.wavespeed.ai") {
-		const p = u.pathname.replace(/^\/api\/v3\//, "");
-		if (p === "models") return net.modelsFail ? json({ code: 500, message: "internal" }, 500) : json({ code: 200, message: "success", data: ROWS.map(({ unit: _unit, ...r }) => r) });
-		if (p === "model/price") {
-			if (net.priceFail) return json({ code: 4005, message: "Failed to retrieve model pricing." }, 400);
-			const price = priceOf(String(parsed?.model_id), (parsed?.input ?? {}) as Record<string, unknown>);
-			return json({ code: 200, message: "success", data: { model_id: parsed?.model_id, price, discounted_price: Math.round(((price * net.discount) / 100) * 1e6) / 1e6, discount_rate: net.discount, currency: "USD" } });
-		}
-		if (p === "balance") return json({ code: 200, data: { balance: 12.34 } });
-		if (p === "media/uploads") return json({ code: 200, data: { upload: { method: "PUT", url: `https://files.wavespeed.test/up/${++ids}` }, download_url: `https://files.wavespeed.test/f/${ids}${path.extname(String(parsed?.filename ?? ""))}` } });
-		const poll = /^predictions\/([^/]+)\/result$/.exec(p);
-		if (poll) return json({ code: 200, data: { id: poll[1], status: "completed", outputs: [`https://files.wavespeed.test/out${/-to-image$/.test(String(row(predictions.get(poll[1]) ?? "")?.type)) ? ".png" : ".mp4"}`] } });
-		if (method === "POST") {
-			if (net.wsEmpty) return json({ code: 402, message: "Insufficient balance" }, 402);
-			const id = `ws_${++ids}`;
-			predictions.set(id, p);
-			return json({ code: 200, data: { id, status: "created", outputs: [] } });
-		}
+	log.push({ method, host: url.host, path: url.pathname, json: parsed });
+	if (url.host !== "modal.test") return json({ error: `unexpected host ${url.host}` }, 500);
+	if (url.pathname === "/api/health") return json({ ok: true, version: "test" });
+	if (url.pathname === "/api/catalog") return json({ models: modalGenModels() });
+	if (url.pathname === "/api/quote" && method === "POST" && net.quote !== null) return json({ cost_usd: net.quote });
+	if (url.pathname === "/api/upload" && method === "POST") return json({ rel: `uploads/input-${++ids}.png`, name: "input.png" });
+	if (url.pathname === "/api/jobs" && method === "POST") {
+		const id = `modal-${++ids}`;
+		const output = parsed?.meta?.output === "image" ? "image" : "video";
+		remote.set(id, { id, payload: parsed ?? {}, output });
+		return json({ id, status: "queued" });
 	}
-	if (u.host === "files.wavespeed.test" || u.host === "files.kie.test") return new Response(method === "PUT" ? "" : fs.readFileSync(u.pathname.endsWith(".png") ? PNG : MP4), { status: 200 });
-	if (u.host === "kieai.redpandaai.co") return json({ code: 200, data: { downloadUrl: `https://files.kie.test/up/${++ids}` } });
-	if (u.host === "api.kie.ai" && u.pathname.endsWith("/chat/credit")) return json({ code: 200, data: 1000 });
-	if (u.host === "api.kie.ai" && u.pathname.endsWith("/createTask")) return json({ code: 200, data: { taskId: `task_${++ids}` } });
-	if (u.host === "api.kie.ai" && u.pathname.endsWith("/recordInfo")) return json({ code: 200, data: { state: "success", resultJson: JSON.stringify({ resultUrls: ["https://files.kie.test/out.mp4"] }) } });
-	return json({ error: `no stand-in for ${u.host}${u.pathname}` }, 404);
+	const cancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(url.pathname);
+	if (cancel && method === "POST") {
+		cancelled.add(cancel[1]);
+		return json({ id: cancel[1], status: "canceled" });
+	}
+	const status = /^\/api\/jobs\/([^/]+)$/.exec(url.pathname);
+	if (status && method === "GET") {
+		const job = remote.get(status[1]);
+		if (!job) return json({ detail: "unknown job" }, 404);
+		if (net.hold && !cancelled.has(job.id)) return json({ id: job.id, status: "running", stage: "Generating", progress: 0.4 });
+		const ext = job.output === "image" ? "png" : "mp4";
+		return json({ id: job.id, status: "done", progress: 1, cost_usd: net.cost, outputs: [{ rel: `results/${job.id}.${ext}`, kind: job.output }] });
+	}
+	if (url.pathname.startsWith("/api/files/")) return new Response(url.pathname.endsWith(".png") ? PNG_BYTES : MP4_BYTES, { status: 200 });
+	return json({ detail: `no stand-in for ${method} ${url.pathname}` }, 404);
 }
 
-const sent = (model: string) => log.filter((l) => l.host === "api.wavespeed.ai" && l.method === "POST" && l.path === `/api/v3/${model}`);
-const kieTasks = () => log.filter((l) => l.host === "api.kie.ai" && l.path.endsWith("/createTask"));
+const posts = () => log.filter((line) => line.method === "POST" && line.path === "/api/jobs");
+const cancels = () => log.filter((line) => line.method === "POST" && /\/cancel$/.test(line.path));
+
 async function settled(id: string) {
-	for (let i = 0; i < 400; i++) {
-		const v = S.job(id);
-		if (v.state === "succeeded" || v.state === "failed") return v;
-		await new Promise((r) => setTimeout(r, 50));
+	for (let i = 0; i < 300; i++) {
+		const view = S.job(id);
+		if (view.state === "succeeded" || view.state === "failed") return view;
+		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
-	throw new Error("the job never ended");
+	throw new Error("the Modal job never ended");
 }
-const keys = (ws: boolean, kie: boolean) => {
-	slots.__gaziyavWsKey = ws ? "fake-wavespeed-key-for-the-test" : null;
-	slots.__gaziyavKieKey = kie ? "fake-kie-key-for-the-test" : null;
-};
-const picture = async () => (await S.uploadReference("image", "image/png", fs.readFileSync(PNG))).assetId;
+
+async function waitFor(test: () => boolean) {
+	for (let i = 0; i < 300; i++) {
+		if (test()) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error("the expected Modal request never arrived");
+}
+
+async function picture() {
+	// Extra trailing bytes keep the PNG valid while giving every test a fresh reference and upload handle.
+	const bytes = Buffer.concat([PNG_BYTES, Buffer.from(`test-${++pictureIds}`)]);
+	return (await S.uploadReference("image", "image/png", bytes)).assetId;
+}
 
 beforeAll(async () => {
-	FF(["-f", "lavfi", "-i", "color=c=0x3366aa:s=96x128:d=1", "-frames:v", "1", PNG]);
-	FF(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", MP4]);
+	mock.restore();
 	globalThis.fetch = fake as unknown as typeof fetch;
-	keys(true, true);
 	S = await import("../server");
-	empty = await import("@/ai/empty");
 	catalog = await import("@/wavespeed/gen-catalog");
 });
+
 beforeEach(() => {
 	globalThis.fetch = fake as unknown as typeof fetch;
-	keys(true, true);
 	log.length = 0;
-	Object.assign(net, { wsEmpty: false, priceFail: false, modelsFail: false, discount: 100 });
-	empty.clearEmpty("wavespeed");
+	net.hold = false;
+	net.cost = 0.123456;
+	net.quote = null;
 });
+
 afterEach(() => {
 	globalThis.fetch = realFetch;
 });
+
 afterAll(() => {
+	globalThis.fetch = realFetch;
 	fs.rmSync(dir, { recursive: true, force: true });
-	delete slots.__gaziyavWsKey;
-	delete slots.__gaziyavKieKey;
-	for (const [k, v] of Object.entries(ENV_BEFORE)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+	for (const [key, value] of Object.entries(ENV_BEFORE)) value === undefined ? delete process.env[key] : (process.env[key] = value);
 });
 
-describe("the list is WaveSpeed's own, read with the key", () => {
-	test("one request, kept on disk, used again without asking; a failed read keeps it", async () => {
-		const first = await S.models("video", "image");
-		expect(first.catalog).toMatchObject({ source: "live", count: ROWS.length });
-		expect(log.filter((l) => l.path === "/api/v3/models").length).toBe(1);
-		expect(JSON.parse(fs.readFileSync(path.join(dir, "wavespeed-models.json"), "utf8")).models.length).toBe(ROWS.length);
-		await S.models("image");
-		expect(log.filter((l) => l.path === "/api/v3/models").length).toBe(1);
-		net.modelsFail = true;
+describe("the Modal compatibility catalog", () => {
+	test("lists only Modal models by kind and mode, with local metadata and no network refresh", async () => {
+		const listed = await S.models("video", "image");
+		const expected = modalGenModelsFor("video", "image");
+		expect(listed.service).toBe("modal");
+		expect(listed.catalog).toEqual({ source: "modal", at: 0, count: modalGenModels().length });
+		expect(listed.models.map((model) => model.id).sort()).toEqual(expected.map((model) => model.id).sort());
+		expect(listed.models.every((model) => model.api === "modal")).toBe(true);
+		const loadingFallback = videoModelsFor("reference");
+		expect(loadingFallback.length).toBeGreaterThan(0);
+		expect(loadingFallback.every((model) => model.api === "modal" && model.id.startsWith("modal/"))).toBe(true);
+		for (const model of modalGenModelsFor("video")) {
+			for (const field of model.fields.filter((field) => field.role === "resolution")) {
+				expect(field.options?.map(String) ?? []).not.toContain("1080p");
+				expect(field.options?.map(String) ?? []).not.toContain("2k");
+			}
+		}
 		await catalog.refreshWsCatalog(true);
-		expect(catalog.wsCatalogInfo().count).toBe(ROWS.length);
+		await catalog.wsCatalogReady(1);
+		const model = catalog.wsGenModel(VIDEO);
+		expect(model).toBeDefined();
+		expect(await catalog.wsQuote(VIDEO, { prompt: "waves", duration: 10 })).toBeCloseTo((model?.usd ?? 0) * 10, 6);
+		expect(await catalog.wsQuote("legacy/unknown-model", {})).toBeNull();
+		expect(log).toHaveLength(0);
 	});
 
-	test("one list per mode, cheapest first, of the job's ONE service (WaveSpeed here, both keys in: kie.ai's never beside them); the uncensored ones are there", async () => {
-		const { models } = await S.models("video", "image");
-		const mine = models.filter((m) => m.api === "wavespeed").map((m) => m.id).sort();
-		expect(mine).toEqual(ROWS.filter((r) => r.type === "image-to-video" && r.model_id !== "google/veo3.1-lite/start-end-to-video").map((r) => r.model_id).sort());
-		expect(mine).toContain(HOT);
-		// WISHES 122: the service is chosen per job (Settings → Services): no mixed list
-		expect(models.some((m) => m.api === "kie")).toBe(false);
-		const prices = models.map((m) => (m.usd > 0 ? m.usd : Number.POSITIVE_INFINITY));
-		expect(prices).toEqual([...prices].sort((a, b) => a - b));
-		expect(models.find((m) => m.id === I2V)?.fields?.map((f) => `${f.name}${f.required ? "*" : ""}`)).toEqual(["prompt*", "image*", "last_image", "aspect_ratio", "resolution", "duration", "enable_web_search", "generate_audio"]);
-		// a must-have last frame is the Frames tab's model
-		expect((await S.models("video", "frames")).models.filter((m) => m.api === "wavespeed").map((m) => m.id)).toEqual(["google/veo3.1-lite/start-end-to-video"]);
-		// the form starts on a WaveSpeed model
-		expect(models.find((m) => m.default)?.api).toBe("wavespeed");
-		expect((await S.models("video", "image", "spicy wan")).models.map((m) => m.id)).toEqual(expect.arrayContaining([HOT]));
-	});
-
-	test("each key lists its own: WaveSpeed alone is never an empty list, kie.ai alone is kie.ai's", async () => {
-		keys(true, false);
-		const ws = (await S.models("video", "text")).models;
-		expect(ws.length).toBeGreaterThan(0);
-		expect(ws.every((m) => m.api === "wavespeed")).toBe(true);
-		keys(false, true);
-		const kie = (await S.models("video", "text")).models;
-		expect(kie.length).toBeGreaterThan(0);
-		expect(kie.every((m) => m.api === "kie")).toBe(true);
-		expect((await S.models("image")).models.every((m) => m.api === "kie")).toBe(true);
+	test("resolves only a Modal id of the requested video mode", () => {
+		expect(S.resolveVideoModel(VIDEO, "image")).toEqual({ id: VIDEO });
+		expect(S.resolveVideoModel(TEXT_VIDEO, "image")).toEqual({ error: expect.stringContaining(VIDEO) });
+		expect(S.resolveVideoModel("legacy/unknown-model", "image")).toEqual({ error: expect.stringContaining("There is no video model") });
 	});
 });
 
-describe("the price before a run", () => {
-	test("WaveSpeed's own quote for the very request (its discount too); the list price when it can't say, marked not exact", async () => {
-		const g = { kind: "video" as const, mode: "image" as const, model: I2V, prompt: "waves", fields: { duration: 8, resolution: "720p" }, media_counts: { image: 1 } };
-		expect(await S.estimate(g)).toEqual({ cost: priceOf(I2V, { duration: 8 }), exact: true });
-		const asked = log.filter((l) => l.path === "/api/v3/model/price").at(-1)?.json as { model_id: string; input: Record<string, unknown> };
-		expect(asked.model_id).toBe(I2V);
-		expect(asked.input).toMatchObject({ prompt: "waves", duration: 8, resolution: "720p" });
-		net.discount = 90;
-		expect((await S.estimate({ ...g, fields: { duration: 6, resolution: "720p" } })).cost).toBeCloseTo(priceOf(I2V, { duration: 6 }) * 0.9, 6);
-		net.priceFail = true;
-		const list = await S.estimate({ ...g, fields: { duration: 10, resolution: "720p" } });
-		expect(list.exact).toBe(false);
-		expect(list.cost).toBeCloseTo(Number(row(I2V).base_price) * 10, 6);
-		expect(empty.emptyNow().wavespeed).toBeUndefined();
+describe("local prices and validation", () => {
+	test("uses Modal's read-only quote when requested and prices locally in offline planning", async () => {
+		const model = catalog.wsGenModel(VIDEO);
+		const input = { kind: "video" as const, mode: "image" as const, model: VIDEO, prompt: "waves", fields: { duration: 10, resolution: "720p" }, media_counts: { first_frame: 1 } };
+		net.quote = 0.38;
+		expect(await S.estimate(input)).toEqual({ cost: 0.38, exact: false });
+		expect(log).toHaveLength(1);
+		expect(log[0]).toMatchObject({ method: "POST", path: "/api/quote", json: { params: { resolution: "720p" } } });
+		expect(log[0].json?.params).not.toHaveProperty("prompt");
+		expect(log[0].json).not.toHaveProperty("inputs");
+		expect(await S.estimate({ ...input, live: false })).toEqual({ cost: (model?.usd ?? 0) * 10, exact: false });
+		expect(log).toHaveLength(1);
 	});
 
-	test("a whole list is priced without asking WaveSpeed (live:false); a price that follows a sound's length is «from» until the sound is sent", async () => {
-		log.length = 0;
-		const local = await S.estimate({ kind: "video", mode: "image", model: I2V, prompt: "waves", reference_count: 1, duration_seconds: 5, live: false });
-		expect(local).toEqual({ cost: Math.round(Number(row(I2V).base_price) * 5 * 1e6) / 1e6, exact: false });
-		expect(log.filter((l) => l.path === "/api/v3/model/price").length).toBe(0);
-		const avatar = await S.estimate({ kind: "video", mode: "avatar", model: AVATAR, prompt: "she sings", media_counts: { image: 1, audio: 1 }, reference_audio_duration_seconds: 7 });
-		expect(avatar.exact).toBe(false);
-		expect(avatar.cost).toBeCloseTo(Number(row(AVATAR).base_price) * 7, 6);
+	test("reports missing inputs and refuses an excessive spend before upload or job creation", async () => {
+		await expect(S.estimate({ kind: "video", mode: "image", model: VIDEO, prompt: "waves" })).rejects.toThrow("Pick the start frame.");
+		await expect(S.estimate({ kind: "image", model: IMAGE, prompt: "a red hat" })).rejects.toThrow("Pick at least one reference picture.");
+		await expect(S.estimate({ kind: "image", model: TEXT_IMAGE, prompt: "" })).rejects.toThrow("Describe what to generate.");
+		await expect(S.generate({ kind: "video", mode: "text", model: TEXT_VIDEO, prompt: "too dear" }, 0.000001)).rejects.toThrow("This now costs");
+		expect(posts()).toHaveLength(0);
+		expect(log.some((line) => line.path === "/api/upload")).toBe(false);
 	});
 
-	test("what is missing is said before anything is priced", async () => {
-		expect(S.estimate({ kind: "video", mode: "image", model: I2V, prompt: "waves" })).rejects.toThrow("Pick the start frame.");
-		expect(S.estimate({ kind: "image", model: EDIT, prompt: "a red hat" })).rejects.toThrow("Pick at least one reference picture.");
-		expect(S.estimate({ kind: "image", model: PIC, prompt: "" })).rejects.toThrow("Describe what to generate.");
+	test("status checks the Modal deployment, not legacy keys or balances", async () => {
+		expect(await S.status()).toMatchObject({ connected: true, name: "Modal", balances: { wavespeed: null, kie: null } });
+		expect(log.map((line) => line.path)).toEqual(["/api/health", "/api/catalog"]);
 	});
 });
 
-describe("a run on WaveSpeed", () => {
-	test("the model's own id, its own input names, the picture uploaded to WaveSpeed (never kie.ai); the job costs the quote", async () => {
+describe("Modal jobs and results", () => {
+	test("uploads a start frame to Modal, sends the schema inputs and records the measured cost", async () => {
 		const photo = await picture();
-		const { jobId, cost } = await S.generate({ kind: "video", mode: "image", model: I2V, prompt: "the photo comes alive", fields: { duration: 6, resolution: "720p", generate_audio: false }, media: { image: [photo] } });
-		const v = await settled(jobId);
-		expect(v.state).toBe("succeeded");
-		expect(cost).toBeCloseTo(priceOf(I2V, { duration: 6 }), 6);
-		expect(v.cost).toBeCloseTo(priceOf(I2V, { duration: 6 }), 6);
-		const [post] = sent(I2V);
-		expect(Object.keys(post.json ?? {}).every((k) => propsOf(I2V).includes(k))).toBe(true);
-		expect(post.json).toMatchObject({ prompt: "the photo comes alive", duration: 6, resolution: "720p", generate_audio: false });
-		expect(String(post.json?.image)).toMatch(/^https:\/\/files\.wavespeed\.test\/f\//);
-		expect(log.some((l) => l.host === "kieai.redpandaai.co" || l.host === "api.kie.ai")).toBe(false);
+		const model = catalog.wsGenModel(VIDEO);
+		const started = await S.generate({ kind: "video", mode: "image", model: VIDEO, prompt: "the photo comes alive", fields: { duration: 10, resolution: "720p", audio: false }, media: { first_frame: [photo] } });
+		expect(started.cost).toBeCloseTo((model?.usd ?? 0) * 10, 6);
+		const view = await settled(started.jobId);
+		expect(view.state).toBe("succeeded");
+		expect(view.cost).toBe(net.cost);
+		expect(view.files).toHaveLength(1);
+		expect(view.files[0].path).toMatch(/\.mp4$/);
+		expect(fs.readFileSync(S.resultFile(started.jobId, 0))).toEqual(MP4_BYTES);
+		expect(posts()).toHaveLength(1);
+		const payload = posts()[0].json;
+		expect(payload?.model_id).toBe("h3-video-quick");
+		expect(payload?.meta).toMatchObject({ gaziyavEndpoint: VIDEO, output: "video" });
+		expect(payload?.params).toMatchObject({ prompt: "the photo comes alive", duration: "10", resolution: "720p", audio: false });
+		expect(payload?.inputs?.first_frame?.[0]?.rel).toMatch(/^uploads\//);
+		expect(log.every((line) => line.host === "modal.test")).toBe(true);
 	});
 
-	test("Claude's words (prompt, from, duration, quality, options) land in the model's own inputs; the same call again is the same job", async () => {
+	test("saves an image result and uses the actual Modal cost", async () => {
 		const photo = await picture();
-		const g = { kind: "video" as const, mode: "image" as const, model: HOT, prompt: `she dances on the beach ${Date.now()}`, image_asset_ids: [photo], duration_seconds: 10, quality: "1080p", fields: { shot_type: "multi" } };
-		const a = await S.generate(g, 99, { once: true });
-		const b = await S.generate(g, 99, { once: true });
-		expect(b.jobId).toBe(a.jobId);
-		expect((await settled(a.jobId)).state).toBe("succeeded");
-		// an uncensored model: its own id, the words exactly as given, nothing added
-		const posts = sent(HOT);
-		expect(posts.length).toBe(1);
-		expect(posts[0].json).toMatchObject({ prompt: g.prompt, duration: 10, resolution: "1080p", shot_type: "multi" });
-		expect(Object.keys(posts[0].json ?? {}).every((k) => propsOf(HOT).includes(k))).toBe(true);
+		net.cost = 0.045678;
+		const { jobId } = await S.generate({ kind: "image", model: IMAGE, prompt: "a warm sunset sky", image_asset_ids: [photo] });
+		const view = await settled(jobId);
+		expect(view.state).toBe("succeeded");
+		expect(view.cost).toBe(net.cost);
+		expect(view.files[0].path).toMatch(/\.png$/);
+		expect(fs.readFileSync(S.resultFile(jobId, 0))).toEqual(PNG_BYTES);
+		const payload = posts()[0].json;
+		expect(payload?.model_id).toBe("h3-image-edit-quick");
+		expect(payload?.params?.prompt).toBe("a warm sunset sky");
+		expect(payload?.inputs?.images).toHaveLength(1);
 	});
 
-	test("a picture with reference pictures sends them under the model's own name and saves a picture", async () => {
-		const photo = await picture();
-		const { jobId } = await S.generate({ kind: "image", model: EDIT, prompt: "a warm sunset sky", aspect_ratio: "9:16", image_asset_ids: [photo] });
-		const v = await settled(jobId);
-		expect(v.state).toBe("succeeded");
-		expect(v.files[0].path).toMatch(/\.png$/);
-		const [post] = sent(EDIT);
-		expect(post.json?.images).toEqual([expect.stringMatching(/files\.wavespeed\.test/)]);
-		expect(post.json?.aspect_ratio).toBe("9:16");
+	test("Qwen Image keeps its native 2K setting through generation and result download", async () => {
+		const { jobId } = await S.generate({ kind: "image", model: QWEN_IMAGE, prompt: "a detailed mountain observatory", fields: { size_hd: "2k", aspect: "16:9" } });
+		expect((await settled(jobId)).state).toBe("succeeded");
+		expect(fs.readFileSync(S.resultFile(jobId, 0))).toEqual(PNG_BYTES);
+		const payload = posts()[0].json;
+		expect(payload?.model_id).toBe("qwen-image-2.1");
+		expect(payload?.params).toMatchObject({ prompt: "a detailed mountain observatory", size_hd: "2k", aspect: "16:9" });
+		expect(log.every((line) => line.host === "modal.test")).toBe(true);
 	});
 
-	test("Claude's limit is held against the final quote: a dearer price is refused before anything is sent", async () => {
+	test("H3 Reference sends image, video and audio inputs and only 480p or 720p", async () => {
 		const photo = await picture();
-		expect(S.generate({ kind: "video", mode: "image", model: I2V, prompt: `limit ${Date.now()}`, image_asset_ids: [photo], duration_seconds: 5 }, 0.01)).rejects.toThrow(/This now costs/);
-		expect(sent(I2V).length).toBe(0);
+		const clip = (await S.uploadReference("video", "video/mp4", MP4_BYTES)).assetId;
+		const sound = (await S.uploadReference("audio", "audio/wav", WAV_BYTES)).assetId;
+		const { jobId } = await S.generate({
+			kind: "video",
+			mode: "reference",
+			model: REFERENCE_VIDEO,
+			prompt: "the presenter walks through the studio",
+			fields: { duration: 5, resolution: "720p" },
+			media: { ref_images: [photo], ref_videos: [clip], ref_audios: [sound] },
+		});
+		expect((await settled(jobId)).state).toBe("succeeded");
+		expect(fs.readFileSync(S.resultFile(jobId, 0))).toEqual(MP4_BYTES);
+		const payload = posts()[0].json;
+		expect(payload?.model_id).toBe("h3-video-ref-quick");
+		expect(payload?.params).toMatchObject({ duration: "5", resolution: "720p" });
+		expect(payload?.inputs?.ref_images).toHaveLength(1);
+		expect(payload?.inputs?.ref_videos).toHaveLength(1);
+		expect(payload?.inputs?.ref_audios).toHaveLength(1);
+		expect(log.every((line) => line.host === "modal.test")).toBe(true);
+	});
+
+	test("one-shot calls share the running and completed job without charging twice", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: `dedupe ${Date.now()}` };
+		const first = await S.generate(input, undefined, { once: true });
+		const second = await S.generate(input, undefined, { once: true });
+		expect(second.jobId).toBe(first.jobId);
+		expect(second.same).toBeDefined();
+		expect((await settled(first.jobId)).state).toBe("succeeded");
+		const third = await S.generate(input, undefined, { once: true });
+		expect(third.jobId).toBe(first.jobId);
+		expect(third.same?.state).toBe("succeeded");
+		expect(posts()).toHaveLength(1);
+	});
+
+	test("a double click on Another buys one fresh take after the previous result", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: `fresh take ${Date.now()}` };
+		const scope = "project A / scene A";
+		const first = await S.generate(input, undefined, { once: true, scope });
+		expect((await settled(first.jobId)).state).toBe("succeeded");
+		net.hold = true;
+		const [one, two] = await Promise.all([
+			S.generate(input, undefined, { once: true, again: true, scope }),
+			S.generate(input, undefined, { once: true, again: true, scope }),
+		]);
+		expect(one.jobId).not.toBe(first.jobId);
+		expect(one.jobId).toBe(two.jobId);
+		expect(one.take).toBeTruthy();
+		expect(one.take).toBe(two.take);
+		net.hold = false;
+		expect((await settled(one.jobId)).state).toBe("succeeded");
+		expect(posts()).toHaveLength(2);
+		expect(posts()[0].json?.meta?.idempotencyKey).not.toBe(posts()[1].json?.meta?.idempotencyKey);
+		expect(typeof posts()[0].json?.params?.seed).toBe("number");
+		expect(posts()[0].json?.params?.seed).not.toBe(posts()[1].json?.params?.seed);
+		const original = await S.generate(input, undefined, { scope });
+		expect(original.jobId).toBe(first.jobId);
+		expect(posts()).toHaveLength(2);
+	});
+
+	test("a completed generation survives a restart and time without buying another job", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "paid once with durable result" };
+		const scope = JSON.stringify(["project-durable", "opening-scene"]);
+		const first = await S.generate(input, undefined, { scope });
+		expect((await settled(first.jobId)).state).toBe("succeeded");
+		const jobs = (globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>;
+		jobs.delete(first.jobId);
+		const file = path.join(dir, "ai-results", `${first.jobId}.json`);
+		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), at: Date.now() - 48 * 3600_000 }));
+		const reopened = await S.generate(input, undefined, { scope: JSON.stringify(["project-durable", "other-scene"]) });
+		expect(reopened).toMatchObject({ jobId: first.jobId, same: { state: "succeeded" } });
+		expect(fs.readFileSync(S.resultFile(first.jobId, 0))).toEqual(PNG_BYTES);
+		expect(posts()).toHaveLength(1);
+	});
+
+	test("a matching legacy result without account provenance cannot silently buy a duplicate", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "a previously paid result" };
+		const model = modalGenModels().find((row) => row.id === input.model)!;
+		const payload = wsInput(model, { ...wsDefaults(model), ...wsFromGeneric(model, input).values });
+		const key = crypto.createHash("sha1").update(`${model.id}\n${JSON.stringify(payload)}`).digest("hex");
+		const legacy = JSON.stringify([JSON.stringify(["project-legacy", "scene-one"]), key]);
+		const local = path.join(dir, "ai-results");
+		fs.mkdirSync(local, { recursive: true });
+		fs.writeFileSync(path.join(local, "same.json"), JSON.stringify({ [legacy]: { jobId: "gen-earlier-result", at: Date.now() } }));
+		await expect(S.generate(input, undefined, { scope: "project-legacy" })).rejects.toThrow("already has a generation from an earlier version");
+		expect(posts()).toHaveLength(0);
+		const variant = await S.generate(input, undefined, { scope: "project-legacy", again: true });
+		expect((await settled(variant.jobId)).state).toBe("succeeded");
+		expect(posts()).toHaveLength(1);
+	});
+
+	test("a restart follows an accepted ID with GET and never buys an unconfirmed pending Modal job again", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "accepted Modal generation during restart" };
+		net.hold = true;
+		const first = await S.generate(input, undefined, { scope: "project-resume" });
+		const file = path.join(dir, "ai-results", `${first.jobId}.json`);
+		await waitFor(() => !!JSON.parse(fs.readFileSync(file, "utf8")).job);
+		const jobs = (globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>;
+		jobs.delete(first.jobId);
+		const held = JSON.parse(fs.readFileSync(file, "utf8"));
+		fs.writeFileSync(file, JSON.stringify({ ...held, job: undefined }));
+		await expect(S.generate(input, undefined, { scope: "project-resume" })).rejects.toThrow("did not confirm the previous submission");
+		expect(posts()).toHaveLength(1);
+		fs.writeFileSync(file, JSON.stringify(held));
+		const resumed = await S.generate(input, undefined, { scope: "project-resume", retry: true });
+		net.hold = false;
+		expect(resumed.jobId).toBe(first.jobId);
+		expect((await settled(first.jobId)).state).toBe("succeeded");
+		expect(posts()).toHaveLength(1);
+	});
+
+	test("identical input is not shared across project scopes or Modal workspaces", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "project and workspace scope" };
+		const first = await S.generate(input, undefined, { scope: "scope-1" });
+		const second = await S.generate(input, undefined, { scope: "scope-2" });
+		try {
+			process.env.MODAL_TEST_URL = "https://modal.test/second-workspace";
+			const otherAccount = await S.generate(input, undefined, { scope: "scope-1" });
+			for (const run of [first, second, otherAccount]) expect((await settled(run.jobId)).state).toBe("succeeded");
+			expect(new Set([first.jobId, second.jobId, otherAccount.jobId]).size).toBe(3);
+			expect(new Set(posts().map((call) => call.json?.meta?.idempotencyKey)).size).toBe(3);
+		} finally {
+			process.env.MODAL_TEST_URL = "https://modal.test";
+		}
+	});
+
+	test("cancel aborts the local job and asks Modal to cancel the remote job", async () => {
+		net.hold = true;
+		const { jobId } = await S.generate({ kind: "video", mode: "text", model: TEXT_VIDEO, prompt: `cancel ${Date.now()}` });
+		await waitFor(() => posts().length === 1);
+		S.cancelGeneration(jobId);
+		const view = await settled(jobId);
+		expect(view.state).toBe("failed");
+		expect(view.error).toBe("Cancelled");
+		expect(view.files).toHaveLength(0);
+		expect(cancels()).toHaveLength(1);
 	});
 });
 
-describe("WaveSpeed has no money left", () => {
-	test("the same request runs on kie.ai's same model, the job says so with the price; the next one goes there at once", async () => {
-		const photo = await picture();
-		net.wsEmpty = true;
-		const { jobId } = await S.generate({ kind: "video", mode: "image", model: I2V, prompt: `wind ${Date.now()}`, fields: { duration: 5 }, media: { image: [photo] } });
-		const v = await settled(jobId);
-		expect(v.state).toBe("succeeded");
-		expect(v.model).toBe("Seedance 2.0 Mini");
-		expect(v.note).toMatch(/^WaveSpeed is out of money: made on kie\.ai with Seedance 2\.0 Mini for \$\d/);
-		expect(kieTasks().length).toBe(1);
-		expect((kieTasks()[0].json as { model?: string }).model).toMatch(/seedance-2-mini/);
-		expect(empty.emptyNow().wavespeed).toBeGreaterThan(0);
-		// refused minutes ago: the next request is not sent to WaveSpeed at all
-		log.length = 0;
-		const next = await S.generate({ kind: "video", mode: "image", model: I2V, prompt: `rain ${Date.now()}`, fields: { duration: 5 }, media: { image: [photo] } });
-		expect(next.note).toMatch(/kie\.ai/);
-		expect((await settled(next.jobId)).state).toBe("succeeded");
-		expect(sent(I2V).length).toBe(0);
-	});
-
-	test("an uncensored model has no kie.ai twin: it stops on WaveSpeed's balance sentence; so does any model without a kie.ai key", async () => {
-		const photo = await picture();
-		net.wsEmpty = true;
-		const hot = await settled((await S.generate({ kind: "video", mode: "image", model: HOT, prompt: `night ${Date.now()}`, media: { image: [photo] } })).jobId);
-		expect(hot.state).toBe("failed");
-		// (studio/server/errors.ts still renames WaveSpeed in every server sentence: either spelling is the balance sentence)
-		expect(hot.error).toMatch(/^(WaveSpeed|Lipsync service): the balance is empty/);
-		expect(kieTasks().length).toBe(0);
-		empty.clearEmpty("wavespeed");
-		keys(true, false);
-		const alone = await settled((await S.generate({ kind: "video", mode: "image", model: I2V, prompt: `alone ${Date.now()}`, media: { image: [photo] } })).jobId);
-		expect(alone.state).toBe("failed");
-		expect(alone.error).toMatch(/^(WaveSpeed|Lipsync service): the balance is empty/);
-	});
-});
-
-describe("one resolver for a model id", () => {
-	test("a WaveSpeed id is its own mode's; kie.ai's ids still map inside their family", () => {
-		expect(S.resolveVideoModel(I2V, "image")).toEqual({ id: I2V });
-		expect(S.resolveVideoModel(T2V, "image")).toEqual({ error: expect.stringMatching(/is a text model, not a image one\. Models for image: .*seedance-2\.0-mini\/image-to-video/) });
-		expect(S.resolveVideoModel("bytedance/seedance-2-mini#text", "image")).toEqual({ id: "bytedance/seedance-2-mini#image", note: expect.stringMatching(/used its image model/) });
-		expect(S.resolveVideoModel("no/such-model", "image")).toEqual({ error: expect.stringMatching(/^There is no video model «no\/such-model»/) });
-	});
-
-	test("time limits per kind; files by their bytes, not their names", () => {
+describe("unchanged file helpers", () => {
+	test("keeps task time limits and byte-based media detection", () => {
 		expect([S.limitSeconds("image"), S.limitSeconds("video", "text"), S.limitSeconds("video", "avatar")]).toEqual([240, 900, 1200]);
-		expect(S.sniff(fs.readFileSync(PNG).subarray(0, 16))).toBe("png");
-		expect(S.sniff(fs.readFileSync(MP4).subarray(0, 16))).toBe("mp4");
+		expect(S.sniff(PNG_BYTES.subarray(0, 16))).toBe("png");
+		expect(S.sniff(MP4_BYTES.subarray(0, 16))).toBe("mp4");
 	});
 });

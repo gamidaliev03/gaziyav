@@ -1,7 +1,8 @@
 // The model ladder for THIS clip (rule L's pre-flight, rule H's data): every face the check saw with a judgement, each
 // lipsync model reachable through the fal key with its price for this clip (the same plan the run uses), and which one
 // the checks recommend — the reason as a key the page translates. Pure.
-import { FAL_MODELS, type FalModel } from "@/fal/models";
+import { modelsFor, price, type FalModel } from "@/fal/models";
+import { PAID_SYNC_2, PAID_SYNC_3 } from "@/wavespeed/paid-speech";
 import { type Plan, type PlanInput, planLipsync, wholePlan } from "./lip-plan";
 import type { SeenFace } from "./media";
 
@@ -92,8 +93,16 @@ export interface Rung {
 }
 
 /** The lipsync models on fal (the key the owner has), cheapest for this clip first. */
-export function ladder(o: { plan: Omit<PlanInput, "model">; pieces: boolean; side: number }): Rung[] {
-	return FAL_MODELS.filter((m) => m.task === "lipsync" && !m.api)
+const backendOf = (api: FalModel["api"]) => api === "wavespeed" ? "wavespeed" : "modal";
+
+export function recommendedModel(faces: FaceJudgement[], current: FalModel) {
+	const result = recommend(faces);
+	const id = current.api === "wavespeed" ? (result.id === DRAFT ? PAID_SYNC_2 : PAID_SYNC_3) : current.id;
+	return { ...result, id };
+}
+
+export function ladder(o: { plan: Omit<PlanInput, "model">; pieces: boolean; side: number; api: FalModel["api"] }): Rung[] {
+	return modelsFor("lipsync", { kie: false, backend: backendOf(o.api) })
 		.map((m): Rung => {
 			const p: Plan = o.pieces ? planLipsync({ ...o.plan, model: m }) : wholePlan({ ...o.plan, model: m });
 			const fits = !(m.minSide && o.side > 0 && o.side < m.minSide);
@@ -123,7 +132,7 @@ export function ladder(o: { plan: Omit<PlanInput, "model">; pieces: boolean; sid
  * floor makes a 3 s sample cost a whole take). Null when none is cheaper than the full model's first request.
  */
 export function sampleModel(seconds: number, full: FalModel, firstRequestUsd: number): { model: FalModel; usd: number } | null {
-	const per = FAL_MODELS.filter((m) => m.task === "lipsync" && !m.api && m.unit === "second").map((m) => ({ model: m, usd: m.usd * Math.max(1, seconds) }));
+	const per = modelsFor("lipsync", { kie: false, backend: backendOf(full.api) }).filter((m) => m.unit === "second").map((m) => ({ model: m, usd: price(m, seconds) }));
 	const best = per.sort((a, b) => a.usd - b.usd)[0];
 	if (!best || best.usd >= firstRequestUsd) return null;
 	return best.model.id === full.id ? { model: full, usd: best.usd } : best;

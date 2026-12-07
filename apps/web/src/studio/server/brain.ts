@@ -1,5 +1,5 @@
 // One brain (the owner, 21.11): every text job of Gaziyav — the Post sheet's «Write with Gaziyav AI», titles and plates,
-// caption rewriting and translation, the words to speak, AI Composition's plan — is answered by the Claude the user
+// caption rewriting and translation, the words to speak, AI Composition's plan — is answered by the agent the user
 // connected for the chat (the chat's own hidden connection, no API key, no model name outside the chat's picker). The
 // app's main process forwards each request (GaziyavShell/modules/providers-ai-text.js → the chat's one-shot call):
 //   server → app  { type: "ai-text-request", id, task, prompt, json }
@@ -16,7 +16,7 @@ type Holder = {
 };
 const g = globalThis as Holder;
 
-export const BRAIN_OFF = "Gaziyav AI isn't connected: open the chat on the right and connect Claude.";
+export const BRAIN_OFF = "Gaziyav AI isn't connected. Connect Claude or Codex in the right sidebar.";
 
 export interface BrainRequest {
 	/** What the text is for, in a word or two (titles, captions, post, script, plan, translate…). */
@@ -30,11 +30,14 @@ export interface BrainRequest {
 	/** Pictures to look at (base64, the data: prefix allowed), up to 6. */
 	images?: Array<{ data: string; mime: string }>;
 	/** The language the user's words are wanted in ("ru", "en"…), when the feature knows it; else the app adds the
-	 * interface's (providers-ai-text.js). */
+	 * interface's (providers-ai-text.js). Use "source" when the feature already follows the material or request. */
 	lang?: string;
 }
 
 const port = () => (process as unknown as { parentPort?: Port }).parentPort;
+
+/** Desktop routes text through its selected assistant. Standalone installs can still use their configured API. */
+export const hasBrainBridge = () => !!port();
 
 function state() {
 	g.__gaziyavBrain ??= { listening: false, connected: null, pending: new Map(), waiters: [], seq: 0 };
@@ -83,19 +86,28 @@ export function brainReadyNow(): boolean {
 }
 
 /**
- * Asks the app whether Claude is connected (at most `ms` of waiting). No answer at all (an app without the forwarding
- * module) is a no: the text features then keep their earlier AI, if one is set up (legacyReady in the callers).
+ * Asks the app whether the selected assistant is connected (at most `ms` of waiting).
  */
 // 20 s, not 1.5: the app loads Claude's side on first use, so the first answer after a launch takes a few seconds; a real
 // «not connected» comes back at once. (1.5 s made the first plate / text button after a launch say «not connected».)
-export async function brainReady(ms = 20000): Promise<boolean> {
+export async function brainReady(ms = 20000, signal?: AbortSignal): Promise<boolean> {
 	if (g.__gaziyavBrainTest) return true;
 	const p = port();
 	if (!p) return false;
 	const s = state();
 	const answer = new Promise<boolean>((resolve) => {
-		s.waiters.push(resolve);
-		setTimeout(() => resolve(s.connected === true), ms);
+		const finish = (ready: boolean) => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", cancel);
+			const index = s.waiters.indexOf(finish);
+			if (index !== -1) s.waiters.splice(index, 1);
+			resolve(ready);
+		};
+		const cancel = () => finish(false);
+		const timer = setTimeout(() => finish(s.connected === true), ms);
+		if (signal?.aborted) return cancel();
+		s.waiters.push(finish);
+		signal?.addEventListener("abort", cancel, { once: true });
 	});
 	p.postMessage({ type: "ai-status-request" });
 	return answer;
@@ -132,7 +144,9 @@ async function once(ask: BrainRequest, signal: AbortSignal | undefined, timeout:
 	const p = port();
 	if (!p) throw new StudioError(BRAIN_OFF);
 	const s = state();
-	if (s.connected !== true && !(await brainReady())) throw new StudioError(BRAIN_OFF);
+	const ready = s.connected === true || (await brainReady(20000, signal));
+	if (signal?.aborted) throw new CancelledError();
+	if (!ready) throw new StudioError(BRAIN_OFF);
 	const id = `b${Date.now().toString(36)}${(s.seq++).toString(36)}`;
 	return new Promise<string>((resolve, reject) => {
 		const done = () => {

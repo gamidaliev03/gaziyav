@@ -1,0 +1,701 @@
+# Audio library
+
+The application downloads the listed recordings on first use. Each entry names the author, original source, and applicable licence. Music by Kevin MacLeod is distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The listed sound effects use [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The distributed files are audio conversions of the originals.
+
+## Music
+
+- Laser Groove — Kevin MacLeod. CC BY 4.0 — «Laser Groove» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Laser%20Groove.mp3
+- Voxel Revolution — Kevin MacLeod. CC BY 4.0 — «Voxel Revolution» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Voxel%20Revolution.mp3
+- Digital Lemonade — Kevin MacLeod. CC BY 4.0 — «Digital Lemonade» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Digital%20Lemonade.mp3
+- Bit Shift — Kevin MacLeod. CC BY 4.0 — «Bit Shift» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bit%20Shift.mp3
+- Newer Wave — Kevin MacLeod. CC BY 4.0 — «Newer Wave» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Newer%20Wave.mp3
+- Chillin Hard — Kevin MacLeod. CC BY 4.0 — «Chillin Hard» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Chillin%20Hard.mp3
+- ZigZag — Kevin MacLeod. CC BY 4.0 — «ZigZag» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/ZigZag.mp3
+- Thief in the Night — Kevin MacLeod. CC BY 4.0 — «Thief in the Night» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Thief%20in%20the%20Night.mp3
+- Lobby Time — Kevin MacLeod. CC BY 4.0 — «Lobby Time» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lobby%20Time.mp3
+- Groove Grove — Kevin MacLeod. CC BY 4.0 — «Groove Grove» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Groove%20Grove.mp3
+- Galactic Rap — Kevin MacLeod. CC BY 4.0 — «Galactic Rap» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Galactic%20Rap.mp3
+- Funky Chunk — Kevin MacLeod. CC BY 4.0 — «Funky Chunk» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Funky%20Chunk.mp3
+- Pyro Flow — Kevin MacLeod. CC BY 4.0 — «Pyro Flow» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Pyro%20Flow.mp3
+- Basic Implosion — Kevin MacLeod. CC BY 4.0 — «Basic Implosion» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Basic%20Implosion.mp3
+- Hitman — Kevin MacLeod. CC BY 4.0 — «Hitman» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hitman.mp3
+- Carefree — Kevin MacLeod. CC BY 4.0 — «Carefree» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3
+- Life of Riley — Kevin MacLeod. CC BY 4.0 — «Life of Riley» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Life%20of%20Riley.mp3
+- Wallpaper — Kevin MacLeod. CC BY 4.0 — «Wallpaper» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Wallpaper.mp3
+- Happy Alley — Kevin MacLeod. CC BY 4.0 — «Happy Alley» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Happy%20Alley.mp3
+- Paradise Found — Kevin MacLeod. CC BY 4.0 — «Paradise Found» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Paradise_Found.mp3
+- Blue Ska — Kevin MacLeod. CC BY 4.0 — «Blue Ska» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Blue%20Ska.mp3
+- Heroic Age — Kevin MacLeod. CC BY 4.0 — «Heroic Age» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3
+- Five Armies — Kevin MacLeod. CC BY 4.0 — «Five Armies» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3
+- Crusade — Kevin MacLeod. CC BY 4.0 — «Crusade» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Crusade.mp3
+- Undaunted — Kevin MacLeod. CC BY 4.0 — «Undaunted» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Undaunted.mp3
+- Volatile Reaction — Kevin MacLeod. CC BY 4.0 — «Volatile Reaction» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Volatile%20Reaction.mp3
+- Strength of the Titans — Kevin MacLeod. CC BY 4.0 — «Strength of the Titans» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Strength%20of%20the%20Titans.mp3
+- Easy Lemon — Kevin MacLeod. CC BY 4.0 — «Easy Lemon» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Easy%20Lemon.mp3
+- Local Forecast - Elevator — Kevin MacLeod. CC BY 4.0 — «Local Forecast - Elevator» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Local%20Forecast%20-%20Elevator.mp3
+- Cheery Monday — Kevin MacLeod. CC BY 4.0 — «Cheery Monday» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Cheery%20Monday.mp3
+- Delightful D — Kevin MacLeod. CC BY 4.0 — «Delightful D» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Delightful%20D.mp3
+- On Hold for You — Kevin MacLeod. CC BY 4.0 — «On Hold for You» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/On%20Hold%20for%20You.mp3
+- Dreamer — Kevin MacLeod. CC BY 4.0 — «Dreamer» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dreamer.mp3
+- Ether Vox — Kevin MacLeod. CC BY 4.0 — «Ether Vox» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ether%20Vox.mp3
+- Floating Cities — Kevin MacLeod. CC BY 4.0 — «Floating Cities» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Floating%20Cities.mp3
+- Screen Saver — Kevin MacLeod. CC BY 4.0 — «Screen Saver» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Screen%20Saver.mp3
+- Fluffing a Duck — Kevin MacLeod. CC BY 4.0 — «Fluffing a Duck» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fluffing%20a%20Duck.mp3
+- Monkeys Spinning Monkeys — Kevin MacLeod. CC BY 4.0 — «Monkeys Spinning Monkeys» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Monkeys%20Spinning%20Monkeys.mp3
+- Sneaky Snitch — Kevin MacLeod. CC BY 4.0 — «Sneaky Snitch» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sneaky%20Snitch.mp3
+- Investigations — Kevin MacLeod. CC BY 4.0 — «Investigations» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Investigations.mp3
+- Happy Happy Game Show — Kevin MacLeod. CC BY 4.0 — «Happy Happy Game Show» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Happy%20Happy%20Game%20Show.mp3
+- Salty Ditty — Kevin MacLeod. CC BY 4.0 — «Salty Ditty» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Salty%20Ditty.mp3
+- Lasting Hope — Kevin MacLeod. CC BY 4.0 — «Lasting Hope» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lasting%20Hope.mp3
+- Touching Moments Two - Higher — Kevin MacLeod. CC BY 4.0 — «Touching Moments Two - Higher» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Touching%20Moments%20Two%20-%20Higher.mp3
+- Bittersweet — Kevin MacLeod. CC BY 4.0 — «Bittersweet» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bittersweet.mp3
+- What Is Love — Kevin MacLeod. CC BY 4.0 — «What Is Love» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/What%20Is%20Love.mp3
+- Aerosol of my Love — Kevin MacLeod. CC BY 4.0 — «Aerosol of my Love» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Aerosol%20of%20my%20Love.mp3
+- Brain Dance — Kevin MacLeod. CC BY 4.0 — «Brain Dance» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Brain%20Dance.mp3
+- Bleeping Demo — Kevin MacLeod. CC BY 4.0 — «Bleeping Demo» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bleeping%20Demo.mp3
+- Blippy Trance — Kevin MacLeod. CC BY 4.0 — «Blippy Trance» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Blippy%20Trance.mp3
+- Glitter Blast — Kevin MacLeod. CC BY 4.0 — «Glitter Blast» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Glitter%20Blast.mp3
+- Laserpack — Kevin MacLeod. CC BY 4.0 — «Laserpack» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Laserpack.mp3
+- Lord of the Rangs — Kevin MacLeod. CC BY 4.0 — «Lord of the Rangs» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lord%20of%20the%20Rangs.mp3
+- Morning — Kevin MacLeod. CC BY 4.0 — «Morning» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Morning.mp3
+- Evening — Kevin MacLeod. CC BY 4.0 — «Evening» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Evening.mp3
+- Starting Out Waltz Vivace — Kevin MacLeod. CC BY 4.0 — «Starting Out Waltz Vivace» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Starting%20Out%20Waltz%20Vivace.mp3
+- Adeste Fideles (Shorter) — Kevin MacLeod. CC BY 4.0 — «Adeste Fideles (Shorter)» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adeste%20Fideles%20Shorter.mp3
+- Loopster — Kevin MacLeod. CC BY 4.0 — «Loopster» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Loopster.mp3
+- RetroFuture Dirty — Kevin MacLeod. CC BY 4.0 — «RetroFuture Dirty» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/RetroFuture%20Dirty.mp3
+- Organic Grunge — Kevin MacLeod. CC BY 4.0 — «Organic Grunge» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Organic%20Grunge.mp3
+- Private Eye — Kevin MacLeod. CC BY 4.0 — «Private Eye» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Private%20Eye.mp3
+- Aces High — Kevin MacLeod. CC BY 4.0 — «Aces High» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Aces%20High.mp3
+- Neon Laser Horizon — Kevin MacLeod. CC BY 4.0 — «Neon Laser Horizon» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Neon%20Laser%20Horizon.mp3
+- The Entertainer — Kevin MacLeod. CC BY 4.0 — «The Entertainer» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20Entertainer.mp3
+- Maple Leaf Rag — Kevin MacLeod. CC BY 4.0 — «Maple Leaf Rag» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Maple%20Leaf%20Rag.mp3
+- Frogs Legs Rag — Kevin MacLeod. CC BY 4.0 — «Frogs Legs Rag» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Frogs%20Legs%20Rag.mp3
+- Hillbilly Swing — Kevin MacLeod. CC BY 4.0 — «Hillbilly Swing» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hillbilly%20Swing.mp3
+- Magistar — Kevin MacLeod. CC BY 4.0 — «Magistar» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Magistar.mp3
+- Hiding Your Reality — Kevin MacLeod. CC BY 4.0 — «Hiding Your Reality» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hiding%20Your%20Reality.mp3
+- Eternal Terminal — Kevin MacLeod. CC BY 4.0 — «Eternal Terminal» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Eternal%20Terminal.mp3
+- Rynos Theme — Kevin MacLeod. CC BY 4.0 — «Rynos Theme» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Rynos%20Theme.mp3
+- Tempting Secrets — Kevin MacLeod. CC BY 4.0 — «Tempting Secrets» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Tempting%20Secrets.mp3
+- Angel Share — Kevin MacLeod. CC BY 4.0 — «Angel Share» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Angel%20Share.mp3
+- Nowhere Land — Kevin MacLeod. CC BY 4.0 — «Nowhere Land» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Nowhere%20Land.mp3
+- Christmas Rap — Kevin MacLeod. CC BY 4.0 — «Christmas Rap» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Christmas%20Rap.mp3
+- Fiddles McGinty — Kevin MacLeod. CC BY 4.0 — «Fiddles McGinty» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fiddles%20McGinty.mp3
+- Winner Winner! — Kevin MacLeod. CC BY 4.0 — «Winner Winner!» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Winner%20Winner.mp3
+- Adeste Fideles Waltz — Kevin MacLeod. CC BY 4.0 — «Adeste Fideles Waltz» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adeste%20Fideles%20Waltz.mp3
+- Grand Dark Waltz Trio Vivace — Kevin MacLeod. CC BY 4.0 — «Grand Dark Waltz Trio Vivace» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Grand%20Dark%20Waltz%20Trio%20Vivace.mp3
+- Grand Dark Waltz Trio Allegro — Kevin MacLeod. CC BY 4.0 — «Grand Dark Waltz Trio Allegro» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Grand%20Dark%20Waltz%20Trio%20Allegro.mp3
+- Pleasant Porridge — Kevin MacLeod. CC BY 4.0 — «Pleasant Porridge» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Pleasant%20Porridge.mp3
+- Guzheng City — Kevin MacLeod. CC BY 4.0 — «Guzheng City» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Guzheng%20City.mp3
+- Sergio's Magic Dustbin — Kevin MacLeod. CC BY 4.0 — «Sergio's Magic Dustbin» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sergio's%20Magic%20Dustbin.mp3
+- Goblin Tinker Soldier Spy — Kevin MacLeod. CC BY 4.0 — «Goblin Tinker Soldier Spy» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Goblin_Tinker_Soldier_Spy.mp3
+- Holiday Weasel — Kevin MacLeod. CC BY 4.0 — «Holiday Weasel» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Holiday%20Weasel.mp3
+- Le Grand Chase — Kevin MacLeod. CC BY 4.0 — «Le Grand Chase» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Le%20Grand%20Chase.mp3
+- Mischief Maker — Kevin MacLeod. CC BY 4.0 — «Mischief Maker» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Mischief%20Maker.mp3
+- Ancient Rite — Kevin MacLeod. CC BY 4.0 — «Ancient Rite» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ancient%20Rite.mp3
+- Mana Two - Part 3 — Kevin MacLeod. CC BY 4.0 — «Mana Two - Part 3» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Mana%20Two%20-%20Part%203.mp3
+- Midnight Tale — Kevin MacLeod. CC BY 4.0 — «Midnight Tale» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Midnight%20Tale.mp3
+- Man Down — Kevin MacLeod. CC BY 4.0 — «Man Down» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Man%20Down.mp3
+- Gregorian Chant — Kevin MacLeod. CC BY 4.0 — «Gregorian Chant» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Gregorian%20Chant.mp3
+- Ancient Mystery Waltz (Presto) — Kevin MacLeod. CC BY 4.0 — «Ancient Mystery Waltz (Presto)» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ancient%20Mystery%20Waltz%20Presto.mp3
+- Tiki Bar Mixer — Kevin MacLeod. CC BY 4.0 — «Tiki Bar Mixer» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Tiki%20Bar%20Mixer.mp3
+- Trouble with Tribals — Kevin MacLeod. CC BY 4.0 — «Trouble with Tribals» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Trouble%20with%20Tribals.mp3
+- Adding the Sun — Kevin MacLeod. CC BY 4.0 — «Adding the Sun» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adding%20the%20Sun.mp3
+- Energizing — Kevin MacLeod. CC BY 4.0 — «Energizing» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Energizing.mp3
+- Past Sadness — Kevin MacLeod. CC BY 4.0 — «Past Sadness» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Past%20Sadness.mp3
+- Onion Capers — Kevin MacLeod. CC BY 4.0 — «Onion Capers» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Onion%20Capers.mp3
+- Hard Boiled — Kevin MacLeod. CC BY 4.0 — «Hard Boiled» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hard%20Boiled.mp3
+- Deuces — Kevin MacLeod. CC BY 4.0 — «Deuces» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Deuces.mp3
+- Nouvelle Noel — Kevin MacLeod. CC BY 4.0 — «Nouvelle Noel» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Nouvelle%20Noel.mp3
+- Burn The World Waltz — Kevin MacLeod. CC BY 4.0 — «Burn The World Waltz» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Burn%20The%20World%20Waltz%20.mp3
+- Fantasia Fantasia — Kevin MacLeod. CC BY 4.0 — «Fantasia Fantasia» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fantasia%20Fantasia.mp3
+- Sunday Dub — Kevin MacLeod. CC BY 4.0 — «Sunday Dub» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sunday%20Dub.mp3
+- Metalmania — Kevin MacLeod. CC BY 4.0 — «Metalmania» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Metalmania.mp3
+- Surf Shimmy — Kevin MacLeod. CC BY 4.0 — «Surf Shimmy» Kevin MacLeod (incompetech.com), creativecommons.org/licenses/by/4.0. Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Surf%20Shimmy.mp3
+
+## Sound Effects
+
+- Whoosh fast — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Whoosh slow — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Whoosh deep — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Air whoosh — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Swoosh up — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Swoosh down — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Swipe left — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Swipe right — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Reverse whoosh — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Wind gust — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Fast pass by — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Page turn — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Riser short — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Riser tension — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Noise riser — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Shimmer riser — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Downlifter — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Reverse cymbal — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Suck back — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Cinematic boom — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Sub drop — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Punch hit — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Thud — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Trailer hit — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Bass drop — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Explosion — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Door slam — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Pop — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Pop high — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Bubble pops — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Mouse click — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Soft click — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Tick — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Tap — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Toggle switch — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Camera shutter — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Typewriter key — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Typing — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Notification — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Message received — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Success — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Error — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Alert beep — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Level up — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Coin — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Like — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Countdown — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Pop up — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Glitch short — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Digital stutter — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Bitcrush noise — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Data corrupt — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- TV static — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Tape stop — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Rewind — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Power down — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Scanner beep — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Boing — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Slide whistle up — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Slide whistle down — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Sad trombone — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Rimshot — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Bonk — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Dun dun dunnn — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Record scratch — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Spring — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Correct answer — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Wrong answer — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Clown horn — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Deep boom — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Kick — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Snare — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Clap — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Hi-hat — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Drum roll — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Cymbal crash — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Heartbeat — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Clock ticking — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Applause — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Small applause — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Cheering crowd — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Rain — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Wind — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Ocean waves — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Fire crackle — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Night crickets — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Room tone — Gaziyav. CC0 1.0 — synthesised for Gaziyav (no third-party audio). Source: Gaziyav (synthesised, tools/make-sfx.py)
+- Confirm — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Confirm soft — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error tone — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass tap — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Bong — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Drop — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Open — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Close — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Pluck — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scroll — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Back — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- UI glitch — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Button click — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch on — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch off — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Laser — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser down — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up long — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Zap — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Three tones up — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Space blip — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Game win jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Game over jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Card flip — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card shuffle — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice throw — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Footstep — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book page — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door open — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door close — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Knife slice — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Sword draw — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Coins — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth rustle — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Metal latch — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Creak — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Group giggling — Nocturnal_Vanguard. CC0 1.0 — «Group giggling» by Nocturnal_Vanguard (OpenGameArt). Source: https://opengameart.org/content/group-giggling
+- Evil laugh — AntumDeluge. CC0 1.0 — «Evil Laugh» by AntumDeluge (OpenGameArt). Source: https://opengameart.org/content/evil-laugh
+- Applause in a hall — eXpl0it3r. CC0 1.0 — «Applause in a large hall or church» by eXpl0it3r (OpenGameArt). Source: https://opengameart.org/content/applause-in-a-large-hall-or-church
+- Crowd chatter — StarNinjas. CC0 1.0 — «Crowd Shouting/Speaking Ambience» by StarNinjas (OpenGameArt). Source: https://opengameart.org/content/crowd-shoutingspeaking-ambience
+- Happy Halloween shout — Nocturnal_Vanguard. CC0 1.0 — «Happy Halloween! (Group)» by Nocturnal_Vanguard (OpenGameArt). Source: https://opengameart.org/content/happy-halloween-group
+- Click 1 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Click 2 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Click 4 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Click 5 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Mouse click 1 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Mouse release 1 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover 1 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover 3 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover 4 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover 5 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Rollover 6 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 1 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 2 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 3 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 4 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 5 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 6 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 9 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 10 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 11 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 12 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 13 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 14 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 15 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 16 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 17 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 18 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 19 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 20 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 21 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 22 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 23 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 24 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 25 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 26 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 27 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 28 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 29 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 30 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 31 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 32 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 33 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 34 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 35 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 36 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 37 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Switch 38 — Kenney. CC0 1.0 — «51 UI sound effects (buttons, switches and clicks)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+- Back 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Back 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Back 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Click 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Click 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Click 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Click 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Click 9 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Close 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Close 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Close 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Close 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Confirmation 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Confirmation 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Drop 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Drop 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Drop 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Error 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glass 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glitch 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glitch 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Glitch 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh up 9 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Swoosh down 9 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Open 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Open 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Open 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Open 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Pluck 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Question 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Question 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Question 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Question 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scratch 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scratch 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scratch 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scratch 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scratch 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scroll 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scroll 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scroll 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Scroll 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 5 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 6 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Select 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 7 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 8 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 39 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 40 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 41 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 42 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Switch 43 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Tick 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Tick 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Tick 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Toggle 1 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Toggle 2 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Toggle 3 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- Toggle 4 — Kenney. CC0 1.0 — «Interface Sounds» by Kenney (OpenGameArt). Source: https://opengameart.org/content/interface-sounds
+- High down — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- High up — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 3 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 6 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 7 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 8 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Laser 9 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Low down — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Low random — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Low three tone — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Pep 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Pep 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Pep 3 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Pep 4 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Pep 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phase jump 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phase jump 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phase jump 3 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phase jump 4 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phase jump 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser down 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser down 3 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 4 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 6 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Phaser up 7 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 3 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 4 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 6 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 8 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 9 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 10 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 11 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Power up 12 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Space trash 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Space trash 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Space trash 4 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Space trash 5 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Three tone 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Three tone 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Tone 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Two tone 1 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Two tone 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Zap 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Zap three tone down — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Zap two tone 2 — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Zap two tone — Kenney. CC0 1.0 — «63 Digital sound effects (lasers, phasers, space etc.)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/63-digital-sound-effects-lasers-phasers-space-etc
+- Hit jingle 1 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 2 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 3 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 5 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 6 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 7 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 8 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 9 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 10 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 11 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 12 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 13 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 14 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 15 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 16 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Hit jingle 17 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 1 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 2 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 4 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 5 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 7 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 8 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 9 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 10 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 11 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 12 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 13 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 14 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 15 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 16 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- 8-bit jingle 17 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 1 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 2 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 4 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 5 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 6 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 7 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 8 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 9 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 10 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 11 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 12 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 13 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 14 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 15 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 16 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Pizzicato jingle 17 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 1 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 2 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 3 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 5 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 6 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 7 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 8 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 9 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 10 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 11 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 12 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 13 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 14 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 15 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 16 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Sax jingle 17 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 1 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 2 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 4 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 5 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 6 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 7 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 8 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 9 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 10 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 11 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 12 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 13 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 14 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 15 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 16 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Steel drum jingle 17 — Kenney. CC0 1.0 — «85 Short music jingles» by Kenney (OpenGameArt). Source: https://opengameart.org/content/85-short-music-jingles
+- Card fan 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card fan 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card place 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card place 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card place 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card shove 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card shove 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card shove 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card shove 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 5 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 6 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 7 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Card slide 8 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Cards pack open 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Cards pack open 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Cards pack take out 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Cards pack take out 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chip lay 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chip lay 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chip lay 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips collide 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips collide 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips collide 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips collide 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 5 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips handle 6 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack 5 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Chips stack 6 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice grab 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice grab 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice shake 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice shake 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice shake 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice throw 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Dice throw 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Die throw 1 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Die throw 2 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Die throw 3 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Die throw 4 — Kenney. CC0 1.0 — «54 Casino sound effects (cards, dice, chips)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+- Belt handle 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Belt handle 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book close — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book flip 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book flip 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book open — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book place 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book place 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Book place 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Chop — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth 4 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth belt 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Cloth belt — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Creak 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Creak 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door close 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door close 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door close 4 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Door open 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Draw knife 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Draw knife 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Drop leather — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 0 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 4 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 5 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 6 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 7 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 8 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Footstep 9 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Handle coins 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Handle small leather 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Handle small leather — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Knife slice 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Metal click — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Metal pot 1 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Metal pot 2 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Metal pot 3 — Kenney. CC0 1.0 — «50 RPG sound effects» by Kenney (OpenGameArt). Source: https://opengameart.org/content/50-rpg-sound-effects
+- Voice: «One» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Two» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Three» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Four» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Five» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Six» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Seven» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Eight» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Nine» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Ten» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Congratulations» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Correct» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Final round» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Game over» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Go» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Hold» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Hurry up» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «It's a tie» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Level» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Level up» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Mission completed» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Mission failed» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «New highscore» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Objective achieved» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Power up» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Ready» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Round» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Set» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Time over» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Call for backup» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Cover me» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Fire in the hole» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Get down» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Go go go» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Hold» 2 — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Look out» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Medic» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Reloading» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Rpg» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Sniper» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Suppressing fire» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Target destroyed» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Target engaged» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Watch my back» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «Wrong» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «You lose» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Voice: «You win» — Kenney. CC0 1.0 — «Voiceover Pack (40+ lines)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-40-lines
+- Announcer: «One» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Two» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Three» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Four» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Five» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Six» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Seven» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Eight» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Nine» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Ten» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Arcade mode» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Battle mode» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Begin» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Championship mode» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Choose your character» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Combo» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Combo breaker» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Deathmatch» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Fight» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Final round» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Flawless victory» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Game over» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «It's a tie» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Loser» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Multi kill» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Player 1» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Player 2» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Prepare yourself» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Ready» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Round 1» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Round 2» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Round 3» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Round 4» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Round 5» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Story mode» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Sudden death» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Survival mode» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Tie» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Tie breaker» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Time» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «Winner» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «You lose» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts
+- Announcer: «You win» — Kenney. CC0 1.0 — «Voiceover Pack: Fighter (40+ taunts)» by Kenney (OpenGameArt). Source: https://opengameart.org/content/voiceover-pack-fighter-40-taunts

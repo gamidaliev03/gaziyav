@@ -78,9 +78,10 @@ function sendOnce(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (
 		xhr.setRequestHeader("X-Studio", "1");
 		xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
 		const abort = () => xhr.abort();
+		const cleanup = () => signal?.removeEventListener("abort", abort);
 		signal?.addEventListener("abort", abort, { once: true });
 		xhr.onload = () => {
-			signal?.removeEventListener("abort", abort);
+			cleanup();
 			let data: any = null;
 			try {
 				data = JSON.parse(xhr.responseText);
@@ -88,19 +89,27 @@ function sendOnce(blob: Blob, name: string, signal?: AbortSignal, onProgress?: (
 			if (xhr.status >= 200 && xhr.status < 300 && data?.fileId) resolve(data.fileId);
 			else reject(new Error(data?.error || "Could not send the audio for transcription. Try again."));
 		};
-		xhr.onabort = () => reject(new DOMException("Cancelled", "AbortError"));
-		xhr.onerror = () => reject(new Error(OFFLINE));
+		xhr.onabort = () => {
+			cleanup();
+			reject(new DOMException("Cancelled", "AbortError"));
+		};
+		xhr.onerror = () => {
+			cleanup();
+			reject(new Error(OFFLINE));
+		};
 		xhr.send(blob);
 	});
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
 	new Promise<void>((resolve) => {
-		const t = setTimeout(resolve, ms);
-		signal?.addEventListener("abort", () => {
+		const done = () => {
 			clearTimeout(t);
+			signal?.removeEventListener("abort", done);
 			resolve();
-		}, { once: true });
+		};
+		const t = setTimeout(done, ms);
+		signal?.addEventListener("abort", done, { once: true });
 	});
 
 export interface TranscribeOptions {
@@ -134,15 +143,18 @@ export async function transcribeWords({ media, name = "audio.wav", language = "a
 	onProgress?.("Sending audio", 0);
 	const fileId = await upload(media, name, signal, (p) => onProgress?.("Sending audio", p));
 	throwIfAborted();
-	let job = await request<JobState>("jobs", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ fileId, language }),
-		signal,
-	});
-	const cancel = () => void request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
+	let job: JobState | null = null;
+	const cancel = () => {
+		if (job) void request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
+	};
 	signal?.addEventListener("abort", cancel, { once: true });
 	try {
+		job = await request<JobState>("jobs", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ fileId, language }),
+			signal,
+		});
 		let misses = 0;
 		while (job.status === "running") {
 			const stage = job.stages.find((s) => s.status === "running");

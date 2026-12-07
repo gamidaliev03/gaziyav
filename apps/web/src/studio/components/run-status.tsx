@@ -151,7 +151,7 @@ export function RunStatus({
 	const running = !run.error && !run.done;
 	const stages = run.job?.stages ?? [];
 	return (
-		<div className="flex flex-col gap-2 rounded-md border p-3 text-sm" data-testid="run-status">
+		<div className="bg-card/75 border-border/70 flex flex-col gap-2 rounded-lg border p-3 text-sm" data-testid="run-status">
 			{run.local && running && (
 				<div className="flex flex-col gap-1.5">
 					<div className="flex items-center gap-2">
@@ -159,7 +159,7 @@ export function RunStatus({
 						<span className="flex-1">{sayStudio(run.local.title)}</span>
 						<Elapsed since={run.startedAt} />
 					</div>
-					{run.local.progress != null && <Progress value={run.local.progress * 100} className="h-1" />}
+					<Progress aria-label={sayStudio(run.local.title)} value={run.local.progress == null ? null : run.local.progress * 100} className="h-1.5" />
 				</div>
 			)}
 			{stages.map((s) => {
@@ -179,7 +179,7 @@ export function RunStatus({
 					) : (
 						said.detail && s.status !== "pending" && <span className="text-muted-foreground pl-5.5 text-xs">{said.detail}</span>
 					)}
-					{s.status === "running" && s.progress != null && <Progress value={s.progress * 100} className="ml-5.5 h-1" />}
+					{s.status === "running" && <Progress aria-label={said.title} value={s.progress == null ? null : s.progress * 100} className="ml-5.5 h-1.5 w-auto" />}
 				</div>
 				);
 			})}
@@ -291,6 +291,7 @@ export function RunProgress({
 	// it gets ready, then the steps done plus the running step's share.
 	const whole = stages.length ? 0.05 + 0.95 * Math.min(1, (done + (active?.progress ?? 0)) / stages.length) : 0.05 * (run.local?.progress ?? 0);
 	const value = part ? part.from + whole * part.span : whole;
+	const progressKnown = done > 0 || active?.progress != null || run.local?.progress != null || (part?.from ?? 0) > 0;
 	const [now, setNow] = useState(Date.now());
 	useEffect(() => {
 		const t = setInterval(() => setNow(Date.now()), 1000);
@@ -311,7 +312,7 @@ export function RunProgress({
 	const where = run.queued ? t("In line · {n} ahead", { n: run.queued }) : stages.length > 0 ? t("Step {n} of {m}", { n, m: total }) : t("Preparing");
 	// The usual time is the AI step's: a model download (run.local) has its own size and time left, not «usually 10–30 s».
 	return (
-		<div className="flex flex-col gap-2" data-testid="run-progress">
+		<div className="bg-card/75 border-border/70 flex flex-col gap-2 rounded-lg border p-3" data-testid="run-progress">
 			<div className="flex items-baseline gap-2 text-sm">
 				<Spinner className="size-3.5 self-center" />
 				<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
@@ -320,16 +321,16 @@ export function RunProgress({
 					{remaining != null && !later ? ` · ${left(remaining)}` : eta && !run.local ? ` · ${t("usually {time}", { time: eta })}` : ""}
 				</span>
 			</div>
-			<Progress value={value * 100} className="h-1" />
+			<Progress aria-label={title} value={progressKnown ? value * 100 : null} />
 			<div className="flex items-center justify-between gap-2 text-xs">
 				<span className="text-muted-foreground min-w-0 [overflow-wrap:anywhere]" data-testid="run-stage">
 					{where}
 					{said?.detail ? ` · ${said.detail}` : ""}
 				</span>
 				{run.cancel && (
-					<button type="button" className="text-muted-foreground hover:text-foreground shrink-0" onClick={run.cancel} data-run-stop>
+					<Button type="button" size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={run.cancel} data-run-stop>
 						{t("Stop")}
-					</button>
+					</Button>
 				)}
 			</div>
 		</div>

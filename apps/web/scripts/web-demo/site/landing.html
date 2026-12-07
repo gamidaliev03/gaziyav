@@ -10,22 +10,22 @@
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="{{base}}icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="{{base}}icons/icon-180.png">
-<link rel="alternate" hreflang="en" href="https://gamidaliev03.github.io/gaziyav/">
-<link rel="alternate" hreflang="ru" href="https://gamidaliev03.github.io/gaziyav/ru/">
+<link rel="alternate" hreflang="en" href="https://{{OWNER}}.github.io/{{REPO}}/">
+<link rel="alternate" hreflang="ru" href="https://{{OWNER}}.github.io/{{REPO}}/ru/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="{{ogLocale}}">
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
-<meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/{{path}}">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-{{lang}}.png">
+<meta property="og:url" content="https://{{OWNER}}.github.io/{{REPO}}/{{path}}">
+<meta property="og:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-{{lang}}.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="{{ogAlt}}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{title}}">
 <meta name="twitter:description" content="{{description}}">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-{{lang}}.png">
+<meta name="twitter:image" content="https://{{OWNER}}.github.io/{{REPO}}/og-{{lang}}.png">
 <link rel="stylesheet" href="{{base}}site.css">
 <script src="{{base}}site.js" defer></script>
 </head>
@@ -34,7 +34,7 @@
 	<a class="brand" href="{{base}}{{homePath}}"><img src="{{base}}icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
 		{{tourLink}}
-		<a href="https://github.com/gamidaliev03/gaziyav">{{t_source}}</a>
+		<a href="https://github.com/{{OWNER}}/{{REPO}}">{{t_source}}</a>
 		<a class="lang" href="{{otherHref}}" data-lang="{{otherLang}}" hreflang="{{otherLang}}">{{otherName}}</a>
 	</nav>
 </header>
@@ -42,7 +42,7 @@
 	<section class="hero">
 		<h1>{{t_h1}}</h1>
 		<p class="lead">{{t_lead}}</p>
-		<p class="cta"><a class="primary" href="{{base}}editor/" data-open-editor>{{t_open}}</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">{{t_mac_hero}}</a>{{tourHero}}</p>
+		<p class="cta"><a class="primary" href="{{base}}editor/" data-open-editor>{{t_open}}</a> <a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac_hero}}</a>{{tourHero}}</p>
 		<p class="privacy">{{t_privacy}}</p>
 		<p class="browser" data-browser-note hidden></p>
 		{{banner}}
@@ -57,8 +57,8 @@
 		<p>{{t_get_p}}</p>
 		<p class="other">{{t_other}}</p>
 		<p class="buttons">
-			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">{{t_mac}}</a>
-			<a class="plain" href="https://github.com/gamidaliev03/gaziyav">{{t_repo}}</a>
+			<a class="secondary" href="https://github.com/{{OWNER}}/{{REPO}}/releases/latest">{{t_mac}}</a>
+			<a class="plain" href="https://github.com/{{OWNER}}/{{REPO}}">{{t_repo}}</a>
 		</p>
 	</section>
 	<section class="limits">

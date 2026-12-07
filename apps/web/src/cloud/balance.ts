@@ -1,6 +1,9 @@
-// The balances as the money dialogs show them (pure: cloud/components/money-balance.tsx draws them).
+// Account balance and daily spend for the money dialogs.
+import type { GenerationBackend } from "@/ai/generation-backend";
 import { usdCents } from "@/fal/models";
 import { CREDIT_USD } from "@/kie/catalog";
+import type { ModalView } from "@/settings/modal-shared";
+import { servicesCall } from "@/settings/services-store";
 
 export type Balances = { wavespeed: number | null; kie: number | null };
 
@@ -18,4 +21,15 @@ export function shortOf(b: Balances | null | undefined, cost: number | null | un
 	if (!b || cost == null || !(cost > 0)) return false;
 	const known = [b.wavespeed, b.kie].filter((v): v is number => v != null);
 	return known.length > 0 && known.every((v) => v + 1e-9 < cost);
+}
+
+/** Available funds for the one provider that will execute a manually confirmed generation. */
+export async function generationFunds(backend: GenerationBackend): Promise<number | null> {
+	if (backend === "wavespeed") {
+		const { balance } = await servicesCall<{ balance?: number | null }>("/wavespeed-account", undefined, 12_000);
+		return typeof balance === "number" && Number.isFinite(balance) ? balance : null;
+	}
+	const { limit, spent } = await servicesCall<ModalView>("/modal", { action: "check" }, 12_000);
+	if (!Number.isFinite(limit) || typeof spent !== "number" || !Number.isFinite(spent)) return null;
+	return Math.max(0, limit - spent);
 }

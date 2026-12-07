@@ -1,0 +1,4 @@
+# The test harness's own setup: apps/web/scripts/test-preload.ts runs before every test file (the globals an
+# editor leaves behind in the process). It only applies to runs started in this directory.
+[test]
+preload = ["./scripts/test-preload.ts"]

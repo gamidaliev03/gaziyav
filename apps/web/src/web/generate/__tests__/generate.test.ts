@@ -4,25 +4,25 @@ import type { Provider, QueuedRequest, QueueState } from "../../lipsync/provider
 import { createGenerateAdapter } from "../adapter";
 import { createGenerator, resultName } from "../engine";
 
-/** A provider that answers like fal.ai's queue, in memory: what was asked is kept for the checks. */
+/** An in-memory provider with the same-origin Modal proxy contract. */
 function fakeProvider(o: { states?: QueueState[]; answer?: Record<string, unknown> } = {}) {
-	const asked: Array<{ endpoint: string; input: Record<string, unknown> }> = [];
+	const asked: Array<{ endpoint: string; input: Record<string, unknown>; resumeKey?: string }> = [];
 	const uploads: string[] = [];
 	const states = [...(o.states ?? [{ state: "queued" } as QueueState, { state: "working" } as QueueState, { state: "done" } as QueueState])];
 	let cancelled = 0;
 	const provider = {
 		upload: async (_blob: Blob, name: string) => {
 			uploads.push(name);
-			return `https://v3.fal.media/files/up-${uploads.length}-${name}`;
+			return `modal-file:up-${uploads.length}-${name}`;
 		},
-		submit: async (endpoint: string, input: Record<string, unknown>): Promise<QueuedRequest> => {
-			asked.push({ endpoint, input });
-			return { endpoint, requestId: `r${asked.length}`, statusUrl: "https://queue.fal.run/s", responseUrl: "https://queue.fal.run/r", cancelUrl: "https://queue.fal.run/c" };
+		submit: async (endpoint: string, input: Record<string, unknown>, _signal?: AbortSignal, options?: { resumeKey?: string }): Promise<QueuedRequest> => {
+			asked.push({ endpoint, input, ...(options?.resumeKey ? { resumeKey: options.resumeKey } : {}) });
+			return { endpoint, requestId: `r${asked.length}`, statusUrl: `/api/modal/jobs/r${asked.length}/status`, responseUrl: `/api/modal/jobs/r${asked.length}`, cancelUrl: `/api/modal/jobs/r${asked.length}/cancel` };
 		},
 		status: async (): Promise<QueueState> => (states.length > 1 ? (states.shift() as QueueState) : states[0]),
-		answer: async () => o.answer ?? { images: [{ url: "https://v3.fal.media/files/picture.png" }] },
+		answer: async () => o.answer ?? { images: [{ url: "modal-result:r1/0" }] },
 		cancel: async () => void cancelled++,
-		download: async (url: unknown) => new Blob([`bytes of ${String(url)}`], { type: String(url).endsWith(".mp4") ? "video/mp4" : "image/png" }),
+		download: async (url: unknown, _signal?: AbortSignal, output?: "image" | "video" | "audio") => new Blob([`bytes of ${String(url)}`], { type: output === "video" ? "video/mp4" : "image/png" }),
 	} as unknown as Provider;
 	return { provider, asked, uploads, cancelled: () => cancelled };
 }
@@ -35,27 +35,38 @@ const until = async (check: () => Promise<boolean>) => {
 	throw new Error("it never happened");
 };
 
-describe("AI image and AI video in the browser edition (the visitor's own fal.ai key)", () => {
-	test("the catalog is fal.ai's alone, cheapest first, one model marked as the start", () => {
+describe("AI image and AI video through the server-managed Modal proxy", () => {
+	test("the catalog is Modal-only, cheapest first, one model marked as the start", () => {
 		const { provider } = fakeProvider();
 		const g = createGenerator({ provider, park: memoryPark(), hasKey: () => true });
 		const images = g.models("image").models;
 		expect(images.length).toBeGreaterThan(1);
-		expect(images.every((m) => m.api === "fal" && m.kind === "image")).toBe(true);
+		expect(images.every((m) => m.api === "modal" && m.kind === "image")).toBe(true);
 		expect(images.filter((m) => m.default).length).toBe(1);
 		const videos = g.models("video", "text").models;
-		expect(videos.length).toBeGreaterThan(1);
-		expect(videos.every((m) => m.api === "fal" && m.mode === "text")).toBe(true);
+		expect(videos.length).toBeGreaterThan(0);
+		expect(videos.every((m) => m.api === "modal" && m.mode === "text")).toBe(true);
 		expect([...videos].sort((a, b) => a.usd - b.usd).map((m) => m.id)).toEqual(videos.map((m) => m.id));
 		expect(g.models("audio").models).toEqual([]);
 	});
 
-	test("without a key nothing is sent; the status says where the key goes", async () => {
+	test("known saved ids migrate exactly; unknown hosted ids are rejected before upload", async () => {
+		const fake = fakeProvider();
+		const g = createGenerator({ provider: fake.provider, park: memoryPark(), hasKey: () => true });
+		expect(g.resolveVideoModel("own/minimax-h3-t2v-quick", "text")).toEqual({ id: "modal/h3-video-quick/text" });
+		const { jobId } = await g.generate({ kind: "image", prompt: "a kite", model: "own/h3-image-quick" });
+		expect(fake.asked[0].endpoint).toBe("modal/h3-image-quick");
+		expect(fake.asked[0].resumeKey).toBe(jobId);
+		await expect(g.estimate({ kind: "image", prompt: "x", model: "fal-ai/flux/schnell" })).rejects.toThrow(/no Modal equivalent/);
+		expect(fake.asked).toHaveLength(1);
+	});
+
+	test("without a server connection nothing is sent", async () => {
 		const fake = fakeProvider();
 		const g = createGenerator({ provider: fake.provider, park: memoryPark(), hasKey: () => false });
-		expect(g.status().connected).toBe(false);
+		expect((await g.status()).connected).toBe(false);
 		const model = g.models("image").models[0].id;
-		await expect(g.generate({ kind: "image", prompt: "a red kite", model })).rejects.toThrow(/key/i);
+		await expect(g.generate({ kind: "image", prompt: "a red kite", model })).rejects.toThrow(/Modal.*server/i);
 		expect(fake.asked.length).toBe(0);
 	});
 
@@ -75,7 +86,7 @@ describe("AI image and AI video in the browser edition (the visitor's own fal.ai
 		expect(view?.files.length).toBe(1);
 		expect(view?.files[0].name).toMatch(/^a red kite over the sea — .+\.png$/);
 		const file = await g.file(started.jobId, 0);
-		expect(await file?.blob.text()).toContain("picture.png");
+		expect(await file?.blob.text()).toContain("modal-result:r1/0");
 		// a reload: another page object over the same store finds the finished job and its file, and asks nobody
 		const again = createGenerator({ provider: fake.provider, park, hasKey: () => true, pollMs: 1 });
 		expect((await again.job(started.jobId))?.state).toBe("succeeded");
@@ -97,7 +108,7 @@ describe("AI image and AI video in the browser edition (the visitor's own fal.ai
 	});
 
 	test("a clip from a start picture: the picture is uploaded when the job starts, and the request names its link", async () => {
-		const fake = fakeProvider({ answer: { video: { url: "https://v3.fal.media/files/clip.mp4" } } });
+		const fake = fakeProvider({ answer: { video: { url: "modal-result:r1/0" } } });
 		const g = createGenerator({ provider: fake.provider, park: memoryPark(), hasKey: () => true, pollMs: 1 });
 		const model = g.models("video", "image").models[0];
 		const ref = await g.reference(new Blob(["png"], { type: "image/png" }), "image", "start.png");
@@ -132,7 +143,7 @@ describe("AI image and AI video in the browser edition (the visitor's own fal.ai
 		const g = createGenerator({ provider: fake.provider, park: memoryPark(), hasKey: () => true });
 		const model = g.models("image").models[0].id;
 		await expect(g.estimate({ kind: "image", prompt: "  ", model })).rejects.toThrow("Describe what to generate.");
-		await expect(g.estimate({ kind: "image", prompt: "x", model: "no/such-model" })).rejects.toThrow(/no image model/);
+		await expect(g.estimate({ kind: "image", prompt: "x", model: "no/such-model" })).rejects.toThrow(/no Modal equivalent/);
 		await expect(g.estimate({ kind: "audio", prompt: "x", model })).rejects.toThrow(/Music/);
 		expect(fake.asked.length).toBe(0);
 	});
@@ -145,7 +156,7 @@ describe("AI image and AI video in the browser edition (the visitor's own fal.ai
 		const get = async (path: string) => (await adapter.answer(path, { method: "GET" }, at(path))).json();
 		expect(adapter.handles("/api/cloud/status", "GET")).toBe(true);
 		expect(adapter.handles("/api/studio/upload", "POST")).toBe(false);
-		expect(await get("/api/cloud/status")).toEqual({ connected: true, name: "fal.ai" });
+		expect(await get("/api/cloud/status")).toEqual({ connected: true, name: "Gaziyav Modal" });
 		const list = (await get("/api/cloud/models/image")) as { models: Array<{ id: string }> };
 		const model = list.models[0].id;
 		const post = async (path: string, body: unknown) => adapter.answer(path, { method: "POST", body: JSON.stringify(body) }, at(path));

@@ -22,6 +22,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { EditorCore } from "@/core";
+import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
 import { usd } from "@/fal/models";
 import { toast } from "sonner";
@@ -41,11 +42,7 @@ import { useBoardRun, useCanvasFocus } from "./canvas-state";
 import { freeSpot, kindsTaking, NODE_W, needOf, sayNeed, wireVerdict } from "./flow";
 import { kindName } from "./kinds";
 import { MediaDrawer } from "./media-drawer";
-import { OwnResumeLine } from "@/owngpu/components/machine-line";
 import { duplicateNodes } from "./node-card";
-import { nodeService } from "../params";
-import { jobServiceNow } from "@/fal/client";
-import type { BoardNode } from "../model";
 
 /**
  * «Show all», but never smaller than a readable board (the owner's 1.0.74 note: «Fit» of a full board drew tiny cards):
@@ -373,13 +370,6 @@ function RunButton() {
 	const label = !steps ? t("Run") : price && price.usd > 0 ? t(price.estimated ? "Run · up to {price}" : "Run · {price}", { price: usd(price.usd) }) : t("Run");
 	const why = steps ? "" : firstNeed || (board?.nodes.length ? t("Everything on the board is made") : t("Add a step first"));
 	return (
-		<>
-		{/* wish 157: before the run starts the own card, which card it will be (nothing when no card is kept or one is on) */}
-		{board?.nodes.some(runsOnOwnCard) && (
-			<span className="ml-1 hidden max-w-[22rem] md:inline-flex">
-				<OwnResumeLine />
-			</span>
-		)}
 		<button
 			type="button"
 			disabled={!steps}
@@ -397,18 +387,7 @@ function RunButton() {
 			<HugeiconsIcon icon={PlayIcon} className="size-3.5" />
 			{label}
 		</button>
-		</>
 	);
-}
-
-/** The service a node's run resolves to, as the run does it: the node's own service mark, else the job's (Settings →
- * Services, the project's pick over Settings'); a node that makes nothing (typed text, a file) runs nowhere. */
-const NODE_JOB: Partial<Record<BoardNode["kind"], string>> = { picture: "image", video: "video", voice: "tts", lipsync: "lipsync", dub: "tts" };
-function runsOnOwnCard(n: BoardNode): boolean {
-	const job = NODE_JOB[n.kind];
-	if (!job) return false;
-	if ((n.kind === "picture" || n.kind === "video" || n.kind === "voice") && n.mode && n.mode !== "generate") return false;
-	return (nodeService(n.params) ?? jobServiceNow(job as never)) === "own";
 }
 
 export function CanvasWindow() {
@@ -420,6 +399,7 @@ export function CanvasWindow() {
 	// the keys as they are now (a node's «Add a key» read the page's first answer, before a key was saved): 1.0.74
 	useEffect(() => {
 		void useFal.getState().refresh();
+		void usePoint.getState().refresh();
 	}, []);
 	return (
 		<ReactFlowProvider>

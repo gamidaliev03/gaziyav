@@ -1,0 +1,48 @@
+# Using Gaziyav
+
+[Русский](guide.ru.md) · [Project overview](../README.md)
+
+## Install and start a project
+
+Download the Apple silicon DMG from Releases. Compare its SHA-256 with the checksum beside the asset, open the image and drag Gaziyav into Applications. Check the release notes for signing information.
+
+Choose a project format such as 9:16 for vertical video. Import with ⌘I or drop your clips into the editor. Find a take by name, type, captions or media details. Double-click an asset to add it to the timeline, or drag it to a specific position. In the Inspector, adjust framing, speed, sound and effects. The diamond next to a parameter adds a keyframe at the playhead.
+
+## Connect the editing assistant
+
+Open **Settings → General** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.
+
+In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 seconds.” Review the new title on the timeline. Use ⌘Z to undo the edit. To make an opening and a closing title from spoken material, add captions and choose **Text → Add text → Add AI titles from captions**. Both titles use the captions' language and undo together.
+
+## Connect cloud generation
+
+| Action | Where to do it |
+| --- | --- |
+| Deploy to Modal | Under **Settings → AI**, enter the **Token ID** and **Token Secret** for your Modal workspace and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
+| Use WaveSpeed | Save your own API key under **Settings → AI → WaveSpeed**. In **AI generation**, choose WaveSpeed. Switch back to Modal in the same setting. |
+| Review costs | The Modal section shows Gaziyav job spend, a daily limit and the workspace usage data the account can read. See the Modal dashboard for credits and invoices. WaveSpeed settings display available credit. The WaveSpeed dashboard lists payments and bills. |
+
+Modal prepares weights on CPU where possible and rents a GPU for inference. A model's first run may take longer. Check the estimate and options before generating. Model, resolution, duration and inputs affect the price. Once the app confirms a local copy, the remote Modal output becomes eligible for cleanup after a grace period.
+
+## Reference media, voices and lip sync
+
+- In **AI → AI video**, choose a mode. Pick an image, video or frame from the **Media Pool**, **Timeline** or a **File**. Set the playhead to the frame you want and check the thumbnail before generating.
+- For speech, open **Audio → Voice-over** and select a voice and language. Use Play to hear a sample. Creating speech from your own text uses the selected service.
+- To sync a face, select a clip and provide speech or text. Open the tool from the clip menu or assemble a job on the node canvas. Check which audio the job will use.
+
+## Repeat a generation
+
+Submit the same inputs to reopen the saved result. A different model, reference or setting can change the task. Use **New variant** when you want to pay for a fresh result. **Reset form** clears the inputs, and **Hide result** closes its card. Files saved in the Media Pool stay available for editing.
+
+## Grade and export
+
+Open color grading with a clip selected. Use **Color Mask** to pick a color and limit the area, then select **Track Color Mask**. Check the mask as the subject moves. Toggle the mask off briefly to compare the grade.
+
+Open **Export**, pick a resolution and use the advanced controls for format and codec. Review the resulting file and check the sound. The browser editor depends on your browser's WebCodecs support. The cloud setup and editing assistant in this guide apply to the Mac app.
+
+## Links
+
+- [Gaziyav releases](https://github.com/gamidaliev03/gaziyav/releases/latest)
+- [Browser editor](https://gamidaliev03.github.io/gaziyav/editor/)
+- [Modal rates](https://modal.com/pricing)
+- [WaveSpeed dashboard](https://wavespeed.ai/top-up)

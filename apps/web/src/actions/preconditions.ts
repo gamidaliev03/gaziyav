@@ -70,9 +70,13 @@ const canTrimToPlayhead = (editor: EditorCore): Why => {
 	const time = editor.playback.getCurrentTime() as number;
 	const locked = lockedTrackIds(tracks);
 	const selected = selectedClips(editor);
-	const refs = selected.length ? selected : getElementsAtTime({ tracks, time }).filter((ref) => !locked.has(ref.trackId));
 	if (selected.length && locked.size && selected.every((ref) => locked.has(ref.trackId))) return WHY.locked;
-	if (!refs.length) return selected.length ? WHY.inside : WHY.noClip;
+	const under = selected.length ? [] : getElementsAtTime({ tracks, time });
+	// Only what the handler may actually trim: a locked track takes no edit (use-hotkey-actions.ts trimToPlayhead), so a
+	// locked clip under the playhead is not a reason to let the key through.
+	const refs = (selected.length ? selected : under).filter((ref) => !locked.has(ref.trackId));
+	// A clip is under the playhead but its track is locked: say the track (a locked clip is not «no clip there»).
+	if (!refs.length) return selected.length ? WHY.locked : under.length && under.every((ref) => locked.has(ref.trackId)) ? WHY.locked : WHY.noClip;
 	const inside = editor.timeline.getElementsWithTracks({ elements: refs }).some(({ element }) => time > element.startTime && time < element.startTime + element.duration);
 	return inside ? null : WHY.inside;
 };

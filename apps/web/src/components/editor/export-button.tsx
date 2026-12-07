@@ -69,7 +69,7 @@ import type { TimelineElement } from "@/timeline";
 import { generateLocalCaptions } from "@/transcribe/captions";
 import { adLabelText, isEridToken, placeAdLabel } from "./export/ad-label";
 import { estimateWavBytes, renderTimelineWav } from "./export/audio-wav";
-import { exportSaveName, sameSavedName } from "./export/file-name";
+import { exportSaveName, matchesDownload } from "./export/file-name";
 import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
@@ -93,6 +93,7 @@ import {
 const EXPORT_JOB = "export";
 
 interface DownloadInfo {
+	saveId?: string;
 	name: string;
 	path: string;
 	state: "completed" | "cancelled" | "interrupted";
@@ -234,7 +235,7 @@ const pendingSaves = new Set<{ jobId: string }>();
  * full disk is not an end: the line says how much is missing and the file is saved there by itself when there is room.
  * `again(true)` saves to the place chosen last time, with no dialog.
  */
-function watchDownload(projectId: string, filename: string, bytes: number, again: (samePlace?: boolean) => void, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, waiting = false) {
+function watchDownload(projectId: string, filename: string, bytes: number, again: (samePlace?: boolean) => void, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, saveId?: string, waiting = false) {
 	const line = { jobId };
 	// The file is made: the line is «done» while the dialog is open — also after «Save again» on a closed dialog (the
 	// line was «error», and the chip kept saying «Export failed» while the person was saving); the chip's own Retry
@@ -249,12 +250,12 @@ function watchDownload(projectId: string, filename: string, bytes: number, again
 	}
 	pendingSaves.add(line);
 	const saveAgain = () => {
+		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal, saveId);
 		again();
-		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal);
 	};
 	const off = app.onDownload((info) => {
 		// Chromium's own version of the name (" * ? < > | become _): still this export
-		if (!sameSavedName(info.name, filename)) return;
+		if (!matchesDownload(info, filename, saveId)) return;
 		off();
 		pendingSaves.delete(line);
 		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal);
@@ -267,8 +268,8 @@ function watchDownload(projectId: string, filename: string, bytes: number, again
 			const timer = window.setTimeout(() => {
 				pendingSaves.delete(line);
 				if (stopped) return;
+				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal, saveId, true);
 				again(true);
-				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal, true);
 			}, SPACE_RETRY_MS);
 			jobCenter.upsert(line.jobId, {
 				kind: "export",
@@ -373,9 +374,10 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 			return;
 		}
 		jobCenter.finish(EXPORT_JOB);
-		const again = (samePlace?: boolean) => void file?.save?.(disk, filename, samePlace);
+		const saveId = file?.supportsSaveId ? crypto.randomUUID() : undefined;
+		const again = (samePlace?: boolean) => void file?.save?.(disk, filename, samePlace, saveId);
+		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, extra.journal, saveId);
 		again();
-		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, extra.journal);
 		return;
 	}
 	if (folder) {
@@ -387,8 +389,8 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 	jobCenter.finish(EXPORT_JOB);
 	const held = buffer;
 	const again = () => downloadBuffer({ buffer: held, filename, mimeType });
-	again();
 	watchDownload(projectId, filename, buffer.byteLength, again, manifest, EXPORT_JOB, extra.journal);
+	again();
 }
 
 /** What a second pass makes, as a name: its speed on this Mac is remembered under it. */
@@ -482,9 +484,10 @@ async function transcodeAndSave(input: {
 	const id = result.id;
 	const held = result.path;
 	// (the Mac app places the server's file by one rename; a browser downloads it)
-	const again = (samePlace?: boolean) => (file?.saveFrom ? void file.saveFrom(held, filename, samePlace) : downloadFromServer(id, filename));
+	const saveId = file?.supportsSaveId && file.saveFrom ? crypto.randomUUID() : undefined;
+	const again = (samePlace?: boolean) => (file?.saveFrom ? void file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
+	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, input.journal, saveId);
 	again();
-	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, input.journal);
 }
 
 /** C:\Users\Name\Videos → "Videos": the last folder, full path in the tooltip. */
@@ -765,7 +768,10 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 				signal: abort.signal,
 				onStep: (step) => jobCenter.update(EXPORT_JOB, { stage: `Captions: ${step}` }),
 			});
-			if (abort.signal.aborted) throw new Error("cancelled");
+			if (abort.signal.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) {
+				abort.abort();
+				throw new Error("cancelled");
+			}
 			if (!chunks) throw new Error("Speech recognition isn't on this Mac yet: set it up in Text → Captions, then export again.");
 			insertCaptionChunksAsTextTrack({ editor, captions: chunks });
 			withCaptions = false;
@@ -793,6 +799,12 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 		if (disk) void file?.discard?.(disk);
 	};
 	try {
+		if (abort.signal.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) {
+			dropDisk();
+			journalEnd(journal);
+			jobCenter.cancelled(EXPORT_JOB);
+			return;
+		}
 		const write = file?.write;
 		const toFile =
 			disk && write
@@ -1815,7 +1827,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const [, setShown] = useState(0);
 	const [showSettings, setShowSettings] = useState(false);
 	const busy = !showSettings && (isExporting || job?.status === "running");
-	const finished = !showSettings && !isEmpty && !busy && job && job.status !== "running" && (job.endedAt ?? 0) > dismissedAt && !(exportResult && !exportResult.success);
+	// Verification may update endedAt after the user has already dismissed this run.
+	// Its original start identifies the run even as the saved-file details arrive.
+	const finished = !showSettings && !isEmpty && !busy && job && job.status !== "running" && job.endedAt != null && job.startedAt > dismissedAt && !(exportResult && !exportResult.success);
 	// An export that ended while the window was closed: its result is a line over the settings, not a page that
 	// needs «Export again» before anything can be changed (a finished export watched here keeps its own page).
 	const openedAt = useRef(Date.now());

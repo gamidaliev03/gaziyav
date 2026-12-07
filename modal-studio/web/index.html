@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Modal Studio — nodes for photo, video, voice</title>
+  <meta name="theme-color" content="#0b0d10" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%234f8cff'/%3E%3Cstop offset='1' stop-color='%23a06bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ccircle cx='22' cy='24' r='5' fill='white'/%3E%3Ccircle cx='42' cy='24' r='5' fill='white' fill-opacity='.7'/%3E%3Ccircle cx='32' cy='43' r='5' fill='white' fill-opacity='.85'/%3E%3Cpath d='M26 27l12 0M25 29l5 10M39 29l-5 10' stroke='white' stroke-width='2' fill='none' stroke-opacity='.8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css?v=2026-12-01-10" />
+</head>
+<body>
+  <div class="app view-generators">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4f8cff"/><stop offset="1" stop-color="#a06bff"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#lg)"/><circle cx="22" cy="24" r="5" fill="#fff"/><circle cx="42" cy="24" r="5" fill="#fff" fill-opacity=".72"/><circle cx="32" cy="43" r="5" fill="#fff" fill-opacity=".86"/><path d="M26 27h12M25 29l5 10M39 29l-5 10" stroke="#fff" stroke-width="2" fill="none" stroke-opacity=".8"/></svg>
+        </div>
+        <div class="brand-text">
+          <strong>Modal Studio</strong>
+          <span>photo · video · voice on your own GPU</span>
+        </div>
+      </div>
+
+      <nav class="view-tabs" aria-label="Режим">
+        <button id="tab-generators" class="active">Генераторы</button>
+        <button id="tab-nodes">Ноды</button>
+      </nav>
+
+      <div class="topbar-center">
+        <span class="chip mode-chip" id="mode-chip"><i class="dot"></i><span>mock</span></span>
+        <span class="chip ghost" id="gpu-chip">RTX PRO 6000 · scale-to-zero</span>
+        <span class="chip key-chip hidden" id="key-chip" role="button" tabindex="0">Введите ключ доступа</span>
+      </div>
+
+      <div class="topbar-right">
+        <div class="spend" id="spend" title="Потрачено на GPU за всё время">
+          <span class="spend-label">GPU spend</span>
+          <strong id="spend-value">$0.00</strong>
+          <span class="spend-cap">/ $30</span>
+        </div>
+        <button class="icon-btn" id="btn-history" title="История запусков" aria-label="История">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-settings" title="Настройки" aria-label="Настройки">
+          <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.09A1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="btn ghost stop-btn hidden" id="btn-stop">
+          <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
+          Стоп
+        </button>
+        <button class="btn primary" id="btn-run">
+          <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor"/></svg>
+          Запустить
+          <kbd>⌘↵</kbd>
+        </button>
+      </div>
+    </header>
+
+    <aside class="rail">
+      <div class="rail-scroll">
+        <section class="rail-section">
+          <div class="rail-title">Ноды</div>
+          <div class="palette" id="palette">
+            <button class="palette-item" data-add="prompt">
+              <span class="pi" style="--c:#8b95a5">T</span>
+              <span><b>Текст</b><small>промпт или реплика</small></span>
+            </button>
+            <button class="palette-item" data-add="image">
+              <span class="pi" style="--c:#4f8cff"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="m4.5 17 5-5 3.5 3.5L16 12l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
+              <span><b>Фото</b><small>H3 Image · генерация и edit</small></span>
+            </button>
+            <button class="palette-item" data-add="video">
+              <span class="pi" style="--c:#a06bff"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="12.5" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 10.5 4.5-2.6v8.2L16 13.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 9.8v4.4l3.6-2.2-3.6-2.2Z" fill="currentColor"/></svg></span>
+              <span><b>Видео</b><small>H3 · первый и последний кадр</small></span>
+            </button>
+            <button class="palette-item" data-add="lipsync">
+              <span class="pi" style="--c:#ff6b8a"><svg viewBox="0 0 24 24"><path d="M4 9.5c3-3.2 13-3.2 16 0-3 5.6-13 5.6-16 0Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7 12.5c3 1.6 7 1.6 10 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+              <span><b>Липсинк</b><small>LatentSync · видео + речь</small></span>
+            </button>
+            <button class="palette-item" data-add="tts">
+              <span class="pi" style="--c:#3ddc97"><svg viewBox="0 0 24 24"><path d="M4 13v-2M7.5 16V8M11 19V5M14.5 16V8M18 13.5v-3M21 12v0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+              <span><b>Озвучка</b><small>Qwen3 TTS · клон и дизайн</small></span>
+            </button>
+            <button class="palette-item" data-add="preview">
+              <span class="pi" style="--c:#ffb454"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10 9.5 5 2.5-5 2.5v-5Z" fill="currentColor"/></svg></span>
+              <span><b>Просмотр</b><small>финальный кадр или клип</small></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="rail-section">
+          <div class="rail-title">Шаблоны</div>
+          <div class="templates" id="templates">
+            <button class="template" data-template="photo-video">
+              <span class="tpl-thumb tpl-video"></span>
+              <span><b>Фото → видео</b><small>H3 Image → H3 video, 5 с со звуком</small></span>
+            </button>
+            <button class="template" data-template="voice">
+              <span class="tpl-thumb tpl-voice"></span>
+              <span><b>Озвучка</b><small>Qwen3 TTS · голос, клон, дизайн</small></span>
+            </button>
+            <button class="template" data-template="edit">
+              <span class="tpl-thumb tpl-edit"></span>
+              <span><b>Редактор фото</b><small>1–6 референсов и промпт</small></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="rail-section">
+          <div class="rail-title">Модели <span class="rail-count" id="model-count"></span></div>
+          <button class="catalog-btn" id="catalog-btn">
+            <span>Каталог, цены и карты</span>
+            <span class="catalog-arrow">→</span>
+          </button>
+          <div class="model-list" id="rail-models"></div>
+        </section>
+      </div>
+      <div class="rail-foot">
+        <div class="rail-foot-row"><span id="rail-mode">mock backend</span><span id="rail-version">v1.0</span></div>
+        <div class="rail-foot-note">Веса лежат на Modal Volume и не качаются заново.</div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <div class="canvas" id="canvas">
+        <div class="world" id="world">
+          <svg class="wires" id="wires" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div class="nodes" id="nodes"></div>
+        </div>
+
+        <div class="empty" id="empty">
+          <div class="empty-card">
+            <div class="empty-mark">
+              <svg viewBox="0 0 64 64"><circle cx="18" cy="22" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="46" cy="22" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="32" cy="46" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M25 22h14M22 28l7 12M42 28l-7 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </div>
+            <h2>Собери первый граф</h2>
+            <p>Текст → фото → видео → липсинк. Ноды соединяются проводами, каждая запускается на своей GPU и платит только за секунды работы.</p>
+            <div class="empty-actions">
+              <button class="btn primary" data-template="photo-video">Собрать «Фото → видео»</button>
+              <button class="btn ghost" data-add="image">Добавить ноду</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="zoombar">
+          <button class="zoom-btn" id="zoom-out" title="Уменьшить">−</button>
+          <button class="zoom-btn zoom-value" id="zoom-value" title="Сбросить масштаб">100%</button>
+          <button class="zoom-btn" id="zoom-in" title="Увеличить">+</button>
+          <span class="zoom-sep"></span>
+          <button class="zoom-btn" id="zoom-fit" title="Показать весь граф">
+            <svg viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <div class="canvas-hint" id="canvas-hint">
+          <span><kbd>Space</kbd> тащить холст</span>
+          <span><kbd>⌘↵</kbd> запуск</span>
+          <span><kbd>Del</kbd> удалить</span>
+        </div>
+      </div>
+    </main>
+
+    <section class="generator-view" id="generator-view">
+      <aside class="gen-cats">
+        <div class="gen-cats-title">Что генерируем</div>
+        <button class="gen-cat active" data-cat="image">
+          <span class="gc-ico" style="--c:#4f8cff"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="m4.5 17 5-5 3.5 3.5L16 12l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
+          <span><b>Фото</b><small>портреты, постеры, референсы</small></span>
+        </button>
+        <button class="gen-cat" data-cat="video">
+          <span class="gc-ico" style="--c:#a06bff"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="12.5" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m16 10.5 4.5-2.6v8.2L16 13.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
+          <span><b>Видео</b><small>текст, кадр, референсы</small></span>
+        </button>
+        <button class="gen-cat" data-cat="lipsync">
+          <span class="gc-ico" style="--c:#ff6b8a"><svg viewBox="0 0 24 24"><path d="M4 9.5c3-3.2 13-3.2 16 0-3 5.6-13 5.6-16 0Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7 12.5c3 1.6 7 1.6 10 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+          <span><b>Липсинк</b><small>видео + готовая речь</small></span>
+        </button>
+        <button class="gen-cat" data-cat="tts">
+          <span class="gc-ico" style="--c:#3ddc97"><svg viewBox="0 0 24 24"><path d="M4 13v-2M7.5 16V8M11 19V5M14.5 16V8M18 13.5v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+          <span><b>Озвучка</b><small>голос, клон, 23 языка</small></span>
+        </button>
+        <div class="gen-cats-note">
+          <b>Как это работает</b>
+          <span>Выбери раздел, модель и карту. Загрузи файлы, напиши промт — получишь результат здесь же.</span>
+        </div>
+      </aside>
+
+      <main class="gen-main">
+        <header class="gen-head">
+          <div>
+            <div class="gen-kicker" id="gen-kicker">Генератор</div>
+            <h1 id="gen-title">Фото</h1>
+            <p id="gen-subtitle">Реалистичные изображения и референсы</p>
+          </div>
+          <div class="gen-head-actions">
+            <button class="btn ghost" id="gen-open-nodes">Открыть холст</button>
+          </div>
+        </header>
+        <div class="gen-models" id="gen-models"></div>
+        <form class="gen-form" id="gen-form" autocomplete="off"></form>
+      </main>
+
+      <aside class="gen-side">
+        <div class="gen-side-head">
+          <h3>Последние результаты</h3>
+          <button class="icon-btn" id="gen-refresh" title="Обновить">↻</button>
+        </div>
+        <div class="gen-recent" id="gen-recent"></div>
+        <div class="gen-side-foot">
+          <button class="btn ghost" id="gen-history" style="width:100%;justify-content:center">Вся история</button>
+        </div>
+      </aside>
+    </section>
+
+    <aside class="results" id="results">
+      <div class="results-head">
+        <div>
+          <div class="results-kicker">Готовые файлы</div>
+          <h3>Результаты <span id="results-count">0</span></h3>
+        </div>
+        <button class="icon-btn" id="results-refresh" title="Обновить">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="results-list" id="results-list"></div>
+      <div class="results-foot">
+        <button class="btn ghost" id="results-all" style="width:100%;justify-content:center">Вся история запусков</button>
+      </div>
+    </aside>
+
+    <aside class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <div class="drawer-kicker" id="drawer-kicker">История</div>
+          <h3 id="drawer-title">Запуски</h3>
+        </div>
+        <button class="icon-btn" id="drawer-close" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+      <div class="drawer-foot" id="drawer-foot"></div>
+    </aside>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
+    <div class="lightbox hidden" id="lightbox">
+      <div class="lightbox-card">
+        <button class="icon-btn lightbox-close" id="lightbox-close" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <div class="lightbox-body" id="lightbox-body"></div>
+        <div class="lightbox-foot" id="lightbox-foot"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js?v=2026-12-01-10"></script>
+</body>
+</html>

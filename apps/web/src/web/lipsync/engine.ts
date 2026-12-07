@@ -6,16 +6,17 @@
 // own kinds of jobs on the same machinery (register: web/voice) — one job list, one GET jobs/<id>.
 import { falModel, type FalModel } from "@/fal/models";
 import { referenceFor } from "@/fal/reference";
-import { lipsyncInput, qwenCloneInput, qwenSpeechInput } from "@/fal/wire";
+import { falSpeechRequest } from "@/fal/speech";
 import type { JobState, StageState } from "@/studio/server/jobs";
 import type { Preflight, Segment } from "@/studio/server/pipeline";
 import { speechText } from "@/studio/server/speech-text";
 import type { Media } from "./media";
 import type { Park, ParkedJob, StageId } from "./park";
-import { CLONE_MODEL, cloneUsd, lipUsd, runPrice, TTS_MODEL, voiceUsd, webLipModel } from "./price";
+import { cloneUsd, lipUsd, runPrice, TTS_MODEL, voiceUsd, webLipModel } from "./price";
 import type { Provider, QueuedRequest } from "./provider";
 import { APP_CHEAPER, keyOf, type Lang, say, WebLipError } from "./sentences";
 import { keepClone, knownClone } from "../voice/clones";
+import { isModalFile } from "../models";
 
 export interface EngineDeps {
 	provider: Provider;
@@ -47,7 +48,7 @@ interface Live {
 export interface KindTools {
 	step<T>(rec: ParkedJob, id: StageId, body: () => Promise<T>): Promise<T>;
 	/** `slot`: the request's own name when one stage pays for two (a clone, then the speech). */
-	follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: () => Promise<QueuedRequest>, expectSeconds: number, slot?: string): Promise<T>;
+	follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: (resumeKey: string) => Promise<QueuedRequest>, expectSeconds: number, slot?: string): Promise<T>;
 	patchStage(rec: ParkedJob, id: StageId, patch: Partial<StageState>): void;
 	keepResult(blob: Blob, name: string): Promise<string>;
 	getBlob(id: string): Promise<Held | undefined>;
@@ -58,10 +59,9 @@ export type KindBody = (rec: ParkedJob, signal: AbortSignal, tools: KindTools) =
 
 const CLONE_DAYS = 6;
 const READY_TO_QWEN: Record<string, string> = { ryan: "Ryan", aiden: "Aiden", eric: "Eric", dylan: "Dylan", uncle_fu: "Uncle_Fu", vivian: "Vivian", serena: "Serena", ono_anna: "Ono_Anna", sohee: "Sohee" };
-const QWEN_LANG: Record<string, string> = { ru: "Russian", en: "English", zh: "Chinese", es: "Spanish", fr: "French", de: "German", it: "Italian", ja: "Japanese", ko: "Korean", pt: "Portuguese" };
 const LANG_NAMES: Record<string, string> = { ru: "russian", en: "english", de: "german", fr: "french", es: "spanish", it: "italian", pt: "portuguese", ja: "japanese", ko: "korean", zh: "chinese" };
-/** Seconds of provider work per second of video (fal/lipsync.ts PACE): the progress bar's pace. */
-const PACE: Record<string, number> = { "fal-ai/latentsync": 4, "fal-ai/sync-lipsync": 5, "fal-ai/sync-lipsync/v2": 6, "fal-ai/sync-lipsync/v2/pro": 10 };
+/** Fallback progress pace when the Modal backend has not reported a numeric progress value yet. */
+const PACE: Record<string, number> = { "modal/latentsync-1.6": 6, "modal/tbdub-teacher": 12 };
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -139,8 +139,14 @@ export function createEngine(d: EngineDeps) {
 	}
 
 	/** Submit (once), park the id, poll to the end, park the answer. Every paid request of the page goes through here. */
-	async function follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: () => Promise<QueuedRequest>, expectSeconds: number, slot: string = stage): Promise<T> {
+	async function follow<T>(rec: ParkedJob, stage: StageId, signal: AbortSignal, submit: (resumeKey: string) => Promise<QueuedRequest>, expectSeconds: number, slot: string = stage): Promise<T> {
 		let req = rec.reqs[slot];
+		// Requests parked by the retired direct-provider client cannot be resumed without contacting its hosts.
+		if (req && !req.statusUrl.startsWith("/api/modal/")) {
+			delete rec.reqs[slot];
+			req = undefined;
+			await save(rec);
+		}
 		if (req?.answer) return req.answer as T;
 		if (!req) {
 			const found = await paidElsewhere(rec, slot);
@@ -151,7 +157,7 @@ export function createEngine(d: EngineDeps) {
 				await save(found.other);
 			} else {
 				if (signal.aborted) throw new DOMException("cancelled", "AbortError");
-				const fresh = await submit();
+				const fresh = await submit(`${rec.id}:${slot}`);
 				counts.submits[slot] = (counts.submits[slot] ?? 0) + 1;
 				req = { ...fresh };
 			}
@@ -180,7 +186,8 @@ export function createEngine(d: EngineDeps) {
 			if (s.state === "queued") patchStage(rec, stage, { detail: s.position ? `waiting in the AI service queue · ${s.position} ahead` : "waiting in the AI service queue" });
 			else if (s.state === "working") {
 				working ||= now();
-				patchStage(rec, stage, { detail: "working on the AI service", progress: Math.min(0.95, 1 - Math.exp((-1.6 * (now() - working)) / (Math.max(5, expectSeconds) * 1000))) });
+				const estimated = Math.min(0.95, 1 - Math.exp((-1.6 * (now() - working)) / (Math.max(5, expectSeconds) * 1000)));
+				patchStage(rec, stage, { detail: s.stage || "working on the AI service", progress: typeof s.progress === "number" ? Math.min(0.95, Math.max(0, s.progress)) : estimated });
 			} else if (s.state === "done") break;
 			else {
 				// the provider failed or stopped it: not billed, nothing to come back to — a Retry is a new request
@@ -254,57 +261,40 @@ export function createEngine(d: EngineDeps) {
 		const text = String(rec.input.text ?? "");
 		const voice: { url: string; cloned: boolean; reference?: string } = await step(rec, "sample", async () => {
 			const given = String(rec.input.voiceId ?? "");
-			if (given.startsWith("webclone:")) return { url: given.slice(9), cloned: true };
-			if (READY_TO_QWEN[given]) return { url: READY_TO_QWEN[given], cloned: false };
+			if (given.startsWith("webclone:")) {
+				const url = given.slice(9);
+				if (!isModalFile(url)) throw new WebLipError("web.voice_gone", "The old hosted voice embedding cannot be used on Modal.");
+				return { url, cloned: true };
+			}
+			const ready = READY_TO_QWEN[given] ?? READY_TO_QWEN[given.replace(/^own:/, "")];
+			if (ready) return { url: ready, cloned: false };
 			if (given.startsWith("local:")) {
-				// one of «My voices»: cloned from its own sample (and its words) once, shared with AI → Voice (web/voice)
+				// Modal reads this sample during the speech request; there is no standalone embedding/training job.
 				const mine = await d.myVoice?.(given);
 				if (!mine) throw new WebLipError("web.voice_gone");
 				const known = await knownClone(d.park, "qwen", mine.hash, now());
 				if (known) {
-					patchStage(rec, "sample", { detail: "the voice was cloned before — no clone fee" });
+					patchStage(rec, "sample", { detail: "the voice sample was uploaded before" });
 					return { url: known, cloned: true, reference: mine.text };
 				}
-				const answer = await follow<{ speaker_embedding?: { url?: string } }>(
-					rec,
-					"sample",
-					signal,
-					async () => {
-						patchStage(rec, "sample", { detail: "taking the voice from the sample" });
-						const url = await d.provider.upload(mine.blob, `gz_voice_${uid().slice(0, 8)}.wav`, signal);
-						return d.provider.submit(CLONE_MODEL, qwenCloneInput(url, mine.text), signal);
-					},
-					10,
-				);
-				const url = answer.speaker_embedding?.url;
-				if (!url) throw new WebLipError("web.failed", "no voice");
+				patchStage(rec, "sample", { detail: "taking the voice from the sample" });
+				const url = await d.provider.upload(mine.blob, `gz_voice_${uid().slice(0, 8)}.wav`, signal);
 				rec.state.cost += cloneUsd(mine.seconds || 30);
 				await keepClone(d.park, "qwen", mine.hash, url, now());
 				return { url, cloned: true, reference: mine.text };
 			}
 			const factKey = `clone:${rec.input.sampleKey}`;
 			const known = await d.park.getFact<{ url: string; used: number }>(factKey);
-			if (known && now() - known.used < CLONE_DAYS * 86_400_000) {
-				patchStage(rec, "sample", { detail: "the voice was cloned before — no clone fee" });
+			if (known && isModalFile(known.url) && now() - known.used < CLONE_DAYS * 86_400_000) {
+				patchStage(rec, "sample", { detail: "the voice sample was uploaded before" });
 				return { url: known.url, cloned: true };
 			}
-			const answer = await follow<{ speaker_embedding?: { url?: string } }>(
-				rec,
-				"sample",
-				signal,
-				async () => {
-					const src = await getBlob(String(rec.input.sourceId));
-					if (!src) throw new WebLipError("web.closed_before_send");
-					const sample = await d.media.voiceSample(src.blob, Number(rec.input.sampleStart), Number(rec.input.sampleLength));
-					rec.input.sampleSeconds = sample.seconds;
-					patchStage(rec, "sample", { detail: "taking the voice from the sample" });
-					const url = await d.provider.upload(sample.file, `gz_sample_${uid().slice(0, 8)}.wav`, signal);
-					return d.provider.submit(CLONE_MODEL, qwenCloneInput(url), signal);
-				},
-				10,
-			);
-			const url = answer.speaker_embedding?.url;
-			if (!url) throw new WebLipError("web.failed", "no voice");
+			const src = await getBlob(String(rec.input.sourceId));
+			if (!src) throw new WebLipError("web.closed_before_send");
+			const sample = await d.media.voiceSample(src.blob, Number(rec.input.sampleStart), Number(rec.input.sampleLength));
+			rec.input.sampleSeconds = sample.seconds;
+			patchStage(rec, "sample", { detail: "taking the voice from the sample" });
+			const url = await d.provider.upload(sample.file, `gz_sample_${uid().slice(0, 8)}.wav`, signal);
 			rec.state.cost += cloneUsd(Number(rec.input.sampleSeconds) || 30);
 			await d.park.putFact(factKey, { url, used: now() });
 			return { url, cloned: true };
@@ -312,14 +302,15 @@ export function createEngine(d: EngineDeps) {
 		const language = String(rec.input.language || (/[а-яё]/i.test(text) ? "ru" : "en"));
 		const spoken = speechText(text, LANG_NAMES[language] ?? "english");
 		const file = await step(rec, "speech", async () => {
+			const request = falSpeechRequest({ id: TTS_MODEL }, { text: spoken, language, voiceId: voice.url, cloned: voice.cloned, referenceText: referenceFor(spoken, voice.reference) });
 			const answer = await follow<{ audio?: { url?: string; content_type?: string } }>(
 				rec,
 				"speech",
 				signal,
-				() => d.provider.submit(TTS_MODEL, qwenSpeechInput({ text: spoken, language: QWEN_LANG[language] ?? "Auto", voice: voice.url, cloned: voice.cloned, reference: referenceFor(spoken, voice.reference) }), signal),
-				6 + spoken.length / 25,
+				(resumeKey) => d.provider.submit(request.endpoint, request.input, signal, { resumeKey, output: "audio" }),
+				request.expectSeconds,
 			);
-			const blob = await d.provider.download(answer.audio?.url, signal);
+			const blob = await d.provider.download(answer.audio?.url, signal, "audio");
 			const name = `Voice${extOf(String(answer.audio?.url ?? ""), blob.type)}`;
 			const typed = new Blob([blob], { type: name.endsWith(".mp3") ? "audio/mpeg" : name.endsWith(".wav") ? "audio/wav" : "audio/mp4" });
 			const fileId = await keepResult(typed, name);
@@ -353,8 +344,14 @@ export function createEngine(d: EngineDeps) {
 		});
 		const s = sent as { videoUrl: string; audioUrl: string; speech: number; length: number; usd: number };
 		const result = await step(rec, "lipsync", async () => {
-			const answer = await follow<{ video?: { url?: string } }>(rec, "lipsync", signal, () => d.provider.submit(model.id, lipsyncInput(model.id, s.videoUrl, s.audioUrl), signal), 20 + (PACE[model.id] ?? 6) * Math.max(s.speech, s.length));
-			const blob = new Blob([await d.provider.download(answer.video?.url, signal)], { type: "video/mp4" });
+			const answer = await follow<{ video?: { url?: string } }>(
+				rec,
+				"lipsync",
+				signal,
+				(resumeKey) => d.provider.submit(model.id, { video: s.videoUrl, audio: s.audioUrl }, signal, { resumeKey, output: "video" }),
+				20 + (PACE[model.id] ?? 6) * Math.max(s.speech, s.length),
+			);
+			const blob = new Blob([await d.provider.download(answer.video?.url, signal, "video")], { type: "video/mp4" });
 			const name = `Lipsync ${model.title}.mp4`;
 			const fileId = await keepResult(blob, name);
 			rec.state.cost += s.usd;

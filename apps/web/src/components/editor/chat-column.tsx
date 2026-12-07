@@ -67,7 +67,7 @@ export function ChatButton() {
 	return (
 		<WsIconButton
 			icon={AiChat02Icon}
-			label={t("Chat with Claude")}
+			label={t("Editing assistant")}
 			shortcut="⌃⌘K"
 			active={open}
 			aria-pressed={open}

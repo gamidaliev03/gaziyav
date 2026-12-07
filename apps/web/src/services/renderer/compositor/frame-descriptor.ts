@@ -411,9 +411,11 @@ async function collectVisualSourceNode({
 
 	// Drop shadow: after the mask, under the layer, in its full-canvas texture (it may reach past the layer's quad).
 	const shadow = node.params.shadow;
+	const sourceSeconds = (node.resolved as ResolvedVisualSourceNodeState).sourceSeconds;
 	items.push({
 		type: "layer",
 		textureId,
+		...(node instanceof VideoNode && sourceSeconds !== undefined && { maskSource: { mediaId: node.params.mediaId, seconds: sourceSeconds, width: sourceWidth, height: sourceHeight, crop } }),
 		transform,
 		opacity: node.resolved.opacity,
 		blendMode: node.params.blendMode ?? "normal",

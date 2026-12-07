@@ -128,7 +128,7 @@ export function Segmented<T extends string>({
 			className={cn("bg-muted relative flex min-w-0 rounded-md p-0.5", className)}
 		>
 			{/* the whole labels, measured (never seen, never in the tab order) */}
-			<div ref={measure} aria-hidden className="pointer-events-none invisible absolute top-0 left-0 flex whitespace-nowrap">
+			<div ref={measure} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 flex overflow-hidden whitespace-nowrap">
 				{items.map((item) => (
 					<span key={item.value} className={cn("min-w-6 shrink-0 px-2 font-medium", size === "sm" ? "text-xs" : "text-[13px]", "@max-[17.5rem]/insp:px-1 @max-[17.5rem]/insp:text-[11px]")}>
 						{item.label}

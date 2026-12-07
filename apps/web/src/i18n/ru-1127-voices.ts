@@ -46,6 +46,10 @@ export const RU_1127_VOICES: Record<string, string> = {
 	"41 voices, tags like [pause]": "41 голос, теги вроде [pause]",
 	"Your voice from a sample, no fee: it is part of the speech price": "Ваш голос по образцу, без доплаты: входит в цену озвучки",
 	"Once per voice; it speaks on every MiniMax model afterwards": "Один раз за голос; потом он говорит на любой модели MiniMax",
+	// Modal voice and lipsync execution
+	"Connect Modal first: Settings → Services.": "Подключите Modal: Настройки → Сервисы.",
+	"voicing on Modal": "озвучиваем в Modal",
+	"sending the piece to Modal": "отправляем фрагмент в Modal",
 };
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -62,6 +66,12 @@ export const RU_1127_VOICES_PATTERNS: Array<[RegExp, string]> = [
 	[/^Cloning a voice on (.+) costs (\$[\d.]+), once per voice\. Confirm the price to go on\.$/, "Клон голоса на $1 стоит $2, один раз за голос. Подтвердите цену, чтобы продолжить."],
 	[/^Cloning a voice on (.+) now costs (\$[\d.]+)\. Check the price and press the button again\.$/, "Клон голоса на $1 теперь стоит $2. Проверьте цену и нажмите кнопку ещё раз."],
 	[/^Only (\d+) s of speech here — use 10–30 s of one person talking, so the voice sounds like them\.$/, "Здесь только $1 с речи — нужно 10–30 с, где говорит один человек, иначе голос не будет похож."],
+	[/^(.+) on Modal reads a saved voice sample for each speech job; standalone voice training is not available\.$/, "$1 в Modal использует сохранённый образец голоса при каждой озвучке; отдельное обучение голоса недоступно."],
+	[/^There is no Modal lipsync model «(.+)»\. Choose a model from the Modal catalog\.$/, "Модели lipsync «$1» нет в Modal. Выберите модель из каталога Modal."],
+	[/^Modal has no lipsync model for (.+)\.$/, "В Modal нет модели lipsync для $1."],
+	[/^(.+) on Modal does not support a seed\. Run another take without a seed\.$/, "$1 в Modal не поддерживает seed. Запустите другой дубль без seed."],
+	[/^(.+) on Modal does not support lip guidance\.$/, "$1 в Modal не поддерживает настройку lip guidance."],
+	[/^(.+) on Modal does not support Sync length modes\. Choose the length in the editor\.$/, "$1 в Modal не поддерживает режимы длины Sync. Выберите длину в редакторе."],
 	// a language the model has no word for: the language by its Russian name
 	...LANGS.map((l): [RegExp, string] => [new RegExp(`^(.+) has no ${literal(l.en)} language\\. Choose another language or another voice model\\.$`), `У модели $1 нет языка: ${l.ru.toLowerCase()}. Выберите другой язык или другую модель голоса.`]),
 	[/^(.+) has no (.+) language\. Choose another language or another voice model\.$/, "У модели $1 нет языка «$2». Выберите другой язык или другую модель голоса."],

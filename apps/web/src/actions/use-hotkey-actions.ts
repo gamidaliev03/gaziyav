@@ -450,9 +450,9 @@ export function useHotkeyActions() {
 	useActionHandler(
 		"copy-attributes",
 		() => {
-			const [first] = editor.timeline.getElementsWithTracks({
-				elements: selectedElements.length > 0 ? selectedElements : getTargets(),
-			});
+			// Only the selection (register B6): nothing selected used to copy the clip under the playhead — an element
+			// the user never named. The precondition says «Nothing selected» before this runs; this keeps it true.
+			const [first] = editor.timeline.getElementsWithTracks({ elements: selectedElements });
 			if (!first) {
 				toast.info("Select a clip to copy its attributes");
 				return;

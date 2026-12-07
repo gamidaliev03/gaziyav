@@ -2,7 +2,7 @@
 // and Vast's REST client against the stand-in (GaziyavShell/test/fake-vast.mjs): search, rent, show, list by label,
 // destroy, balance, a taken offer, 429 back-off, a refused key, a dead status, the poll pace.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { FAKE_VAST_KEY, sampleOffers, startFakeVast } from "../../../../../../GaziyavShell/test/fake-vast.mjs";
+import { FAKE_VAST_KEY, sampleOffers, startFakeVast } from "../../../../../desktop/test/fake-vast.mjs";
 import { HostBook } from "./hostbook";
 import { classOf, filterOffers, fromVast, rankOffers, scoreOffer, startCost, vastQuery } from "./offers";
 import { type Boot, HostError, type Need } from "./types";

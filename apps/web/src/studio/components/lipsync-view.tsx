@@ -10,9 +10,8 @@
 // leaves the timeline as it is.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DEMO } from "@/demo/flag";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { ArrowDown01Icon, ArrowUp01Icon, PauseIcon, PlayIcon, Settings01Icon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, ArrowUp01Icon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
 	AlertDialog,
@@ -40,15 +39,12 @@ import { type Preflight, studioApi } from "@/studio/client/api";
 import { type ClipRef, currentClip, placeOnTimeline, projectFps, videoClipCount } from "@/studio/client/editor-bridge";
 import type { FitChoice } from "@/studio/client/fit";
 import { draftKey, isRunning, type LipDest, placeOf, type Run, useStudioStore, versionKey } from "@/studio/client/studio-store";
-import { ownOnOffer } from "@/owngpu/catalog";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { setVoiceFromFile } from "@/studio/client/voice-file";
 import { audioUnder, setVoiceFromAsset, setVoiceFromTimeline } from "@/studio/client/voice-timeline";
 import { estimateSpeechSeconds, formatNumber, LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
 import { ModelLadder } from "./model-ladder";
-import { optionsOfService } from "@/settings/jobs";
 import { chooseHere } from "@/settings/project-defaults";
-import { ServiceSwitch, useJobService } from "@/settings/service-switch";
 import { PhotoAvatar, useSelectedPhoto } from "./photo-avatar";
 import { SamplePlayer } from "./sample-player";
 import { TakeButton } from "./take-button";
@@ -59,11 +55,9 @@ import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voic
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/service-voices";
 import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "@/generate/components/my-voices";
 import { t as tr, useLang, useT } from "@/i18n";
-import { falChoice, openFalSettings, useFal, useKeys } from "@/fal/client";
-import { VoiceModelSelect } from "@/fal/components/voice-model-select";
-import { apiOf, type FalModel, falModel, modelsFor, price, usd } from "@/fal/models";
-import { isOwnId } from "@/owngpu/catalog";
-import { OwnResumeLine } from "@/owngpu/components/machine-line";
+import { falChoice, keysOf, useFal } from "@/fal/client";
+import { falModel, modelsFor, usd } from "@/fal/models";
+import { platformOf } from "@/wavespeed/voice-platforms";
 
 /** 0:01.2 */
 const tc = (s: number) => {
@@ -187,20 +181,12 @@ export function LipsyncView() {
 	const speechSeconds = speech && current ? speech.seconds : text ? estimateSeconds : videoSeconds || 5;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: drafts and the status feed the model
 	const model = useMemo(() => chosenModel(key, speechSeconds), [key, speechSeconds, drafts, fal]);
-	// the lipsync models of the service chosen for Lipsync only (Settings → Services, or this project's pick; WISHES 122):
-	// WaveSpeed's, kie.ai's or the own card's, never mixed; the quiet word beside the ladder is the service and its switch
-	const keys = useKeys();
-	const { row: lipRow, service: lipService } = useJobService("lipsync");
-	const models = useMemo(() => {
-		const listed = lipRow ? optionsOfService(lipRow.options, lipService).map((o) => falModel(o.id)).filter((m): m is FalModel => !!m) : [];
-		return listed.length ? listed : modelsFor("lipsync", keys).filter((m) => String(apiOf(m)) === String(apiOf(falModel(model.id))));
-	}, [lipRow, lipService, keys, model.id]);
-	// a clip's draft keeps its model only while it is of the job's service: another service's pick runs the job's model
-	// biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the service (or of the clip) re-checks it
+	const models = useMemo(() => modelsFor("lipsync", keysOf(fal)), [fal]);
+	const voiceModels = useMemo(() => modelsFor("tts", keysOf(fal)).filter((m) => platformOf(m.id)), [fal]);
+	// Model selection stays; retired provider/model ids are cleared from the clip's draft.
 	useEffect(() => {
-		if (lipRow && draft.model && !models.some((m) => m.id === draft.model)) patch({ model: "" });
-	}, [lipService, key]);
-	const lipApi = apiOf(falModel(model.id));
+		if (draft.model && !models.some((m) => m.id === draft.model)) patch({ model: "" });
+	}, [models, key, draft.model]);
 	// «My voices» of the picked voice model only (a voice belongs to one platform)
 	const savedVoices = useSavedVoices();
 	const [addingVoice, setAddingVoice] = useState(false);
@@ -237,11 +223,6 @@ export function LipsyncView() {
 	};
 	const fit = plan?.fit ?? "loop";
 	const fitChoices = current ? plan?.options : null;
-	// the key of the service the chosen lipsync model runs on: an own-card model needs the Vast.ai key, not WaveSpeed's
-	// (an own-card-only setup was told «Add your WaveSpeed key first» and the button stayed off: a dead end)
-	const ownLips = String(lipApi) === "own";
-	const noKey = !!fal && (ownLips ? !ownOnOffer() : !(lipApi === "kie" ? fal.kie.key : fal.key));
-
 	// Every price comes from the pre-flight (the server's table, the run's own plan): the page computes none.
 	const tts = falChoice("tts");
 	// A lipsync of this clip paid before the window reloaded and not picked up yet: it comes back, nothing is charged again.
@@ -287,7 +268,7 @@ export function LipsyncView() {
 	const askSeconds = text ? estimateSeconds : videoSeconds || 5;
 	const estimateFit = needVoice && lastFit === "pad" ? "pad" : "trim";
 	// A finished lipsync is checked again: the same one now comes from the cache (free), and the price must say so.
-	const checkKey = [key, checkMode, speech?.fileId, current, model.id, audioOnly, fal?.key, fal?.kie.key, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${voiceAsk?.chars}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
+	const checkKey = [key, checkMode, speech?.fileId, current, model.id, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${voiceAsk?.chars}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: checkKey lists everything the pre-flight depends on
 	useEffect(() => {
 		if (!checkMode) {
@@ -322,7 +303,7 @@ export function LipsyncView() {
 		if (cardRun?.done) requestAnimationFrame(() => results.current?.scrollIntoView({ block: "nearest" }));
 	}, [cardRun?.done, cardRun?.result?.assetId]);
 
-	type Press = { fresh?: boolean; voiceOnly?: boolean; sample?: boolean; seed?: number; guidance?: number };
+	type Press = { fresh?: boolean; voiceOnly?: boolean; sample?: boolean };
 	const [confirm, setConfirm] = useState<null | Press>(null);
 	const [queued, setQueued] = useState<null | Press>(null);
 	const [ladderOpen, setLadderOpen] = useState(false);
@@ -339,11 +320,11 @@ export function LipsyncView() {
 	const root = useRef<HTMLDivElement>(null);
 	// the card's quiet line: the model, the length and the price of the version it shows
 	const cardVersion = cardRun?.result ? Object.values(versionsAll).flat().find((v) => v.assetId === cardRun.result?.assetId) : undefined;
-	const cardMeta = [cardVersion?.model ?? "", cardVersion?.cost && !isOwnId(String(cardVersion.model ?? "")) ? usd(cardVersion.cost) : ""].filter(Boolean);
+	const cardMeta = [cardVersion?.model ?? "", cardVersion?.cost ? usd(cardVersion.cost) : ""].filter(Boolean);
 
 	const shorten = async () => {
 		if (!settings?.agent) {
-			toast.error(t("The AI agent needs a WaveSpeed key: Settings → Services."));
+			toast.error(t("Connect the AI agent in Settings → Services first."));
 			return;
 		}
 		setFitting(true);
@@ -358,11 +339,7 @@ export function LipsyncView() {
 
 	const pf = check.result && check.for === checkKey ? check.result : null;
 	const checked = !checkMode || (!check.loading && check.for === checkKey && (!!check.result || !!check.error));
-	const problem: string | null = noKey
-		? ownLips
-			? "Add the Vast.ai key first"
-			: "Add your WaveSpeed key first"
-		: !clip
+	const problem: string | null = !clip
 			? "Select a video clip on the timeline"
 			: waitingRecording
 				? "Choose a recording"
@@ -388,18 +365,14 @@ export function LipsyncView() {
 	const pfChecks = (pf?.checks ?? []).filter((c) => !(fitChoices && /^Speech ≈/.test(c.text)));
 	const pfWarnings = pfChecks.filter((c) => c.level !== "ok");
 
-	// One total for what this press sends, as the server states it: the voice still to make, plus the lipsync (none when
-	// it was made before). The same number goes to the limit check and is what the run is charged.
-	const onCardLip = isOwnId(String(model.id));
-	const onCardVoice = isOwnId(String(tts?.id ?? ""));
-	const voiceUsd = onCardVoice ? 0 : (pf?.voiceUsd ?? 0);
-	const lipUsd = onCardLip ? 0 : (pf?.usd ?? 0);
-	const total = heldLip ? 0 : onCardLip || onCardVoice ? voiceUsd + (onCardLip ? 0 : Math.max(0, (pf?.total ?? 0) - (pf?.voiceUsd ?? 0))) : (pf?.total ?? 0);
+	// The pre-flight is an estimate; completed jobs keep the actual cost returned by Modal.
+	const voiceUsd = pf?.voiceUsd ?? 0;
+	const lipUsd = pf?.usd ?? 0;
+	const total = heldLip ? 0 : (pf?.total ?? 0);
 	const exact = !!pf && !pf.estimated;
-	// money as every generator writes it (fal/models.ts usd): the sum that is charged, or «from» before the voice exists
 	const money = usd;
 	const priced = !checkMode ? !needVoice : !!pf && !(needVoice && !text);
-	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : onCardLip || onCardVoice ? "" : t("free")) : exact ? money(total) : t("up to {price}", { price: money(total) });
+	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : t("free")) : exact ? money(total) : t("up to {price}", { price: money(total) });
 	const ready = !problem && checked && priced && !busy;
 	/** What a press costs, as the server states it: a sample its `sample.usd`; a new take the lipsync again. */
 	const pressSum = (o: Press) => (o.voiceOnly ? voiceUsd : o.sample ? (sampleOffer?.usd ?? 0) : o.fresh ? (needVoice ? voiceUsd : 0) + lipUsd : total);
@@ -407,14 +380,7 @@ export function LipsyncView() {
 	const planSeconds = pf?.plan && pf.plan.wholeSeconds > (falModel(model.id)?.minSeconds ?? 0) + LIPSYNC_TAIL_SECONDS ? pf.plan.wholeSeconds - LIPSYNC_TAIL_SECONDS : undefined;
 	const resultSeconds = planSeconds ?? pf?.seconds ?? 0;
 	const serverSample = !audioOnly && !remade && !needVoice && pf?.sample && pf.sample.usd > 0 ? pf.sample : null;
-	// lip5 A2: a per-second model is sampled itself (3 s of it is cheap, priced by the same table the run bills by); a
-	// flat-priced one falls back to the server's pick — the button's tooltip names it
-	const chosenFal = falModel(model.id);
-	const sampleOffer = serverSample
-		? chosenFal?.unit === "second" && !chosenFal.api
-			? { ...serverSample, model: chosenFal.id, usd: price(chosenFal, serverSample.seconds), own: true }
-			: { ...serverSample, own: serverSample.model === model.id }
-		: null;
+	const sampleOffer = serverSample ? { ...serverSample, own: serverSample.model === model.id } : null;
 	const sampleTitle = (id: string) => falModel(id)?.title ?? id;
 	const sampleShown = sampleRun?.sample && !busy ? sampleRun : undefined;
 	// a reason in place of the label when the press can't run for want of words or sound (the button never lies)
@@ -458,7 +424,7 @@ export function LipsyncView() {
 			})();
 			return;
 		}
-		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, seed: o.seed, guidance: o.guidance, agreedUsd: needVoice ? Math.max(limit, agreed) : undefined });
+		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: needVoice ? Math.max(limit, agreed) : undefined });
 	};
 	/** The button: no question under the limit of Settings → Services; above it, one dialog with the total. A press while the
 	 * pre-flight is still answering waits for its price (⌘↵ right after the typing is never lost, never unpriced). */
@@ -521,14 +487,6 @@ export function LipsyncView() {
 					setVoiceFromFile(editor, key, f).catch((err) => toast.error(sayStudio((err as Error).message)));
 				}}
 			/>
-				{noKey && (
-					<button type="button" onClick={openFalSettings} className="bg-primary/10 ring-primary/25 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ring-1" data-lipsync-nokey>
-						<HugeiconsIcon icon={Settings01Icon} className="size-3.5 shrink-0" />
-						<span className="flex-1">{t(ownLips ? "The own card runs on your Vast.ai key." : "Lipsync and voices run on your WaveSpeed key.")}</span>
-						<span className="font-medium">{t("Add key")}</span>
-					</button>
-				)}
-
 				{/* 1 · the clip that will speak (a selected photo becomes one first) */}
 				{photo ? <PhotoAvatar /> : <ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />}
 
@@ -615,7 +573,18 @@ export function LipsyncView() {
 				{mode === "words" && (
 					<>
 						<Field label="Voice model">
-							<VoiceModelSelect className="h-auto min-h-8 py-1 [&_.truncate]:whitespace-normal" />
+							<Select value={tts.id} onValueChange={(id) => void chooseHere("tts", id).catch((e) => toast.error((e as Error).message))}>
+								<SelectTrigger className="h-auto min-h-8 py-1 text-xs" data-voice-model-trigger>
+									<SelectValue>{tts.title}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									{voiceModels.map((m) => (
+										<SelectItem key={m.id} value={m.id} className="text-xs" data-voice-model={m.id}>
+											{m.title}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
 						</Field>
 						<div data-lipsync-voice={voiceNow}>
 							<VoicePicker
@@ -652,7 +621,6 @@ export function LipsyncView() {
 								void chooseHere("lipsync", id).catch(() => {});
 							}}
 						/>
-						<ServiceSwitch job="lipsync" />
 						</div>
 					</Field>
 				)}
@@ -688,7 +656,7 @@ export function LipsyncView() {
 							<Field label="Where">
 								<div className="flex min-w-0 flex-col gap-1">
 									<Segmented id="place" value={place} options={PLACES.map((p) => ({ value: p.value, label: t(p.label) }))} onChange={(v) => patch({ place: v as LipDest, replaceClip: v !== "above" })} />
-									<span className="text-muted-foreground text-[10.5px] leading-tight" data-testid="place-hint">
+									<span className="text-muted-foreground text-[11px] leading-tight" data-testid="place-hint">
 										{t(placeHint)}
 									</span>
 								</div>
@@ -736,7 +704,6 @@ export function LipsyncView() {
 										onClick={() => x.set(!x.on)}
 										className={cn("inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] transition-colors", x.on ? "border-primary/60 bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground border-border")}
 									>
-										{x.on ? "✓ " : ""}
 										{t(x.label)}
 									</button>
 								))}
@@ -785,7 +752,7 @@ export function LipsyncView() {
 					)}
 					{cardRun?.done && !busy && cardRun.result?.toMedia && <MediaResultCard run={cardRun} meta={cardMeta} onHide={hideCard} />}
 					{cardRun?.done && !busy && !cardRun.result?.toMedia && <ResultCard run={cardRun} meta={cardMeta} onTryAnother={tryAnother} onUndo={undo} onWatch={watch} onHide={hideCard} />}
-					{cardRun?.done && !busy && !audioOnly && <TakeButton price={checked && pf?.usd != null ? money(lipUsd) : ""} disabled={!ready} onTake={(o) => go({ fresh: true, ...o })} />}
+					{cardRun?.done && !busy && !audioOnly && <TakeButton price={checked && pf?.usd != null ? money(lipUsd) : ""} disabled={!ready} onTake={() => go({ fresh: true })} />}
 					{versions.length > 0 && (
 						<div className="flex flex-wrap items-center gap-1.5" data-lipsync-versions>
 							<span className="text-muted-foreground text-[11px]">{t("Versions")}</span>
@@ -813,11 +780,6 @@ export function LipsyncView() {
 				{problem && !reasonOnButton && (
 					<p className="text-[11px] leading-snug text-amber-500" data-testid="footer-hint">
 						{t(problem)}
-						{noKey && !DEMO && (
-							<button type="button" className="text-foreground -my-1 ml-0.5 inline-flex min-h-6 items-center rounded-md px-1 align-middle underline underline-offset-2" onClick={openFalSettings} data-ai-open-settings>
-								{t("Settings → Services")}
-							</button>
-						)}
 					</p>
 				)}
 				{footerRun && isRunning(footerRun) && <RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />}
@@ -826,7 +788,6 @@ export function LipsyncView() {
 				)}
 				{!busy && (
 					<>
-						<OwnResumeLine job="lipsync" />
 						<Button data-testid="lipsync-go" data-lipsync-go title="⌘↵" className="h-auto min-h-9 w-full justify-between gap-2 whitespace-normal py-1.5" disabled={!ready && !(checkMode && !checked && !problem)} onClick={() => go()}>
 							<span className="min-w-0 text-left leading-tight" data-lipsync-reason={reasonOnButton ? "" : undefined}>
 								{t(reasonOnButton && problem ? problem : label)}
@@ -860,7 +821,7 @@ export function LipsyncView() {
 									</button>
 								)}
 								{remade && !audioOnly && ready && !cardRun?.done && (
-									<button type="button" className="text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 tabular-nums underline-offset-2 hover:underline" data-confirm-fresh onClick={() => go({ fresh: true, seed: Math.floor(Math.random() * 2 ** 31) })}>
+									<button type="button" className="text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 tabular-nums underline-offset-2 hover:underline" data-confirm-fresh onClick={() => go({ fresh: true })}>
 										{t("Another take")} {money(lipUsd)}
 									</button>
 								)}
@@ -907,7 +868,7 @@ export function LipsyncView() {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
 	const t = useT();
 	return (
-		<div className="grid grid-cols-[4.25rem_minmax(0,1fr)] items-center gap-2">
+		<div className="flex min-w-0 flex-col gap-1">
 			<span className="text-muted-foreground text-[11px]">{t(label)}</span>
 			{children}
 		</div>
@@ -925,7 +886,7 @@ function ClipLine({ clip, piece, empty }: { clip: ClipRef | null; piece: string;
 		);
 	}
 	return (
-		<div className="flex min-w-0 items-center gap-2.5" data-testid="clip-card">
+		<div className="bg-card flex min-w-0 items-center gap-2.5 rounded-lg border p-2" data-testid="clip-card">
 			<div className="w-24 shrink-0">
 				<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
 			</div>
@@ -990,7 +951,7 @@ function ClipPreview({ url, poster, start, length }: { url?: string; poster?: st
 	};
 	if (!url) return null;
 	return (
-		<div className="relative overflow-hidden rounded-lg bg-black">
+		<div className="bg-muted relative overflow-hidden rounded-md border">
 			{/* biome-ignore lint/a11y/useMediaCaption: clip preview */}
 			<video
 				ref={video}
@@ -1012,7 +973,7 @@ function ClipPreview({ url, poster, start, length }: { url?: string; poster?: st
 				}}
 			/>
 			<div className="pointer-events-none absolute right-1 bottom-1 left-1 flex items-center justify-between">
-				<button type="button" aria-label={playing ? "Pause the clip" : "Play the clip"} className="pointer-events-auto flex size-6 items-center justify-center rounded-full bg-black/60 text-white" onClick={toggle}>
+				<button type="button" aria-label={playing ? "Pause the clip" : "Play the clip"} className="bg-background/90 text-foreground focus-visible:ring-ring pointer-events-auto flex size-6 items-center justify-center rounded-full border outline-none focus-visible:ring-2" onClick={toggle}>
 					<HugeiconsIcon icon={playing ? PauseIcon : PlayIcon} className="size-3" />
 				</button>
 			</div>
@@ -1082,17 +1043,17 @@ function LengthBars({
 				<div className="bg-accent/50 relative h-3 overflow-hidden rounded-sm">
 					<div className="bg-muted-foreground/25 absolute inset-y-0 left-0 rounded-sm" style={{ width: pct(clipSeconds) }} />
 					<div className="bg-primary/80 absolute inset-y-0 rounded-sm" style={{ left: pct(sentFrom), width: pct(lit) }} data-testid="sent-window" />
-					{made && <div className="bg-primary/35 absolute inset-y-0 rounded-sm [background-image:repeating-linear-gradient(45deg,transparent_0_3px,rgba(0,0,0,.25)_3px_6px)]" style={{ left: pct(clipSeconds), width: pct(speechSeconds - clipSeconds) }} />}
+					{made && <div className="bg-primary/30 absolute inset-y-0 rounded-sm" style={{ left: pct(clipSeconds), width: pct(speechSeconds - clipSeconds) }} />}
 				</div>
 				<span className="text-muted-foreground text-right tabular-nums">{sec(clipSeconds)}</span>
 				<span className="text-muted-foreground">{t("Voice")}</span>
 				<div className="bg-accent/50 relative h-3 overflow-hidden rounded-sm">
-					<div className="absolute inset-y-0 rounded-sm bg-emerald-500/70" style={{ left: pct(sentFrom), width: pct(cut ? clipSeconds : speechSeconds) }} />
-					{cut && <div className="absolute inset-y-0 rounded-sm bg-emerald-500/20" style={{ left: pct(clipSeconds), width: pct(speechSeconds - clipSeconds) }} />}
+					<div className="absolute inset-y-0 rounded-sm bg-foreground/60" style={{ left: pct(sentFrom), width: pct(cut ? clipSeconds : speechSeconds) }} />
+					{cut && <div className="absolute inset-y-0 rounded-sm bg-foreground/20" style={{ left: pct(clipSeconds), width: pct(speechSeconds - clipSeconds) }} />}
 				</div>
 				<span className="text-muted-foreground text-right tabular-nums">{sec(speechSeconds)}</span>
 			</div>
-			<span className="text-muted-foreground text-[10.5px] tabular-nums" data-testid="sent-line">
+			<span className="text-muted-foreground text-[11px] tabular-nums" data-testid="sent-line">
 				{t("Sent: {s} of video", { s: sec(sentSeconds) })}
 				{maxOffset > 0 ? ` · ${t("from {t} of the clip", { t: sec(sentFrom) })}` : ""}
 			</span>

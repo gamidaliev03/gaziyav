@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import { toast } from "sonner";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import { useEditor } from "@/editor/use-editor";
 import { textParamsToCss } from "@/text/preview-css";
 import { cn } from "@/utils/ui";
@@ -20,6 +21,7 @@ export function UserTextPresets() {
 	const presets = useUserPresets((state) => state.text).filter((preset) => preset.type === "text");
 	return (
 		<div className="mb-4">
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			<div className="text-muted-foreground mb-2 text-xs">My presets</div>
 			<div className="grid grid-cols-2 gap-2">
 				{presets.map((preset) => (

@@ -31,6 +31,12 @@ test("Close gap moves the clips after that gap left by its length; outside a gap
 	expect(closeGapAt(t, 11 * S)).toBeNull();
 });
 
+test("a locked track keeps its gaps: nothing is closed", () => {
+	const t = { ...track([[0, 2], [5, 7]]), locked: true } as unknown as TimelineTrack;
+	expect(closeGapAt(t, 3 * S)).toBeNull();
+	expect(closeAllGaps(t)).toBeNull();
+});
+
 test("Close all gaps puts the clips back to back from the first one; none to close → null", () => {
 	expect(spans(closeAllGaps(track([[1, 2], [5, 7], [9, 10]])))).toEqual([[1, 2], [2, 4], [4, 5]]);
 	expect(closeAllGaps(track([[0, 2], [2, 4]]))).toBeNull();

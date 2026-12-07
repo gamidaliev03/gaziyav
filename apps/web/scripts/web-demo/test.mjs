@@ -221,7 +221,7 @@ try {
 	const words = await evaluate(`({ h1: document.querySelector("h1")?.textContent, win: /windows/i.test([...document.querySelectorAll("a")].map((a) => a.textContent).join(" ")), other: !!/Windows, Linux/.test(document.body.innerText), tours: [...document.querySelectorAll("a[href*='tour/']")].map((a) => a.href) })`);
 	const tourOk = [];
 	for (const href of [...new Set(words.tours)]) tourOk.push((await fetch(href)).status === 200);
-	check("landing: «The video editor, reinvented with AI», no Windows download, the browser line for other computers, tour links live", words.h1 === "The video editor, reinvented with AI" && !words.win && words.other && tourOk.every(Boolean), `${JSON.stringify(words)} ${JSON.stringify(tourOk)}`);
+	check("landing: the published English headline, no Windows download, the browser line for other computers, tour links live", words.h1 === JSON.parse(fs.readFileSync(new URL("./site/texts.json", import.meta.url), "utf8")).en.t_h1 && !words.win && words.other && tourOk.every(Boolean), `${JSON.stringify(words)} ${JSON.stringify(tourOk)}`);
 	}
 
 	// ---- 2. the editor opens with the sample (Russian browser: the Russian sample and UI)
@@ -241,6 +241,12 @@ try {
 	const state = () => evaluate(`(() => { const t = ${TR}; const m = (e) => ({ id: e.id, type: e.type, s: e.startTime / ${S}, d: e.duration / ${S}, text: e.content ?? null }); return { main: t.main.elements.map(m), overlay: t.overlay.flatMap((x) => x.elements.map(m)), audio: t.audio.flatMap((x) => x.elements.map(m)) }; })()`);
 	let st = await state();
 	check("the editor opens with the sample project (3 clips, voice + music, a title)", st.main.length === 3 && st.audio.length === 2 && st.overlay.some((e) => e.type === "text"), `${readyMs} ms; main ${st.main.length}, audio ${st.audio.length}, overlay ${st.overlay.map((e) => e.type)}`);
+	const beforePlay = await evaluate(`${ED}.playback.getCurrentTime()`);
+	await key("Space", " ");
+	await waitFor(`${ED}.playback.getCurrentTime() > ${beforePlay} + ${S} / 4`, 8000, "sample playback advances");
+	await key("Space", " ");
+	const afterPlay = await evaluate(`${ED}.playback.getCurrentTime()`);
+	check("Play advances the sample timeline and Pause stops playback", afterPlay > beforePlay && !await evaluate(`${ED}.playback.getIsPlaying()`), `${((afterPlay - beforePlay) / S).toFixed(2)} seconds played`);
 	const ui = await evaluate(`({ lang: document.documentElement.lang, file: document.querySelector("[data-demo-file]")?.textContent, export: document.querySelector("[data-demo-export]")?.textContent, demoWord: /\\bdemo\\b|демо/i.test(document.body.innerText), tabs: [...document.querySelectorAll("[data-tab-group]")].map((e) => e.getAttribute("data-tab-group")), title: JSON.stringify(${TR}.overlay.flatMap((x) => x.elements).find((e) => e.type === "text")) })`);
 	check("the editor speaks Russian (UI and sample), never says «demo»", ui.lang === "ru" && ui.file === "Файл" && ui.export === "Экспорт" && !ui.demoWord && /Привет/.test(ui.title ?? ""), JSON.stringify(ui));
 	// (14.11: the site got its own sounds tab and the AI tab's sections AI image · AI video · Lipsync on the visitor's key)
@@ -309,6 +315,8 @@ try {
 			const clip = await point(`document.querySelector('[data-timeline-element-id="' + ${TR}.main.elements[0].id + '"]')`);
 			if (!clip) break;
 			await mouse(clip, "right");
+			const aiMenu = await point(`document.querySelector('[data-clip-menu="ai"]')`);
+			if (aiMenu) await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: aiMenu.x, y: aiMenu.y });
 			const offered = await waitFor(`!!document.querySelector('[data-assist="auto-color"]')`, 8000, "Auto color in the clip's menu").catch(() => false);
 			if (!offered) break;
 			await mouse(await point(`document.querySelector('[data-assist="auto-color"]')`));
@@ -329,14 +337,14 @@ try {
 	}
 
 	// ---- 4. a look switches
-	const look0 = await evaluate(`[document.documentElement.className, getComputedStyle(document.documentElement).getPropertyValue("--background")].join("|")`);
+	const look0 = await evaluate(`document.documentElement.getAttribute("data-gz-theme")`);
 	await click("[data-demo-looks]");
-	await waitFor(`!!document.querySelector("[data-theme-tile]")`, 10000, "theme tiles");
-	const tiles = await evaluate(`[...document.querySelectorAll("[data-theme-tile]")].map((e) => e.getAttribute("data-theme-tile"))`);
-	await click(`[data-theme-tile="${tiles[tiles.length - 1]}"]`);
+	await waitFor(`!!document.querySelector("[data-theme-look]")`, 10000, "theme tiles");
+	const tiles = await evaluate(`[...document.querySelectorAll("[data-theme-look]")].map((e) => e.getAttribute("data-theme-look"))`);
+	await click(`[data-theme-look="${tiles.find((id) => id !== look0)}"]`);
 	await sleep(600);
-	const look1 = await evaluate(`[document.documentElement.className, getComputedStyle(document.documentElement).getPropertyValue("--background")].join("|")`);
-	check("Themes: another look changes the window", look1 !== look0, `${tiles.length} looks; ${look0.slice(0, 60)} → ${look1.slice(0, 60)}`);
+	const look1 = await evaluate(`document.documentElement.getAttribute("data-gz-theme")`);
+	check("Themes: another look changes the window", look1 !== look0, `${tiles.length} looks; ${look0} → ${look1}`);
 	await key("Escape", "Escape");
 	await sleep(400);
 	const tried = await evaluate(`[...document.querySelectorAll("[data-demo-try-step]")].map((e) => e.getAttribute("data-demo-try-step") + "=" + e.getAttribute("data-done"))`);

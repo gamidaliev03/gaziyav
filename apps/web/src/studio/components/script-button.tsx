@@ -7,13 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { aiScript, type ScriptAction } from "@/studio/client/actions";
+import { aiScript, refreshServer, type ScriptAction } from "@/studio/client/actions";
 import { resolveKey, useStudioStore } from "@/studio/client/studio-store";
-import { openFalSettings } from "@/fal/client";
+import { openSettings } from "@/settings/settings-store";
 import { useT } from "@/i18n";
 import { DEMO } from "@/demo/flag";
 
-/** DeepSeek writes only the words to speak, sized to the video. */
+/** The selected editing assistant writes only the words to speak, sized to the video. */
 export function ScriptButton({ projectId, seconds, context, className }: { projectId: string; seconds: number; context: string; className?: string }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
@@ -22,7 +22,7 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 	const [error, setError] = useState<string | null>(null);
 	const last = useRef<{ action: ScriptAction; label: string } | null>(null);
 	const abort = useRef<AbortController | null>(null);
-	const hasKey = useStudioStore((s) => s.server?.settings.agent);
+	const connected = useStudioStore((s) => s.server?.settings.agent);
 	const current = useStudioStore((s) => s.drafts[resolveKey(s, projectId)]?.text ?? "");
 
 	const run = async (action: ScriptAction, label: string) => {
@@ -57,7 +57,8 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 			open={open}
 			onOpenChange={(o) => {
 				// Closing the popover cancels the request: the text never changes behind the user's back.
-				if (!o) abort.current?.abort();
+				if (o) void refreshServer();
+				else abort.current?.abort();
 				setOpen(o);
 			}}
 		>
@@ -68,12 +69,11 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent className="flex w-80 flex-col gap-2.5" align="end">
-				{!hasKey ? (
-					// (check-ai D4, 06.11: it sent to «Settings → Gaziyav AI», a tab that doesn't exist)
+				{connected === false && !busy ? (
 					<div className="flex flex-col gap-2" data-script-no-key>
-						<p className="text-sm">{t("Gaziyav AI writes on your AI key: add it in Settings → Services.")}</p>
-						<Button size="sm" variant="outline" className="self-start" onClick={openFalSettings}>
-							{t("Open Settings → Services")}
+						<p className="text-sm">{t("Connect ChatGPT or Claude in Settings → General.")}</p>
+						<Button size="sm" variant="outline" className="self-start" onClick={() => { setOpen(false); openSettings("general"); }}>
+							{t("Open Settings")}
 						</Button>
 					</div>
 				) : (

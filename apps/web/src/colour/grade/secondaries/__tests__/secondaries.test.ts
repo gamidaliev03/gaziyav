@@ -5,6 +5,7 @@ import { buildCurvesStrip, curvesTextureId, decodeStripRow, hueCurveTables, samp
 import { applyHueCurves, oklchOf } from "../hue";
 import { deltaCurve, formatDeltaPoints, isFlatCurve, parseDeltaPoints, pointsAroundHue } from "../hue-spline";
 import { FLAG_HUE_CURVES, FLAG_KEYED, hueBand, hueSpan, matteUniforms, qualifierFromSamples, qualifierKey, VIEW_MATTE } from "../params";
+import { COLOR_MASK_TRACK_KEY, cropPoint, trackedMaskPose, trackedRect } from "../tracked-mask";
 import { formatWindows, type GradeWindow, windowsTexture, windowsTextureId } from "../windows";
 
 const passes = (effectParams: Record<string, string | number | boolean>) =>
@@ -170,4 +171,39 @@ describe("windows", () => {
 		expect(list[0].textures?.[0].startsWith("grade:win:")).toBe(true);
 		expect((list[0].uniforms.u_params as number[])[11]).toBe(1);
 	});
+});
+
+const track = {
+	mediaId: "foreground",
+	tracker: { id: "track-color", name: "Color Mask", kind: "object" as const, smoothing: 0, frame: [1280, 720] as [number, number], samples: [[0, 0.1, 0.25, 0.2, 0.2, 0], [2, 0.5, 0.25, 0.2, 0.2, 0]] },
+};
+
+test("color mask follows source time with crop, and has a stable GPU texture slot", () => {
+	const params = { qOn: true, [COLOR_MASK_TRACK_KEY]: JSON.stringify(track) };
+	const id = windowsTextureId(params) as string;
+	const quad = { centerX: 320, centerY: 180, width: 640, height: 360, rotationDegrees: 0, flipX: false, flipY: false };
+	const rect = { x: 0.1, y: 0.05, width: 0.8, height: 0.9, rotation: 15 };
+	const frame = { width: 1280, height: 720, crop: rect, mediaId: "foreground", seconds: 0 };
+	const poseEarly = trackedMaskPose(track, frame);
+	const poseLate = trackedMaskPose(track, { ...frame, seconds: 2 });
+	expect(poseLate?.at.x).toBeGreaterThan(poseEarly?.at.x ?? 0);
+	expect(trackedMaskPose(track, { ...frame, mediaId: "background" })).toBeNull();
+	const point = { x: 0.3, y: 0.4 };
+	const unchanged = cropPoint(cropPoint(point, rect, frame), rect, frame, true);
+	expect(unchanged.x).toBeCloseTo(point.x, 8);
+	expect(unchanged.y).toBeCloseTo(point.y, 8);
+	const base = { quad, canvas: { width: 640, height: 360 }, owner: "clip" };
+	const a = windowsTexture(id, { ...base, maskSource: frame });
+	const b = windowsTexture(id, { ...base, maskSource: { ...frame, seconds: 2 } });
+	expect(a?.id).toBe(b?.id);
+	expect(a && "contentHash" in a ? a.contentHash : null).not.toBe(b && "contentHash" in b ? b.contentHash : null);
+	expect(windowsTextureId({ ...params, qOn: false })).toBeNull();
+});
+
+test("the tracking rectangle maps a mirrored source back to the clip", () => {
+	const rect = trackedRect({ x: 20, y: 10 }, { x: 60, y: 50 }, { cx: 50, cy: 50, width: -100, height: 100, rotation: 0 }, undefined, { width: 1000, height: 1000 });
+	expect(rect?.[0]).toBeCloseTo(0.4);
+	expect(rect?.[1]).toBeCloseTo(0.1);
+	expect(rect?.[2]).toBeCloseTo(0.4);
+	expect(rect?.[3]).toBeCloseTo(0.4);
 });

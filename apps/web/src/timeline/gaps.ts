@@ -7,6 +7,7 @@ import type { MediaTime } from "@/wasm";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 import { generateUUID } from "@/utils/id";
 import { removeRange } from "@/in-out/keep-range";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { splitActiveSceneAt } from "@/in-out/slice";
 
 type Element = TimelineTrack["elements"][number];
@@ -15,8 +16,12 @@ function sorted(track: TimelineTrack): Element[] {
 	return [...track.elements].sort((a, b) => a.startTime - b.startTime);
 }
 
-/** The track's clips with the gap at `time` closed (null when `time` is not in a gap before a clip). */
+/**
+ * The track's clips with the gap at `time` closed (null when `time` is not in a gap before a clip — or when the track
+ * is locked: its clips stay where they are, the gap stays open).
+ */
 export function closeGapAt(track: TimelineTrack, time: number): Element[] | null {
+	if (isTrackLocked(track)) return null;
 	const clips = sorted(track);
 	let end = 0;
 	for (let i = 0; i < clips.length; i++) {
@@ -31,8 +36,9 @@ export function closeGapAt(track: TimelineTrack, time: number): Element[] | null
 	return null;
 }
 
-/** The track's clips back to back from the first one (null when there is no gap). */
+/** The track's clips back to back from the first one (null when there is no gap, or the track is locked). */
 export function closeAllGaps(track: TimelineTrack): Element[] | null {
+	if (isTrackLocked(track)) return null;
 	const clips = sorted(track);
 	if (clips.length < 2) return null;
 	let end = clips[0].startTime + clips[0].duration;

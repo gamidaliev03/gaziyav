@@ -13,19 +13,10 @@ import { useEditor } from "@/editor/use-editor";
 import { GenCard } from "@/generate/components/gen-card";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
-import { type Board, type BoardNode, edgesInto, modeOf, type NodeOutput, nodeById } from "../model";
+import { type BoardNode, modeOf, type NodeOutput, replacementSource } from "../model";
 import { addToTimeline, replaceSourceClip, sourceClipOf } from "../run";
 import { shownBoard, useNodesStore } from "../store";
 import { FIELD } from "./node-body";
-
-/** The timeline video clip a lipsync's face (a dub's video) was taken from, by the node that took it. */
-function madeOfClip(board: Board | undefined, node: BoardNode): string | undefined {
-	const port = node.kind === "lipsync" ? "face" : node.kind === "dub" ? "video" : null;
-	if (!board || !port) return undefined;
-	const wire = edgesInto(board, node.id).find((e) => e.to.port === port);
-	const src = wire && nodeById(board, wire.from.node)?.source;
-	return src?.from === "clip" && src.type === "video" ? src.elementId : undefined;
-}
 
 const SMALL = cn(FIELD, "border-input hover:bg-accent h-7 shrink-0 rounded-md border px-2 text-[11px] font-medium transition-colors");
 
@@ -83,8 +74,8 @@ export function NodeResult({ node }: { node: BoardNode }) {
 	const out = node.output;
 	const asset = useEditor((e) => (out?.mediaId ? (e.media.getAssets().find((a) => a.id === out.mediaId) ?? null) : null), ["media"]);
 	const board = useNodesStore(shownBoard);
-	const clipId = madeOfClip(board, node);
-	const canReplace = useEditor(() => !!clipId && !!out?.mediaId && sourceClipOf(clipId));
+	const source = replacementSource(board, node.id, out);
+	const canReplace = useEditor(() => !!sourceClipOf(source), ["timeline", "scenes", "media"]);
 	const mode = modeOf(node);
 	const takes = node.takes ?? [];
 	const url = useAssetUrl(asset);
@@ -112,7 +103,8 @@ export function NodeResult({ node }: { node: BoardNode }) {
 	}
 	if (!asset) return null;
 	const replace = () => {
-		if (replaceSourceClip(out, clipId)) toast(t("The clip on the timeline is replaced"), { description: asset.name });
+		const current = shownBoard(useNodesStore.getState());
+		if (replaceSourceClip(out, replacementSource(current, node.id, out))) toast(t("The clip on the timeline is replaced"), { description: asset.name });
 	};
 	// the one result card of every generator (generate/components/gen-card.tsx); a piece taken from the timeline is on
 	// the timeline already (no «Add to timeline»); made of a timeline clip, it can take that clip's place in ⋯

@@ -6,16 +6,17 @@
 // the whole panel's width. Both keep the store's section (`sections[tab]`), so a place is remembered like before.
 import { ArrowLeft01Icon, ArrowShrink02Icon, Settings01Icon, SquareArrowUpRight02Icon, WorkflowSquare03Icon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Hint } from "@/components/ui/tooltip";
 import { openAiWindow, useAiWindows } from "./ai-windows-store";
 import { DEMO } from "@/demo/flag";
 import { openCanvas } from "@/nodes/components/open-canvas";
-import { openFalSettings, useKeys } from "@/fal/client";
-import { ownOnOffer } from "@/owngpu/catalog";
-import type { ReactNode } from "react";
+import { openFalSettings } from "@/fal/client";
+import { useState, type ReactNode } from "react";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
+import { smartFilter } from "@/search/smart";
 import { useAssetsPanelStore, type Tab } from "./assets-panel-store";
 
 /** «Canvas» (wish 108): the node canvas over the editor, its empty board starting with the tool open here. Not in the browser edition (no app server to run nodes). */
@@ -43,6 +44,7 @@ export interface Tool {
 	label: string;
 	/** One line: what it makes. */
 	line?: string;
+	keywords?: string;
 	icon: IconSvgElement;
 	badge?: "AI" | "New";
 }
@@ -50,13 +52,15 @@ export interface Tool {
 /** AI: a shelf of tools. A tool takes the whole panel; «All AI tools» brings the shelf back. */
 export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; render: (section: string) => ReactNode }) {
 	const t = useT();
-	const keys = useKeys();
 	const stored = useAssetsPanelStore((s) => s.sections[tab]);
 	const setSection = useAssetsPanelStore((s) => s.setSection);
-	// where the key goes, said once at the foot of the shelf instead of on every card
-	// (the own card is a service of its own: with its Vast.ai key the tools run without a paid key — not «add a key»)
-	const anyKey = (!!keys && (keys.fal || keys.kie)) || ownOnOffer();
 	const open = tools.find((tool) => tool.key === stored);
+	const [query, setQuery] = useState("");
+	const shown = smartFilter({
+		items: tools,
+		query,
+		fields: (tool) => [t(tool.label), tool.label, tool.line ?? "", t(tool.line ?? ""), tool.keywords ?? "", tool.key],
+	});
 	if (!open) {
 		return (
 			<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab}>
@@ -65,34 +69,32 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 						<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("What would you like to make?")}</span>
 						{tab === "avatar" && <CanvasButton where="shelf" />}
 					</div>
-					<div className="grid grid-cols-2 gap-2">
-						{tools.map((tool, i) => {
-							// an odd tool takes the whole last row: one card alone in a two-column grid looks unfinished
-							const wide = i === tools.length - 1 && tools.length % 2 === 1;
-							return (
-								<button
-									key={tool.key}
-									type="button"
-									data-nav-item={tool.key}
-									data-hub-card={tool.key}
-									onClick={() => setSection(tab, tool.key)}
-									className={cn(
-										"group border-border/70 bg-muted/30 hover:bg-accent hover:border-primary/40 relative flex gap-2.5 rounded-lg border p-2.5 text-left transition-colors",
-										wide ? "col-span-2 items-center" : "flex-col items-start",
-									)}
-								>
-									<span className="bg-primary/15 text-primary grid size-9 shrink-0 place-items-center rounded-lg">
-										<HugeiconsIcon icon={tool.icon} className="size-4" />
+					{tab === "avatar" && <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+						placeholder={t("Find an AI tool")} aria-label={t("Find an AI tool")} className="mb-2 h-8 text-xs" />}
+					<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-2" data-hub-grid>
+						{shown.map((tool) => (
+							<button
+								key={tool.key}
+								type="button"
+								data-nav-item={tool.key}
+								data-hub-card={tool.key}
+								onClick={() => setSection(tab, tool.key)}
+								className="group bg-card hover:bg-accent focus-visible:ring-ring flex min-w-0 items-start gap-3 rounded-lg border p-3 text-left outline-none transition-colors focus-visible:ring-2"
+							>
+								<span className="bg-primary/10 text-primary grid size-8 shrink-0 place-items-center rounded-md">
+									<HugeiconsIcon icon={tool.icon} className="size-4" />
+								</span>
+								<span className="flex min-w-0 flex-1 flex-col gap-1">
+									<span className="flex min-w-0 items-center gap-2">
+										<span className="min-w-0 truncate text-[13px] leading-4 font-semibold" title={t(tool.label)}>{t(tool.label)}</span>
+										{tool.badge && <span className="text-muted-foreground shrink-0 text-[11px] leading-4">{t(tool.badge)}</span>}
 									</span>
-									<span className={cn("flex min-w-0 flex-col gap-0.5", wide && "flex-1")}>
-										<span className="text-[13px] leading-tight font-semibold">{t(tool.label)}</span>
-										{tool.line && <span className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">{t(tool.line)}</span>}
-									</span>
-									{tool.badge && <span className="bg-primary text-primary-foreground absolute top-2 right-2 rounded-[3px] px-1 py-px text-[8px] leading-[11px] font-bold">{tool.badge}</span>}
-								</button>
-							);
-						})}
+									{tool.line && <span className="text-muted-foreground line-clamp-2 text-[11px] leading-4">{t(tool.line)}</span>}
+								</span>
+							</button>
+						))}
 					</div>
+					{!shown.length && <p className="text-muted-foreground p-3 text-xs">{t("No matching AI tools")}</p>}
 					<button
 						type="button"
 						onClick={openFalSettings}
@@ -100,7 +102,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 						className="text-muted-foreground hover:text-foreground mt-3 flex min-h-6 w-full items-center gap-1.5 rounded-lg px-1 py-1 text-left text-[11px] leading-snug transition-colors"
 					>
 						<HugeiconsIcon icon={Settings01Icon} className="size-3.5 shrink-0" />
-						{anyKey ? t("Connected: Settings → Services holds the key and the models") : t("Add a WaveSpeed or kie.ai key: Settings → Services")}
+						{t("Connect an AI service")}
 					</button>
 				</div>
 			</div>
@@ -134,7 +136,7 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 					</button>
 				</Hint>
 				<span className="flex min-w-0 flex-1 items-center gap-1.5 px-1 text-xs font-medium" data-hub-title>
-					<HugeiconsIcon icon={tool.icon} className="text-primary size-4 shrink-0" />
+					<HugeiconsIcon icon={tool.icon} className="text-muted-foreground size-4 shrink-0" />
 					<span className="truncate" title={t(tool.label)}>{t(tool.label)}</span>
 				</span>
 				{tab === "avatar" && <CanvasButton where="tool" />}
@@ -186,7 +188,7 @@ export function ToolRow({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 						onClick={() => setSection(tab, tool.key)}
 						className={cn(
 							"relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-							tool.key === current ? "bg-foreground/[0.08] text-primary" : "text-foreground/80 hover:bg-foreground/[0.06]",
+							tool.key === current ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
 						)}
 					>
 						{t(tool.label)}

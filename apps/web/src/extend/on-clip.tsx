@@ -20,12 +20,14 @@ import {
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { useEditor } from "@/editor/use-editor";
 import { usd } from "@/fal/models";
 import { useT } from "@/i18n";
+import { modalParam } from "@/modal/models";
 import { cn } from "@/utils/ui";
 import type { ExtendJoin } from "./place";
-import { ClipToolOn } from "./clip-tools";
-import { TextTranslateOn } from "@/complete/translate-text";
+import { ClipToolOn, useClipTool } from "./clip-tools";
+import { TextTranslateOn, useTextTranslate } from "@/complete/translate-text";
 import {
 	type ClipRef,
 	dismissExtend,
@@ -53,27 +55,30 @@ export function ExtendOnClip({
 	trackId: string;
 	elementId: string;
 }) {
-	const open = useExtend(
-		(s) => s.open?.elementId === elementId && s.open.trackId === trackId,
-	);
+	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
+	const sceneId = useEditor((e) => e.scenes.getActiveSceneOrNull()?.id, ["scenes"]);
 	const run = useExtend(
-		(s) => s.runs.find((r) => r.ref.elementId === elementId) ?? null,
+		(s) => s.runs.find((r) => r.projectId === projectId && r.sceneId === sceneId && r.ref.trackId === trackId && r.ref.elementId === elementId) ?? null,
 	);
+	return run ? <ExtendCard jobId={run.jobId} state={run.state} error={run.error} model={run.model} /> : null;
+}
+
+/** Keep tool inputs and requests alive while the clip switches renderers or scrolls out of view. */
+export function TimelineClipToolWindows() {
+	const extend = useExtend((s) => s.open);
+	const tool = useClipTool((s) => s.open);
+	const text = useTextTranslate((s) => s.open);
+	const scope = useEditor((editor) => JSON.stringify([editor.project.getActiveOrNull()?.metadata.id, editor.scenes.getActiveSceneOrNull()?.id]), ["project", "scenes"]);
+	useLayoutEffect(() => () => {
+		useExtend.getState().setOpen(null);
+		useClipTool.setState({ open: null });
+		useTextTranslate.setState({ open: null });
+	}, [scope]);
 	return (
 		<>
-			{run && (
-				<ExtendCard
-					jobId={run.jobId}
-					state={run.state}
-					error={run.error}
-					model={run.model}
-				/>
-			)}
-			{open && <ExtendPopover clip={{ trackId, elementId }} />}
-			{/* the clip's small Lipsync / Translate windows (clip-tools.tsx) */}
-			<ClipToolOn trackId={trackId} elementId={elementId} />
-			{/* a text's Translate… (complete/translate-text.tsx) */}
-			<TextTranslateOn trackId={trackId} elementId={elementId} />
+			{extend && <ExtendPopover key={extend.elementId} clip={extend} />}
+			{tool && <ClipToolOn key={tool.elementId} trackId={tool.trackId} elementId={tool.elementId} />}
+			{text && <TextTranslateOn key={text.elementId} trackId={text.trackId} elementId={text.elementId} />}
 		</>
 	);
 }
@@ -145,7 +150,10 @@ export function useAnchor(elementId: string) {
 			`[data-timeline-element-id="${elementId}"]`,
 		);
 		const r = node?.getBoundingClientRect();
-		if (!r) return;
+		if (!r) {
+			setPos({ left: Math.max(8, (window.innerWidth - WIDTH) / 2), bottom: 72 });
+			return;
+		}
 		const head = document
 			.querySelector<HTMLElement>("[data-timeline-playhead], [data-playhead]")
 			?.getBoundingClientRect();
@@ -173,7 +181,9 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 	const remembered = useExtend.getState();
 	const element = findClip(clip);
 	const withTail = hasTail(element);
-	const [models, setModels] = useState<ExtendModel[] | null>(null);
+	const backend = usePoint((state) => state.status?.backend ?? "modal");
+	const [loaded, setModels] = useState<{ backend: typeof backend; withTail: boolean; rows: ExtendModel[] } | null>(null);
+	const models = loaded?.backend === backend && loaded.withTail === withTail ? loaded.rows : null;
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [modelId, setModelId] = useState<string | undefined>(remembered.model);
 	const [seconds, setSeconds] = useState<number | undefined>(
@@ -181,22 +191,24 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 	);
 	const [join, setJoin] = useState<ExtendJoin>(remembered.join);
 	const [prompt, setPrompt] = useState("");
-	const [price, setPrice] = useState<{ cost: number; exact: boolean } | null>(
-		null,
-	);
+	const [priceState, setPrice] = useState<{ key: string; cost: number; exact: boolean } | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
+	const [quoteProblem, setQuoteProblem] = useState<string | null>(null);
+	const submission = useRef<AbortController | null>(null);
 	const close = () => useExtend.getState().setOpen(null);
+	useEffect(() => () => submission.current?.abort(), []);
 
 	useEffect(() => {
 		let live = true;
-		loadExtendModels(withTail)
-			.then((list) => live && setModels(list))
+		setLoadError(null);
+		loadExtendModels(withTail, backend)
+			.then((rows) => live && setModels({ rows, backend, withTail }))
 			.catch((e) => live && setLoadError((e as Error).message));
 		return () => {
 			live = false;
 		};
-	}, [withTail]);
+	}, [withTail, backend]);
 
 	const model = models?.find((m) => m.id === modelId) ?? models?.[0] ?? null;
 	const lengths = model?.lengths ?? [];
@@ -210,21 +222,24 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 			? tailSecondsOf(element, pointOf(element).frameAt)
 			: 0;
 
+	const quoteKey = JSON.stringify([backend, model?.id, prompt, length, tail]);
+	const price = priceState?.key === quoteKey ? priceState : null;
 	// the price of exactly this request (asked again after a pause in typing)
 	useEffect(() => {
-		if (!model || length === undefined) return;
-		let live = true;
 		setPrice(null);
+		setQuoteProblem(null);
+		if (!model || length === undefined || !prompt.trim()) return;
+		let live = true;
 		const timer = window.setTimeout(() => {
 			quoteExtend(model, prompt, length, tail)
-				.then((p) => live && setPrice(p))
-				.catch(() => live && setPrice(null));
+				.then((p) => live && setPrice({ key: quoteKey, ...p }))
+				.catch((error) => live && setQuoteProblem((error as Error).message));
 		}, 450);
 		return () => {
 			live = false;
 			window.clearTimeout(timer);
 		};
-	}, [model, length, tail, prompt.trim().length > 0]);
+	}, [model, length, tail, prompt, quoteKey]);
 
 	// Esc closes; a press outside closes (a list of this window, drawn elsewhere, is inside it)
 	useEffect(() => {
@@ -254,19 +269,26 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 	}, []);
 
 	const go = async () => {
-		if (!model || length === undefined || busy) return;
+		if (!model || length === undefined || submission.current || !price) return;
 		if (!prompt.trim()) {
 			setProblem(t("Write what happens next."));
 			return;
 		}
 		setBusy(true);
 		setProblem(null);
+		const controller = new AbortController();
+		submission.current = controller;
 		try {
-			await startExtend({ ref: clip, model, prompt, seconds: length, join });
+			await startExtend({
+				ref: clip, model, prompt, seconds: length, join, allowed: price.cost, signal: controller.signal,
+				onQuoteChanged: (cost) => setPrice({ key: quoteKey, cost, exact: true }),
+			});
+			submission.current = null;
 			close();
 		} catch (e) {
-			setProblem((e as Error).message);
+			if (!controller.signal.aborted) setProblem((e as Error).message);
 		} finally {
+			submission.current = null;
 			setBusy(false);
 		}
 	};
@@ -327,7 +349,7 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 				onChange={(e) => setPrompt(e.target.value)}
 				placeholder={t("What happens next")}
 				className="min-h-14 resize-none text-xs"
-				maxLength={2000}
+				maxLength={modalParam("prompt").max_length ?? 4000}
 				data-extend-field="prompt"
 			/>
 			<Select
@@ -428,18 +450,18 @@ function ExtendPopover({ clip }: { clip: ClipRef }) {
 					))}
 				</div>
 			</div>
-			{problem && (
+			{(problem || quoteProblem) && (
 				<p
 					className="text-destructive text-[11px] leading-snug"
 					data-extend-error
 				>
-					{problem}
+					{problem || quoteProblem}
 				</p>
 			)}
 			<Button
 				size="sm"
 				className="h-7 w-full text-xs"
-				disabled={!model || busy}
+				disabled={!model || busy || !price}
 				onClick={() => void go()}
 				data-extend-run
 				data-extend-price={price?.cost ?? ""}

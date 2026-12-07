@@ -1,6 +1,5 @@
 import type { EditorCore } from "@/core";
-import { sliceActiveSceneToRange } from "@/in-out/slice";
-import { playbackTracks } from "@/montage/compositions";
+import { type CompositionSnapshot, playbackTracks } from "@/montage/compositions";
 import type { RootNode } from "@/services/renderer/nodes/root-node";
 import type { ExportOptions, ExportResult } from "@/export";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
@@ -17,7 +16,7 @@ import { getElementFontFamilies } from "@/timeline/element-utils";
 import { createTimelineAudioBuffer } from "@/media/audio";
 import { formatTimecode } from "opencut-wasm";
 import { downloadBlob } from "@/utils/browser";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import { calculateTotalDuration, type SceneTracks, type TimelineElement } from "@/timeline";
 
 type SnapshotResult =
 	| { success: true; blob: Blob; filename: string }
@@ -156,22 +155,26 @@ export class RendererManager {
 
 	async exportProject({
 		options,
+		base,
+		snapshot,
 		onProgress,
 		onCancel,
 	}: {
 		options: ExportOptions;
+		base: SceneTracks;
+		snapshot: CompositionSnapshot;
 		/** `etaSeconds`: the time left by the measured speed (null: nothing measured yet); absent: not known this way. */
 		onProgress?: ({ progress, etaSeconds }: { progress: number; etaSeconds?: number | null }) => void;
 		onCancel?: () => boolean;
 	}): Promise<ExportResult> {
 		const { format, quality, fps, includeAudio } = options;
+		const { settings } = snapshot;
 
 		try {
-			// In→Out first (splits on the real scene), then AI compositions are flattened for rendering.
-			const sceneTracks = playbackTracks(
-				this.editor,
-				options.range ? sliceActiveSceneToRange({ editor: this.editor, range: options.range }) : null,
-			);
+			const stopped: ExportResult = { success: false, cancelled: true };
+			if (onCancel?.()) return stopped;
+			// The project manager has already cut the requested range on its captured timeline.
+			const sceneTracks = playbackTracks(this.editor, base, snapshot);
 			const tracks = options.elements
 				? onlyElements(sceneTracks, options.elements)
 				: options.mainTrackOnly
@@ -182,20 +185,17 @@ export class RendererManager {
 			await requireFonts(getElementFontFamilies({ tracks }));
 			// Effects → AI: accurate Remove Background copies still being made are finished first.
 			if (!(await waitForNeuralExportQuality(() => !!onCancel?.()))) {
-				return { success: false, cancelled: true };
+				return stopped;
 			}
 			// Library sounds still in the cloud come down first (offline: it waits and says so; never a missing sound).
 			if (!(await waitForLibraryFiles(tracks, () => !!onCancel?.()))) {
-				return { success: false, cancelled: true };
+				return stopped;
 			}
 			// An editing copy (a smooth H.264 for the preview) gives way to the user's own file: the export renders the
 			// original picture and sound, not another generation of compression (or 10 → 8 bits).
+			if (onCancel?.()) return stopped;
 			const mediaAssets = await this.editor.media.withExportOriginals(this.editor.media.getAssets());
-			const activeProject = this.editor.project.getActive();
-
-			if (!activeProject) {
-				return { success: false, error: "No active project" };
-			}
+			if (onCancel?.()) return stopped;
 
 			const duration = options.mainTrackOnly
 				? sceneTracks.main.elements.reduce(
@@ -204,21 +204,22 @@ export class RendererManager {
 					)
 				: options.range
 					? options.range.end - options.range.start
-					: this.editor.timeline.getTotalDuration();
+					: calculateTotalDuration({ tracks: base });
 			if (duration === 0) {
 				return { success: false, error: "Project is empty" };
 			}
 
-			const exportFps = fps ?? activeProject.settings.fps;
+			const exportFps = fps ?? settings.fps;
 			// H.264 takes even sizes only (a project saved with an odd custom size failed at Export).
-			const set = activeProject.settings.canvasSize;
+			const set = settings.canvasSize;
 			const canvasSize = { width: Math.max(2, set.width - (set.width % 2)), height: Math.max(2, set.height - (set.height % 2)) };
 
 			// Export as a build (export/build): the film's stretches, each with a key of everything that can change its
 			// pixels, and what the app's work folder already holds of them. Null: this export is made the old way.
-			const plan = await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: activeProject.settings.background, fps: exportFps }).catch(() => null);
+			const plan = await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps }).catch(() => null);
 
 			// (held in an object: it is set from inside mixSound and let go of by the build exporter)
+			if (onCancel?.()) return stopped;
 			const mix: { buffer: AudioBuffer | null } = { buffer: null };
 			/** Mixes the soundtrack; false when the export was cancelled meanwhile. */
 			const mixSound = async (): Promise<boolean> => {
@@ -262,7 +263,7 @@ export class RendererManager {
 					const entry = await plan.cache.get(plan.audioKey);
 					if (entry?.head.kind === "audio" && entry.packets.length > 0) keptSound = { key: plan.audioKey, head: entry.head, packets: entry.packets };
 				}
-				if (!keptSound && !(await mixSound())) return { success: false, cancelled: true };
+				if (!keptSound && !(await mixSound())) return stopped;
 			}
 
 			const scene = buildScene({
@@ -270,11 +271,12 @@ export class RendererManager {
 				mediaAssets,
 				duration,
 				canvasSize,
-				background: activeProject.settings.background,
+				background: settings.background,
 			});
 
 			/** Runs one exporter to its end, with the bar, the time left and Cancel. */
 			const run = async (exporter: SceneExporter | BuildExporter): Promise<ExportResult> => {
+				if (onCancel?.()) return stopped;
 				let last = 0;
 				exporter.on("progress", (progress: number) => {
 					last = includeAudio ? 0.15 + progress * 0.85 : progress;
@@ -290,7 +292,7 @@ export class RendererManager {
 				}, 100);
 				try {
 					const made = await exporter.export({ rootNode: scene });
-					if (cancelled) return { success: false, cancelled: true };
+					if (cancelled || onCancel?.()) return stopped;
 					if (!made) return { success: false, error: "Export failed to produce buffer" };
 					return made instanceof ArrayBuffer ? { success: true, buffer: made } : { success: true, bytes: made.bytes };
 				} finally {
@@ -331,7 +333,7 @@ export class RendererManager {
 					console.warn(`[export] rendered the old way: ${error.message}`);
 					(globalThis as { __exportBuild?: unknown }).__exportBuild = { fallback: error.message, at: Date.now() };
 					await options.toFile?.reset?.();
-					if (includeAudio && (keptSound || hadSound) && !mix.buffer && !(await mixSound())) return { success: false, cancelled: true };
+					if (includeAudio && (keptSound || hadSound) && !mix.buffer && !(await mixSound())) return stopped;
 				}
 			}
 

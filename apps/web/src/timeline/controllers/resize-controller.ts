@@ -188,7 +188,10 @@ export class ResizeController {
 	}
 
 	destroy(): void {
-		this.deactivate();
+		// An active trim is ended: the preview is dropped and the legacy trim is closed. A controller that is
+		// gone must leave no half-finished resize behind (the preview would stay on the clips for ever).
+		if (this.session.kind === "active") this.cancel();
+		else this.deactivate();
 		this.subscribers.clear();
 	}
 
@@ -395,9 +398,9 @@ export class ResizeController {
 
 	private handleMouseUp(event?: MouseEvent): void {
 		if (this.session.kind !== "active") return;
-		// The release commits from its own position (the last move may lie before it): tlc C1b. (A synthetic release
-		// with no position — clientX 0 — keeps the last move's, as the trim pointer does.)
-		if (event?.clientX && event.clientX !== this.session.lastClientX) this.dragTo(event.clientX);
+		// The release commits from its own position (the last move may lie before it): tlc C1b. An omitted synthetic
+		// event keeps the last move; clientX 0 is a real release at the window's left edge, not a missing position.
+		if (event && event.clientX !== this.session.lastClientX) this.dragTo(event.clientX);
 		const session = this.session;
 
 		this.config.discardPreview();

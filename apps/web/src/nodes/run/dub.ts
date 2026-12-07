@@ -6,34 +6,32 @@
 //   params: language (a DUB_LANGUAGES code; default "en"), voice, style (as the Voice node), model, fit (as Lipsync)
 import { assistPost } from "@/assist/scenes";
 import { dubLanguage } from "@/assist/languages";
+import { falChoice } from "@/fal/client";
+import { falModel, modelsFor } from "@/fal/models";
 import { useStudioStore } from "@/studio/client/studio-store";
-import { estimateSpeechSeconds } from "@/studio/shared/models";
+import { estimateSpeechSeconds, getModel, type LipsyncModel } from "@/studio/shared/models";
 import { transcribeWords } from "@/transcribe/client";
 import type { BoardNode, NodeJob, NodeOutput } from "../model";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
 import type { StepCtl } from "../engine";
-import { aborted, assetOf, budgetOf, followStudio, keyProblem, secondsOf, soundPiece, str, studioJobOrNull } from "./common";
+import { aborted, assetInProject, budgetOf, followStudio, keyProblem, secondsOf, soundPiece, str, studioJobOrNull, verifyRun } from "./common";
 import { lipModelOf, lipsyncFiles, lipsyncListUsd, lipsyncResult } from "./lipsync";
 import { speak, speechModel, voiceResult, voiceUsd } from "./voice";
-import { nodeVoiceModel } from "@/complete/node-voice";
+import { nodeVoiceModel } from "../params";
 
 /** Characters of speech a second of talking holds (estimateSpeechSeconds' pace): the translation is priced by it. */
 const CHARS_PER_SECOND = 14;
 
 const languageOf = (code: string) => dubLanguage(code || "en");
 
-/**
- * The voice of a dub runs where its lips run: on the node's own service its start voice model (complete/node-voice.ts);
- * undefined = Settings' choice, as before. (`params.model` is the lips' model here, so only the service is passed.)
- */
-const dubVoiceModel = (node: BoardNode): string | undefined =>
-	node.params.service ? nodeVoiceModel({ service: node.params.service }).id : undefined;
+/** `params.model` belongs to the lips; speech uses the Modal voice default and the node's chosen voice. */
+const dubVoiceModel = (): string => nodeVoiceModel({}, falChoice("tts")).id;
 
 /** What is said in the video (its piece), translated. */
 async function translated(video: NodeOutput, language: string, ctl: RunCtl): Promise<string> {
 	const target = languageOf(language);
 	if (!target) throw new Error("Pick the language to dub into.");
-	const asset = assetOf(video.mediaId);
+	const asset = await assetInProject(ctl.projectId, video.mediaId);
 	const media = video.trim ? await soundPiece(asset, video.trim) : asset.file;
 	ctl.onStage("Hearing the speech", 0);
 	const heard = await transcribeWords({ media, name: media instanceof File ? media.name : asset.name, signal: ctl.signal, onProgress: (stage, p) => ctl.onStage(stage, p) });
@@ -55,10 +53,12 @@ async function translated(video: NodeOutput, language: string, ctl: RunCtl): Pro
 }
 
 /** The lips of a dub after its voice is made: the video wired in, the node's lipsync settings, the agreed sum left. */
-async function dubLips(node: BoardNode, video: NodeOutput, sound: NodeOutput, language: string, ctl: RunCtl): Promise<NodeOutput> {
+async function dubLips(node: BoardNode, video: NodeOutput, sound: NodeOutput, language: string, ctl: RunCtl, model: LipsyncModel): Promise<NodeOutput> {
 	const budget = budgetOf(ctl);
+	// the face clip is the run's own file: the project may have changed while the voice was made — it is read from the
+	// project the run was started in (the lipsync that follows works with it).
 	const lipCtl: StepCtl = budget === undefined ? ctl : { ...ctl, budgetUsd: Math.max(0, budget - (sound.costUsd ?? 0)) };
-	const out = await lipsyncFiles({ face: video, sound, model: lipModelOf(node), fit: str(node.params.fit), ctl: lipCtl, name: `Dub ${language}` });
+	const out = await lipsyncFiles({ face: video, sound, model, fit: str(node.params.fit), ctl: lipCtl, name: `Dub ${language}` });
 	return { ...out, costUsd: Math.round(((out.costUsd ?? 0) + (sound.costUsd ?? 0)) * 1e4) / 1e4 };
 }
 
@@ -67,25 +67,31 @@ export const dubRunner: NodeRunner = {
 		const voice = str(node.params.voice);
 		const seconds = secondsOf(inputs.video?.[0]) ?? 10;
 		const chars = Math.round(seconds * CHARS_PER_SECOND);
-		const speech = estimateSpeechSeconds(chars, useStudioStore.getState().server?.settings.speechSpeed ?? 1);
-		const model = lipModelOf(node);
-		const speaks = dubVoiceModel(node);
-		const blocking = keyProblem(speechModel(voice, speaks)) ?? (languageOf(str(node.params.language)) ? undefined : "Pick the language to dub into.");
-		// a step on the own card adds no price (paid by its time); a paid step keeps its own
-		const voicePart = String(speaks ?? "").startsWith("own/") ? 0 : voiceUsd(voice, chars, speaks);
-		const lipPart = String(model.id).startsWith("own/") ? 0 : lipsyncListUsd(model, speech);
-		return { usd: voicePart + lipPart, steps: 2, estimated: voicePart + lipPart > 0, ...(blocking && { blocking }) };
+		try {
+			const speech = estimateSpeechSeconds(chars, useStudioStore.getState().server?.settings.speechSpeed ?? 1);
+			const model = lipModelOf(node);
+			const speaks = dubVoiceModel();
+			const blocking = keyProblem(speechModel(voice, speaks)) ?? (languageOf(str(node.params.language)) ? undefined : "Pick the language to dub into.");
+			const voicePart = voiceUsd(voice, chars, speaks);
+			const lipPart = lipsyncListUsd(model, speech);
+			return { usd: voicePart + lipPart, steps: 2, estimated: voicePart + lipPart > 0, ...(blocking && { blocking }) };
+		} catch (error) {
+			return { usd: 0, steps: 2, blocking: (error as Error).message };
+		}
 	},
 	async run(node, inputs, ctl) {
 		const video = inputs.video?.[0];
 		if (!video) throw new Error("Connect the inputs first");
 		const language = languageOf(str(node.params.language))?.code ?? "en";
+		const speech = dubVoiceModel();
+		const model = lipModelOf(node);
 		const text = await translated(video, language, ctl);
+		verifyRun(ctl);
 		// the voice and the lips: two calls, one node (its job is the one running now)
-		const sound = await speak({ text, model: dubVoiceModel(node), voice: str(node.params.voice), style: str(node.params.style), lang: language }, ctl);
+		const sound = await speak({ text, model: speech, voice: str(node.params.voice), style: str(node.params.style), lang: language }, ctl, model.id);
 		aborted(ctl.signal);
 		// what is left of the agreed sum after the voice (as speakAndLipsync: agreed − the voice's cost)
-		return dubLips(node, video, sound, language, ctl);
+		return dubLips(node, video, sound, language, ctl, model);
 	},
 	/**
 	 * After a reload, as the others: the saved job is the voice (then the lips are started from the wired video, as the
@@ -101,9 +107,16 @@ export const dubRunner: NodeRunner = {
 			const said = s.status === "running" ? await followStudio(s, ctl, { title: "Voice-over", kind: "voice", typical: 12 }) : s;
 			aborted(ctl.signal);
 			const sound = await voiceResult(said.result, said.cost, ctl.projectId);
-			return dubLips(node, video, sound, language, ctl);
+			if (ctl.stillCurrent && !ctl.stillCurrent()) return null;
+			const voice = (said.result as { made?: { modelId?: string } } | undefined)?.made?.modelId;
+			const backend = falModel(voice)?.api === "wavespeed" ? "wavespeed" : "modal";
+			const catalog = modelsFor("lipsync", { backend, kie: false });
+			const saved = job.nextLipsyncModelId ?? str(node.params.model);
+			const model = catalog.find((candidate) => candidate.id === saved) ?? catalog[0];
+			if (!model) throw new Error("The original lipsync service has no available model.");
+			return dubLips(node, video, sound, language, ctl, getModel(model.id));
 		}
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
-		return lipsyncResult(done.result, done.cost, ctl.projectId, `Dub ${language}`, lipModelOf(node).title);
+		return lipsyncResult(done.result, done.cost, ctl.projectId, `Dub ${language}`, job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);
 	},
 };

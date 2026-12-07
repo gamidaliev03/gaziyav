@@ -333,6 +333,14 @@ export const AUDIO_FX: readonly AudioFxDef[] = [
 	},
 ];
 
+/**
+ * Whether the card of this effect opens a body (its own settings). An effect without settings of its own (the voice
+ * isolation: it is on or off) has nothing to open: its title is a word, not a control that answers nothing.
+ */
+export function fxHasBody(def: AudioFxDef): boolean {
+	return def.params.length > 0 || def.id === "voice";
+}
+
 const BY_ID = new Map(AUDIO_FX.map((f) => [f.id, f]));
 const IDS = new Set<string>(AUDIO_FX.map((f) => f.id));
 

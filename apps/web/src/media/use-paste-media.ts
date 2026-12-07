@@ -65,20 +65,29 @@ export function usePasteMedia() {
 
 			event.preventDefault();
 
-			const activeProject = editor.project.getActive();
-			if (!activeProject) return;
+			const activeProject = editor.project.getActiveOrNull();
+			const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+			if (!activeProject || !sceneId) return;
 
 			try {
 				await showMediaUploadToast({
 					filesCount: files.length,
 					promise: async () => {
-						// A file already in Media (same name and size) goes on the timeline from its asset, not imported again.
-						const { fresh, known } = splitKnownFiles({
+						// A file already in Media goes on the timeline from its asset, not imported again.
+						const { fresh, known } = await splitKnownFiles({
 							files,
 							assets: editor.media.getAssets(),
-							originalSizeOf: (id) => editor.media.getEditingOriginal(id)?.file.size,
+							originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
 						});
 						const processedAssets = await processMediaAssets({ files: fresh });
+						if (editor.project.getActiveOrNull()?.metadata.id !== activeProject.metadata.id || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) {
+							const saved = [];
+							for (const asset of processedAssets) {
+								const added = await editor.media.addMediaAsset({ projectId: activeProject.metadata.id, asset });
+								if (added) saved.push(added);
+							}
+							return { uploadedCount: saved.length, assetNames: saved.map((asset) => asset.name) };
+						}
 						const startTime = editor.playback.getCurrentTime();
 
 						for (const { assetId } of known) {

@@ -1,6 +1,7 @@
 import { ListHeading, materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import { groupByTopic } from "@/components/editor/panels/assets/topics";
 import { useEditor } from "@/editor/use-editor";
 import {
@@ -15,6 +16,7 @@ import { buildPresetElement, settlePlayhead } from "@/text/insert-preset";
 import { autoPlacement } from "@/commands/timeline/element/insert-element";
 import { t } from "@/i18n";
 import { PresetThumb } from "./preset-thumb";
+import { AiTitlesButton } from "./ai-titles-button";
 import { MyTemplates, UserTextPresets } from "@/presets/components/text-presets-section";
 import { TemplatesView } from "@/templates/components/templates-view";
 import { ShapesSection } from "@/stickers/components/shapes-section";
@@ -84,6 +86,8 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 
 	return (
 		<PanelView title={t(title)}>
+			{only && <AiTitlesButton />}
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			{sections.map((section) => (
 				<section key={section.topic ?? "none"} className="mb-4" data-text-topic={section.topic ?? ""}>
 					{section.topic && <ListHeading id={section.topic} label={THEME_LABEL[section.topic] ?? section.topic} className="mb-1" />}

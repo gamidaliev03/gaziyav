@@ -4,9 +4,11 @@
 // user's permission for the timeline: when the job is done the piece lands as chosen (./place.ts, one undo step) and
 // is in Media too. While it runs the job shows on the clip (./on-clip.tsx).
 import { toast } from "sonner";
+import type { GenerationBackend } from "@/ai/generation-backend";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import {
+	activePointBackend,
 	type PointInput,
 	type PointJob,
 	pointModels,
@@ -25,6 +27,7 @@ import { buildScene } from "@/services/renderer/scene-builder";
 import { VideoCache } from "@/services/video-cache/service";
 import type { SceneTracks, TimelineElement, VideoElement } from "@/timeline";
 import { buildElementFromMedia } from "@/timeline/element-utils";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { generateUUID } from "@/utils/id";
 import { type MediaTime, roundFrameTicks, TICKS_PER_SECOND } from "@/wasm";
 import { type ExtendModel, extendRows } from "./models";
@@ -48,11 +51,12 @@ const FRAME_SIDE = 1920;
 
 export async function loadExtendModels(
 	withClip: boolean,
+	backend: GenerationBackend = activePointBackend(),
 ): Promise<ExtendModel[]> {
 	const [image, extend] = await Promise.all([
-		pointModels("video", "image"),
+		pointModels("video", "image", backend),
 		withClip
-			? pointModels("video", "extend").catch(() => [])
+			? pointModels("video", "extend", backend).catch(() => [])
 			: Promise.resolve([]),
 	]);
 	return extendRows(image, extend, withClip);
@@ -67,8 +71,8 @@ const frameTicks = () => {
 		: TICKS_PER_SECOND / 30;
 };
 
-export function findClip(ref: ClipRef): TimelineElement | null {
-	const tracks = EditorCore.getInstance().scenes.getActiveScene().tracks;
+function clipIn(tracks: SceneTracks | undefined, ref: ClipRef): TimelineElement | null {
+	if (!tracks) return null;
 	for (const track of [tracks.main, ...tracks.overlay]) {
 		if (track.id !== ref.trackId) continue;
 		const e = (track.elements as TimelineElement[]).find(
@@ -77,6 +81,10 @@ export function findClip(ref: ClipRef): TimelineElement | null {
 		return e && (e.type === "video" || e.type === "image") ? e : null;
 	}
 	return null;
+}
+
+export function findClip(ref: ClipRef): TimelineElement | null {
+	return clipIn(EditorCore.getInstance().scenes.getActiveSceneOrNull()?.tracks, ref);
 }
 
 /** A clip Extend works on: a video or a photo clip. */
@@ -229,6 +237,7 @@ export function extendInput(
 ): PointInput {
 	return {
 		kind: "video",
+		backend: m.api === "wavespeed" ? "wavespeed" : "modal",
 		mode: m.continues ? "extend" : "image",
 		model: m.id,
 		prompt: prompt.trim(),
@@ -254,6 +263,9 @@ export interface ExtendRun {
 	/** The generation's id (cloud/client.ts). */
 	jobId: string;
 	ref: ClipRef;
+	projectId: string;
+	sceneId: string;
+	source: TimelineElement;
 	join: ExtendJoin;
 	at: number;
 	cut: boolean;
@@ -314,27 +326,68 @@ export function openExtend(ref?: ClipRef | null) {
 	useExtend.getState().setOpen(target);
 }
 
-/** The press: the frame (or the tail) goes up, the job starts; it lands by itself when done. */
-export async function startExtend({
+const starting = new Map<string, Promise<void>>();
+
+/** One extension at a time for the same clip, including while the frame and upload are prepared. */
+export async function startExtend(options: Parameters<typeof submitExtend>[0]): Promise<void> {
+	const { ref } = options;
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	if (!projectId || !sceneId) throw new Error(t("Open a project first."));
+	const key = JSON.stringify([projectId, sceneId, ref.trackId, ref.elementId]);
+	const existing = starting.get(key);
+	if (existing) return existing;
+	if (useExtend.getState().runs.some((run) => run.projectId === projectId && run.sceneId === sceneId && run.ref.elementId === ref.elementId && run.state !== "failed")) return;
+	const run = submitExtend(options);
+	starting.set(key, run);
+	try {
+		await run;
+	} finally {
+		starting.delete(key);
+	}
+}
+
+async function submitExtend({
 	ref,
 	model,
 	prompt,
 	seconds,
 	join,
+	allowed,
+	onQuoteChanged,
+	signal,
 }: {
 	ref: ClipRef;
 	model: ExtendModel;
 	prompt: string;
 	seconds: number;
 	join: ExtendJoin;
+	allowed?: number;
+	onQuoteChanged?: (cost: number) => void;
+	signal?: AbortSignal;
 }): Promise<void> {
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActive().metadata.id;
+	const sceneId = editor.scenes.getActiveScene().id;
 	const clip = findClip(ref);
 	if (!clip)
 		throw new Error(t("The clip is gone. Right-click a clip on the timeline."));
+	const check = () => {
+		signal?.throwIfAborted();
+		if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId || findClip(ref) !== clip) {
+			throw new Error(t("The clip changed during preparation. Try again from the timeline."));
+		}
+		if (isTrackLocked(editor.timeline.getTrackById({ trackId: ref.trackId }))) throw new Error(t("The track is locked"));
+	};
+	check();
 	const point = pointOf(clip);
 	const continues = model.continues && hasTail(clip);
 	const tailSec = continues ? tailSecondsOf(clip, point.frameAt) : 0;
 	const base = extendInput({ ...model, continues }, prompt, seconds, tailSec);
+	const quote = await quotePoint(base);
+	const cap = base.backend === "wavespeed" ? allowed ?? quote.cost : undefined;
+	check();
 	let input: PointInput;
 	let tail = 0;
 	if (continues) {
@@ -348,6 +401,7 @@ export async function startExtend({
 		};
 	} else {
 		const frame = await frameOf(ref, point.frameAt);
+		check();
 		const id = (await pointUpload(frame, "image")).id;
 		const {
 			reference_count: _r,
@@ -356,13 +410,32 @@ export async function startExtend({
 		} = base;
 		input = { ...rest, image_asset_ids: [id] };
 	}
-	const job = await usePoint.getState().start(input);
+	check();
+	if (cap !== undefined) {
+		const exact = await quotePoint(input);
+		check();
+		if (exact.cost > cap + 1e-9) {
+			onQuoteChanged?.(exact.cost);
+			throw new Error(t("The price changed after checking the references. Confirm the new price to generate."));
+		}
+	}
+	const job = await usePoint.getState().start(input, { projectId, sceneId, once: true, allowed: cap });
+	if (signal?.aborted) {
+		if (!job.same) await usePoint.getState().cancel(job.id);
+		signal.throwIfAborted();
+	}
+	if (useExtend.getState().runs.some((run) => run.jobId === job.id && run.state !== "failed")) {
+		throw new Error(t("This extension is already running. Wait for it before placing the same result again."));
+	}
 	useExtend.setState((s) => ({
 		runs: [
-			...s.runs,
+			...s.runs.filter((run) => run.state !== "failed" || run.projectId !== projectId || run.sceneId !== sceneId || run.ref.elementId !== ref.elementId),
 			{
 				jobId: job.id,
 				ref,
+				projectId,
+				sceneId,
+				source: clip,
 				join,
 				at: point.at,
 				cut: point.cut,
@@ -380,6 +453,13 @@ export async function startExtend({
 		place: { elements: [ref.elementId] },
 	});
 	watch();
+	// An already saved job may not emit any new cloud-store updates after reuse.
+	const reused = useExtend.getState().runs.find((run) => run.jobId === job.id && run.state === "running");
+	if (reused && job.state === "succeeded" && job.files.length) void land(reused, job);
+	if (reused && job.state === "failed") {
+		if (job.error === "Cancelled") dropRun(job.id);
+		else patchRun(job.id, { state: "failed", error: job.error ?? t("The model didn't make the piece. Pick another model.") });
+	}
 }
 
 /** The finished piece where it was chosen to go: one undo step; it is in Media already. */
@@ -388,6 +468,13 @@ async function land(run: ExtendRun, job: PointJob) {
 	const editor = EditorCore.getInstance();
 	try {
 		const asset = await resultToMedia(job);
+		if (!useExtend.getState().runs.some((current) => current.jobId === run.jobId)) return;
+		const isSameScene = editor.project.getActiveOrNull()?.metadata.id === run.projectId && editor.scenes.getActiveSceneOrNull()?.id === run.sceneId;
+		if (!isSameScene || findClip(run.ref) !== run.source || isTrackLocked(editor.timeline.getTrackById({ trackId: run.ref.trackId }))) {
+			toast(t("The timeline changed: the new piece is in the original project's Media."));
+			dropRun(run.jobId);
+			return;
+		}
 		const total = Math.max(0.1, Number(asset.duration) || run.asked);
 		const head = extensionHead({
 			resultSeconds: total,
@@ -418,14 +505,6 @@ async function land(run: ExtendRun, job: PointJob) {
 			trimEnd: Math.max(0, sourceTicks - headTicks - length),
 			sourceDuration: sourceTicks,
 		} as unknown as TimelineElement;
-		const tracks = editor.scenes.getActiveScene().tracks;
-		if (
-			![tracks.main, ...tracks.overlay].some((tr) => tr.id === run.ref.trackId)
-		) {
-			toast(t("The clip's track is gone: the new piece is in Media."));
-			dropRun(run.jobId);
-			return;
-		}
 		editor.command.execute({
 			command: new ExtendPlaceCommand(
 				{
@@ -490,6 +569,17 @@ function watch() {
 	usePoint.subscribe((s, prev) => {
 		if (s.jobs !== prev.jobs) check(s.jobs);
 	});
+	const editor = EditorCore.getInstance();
+	const checkClips = () => {
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const scenes = editor.scenes.getScenes();
+		if (!editor.scenes.getActiveSceneOrNull()) return;
+		for (const run of useExtend.getState().runs) {
+			if (run.state === "running" && projectId === run.projectId && !clipIn(scenes.find((scene) => scene.id === run.sceneId)?.tracks, run.ref)) stopExtend(run.jobId);
+		}
+	};
+	editor.scenes.subscribe(checkClips);
+	checkClips();
 	check(usePoint.getState().jobs);
 }
 

@@ -141,6 +141,7 @@ function RenderTreeController() {
 	const proxyVersion = useLayerProxies((s) => s.version);
 	// the grading window's key view (Matte / Highlight) is put into the picture by buildScene (preview only)
 	const gradeView = useSecondaries((s) => s.view);
+	const gradeSample = useSecondaries((s) => s.sample);
 
 	const { width, height } = usePreviewSize();
 
@@ -161,7 +162,7 @@ function RenderTreeController() {
 		});
 
 		editor.renderer.setRenderTree({ renderTree });
-	}, [tracks, scenes, mediaAssets, background, width, height, editor, proxyVersion, gradeView]);
+	}, [tracks, scenes, mediaAssets, background, width, height, editor, proxyVersion, gradeView, gradeSample]);
 
 	return null;
 }

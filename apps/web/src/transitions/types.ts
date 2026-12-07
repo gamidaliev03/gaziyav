@@ -24,6 +24,8 @@ export interface TransitionDefinition {
 	name: string;
 	/** Default length in seconds. */
 	defaultDuration: number;
+	/** Progress within the transition for the idle thumbnail when its visible action begins after the usual preview frame. */
+	previewProgress?: number;
 	wgsl: string;
 	/** Up to 32 floats (P0()..P7() in WGSL). */
 	pack?: (params: ParamValues) => number[];

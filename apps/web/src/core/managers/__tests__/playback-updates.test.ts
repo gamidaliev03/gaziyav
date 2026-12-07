@@ -47,3 +47,22 @@ test("a 30 fps project on a 120 Hz screen notifies once per project frame, not p
 	expect(times.length).toBeLessThanOrEqual(31);
 	expect(new Set(times).size).toBe(times.length);
 });
+
+test("a trim listener's seek on the final frame survives natural playback end", () => {
+	const editor = {
+		project: { getActive: () => ({ settings: { fps: { numerator: 30, denominator: 1 } } }) },
+		timeline: { getTotalDuration: () => 240_000 },
+	};
+	const playback = new PlaybackManager(editor as never);
+	const seeks: number[] = [];
+	playback.onSeek((t) => seeks.push(t));
+	playback.subscribe(() => {
+		if (!playback.getIsPlaying() && playback.getCurrentTime() === 240_000) playback.seek({ time: 120_000 as never });
+	});
+	playback.play();
+	clock += 5000;
+	pending?.(clock);
+	expect(playback.getIsPlaying()).toBe(false);
+	expect(Number(playback.getCurrentTime())).toBe(120_000);
+	expect(seeks).toEqual([120_000]);
+});

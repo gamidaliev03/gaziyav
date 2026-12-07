@@ -35,14 +35,12 @@ const AUDIO_TOOLS: Tool[] = AUDIO_NAV.map((item): Tool => {
 	return { key: item.key, label: item.label, icon, ...(item.badge ? { badge: item.badge } : {}) };
 });
 
-// The AI shelf in the order the tools feed each other: a picture → a clip → a voice → the lips → the dub. No line under
-// the names (the owner, 27.11: no explaining texts). Lipsync keeps its old key «photo» (stored places, ⌘K, the tests).
 export const AI_TOOLS: Tool[] = [
-	{ key: "ai-image", label: "AI image", icon: Image01Icon },
-	{ key: "ai-video", label: "AI video", icon: Video01Icon },
-	{ key: "voice", label: "Voice-over", icon: VoiceIcon, badge: "AI" },
-	{ key: "photo", label: "Lipsync", icon: Mic01Icon },
-	{ key: "translator", label: "Translator", icon: TranslateIcon },
+	{ key: "ai-image", label: "AI image", icon: Image01Icon, line: "Create a picture or edit a reference", keywords: "photo still thumbnail обложка картинка изображение фото" },
+	{ key: "ai-video", label: "AI video", icon: Video01Icon, line: "Make a clip from text, a picture or a reference", keywords: "animate h3 minimax видео анимация продолжить кадр" },
+	{ key: "voice", label: "Voice-over", icon: VoiceIcon, line: "Turn text into a voice track", keywords: "tts speech narrator clone озвучка диктор речь клонирование голос" },
+	{ key: "photo", label: "Lipsync", icon: Mic01Icon, line: "Match the mouth to a voice track", keywords: "avatar talk dub mouth звук губы липсинк говорящая голова синхронизация" },
+	{ key: "translator", label: "Translator", icon: TranslateIcon, line: "Translate and dub the speech in a clip", keywords: "translation language subtitle дубляж перевод язык иностранный" },
 ];
 
 export function MediaTab() {

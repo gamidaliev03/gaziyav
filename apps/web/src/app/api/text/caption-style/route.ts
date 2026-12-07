@@ -37,6 +37,7 @@ export async function POST(req: Request) {
 				const settings = loadSettings();
 				const ds = new DeepSeek(settings.deepseekKey, settings.deepseekModel);
 				return ds.chat({
+					task: "caption-style",
 					system: CAPTION_STYLE_SYSTEM,
 					user: description,
 					json: true,

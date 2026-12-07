@@ -70,6 +70,15 @@ export const RU_1127_GRADE: Record<string, string> = {
 	"Timeline position": "Позиция на таймлайне",
 	"Previous frame": "Предыдущий кадр",
 	"Next frame": "Следующий кадр",
+	"Color Mask": "Цветовая маска",
+	"Track Color Mask": "Отследить цветовую маску",
+	"Track Color Mask Again": "Отследить цветовую маску заново",
+	"Remove mask tracking": "Убрать трекинг маски",
+	"Drag a box around the subject in the viewer.": "Обведите объект рамкой в окне просмотра.",
+	"Drag a larger box around the subject.": "Обведите объект рамкой большего размера.",
+	"Pick a colour or enable the mask to track it.": "Выберите цвет или включите маску перед трекингом.",
+	"Mask tracking is applied": "Маска следует за объектом",
+	"The subject could not be tracked. Draw the box around a clear detail.": "Не удалось отследить объект. Обведите рамкой хорошо заметную деталь.",
 };
 
 export const RU_1127_GRADE_PATTERNS: Array<[RegExp, string]> = [];

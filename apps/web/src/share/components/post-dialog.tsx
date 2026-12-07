@@ -181,7 +181,7 @@ function PostSheet({ close }: { close: () => void }) {
 		for (const x of smmTargets(editor, lateTargets, plan.entries, makeVertical)) {
 			const name = PLATFORM_LABEL[x.account.platform];
 			if (x.spec.blocked) out.push(t(x.spec.blocked.text, x.spec.blocked.vars));
-			else if (!x.entry) out.push(t("{name}: not optimized yet — press Optimize (Claude) again.", { name }));
+			else if (!x.entry) out.push(t("{name}: not optimized yet — press Optimize with AI again.", { name }));
 			else {
 				const n = [postedDescription(x.entry, seconds), x.entry.hashtags.join(" ")].filter(Boolean).join("\n\n").length;
 				if (n > LIMITS[x.account.platform].caption) out.push(t("{name}: the text is {n} characters, {max} at most.", { name, n, max: LIMITS[x.account.platform].caption }));

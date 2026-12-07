@@ -12,12 +12,21 @@ export type Json = Record<string, any>;
  * How a failed request is repeated:
  * - "poll":   reads with no side effects (status polls, result downloads, upload tickets): 429/5xx, dropped
  *             connections and timeouts are retried with backoff;
- * - "chat":   a model answer (Gaziyav AI): 429/5xx and dropped connections, not timeouts (they already took minutes);
+ * - "chat":   a model answer (Gaziyav AI): only a refusal the provider made itself (429/5xx) or a request that never
+ *             left the machine is repeated — an answer that was lost may already have been paid for;
  * - "submit": a paid generation without an idempotency key: only when the provider surely did nothing
  *             (429, 503, or the connection never opened) — never a request that may have started a billed job;
  * - "none":   one attempt.
  */
 export type Retry = "none" | "poll" | "chat" | "submit";
+
+/** How many requests to a model one step may still make: the ceiling every layer of that step spends from. */
+export interface AttemptBudget {
+	/** How many requests are still allowed. */
+	left: number;
+}
+
+export const attemptBudget = (attempts: number): AttemptBudget => ({ left: Math.max(1, Math.floor(attempts) || 1) });
 
 export interface CallOptions {
 	signal?: AbortSignal;
@@ -27,9 +36,11 @@ export interface CallOptions {
 	service: string;
 	retry?: Retry;
 	attempts?: number;
+	/** The ceiling of the whole step (the fetch, the SDK and the step itself spend from it). */
+	budget?: AttemptBudget;
 }
 
-const ATTEMPTS: Record<Retry, number> = { none: 1, poll: 5, chat: 3, submit: 3 };
+const ATTEMPTS: Record<Retry, number> = { none: 1, poll: 5, chat: 2, submit: 3 };
 const DELAYS: Record<Retry, number[]> = { none: [], poll: [2, 4, 8, 15], chat: [2, 5], submit: [3, 8] };
 /** JSON answers larger than this are refused (the largest real one, 10 min of hex audio, is ~20 MB). */
 const MAX_JSON = 64 * 1024 * 1024;
@@ -161,7 +172,9 @@ function retryable(retry: Retry, status: number | undefined, error: unknown): bo
 	}
 	const timedOut = (error as Error)?.name === "TimeoutError";
 	if (retry === "submit") return !timedOut && neverSent(error);
-	if (retry === "chat") return !timedOut;
+	// A model answer that was lost may already have been paid for: only a request that never left the machine is
+	// repeated (the provider refused nothing, so nothing was bought).
+	if (retry === "chat") return neverSent(error);
 	return true;
 }
 
@@ -179,6 +192,11 @@ export async function call(url: string, init: RequestInit, opts: CallOptions): P
 	const tries = Math.max(1, opts.attempts ?? ATTEMPTS[retry]);
 	for (let attempt = 1; ; attempt++) {
 		throwIfAborted(signal);
+		// The ceiling of the whole step: every layer that asks the model spends from it (the fetch here, the SDK
+		// there, the step itself above).
+		const left = opts.budget ? opts.budget.left : Number.POSITIVE_INFINITY;
+		if (left <= 0) throw new StudioError(`${serviceName(opts.service)} was asked as often as this step may. Nothing was changed — send the message again.`);
+		if (opts.budget) opts.budget.left -= 1;
 		let res: Response | undefined;
 		let failure: unknown;
 		try {
@@ -188,7 +206,7 @@ export async function call(url: string, init: RequestInit, opts: CallOptions): P
 			failure = error;
 		}
 		if (res?.ok) return res;
-		if (attempt < tries && retryable(retry, res?.status, failure)) {
+		if (attempt < tries && left > 1 && retryable(retry, res?.status, failure)) {
 			void res?.body?.cancel().catch(() => {});
 			await sleep(waitSeconds(retry, attempt, res) * 1000, signal);
 			continue;

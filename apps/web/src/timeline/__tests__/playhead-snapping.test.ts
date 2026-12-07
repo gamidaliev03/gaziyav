@@ -47,7 +47,8 @@ function dragPlayheadTo({ seconds, snapping }: { seconds: number; snapping: bool
 			current: {
 				zoomLevel: 1,
 				duration: t(20),
-				getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }),
+				getCurrentTime: () => t(0),
+					getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }),
 				isSnappingEnabled: () => snapping,
 				isShiftHeld: () => false,
 				getIsPlaying: () => false,
@@ -74,6 +75,7 @@ function dragPlayheadTo({ seconds, snapping }: { seconds: number; snapping: bool
 	if (!hadWindow) global.window = { addEventListener() {}, removeEventListener() {} };
 	try {
 		controller.onPlayheadMouseDown({
+			button: 0,
 			clientX: xOf(seconds),
 			preventDefault() {},
 			stopPropagation() {},

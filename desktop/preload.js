@@ -59,6 +59,16 @@ contextBridge.exposeInMainWorld("studioApp", {
 	notify: (title, body) => ipcRenderer.send("studio:notify", { title: String(title ?? ""), body: String(body ?? "") }),
 	/** "editor" | "projects": enables the editor-only menu items. */
 	setContext: (context) => ipcRenderer.send("studio:context", String(context)),
+	/** The page's keymap (action → key combo, e.g. { "export-project": "cmd+e" }) whenever the Shortcuts window saves
+	 *  it: the Mac menu bar shows and registers those keys, so the menu and the editor answer the same shortcuts. */
+	menuKeys: (keys) => {
+		if (!keys || typeof keys !== "object") return;
+		const out = {};
+		for (const [action, combo] of Object.entries(keys)) {
+			if (typeof action === "string" && action.length <= 80 && typeof combo === "string" && combo.length <= 40) out[action] = combo;
+		}
+		ipcRenderer.send("studio:menu-keys", out);
+	},
 	/** Saved downloads (exports): cb({ name, path, state }); returns an unsubscribe function. */
 	onDownload: (cb) => {
 		const handler = (_event, info) => cb(info);
@@ -93,11 +103,12 @@ contextBridge.exposeInMainWorld("studioApp", {
 	diag: (batch) => ipcRenderer.send("studio:diag", Array.isArray(batch) ? batch : []),
 	/** Exports written to disk as they are encoded (web: src/export/disk.ts; the app's side: modules/export-ipc.js). */
 	exportFile: {
+		supportsSaveId: true,
 		/** `where` = { folder, filename } when the «Export to» folder is known: the file then grows beside its place. */
 		open: (where) => ipcRenderer.invoke("studio:export-file-open", where && typeof where === "object" ? { folder: String(where.folder ?? ""), filename: String(where.filename ?? "") } : null),
 		write: (id, position, data) => ipcRenderer.invoke("studio:export-file-write", String(id), Number(position), data),
 		/** The Save dialog, then one rename into the chosen place. `again`: the place chosen last time, no dialog. */
-		save: (id, filename, again) => ipcRenderer.invoke("studio:export-file-save", String(id), String(filename ?? ""), again === true),
+		save: (id, filename, again, saveId) => ipcRenderer.invoke("studio:export-file-save", String(id), String(filename ?? ""), again === true, saveId),
 		path: (id) => ipcRenderer.invoke("studio:export-file-path", String(id)),
 		moveTo: (id, folder, filename) =>
 			ipcRenderer.invoke("studio:export-file-move", String(id), String(folder ?? ""), String(filename ?? "")).catch((error) => {
@@ -112,7 +123,7 @@ contextBridge.exposeInMainWorld("studioApp", {
 		/** The file starts again from nothing. */
 		reset: (id) => ipcRenderer.invoke("studio:export-file-reset", String(id)),
 		/** The Save dialog for a file the app's server holds (the ffmpeg pass's result), placed by one rename. */
-		saveFrom: (file, filename, again) => ipcRenderer.invoke("studio:export-file-save-from", String(file ?? ""), String(filename ?? ""), again === true),
+		saveFrom: (file, filename, again, saveId) => ipcRenderer.invoke("studio:export-file-save-from", String(file ?? ""), String(filename ?? ""), again === true, saveId),
 		/** The journal of exports in flight: ("begin", entry) → id · ("update", id, patch) · ("end", id) · ("interrupted", session) → entries. */
 		journal: (op, a, b) => ipcRenderer.invoke("studio:export-journal", String(op), a ?? null, b ?? null),
 	},
@@ -134,6 +145,8 @@ contextBridge.exposeInMainWorld("studioApp", {
 	chat: {
 		toggle: (open) => ipcRenderer.invoke("gz-chat:toggle", typeof open === "boolean" ? open : null),
 		state: () => ipcRenderer.invoke("gz-chat:state"),
+		codexStatus: () => ipcRenderer.invoke("gz-chat:codex-status"),
+		connectCodex: () => ipcRenderer.invoke("gz-chat:connect-codex"),
 		/** The column as it is drawn now ({ open, width } px; width 0 when closed): the editor keeps its room clear of it. */
 		onColumn: (cb) => {
 			const on = (_e, v) => cb(v);

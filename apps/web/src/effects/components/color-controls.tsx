@@ -75,7 +75,6 @@ export function ColorSlider({
 					edit.preview({ [paramKey]: next });
 				}}
 				onValueCommit={edit.end}
-				onPointerUp={edit.end}
 				onDoubleClick={() => edit.apply({ [paramKey]: neutral })}
 				trackClassName="relative h-[3px] w-full grow overflow-hidden rounded-full bg-[var(--track,rgba(255,255,255,.16))]"
 				thumbSize={12}
@@ -147,6 +146,11 @@ export function CurvesEditor({ params, edit }: { params: ParamValues; edit: Colo
 					edit.preview({ [curveKey(channel, dragging.current)]: valueAt(event.clientY) });
 				}}
 				onPointerUp={() => {
+					if (dragging.current === null) return;
+					dragging.current = null;
+					edit.end();
+				}}
+				onLostPointerCapture={() => {
 					if (dragging.current === null) return;
 					dragging.current = null;
 					edit.end();
@@ -243,6 +247,11 @@ function WheelPad({ wheel, params, edit }: { wheel: (typeof WHEELS)[number]; par
 					if (dragging.current) edit.preview(at(event.clientX, event.clientY));
 				}}
 				onPointerUp={() => {
+					if (!dragging.current) return;
+					dragging.current = false;
+					edit.end();
+				}}
+				onLostPointerCapture={() => {
 					if (!dragging.current) return;
 					dragging.current = false;
 					edit.end();

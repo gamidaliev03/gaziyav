@@ -13,8 +13,11 @@
 // Pure Node, no Electron: tested by test/shell-fixes.test.mjs (node --test).
 "use strict";
 const crypto = require("node:crypto");
+const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { promisify } = require("node:util");
+const exec = promisify(execFile);
 
 const PART_EXT = ".gaziyav-part";
 const PART_NAME = /^\..*\.(\d+)-[0-9a-f]{6}\.gaziyav-part$/;
@@ -37,6 +40,16 @@ function alive(pid) {
 		return true;
 	} catch (error) {
 		return error?.code === "EPERM";
+	}
+}
+
+/** A positional write may complete only part of the chunk, including near a volume's capacity. */
+async function writeChunk(handle, data, position) {
+	let offset = 0;
+	while (offset < data.byteLength) {
+		const { bytesWritten } = await handle.write(data, offset, data.byteLength - offset, position + offset);
+		if (bytesWritten === 0) throw new Error("The export file write made no progress.");
+		offset += bytesWritten;
 	}
 }
 
@@ -98,6 +111,72 @@ function freeTarget(folder, name) {
 	let target = path.join(folder, name);
 	for (let n = 1; fs.existsSync(target); n++) target = path.join(folder, `${base} (${n})${ext}`);
 	return target;
+}
+
+/**
+ * Puts a finished export under a name that is free — and takes it in one step, so two exports of the same name never
+ * land on each other: the name is claimed with a link (a link cannot be made over a file that is there), and the
+ * export's bytes are under it whole. A name that is taken meanwhile is simply the next one.
+ */
+async function moveExclusive(from, target) {
+	const command = path.join(process.resourcesPath, "bin", "move-exclusive");
+	try {
+		await exec(command, [from, target]);
+	} catch (error) {
+		if (error?.code === 17) throw Object.assign(new Error("The destination already exists."), { code: "EEXIST" });
+		if (error?.code === 18) throw Object.assign(new Error("The destination is on a different drive."), { code: "EXDEV" });
+		throw error;
+	}
+}
+
+const linkUnavailable = (error) => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"].includes(error?.code);
+
+async function placeFileFree(from, folder, name, io = fs.promises, move = moveExclusive) {
+	const { name: base, ext } = path.parse(name);
+	for (let n = 0; n < 1000; n++) {
+		const target = n === 0 ? path.join(folder, name) : path.join(folder, `${base} (${n})${ext}`);
+		try {
+			await io.link(from, target);
+		} catch (error) {
+			// the name was taken between the look and the claim: the next one is free
+			if (error?.code === "EEXIST") continue;
+			if (linkUnavailable(error) && process.platform === "darwin") {
+				try {
+					await move(from, target);
+					await syncDir(folder, io);
+					return target;
+				} catch (moveError) {
+					if (moveError?.code === "EEXIST") continue;
+					if (moveError?.code !== "EXDEV") throw moveError;
+				}
+			} else if (error?.code !== "EXDEV") throw error;
+			// another volume: the bytes are copied beside the place under a hidden part name, and the name is claimed
+			// with a link of that part (the copy is whole before the claim)
+			const part = partPath(target);
+			try {
+				await io.copyFile(from, part);
+				await syncFile(part, io);
+				try {
+					await io.link(part, target);
+				} catch (linkError) {
+					if (!linkUnavailable(linkError) || process.platform !== "darwin") throw linkError;
+					await move(part, target);
+				}
+			} catch (inner) {
+				await io.rm(part, { force: true }).catch(() => {});
+				if (inner?.code === "EEXIST") continue;
+				throw inner;
+			}
+			await io.rm(part, { force: true }).catch(() => {});
+			await io.rm(from, { force: true }).catch(() => {});
+			await syncDir(folder, io);
+			return target;
+		}
+		await io.rm(from, { force: true }).catch(() => {});
+		await syncDir(folder, io);
+		return target;
+	}
+	throw new Error("The folder has too many files of that name.");
 }
 
 /** What macOS and Windows take as a file name: no folders, no ":" "/" "\". */
@@ -263,4 +342,4 @@ function sweepParts(folders, { isAlive = alive, log = () => {} } = {}) {
 	return removed;
 }
 
-module.exports = { PART_EXT, alive, cleanName, freeBytes, freeTarget, openJournal, partOwner, partPath, placeFile, roomFor, sweepParts, syncDir, syncFile, volumeOf, withAir };
+module.exports = { PART_EXT, alive, cleanName, freeBytes, freeTarget, openJournal, partOwner, partPath, placeFile, placeFileFree, roomFor, sweepParts, syncDir, syncFile, volumeOf, withAir, writeChunk };

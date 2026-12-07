@@ -1,0 +1,8 @@
+# Local UI + tests (deployment uses the images defined in studio/modal_app.py)
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+pillow==11.0.0
+requests==2.32.3
+httpx==0.28.1
+pytest==8.3.4

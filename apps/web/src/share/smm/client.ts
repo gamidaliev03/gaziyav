@@ -223,7 +223,7 @@ export async function gather(editor: EditorCore, onStage?: (stage: string) => vo
 export async function optimize(editor: EditorCore, platforms: PlatformId[], onStage?: (stage: string) => void, signal?: AbortSignal): Promise<SmmPlan> {
 	const project = editor.project.getActive();
 	const g = await gather(editor, onStage, signal);
-	onStage?.(t("Claude is writing…"));
+	onStage?.(t("Writing post text…"));
 	const { summary, entries } = await call<{ summary: string; entries: SmmEntry[] }>(
 		"smm",
 		{ platforms, material: g.material, seconds: g.seconds, frames: g.frames, ai: g.ai, heard: g.heard, heardLanguage: g.heardLanguage, lang: useLang.getState().lang, scenes: g.scenes },

@@ -7,34 +7,32 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DUB_LANGUAGES } from "@/assist/languages";
-import type { Kind, PointModel } from "@/cloud/client";
+import { type Kind, type PointModel, usePoint } from "@/cloud/client";
 import { Choice } from "@/cloud/components/source-pick";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
-import { unitPrice, useChoice, useKeys } from "@/fal/client";
-import { apiOf, byPrice, comparable, type FalModel, falModel, modelsFor, usd } from "@/fal/models";
+import { unitPrice, useChoice } from "@/fal/client";
+import { type FalModel, usd } from "@/fal/models";
+import { videoModelsFor } from "@/fal/video";
 import { AddVoiceDialog, removeSavedVoice, useAllSavedVoices } from "@/generate/components/my-voices";
 import { VoiceLanguage } from "@/generate/components/voice-language";
 import { myCards, platformCards, useVoiceLang, VoicePicker } from "@/generate/components/voice-picker";
 import { useCanAddVoice } from "@/generate/service-voices";
-import { nodeVoiceModel, nodeVoiceService, voiceModelsOf } from "@/complete/node-voice";
-import { isOwnId } from "@/owngpu/catalog";
 import { platformOf, sharesVoices } from "@/wavespeed/voice-platforms";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useLang, useT } from "@/i18n";
-import { type JobRow, optionsOfService } from "@/settings/jobs";
-import { serviceName, serviceNeeds, useJobService } from "@/settings/service-switch";
-import { useServices } from "@/settings/services-store";
-import { modelsFor as nodeModelList } from "../run/cloud";
+import { modalParam } from "@/modal/models";
+import { generationInput } from "../generation";
+import { modelInMode, modelsFor as nodeModelList } from "../run/cloud";
 import { importToMedia } from "@/studio/client/editor-bridge";
 import { cn } from "@/utils/ui";
-import { type WsField, type WsGenModel, wsDefaults, wsLabel } from "@/wavespeed/schema";
+import { type WsField, type WsGenModel, wsLabel } from "@/wavespeed/schema";
 import { type Board, type BoardNode, edgesInto, modeOf } from "../model";
-import { NODE_SERVICES, type NodeService, nodeService, obj, PARAM, str, videoModeOf } from "../params";
+import { nodeLipModel, nodeLipModels, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
 import { useNodesStore } from "../store";
 import { selectedClipFor } from "./clip-source";
 
@@ -53,7 +51,7 @@ export const mediaFits = (kind: BoardNode["kind"], type: string) =>
 
 const setParams = (id: string, patch: Record<string, unknown>) => useNodesStore.getState().setParams(id, patch);
 
-function Words({ node, name, placeholder, rows = 3 }: { node: BoardNode; name: string; placeholder: string; rows?: number }) {
+function Words({ node, name, placeholder, rows = 3, maxLength = 5000 }: { node: BoardNode; name: string; placeholder: string; rows?: number; maxLength?: number }) {
 	const t = useT();
 	return (
 		<Textarea
@@ -61,7 +59,7 @@ function Words({ node, name, placeholder, rows = 3 }: { node: BoardNode; name: s
 			onChange={(e) => setParams(node.id, { [name]: e.target.value })}
 			placeholder={t(placeholder)}
 			rows={rows}
-			maxLength={5000}
+			maxLength={maxLength}
 			className={cn(FIELD, "min-h-16 resize-none text-xs")}
 			data-node-field={name}
 		/>
@@ -77,10 +75,13 @@ function UploadPick({ node }: { node: BoardNode }) {
 	const pick = async (file: File) => {
 		const editor = EditorCore.getInstance();
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const boardId = useNodesStore.getState().doc?.shown;
+		if (!projectId || !boardId) return;
 		setBusy(true);
 		try {
 			const asset = await importToMedia(editor, file, projectId, "source");
-			useNodesStore.getState().setSource(node.id, { from: "media", id: asset.id });
+			const canvas = useNodesStore.getState();
+			if (canvas.projectId === projectId && canvas.doc?.shown === boardId) canvas.setSource(node.id, { from: "media", id: asset.id });
 		} catch (e) {
 			toast.error(t((e as Error).message));
 		} finally {
@@ -174,8 +175,8 @@ function TimelinePick({ node }: { node: BoardNode }) {
 	);
 }
 
-/** The schema helpers read a list row as a WaveSpeed model (as the AI panels' schema form does). */
-const asModel = (m: PointModel, kind: Kind): WsGenModel => ({ id: m.id, api: "wavespeed", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
+/** The schema helpers read a Modal catalog row in the AI panels' established form shape. */
+const asModel = (m: PointModel, kind: Kind): WsGenModel => ({ id: m.id, api: m.api === "wavespeed" ? "wavespeed" : "modal", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
 
 const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
 const rangeOf = (f: WsField): number[] | null =>
@@ -237,28 +238,24 @@ function FreeField({ field: f, label, value, onChange }: { field: WsField; label
 /** The model a node runs when none was picked: the list's own start (as the panels pick it). */
 export const startModel = (list: PointModel[]) => list.find((m) => m.default) ?? list[0];
 
-/** Pictures and video: the model list of the AI panels (cheapest first, the service of the job), its own settings. */
+/** Pictures and video use the selected service model and its settings. */
 function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 	const t = useT();
 	const kind: Kind = node.kind === "picture" ? "image" : "video";
 	const mode = kind === "video" ? videoModeOf(board, node.id) : undefined;
-	const keys = useKeys();
-	const keysSig = keys ? `${+!!keys.wavespeed}${+!!keys.kie}` : "";
-	// the list of the job's service: another service picked (here, in a panel or in Settings) reads the list again
-	const { service } = useJobService(kind);
-	const own = nodeService(node.params);
-	const [models, setModels] = useState<PointModel[] | null>(null);
+	const backend = usePoint((state) => state.status?.backend ?? "modal");
+	const [loaded, setLoaded] = useState<{ backend: typeof backend; mode: typeof mode; models: PointModel[] } | null>(null);
+	const models = loaded?.backend === backend && loaded.mode === mode ? loaded.models : null;
 	const [more, setMore] = useState(false);
 	useEffect(() => {
 		let off = false;
-		setModels(null);
-		nodeModelList(kind, mode, own)
-			.then((list) => !off && setModels(list))
-			.catch((e) => !off && (setModels([]), toast.error((e as Error).message)));
+		nodeModelList(kind, mode, backend)
+			.then((list) => !off && setLoaded({ backend, mode, models: list }))
+			.catch((e) => !off && (setLoaded({ backend, mode, models: [] }), toast.error((e as Error).message)));
 		return () => {
 			off = true;
 		};
-	}, [kind, mode, keysSig, service, own]);
+	}, [kind, mode, backend]);
 	const canvas = useEditor((e) => e.project.getActiveOrNull()?.settings.canvasSize ?? null, ["project"]);
 	// a model's description through the AI windows' rule (t()); in another language an untranslated one is not shown
 	const english = useLang((s) => s.lang) === "en";
@@ -269,12 +266,17 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 	};
 	const portrait = !canvas || canvas.height >= canvas.width;
 	const picked = str(node.params[PARAM.model]);
-	const model = models?.find((m) => m.id === picked) ?? (models ? startModel(models) : undefined);
+	const inMode = models && picked ? modelInMode(picked, kind, mode, models) : undefined;
+	const unsupported = !!models && !!picked && !inMode;
+	const offerReference = mode && (mode === "motion" || mode === "edit" || mode === "avatar") && models?.length === 0 && videoModelsFor("reference", { kie: false, backend }).length > 0;
+	const model = models ? (picked ? models.find((m) => m.id === inMode) : startModel(models)) : undefined;
 	const promptWired = edgesInto(board, node.id).some((e) => e.to.port === "prompt");
 	const ws = model?.fields?.length ? asModel(model, kind) : null;
 	const fields = obj(node.params[PARAM.fields]);
-	const values = useMemo(() => (ws ? { ...wsDefaults(ws, portrait), ...fields } : fields), [ws, portrait, fields]);
-	const setField = (name: string, v: unknown) => setParams(node.id, { [PARAM.fields]: { ...fields, [name]: v } });
+	// A mode/model switch keeps compatible choices but never displays or submits another schema's leftover fields.
+	const currentFields = ws ? Object.fromEntries(Object.entries(fields).filter(([name]) => ws.fields.some((f) => !f.media && f.name === name))) : fields;
+	const values = model ? generationInput(node, kind, model.id, "", mode, portrait, model).fields ?? {} : currentFields;
+	const setField = (name: string, v: unknown) => setParams(node.id, { [PARAM.fields]: { ...currentFields, [name]: v } });
 
 	const choice = (f: WsField) => {
 		if (f.role === "size" && !f.options?.length) return null;
@@ -311,7 +313,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 	// for full control, so none of the schema is hidden — one press («More settings») away
 	const free = settings.filter((f) => !main.includes(f) && !switches.includes(f) && !rest.includes(f) && f.type !== "boolean");
 
-	// a kie.ai row has no schema: its limits give the shape, the length and the quality (as the panel's fixed form)
+	// A row without a schema can still expose its shape, length and quality limits.
 	const limits = !ws ? model?.limits : undefined;
 	const fixed = (name: string, title: string, options: Array<string | number> | undefined, fallback: string) =>
 		options?.length ? (
@@ -332,21 +334,33 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 
 	return (
 		<div className="flex flex-col gap-1.5">
-			<ModelLine job={kind} node={node} />
-			<Select value={model?.id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id, [PARAM.fields]: undefined })}>
+			<ModelLine />
+			{offerReference && (
+				<div className="flex flex-col gap-1.5">
+					<p className="text-muted-foreground text-[11px]">
+						{t(mode === "avatar" ? "Use a Lipsync node to match speech to a face. References guide a new video generation." : "References use your inputs to guide a new video.")}
+					</p>
+					<Button type="button" size="sm" variant="outline" className={cn(FIELD, "h-8 text-xs")} onClick={() => setParams(node.id, { mode: "reference", [PARAM.model]: undefined, [PARAM.fields]: undefined })}>
+						{t("Use wired media as references")}
+					</Button>
+				</div>
+			)}
+			<Select value={unsupported ? picked : model?.id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id, [PARAM.fields]: undefined })}>
 				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model data-node-models={models?.length ?? 0} title={noteOf(model?.note)} aria-label={t("Model")}>
 					<SelectValue placeholder={t(models ? "No models for this" : "Loading models…")} />
 				</SelectTrigger>
 				<SelectContent>
+					{unsupported && <SelectItem value={picked} disabled className="text-xs">{picked}</SelectItem>}
 					{(models ?? []).map((m) => (
 						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
 							{m.title}
-							<span className="text-muted-foreground ml-1">{[m.maker, typeof m.usd === "number" && m.usd > 0 && !String(m.id).startsWith("own/") ? (m.kind === "video" ? t("{price}/s", { price: usd(m.usd) }) : usd(m.usd)) : ""].filter(Boolean).join(" · ")}</span>
+							<span className="text-muted-foreground ml-1">{[m.maker, typeof m.usd === "number" && m.usd > 0 ? (m.unit === "second" ? t("{price}/s", { price: usd(m.usd) }) : usd(m.usd)) : ""].filter(Boolean).join(" · ")}</span>
 						</SelectItem>
 					))}
 				</SelectContent>
 			</Select>
-			{!promptWired && <Words node={node} name={PARAM.prompt} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />}
+			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
+			{!promptWired && (!ws || ws.fields.some((f) => f.role === "prompt")) && <Words node={node} name={PARAM.prompt} maxLength={model?.limits?.max_prompt_characters ?? modalParam("prompt").max_length} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />}
 			{ws ? (
 				<>
 					{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map(choice)}</div>}
@@ -365,7 +379,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 										</span>
 									))}
 									{free.map((f) => (
-										<FreeField key={f.name} field={f} label={t(wsLabel(f, ws))} value={fields[f.name]} onChange={(v) => setField(f.name, v)} />
+										<FreeField key={f.name} field={f} label={t(wsLabel(f, ws))} value={currentFields[f.name]} onChange={(v) => setField(f.name, v)} />
 									))}
 								</div>
 							)}
@@ -390,12 +404,11 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 	const t = useT();
 	const words = str(node.params[PARAM.text]);
 	const lang = useVoiceLang(words);
-	// the node's voice model: its own service's (and pick), else Settings' choice (complete/node-voice.ts)
-	const { row } = useJobService("tts");
 	const chosen = useChoice("tts");
-	const service = nodeVoiceService(node.params, row, chosen);
-	const models = useMemo(() => voiceModelsOf(row, service), [row, service]);
-	const model = nodeVoiceModel(node.params, row, chosen);
+	const models = useMemo(() => nodeVoiceModels(chosen.api), [chosen.api]);
+	const pickedModel = str(node.params[PARAM.model]);
+	const unsupported = !!pickedModel && !models.some((m) => m.id === pickedModel);
+	const model = models.length ? nodeVoiceModel(unsupported ? {} : node.params, chosen) : chosen;
 	const platform = platformOf(model.id);
 	// the voices of THAT model's platform: its ready voices (with the looks where it has them) and My voices of it
 	const all = useAllSavedVoices();
@@ -413,9 +426,9 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 	const pick = (id: string) => setParams(node.id, { [PARAM.voice]: id });
 	return (
 		<div className="flex flex-col gap-1.5">
-			{!wired && <Words node={node} name={PARAM.text} placeholder="What should the voice say?" />}
-			<ModelLine job="tts" node={node} />
-			<NodeVoiceModelSelect node={node} models={models} value={model} service={service} row={row} />
+			{!wired && <Words node={node} name={PARAM.text} maxLength={modalParam("tts_text").max_length} placeholder="What should the voice say?" />}
+			<ModelLine />
+			<NodeVoiceModelSelect node={node} models={models} value={model} />
 			<div className={FIELD}>
 				<VoicePicker
 					label="node"
@@ -436,216 +449,135 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 	);
 }
 
-/**
- * A Voice node's voice model: the models Settings → Services lists for Voice on the service the node runs on, cheapest
- * first; the pick is the node's own. A service with nothing listed (no key yet) says what it needs instead.
- */
-function NodeVoiceModelSelect({ node, models, value, service, row }: { node: BoardNode; models: FalModel[]; value: FalModel; service: string; row: JobRow | null }) {
+/** A Voice node's model from the shared Modal speech catalog. */
+function NodeVoiceModelSelect({ node, models, value }: { node: BoardNode; models: FalModel[]; value: FalModel }) {
 	const t = useT();
-	const needs = row?.services.find((s) => s.id === service);
-	if (!models.length) {
+	const picked = str(node.params[PARAM.model]);
+	const unsupported = !!picked && !models.some((m) => m.id === picked);
+	if (!models.length && !unsupported) {
 		return (
 			<span className="text-muted-foreground flex h-8 items-center text-xs" data-node-model-none="">
-				{(needs && serviceNeeds(needs, t)) || t("No models")}
+				{t("No models")}
 			</span>
 		);
 	}
 	return (
-		<Select value={models.some((m) => m.id === value.id) ? value.id : models[0].id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
-			<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model data-voice-model-trigger aria-label={t("Voice model")}>
-				<SelectValue placeholder={t("Model")} />
-			</SelectTrigger>
-			<SelectContent>
-				{models.map((m) => (
-					<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
-						{m.title}
-						{/* the own card is paid by its time, never by the words */}
-						{!isOwnId(m.id) && <span className="text-muted-foreground ml-1 tabular-nums">{usd(unitPrice(m))}/1k</span>}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
+		<>
+			<Select value={unsupported ? picked : value.id} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
+				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model data-voice-model-trigger aria-label={t("Voice model")}>
+					<SelectValue placeholder={t("Model")} />
+				</SelectTrigger>
+				<SelectContent>
+					{unsupported && <SelectItem value={picked} disabled className="text-xs">{picked}</SelectItem>}
+					{models.map((m) => (
+						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
+							{m.title}
+							<span className="text-muted-foreground ml-1 tabular-nums">{usd(unitPrice(m))}/1k</span>
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
+		</>
 	);
 }
 
-/**
- * The line over a model list: «Model», and the service the job runs on (Settings → Services, or this project's pick) —
- * the panels' own switch, so the canvas runs exactly where the panels run.
- */
-function ModelLine({ job, node }: { job: "image" | "video" | "lipsync" | "tts"; node: BoardNode }) {
+/** The caption over a media model list; execution has no provider switch. */
+function ModelLine() {
 	const t = useT();
 	return (
-		<div className={cn(FIELD, "flex h-6 items-center gap-1")} data-node-service-line>
+		<div className={cn(FIELD, "flex h-6 items-center gap-1")}>
 			<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
-			<NodeServiceMenu job={job} node={node} />
 		</div>
-	);
-}
-
-/**
- * Where this node runs: «As in Settings (WaveSpeed)» — the job's service of Settings → Services or the project — or a
- * service of its own for this node only (marked in the accent colour with «this node»); the node's model list is then
- * that service's, and its runs go there.
- */
-function NodeServiceMenu({ job, node }: { job: "image" | "video" | "lipsync" | "tts"; node: BoardNode }) {
-	const t = useT();
-	const ru = useLang((s) => s.lang) === "ru";
-	const { row, service } = useJobService(job);
-	const own = nodeService(node.params);
-	if (!row) return null;
-	const named = (id: string) => {
-		const s = row.services.find((x) => x.id === id);
-		return s ? serviceName(s, t, ru) : id;
-	};
-	const choices = row.services.filter((s) => (NODE_SERVICES as readonly string[]).includes(s.id));
-	return (
-		// opened: the services read again (a key added since in Settings makes its service pickable here at once)
-		<DropdownMenu onOpenChange={(open) => open && void useServices.getState().load()}>
-			<DropdownMenuTrigger asChild>
-				<button
-					type="button"
-					aria-label={t("Service")}
-					title={own ? t("Only this node runs here; Settings → Services stays as it is") : t("As in Settings → Services")}
-					className={cn("flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md px-1 text-xs outline-none", own ? "text-primary" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground")}
-					data-node-service={own ?? service}
-					data-node-service-own={own ?? undefined}
-				>
-					<span className="truncate">{named(own ?? service)}</span>
-					{own && <span className="shrink-0 text-[11px]">{t("· this node")}</span>}
-				</button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-52" data-node-service-menu>
-				<DropdownMenuRadioGroup value={own ?? ""} onValueChange={(v) => setParams(node.id, { [PARAM.service]: v || undefined, [PARAM.model]: undefined, [PARAM.fields]: undefined })}>
-					<DropdownMenuRadioItem value="" className="text-xs" data-node-service-pick="">
-						{t("As in Settings ({name})", { name: named(service) })}
-					</DropdownMenuRadioItem>
-					{choices.map((s) => {
-						const off = serviceNeeds(s, t);
-						return (
-							<DropdownMenuRadioItem key={s.id} value={s.id} disabled={!s.usable} className="text-xs" data-node-service-pick={s.id}>
-								<span className="flex w-full min-w-0 items-baseline gap-2">
-									<span className="truncate">{t("Only here: {name}", { name: serviceName(s, t, ru) })}</span>
-									{off && <span className="text-muted-foreground ml-auto shrink-0">{off}</span>}
-								</span>
-							</DropdownMenuRadioItem>
-						);
-					})}
-				</DropdownMenuRadioGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
 	);
 }
 
 /**
  * A node that runs on one service only (the text writer: Gaziyav AI): the same «Model · service» line as the other AI
- * nodes, its menu holding that one choice (Settings has nothing else for it).
+ * nodes, with no menu — there is nothing else to pick, and a control that opens a one-item menu that changes nothing is
+ * a dead end. The name itself says where the service is chosen (Settings → Services).
  */
 function FixedServiceLine({ name }: { name: string }) {
 	const t = useT();
 	return (
-		<div className={cn(FIELD, "flex h-6 items-center gap-1")} data-node-service-line>
+		<div className={cn(FIELD, "flex h-6 items-center gap-1")} data-node-service-line title={t("As in Settings → Services")}>
 			<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<button
-						type="button"
-						aria-label={t("Service")}
-						title={t("As in Settings → Services")}
-						className="text-muted-foreground hover:text-foreground focus-visible:text-foreground flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md px-1 text-xs outline-none"
-						data-node-service={name}
-					>
-						<span className="truncate">{t(name)}</span>
-					</button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" className="min-w-52" data-node-service-menu>
-					<DropdownMenuRadioGroup value="">
-						<DropdownMenuRadioItem value="" className="text-xs" data-node-service-pick="">
-							{t("As in Settings ({name})", { name: t(name) })}
-						</DropdownMenuRadioItem>
-					</DropdownMenuRadioGroup>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<span className="text-muted-foreground flex h-6 max-w-44 shrink-0 items-center gap-1 truncate px-1 text-xs" data-node-service={name}>
+				<span className="truncate">{t(name)}</span>
+			</span>
 		</div>
 	);
 }
 
-/** The lipsync models of the service chosen for Lipsync (the Lipsync window's own list) — or of the node's own — cheapest first. */
-export function useLipModels(own?: NodeService): { models: FalModel[]; chosen: FalModel } {
-	const keys = useKeys();
-	const chosen = useChoice("lipsync");
-	const { row, service: jobs } = useJobService("lipsync");
-	const service = own ?? jobs;
-	return useMemo(() => {
-		const listed = row ? optionsOfService(row.options, service).map((o) => falModel(o.id)).filter((m): m is FalModel => !!m) : [];
-		const list = listed.length ? listed : modelsFor("lipsync", keys).filter((m) => String(apiOf(m)) === (own ?? String(apiOf(chosen))));
-		return { models: byPrice(list, (m) => comparable(m, unitPrice(m))), chosen };
-	}, [row, service, keys, chosen]);
+/** The shared Modal lipsync catalog, without a provider or Settings service filter. */
+export function useLipModels(): { models: FalModel[]; chosen: FalModel } {
+	const preferred = useChoice("lipsync");
+	const models = useMemo(() => nodeLipModels(preferred.api), [preferred.api]);
+	const fallback = models.length ? nodeLipModel({}, preferred).id : preferred.id;
+	return { models, chosen: models.find((m) => m.id === fallback) ?? preferred };
 }
 
-/** Lipsync: the Lipsync window's models of the job's service; none picked (or one of another service) = the one chosen. */
 function LipsyncControls({ node }: { node: BoardNode }) {
 	const t = useT();
-	const own = nodeService(node.params);
-	const { models, chosen } = useLipModels(own);
+	const { models, chosen } = useLipModels();
 	const value = str(node.params[PARAM.model]);
-	const current = models.some((m) => m.id === value) ? value : own ? (models[0]?.id ?? chosen.id) : chosen.id;
-	// a service with nothing listed for Lipsync (its key not in yet) says what it needs, never an empty list
-	const { row, service: jobs } = useJobService("lipsync");
-	const runsOn = row?.services.find((s) => s.id === (own ?? jobs));
-	if (!models.length) {
+	const unsupported = !!value && !models.some((m) => m.id === value);
+	const current = unsupported ? value : value || chosen.id;
+	if (!models.length && !unsupported) {
 		return (
 			<div className="flex flex-col gap-1">
-				<ModelLine job="lipsync" node={node} />
+				<ModelLine />
 				<span className="text-muted-foreground flex h-8 items-center text-xs" data-node-model-none="">
-					{(runsOn && serviceNeeds(runsOn, t)) || t("No models")}
+					{t("No models")}
 				</span>
 			</div>
 		);
 	}
 	return (
 		<div className="flex flex-col gap-1">
-		<ModelLine job="lipsync" node={node} />
-		<Select value={current} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
-			<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model aria-label={t("Lipsync model")}>
-				<SelectValue placeholder={t("Model")} />
-			</SelectTrigger>
-			<SelectContent>
-				{models.map((m) => (
-					<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
-						{m.title}
-						<span className="text-muted-foreground ml-1">{usd(unitPrice(m))}</span>
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
+			<ModelLine />
+			<Select value={current} onValueChange={(id) => setParams(node.id, { [PARAM.model]: id })}>
+				<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-model aria-label={t("Lipsync model")}>
+					<SelectValue placeholder={t("Model")} />
+				</SelectTrigger>
+				<SelectContent>
+					{unsupported && <SelectItem value={value} disabled className="text-xs">{value}</SelectItem>}
+					{models.map((m) => (
+						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
+							{m.title}
+							<span className="text-muted-foreground ml-1">{usd(unitPrice(m))}</span>
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(value))}</span>}
 		</div>
 	);
 }
 
-/** Dub: the Translator's languages. */
+/** Dub: the Modal lipsync model and the Translator's languages; speech uses the shared Modal voice default. */
 function DubControls({ node }: { node: BoardNode }) {
 	const t = useT();
 	const langs = DUB_LANGUAGES.filter((l) => l.local);
 	const value = str(node.params[PARAM.language]) || "en";
 	return (
 		<div className="flex flex-col gap-1.5">
-		{/* where its paid steps run (the lips, and the voice with them): the same line and menu as Lipsync's */}
-		<ModelLine job="lipsync" node={node} />
-		<div className="flex items-center gap-2">
-			<span className="text-muted-foreground shrink-0 text-[11px]">{t("Translate into")}</span>
-			<Select value={value} onValueChange={(code) => setParams(node.id, { [PARAM.language]: code })}>
-				<SelectTrigger className={cn(FIELD, "h-8 min-w-0 flex-1 text-xs")} aria-label={t("Language")} data-node-language>
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent>
-					{langs.map((l) => (
-						<SelectItem key={l.code} value={l.code} className="text-xs">
-							{l.name}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
-		</div>
+			<LipsyncControls node={node} />
+			<div className="flex items-center gap-2">
+				<span className="text-muted-foreground shrink-0 text-[11px]">{t("Translate into")}</span>
+				<Select value={value} onValueChange={(code) => setParams(node.id, { [PARAM.language]: code })}>
+					<SelectTrigger className={cn(FIELD, "h-8 min-w-0 flex-1 text-xs")} aria-label={t("Language")} data-node-language>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{langs.map((l) => (
+							<SelectItem key={l.code} value={l.code} className="text-xs">
+								{l.name}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+			</div>
 		</div>
 	);
 }

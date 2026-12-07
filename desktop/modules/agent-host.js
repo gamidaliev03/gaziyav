@@ -33,9 +33,10 @@ let view = null;
 let shown = false;
 let docked = false;
 let project = null; // { id, name, path }
-let layout = { open: true, width: 400 };
+let layout = { open: true, width: 400, agent: "claude" };
 let host = null; // the ESM modules, once loaded
 let lipc = null; // registerLocalAgentIpc's handle
+let skillSeed = Promise.resolve();
 const listeners = new Set();
 
 const dataDir = () => path.join(app.getPath("userData"), "Chat");
@@ -50,7 +51,7 @@ const log = (...a) => {
 function readLayout() {
 	try {
 		const raw = JSON.parse(fs.readFileSync(layoutFile(), "utf8"));
-		layout = { open: raw.open !== false, width: clampWidth(Number(raw.width) || 400) };
+		layout = { open: raw.open !== false, width: clampWidth(Number(raw.width) || 400), agent: raw.agent === "codex" ? "codex" : "claude" };
 	} catch {}
 }
 function saveLayout() {
@@ -318,8 +319,8 @@ function gaziyavMcp() {
 
 let hostLoading = null;
 function loadHost() {
-	if (host) return Promise.resolve(host);
 	if (hostLoading) return hostLoading;
+	if (host) return Promise.resolve(host);
 	hostLoading = (async () => {
 		// where OpenFilm's modules keep things: all inside Gaziyav's own data (a test copy: its throwaway profile)
 		const ud = app.getPath("userData");
@@ -331,6 +332,7 @@ function loadHost() {
 		const [agents, lipcMod, chatIpc, skillsIpc] = await Promise.all([imp("agents.mjs"), imp("local-agents-ipc.mjs"), imp("chat-ipc.mjs"), imp("skills-ipc.mjs")]);
 		host = { agents, lipcMod, chatIpc, skillsIpc };
 		registerHostIpc();
+		await skillSeed;
 		return host;
 	})().catch((e) => {
 		hostLoading = null;
@@ -350,39 +352,74 @@ const knownProjects = async () => {
 
 /** The conversation's opening words: where it is and how to act (agents.mjs GZ_ONE_INSTRUCTIONS), the connector's tools
     as the editor last listed them, and the skills switched on now. */
-function openingWords(skillNames) {
+function openingWords(skillNames, agent = "claude") {
 	let tools = [];
 	try {
 		tools = JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "mcp", "tools.json"), "utf8")).map((t) => t?.name).filter(Boolean);
 	} catch {}
 	const lines = [host.agents.GZ_ONE_INSTRUCTIONS, ""];
 	if (tools.length) lines.push(`Your Gaziyav tools now: ${tools.join(", ")} (all allowed, none needs approval).`);
-	if (skillNames?.length) lines.push(`Your skills now (read the one a task needs with the Skill tool): ${skillNames.map((n) => n.replace(/^gaziyav-/, "")).join(", ")}.`);
+	if (skillNames?.length) lines.push(`Your skills now (read the one a task needs ${agent === "codex" ? "from its SKILL.md" : "with the Skill tool"}): ${skillNames.map((n) => n.replace(/^gaziyav-/, "")).join(", ")}.`);
 	return lines.join("\n");
 }
 
-/** Claude Code as the chat's one agent: ready, to sign in, or not on this Mac. */
+const sidebarAgents = {
+	claude: { name: "Claude", install: "https://claude.com/download" },
+	codex: { name: "Codex · ChatGPT", install: "https://chatgpt.com/download/" },
+};
+
+async function sidebarAgent(id, fresh = false) {
+	const meta = sidebarAgents[id];
+	const state = host ? await host.agents.localAgent(id, { fresh }).catch((error) => {
+		log("roster", id, error.message);
+		return null;
+	}) : null;
+	const status = !host ? "checking" : !state?.cli ? "missing"
+		: id === "codex" ? (state.signedIn && state.account?.method === "chatgpt" ? "ready" : "sign-in")
+			: state.signedIn === false ? "sign-in" : "ready";
+	return {
+		id,
+		name: meta.name,
+		shown: true,
+		status,
+		install: status === "missing" ? meta.install : null,
+		...(state?.account ? { account: { method: state.account.method, ...(state.account.plan ? { plan: state.account.plan } : {}) } } : {}),
+	};
+}
 async function roster(fresh = false) {
-	let state = null;
-	try {
-		state = host ? await host.agents.localAgent("claude", { fresh }) : null;
-	} catch (e) {
-		log("roster", e.message);
+	return Promise.all(Object.keys(sidebarAgents).map((id) => sidebarAgent(id, fresh)));
+}
+function selectSidebarAgent(id) {
+	if (!Object.hasOwn(sidebarAgents, id)) return;
+	layout.agent = id;
+	saveLayout();
+	tell("desktop:agents:selected", id);
+	require("./providers-ai-text").statusChanged();
+}
+async function connectSidebarAgent(id) {
+	if (!Object.hasOwn(sidebarAgents, id)) return { ok: false };
+	await loadHost();
+	const agent = await sidebarAgent(id, true);
+	if (agent.status === "missing" && agent.install) {
+		await shell.openExternal(agent.install);
+		return { ok: true, status: agent.status };
 	}
-	const status = !host ? "checking" : !state?.cli ? "missing" : state.signedIn === false ? "sign-in" : "ready";
-	return [
-		{
-			id: "claude",
-			name: "Claude",
-			shown: true,
-			status,
-			install: status === "missing" ? "https://claude.com/download" : null,
-			...(state?.account ? { account: { method: state.account.method, ...(state.account.plan ? { plan: state.account.plan } : {}) } } : {}),
-		},
-	];
+	if (id === "codex" && agent.status === "ready") {
+		selectSidebarAgent(id);
+		setOpen(true);
+		return { ok: true, status: agent.status };
+	}
+	const result = await host.agents.openAgentSignIn(id, { track: true }).catch((error) => ({ ok: false, error: error.message }));
+	if (result.ok && id === "codex") {
+		selectSidebarAgent(id);
+		setOpen(true);
+	}
+	for (const ms of [5000, 15000, 30000, 60000]) setTimeout(() => void tellRoster(true), ms).unref?.();
+	return { ok: result.ok, error: result.error, status: agent.status };
 }
 async function tellRoster(fresh) {
 	tell("desktop:agents", await roster(fresh));
+	require("./providers-ai-text").statusChanged();
 }
 
 function registerHostIpc() {
@@ -430,13 +467,9 @@ function registerHostIpc() {
 	});
 	registerSkillScreen();
 	ipcMain.handle("desktop:agents:list", async (event) => (trusted(event) ? roster(false) : []));
-	ipcMain.handle("desktop:agents:connect", async (event) => {
-		if (!trusted(event)) return { ok: false };
-		const r = await agents.openAgentSignIn("claude", { track: true }).catch((e) => ({ ok: false, error: e.message }));
-		// signed in in Terminal: the roster is asked again a few times while the person does it
-		for (const ms of [5000, 15000, 30000, 60000]) setTimeout(() => void tellRoster(true), ms).unref?.();
-		return r;
-	});
+	ipcMain.handle("desktop:agents:connect", (event, a) => trusted(event) ? connectSidebarAgent(String(a?.id ?? "")) : { ok: false });
+	ipcMain.handle("desktop:agents:selected", (event) => trusted(event) ? layout.agent : null);
+	ipcMain.handle("desktop:agents:select", (event, id) => { if (trusted(event) && id !== layout.agent) selectSidebarAgent(id); });
 	ipcMain.handle("desktop:agents:refresh", async (event) => (trusted(event) ? roster(true) : []));
 	ipcMain.handle("desktop:diagnostics:copy", async () => ({ ok: false }));
 }
@@ -456,6 +489,7 @@ const firstLine = (text) => String(text ?? "").split(/(?<=[.!?])\s|\n/)[0].trim(
 
 /** Every skill of the catalog (its groups, its order) and the person's own (group «Мои»), each with its switch. */
 async function skillScreen() {
+	await skillSeed;
 	const lib = await import(pathToFileURL(require.resolve("openfilm/skills", { paths: [AGENT_DIR] })).href);
 	const home = process.env.OPENFILM_HOME;
 	const off = new Set(lib.skillsOff(home));
@@ -478,24 +512,33 @@ async function skillScreen() {
 
 /** The catalog's skills that start off (`default: "off"`), turned off once, the first time (the person's choice wins after). */
 async function seedDefaults() {
-	const mark = path.join(process.env.OPENFILM_HOME, "skills-seeded.json");
+	const home = process.env.OPENFILM_HOME;
+	const mark = path.join(home, "skills-seeded.json");
 	if (fs.existsSync(mark)) return;
 	try {
-		const lib = await import(pathToFileURL(require.resolve("openfilm/skills", { paths: [AGENT_DIR] })).href);
-		const listed = lib.listSkills({});
-		for (const e of readCatalog().skills ?? []) {
-			const found = listed.find((s) => s.source === "official" && s.name === e.name);
-			if (found && e.default === "off" && e.locked !== true) lib.setSkillOn(found.uid, false, process.env.OPENFILM_HOME);
+		let prefs = {};
+		try {
+			prefs = JSON.parse(fs.readFileSync(path.join(home, "prefs.json"), "utf8")) ?? {};
+		} catch (error) {
+			if (error.code !== "ENOENT") throw error;
 		}
-		fs.mkdirSync(path.dirname(mark), { recursive: true });
+		if (!Object.hasOwn(prefs, "skillsOff")) {
+			const lib = await import(pathToFileURL(require.resolve("openfilm/skills", { paths: [AGENT_DIR] })).href);
+			const listed = lib.listSkills({});
+			for (const entry of readCatalog().skills ?? []) {
+				const found = listed.find((skill) => skill.source === "official" && skill.name === entry.name);
+				if (found && entry.default === "off" && entry.locked !== true) lib.setSkillOn(found.uid, false, home);
+			}
+		}
+		fs.mkdirSync(home, { recursive: true });
 		fs.writeFileSync(mark, JSON.stringify({ at: new Date().toISOString() }));
-	} catch (e) {
-		log("skills seed", e.message);
+	} catch (error) {
+		log("skills seed", error.message);
 	}
 }
 
 function registerSkillScreen() {
-	void seedDefaults();
+	skillSeed = seedDefaults();
 	ipcMain.handle("gz-skills:list", async (event) => (trusted(event) ? skillScreen() : null));
 	ipcMain.handle("gz-skills:set", async (event, a) => {
 		if (!trusted(event)) return null;
@@ -577,6 +620,17 @@ function registerPageIpc() {
 		setOpen(typeof open === "boolean" ? open : !layout.open);
 		return layout.open;
 	});
+	ipcMain.handle("gz-chat:codex-status", async (event) => {
+		const win = opts.getWindow?.();
+		if (!win || event.sender !== win.webContents) return null;
+		await loadHost();
+		return sidebarAgent("codex", true);
+	});
+	ipcMain.handle("gz-chat:connect-codex", async (event) => {
+		const win = opts.getWindow?.();
+		if (!win || event.sender !== win.webContents) return { ok: false };
+		return connectSidebarAgent("codex");
+	});
 	ipcMain.handle("gz-chat:state", (event) => {
 		const win = opts.getWindow?.();
 		if (!win || event.sender !== win.webContents) return null;
@@ -605,7 +659,7 @@ function imageBlocksOf(images) {
  * `images`: pictures the answer is about (a rendered frame to judge, say), as ACP image blocks after the words.
  * `model`: a word of the model's value or name in the session's own list («haiku» by default; «sonnet», «opus»…).
  */
-async function oneShotOn({ task = "text", prompt = "", system = "", json = false, model = "", images = [] } = {}) {
+async function oneShotOn({ agent = "claude", task = "text", prompt = "", system = "", json = false, model = "", images = [] } = {}) {
 	try {
 		await loadHost();
 	} catch {
@@ -614,10 +668,10 @@ async function oneShotOn({ task = "text", prompt = "", system = "", json = false
 	const text = String(prompt ?? "").slice(0, 200_000);
 	if (!text.trim()) return { ok: false, error: words().empty, code: "empty" };
 	let said = "";
-	const dir = path.join(dataDir(), "oneshot");
+	const dir = path.join(dataDir(), "oneshot", agent);
 	fs.mkdirSync(dir, { recursive: true });
 	const session = new host.agents.AgentSession({
-		agent: "claude",
+		agent,
 		cwd: dir,
 		answerOnly: true,
 		env: {},
@@ -630,9 +684,9 @@ async function oneShotOn({ task = "text", prompt = "", system = "", json = false
 	const started = Date.now();
 	try {
 		const info = await session.start();
-		const want = String(model || "haiku").toLowerCase();
+		const want = String(model || (agent === "claude" ? "haiku" : "")).toLowerCase();
 		const opt = info.configOptions?.find((o) => o?.category === "model");
-		const choice = opt?.options?.find((c) => `${c.value} ${c.name ?? ""}`.toLowerCase().includes(want));
+		const choice = want ? opt?.options?.find((c) => `${c.value} ${c.name ?? ""}`.toLowerCase().includes(want)) : null;
 		if (choice && opt.currentValue !== choice.value) await session.setConfigOption(opt.id, choice.value).catch(() => {});
 		const pictures = info.promptCapabilities?.image === false ? [] : imageBlocksOf(images);
 		if (Array.isArray(images) && images.length && !pictures.length) log(`oneshot ${task}: pictures not sent (none readable, or the agent takes none)`);
@@ -649,7 +703,7 @@ async function oneShotOn({ task = "text", prompt = "", system = "", json = false
 		log(`oneshot ${task} failed: ${String(e?.message ?? e).slice(0, 300)}`);
 		const m = String(e?.message ?? e);
 		const code = e?.code === "not-installed" ? "not-installed" : e?.code === "sign-in" || /sign.?in|log.?in|authenticat|unauthori/i.test(m) ? "sign-in" : /ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|fetch failed|network|offline/i.test(m) ? "offline" : /usage limit|rate.?limit|limit (reached|exceeded)|quota|out of usage|usage credits/i.test(m) ? "limit" : "failed";
-		return { ok: false, error: code === "failed" ? words().failed : code === "not-installed" ? words().install : words().connect, code };
+		return { ok: false, error: code === "failed" ? words().failed : code === "not-installed" ? words(agent).install : words(agent).connect, code };
 	} finally {
 		session.close();
 	}
@@ -659,7 +713,30 @@ async function oneShotOn({ task = "text", prompt = "", system = "", json = false
 // answered is remembered as out for ten minutes, so the next job does not wait for it again.
 const MODEL_CHAIN = ["fable", "opus", "sonnet", "haiku"];
 const modelOut = new Map();
+/**
+ * How many times one text job may ask a model. The app asks a failed answer once more and the chain walks to the
+ * next model, and every one of those is another ask of a model that costs money: one job gets three asks and no more.
+ * The job is named by its own id (the server gives one) or, without it, by what it asks for.
+ */
+const ONESHOT_ATTEMPTS = 3;
+const oneShotAsks = new Map();
+function oneShotMayAsk(a) {
+	const key = a?.id ? `job:${String(a.id)}` : `ask:${String(a?.task ?? "text")}|${String(a?.prompt ?? "").slice(0, 400)}|${String(a?.system ?? "").slice(0, 200)}|${String(a?.model ?? "")}`;
+	const now = Date.now();
+	const old = oneShotAsks.get(key);
+	const left = old && now - old.at < 120_000 ? old.left : ONESHOT_ATTEMPTS;
+	if (left <= 0) return false;
+	oneShotAsks.set(key, { left: left - 1, at: now });
+	// the map is a help, not a ledger: the old entries are dropped
+	if (oneShotAsks.size > 200) for (const [k, v] of oneShotAsks) if (now - v.at > 120_000) oneShotAsks.delete(k);
+	return true;
+}
 async function oneShot(a = {}) {
+	const agent = layout.agent;
+	if (agent === "codex") {
+		if (!oneShotMayAsk(a)) return { ok: false, error: words(agent).failed, code: "failed" };
+		return oneShotOn({ ...a, agent, model: "" });
+	}
 	const want = String(a?.model || "haiku").toLowerCase();
 	const at = MODEL_CHAIN.indexOf(want);
 	const order = at >= 0 ? MODEL_CHAIN.slice(at) : [want, "sonnet", "haiku"];
@@ -668,6 +745,8 @@ async function oneShot(a = {}) {
 	for (let i = 0; i < order.length; i++) {
 		const m = order[i];
 		if ((modelOut.get(m) ?? 0) > Date.now() && i < order.length - 1) continue;
+		// the ceiling of the job: no model is asked when the job may not ask any more
+		if (!oneShotMayAsk(a)) return last ?? { ok: false, error: words().failed, code: "failed" };
 		const r = await oneShotOn({ ...a, model: m });
 		if (r.ok) {
 			for (const f of failed) modelOut.set(f, Date.now() + 10 * 60_000);
@@ -686,8 +765,8 @@ async function oneShotStatus() {
 	} catch {
 		return { ready: false, state: "checking", line: words().notReady };
 	}
-	const [a] = await roster(false);
-	return { ready: a.status === "ready", state: a.status, line: a.status === "ready" ? "" : a.status === "missing" ? words().install : words().connect };
+	const a = await sidebarAgent(layout.agent);
+	return { ready: a.status === "ready", state: a.status, line: a.status === "ready" ? "" : a.status === "missing" ? words(a.id).install : words(a.id).connect };
 }
 /** An agent's failure as the person reads it: one plain line in the UI's language (the raw one goes to the log). */
 function plainError(e) {
@@ -702,8 +781,11 @@ function plainError(e) {
 	return ru ? "Claude сейчас не ответил. Отправьте сообщение ещё раз." : "Claude didn't answer this time. Send the message again.";
 }
 
-function words() {
+function words(agent = "claude") {
 	const ru = language() === "ru";
+	if (agent === "codex") return ru
+		? { install: "Установите ChatGPT для Mac и войдите в аккаунт, чтобы запустить Codex.", connect: "Войдите в ChatGPT для Codex в настройках Газиява.", failed: "Codex сейчас не ответил." }
+		: { install: "Install ChatGPT for Mac and sign in to use Codex.", connect: "Connect the ChatGPT account for Codex in Gaziyav settings.", failed: "Codex didn't answer." };
 	return ru
 		? { install: "Установите приложение Claude (claude.com/download) и войдите в нём — тогда Gaziyav AI заработает.", connect: "Подключите Claude: откройте чат справа и нажмите «Подключить».", failed: "Gaziyav AI сейчас не ответил.", empty: "Нечего отправить.", notReady: "Gaziyav AI ещё запускается." }
 		: { install: "Install the Claude app (claude.com/download) and sign in there — then Gaziyav AI works.", connect: "Connect Claude: open the chat on the right and press Connect.", failed: "Gaziyav AI didn't answer.", empty: "Nothing to send.", notReady: "Gaziyav AI is still starting." };

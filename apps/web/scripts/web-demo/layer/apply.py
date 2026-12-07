@@ -110,19 +110,8 @@ edit(
 #     of the switch — on a computer DeviceSwitch returns them as they are
 edit(
     "src/app/editor/[project_id]/page.tsx",
-    r"""(\t+)<PanelErrorBoundary name="Header" className=\{COMPACT_ERROR\}>\n\t+<EditorHeader />\n\t+</PanelErrorBoundary>\n\t+<div className="min-h-0 min-w-0 flex-1">\n\t+<EditorLayout />\n\t+</div>""",
-    r"""\1<DeviceSwitch
-\1	desktop={
-\1		<>
-\1			<PanelErrorBoundary name="Header" className={COMPACT_ERROR}>
-\1				<EditorHeader />
-\1			</PanelErrorBoundary>
-\1			<div className="min-h-0 min-w-0 flex-1">
-\1				<EditorLayout />
-\1			</div>
-\1		</>
-\1	}
-\1/>""",
+    r'(\t+)(<PanelErrorBoundary name="Header" className=\{COMPACT_ERROR\}>.*?<main data-editor-root="".*?<EditorLayout />\n\t+</main>)',
+    lambda match: f"{match[1]}<DeviceSwitch desktop={{<>\n{match[1]}{match[2]}\n{match[1]}</>}} />",
     "<DeviceSwitch",
     regex=True,
 )
@@ -145,11 +134,10 @@ edit(
 )
 edit(
     H,
-    r"(\t+)<JobsChip />\n\t+<ToolSearchButton />\n\t+<AgentPill />\n\t+<AssembleMount />\n(.*?)<span className=\"flex items-center gap-px\">\n\t+<ExportButton />\n\t+<ShareButton />\n\t+</span>",
+    r"(\t+)<JobsChip />\n\t+<ToolSearchButton />\n\t+<AgentPill />\n(.*?)<span className=\"flex items-center gap-1\">\n\t+<ExportButton />\n\t+<ShareButton />\n\t+</span>",
     r"""\1{!DEMO && <JobsChip />}
 \1{!DEMO && <ToolSearchButton />}
 \1{!DEMO && <AgentPill />}
-\1{!DEMO && <AssembleMount />}
 \2{DEMO ? (
 \1	<DemoExportButton />
 \1) : (
@@ -171,7 +159,6 @@ edit(
 )
 edit(H, r"(\t+)(<DropdownMenuItem onClick=\{\(\) => setVersionsOpen\(true\)\}.*?</DropdownMenuItem>)", r"\1{!DEMO && (\2)}", "{!DEMO && (<DropdownMenuItem onClick={() => setVersionsOpen", regex=True)
 edit(H, r"(\t+)(<DropdownMenuItem\n\t+onClick=\{\(\) => void collect\(\)\}.*?</DropdownMenuItem>)", r"\1{!DEMO && (\2)}", "{!DEMO && (<DropdownMenuItem\n", regex=True)
-edit(H, r"(\t+)(<DropdownMenuItem onClick=\{\(\) => invokeAction\(\"open-assemble\"\)\}.*?</DropdownMenuItem>)", r"\1{!DEMO && (\2)}", '{!DEMO && (<DropdownMenuItem onClick={() => invokeAction("open-assemble")', regex=True)
 edit(
     H,
     r"(\t+)<DropdownMenuSeparator />\n(\t+)(<DropdownMenuItem\n\t+variant=\"destructive\".*?</DropdownMenuItem>)",

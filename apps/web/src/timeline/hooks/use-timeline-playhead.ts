@@ -41,6 +41,7 @@ export function useTimelinePlayhead({
 	const config: PlayheadConfig = {
 		zoomLevel,
 		duration: editor.timeline.getTotalDuration(),
+		getCurrentTime: () => editor.playback.getCurrentTime(),
 		getActiveProjectFps: () => editor.project.getActive()?.settings.fps ?? null,
 		// Read live: the toggle can flip (S) while the playhead is being dragged.
 		isSnappingEnabled: () => useTimelineStore.getState().snappingEnabled,

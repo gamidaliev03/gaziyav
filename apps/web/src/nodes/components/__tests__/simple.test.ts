@@ -2,7 +2,7 @@
 // the board's one «Run», what a card needs — the pure rules under the window.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { type Board, emptyBoard, freshness, makeEdge, makeNode, nodeSig, planBoard } from "../../model";
-import { buildPickChain, buildRecipe, pickChains, RECIPES } from "../../recipes";
+import { buildPickChain, buildRecipe, pickChains, RECIPES, runnableChains } from "../../recipes";
 import { buildSaved, chainOf, type SavedChain } from "../my-chains";
 import { shownBoard, useNodesStore } from "../../store";
 import { boxesOf, guessSize, needOf, nextSteps, sayNeed, sayWhy, tidyLayout, wireVerdict } from "../flow";
@@ -251,8 +251,8 @@ describe("ready chains", () => {
 describe("«В канве»: the chain for what is chosen", () => {
 	const pic = (id: string) => ({ mediaId: id, type: "image" as const });
 	const clip = { mediaId: "c", type: "video" as const, clip: { elementId: "e", trackId: "t", trim: { from: 1, length: 3 } } };
-	test("one picture → a video from it; two → first and last frame; several → references; a clip → four chains", () => {
-		expect(pickChains([pic("a")])).toEqual(["animate"]);
+	test("one picture → animation or lipsync; two → first and last frame; several → references; a clip → four chains", () => {
+		expect(pickChains([pic("a")])).toEqual(["animate", "clip-lipsync"]);
 		expect(pickChains([pic("a"), pic("b")])).toEqual(["frames", "refs"]);
 		expect(pickChains([pic("a"), pic("b"), pic("c")])).toEqual(["refs"]);
 		expect(pickChains([clip])).toEqual(["extend", "clip-lipsync", "motion", "restyle"]);
@@ -266,6 +266,24 @@ describe("«В канве»: the chain for what is chosen", () => {
 		const b: Board = { ...emptyBoard(), nodes: refs.nodes, edges: refs.edges };
 		expect(overlapping(b)).toEqual([]);
 	});
+	test("a photo and the timeline prompt open a ready Voice and Lipsync graph", () => {
+		const graph = buildPickChain("clip-lipsync", [pic("a")], { x: 0, y: 0 }, () => false, "Hello from the photo");
+		const voice = graph.nodes.find((node) => node.id === graph.first);
+		const photo = graph.nodes.find((node) => node.kind === "picture");
+		expect(voice).toMatchObject({ kind: "voice", params: { text: "Hello from the photo" } });
+		expect(photo?.source).toEqual({ from: "media", id: "a" });
+		expect(graph.edges.find((edge) => edge.to.port === "face")?.from.node).toBe(photo?.id);
+		expect(graph.edges.find((edge) => edge.to.port === "sound")?.from.node).toBe(voice?.id);
+	});
+	test("a selected recording goes straight into Lipsync without an unnecessary Voice job", () => {
+		const items = [pic("a"), { mediaId: "recording", type: "audio" as const }];
+		expect(pickChains(items)).toEqual(["clip-lipsync"]);
+		const graph = buildPickChain("clip-lipsync", items, { x: 0, y: 0 }, () => false);
+		expect(graph.nodes.map((node) => node.kind)).toEqual(["picture", "audio", "lipsync"]);
+		const audio = graph.nodes.find((node) => node.kind === "audio");
+		expect(audio?.source).toEqual({ from: "media", id: "recording" });
+		expect(graph.edges.find((edge) => edge.to.port === "sound")).toMatchObject({ from: { node: audio?.id }, to: { node: graph.first } });
+	});
 	test("a timeline clip keeps its piece; each clip chain is wired with the field to fill first", () => {
 		const ext = buildPickChain("extend", [clip], { x: 0, y: 0 }, () => false);
 		const held = ext.nodes.find((n) => n.kind === "video" && n.mode === "timeline");
@@ -276,9 +294,19 @@ describe("«В канве»: the chain for what is chosen", () => {
 		expect(talk.edges.map((e) => e.to.port).sort()).toEqual(["face", "sound"]);
 		const motion = buildPickChain("motion", [clip], { x: 0, y: 0 }, () => false);
 		expect(motion.nodes.find((n) => n.id === motion.first)).toMatchObject({ kind: "picture", mode: "file" });
-		expect(motion.edges.map((e) => e.to.port).sort()).toEqual(["clip", "start"]);
+		expect(motion.nodes.find((n) => n.kind === "video" && n.mode === "generate")?.params.mode).toBe("reference");
+		expect(motion.edges.map((e) => e.to.port).sort()).toEqual(["clip", "refs"]);
 		const restyle = buildPickChain("restyle", [clip], { x: 0, y: 0 }, () => false);
 		expect(restyle.nodes.find((n) => n.id === restyle.first)?.kind).toBe("text");
+		expect(restyle.nodes.find((n) => n.kind === "video" && n.mode === "generate")?.params.mode).toBe("reference");
+	});
+	test("motion and restyle recipes are offered only when their Reference worker is available", () => {
+		const have = (mode: string) => ["image", "frames", "reference", "extend"].includes(mode);
+		expect(runnableChains(pickChains([clip]), have)).toEqual(["extend", "clip-lipsync", "motion", "restyle"]);
+		expect(runnableChains(pickChains([clip]), (mode) => mode === "extend")).toEqual(["extend", "clip-lipsync"]);
+		expect(runnableChains(pickChains([clip]), () => true)).toEqual(["extend", "clip-lipsync", "motion", "restyle"]);
+		expect(runnableChains(pickChains([pic("a")]), () => false)).toEqual(["clip-lipsync"]);
+		expect(runnableChains(pickChains([pic("a"), pic("b")]), (mode) => mode === "frames")).toEqual(["frames"]);
 	});
 });
 

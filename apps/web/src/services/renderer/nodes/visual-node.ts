@@ -47,6 +47,8 @@ export interface ResolvedVisualSourceNodeState extends ResolvedVisualNodeState {
 	source: CanvasImageSource;
 	/** Changes when a reused source canvas holds a different frame (video). */
 	sourceKey?: number | string;
+	/** Media-clock seconds; trims and speed changes have already been applied. */
+	sourceSeconds?: number;
 	sourceWidth: number;
 	sourceHeight: number;
 }

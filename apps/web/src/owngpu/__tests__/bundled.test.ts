@@ -1,10 +1,13 @@
 // The bundled copy of the worker's catalog (models.bundled.json, §10: written by gaziyav-gpu-worker/pack.mjs from
 // manifests/models.json, every row): the window rows are runnable and drawn, the voice and lipsync tables come from the
 // same rows, and nothing is listed that the worker does not serve.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import rows from "../models.bundled.json";
 import { OWN_TABLE_SECONDS, ownRowsFrom, setOwnRowsForTest } from "../catalog";
 import { WS_GEN_TYPES } from "../../wavespeed/schema";
+import { FIXTURE } from "./fixture";
+
+afterAll(() => setOwnRowsForTest(FIXTURE));
 
 const list = rows as Array<{ model_id: string; type: string }>;
 

@@ -9,13 +9,15 @@ import { clipById, replaceClip } from "@/studio/client/editor-bridge";
 import { renderAudioUnder } from "@/studio/client/voice-timeline";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { DEFAULTS } from "@/timeline/defaults";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { buildElementFromMedia, buildTextElement } from "@/timeline/element-utils";
 import { transcribeWords } from "@/transcribe/client";
 import { transcribeTimeline } from "@/transcribe/timeline";
 import { mediaTime, mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { type BoardNode, immediateOutput, type NodeKind, type NodeOutput, OUT_TYPE, type SourceRef } from "../model";
+import { clipSource } from "../components/clip-source";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, assetOf, editor, outputOf, str, toMedia } from "./common";
+import { aborted, assetOfOpen, editor, outputOf, str, toMedia } from "./common";
 
 const FREE: PriceQuote = { usd: 0, steps: 0 };
 
@@ -121,19 +123,26 @@ function addTitle(words: string): boolean {
 	return true;
 }
 
-/** The timeline video clip a lipsync or a dub was made of (its face / video came from that clip), if it is still there. */
-export function sourceClipOf(elementId: string | undefined): boolean {
-	return !!clipById(editor(), elementId);
+/** The source clip must still be in place and show the same piece of the same file. */
+export function sourceClipOf(source: Extract<SourceRef, { from: "clip" }> | undefined) {
+	if (!source) return null;
+	const ed = editor();
+	const clip = clipById(ed, source.elementId);
+	if (!clip || clip.trackId !== source.trackId || isTrackLocked(ed.timeline.getTrackById({ trackId: clip.trackId }))) return null;
+	const current = clipSource(clip.element, clip.trackId, "video");
+	if (!current || current.mediaId !== source.mediaId) return null;
+	if (source.trim && (!current.trim || Math.abs(source.trim.from - current.trim.from) > 0.001 || Math.abs(source.trim.length - current.trim.length) > 0.001)) return null;
+	return clip;
 }
 
 /**
  * «Replace the clip»: the result takes the place of the timeline clip it was made of (the lipsync panel's own replace:
  * same place, same track, captions and followers kept, the rest moves along). One undo step; only on the button.
  */
-export function replaceSourceClip(output: NodeOutput | undefined, elementId: string | undefined): boolean {
+export function replaceSourceClip(output: NodeOutput | undefined, source: Extract<SourceRef, { from: "clip" }> | undefined): boolean {
 	const ed = editor();
 	const asset = output?.mediaId ? ed.media.getAssets().find((a) => a.id === output.mediaId) : undefined;
-	const clip = clipById(ed, elementId);
+	const clip = sourceClipOf(source);
 	if (!asset || asset.type !== "video" || !clip) return false;
 	replaceClip(ed, clip, asset);
 	return true;
@@ -209,7 +218,7 @@ function spanVideo(src: Extract<SourceRef, { from: "span" }>): NodeOutput {
 			const at = el.startTime / TICKS_PER_SECOND;
 			const until = at + el.duration / TICKS_PER_SECOND;
 			if (at > start + 1e-3 || until < end - 1e-3) continue;
-			const asset = assetOf(el.mediaId);
+			const asset = assetOfOpen(el.mediaId);
 			const rate = el.retime?.rate && el.retime.rate > 0 ? el.retime.rate : 1;
 			const length = Math.max(0.1, end - start) * rate;
 			const from = (el.trimStart ?? 0) / TICKS_PER_SECOND + (start - at) * rate;
@@ -233,7 +242,7 @@ export function timelineRunner(kind: "audio" | "picture" | "video"): NodeRunner 
 			}
 			const out = immediate(node);
 			if (!out) throw new Error("Pick a source first");
-			assetOf(out.mediaId);
+			assetOfOpen(out.mediaId);
 			return out;
 		},
 	};

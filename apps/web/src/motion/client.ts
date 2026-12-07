@@ -183,6 +183,8 @@ export async function trackClip({
 	add = true,
 	replace,
 	direction = "both",
+	jobKey,
+	title,
 }: {
 	elementId: string;
 	kind: TrackerKind;
@@ -196,8 +198,12 @@ export async function trackClip({
 	replace?: string;
 	/** Re-track only after (forward) or before (backward) the playhead; the other side keeps its samples. */
 	direction?: "both" | "forward" | "backward";
+	jobKey?: string;
+	title?: string;
 }): Promise<Tracker | null> {
 	const { clip, asset } = clipAndAsset(elementId);
+	const projectId = activeProjectId();
+	const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
 	const [s0, s1] = clipSourceRange(clip);
 	const clipStart = Math.max(0, s0 - 0.25);
 	const clipEnd = Math.min(asset.duration ?? s1 + 0.25, s1 + 0.25);
@@ -206,16 +212,16 @@ export async function trackClip({
 	const end = direction === "backward" ? at : clipEnd;
 	let created: Tracker | null = null;
 	await runJob<TrackResult>({
-		key: `track:${elementId}`,
+		key: jobKey ?? `track:${elementId}`,
 		kind: "track",
 		elementId,
-		title: `Track ${KIND_TITLE[kind].toLowerCase()}`,
+		title: title ?? `Track ${KIND_TITLE[kind].toLowerCase()}`,
 		asset,
 		quiet,
 		start: (fileId) => post<JobState>("jobs/track", { fileId, kind, start, end, at, rect, point }),
 		onResult: (r) => {
 			const current = locate(editor(), elementId)?.element as VideoElement | undefined;
-			if (!current || current.mediaId !== asset.id) throw new Error("The clip changed while tracking — track it again");
+			if (activeProjectId() !== projectId || editor().scenes.getActiveSceneOrNull()?.id !== sceneId || !current || current.type !== "video" || current.mediaId !== asset.id || current.trimStart !== clip.trimStart || current.duration !== clip.duration || current.retime !== clip.retime) throw new Error("The clip changed while tracking — track it again");
 			const old = replace ? current.trackers?.find((t) => t.id === replace) : undefined;
 			if (old) {
 				// Only the re-tracked side changes: the samples on the other side of the playhead are kept.

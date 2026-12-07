@@ -48,10 +48,15 @@ function openJobs(dir, { pid = process.pid, now = () => Date.now() } = {}) {
 		},
 		end(id) {
 			if (!ID.test(String(id ?? ""))) return false;
+			const target = file(String(id));
 			try {
-				fs.rmSync(file(String(id)), { force: true });
-			} catch {}
-			return true;
+				fs.rmSync(target, { force: true });
+			} catch {
+				// the record could not be removed (a folder that is not writable): it stays on the disk
+				return false;
+			}
+			// the record must really be gone: a file that stayed would come back as the job of an earlier run
+			return !fs.existsSync(target);
 		},
 		/** Every job on disk, each marked `earlier` when an earlier run of the app wrote it. */
 		list() {

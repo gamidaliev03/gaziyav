@@ -3,6 +3,7 @@ import { EditorCore } from "@/core";
 import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
 import type { SceneTracks, VisualElement } from "@/timeline";
 import { buildDefaultEffectInstance } from "@/effects";
+import { isColorEffect, withColorEffect } from "@/effects/effect-order";
 import type { ParamValues } from "@/params";
 
 function addEffectToElement({
@@ -13,15 +14,24 @@ function addEffectToElement({
 	element: VisualElement;
 	effectType: string;
 	params?: ParamValues;
-}): VisualElement {
+}): { element: VisualElement; effectId: string } {
 	const currentEffects = element.effects ?? [];
-	// A filter dropped on a clip that is already graded changes that grade's look: no second grade stacked on top.
-	const existing = params ? currentEffects.find((effect) => effect.type === effectType) : undefined;
+	// A filter dropped on a clip that is already graded changes that grade's look: no second grade stacked on top. Only
+	// the colour correction merges: every other effect is its own link, so a second one of the same kind is a second
+	// link and never a silent change of the first one (the set's Light Leak on a clip that has its own).
+	const existing = params && isColorEffect({ type: effectType }) ? currentEffects.find((effect) => effect.type === effectType) : undefined;
 	if (existing) {
-		return { ...element, effects: currentEffects.map((effect) => (effect === existing ? { ...effect, params: { ...effect.params, ...params } } : effect)) };
+		const merged = { ...existing, params: { ...existing.params, ...params } };
+		return {
+			element: { ...element, effects: currentEffects.map((effect) => (effect.id === existing.id ? merged : effect)) },
+			effectId: merged.id,
+		};
 	}
 	const instance = buildDefaultEffectInstance({ effectType });
-	return { ...element, effects: [...currentEffects, params ? { ...instance, params: { ...instance.params, ...params } } : instance] };
+	const added = params ? { ...instance, params: { ...instance.params, ...params } } : instance;
+	// the colour correction goes before the grade nodes (the colourist's window shows it as their first row)
+	const effects = isColorEffect(added) ? withColorEffect(currentEffects, added) : [...currentEffects, added];
+	return { element: { ...element, effects }, effectId: added.id };
 }
 
 export class AddClipEffectCommand extends Command {
@@ -65,10 +75,9 @@ export class AddClipEffectCommand extends Command {
 				effectType: this.effectType,
 				params: this.params,
 			});
-				const effects = updated.effects ?? [];
-				this.effectId = (this.params ? effects.find((effect) => effect.type === this.effectType)?.id : undefined) ?? effects[effects.length - 1]?.id ?? null;
-				return updated;
-			},
+			this.effectId = updated.effectId;
+			return updated.element;
+		},
 		});
 
 		editor.timeline.updateTracks(updatedTracks);

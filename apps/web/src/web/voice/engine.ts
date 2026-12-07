@@ -1,11 +1,8 @@
-// AI → Voice (text to speech) and «＋ Your voice» in the browser edition, on the visitor's own fal.ai key: what the
-// Mac app's server does for jobs/generate-voice (studio/server/generate.ts) and jobs/voice-clone (studio/server/
-// my-voices.ts) — the same stages, the same fal models and requests (fal/speech.ts, fal/wire.ts), the same prices
-// (fal/models.ts) — run on the lipsync engine's jobs (one job list; every paid request parked before the page waits).
-// The one thing the browser leaves to the app: the trending looks' sound treatment (ffmpeg filter chains).
+// AI → Voice and «＋ Your voice» through Gaziyav Modal. Qwen consumes an uploaded sample in its TTS request (there is
+// no standalone embedding job); the existing JobState/result shapes, local voice store and paid-request recovery stay
+// intact. Trending-look ffmpeg treatment remains outside hosted web edition.
 import { chosenModel, cloneTts, type FalModel, type FalTask, isQwenVoice, price } from "@/fal/models";
 import { falReadyVoice, falSpeechRequest } from "@/fal/speech";
-import { minimaxCloneInput, qwenCloneInput } from "@/fal/wire";
 import type { JobState } from "@/studio/server/jobs";
 import { speechText } from "@/studio/server/speech-text";
 import { trendVoice } from "@/trending/voices";
@@ -14,12 +11,11 @@ import type { Media } from "../lipsync/media";
 import type { Park, ParkedJob } from "../lipsync/park";
 import type { Provider } from "../lipsync/provider";
 import { WebLipError } from "../lipsync/sentences";
-import { keepClone, knownClone, touchClone } from "./clones";
+import { keepClone, knownClone } from "./clones";
 import { MAX_SAMPLE, MIN_SAMPLE, publicVoice, type VoiceStore } from "./store";
-import { loopWav, wavSeconds } from "./wav";
 
-/** The page's one key is fal's: the picks of other APIs give way to fal's defaults (fal/models.ts chosenModel). */
-const KEYS = { fal: true, kie: false, argo: false } as const;
+/** All browser speech and sample cloning runs on the server-managed Modal connection. */
+const KEYS = { modal: true, fal: false, wavespeed: false, kie: false, argo: false } as const;
 
 /** Hears what a sample says (the browser edition's captions model, in the page: transcribe/in-page.ts). */
 export type Hear = (sample: Blob, signal: AbortSignal, onProgress: (stage: string, progress?: number) => void) => Promise<{ words: Array<{ text: string; start: number; end: number }> }>;
@@ -55,49 +51,31 @@ export function createVoice(d: VoiceDeps) {
 			let voiceId = s.ready ?? "";
 			let reference: string | undefined;
 			let mine: Awaited<ReturnType<VoiceStore["sample"]>> = null;
-			const family = isQwenVoice(model.id) ? ("qwen" as const) : ("minimax" as const);
 			if (s.mine) {
 				mine = await d.voices.sample(s.mine);
 				if (!mine) throw new WebLipError("web.voice_gone");
 				reference = mine.voice.text || undefined;
-				const known = await knownClone(d.park, family, mine.voice.hash, now());
+				const known = await knownClone(d.park, "qwen", mine.voice.hash, now());
 				if (known) voiceId = known;
 				else {
-					const clone = chosenModel("clone", d.choices(), KEYS);
+					// Qwen on Modal consumes the sample in the speech request; no separate clone response exists.
 					t.patchStage(rec, "voice", { detail: "taking the voice from the sample" });
-					if (family === "qwen") {
-						const answer = await t.follow<{ speaker_embedding?: { url?: string } }>(
-							rec,
-							"voice",
-							signal,
-							async () => d.provider.submit(clone.id, qwenCloneInput(await d.provider.upload(mine?.blob as Blob, `gz_voice_${uid().slice(0, 8)}.wav`, signal), reference), signal),
-							10,
-							"clone",
-						);
-						voiceId = answer.speaker_embedding?.url ?? "";
-						if (voiceId) rec.state.cost += price(clone, (await wavSeconds(mine.blob)) || mine.voice.seconds);
-					} else {
-						// MiniMax takes at least 10 s: a shorter sample is played over again (fal/voice.ts longEnough)
-						const answer = await t.follow<{ custom_voice_id?: string }>(
-							rec,
-							"voice",
-							signal,
-							async () => d.provider.submit(clone.id, minimaxCloneInput(await d.provider.upload(await loopWav(mine?.blob as Blob), `gz_voice_${uid().slice(0, 8)}.wav`, signal)), signal),
-							25,
-							"clone",
-						);
-						voiceId = answer.custom_voice_id ?? "";
-						if (voiceId) rec.state.cost += price(clone);
-					}
-					if (!voiceId) throw new WebLipError("web.failed", "The AI service didn't return the cloned voice");
-					await keepClone(d.park, family, mine.voice.hash, voiceId, now());
+					voiceId = await d.provider.upload(mine.blob, `gz_voice_${uid().slice(0, 8)}.wav`, signal);
+					rec.state.cost += price(chosenModel("clone", d.choices(), KEYS), mine.voice.seconds);
+					await keepClone(d.park, "qwen", mine.voice.hash, voiceId, now());
 				}
 			}
 			t.patchStage(rec, "voice", { detail: "voicing on the AI service" });
 			const req = falSpeechRequest(model, { text: s.say, voiceId, cloned: !!s.mine, referenceText: reference, language: s.lang, style: s.style });
-			const answer = await t.follow<{ audio?: { url?: string } }>(rec, "voice", signal, () => d.provider.submit(req.endpoint, req.input, signal), req.expectSeconds, "speech");
-			if (mine && family === "minimax") await touchClone(d.park, family, mine.voice.hash, now());
-			const raw = await d.provider.download(answer.audio?.url, signal);
+			const answer = await t.follow<{ audio?: { url?: string } }>(
+				rec,
+				"voice",
+				signal,
+				(resumeKey) => d.provider.submit(req.endpoint, req.input, signal, { resumeKey, output: "audio" }),
+				req.expectSeconds,
+				"speech",
+			);
+			const raw = await d.provider.download(answer.audio?.url, signal, "audio");
 			const ext = extOf(String(answer.audio?.url ?? ""), raw.type);
 			const blob = new Blob([raw], { type: typeOf(ext) });
 			const named = mine?.voice.name;

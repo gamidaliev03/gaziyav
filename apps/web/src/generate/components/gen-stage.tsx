@@ -1,11 +1,11 @@
 "use client";
 
-// The large preview of the chosen take, in a tool's own window at its widest (WISHES 137: «окошко — это более детальная
-// работа с плагином»): form | the chosen take, big, played in place | the takes. Each ToolLayout keeps its own scope:
-// its result cards register here, a press on a card chooses it (the newest is shown until one is chosen).
-import { PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
+// The large chosen-take preview. Result cards register here through their own ToolLayout scope; selection, comparison,
+// playback and the primary result actions therefore survive resizing without duplicating a job or its Media asset.
+import { Add01Icon, Download04Icon, FolderOpenIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 import { WaveStrip } from "@/sounds/components/wave-strip";
@@ -19,6 +19,10 @@ export interface StageItem {
 	peaks?: string | null;
 	/** Into Media (once): what a hand-over passes on. */
 	take?: () => Promise<import("@/media/types").MediaAsset>;
+	onAdd?: () => void;
+	addLabel?: string;
+	onReveal?: () => void;
+	download?: { url: string; name: string };
 }
 
 interface Scope {
@@ -31,13 +35,13 @@ interface Scope {
 	choose: (id: string) => void;
 	/** The takes selected together (⌘-click, Shift-click, as in the Finder), in the list's order. */
 	selected: string[];
-	pick: (id: string, how: "one" | "toggle" | "range") => void;
+	pick: (args: { id: string; how: "one" | "toggle" | "range" }) => void;
 }
 
 export type GenScopeStore = UseBoundStore<StoreApi<Scope>>;
 
 /** The takes in the order their cards stand on screen ([data-gen-take]); a take with no card yet keeps its place last. */
-function inScreenOrder(items: StageItem[]): StageItem[] {
+function inScreenOrder({ items }: { items: StageItem[] }): StageItem[] {
 	if (typeof document === "undefined") return items;
 	const order = new Map<string, number>();
 	document.querySelectorAll("[data-gen-take]").forEach((el, i) => {
@@ -57,15 +61,14 @@ export const createGenScope = (): GenScopeStore =>
 		chosen: null,
 		put: (item) => {
 			const at = get().items.findIndex((x) => x.id === item.id);
-			// in the list's order on screen (a new take mounts after the others but stands first): the default big one is
-			// the first card the person sees
-			if (at < 0) set({ items: inScreenOrder([...get().items, item]) });
+			// Keep the default big take aligned with the visible, newest-first result list.
+			if (at < 0) set({ items: inScreenOrder({ items: [...get().items, item] }) });
 			else if (JSON.stringify(get().items[at]) !== JSON.stringify(item)) set({ items: get().items.map((x, i) => (i === at ? item : x)) });
 		},
 		drop: (id) => set({ items: get().items.filter((x) => x.id !== id), chosen: get().chosen === id ? null : get().chosen, selected: get().selected.filter((x) => x !== id) }),
 		choose: (id) => set({ chosen: id }),
 		selected: [],
-		pick: (id, how) => {
+		pick: ({ id, how }) => {
 			const order = get().items.map((x) => x.id);
 			const sel = get().selected;
 			if (how === "one") return set({ selected: [id], chosen: id });
@@ -78,24 +81,24 @@ export const createGenScope = (): GenScopeStore =>
 
 export const GenScope = createContext<GenScopeStore | null>(null);
 
-/** A finished take known to its tool's stage (no-op outside a ToolLayout). Returns whether it is the chosen one, and how to choose it. */
+/** A finished take known to its tool's stage (no-op outside a ToolLayout). */
 export function useStageItem(item: StageItem | null): { chosen: boolean; choose: () => void; selected: boolean; pick: (how: "one" | "toggle" | "range") => void; together: () => StageItem[] } {
 	const scope = useContext(GenScope);
-	const chosen = useScopeValue(scope, (s) => s.staged && (s.chosen ?? s.items[0]?.id) === item?.id);
-	const selected = useScopeValue(scope, (s) => !!item && s.selected.length > 1 && s.selected.includes(item.id));
+	const chosen = useScopeValue({ scope, pick: (s) => s.staged && (s.chosen ?? s.items[0]?.id) === item?.id });
+	const selected = useScopeValue({ scope, pick: (s) => !!item && s.selected.length > 1 && s.selected.includes(item.id) });
 	const key = item ? JSON.stringify(item) : "";
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the item by its content
 	useEffect(() => {
 		if (!scope || !item) return;
 		scope.getState().put(item);
 		return () => scope.getState().drop(item.id);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- registration follows the serializable item content, not callback identity.
 	}, [scope, key]);
 	return {
 		chosen: !!item && chosen,
 		choose: () => item && scope?.getState().choose(item.id),
 		selected,
-		pick: (how) => item && scope?.getState().pick(item.id, how),
-		// this take, or every take selected with it
+		pick: (how) => item && scope?.getState().pick({ id: item.id, how }),
 		together: () => {
 			if (!item) return [];
 			const s = scope?.getState();
@@ -105,8 +108,7 @@ export function useStageItem(item: StageItem | null): { chosen: boolean; choose:
 }
 
 const NONE = createGenScope();
-/** A value of the scope, or of an empty one outside a ToolLayout (a hook is called either way). */
-function useScopeValue<T>(scope: GenScopeStore | null, pick: (s: Scope) => T): T {
+function useScopeValue<T>({ scope, pick }: { scope: GenScopeStore | null; pick: (s: Scope) => T }): T {
 	return (scope ?? NONE)(pick);
 }
 
@@ -126,7 +128,7 @@ export function GenStage({ scope }: { scope: GenScopeStore }) {
 
 function ChosenStage({ scope }: { scope: GenScopeStore }) {
 	const item = scope((s) => s.items.find((x) => x.id === s.chosen) ?? s.items[0] ?? null);
-	return <OneStage item={item} />;
+	return <OneStage key={item?.url ?? "empty"} item={item} />;
 }
 
 function OneStage({ item }: { item: StageItem | null }) {
@@ -148,19 +150,20 @@ function OneStage({ item }: { item: StageItem | null }) {
 		onTimeUpdate: (e: React.SyntheticEvent<HTMLMediaElement>) => setAt(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0),
 	};
 	return (
-		<div className="flex h-full min-h-0 flex-col gap-2 p-3" data-gen-stage={item.id}>
-			<div className="bg-muted relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg">
+		<div className="flex h-full min-h-0 min-w-0 flex-col gap-2 p-3" data-gen-stage={item.id}>
+			<div className="bg-muted relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border">
 				{item.kind === "image" && (
 					// biome-ignore lint/performance/noImgElement: a local preview served by the app
-					<img src={item.url} alt="" className="size-full object-contain" draggable={false} />
+					// eslint-disable-next-line @next/next/no-img-element -- generated local media is already in its final size.
+					<img src={item.url} alt={item.name} className="size-full object-contain" draggable={false} />
 				)}
 				{item.kind === "video" && (
 					// biome-ignore lint/a11y/useMediaCaption: a generated clip
-					<video key={item.url} ref={media} src={item.url} controls playsInline className="size-full object-contain" {...events} />
+					<video key={item.url} ref={media} src={item.url} controls playsInline className="size-full object-contain" {...events}><track kind="captions" /></video>
 				)}
 				{item.kind === "audio" && (
 					<div className="flex w-full items-center gap-3 px-6">
-						<button type="button" aria-label={playing ? t("Pause") : t("Play")} onClick={toggle} className="bg-primary text-primary-foreground grid size-10 shrink-0 place-items-center rounded-full">
+						<button type="button" aria-label={playing ? t("Pause") : t("Play")} onClick={toggle} className="bg-primary text-primary-foreground focus-visible:ring-ring grid size-10 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2">
 							<HugeiconsIcon icon={playing ? PauseIcon : PlayIcon} className="size-5" />
 						</button>
 						<WaveStrip
@@ -176,16 +179,40 @@ function OneStage({ item }: { item: StageItem | null }) {
 							}}
 						/>
 						{/* biome-ignore lint/a11y/useMediaCaption: a voice or a sound */}
-						<audio key={item.url} ref={media} src={item.url} preload="metadata" {...events} />
+						<audio key={item.url} ref={media} src={item.url} preload="metadata" {...events}><track kind="captions" /></audio>
 					</div>
 				)}
 			</div>
-			<div className="flex min-w-0 flex-col gap-0.5">
+			<div className="flex min-w-0 shrink-0 flex-col gap-0.5">
 				<span className="truncate text-sm font-medium" title={item.name} data-no-translate>
 					{item.name}
 				</span>
 				{item.meta && <span className="text-muted-foreground truncate text-[11px]">{item.meta}</span>}
 			</div>
+			{(item.onAdd || item.onReveal || item.download) && (
+				<div className="flex shrink-0 flex-wrap items-center gap-2" data-gen-stage-actions>
+					{item.onAdd && (
+						<Button size="sm" className="h-8 min-w-0 gap-1.5" onClick={item.onAdd}>
+							<HugeiconsIcon icon={Add01Icon} className="size-4" />
+							<span className="truncate">{t(item.addLabel ?? "Add to timeline")}</span>
+						</Button>
+					)}
+					{item.onReveal && (
+						<Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={item.onReveal}>
+							<HugeiconsIcon icon={FolderOpenIcon} className="size-4" />
+							{t("Show in Media")}
+						</Button>
+					)}
+					{item.download && (
+						<Button size="sm" variant="ghost" className="h-8 gap-1.5" asChild>
+							<a href={item.download.url} download={item.download.name} aria-label={t("Download")} title={t("Download")}>
+								<HugeiconsIcon icon={Download04Icon} className="size-4" />
+								{t("Download")}
+							</a>
+						</Button>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }

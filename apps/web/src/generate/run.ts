@@ -1,6 +1,6 @@
 // AI → Generate: runs one generator job on the app's server (the picked voice model behind it), shows it in
 // the job center with progress and Cancel, then keeps the result under its form. A paid take goes into Media at once
-// (the list under the form lives in memory only); it reaches the timeline only by the user's own act — the card's
+// (the project keeps recent results across restarts); it reaches the timeline only by the user's own act — the card's
 // «Add to timeline», its drag or double-click, or the toast's button. Nothing is ever placed by this runner.
 import { toast } from "sonner";
 import { useCallback, useRef } from "react";
@@ -9,9 +9,11 @@ import { persist } from "zustand/middleware";
 import { takeOnce } from "@/media/source-result";
 import type { MediaAsset } from "@/media/types";
 import { EditorCore } from "@/core";
+import { falChoice } from "@/fal/client";
 import { jobCenter } from "@/jobs/store";
 import { followJob, studioApi } from "@/studio/client/api";
 import { importToMedia } from "@/studio/client/editor-bridge";
+import { generateUUID } from "@/utils/id";
 import type { JobState } from "@/studio/server/jobs";
 
 export type GeneratorKind = "voice";
@@ -38,11 +40,33 @@ export interface GenResult {
 	meta?: string[];
 	/** What was asked: «Another take» asks it again. */
 	body?: Record<string, unknown>;
+	/** Keep the reuse record even when the result card is hidden. */
+	hidden?: boolean;
 }
 
-export const useGenerateStore = create<GenerateState>(() => ({ running: {}, results: [] }));
+export const useGenerateStore = create<GenerateState>()(
+	persist((): GenerateState => ({ running: {}, results: [] }), {
+		name: "gaziyav.voice-results",
+		partialize: (state) => ({ results: state.results }),
+	}),
+);
 
-export const resultUrl = (r: GenResult) => `/api/studio/file/${r.id}`;
+const assetIdOf = (r: GenResult) => `voice-result-${r.id}`;
+
+export function resultUrl(r: GenResult) {
+	const editor = EditorCore.getInstance();
+	const local = editor.media.getAssets().find((asset) => asset.id === assetIdOf(r));
+	return local?.url || `/api/studio/file/${r.id}`;
+}
+
+function voiceRecipe(body: Record<string, unknown>) {
+	return JSON.stringify([body.model, body.speaker ?? "", body.trend ?? "", body.lang || "auto", String(body.style ?? "").trim(), String(body.text ?? "").replace(/\s+/g, " ").trim()]);
+}
+
+export function findVoiceResult(results: GenResult[], projectId: string, body: Record<string, unknown>) {
+	const recipe = voiceRecipe(body);
+	return results.findLast((entry) => entry.kind === "voice" && entry.projectId === projectId && entry.body && voiceRecipe(entry.body) === recipe);
+}
 
 const useDrafts = create<{ values: Record<string, unknown> }>()(
 	persist(() => ({ values: {} as Record<string, unknown> }), { name: "gaziyav.tool-drafts", partialize: (s) => ({ values: s.values }) }),
@@ -93,17 +117,21 @@ export function useDraft<T>(name: string, initial: T): [T, (value: T | ((current
 
 /** A result into the open project's Media (once). */
 export function takeResult(r: GenResult): Promise<MediaAsset> {
-	return takeOnce(`gen:${r.id}`, async () => {
-		const editor = EditorCore.getInstance();
-		const projectId = editor.project.getActiveOrNull()?.metadata.id;
-		if (!projectId) throw new Error("Open a project first.");
+	const editor = EditorCore.getInstance();
+	const active = editor.project.getActiveOrNull()?.metadata.id;
+	const projectId = r.projectId || active;
+	if (!projectId) return Promise.reject(new Error("Open a project first."));
+	return takeOnce(`gen:${projectId}:${r.id}`, async () => {
+		const id = assetIdOf(r);
+		const existing = projectId === editor.project.getActiveOrNull()?.metadata.id && editor.media.getAssets().find((asset) => asset.id === id);
+		if (existing) return existing;
 		const file = await studioApi.fetchFile(r.id, r.name, mimeOf(r.name));
-		return importToMedia(editor, file, projectId, "result");
+		return importToMedia(editor, file, projectId, "result", id);
 	});
 }
 
 export function discardResult(id: string) {
-	useGenerateStore.setState((s) => ({ results: s.results.filter((r) => r.id !== id) }));
+	useGenerateStore.setState((s) => ({ results: s.results.map((result) => result.id === id ? { ...result, hidden: true } : result) }));
 }
 
 function setRunning(kind: GeneratorKind, value: GenerateState["running"][GeneratorKind] | null) {
@@ -137,6 +165,8 @@ export async function generate(
 	options?: {
 		queue?: boolean;
 		toMedia?: (asset: MediaAsset) => void;
+		/** An explicit new take bypasses reuse. */
+		again?: boolean;
 		/** Why it wasn't made, for a caller that shows its own words (Claude's tools: «The voice wasn't made: …»). */
 		onFail?: (reason: string) => void;
 		/** What made it, kept on the result's card (model, voice, price). */
@@ -152,15 +182,31 @@ export async function generate(
 		turns[kind] = mine.catch(() => {});
 		return mine;
 	}
-	if (useGenerateStore.getState().running[kind]) {
-		options?.onFail?.(`${TITLE[kind]} is already being made: wait for it to finish, then send this again`);
+	/** Why it wasn't made: the caller that shows its own words (onFail) and the screen (a toast). Never lost. */
+	const fail = (reason: string): false => {
+		toast.error(reason);
+		options?.onFail?.(reason);
 		return false;
+	};
+	if (useGenerateStore.getState().running[kind]) {
+		return fail(`${TITLE[kind]} is already being made: wait for it to finish, then send this again`);
 	}
 	const editor = EditorCore.getInstance();
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	if (!projectId) {
-		options?.onFail?.("no project is open");
-		return false;
+		return fail("no project is open");
+	}
+	body = { ...body, model: body.model || falChoice("tts").id };
+	const original = !options?.again && findVoiceResult(useGenerateStore.getState().results, projectId, body);
+	if (original) {
+		try {
+			const asset = await takeResult(original);
+			useGenerateStore.setState((state) => ({ results: state.results.map((result) => result.id === original.id ? { ...result, hidden: false } : result) }));
+			if (editor.project.getActiveOrNull()?.metadata.id === projectId) options?.toMedia?.(asset);
+			return true;
+		} catch (error) {
+			return fail((error as Error).message);
+		}
 	}
 	// First use: the model downloads right here, inside this progress, before anything else; the panel's Cancel (and
 	// the job list's) stops that download, later the job.
@@ -170,7 +216,7 @@ export async function generate(
 	const center = jobCenter.start({ kind: kind === "voice" ? "voice" : "other", title: TITLE[kind], stage: "Preparing", cancel: stopDownload });
 	try {
 		const floor = 0;
-		const start = await post(`jobs/generate-${kind}`, body);
+		const start = await post(`jobs/generate-${kind}`, options?.again ? { ...body, takeId: generateUUID() } : body);
 		const stopJob = () => void studioApi.cancel(start.id);
 		setRunning(kind, { jobId: start.id, stage: "Starting", progress: floor, cancel: stopJob });
 		jobCenter.update(center, { cancel: stopJob });
@@ -194,13 +240,19 @@ export async function generate(
 		}
 		if (done.status !== "done") throw new Error(done.error || "The generator stopped");
 		const out = done.result as { fileId: string; name: string };
-		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId: editor.project.getActiveOrNull()?.metadata.id, meta: options?.meta, body };
+		// the take belongs to the project it was made in (not to the one open when it finished)
+		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId, meta: options?.meta, body };
 		useGenerateStore.setState((s) => ({ results: [result, ...s.results].slice(0, 30) }));
 		jobCenter.finish(center, "Ready");
-		if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
-			const asset = await takeResult(result).catch(() => null);
-			if (asset) options?.toMedia?.(asset);
+		let asset: MediaAsset;
+		try {
+			asset = await takeResult(result);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			jobCenter.fail(center, message);
+			return fail(message);
 		}
+		if (editor.project.getActiveOrNull()?.metadata.id === projectId) options?.toMedia?.(asset);
 		return true;
 	} catch (error) {
 		const e = error as Error;
@@ -210,9 +262,7 @@ export async function generate(
 			return false;
 		}
 		jobCenter.fail(center, e.message);
-		toast.error(e.message);
-		options?.onFail?.(e.message);
-		return false;
+		return fail(e.message);
 	} finally {
 		setRunning(kind, null);
 	}

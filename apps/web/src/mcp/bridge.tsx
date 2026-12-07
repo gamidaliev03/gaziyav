@@ -174,8 +174,14 @@ export function McpBridge({ page }: { page: "editor" | "projects" }) {
 						});
 					}
 				};
+				/** A call that failed outside its own try (the feed, the answer to the hub): the hub must hear of it, or
+				 * the call waits for ever and the next one joins it. */
+				const safe = (c: Call, waitFor?: () => Promise<unknown>) =>
+					run(c, waitFor).catch(async (error: unknown) => {
+						await post("done", { id: c.id, ok: false, content: `Error: ${(error as Error)?.message || String(error)}` });
+					});
 				if (runsInBackground(call.tool, call.args ?? {})) {
-					const job = run(call);
+					const job = safe(call);
 					if (RENDERS.has(call.tool)) {
 						renders.add(job);
 						void job.finally(() => renders.delete(job));
@@ -184,7 +190,7 @@ export function McpBridge({ page }: { page: "editor" | "projects" }) {
 				}
 				moving = navigates(call.tool, call.args ?? {});
 				const waitFor = renders.size ? () => Promise.allSettled([...renders]) : undefined;
-				foreground = run(call, waitFor).finally(() => {
+				foreground = safe(call, waitFor).finally(() => {
 					foreground = null;
 					moving = false;
 				});

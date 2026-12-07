@@ -26,12 +26,22 @@ const inside = (p, root) => {
 let ownRoots = [];
 const tempRoots = () => [os.tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders", path.join(os.homedir(), ".Trash"), path.join(os.homedir(), "Library", "Caches"), ...ownRoots];
 
-/** «fixed» or «removable», by the volume's mount point (asked once per volume). */
+/** «fixed» or «removable», by the volume's mount point (asked once per volume — until the disk there changes). */
 const volumes = new Map();
+/** The device a mount point is on: a disk swapped for another one under the same name is another device. */
+function deviceOf(mount) {
+	try {
+		return fs.statSync(mount).dev;
+	} catch {
+		return 0;
+	}
+}
 function volumeKind(mount) {
 	if (process.platform !== "darwin" || mount === "/") return Promise.resolve("fixed");
+	const dev = deviceOf(mount);
 	const known = volumes.get(mount);
-	if (known) return known;
+	// the same name, another disk (a fixed disk replaced by an SD card): the answer of the old one is of no use
+	if (known && known.dev === dev) return known.asked;
 	const asked = new Promise((resolve) => {
 		execFile("/usr/sbin/diskutil", ["info", "-plist", mount], { timeout: 5000 }, (error, out) => {
 			// a network share, or a volume diskutil can't describe: it may go away — copied
@@ -42,7 +52,7 @@ function volumeKind(mount) {
 			resolve(removable ? "removable" : "fixed");
 		});
 	});
-	volumes.set(mount, asked);
+	volumes.set(mount, { dev, asked });
 	return asked;
 }
 
@@ -115,16 +125,21 @@ async function setInputFiles(wc, selector, paths) {
 	}
 }
 
-function register({ log, own = [] } = {}) {
+function register({ log, own = [], fromApp } = {}) {
 	const { ipcMain } = require("electron");
 	ownRoots = own.filter(Boolean);
+	// Only the editor's own page asks for the user's media: a window of another origin (Share, a sign-in page) must not
+	// learn where a file is and must not put files into its own inputs.
+	const allowed = (event) => (typeof fromApp === "function" ? !!fromApp(event) : false);
 	// what an import should do with each file: use it where it is, or copy it (and the file's number for later)
-	ipcMain.handle("studio:originals-place", async (_event, files) => {
+	ipcMain.handle("studio:originals-place", async (event, files) => {
+		if (!allowed(event)) return [];
 		const list = Array.isArray(files) ? files.slice(0, 2000) : [];
 		return Promise.all(list.map(async (file) => ({ place: await placeOf(file), ...(identity(file) ?? {}) })));
 	});
 	// a project opens: its originals as disk-backed files, in the order asked (only the ones found are put in)
 	ipcMain.handle("studio:originals-attach", async (event, { selector, files } = {}) => {
+		if (!allowed(event)) return [];
 		const list = Array.isArray(files) ? files.slice(0, 5000) : [];
 		const found = list.map(locate);
 		const paths = found.filter((f) => f.path).map((f) => f.path);

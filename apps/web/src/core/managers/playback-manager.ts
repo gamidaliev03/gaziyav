@@ -272,11 +272,13 @@ export class PlaybackManager {
 		const maxTime = this.editor.timeline.getTotalDuration();
 
 		if (newTime >= maxTime) {
-			this.pause();
 			this.currentTime = maxTime;
-			this.notify();
-		this.notifySeek(maxTime);
-		this.dispatchSeekEvent(maxTime);
+			this.pause();
+			// A pause listener can seek to a different point, for example to the selected trim edit.
+			if (this.currentTime === maxTime) {
+				this.notifySeek(maxTime);
+				this.dispatchSeekEvent(maxTime);
+			}
 		return;
 		}
 

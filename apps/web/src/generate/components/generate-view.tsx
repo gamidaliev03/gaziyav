@@ -20,8 +20,9 @@ import { currentClip } from "@/studio/client/editor-bridge";
 import { resolveKey, useStudioStore } from "@/studio/client/studio-store";
 import { ScriptButton } from "@/studio/components/script-button";
 import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { cancelGenerate, discardResult, generate, type GeneratorKind, resultUrl, takeResult, useDraft, useGenerateStore } from "../run";
+import { cancelGenerate, discardResult, findVoiceResult, generate, type GeneratorKind, type GenResult, resultUrl, takeResult, useDraft, useGenerateStore } from "../run";
 import { toast } from "sonner";
 import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
@@ -35,15 +36,15 @@ import { myCards, useVoiceLang, VoicePicker } from "./voice-picker";
 
 export { VOICES } from "../voices";
 
-function RunButton(props: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string }) {
+function RunButton(props: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; saved?: boolean }) {
 	return <RunOrProgress {...props} />;
 }
 
-function RunOrProgress({ kind, disabled, onRun, label }: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string }) {
+function RunOrProgress({ kind, disabled, onRun, label, saved }: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; saved?: boolean }) {
 	const t = useT();
 	const running = useGenerateStore((s) => s.running[kind]);
 	// No key for the voice model yet: the button stays, off; the panel says where the key goes.
-	const unsupported = useApiKey("tts") === false;
+	const unsupported = useApiKey("tts") !== true;
 	// the own card's start (§11): the same ring and calm line as a job card, while the card is rented and its models load
 	const ownStart = useOwnStart(running?.stage, { own: isOwnId(useChoice("tts")?.id), runKey: running?.jobId });
 	if (running) {
@@ -63,7 +64,7 @@ function RunOrProgress({ kind, disabled, onRun, label }: { kind: GeneratorKind; 
 		);
 	}
 	return (
-		<Button className="h-9 w-full gap-1.5" disabled={disabled || unsupported} onClick={onRun} data-generate-run={kind}>
+		<Button className="h-9 w-full gap-1.5" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
 			<HugeiconsIcon icon={AiMagicIcon} className="size-4" />
 			{label}
 		</Button>
@@ -73,9 +74,11 @@ function RunOrProgress({ kind, disabled, onRun, label }: { kind: GeneratorKind; 
 /** The generator's takes, newest first (already in Media): one card each (gen-card.tsx) — ▶ and the wave, «Add to
  * timeline», Show in Media, ⋯ (Another take, Download, Remove); a drag or a double-click places one too. */
 function LastResult({ kind }: { kind: GeneratorKind }) {
+	const t = useT();
+	const [another, setAnother] = useState<GenResult | null>(null);
 	const all = useGenerateStore((s) => s.results);
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
-	const results = useMemo(() => all.filter((r) => r.kind === kind && r.projectId === projectId), [all, kind, projectId]);
+	const results = useMemo(() => all.filter((r) => r.kind === kind && r.projectId === projectId && !r.hidden), [all, kind, projectId]);
 	const editor = useEditor();
 	const busy = !!useGenerateStore((s) => s.running[kind]);
 	// A new take comes into view (it lands under the form, often below the panel's edge).
@@ -104,7 +107,9 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 							addAttrs={{ "data-source-to-timeline": "" }}
 							onAdd={() => void take().then((asset) => insertSourceRange({ editor, asset }), failed)}
 							onReveal={() => void take().then((asset) => useAssetsPanelStore.getState().requestRevealMedia(asset.id), failed)}
-							onAnother={r.body && !busy ? () => void generate(kind, r.body ?? {}, { meta: r.meta }) : undefined}
+							onAnother={r.body && !busy ? () => setAnother(r) : undefined}
+							anotherLabel={t("New variant")}
+							removeLabel={t("Hide result")}
 							download={{ url: resultUrl(r), name: r.name }}
 							onRemove={() => discardResult(r.id)}
 							dragData={{ id: r.id, type: "source-file", name: r.name, mediaType: "audio", dur: 0, take }}
@@ -112,6 +117,20 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 					);
 				})}
 			</GenList>
+			<AlertDialog open={!!another && another.projectId === projectId} onOpenChange={(open) => { if (!open) setAnother(null); }}>
+				<AlertDialogContent data-voice-confirm-variant>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{t("New voice-over variant?")}</AlertDialogTitle>
+						<AlertDialogDescription>{t("This starts a new generation with the same words and voice. Your service may charge for it.")}</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+						<AlertDialogAction disabled={busy} onClick={() => { if (another?.body) void generate(kind, another.body, { meta: another.meta, again: true }); }} data-voice-confirm-start>
+							{t("New variant")}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</div>
 	);
 }
@@ -164,18 +183,28 @@ function VoiceForm({ projectId }: { projectId: string }) {
 	const value = useVoiceFitsModel(trend ? `trend:${trend}` : speaker, pick);
 	const mine = value.startsWith("local:");
 	// The style goes where the model takes one: Qwen's free words for a ready voice (an added voice speaks as its sample does).
-	const styled = platform?.id === "qwen" && !value.startsWith("trend:") && !mine;
-	const words = text.trim().length;
+	const styled = !!platform && !value.startsWith("trend:") && !mine;
+	const words = Array.from(text.trim()).length;
+	const tooLong = words > WS_SPEECH_MAX_CHARS;
 	// The list price of what is spoken (at most WS_SPEECH_MAX_CHARS; numbers are read out as words, so «from»).
 	// the own card speaks in time, never in money (the own-card rule): no price on its button or its takes
 	const own = isOwnId(tts?.id);
-	const label = words && !own ? t("Create · from {price}", { price: usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) }) : t("Create");
+	const body = value.startsWith("trend:")
+		? { model: tts.id, text, trend: value.slice(6), lang: voiceLang, ui: useLang.getState().lang }
+		: { model: tts.id, text, speaker: value, style: styled ? style : "", lang: voiceLang, ui: useLang.getState().lang };
+	const savedTake = useGenerateStore((state) => !!findVoiceResult(state.results, projectId, body));
+	const running = useGenerateStore((state) => !!state.running.voice);
+	const estimate = words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : "";
+	const label = savedTake ? t("Show saved voice-over") : estimate ? t("Create · from {price}", { price: estimate }) : t("Create");
 	const voiceName = cards.find((c) => c.id === value)?.name ?? "";
-	const run = () =>
-		// (ui: the take's file name says its language in the interface's own words: «Русский», not «Russian» — wish-check R3)
-		void generate("voice", value.startsWith("trend:") ? { text, trend: value.slice(6), lang: voiceLang, ui: useLang.getState().lang } : { text, speaker: value, style: styled ? style : "", lang: voiceLang, ui: useLang.getState().lang }, {
-			meta: [tts?.title ?? "", voiceName, words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : ""].filter(Boolean),
-		});
+	const run = () => !tooLong && void generate("voice", body, { meta: [tts.title, voiceName, estimate].filter(Boolean) });
+	const clear = () => {
+		setText("");
+		setStyle("");
+		setVoiceLang("auto");
+		setSpeaker("");
+		setTrend("");
+	};
 	return (
 		// One column, top to bottom, the way a person works: the words (as tall as the panel gives), how they sound, who
 		// says them, then Create — which never leaves the foot. The takes lie under the form (beside it in a wide window).
@@ -187,8 +216,11 @@ function VoiceForm({ projectId }: { projectId: string }) {
 					    has its own row under the field — never over the text (WISHES 125) */}
 					<div className="flex min-h-24 flex-1 flex-col gap-1">
 						<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="field-sizing-content min-h-20 max-h-48 flex-1 resize-none text-sm" data-generate-prompt="voice" />
-						<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-end text-[11px] tabular-nums" data-voice-words data-field-foot>
-							{words ? t("{n} characters", { n: words }) : ""}
+						<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-between text-[11px] tabular-nums" data-voice-words data-field-foot>
+							<button type="button" className="hover:text-foreground underline-offset-2 hover:underline disabled:opacity-40" disabled={running || !(text || style || voiceLang !== "auto" || speaker || trend)} onClick={clear} data-voice-reset>
+								{t("Reset form")}
+							</button>
+							<span>{tooLong ? t("{n} characters", { n: words }) + " / " + WS_SPEECH_MAX_CHARS : words ? t("{n} characters", { n: words }) : ""}</span>
 						</div>
 					</div>
 					{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
@@ -226,7 +258,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			foot={
 				// 4. Create: the foot, always
 				<div className="bg-background flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2" data-voice-create>
-					<RunButton kind="voice" disabled={!text.trim()} onRun={run} label={label} />
+					<RunButton kind="voice" disabled={!text.trim() || tooLong} onRun={run} label={label} saved={savedTake} />
 				</div>
 			}
 		/>

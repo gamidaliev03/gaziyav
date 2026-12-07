@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FAKE_LATE_KEY, startFakeLate } from "../../../../../../GaziyavShell/test/fake-late.mjs";
+import { FAKE_LATE_KEY, startFakeLate } from "../../../../../desktop/test/fake-late.mjs";
 import { KEY_REFUSED, KEY_WRONG } from "../late";
 import { postJob, scheduledTime } from "../post-job";
 

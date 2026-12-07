@@ -1,6 +1,8 @@
 // Editing the grade of the target (the selected clip or adjustment layer): its grade nodes, added, removed, moved,
 // bypassed, and their settings — live while a control is dragged (no history), then one ⌘Z step per change, through
 // the same TracksSnapshotCommand the Color section uses.
+import { EFFECT_PARAM_PATH_PREFIX, EFFECT_PARAM_PATH_SUFFIX } from "@/animation/param-paths";
+import type { ElementAnimations } from "@/animation/types";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
@@ -131,8 +133,41 @@ export function setNodeEnabled(target: Target, id: string, enabled: boolean) {
 	applyNodes(target, (nodes) => nodes.map((n) => (n.id === id ? { ...n, enabled } : n)));
 }
 
+/**
+ * The tracks with one effect's own keys gone. A reset takes the animation with it: the node's numbers are read
+ * through its keys (colour/grade/gallery/keys.ts), so leaving the keys would keep the old values alive on the
+ * timeline and the node would stay animated after a reset.
+ */
+function withoutEffectParamKeys(tracks: SceneTracks, target: Target, effectId: string): SceneTracks {
+	const element = findElement(tracks, target);
+	if (!element || !("animations" in element)) return tracks;
+	const animations = (element.animations as ElementAnimations | undefined) ?? undefined;
+	if (!animations) return tracks;
+	const prefix = `${EFFECT_PARAM_PATH_PREFIX}${effectId}${EFFECT_PARAM_PATH_SUFFIX}`;
+	const kept = Object.fromEntries(Object.entries(animations).filter(([path]) => !path.startsWith(prefix)));
+	const next = Object.keys(kept).length > 0 ? kept : undefined;
+	if (next === animations) return tracks;
+	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
+		track.id === target.trackId
+			? ({
+					...track,
+					elements: track.elements.map((e) => (e.id === element.id ? ({ ...e, animations: next } as TimelineElement) : e)),
+				} as T)
+			: track;
+	return {
+		...tracks,
+		main: patchTrack(tracks.main),
+		overlay: tracks.overlay.map((t) => patchTrack(t as never)) as SceneTracks["overlay"],
+	};
+}
+
 export function resetNode(target: Target, id: string) {
-	applyNodes(target, (nodes) => nodes.map((n) => (n.id === id ? { ...n, params: resetGrade(n.params) } : n)));
+	const before = tracksNow();
+	if (!before) return;
+	const after = withEffects(before, target, (effects) =>
+		effects.map((n) => (n.id === id ? { ...n, params: resetGrade(n.params) } : n)),
+	);
+	execute(before, withoutEffectParamKeys(after, target, id));
 }
 
 /** New tracks with one node's params replaced. */

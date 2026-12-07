@@ -6,7 +6,7 @@ import { fitNote, getModel, LIPSYNC_TAIL_SECONDS as TAIL_SECONDS, type LipsyncMo
 import { hasCached, lipsyncKey, putCached, takeCached } from "./cache";
 import { StudioError } from "./errors";
 import type { KeptOriginal } from "./local-provider";
-import { falLipsync } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel } from "@/fal/lipsync";
 import { provider } from "@/ai/provider";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { falModel, price, usd } from "@/fal/models";
@@ -176,7 +176,7 @@ export async function preflight({
 	/** The typed words' estimated voice length in seconds (no sound yet), the piece's length and smaller side (nothing uploaded). */
 	estimate?: { seconds?: unknown; length?: unknown; side?: unknown; fps?: unknown };
 	/** The words still to voice: the voice's price joins the total. */
-	voice?: { chars?: unknown; clone?: unknown };
+	voice?: { chars?: unknown; clone?: unknown; model?: unknown };
 	/** «Voice under the clip»: only the voice's price. */
 	voiceOnly?: unknown;
 	model: LipsyncModelId;
@@ -189,16 +189,17 @@ export async function preflight({
 	guidance?: unknown;
 	syncMode?: unknown;
 }): Promise<Preflight> {
-	const model = getModel(modelId);
+	const fal = lipsyncModel(modelId);
+	const model = getModel(fal.id);
 	const out: Preflight = { checks: [], seconds: 0, typical: model.typical };
 	const chars = Math.max(0, Math.round(Number(voice?.chars) || 0));
-	const voiceUsd = voice && chars > 0 ? voicePrice(chars, voice.clone === true) : 0;
+	const voiceUsd = voice && chars > 0 ? voicePrice(chars, voice.clone === true, typeof voice.model === "string" ? voice.model : undefined) : 0;
 	if (voice) out.voiceUsd = voiceUsd;
 	if (voiceOnly === true) {
 		out.total = voiceUsd;
 		return out;
 	}
-	if (!audioFileId || !video) return estimatePreflight(out, { model: modelId, fit, seconds: Number(estimate?.seconds) || 0, length: Number(estimate?.length) || 0, side: Number(estimate?.side) || 0, fps: Number(estimate?.fps) || 25, voiceUsd });
+	if (!audioFileId || !video) return estimatePreflight(out, { model: model.id, fit, seconds: Number(estimate?.seconds) || 0, length: Number(estimate?.length) || 0, side: Number(estimate?.side) || 0, fps: Number(estimate?.fps) || 25, voiceUsd });
 	const src = await probe(getFile(video.fileId).path, signal);
 	const speech = (await probe(getFile(audioFileId).path, signal)).duration;
 	const length = Math.max(0, video.length ?? src.duration - video.start);
@@ -236,12 +237,11 @@ export async function preflight({
 			out.checks.unshift({ level: "ok", text: "This lipsync was made before — taken from the cache at once, free" });
 		}
 	} catch {}
-	const fal = falModel(model.id);
-	const api = provider(fal?.api);
+	const api = provider(fal.api);
 	if (!api.hasKey()) {
-		out.blocking = fal?.api === "kie" ? "Add your kie.ai key in Settings → Services" : "Add your AI key in Settings → Services";
+		out.blocking = "Connect " + api.label + " in Settings → Services";
 		out.checks.push({ level: "fail", text: out.blocking });
-	} else if (fal) {
+	} else {
 		// kie's ByteDance lipsync takes 360p–1080p: under that it refuses the job.
 		if (fal.api === "kie" && src.hasVideo && Math.min(src.width, src.height) < 360) {
 			out.blocking = `${fal.title} takes 360p or better — this clip is ${Math.min(src.width, src.height)}p. Pick another model`;
@@ -286,13 +286,16 @@ export async function preflight({
  */
 function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number }): Preflight {
 	out.estimated = true;
-	const fal = falModel(getModel(o.model).id);
+	const fal = lipsyncModel(o.model);
+	const api = provider(fal.api);
 	const length = Math.max(0, o.length);
 	const voiced = Math.max(0.5, o.seconds);
 	// what goes, as fitLengths makes it from a real voice: the whole piece (pad), the piece (cut / speed), else the voice
 	const wanted = o.fit === "pad" ? Math.max(voiced, length) : o.fit === "cut" || o.fit === "speed" ? length || voiced : voiced;
 	out.seconds = voiced;
-	if (!fal || !provider(fal.api).hasKey()) {
+	if (!api.hasKey()) {
+		out.blocking = "Connect " + api.label + " in Settings → Services";
+		out.checks.push({ level: "fail", text: out.blocking });
 		out.total = o.voiceUsd;
 		return out;
 	}
@@ -301,7 +304,7 @@ function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: Leng
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
 	out.usd = plan.usd;
 	// every fal model's price for the same estimate (the model list compares them; lipb's ladder, the same plan)
-	out.models = ladder({ plan: { duration: input.duration, fps: input.fps, speech: input.speech, cuts: [], rules: { ...PLAN_RULES, ...input.rules } }, pieces: s.pieces, side: o.side }).map((m) => ({ ...m, recommended: false }));
+	out.models = ladder({ plan: { duration: input.duration, fps: input.fps, speech: input.speech, cuts: [], rules: { ...PLAN_RULES, ...input.rules } }, pieces: s.pieces, side: o.side, api: fal.api }).map((m) => ({ ...m, recommended: false }));
 	out.total = o.voiceUsd + plan.usd;
 	return out;
 }
@@ -355,13 +358,17 @@ export function startLipsync({
 	guidance?: unknown;
 	syncMode?: unknown;
 }) {
-	const api = provider(falModel(modelId)?.api);
-	if (!api.hasKey()) throw new StudioError(api.id === "kie" ? "Add your kie.ai key first: Settings → Services." : "Add your AI key first: Settings → Services.");
+	const selected = lipsyncModel(modelId);
+	const api = provider(selected.api);
+	if (!api.hasKey()) throw new StudioError("Connect " + api.label + " first: Settings → Services.");
 	// Checked before the job starts, so a request without its clip or speech gets a clear 4xx, not a job that fails later.
 	if (!video?.fileId || !audioFileId) throw new StudioError("Pick the clip and the speech to lipsync");
-	const model = getModel(modelId);
+	const model = getModel(selected.id);
 	const options = lipOptions(rest);
 	const sample = mode === "sample";
+	if (sample && typeof sampleModel === "string" && lipsyncModel(sampleModel).api !== selected.api) {
+		throw new StudioError("Pick a sample model from the same generation service.");
+	}
 	if (lipSettings().pieces || sample) {
 		return startJob(
 			"lipsync",

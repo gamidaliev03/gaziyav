@@ -1,0 +1,394 @@
+import time
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("modal")
+
+from studio import modal_app, registry
+
+
+class FakeStore:
+    def __init__(self, job):
+        self.job = job
+
+    def get(self, job_id):
+        return self.job if job_id == self.job["id"] else None
+
+
+class FakeWorker:
+    def __init__(self, function_call_id="fc-test"):
+        self.function_call_id = function_call_id
+        self.spawned = []
+        self.options = []
+        self.run = self
+
+    def __call__(self):
+        return self
+
+    def with_options(self, **kwargs):
+        self.options.append(kwargs)
+        return self
+
+    def spawn(self, job_id):
+        self.spawned.append(job_id)
+        return SimpleNamespace(object_id=self.function_call_id)
+
+
+def test_modal_volume_is_reused():
+    assert modal_app.config.VOLUME_NAME == "studio-data"
+    assert modal_app.data_vol.name == "studio-data"
+
+
+def test_spawn_returns_function_call_id(monkeypatch):
+    job = {"id": "job-1", "model_id": "h3-image-quick", "task": "h3_image", "gpu": "H100", "timeout_seconds": 321}
+    worker = FakeWorker("fc-image")
+    monkeypatch.setattr(modal_app, "_store", lambda: FakeStore(job))
+    monkeypatch.setitem(modal_app.COMFY_WORKERS, "H100", worker)
+    assert modal_app.spawn_job("job-1") == "fc-image"
+    assert worker.spawned == ["job-1"]
+    assert worker.options == [{"timeout": 321}]
+
+
+def test_spawn_rejects_missing_id_and_never_falls_back_to_another_gpu(monkeypatch):
+    job = {"id": "job-1", "model_id": "h3-image-quick", "task": "h3_image", "gpu": "H100"}
+    monkeypatch.setattr(modal_app, "_store", lambda: FakeStore(job))
+    monkeypatch.setitem(modal_app.COMFY_WORKERS, "H100", FakeWorker(None))
+    with pytest.raises(RuntimeError, match="Function Call ID"):
+        modal_app.spawn_job("job-1")
+
+    monkeypatch.setitem(modal_app.COMFY_WORKERS, "H100", FakeWorker())
+    job["gpu"] = "L4"
+    with pytest.raises(ValueError, match="Нет worker"):
+        modal_app.spawn_job("job-1")
+
+
+def test_function_call_cancel_terminates_gpu_container(monkeypatch):
+    calls = []
+
+    class FakeFunctionCall:
+        @staticmethod
+        def from_id(function_call_id):
+            calls.append(("from_id", function_call_id))
+            return SimpleNamespace(cancel=lambda **kwargs: calls.append(("cancel", kwargs)))
+
+    monkeypatch.setattr(modal_app.modal, "FunctionCall", FakeFunctionCall)
+    modal_app._cancel_function_call("fc-test")
+    assert calls == [("from_id", "fc-test"), ("cancel", {"terminate_containers": True})]
+
+
+def test_every_enabled_catalog_gpu_candidate_has_a_worker():
+    for model in registry.models():
+        if not registry.model_available(model):
+            continue
+        task = model["task"]
+        if task in ("h3_image", "h3_video", "h3_extend", "h3_reference", "qwen_image", "wan22"):
+            workers = modal_app.COMFY_WORKERS
+        elif task == "tts":
+            workers = modal_app.TTS_WORKERS
+        elif task == "chatterbox":
+            workers = modal_app.CHATTERBOX_WORKERS
+        elif task == "tbdub":
+            workers = modal_app.TBDUB_WORKERS
+        elif task == "lipsync":
+            workers = modal_app.LIPSYNC_WORKERS
+        else:
+            raise AssertionError(f"Unknown task: {task}")
+        for gpu in registry.gpu_options(model):
+            assert gpu in workers, (model["id"], gpu)
+
+
+def test_worker_maps_are_derived_from_enabled_catalog():
+    expected = {
+        "COMFY_WORKERS": modal_app._catalog_gpus(modal_app.COMFY_TASKS),
+        "TTS_WORKERS": modal_app._catalog_gpus({"tts"}),
+        "CHATTERBOX_WORKERS": modal_app._catalog_gpus({"chatterbox"}),
+        "TBDUB_WORKERS": modal_app._catalog_gpus({"tbdub"}),
+        "LIPSYNC_WORKERS": modal_app._catalog_gpus({"lipsync"}),
+    }
+    for name, gpus in expected.items():
+        assert set(getattr(modal_app, name)) == set(gpus)
+
+
+def test_worker_class_is_explicitly_scale_to_zero(monkeypatch):
+    captured = {}
+
+    class FakeApp:
+        def cls(self, **kwargs):
+            captured.update(kwargs)
+            return lambda cls: cls
+
+    monkeypatch.setattr(modal_app, "app", FakeApp())
+    base = type("ScaleToZeroBase", (), {})
+    modal_app._worker_class("L4", base, object(), 123, "TestScaleToZero")
+    assert captured["min_containers"] == 0
+    assert captured["buffer_containers"] == 0
+    assert "max_inputs" not in captured
+    assert captured["timeout"] == 123
+    assert 2 <= captured["scaledown_window"] <= 2
+    assert captured["scaledown_window"] == modal_app.IDLE_SECONDS
+
+
+def test_success_is_visible_only_after_volume_commit_and_final_cost(monkeypatch):
+    events = []
+    monkeypatch.setattr(modal_app.data_vol, "commit", lambda: events.append("commit"))
+    monkeypatch.setattr(modal_app, "_check_limits", lambda *args: events.append("limits"))
+    monkeypatch.setattr(modal_app, "_finish", lambda *args, **kwargs: events.append(("finish", kwargs["status"])))
+    modal_app._succeed(object(), "job-done", 1.0, "H100", [])
+    assert events == ["commit", "limits", ("finish", "done")]
+
+
+def test_spawn_timeout_also_enforces_cost_ceiling(monkeypatch):
+    job = {
+        "id": "job-cost",
+        "model_id": "h3-image-quick",
+        "task": "h3_image",
+        "gpu": "H100",
+        "timeout_seconds": 900,
+        "cost_limit_usd": 0.01,
+    }
+    worker = FakeWorker("fc-cost")
+    monkeypatch.setattr(modal_app, "_store", lambda: FakeStore(job))
+    monkeypatch.setitem(modal_app.COMFY_WORKERS, "H100", worker)
+    assert modal_app.spawn_job("job-cost") == "fc-cost"
+    assert worker.options == [{"timeout": int(0.01 / modal_app._rate("H100"))}]
+
+
+def test_tbdub_starts_cpu_pipeline_before_any_gpu(monkeypatch):
+    job = {
+        "id": "job-tbdub",
+        "model_id": "tbdub-teacher",
+        "task": "tbdub",
+        "gpu": "A100-80GB",
+        "timeout_seconds": 900,
+    }
+
+    class FakePipeline:
+        def __init__(self):
+            self.options = []
+            self.spawned = []
+
+        def with_options(self, **kwargs):
+            self.options.append(kwargs)
+            return self
+
+        def spawn(self, job_id):
+            self.spawned.append(job_id)
+            return SimpleNamespace(object_id="fc-cpu-preprocess")
+
+    pipeline = FakePipeline()
+    monkeypatch.setattr(modal_app, "_store", lambda: FakeStore(job))
+    monkeypatch.setattr(modal_app, "tbdub_cpu_pipeline", pipeline)
+    monkeypatch.setattr(modal_app, "_spawn_worker", lambda *args: (_ for _ in ()).throw(AssertionError("GPU started early")))
+    assert modal_app.spawn_job("job-tbdub") == "fc-cpu-preprocess"
+    assert pipeline.options == [{"timeout": 900}]
+    assert pipeline.spawned == ["job-tbdub"]
+
+
+def test_prefetch_seeds_packaged_voice_samples_once(monkeypatch):
+    events = []
+    monkeypatch.setattr(modal_app.config, "ensure_dirs", lambda: None)
+    monkeypatch.setattr(
+        modal_app.voice_presets,
+        "seed_samples",
+        lambda: events.append("seed") or {"available": True, "copied": 240},
+    )
+    monkeypatch.setattr(modal_app.data_vol, "commit", lambda: events.append("commit"))
+    assert modal_app.prefetch.local("") == {"voice_samples": {"available": True, "copied": 240}}
+    assert events == ["seed", "commit"]
+
+
+def test_actual_cost_counts_container_startup(monkeypatch):
+    events = []
+
+    class Store:
+        def get(self, job_id):
+            return {}
+
+        def update(self, job_id, **fields):
+            events.append(fields)
+
+        def record_cost(self, job_id, seconds, usd, ok=True):
+            events.append({"record_cost": (job_id, seconds, usd, ok)})
+
+    monkeypatch.setattr(modal_app, "_rate", lambda gpu: 0.01)
+    now = time.time()
+    modal_app._finish(Store(), "job-1", now, "H100", container_started_at=now - 100)
+    assert events[0]["gpu_seconds"] >= 99
+    assert events[0]["cost_usd"] >= 0.99
+    assert events[1]["record_cost"][0] == "job-1"
+    assert events[1]["record_cost"][3] is True
+
+
+def test_failure_cost_is_not_counted_as_done(monkeypatch):
+    events = []
+
+    class Store:
+        def get(self, job_id):
+            return {}
+
+        def update(self, job_id, **fields):
+            events.append(fields)
+
+        def record_cost(self, job_id, seconds, usd, ok=True):
+            events.append({"record_cost": (job_id, seconds, usd, ok)})
+
+    monkeypatch.setattr(modal_app, "_rate", lambda gpu: 0.01)
+    modal_app._finish(Store(), "job-1", time.time() - 5, "H100", ok=False)
+    assert events[-1]["record_cost"][3] is False
+
+
+def test_success_passes_the_container_start_to_cost(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(modal_app.data_vol, "commit", lambda: None)
+    monkeypatch.setattr(modal_app, "_check_limits", lambda *args: False)
+    monkeypatch.setattr(modal_app, "_update", lambda *args, **kwargs: None)
+    monkeypatch.setattr(modal_app, "_finish", lambda *args, **kwargs: captured.update(kwargs))
+    modal_app._succeed(object(), "job-1", 10.0, "H100", [], container_started_at=5.0)
+    assert captured["container_started_at"] == 5.0
+
+
+def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(modal_app.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(modal_app.config, "OUT_DIR", tmp_path / "out")
+    monkeypatch.setattr(modal_app, "data_vol", SimpleNamespace(reload=lambda: None, commit=lambda: None))
+    monkeypatch.setattr(modal_app.downloads, "materialize", lambda *args, **kwargs: {})
+
+    class Store:
+        def __init__(self):
+            self.job = {
+                "id": "voice-job",
+                "model_id": "qwen3-tts",
+                "gpu": "L4",
+                "params": {"tts_text": "hello", "tts_language": "English", "tts_mode": "preset"},
+                "inputs": {},
+                "meta": {},
+            }
+
+        def get(self, job_id):
+            return dict(self.job) if job_id == self.job["id"] else None
+
+        def update(self, job_id, **fields):
+            self.job.update(fields)
+
+    store = Store()
+    monkeypatch.setattr(modal_app, "_store", lambda: store)
+
+    def synthesize(**kwargs):
+        out = Path(kwargs["out_path"])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"0" * 2048)
+        return {"path": str(out)}
+
+    monkeypatch.setattr(modal_app, "tts_synthesize", synthesize)
+    captured = {}
+    monkeypatch.setattr(modal_app, "_succeed", lambda *args, **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(modal_app, "_check_limits", lambda *args: False)
+    started_at = time.time() - 30
+    modal_app._run_tts("voice-job", started_at=started_at)
+    assert captured["container_started_at"] == started_at
+
+
+def test_prefetch_fetches_every_tts_mode_weight(monkeypatch):
+    calls = []
+    monkeypatch.setattr(modal_app.config, "ensure_dirs", lambda: None)
+    monkeypatch.setattr(modal_app.voice_presets, "seed_samples", lambda: {"available": True})
+    monkeypatch.setattr(modal_app.data_vol, "commit", lambda: None)
+    monkeypatch.setattr(
+        modal_app.downloads,
+        "materialize",
+        lambda model, progress=None, params=None: calls.append((params or {}).get("tts_mode")),
+    )
+    assert modal_app.prefetch.local("qwen3-tts")["qwen3-tts"] == "ok"
+    assert calls == ["preset", "clone", "design"]
+
+
+def _tbdub_store():
+    class Store:
+        def __init__(self):
+            self.job = {
+                "id": "job-tbdub",
+                "model_id": "tbdub-teacher",
+                "task": "tbdub",
+                "gpu": "L40S",
+                "params": {"lipsync_steps": 30},
+                "inputs": {
+                    "video": [{"rel": "uploads/face.mp4"}],
+                    "audio": [{"rel": "uploads/voice.wav"}],
+                },
+                "tbdub_driving_audio": "out/driving.wav",
+                "tbdub_preprocess_cache": "tbdub-cache/cache.pkl",
+                "meta": {},
+            }
+
+        def get(self, job_id):
+            return dict(self.job) if job_id == self.job["id"] else None
+
+        def update(self, job_id, **fields):
+            self.job.update(fields)
+
+    return Store()
+
+
+def _prepare_tbdub(tmp_path, monkeypatch, output_info):
+    from pathlib import Path
+
+    monkeypatch.setattr(modal_app.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(modal_app.config, "OUT_DIR", tmp_path / "out")
+    (tmp_path / "uploads").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "uploads" / "face.mp4").write_bytes(b"video")
+    (tmp_path / "uploads" / "voice.wav").write_bytes(b"audio")
+    store = _tbdub_store()
+    monkeypatch.setattr(modal_app, "_store", lambda: store)
+    monkeypatch.setattr(modal_app, "data_vol", SimpleNamespace(reload=lambda: None, commit=lambda: None))
+    monkeypatch.setattr(modal_app, "_check_limits", lambda *args: False)
+    monkeypatch.setattr(modal_app, "tbdub_run", lambda **kwargs: _write(kwargs["out_path"], Path))
+    monkeypatch.setattr(
+        modal_app,
+        "probe_file",
+        lambda path: output_info if str(path).endswith("lipsync.mp4") else {"kind": "video", "width": 1920, "height": 1080, "duration": 5.0},
+    )
+    return store
+
+
+def _write(path, Path):
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(b"0" * 4096)
+    return {}
+
+
+def test_tbdub_rejects_an_empty_or_unreadable_output(tmp_path, monkeypatch):
+    store = _prepare_tbdub(tmp_path, monkeypatch, {"kind": "video", "width": 512, "height": 512, "duration": 0.0, "channels": 2, "audio_duration": 5.0, "bytes": 4096})
+    monkeypatch.setattr(modal_app, "_succeed", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not be done")))
+    failures = []
+    monkeypatch.setattr(modal_app, "_fail", lambda *args, **kwargs: failures.append(str(args[4])))
+    modal_app._run_tbdub("job-tbdub", started_at=time.time())
+    assert failures and "пустое видео" in failures[0]
+
+
+def test_tbdub_rejects_a_truncated_output(tmp_path, monkeypatch):
+    store = _prepare_tbdub(tmp_path, monkeypatch, {"kind": "video", "width": 512, "height": 512, "duration": 1.0, "channels": 2, "audio_duration": 1.0, "bytes": 4096})
+    monkeypatch.setattr(modal_app, "_succeed", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not be done")))
+    failures = []
+    monkeypatch.setattr(modal_app, "_fail", lambda *args, **kwargs: failures.append(str(args[4])))
+    modal_app._run_tbdub("job-tbdub", started_at=time.time())
+    assert failures and "вместо" in failures[0]
+
+
+def test_tbdub_valid_output_is_done_and_probed(tmp_path, monkeypatch):
+    store = _prepare_tbdub(tmp_path, monkeypatch, {"kind": "video", "width": 512, "height": 512, "duration": 5.0, "channels": 2, "audio_duration": 5.0, "bytes": 4096})
+    captured = {}
+    monkeypatch.setattr(modal_app, "_succeed", lambda *args, **kwargs: captured.update({"outputs": args[4], **kwargs}))
+    monkeypatch.setattr(modal_app, "_fail", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError(str(args[4]))))
+    modal_app._run_tbdub("job-tbdub", started_at=time.time())
+    assert captured["outputs"]
+    assert store.job["meta"]["tbdub_output"]["duration"] == 5.0
+
+
+def test_budget_below_one_gpu_second_is_rejected():
+    rate = modal_app._rate("H100")
+    with pytest.raises(ValueError, match="минимальное время запуска"):
+        modal_app._worker_timeout_seconds({"cost_limit_usd": rate / 2}, "H100")

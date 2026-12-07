@@ -11,30 +11,41 @@ import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { compoundLength, mediaCompounds, openMediaCompound, placeMediaCompound, removeMediaCompound } from "@/timeline/media-compounds";
 import { TICKS_PER_SECOND } from "@/wasm";
+import { useMemo } from "react";
+import { searchMedia } from "@/search/media-search";
+import { compareMedia, type MediaSortKey, type MediaSortOrder } from "@/search/media-sort";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-export function useMediaCompoundCount(): number {
-	return useEditor((e) => mediaCompounds(e.scenes.getScenes()).length, ["scenes"]);
+export function useMediaCompoundItems(query: string, sortBy: MediaSortKey, order: MediaSortOrder) {
+	const t = useT();
+	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
+	return useMemo(() => {
+		const items = mediaCompounds(scenes).map((scene) => {
+			const n = /^Compound clip (\d+)$/.exec(scene.name)?.[1];
+			const name = n ? t("Compound clip") + " " + n : scene.name;
+			const duration = compoundLength(scene) / TICKS_PER_SECOND;
+			return { scene, name, type: "video", duration, file: { size: 0, lastModified: scene.updatedAt.getTime() } };
+		});
+		items.sort((a, b) => compareMedia(a, b, sortBy, order));
+		return searchMedia({
+			items,
+			query,
+			fieldsOf: (item) => ({ name: item.name, kind: item.type, compound: true, seconds: item.duration, titles: [item.scene.name] }),
+		});
+	}, [scenes, query, sortBy, order, t]);
 }
 
-export function MediaCompounds({ grid, query }: { grid: boolean; query: string }) {
+export function MediaCompounds({ grid, items }: { grid: boolean; items: ReturnType<typeof useMediaCompoundItems> }) {
 	const t = useT();
 	const editor = useEditor();
-	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
-	const q = query.trim().toLowerCase();
-	const items = mediaCompounds(scenes).filter((scene) => !q || scene.name.toLowerCase().includes(q));
 	if (items.length === 0) return null;
 	return (
 		<div data-media-compounds="" className="flex flex-col gap-1.5">
 			<h3 className="text-muted-foreground text-xs font-medium">{t("Compound clips")}</h3>
 			<div className={grid ? undefined : "flex flex-col gap-1.5"} style={grid ? materialGrid() : undefined}>
-				{items.map((scene) => {
-					const seconds = compoundLength(scene) / TICKS_PER_SECOND;
+				{items.map(({ scene, name, duration: seconds }) => {
 					const open = () => void openMediaCompound(editor, scene.id);
-					// the product's default name reads in the interface language («Составной клип 3»), a typed one stays
-					const n = /^Compound clip (\d+)$/.exec(scene.name)?.[1];
-					const name = n ? `${t("Compound clip")} ${n}` : scene.name;
 					return (
 						<ContextMenu key={scene.id}>
 							<ContextMenuTrigger asChild>

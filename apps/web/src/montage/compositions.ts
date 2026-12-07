@@ -19,6 +19,7 @@ import type {
 	AudioTrack,
 } from "@/timeline/types";
 import { buildDefaultScene } from "@/timeline/scenes";
+import type { TProjectSettings } from "@/project/types";
 import { buildEmptyTrack } from "@/timeline/placement";
 import { generateUUID } from "@/utils/id";
 import { TICKS_PER_SECOND, type MediaTime } from "@/wasm";
@@ -46,19 +47,24 @@ export function findCompositionOwner(scenes: TScene[], sceneId: string): { scene
 	return null;
 }
 
+export interface CompositionSnapshot {
+	scenes: TScene[];
+	settings: TProjectSettings;
+}
+
 /** Active scene's tracks as they play: compositions expanded, AI layers removed. Inside a composition only its own
  * contents play; with "Show video underneath" on, the clips under it play underneath, read-only (never in an
  * export). The SAME object when there is nothing to do; otherwise memoized by (tracks, scenes, canvas). */
-export function playbackTracks(editor: EditorCore, tracks?: SceneTracks | null): SceneTracks {
+export function playbackTracks(editor: EditorCore, tracks?: SceneTracks | null, snapshot?: CompositionSnapshot): SceneTracks {
 	const base = tracks ?? editor.scenes.getActiveScene().tracks;
-	const scenes = editor.scenes.getScenes();
-	const exporting = editor.project.getExportState?.().isExporting ?? false;
+	const scenes = snapshot?.scenes ?? editor.scenes.getScenes();
+	const exporting = !!snapshot || (editor.project.getExportState?.().isExporting ?? false);
 	const owner = exporting ? null : contextOwner(editor, scenes);
 	const layered = hasCompositionsOrLayers(base);
 	if (!owner && !layered && !hasMotionCached(base)) return base;
 	// Hand-made motion alone needs no Remotion renderer.
 	if (owner || layered) prefetchRenderer();
-	const settings = editor.project.getActiveOrNull()?.settings;
+	const settings = snapshot?.settings ?? editor.project.getActiveOrNull()?.settings;
 	const canvas = settings?.canvasSize;
 	const fps = projectFps(settings?.fps);
 	const proxies = useLayerProxies.getState().version;

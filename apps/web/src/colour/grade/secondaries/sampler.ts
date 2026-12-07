@@ -3,11 +3,9 @@
 // The picture is drawn once more with those nodes off (preview only, no history), the very frame the compositor shows
 // is read in the same task it is drawn (a WebGPU canvas can be read only then), and the grade comes back.
 // The player should be paused: a playing film would move between the click and the frame read.
-import { EditorCore } from "@/core";
-import { tracksNow } from "@/effects/components/adjustment-view";
-import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
+import { drawingAside } from "@/components/ui/workspace-viewer";
 import { onCompositorFrame, requestCompositorRedraw } from "@/services/renderer/canvas-renderer";
-import { type GradeTarget, withEffects } from "../edit";
+import type { GradeTarget } from "../edit";
 import type { RGB } from "./params";
 import { useSecondaries } from "./view";
 
@@ -33,7 +31,7 @@ function readFrame(rect: PickRect): Promise<RGB[] | null> {
 			resolve(value);
 		};
 		const untap = onCompositorFrame((frame) => {
-			if (frame.exporting) return;
+			if (frame.exporting || drawingAside()) return;
 			const x0 = Math.max(0, Math.min(frame.width - 1, Math.floor(Math.min(rect.x0, rect.x1) * frame.width)));
 			const y0 = Math.max(0, Math.min(frame.height - 1, Math.floor(Math.min(rect.y0, rect.y1) * frame.height)));
 			const w = Math.max(1, Math.min(frame.width - x0, Math.ceil(Math.abs(rect.x1 - rect.x0) * frame.width)));
@@ -59,27 +57,18 @@ function readFrame(rect: PickRect): Promise<RGB[] | null> {
 
 /** The colours the node gets in the rectangle of the frame on screen. */
 export async function sampleNodeInput(target: GradeTarget, nodeId: string, rect: PickRect): Promise<RGB[] | null> {
-	const editor = EditorCore.getInstance();
-	const saved = tracksNow();
-	if (!saved) return null;
-	const secondaries = useSecondaries.getState();
-	const view = secondaries.view;
-	if (view) secondaries.setView(null);
-	const off = withEffects(saved, target, (effects) => {
-		const at = effects.findIndex((e) => e.id === nodeId);
-		if (at < 0) return effects;
-		return effects.map((e, i) => (i >= at && e.type === GRADE_EFFECT_TYPE ? { ...e, enabled: false } : e));
-	});
-	editor.timeline.updateTracks(off);
+	const state = useSecondaries.getState();
+	if (state.sample) return null;
+	const sample = { kind: target.kind, trackId: target.trackId, elementId: target.element.id, nodeId };
+	state.setSample(sample);
 	try {
-		// the player rebuilds its picture from the tracks on the next render, then draws it
 		await nextFrame();
 		await nextFrame();
 		return await readFrame(rect);
 	} finally {
-		editor.timeline.updateTracks(saved);
-		if (view) useSecondaries.getState().setView(view);
+		if (useSecondaries.getState().sample === sample) state.setSample(null);
 	}
+
 }
 
 /** The mean of the samples. */

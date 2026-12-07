@@ -1,6 +1,7 @@
 // Drives a hidden copy of the built app over the Chrome DevTools protocol.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -9,8 +10,56 @@ const HERE = import.meta.dirname;
 // (also set STUDIO_PORT for the app's internal server).
 export const APP = path.join(process.env.STUDIO_APP_BUNDLE || path.join(HERE, "..", "dist", "Gaziyav.app"), "Contents", "MacOS", "Gaziyav");
 const DEBUG_PORT = Number(process.env.STUDIO_DEBUG_PORT || 9590);
+// The app's own server needs a port of its own: Chromium's DevTools endpoint holds the debug port, and a second
+// HTTP server cannot bind it — the app then refuses to start at all («Port N is used by another program»). A
+// stand that asks for the same number twice must not fail that way: the server port moves to a free one of its
+// own and is written back, so that the test process and the app agree on it.
+let SERVER_PORT = Number(process.env.STUDIO_PORT || 3590);
+const COLLIDED = SERVER_PORT === DEBUG_PORT;
+if (COLLIDED) {
+	SERVER_PORT = DEBUG_PORT + 1;
+	process.env.STUDIO_PORT = String(SERVER_PORT);
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Nobody listens on this port.
+function portFree(port) {
+	return new Promise((resolve) => {
+		const probe = net.createServer();
+		probe.once("error", () => resolve(false));
+		probe.once("listening", () => probe.close(() => resolve(true)));
+		probe.listen(port, "127.0.0.1");
+	});
+}
+
+/** The server port of the app: free, and not the port Chromium's DevTools endpoint holds. */
+async function resolveServerPort() {
+	if (!COLLIDED) return SERVER_PORT;
+	let picked = 0;
+	for (let port = DEBUG_PORT + 1; port <= DEBUG_PORT + 100; port++) {
+		if (await portFree(port)) { picked = port; break; }
+	}
+	if (!picked) {
+		for (let port = DEBUG_PORT - 1; port >= DEBUG_PORT - 100; port--) {
+			if (await portFree(port)) { picked = port; break; }
+		}
+	}
+	if (picked) SERVER_PORT = picked;
+	process.env.STUDIO_PORT = String(SERVER_PORT);
+	console.log(`[stand] the app's server port was the debug port too (Chromium's DevTools endpoint holds ${DEBUG_PORT}): moved to ${SERVER_PORT}`);
+	return SERVER_PORT;
+}
+
+// The app's own words about a failed start (main.js writes them to its log): the stand shows the reason instead
+// of a bare «the app did not open a page».
+function startReason(log) {
+	const text = log.join("");
+	const at = text.indexOf("[server] the editor server did not start");
+	if (at < 0) return "";
+	const end = text.indexOf("\n", at);
+	return text.slice(at, end < 0 ? undefined : end).trim();
+}
 
 export async function launch({ fresh = true } = {}) {
 	// Absolute: the app is started with its user-data folder in here, and with a relative one it silently never opens.
@@ -29,6 +78,7 @@ export async function launch({ fresh = true } = {}) {
 	}
 	// STUDIO_EXTRA_ARGS: extra Chromium switches, e.g. --force-color-profile=srgb for pixel comparisons.
 	const extra = (process.env.STUDIO_EXTRA_ARGS || "").split(" ").filter(Boolean);
+	await resolveServerPort();
 	const child = spawn(APP, [`--remote-debugging-port=${DEBUG_PORT}`, ...extra], {
 		env: {
 			...process.env,
@@ -47,9 +97,12 @@ export async function launch({ fresh = true } = {}) {
 	child.stderr.on("data", (d) => log.push(d.toString()));
 
 	let target = null;
+	// The app closes itself when its editor server never came up: there is nothing to wait for any longer.
+	let closed = null;
+	child.on("exit", (code, signal) => { closed = { code, signal }; });
 	// STUDIO_LAUNCH_WAIT_S: the first launch of a big downloaded bundle waits for macOS to check it (minutes).
 	const tries = Math.round((Number(process.env.STUDIO_LAUNCH_WAIT_S) || 30) * 1000 / 150);
-	for (let i = 0; i < tries && !target; i++) {
+	for (let i = 0; i < tries && !target && !closed; i++) {
 		await sleep(150);
 		try {
 			const list = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
@@ -62,7 +115,12 @@ export async function launch({ fresh = true } = {}) {
 		child.kill("SIGKILL");
 		child.stdout.destroy();
 		child.stderr.destroy();
-		throw new Error(`app did not open a page\n${log.join("").slice(-3000)}`);
+		// The reason first (the app wrote it to its log), then the log itself.
+		const reason = startReason(log);
+		const what = closed
+			? `the app closed before it opened the editor page (code ${closed.code ?? closed.signal})`
+			: "the app did not open the editor page";
+		throw new Error(`${reason ? reason + "\n" : ""}${what}\n${log.join("").slice(-3000)}`);
 	}
 	const page = new Page(target.webSocketDebuggerUrl, child, log, downloads);
 	await page.open();
@@ -106,7 +164,8 @@ export class Page {
 						const d = msg.params.exceptionDetails;
 						this.console.push(`EXCEPTION: ${d.exception?.description ?? d.text}`);
 					} else if (msg.method === "Log.entryAdded") {
-						this.console.push(`${msg.params.entry.level}: ${msg.params.entry.text}`);
+						const { level, text, url } = msg.params.entry;
+						this.console.push(`${level}: ${text}${url ? ` (${url})` : ""}`);
 					}
 				}
 			};

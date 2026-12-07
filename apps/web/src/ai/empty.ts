@@ -1,11 +1,7 @@
-// A provider that refused a paid job for an empty balance (fal's 402, kie's code 402, ArgoLink's 402, a Settings →
-// Services service's «no money left») is remembered: for 15 minutes every price_plan says «fal.ai: EMPTY (refused
-// 02:09) — fal.ai models blocked», and Claude's paid steps on it are refused before anything is uploaded (the 10.11
-// night: price_plan said «Fits… Go ahead» 30 s after three «fal balance empty», and 9 calls failed on it); after that the
-// next press tries for real (the quiet recheck). The hold counts only refusals heard since this start of the app: a
-// mark kept from before never blocks the paid route. The mark itself stays — on its key in Settings → Services, across a
-// restart (empty.json beside the settings) — until a job the provider accepts, a new key, or a balance read that is
-// above zero clears it (principle 1). Server side, one map for the whole app (the window reads it through /api/fal/status).
+// A paid service that refuses a job for an empty balance is remembered for 15 minutes, so an immediate automatic retry
+// cannot repeatedly fail after an estimate said it would fit. Only a refusal heard during this app run holds new work;
+// the persisted mark survives for Settings, and an accepted job or a replaced key clears it. Modal has no prepaid-balance
+// recheck here: its hold expires, then an explicit retry tests the real job route.
 import fs from "node:fs";
 import path from "node:path";
 import type { AiApi } from "@/fal/video";
@@ -13,11 +9,11 @@ import { supportDir } from "@/platform/paths";
 
 export const EMPTY_HOLD_MS = 15 * 60 * 1000;
 
-/** fal / kie / Argo, or a service of Settings → Services by its id (elevenlabs, cartesia…). */
+/** Modal or a non-media search/stock service by its id. Legacy ids remain accepted for old callers. */
 export type Payer = AiApi | (string & {});
 
 const g = globalThis as { __gaziyavEmpty?: Record<string, number>; __gaziyavEmptyLoaded?: string; __gaziyavEmptyHeld?: Record<string, number> };
-/** Refusals heard by THIS run of the app: only these hold paid steps back (a mark kept from before a restart never does). */
+/** Refusals heard by THIS run of the app: only these hold paid steps back. */
 const held = (): Record<string, number> => (g.__gaziyavEmptyHeld ??= {});
 
 // Kept beside the settings; never in the user's own folder from a test run that didn't give its own home.
@@ -52,14 +48,14 @@ function save() {
 	} catch {}
 }
 
-/** The provider refused a paid step (or an upload) for an empty balance, now. */
+/** The service refused a paid step (or an upload) for an empty balance, now. */
 export function noteEmpty(api: Payer, at = Date.now()) {
 	map()[api] = at;
 	held()[api] = at;
 	save();
 }
 
-/** The provider accepted a paid job (or got a new key): its balance is not empty (any more). */
+/** The service accepted a paid job (or got a new key): its empty mark is cleared. */
 export function clearEmpty(api: Payer) {
 	delete held()[api];
 	const m = map();
@@ -68,42 +64,27 @@ export function clearEmpty(api: Payer) {
 	save();
 }
 
-/** When the provider last refused for an empty balance, within the last 15 minutes; null otherwise. */
+/** When the service last refused for an empty balance, within the last 15 minutes; null otherwise. */
 export function emptySince(api: Payer, now = Date.now()): number | null {
 	const at = held()[api];
 	return at !== undefined && now - at < EMPTY_HOLD_MS ? at : null;
 }
 
-/** Every API (WaveSpeed, kie.ai) that refused for an empty balance in the last 15 minutes → when. */
+/** Current media status exposes only Modal; legacy media ids are not routed or reported as alternatives. */
 export function emptyNow(now = Date.now()): Partial<Record<AiApi, number>> {
 	const out: Partial<Record<AiApi, number>> = {};
-	for (const api of (["wavespeed", "kie", "fal", "argo", "own"] as AiApi[]).filter((a) => a in held())) {
-		const at = emptySince(api, now);
-		if (at !== null) out[api] = at;
-	}
+	const at = emptySince("modal", now);
+	if (at !== null) out.modal = at;
 	return out;
 }
 
-/**
- * For Settings → Services: every provider marked out of balance (until cleared), when, and whether paid steps on it
- * are held back right now (the first 15 minutes) or the next press rechecks it.
- */
+/** Every service marked out of balance, and whether new paid work is held back right now. */
 export function emptyView(now = Date.now()): Record<string, { since: number; held: boolean }> {
 	return Object.fromEntries(Object.entries(map()).map(([id, at]) => [id, { since: at, held: held()[id] !== undefined && now - (held()[id] as number) < EMPTY_HOLD_MS }]));
 }
 
-/** The quiet recheck: WaveSpeed's balance read (and Vast.ai's for the own card); above zero clears the mark. */
-export async function recheckEmpty(): Promise<void> {
-	if (("wavespeed" as string) in map()) {
-		try {
-			const { wavespeedBalance } = await import("@/wavespeed/server");
-			if ((await wavespeedBalance()) > 0) clearEmpty("wavespeed");
-		} catch {}
-	}
-	if (("own" as string) in map()) {
-		try {
-			const { ownBalance } = await import("@/owngpu/provider");
-			if (((await ownBalance()) ?? 0) > 0) clearEmpty("own");
-		} catch {}
-	}
-}
+/**
+ * No account-balance probe is made. Modal reports deployment health and usage, not a prepaid balance; the time-limited
+ * hold expires by itself and an accepted retry clears it through clearEmpty("modal").
+ */
+export async function recheckEmpty(): Promise<void> {}

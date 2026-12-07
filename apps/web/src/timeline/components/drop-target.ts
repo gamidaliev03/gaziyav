@@ -3,7 +3,7 @@ import { isTrackLocked } from "@/timeline/track-lock";
 import type { ComputeDropTargetParams, DropTarget } from "@/timeline";
 import { resolveTrackPlacement } from "@/timeline/placement";
 import { TIMELINE_TRACK_GAP_PX } from "./layout";
-import { getTrackHeight } from "./track-layout";
+import { getRowExpansionHeight, getTrackHeight } from "./track-layout";
 import {
 	mediaTime,
 	type MediaTime,
@@ -56,9 +56,11 @@ export function getTrackAtY({
 	let cumulativeHeight = 0;
 
 	for (let i = 0; i < tracks.length; i++) {
+		// a row with open keyframe lanes is taller: the pointer can be in its lanes, not in the row above
+		const extra = getRowExpansionHeight(tracks[i]);
 		const trackHeight = getTrackHeight({ type: tracks[i].type });
 		const trackTop = cumulativeHeight;
-		const trackBottom = trackTop + trackHeight;
+		const trackBottom = trackTop + trackHeight + extra;
 
 		if (mouseY >= trackTop && mouseY < trackBottom) {
 			return {
@@ -74,12 +76,12 @@ export function getTrackAtY({
 				const isDraggingUp = verticalDragDirection === "up";
 				return {
 					trackIndex: isDraggingUp ? i : i + 1,
-					relativeY: isDraggingUp ? trackHeight - 1 : 0,
+					relativeY: isDraggingUp ? trackHeight + extra - 1 : 0,
 				};
 			}
 		}
 
-		cumulativeHeight += trackHeight + TIMELINE_TRACK_GAP_PX;
+		cumulativeHeight += trackHeight + extra + TIMELINE_TRACK_GAP_PX;
 	}
 
 	return null;
@@ -290,7 +292,7 @@ export function getDropLineY({
 	let y = 0;
 
 	for (let i = 0; i < safeTrackIndex; i++) {
-		y += getTrackHeight({ type: tracks[i].type }) + TIMELINE_TRACK_GAP_PX;
+		y += getTrackHeight({ type: tracks[i].type }) + getRowExpansionHeight(tracks[i]) + TIMELINE_TRACK_GAP_PX;
 	}
 
 	return y;

@@ -88,7 +88,7 @@ export function myVoice(id: string | undefined): { path: string; text: string; n
 	const v = id ? readIndex().find((x) => x.id === id) : undefined;
 	const file = v ? path.join(voicesDir(), v.file) : "";
 	// a trained voice (its id at the service) needs no transcript; a voice that speaks from its sample does
-	return v && (v.text || v.voiceId) && fs.existsSync(file) ? { path: file, text: v.text, name: v.name, platform: platformOfSaved(v), ...(v.voiceId ? { voiceId: v.voiceId } : {}) } : null;
+	return v && (v.text || v.voiceId || v.platform === "wavespeed-qwen") && fs.existsSync(file) ? { path: file, text: v.text, name: v.name, platform: platformOfSaved(v), ...(v.voiceId ? { voiceId: v.voiceId } : {}) } : null;
 }
 
 /** Keeps a sample (any audio file) as one of «My voices». */
@@ -129,14 +129,14 @@ export function startVoiceClone(body: { fileId?: string; start?: number; length?
 	if (body.consent !== true) throw new StudioError(CONSENT_LINE);
 	const picked = modelFor("tts");
 	const platform = (body.platform ? platformById(String(body.platform)) : platformOf(picked.id)) ?? null;
-	if (!platform) throw new StudioError(VOICE_REFUSALS.noPlatform(body.platform ? String(body.platform).slice(0, 40) : picked.title));
+	if (!platform) throw new StudioError(VOICE_REFUSALS.noPlatform(body.platform ? String(body.platform).slice(0, 40) : picked.title, picked.id));
 	const clone = platform.clone;
 	if (!clone) throw new StudioError(VOICE_REFUSALS.noCloning(platform.title));
 	if (clone.usd > 0) {
 		const confirmed = Number(body.confirmUsd);
 		if (body.confirmUsd === undefined || body.confirmUsd === null || !Number.isFinite(confirmed)) throw new StudioError(VOICE_REFUSALS.confirmPrice(platform.title, usd(clone.usd)));
 		if (Math.abs(confirmed - clone.usd) > 0.0001) throw new StudioError(VOICE_REFUSALS.priceChanged(platform.title, usd(clone.usd)));
-		if (!provider("wavespeed").hasKey()) throw new StudioError("Add your WaveSpeed key first: Settings → Services.");
+		if (!provider("modal").hasKey()) throw new StudioError("Connect Modal first: Settings → Services.");
 	}
 	const src = getFile(String(body.fileId ?? ""));
 	const start = Math.max(0, Number(body.start) || 0);
@@ -150,13 +150,13 @@ export function startVoiceClone(body: { fileId?: string; start?: number; length?
 	// is not on this Mac yet the «hearing» step is left out for it and the sample is judged by its length: «Add voice»
 	// stopped there on «The offline speech model is not downloaded yet» (28.11). A platform that speaks from the sample
 	// (Qwen) sends the sample's words with every line, so there the step stays and says what is missing.
-	const hears = clone.kind !== "trained" || engineStatus().available;
+	const hears = (platform.id !== "wavespeed-qwen" && clone.kind !== "trained") || engineStatus().available;
 	return startJob(
 		"voice-clone",
 		[
 			{ id: "sample", title: "Taking the voice sample", timeout: 300 },
 			...(hears ? [{ id: "words", title: "Hearing what it says", timeout: 600 }] : []),
-			...(clone.kind === "trained" ? [{ id: "clone", title: "Training the voice on WaveSpeed", timeout: 900 }] : []),
+			...(clone.kind === "trained" ? [{ id: "clone", title: "Training the voice on Modal", timeout: 900 }] : []),
 		],
 		async (job: Job) => {
 			const work = workDir();

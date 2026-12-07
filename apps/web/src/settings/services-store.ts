@@ -14,13 +14,13 @@ export interface CheckLine {
 	ru: string;
 	en: string;
 	state?: KeyState;
-	usd?: number;
 }
 
 const HEADERS = { "Content-Type": "application/json", "X-Studio": "1" };
 
-export async function servicesCall<T>(path: string, body?: unknown): Promise<T> {
-	const r = await fetch(`/api/services${path}`, body === undefined ? { headers: { "X-Studio": "1" } } : { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+export async function servicesCall<T>(path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
+	const signal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+	const r = await fetch(`/api/services${path}`, body === undefined ? { headers: { "X-Studio": "1" }, signal } : { method: "POST", headers: HEADERS, body: JSON.stringify(body), signal });
 	const j = (await r.json().catch(() => ({}))) as T & { error?: string };
 	if (!r.ok) throw new Error(j.error || "—");
 	return j;
@@ -28,19 +28,31 @@ export async function servicesCall<T>(path: string, body?: unknown): Promise<T> 
 
 interface Store {
 	state: ServicesState | null;
+	loadFailed: boolean;
 	load: () => Promise<ServicesState | null>;
 	set: (s: ServicesState) => void;
 }
 
+let loading: Promise<ServicesState | null> | undefined;
 export const useServices = create<Store>()((set) => ({
 	state: null,
-	load: async () => {
-		const s = await servicesCall<ServicesState>("").catch(() => null);
-		if (s) set({ state: s });
-		return s;
+	loadFailed: false,
+	load: () => {
+		if (loading) return loading;
+		set({ loadFailed: false });
+		loading = servicesCall<ServicesState>("").then(
+			(state) => {
+				set({ state, loadFailed: false });
+				return state;
+			},
+			() => {
+				set({ loadFailed: true });
+				return null;
+			},
+		).finally(() => { loading = undefined; });
+		return loading;
 	},
-	set: (state) => set({ state }),
+	set: (state) => set({ state, loadFailed: false }),
 }));
 
 export const checkKey = (service: string) => servicesCall<CheckLine>("/check", { service }).catch((): CheckLine => ({ ok: false, ru: "", en: "", state: "offline" }));
-export const balanceOf = (service: string) => servicesCall<{ usd: number | null }>(`/balance?service=${encodeURIComponent(service)}`).then((r) => r.usd).catch(() => null);

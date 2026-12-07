@@ -4,7 +4,6 @@
 // counted in «Spent» when the old process did not get to it.
 process.env.STUDIO_TEST = "1";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,10 +13,10 @@ process.env.LIPSYNC_HOME = dir;
 
 let jobKey: typeof import("../server").jobKey;
 let job: typeof import("../server").job;
-let spent: typeof import("@/fal/server").spent;
+let spent: typeof import("@/modal/provider").modalSpent;
 beforeAll(async () => {
 	({ jobKey, job } = await import("../server"));
-	({ spent } = await import("@/fal/server"));
+	({ modalSpent: spent } = await import("@/modal/provider"));
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -36,9 +35,10 @@ describe("the key of a paid job", () => {
 		const f = jobKey("argolink/seedance-2.0#image", { prompt: "x", start_image: { url: "https://files.argo.test/media/2" } }, new Map([["https://files.argo.test/media/2", "h1"]]));
 		expect(e).toBe(f);
 	});
-	test("without uploads it is the hash the APIs make themselves (nothing changes for a text job)", () => {
-		const input = { prompt: "waves", image_size: "square" };
-		expect(jobKey("fal-ai/flux/schnell", input, new Map())).toBe(crypto.createHash("sha1").update(`fal-ai/flux/schnell\n${JSON.stringify(input)}`).digest("hex"));
+	test("ordering object keys does not change an otherwise identical request", () => {
+		const input = { prompt: "waves", image_size: "square", modifiers: { strength: .5, layers: 2 } };
+		const reordered = { modifiers: { layers: 2, strength: .5 }, image_size: "square", prompt: "waves" };
+		expect(jobKey("fal-ai/flux/schnell", input, new Map())).toBe(jobKey("fal-ai/flux/schnell", reordered, new Map()));
 	});
 });
 

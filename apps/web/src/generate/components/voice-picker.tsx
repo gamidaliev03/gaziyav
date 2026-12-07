@@ -19,11 +19,10 @@ import { create } from "zustand";
 import { t, useLang, useT } from "@/i18n";
 import { trendSampleUrl, trendVoicesFor } from "@/trending/voices";
 import { platformById, platformOf } from "@/wavespeed/voice-platforms";
-import { ELEVEN_WITH_PREVIEW } from "@/wavespeed/eleven-previews";
 import { toast } from "sonner";
 import { Spinner } from "@/components/ui/spinner";
 import { usd } from "@/fal/models";
-import { loadKeptSamples, madeSampleUrl, makeSample, samplePrice, sampleKey, useKeptSamples } from "../voice-samples";
+import { loadKeptSamples, makeSample, samplePrice, sampleKey, sampleUrlFor, useKeptSamples } from "../voice-samples";
 import { EditorCore } from "@/core";
 import { registerAudioPreview } from "@/preview/audio-focus";
 
@@ -54,24 +53,13 @@ const groupsOf = (id: string, speaker: string, extra: VoiceGroup[] = []): VoiceG
 	FEMALE.has(speaker) ? "female" : "male",
 ];
 
-/**
- * The ready voices of a voice model: its platform's own, in the platform's order. Qwen's nine have their recordings in
- * the app (Resources/voices); ElevenLabs' premade ones play its official preview; any other voice's sample is made by its
- * first ▶ and kept (generate/voice-samples.ts).
- */
+/** Qwen's nine Modal presets keep their established `own:` card ids and bundled recordings. */
 export function platformCards(modelId: string): VoiceCard[] {
 	const platform = platformOf(modelId);
 	if (!platform) return [];
-	// Qwen3 TTS on WaveSpeed and on the own card speak the same nine speakers: one recording each, in the app
-	// the app's recordings are WaveSpeed Qwen3's; the own card's voices get their own samples, never shared
-	const recorded = platform.id === "qwen";
-	const speaker = (id: string) => id.replace(/^own:/, "");
-	// ElevenLabs: its own official preview of each premade voice (wavespeed/eleven-previews.ts)
-	const sampleOf = (v: { id: string; voice: string }) => (v.voice.startsWith("lib:") ? `/api/voice-sample/${encodeURIComponent(v.voice)}` : recorded ? `/api/voice-sample/${speaker(v.id)}` : platform.id === "eleven" && ELEVEN_WITH_PREVIEW.has(v.voice) ? `/api/voice-sample/el:${v.voice}` : null);
-	// every other voice: its sample is made by the first ▶ and kept (no voice is left without one)
 	return platform.voices.map((v) => {
-		const own = sampleOf(v);
-		return { id: v.id, name: v.name, hint: v.tone, sample: own ?? madeSampleUrl(v.id, modelId), ...(own ? {} : { make: { model: modelId } }), groups: v.voice.startsWith("lib:") ? [] : recorded ? groupsOf(speaker(v.id), speaker(v.id)) : [] };
+		const speaker = v.id.replace(/^own:/, "");
+		return { id: v.id, name: v.name, hint: v.tone, sample: `/api/voice-sample/${speaker}`, groups: groupsOf(speaker, speaker) };
 	});
 }
 
@@ -98,8 +86,15 @@ registerAudioPreview(stopSample);
 let player: HTMLAudioElement | null = null;
 
 export function stopSample() {
-	player?.pause();
+	const audio = player;
 	player = null;
+	if (audio) {
+		audio.onended = audio.onerror = null;
+		audio.pause();
+		if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+		audio.removeAttribute("src");
+		audio.load();
+	}
 	usePlaying.setState({ id: null });
 }
 
@@ -114,7 +109,7 @@ function useListenLabel(card: VoiceCard | undefined): { label: string; making: b
 	if (!card?.make || kept) return { label: t("Listen to this voice"), making: false };
 	if (making) return { label: t("Making the sample"), making: true };
 	const price = samplePrice(card.make.model, lang);
-	return { label: price == null ? t("Listen: the first press makes a sample on your card, then it's kept") : t("Listen: the first press makes a sample for {price}, then it's kept", { price: usd(price) }), making: false };
+	return { label: price == null ? t("Listen: the first press makes a sample on Modal, then it's kept") : t("Listen: the first press makes a sample for {price}, then it's kept", { price: usd(price) }), making: false };
 }
 
 function playSample(card: VoiceCard | undefined, made?: string) {
@@ -126,11 +121,11 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 		void makeSample(card.id, card.make.model, lang)
 			// the URL it gives plays (the kept file, or the made one itself when keeping it failed): never a silent ▶
 			.then((url) => playSample(card, url))
-			.catch((e) => toast.error((e as Error).message));
+			.catch((e) => toast.error("Sample failed. Check Modal and try again.", { description: (e as Error).message }));
 		return;
 	}
 	// Space now plays / stops this voice while the press stays in the tool (generate/space.ts)
-	if (card?.sample) setToolPlayer(() => playSample(card));
+	if (card?.make || card?.sample) setToolPlayer(() => playSample(card));
 	const was = usePlaying.getState().id;
 	// One sound at a time: the timeline stops for a voice sample, and the sample stops when the timeline starts.
 	try {
@@ -138,19 +133,24 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 		if (playback.getIsPlaying()) playback.pause();
 	} catch {}
 	stopSample();
-	const src = made ?? card?.sample ?? undefined;
+	const src = made ?? (card ? sampleUrlFor(card) : null) ?? undefined;
 	if (!card || (!made && was === card.id) || !src) return;
 	const audio = new Audio(src);
 	player = audio;
 	// The tests listen to it (currentTime grows while it plays).
 	(window as unknown as { __voiceSample?: HTMLAudioElement }).__voiceSample = audio;
 	const end = () => {
-		if (player === audio) usePlaying.setState({ id: null });
+		if (player === audio) stopSample();
+	};
+	const failed = () => {
+		if (player !== audio) return;
+		end();
+		toast.error(t("The voice sample couldn't be played. Press Play to try again."));
 	};
 	audio.onended = end;
-	audio.onerror = end;
+	audio.onerror = failed;
 	usePlaying.setState({ id: card.id });
-	void audio.play().catch(end);
+	void audio.play().catch(failed);
 }
 
 /** The list's groups, in the order a person means them: the voices he added, the looks, the model's ready voices, the effects. */
@@ -163,12 +163,11 @@ export function useVoiceGroups(cards: VoiceCard[]) {
 		const ready = cards.filter((c) => !named.has(c.id) && !c.groups.includes("mine") && !c.groups.includes("trending") && !c.groups.includes("filters"));
 		// where a service's samples come from, in one line under its name (the owner, 29.11: «непонятно, откуда голоса,
 		// где лежат и как воспроизводятся»)
-		const noteOf = (g: VoiceGroup, items: VoiceCard[]): string => {
+		const noteOf = (_g: VoiceGroup, items: VoiceCard[]): string => {
 			const made = items.filter((c) => c.make).length;
-			const own = g.slice(9).startsWith("own");
 			if (!made) return "Samples are in Gaziyav: ▶ plays at once";
-			if (made === items.length) return own ? "The first ▶ makes the sample on your card (turn it on), then it's kept on this Mac" : "The first ▶ makes the sample on your key once, then it's kept on this Mac";
-			return own ? "Most play at once; the rest are made by the first ▶ on your card, then kept" : "Most play at once; the rest are made by the first ▶ on your key once, then kept";
+			if (made === items.length) return "The first ▶ makes the sample on Modal, then it's kept on this Mac";
+			return "Most play at once; the rest are made by the first ▶ on Modal, then kept";
 		};
 		return [
 			{ key: "mine", label: "My voices (clones)", items: of("mine"), raw: false, note: "" },
@@ -272,6 +271,7 @@ export function VoicePicker({
 	const playing = usePlaying((s) => s.id);
 	useEffect(() => () => stopSample(), []);
 	const picked = cards.find((c) => c.id === value);
+	const canPlay = !!picked && (!!picked.sample || !!picked.make);
 	const listen = useListenLabel(picked);
 	// the search field on top of the list: by name, its line, its platform
 	const [query, setQuery] = useState("");
@@ -367,9 +367,9 @@ export function VoicePicker({
 					variant="ghost"
 					className="size-8 shrink-0 aria-disabled:opacity-40"
 					data-voice-play={picked?.id}
-					aria-disabled={!picked?.sample}
-					aria-label={!picked?.sample ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
-					title={!picked?.sample ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
+					aria-disabled={!canPlay}
+					aria-label={!canPlay ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
+					title={!canPlay ? t("Choose a voice") : playing === picked?.id ? t("Stop") : listen.label}
 					onClick={() => playSample(picked)}
 				>
 					{listen.making ? <Spinner className="size-3" /> : <HugeiconsIcon icon={playing === picked?.id ? StopIcon : PlayIcon} className="size-3.5" />}

@@ -1,6 +1,8 @@
 import type { ElementType } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { MediaSortKey, MediaSortOrder } from "@/search/media-sort";
+export type { MediaSortKey, MediaSortOrder } from "@/search/media-sort";
 import {
 	UserAiIcon,
 	ArrowRightDoubleIcon,
@@ -131,8 +133,6 @@ export const tabs = {
 >;
 
 export type MediaViewMode = "grid" | "list";
-export type MediaSortKey = "name" | "type" | "duration" | "size";
-export type MediaSortOrder = "asc" | "desc";
 
 interface AssetsPanelStore {
 	activeTab: Tab;
@@ -229,7 +229,7 @@ export const useAssetsPanelStore = create<AssetsPanelStore>()(
 					lastSubTab,
 					sections: saved.sections && typeof saved.sections === "object" ? saved.sections : current.sections,
 					mediaViewMode: pick(saved.mediaViewMode, ["grid", "list"] as const, current.mediaViewMode),
-					mediaSortBy: pick(saved.mediaSortBy, ["name", "type", "duration", "size"] as const, current.mediaSortBy),
+					mediaSortBy: pick(saved.mediaSortBy, ["name", "type", "duration", "size", "date", "origin"] as const, current.mediaSortBy),
 					mediaSortOrder: pick(saved.mediaSortOrder, ["asc", "desc"] as const, current.mediaSortOrder),
 				};
 			},

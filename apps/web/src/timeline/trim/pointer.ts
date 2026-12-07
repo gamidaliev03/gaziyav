@@ -482,7 +482,8 @@ export class TrimPointer {
 			return;
 		}
 		if (dragged) {
-			if (!lost) gesture.x = event.clientX || gesture.x;
+			// A release at clientX 0 is a real position at the window's left edge, not a reason to keep the previous move.
+			if (!lost) gesture.x = event.clientX;
 			this.tick();
 		}
 		const ui = useTrimUi.getState();

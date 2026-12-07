@@ -13,6 +13,7 @@ import { create } from "zustand";
 import { materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { MaterialsLayout, type NavItem } from "@/components/editor/panels/assets/materials-nav";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import { PanelSectionTabsContext } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
 import { PanelHeader } from "@/components/ui/panel-header";
@@ -148,6 +149,7 @@ function AddCaptions() {
 	);
 	return (
 		<div className="scrollbar-thin flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-3 pt-3 pb-3" data-captions-add>
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			{dropZone}
 			<input
 				ref={input}

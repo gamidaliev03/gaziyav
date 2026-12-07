@@ -11,8 +11,10 @@ export type ModelJob = (typeof MODEL_JOBS)[number];
 export type ServiceJob = (typeof SERVICE_JOBS)[number];
 
 /**
- * The rows, in their one order (WISHES 122). A row's first choice is the SERVICE (the service of its picked model: one
- * pick per job, no second store), then that service's model. A row with one option of one service is not shown.
+ * Generative rows choose a model only. Search/stock rows retain their service and model choices.
+ * «Text» is not a row: the AI agent's model is chosen in its own settings (agent-providers.ts, one key per provider).
+ * The old row offered WaveSpeed-shipped models with a «needs a WaveSpeed key» line for a service that no longer exists
+ * — a dead default the owner saw in Settings.
  */
 export const JOBS: Array<{ id: JobId; title: string }> = [
 	{ id: "image", title: "Pictures" },
@@ -20,7 +22,6 @@ export const JOBS: Array<{ id: JobId; title: string }> = [
 	{ id: "tts", title: "Voice" },
 	{ id: "clone", title: "Voice clone" },
 	{ id: "lipsync", title: "Lipsync" },
-	{ id: "llm", title: "Text" },
 	{ id: "image-search", title: "Picture search" },
 	{ id: "video-search", title: "Video search" },
 	{ id: "web-search", title: "Web search" },
@@ -30,16 +31,14 @@ export const isJob = (v: unknown): v is JobId => JOBS.some((j) => j.id === v);
 export const isModelJob = (v: unknown): v is ModelJob => (MODEL_JOBS as readonly string[]).includes(String(v));
 export const isServiceJob = (v: unknown): v is ServiceJob => (SERVICE_JOBS as readonly string[]).includes(String(v));
 
-/** How an option is priced: the unit of priceLine() in fal/models.ts, or «run» (one result of a WaveSpeed generator). */
+/** How an option is priced: the unit of priceLine() in fal/models.ts, or «run» (one generated result). */
 export interface JobPrice {
 	usd: number;
 	unit: "clip" | "second" | "5s" | "1k-chars" | "image" | "voice" | "minute" | "tokens" | "run";
 	included?: number;
 	extra?: number;
-	/** A list price that depends on the request (WaveSpeed's generators): shown as «from». */
+	/** A list price that depends on the request: shown as «from». */
 	from?: boolean;
-	/** The own card's: the card's time at its hourly rate, shown as «≈». */
-	approx?: boolean;
 }
 
 export interface JobOption {
@@ -47,7 +46,7 @@ export interface JobOption {
 	title: string;
 	titleRu?: string;
 	maker?: string;
-	/** Where it runs: "wavespeed" | "kie" | "own" (an own card) | a search service id. */
+	/** "modal" for media, the separate text-agent api for Text, or a search/stock service id. */
 	api?: string;
 	/** The service whose key it needs (null: none). */
 	needs: string | null;
@@ -57,9 +56,9 @@ export interface JobOption {
 	price?: JobPrice | null;
 }
 
-/** A service that can do a job, as the row's first choice shows it. */
+/** A search/stock service, or the single Modal service exposed to compatibility callers. */
 export interface JobService {
-	/** "wavespeed" | "kie" | "own" | a search service id | a keyless way's own option id ("gaziyav", "free-media"…). */
+	/** "modal", the text-agent api, a search service id, or a keyless option id ("gaziyav", "free-media"…). */
 	id: string;
 	name: string;
 	nameRu?: string;
@@ -73,13 +72,13 @@ export interface JobService {
 export interface JobRow {
 	id: JobId;
 	title: string;
-	/** The services that can do the job, in their order (WaveSpeed, kie.ai, own card; the searches in the registry's). */
+	/** Modal alone for media; the actual selectable services for search/stock. */
 	services: JobService[];
 	/** Settings' service (the service of `app`). */
 	service: string;
 	/** The open project's service (null: it follows Settings). */
 	projectService: string | null;
-	/** WaveSpeed's balance is empty and the job's runs go to kie.ai now: the job's line says so. */
+	/** Legacy response field read by older Claude status code; Modal-only jobRows never emits it. */
 	moved?: "kie";
 	options: JobOption[];
 	/** Settings' pick (or the default the app starts on). */
@@ -97,14 +96,11 @@ export function cleanPicks(raw: unknown): ProjectPicks {
 	return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([k, v]) => isJob(k) && typeof v === "string" && v.length > 0 && v.length < 300)) as ProjectPicks;
 }
 
-/** The name of the service whose key an option needs, as the rows say it. */
-export const KEY_NAMES: Record<string, string> = { wavespeed: "WaveSpeed", kie: "kie.ai", vast: "Vast.ai", pexels: "Pexels", pixabay: "Pixabay", brave: "Brave Search", tavily: "Tavily", keenable: "Keenable" };
+/** Display names for the remaining search/stock keys and the separate text-agent credential. */
+export const KEY_NAMES: Record<string, string> = { modal: "Modal", wavespeed: "WaveSpeed", pexels: "Pexels", pixabay: "Pixabay", brave: "Brave Search", tavily: "Tavily", keenable: "Keenable" };
 
-/** The generator services in their one order, and their names (a product's name stays; «Own card» is translated). */
-export const GEN_SERVICES = ["wavespeed", "kie", "own"] as const;
-export const SERVICE_NAMES: Record<string, string> = { wavespeed: "WaveSpeed", kie: "kie.ai", own: "Own card" };
-/** The jobs the own card does: a service of its own, equal to the paid ones (WISHES 120 / 122). */
-export const OWN_JOBS: readonly string[] = ["image", "video", "tts", "clone", "lipsync"];
+/** Kept for Claude's status text; media has no alternative service names. */
+export const SERVICE_NAMES: Record<string, string> = { modal: "Modal", wavespeed: "WaveSpeed" };
 
 /** The service an option belongs to: its API, or (a keyless way of its own: Wikipedia, Openverse…) itself. */
 export const serviceOfOption = (o: Pick<JobOption, "id" | "api">): string => o.api ?? o.id;
@@ -122,8 +118,8 @@ export function startOfService(row: Pick<JobRow, "services" | "options">, servic
 	return row.services.find((s) => s.id === service)?.start ?? null;
 }
 
-/** The key an API needs ("own" = an own card on Vast.ai; compared as a string so it compiles whatever the AiApi union holds). */
-export const keyOfApi = (api: string | undefined): string => (api === "kie" ? "kie" : String(api) === "own" ? "vast" : "wavespeed");
+/** The credential name associated with an API; media defaults to the Modal connection rather than a legacy media key. */
+export const keyOfApi = (api: string | undefined): string => api || "modal";
 
 /** One row of «API keys» as the server reports it. */
 export interface KeyRowState {
@@ -133,9 +129,6 @@ export interface KeyRowState {
 	key: boolean;
 	hint: string | null;
 	keyless?: boolean;
-	/** The service reports a balance (WaveSpeed, kie.ai). */
-	balance: boolean;
-	spent?: number;
 	/** Its account had no money left on the last paid job (ms). */
 	emptySince?: number;
 }

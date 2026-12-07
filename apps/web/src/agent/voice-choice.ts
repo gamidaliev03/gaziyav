@@ -137,12 +137,12 @@ export async function voiceListing(query: string, chosen: FalModel, saved: Array
 	const other = rest.filter((w) => !/^(wom|fem|girl|lady|жен|дев|man|male|guy|boy|муж|пар|voice|голос)/.test(w));
 	const langs = languagesOf(chosen.id);
 	const head = `Speech model in use: ${chosen.title} (${chosen.id}), a ${platform.title} model — ${langs.length ? `speaks ${langs.map((l) => l.code).join(", ")}` : "reads the language from the text (no language field)"}. Only ${platform.title} voices speak on it.`;
-	const others = VOICE_PLATFORMS.filter((p) => p.id !== platform.id).map((p) => `${p.title}: ${p.voices.length} voices (${p.models[0]})`).join("; ");
-	const how = `generate {kind:"voice", text, speaker:"<id>"${langs.length ? ', language:"<code>"' : ""}}. Other voice models, for one call with model:"<id>" and a voice of that model: ${others}; their lists: price_plan {kind:"voice"}.`;
+	const alternatives = (others0 ?? []).filter((model) => model.api === chosen.api && model.id !== chosen.id && platformOf(model.id));
+	const how = `generate {kind:"voice", text, speaker:"<id>"${langs.length ? ', language:"<code>"' : ""}}.${alternatives.length ? " Other voice models: " + alternatives.map((model) => model.title + " (" + model.id + ")").join(", ") + "." : ""}`;
 	if (lang && !speaks(lang, chosen)) {
 		// never a dead end: the models of the Voice service that speak it, with their voices (a call without model:
 		// and without a speaker goes to the first of them by itself)
-		const able = (others0 ?? []).filter((m) => platformOf(m.id) && speaks(lang, m));
+		const able = alternatives.filter((m) => speaks(lang, m));
 		if (!able.length) return `${head}\n${chosen.title} has no ${lang.en} language, and no other voice model here speaks it. ${how}`;
 		const m = able[0];
 		const voices = voiceChoices(m).filter((v) => v.kind === "ready");

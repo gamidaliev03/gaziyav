@@ -1,4 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import type { FrameRate } from "opencut-wasm";
 import {
 	mediaTime,
@@ -28,6 +29,8 @@ import type { Bookmark, SceneTracks } from "@/timeline";
 
 interface ScrubSession {
 	kind: "scrubbing";
+	/** Esc returns here, before the first scrub seek. */
+	startTime: MediaTime;
 	/** True when scrub started from a ruler click (not the playhead handle). */
 	didStartFromRuler: boolean;
 	/** True once the mouse has moved during a ruler drag. */
@@ -43,6 +46,7 @@ type Session = { kind: "idle" } | ScrubSession;
 export interface PlayheadConfig {
 	zoomLevel: number;
 	duration: MediaTime;
+	getCurrentTime: () => MediaTime;
 	getActiveProjectFps: () => FrameRate | null;
 	/** The timeline's snapping toggle (S / magnet button): off means the playhead never snaps. */
 	isSnappingEnabled: () => boolean;
@@ -103,6 +107,7 @@ export class PlayheadController {
 
 	private session: Session = { kind: "idle" };
 	private readonly configRef: PlayheadConfigRef;
+	private unregisterCanceller: (() => void) | null = null;
 
 	constructor(deps: { configRef: PlayheadConfigRef }) {
 		this.configRef = deps.configRef;
@@ -124,17 +129,36 @@ export class PlayheadController {
 		return this.lastMouseClientX;
 	}
 
-	destroy(): void {
+	/** Esc: abandon the scrub and put the playhead back where the press found it. */
+	cancel(): void {
+		if (this.session.kind !== "scrubbing") return;
+		const { startTime } = this.session;
+		this.session = { kind: "idle" };
 		this.deactivate();
+		this.config.setScrubbing(false);
+		hapticPlayheadSnap(null);
+		seekFromPointer(() => this.config.seek(startTime));
+	}
+
+	destroy(): void {
+		const wasScrubbing = this.session.kind === "scrubbing";
+		this.session = { kind: "idle" };
+		this.deactivate();
+		if (!wasScrubbing) return;
+		// Leaving the timeline must not leave playback's global scrubbing flag stuck on.
+		this.config.setScrubbing(false);
+		hapticPlayheadSnap(null);
 	}
 
 	// --- Public event handlers (bound, stable references) ---
 
 	onPlayheadMouseDown(event: ReactMouseEvent): void {
+		if (event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 		this.session = {
 			kind: "scrubbing",
+			startTime: this.config.getCurrentTime(),
 			didStartFromRuler: false,
 			hasMoved: false,
 			currentTime: null,
@@ -151,6 +175,7 @@ export class PlayheadController {
 		event.preventDefault();
 		this.session = {
 			kind: "scrubbing",
+			startTime: this.config.getCurrentTime(),
 			didStartFromRuler: true,
 			hasMoved: false,
 			currentTime: null,
@@ -223,11 +248,15 @@ export class PlayheadController {
 	private activate(): void {
 		window.addEventListener("mousemove", this.handleMouseMove);
 		window.addEventListener("mouseup", this.handleMouseUp);
+		this.unregisterCanceller?.();
+		this.unregisterCanceller = registerCanceller({ fn: () => this.cancel() });
 	}
 
 	private deactivate(): void {
 		window.removeEventListener("mousemove", this.handleMouseMove);
 		window.removeEventListener("mouseup", this.handleMouseUp);
+		this.unregisterCanceller?.();
+		this.unregisterCanceller = null;
 	}
 
 	/**
@@ -309,6 +338,14 @@ export class PlayheadController {
 		const session = this.session;
 		this.config.setScrubbing(false);
 
+		// The release owns the final position, even when no move event reported it. A simple ruler click keeps its
+		// press-time rule (no element-edge snap); a scrub keeps the snapping used by its moves.
+		if (session.didStartFromRuler && !session.hasMoved) {
+			this.scrub({ event, isElementSnappingEnabled: false });
+		} else if (event.clientX !== this.lastMouseClientX) {
+			this.scrub({ event, isElementSnappingEnabled: true });
+		}
+
 		if (session.currentTime !== null) {
 			const releasedAt = session.currentTime;
 			seekFromPointer(() => this.config.seek(releasedAt));
@@ -317,11 +354,6 @@ export class PlayheadController {
 				scrollLeft: this.config.getTracksScrollEl()?.scrollLeft ?? 0,
 				playheadTime: session.currentTime,
 			});
-		}
-
-		// Ruler click without drag: snap to clicked position on mouseup.
-		if (session.didStartFromRuler && !session.hasMoved) {
-			this.scrub({ event, isElementSnappingEnabled: false });
 		}
 
 		hapticPlayheadSnap(null);

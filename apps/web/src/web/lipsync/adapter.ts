@@ -2,7 +2,6 @@
 // the golden path's /api/ routes inside the page, exactly as the desktop server answers them — the app's client
 // (studio/client/api.ts, actions.ts, the store, editor-bridge) stays as it is. Everything else stays «in the app».
 import type { ReactNode } from "react";
-import { FAL_DEFAULTS, FAL_MODELS } from "@/fal/models";
 import { createEngine, type Engine } from "./engine";
 import { CONNECT_HOSTS } from "./hosts";
 import { forgetKey, keyHint, readKey, saveKey } from "./key";
@@ -12,6 +11,7 @@ import { createProvider } from "./provider";
 import { keyOf, type Lang, say, WebLipError } from "./sentences";
 import { createGenerateAdapter, joinAdapters } from "../generate/adapter";
 import { createGenerator } from "../generate/engine";
+import { createAccount } from "../account/adapter";
 
 /** pubdemo's BrowserAi, structurally (its file is not imported: the two trees meet only here). */
 export interface WebAiAdapter {
@@ -28,7 +28,6 @@ const ROUTES: Array<[string, RegExp]> = [
 	["DELETE", /^\/api\/studio\/jobs\/[\w-]+$/],
 	["GET", /^\/api\/studio\/file\/[\w-]+$/],
 	["DELETE", /^\/api\/studio\/file\/[\w-]+$/],
-	["GET", /^\/api\/fal\/status$/],
 ];
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -46,9 +45,11 @@ export interface WebLipsyncOptions {
 
 export function createWebLipsync(o: WebLipsyncOptions = {}) {
 	const lang = o.lang ?? (() => (typeof document !== "undefined" && /^en/i.test(document.documentElement.lang) ? "en" : "ru"));
-	const provider = createProvider({ key: () => readKey(), fetch: o.fetch, route: o.route });
+	const provider = createProvider({ fetch: o.fetch, route: o.route });
+	const account = createAccount({ provider, lang });
 	const park = o.park ?? indexedDbPark();
-	const engine = createEngine({ provider, park, media: o.media ?? browserMedia, hasKey: () => !!readKey(), lang, pollMs: o.pollMs });
+	// The proxy performs the authoritative server-connection check; no browser key gates a job locally.
+	const engine = createEngine({ provider, park, media: o.media ?? browserMedia, hasKey: () => true, lang, pollMs: o.pollMs });
 	const fail = (error: unknown, status = 400) => {
 		const key = keyOf(error);
 		return json({ error: say(key, lang()), errorKey: key }, status);
@@ -58,16 +59,11 @@ export function createWebLipsync(o: WebLipsyncOptions = {}) {
 		return (typeof b === "string" ? JSON.parse(b) : b instanceof Blob ? JSON.parse(await b.text()) : {}) as T;
 	}
 	const adapter: WebAiAdapter = {
-		handles: (path, method) => ROUTES.some(([m, re]) => m === method.toUpperCase() && re.test(path)),
+		handles: (path, method) => ROUTES.some(([m, re]) => m === method.toUpperCase() && re.test(path.split("?")[0])),
 		async answer(path, init, url) {
 			const method = (init?.method ?? "GET").toUpperCase();
 			const tail = path.split("?")[0].split("/").slice(3);
 			try {
-				if (path === "/api/fal/status") {
-					const k = readKey();
-					const none = { key: false, hint: null, spent: { total: 0, byTask: {} } };
-					return json({ key: !!k, hint: keyHint(k), choices: FAL_DEFAULTS, models: FAL_MODELS.filter((m) => !m.api && ["lipsync", "tts", "clone"].includes(m.task)), spent: { total: 0, byTask: {} }, kie: none, argo: none });
-				}
 				if (tail[0] === "upload") {
 					const b = init?.body;
 					if (!(b instanceof Blob)) throw new WebLipError("web.prepare", "no file");
@@ -92,7 +88,8 @@ export function createWebLipsync(o: WebLipsyncOptions = {}) {
 		},
 		...(o.panel ? { panel: o.panel } : {}),
 	};
-	return { adapter, engine, provider, park, hosts: CONNECT_HOSTS, key: { read: readKey, save: saveKey, forget: forgetKey, hint: () => keyHint(readKey()) } };
+	const publicAdapter = joinAdapters(account.adapter, adapter);
+	return { adapter: publicAdapter, account, engine, provider, park, hosts: CONNECT_HOSTS, key: { read: readKey, save: saveKey, forget: forgetKey, hint: () => keyHint(readKey()) } };
 }
 
 /**
@@ -141,7 +138,8 @@ export function mountWebLipsync(register: (a: WebAiAdapter) => void, o: WebLipsy
 	const generator = createGenerator({
 		provider: made.provider,
 		park: made.park,
-		hasKey: () => !!readKey(),
+		hasKey: () => true,
+		connection: made.provider.statusConnection,
 		seconds: async (blob) => (await (o.media ?? browserMedia).probe(blob)).duration,
 		pollMs: o.pollMs,
 	});

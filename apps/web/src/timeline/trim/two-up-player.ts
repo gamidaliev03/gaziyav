@@ -13,6 +13,16 @@ import type { TwoUpFrame, TwoUpView } from "./two-up";
 const KEEP_MS = 4000;
 
 type Source = { file: File; url?: string; type: string };
+
+/**
+ * What a media is now: the file under its id (its name, size and time) or its url. A media replaced under the same id is
+ * a different file: the pane must not show the old one (the decoders and the pictures of the file that is gone are
+ * dropped).
+ */
+export function sourceIdentity(source: { file?: File | null; url?: string | null }): string {
+	if (source.file) return `file:${source.file.name}|${source.file.size}|${source.file.lastModified}`;
+	return `url:${source.url ?? ""}`;
+}
 type Pane = 0 | 1;
 /** Who shows the two frames: a trim in the hand (the model's or the old edge trim), or the edge picked for the keys. */
 export type TwoUpOwner = "drag" | "edge" | "picked";
@@ -24,6 +34,8 @@ class TwoUpPlayer {
 	private wanted: [string | null, string | null] = [null, null];
 	private frames: [TwoUpFrame | null, TwoUpFrame | null] = [null, null];
 	private sources = new Map<string, Source>();
+	/** What each media was when the last trim began (a replaced file is a different one). */
+	private identities = new Map<string, string>();
 	private images = new Map<string, HTMLImageElement>();
 	private closing: ReturnType<typeof setTimeout> | null = null;
 	private active = false;
@@ -36,9 +48,22 @@ class TwoUpPlayer {
 		if (this.closing) clearTimeout(this.closing);
 		this.closing = null;
 		this.sources.clear();
+		const identities = new Map<string, string>();
 		for (const asset of editor.media.getAssets()) {
-			if (asset.file) this.sources.set(asset.id, { file: asset.file, url: asset.url, type: asset.type });
+			if (!asset.file) continue;
+			const source = { file: asset.file, url: asset.url, type: asset.type };
+			this.sources.set(asset.id, source);
+			identities.set(asset.id, sourceIdentity(source));
 		}
+		// A media replaced under the same id: its decoders and its picture are of the file that is gone — the pane asked
+		// again, or it would keep showing the old frame.
+		for (const [id, identity] of this.identities) {
+			if (identities.get(id) === identity) continue;
+			this.images.delete(id);
+			for (const cache of this.caches ?? []) cache.clearVideo({ mediaId: id });
+			this.wanted = [null, null];
+		}
+		this.identities = identities;
 	}
 
 	/** Opens the decoders on the frames a trim starts from, before the panes show (the press, not yet a drag). */
@@ -77,6 +102,7 @@ class TwoUpPlayer {
 			this.caches = null;
 			this.images.clear();
 			this.sources.clear();
+			this.identities.clear();
 		}, KEEP_MS);
 	}
 

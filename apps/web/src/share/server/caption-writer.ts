@@ -59,6 +59,7 @@ export async function writeCaption({ material, platforms, lang, signal }: { mate
 	const settings = loadSettings();
 	const max = Math.min(...sites.map((p) => LIMITS[p].caption)) - 200;
 	const answer = await new DeepSeek(settings.deepseekKey, settings.deepseekModel).chat({
+		task: "post",
 		system: SYSTEM.replace("{max}", String(Math.min(600, max))).replace("{tags}", sites.includes("instagram") ? "3–5" : "3–8").replace("{lang}", lang === "ru" ? "Russian" : "English"),
 		user: `Sites: ${sites.join(", ")}\n\nThe video:\n${body.length > 4000 ? `${body.slice(0, 3000)} … ${body.slice(-900)}` : body}`,
 		json: true,

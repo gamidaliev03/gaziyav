@@ -1,11 +1,12 @@
-// The own card's catalog (docs/OWN-GPU.md §9, §10): the manifest's rows normalised like WaveSpeed's, only runnable own rows,
-// the class and the seconds of a run, the table rows of voice and lipsync, nothing listed without a Vast key.
-import { describe, expect, mock, test } from "bun:test";
+// Legacy own-card manifest normalization stays readable for old saved data, but none of its rows enter the active Modal catalog.
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { FIXTURE } from "./fixture";
 
 mock.module("../catalog-bundled", () => ({ BUNDLED: FIXTURE }));
 const cat = await import("../catalog");
 const models = await import("../../fal/models");
+
+beforeEach(() => cat.setOwnRowsForTest(FIXTURE));
 
 describe("the own catalog", () => {
 	test("only own rows of a generator type with a class, seconds and a licence; the same schema fields as a paid row", () => {
@@ -46,35 +47,16 @@ describe("the own catalog", () => {
 		expect(cat.ownCatalog().map((m) => m.ws.id)).toEqual(["own/z-image-turbo"]);
 		cat.setOwnRowsForTest(FIXTURE);
 	});
-	test("voice and lipsync rows come from the same manifest (ids, packs, seconds), listed only with a Vast key", () => {
-		cat.setOwnOnOffer(false);
-		expect(models.modelsFor("tts").some((m) => m.api === "own")).toBe(false);
-		expect(models.modelsFor("lipsync").some((m) => m.api === "own")).toBe(false);
-		cat.setOwnOnOffer(true);
-		expect(
-			models
-				.modelsFor("tts")
-				.filter((m) => m.api === "own")
-				.map((m) => m.id),
-		).toEqual(["own/qwen3-tts"]);
-		expect(
-			models
-				.modelsFor("clone")
-				.filter((m) => m.api === "own")
-				.map((m) => m.id),
-		).toEqual(["own/qwen3-tts-clone"]);
-		// only what the worker serves: InfiniteTalk, no LatentSync (its weights exist only as pickles)
-		expect(
-			models
-				.modelsFor("lipsync")
-				.filter((m) => m.api === "own")
-				.map((m) => m.id),
-		).toEqual(["own/infinitetalk"]);
-		expect(models.falModel("own/latentsync-1.6")).toBeUndefined();
-		expect(models.falModel("own/infinitetalk")?.title).toBe("InfiniteTalk · own card");
-		expect(cat.OWN_TABLE_SECONDS["own/infinitetalk"]).toEqual({ cls: "fast", perUnit: 15, packs: ["infinitetalk"], downloadGb: 29.4, loadSeconds: 48 });
-		// a speech row whose files are the same on the light card rents the cheapest card (its light figure)
-		expect(cat.OWN_TABLE_SECONDS["own/qwen3-tts"]).toMatchObject({ cls: "light", perUnit: 30, packs: ["qwen3-tts"], loadSeconds: 12 });
+	test("legacy own voice and lipsync rows never enter the active catalog, with or without an old key", () => {
+		for (const offered of [false, true]) {
+			cat.setOwnOnOffer(offered);
+			for (const kind of ["tts", "clone", "lipsync"] as const) expect(models.modelsFor(kind).some((m) => m.api === "own")).toBe(false);
+			expect(models.modelsFor("tts").some((m) => m.id === "modal/qwen3-tts")).toBe(true);
+			expect(models.modelsFor("clone").some((m) => m.id === "modal/qwen3-tts-clone")).toBe(true);
+			expect(models.modelsFor("lipsync").some((m) => m.id === "modal/tbdub-teacher")).toBe(true);
+			expect(models.falModel("own/latentsync-1.6")).toBeUndefined();
+			expect(models.falModel("own/infinitetalk")).toBeUndefined();
+		}
 		cat.setOwnOnOffer(false);
 	});
 	test("one service per job: a list keeps the own rows only when the job's chosen model is an own one", () => {

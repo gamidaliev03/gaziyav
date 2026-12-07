@@ -17,7 +17,7 @@ import { registerBrowserAi } from "$DEMO/ai-adapter";
 import { mountWebLipsync } from "$H/../adapter";
 const nativeFetch = window.fetch.bind(window);
 // native fetch only because the stand-in's origin is not in connect-hosts.json
-const made = mountWebLipsync(registerBrowserAi, { fetch: nativeFetch, route: (u) => u.replace(/^https:\/\//, "http://127.0.0.1:4041/"), pollMs: 150, lang: () => "ru" });
+const made = mountWebLipsync(registerBrowserAi, { fetch: nativeFetch, route: (u) => `http://127.0.0.1:4041${u}`, pollMs: 150, lang: () => "ru" });
 installDemoApi();
 Object.assign(globalThis, { __gzMade: made, __gzNativeFetch: nativeFetch });
 EOT

@@ -146,7 +146,6 @@ export function GradeWheel({ wheel, params, edit }: { wheel: WheelId; params: Pa
 					edit.preview({ [masterKey]: round(v) });
 				}}
 				onValueCommit={edit.end}
-				onPointerUp={edit.end}
 				onDoubleClick={() => edit.apply({ [masterKey]: spec.neutral })}
 				trackClassName="relative h-[3px] w-full grow overflow-hidden rounded-full bg-[var(--track,rgba(255,255,255,.16))]"
 				thumbSize={12}

@@ -1,0 +1,74 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MODAL_TTS } from "@/modal/models";
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-voice-samples-"));
+const previousHome = process.env.LIPSYNC_HOME;
+process.env.LIPSYNC_HOME = directory;
+const { GET, POST } = await import("../[id]/route");
+
+afterAll(() => {
+	if (previousHome === undefined) delete process.env.LIPSYNC_HOME;
+	else process.env.LIPSYNC_HOME = previousHome;
+	fs.rmSync(directory, { recursive: true, force: true });
+});
+
+const context = (id: string) => ({ params: Promise.resolve({ id }) });
+const request = (id: string, init: RequestInit = {}) => {
+	const headers = new Headers(init.headers);
+	headers.set("Host", "localhost");
+	return new Request(`http://localhost/api/voice-sample/${encodeURIComponent(id)}`, { ...init, headers });
+};
+
+describe("made voice sample files", () => {
+	test("a VoiceDesign WAV keeps its type and model-scoped cache id", async () => {
+		const key = `${MODAL_TTS}|vd-english-female-adult-warm-calm`;
+		const id = `made:${key}`;
+		const bytes = new Uint8Array(600).fill(7);
+		const kept = await POST(request(id, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "audio/wav" }, body: bytes }), context(encodeURIComponent(id)));
+		expect(kept.status).toBe(200);
+
+		const played = await GET(request(id), context(encodeURIComponent(id)));
+		expect(played.status).toBe(200);
+		expect(played.headers.get("Content-Type")).toBe("audio/wav");
+		expect(new Uint8Array(await played.arrayBuffer())).toEqual(bytes);
+
+		const list = await GET(request("kept"), context("kept"));
+		expect(await list.json()).toEqual({ ids: [key] });
+	});
+
+	test("existing MP4 samples still use their original type", async () => {
+		const id = `made:${MODAL_TTS}|vd-english-male-adult-deep-confident`;
+		const kept = await POST(request(id, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "audio/mp4" }, body: new Uint8Array(600) }), context(encodeURIComponent(id)));
+		expect(kept.status).toBe(200);
+		const played = await GET(request(id), context(encodeURIComponent(id)));
+		expect(played.headers.get("Content-Type")).toBe("audio/mp4");
+	});
+});
+
+test("the nine ready voices serve their own recordings and an unknown voice gives 404", async () => {
+	const samples = await Promise.all(["ryan", "aiden", "eric", "dylan", "uncle_fu", "vivian", "serena", "ono_anna", "sohee"].map(async (id) => {
+		const r = await GET(request(id), context(id));
+		expect(r.status).toBe(200);
+		expect(r.headers.get("Content-Type")).toBe("audio/mp4");
+		const bytes = Buffer.from(await r.arrayBuffer());
+		expect(bytes.subarray(4, 8).toString()).toBe("ftyp");
+		return Bun.hash(bytes);
+	}));
+	expect(new Set(samples).size).toBe(9);
+	expect((await GET(request("unknown"), context("unknown"))).status).toBe(404);
+});
+
+test("bundled VoiceDesign audio serves the byte ranges Chromium requests", async () => {
+	const id = "vd:vd-english-female-adult-warm-calm";
+	const whole = await GET(request(id), context(id));
+	const bytes = new Uint8Array(await whole.arrayBuffer());
+	const beginning = await GET(request(id, { headers: { Range: "bytes=0-15" } }), context(id));
+	expect(beginning.status).toBe(206);
+	expect(beginning.headers.get("Content-Range")).toBe("bytes 0-15/" + bytes.length);
+	expect(new Uint8Array(await beginning.arrayBuffer())).toEqual(bytes.subarray(0, 16));
+	const invalid = await GET(request(id, { headers: { Range: "bytes=" + bytes.length + "-" } }), context(id));
+	expect(invalid.status).toBe(416);
+});

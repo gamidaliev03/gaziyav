@@ -396,7 +396,8 @@ function ProjectDialogs() {
 		if (!project) return;
 		try {
 			// As in CapCut: the project goes to Trash (30 days), not away for good.
-			await editor.project.trashProjects({ ids: [project.metadata.id] });
+			const moved = await editor.project.trashProjects({ ids: [project.metadata.id] });
+			if (!moved.length) return;
 			router.push("/projects");
 			toast(t("Project moved to Trash."));
 		} catch (error) {

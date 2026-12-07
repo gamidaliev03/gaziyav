@@ -1,17 +1,15 @@
-// The Lipsync window's model pick is the model that runs (the owner, 28.11: «почему всё равно выбран LatentSync, что бы я
-// другое ни выбрал»): an own-card model is found by its id (its table is offered after this module loaded), never
-// swapped for the paid default.
 import { describe, expect, test } from "bun:test";
-import { ownTableModels } from "@/owngpu/catalog";
+import { modelsFor } from "@/fal/models";
 import { getModel } from "../models";
 
-describe("the lipsync pick", () => {
-	test("every own-card lipsync model is itself, not LatentSync", () => {
-		const own = ownTableModels(true).filter((m) => m.task === "lipsync");
-		expect(own.length).toBeGreaterThan(0);
-		for (const m of own) expect(getModel(m.id).id).toBe(m.id);
+describe("the lipsync pick on Modal", () => {
+	test("every visible Modal lipsync model resolves to itself", () => {
+		const models = modelsFor("lipsync");
+		expect(models.length).toBeGreaterThan(0);
+		for (const model of models) expect(getModel(model.id).id).toBe(model.id);
 	});
-	test("an unknown id falls back to the default", () => {
-		expect(getModel("nobody/none").id).not.toBe("nobody/none");
+	test("an unknown or retired id falls back to the working default", () => {
+		expect(getModel("nobody/none").id).toBe("modal/tbdub-teacher");
+		expect(getModel("own/infinitetalk").id).toBe("modal/tbdub-teacher");
 	});
 });

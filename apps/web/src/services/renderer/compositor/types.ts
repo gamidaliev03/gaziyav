@@ -1,5 +1,6 @@
 import type { BlendMode } from "@/rendering";
 import type { EffectPass } from "@/effects/types";
+import type { MaskSourceFrame } from "@/colour/grade/secondaries/tracked-mask";
 
 export type FrameDescriptor = {
 	width: number;
@@ -11,16 +12,7 @@ export type FrameDescriptor = {
 };
 
 export type FrameItemDescriptor =
-	| {
-			type: "layer";
-			textureId: string;
-			transform: QuadTransformDescriptor;
-			opacity: number;
-			blendMode: BlendMode;
-			effectPassGroups: EffectPass[][];
-			mask: LayerMaskDescriptor | null;
-			afterMaskPassGroups?: EffectPass[][];
-	  }
+	| ({ type: "layer" } & LayerDescriptor)
 	| {
 			type: "sceneEffect";
 			effectPassGroups: EffectPass[][];
@@ -50,6 +42,7 @@ export type FrameItemDescriptor =
 
 export type LayerDescriptor = {
 	textureId: string;
+	maskSource?: MaskSourceFrame;
 	transform: QuadTransformDescriptor;
 	opacity: number;
 	blendMode: BlendMode;

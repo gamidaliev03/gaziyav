@@ -1,11 +1,20 @@
 // The export's sound with the mixer (media/audio.ts createTimelineAudioBuffer → sound/engine/offline.ts): a timeline
 // without mixer state is mixed bit for bit as before; with it, strips, sends, buses and master inserts follow the
 // rules of sound/console/model.ts, window by window, with their delays compensated.
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { ConsoleSource } from "@/sound/engine/offline";
+import { setSoloScope } from "@/sound/solo";
 import type { SceneTracks } from "@/timeline/types";
 import { audioTrack, clip, fakeContext, hashChannels, plainTimeline, sound, TICKS, timeline } from "./console-fixture";
+
+// The editor's solo scope (sound/solo.ts) is a module-level global: every editor opens one (core/index.ts), and a test
+// file that opened an editor leaves it set for the whole process. Then the mix silences the EDITOR's timeline instead
+// of the one under test — the solo check below only passed or failed depending on which files ran before this one.
+// The scope belongs to a live editor, not to the mix: it is cleared here (the same reset sound/__tests__/mix-key.test.ts
+// makes), so the check is the same in any order of the files.
+beforeEach(() => setSoloScope(null));
+afterEach(() => setSoloScope(null));
 
 // the mix reaches the timeline's wasm module: it is instantiated by hand before anything that imports it is loaded
 await installOpenCutWasm();

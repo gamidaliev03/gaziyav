@@ -2,6 +2,7 @@
 // clip plays: duration × its speed), or a text clip's words. What a kind takes: Video a video clip, Picture a picture
 // clip, Audio a sound or a video's own sound, Text a text clip.
 import type { EditorCore } from "@/core";
+import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { mediaTimeToSeconds, type MediaTime } from "@/wasm";
 import type { NodeKind, SourceRef } from "../model";
@@ -32,8 +33,9 @@ export function clipSource(element: TimelineElement, trackId: string, kind: Node
 	if (typeof mediaId !== "string" || !mediaId) return null;
 	const ref: Extract<SourceRef, { from: "clip" }> = { from: "clip", elementId: element.id, trackId, mediaId, name: element.name, type };
 	if (type !== "image") {
-		const rate = (element as { retime?: { rate?: number } }).retime?.rate ?? 1;
-		const length = sec(element.duration) * (rate > 0 ? rate : 1);
+		const duration = sec(element.duration);
+		const retime = "retime" in element ? element.retime : undefined;
+		const length = getSourceTimeAtClipTime({ clipTime: duration, duration, retime });
 		if (length > 0) ref.trim = { from: round(sec(element.trimStart)), length: round(length) };
 	}
 	return ref;

@@ -33,9 +33,9 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 	const all = trashed.length > 0 && selected.length === trashed.length;
 
 	const restore = async (ids: string[]) => {
-		await editor.project.restoreProjects({ ids });
-		setPicked((current) => current.filter((id) => !ids.includes(id)));
-		toast("Restored");
+		const restored = await editor.project.restoreProjects({ ids });
+		setPicked((current) => current.filter((id) => !restored.includes(id)));
+		if (restored.length) toast("Restored");
 	};
 	const names = (ids: string[]) => trashed.filter((p) => ids.includes(p.id)).map((p) => p.name);
 
@@ -157,9 +157,9 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 				onConfirm={async () => {
 					const ids = deleting ?? [];
 					setDeleting(null);
-					await editor.project.deleteProjects({ ids });
-					setPicked((current) => current.filter((id) => !ids.includes(id)));
-					toast("Deleted");
+					const deleted = await editor.project.deleteProjects({ ids });
+					setPicked((current) => current.filter((id) => !deleted.includes(id)));
+					if (deleted.length) toast("Deleted");
 				}}
 			/>
 		</section>

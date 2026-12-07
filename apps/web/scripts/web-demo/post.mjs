@@ -54,9 +54,20 @@ for (const entry of fs.readdirSync(outDir)) {
 	if (PRUNE.has(entry)) continue;
 	fs.cpSync(path.join(outDir, entry), path.join(editor, entry), { recursive: true, dereference: true });
 }
+// On source-only builds the desktop effects photo may be absent. Use the attributed
+// film still also shown in the browser's text panel for the effect preview.
+const effectPhoto = path.join(editor, "effects", "preview.jpg");
+if (!fs.existsSync(effectPhoto)) {
+	fs.mkdirSync(path.dirname(effectPhoto), { recursive: true });
+	fs.copyFileSync(path.join(webDir, "public", "text-scenes", "film.jpg"), effectPhoto);
+}
 for (const p of PRUNE_DEEP) fs.rmSync(path.join(editor, p), { recursive: true, force: true });
 fs.cpSync(path.join(webDir, "src/demo/static/demo-boot.js"), path.join(editor, "demo-boot.js"));
-fs.cpSync(path.join(here, "sample"), path.join(editor, "sample"), { recursive: true });
+const sampleDir = path.join(editor, "sample");
+fs.mkdirSync(sampleDir, { recursive: true });
+for (const name of ["clip-1.mp4", "clip-2.mp4", "clip-3.mp4", "music.m4a", "voice-en.m4a", "voice-ru.m4a"]) {
+	fs.copyFileSync(path.join(here, "sample", name), path.join(sampleDir, name));
+}
 fs.mkdirSync(path.join(editor, "media"), { recursive: true });
 for (const lang of ["en", "ru"]) {
 	const loop = path.join(docs, "loops", `lipsync-${lang}.mp4`);
@@ -165,7 +176,11 @@ fs.writeFileSync(
 // 4. the landing page in two languages
 const S = path.join(here, "site");
 const TOUR = path.join(S, "tour");
-fs.cpSync(path.join(S, "icons"), path.join(site, "icons"), { recursive: true });
+fs.mkdirSync(path.join(site, "icons"));
+for (const size of [32, 180, 192, 512]) {
+	const name = `icon-${size}.png`;
+	fs.copyFileSync(path.join(S, "icons", name), path.join(site, "icons", name));
+}
 fs.cpSync(path.join(S, "site.css"), path.join(site, "site.css"));
 fs.cpSync(path.join(S, "site.js"), path.join(site, "site.js"));
 const TEXTS = JSON.parse(fs.readFileSync(path.join(S, "texts.json"), "utf8"));

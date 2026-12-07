@@ -41,7 +41,7 @@ import { PATH_SEP, childEnvironment, lastPathSource, loginShellEnvironment, logi
 import { AGENT_PROGRAMS, HOME_BIN_CANDIDATES, antigravityVersion, chosenProgram, claudeUpdate, claudeVersion, codexAppCopies, codexVersion, desktopApp, detectAgentInstallation, installCommand, laterVersion, notTheAgent, searchReport } from './agent-installation.mjs';
 import { logSwitches } from './agent-logs.mjs';
 import { afterFirstReading, firstWindowsApps, refreshWindowsApps } from './windows-apps.mjs';
-import { mergeConfig, sessionSkills } from './agent-skills.mjs';
+import { codexServers, mergeConfig, sessionSkills } from './agent-skills.mjs';
 import { nodeBinary } from './node-runtime.mjs';
 import { openfilmCommand } from './openfilm-command.mjs';
 import { outOfBalance } from './pi-config.mjs';
@@ -105,9 +105,9 @@ export const AGENTS = Object.freeze({
     label: AGENT_DEFINITIONS.codex.name,
     adapter: '@agentclientprotocol/codex-acp',
     env: (path) => codexLaunchEnv(path),
-    /* asked only for whose account it is: Codex is signed in in Codex (its app, or `codex login`) */
+    /* Share the user's ChatGPT sign-in with the installed Codex binary. */
     auth: ['login', 'status'],
-    login: null,
+    login: ['login'],
     systemPrompt: true,
   },
   copilot: { label: AGENT_DEFINITIONS.copilot.name, args: ['--acp', '--allow-all'], login: ['login'], approve: true },
@@ -1322,10 +1322,31 @@ export class AgentSession {
     }
     const env = childEnvironment({ shell: { ...shell, PATH: path }, extra });
     const claude = this.spec.adapter === AGENTS.claude.adapter;
-    if (this.spec.adapter === AGENTS.codex.adapter) {
+    const codex = this.spec.adapter === AGENTS.codex.adapter;
+    if (codex) {
       this.ownLogs = shell.CODEX_HOME || join(homedir(), '.codex');
-      const theirs = codexDeveloperInstructions(codexConfigText(shell));
-      env.CODEX_CONFIG = JSON.stringify(mergeConfig(codexSessionConfig(instructions, { theirs, path }), skills?.codexConfig ?? {}));
+      const isGaziyav = Boolean(this.opts.gaziyav || this.opts.minimal);
+      if (isGaziyav) {
+        for (const name of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL']) delete env[name];
+        const status = await agentStatus('codex', cli.path);
+        if (!status.signedIn || status.account?.method !== 'chatgpt') throw signInError(this.spec.label, { code: AUTH_REQUIRED });
+      }
+      const text = this.opts.minimal?.systemPrompt
+        ?? (this.opts.gaziyav?.instructions ? await this.opts.gaziyav.instructions(skills?.log?.openfilm ?? [], 'codex') : instructions);
+      const theirs = isGaziyav ? null : codexDeveloperInstructions(codexConfigText(shell));
+      const settings = mergeConfig(codexSessionConfig(text, { theirs, path }), skills?.codexConfig ?? {});
+      if (isGaziyav) {
+        env.INITIAL_AGENT_MODE = 'read-only';
+        Object.assign(settings, { forced_login_method: 'chatgpt', model_provider: 'openai', sandbox_mode: 'read-only', approval_policy: 'never' });
+        if (this.opts.minimal) Object.assign(settings, {
+          'features.shell_tool': false,
+          'features.apps': false,
+          web_search: 'disabled',
+          plugins: { _default: { enabled: false } },
+          mcp_servers: Object.fromEntries(codexServers(codexConfigText(shell)).map(({ name }) => [name, { enabled: false }])),
+        });
+      }
+      env.CODEX_CONFIG = JSON.stringify(settings);
     }
     /* the others have no place for it: the session's first message carries it */
     this.instructions = harness || blogger || this.spec.systemPrompt ? null : instructions;
@@ -1434,6 +1455,7 @@ export class AgentSession {
     this.info = {
       sessionId: session.sessionId,
       resumed,
+      mcp: gzMcp.length > 0 || httpMcp.length > 0,
       agentInfo: init.agentInfo ?? null,
       models: session.models ?? null,
       modes: session.modes ?? null,

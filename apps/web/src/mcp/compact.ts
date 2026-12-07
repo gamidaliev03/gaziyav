@@ -247,7 +247,7 @@ export function callLabel(tool: string, args: Args): string {
 	}
 }
 
-/** A finished call in one line: «✓ generate avatar @145.1 → media 6e703a placed ($0.17 fal.ai)», «✗ … failed 12:22: …». */
+/** A finished call in one line: «✓ generate image @145.1 → media 6e703a placed ($0.17 Modal)», «✗ … failed 12:22: …». */
 export function briefOf(tool: string, args: Args, result: { ok: boolean; content: string }, finishedAt: number): string {
 	const label = callLabel(tool, args);
 	const text = String(result.content ?? "").replace(/\s*\[rev \d+\]\s*$/, "").trim();

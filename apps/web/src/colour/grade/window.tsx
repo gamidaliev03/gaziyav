@@ -34,7 +34,7 @@ import { CurveEditor } from "./components/curve-editor";
 import { GradeLut } from "./components/lut";
 import { NodeStrip } from "./components/node-strip";
 import { Primaries } from "./components/primaries";
-import { activeGradeRow, colourEdit, type GradeTarget, gradeNodes, holdOriginal } from "./edit";
+import { activeGradeRow, colourEdit, firstNodeId, type GradeTarget, gradeNodes, holdOriginal } from "./edit";
 import { CompareLayer, ReferencePicture, useCompare, useReference } from "./gallery/compare";
 import { useKeyedNode } from "./gallery/keys";
 import { PaletteKey } from "./gallery/palette-key";
@@ -206,7 +206,17 @@ function useHeaderTools(target: GradeTarget | null, copied: CopiedGrade | null, 
 		if (n > 1) toast.success(tt("Grade pasted on {n} clips", { n }));
 	};
 	const reset = () => pasteGrade([target], { color: target.kind === "layer" ? buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params : null, nodes: [] });
+	const mask = () => {
+		const state = useGrading.getState();
+		state.setRow(state.row === "colour" ? gradeNodes(target)[0]?.id ?? firstNodeId(target) : activeGradeRow(target, state.row));
+		state.setPalette("qualifier");
+	};
 	const tools: WorkspaceTool[] = [
+		{
+			id: "color-mask",
+			node: <WsTextButton data-grade-color-mask onClick={mask}>{t("Color Mask")}</WsTextButton>,
+			menu: <DropdownMenuItem onSelect={mask}>{t("Color Mask")}</DropdownMenuItem>,
+		},
 		{
 			id: "before-after",
 			node: (
@@ -368,18 +378,22 @@ function NodeRow({ target, nodeId, wide }: { target: GradeTarget; nodeId: string
 	const { params, edit } = useKeyedNode(target, nodeId, before);
 	const palette = useGrading((s) => s.palette);
 	const setPalette = useGrading((s) => s.setPalette);
-	const [tab, setTab] = useState<NodeTab>("wheels");
+	const [tab, setTab] = useState<NodeTab>(() => palette === "qualifier" ? palette : "wheels");
+	useEffect(() => { if (palette === "qualifier") setTab(palette); }, [palette]);
 	const tabs = (
 		<Segmented<NodeTab>
 			aria-label={t("Palette")}
 			size="md"
 			value={wide ? palette : tab}
-			onValueChange={(v) => (wide ? setPalette(v as GradePalette) : setTab(v))}
+			onValueChange={(v) => {
+				if (!wide) setTab(v);
+				if (v !== "wheels") setPalette(v);
+			}}
 			items={[
 				...(wide ? [] : [{ value: "wheels" as NodeTab, label: t("Wheels") }]),
 				{ value: "curves", label: t("Curves") },
 				{ value: "hue", label: t("Hue curves") },
-				{ value: "qualifier", label: t("Qualifier") },
+				{ value: "qualifier", label: t("Color Mask") },
 				{ value: "windows", label: t("Windows") },
 				{ value: "lut", label: t("LUTs") },
 			]}

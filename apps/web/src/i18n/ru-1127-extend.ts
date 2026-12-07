@@ -24,6 +24,8 @@ export const RU_1127_EXTEND: Record<string, string> = {
 	"The frame couldn't be read. Move the playhead by a frame.": "Кадр не прочитался. Сдвиньте плейхед на кадр.",
 	"This clip's file isn't on this Mac. Pick a model that starts from the frame.": "Файла этого клипа нет на Mac. Выберите модель, которая работает из кадра.",
 	"The clip is gone. Right-click a clip on the timeline.": "Клипа уже нет. Нажмите правой кнопкой на клип на таймлайне.",
+	"The clip changed during preparation. Try again from the timeline.": "Клип изменился во время подготовки. Запустите продолжение ещё раз с таймлайна.",
+	"The timeline changed: the new piece is in the original project's Media.": "Таймлайн изменился. Новый фрагмент сохранён в Медиа исходного проекта.",
 	"The clip's track is gone: the new piece is in Media.": "Дорожки клипа уже нет: новый кусок лежит в Медиа.",
 	"The model didn't make the piece. Pick another model.": "Модель не сделала кусок. Выберите другую модель.",
 };

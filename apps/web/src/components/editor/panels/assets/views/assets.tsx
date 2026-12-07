@@ -6,6 +6,8 @@ import { handOptions, handOver } from "@/generate/handover";
 import { AddVoiceDialog } from "@/generate/components/my-voices";
 import { MediaClipToolDialog } from "@/generate/components/media-clip-tools";
 import { MediaFileRows } from "@/complete/media-file-rows";
+import { mediaCopy } from "@/complete/media-actions";
+import { TileHint } from "@/effects/components/tile-selection";
 import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
 import { type MediaRow, PendingMediaTile, SETTLE_CLASS, landingAssetIds, usePendingMedia, withPending } from "@/jobs/components/pending-media";
 import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
@@ -74,11 +76,12 @@ import { cn } from "@/utils/ui";
 import { placeFirstVideoIfEmpty, useImportedSelection } from "./auto-place";
 import { isAppliedToolResult } from "./origin";
 import { WebImages } from "./web-images";
-import { MediaCompounds, useMediaCompoundCount } from "./media-compounds";
+import { MediaCompounds, useMediaCompoundItems } from "./media-compounds";
 import { insertMediaIntoRow } from "../source/source-monitor";
 import { mediaDelete, requestPlayOnOpen, SOURCE_SCOPE_ATTR, sourceControls, useSourceStore } from "../source/source-store";
 import { AudioTileWaveform, HoverScrubVideo, MarksBar } from "../source/tile-media";
 import { searchMedia } from "@/search/media-search";
+import { compareMedia } from "@/search/media-sort";
 import { Input } from "@/components/ui/input";
 import { groupByKind, groupWithPending, kindHeading } from "./media-groups";
 import { useMediaGroupStore } from "./media-group-store";
@@ -129,18 +132,19 @@ export function MediaView() {
 	const processFiles = async ({ files: picked }: { files: File[] }) => {
 		if (!picked || picked.length === 0) return;
 		if (!activeProjectId) {
-			toast.error("No active project");
+			toast.error(t("No active project"));
 			return;
 		}
 		// A file that is already in Media is shown, not added a second time.
-		const { fresh: files, known } = splitKnownFiles({
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+		const { fresh: files, known } = await splitKnownFiles({
 			files: picked,
 			assets: editor.media.getAssets(),
-			originalSizeOf: (id) => editor.media.getEditingOriginal(id)?.file.size,
+			originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
 		});
-		if (known.length > 0) {
+		if (known.length > 0 && editor.project.getActiveOrNull()?.metadata.id === activeProjectId) {
 			useAssetsPanelStore.getState().requestRevealMedia(known[0].assetId);
-			toast(known.length === 1 ? `${known[0].file.name} is already in Media` : `${known.length} files are already in Media`);
+			toast(known.length === 1 ? t("{name} is already in Media", { name: known[0].file.name }) : t("{n} files are already in Media", { n: known.length }));
 		}
 		if (files.length === 0) return;
 
@@ -174,8 +178,16 @@ export function MediaView() {
 						? await editor.media.addMediaAsset({ projectId: activeProjectId, asset: { ...asset, origin: "source", id: slot.assetId } })
 						: null;
 					// Not read (unsupported, damaged — processMediaAssets said why) or no room: the item goes.
-					if (landed) jobCenter.finish(slot.jobId);
-					else jobCenter.remove(slot.jobId);
+					if (landed) {
+						// Activity retains finished jobs after the temporary import preview is released.
+						jobCenter.update(slot.jobId, {
+							place: { media: {
+								assetId: landed.id, projectId: activeProjectId, name: landed.name, type: landed.type, origin: "source",
+								still: landed.thumbnailUrl?.startsWith("data:") ? landed.thumbnailUrl : undefined,
+							} },
+						});
+						jobCenter.finish(slot.jobId);
+					} else jobCenter.remove(slot.jobId);
 					added.push(landed);
 				} catch (error) {
 					console.error("Error processing files:", error);
@@ -185,9 +197,11 @@ export function MediaView() {
 					done++;
 				}
 			}
-			placeFirstVideoIfEmpty(editor, added);
-			// shown as new in Media for a moment, NOT selected (place D)
-			useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
+			if (editor.project.getActiveOrNull()?.metadata.id === activeProjectId && editor.scenes.getActiveSceneOrNull()?.id === sceneId) {
+				placeFirstVideoIfEmpty(editor, added);
+				// shown as new in Media for a moment, NOT selected (place D)
+				useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
+			}
 		} finally {
 			setIsProcessing(false);
 			setProgress(0);
@@ -238,45 +252,14 @@ export function MediaView() {
 		}
 	};
 
-	const filteredMediaItems = useMemo(() => {
-		// (a tool applied from the inspector is the clip's effect: its processed copy is not listed — origin.ts)
-		const filtered = mediaFiles.filter((item) => !item.ephemeral && !isAppliedToolResult(item));
-
-		filtered.sort((a, b) => {
-			let valueA: string | number;
-			let valueB: string | number;
-
-			switch (mediaSortBy) {
-				case "name":
-					valueA = a.name.toLowerCase();
-					valueB = b.name.toLowerCase();
-					break;
-				case "type":
-					valueA = a.type;
-					valueB = b.type;
-					break;
-				case "duration":
-					valueA = a.duration || 0;
-					valueB = b.duration || 0;
-					break;
-				case "size":
-					valueA = a.file.size;
-					valueB = b.file.size;
-					break;
-				default:
-					return 0;
-			}
-
-			if (valueA < valueB) return mediaSortOrder === "asc" ? -1 : 1;
-			if (valueA > valueB) return mediaSortOrder === "asc" ? 1 : -1;
-			return 0;
-		});
-
-		return filtered;
-	}, [mediaFiles, mediaSortBy, mediaSortOrder]);
+	const filteredMediaItems = useMemo(() => mediaFiles
+		.filter((item) => !item.ephemeral && !item.motionProxy && !isAppliedToolResult(item))
+		.sort((a, b) => compareMedia(a, b, mediaSortBy, mediaSortOrder)), [mediaFiles, mediaSortBy, mediaSortOrder]);
 	const [query, setQuery] = useState("");
-	const compoundCount = useMediaCompoundCount();
 	const searching = query.trim().length > 0;
+	const compounds = useMediaCompoundItems(query, mediaSortBy, mediaSortOrder);
+	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
+	const spoken = useMemo(() => searching ? spokenByMedia(scenes) : new Map<string, string>(), [searching, scenes]);
 	// "Web" in the header: the same search box, aimed at images on the web.
 	const [webMode, setWebMode] = useState(false);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -292,30 +275,38 @@ export function MediaView() {
 	// Smart search (WISHES 111, src/search/media-search.ts): a kind said in words («видео», «фото», «музыка», «голос»),
 	// a name typed loosely (typos, the other layout, translit), the words spoken in a clip (the captions heard in it —
 	// nothing is transcribed for a search), what a generated item was made from, a length («длинные», «до 10 с»).
-	const visibleMediaItems = useMemo(() => {
+	const items = useMemo(() => {
 		if (!searching) return filteredMediaItems;
-		const spoken = spokenByMedia(editor.scenes.getScenes());
 		const prompts = new Map<string, string>();
 		for (const job of useJobsStore.getState().jobs) {
 			const id = job.place?.media?.assetId;
-			if (id && job.title) prompts.set(id, job.title);
+			const media = job.place?.media;
+			const input = job.resume?.input as { prompt?: unknown; text?: unknown } | undefined;
+			const source = input?.prompt ?? input?.text ?? job.title;
+			if (id && (!media?.projectId || media.projectId === activeProjectId) && typeof source === "string") prompts.set(id, source);
 		}
 		return searchMedia({ items: filteredMediaItems, query, fieldsOf: (item) => mediaFieldsOf(item, spoken, (id) => prompts.get(id)) });
-	}, [filteredMediaItems, query, searching, editor]);
+	}, [filteredMediaItems, query, searching, spoken, activeProjectId]);
 	// (a generated picture, a lipsync take, a YouTube piece) are all media, in the order the user sorts by.
-	// Reversed / smooth-motion files are internal copies of a clip's media (src/motion): not listed.
-	const items = useMemo(() => visibleMediaItems.filter((item) => !item.motionProxy), [visibleMediaItems]);
 	// By kind (WISHES 110): Video, Photos, Audio… under headings inside the list, each folded or open as the user left it.
 	// ⇧-click and the arrows go in the order the list shows; a folded group's items are not in it.
 	const groupedByKind = useMediaGroupStore((s) => s.groupByKind);
 	const folded = useMediaGroupStore((s) => s.folded);
 	const orderedMediaIds = useMemo(
-		() => (groupedByKind ? groupByKind(items, (item) => item.type).filter((g) => !folded.includes(g.kind)).flatMap((g) => g.items) : items).map((item) => item.id),
-		[items, groupedByKind, folded],
+		() => (groupedByKind ? groupByKind(items, (item) => item.type).filter((g) => searching || !folded.includes(g.kind)).flatMap((g) => g.items) : items).map((item) => item.id),
+		[items, groupedByKind, folded, searching],
 	);
 	// Items on their way (a YouTube piece, a web picture, a file being read): there already, where they will land.
 	const assetIds = useMemo(() => new Set(mediaFiles.map((a) => a.id)), [mediaFiles]);
-	const pending = usePendingMedia(activeProjectId, assetIds);
+	const pendingJobs = usePendingMedia(activeProjectId, assetIds);
+	const pending = useMemo(() => searchMedia({
+		items: pendingJobs,
+		query,
+		fieldsOf: (job) => {
+			const media = job.place?.media;
+			return { name: media?.name ?? job.title, kind: media?.type ?? "", seconds: media?.duration, generated: media?.origin === "result", tags: [job.title] };
+		},
+	}), [pendingJobs, query]);
 	const landing = landingAssetIds();
 
 	return (
@@ -367,7 +358,7 @@ export function MediaView() {
 							}}
 							onBlur={() => !query.trim() && setWebMode(false)}
 							placeholder={webMode ? "Search the web" : "Search"}
-							aria-label="Search media and web images"
+							aria-label={t("Search media and web images")}
 							className="h-7 pl-8 text-xs"
 							data-testid="media-search"
 						/>
@@ -393,7 +384,9 @@ export function MediaView() {
 				{...dragProps}
 			>
 				<div className="flex h-full flex-col gap-3">
-          {!searching && (isDragOver || (filteredMediaItems.length === 0 && pending.length === 0 && compoundCount === 0)) ? (
+					{/* What a press on a tile did: the tile is marked with a ring and the panel says what a double-click does with it (effects/components/tile-selection.ts). */}
+					<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
+          {!searching && (isDragOver || (filteredMediaItems.length === 0 && pending.length === 0 && compounds.length === 0)) ? (
 						<div className="min-h-0 flex-1">
 							<MediaDragOverlay
 								isVisible={true}
@@ -422,15 +415,16 @@ export function MediaView() {
 										items={items}
 										pending={pending}
 										landing={landing}
-										sortBy={mediaSortBy}
+										sortBy={searching ? "relevance" : mediaSortBy}
+										expandGroups={searching}
 										sortOrder={mediaSortOrder}
 										mode={mediaViewMode}
 										grouped={groupedByKind}
 										onRemove={handleRemove}
 									/>
 								)}
-								<MediaCompounds grid={mediaViewMode === "grid"} query={query} />
-								{searching && items.length === 0 && (
+								<MediaCompounds grid={mediaViewMode === "grid"} items={compounds} />
+								{searching && items.length + pending.length + compounds.length === 0 && (
 									<p className="text-muted-foreground text-xs">{t("No media matches “{q}”", { q: query.trim() })}</p>
 								)}
 								{searching && <WebImages query={query} />}
@@ -622,12 +616,15 @@ function MediaItemWithContextMenu({
 	const [cloning, setCloning] = useState(false);
 	const [mediaTool, setMediaTool] = useState<"lipsync" | "translate" | null>(null);
 	const handItems = (isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : [item.id]).flatMap((id) => editor.media.getAssets().find((a) => a.id === id) ?? []);
+	const canvasItems = handItems.map((asset) => ({ mediaId: asset.id, type: asset.type, name: asset.name }));
+	const soundFiles = handItems.filter((asset) => asset.file.size > 0 && (asset.type === "audio" || (asset.type === "video" && asset.hasAudio !== false)));
 	// The original file, through the app's Save dialog.
 	const saveCopy = () => {
-		const url = URL.createObjectURL(item.file);
+		const copy = mediaCopy(editor, item);
+		const url = URL.createObjectURL(copy.file);
 		const link = document.createElement("a");
 		link.href = url;
-		link.download = item.name;
+		link.download = copy.name;
 		document.body.appendChild(link);
 		link.click();
 		link.remove();
@@ -655,8 +652,8 @@ function MediaItemWithContextMenu({
 				))}
 				{handOptions(handItems).length > 0 && <ContextMenuSeparator />}
 				{/* «В канве»: the node canvas's ready chain for what is selected (nodes/components/open-canvas.ts) */}
-				{canvasChoicesFor(handItems.filter((a) => a.type === "image" || a.type === "video").map((a) => ({ mediaId: a.id, type: a.type as "image" | "video", name: a.name }))).map((c) => (
-					<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(handItems.map((a) => ({ mediaId: a.id, type: a.type as "image" | "video", name: a.name })), c.id)}>
+				{canvasChoicesFor(canvasItems).map((c) => (
+					<ContextMenuItem key={c.id} data-hand={`canvas-${c.id}`} onSelect={() => openCanvasWith(canvasItems, c.id)}>
 						{t("In the canvas")}: {t(c.title)}
 					</ContextMenuItem>
 				))}
@@ -671,8 +668,7 @@ function MediaItemWithContextMenu({
 						{t("Translate…")}
 					</ContextMenuItem>
 				)}
-				{/* a sound's tools on the FILE (neural/apply.ts processMediaFile): results into Media next to it, nothing placed;
-				    with several selected, each is processed */}
+				{/* Sound tools create Media results for the selected files that have sound. */}
 				{(item.type === "audio" || item.type === "video") &&
 					([
 						["voiceEnhance", "Clean up the sound"],
@@ -682,12 +678,14 @@ function MediaItemWithContextMenu({
 						<ContextMenuItem
 							key={fam}
 							data-hand={`sound-${fam}`}
+							disabled={!soundFiles.length}
+							title={soundFiles.length ? undefined : t("This file has no sound")}
 							onSelect={() => {
-								const files = handItems.length > 1 ? handItems.filter((a) => a.type === "audio" || a.type === "video") : [item];
-								void (async () => {
-									const { processMediaFile } = await import("@/neural/apply");
-									for (const f of files) await processMediaFile(f, fam).catch((e) => toast.error((e as Error).message));
-								})();
+								const projectId = editor.project.getActiveOrNull()?.metadata.id;
+								if (!projectId) return;
+								void import("@/neural/apply")
+									.then(({ processMediaFiles }) => processMediaFiles(projectId, soundFiles, fam))
+									.catch((error) => toast.error((error as Error).message));
 							}}
 						>
 							{t(label)}
@@ -766,6 +764,7 @@ function MediaItemList({
 	sortOrder = "asc",
 	mode,
 	grouped = false,
+	expandGroups = false,
 	onRemove,
 }: {
 	items: MediaAsset[];
@@ -778,6 +777,7 @@ function MediaItemList({
 	mode: MediaViewMode;
 	/** Under kind headings (Video, Photos, Audio…), each folding. */
 	grouped?: boolean;
+	expandGroups?: boolean;
 	onRemove: ({
 		event,
 		ids,
@@ -794,7 +794,7 @@ function MediaItemList({
 	return (
 		<div className="flex flex-col gap-1">
 			{groups.map((group) => {
-				const open = !folded.includes(group.kind);
+				const open = expandGroups || !folded.includes(group.kind);
 				return (
 					<section key={group.kind} data-media-group={group.kind} className={cn(open && "pb-2")}>
 						<ListHeading
@@ -802,7 +802,7 @@ function MediaItemList({
 							label={kindHeading(group.kind)}
 							count={group.assets.length + group.pending.length}
 							open={open}
-							onToggle={() => toggleFolded(group.kind)}
+							onToggle={expandGroups ? undefined : () => toggleFolded(group.kind)}
 							className="mb-1"
 						/>
 						{open && <MediaRows rows={withPending(group.assets, group.pending, sortBy, sortOrder)} landing={landing} mode={mode} onRemove={onRemove} />}
@@ -1070,6 +1070,8 @@ function MediaActions({
 								currentSortOrder={sortOrder}
 								onSort={onSort}
 							/>
+							<SortMenuItem label="Date modified" sortKey="date" currentSortBy={sortBy} currentSortOrder={sortOrder} onSort={onSort} />
+							<SortMenuItem label="Source or result" sortKey="origin" currentSortBy={sortBy} currentSortOrder={sortOrder} onSort={onSort} />
 						</DropdownMenuContent>
 					</DropdownMenu>
 					<TooltipContent>
@@ -1180,12 +1182,13 @@ function SortMenuItem({
 	currentSortOrder: MediaSortOrder;
 	onSort: ({ key }: { key: MediaSortKey }) => void;
 }) {
+	const t = useT();
 	const isActive = currentSortBy === sortKey;
 	const arrow = isActive ? (currentSortOrder === "asc" ? "↑" : "↓") : "";
 
 	return (
 		<DropdownMenuItem onClick={() => onSort({ key: sortKey })}>
-			{label} {arrow}
+			{t(label)} {arrow}
 		</DropdownMenuItem>
 	);
 }

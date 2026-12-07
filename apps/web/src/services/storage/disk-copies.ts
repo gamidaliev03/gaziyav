@@ -3,6 +3,8 @@
 // when the home page lists the projects, one the browser storage has lost (Chromium threw the IndexedDB away after a
 // full disk) is written back from its copy — its media files are still in the project's own folder. Only in the Mac
 // app (a plain browser and Web Lite have no app server).
+import { toast } from "sonner";
+import { t } from "@/i18n";
 import type { MediaAssetData, SerializedProject } from "./types";
 
 const BASE = "/api/project-files";
@@ -26,44 +28,92 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const lastAt = new Map<string, number>();
 const lastBytes = new Map<string, number>();
 const gone = new Set<string>();
+const pending = new Map<string, ReadCopy>();
+const writing = new Map<string, Promise<void>>();
+const failures = new Map<string, number>();
+const RETRY_DELAYS = [4_000, 10_000, 20_000, 40_000];
+type ReadCopy = () => Promise<ProjectDiskCopy | null>;
+const backupNotice = (id: string) => `project-disk-copy:${id}`;
 
-async function write(projectId: string, read: () => Promise<ProjectDiskCopy | null>): Promise<void> {
+async function write(projectId: string, read: ReadCopy): Promise<void> {
 	lastAt.set(projectId, Date.now());
-	const copy = await read().catch(() => null);
+	const copy = await read();
 	if (!copy || gone.has(projectId)) return;
 	const body = JSON.stringify(copy);
 	lastBytes.set(projectId, body.length);
-	await fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
+	const response = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
 		method: "POST",
 		headers: { "X-Studio": "1", "Content-Type": "text/plain" },
 		body,
-	}).catch(() => {});
+	});
+	if (!response.ok) throw new Error(`Project backup: HTTP ${response.status}`);
 }
 
-/** After a save: the copy is written now, or 2 s after the last one with what is saved by then. */
-export function copyToDiskSoon(projectId: string, read: () => Promise<ProjectDiskCopy | null>): void {
+function schedule(projectId: string, wait?: number): void {
+	if (timers.has(projectId) || writing.has(projectId) || !pending.has(projectId) || gone.has(projectId)) return;
+	const gap = (lastBytes.get(projectId) ?? 0) > BIG_BYTES ? BIG_GAP_MS : GAP_MS;
+	timers.set(projectId, setTimeout(() => {
+		timers.delete(projectId);
+		void flush(projectId);
+	}, wait ?? Math.max(0, (lastAt.get(projectId) ?? 0) + gap - Date.now())));
+}
+
+function flush(projectId: string): Promise<void> {
+	const current = writing.get(projectId);
+	if (current) return current;
+	const read = pending.get(projectId);
+	if (!read || gone.has(projectId)) return Promise.resolve();
+	pending.delete(projectId);
+	let retryAfter: number | undefined;
+	const saving = write(projectId, read).then(() => {
+		if (failures.delete(projectId)) toast.dismiss(backupNotice(projectId));
+	}).catch(() => {
+		if (gone.has(projectId)) return;
+		if (!pending.has(projectId)) pending.set(projectId, read);
+		const tries = failures.get(projectId) ?? 0;
+		retryAfter = RETRY_DELAYS[tries];
+		failures.set(projectId, tries + 1);
+		if (tries === 0) toast.warning(t("The project backup could not be updated. Gaziyav will try again."), {
+			id: backupNotice(projectId),
+			duration: Infinity,
+			action: { label: t("Retry"), onClick: () => {
+				const timer = timers.get(projectId);
+				if (timer) clearTimeout(timer);
+				timers.delete(projectId);
+				failures.set(projectId, 1);
+				schedule(projectId, 0);
+			} },
+		});
+	}).finally(() => {
+		writing.delete(projectId);
+		if (retryAfter !== undefined || !failures.has(projectId)) schedule(projectId, retryAfter);
+	});
+	writing.set(projectId, saving);
+	return saving;
+}
+
+/** After a save, coalesce disk writes while keeping the most recent snapshot. */
+export function copyToDiskSoon(projectId: string, read: ReadCopy): void {
 	if (!enabled()) return;
 	gone.delete(projectId);
-	if (timers.has(projectId)) return;
-	const gap = (lastBytes.get(projectId) ?? 0) > BIG_BYTES ? BIG_GAP_MS : GAP_MS;
-	const wait = Math.max(0, (lastAt.get(projectId) ?? 0) + gap - Date.now());
-	timers.set(
-		projectId,
-		setTimeout(() => {
-			timers.delete(projectId);
-			void write(projectId, read);
-		}, wait),
-	);
+	pending.set(projectId, read);
+	if ((failures.get(projectId) ?? 0) > RETRY_DELAYS.length) failures.set(projectId, 1);
+	schedule(projectId);
 }
 
-/** The project was deleted for good: its copy goes too (a pending one is never written). */
+/** Remove the mirror only after an in-flight write for the same project has ended. */
 export function removeDiskCopy(projectId: string): void {
 	if (!enabled()) return;
 	gone.add(projectId);
 	const timer = timers.get(projectId);
 	if (timer) clearTimeout(timer);
 	timers.delete(projectId);
-	void fetch(`${BASE}/${encodeURIComponent(projectId)}`, { method: "DELETE", headers: { "X-Studio": "1" } }).catch(() => {});
+	pending.delete(projectId);
+	failures.delete(projectId);
+	toast.dismiss(backupNotice(projectId));
+	void (writing.get(projectId) ?? Promise.resolve()).then(() => {
+		if (gone.has(projectId)) return fetch(`${BASE}/${encodeURIComponent(projectId)}`, { method: "DELETE", headers: { "X-Studio": "1" } });
+	}).catch(() => {});
 }
 
 function parse(raw: string): ProjectDiskCopy | null {
@@ -94,7 +144,8 @@ export async function listDiskCopies(): Promise<Set<string> | null> {
 }
 
 /** A copy written now (a project from an older version that has none yet). */
-export async function writeDiskCopyNow(projectId: string, read: () => Promise<ProjectDiskCopy | null>): Promise<void> {
-	if (!enabled() || timers.has(projectId)) return;
-	await write(projectId, read);
+export async function writeDiskCopyNow(projectId: string, read: ReadCopy): Promise<void> {
+	if (!enabled() || timers.has(projectId) || gone.has(projectId)) return;
+	pending.set(projectId, read);
+	await flush(projectId);
 }

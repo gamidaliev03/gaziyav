@@ -1,13 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { baseFor, PROVIDERS, providerInfo, recommendModel, usableModels } from "../agent-providers";
-import { chatBody } from "../openai-compat";
+import { baseFor, isProvider, PROVIDERS, providerInfo, recommendModel, usableModels } from "../agent-providers";
+import { chatBody, compatChat } from "../openai-compat";
 
 // Gaziyav AI's AIs: addresses, the model each starts with, the request each one gets, and the Keychain itself.
 describe("Gaziyav AI's AI providers", () => {
-	test("Gaziyav thinks with fal only; the old providers keep their OpenAI-compatible https addresses (Other: the user's own)", () => {
-		expect(PROVIDERS.map((p) => p.id)).toEqual(["fal"]);
-		expect(PROVIDERS[0].base).toBe("https://fal.run/openrouter/router/openai/v1");
+	test("Claude is the default text agent; other explicit LLMs stay available and the retired media router is absent", () => {
+		expect(PROVIDERS.map((p) => p.id)).toEqual(["anthropic", "openai", "gemini", "xai", "deepseek", "openrouter", "other"]);
+		expect(PROVIDERS[0].name).toBe("Claude");
+		expect(isProvider("fal")).toBe(false);
+		expect(providerInfo("fal")).toBeUndefined();
 		for (const id of ["openai", "gemini", "xai", "deepseek", "openrouter"]) expect(providerInfo(id)?.base).toMatch(/^https:\/\/[a-z.]+\.(com|ai)(\/[\w./-]+)?$/);
 		expect(providerInfo("other")?.keyOptional).toBe(true);
 		const saved = { ...process.env };
@@ -25,6 +27,22 @@ describe("Gaziyav AI's AI providers", () => {
 		expect(recommendModel("xai", ["grok-3-mini", "grok-4"])).toBe("grok-4");
 		expect(recommendModel("deepseek", ["deepseek-chat", "deepseek-flash"])).toBe("deepseek-flash");
 		expect(recommendModel("other", ["qwen3-8b", "llama-3.3"])).toBe("qwen3-8b");
+	});
+
+	test("the OpenAI-compatible client uses Bearer auth without media spend accounting", async () => {
+		const realFetch = globalThis.fetch;
+		let authorization = "";
+		globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+			authorization = new Headers(init?.headers).get("Authorization") ?? "";
+			return Response.json({ choices: [{ message: { content: "ok" } }] });
+		}) as typeof fetch;
+		try {
+			const answer = await compatChat({ provider: "openai", name: "OpenAI", key: "secret", model: "gpt-5", base: "https://llm.test/v1" }, { messages: [], maxTokens: 10 });
+			expect(answer.content).toBe("ok");
+			expect(authorization).toBe("Bearer secret");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	test("OpenRouter: only models that can call tools", () => {

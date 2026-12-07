@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { t } from "@/i18n";
 import { usd } from "@/fal/models";
+import type { GenerationBackend } from "@/ai/generation-backend";
 
 export interface SpendAsk {
 	id: number;
@@ -14,6 +15,8 @@ export interface SpendAsk {
 	prompt?: string;
 	/** US dollars at the API's list price; null = not priced beforehand (then only «Allow» or «Don't spend»). */
 	cost: number | null;
+	/** Provider of a manual variant, kept even when the current generation service has changed. */
+	manual?: GenerationBackend;
 }
 
 interface SpendState {
@@ -37,22 +40,23 @@ let nextId = 1;
 export const bolt = (n: number) => usd(n);
 
 /** The user's OK for one paid step (null = not allowed: nothing may be spent). */
-export function approveSpend(what: string, cost: number | null, prompt?: string): Promise<Approval | null> {
-	const run = queue.then(() => askNow(what, cost, prompt));
+export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false): Promise<Approval | null> {
+	const run = queue.then(() => askNow(what, cost, prompt, confirm));
 	queue = run.catch(() => {});
 	return run;
 }
 
-function askNow(what: string, cost: number | null, prompt?: string): Promise<Approval | null> {
+function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend): Promise<Approval | null> {
 	const s = useSpend.getState();
-	if (cost != null && s.budget != null && s.spent + cost <= s.budget) {
+	if (!confirm && cost != null && s.budget != null && s.spent + cost <= s.budget) {
 		useSpend.setState({ spent: s.spent + cost });
 		toast(t("{cost} for {what}", { cost: bolt(cost), what }), { description: t("From this session's budget — {left} of {budget} left", { left: bolt(s.budget - s.spent - cost), budget: bolt(s.budget) }) });
 		return Promise.resolve({ usd: cost });
 	}
 	return new Promise((resolve) => {
 		settle = resolve;
-		useSpend.setState({ ask: { id: nextId++, what, cost, prompt } });
+		const manual = typeof confirm === "string" ? confirm : undefined;
+		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual } });
 	});
 }
 
@@ -67,7 +71,7 @@ export function answerSpend(answer: "once" | "no" | { budget: number }) {
 		done(null);
 		return;
 	}
-	if (answer === "once" || ask.cost == null) useSpend.setState({ ask: null });
+	if (answer === "once" || ask.cost == null || ask.manual) useSpend.setState({ ask: null });
 	// A new budget counts from this step on.
 	else useSpend.setState({ ask: null, budget: Math.max(ask.cost, answer.budget), spent: ask.cost });
 	done({ usd: ask.cost });

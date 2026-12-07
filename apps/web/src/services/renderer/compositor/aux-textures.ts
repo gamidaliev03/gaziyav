@@ -1,6 +1,6 @@
 import { getLutStrip } from "@/effects/luts/looks";
 import type { EffectPass } from "@/effects/types";
-import type { FrameItemDescriptor, QuadTransformDescriptor, TextureUploadDescriptor } from "./types";
+import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, TextureUploadDescriptor } from "./types";
 
 /**
  * Where a pass runs: the layer's quad on the canvas (null = the whole canvas: a scene effect, an adjustment layer),
@@ -10,6 +10,7 @@ export interface AuxTextureContext {
 	quad: QuadTransformDescriptor | null;
 	canvas: { width: number; height: number };
 	owner: string;
+	maskSource?: LayerDescriptor["maskSource"];
 }
 
 /**
@@ -89,7 +90,7 @@ export function collectAuxTextures({
 		});
 		return changed ? out : groups;
 	};
-	const layerCtx = (layer: { transform: QuadTransformDescriptor; textureId: string }): AuxTextureContext => ({ quad: layer.transform, canvas, owner: layer.textureId });
+	const layerCtx = (layer: LayerDescriptor): AuxTextureContext => ({ quad: layer.transform, canvas, owner: layer.textureId, maskSource: layer.maskSource });
 	const sceneCtx: AuxTextureContext = { quad: null, canvas, owner: "canvas" };
 	const walk = (list: FrameItemDescriptor[]) => {
 		for (const item of list) {

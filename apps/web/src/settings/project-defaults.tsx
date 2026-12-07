@@ -19,12 +19,26 @@ export function useProjectDefaults(): ProjectPicks {
 }
 
 const activeProject = () => EditorCore.getInstance().project.getActiveOrNull();
+let queuedAnnouncement: { key: string; result: Promise<void> } | undefined;
 
 /** Tells the server which project is open and its picks (null: none), then reads the lists and the models again. */
-async function announce(projectId: string | null, picks: ProjectPicks) {
-	const s = await servicesCall<ServicesState>("/project", { projectId, picks }).catch(() => null);
-	if (s) useServices.getState().set(s);
-	void useFal.getState().refresh();
+function announce(projectId: string | null, picks: ProjectPicks) {
+	const key = JSON.stringify([projectId, picks]);
+	const previous = queuedAnnouncement;
+	if (previous?.key === key) return previous.result;
+	const result = (previous?.result.catch(() => {}) ?? Promise.resolve()).then(async () => {
+		if (queuedAnnouncement?.key !== key) return;
+		const state = await servicesCall<ServicesState>("/project", { projectId, picks });
+		if (queuedAnnouncement?.key === key) {
+			useServices.getState().set(state);
+			void useFal.getState().refresh();
+		}
+	});
+	queuedAnnouncement = { key, result };
+	void result.finally(() => {
+		if (queuedAnnouncement?.result === result) queuedAnnouncement = undefined;
+	}).catch(() => {});
+	return result;
 }
 
 /**
@@ -71,7 +85,17 @@ export function ProjectDefaultsSync() {
 	const key = inEditor && id ? `${id}:${JSON.stringify(picks)}` : "";
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the key holds the project and its picks
 	useEffect(() => {
-		void announce(key ? id : null, key ? picks : {});
+		const projectId = key ? id : null;
+		const selected = key ? picks : EMPTY;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		let disposed = false;
+		void announce(projectId, selected).catch(() => {
+			if (!disposed) retry = setTimeout(() => void announce(projectId, selected).catch(() => {}), 1000);
+		});
+		return () => {
+			disposed = true;
+			clearTimeout(retry);
+		};
 	}, [key]);
 	return null;
 }

@@ -1,7 +1,6 @@
-// Every speech model's own voices and languages, ONE list for the voice pickers, the server and the connector. Both come
-// from the model's platform (wavespeed/voice-platforms.ts): Qwen3 TTS — its nine speakers and ten languages; MiniMax — its
-// 17 system voices and its `language_boost` languages; ElevenLabs — its 41 preset voices and no language field at all.
-// A model of no platform has neither. Shared by page and server.
+// The speech model's voices and languages, one list for the pickers, server and connector. Modal Qwen3 TTS has nine
+// established `own:` speaker ids and ten languages; a model outside its platform has neither. The broader language table
+// and legacy prefixes remain only so old saved records and refusal messages can still be read. Shared by page and server.
 import { platformOf, type VoicePlatformId } from "../wavespeed/voice-platforms";
 
 export { EL_PREFIX, MM_PREFIX } from "../wavespeed/voice-platforms";
@@ -9,13 +8,13 @@ export { EL_PREFIX, MM_PREFIX } from "../wavespeed/voice-platforms";
 export interface Lang {
 	/** ISO 639-1 where there is one (yue: Cantonese). */
 	code: string;
-	/** MiniMax's language_boost name. */
+	/** Legacy language_boost spelling, retained for old saved records. */
 	boost: string;
 	ru: string;
 	en: string;
 }
 
-/** The languages the speech models take between them (MiniMax's `language_boost` enum is the widest), with ISO codes and names. */
+/** Language names used by Qwen and by legacy saved jobs; languagesOf() narrows this list to the model's own enum. */
 export const LANGS: Lang[] = [
 	{ code: "en", boost: "English", ru: "Английский", en: "English" },
 	{ code: "ru", boost: "Russian", ru: "Русский", en: "Russian" },
@@ -86,7 +85,7 @@ export function languagesOf(modelId: string): Lang[] {
 	return values ? LANGS.filter((l) => l.code in values) : [];
 }
 
-/** Whether a speech model has a language field at all (ElevenLabs has none: it reads the language from the text). */
+/** Whether this speech model has an explicit language field. */
 export const takesLanguage = (modelId: string): boolean => !!platformOf(modelId)?.language;
 
 /** The ready voices a model offers itself: its platform's, and no other platform's. */

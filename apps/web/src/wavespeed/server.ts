@@ -1,374 +1,409 @@
-// WaveSpeed (wavespeed.ai) for the server: the user's key, its prediction API (POST /api/v3/<model> → poll
-// /api/v3/predictions/<id>/result), file uploads, the balance. Every request goes through the same proxied fetch as the
-// other APIs (http.ts `call`), so the VPN and the tests' stand-in apply.
-//
-// The key: the app keeps it encrypted (GaziyavShell/modules/provider-keys.js) and hands it to this process as a message:
-// never written in clear, never logged, never sent to the page. Facts from wavespeed.ai/docs (22.11.2026): the answer is
-// {code, message, data}; a task is `created | processing | completed | failed`, its files are `data.outputs`; a task can
-// be deleted but not stopped once it runs; uploads are a ticket (POST /media/uploads) and a PUT of the bytes.
-import crypto from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { openAsBlob } from "node:fs";
 import path from "node:path";
-import { CancelledError, StudioError, throwIfAborted } from "@/studio/server/errors";
-import { call, download, sleep, uploadSeconds } from "@/studio/server/http";
-import { vpnShort } from "@/net/proxy";
-import { paidMap } from "@/ai/paid-jobs";
-import { clearEmpty, noteEmpty } from "@/ai/empty";
+import type { RunOptions } from "@/fal/server";
+import { StudioError, throwIfAborted } from "@/studio/server/errors";
+import { call, download, routed, sleep, uploadSeconds } from "@/studio/server/http";
+import { keysReady, serviceKey, serviceKeyView } from "@/studio/server/providers/services";
 import { studioHome } from "@/studio/server/settings";
 
 const API = "https://api.wavespeed.ai/api/v3";
-export const WAVESPEED_LLM = "https://llm.wavespeed.ai/v1";
 const SERVICE = "WaveSpeed";
-// (read when used, not when this file loads: the unit tests set it per file — http.ts has the same rule)
-const TEST = () => process.env.STUDIO_TEST === "1";
+const testing = () => process.env.STUDIO_TEST === "1";
+const message = (text: string) => new StudioError(text, { plain: true });
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const accountMark = (key: string) => hash(`wavespeed-account\n${key}`);
 
-// ───────────────────────── the key ─────────────────────────
-
-type Holder = { __gaziyavWsKey?: string | null; __gaziyavWsListening?: boolean; __gaziyavWsKeyChanged?: () => void };
-const g = globalThis as Holder;
-
-export function listenForWavespeedKey() {
-	const port = (process as unknown as { parentPort?: { on: (e: string, f: (m: unknown) => void) => void; postMessage: (m: unknown) => void } }).parentPort;
-	if (!port || g.__gaziyavWsListening) return;
-	g.__gaziyavWsListening = true;
-	port.on("message", (m) => {
-		const d = ((m as { data?: unknown })?.data ?? m) as { type?: string; provider?: string; key?: unknown };
-		if (d?.type === "provider-key" && d.provider === "wavespeed") {
-			const next = typeof d.key === "string" && d.key.trim() ? d.key.trim() : null;
-			const changed = next !== g.__gaziyavWsKey;
-			if (changed) clearEmpty("wavespeed");
-			g.__gaziyavWsKey = next;
-			// a new key: the list of models is read again with it (wavespeed/gen-catalog.ts)
-			if (changed) g.__gaziyavWsKeyChanged?.();
-		}
-	});
-	port.postMessage({ type: "provider-key-request", provider: "wavespeed" });
+export const hasWavespeedKey = (): boolean => !!serviceKey("wavespeed");
+export const wavespeedHint = (): string | null => serviceKeyView("wavespeed").hint;
+export function wavespeedAccountMark(): string | null {
+	const key = serviceKey("wavespeed").trim();
+	return key ? accountMark(key) : null;
 }
 
-export function wavespeedKey(): string | null {
-	listenForWavespeedKey();
-	return g.__gaziyavWsKey || null;
+function verifyAccount(key: string, expected: string | undefined): void {
+	if (expected !== undefined && expected !== accountMark(key)) {
+		throw message("The WaveSpeed API key changed. Check the price again before generating.");
+	}
 }
 
-export const wavespeedHint = (): string | null => {
-	const k = wavespeedKey();
-	return k ? `…${k.slice(-4)}` : null;
+class WaveSpeedError extends StudioError {
+	constructor(text: string, readonly status: number, readonly retryAfter: number | null = null, readonly rejected = false) {
+		super(text, { plain: true });
+	}
+}
+
+function retryDelay(value: string | null): number | null {
+	if (!value) return null;
+	const seconds = Number(value);
+	const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+	return Number.isFinite(delay) ? Math.max(0, delay) : null;
+}
+
+const definiteRejection = new Set([400, 401, 402, 403, 404, 405, 413, 415, 422, 429, 4005, 4006, 4007]);
+const temporary = new Set([0, 408, 429, 500, 502, 503, 504]);
+type RequestOptions = { key: string; signal?: AbortSignal; body?: Record<string, unknown>; timeout?: number };
+type Envelope<T> = { code?: number; message?: string; data?: T };
+
+function providerError(status: number, text: string, retryAfter: number | null): WaveSpeedError {
+	const details = status === 401 ? "Check the API key in Settings."
+		: status === 402 ? "The account has insufficient credits."
+			: status === 403 ? "The API key or account does not have access."
+				: status === 429 ? "The service reached its request limit."
+					: text || "The service rejected the request.";
+	return new WaveSpeedError(`WaveSpeed (${status}): ${details}`, status, retryAfter, definiteRejection.has(status));
+}
+
+async function request<T>(pathname: string, options: RequestOptions): Promise<T> {
+	const { key, signal, body } = options;
+	throwIfAborted(signal);
+	const timeout = AbortSignal.timeout(options.timeout ?? 30_000);
+	const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	let response: Response;
+	try {
+		response = await fetch(routed(`${API}/${pathname}`), {
+			method: body === undefined ? "GET" : "POST",
+			headers: { Authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+			body: body === undefined ? undefined : JSON.stringify(body),
+			redirect: "error",
+			signal: requestSignal,
+		});
+	} catch {
+		throwIfAborted(signal);
+		throw new WaveSpeedError("WaveSpeed did not answer the request.", 0);
+	}
+	const answer = await response.json().catch(() => undefined) as Envelope<T> | undefined;
+	throwIfAborted(signal);
+	const after = retryDelay(response.headers.get("retry-after"));
+	const detail = typeof answer?.message === "string" ? answer.message.replaceAll(key, "[redacted]").slice(0, 300) : "";
+	if (!response.ok) throw providerError(response.status, detail, after);
+	if (answer?.code !== 200 && answer?.code !== 0) {
+		if (typeof answer?.code === "number") throw providerError(answer.code, detail, after);
+		throw new WaveSpeedError("WaveSpeed returned an unreadable response.", 0);
+	}
+	if (answer.data === undefined || answer.data === null) throw new WaveSpeedError("WaveSpeed returned no response data.", 0);
+	return answer.data;
+}
+
+async function accountKey(override?: string): Promise<string> {
+	if (override === undefined) await keysReady();
+	const key = (override ?? serviceKey("wavespeed")).trim();
+	if (!key) throw message("Add a WaveSpeed API key in Settings.");
+	return key;
+}
+
+export async function wavespeedBalance(signal?: AbortSignal, key?: string): Promise<number> {
+	const data = await request<{ balance?: unknown }>("balance", { key: await accountKey(key), signal });
+	if (typeof data?.balance !== "number" || !Number.isFinite(data.balance)) {
+		throw message("WaveSpeed did not report a valid balance.");
+	}
+	return data.balance;
+}
+
+export async function checkWavespeedKey(
+	key?: string,
+	signal?: AbortSignal,
+): Promise<{ ok: true; balance: number; amountDue: null } | { ok: false; error: string; status?: number }> {
+	try {
+		// Invoices and payments are dashboard-only, separately from credit balance and historical charges.
+		return { ok: true, balance: await wavespeedBalance(signal, key), amountDue: null };
+	} catch (error) {
+		return {
+			ok: false,
+			error: error instanceof StudioError ? error.message : "Could not check the WaveSpeed balance.",
+			...(error instanceof WaveSpeedError && error.status > 0 ? { status: error.status } : {}),
+		};
+	}
+}
+
+const modelPath = (model: string): string => {
+	const segments = model.trim().split("/");
+	if (segments.length < 2 || segments.some((part) => !/^[a-z0-9][a-z0-9._-]*$/i.test(part))) {
+		throw message("Choose a valid WaveSpeed model.");
+	}
+	return segments.join("/");
 };
 
-export function wavespeedAuth(): Record<string, string> {
-	const k = wavespeedKey();
-	if (!k) throw new StudioError("Add your WaveSpeed key first: Settings → Services.");
-	return { Authorization: `Bearer ${k}` };
+export async function wavespeedModels(signal?: AbortSignal): Promise<unknown[]> {
+	const data = await request<unknown[] | { models?: unknown[] }>("models", { key: await accountKey(), signal });
+	if (Array.isArray(data)) return data;
+	return Array.isArray(data.models) ? data.models : [];
 }
 
-// ───────────────────────── answers ─────────────────────────
-
-type Answer<T> = { code?: number; message?: string; msg?: string; error?: string; data?: T };
-
-/** WaveSpeed's own sentences, whole: errors.ts adds no «can't reach the site» to them. */
-const said = (text: string, transient = false) => new StudioError(text, { plain: true, transient });
-
-function failure(status: number, code: number | undefined, text: string): StudioError {
-	if (status === 401 || code === 401) {
-		clearEmpty("wavespeed");
-		return said("WaveSpeed didn't accept the key. Check it in Settings → Services.");
+export async function wavespeedPrice(
+	model: string,
+	input?: Record<string, unknown>,
+	signal?: AbortSignal,
+	expectedAccount?: string,
+): Promise<{ payable: number; list: number } | null> {
+	const quotedKey = expectedAccount === undefined ? undefined : await accountKey();
+	if (quotedKey !== undefined) verifyAccount(quotedKey, expectedAccount);
+	try {
+		const result = await request<{ price?: number; discounted_price?: number }>("model/price", {
+			key: quotedKey ?? await accountKey(),
+			body: { model_id: modelPath(model), ...(input === undefined ? {} : { input }) },
+			signal,
+			timeout: 20_000,
+		});
+		const payable = result.discounted_price ?? result.price;
+		if (typeof payable !== "number" || !Number.isFinite(payable) || payable < 0) return null;
+		const list = typeof result.price === "number" && Number.isFinite(result.price) ? result.price : payable;
+		return { payable, list };
+	} catch (error) {
+		throwIfAborted(signal);
+		if (error instanceof WaveSpeedError && (error.status === 401 || error.status === 403)) throw error;
+		return null;
 	}
-	if (status === 402 || code === 402 || /insufficient|not enough|balance|top.?up|credit/i.test(text)) {
-		// remembered for 15 min: price_plan says WaveSpeed is empty, Claude's paid steps on it stop first (ai/empty.ts)
-		noteEmpty("wavespeed");
-		// `empty`: nothing was charged, so the same request may go to kie.ai instead (cloud/server.ts)
-		return Object.assign(said("WaveSpeed: the balance is empty. Top it up on wavespeed.ai, then press Retry. Nothing was charged."), { empty: true });
-	}
-	if (code === 1200 || /moderation|sensitive|policy/i.test(text)) return said(`WaveSpeed's content filter refused this: ${text || "the content was flagged"}. Change the description or the picture and press Retry. Nothing was charged.`);
-	if (code === 1402) return said("WaveSpeed couldn't open a file it was sent. Press Retry.", true);
-	if (status === 400 || status === 422 || (code !== undefined && code >= 1400 && code < 1500)) return said(`WaveSpeed didn't accept these settings: ${text || "invalid input"}.`);
-	return said(`WaveSpeed: ${text || `error ${code ?? status}`}.`, status >= 500 || (code ?? 0) >= 5000 || status === 429);
 }
 
-/**
- * One request: 429 and 5xx wait and go again; a dropped connection too when `again` says a repeat can't create a second
- * job. `submit` (the POST that bills): only what surely did nothing is repeated (http.ts «submit»).
- */
-async function ask<T>(url: string, init: RequestInit, o: { signal?: AbortSignal; again?: boolean; submit?: boolean; timeout?: number }): Promise<T | undefined> {
-	for (let attempt = 1; ; attempt++) {
-		throwIfAborted(o.signal);
-		const wait = (TEST() ? 80 : 1500) * 2 ** Math.min(attempt, 5);
-		let j: Answer<T>;
-		try {
-			const res = await call(url, init, { service: SERVICE, signal: o.signal, timeout: o.timeout ?? 60, retry: o.submit ? "submit" : "none" });
-			j = (await res.json()) as Answer<T>;
-		} catch (error) {
-			throwIfAborted(o.signal);
-			const m = /Details: HTTP (\d{3})/.exec((error as Error).message ?? "");
-			const status = m ? Number(m[1]) : 0;
-			if (status === 401 || status === 402) throw failure(status, undefined, "");
-			if (!o.submit && attempt < 6 && (status === 429 || status >= 500 || (o.again && !status))) {
-				await sleep(wait, o.signal);
-				continue;
-			}
+type Upload = { download_url?: string; upload?: { url?: string; method?: string; headers?: Record<string, string> } };
+function httpsUrl(url: unknown): url is string {
+	if (typeof url !== "string") return false;
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+	} catch {
+		return false;
+	}
+}
+
+export async function uploadToWavespeed(file: string, signal?: AbortSignal, expectedAccount?: string): Promise<string> {
+	throwIfAborted(signal);
+	const info = await fs.promises.stat(file).catch(() => undefined);
+	if (!info?.isFile() || info.size < 1) throw message("Choose a WaveSpeed input file that can be read.");
+	if (info.size > 200 * 1024 * 1024) throw message("WaveSpeed accepts files up to 200 MB. Use a shorter clip.");
+	const key = await accountKey();
+	verifyAccount(key, expectedAccount);
+	const ticket = await request<Upload>("media/uploads", {
+		key, signal, body: { filename: `gaziyav${path.extname(file).toLowerCase()}`, size: info.size },
+	});
+	const upload = ticket.upload;
+	if (!httpsUrl(upload?.url) || upload.method !== "PUT" || !httpsUrl(ticket.download_url)) {
+		throw message("WaveSpeed did not return a usable upload ticket.");
+	}
+	const headers = Object.fromEntries(Object.entries(upload.headers ?? {}).filter(([name]) => name.toLowerCase() !== "authorization"));
+	try {
+		const bytes = await openAsBlob(file);
+		if (bytes.size !== info.size) throw message("The input file changed while WaveSpeed was preparing the upload.");
+		await call(upload.url, { method: "PUT", headers, body: bytes, redirect: "error" }, {
+			signal, service: SERVICE, retry: "none", timeout: uploadSeconds(info.size),
+		});
+	} catch {
+		throwIfAborted(signal);
+		throw message("WaveSpeed could not upload the input file. Try the upload again.");
+	}
+	return ticket.download_url;
+}
+
+type Prediction = { id?: string; status?: string; outputs?: unknown[]; error?: string };
+export type WsResult = { urls: string[]; job: string; usd?: number };
+type Attempt = { submitted?: true; prediction?: Prediction };
+const submitting = new Map<string, Promise<Prediction>>();
+const observed = new Map<string, Attempt>();
+const attemptPath = (model: string, identity: string) => path.join(studioHome(), "wavespeed-attempts", `${hash(`${model}\n${identity}`)}.json`);
+
+function readAttempt(file: string): Attempt | undefined {
+	const memory = observed.get(file);
+	if (memory) return memory;
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf8")) as Attempt;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw message("Gaziyav could not verify the previous WaveSpeed submission. Check WaveSpeed history before starting a new generation.");
+	}
+}
+
+export function wavespeedHasAttempt(model: string, resumeKey: string): boolean {
+	return !!readAttempt(attemptPath(modelPath(model), resumeKey));
+}
+
+function writeAttempt(file: string, record: Attempt): void {
+	const fd = fs.openSync(file, "wx", 0o600);
+	try {
+		fs.writeFileSync(fd, JSON.stringify(record));
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+function syncAttemptDirectory(file: string): void {
+	const fd = fs.openSync(path.dirname(file), "r");
+	try {
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+function claimAttempt(file: string): boolean {
+	try {
+		const createdDirectory = fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+		if (createdDirectory) syncAttemptDirectory(createdDirectory);
+		writeAttempt(file, { submitted: true });
+		syncAttemptDirectory(file);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		throw message("Gaziyav could not save the WaveSpeed submission record. No request was sent.");
+	}
+}
+
+function rememberPrediction(file: string, prediction: Prediction) {
+	const record = { prediction };
+	const tmp = `${file}.${randomUUID()}.tmp`;
+	try {
+		writeAttempt(tmp, record);
+		fs.renameSync(tmp, file);
+		syncAttemptDirectory(file);
+		observed.delete(file);
+	} catch {
+		observed.set(file, record);
+		try { fs.rmSync(tmp, { force: true }); } catch {}
+		// The prior claim blocks a second purchase even if its accepted ID is held only in memory.
+	}
+}
+
+function submit(model: string, input: Record<string, unknown>, key: string, file: string): Promise<Prediction> {
+	const pending = request<Prediction>(model, { key, body: input, timeout: 45_000 }).then((prediction) => {
+		if (typeof prediction.id !== "string" || !prediction.id.trim()) {
+			throw message("WaveSpeed did not return a prediction ID. Check your WaveSpeed history before starting another generation.");
+		}
+		rememberPrediction(file, prediction);
+		return prediction;
+	}, (error: unknown) => {
+		if (error instanceof WaveSpeedError && error.rejected) {
+			fs.rmSync(file, { force: true });
 			throw error;
 		}
-		if (j.code === 200 || j.code === 0 || (j.code === undefined && j.data !== undefined)) return j.data;
-		if (j.code === 429 && attempt < 8) {
-			await sleep(wait, o.signal);
-			continue;
-		}
-		throw failure(0, j.code, String(j.message ?? j.msg ?? j.error ?? ""));
-	}
+		throw message("WaveSpeed did not confirm submission. It may have accepted or charged for the task. Check your WaveSpeed history before starting another generation.");
+	}).finally(() => submitting.delete(file));
+	submitting.set(file, pending);
+	return pending;
 }
 
-// ───────────────────────── files ─────────────────────────
+const stopped = () => message("Stopped waiting for WaveSpeed. The task may still run or be charged. Retry follows the same prediction.");
 
-const TYPES: Record<string, string> = { ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".webm": "video/webm", ".aac": "audio/aac", ".ogg": "audio/ogg", ".flac": "audio/flac" };
-const uploads = new Map<string, { url: string; at: number }>();
-
-/** The first `download_url` anywhere in an answer (the ticket's own shape is read defensively). */
-function downloadUrl(v: unknown): string | undefined {
-	if (!v || typeof v !== "object") return undefined;
-	const o = v as Record<string, unknown>;
-	if (typeof o.download_url === "string") return o.download_url;
-	for (const x of Object.values(o)) {
-		const u = downloadUrl(x);
-		if (u) return u;
-	}
-	return undefined;
+function followSubmit(pending: Promise<Prediction>, signal?: AbortSignal): Promise<Prediction> {
+	if (!signal) return pending;
+	if (signal.aborted) return Promise.reject(stopped());
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(stopped());
+		signal.addEventListener("abort", onAbort, { once: true });
+		void pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+	});
 }
 
-/** A local file on WaveSpeed's storage (the models read their inputs from a link). */
-export async function uploadToWavespeed(file: string, signal?: AbortSignal): Promise<string> {
-	const st = fs.statSync(file);
-	const key = crypto.createHash("sha1").update(`${file}:${st.size}:${st.mtimeMs}`).digest("hex");
-	const hit = uploads.get(key);
-	if (hit && Date.now() - hit.at < 3 * 3600 * 1000) return hit.url;
-	const ext = path.extname(file).toLowerCase();
-	const name = `gz_${crypto.randomBytes(5).toString("hex")}${ext || ".bin"}`;
-	const headers = { ...wavespeedAuth(), "Content-Type": "application/json" };
-	const ticket = await ask<{ upload?: { method?: string; url?: string; headers?: Record<string, string> } } & Record<string, unknown>>(`${API}/media/uploads`, { method: "POST", headers, body: JSON.stringify({ filename: name, size: st.size, content_type: TYPES[ext] }) }, { signal, submit: true });
-	const target = ticket?.upload;
-	if (!target?.url) throw new StudioError("WaveSpeed didn't take the file. Press Retry.", { plain: true });
-	await call(target.url, { method: target.method || "PUT", headers: { ...(target.headers ?? {}), ...(target.headers?.["Content-Type"] || target.headers?.["content-type"] ? {} : { "Content-Type": TYPES[ext] ?? "application/octet-stream" }) }, body: await fs.promises.readFile(file) }, { service: SERVICE, signal, timeout: uploadSeconds(st.size), retry: "submit" });
-	const url = downloadUrl(ticket);
-	if (!url) throw new StudioError("WaveSpeed didn't keep the file. Press Retry.", { plain: true });
-	uploads.set(key, { url, at: Date.now() });
-	return url;
+const done = new Set(["failed", "cancelled", "canceled", "timeout", "deleted"]);
+const urlsOf = (outputs: unknown[] | undefined): string[] => (outputs ?? []).flatMap((output) => {
+	const url = output && typeof output === "object" && "url" in output ? output.url : output;
+	return httpsUrl(url) ? [url] : [];
+});
+
+function contentIdentity(input: Record<string, unknown>): string {
+	return JSON.stringify(input, (_key, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+		? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))) : value);
 }
 
-// ───────────────────────── predictions ─────────────────────────
-
-export interface WsRun {
-	signal?: AbortSignal;
-	onStatus?: (text: string) => void;
-	onProgress?: (p: number) => void;
-	expectSeconds?: number;
-	timeoutSeconds?: number;
-	/** Names a job whose input holds per-run links, for a Retry. */
-	resumeKey?: string;
-}
-
-interface Prediction {
-	id?: string;
-	status?: string;
-	outputs?: unknown[];
-	error?: string;
-	code?: number;
-}
-
-export interface WsResult {
-	urls: string[];
-	/** Dollars WaveSpeed really charged, when it says (it does not: the catalog's price stands). */
-	usd?: number;
-}
-
-/** Paid predictions whose file isn't on this Mac yet: Retry comes back to them (the same rule as kie.ai's). */
-type Paid = { taskId: string; at: number; urls: string[]; following?: boolean; result?: WsResult };
-const paid = paidMap<Paid>("wavespeed");
-
-const urlsOf = (outputs: unknown[] | undefined): string[] => (outputs ?? []).flatMap((o) => (typeof o === "string" && /^https?:\/\//.test(o) ? [o] : o && typeof o === "object" && typeof (o as { url?: unknown }).url === "string" ? [(o as { url: string }).url] : []));
-
-/** One prediction, start to finish. */
-export async function runWavespeed(model: string, input: Record<string, unknown>, o: WsRun = {}): Promise<WsResult> {
-	throwIfAborted(o.signal);
-	let key = o.resumeKey ?? crypto.createHash("sha1").update(`${model}\n${JSON.stringify(input)}`).digest("hex");
-	const held = paid.get(key);
-	if (held?.following) key = `${key}:${crypto.randomUUID()}`;
-	const kept = held && !held.following && Date.now() - held.at < 3 * 3600 * 1000 ? held : undefined;
-	if (kept?.result) {
-		o.onProgress?.(1);
-		return kept.result;
-	}
-	const headers = { ...wavespeedAuth(), "Content-Type": "application/json" };
-	let taskId = kept?.taskId;
-	if (!taskId) {
-		o.onStatus?.("sending the job to WaveSpeed");
-		const d = await ask<Prediction>(`${API}/${model}`, { method: "POST", headers, body: JSON.stringify(input) }, { signal: o.signal, submit: true });
-		taskId = d?.id;
-		if (!taskId) throw said("WaveSpeed didn't start the job. Press Retry.");
-		clearEmpty("wavespeed");
-		// a model that answers at once (sync outputs) needs no polling
-		const now = urlsOf(d?.outputs);
-		if (String(d?.status).toLowerCase() === "completed" && now.length) {
-			const result: WsResult = { urls: now };
-			paid.set(key, { taskId, at: Date.now(), urls: now, result });
-			paid.save();
-			o.onProgress?.(1);
-			return result;
+export async function runWavespeed(modelId: string, input: Record<string, unknown>, options: RunOptions = {}): Promise<WsResult> {
+	throwIfAborted(options.signal);
+	const model = modelPath(modelId);
+	const key = await accountKey();
+	throwIfAborted(options.signal);
+	const file = attemptPath(model, options.resumeKey ?? `${hash(key)}\n${contentIdentity(input)}`);
+	const attempt = readAttempt(file);
+	let predicted = attempt?.prediction;
+	let pending = submitting.get(file);
+	if (!predicted && !pending && !attempt) {
+		verifyAccount(key, options.expectedAccount);
+		if (claimAttempt(file)) {
+			pending = submit(model, input, key, file);
+			options.onStatus?.("Submitting to WaveSpeed");
 		}
 	}
-	if (kept) kept.following = true;
-	else paid.set(key, { taskId, at: Date.now(), urls: [], following: true });
-	const started = Date.now();
-	const limit = (TEST() && Number(process.env.STUDIO_TEST_WS_LIMIT)) || (o.timeoutSeconds ?? 1800) * 1000;
-	const expect = Math.max(5, o.expectSeconds ?? 60) * 1000;
-	const step = TEST() ? 150 : 2500;
-	let ran = false;
-	let misses = 0;
-	let lastMiss: unknown = null;
+	if (!predicted && pending) predicted = await followSubmit(pending, options.signal);
+	const job = predicted?.id;
+	if (!predicted || !job) throw message("The previous WaveSpeed submission is unconfirmed. Check your WaveSpeed history before starting another generation.");
+
+	const resultPath = `predictions/${encodeURIComponent(job)}/result`;
+	const resultUrl = `${API}/${resultPath}`;
+	options.onSubmitted?.({ endpoint: model, requestId: job, statusUrl: resultUrl, responseUrl: resultUrl, cancelUrl: "" });
+	const timeout = Number(options.timeoutSeconds ?? 1800);
+	const limit = (testing() && Number(process.env.STUDIO_TEST_WS_LIMIT)) || Math.round(1000 * (Number.isFinite(timeout) ? Math.min(1800, Math.max(1, timeout)) : 1800));
+	const deadline = Date.now() + limit;
+	const pollDelay = testing() ? 15 : 2000;
+	let delay = pollDelay;
+	let failures = 0;
 	try {
 		for (;;) {
-			throwIfAborted(o.signal);
-			if (Date.now() - started > limit) {
-				if (misses > 0 && lastMiss) throw lastMiss;
-				const min = Math.max(1, Math.round(limit / 60000));
-				if (ran) throw said(`WaveSpeed didn't finish within ${min} min. Press Retry to keep waiting for this job, or pick another model.`);
-				paid.delete(key);
-				throw said(`WaveSpeed never started this job: it stayed in its queue for ${min} min. Nothing was charged. Press Retry, or pick another model.`);
+			throwIfAborted(options.signal);
+			const status = predicted.status?.toLowerCase() ?? "";
+			if (status === "completed") {
+				const urls = urlsOf(predicted.outputs);
+				if (!urls.length) throw message(`WaveSpeed prediction ${job} completed without a downloadable file.`);
+				rememberPrediction(file, predicted);
+				options.onProgress?.(1);
+				return { urls, job };
 			}
-			let r: Prediction | undefined;
+			if (done.has(status)) {
+				rememberPrediction(file, predicted);
+				throw message(`WaveSpeed prediction ${job}: ${status}.${predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
+			}
+			const remaining = deadline - Date.now();
+			if (remaining <= delay) throw message(`WaveSpeed prediction ${job} may still be running. Retry to continue waiting for the same prediction.`);
+			options.onStatus?.(failures ? "WaveSpeed did not answer. Waiting for the same prediction." : status === "processing" ? "Generating on WaveSpeed" : "Waiting in the WaveSpeed queue");
+			await sleep(delay, options.signal);
 			try {
-				r = await ask<Prediction>(`${API}/predictions/${encodeURIComponent(taskId)}/result`, { headers: wavespeedAuth() }, { signal: o.signal, again: true });
-				misses = 0;
+				predicted = await request<Prediction>(resultPath, { key, signal: options.signal, timeout: Math.max(1, Math.min(30_000, deadline - Date.now())) });
+				predicted.id = job;
+				delay = pollDelay;
+				failures = 0;
 			} catch (error) {
-				throwIfAborted(o.signal);
-				if (kept && error instanceof StudioError && /not found|\b404\b/i.test(error.message)) {
-					paid.delete(key);
-					return await runWavespeed(model, input, o);
+				if (!(error instanceof WaveSpeedError)) throw error;
+				if (!temporary.has(error.status)) {
+					throw message(`Could not retrieve WaveSpeed prediction ${job}. ${error.message} Retry uses the same prediction ID.`);
 				}
-				if (!(error instanceof StudioError && error.transient) || ++misses > 60) throw error;
-				lastMiss = error;
-				o.onStatus?.(`waiting for WaveSpeed (${vpnShort() ?? "the connection dropped"}; the job keeps running there)`);
-				await sleep(step * 2, o.signal);
-				continue;
+				failures += 1;
+				delay = Math.max(error.retryAfter ?? 0, Math.min(testing() ? 120 : 30_000, pollDelay * 2 ** Math.min(failures, 6)));
 			}
-			const state = String(r?.status ?? "").toLowerCase();
-			if (state === "completed") {
-				const urls = urlsOf(r?.outputs);
-				if (!urls.length) {
-					paid.delete(key);
-					throw said("WaveSpeed finished without a file. Press Retry.");
-				}
-				const result: WsResult = { urls };
-				Object.assign(paid.get(key) ?? {}, { result, urls });
-				paid.save();
-				o.onProgress?.(1);
-				return result;
-			}
-			// (a job WaveSpeed cancelled, timed out or deleted is over too: it used to be polled until the limit)
-			if (state === "failed" || state === "cancelled" || state === "canceled" || state === "timeout" || state === "deleted") {
-				paid.delete(key);
-				throw failure(0, r?.code, String(r?.error || "the job failed").replace(/[.\s]+$/, ""));
-			}
-			const waited = Math.round((Date.now() - started) / 1000);
-			const for_ = waited < 60 ? `${waited} s` : `${Math.floor(waited / 60)} min ${waited % 60} s`;
-			if (state === "processing") {
-				ran = true;
-				o.onStatus?.(`working on WaveSpeed · ${for_}`);
-				o.onProgress?.(Math.min(0.95, 1 - Math.exp((-1.6 * (Date.now() - started)) / expect)));
-			} else {
-				o.onStatus?.(`waiting in the WaveSpeed queue · ${for_}`);
-			}
-			await sleep(step, o.signal);
 		}
 	} catch (error) {
-		if (error instanceof CancelledError || o.signal?.aborted) throw new CancelledError();
+		if (options.signal?.aborted) throw stopped();
 		throw error;
-	} finally {
-		const job = paid.get(key);
-		if (job) job.following = false;
 	}
 }
 
-/** A finished file saved at once (WaveSpeed's links are temporary). */
 export async function fetchWavespeedResult(url: unknown, dest: string, signal?: AbortSignal): Promise<string> {
-	if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new StudioError("WaveSpeed finished without a file. Press Retry.", { plain: true });
+	if (!httpsUrl(url)) throw message("WaveSpeed did not return a downloadable media link.");
 	await download(url, dest, { signal, service: SERVICE });
-	for (const [key, job] of paid) if (job.urls.includes(url)) paid.delete(key);
 	return dest;
 }
 
-// ───────────────────────── the catalog and the price of a request ─────────────────────────
-
-/** Every model WaveSpeed offers this key, as it lists them (id, type, base price, the inputs' schema). */
-export async function wavespeedModels(signal?: AbortSignal): Promise<unknown[]> {
-	const d = await ask<unknown>(`${API}/models`, { headers: wavespeedAuth() }, { signal, again: true, timeout: 60 });
-	return Array.isArray(d) ? d : Array.isArray((d as { models?: unknown[] } | undefined)?.models) ? ((d as { models: unknown[] }).models) : [];
-}
-
-/**
- * WaveSpeed's own price of one request in US dollars: `payable` is what the account is charged (its discount applied),
- * `list` the price before it. Asked before a run; a request WaveSpeed can't price (its codes 4005–4007) is `null` — never
- * a guess, and never a mark that the balance is empty.
- */
-export async function wavespeedPrice(modelId: string, input?: Record<string, unknown>, signal?: AbortSignal): Promise<{ payable: number; list: number } | null> {
-	let j: Answer<{ price?: number; discounted_price?: number }>;
+type LocalSpend = { total: number; byTask: Record<string, number>; jobs?: Record<string, number> };
+const spendPath = () => path.join(studioHome(), "wavespeed-spend.json");
+export function wavespeedSpent(): LocalSpend {
 	try {
-		const res = await call(`${API}/model/price`, { method: "POST", headers: { ...wavespeedAuth(), "Content-Type": "application/json" }, body: JSON.stringify({ model_id: modelId, ...(input ? { input } : {}) }) }, { service: SERVICE, signal, timeout: 20, retry: "none" });
-		j = (await res.json()) as typeof j;
-	} catch (error) {
-		throwIfAborted(signal);
-		if (/Details: HTTP 401/.test((error as Error).message ?? "")) throw failure(401, undefined, "");
-		return null;
-	}
-	if (j.code === 401) throw failure(401, 401, "");
-	const list = Number(j.data?.price);
-	const payable = Number(j.data?.discounted_price ?? j.data?.price);
-	if (!(j.code === 200 || j.code === 0 || j.code === undefined) || !Number.isFinite(payable) || payable < 0) return null;
-	return { payable, list: Number.isFinite(list) ? list : payable };
-}
-
-// ───────────────────────── the balance, what was spent ─────────────────────────
-
-/** The account balance in US dollars. */
-export async function wavespeedBalance(): Promise<number> {
-	const d = await ask<{ balance?: number }>(`${API}/balance`, { headers: wavespeedAuth() }, { again: true });
-	return Number(d?.balance) || 0;
-}
-
-export async function checkWavespeedKey(): Promise<{ ok: true; balance: number } | { ok: false; error: string }> {
-	if (!wavespeedKey()) return { ok: false, error: "No key yet. Paste your WaveSpeed key." };
-	try {
-		return { ok: true, balance: await wavespeedBalance() };
-	} catch (error) {
-		return { ok: false, error: (error as Error).message };
-	}
-}
-
-const spendFile = () => path.join(studioHome(), "wavespeed-spend.json");
-
-export function wavespeedSpent(): { total: number; byTask: Record<string, number> } {
-	try {
-		const j = JSON.parse(fs.readFileSync(spendFile(), "utf8"));
-		return { total: Number(j.total) || 0, byTask: j.byTask && typeof j.byTask === "object" ? j.byTask : {} };
+		return JSON.parse(fs.readFileSync(spendPath(), "utf8")) as LocalSpend;
 	} catch {
 		return { total: 0, byTask: {} };
 	}
 }
 
-export function addWavespeedSpend(task: string, usd: number) {
-	if (!(usd > 0)) return;
-	const s = wavespeedSpent();
-	s.total += usd;
-	s.byTask[task] = (s.byTask[task] ?? 0) + usd;
-	fs.mkdirSync(studioHome(), { recursive: true });
-	fs.writeFileSync(spendFile(), JSON.stringify(s), { mode: 0o600 });
-}
-
-// ───────────────────────── text (translate, scripts): the OpenAI-compatible LLM API ─────────────────────────
-
-/** One chat completion on WaveSpeed's LLM API (billed by tokens to the same key). */
-export async function wavespeedChat(model: string, messages: Array<{ role: string; content: string }>, o: { signal?: AbortSignal; temperature?: number } = {}): Promise<string> {
-	const res = await call(`${WAVESPEED_LLM}/chat/completions`, { method: "POST", headers: { ...wavespeedAuth(), "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, temperature: o.temperature ?? 0.2 }) }, { service: SERVICE, signal: o.signal, timeout: 120, retry: "none" });
-	const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } };
-	const text = j.choices?.[0]?.message?.content;
-	if (typeof text !== "string" || !text.trim()) throw said(`WaveSpeed's language model sent no text${j.error?.message ? `: ${j.error.message}` : ""}. Press Retry.`);
-	return text;
+export function addWavespeedSpend(task: string, usd: number, job?: string) {
+	if (!job || !Number.isFinite(usd) || usd <= 0) return;
+	const file = spendPath();
+	const spend = wavespeedSpent();
+	const jobs = spend.jobs ?? {};
+	if (Object.hasOwn(jobs, job)) return;
+	const byTask = spend.byTask ?? {};
+	jobs[job] = usd;
+	byTask[task] = (byTask[task] ?? 0) + usd;
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(`${file}.tmp`, JSON.stringify({ total: (spend.total || 0) + usd, byTask, jobs }), { mode: 0o600 });
+		fs.renameSync(`${file}.tmp`, file);
+	} catch {
+		// The account balance is read independently. A local receipt must not discard a paid result.
+	}
 }

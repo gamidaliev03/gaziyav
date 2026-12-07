@@ -1,0 +1,7 @@
+{
+  "name": "Gaziyav",
+  "home": ".gaziyav-editor",
+  "folder": "Gaziyav",
+  "hidden": { "agents": ["openfilm", "byok"], "providers": ["openfilm", "openrouter"], "links": true },
+  "desktop": { "updates": "", "name": "Gaziyav", "bundleId": "com.gaziyav.app", "port": 47831, "connected": ["claude"], "chatModel": "sonnet", "author": "Gaziyav", "copyright": "Gaziyav. The chat is built on OpenFilm (MIT), © OpenFilm contributors." }
+}

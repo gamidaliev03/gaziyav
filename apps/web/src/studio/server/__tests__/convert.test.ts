@@ -1,8 +1,33 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+/**
+ * The app's own ffmpeg/ffprobe (Resources/bin of the packaged app). The packaged app uses only these (studio/server/tools.ts);
+ * on a development machine the PATH may hold a Remotion build without the mxf / aiff demuxers, and then the checks on
+ * those containers fail for the environment, not for the code. The app's own tools are used when they can be found —
+ * STUDIO_BIN_DIR, or the built app beside the web app; without them the container checks are marked as skipped and the
+ * reason is printed, so a run is never a mystery.
+ */
+const appBin = (): string => {
+	if (process.env.STUDIO_BIN_DIR) return process.env.STUDIO_BIN_DIR;
+	let dir = import.meta.dir;
+	for (let i = 0; i < 8; i++) {
+		const candidate = path.join(dir, "GaziyavShell-modal", "dist", "Gaziyav.app", "Contents", "Resources", "bin");
+		if (fs.existsSync(path.join(candidate, "ffmpeg")) && fs.existsSync(path.join(candidate, "ffprobe"))) return candidate;
+		dir = path.dirname(dir);
+	}
+	return "";
+};
+const ownBin = appBin();
+const previousBin = process.env.STUDIO_BIN_DIR;
+if (ownBin) process.env.STUDIO_BIN_DIR = ownBin;
+afterAll(() => {
+	if (previousBin === undefined) delete process.env.STUDIO_BIN_DIR;
+	else process.env.STUDIO_BIN_DIR = previousBin;
+});
 
 // Real ffmpeg round-trips for the import proxy. Skipped when ffmpeg is missing.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "convert-test-"));
@@ -20,6 +45,12 @@ try {
 	ffmpeg = findTool("ffmpeg");
 	ffprobe = findTool("ffprobe");
 } catch {}
+/** The app's own tools are in use: the checks on the mxf / aiff / prores-alpha containers can be made. */
+const ownTools = !!ownBin;
+if (!ownTools)
+	console.log(
+		`NOTE: the app's own ffmpeg/ffprobe were not found (STUDIO_BIN_DIR is unset and no built app beside the web app) — the checks on the mxf, aiff and prores-alpha containers are skipped: the tools on PATH (${ffmpeg}) are not the ones the packaged app uses. Run the suite with STUDIO_BIN_DIR=<the app's Resources/bin> to make them.`,
+	);
 
 function make(name: string, args: string[]): string {
 	const slot = newFile(name);
@@ -101,6 +132,7 @@ describe("copy plan (E5)", () => {
 	});
 	test("remux only a foreign container around a stream the page decodes", () => {
 		expect(canRemux(video({ codec_name: "h264", profile: "High", width: 1920, height: 1080, pix_fmt: "yuv420p" }, "matroska,webm"))).toBe(true);
+		expect(canRemux(video({ codec_name: "h264", profile: "100", width: 1920, height: 1080, pix_fmt: "yuv420p" }, "matroska,webm"))).toBe(true);
 		expect(canRemux(video({ codec_name: "hevc", profile: "Main 10", width: 3840, height: 2160, pix_fmt: "yuv420p10le" }, "mxf"))).toBe(true);
 		expect(canRemux(video({ codec_name: "h264", profile: "High", width: 1920, height: 1080, pix_fmt: "yuv420p" }))).toBe(false); // MOV: the page refused the stream
 		expect(canRemux(video({ codec_name: "h264", profile: "High", width: 1920, height: 1080, pix_fmt: "yuv420p", field_order: "tt" }, "mpegts"))).toBe(false);
@@ -193,7 +225,7 @@ describe.skipIf(!ffmpeg)("import proxy (ffmpeg)", () => {
 		expect(frames(out)).toBe(50);
 	}, 120_000);
 
-	test("DNxHR in MXF with two 24-bit tracks → 10-bit copy, both tracks kept as 24-bit PCM", async () => {
+	test.skipIf(!ownTools)("DNxHR in MXF with two 24-bit tracks → 10-bit copy, both tracks kept as 24-bit PCM", async () => {
 		const state = await convert(
 			make("cam.mxf", [...lavfi("testsrc2=size=1280x720:rate=25"), ...lavfi("sine=f=440:sample_rate=48000"), ...lavfi("sine=f=880:sample_rate=48000"), "-t", "2", "-map", "0", "-map", "1", "-map", "2", "-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p", "-c:a", "pcm_s24le"]),
 		);
@@ -206,13 +238,13 @@ describe.skipIf(!ffmpeg)("import proxy (ffmpeg)", () => {
 		if (mac) expect(streams.find((s) => s.codec_type === "video")?.pix_fmt).toBe("yuv420p10le");
 	}, 120_000);
 
-	test("an OP-Atom MXF (picture only, sound in other files) is refused with words", async () => {
+	test.skipIf(!ownTools)("an OP-Atom MXF (picture only, sound in other files) is refused with words", async () => {
 		const state = await convert(make("atom.mxf", [...lavfi("testsrc2=size=1280x720:rate=25"), "-t", "1", "-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p", "-f", "mxf_opatom"]));
 		expect(state.status).toBe("failed");
 		expect(state.error).toContain("OP-Atom");
 	}, 60_000);
 
-	test.skipIf(!mac)("ProRes 4444 with alpha → HEVC with its alpha layer, timecode carried", async () => {
+	test.skipIf(!mac || !ownTools)("ProRes 4444 with alpha → HEVC with its alpha layer, timecode carried", async () => {
 		const state = await convert(make("alpha.mov", [...lavfi("testsrc2=size=1280x720:rate=25"), ...lavfi("sine=f=440"), "-t", "2", "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le", "-timecode", "01:00:00:00", "-c:a", "pcm_s24le"]));
 		expect(state.error).toBeUndefined();
 		const result = state.result as { fileId: string; mime: string; probe: { alpha: boolean; timecodeStart: string } };
@@ -250,7 +282,7 @@ describe.skipIf(!ffmpeg)("import proxy (ffmpeg)", () => {
 		expect(Number(sound?.channels)).toBe(6);
 	}, 60_000);
 
-	test("AIFF 24-bit → 24-bit WAV, never AAC", async () => {
+	test.skipIf(!ownTools)("AIFF 24-bit → 24-bit WAV, never AAC", async () => {
 		const state = await convert(make("take.aiff", [...lavfi("sine=f=440:sample_rate=48000"), "-t", "2", "-c:a", "pcm_s24be"]));
 		expect(state.error).toBeUndefined();
 		const result = state.result as { fileId: string; mime: string };

@@ -81,7 +81,9 @@ describe("the canvas store", () => {
 
 	test("boards are saved through the saver, delayed, and come back after a reload", () => {
 		const saved: unknown[] = [];
-		const off = S().setSaver((_p, doc) => saved.push(JSON.parse(JSON.stringify(doc))));
+		const off = S().setSaver((_p, doc) => {
+		saved.push(JSON.parse(JSON.stringify(doc)));
+	});
 		S().openFor("p1", undefined);
 		S().addNode("picture", { x: 1, y: 2 }, { mode: "generate", params: { prompt: "cat" } });
 		S().addBoard("Second");
@@ -98,6 +100,19 @@ describe("the canvas store", () => {
 		expect(shownBoard(S())?.name).toBe("Second");
 		S().showBoard(doc?.list[0].id ?? "");
 		expect(board().nodes[0].params.prompt).toBe("cat");
+	});
+
+	test("boards that could not be written when the project was left come back", () => {
+		// the project is not the active one any more: the boards cannot be written into it
+		const off = S().setSaver(() => false);
+		S().openFor("p-kept", undefined);
+		S().addNode("picture", { x: 1, y: 2 }, { mode: "generate", params: { prompt: "cat" } });
+		S().flushSave();
+		S().unload();
+		off();
+		// the project is opened again: the change is there, not lost
+		S().openFor("p-kept", undefined);
+		expect(board().nodes[0]?.params.prompt).toBe("cat");
 	});
 
 	test("run statuses", () => {

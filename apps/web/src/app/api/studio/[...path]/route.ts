@@ -8,10 +8,11 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { DeepSeek, type ScriptAction, writeScript } from "@/studio/server/deepseek";
 import { explain, StudioError } from "@/studio/server/errors";
+import { isWarming, warmUp } from "@/transcribe/server/whisper";
 import { cloneOrCopy } from "@/studio/server/clone-file";
 import { originalFor } from "@/production/server/originals";
 import { getFile, mimeFor, newFile, removeFile, withExtension } from "@/studio/server/files";
-import { cancelJob, getJob } from "@/studio/server/jobs";
+import { cancelJob, getJob, startJobOnce } from "@/studio/server/jobs";
 import { parseConvertKind, startConvert } from "@/studio/server/convert";
 import { parseConvertKind as parseConvert73Kind, startConvert as startConvert73 } from "@/studio/server/convert-73";
 import { engineImportServerOn } from "@/studio/server/import-engine";
@@ -320,9 +321,9 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "jobs/fragment":
 				return json(startFragment(body));
 			case "jobs/voice-clone":
-				return json(startVoiceClone(body));
+				return json(startJobOnce(`jobs/voice-clone|${JSON.stringify(body ?? {})}`, () => startVoiceClone(body)));
 			case "jobs/voiceover":
-				return json(startVoiceover(body));
+				return json(startJobOnce(`jobs/voiceover|${JSON.stringify(body ?? {})}`, () => startVoiceover(body)));
 			case "agent/chat":
 				return json(await agentStep(body, req.signal));
 			case "local-files/search":
@@ -334,15 +335,22 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "jobs/cleanup":
 				return json(startCleanup(body));
 			case "jobs/generate-voice":
-				return json(startGenerateVoice(body));
+				return json(startJobOnce(`jobs/generate-voice|${JSON.stringify(body ?? {})}`, () => startGenerateVoice(body)));
 			case "prewarm/voice":
-				return json({ started: false });
+				// The voice box got focus: the Mac loads its speech model now, in the background, so the first job does
+				// not pay for the cold start. Without the model on this Mac there is nothing to warm.
+				warmUp();
+				return json({ started: isWarming() });
 			case "jobs/track":
 				return json(startTrack(body ?? {}));
 			case "jobs/motion":
 				return json(startMotionRender(body ?? {}));
 			case "jobs/lipsync":
-				return json(startLipsync({ ...body, fit: LENGTH_FITS.includes(body.fit) ? body.fit : "loop", fresh: body.fresh === true }));
+				return json(
+					startJobOnce(`jobs/lipsync|${JSON.stringify(body ?? {})}`, () =>
+						startLipsync({ ...body, fit: LENGTH_FITS.includes(body.fit) ? body.fit : "loop", fresh: body.fresh === true }),
+					),
+				);
 			case "preflight":
 				return json(await preflight({ ...body, fit: LENGTH_FITS.includes(body.fit) ? body.fit : "loop", signal: req.signal }));
 			case "ai/script": {

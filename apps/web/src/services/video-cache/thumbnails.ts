@@ -94,6 +94,19 @@ export function peekThumbnail(mediaId: string, time: number, height: number): Im
 	return touch(keyOf(mediaId, time, height))?.bitmap ?? null;
 }
 
+/**
+ * The media's filmstrips are of another file now (its file was replaced under the same id) or the media is gone: the
+ * frames go, and the worker lets go of its file and its decoder of it.
+ */
+export function forgetThumbnails(mediaId: string): void {
+	for (const [key, entry] of [...cache]) {
+		if (!key.startsWith(`${mediaId}|`)) continue;
+		cache.delete(key);
+		cacheBytes -= entry.bytes;
+	}
+	post({ type: "forget", mediaId });
+}
+
 /** Thumbnails wait while the preview plays or scrubs (the preview's decoding comes first). */
 export function setThumbnailsPaused(next: boolean): void {
 	if (paused === next) return;

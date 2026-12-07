@@ -1,16 +1,16 @@
 // the connector). One file per area so the areas never edit the same table.
 export const RU_1127_SMM: Record<string, string> = {
 	// the button
-	"Optimize (Claude)": "Оптимизировать (Claude)",
+	"Optimize with AI": "Оптимизировать с ИИ",
 	"Optimizing…": "Оптимизирую…",
 	"Starting…": "Начинаю…",
 	"Listening to the video": "Слушаю видео",
 	"Listening to the video…": "Слушаю видео…",
 	"Looking at the frames…": "Смотрю кадры…",
-	"Claude is writing…": "Claude пишет…",
-	"Claude looks at the frames and listens to the speech, then writes each platform's title, description, hashtags and settings":
-		"Claude смотрит кадры и слушает речь, потом пишет для каждой площадки название, описание, хештеги и настройки",
-	"Claude prepared the posts — check them before posting": "Claude подготовил посты — проверьте перед публикацией",
+	"Writing post text…": "Пишем текст…",
+	"The editing assistant uses frames and speech to write the titles, descriptions and hashtags for each platform":
+		"Помощник использует кадры и речь, чтобы составить название, описание и хештеги для каждой площадки",
+	"Review the generated copy before posting": "Проверьте готовые тексты перед публикацией",
 	"Couldn't make the picture.": "Не получилось сделать кадр.",
 	"Tick at least one platform.": "Отметьте хотя бы одну площадку.",
 	"The cover picture is empty or too large.": "Обложка пустая или слишком большая.",
@@ -18,9 +18,9 @@ export const RU_1127_SMM: Record<string, string> = {
 	"Each platform's own post": "Свой пост для каждой площадки",
 	"One text": "Один текст",
 	"Back to one text for every platform": "Вернуть один текст для всех площадок",
-	"Claude read the captions and looked at {n} frames": "Claude прочитал субтитры и посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
-	"Claude heard the speech and looked at {n} frames": "Claude прослушал речь и посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
-	"No speech heard: Claude looked at {n} frames": "Речи нет: Claude посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
+	"Read the captions and looked at {n} frames": "Помощник прочитал субтитры и посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
+	"Listened to the speech and looked at {n} frames": "Помощник прослушал речь и посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
+	"No speech heard: reviewed {n} frames": "Речи нет. Помощник посмотрел {n, plural, one {# кадр} few {# кадра} other {# кадров}}",
 	"made for an earlier cut: press Optimize again": "сделано для прошлого монтажа — нажмите «Оптимизировать» ещё раз",
 	"Tags": "Теги",
 	"Tags (YouTube search)": "Теги (поиск YouTube)",
@@ -47,7 +47,7 @@ export const RU_1127_SMM: Record<string, string> = {
 	"Bit rate {mbps} Mbit/s: {platform} takes files up to {mb} MB.": "Битрейт {mbps} Мбит/с: {platform} берёт файлы до {mb} МБ.",
 	"{platform}: up to {max} s, this video is {n} s.": "{platform}: до {max} с, а видео {n} с.",
 	"{platform}: at least {min} s.": "{platform}: не короче {min} с.",
-	"{name}: not optimized yet — press Optimize (Claude) again.": "{name}: ещё не оптимизировано — нажмите «Оптимизировать (Claude)» ещё раз.",
+	"{name}: not optimized yet — press Optimize with AI again.": "{name}: ещё не оптимизировано — нажмите «Оптимизировать с ИИ» ещё раз.",
 	// the best hour
 	"Asking Late for your accounts' numbers…": "Спрашиваю у Late статистику ваших аккаунтов…",
 	"{name}: best {when}, by {n} of your posts": "{name}: лучше всего {when} — по {n, plural, one {# вашему посту} other {# вашим постам}}",

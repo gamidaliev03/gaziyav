@@ -1,45 +1,73 @@
 import { describe, expect, test } from "bun:test";
 import { splitKnownFiles } from "../known-files";
 
-const file = (name: string, size: number) => ({ name, size });
-// Stored copies are named after the asset id; the picked name is the asset's name.
-const asset = (id: string, name: string, size: number, ephemeral?: boolean) => ({ id, name, file: file(id, size), ephemeral });
+const file = (name: string, bytes: BlobPart, lastModified = 1) => new File([bytes], name, { lastModified });
+const asset = (id: string, name: string, bytes: BlobPart, ephemeral?: boolean) => ({ id, name, file: file(id, bytes), ephemeral });
 
-// Picking the same file again added a second identical tile to Media.
 describe("media: a file that is already in Media", () => {
-	test("is not added again and points at the tile that is there", () => {
-		const { fresh, known } = splitKnownFiles({
-			files: [file("clip.mp4", 100), file("photo.png", 20)],
-			assets: [asset("a1", "clip.mp4", 100)],
+	test("reuses the existing asset after the stored copy is renamed and its date changes", async () => {
+		const picked = file("clip.mp4", "video", 2000);
+		const newFile = file("photo.png", "image");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked, newFile],
+			assets: [asset("a1", "clip.mp4", "video")],
 		});
-		expect(fresh.map((f) => f.name)).toEqual(["photo.png"]);
-		expect(known).toEqual([{ file: file("clip.mp4", 100), assetId: "a1" }]);
+		expect(fresh).toEqual([newFile]);
+		expect(known).toEqual([{ file: picked, assetId: "a1" }]);
 	});
 
-	test("a different file with the same name is new", () => {
-		const { fresh, known } = splitKnownFiles({ files: [file("clip.mp4", 101)], assets: [asset("a1", "clip.mp4", 100)] });
-		expect(fresh).toHaveLength(1);
-		expect(known).toHaveLength(0);
-	});
-
-	test("hidden working copies (ephemeral) don't count", () => {
-		const { fresh } = splitKnownFiles({ files: [file("clip.mp4", 100)], assets: [asset("a1", "clip.mp4", 100, true)] });
-		expect(fresh).toHaveLength(1);
-	});
-
-	// A 4K HEVC asset holds its editing copy (another size); the user's file is kept beside it.
-	test("a 4K HEVC picked again is the asset whose editing copy came from it", () => {
-		const { fresh, known } = splitKnownFiles({
-			files: [file("drone.mp4", 500)],
-			assets: [asset("a1", "drone.mp4", 200)],
-			originalSizeOf: (id) => (id === "a1" ? 500 : undefined),
+	test("compares contents when metadata is identical, including with two existing candidates", async () => {
+		const picked = file("clip.mp4", "clip 2");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked],
+			assets: [asset("a1", "clip.mp4", "clip 1"), asset("a2", "clip.mp4", "clip 2")],
 		});
-		expect(fresh).toHaveLength(0);
-		expect(known).toEqual([{ file: file("drone.mp4", 500), assetId: "a1" }]);
+		expect(fresh).toEqual([]);
+		expect(known).toEqual([{ file: picked, assetId: "a2" }]);
 	});
 
-	test("the same file picked twice at once is added once", () => {
-		const { fresh } = splitKnownFiles({ files: [file("clip.mp4", 100), file("clip.mp4", 100)], assets: [] });
-		expect(fresh).toHaveLength(1);
+	test("keeps two same-name, same-size, same-date files but skips a byte-identical duplicate", async () => {
+		const clipA = file("clip.mp4", "clip 1");
+		const clipB = file("clip.mp4", "clip 2");
+		const { fresh, known } = await splitKnownFiles({
+			files: [clipA, clipB, file("clip.mp4", "clip 1")],
+			assets: [],
+		});
+		expect(known).toEqual([]);
+		expect(fresh).toEqual([clipA, clipB]);
+	});
+
+	test("detects a difference past the first block", async () => {
+		const a = new Uint8Array(2 * 1024 * 1024);
+		const b = a.slice();
+		b[1536 * 1024] = 1;
+		const picked = file("clip.mp4", b);
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked],
+			assets: [asset("a1", "clip.mp4", a)],
+		});
+		expect(known).toEqual([]);
+		expect(fresh).toEqual([picked]);
+	});
+
+	test("uses the original's bytes to find a clip with an editing copy", async () => {
+		const picked = file("drone.mp4", "big original");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked],
+			assets: [asset("a1", "drone.mp4", "small")],
+			originalOf: () => file("original.mp4", "big original"),
+		});
+		expect(fresh).toEqual([]);
+		expect(known).toEqual([{ file: picked, assetId: "a1" }]);
+	});
+
+	test("ignores hidden working copies", async () => {
+		const picked = file("clip.mp4", "clip");
+		const { fresh, known } = await splitKnownFiles({
+			files: [picked],
+			assets: [asset("a1", "clip.mp4", "clip", true)],
+		});
+		expect(known).toEqual([]);
+		expect(fresh).toEqual([picked]);
 	});
 });

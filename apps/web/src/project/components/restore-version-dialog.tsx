@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EditorCore } from "@/core";
+import { useT } from "@/i18n";
 import type { ProjectBackup } from "@/services/storage/recovery";
 import { cn } from "@/utils/ui";
 import { uiLocale } from "@/i18n/locale";
@@ -23,20 +24,27 @@ const REASON: Record<ProjectBackup["reason"], string> = {
 const when = (ms: number) => new Date(ms).toLocaleString(uiLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectName }: { isOpen: boolean; onOpenChange: (open: boolean) => void; projectId: string; projectName: string }) {
+	const t = useT();
 	const [versions, setVersions] = useState<ProjectBackup[] | null>(null);
 	const [chosen, setChosen] = useState<number | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [loadFailed, setLoadFailed] = useState(false);
+	const [attempt, retry] = useState(0);
 	useEffect(() => {
 		if (!isOpen) return;
+		let current = true;
 		setVersions(null);
 		setChosen(null);
+		setLoadFailed(false);
 		void EditorCore.getInstance()
 			.project.listVersions({ id: projectId })
 			.then((list) => {
+				if (!current) return;
 				setVersions(list);
 				setChosen(list[0]?.createdAt ?? null);
-			});
-	}, [isOpen, projectId]);
+			}, () => { if (current) setLoadFailed(true); });
+		return () => { current = false; };
+	}, [isOpen, projectId, attempt]);
 	const restore = async () => {
 		if (chosen === null) return;
 		setBusy(true);
@@ -54,7 +62,12 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 					<DialogTitle>Restore previous version</DialogTitle>
 				</DialogHeader>
 				<DialogBody className="gap-1" data-restore-versions>
-					{versions === null ? (
+					{loadFailed ? (
+						<div className="flex items-center justify-between gap-2" role="status">
+							<p className="text-muted-foreground text-sm">{t("Couldn't read saved versions.")}</p>
+							<Button variant="outline" size="sm" onClick={() => retry((current) => current + 1)}>{t("Try again")}</Button>
+						</div>
+					) : versions === null ? (
 						<p className="text-muted-foreground text-sm">Loading…</p>
 					) : versions.length === 0 ? (
 						<p className="text-muted-foreground text-sm">No saved versions of this project yet.</p>

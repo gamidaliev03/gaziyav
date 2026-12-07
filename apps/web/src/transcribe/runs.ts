@@ -21,16 +21,22 @@ export const useSpeechRuns = create<{ runs: SpeechRun[] }>()(() => ({ runs: [] }
 
 let counter = 0;
 
+/** The newest six finished runs stay; one still going is never dropped (its Cancel and its progress would be lost). */
+const KEEP_FINISHED = 6;
+
+function kept(runs: SpeechRun[]): SpeechRun[] {
+	let finished = 0;
+	return runs.filter((r) => r.status === "running" || ++finished <= KEEP_FINISHED);
+}
+
 function patch(id: string, p: Partial<SpeechRun>) {
-	useSpeechRuns.setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, ...p } : r)) }));
+	useSpeechRuns.setState((s) => ({ runs: kept(s.runs.map((r) => (r.id === id ? { ...r, ...p } : r))) }));
 }
 
 export const speechRuns = {
 	start({ title, cancel, elements }: { title: string; cancel: () => void; elements?: string[] }): string {
 		const id = `speech-${Date.now().toString(36)}-${++counter}`;
-		useSpeechRuns.setState((s) => ({
-			runs: [{ id, title, status: "running" as const, startedAt: Date.now(), cancel, elements }, ...s.runs].slice(0, 6),
-		}));
+		useSpeechRuns.setState((s) => ({ runs: kept([{ id, title, status: "running" as const, startedAt: Date.now(), cancel, elements }, ...s.runs]) }));
 		return id;
 	},
 	update(id: string, p: { stage?: string; progress?: number }) {
@@ -78,12 +84,22 @@ export function connectSpeechJobs(center: JobCenterLike): () => void {
 		warmRequested = true;
 		setTimeout(() => void fetch("/api/transcribe/status").catch(() => {}), 4000);
 	}
+	// What the job center was told: a run that left the list must not stay there «running» for ever.
+	const mirrored = new Set<string>();
 	const sync = (runs: SpeechRun[]) => {
+		const present = new Set(runs.map((r) => r.id));
+		for (const id of mirrored) {
+			if (present.has(id)) continue;
+			mirrored.delete(id);
+			center.remove(id);
+		}
 		for (const r of runs) {
 			if (r.status === "cancelled") {
+				mirrored.delete(r.id);
 				center.remove(r.id);
 				continue;
 			}
+			mirrored.add(r.id);
 			center.upsert(r.id, {
 				kind: "transcribe",
 				title: r.title,

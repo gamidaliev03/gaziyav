@@ -4,43 +4,28 @@
 // result goes only into Media (that function lands it on the timeline, so it is not called from here).
 //   params: model (a lipsync model id; "" = the one chosen in Settings), fit (LengthFit; "" = by the lengths)
 // A picture is made a still clip first (the Photo-to-avatar conversion, convertForImport still:true, 15 s at most).
-import { falChoice, keysOf, unitPrice, useFal } from "@/fal/client";
-import { apiOf, byPrice, comparable, falModel, modelsFor, price } from "@/fal/models";
+import { falChoice, unitPrice } from "@/fal/client";
+import { falModel, price } from "@/fal/models";
 import { convertForImport } from "@/media/convert";
 import type { MediaAsset } from "@/media/types";
 import { type Preflight, type Segment, studioApi, uploadOnce } from "@/studio/client/api";
 import { FIT_TOLERANCE, type FitChoice, serverFit } from "@/studio/client/fit";
-import { takeSlot } from "@/studio/client/actions";
 import { nextName } from "@/studio/client/editor-bridge";
 import { getModel, LIPSYNC_TAIL_SECONDS, type LipsyncModel } from "@/studio/shared/models";
 import type { BoardNode, NodeJob, NodeOutput } from "../model";
-import { nodeService } from "../params";
+import { nodeLipModel } from "../params";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, activeIs, assetOf, budgetOf, editor, followStudio, hasAsset, keyProblem, outputOf, secondsOf, soundFileId, str, studioFile, studioJobOrNull, toMedia } from "./common";
+import { aborted, activeIs, assetInProject, budgetOf, editor, followStudio, hasAsset, keyProblem, outputOf, secondsOf, soundFileId, str, studioFile, studioJobOrNull, studioMediaKey, toMedia, verifyRun } from "./common";
+import { takeLipsyncSlot } from "./slot";
 
 type ServerFit = ReturnType<typeof serverFit>;
 const FITS: readonly string[] = ["loop", "speed", "pad", "pingpong", "freeze", "cut", "trim", "extend"];
 /** The still clip a photo becomes (convert.ts STILL_SECONDS). */
 const STILL_SECONDS = 15;
 
-/**
- * The lipsync model: the node's own pick when it is a lipsync model of the service chosen for Lipsync (Settings →
- * Services, or the project's pick), else the one chosen there.
- */
+/** The node's Modal pick, or its default; an unknown saved pick is refused instead of replaced. */
 export function lipModelOf(node: Pick<BoardNode, "params">): LipsyncModel {
-	const picked = str(node.params.model);
-	const chosen = falChoice("lipsync");
-	const m = picked ? falModel(picked) : undefined;
-	// the node's own service (marked on the node) over the job's: its pick when it is of that service, else its cheapest
-	const own = nodeService(node.params);
-	const service = own ?? String(apiOf(chosen));
-	if (m?.task === "lipsync" && String(apiOf(m)) === service) return getModel(picked);
-	if (!own) return getModel(chosen.id);
-	const cheapest = byPrice(
-		modelsFor("lipsync", keysOf(useFal.getState().status)).filter((x) => String(apiOf(x)) === own),
-		(x) => comparable(x, unitPrice(x)),
-	)[0];
-	return getModel(cheapest?.id ?? chosen.id);
+	return nodeLipModel(node.params, falChoice("lipsync"));
 }
 
 /** How a sound and a video of different lengths are fitted: the node's pick, else as the Lipsync window proposes first. */
@@ -60,25 +45,25 @@ export function lipsyncListUsd(model: LipsyncModel, seconds: number): number {
 	return price(m, bill, unitPrice(m));
 }
 
-const stills = new Map<string, Promise<File>>();
+const stills = new WeakMap<File, Promise<File>>();
 /** A photo as the still clip a lipsync takes (once per photo). */
 function stillOf(asset: MediaAsset, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<File> {
-	let p = stills.get(asset.id);
+	let p = stills.get(asset.file);
 	if (!p) {
 		ctl.onStage("Making the photo a clip", 0);
 		p = convertForImport({ file: asset.file, kind: "video", still: true, signal: ctl.signal, onProgress: (v) => ctl.onStage("Making the photo a clip", v) }).then((blob) => new File([blob], `${asset.name.replace(/\.[^.]+$/, "")} · avatar.mp4`, { type: "video/mp4" }));
-		stills.set(asset.id, p);
-		p.catch(() => stills.delete(asset.id));
+		stills.set(asset.file, p);
+		p.catch(() => stills.delete(asset.file));
 	}
 	return p;
 }
 
 /** The face input as the Segment the server takes: a video's piece, or the photo's still clip. */
-export async function faceSegment(face: NodeOutput, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<{ video: Segment; seconds: number | undefined; still: boolean; asset: MediaAsset }> {
-	const asset = assetOf(face.mediaId);
+export async function faceSegment(face: NodeOutput, ctl: Pick<RunCtl, "signal" | "onStage" | "projectId">): Promise<{ video: Segment; seconds: number | undefined; still: boolean; asset: MediaAsset }> {
+	const asset = await assetInProject(ctl.projectId, face.mediaId);
 	if (face.type === "picture" || asset.type === "image") {
 		const still = await stillOf(asset, ctl);
-		const up = await uploadOnce(`still:${asset.id}`, still, (p) => ctl.onStage("Sending the clip", p));
+		const up = await uploadOnce(`node:still:${studioMediaKey(asset.file)}`, still, (p) => ctl.onStage("Sending the clip", p));
 		return { video: { fileId: up.fileId, start: 0, length: null }, seconds: STILL_SECONDS, still: true, asset };
 	}
 	const up = await studioFile(asset, ctl);
@@ -94,15 +79,16 @@ export async function lipsyncFiles(o: { face: NodeOutput; sound: NodeOutput; mod
 	const sound = await soundFileId(o.sound, ctl);
 	aborted(ctl.signal);
 	const fit = fitOf({ params: { fit: o.fit } }, sound.seconds, face.seconds, face.still);
-	// one of the panel's three lipsync slots, as a timeline lipsync takes (the node waits in the same queue)
-	const release = await takeSlot(`node:${ctl.sig}`, () => ctl.onStage("Waiting for a free slot"), ctl.signal);
+	// one of the panel's three lipsync slots, as a timeline lipsync takes (the node waits in the same queue). The key is
+	// the run's own: two nodes with the same settings would otherwise share one slot key and slip past the limit.
+	const release = await takeLipsyncSlot(ctl.sig, () => ctl.onStage("Waiting for a free slot"), ctl.signal);
 	let done;
 	try {
-		aborted(ctl.signal);
+		verifyRun(ctl);
 		ctl.onStage("Starting the lipsync", 0);
 		const budget = budgetOf(ctl);
 		const job = await studioApi.startLipsync({ video: face.video, audioFileId: sound.fileId, model: o.model.id, fit, ...(ctl.again ? { fresh: true } : {}), ...(budget !== undefined ? { maxUsd: budget } : {}) });
-		ctl.onJob?.({ api: "studio", id: job.id, startedAt: Date.now(), sig: ctl.sig });
+		ctl.onJob?.({ api: "studio", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId: o.model.id });
 		done = await followStudio(job, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 });
 	} finally {
 		release();
@@ -121,7 +107,12 @@ export async function lipsyncResult(result: unknown, cost: number | undefined, p
 
 export const lipsyncRunner: NodeRunner = {
 	async price(node, inputs): Promise<PriceQuote> {
-		const model = lipModelOf(node);
+		let model: LipsyncModel;
+		try {
+			model = lipModelOf(node);
+		} catch (error) {
+			return { usd: 0, steps: 1, blocking: (error as Error).message };
+		}
 		const blocking = keyProblem(falModel(model.id) ?? { api: undefined });
 		const face = inputs.face?.[0];
 		const sound = inputs.sound?.[0];
@@ -129,19 +120,17 @@ export const lipsyncRunner: NodeRunner = {
 		// both made and in Media: the pre-flight's own price (cached → free, a check that blocks says why)
 		if (face?.mediaId && sound?.mediaId && hasAsset(face.mediaId) && hasAsset(sound.mediaId)) {
 			try {
-				const quiet = { signal: new AbortController().signal, onStage: () => {} };
+				const quiet = { signal: new AbortController().signal, onStage: () => {}, projectId: editor().project.getActiveOrNull()?.metadata.id ?? "" };
 				const f = await faceSegment(face, quiet);
 				const s = await soundFileId(sound, quiet);
 				const pf: Preflight = await studioApi.preflight({ video: f.video, audioFileId: s.fileId, model: model.id, fit: fitOf(node, s.seconds, f.seconds, f.still) });
-				const usd = pf.cached || String(model.id).startsWith("own/") ? 0 : (pf.total ?? pf.usd ?? lipsyncListUsd(model, s.seconds));
+				const usd = pf.cached ? 0 : (pf.total ?? pf.usd ?? lipsyncListUsd(model, s.seconds));
 				return { usd, steps: 1, ...(pf.cached && { cached: true }), ...(pf.estimated && { estimated: true }), ...((blocking ?? pf.blocking) && { blocking: blocking ?? pf.blocking }) };
 			} catch {
 				// the pre-flight could not be asked: the list price below
 			}
 		}
 		// the sound is not made yet: priced on a guessed length (the voice's words read at the usual pace)
-		// the own card: no price (paid by its time)
-		if (String(model.id).startsWith("own/")) return { usd: 0, steps: 1, ...(blocking && { blocking }) };
 		return { usd: lipsyncListUsd(model, seconds ?? 8), steps: 1, ...(seconds === undefined && { estimated: true }), ...(blocking && { blocking }) };
 	},
 	run(node, inputs, ctl) {
@@ -154,6 +143,6 @@ export const lipsyncRunner: NodeRunner = {
 		const s = await studioJobOrNull(job.id);
 		if (!s || s.status === "failed" || s.status === "cancelled") return null;
 		const done = s.status === "running" ? await followStudio(s, ctl, { title: "Lipsync", kind: "lipsync", typical: 60 }) : s;
-		return lipsyncResult(done.result, done.cost, ctl.projectId, "Lipsync", lipModelOf(node).title);
+		return lipsyncResult(done.result, done.cost, ctl.projectId, "Lipsync", job.modelId ? getModel(job.modelId).title : lipModelOf(node).title);
 	},
 };

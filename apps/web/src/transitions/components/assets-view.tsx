@@ -15,6 +15,7 @@ import { cn } from "@/utils/ui";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition, LIBRARY_TRANSITIONS, TRANSITION_CATEGORY_ORDER } from "../definitions";
 import { FxBrowser } from "@/effects/components/fx-browser";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import {
 	applyTransition,
 	clampTransitionTicks,
@@ -39,7 +40,7 @@ import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
 import { topicSearchWords } from "@/components/editor/panels/assets/topics";
 import { themeName } from "@/montage/mograph";
 import { previewPhotoFor, type Theme, THEMES, themesOf } from "@/effects/themes";
-import { useT } from "@/i18n";
+import { t, useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
 
 export const TRANSITION_DRAG_MIME = "application/x-studio-transition";
@@ -73,13 +74,13 @@ export function applyTransitionFromPanel(type: string): void {
 		const definition = getTransitionDefinition(type);
 		let applied = 0;
 		for (const layer of layers) if (applyLayerTransition({ layer, type })) applied++;
-		if (applied > 0 && definition) toast.success(`${definition.name} applied`, { duration: 1500 });
+		if (applied > 0 && definition) toast.success(t("{name} applied", { name: t(definition.name) }), { duration: 1500 });
 		return;
 	}
 	const target = (selected && findCut(selected)) || cutOfSelectedClip() || findNearestCut(currentTime());
 	const definition = getTransitionDefinition(type);
 	if (!target || !definition) {
-		toast.info("Put two clips side by side first");
+		toast.info(t("Put two clips side by side first"));
 		return;
 	}
 	if (applyTransition({ cut: target, type })) {
@@ -88,13 +89,13 @@ export function applyTransitionFromPanel(type: string): void {
 			fromElementId: target.fromElementId,
 			toElementId: target.toElementId,
 		});
-		toast.success(`${definition.name} applied`, { duration: 1500 });
+		toast.success(t("{name} applied", { name: t(definition.name) }), { duration: 1500 });
 	}
 }
 
 function applyTransitionEverywhere(cut: CutRef, scope: "track" | "all"): void {
 	const changed = applyTransitionToCuts(EditorCore.getInstance(), cut, scope);
-	toast[changed > 0 ? "success" : "info"](changed > 0 ? `Transition put on ${changed} more ${changed === 1 ? "cut" : "cuts"}` : "No other cuts to put it on");
+	toast[changed > 0 ? "success" : "info"](changed > 0 ? t("Transition put on {n} more cuts", { n: changed }) : t("No other cuts to put it on"));
 }
 
 function currentTime(): number {
@@ -110,6 +111,7 @@ export function TransitionsView() {
 	const themes = useMemo(() => new Map(LIBRARY_TRANSITIONS.map((d) => [d.type, themesOf({ name: d.name, category: d.category })])), []);
 	return (
 		<PanelView title="Transitions">
+			<TileHint hint="Double-click to add it" />
 			<SelectedCutSection />
 			{/* no row of topic chips (the owner, 27.11): the topics are headings inside the list, each over its transitions */}
 			<FxBrowser
@@ -199,7 +201,7 @@ const TransitionTile = memo(function TransitionTile({
 					cacheKey={definition.type}
 					buildPasses={buildPasses}
 					twoInputs
-					restTime={definition.defaultDuration * (definition.numberParams?.some((p) => p.type === "color") ? 0.25 : 0.45)}
+					restTime={definition.defaultDuration * (definition.previewProgress ?? (definition.numberParams?.some((p) => p.type === "color") ? 0.25 : 0.45))}
 					loopSeconds={definition.defaultDuration}
 					hovered={hovered}
 					photo={photo}

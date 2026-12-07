@@ -1,8 +1,5 @@
-// WaveSpeed's picture and video generators as Gaziyav reads them: one model = its id, its price and ITS OWN inputs, taken
-// from the schema WaveSpeed publishes for it (GET /api/v3/models, or the bundled snapshot of its public pages). Nothing is
-// written per model here: the form, the request, the checks and the list price are all built from the schema, so a model
-// WaveSpeed adds tomorrow (an uncensored one too) is offered and runs with no change in the app. Pure: the page and the
-// server share it.
+// Schema-driven picture/video forms and request builders shared by the page and server. The active catalog supplies
+// Modal registry rows; WaveSpeed-shaped raw parsing remains only for pure compatibility callers and never performs I/O.
 import type { VideoMode } from "../fal/video";
 
 /** A model as WaveSpeed lists it (the API's row; `unit` and a readable `name` come from the snapshot when the API has none). */
@@ -57,7 +54,7 @@ export interface WsField {
 
 export interface WsGenModel {
 	id: string;
-	api: "wavespeed";
+	api: "wavespeed" | "modal";
 	kind: "image" | "video";
 	/** WaveSpeed's type («image-to-video»). */
 	type: string;
@@ -244,7 +241,7 @@ export function wsSizeFor(f: Pick<WsField, "options" | "min" | "max" | "default"
 }
 
 /** Where a model starts: its own defaults, and the project's shape when it offers it. */
-export function wsDefaults(m: WsGenModel, portrait = true): WsValues {
+export function wsDefaults(m: Pick<WsGenModel, "fields" | "kind" | "mode">, portrait = true): WsValues {
 	const out: WsValues = {};
 	const shape = portrait ? "9:16" : "16:9";
 	for (const f of m.fields) {

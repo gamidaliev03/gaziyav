@@ -21,11 +21,16 @@ const studio = () => (window as unknown as { studioApp?: { setTheme?: (t: string
 
 const TINTS = ["#0a84ff", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158", "#64d2ff"];
 
-export function AppearanceSection() {
+export function AppearanceSection({ onPreview }: { onPreview: () => void }) {
 	const t = useT();
 	const { theme, resolvedTheme, setTheme } = useTheme();
 	const state = useThemeStore((s) => s.state);
-	const { set, reset, refresh } = useThemeStore.getState();
+	const store = useThemeStore.getState();
+	const { refresh } = store;
+	const set = (patch: Parameters<typeof store.set>[0]) => {
+		onPreview();
+		store.set(patch);
+	};
 	// sliders follow the hand; the look is made again when the hand lets go (a whole-window restyle per frame is not free)
 	const [draft, setDraft] = useState<{ clarity?: number; blur?: number; tintAmount?: number }>({});
 	useEffect(() => refresh(), [refresh]);
@@ -36,6 +41,7 @@ export function AppearanceSection() {
 	const modeChoice: ModeChoice = theme === "light" || theme === "dark" ? theme : "system";
 
 	const setMode = (next: ModeChoice) => {
+		onPreview();
 		setTheme(next);
 		studio()?.setTheme?.(next);
 	};
@@ -158,7 +164,8 @@ export function AppearanceSection() {
 				data-theme-reset
 				onClick={() => {
 					setDraft({});
-					reset();
+					onPreview();
+					store.reset();
 				}}
 				className="text-primary w-fit py-1 text-sm hover:underline"
 			>

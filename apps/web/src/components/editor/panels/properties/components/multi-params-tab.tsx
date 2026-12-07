@@ -12,6 +12,7 @@ import {
 import type { TimelineElement } from "@/timeline";
 import { ZERO_MEDIA_TIME } from "@/wasm";
 import { buildParamUpdates } from "../hooks/apply-params";
+import { resetParamsOfClips } from "../hooks/reset-params";
 import { labelScrub } from "../hooks/label-scrub";
 import { getElementPlayhead } from "../hooks/use-element-playhead";
 import { InspectorGroup, InspectorMore, InspectorRow, InspectorSlider, Split } from "./inspector-ui";
@@ -106,6 +107,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				mixed={isMixed(values)}
 				onPreview={(value) => setAll(key, value)}
 				onCommit={commit}
+				// The row's ↺: the parameter's keys go and its default comes back, in every chosen clip (as for one clip).
+				// A text parameter has no reset at all (as for one clip: a typed text is not «a default to go back to»).
+				onReset={param.type === "text" ? undefined : () => reset(key)}
 			/>
 		);
 	};
@@ -131,6 +135,49 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				{ key: "transform.scaleY", value: Math.sign(sy || 1) * Math.max(MIN_TRANSFORM_SCALE, magnitude * ratio) },
 			];
 		});
+	/**
+	 * The reset of a row with several clips chosen: the same as for one clip (../hooks/reset-params) — the parameter's
+	 * keys go and its default comes back — for every chosen clip in one step (one ⌘Z). Writing the default as a
+	 * preview instead left an animated Scale or Rotation with its key: the number showed the default, the picture
+	 * kept moving.
+	 */
+	const resetOf = (entriesFor: (element: TimelineElement) => Array<{ key: string; value: ParamValue }>) =>
+		resetParamsOfClips({
+			editor,
+			clips: items,
+			entriesFor: (element) =>
+				entriesFor(element).flatMap(({ key, value }) => {
+					const own = getElementParams({ element }).find((p) => p.key === key);
+					return own ? [{ param: own, value }] : [];
+				}),
+		});
+	/** Several parameters back to their defaults in one step (the row's ↺), in every chosen clip. */
+	const resetKeys = (keys: string[]) =>
+		resetOf((element) => {
+			const params = getElementParams({ element });
+			return keys.flatMap((key) => {
+				const own = params.find((p) => p.key === key);
+				return own ? [{ key, value: own.default }] : [];
+			});
+		});
+	/** One parameter back to its default, in every chosen clip. */
+	const reset = (key: string) => resetKeys([key]);
+	/** Scale back to its default in every chosen clip (a flip stays a flip), as for one clip. */
+	const resetScale = () => {
+		if (!scaleX || !scaleY) return;
+		resetOf((element) => {
+			const params = getElementParams({ element });
+			const ownX = params.find((p) => p.key === scaleX.key);
+			const ownY = params.find((p) => p.key === scaleY.key);
+			if (!ownX || !ownY) return [];
+			const sx = Number(valueAt({ element, param: ownX }));
+			const sy = Number(valueAt({ element, param: ownY }));
+			return [
+				{ key: ownX.key, value: Math.sign(sx || 1) * Number(ownX.default) },
+				{ key: ownY.key, value: Math.sign(sy || 1) * Number(ownY.default) },
+			];
+		});
+	};
 
 	if (!allText && !hasTransform && !hasOpacity && !hasAudio) {
 		return null;
@@ -149,17 +196,17 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 						const xs = valuesOf(posX).map(Number);
 						const ys = valuesOf(posY).map(Number);
 						return (
-							<InspectorRow rowId="position" label="Position">
+							<InspectorRow rowId="position" label="Position" onReset={() => resetKeys([posX.key, posY.key])}>
 								<Split stackWhenNarrow>
-									<NumberParamField param={posX} value={xs[0]} mixed={isMixed(xs)} icon="X" onPreview={(v) => setAll(posX.key, v)} onCommit={commit} />
-									<NumberParamField param={posY} value={ys[0]} mixed={isMixed(ys)} icon="Y" onPreview={(v) => setAll(posY.key, v)} onCommit={commit} />
+									<NumberParamField param={posX} value={xs[0]} mixed={isMixed(xs)} icon="X" onPreview={(v) => setAll(posX.key, v)} onCommit={commit} onReset={() => reset(posX.key)} />
+									<NumberParamField param={posY} value={ys[0]} mixed={isMixed(ys)} icon="Y" onPreview={(v) => setAll(posY.key, v)} onCommit={commit} onReset={() => reset(posY.key)} />
 								</Split>
 							</InspectorRow>
 						);
 					})()}
-					<InspectorRow rowId="scale" label="Scale" onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}>
+					<InspectorRow rowId="scale" label="Scale" onReset={resetScale} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}>
 						<Split slider>
-							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} onChange={setScale} onCommit={commit} />
+							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} onChange={setScale} onCommit={commit} onReset={resetScale} />
 							<NumberParamField
 								param={{ ...scaleX, min: MIN_TRANSFORM_SCALE * 100, max: undefined, step: 1, displayMultiplier: 1 }}
 								value={scaleValues[0] ?? 100}
@@ -167,6 +214,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 								unit="%"
 								onPreview={setScale}
 								onCommit={commit}
+								onReset={resetScale}
 							/>
 						</Split>
 					</InspectorRow>

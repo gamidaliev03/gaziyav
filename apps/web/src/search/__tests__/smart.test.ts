@@ -51,6 +51,23 @@ describe("smart search (Kadr self-test)", () => {
 		expect(swapLayout("цщщыр")).toBe("woosh");
 		expect(translit("глитч")).toBe("glitch");
 	});
+	test("AI tools and models match purpose, bilingual aliases, layout and typos", () => {
+		const tools = [
+			{ name: "Voice-over", group: "Turn text into a voice track · озвучка диктор речь" },
+			{ name: "AI video", group: "Make a clip from text, a picture or a reference" },
+		];
+		const models = [
+			{ name: "Gemini Omni Flash", group: "Google · WaveSpeed · video reference" },
+			{ name: "Seedance Pro", group: "ByteDance · WaveSpeed · start and end frames" },
+		];
+		for (const query of ["voice track", "озвучка", "jpdexrf"]) {
+			expect(smartFilter({ items: tools, query, fields })[0]?.name).toBe("Voice-over");
+		}
+		for (const query of ["gemnii", "Google reference", "пуьштш"]) {
+			expect(smartFilter({ items: models, query, fields })[0]?.name).toBe("Gemini Omni Flash");
+		}
+		expect(smartFilter({ items: models, query: "end frames", fields })[0]?.name).toBe("Seedance Pro");
+	});
 	test("2000 items: under 45 ms per keystroke", () => {
 		const many: Item[] = [];
 		for (let i = 0; i < 2000; i++) {

@@ -32,7 +32,8 @@ export const TransitionClipboardHandler = {
 	copy(context) {
 		const transition = selectedTransition(context);
 		if (!transition) return null;
-		return { type: "transition", transition: { type: transition.type, duration: transition.duration, params: { ...transition.params } } };
+		// its settings whole: what is pasted is what was copied, whatever happens to the original's settings afterwards
+		return { type: "transition", transition: { type: transition.type, duration: transition.duration, params: structuredClone(transition.params) } };
 	},
 
 	paste({ entry, context }) {

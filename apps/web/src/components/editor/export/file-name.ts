@@ -53,3 +53,9 @@ export function sameSavedName(reported: string, asked: string): boolean {
 	const key = nameKey(asked);
 	return key.length > 0 && nameKey(reported) === key;
 }
+
+/** Native save dialogs return an ID. Chromium downloads and older shells report the suggested name. */
+export function matchesDownload(info: { name: string; saveId?: string }, filename: string, saveId?: string): boolean {
+	if (saveId !== undefined || info.saveId !== undefined) return info.saveId === saveId;
+	return sameSavedName(info.name, filename);
+}

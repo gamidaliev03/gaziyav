@@ -60,7 +60,9 @@ export async function writeAiTitles({
 	const settings = loadSettings();
 	const ds = new DeepSeek(settings.deepseekKey, settings.deepseekModel);
 	const answer = await ds.chat({
+		task: "titles",
 		system: TITLES_SYSTEM,
+		lang: "source",
 		user: `Расшифровка речи ролика:\n${speechForPrompt(speech)}`,
 		json: true,
 		temperature: 0.9,

@@ -16,9 +16,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { cancelGeneration, estimate, generate, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
-import { refreshWsCatalog } from "@/wavespeed/gen-catalog";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
+import { stopModalJobsOnClose } from "@/modal/provider";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,16 +45,17 @@ export async function GET(req: Request, ctx: Ctx) {
 	const [head, id, n] = (await ctx.params).path;
 	try {
 		switch (head) {
-			case "status":
-				return json(await status());
+			case "status": {
+				const service = new URL(req.url).searchParams.get("service");
+				return json(await status(service === "modal" || service === "wavespeed" ? service : undefined));
+			}
 			case "models": {
 				const q = new URL(req.url).searchParams;
 				const mode = q.get("mode") ?? undefined;
-				if (q.get("refresh") === "1") await refreshWsCatalog(true);
-				const list = await models(kindOf(id), mode, q.get("q") ?? undefined, q.get("service") ?? undefined);
+				const list = await models(kindOf(id), mode, q.get("q") ?? undefined, q.get("service") ?? undefined, q.get("refresh") === "1");
 				const named = q.get("model");
 				// the one resolver of generate and price_plan: the id for this mode, a sibling said, or a refusal listing the mode's ids
-				if (named && kindOf(id) === "video") return json({ ...list, resolved: resolveVideoModel(named, isVideoMode(mode) ? mode : "text") });
+				if (named && kindOf(id) === "video") return json({ ...list, resolved: resolveVideoModel(named, isVideoMode(mode) ? mode : "text", list.service) });
 				return json(list);
 			}
 			case "job":
@@ -81,6 +82,9 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "cancel":
 				cancelGeneration(String(id ?? ""));
 				return json({ ok: true });
+			case "cancel-on-close":
+				await stopModalJobsOnClose();
+				return json({ ok: true });
 			case "estimate": {
 				// a price that can't be given yet (no words typed, no key, a request refused) is an answer, not a failed
 				// request: the windows ask while the person types, and each 400 was a red line in the console (walks f1)
@@ -93,8 +97,14 @@ export async function POST(req: Request, ctx: Ctx) {
 			}
 			case "generate": {
 				// `allowed`: what the user agreed to spend on the agent's step (the Generate tab's own button sends none).
-				const { allowed, once, again, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean };
-				return json(await generate(g, allowed === undefined ? undefined : Number(allowed), { once: once === true, again: again === true }));
+				const { allowed, once, again, retry, scope, take, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; scope?: string; take?: string };
+				return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
+					once: once === true,
+					again: again === true,
+					retry: retry === true,
+					scope: typeof scope === "string" ? scope.slice(0, 200) : undefined,
+					take: typeof take === "string" && /^[a-f0-9-]{36}$/.test(take) ? take : undefined,
+				}));
 			}
 			case "reference": {
 				const u = new URL(req.url);

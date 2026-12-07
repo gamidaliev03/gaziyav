@@ -1,5 +1,5 @@
-// The visitor's own provider key: ONE place (this browser's localStorage under KEY_SLOT), never logged, never in a URL,
-// sent only in the Authorization header to KEY_HOSTS (provider.ts). «Forget» removes it from this browser.
+// Migration shim for the retired browser-key panel. Modal credentials belong only to the server-side proxy. Reading
+// or writing through the old API removes the legacy localStorage value and never retains or returns the secret.
 
 export const KEY_SLOT = "gz-web-lipsync-key";
 
@@ -13,32 +13,22 @@ function store(): KV | null {
 	}
 }
 
-export function readKey(kv: KV | null = store()): string | null {
-	try {
-		const k = kv?.getItem(KEY_SLOT)?.trim();
-		return k ? k : null;
-	} catch {
-		return null;
-	}
-}
-
-/** Saves a pasted key (trimmed; empty = forget). Returns whether one is kept now. */
-export function saveKey(key: string, kv: KV | null = store()): boolean {
-	const k = key.trim();
-	if (!k) return forgetKey(kv), false;
-	try {
-		kv?.setItem(KEY_SLOT, k);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 export function forgetKey(kv: KV | null = store()): void {
 	try {
 		kv?.removeItem(KEY_SLOT);
 	} catch {}
 }
 
-/** «…ab12» for the panel: the only part of the key ever shown. */
-export const keyHint = (k: string | null): string | null => (k ? `…${k.slice(-4)}` : null);
+/** Old keys are deleted on migration; the browser no longer has a readable credential. */
+export function readKey(kv: KV | null = store()): string | null {
+	forgetKey(kv);
+	return null;
+}
+
+/** Kept only so an older caller cannot accidentally persist a newly pasted secret. */
+export function saveKey(_key: string, kv: KV | null = store()): boolean {
+	forgetKey(kv);
+	return false;
+}
+
+export const keyHint = (_key: string | null): string | null => null;

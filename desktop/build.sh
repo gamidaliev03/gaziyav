@@ -12,6 +12,24 @@ set -euo pipefail
 HERE="${0:A:h}"
 # WEB_SRC / OUT_DIR let each developer build their own branch into their own folder.
 WEB="${WEB_SRC:-$HERE/../apps/web}"
+# One Modal backend, one source of truth: ../modal-studio (the copy that carries the tests). The two mirrors — the one
+# this shell packages and the one the editor's own dev server finds — are written from it here, and proven identical,
+# so a build can never ship a backend that differs from the one that was tested (v85 shipped two different ones).
+BACKEND_SRC="${BACKEND_SRC:-$HERE/../modal-studio}"
+[[ -d "$BACKEND_SRC/studio" ]] || { echo "no Modal backend source at $BACKEND_SRC (set BACKEND_SRC)" >&2; exit 1; }
+sync_backend() {
+	local dst="$1"
+	mkdir -p "$dst"
+	rsync -a --delete --exclude 'tests' --exclude 'research' --exclude '.data' --exclude '.venv*' \
+		--exclude '__pycache__' --exclude '*.pyc' --exclude '.pytest_cache' "$BACKEND_SRC/" "$dst/"
+}
+sync_backend "$HERE/modal-backend"
+[[ -d "$WEB/../../modal-backend" ]] && sync_backend "$WEB/../../modal-backend"
+for dst in "$HERE/modal-backend" "$WEB/../../modal-backend"; do
+	[[ -d "$dst" ]] || continue
+	diff -r -x tests -x research -x .data -x '.venv*' -x __pycache__ -x '*.pyc' -x .pytest_cache "$BACKEND_SRC" "$dst" >/dev/null \
+		|| { echo "the Modal backend copy at $dst differs from $BACKEND_SRC" >&2; exit 1; }
+done
 ARCH="${ARCH:-arm64}"
 OUT="${OUT_DIR:-$HERE/dist}"
 NAME="Gaziyav"
@@ -38,7 +56,15 @@ esac
 
 if [[ -z "${SKIP_WEB:-}" ]]; then
 	# PUBLIC_RELEASE=1: the build for GitHub (code can leave testOnly content out: process.env.NEXT_PUBLIC_PUBLIC_RELEASE)
-	(cd "$WEB" && NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_PUBLIC_RELEASE="${PUBLIC_RELEASE-1}" bun run build)
+	(cd "$WEB" && node scripts/fetch-montage-fonts.mjs && NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_PUBLIC_RELEASE="${PUBLIC_RELEASE-1}" bun run build)
+else
+	# SKIP_WEB reuses the last web build. It used to package a stale standalone silently (the editor's sources were
+	# newer than the bundle, so a release carried neither the web nor the backend fixes it was built for): refuse, and
+	# name what is newer.
+	STAMP="$WEB/.next/BUILD_ID"
+	[[ -f "$STAMP" ]] || { echo "SKIP_WEB=1 but $WEB has no web build: run without SKIP_WEB" >&2; exit 1; }
+	NEWER=$(find "$WEB/src" "$WEB/public" "$WEB/next.config.ts" "$WEB/package.json" -newer "$STAMP" -type f -print -quit 2>/dev/null || true)
+	[[ -z "$NEWER" ]] || { echo "SKIP_WEB=1 but $NEWER is newer than the last web build: run without SKIP_WEB" >&2; exit 1; }
 fi
 
 rm -rf "$APP"
@@ -74,9 +100,10 @@ swiftc -O -target $SWIFT_TARGET -o "$RES/bin/neuralfx" "$HERE/native/neuralfx.sw
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/framejudge" "$HERE/native/framejudge.swift"
 # A second display (modules/displays.js): EDR headroom, P3, the colour space, maker / model / serial, size of each display.
 swiftc -O -target $SWIFT_TARGET -o "$RES/bin/displayinfo" "$HERE/native/displayinfo.swift"
-# Gaziyav: lipsync, voice and face swap run on fal.ai — their on-device helpers (local-lipsync.py, local-tts.py) stay out.
-# local-faceswap.py stays: Retouch runs on it.
-# the money-free voice (21.11): when the paid speech cannot run, the same press speaks with local-tts.py (its model installed) or macOS `say`
+# Atomic no-replace rename on drives that do not support hard links (exFAT, some network shares).
+swiftc -O -target $SWIFT_TARGET -o "$RES/bin/move-exclusive" "$HERE/native/move-exclusive.swift"
+# Gaziyav: generative speech and lipsync run on Modal. These helpers belong to the remaining local audio and Retouch tools.
+# The offline voice helper remains for the local speech path when its model is installed.
 cp "$HERE/native/local-tts.py" "$RES/bin/"
 cp "$HERE/native/local-voices.py" "$HERE/native/local-faceswap.py" "$HERE/native/local-cleanup.py" "$HERE/native/local-separate.py" "$HERE/native/local-voicechange.py" "$RES/bin/"
 # music (11.11): the beat model's helper and its one-time converter (a part of Separate: ondevice/manifest.ts PARTS)
@@ -104,9 +131,55 @@ cp "$V/licenses/"*.txt "$RES/LICENSES/"
 if [[ -n "${ON_DEMAND:-}" ]]; then rsync -a --exclude 'chrome-headless-shell*' "$V/remotion/" "$RES/remotion/"; else ditto "$V/remotion" "$RES/remotion"; fi
 
 # ---------- The shell ----------
+# Local agent dependencies are pinned. The installed ChatGPT app supplies the
+# native Codex binary, so its duplicate optional npm binaries stay out.
+AGENT_SOURCE="$HERE/modules/agent"
+AGENT_MARKER="$AGENT_SOURCE/node_modules/.gaziyav-lock"
+AGENT_LOCK="$(shasum -a 256 "$AGENT_SOURCE/package-lock.json" | cut -d ' ' -f 1)"
+if [[ ! -f "$AGENT_MARKER" || "$(cat "$AGENT_MARKER")" != "$AGENT_LOCK" ]]; then
+	npm ci --prefix "$AGENT_SOURCE" --ignore-scripts --omit=optional --install-links --no-audit --no-fund
+	print -r -- "$AGENT_LOCK" > "$AGENT_MARKER"
+fi
 mkdir -p "$RES/app"
-cp "$HERE/main.js" "$HERE/preload.js" "$HERE/package.json" "$RES/app/"
+cp "$HERE/main.js" "$HERE/preload.js" "$HERE/leveldb-copy.js" "$HERE/package.json" "$RES/app/"
 rm -rf "$RES/app/modules" && cp -R "$HERE/modules" "$RES/app/modules"
+# Gaziyav's own Modal backend: the editor can deploy it from the user's two Modal tokens, never from a developer path.
+if [[ -d "$HERE/modal-backend" ]]; then rm -rf "$RES/modal-backend"; ditto "$HERE/modal-backend" "$RES/modal-backend"; fi
+# Stage a self-contained Modal CLI. Each release carries an architecture-matched interpreter and locked SDK;
+# passing an existing stage is useful for an offline developer build.
+MODAL_STAGE="$V/modal"
+MODAL_RUNTIME="${MODAL_PYTHON_HOME:-}"
+MODAL_PACKAGES="${MODAL_PYTHON_PACKAGES:-$MODAL_STAGE/packages}"
+case $ARCH in
+	arm64) MODAL_TRIPLE=aarch64 ;;
+	x64) MODAL_TRIPLE=x86_64 ;;
+esac
+if [[ -z "$MODAL_RUNTIME" ]]; then
+	MODAL_TARGET="cpython-3.12.15-macos-$MODAL_TRIPLE-none"
+	MODAL_RUNTIME="$MODAL_STAGE/python/$MODAL_TARGET"
+	if [[ ! -x "$MODAL_RUNTIME/bin/python3" ]]; then
+		"$V/bin/uv" python install --install-dir "$MODAL_STAGE/python" --no-bin "$MODAL_TARGET"
+	fi
+fi
+[[ -x "$MODAL_RUNTIME/bin/python3" ]] || { echo "Modal runtime is missing bin/python3" >&2; exit 1; }
+/usr/bin/lipo "$MODAL_RUNTIME/bin/python3" -verify_arch "${SWIFT_TARGET%%-*}" || { echo "Modal runtime architecture differs from $ARCH" >&2; exit 1; }
+MODAL_LOCK="$HERE/modal-requirements.txt"
+MODAL_LOCK_SUM="$(shasum -a 256 "$MODAL_LOCK" | cut -d' ' -f1)"
+if [[ -z "${MODAL_PYTHON_PACKAGES:-}" && "$(cat "$MODAL_PACKAGES/.lock" 2>/dev/null || true)" != "$MODAL_LOCK_SUM" ]]; then
+	mkdir -p "$MODAL_STAGE"
+	MODAL_TEMP="$(mktemp -d "$MODAL_STAGE/packages.XXXXXXXX")"
+	"$V/bin/uv" pip install --target "$MODAL_TEMP" --python-version 3.12 --python-platform "$MODAL_TRIPLE-apple-darwin" --only-binary :all: --requirement "$MODAL_LOCK"
+	print -r -- "$MODAL_LOCK_SUM" > "$MODAL_TEMP/.lock"
+	rm -rf "$MODAL_PACKAGES"
+	mv "$MODAL_TEMP" "$MODAL_PACKAGES"
+fi
+[[ -f "$MODAL_PACKAGES/modal/__init__.py" ]] || { echo "Modal SDK is missing from $MODAL_PACKAGES" >&2; exit 1; }
+rm -rf "$RES/modal-runtime" "$RES/modal-python-packages"
+ditto "$MODAL_RUNTIME" "$RES/modal-runtime"
+ditto "$MODAL_PACKAGES" "$RES/modal-python-packages"
+if [[ "$ARCH" == arm64 || "$(uname -m)" == x86_64 ]]; then
+	(cd "$RES/modal-backend" && PYTHONPATH="$RES/modal-python-packages" PYTHONDONTWRITEBYTECODE=1 "$RES/modal-runtime/bin/python3" -c 'import modal, requests; import app; assert app.app.name')
+fi
 # the Claude chat's skills (modules/agent-host.js: its official skills): Gaziyav's editing skill and the ported ones
 [[ -d "$HERE/skills-gaziyav" ]] && { rm -rf "$RES/app/modules/agent/skills"; cp -R "$HERE/skills-gaziyav" "$RES/app/modules/agent/skills"; }
 # app.getVersion() (logs, About, update checks) reads this file: the build's version, not the one in the repo.
@@ -116,6 +189,10 @@ rm -rf "$RES/app/modules" && cp -R "$HERE/modules" "$RES/app/modules"
 ditto "$WEB/.next/standalone" "$RES/web"
 ditto "$WEB/.next/static" "$RES/web/apps/web/.next/static"
 ditto "$WEB/public" "$RES/web/apps/web/public"
+# The editor looks for the backend at Resources/web/modal-backend before Resources/modal-backend (src/modal/manager.ts),
+# so a second copy inside the server output could differ from the packaged one. A Gaziyav.app carries exactly one
+# backend: Resources/modal-backend, written from ../modal-studio above.
+rm -rf "$RES/web/modal-backend" "$RES/web/apps/web/modal-backend"
 
 # Stickers from the content cloud (tools/make-cloud-content.py): the app keeps each set's catalog, cloud.json, licence
 # and its 64 px previews (<set>-preview); the full files come down on first use. EMBED_LIBRARY=1 keeps them inside.
@@ -318,6 +395,11 @@ PY
 # signature, so the bundle is signed once (signing it again afterwards took four minutes per build).
 # on every launch of a rebuild that had lost the marker, while the shipped 1.0.48 had it). A family build asks for the
 touch "$RES/app/no-space"
+# Python caches belong to user-data, never to a sealed bundle. Anything copied in from a
+# development runtime is removed before signing; serverEnv keeps later caches outside too.
+find "$RES" -type d -name __pycache__ -prune -exec rm -rf {} +
+find "$RES" -type f -name '*.pyc' -delete
+
 # ---------- Ad-hoc signature, inside out ----------
 # A valid signature is what makes a downloaded copy show "Apple could not verify…" (Open Anyway works)
 # instead of "is damaged". No extended attributes may sit in the bundle when it is sealed.
@@ -333,6 +415,7 @@ sign() { codesign --force --sign "$SIGN_ID" --timestamp=none "$@"; }
 # Every loose binary in Resources (tools, renderer, headless browser, native modules of the web server).
 binDirs=("$RES/remotion" "$RES/web")
 [[ -d "$RES/yt-dlp" ]] && binDirs+=("$RES/yt-dlp")
+[[ -d "$RES/modal-runtime" ]] && binDirs+=("$RES/modal-runtime")
 {
 	find "$RES/bin" -type f -perm +111
 	find "${binDirs[@]}" -type f \( -name "*.node" -o -name "*.dylib" -o -perm +111 \) -print0 | xargs -0 file | grep "Mach-O" | cut -d: -f1

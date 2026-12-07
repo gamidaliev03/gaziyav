@@ -1,4 +1,5 @@
 import { Command, type CommandResult } from "@/commands/base-command";
+import { parseEffectParamPath } from "@/animation/effect-param-channel";
 import { EditorCore } from "@/core";
 import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
 import type { SceneTracks, VisualElement } from "@/timeline";
@@ -12,7 +13,9 @@ function removeEffectFromElement({
 }): VisualElement {
 	const currentEffects = element.effects ?? [];
 	const filtered = currentEffects.filter((effect) => effect.id !== effectId);
-	return { ...element, effects: filtered };
+	if (filtered.length === currentEffects.length) return element;
+	const animations = Object.fromEntries(Object.entries(element.animations ?? {}).filter(([propertyPath]) => parseEffectParamPath({ propertyPath })?.effectId !== effectId));
+	return { ...element, effects: filtered, animations: Object.keys(animations).length ? animations : undefined };
 }
 
 export class RemoveClipEffectCommand extends Command {
@@ -45,12 +48,10 @@ export class RemoveClipEffectCommand extends Command {
 			trackId: this.trackId,
 			elementId: this.elementId,
 			elementPredicate: isVisualElement,
-		update: (element) => {
-			return removeEffectFromElement({
+			update: (element) => removeEffectFromElement({
 				element: element as VisualElement,
 				effectId: this.effectId,
-			});
-			},
+			}),
 		});
 
 		editor.timeline.updateTracks(updatedTracks);

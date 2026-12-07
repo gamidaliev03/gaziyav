@@ -141,7 +141,7 @@ const SHOWN_TOOLS: Array<[string, string]> = [
 	["edit", "Cut, trim, move, captions, music, titles, transitions, effects, keyframes — many steps in one call"],
 	["motion_layer", "Remotion motion graphics and infographics, written by Claude"],
 	["generate", "AI pictures, video, voice, lipsync and dubbing within your budget"],
-	["price_plan", "The exact price of a plan, balances and the budget"],
+	["price_plan", "Local Modal estimates, measured spend and the budget"],
 	["look", "See preview frames and the timeline"],
 	["export", "Render a file for a platform"],
 	["post", "Publish to YouTube Shorts, Instagram Reels and TikTok after your OK"],
@@ -157,8 +157,7 @@ function manifest() {
 		description: "Edit videos in Gaziyav on your Mac: Claude builds a real, editable project — cuts, captions, music, titles, motion graphics, AI — and posts it after your OK.",
 		long_description:
 			"Ask Claude to make a video and it edits in Gaziyav, the video editor on this Mac: it creates the project, imports your clips, cuts on the right words and beats, adds captions, music, titles and motion graphics, prices any AI step against your budget, checks the result frame by frame, exports it and posts it to your accounts when you say yes. Everything stays an ordinary Gaziyav project you can open and change. Gaziyav starts by itself when it is closed; the connector always runs the installed Gaziyav's own server, so it updates with the app.",
-		author: { name: "Gaziyav", url: "https://fal.ai" },
-		homepage: "https://fal.ai",
+		author: { name: "Gaziyav" },
 		icon: "icon.png",
 		server: {
 			type: "node",

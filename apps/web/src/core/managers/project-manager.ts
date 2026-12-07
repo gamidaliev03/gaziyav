@@ -8,6 +8,7 @@ import type {
 	TTimelineViewState,
 } from "@/project/types";
 import type { ExportOptions, ExportResult, ExportState } from "@/export";
+import { sliceActiveSceneToRange } from "@/in-out/slice";
 import { storageService } from "@/services/storage/service";
 import { toast } from "sonner";
 import { t } from "@/i18n";
@@ -68,8 +69,11 @@ export class ProjectManager {
 	private savedProjects: TProjectMetadata[] = [];
 	private isLoading = true;
 	private isInitialized = false;
+	private projectListFailed = false;
 	private invalidProjectIds = new Set<string>();
 	private storageMigrationPromise: Promise<void> | null = null;
+	private projectLoads = Promise.resolve();
+	private loadRevision = 0;
 	private listeners = new Set<() => void>();
 	private migrationState: MigrationState = {
 		isMigrating: false,
@@ -90,26 +94,24 @@ export class ProjectManager {
 	constructor(private editor: EditorCore) {}
 
 	private async ensureStorageMigrations(): Promise<void> {
-		if (this.storageMigrationPromise) {
-			await this.storageMigrationPromise;
-			return;
+		const current = (this.storageMigrationPromise ??= runStorageMigrations({
+			migrations,
+			onProgress: (progress: MigrationProgress) => {
+				this.migrationState = progress;
+				this.notify();
+			},
+		}).then(() => undefined));
+		try {
+			await current;
+		} catch (error) {
+			if (this.storageMigrationPromise === current) this.storageMigrationPromise = null;
+			throw error;
 		}
-
-		this.storageMigrationPromise = (async () => {
-			await runStorageMigrations({
-				migrations,
-				onProgress: (progress: MigrationProgress) => {
-					this.migrationState = progress;
-					this.notify();
-				},
-			});
-		})();
-
-		await this.storageMigrationPromise;
 	}
 
 	/** `canvasSize`: a format the user picked on the start page (kept when the first clip arrives). */
 	async createNewProject({ name, canvasSize }: { name: string; canvasSize?: { width: number; height: number } }): Promise<string> {
+		this.loadRevision++;
 		const mainScene = buildDefaultScene({ name: "Main scene", isMain: true });
 		const newProject: TProject = {
 			metadata: {
@@ -161,22 +163,29 @@ export class ProjectManager {
 		}
 	}
 
-	async loadProject({ id }: { id: string }): Promise<void> {
+	loadProject({ id, signal }: { id: string; signal?: AbortSignal }): Promise<void> {
+		const revision = ++this.loadRevision;
+		const current = () => this.loadRevision === revision && !signal?.aborted;
+		// Scene/media initialization and the autosave pause are shared with the editor.
+		const loading = this.projectLoads.then(() => this.openProject(id, current));
+		this.projectLoads = loading.catch(() => {});
+		return loading;
+	}
+
+	private async openProject(id: string, current: () => boolean): Promise<void> {
+		if (!current()) return;
 		if (!this.isInitialized) {
 			this.isLoading = true;
 			this.notify();
 		}
 
-		// Undo/redo belong to the project they were made in (cleared before anything else can fail).
-		this.editor.command.clear();
 		this.editor.save.pause();
-		await this.ensureStorageMigrations();
-		this.editor.media.clearAllAssets();
-		this.editor.scenes.clearScenes();
-
 		try {
+			await this.ensureStorageMigrations();
+			if (!current()) return;
 			// a project file that can't be read opens its newest whole backup instead, with one line that says so
 			const result = await storageService.loadProjectOrBackup({ id });
+			if (!current()) return;
 			if (!result) {
 				throw new Error(`Project with id ${id} not found`);
 			}
@@ -189,9 +198,14 @@ export class ProjectManager {
 			// an older project's several timelines become one + compound clips in Media, once (project/join-on-open.ts)
 			const { joinTimelinesOnOpen } = await import("@/project/join-on-open");
 			const project = withValidFps(await joinTimelinesOnOpen(id, result.project));
-
+			if (!current()) return;
+			const recovery = await this.findNewerRecoveryJournal({ project });
+			if (!current()) return;
+			this.editor.command.clear();
+			this.editor.media.clearAllAssets();
+			this.editor.scenes.clearScenes();
 			this.active = project;
-			this.recoveryEntry = await this.findNewerRecoveryJournal({ project });
+			this.recoveryEntry = recovery;
 			this.notify();
 			this.backupInBackground({ project, reason: "open" });
 
@@ -204,8 +218,11 @@ export class ProjectManager {
 			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), project.settings);
 
 			await this.editor.media.loadProjectMedia({ projectId: id, opening: true });
-			// Clips whose file is lost say so at once (they played as black without a word).
-			void import("@/relink/offline").then(({ reportOfflineOnOpen }) => reportOfflineOnOpen(this.editor)).catch(() => {});
+			if (!current()) return;
+			// Missing media warnings belong only to the project that is still open.
+			void import("@/relink/offline").then(({ reportOfflineOnOpen }) => {
+				if (current()) reportOfflineOnOpen(this.editor);
+			}).catch(() => {});
 
 			await loadFonts({
 				families: [
@@ -217,10 +234,10 @@ export class ProjectManager {
 				],
 			});
 
-			if (!project.metadata.thumbnail) {
+			if (current() && !project.metadata.thumbnail) {
 				try {
 					const didUpdateThumbnail = await this.updateThumbnailFromTimeline();
-					if (didUpdateThumbnail) {
+					if (didUpdateThumbnail && current()) {
 						await this.saveCurrentProject();
 					}
 				} catch (error) {
@@ -228,6 +245,7 @@ export class ProjectManager {
 				}
 			}
 		} catch (error) {
+			if (!current()) return;
 			console.error("Failed to load project:", error);
 			throw error;
 		} finally {
@@ -477,7 +495,7 @@ export class ProjectManager {
 
 	/** The project's saved versions, newest first (the home page's «Restore previous version»). */
 	async listVersions({ id }: { id: string }): Promise<ProjectBackup[]> {
-		return projectBackups.list({ projectId: id }).catch(() => []);
+		return projectBackups.list({ projectId: id });
 	}
 
 	/** Makes a saved version the project again; what it was a moment ago becomes a version of its own first. */
@@ -542,66 +560,69 @@ export class ProjectManager {
 	}
 
 	async export({ options }: { options: ExportOptions }): Promise<ExportResult> {
+		const project = this.active;
+		const scene = this.editor.scenes.getActiveSceneOrNull();
+		if (!project || !scene) return { success: false, error: "No active project" };
+		const snapshot = { settings: project.settings, scenes: this.editor.scenes.getScenes() };
+
 		this.exportCancelRequested = false;
 		this.exportState = { isExporting: true, progress: 0, result: null };
 		this.notify();
 
-		// Remotion AI layers (motion templates): each is rendered first into a transparent clip (unchanged ones come from
-		// the cache) and placed in the stack like any clip, so the film streams to disk in one encode (engine plan E4).
-		const { prepareLayerClips } = await import("@/montage/export");
-		const { sliceActiveSceneToRange } = await import("@/in-out/slice");
-		const exportBase = options.range ? sliceActiveSceneToRange({ editor: this.editor, range: options.range }) : this.editor.scenes.getActiveScene().tracks;
-		// A clip whose file is lost would come out black or silent with no word: the export refuses and names it.
-		const { damagedOriginalsIn, fromCopyNotice, offlineClips, offlineExportError } = await import("@/relink/offline");
-		const wanted = options.elements ? new Set(options.elements.ids) : null;
-		const offline = offlineClips({ tracks: exportBase, assets: this.editor.media.getAssets(), rendered: true }).filter((clip) => !wanted || wanted.has(clip.elementId));
-		if (offline.length) {
-			this.exportState = { isExporting: false, progress: 0, result: { success: false, error: offlineExportError(offline) } };
+		const finish = (result: ExportResult) => {
+			this.exportState = { isExporting: false, progress: this.exportState.progress, result };
 			this.notify();
-			return this.exportState.result as ExportResult;
-		}
-		// an original behind an editing copy that is damaged: the copy is rendered, and the export says so (polish, 11.11)
-		const fromCopy = damagedOriginalsIn(exportBase);
-		if (fromCopy.length) toast.warning(fromCopyNotice(fromCopy), { id: "export-from-copy", duration: 12_000 });
-		// AI layers being rendered take the first 30 % of the bar; cached ones none.
-		const LAYER_SHARE = 0.3;
-		const layers = await prepareLayerClips({
-			base: exportBase,
-			options,
-			isCancelled: () => this.exportCancelRequested,
-			onProgress: (p) => {
-				this.exportState = { ...this.exportState, progress: p * LAYER_SHARE };
-				this.notify();
-			},
-		});
-		if (!layers.ok) {
-			this.exportState = { isExporting: false, progress: 0, result: layers.cancelled ? { success: false, cancelled: true } : { success: false, error: layers.error } };
-			this.notify();
-			return this.exportState.result as ExportResult;
-		}
-		const head = layers.rendered ? LAYER_SHARE : 0;
-		let result: ExportResult;
+			return result;
+		};
+		// A render keeps its own edit. A different project has different media even when clip ids match.
+		const cancelled = () => this.exportCancelRequested || this.active?.metadata.id !== project.metadata.id;
+		const stopped: ExportResult = { success: false, cancelled: true };
+
 		try {
-			result = await this.editor.renderer.exportProject({
+			const base = options.range ? sliceActiveSceneToRange({ editor: this.editor, range: options.range }) : scene.tracks;
+			const { damagedOriginalsIn, fromCopyNotice, offlineClips, offlineExportError } = await import("@/relink/offline");
+			if (cancelled()) return finish(stopped);
+			const wanted = options.elements ? new Set(options.elements.ids) : null;
+			const offline = offlineClips({ tracks: base, assets: this.editor.media.getAssets(), rendered: true }).filter((clip) => !wanted || wanted.has(clip.elementId));
+			if (offline.length) return finish({ success: false, error: offlineExportError(offline) });
+			// An editing copy still works if the original is damaged, so let the user know which source is rendered.
+			const fromCopy = damagedOriginalsIn(base);
+			if (fromCopy.length) toast.warning(fromCopyNotice(fromCopy), { id: "export-from-copy", duration: 12_000 });
+
+			const { prepareLayerClips } = await import("@/montage/export");
+			if (cancelled()) return finish(stopped);
+			const layerShare = 0.3;
+			const layers = await prepareLayerClips({
+				base,
 				options,
-				onProgress: ({ progress, etaSeconds }) => {
-					this.exportState = { ...this.exportState, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
+				snapshot,
+				isCancelled: cancelled,
+				onProgress: (progress) => {
+					this.exportState = { ...this.exportState, progress: progress * layerShare };
 					this.notify();
 				},
-				onCancel: () => this.exportCancelRequested,
 			});
-		} finally {
-			layers.release();
+			if (!layers.ok) return finish(layers.cancelled || cancelled() ? stopped : { success: false, error: layers.error });
+			const head = layers.rendered ? layerShare : 0;
+			try {
+				if (cancelled()) return finish(stopped);
+				const result = await this.editor.renderer.exportProject({
+					options,
+					base,
+					snapshot,
+					onProgress: ({ progress, etaSeconds }) => {
+						this.exportState = { ...this.exportState, progress: head + progress * (1 - head), ...(etaSeconds !== undefined ? { etaSeconds } : {}) };
+						this.notify();
+					},
+					onCancel: cancelled,
+				});
+				return finish(result);
+			} finally {
+				layers.release();
+			}
+		} catch (error) {
+			return finish(cancelled() ? stopped : { success: false, error: error instanceof Error ? error.message : "Export failed" });
 		}
-
-		this.exportState = {
-			isExporting: false,
-			progress: this.exportState.progress,
-			result,
-		};
-		this.notify();
-
-		return result;
 	}
 
 	cancelExport(): void {
@@ -622,6 +643,7 @@ export class ProjectManager {
 			this.isLoading = true;
 			this.notify();
 		}
+		this.projectListFailed = false;
 
 		try {
 			await this.ensureStorageMigrations();
@@ -641,6 +663,7 @@ export class ProjectManager {
 				// Cards without a real picture get one in the background (no need to open each project).
 				void this.repairThumbnails();
 			} catch (error) {
+				this.projectListFailed = true;
 				console.error("Failed to load projects:", error);
 			} finally {
 				this.isLoading = false;
@@ -648,6 +671,7 @@ export class ProjectManager {
 				this.notify();
 			}
 		} catch (error) {
+			this.projectListFailed = true;
 			console.error("Failed to run migrations:", error);
 			this.isLoading = false;
 			this.isInitialized = true;
@@ -655,52 +679,41 @@ export class ProjectManager {
 		}
 	}
 
-	async deleteProjects({ ids }: { ids: string[] }): Promise<void> {
+	async deleteProjects({ ids }: { ids: string[] }): Promise<string[]> {
 		const uniqueIds = Array.from(new Set(ids));
-		if (uniqueIds.length === 0) return;
-
-		try {
-			await Promise.all(
-				uniqueIds.map((id) =>
-					Promise.all([
-						storageService.deleteProjectMedia({ projectId: id }),
-						storageService.deleteProject({ id }),
-					]),
-				),
-			);
-
-			const idSet = new Set(uniqueIds);
-			this.savedProjects = this.savedProjects.filter(
-				(project) => !idSet.has(project.id),
-			);
-
-			const shouldClearActive =
-				this.active && idSet.has(this.active.metadata.id);
-
-			if (shouldClearActive) {
-				this.active = null;
-				this.editor.command.clear();
-				this.editor.media.clearAllAssets();
-				this.editor.scenes.clearScenes();
-			}
-
-			this.notify();
-		} catch (error) {
-			console.error("Failed to delete projects:", error);
+		const results = await Promise.allSettled(uniqueIds.map((id) => storageService.deleteProject({ id })));
+		const deleted = uniqueIds.filter((_, index) => results[index].status === "fulfilled");
+		const failures = results.filter((result) => result.status === "rejected");
+		if (failures.length > 0) {
+			console.error("Failed to delete projects:", failures);
+			toast.error(t("Couldn't delete all selected projects."));
 		}
+		if (!deleted.length) return deleted;
+		const removed = new Set(deleted);
+		this.savedProjects = this.savedProjects.filter((project) => !removed.has(project.id));
+		if (this.active && removed.has(this.active.metadata.id)) this.closeProject();
+		else this.notify();
+		const media = await Promise.allSettled(deleted.map((projectId) => storageService.deleteProjectMedia({ projectId })));
+		if (media.some((result) => result.status === "rejected")) toast.error(t("Some files from deleted projects couldn't be removed."));
+		return deleted;
 	}
 
 	/** Move to Trash (CapCut): the project leaves the list but can be restored for 30 days. */
-	async trashProjects({ ids }: { ids: string[] }): Promise<void> {
-		const open = !!this.active && ids.includes(this.active.metadata.id);
+	async trashProjects({ ids }: { ids: string[] }): Promise<string[]> {
+		const open = this.active?.metadata.id;
 		// The open project's last edits are saved first: Restore brings back exactly what was on screen.
-		if (open) await this.editor.save.flush().catch(() => false);
-		await this.setTrashed({ ids, trashedAt: new Date() });
-		if (open) this.closeProject();
+		let targets = ids;
+		if (open && ids.includes(open) && !(await this.editor.save.flush().catch(() => false))) {
+			toast.error(t("Couldn't move to Trash"), { description: t("Save the project's changes and try again.") });
+			targets = ids.filter((id) => id !== open);
+		}
+		const moved = await this.setTrashed({ ids: targets, trashedAt: new Date() });
+		if (open && this.active?.metadata.id === open && moved.includes(open)) this.closeProject();
+		return moved;
 	}
 
-	async restoreProjects({ ids }: { ids: string[] }): Promise<void> {
-		await this.setTrashed({ ids, trashedAt: undefined });
+	async restoreProjects({ ids }: { ids: string[] }): Promise<string[]> {
+		return this.setTrashed({ ids, trashedAt: undefined });
 	}
 
 	/** Projects in Trash, the most recently moved first. */
@@ -710,7 +723,7 @@ export class ProjectManager {
 			.sort((a, b) => trashTime(b) - trashTime(a));
 	}
 
-	private async setTrashed({ ids, trashedAt }: { ids: string[]; trashedAt: Date | undefined }): Promise<void> {
+	private async setTrashed({ ids, trashedAt }: { ids: string[]; trashedAt: Date | undefined }): Promise<string[]> {
 		const uniqueIds = Array.from(new Set(ids));
 		const results = await Promise.allSettled(
 			uniqueIds.map(async (id) => {
@@ -732,9 +745,11 @@ export class ProjectManager {
 				description: "Refresh the project list and try again.",
 			});
 		}
+		return uniqueIds.filter((_, index) => results[index].status === "fulfilled");
 	}
 
 	closeProject(): void {
+		this.loadRevision++;
 		this.active = null;
 		this.editor.command.clear();
 		this.notify();
@@ -1115,6 +1130,10 @@ export class ProjectManager {
 
 	getIsInitialized(): boolean {
 		return this.isInitialized;
+	}
+
+	getProjectListFailed(): boolean {
+		return this.projectListFailed;
 	}
 
 	getMigrationState(): MigrationState {

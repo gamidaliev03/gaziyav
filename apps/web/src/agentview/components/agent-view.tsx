@@ -156,7 +156,7 @@ export function useClaudeActivity(): { kind: string; spoken: string; toggle: () 
 						: kind === "done"
 							? say("done · {n} {n|step|steps}", { n: steps })
 							: "";
-	return { kind, spoken: ["Claude", phrase].filter(Boolean).join(" · "), toggle: () => showCard(!open) };
+	return { kind, spoken: [say("Editing assistant"), phrase].filter(Boolean).join(" · "), toggle: () => showCard(!open) };
 }
 
 /** Claude's card, ⌘. and its actions; its state shows in the header's one activity icon (useClaudeActivity). */
@@ -223,8 +223,8 @@ export function AgentPill() {
 	const more = kind === "working" ? live.length - 1 : 0;
 	const price = kind === "working" && estimate ? `≈ ${money(estimate)}` : "";
 	const percent = kind === "working" && progress !== null ? `${Math.round(progress * 100)} %` : "";
-	const title = kind === "done" || kind === "error" ? say("What Claude did in this project") : say("Claude is working in this project. Click to see its steps");
-	const spoken = ["Claude", phrase, price, more > 0 ? say("and {n} more", { n: more }) : "", percent].filter(Boolean).join(" · ");
+	const title = kind === "done" || kind === "error" ? say("Assistant edits in this project") : say("The assistant is working. Click to see its steps");
+	const spoken = [say("Editing assistant"), phrase, price, more > 0 ? say("and {n} more", { n: more }) : "", percent].filter(Boolean).join(" · ");
 	return (
 		<>
 			<style>{STYLE}</style>
@@ -250,7 +250,7 @@ export function AgentPill() {
 						)}
 						{kind === "done" && seenAt < (session?.lastAt ?? 0) && <span className="bg-primary absolute -top-0.5 -right-0.5 size-1.5 rounded-full" data-agent-dot />}
 					</span>
-					<span className="text-foreground font-semibold">Claude</span>
+					<span className="text-foreground font-semibold">{say("Editing assistant")}</span>
 					{kind === "error" && <span className="bg-destructive size-1.5 shrink-0 rounded-full" data-agent-error-dot />}
 					{phrase && (
 						<span className="text-muted-foreground max-w-[220px] truncate max-[1279px]:hidden" data-agent-phrase>
@@ -333,7 +333,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 	// «Undo all» goes by the history line from Claude's first step: only while none of the person's own edits stand above it
 	const firstUndo = rows.find((r) => r.kind === "step" && canUndo(r, line, epoch));
 	const anyUndo = !!firstUndo && undoKind(firstUndo, line, epoch) !== "yours";
-	const undoAllTitle = firstUndo && !anyUndo ? say("You edited in between: take back Claude's steps one by one") : say("Take back everything Claude did here. ⌘⇧Z brings it back");
+	const undoAllTitle = firstUndo && !anyUndo ? say("Take back each assistant edit separately to keep your changes") : say("Undo all assistant edits. ⌘⇧Z restores them");
 	const lastOld = rows.reduce((at, r, i) => (r.kind === "step" && r.epoch !== epoch && (r.had ?? 0) > 0 ? i : at), -1);
 
 	// the list follows its newest row unless the person scrolled up
@@ -355,7 +355,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 	const over = budget && budget.capped && budget.budget > 0 ? budget.spent / budget.budget : 0;
 	const sum = [steps ? say("{n} {n|step|steps}", { n: steps }) : rows.length ? say("only looked so far") : "", steps && to > from ? duration(to - from, say) : ""].filter(Boolean).join(" · ");
 	const moneyNow = budget && budget.spent > 0 ? (budget.capped ? say("{spent} of {budget}", { spent: money(budget.spent), budget: money(budget.budget) }) : money(budget.spent)) : spent > 0 ? money(spent) : "";
-	const waitingFor = held.length ? say("Claude is waiting to go on: {what}", { what: say(wordsFor(held[held.length - 1].tool, held[held.length - 1].args).now) }) : "";
+	const waitingFor = held.length ? say("Assistant action waiting: {what}", { what: say(wordsFor(held[held.length - 1].tool, held[held.length - 1].args).now) }) : "";
 	const canAssemble = Object.hasOwn(ACTIONS, "open-assemble");
 
 	return (
@@ -365,7 +365,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 			data-agent-card={kind}
 			data-agent-ui
 			data-no-translate
-			aria-label="Claude"
+			aria-label={say("Editing assistant")}
 			onKeyDown={(e) => {
 				if (e.key === "Escape") {
 					e.stopPropagation();
@@ -375,7 +375,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 		>
 			<div className="flex items-center gap-1.5">
 				<HugeiconsIcon icon={AiMagicIcon} className="text-primary size-3.5 shrink-0" />
-				<span className="text-[13px] font-semibold">Claude</span>
+				<span className="text-[13px] font-semibold">{say("Editing assistant")}</span>
 				<span className="text-muted-foreground ml-auto text-[11.5px]" data-agent-card-state>
 					{state}
 				</span>
@@ -396,9 +396,9 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 			)}
 			{rows.length === 0 ? (
 				<div className="mt-3 flex flex-col items-start gap-2.5" data-agent-empty>
-					<p className="text-muted-foreground text-[12.5px] leading-snug">{say("Claude has not worked in this project yet. Ask it in Claude: its steps show here.")}</p>
-					<Button variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => openSettings("claude")}>
-						{say("Connect Claude…")}
+					<p className="text-muted-foreground text-[12.5px] leading-snug">{say("Edits from the right sidebar will appear here.")}</p>
+					<Button variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => openSettings("general")}>
+						{say("Assistant settings…")}
 					</Button>
 				</div>
 			) : (
@@ -431,7 +431,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 			)}
 			{kind === "paused" && (
 				<p className="text-foreground mt-2.5 text-[12px] leading-snug" data-agent-paused>
-					{pausedBy === "stop" ? say("Stopped. Claude is waiting.") : say("Paused. Claude's changes wait for you.")}
+					{pausedBy === "stop" ? say("Stopped. The assistant is waiting.") : say("Assistant edits are paused.")}
 					{waitingFor && (
 						<span className="text-muted-foreground block text-[11.5px]" data-agent-held>
 							{waitingFor}
@@ -445,7 +445,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 					<div className="flex items-center gap-2" data-agent-foot>
 						{kind === "paused" ? (
 							<>
-								<Button size="sm" className="h-7 gap-1.5 px-2.5 text-[12px]" onClick={() => void resumeClaude()} title={say("Let Claude's changes through again")} data-agent-resume>
+								<Button size="sm" className="h-7 gap-1.5 px-2.5 text-[12px]" onClick={() => void resumeClaude()} title={say("Resume assistant edits")} data-agent-resume>
 									<HugeiconsIcon icon={PlayIcon} className="size-3.5" />
 									{say("Continue")}
 								</Button>
@@ -455,7 +455,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 							</>
 						) : kind === "working" || kind === "thinking" ? (
 							<>
-								<Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-[12px]" onClick={() => void pauseClaude()} title={say("Claude's changes wait until you continue. It can still look")} data-agent-pause>
+								<Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-[12px]" onClick={() => void pauseClaude()} title={say("Pause assistant edits. The assistant can still inspect the project")} data-agent-pause>
 									<HugeiconsIcon icon={PauseIcon} className="size-3.5" />
 									{say("Pause")}
 								</Button>
@@ -542,7 +542,7 @@ function RowView({
 		);
 	// the person's own edits stand above this step: the history line would take them too, so the card does not
 	const blocked = changing || undo === "yours";
-	const undoTitle = changing ? say("Stop Claude first") : undo === "yours" ? say("You edited after this step: it can't be taken back alone") : after > 0 ? say("Undo this step and {n} built on it", { n: after }) : say("Undo this step");
+	const undoTitle = changing ? say("Stop the assistant first") : undo === "yours" ? say("You edited after this step: it can't be taken back alone") : after > 0 ? say("Undo this step and {n} built on it", { n: after }) : say("Undo this step");
 	return (
 		<>
 			<li

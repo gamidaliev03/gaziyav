@@ -171,12 +171,16 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 				setTime(next);
 				if (next <= 0) {
 					reverse.current = null;
+					setPlaying(false);
 					return;
 				}
 				state.frame = requestAnimationFrame(tick);
 			};
 			state.frame = requestAnimationFrame(tick);
+			// Reverse uses a paused HTML media element plus requestAnimationFrame: onPlay never fires, but the source is
+			// nevertheless playing. Program's Play/Pause and tile skimming both read this same state.
 			reverse.current = state;
+			setPlaying(true);
 		},
 		[stopReverse],
 	);
@@ -308,7 +312,7 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 							}
 						}}
 						onPlay={() => setPlaying(true)}
-						onPause={() => setPlaying(false)}
+						onPause={() => setPlaying(reverse.current !== null)}
 						onTimeUpdate={(e) => !playing && setTime(e.currentTarget.currentTime)}
 						onSeeked={(e) => setTime(e.currentTarget.currentTime)}
 					/>
@@ -329,7 +333,7 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 								}
 							}}
 							onPlay={() => setPlaying(true)}
-							onPause={() => setPlaying(false)}
+							onPause={() => setPlaying(reverse.current !== null)}
 							onSeeked={(e) => setTime(e.currentTarget.currentTime)}
 						/>
 					</div>

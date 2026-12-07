@@ -145,9 +145,21 @@ function fromTest(t) {
 	);
 }
 
+/**
+ * Two displays of the same make that answer without a serial number (many TV sets) would get one key: their windows and
+ * their settings would fight for the same place. The duplicates get the display's own id in their key — a display that
+ * answers with a serial keeps its key, so its settings and its window survive a restart.
+ */
+function uniqueKeys(list) {
+	const count = new Map();
+	for (const d of list) count.set(d.key, (count.get(d.key) ?? 0) + 1);
+	for (const d of list) if ((count.get(d.key) ?? 0) > 1) d.key = `${d.key}#${d.id}`;
+	return list;
+}
+
 function currentList() {
-	if (injected) return injected.map(fromTest);
-	return screen.getAllDisplays().map((d) => factsOf(d, nativeById.get(Number(d.id))));
+	if (injected) return uniqueKeys(injected.map(fromTest));
+	return uniqueKeys(screen.getAllDisplays().map((d) => factsOf(d, nativeById.get(Number(d.id)))));
 }
 
 const area = (r) => Math.max(0, r.width) * Math.max(0, r.height);
@@ -397,24 +409,27 @@ async function refresh(reason) {
 	}
 	const before = state;
 	state = compute(reason);
-	// a display that comes again: its «not now» is over; the main window goes back where it was on it
-	for (const key of state.added) {
-		paused.delete(key);
-		const back = prefs.displays[key]?.mainBounds;
+	// the displays that went are known before the window is put back somewhere: the state is computed again below
+	const goneKeys = [...state.removed];
+	// a display that comes again: its «not now» is over
+	for (const key of state.added) paused.delete(key);
+	// the main window goes back where it was on a display that is here (it came again — or it was already there when
+	// the app started): the first refresh knows of no «added» display, and the window must still find its place
+	for (const d of state.displays) {
+		const back = prefs.displays[d.key]?.mainBounds;
 		const w = opts.getMain?.();
-		if (back && w && !w.isDestroyed()) {
-			try {
-				setBoundsOf(w, back);
-				log(`main window back on ${key}`);
-			} catch {}
-			delete prefs.displays[key].mainBounds;
-			savePrefs();
-			state = compute(reason);
-		}
+		if (!back || !w || w.isDestroyed()) continue;
+		try {
+			setBoundsOf(w, back);
+			log(`main window back on ${d.key}`);
+		} catch {}
+		delete prefs.displays[d.key].mainBounds;
+		savePrefs();
+		state = compute(reason);
 	}
 	const at = mainBeforeRemoval ?? mainAt;
 	mainBeforeRemoval = null;
-	for (const key of state.removed) {
+	for (const key of goneKeys) {
 		if (at?.key !== key) continue;
 		prefs.displays[key] = { ...(prefs.displays[key] ?? {}), mainBounds: at.bounds };
 		savePrefs();

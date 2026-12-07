@@ -1,48 +1,77 @@
-/** What Media can tell about a picked file without reading it. */
-interface FileLike {
-	name: string;
-	size: number;
-}
-
-interface AssetLike {
+interface AssetFile {
 	id: string;
-	/** The name the file was picked with (the stored copy is named after the asset id). */
+	/** The stored file may be named after the asset id. */
 	name: string;
-	file: { size: number };
+	file: File;
 	ephemeral?: boolean;
 }
 
-/**
- * Splits picked files into new ones and ones already in Media (same name and size): picking a file twice used to
- * add it twice, two identical tiles nobody could tell apart. A known file maps to the asset already there.
- */
-export function splitKnownFiles<F extends FileLike>({
+const contentKey = (name: string, size: number) => `${name}\u0000${size}`;
+const compareBlockSize = 1024 * 1024;
+
+async function sameContents(left: File, right: File): Promise<boolean> {
+	if (left === right) return true;
+	if (left.size !== right.size) return false;
+	try {
+		for (let offset = 0; offset < left.size; offset += compareBlockSize) {
+			const [a, b] = await Promise.all([
+				left.slice(offset, offset + compareBlockSize).arrayBuffer(),
+				right.slice(offset, offset + compareBlockSize).arrayBuffer(),
+			]);
+			if (a.byteLength !== b.byteLength) return false;
+			const words = Math.floor(a.byteLength / Uint32Array.BYTES_PER_ELEMENT);
+			const wordsA = new Uint32Array(a, 0, words);
+			const wordsB = new Uint32Array(b, 0, words);
+			if (wordsA.some((word, index) => word !== wordsB[index])) return false;
+			const tailOffset = words * Uint32Array.BYTES_PER_ELEMENT;
+			const tailA = new Uint8Array(a, tailOffset);
+			const tailB = new Uint8Array(b, tailOffset);
+			if (tailA.some((byte, index) => byte !== tailB[index])) return false;
+		}
+		return true;
+	} catch {
+		// An offline or modified source does not prove these are the same file.
+		return false;
+	}
+}
+
+/** Index by name and size, then verify the bytes before reusing an existing tile or skipping a duplicate pick. */
+export async function splitKnownFiles({
 	files,
 	assets,
-	originalSizeOf,
+	originalOf,
 }: {
-	files: readonly F[];
-	assets: readonly AssetLike[];
-	/** The size of the user's own file behind an asset's editing copy (4K HEVC): picked again, it is that asset. */
-	originalSizeOf?: (assetId: string) => number | undefined;
-}): { fresh: F[]; known: { file: F; assetId: string }[] } {
-	const byKey = new Map<string, string>();
+	files: readonly File[];
+	assets: readonly AssetFile[];
+	originalOf?: (assetId: string) => File | undefined;
+}): Promise<{ fresh: File[]; known: { file: File; assetId: string }[] }> {
+	const candidates = new Map<string, Array<{ file: File; assetId?: string }>>();
+	const index = (name: string, file: File, assetId?: string) => {
+		const key = contentKey(name, file.size);
+		const entries = candidates.get(key) ?? [];
+		entries.push({ file, assetId });
+		candidates.set(key, entries);
+	};
 	for (const asset of assets) {
 		if (asset.ephemeral) continue;
-		byKey.set(`${asset.name}\u0000${asset.file.size}`, asset.id);
-		const originalSize = originalSizeOf?.(asset.id);
-		if (originalSize != null) byKey.set(`${asset.name}\u0000${originalSize}`, asset.id);
+		index(asset.name, asset.file, asset.id);
+		const original = originalOf?.(asset.id);
+		if (original && original !== asset.file) index(asset.name, original, asset.id);
 	}
-	const fresh: F[] = [];
-	const known: { file: F; assetId: string }[] = [];
-	const seen = new Set<string>();
+
+	const fresh: File[] = [];
+	const known: { file: File; assetId: string }[] = [];
 	for (const file of files) {
-		const key = `${file.name}\u0000${file.size}`;
-		const assetId = byKey.get(key);
-		if (assetId) known.push({ file, assetId });
-		// The same file picked twice in one go is added once.
-		else if (!seen.has(key)) fresh.push(file);
-		seen.add(key);
+		let duplicate = false;
+		for (const candidate of candidates.get(contentKey(file.name, file.size)) ?? []) {
+			if (!(await sameContents(file, candidate.file))) continue;
+			if (candidate.assetId) known.push({ file, assetId: candidate.assetId });
+			duplicate = true;
+			break;
+		}
+		if (duplicate) continue;
+		fresh.push(file);
+		index(file.name, file);
 	}
 	return { fresh, known };
 }

@@ -3,8 +3,23 @@
 // The house row system of Settings, shared by its tabs and by Settings → Services' two lists.
 import { HelpCircleIcon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
+import { Spinner } from "@/components/ui/spinner";
 import { useT } from "@/i18n";
+import { useServices } from "./services-store";
+
+export function ServicesLoadState() {
+	const t = useT();
+	const failed = useServices((s) => s.loadFailed);
+	if (!failed) return <Spinner className="mx-auto my-3" />;
+	return (
+		<div className="flex flex-wrap items-center justify-between gap-2 py-2" role="status">
+			<p className="text-muted-foreground text-sm">{t("Couldn't load service settings.")}</p>
+			<Button variant="outline" size="sm" onClick={() => void useServices.getState().load()}>{t("Try again")}</Button>
+		</div>
+	);
+}
 
 /** CapCut's (?) beside a setting: what it does, on hover. */
 export function Help({ children }: { children: string }) {

@@ -52,7 +52,7 @@ export function SmmButton({ platforms, disabled, onDone, className }: { platform
 		setStage(t("Starting…"));
 		try {
 			const plan = await optimize(editor, platforms, setStage, abort.signal);
-			toast.success(t("Claude prepared the posts — check them before posting"));
+			toast.success(t("Review the generated copy before posting"));
 			onDone?.(plan);
 		} catch (error) {
 			if (abort.signal.aborted) return;
@@ -65,8 +65,8 @@ export function SmmButton({ platforms, disabled, onDone, className }: { platform
 	};
 	return (
 		<span className={cn("flex min-w-0 items-center gap-2", className)}>
-			<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={disabled || !platforms.length || !!stage} onClick={() => void go()} data-smm-optimize title={t("Claude looks at the frames and listens to the speech, then writes each platform's title, description, hashtags and settings")}>
-				{stage ? t("Optimizing…") : t("Optimize (Claude)")}
+			<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={disabled || !platforms.length || !!stage} onClick={() => void go()} data-smm-optimize title={t("The editing assistant uses frames and speech to write the titles, descriptions and hashtags for each platform")}>
+				{stage ? t("Optimizing…") : t("Optimize with AI")}
 			</Button>
 			{stage && (
 				<>
@@ -262,7 +262,7 @@ export function SmmEditor({ plan, only, onDrop }: { plan: SmmPlan; only?: Platfo
 				</p>
 			)}
 			<p className="text-muted-foreground text-[11px]" data-smm-heard>
-				{plan.heard === "captions" ? t("Claude read the captions and looked at {n} frames", { n: plan.frames }) : plan.heard === "speech" ? t("Claude heard the speech and looked at {n} frames", { n: plan.frames }) : t("No speech heard: Claude looked at {n} frames", { n: plan.frames })}
+				{plan.heard === "captions" ? t("Read the captions and looked at {n} frames", { n: plan.frames }) : plan.heard === "speech" ? t("Listened to the speech and looked at {n} frames", { n: plan.frames }) : t("No speech heard: reviewed {n} frames", { n: plan.frames })}
 				{stale ? ` · ${t("made for an earlier cut: press Optimize again")}` : ""}
 			</p>
 			<EntryForm key={current.platform} plan={plan} entry={current} />
@@ -331,7 +331,7 @@ export function SmmExportButton({ platform, disabled }: { platform?: string; dis
 	return (
 		<>
 			<Button variant="ghost" onClick={() => setOpen(true)} disabled={disabled} data-smm-open-export>
-				{t("Optimize (Claude)")}
+				{t("Optimize with AI")}
 			</Button>
 			<Dialog open={open} onOpenChange={setOpen}>
 				{open && <SmmExportSheet first={platform} close={() => setOpen(false)} />}
@@ -381,7 +381,7 @@ function SmmExportSheet({ first, close }: { first?: string; close: () => void })
 	return (
 		<DialogContent data-smm-sheet className="flex max-h-[min(46rem,92vh)] w-[min(36rem,calc(var(--gz-editor-w,100vw)-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0">
 			<DialogHeader>
-				<DialogTitle>{t("Optimize (Claude)")}</DialogTitle>
+				<DialogTitle>{t("Optimize with AI")}</DialogTitle>
 				<DialogDescription className="text-xs">{t("Each platform gets its own texts and its own file.")}</DialogDescription>
 			</DialogHeader>
 			<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">

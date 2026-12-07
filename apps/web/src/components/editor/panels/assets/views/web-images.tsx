@@ -293,7 +293,7 @@ export function WebImages({ query }: { query: string }) {
 								<div key={clip.item} className="group relative">
 									<button
 										type="button"
-										title={`${clip.title} · ${CLIP_SOURCE[clip.source] ?? clip.source}${clip.seconds ? ` · ${Math.round(clip.seconds)} s` : ""}${clip.license ? ` · ${clip.license}` : ""}\nDouble-click to add at the playhead`}
+										title={`${clip.title} · ${CLIP_SOURCE[clip.source] ?? clip.source}${clip.seconds ? ` · ${Math.round(clip.seconds)} s` : ""}${clip.license ? ` · ${clip.license}` : ""}\n${tr("Double-click to add at the playhead")}`}
 										{...tileActivation(() => addClip(clip))}
 										data-no-translate
 										data-web-clip={clip.item}

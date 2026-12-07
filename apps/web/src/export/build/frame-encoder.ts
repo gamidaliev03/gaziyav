@@ -137,14 +137,14 @@ export class FrameEncoder {
 		try {
 			await this.encode(canvas, { key: true, tag: null });
 			await this.flush();
+			const description = this.description;
+			if (!description) throw new BuildFallback("the encoder gave no decoder configuration");
+			this.count = 0;
+			return description;
 		} finally {
 			this.onPacket = taken;
+			this.close();
 		}
-		const description = this.description;
-		if (!description) throw new BuildFallback("the encoder gave no decoder configuration");
-		this.close();
-		this.count = 0;
-		return description;
 	}
 
 	close(): void {

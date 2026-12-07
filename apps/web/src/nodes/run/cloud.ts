@@ -1,78 +1,54 @@
-// Picture and Video nodes in «generate» mode: the AI image / AI video generators' own calls (src/cloud/client.ts) —
-// pointModels for the list, quotePoint for the price on the button, pointUpload for each wired picture / clip / sound,
-// usePoint.start for the run (it lands in the job list like the panel's), resultToMedia when it is done. A model's own
-// schema settings go as `fields` (the server joins them over Gaziyav's words: cloud/server.ts wsRequest), so the node's
-// form can be the panel's schema form.
+// Picture and Video nodes in «generate» mode use the AI generators' public cloud contract and current catalog:
+// pointModels, quotePoint, pointUpload and usePoint.start. The server runs the typed request on the selected service; the node keeps
+// its job id for cancel/reattach and imports the finished file into the project that started it.
 //   params (params.ts): model (a model id of that kind; "" = the list's default), prompt (the words when nothing is
 //           wired into «Prompt»), fields (the model's schema values, by its own names), aspect, duration, quality;
 //           also read: generate_audio, negative_prompt, seed, mode (video: overrides the mode the wires give)
 // The video mode follows the wires, as the panel's tabs: nothing → text; first frame → image; first + last → frames;
 // references → reference; first frame + video → motion; video → edit; first frame + sound → avatar.
-import { type Kind, type PointInput, type PointJob, type PointModel, pointModels, pointUpload, quotePoint, resultToMedia, usePoint } from "@/cloud/client";
+import { activePointBackend, type Kind, type PointInput, type PointJob, type PointModel, pointModels, pointUpload, quotePoint, resultToMedia, usePoint } from "@/cloud/client";
+import { approveSpend } from "@/cloud/spend";
+import type { GenerationBackend } from "@/ai/generation-backend";
 import type { VideoMode } from "@/fal/video";
-import { rowService } from "@/settings/jobs";
-import { useServices } from "@/settings/services-store";
 import type { BoardNode, NodeInputs, NodeJob, NodeOutput } from "../model";
-import { type NodeService, nodeService, PARAM } from "../params";
-import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, activeIs, assetOf, num, outputOf, secondsOf, str, toMedia } from "./common";
+import { generationFilePorts, generationInput, generationTextProblem, imageReferenceProblem, modelInMode } from "../generation";
+import { unsupportedNodeModel, videoModeForPorts } from "../params";
+import { onCancel, type NodeRunner, type PriceQuote, type RunCtl } from "../types";
+import { aborted, assetInProject, budgetOf, editor, outputOf, secondsOf, str, verifyRun } from "./common";
 
-const VIDEO_MODES: readonly VideoMode[] = ["text", "image", "frames", "reference", "motion", "edit", "avatar", "extend"];
+export { generationFilePorts, generationInput, modelInMode };
 
 /** The video mode the wires ask for (the node's own pick wins); the same rule as the window's tab (params.ts). */
 export function videoModeOf(node: Pick<BoardNode, "params">, inputs: NodeInputs): VideoMode {
-	const picked = str(node.params.mode) as VideoMode;
-	if (VIDEO_MODES.includes(picked)) return picked;
-	const has = (p: string) => inputs[p] !== undefined;
-	if (has("clip")) return has("start") ? "motion" : "edit";
-	if (has("start") && has("sound")) return "avatar";
-	if (has("start") && has("end")) return "frames";
-	if (has("refs")) return "reference";
-	if (has("start")) return "image";
-	return "text";
+	return videoModeForPorts(node.params.mode, Object.keys(inputs));
 }
 
 const lists = new Map<string, { at: number; rows: Promise<PointModel[]> }>();
-/** The service the job runs on now (the project's pick, else Settings'), as the page's services list says. */
-const serviceNow = (kind: Kind): string => {
-	const row = useServices.getState().state?.jobs?.find((r) => r.id === (kind === "image" ? "image" : "video"));
-	return row ? rowService(row) : "";
-};
-/**
- * The list a panel shows for this kind and mode (kept a minute, per service: another service is another list); with
- * `service`, the list of that service — a node's own (the server's models(kind, mode, q, service)).
- */
-export function modelsFor(kind: Kind, mode?: VideoMode, service?: NodeService): Promise<PointModel[]> {
-	const key = `${kind}:${mode ?? ""}:${service ?? serviceNow(kind)}`;
+
+/** The selected service's list for this kind and video mode, kept for a minute. */
+export function modelsFor(kind: Kind, mode?: VideoMode, backend = activePointBackend()): Promise<PointModel[]> {
+	const key = `${backend}:${kind}:${mode ?? ""}`;
 	const hit = lists.get(key);
 	if (hit && Date.now() - hit.at < 60_000) return hit.rows;
-	const rows = service ? serviceModels(kind, mode, service) : pointModels(kind, mode);
+	const rows = pointModels(kind, mode, backend);
 	lists.set(key, { at: Date.now(), rows });
 	rows.catch(() => lists.delete(key));
 	return rows;
 }
 
-/** One service's models (a node's own service), as pointModels reads the job's. */
-async function serviceModels(kind: Kind, mode: VideoMode | undefined, service: NodeService): Promise<PointModel[]> {
-	const q = new URLSearchParams({ ...(mode ? { mode } : {}), service });
-	const res = await fetch(`/api/cloud/models/${kind}?${q}`, { headers: { "X-Studio": "1" } });
-	const data = (await res.json().catch(() => ({}))) as { models?: PointModel[]; error?: string };
-	if (!res.ok) throw new Error(data.error || "The generator didn't answer. Check the internet connection.");
-	return (data.models ?? []).filter((m) => m.kind === kind);
-}
-
-/**
- * The node's model: its pick while it is in the list of the job's service (Settings → Services, or the project's pick:
- * the server lists only that service's models), else the list's default — a node picked on another service follows the
- * service chosen now, as the panels do.
- */
-async function modelOf(node: BoardNode, kind: Kind, mode?: VideoMode): Promise<string> {
+/** An absent pick uses the catalog default; an unsupported saved pick is never replaced silently. */
+async function modelOf(node: BoardNode, kind: Kind, mode: VideoMode | undefined, backend: GenerationBackend): Promise<PointModel> {
 	const picked = str(node.params.model);
-	const rows = await modelsFor(kind, mode, nodeService(node.params));
-	if (picked && rows.some((m) => m.id === picked)) return picked;
+	const rows = await modelsFor(kind, mode, backend);
+	if (picked) {
+		const valid = modelInMode(picked, kind, mode, rows);
+		const row = rows.find((m) => m.id === valid);
+		if (!row) throw new Error(unsupportedNodeModel(picked));
+		return row;
+	}
 	const row = rows.find((m) => m.default) ?? rows[0];
-	if (!row) throw new Error("There is no model for this here. Add a key in Settings → Services");
-	return row.id;
+	if (!row) throw new Error(`There is no ${backend === "wavespeed" ? "WaveSpeed" : "Modal"} model for ${kind === "image" ? "this picture" : `this ${mode ?? "video"} mode`}.`);
+	return row;
 }
 
 /** The words: the wired text, else the node's own. undefined while a wired text is not made yet. */
@@ -81,44 +57,25 @@ function promptOf(node: BoardNode, inputs: NodeInputs): string | undefined {
 	return str(node.params.prompt);
 }
 
-/** Gaziyav's own words of a request (no files yet): what the node sets and what the model's form set. */
-function baseInput(node: BoardNode, kind: Kind, model: string, prompt: string, mode?: VideoMode): PointInput {
-	const p = node.params;
-	// the window's names (params.ts: fields, aspect, duration) first, the older ones after
-	const raw = p[PARAM.fields] ?? p.values;
-	const values = raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length ? (raw as Record<string, unknown>) : undefined;
-	const aspect = str(p[PARAM.aspect]) || str(p.aspect_ratio);
-	const duration = num(p[PARAM.duration]) ?? num(p.duration_seconds);
-	const own = nodeService(p);
-	return {
-		kind,
-		model,
-		// a node's own service: the server runs the model there, not on the job's service (cloud/server.ts serviceRoute)
-		...(own ? ({ service: own } as Record<string, string>) : {}),
-		prompt: prompt.trim(),
-		...(mode ? { mode } : {}),
-		...(aspect ? { aspect_ratio: aspect } : {}),
-		...(duration ? { duration_seconds: duration } : {}),
-		...(str(p[PARAM.quality]) ? { quality: str(p[PARAM.quality]) } : {}),
-		...(typeof p.generate_audio === "boolean" ? { generate_audio: p.generate_audio } : {}),
-		...(str(p.negative_prompt) ? { negative_prompt: str(p.negative_prompt) } : {}),
-		...(num(p.seed) !== undefined ? { seed: num(p.seed) } : {}),
-		...(values ? { fields: values } : {}),
-	};
-}
-
 const count = (inputs: NodeInputs, ...ports: string[]) => ports.reduce((n, p) => n + (inputs[p]?.length || (inputs[p] ? 1 : 0)), 0);
+const portraitCanvas = () => {
+	const size = editor().project.getActiveOrNull()?.settings.canvasSize;
+	return !size || size.height >= size.width;
+};
 
 /** Sends each wired file up (as the panel's form does) and puts the ids where Gaziyav's words have them. */
-async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<PointInput> {
+async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl, "signal" | "onStage" | "projectId">): Promise<PointInput> {
 	const send = async (o: NodeOutput, as: Kind) => {
 		aborted(ctl.signal);
-		const asset = assetOf(o.mediaId);
+		const asset = await assetInProject(ctl.projectId, o.mediaId);
+		aborted(ctl.signal);
 		return pointUpload(asset.file, as, as === "image" ? undefined : o.trim);
 	};
 	const out: PointInput = { ...input };
+	const wanted = new Set(generationFilePorts(input.kind, input.mode));
+	if (!wanted.size) return out;
 	ctl.onStage("Sending the files", 0);
-	const ids = async (port: string, as: Kind) => Promise.all((inputs[port] ?? []).map((o) => send(o, as)));
+	const ids = async (port: string, as: Kind) => (wanted.has(port) ? Promise.all((inputs[port] ?? []).map((o) => send(o, as))) : []);
 	const start = await ids("start", "image");
 	const end = await ids("end", "image");
 	const refs = await ids("refs", "image");
@@ -127,9 +84,10 @@ async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl
 	if (input.kind === "image") {
 		if (refs.length) out.image_asset_ids = refs.map((r) => r.id);
 	} else {
-		if (start.length) out.image_asset_ids = [start[0].id];
+		if (start.length && input.mode !== "reference") out.image_asset_ids = [start[0].id];
 		if (end.length) out.end_image_asset_ids = [end[0].id];
-		if (refs.length) out.reference_asset_ids = refs.map((r) => r.id);
+		const references = input.mode === "reference" ? [...start, ...refs] : refs;
+		if (references.length) out.reference_asset_ids = references.map((r) => r.id);
 		if (clip.length) {
 			out.video_asset_ids = [clip[0].id];
 			if (clip[0].seconds) out.reference_video_duration_seconds = Math.ceil(clip[0].seconds);
@@ -142,28 +100,20 @@ async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl
 	return out;
 }
 
-/** A finished generation into Media of the press's project (resultToMedia imports into the open one: used only then). */
+/** A finished generation into Media of the press's project. */
 async function cloudResult(job: PointJob, projectId: string, type: "picture" | "video"): Promise<NodeOutput> {
-	let asset;
-	if (activeIs(projectId)) asset = await resultToMedia(job);
-	else {
-		const f = job.files[0];
-		if (!f) throw new Error("This result has no file.");
-		const res = await fetch(`/api/cloud/file/${job.id}/0`, { headers: { "X-Studio": "1" } });
-		if (!res.ok) throw new Error("The result is no longer on this Mac. Generate it again.");
-		const blob = await res.blob();
-		asset = await toMedia(new File([blob], f.name, { type: blob.type }), projectId);
-	}
-	// the own card is paid by its time: no per-result price on the canvas either (WISHES: «цены — это платный API»)
-	const own = String(job.model ?? "").startsWith("own/");
-	return outputOf(type, asset, { ...(job.cost && !own ? { costUsd: job.cost } : {}), model: job.title || job.model });
+	const asset = await resultToMedia({ ...job, projectId });
+	return outputOf(type, asset, { ...(job.cost ? { costUsd: job.cost } : {}), model: job.title || job.model });
 }
 
 /** Follows a generation through the panel's store (its poll), with the node's Stop. */
 async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<PointJob> {
 	const store = usePoint.getState;
 	const stop = () => void store().cancel(id).catch(() => {});
-	ctl.signal.addEventListener("abort", stop, { once: true });
+	const offCancel = onCancel(ctl.signal, stop);
+	// The poll swallows a network error and writes it on the job; its state stays «running», so a node that only
+	// watches the state would wait for ever. A few errors in a row end the wait with the error the poll gave.
+	let errors = 0;
 	try {
 		for (;;) {
 			await new Promise((r) => setTimeout(r, 1500));
@@ -173,12 +123,14 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 			if (!job) throw new Error("Lost track of the generation. Generate it again.");
 			if (job.state === "succeeded") return job;
 			if (job.state === "failed") throw new Error(job.error || "The generation failed");
-			// the own card's start (a queued job with its start percent): the node shows the card's start ring, as the panel's card
-		const ownStart = job.state === "queued" && typeof job.startPct === "number" ? job.startPct : undefined;
-		ctl.onStage(job.stage || (job.state === "queued" ? "Queued" : "Generating"), job.state === "queued" ? (job.startPct ?? 0) / 100 : Math.max(0, Math.min(1, (job.progress ?? 0) / 100)), { ownStart });
+			if (job.error) {
+				errors++;
+				if (errors >= 3) throw new Error(job.error);
+			} else errors = 0;
+			ctl.onStage(job.stage || (job.state === "queued" ? "Queued" : "Generating"), Math.max(0, Math.min(1, ((job.state === "queued" ? (job.startPct ?? job.progress) : job.progress) ?? 0) / 100)));
 		}
 	} finally {
-		ctl.signal.removeEventListener("abort", stop);
+		offCancel();
 	}
 }
 
@@ -187,31 +139,57 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 	return {
 		async price(node, inputs): Promise<PriceQuote> {
 			const prompt = promptOf(node, inputs);
+			const portrait = portraitCanvas();
 			const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
-			const model = await modelOf(node, kind, mode);
-			const pictures = count(inputs, "start", "refs");
-			const clip = inputs.clip ? (secondsOf(inputs.clip[0]) ?? 5) : undefined;
-			const sound = inputs.sound ? (secondsOf(inputs.sound[0]) ?? 5) : undefined;
-			const unmade = Object.values(inputs).some((list) => !list.length);
+			const backend = activePointBackend();
+			let model: PointModel;
+			try {
+				model = await modelOf(node, kind, mode, backend);
+			} catch (error) {
+				return { usd: 0, steps: 1, blocking: (error as Error).message };
+			}
+			const wanted = new Set(generationFilePorts(kind, mode));
+			const pictures = count(inputs, ...["start", "refs"].filter((port) => wanted.has(port)));
+			const blocking = (prompt === undefined ? undefined : generationTextProblem(prompt, kind, model))
+				?? (kind === "image" ? imageReferenceProblem(model.id, pictures, model) : undefined);
+			if (blocking) return { usd: 0, steps: 1, blocking };
+			const clip = wanted.has("clip") && inputs.clip ? (secondsOf(inputs.clip[0]) ?? 5) : undefined;
+			const sound = wanted.has("sound") && inputs.sound ? (secondsOf(inputs.sound[0]) ?? 5) : undefined;
+			const unmade = Object.entries(inputs).some(([port, list]) => (port === "prompt" || wanted.has(port)) && !list.length);
+			const lastField = model.fields?.find((field) => field.role === "lastImage");
 			const q = await quotePoint({
-				...baseInput(node, kind, model, prompt ?? "", mode),
+				...generationInput(node, kind, model.id, prompt ?? "…", mode, portrait, model),
 				...(pictures ? { reference_count: pictures } : {}),
 				...(clip !== undefined ? { reference_video_duration_seconds: Math.ceil(clip) } : {}),
 				...(sound !== undefined ? { reference_audio_duration_seconds: Math.ceil(sound) } : {}),
+				...(lastField && wanted.has("end") && inputs.end ? { media_counts: { [lastField.name]: 1 } } : {}),
 			});
-			const blocking = prompt !== undefined && !prompt.trim() && !pictures && clip === undefined ? (kind === "image" ? "Describe what to generate." : "Describe what happens in the shot.") : undefined;
-			// the own card is paid by its time, never a price on the canvas (the owner, 29.11)
-			const own = String(model).startsWith("own/");
-			return { usd: own ? 0 : q.cost, steps: 1, ...(!own && (!q.exact || unmade || prompt === undefined) && { estimated: true }), ...(blocking && { blocking }) };
+			return { usd: q.cost, steps: 1, ...((!q.exact || unmade || prompt === undefined) && { estimated: true }) };
 		},
 		async run(node, inputs, ctl) {
 			const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
-			const model = await modelOf(node, kind, mode);
-			const input = await withFiles(baseInput(node, kind, model, promptOf(node, inputs) ?? "", mode), inputs, ctl);
-			aborted(ctl.signal);
+			const portrait = portraitCanvas();
+			const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
+			const backend = activePointBackend();
+			const model = await modelOf(node, kind, mode, backend);
+			const prompt = promptOf(node, inputs) ?? "";
+			const blocking = generationTextProblem(prompt, kind, model) ?? (kind === "image" ? imageReferenceProblem(model.id, count(inputs, "refs"), model) : undefined);
+			if (blocking) throw new Error(blocking);
+			const input = await withFiles(generationInput(node, kind, model.id, prompt, mode, portrait, model), inputs, ctl);
+			let allowed = budgetOf(ctl);
+			if (backend === "wavespeed") {
+				const exact = await quotePoint(input);
+				verifyRun(ctl);
+				if (allowed === undefined || exact.cost > allowed + 1e-9) {
+					const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
+					if (!consent) throw new DOMException("Cancelled", "AbortError");
+					allowed = consent.usd ?? exact.cost;
+				}
+			} else allowed = undefined;
+			verifyRun(ctl);
 			ctl.onStage("Starting", 0);
 			// once: the same request pressed again joins the job that runs it (never paid twice); again: a new take on purpose
-			const job = await usePoint.getState().start(input, { once: true, ...(ctl.again ? { again: true } : {}) });
+			const job = await usePoint.getState().start(input, { projectId: ctl.projectId, sceneId, once: true, allowed, ...(ctl.again ? { again: true } : {}) });
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);
 			ctl.onStage("Into Media", 1);
@@ -222,8 +200,10 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			// the panel's store keeps its generations between launches; the server restores a finished one from disk
 			let known = usePoint.getState().jobs.find((j) => j.id === job.id);
 			if (!known) {
-				const res = await fetch(`/api/cloud/job/${job.id}`, { headers: { "X-Studio": "1" } }).catch(() => null);
-				const v = res?.ok ? ((await res.json().catch(() => null)) as Omit<PointJob, "prompt" | "at"> | null) : null;
+				const res = await fetch(`/api/cloud/job/${job.id}`, { headers: { "X-Studio": "1" } });
+				if (res.status === 404 || res.status === 410) return null;
+				if (!res.ok) throw new Error("The saved generation could not be picked up. Try again.");
+				const v = (await res.json().catch(() => null)) as Omit<PointJob, "prompt" | "at"> | null;
 				if (!v) return null;
 				known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
 				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs].slice(0, 40) }));
@@ -238,6 +218,6 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 export const pictureGenerateRunner = cloudRunner("picture");
 export const videoGenerateRunner = cloudRunner("video");
 
-/** For the window's form: the models a node of this kind lists now (the panel's list, cheapest first). */
+/** For the window's form: the current service's models for this node. */
 export const nodeModels = (node: Pick<BoardNode, "kind" | "params">, inputs: NodeInputs): Promise<PointModel[]> =>
-	node.kind === "picture" ? modelsFor("image", undefined, nodeService(node.params)) : modelsFor("video", videoModeOf(node, inputs), nodeService(node.params));
+	node.kind === "picture" ? modelsFor("image") : modelsFor("video", videoModeOf(node, inputs));

@@ -2,7 +2,7 @@
 // motion design, images for the art-director check of rendered frames. Never logs the key.
 import { StudioError } from "@/studio/server/errors";
 import { activeAgent } from "@/studio/server/agent-keys";
-import { BRAIN_OFF, brainChat } from "@/studio/server/brain";
+import { BRAIN_OFF, brainChat, hasBrainBridge } from "@/studio/server/brain";
 import { claudeComplete } from "@/studio/server/claude";
 import { compatChat } from "@/studio/server/openai-compat";
 
@@ -37,7 +37,7 @@ export async function chat(o: ChatOptions): Promise<string> {
 		return await brainChat("plan", o.messages, { json: o.json, signal: o.signal, timeout: o.timeout, ...(o.brainModel ? { model: o.brainModel } : {}) });
 	} catch (error) {
 		// Claude not connected and an earlier AI set up (1.0.58's keys): that one, as before.
-		const a = (error as Error)?.message === BRAIN_OFF ? activeAgent() : null;
+		const a = !hasBrainBridge() && (error as Error)?.message === BRAIN_OFF ? activeAgent() : null;
 		if (!a) throw error;
 		return legacyChat(a, o);
 	}

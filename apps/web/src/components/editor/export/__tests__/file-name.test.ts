@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { exportSaveName, FILE_NAME_MAX_BYTES, sameSavedName } from "../file-name";
+import { exportSaveName, FILE_NAME_MAX_BYTES, matchesDownload, sameSavedName } from "../file-name";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -44,4 +44,12 @@ describe("export file names", () => {
 		expect(exportSaveName(" .hidden.mp4")).toBe("hidden.mp4");
 		expect(exportSaveName(".mp4")).toBe("Video.mp4");
 	});
+});
+
+test("native dialogs for the same filename consume only their own response", () => {
+	const waiting = ["first", "second", undefined];
+	const matching = (saveId?: string) => waiting.filter((id) => matchesDownload({ name: "Clip.mp4", saveId }, "Clip.mp4", id));
+	expect(matching("second")).toEqual(["second"]);
+	expect(matching("first")).toEqual(["first"]);
+	expect(matching()).toEqual([undefined]);
 });

@@ -46,6 +46,30 @@ export const shuttleStopKey = {
 
 const MAX_RATE = 8;
 
+/**
+ * Whether a shuttle (J / L, reverse or fast) is stepping the playhead right now: the program monitor's Play/Pause
+ * reads it, because such playback runs the player paused and `playback.getIsPlaying()` stays false (its Play button
+ * showed «Play» while the film ran backwards). Only the shuttle loop sets it; normal ×1 play is `getIsPlaying()`.
+ */
+let shuttleRunning = false;
+const shuttleListeners = new Set<() => void>();
+function publishShuttleRunning(running: boolean): void {
+	if (shuttleRunning === running) return;
+	shuttleRunning = running;
+	for (const listener of [...shuttleListeners]) listener();
+}
+export const shuttlePlayback = {
+	isRunning: (): boolean => shuttleRunning,
+	subscribe: (listener: () => void): (() => void) => {
+		shuttleListeners.add(listener);
+		return () => {
+			shuttleListeners.delete(listener);
+		};
+	},
+	/** For tests: the published state without a controller. */
+	reset: (): void => publishShuttleRunning(false),
+};
+
 const browserClock: ShuttleClock = {
 	now: () => performance.now(),
 	requestFrame: (callback) => requestAnimationFrame(() => callback()),
@@ -114,6 +138,7 @@ export class ShuttleController {
 			this.lastWallTime = this.clock.now();
 			this.frameHandle = this.clock.requestFrame(this.tick);
 		}
+		publishShuttleRunning(true);
 	}
 
 	private stopLoop(): void {
@@ -123,18 +148,20 @@ export class ShuttleController {
 			this.clock.cancelFrame(this.frameHandle);
 			this.frameHandle = null;
 		}
+		publishShuttleRunning(false);
 	}
 
 	/** Advances the loop; exposed for tests through the injected clock. */
 	private tick = (): void => {
 		this.frameHandle = null;
 		if (this.loopRate === 0) return;
-		// Someone else moved the playhead or pressed Play: hand over.
+		// Someone else moved the playhead or pressed Play: hand over. A move of exactly one frame is
+		// someone else's too (a frame-step or a scrub): the shuttle must not overwrite it.
 		const current = this.playback.getTime();
 		if (
 			this.playback.isPlaying() ||
 			(this.lastSeek !== null &&
-				Math.abs(current - this.lastSeek) > this.playback.ticksPerFrame())
+				Math.abs(current - this.lastSeek) >= this.playback.ticksPerFrame())
 		) {
 			this.stopLoop();
 			return;

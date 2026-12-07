@@ -9,6 +9,7 @@ let effects: typeof import("@/effects");
 let mograph: typeof import("@/montage/mograph");
 let core: typeof import("@/core");
 let elements: typeof import("@/timeline/element-utils");
+let commands: typeof import("@/commands/timeline/element/effects");
 const S = 120000;
 
 beforeAll(async () => {
@@ -20,6 +21,7 @@ beforeAll(async () => {
 	mograph = await import("@/montage/mograph");
 	core = await import("@/core");
 	elements = await import("@/timeline/element-utils");
+	commands = await import("@/commands/timeline/element/effects");
 });
 
 describe("catalog", () => {
@@ -115,6 +117,48 @@ describe("apply", () => {
 		expect(editor.command.depth()).toBe(depth + 1);
 		editor.command.undo();
 		expect(JSON.stringify(editor.scenes.getActiveScene().tracks)).toBe(before);
+	});
+
+	test("a set's shader is its own link: the clip's own effect of that kind keeps its settings", () => {
+		const { editor, trackId, main } = setup();
+		const clip = main().elements[1];
+		editor.selection.setSelectedElements({ elements: [{ trackId, elementId: clip.id }] });
+		// the clip has a Light Leak of its own, with the colour the user chose
+		editor.command.execute({ command: new commands.AddClipEffectCommand({ trackId, elementId: clip.id, effectType: "studio.lightLeak" }) });
+		const own = (main().elements[1] as { effects?: Array<{ id: string; type: string; params: Record<string, unknown> }> }).effects?.at(-1);
+		if (!own) throw new Error("no light leak on the clip");
+		editor.command.execute({ command: new commands.UpdateClipEffectParamsCommand({ trackId, elementId: clip.id, effectId: own.id, params: { color: "#00ff00" } }) });
+
+		const set = catalog.EFFECT_SET_BY_ID.get("dream-love");
+		if (!set) throw new Error("no dream-love");
+		const depth = editor.command.depth();
+		expect(apply.applyEffectSet(set)).toBe(1);
+
+		const effects = (main().elements[1] as { effects?: Array<{ id: string; type: string; params: Record<string, unknown> }> }).effects ?? [];
+		// two links, in order: the clip's own Light Leak first, the set's on top of it
+		expect(effects.map((e) => e.type)).toEqual(["studio.lightLeak", "studio.lightLeak"]);
+		expect(effects[0].id).not.toBe(effects[1].id);
+		expect(effects[0].params.color).toBe("#00ff00");
+		expect(effects[1].params.color).toBe("#ff4f9a");
+		// one ⌘Z takes the whole set off, the clip's own Light Leak stays
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		const left = (main().elements[1] as { effects?: Array<{ type: string; params: Record<string, unknown> }> }).effects ?? [];
+		expect(left.map((e) => e.type)).toEqual(["studio.lightLeak"]);
+		expect(left[0].params.color).toBe("#00ff00");
+	});
+
+	test("a set on two clips: each clip gets its own shader and graphic", () => {
+		const { editor, trackId, main, graphics } = setup();
+		const [first, second] = main().elements;
+		editor.selection.setSelectedElements({ elements: [{ trackId, elementId: first.id }, { trackId, elementId: second.id }] });
+		const set = catalog.EFFECT_SET_BY_ID.get("vhs-home-video");
+		if (!set) throw new Error("no vhs-home-video");
+		expect(apply.applyEffectSet(set)).toBe(2);
+		const effectsOf = (element: unknown) => (element as { effects?: Array<{ type: string }> }).effects?.map((e) => e.type) ?? [];
+		expect(effectsOf(main().elements[0])).toEqual(["pro.fx.camcorder90s"]);
+		expect(effectsOf(main().elements[1])).toEqual(["pro.fx.camcorder90s"]);
+		expect(graphics().length).toBe(2);
 	});
 
 	test("nothing selected: the clip under the playhead; a countdown only for its own length", () => {

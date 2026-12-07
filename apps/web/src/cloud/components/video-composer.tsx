@@ -1,12 +1,10 @@
 "use client";
 
-// AI video (Media → Generate → AI video): every mode of the video generators on the user's own key — text, a start
-// frame, first + last frame, reference pictures, motion control, a clip changed by a description, a talking photo, a
-// clip continued. One list per mode, cheapest first: WaveSpeed's models (each draws its own inputs and settings from
-// its schema, schema-form.tsx) and kie.ai's (the cheap alternative, marked; the fixed form below). One compact form: the
-// mode, only the inputs the model needs (from Media, the selected timeline clip or a file), the model with its price,
-// its settings, the price of this run, one Generate button.
-import { useOwnUnfit } from "@/owngpu/components/unfit";
+// AI video (Media → Generate → AI video): every supported mode of the Modal video generators — text, a start
+// frame, first + last frame, reference pictures and a clip continued. One list per mode, cheapest first; each model
+// draws its own inputs and settings from its schema (schema-form.tsx). One compact form: the mode, only the inputs
+// the model needs (from Media, the selected timeline clip or a file), the model with its price, its settings, the
+// estimated price of this run, one Generate button.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -24,18 +22,16 @@ import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { openFalSettings, useKeys } from "@/fal/client";
 import { usd } from "@/fal/models";
-import { lengthFromInput, priceParts, takesPrompt, type VideoMode, type VideoModel, type VideoOptions, videoDefaults, videoDefaultsOf, videoModel, videoModelsFor, videoModes, videoProblem } from "@/fal/video";
+import { asVideoModel, KIE_ONLY_MODES, VIDEO_MODES, lengthFromInput, priceParts, takesPrompt, type VideoMode, type VideoModel, type VideoOptions, videoDefaults, videoDefaultsOf, videoModel, videoModelsFor, videoModes, videoProblem } from "@/fal/video";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
+import { ModelPicker, type ModelOption } from "./model-picker";
 import { type PointInput, type PointModel, pointModels, pointUpload, usePoint } from "../client";
-import { useSchemaRun } from "./schema-form";
+import { asModel, useSchemaRun } from "./schema-form";
 import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
-import { MachineLine } from "@/owngpu/components/machine-line";
-import { QueueAction, QueueLine, useQueueable } from "@/owngpu/components/own-queue";
-import { OwnRowNote } from "./own-row-note";
 import { chooseHere } from "@/settings/project-defaults";
-import { ServiceSwitch, useJobService } from "@/settings/service-switch";
+import { GenerationActions } from "./generation-actions";
 
 const PLACEHOLDERS: Record<VideoMode, string> = {
 	text: "What happens in the shot: subject, action, camera, light, style…",
@@ -58,7 +54,6 @@ const perSecond = (v: number) => usd(v);
  * fields sat above the panel's edge, where a wheel over them moved nothing (check-flow Reference at 1440×900, 07.11).
  */
 export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof usePoint.getState>["start"]; results?: React.ReactNode }) {
-	const unfit = useOwnUnfit();
 	const t = useT();
 	const editor = useEditor();
 	const prefs = usePoint((s) => s.video);
@@ -72,36 +67,32 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		if (draft) usePoint.getState().setDraft(null);
 	}, [draft]);
 
-	// The models of every API with a key in one list; a pick whose API has no key falls back to the default.
+	// The selected provider's available modes and schema rows.
 	const keys = useKeys();
-	// one service per job (Settings → Services, or this project's pick): every mode lists that service's models alone
-	const { service } = useJobService("video");
-	// The tabs of the APIs with a key (Extend is kie.ai's); a mode saved for a key that is gone opens as Text.
-	const modes = videoModes(keys);
+	const connected = usePoint((state) => state.status?.backend);
+	const backend = connected ?? keys?.backend ?? "modal";
+	const [available, setAvailable] = useState<{ backend: typeof backend; rows: PointModel[] } | null>(null);
 	const [savedMode, setModeState] = useState<VideoMode>(prefs.mode ?? "text");
-	const mode: VideoMode = modes.some((m) => m.id === savedMode) ? savedMode : "text";
-	const list = useMemo(() => videoModelsFor(mode, keys), [mode, keys]);
-	// The mode's list as the server has it: every WaveSpeed model (with its own inputs) and kie.ai's, cheapest first.
-	const keysSig = keys ? `${+!!keys.wavespeed}${+keys.kie}` : "";
-	const [served, setServed] = useState<{ mode: VideoMode; rows: PointModel[] } | null>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: keysSig is the reason to read again (a key added or removed)
+	const liveModels = available?.backend === backend ? available.rows : null;
+	const modes = liveModels?.length
+		? [...VIDEO_MODES, ...KIE_ONLY_MODES].filter((item) => liveModels.some((model) => model.mode === item.id))
+		: videoModes({ kie: false, backend });
+	const mode: VideoMode = modes.some((item) => item.id === savedMode) ? savedMode : modes[0]?.id ?? "text";
+	const list = useMemo(() => videoModelsFor(mode, { kie: false, backend }), [mode, backend]);
 	useEffect(() => {
 		let off = false;
-		pointModels("video", mode)
-			.then((rows) => {
-				if (!off) setServed({ mode, rows });
-			})
-			.catch(() => {});
-		return () => {
-			off = true;
-		};
-	}, [mode, keysSig, service]);
-	const servedRows = served?.mode === mode ? served.rows : [];
-	// The pick of this mode, else the list's starting model (WaveSpeed's with its key; kie.ai's otherwise).
-	const pickedRow = servedRows.find((r) => r.id === prefs.models?.[mode]) ?? servedRows.find((r) => r.default);
+		pointModels("video", "all", backend)
+			.then((rows) => { if (!off) setAvailable({ backend, rows }); })
+			.catch((e) => { if (!off) toast.error(e instanceof Error ? e.message : String(e)); });
+		return () => { off = true; };
+	}, [backend]);
+	const modelPref = backend === "modal" ? mode : `wavespeed:${mode}`;
+	const servedRows = liveModels?.filter((model) => model.mode === mode) ?? [];
+	const pickedRow = servedRows.find((row) => row.id === prefs.models?.[modelPref]) ?? servedRows.find((row) => row.default) ?? servedRows[0];
 	const wsRow = pickedRow?.fields?.length ? pickedRow : undefined;
-	// `kie:<mode>` is where a pick was kept while the API was a switch in Settings.
-	const model: VideoModel = list.find((m) => m.id === (pickedRow?.id ?? prefs.models?.[mode])) ?? list.find((m) => m.id === prefs.models?.[`kie:${mode}`]) ?? (videoModel(videoDefaultsOf(keys)[mode]) as VideoModel);
+	const model: VideoModel = (wsRow ? asVideoModel(asModel(wsRow, "video", mode)) : null)
+		?? list.find((item) => item.id === prefs.models?.[modelPref])
+		?? (videoModel(videoDefaultsOf({ kie: false, backend })[mode]) as VideoModel);
 	// A mode change shows its form from the top (the panel may have been scrolled down to a result card: the new form's
 	// first fields sat above the panel's edge, and a wheel over them moved nothing — check-flow, 07.11).
 	const form = useRef<HTMLDivElement>(null);
@@ -115,7 +106,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	};
 	// a text-to-video model picked here is the open project's pick of Video (Settings' outside a project)
 	const setModel = (id: string) => {
-		setPrefs({ models: { [mode]: id } });
+		setPrefs({ models: { [modelPref]: id } });
 		if (mode === "text") void chooseHere("video", id).catch(() => {});
 	};
 
@@ -145,7 +136,10 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	useEffect(() => {
 		if (!handed) return;
 		useHandover.setState({ pending: null });
-		const media = (id: string): Source => ({ from: "media", id });
+		const media = (id: string): Source => {
+			const range = handed.clipRanges?.[id];
+			return { from: "media", id, ...(range && { trim: { from: range.from, length: range.to - range.from } }) };
+		};
 		setMode(handed.mode);
 		if (handed.mode === "reference") setRefs(handed.pictures.map(media));
 		else {
@@ -162,7 +156,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const lastStart = useRef(0);
 	/** What that last press asked for: only the same request again within the second is a double click. */
 	const lastSig = useRef("");
-	/** Files already sent to fal: pressing Generate again doesn't send them again. */
+	/** Files already uploaded as references: pressing Generate again doesn't send them again. */
 	const uploaded = useRef(new Map<string, { id: string; seconds?: number }>());
 
 	const base = videoDefaults(model, portrait);
@@ -191,12 +185,10 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const uses = { start: mode === "image" || mode === "frames" || mode === "motion" || mode === "avatar" || (mode === "edit" && !!model.picture) };
 	const problem = videoProblem(model, options, have);
 	const cost = priceParts(model, options);
-	// A WaveSpeed model: its own form (null for a kie.ai model: the fixed form below).
-	// (a press of «Queue» puts the request in the own card's batch instead of starting it, §14.4)
-	const queueable = useQueueable(onStart);
-	const run = useSchemaRun(wsRow, { kind: "video", mode, prompt, setPrompt, placeholder: PLACEHOLDERS[mode], portrait, onStart: queueable.onStart });
+	// A Modal model draws its own schema form.
+	const run = useSchemaRun(wsRow, { kind: "video", mode, prompt, setPrompt, placeholder: PLACEHOLDERS[mode], portrait, onStart });
 
-	/** fal's ids of the inputs (uploaded once per file and piece). */
+	/** Uploaded ids of the inputs (uploaded once per file and piece). */
 	const send = async (s: Source | null, type: SourceType): Promise<{ id: string; seconds?: number } | undefined> => {
 		if (!s) return undefined;
 		const key = `${type}|${sourceKey(s)}`;
@@ -209,7 +201,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			if (!asset?.file) throw new Error(t("A file was removed from Media. Pick it again."));
 			file = asset.file;
 			// The timeline's piece of a clip (not the whole file).
-			if (s.from === "clip") trim = s.trim;
+			trim = s.trim;
 		}
 		const hit = uploaded.current.get(key);
 		if (hit) return hit;
@@ -221,7 +213,9 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const generate = async () => {
 		// A double click is the same request twice within a second: dropped; new words or settings right after a run go.
 		const sig = JSON.stringify([mode, model?.id, prompt, options, ...[start, end, clip, sound, ...refs].map(sourceSig)]);
-		if (running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000) || problem) return;
+		if (backend === "wavespeed" || running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000) || problem) return;
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
 		lastStart.current = Date.now();
 		lastSig.current = sig;
@@ -235,6 +229,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			const soundUp = mode === "avatar" ? await send(sound, "audio") : undefined;
 			const request: PointInput = {
 				kind: "video",
+				backend,
 				mode,
 				model: model.id,
 				prompt: withPrompt ? prompt.trim() : "",
@@ -255,7 +250,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			// Everything stays as it is: the same settings can be generated again or changed a little. A clip made from a still of
 			// the timeline remembers it: «↓» on the result puts the clip in the still's place.
 			const still = uses.start && start?.from === "clip" && start.type === "image" && start.trackId ? { trackId: start.trackId, elementId: start.elementId } : undefined;
-			await onStart(request, still ? { replaces: still } : undefined);
+			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+			await onStart(request, { projectId, sceneId, ...(still && { replaces: still }) });
 		} catch (e) {
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
@@ -274,17 +270,30 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		const v = m.priceOf ? p.total / Math.max(1, p.seconds) : p.rate;
 		return v > 0 && Number.isFinite(v) ? v : Number.POSITIVE_INFINITY;
 	};
-	// before the server's list is in: kie.ai's written list, only when the job's service is kie.ai (never mixed)
-	const rows = service === "kie" ? [...list].filter((m) => m.api === "kie").sort((a, b) => perSecondOf(a) - perSecondOf(b)) : [];
-	// a row's price: a kie.ai model as its form prices it (per second, or per clip); a WaveSpeed model per second of video
+	// Before the server's list is in, use the same bundled Modal catalog.
+	const rows = [...list].sort((a, b) => perSecondOf(a) - perSecondOf(b));
+	// A Modal row's estimated price per second of video.
 	const rowPrice = (m: PointModel) => {
 		const known = m.api === "kie" ? list.find((x) => x.id === m.id) : undefined;
 		// the own card is paid by its time: no per-second price in its rows (the owner, 28.11)
 		if (m.api === "own") return "";
-		return known ? rateText(known) : m.usd ? t("{price}/s", { price: perSecond(m.usd) }) : "";
+		return known ? rateText(known) : m.usd ? (m.unit === "second" ? t("{price}/s", { price: perSecond(m.usd) }) : t("{price} per clip", { price: usd(m.usd) })) : "";
 	};
 	const refHint = mode === "reference" && model.refName ? t("Name them in the text as {names}.", { names: [1, 2].map((n) => model.refName?.replace("{n}", String(n))).join(", ") }) : "";
 	const fromInput = lengthFromInput(mode);
+	const reset = () => {
+		setPrompt("");
+		setSet({});
+		setSeed("");
+		setNegative("");
+		setMore(false);
+		setStart(null);
+		setEnd(null);
+		setRefs([]);
+		setClip(null);
+		setSound(null);
+		run?.reset();
+	};
 
 	return (
 		// @container: in a narrow panel (a 1024 px window leaves ~150 px) the modes wrap as chips with their whole names
@@ -296,7 +305,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			attrs={{ "data-video-composer": "", "data-video-mode-now": mode, "data-video-model-now": wsRow?.id ?? model.id, "data-video-models": String(servedRows.length || rows.length), "data-video-served": servedRows.length ? mode : "" }}
 			results={results}
 			form={
-			<div ref={form} className="flex min-w-0 flex-col gap-2 px-2 pb-2 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
+			<div ref={form} className="flex min-w-0 shrink-0 grow flex-col gap-2 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
 			<div className="hidden @max-[17rem]/vc:flex">
 				<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
 					<SelectTrigger className="h-8 w-full text-xs" aria-label={t("Video mode")} data-video-mode-trigger>
@@ -331,7 +340,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 				))}
 			</div>
 
-			{/* Inputs: a WaveSpeed model's own; a kie.ai model's by its mode */}
+			{/* Inputs from the Modal model's schema. */}
 			{run?.inputs}
 			{!run && (
 			<>
@@ -379,7 +388,6 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
 				<div className="flex h-6 items-center gap-1">
 					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
-					<ServiceSwitch job="video" className="h-6" />
 					<button
 					type="button"
 					onClick={openFalSettings}
@@ -391,26 +399,16 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 					<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
 				</button>
 				</div>
-				<Select value={wsRow?.id ?? model.id} onValueChange={setModel}>
-				<SelectTrigger className="h-8 w-full min-w-0 text-xs" data-video-field="model" data-point-field="model">
-					<SelectValue />
-				</SelectTrigger>
-				<SelectContent>
-					{servedRows.length
-						? // one service's list, cheapest first (the server's order); the service is the word beside it
-							servedRows.map((m) => (
-								<SelectItem key={m.id} value={m.id} disabled={!!unfit(m.id)} title={unfit(m.id) ?? undefined} className="text-xs" data-video-model={m.id} data-model-row={m.api ?? "wavespeed"} data-model-usd={m.usd ?? ""}>
-									{m.title} <span className="text-muted-foreground ml-1">{[m.maker, m.api === "own" ? "" : rowPrice(m)].filter(Boolean).join(" · ")}</span>
-									{m.api === "own" && (unfit(m.id) ? <span className="text-muted-foreground block text-[11px]">{unfit(m.id)}</span> : <OwnRowNote model={m} />)}
-								</SelectItem>
-							))
-						: rows.map((m) => (
-								<SelectItem key={m.id} value={m.id} className="text-xs" data-video-model={m.id}>
-									{m.title} <span className="text-muted-foreground ml-1">{String(m.id).startsWith("own/") ? m.maker : `${m.maker} · ${rateText(m)}`}</span>
-								</SelectItem>
-							))}
-				</SelectContent>
-			</Select>
+				<ModelPicker kind="video" value={wsRow?.id ?? model.id} onChange={setModel} models={servedRows.length
+					? servedRows.map((row): ModelOption => ({
+						id: row.id, title: row.title, note: row.note, provider: row.api ?? "modal", usd: row.usd,
+						detail: [row.maker, rowPrice(row)].filter(Boolean).join(" · "), recommended: row.default,
+					}))
+					: rows.map((row): ModelOption => ({
+						id: row.id, title: row.title, provider: backend,
+						detail: String(row.id).startsWith("own/") ? row.maker : `${row.maker} · ${rateText(row)}`,
+					}))}
+				/>
 			</div>
 			{run?.body}
 			{!run && (
@@ -498,39 +496,34 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			}
 			foot={
 			// The problem and Generate stay under the form: the button is always in reach.
-			<div className="flex shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5" data-video-footer>
+			<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-video-footer>
+			<GenerationActions onReset={reset} busy={busy || !!run?.busy}>
 			{run ? (
 				<>
 					{run.problem && (prompt.trim() || mode !== "text") && (
-						<p className="text-[11px] text-amber-500" data-video-problem>
+						<p className="text-[11px] text-caution" data-video-problem>
 							{run.problem}
 						</p>
 					)}
-					{/* the batch (own card, §14.4): «Queue» beside Generate keeps the request without starting the card */}
-					<div className="flex items-center gap-1">
-					<Button className="h-auto min-h-9 flex-1 whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+					<Button className="h-auto min-h-9 w-full whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
 						{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
 						{run.label}
 					</Button>
-					<QueueAction own={wsRow?.api === "own"} disabled={run.busy || !run.ready} onQueue={() => queueable.queue(run.generate)} />
-					</div>
 				</>
 			) : (
 				<>
 			{problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
-				<p className="text-[11px] text-amber-500" data-video-problem>
+				<p className="text-[11px] text-caution" data-video-problem>
 					{t(problem.text, problem.vars)}
 				</p>
 			)}
-			<Button className="h-auto min-h-9 whitespace-normal py-1.5 leading-tight" disabled={busy || !!problem} onClick={() => void generate()} data-point-generate>
+			<Button className="h-auto min-h-9 whitespace-normal py-1.5 leading-tight" disabled={backend === "wavespeed" || busy || !!problem} onClick={() => void generate()} data-point-generate>
 				{busy ? <Spinner className="mr-2 size-3.5" /> : null}
-				{t("Generate · from {price}", { price: usd(cost.total) })}
+				{backend === "wavespeed" ? t("Loading models…") : t("Generate · from {price}", { price: usd(cost.total) })}
 			</Button>
 				</>
 			)}
-			{/* the own card's machine line, under a form whose picked model runs there */}
-			{wsRow?.api === "own" && <MachineLine />}
-			<QueueLine onStart={onStart} />
+			</GenerationActions>
 			<ActiveJobLine kind="video" />
 			</div>
 			}

@@ -3,6 +3,7 @@
 import { materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { useWindowedGrid } from "@/components/editor/panels/assets/windowed-grid";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { TileHint } from "@/effects/components/tile-selection";
 import { useEffect, useRef, useState } from "react";
 import { whenScrollIdle } from "@/utils/scroll-idle-queue";
 import { toast } from "sonner";
@@ -74,6 +75,7 @@ export function GraphicsSection({ kind }: { kind: "animated" | "motion" }) {
 
 	return (
 		<div data-graphics={kind}>
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			{kind === "motion" && (
 				<input
 					ref={fileInput}

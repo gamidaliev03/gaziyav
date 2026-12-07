@@ -31,14 +31,17 @@ export function CanvasHost() {
 	// editor keeps its keys, and a result dragged from a node lands on the timeline or in Media here
 	const host = useDisplayHost("canvas");
 
-	// where the boards are written: the project itself (TProject.boards), then the editor's own save
+	// where the boards are written: the project itself (TProject.boards), then the editor's own save.
+	// The project that is not the active one any more cannot be written into (the editor's save knows the active
+	// one only): the store keeps those boards and writes them when that project is opened again — never lost.
 	useEffect(
 		() =>
 			useNodesStore.getState().setSaver((pid, doc) => {
 				const p = editor.project.getActiveOrNull();
-				if (p?.metadata.id !== pid) return;
+				if (p?.metadata.id !== pid) return false;
 				editor.project.setActiveProject({ project: { ...p, boards: doc } });
 				editor.save.markDirty();
+				return true;
 			}),
 		[editor],
 	);
@@ -52,15 +55,21 @@ export function CanvasHost() {
 	// a Media item removed by hand: the nodes that showed it are emptied (only ids that were there and went away —
 	// never while Media is still loading)
 	useEffect(() => {
+		let knownProject = editor.project.getActiveOrNull()?.metadata.id;
 		let known = new Set(editor.media.getAssets().map((a) => a.id));
 		return editor.media.subscribe(() => {
+			const project = editor.project.getActiveOrNull()?.metadata.id;
 			const now = new Set(editor.media.getAssets().map((a) => a.id));
-			const gone = [...known].filter((id) => !now.has(id));
+			const gone = new Set(project && project === knownProject ? [...known].filter((id) => !now.has(id)) : []);
+			knownProject = project;
 			known = now;
-			if (gone.length && useNodesStore.getState().doc) {
-				const away = new Set(gone);
-				useNodesStore.getState().pruneMedia((id) => !away.has(id));
-			}
+			if (!gone.size) return;
+			// Opening another project clears Media and then the scenes before loading anything from disk.
+			queueMicrotask(() => {
+				const state = useNodesStore.getState();
+				if (state.projectId !== project || editor.project.getActiveOrNull()?.metadata.id !== project || !editor.scenes.getActiveSceneOrNull()) return;
+				state.pruneMedia((id) => !gone.has(id) || known.has(id));
+			});
 		});
 	}, [editor]);
 

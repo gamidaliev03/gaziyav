@@ -84,7 +84,31 @@ describe("My voices", () => {
 	});
 });
 
-describe("＋ Add voice: one platform, and a paid clone only with its price confirmed", () => {
+describe("VoiceDesign in the Lipsync voice-over", () => {
+	test("uses the preset's full instruction and never overrides a trend's own style", async () => {
+		const { voiceInstruction } = await import("../voiceover");
+		const designed = voiceInstruction({ voiceId: "vd-english-male-adult-deep-confident" });
+		expect(designed).toContain("deep and resonant adult male");
+		expect(designed).toContain("Speak natural English");
+		expect(voiceInstruction({ voiceId: "own:ryan" })).toBeUndefined();
+		expect(voiceInstruction({ voiceId: "vd-english-male-adult-deep-confident", trendStyle: "Trend style" })).toBe("Trend style");
+		expect(voiceInstruction({ voiceId: "vd-english-male-adult-deep-confident", language: "ru" })).toContain("Speak natural Russian with clear pronunciation and its native accent");
+		expect(voiceInstruction({ voiceId: "vd-english-male-adult-deep-confident", language: "ru" })).not.toContain("Speak natural English");
+		expect(voiceInstruction({ voiceId: "own:ryan", language: "de" })).toBe("Speak natural German with clear pronunciation and its native accent.");
+		const { detectSpeechLanguage } = await import("@/fal/speech-language");
+		expect(detectSpeechLanguage("Привет, как дела?")).toBe("ru");
+		expect(detectSpeechLanguage("Guten Tag, das ist nicht schwer.")).toBe("de");
+		expect(detectSpeechLanguage("Bonjour tout le monde, vous êtes avec nous.")).toBe("fr");
+		expect(detectSpeechLanguage("¡Hola! ¿Cómo estás?")).toBe("es");
+		expect(detectSpeechLanguage("Olá, como você está?")).toBe("pt");
+		expect(detectSpeechLanguage("Ciao, come stai?")).toBe("it");
+		expect(detectSpeechLanguage("こんにちは、元気ですか。")).toBe("ja");
+		expect(detectSpeechLanguage("안녕하세요. 반갑습니다.")).toBe("ko");
+		expect(detectSpeechLanguage("你好，今天怎么样？")).toBe("zh");
+	});
+});
+
+describe("＋ Add voice: consent first, then platform and legacy price checks", () => {
 	const refusal = async (body: Record<string, unknown>): Promise<string> => {
 		const { startVoiceClone } = await import("../my-voices");
 		try {
@@ -95,25 +119,29 @@ describe("＋ Add voice: one platform, and a paid clone only with its price conf
 		return "";
 	};
 
-	test("MiniMax: refused without the price, and with another price than the table's ($1.60)", async () => {
-		expect(await refusal({ fileId: "x", platform: "minimax" })).toBe("Cloning a voice on MiniMax costs $1.60, once per voice. Confirm the price to go on.");
-		expect(await refusal({ fileId: "x", platform: "minimax", confirmUsd: 1.5 })).toBe("Cloning a voice on MiniMax now costs $1.60. Check the price and press the button again.");
-		expect(await refusal({ fileId: "x", platform: "minimax", confirmUsd: "yes" as never })).toContain("Confirm the price to go on");
-		// the old flag of the 22.11 build confirms nothing
-		expect(await refusal({ fileId: "x", platform: "minimax", confirmPaid: true })).toContain("Confirm the price to go on");
-		// the right price passes the price check (what stops it then is the key or the file, never the price)
-		const next = await refusal({ fileId: "x", platform: "minimax", confirmUsd: 1.6 });
-		expect(next).not.toBe("");
-		expect(next).not.toContain("costs $1.60");
+	test("consent is required before any platform or price check", async () => {
+		expect(await refusal({ fileId: "x", platform: "minimax" })).toBe("Confirm this is your voice, or the person agreed to have it cloned.");
 	});
 
-	test("ElevenLabs has no cloning: refused before anything else; an unknown platform too", async () => {
-		expect(await refusal({ fileId: "x", platform: "eleven", confirmUsd: 1.6 })).toBe("ElevenLabs has no voice cloning. To add your voice, choose a voice model that has it.");
-		expect(await refusal({ fileId: "x", platform: "kie" })).toContain("makes no voices");
+	test("retired platforms are refused after consent, with no paid legacy training", async () => {
+		expect(await refusal({ fileId: "x", consent: true, platform: "minimax" })).toBe("minimax makes no voices. Choose a voice model: Qwen3 TTS.");
+		expect(await refusal({ fileId: "x", consent: true, platform: "eleven", confirmUsd: 1.6 })).toBe("eleven makes no voices. Choose a voice model: Qwen3 TTS.");
+		expect(await refusal({ fileId: "x", consent: true, platform: "kie" })).toContain("makes no voices");
+	});
+
+	test("a retired platform's refusal suggests the WaveSpeed model when WaveSpeed is selected", async () => {
+		const { generationBackend, saveGenerationBackend } = await import("@/ai/backend-settings");
+		const previous = generationBackend();
+		try {
+			saveGenerationBackend("wavespeed");
+			expect(await refusal({ fileId: "x", consent: true, platform: "minimax" })).toBe("minimax makes no voices. Choose a voice model: Qwen3 TTS · WaveSpeed.");
+		} finally {
+			saveGenerationBackend(previous);
+		}
 	});
 
 	test("Qwen is free: no price to confirm (what stops this call is the missing file)", async () => {
-		const next = await refusal({ fileId: "no-such-file", platform: "qwen" });
+		const next = await refusal({ fileId: "no-such-file", consent: true, platform: "qwen" });
 		expect(next).not.toContain("Confirm the price");
 		expect(next).not.toContain("costs");
 	});

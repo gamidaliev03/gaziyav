@@ -2,6 +2,7 @@
 // every other one is the same OpenAI-compatible client at its own address (openai-compat.ts). Subscriptions
 // (claude.ai, ChatGPT Plus…) can't be used by other apps: only API keys.
 
+/** `fal` remains in the type only so old settings files can be read; it is never offered or auto-selected. */
 export type AgentProvider = "fal" | "anthropic" | "openai" | "gemini" | "xai" | "deepseek" | "openrouter" | "other";
 
 export interface ProviderInfo {
@@ -18,19 +19,8 @@ export interface ProviderInfo {
 	prefer: RegExp[];
 }
 
-/** fal.ai: OpenRouter's models through fal's OpenAI-compatible endpoint, on the one fal key (Settings → Services (fal.ai)). */
-const FAL: ProviderInfo = {
-	id: "fal",
-	name: "The AI service",
-	base: "https://fal.run/openrouter/router/openai/v1",
-	keyUrl: "https://fal.ai/dashboard/keys",
-	keyHost: "The AI service → API Keys",
-	prefer: [/^google\/gemini-2\.5-flash$/],
-};
-
-/** Gaziyav thinks with fal only (one key for all its AI); the other entries stay for old settings files. */
+/** Text-agent providers, independent of Modal's media deployment. Claude is the default when configured. */
 const ALL_PROVIDERS: ProviderInfo[] = [
-	FAL,
 	{
 		id: "anthropic",
 		name: "Claude",
@@ -91,7 +81,7 @@ const ALL_PROVIDERS: ProviderInfo[] = [
 	},
 ];
 
-export const PROVIDERS: ProviderInfo[] = [FAL];
+export const PROVIDERS: ProviderInfo[] = ALL_PROVIDERS;
 export const PROVIDER_IDS = PROVIDERS.map((p) => p.id);
 export const providerInfo = (id: string): ProviderInfo | undefined => ALL_PROVIDERS.find((p) => p.id === id);
 export const isProvider = (id: unknown): id is AgentProvider => PROVIDER_IDS.includes(id as AgentProvider);

@@ -1,9 +1,10 @@
 "use client";
 
-import { type ReactNode, useState, useEffect } from "react";
+import { type ReactNode, useSyncExternalStore, useState, useEffect } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { formatFrameTimecode } from "@/fps/timecode";
 import { invokeAction } from "@/actions";
+import { shuttlePlayback } from "@/actions/shuttle";
 import { getActionShortcutLabel } from "@/actions/keybindings-store";
 import { EditableTimecode } from "@/components/editable-timecode";
 import { Button } from "@/components/ui/button";
@@ -291,10 +292,13 @@ function LoopButton() {
 
 function PlayPauseButton() {
 	const timelinePlaying = useEditor((e) => e.playback.getIsPlaying());
+	// J / L run the film with the player paused (the playhead stepped frame by frame): the button must read Pause
+	// while one of them is running, as it does while the player itself plays.
+	const shuttling = useSyncExternalStore(shuttlePlayback.subscribe, shuttlePlayback.isRunning, () => false);
 	// A media item showing in the player (the Source preview) is what Play plays, and what the button reflects.
 	const sourceShown = useSourceStore((s) => s.assetId !== null);
 	const sourcePlaying = useSourceStore((s) => s.assetId !== null && s.playing);
-	const isPlaying = sourceShown ? sourcePlaying : timelinePlaying;
+	const isPlaying = sourceShown ? sourcePlaying : timelinePlaying || shuttling;
 	// An empty timeline has nothing to play: greyed out, as in CapCut (not a button that does nothing). Not while a
 	// media item is open in the player: that item plays.
 	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0) && !sourceShown;

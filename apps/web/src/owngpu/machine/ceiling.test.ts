@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FAKE_VAST_KEY, startFakeVast } from "../../../../../../GaziyavShell/test/fake-vast.mjs";
+import { FAKE_VAST_KEY, startFakeVast } from "../../../../../desktop/test/fake-vast.mjs";
 import { HostBook } from "../host/hostbook";
 import { VastHost } from "../host/vast";
 import { hello, send, sendJson } from "../transport/client";

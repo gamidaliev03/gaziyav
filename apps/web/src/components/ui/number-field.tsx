@@ -8,6 +8,7 @@ import { useFocusLock } from "@/hooks/use-focus-lock";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons";
+import { registerCanceller } from "@/editor/cancel-interaction";
 
 const SUFFIX_GAP_PX = 6;
 
@@ -113,6 +114,103 @@ interface NumberFieldProps
 	isDefault?: boolean;
 }
 
+/**
+ * One drag on a number field's icon handle: the value previews as the pointer moves and is committed on release.
+ * Exported for its regression test. Esc — editor/cancel-interaction — lets the drag go: the value it started from
+ * comes back (preview only) and nothing is committed; the listeners and the pointer lock are released.
+ */
+export function beginNumberScrub({
+	event,
+	startValue,
+	target,
+	scrubRanges,
+	scrubClamp,
+	dragSensitivity,
+	onScrub,
+	onScrubEnd,
+}: {
+	event: { clientX: number };
+	/** The value shown when the drag starts (0 on a «Mixed» field: its onScrub then reads pixels). */
+	startValue: number;
+	target: HTMLElement | null;
+	scrubRanges?: readonly ScrubRange[];
+	scrubClamp?: ScrubClamp;
+	dragSensitivity: DragSensitivity;
+	onScrub: (value: number) => void;
+	onScrubEnd?: () => void;
+}): void {
+	let cumulativeDelta = 0;
+	let hasReceivedFirstMove = false;
+	let lastX = event.clientX;
+	let lastValue = startValue;
+	let released = false;
+	let cancelled = false;
+	let stopCanceller: () => void = () => {};
+	const stop = () => {
+		document.removeEventListener("pointermove", handlePointerMove);
+		document.removeEventListener("pointerup", handlePointerUp);
+		document.exitPointerLock?.();
+		stopCanceller();
+	};
+	// The lock can be refused (window not focused, or right after the user left a lock with Esc), and
+	// that rejection went unhandled. Scrubbing doesn't need it: movementX keeps coming without the lock,
+	// the cursor just stays visible.
+	// The lock can also arrive after the button is already up (a quick click): it is let go at once then, or the
+	// cursor stayed hidden and every click went to this handle until Esc.
+	target
+		?.requestPointerLock?.()
+		?.then?.(() => {
+			if (released) document.exitPointerLock();
+		})
+		?.catch?.(() => {});
+
+	const handlePointerMove = (moveEvent: PointerEvent) => {
+		if (cancelled) return;
+		// Locked: the cursor stays put and movementX carries the motion (its first value after the lock is often a
+		// bogus warp). Without movementX (lock refused, or a synthetic pointer) the cursor moves: read where it is.
+		const fromCursor = moveEvent.clientX - lastX;
+		lastX = moveEvent.clientX;
+		if (moveEvent.movementX !== 0 && document.pointerLockElement === target && !hasReceivedFirstMove) {
+			hasReceivedFirstMove = true;
+			return;
+		}
+		cumulativeDelta += moveEvent.movementX !== 0 ? moveEvent.movementX : fromCursor;
+		const newValue = scrubRanges
+			? scrubAcrossRanges({
+					startValue,
+					pixelDelta: cumulativeDelta,
+					ranges: scrubRanges,
+					min: scrubClamp?.min,
+					max: scrubClamp?.max,
+				})
+			: startValue + cumulativeDelta * DRAG_SENSITIVITIES[dragSensitivity];
+		// Crossing 0 or reaching an end of the range taps the trackpad once (haptics).
+		if (crossesDetent(lastValue, newValue, [0, ...(scrubClamp?.min != null ? [scrubClamp.min] : []), ...(scrubClamp?.max != null ? [scrubClamp.max] : [])])) haptic("limit");
+		lastValue = newValue;
+		onScrub(newValue);
+	};
+
+	const handlePointerUp = () => {
+		if (released || cancelled) return;
+		released = true;
+		stop();
+		onScrubEnd?.();
+	};
+
+	const cancel = () => {
+		if (released || cancelled) return;
+		cancelled = true;
+		released = true;
+		stop();
+		// The number the drag started from, previewed only: no undo step for a drag the user let go of with Esc.
+		onScrub(startValue);
+	};
+
+	stopCanceller = registerCanceller({ fn: cancel });
+	document.addEventListener("pointermove", handlePointerMove);
+	document.addEventListener("pointerup", handlePointerUp);
+}
+
 function NumberField({
 	className,
 	icon,
@@ -137,8 +235,6 @@ function NumberField({
 }: NumberFieldProps & { ref?: React.Ref<HTMLInputElement> }) {
 	const iconRef = useRef<HTMLButtonElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	const startValueRef = useRef(0);
-	const cumulativeDeltaRef = useRef(0);
 	const [isInputFocused, setIsInputFocused] = useState(false);
 	const ghostValue = Array.isArray(value) ? value.join(", ") : String(value ?? "");
 
@@ -155,60 +251,16 @@ function NumberField({
 	const handleIconPointerDown = (event: React.PointerEvent) => {
 		if (!onScrub || disabled || event.button !== 0) return;
 		const parsed = parseFloat(String(value ?? "0"));
-		startValueRef.current = Number.isNaN(parsed) ? 0 : parsed;
-		cumulativeDeltaRef.current = 0;
-		let hasReceivedFirstMove = false;
-		let lastX = event.clientX;
-		let lastValue = startValueRef.current;
-		// The lock can be refused (window not focused, or right after the user left a lock with Esc), and
-		// that rejection went unhandled. Scrubbing doesn't need it: movementX keeps coming without the lock,
-		// the cursor just stays visible.
-		// The lock can also arrive after the button is already up (a quick click): it is let go at once then, or the
-		// cursor stayed hidden and every click went to this handle until Esc.
-		let released = false;
-		iconRef.current
-			?.requestPointerLock()
-			?.then(() => {
-				if (released) document.exitPointerLock();
-			})
-			.catch(() => {});
-
-		const handlePointerMove = (moveEvent: PointerEvent) => {
-			// Locked: the cursor stays put and movementX carries the motion (its first value after the lock is often a
-			// bogus warp). Without movementX (lock refused, or a synthetic pointer) the cursor moves: read where it is.
-			const fromCursor = moveEvent.clientX - lastX;
-			lastX = moveEvent.clientX;
-			if (moveEvent.movementX !== 0 && document.pointerLockElement === iconRef.current && !hasReceivedFirstMove) {
-				hasReceivedFirstMove = true;
-				return;
-			}
-			cumulativeDeltaRef.current += moveEvent.movementX !== 0 ? moveEvent.movementX : fromCursor;
-			const newValue = scrubRanges
-				? scrubAcrossRanges({
-						startValue: startValueRef.current,
-						pixelDelta: cumulativeDeltaRef.current,
-						ranges: scrubRanges,
-						min: scrubClamp?.min,
-						max: scrubClamp?.max,
-					})
-				: startValueRef.current +
-					cumulativeDeltaRef.current * DRAG_SENSITIVITIES[dragSensitivity];
-			// Crossing 0 or reaching an end of the range taps the trackpad once (haptics).
-			if (crossesDetent(lastValue, newValue, [0, ...(scrubClamp?.min != null ? [scrubClamp.min] : []), ...(scrubClamp?.max != null ? [scrubClamp.max] : [])])) haptic("limit");
-			lastValue = newValue;
-			onScrub(newValue);
-		};
-
-		const handlePointerUp = () => {
-			released = true;
-			document.removeEventListener("pointermove", handlePointerMove);
-			document.removeEventListener("pointerup", handlePointerUp);
-			document.exitPointerLock();
-			onScrubEnd?.();
-		};
-
-		document.addEventListener("pointermove", handlePointerMove);
-		document.addEventListener("pointerup", handlePointerUp);
+		beginNumberScrub({
+			event,
+			startValue: Number.isNaN(parsed) ? 0 : parsed,
+			target: iconRef.current,
+			scrubRanges,
+			scrubClamp,
+			dragSensitivity,
+			onScrub,
+			onScrubEnd,
+		});
 	};
 
 	const canScrub = Boolean(icon && onScrub);

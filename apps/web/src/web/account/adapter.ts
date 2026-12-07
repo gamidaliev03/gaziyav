@@ -1,19 +1,14 @@
-// fal.ai for the page in the browser edition — what the Mac app's server answers at /api/fal (app/api/fal/[...path]):
-//   GET  /api/fal/status   → { key, hint, choices, models, spent, kie, argo }   (never the key: its last four only)
-//   POST /api/fal/model    { task, id } → the new status (the visitor's pick, kept in this browser)
-//   POST /api/fal/check    → { ok } | { ok: false, error }   (asks fal whether it takes the key)
-//   GET  /api/fal/balance  → { balance }   (fal tells it to an admin key only: otherwise null, never a guess)
-// Prices are the catalog's (fal/models.ts): the numbers on the buttons are the ones every browser job bills by.
-import { apiOf, chosenModel, FAL_MODELS, FAL_TASKS, type FalTask, modelsFor } from "@/fal/models";
+// Browser account/model settings behind the app's existing /api/fal response shape. Execution and connection checks use
+// only the same-origin Modal proxy; this module has no account host, credential field or provider-key storage.
+import { apiOf, chosenModel, FAL_TASKS, type FalTask, modelsFor } from "@/fal/models";
 import { failure, json, jsonBody, matches, pageLang, type Route } from "../answer";
-import { keyHint, readKey } from "../lipsync/key";
 import type { WebAiAdapter } from "../lipsync/adapter";
-import { QUEUE, type Provider } from "../lipsync/provider";
+import type { Provider } from "../lipsync/provider";
 import { type Lang, say, WebLipError } from "../lipsync/sentences";
+import { migrateModelId } from "../models";
 
 export const CHOICES_SLOT = "gz-web-fal-models";
-const KEYS = { fal: true, kie: false, argo: false } as const;
-const ACCOUNT = "https://api.fal.ai";
+const KEYS = { modal: true, fal: false, wavespeed: false, kie: false, argo: false } as const;
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const store = (): KV | null => {
@@ -24,14 +19,30 @@ const store = (): KV | null => {
 	}
 };
 
-/** The visitor's model picks (one per task), as the Mac keeps falModels in its settings. */
+/** Saved picks migrate to exact Modal ids. Unknown hosted ids are explicitly dropped, never submitted to the proxy. */
 export function readChoices(kv: KV | null = store()): Partial<Record<FalTask, string>> {
+	let saved: Record<string, unknown>;
 	try {
-		const j = JSON.parse(kv?.getItem(CHOICES_SLOT) ?? "{}");
-		return j && typeof j === "object" && !Array.isArray(j) ? (j as Partial<Record<FalTask, string>>) : {};
+		const parsed = JSON.parse(kv?.getItem(CHOICES_SLOT) ?? "{}") as unknown;
+		saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
 	} catch {
-		return {};
+		saved = {};
 	}
+	const out: Partial<Record<FalTask, string>> = {};
+	for (const { id: task } of FAL_TASKS) {
+		const value = typeof saved[task] === "string" ? saved[task] : "";
+		if (!value) continue;
+		if (task === "llm") {
+			if (/^[\w.-]+\/[\w.:-]+$/.test(value)) out[task] = value;
+			continue;
+		}
+		const migrated = migrateModelId(value, task);
+		if (migrated) out[task] = migrated;
+	}
+	try {
+		if (JSON.stringify(saved) !== JSON.stringify(out)) kv?.setItem(CHOICES_SLOT, JSON.stringify(out));
+	} catch {}
+	return out;
 }
 
 const ROUTES: Route[] = [
@@ -41,67 +52,47 @@ const ROUTES: Route[] = [
 	["POST", /^\/api\/fal\/check$/],
 ];
 
-export function createAccount(d: { provider: Provider; key?: () => string | null; kv?: KV | null; lang?: () => Lang }) {
-	const key = d.key ?? (() => readKey());
+export function createAccount(d: { provider: Provider; kv?: KV | null; lang?: () => Lang }) {
 	const kv = d.kv === undefined ? store() : d.kv;
 	const lang = d.lang ?? pageLang;
 	const choices = () => readChoices(kv);
 	const none = { key: false, hint: null, spent: { total: 0, byTask: {} } };
 
-	function status() {
-		const k = key();
+	async function status() {
+		const connection = await d.provider.statusConnection().catch((error: unknown) => ({ connected: false, name: "Gaziyav Modal", error: (error as Error)?.message || "Modal is not reachable." }));
 		const picks = choices();
 		return {
-			key: !!k,
-			hint: keyHint(k),
-			choices: Object.fromEntries(FAL_TASKS.map((t) => [t.id, chosenModel(t.id, picks, KEYS).id])),
-			models: FAL_MODELS,
+			key: connection.connected,
+			hint: null,
+			choices: Object.fromEntries(FAL_TASKS.map((t) => [t.id, t.id === "llm" ? chosenModel(t.id, picks, KEYS).id : migrateModelId(picks[t.id] ?? "", t.id) ?? modelsFor(t.id, KEYS)[0]?.id ?? ""])),
+			models: FAL_TASKS.filter((task) => task.id !== "llm").flatMap((task) => modelsFor(task.id, KEYS)),
 			spent: { total: 0, byTask: {} },
 			kie: none,
 			argo: none,
+			empty: {},
 		};
 	}
 
-	function choose(b: { task?: string; id?: string }) {
+	async function choose(b: { task?: string; id?: string }) {
 		const task = FAL_TASKS.find((t) => t.id === b.task)?.id;
 		const id = String(b.id ?? "").trim();
-		if (!task || !id) throw new WebLipError("web.bad_model");
-		if (task === "llm") {
-			if (!/^[\w.-]+\/[\w.:-]+$/.test(id)) throw new WebLipError("web.bad_model");
-		} else {
-			const m = modelsFor(task).find((x) => x.id === id);
-			if (!m) throw new WebLipError("web.bad_model");
-			// kie.ai's and ArgoLink's models run in the app only: the page holds one key, fal's
-			if (apiOf(m) !== "fal") throw new WebLipError("web.model_app_only");
-		}
+		if (!task || !id || task === "llm") throw new WebLipError("web.bad_model");
+		const migrated = migrateModelId(id, task);
+		const model = migrated ? modelsFor(task, KEYS).find((item) => item.id === migrated) : undefined;
+		if (!model || apiOf(model) !== "modal") throw new WebLipError("web.model_app_only");
 		try {
-			kv?.setItem(CHOICES_SLOT, JSON.stringify({ ...choices(), [task]: id }));
+			kv?.setItem(CHOICES_SLOT, JSON.stringify({ ...choices(), [task]: migrated }));
 		} catch {}
 		return status();
 	}
 
-	/** Whether fal takes the key: the status of a request that doesn't exist (free; a refused key answers 401/403). */
-	async function check(): Promise<{ ok: true } | { ok: false; error: string }> {
-		if (!key()) return { ok: false, error: say("web.no_key", lang()) };
+	async function check(): Promise<{ ok: boolean; error?: string }> {
 		try {
-			await d.provider.request(`${QUEUE}/fal-ai/flux/requests/00000000-0000-4000-8000-000000000000/status`, { method: "GET" });
-			return { ok: true };
+			const connection = await d.provider.statusConnection();
+			if (!connection.connected) return { ok: false, error: say("web.no_key", lang()) };
+			return await d.provider.checkConnection();
 		} catch (error) {
-			const k = error instanceof WebLipError ? error.key : "web.network";
-			if (k === "web.key_refused" || k === "web.network" || k === "web.no_key") return { ok: false, error: say(k, lang()) };
-			// «no such request» (or an empty balance): the key itself was accepted
-			return { ok: true };
-		}
-	}
-
-	async function balance(): Promise<number | null> {
-		if (!key()) return null;
-		try {
-			const res = await d.provider.request(`${ACCOUNT}/v1/account/billing?expand=credits`, { method: "GET" }, AbortSignal.timeout(15_000));
-			const v = ((await res.json()) as { credits?: { current_balance?: unknown } }).credits?.current_balance;
-			return typeof v === "number" && Number.isFinite(v) ? v : null;
-		} catch {
-			return null;
+			return { ok: false, error: (error as Error)?.message || say("web.network", lang()) };
 		}
 	}
 
@@ -110,9 +101,9 @@ export function createAccount(d: { provider: Provider; key?: () => string | null
 		async answer(path, init) {
 			const head = path.split("?")[0].split("/")[3];
 			try {
-				if (head === "status") return json(status());
-				if (head === "balance") return json({ balance: await balance() });
-				if (head === "model") return json(choose(await jsonBody(init)));
+				if (head === "status") return json(await status());
+				if (head === "balance") return json({ balance: null });
+				if (head === "model") return json(await choose(await jsonBody(init)));
 				if (head === "check") return json(await check());
 				return json({ error: "Unknown request" }, 404);
 			} catch (error) {

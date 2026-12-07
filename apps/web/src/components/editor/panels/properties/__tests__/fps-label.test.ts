@@ -1,6 +1,12 @@
 // polish3 (11.11): Details said «25.00fps» and «23.98fps» (rounded) while Export says «23.976fps».
-import { describe, expect, test } from "bun:test";
-import { fpsLabel } from "../details-view";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+
+let fpsLabel: typeof import("../details-view").fpsLabel;
+beforeAll(async () => {
+	await installOpenCutWasm();
+	({ fpsLabel } = await import("../details-view"));
+});
 
 describe("Details → Frame rate reads like the Export window", () => {
 	test("whole rates without decimals, NTSC rates exact", () => {

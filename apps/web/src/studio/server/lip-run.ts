@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { falModel, type FalModel, price } from "@/fal/models";
-import { falLipsync } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel } from "@/fal/lipsync";
 import { type LipOptions, lipOptionsKey } from "@/fal/wire";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
@@ -15,7 +15,7 @@ import { CancelledError, StudioError } from "./errors";
 import { newFile, removeFile } from "./files";
 import type { Job } from "./jobs";
 import type { FaceMark } from "./lip-compose";
-import { judgeFaces, ladder, recommend, sampleModel } from "./lip-ladder";
+import { judgeFaces, ladder, recommendedModel, sampleModel } from "./lip-ladder";
 import { cutRequest, faceMarks, partsOf, type Picture, pictureOf, sceneCuts, soundSpans, type StitchPart, type StitchStats, stitch, videoInfo, type VideoInfo } from "./lip-media";
 import { type Plan, PLAN_RULES, planLipsync, type PlanRules, sampleWindow, wholePlan } from "./lip-plan";
 import { colourTags, faceCheck, freezeVideo, loopVideo, pingpongVideo, probe, trimVideo } from "./media";
@@ -220,10 +220,10 @@ export async function preflightExtras(o: {
 	const face = await faceCheck(o.source, { start: o.start, length: a.lengths.keep }, o.signal);
 	const faces = judgeFaces(face?.faces ?? [], a.info, face?.frames || 5);
 	const side = Math.min(a.info.width, a.info.height);
-	const models = ladder({ plan: { duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, rules: rulesOf(s) }, pieces: s.pieces && a.speech.length > 0, side });
-	const rec = recommend(faces);
+	const models = ladder({ plan: { duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, rules: rulesOf(s) }, pieces: s.pieces && a.speech.length > 0, side, api: o.model.api });
+	const rec = recommendedModel(faces, o.model);
 	const window = sampleWindow({ duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, levels: a.levels, levelStep: 0.01, at: o.sampleAt });
-	const sample = window ? sampleOffer(window, a.info.fps, o.model, plan) : null;
+	const sample = window ? sampleOffer(window, a.info.fps, o.model) : null;
 	return {
 		plan: { ...planData(plan, o.model), cutsKnown: a.cutsKnown, cuts: a.cuts },
 		models: models.map((m) => ({ ...m, recommended: m.id === rec.id })),
@@ -234,12 +234,11 @@ export async function preflightExtras(o: {
 	};
 }
 
-function sampleOffer(w: { a: number; b: number }, fps: number, full: FalModel, plan: Plan) {
+function sampleOffer(w: { a: number; b: number }, fps: number, full: FalModel) {
 	const seconds = (w.b - w.a) / fps + LIPSYNC_TAIL_SECONDS;
-	const first = plan.requests[0]?.usd ?? price(full, seconds);
-	const cheap = sampleModel(seconds, full, price(full, seconds));
-	// no per-second model is cheaper than the full model's floor: the full model's first request is the sample
-	if (!cheap) return { from: w.a / fps, to: w.b / fps, model: full.id, usd: first, seconds: plan.requests[0]?.seconds ?? seconds, reuse: true, why: "no_cheaper_per_second" as const };
+	const actual = price(full, seconds);
+	const cheap = sampleModel(seconds, full, actual);
+	if (!cheap) return { from: w.a / fps, to: w.b / fps, model: full.id, usd: actual, seconds, reuse: true, why: "no_cheaper_per_second" as const };
 	return { from: w.a / fps, to: w.b / fps, model: cheap.model.id, usd: price(cheap.model, seconds), seconds, reuse: cheap.model.id === full.id };
 }
 
@@ -300,9 +299,11 @@ export async function runPieces(job: Job, o: {
 }): Promise<PiecesResult> {
 	const s = lipSettings();
 	const prep = await job.step("prepare", async (signal) => {
-		job.detail("prepare", "finding where somebody speaks");
+		// the CPU work of this step (a decode of the clip) takes a minute or two: the stage says so, or the wait looks
+		// like a hang
+		job.detail("prepare", "reading the clip and finding where somebody speaks — about a minute on this Mac");
 		const a = await analyse({ source: o.source, start: o.start, pieceSeconds: o.pieceSeconds, audio: o.audio, fit: o.fit, dir: o.dir, cuts: o.cuts, scan: true, chroma444: s.chroma444, build: true, signal });
-		let model = falModel(o.modelId) as FalModel;
+		let model = lipsyncModel(o.modelId);
 		const full = model;
 		let window: { a: number; b: number } | null = null;
 		if (o.mode === "sample") {
@@ -310,7 +311,7 @@ export async function runPieces(job: Job, o: {
 			if (!window) throw new StudioError("Nobody speaks in this sound — there is nothing to sample.", { key: "lipsync.sample_no_speech" });
 			const named = o.sampleModel ? falModel(o.sampleModel) : undefined;
 			const cheap = sampleModel((window.b - window.a) / a.info.fps + LIPSYNC_TAIL_SECONDS, full, price(full, (window.b - window.a) / a.info.fps + LIPSYNC_TAIL_SECONDS));
-			model = named?.task === "lipsync" ? named : (cheap?.model ?? full);
+			model = named?.task === "lipsync" && named.api === full.api ? named : (cheap?.model ?? full);
 		}
 		const variant = model.id === full.id ? o.variant : o.variant.replace(full.id, model.id);
 		const key = await baseKey(o.source, o.start, o.pieceSeconds, a.lengths.audio, variant);
@@ -364,6 +365,7 @@ export async function runPieces(job: Job, o: {
 			publish();
 			await cutRequest({ base: a.base.file, k0: a.base.k0, fps: plan.fps, segments: r.segments, audio: a.lengths.audio, picture: a.picture, tail: LIPSYNC_TAIL_SECONDS, minSeconds: model.minSeconds, video, sound, signal });
 			// the face of every sent frame, while the model works (Apple Vision on this Mac)
+			if (s.composite) job.detail("lipsync", `piece ${ri + 1} of ${plan.requests.length} · reading the face of the piece`);
 			const marks = s.composite ? faceMarks(video, signal).catch(() => null) : Promise.resolve(null);
 			for (let attempt = 1; ; attempt++) {
 				try {

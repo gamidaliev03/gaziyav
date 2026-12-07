@@ -5,13 +5,15 @@
 //   - priceOf: one sum for the whole press; estimated when a step is priced before its inputs exist;
 //   - run: a sum above the spend limit asks once (the press is the consent under it); steps start when what feeds them is
 //     made (independent branches side by side, at most `concurrency`); a failed step stops the chain with the service's
-//     own sentence on that node; a node already running (another press, a picked-up job) is waited for, never paid twice;
+//     own sentence on that node; a node already running with the same settings is joined, never paid twice, while changed
+//     settings run after its old flight;
 //   - cancel: one node (its chain stops), or everything; finished nodes keep their results;
 //   - reattach: every node with a saved job is followed again; its result lands as if the run had never stopped.
 import {
 	type Board,
 	type BoardNode,
 	edgesInto,
+	freshness,
 	inPort,
 	inputsOf,
 	type NodeInputs,
@@ -22,6 +24,8 @@ import {
 	OUT_TYPE,
 	planRun,
 	portsOf,
+	stableJson,
+	videoSourceOfNode,
 	type RunScope,
 } from "./model";
 import {
@@ -31,6 +35,7 @@ import {
 	type NodeEngine,
 	type EngineHooks,
 	type NodeRunner,
+	type NodeRun,
 	type PriceQuote,
 	type RunCtl,
 	type RunnerTable,
@@ -108,76 +113,108 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 /** The inputs a step really has now; a required port whose feeder made nothing stops it. */
 function readyInputs(board: Board, node: BoardNode): NodeInputs {
 	const inputs = wiredInputs(board, node.id);
+	if (edgesInto(board, node.id).some((e) => freshness(board, e.from.node) === "stale")) {
+		throw new Error("An input changed during the run. Check the price and run again.");
+	}
 	for (const p of portsOf(node).inputs) if (p.required && !inputs[p.id]?.length) throw new Error(BLOCK_TEXT.input);
 	return inputs;
+}
+
+/** The settings the user agreed to run, excluding results that may be produced by this chain. */
+function stepSettings(board: Board, node: BoardNode): string {
+	const wires = edgesInto(board, node.id).map((edge) => [edge.from, edge.to.port]);
+	return stableJson([node.kind, node.mode ?? null, node.params, node.source ?? null, wires]);
 }
 
 interface Flight {
 	ac: AbortController;
 	done: Promise<NodeOutput | null>;
+	nodeId: string;
+	projectId: string;
+	sig: string;
 }
 
 export function createEngine(table: RunnerTable, hooks: EngineHooks, options: EngineOptions = {}): Engine {
 	const flights = new Map<string, Flight>();
-	const chains = new Set<{ ac: AbortController; nodes: Set<string> }>();
+	const chains = new Set<{ ac: AbortController; nodes: Set<string>; projectId: string }>();
 	const concurrency = Math.max(1, options.concurrency ?? 3);
+	const key = (projectId: string, boardId: string, nodeId: string) => JSON.stringify([projectId, boardId, nodeId]);
+	const isActive = (projectId: string) => hooks.projectId() === projectId;
+	const setRun = (projectId: string, nodeId: string, run: Partial<NodeRun> | null) => {
+		if (isActive(projectId)) hooks.setRun(nodeId, run);
+	};
+	const setJob = (projectId: string, boardId: string, nodeId: string, job: NodeJob | undefined) => {
+		if (isActive(projectId)) hooks.setJob(boardId, nodeId, job);
+	};
+	const stillCurrent = (projectId: string, boardId: string, nodeId: string, sig: string) => {
+		const board = isActive(projectId) ? hooks.board(boardId) : undefined;
+		return !!board && nodeSig(board, nodeId) === sig && !edgesInto(board, nodeId).some((edge) => freshness(board, edge.from.node) === "stale");
+	};
 
-	/** One node, made once: a second press while it runs waits for the same flight. */
-	function fly(boardId: string, node: BoardNode, runner: NodeRunner, inputs: NodeInputs, ctl: Omit<StepCtl, "signal" | "onStage" | "onJob" | "sig">, outer: AbortSignal): Flight {
+	/** One node, made once for one signature: a second press of the same settings waits for the same flight. */
+	function fly(boardId: string, projectId: string, node: BoardNode, runner: NodeRunner, inputs: NodeInputs, ctl: Omit<StepCtl, "signal" | "onStage" | "onJob" | "sig">, outer: AbortSignal): Flight {
+		const flightKey = key(projectId, boardId, node.id);
 		const ac = new AbortController();
 		const stop = () => ac.abort();
 		if (outer.aborted) ac.abort();
 		else outer.addEventListener("abort", stop, { once: true });
 		const board = hooks.board(boardId) as Board;
 		const sig = nodeSig(board, node.id);
-		hooks.setRun(node.id, { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined });
+		const sourceClip = videoSourceOfNode(board, node.id);
+		setRun(projectId, node.id, { status: "running", stage: undefined, progress: 0, error: undefined, ownStart: undefined });
 		const done = (async () => {
 			try {
 				const out = await runner.run(node, inputs, {
 					...ctl,
 					signal: ac.signal,
 					sig,
+					stillCurrent: () => stillCurrent(projectId, boardId, node.id, sig),
 					onStage: (stage, progress, extra) => {
-						if (!ac.signal.aborted) hooks.setRun(node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
+						if (!ac.signal.aborted) setRun(projectId, node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
 					},
-					onJob: (job: NodeJob) => hooks.setJob(boardId, node.id, { ...job, sig }),
+					onJob: (job: NodeJob) => setJob(projectId, boardId, node.id, { ...job, sig, ...(sourceClip && { sourceClip }) }),
 				} as StepCtl);
 				if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-				const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig, madeAt: out.madeAt || Date.now() };
-				hooks.setOutput(boardId, node.id, output);
-				hooks.setJob(boardId, node.id, undefined);
-				hooks.setRun(node.id, { status: "done", stage: undefined, progress: 1, error: undefined });
+				const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig, madeAt: out.madeAt || Date.now(), ...(sourceClip && { sourceClip }) };
+				// The result belongs to the project the press started in. Another project may hold a board with the
+				// same id (a duplicated project keeps the ids): the result is never written into that one.
+				if (isActive(projectId)) hooks.setOutput(boardId, node.id, output);
+				setJob(projectId, boardId, node.id, undefined);
+				setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1, error: undefined });
 				return output;
 			} catch (e) {
-				hooks.setJob(boardId, node.id, undefined);
+				setJob(projectId, boardId, node.id, undefined);
 				if (ac.signal.aborted || isAbort(e)) {
-					hooks.setRun(node.id, { status: "cancelled", stage: undefined, progress: undefined });
+					setRun(projectId, node.id, { status: "cancelled", stage: undefined, progress: undefined });
 					throw new DOMException("Cancelled", "AbortError");
 				}
-				hooks.setRun(node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
+				setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
 				throw e;
 			} finally {
 				outer.removeEventListener("abort", stop);
-				if (flights.get(node.id)?.ac === ac) flights.delete(node.id);
+				if (flights.get(flightKey)?.ac === ac) flights.delete(flightKey);
 			}
 		})();
-		const flight = { ac, done };
-		flights.set(node.id, flight);
+		const flight = { ac, done, nodeId: node.id, projectId, sig };
+		flights.set(flightKey, flight);
 		done.catch(() => {});
 		return flight;
 	}
 
 	const engine: Engine = {
 		plan(board, nodeId, scope: RunScope = "node") {
-			return { boardId: board.id, target: nodeId, scope, ...planRun(board, nodeId, scope) };
+			return { boardId: board.id, projectId: hooks.projectId(), target: nodeId, scope, ...planRun(board, nodeId, scope) };
 		},
 
 		priceOf: (plan, board) => priceSteps(table, plan, board),
 
 		async run(plan) {
 			const report: RunReport = { done: [], cancelled: false, usd: 0 };
+			const projectId = plan.projectId ?? hooks.projectId();
+			if (!isActive(projectId)) return { ...report, cancelled: true };
+			const flightKey = (nodeId: string) => key(projectId, plan.boardId, nodeId);
 			const fail = (nodeId: string, error: string): RunReport => {
-				hooks.setRun(nodeId, { status: "error", error, stage: undefined, progress: undefined });
+				setRun(projectId, nodeId, { status: "error", error, stage: undefined, progress: undefined });
 				return { ...report, failed: { nodeId, error } };
 			};
 			if (plan.blocked.length) return fail(plan.blocked[0].nodeId, BLOCK_TEXT[plan.blocked[0].reason]);
@@ -185,18 +222,19 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			if (!board0) return { ...report, failed: { nodeId: plan.target, error: NOT_HERE } };
 			if (!plan.steps.length) return report;
 			const price = await priceSteps(table, plan, board0);
+			if (!isActive(projectId)) return { ...report, cancelled: true };
 			if (price.blocking) {
 				const at = plan.steps.find((s) => price.perNode[s.nodeId]?.blocking === price.blocking || !price.perNode[s.nodeId])?.nodeId ?? plan.target;
 				return fail(at, price.blocking);
 			}
 			const limit = options.limitUsd?.() ?? Number.POSITIVE_INFINITY;
 			if (price.usd > limit + 1e-9 && options.confirm && !(await options.confirm(price, plan))) return { ...report, cancelled: true };
+			if (!isActive(projectId)) return { ...report, cancelled: true };
 			// what the press agreed to: the sum shown, or the limit under which no question is asked
 			const agreed = Math.max(price.usd, Number.isFinite(limit) ? limit : price.usd);
-			const projectId = hooks.projectId();
-			const chain = { ac: new AbortController(), nodes: new Set(plan.steps.map((s) => s.nodeId)) };
+			const chain = { ac: new AbortController(), nodes: new Set(plan.steps.map((s) => s.nodeId)), projectId };
 			chains.add(chain);
-			for (const s of plan.steps) if (!flights.has(s.nodeId)) hooks.setRun(s.nodeId, { status: "waiting", stage: undefined, progress: undefined, error: undefined, price: price.perNode[s.nodeId] });
+			for (const s of plan.steps) if (!flights.has(flightKey(s.nodeId))) setRun(projectId, s.nodeId, { status: "waiting", stage: undefined, progress: undefined, error: undefined, price: price.perNode[s.nodeId] });
 
 			const feeders = new Map(plan.steps.map((s) => [s.nodeId, edgesInto(board0, s.nodeId).map((e) => e.from.node).filter((id) => chain.nodes.has(id))]));
 			const pending = [...plan.steps];
@@ -206,26 +244,41 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 
 			const exec = async (step: (typeof plan.steps)[number]) => {
 				const id = step.nodeId;
-				const before = flights.get(id);
-				if (before) {
-					// already being made (another press, a picked-up job): its result is this step's
-					const out = await before.done;
-					if (!out) throw new Error(NOT_HERE);
-					finished.add(id);
-					report.done.push(id);
+				const planned = nodeById(board0, id);
+				for (;;) {
+					if (chain.ac.signal.aborted || !isActive(projectId)) throw new DOMException("Cancelled", "AbortError");
+					const board = hooks.board(plan.boardId);
+					const node = board && nodeById(board, id);
+					const runner = node && runnerFor(table, node);
+					if (!board || !node || !runner || !planned) throw new Error(NOT_HERE);
+					if (stepSettings(board, node) !== stepSettings(board0, planned)) throw new Error("An input changed during the run. Check the price and run again.");
+					const before = flights.get(flightKey(id));
+					if (before) {
+						if (before.sig === nodeSig(board, id)) {
+							// The same settings are already being made: join that flight instead of paying twice.
+							const out = await before.done;
+							if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+							if (!out) throw new Error(NOT_HERE);
+							finished.add(id);
+							report.done.push(id);
+							return;
+						}
+						// Settings changed while the old flight ran. Wait for it, then look again: another press may have started the new one.
+						try {
+							await before.done;
+						} catch {}
+						if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+						continue;
+					}
+					const inputs = readyInputs(board, node);
+					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, ...(price.estimated && { budgetUsd: Math.max(0, round(agreed - report.usd)) }) }, chain.ac.signal);
+					const out = await flight.done;
+					if (out) {
+						finished.add(id);
+						report.done.push(id);
+						report.usd = round(report.usd + (out.costUsd ?? 0));
+					}
 					return;
-				}
-				const board = hooks.board(plan.boardId);
-				const node = board && nodeById(board, id);
-				const runner = node && runnerFor(table, node);
-				if (!board || !node || !runner) throw new Error(NOT_HERE);
-				const inputs = readyInputs(board, node);
-				const flight = fly(plan.boardId, node, runner, inputs, { projectId, again: step.again, ...(price.estimated && { budgetUsd: Math.max(0, round(agreed - report.usd)) }) }, chain.ac.signal);
-				const out = await flight.done;
-				if (out) {
-					finished.add(id);
-					report.done.push(id);
-					report.usd = round(report.usd + (out.costUsd ?? 0));
 				}
 			};
 
@@ -246,7 +299,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 									chain.ac.abort();
 								} else {
 									report.failed = { nodeId: step.nodeId, error: message(e) };
-									if (!flights.has(step.nodeId)) hooks.setRun(step.nodeId, { status: "error", error: message(e), stage: undefined, progress: undefined });
+									if (!flights.has(flightKey(step.nodeId))) setRun(projectId, step.nodeId, { status: "error", error: message(e), stage: undefined, progress: undefined });
 								}
 								stop = true;
 							});
@@ -269,21 +322,15 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			} finally {
 				chains.delete(chain);
 				// the steps that never started go back to idle (dropped, not failed)
-				for (const s of pending) if (!flights.has(s.nodeId)) hooks.setRun(s.nodeId, null);
+				for (const s of pending) if (!flights.has(flightKey(s.nodeId))) setRun(projectId, s.nodeId, null);
 			}
 			return report;
 		},
 
 		cancel(nodeId) {
-			if (!nodeId) {
-				for (const c of chains) c.ac.abort();
-				for (const f of flights.values()) f.ac.abort();
-				return;
-			}
-			const flight = flights.get(nodeId);
-			if (flight) flight.ac.abort();
-			// a waiting node: its press stops (what runs in it is stopped, what waits is dropped)
-			for (const c of chains) if (c.nodes.has(nodeId)) c.ac.abort();
+			const projectId = hooks.projectId();
+			for (const f of flights.values()) if (f.projectId === projectId && (!nodeId || f.nodeId === nodeId)) f.ac.abort();
+			for (const c of chains) if (c.projectId === projectId && (!nodeId || c.nodes.has(nodeId))) c.ac.abort();
 		},
 
 		async reattach(board) {
@@ -291,53 +338,59 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			const picks: Promise<unknown>[] = [];
 			for (const node of board.nodes) {
 				const job = node.job;
-				if (!job || flights.has(node.id)) continue;
+				const flightKey = key(projectId, board.id, node.id);
+				if (!job || flights.has(flightKey)) continue;
 				const runner = runnerFor(table, node);
 				if (!runner?.reattach) {
-					hooks.setJob(board.id, node.id, undefined);
+					setJob(projectId, board.id, node.id, undefined);
 					continue;
 				}
 				const ac = new AbortController();
-				hooks.setRun(node.id, { status: "running", stage: "Picking up", progress: undefined, error: undefined });
+				setRun(projectId, node.id, { status: "running", stage: "Picking up", progress: undefined, error: undefined });
 				const done = (async (): Promise<NodeOutput | null> => {
 					try {
 						const out = await (runner.reattach as NonNullable<NodeRunner["reattach"]>)(node, job, {
 							signal: ac.signal,
 							onStage: (stage, progress, extra) => {
-								if (!ac.signal.aborted) hooks.setRun(node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
+								if (!ac.signal.aborted) setRun(projectId, node.id, { stage, ...(progress !== undefined && { progress }), ownStart: extra?.ownStart });
 							},
 							projectId,
 							sig: job.sig,
+							stillCurrent: () => stillCurrent(projectId, board.id, node.id, job.sig) && (!job.sourceClip || stableJson(videoSourceOfNode(hooks.board(board.id) ?? board, node.id)) === stableJson(job.sourceClip)),
 							inputs: wiredInputs(board, node.id),
 							// a job of several calls (a dub: the voice, then the lips) saves the one it goes on to
-							onJob: (next: NodeJob) => hooks.setJob(board.id, node.id, { ...next, sig: job.sig }),
+							onJob: (next: NodeJob) => setJob(projectId, board.id, node.id, { ...next, sig: job.sig, ...(job.sourceClip && { sourceClip: job.sourceClip }) }),
 						} as StepCtl);
 						if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-						hooks.setJob(board.id, node.id, undefined);
+						setJob(projectId, board.id, node.id, undefined);
 						if (!out) {
-							hooks.setRun(node.id, null);
+							setRun(projectId, node.id, null);
 							return null;
 						}
-						const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig: job.sig, madeAt: out.madeAt || Date.now() };
-						hooks.setOutput(board.id, node.id, output);
-						hooks.setRun(node.id, { status: "done", stage: undefined, progress: 1 });
+						const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig: job.sig, madeAt: out.madeAt || Date.now(), ...(job.sourceClip && { sourceClip: job.sourceClip }) };
+						if (isActive(projectId)) hooks.setOutput(board.id, node.id, output);
+						setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1 });
 						return output;
 					} catch (e) {
-						hooks.setJob(board.id, node.id, undefined);
-						if (ac.signal.aborted || isAbort(e)) hooks.setRun(node.id, { status: "cancelled", stage: undefined, progress: undefined });
-						else hooks.setRun(node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
+						if (ac.signal.aborted || isAbort(e)) {
+							setJob(projectId, board.id, node.id, undefined);
+							setRun(projectId, node.id, { status: "cancelled", stage: undefined, progress: undefined });
+						} else {
+							// A pickup error can be transient. Keep the service id so the next resume can retry instead of paying again.
+							setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
+						}
 						return null;
 					} finally {
-						if (flights.get(node.id)?.ac === ac) flights.delete(node.id);
+						if (flights.get(flightKey)?.ac === ac) flights.delete(flightKey);
 					}
 				})();
-				flights.set(node.id, { ac, done });
+				flights.set(flightKey, { ac, done, nodeId: node.id, projectId, sig: job.sig });
 				picks.push(done);
 			}
 			await Promise.all(picks);
 		},
 
-		running: () => [...flights.keys()],
+		running: () => [...flights.values()].filter((flight) => isActive(flight.projectId)).map((flight) => flight.nodeId),
 	};
 	return engine;
 }

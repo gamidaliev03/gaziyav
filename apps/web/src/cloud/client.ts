@@ -1,15 +1,16 @@
-// AI image / AI video in the editor (client side; WaveSpeed and kie.ai behind it): whether a key is set, the generations of this
+// AI image / AI video in the editor (client side; Modal behind it): whether the deployment is connected, the generations of this
 // Mac (kept between launches) and the way a finished one gets into the project — only when taken: + adds it to Media,
 // a drag or a double-click puts it on the timeline.
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
-import { jobCenter, useJobsStore } from "@/jobs/store";
+import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
 import type { MediaAsset } from "@/media/types";
 import { t } from "@/i18n";
 import { uploadOnce } from "@/studio/client/api";
 import { placeOnTimeline } from "@/studio/client/editor-bridge";
+import { storageService } from "@/services/storage/service";
 
 /** A file bigger than this goes up by the streaming upload, not as the body of the request. */
 const BODY_LIMIT = 64e6;
@@ -19,11 +20,13 @@ import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
 import type { WsField } from "@/wavespeed/schema";
 import { setOwnOnOffer } from "@/owngpu/catalog";
+import type { GenerationBackend } from "@/ai/generation-backend";
 
 export type Kind = "video" | "image" | "audio";
 
 export interface PointStatus {
 	connected: boolean;
+	backend?: GenerationBackend;
 	name?: string;
 	/** What each API with a key has left, in US dollars (null: no key, or it didn't say). */
 	balances?: { wavespeed: number | null; kie: number | null; own?: number | null };
@@ -43,7 +46,7 @@ export interface PointModel {
 	/** The model a feature starts on: the list is cheapest first. */
 	default?: boolean;
 	/** The API the model runs on (a job goes there). */
-	api?: "wavespeed" | "kie" | "fal" | "own";
+	api?: "wavespeed" | "kie" | "fal" | "own" | "modal";
 	/** The own card's row: measured or not, a licence that needs the user's tick, the wait with the price. */
 	own?: OwnRowMark;
 	/** The list price (US dollars): a second of video at the model's start settings, or a picture. */
@@ -88,6 +91,7 @@ export interface OwnQuote {
 }
 
 export interface PointJob {
+	backend?: GenerationBackend;
 	id: string;
 	kind: Kind;
 	model: string;
@@ -108,6 +112,8 @@ export interface PointJob {
 	input?: PointInput;
 	/** The project it was made in: each project's panel lists only its own generations (the owner, 16.11). */
 	projectId?: string;
+	sceneId?: string;
+	take?: string;
 	/** The model's name as the server has it (a WaveSpeed id is not in the page's own tables). */
 	title?: string;
 	/** One line when it was made another way than asked (on kie.ai instead of an empty WaveSpeed). */
@@ -132,6 +138,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
  */
 export interface PointInput {
 	kind: Kind;
+	backend?: GenerationBackend;
 	prompt: string;
 	model: string;
 	aspect_ratio?: string;
@@ -160,6 +167,8 @@ export interface PointInput {
 	media?: Record<string, string[]>;
 	/** For a price before anything is uploaded: how many files each of those inputs will get. */
 	media_counts?: Record<string, number>;
+	/** Price a planned request locally, before its references can be uploaded. */
+	live?: boolean;
 	/** Audio: a voice of the model, the text's language, a music style, a song with words. */
 	voice?: string;
 	language_code?: string;
@@ -178,7 +187,7 @@ export interface PointDraft {
 /** The AI video tab's last mode and model of each mode (kept between launches). */
 export interface VideoPrefs {
 	mode?: VideoMode;
-	/** By mode; kie.ai's picks under «kie:<mode>», so a pick for one API never touches the other's. */
+	/** By mode, with WaveSpeed picks under `wavespeed:<mode>`. */
 	models?: Record<string, string>;
 }
 
@@ -190,14 +199,16 @@ interface State {
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
 	refresh: () => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean }) => Promise<PointJob>;
+	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
 	poll: () => Promise<void>;
 	forget: (id: string) => void;
-	/** Stops a running generation on fal (nothing more is billed for it). */
+	/** Requests a stop. Polling reports the outcome from the server. */
 	cancel: (id: string) => Promise<void>;
 	/** Runs a failed or stopped generation again with the same settings (a new job in its place). */
 	retry: (id: string) => Promise<PointJob>;
 }
+
+export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
 
 export const usePoint = create<State>()(
 	persist(
@@ -216,9 +227,12 @@ export const usePoint = create<State>()(
 				return status;
 			},
 			start: async (input, options) => {
+				const editor = EditorCore.getInstance();
+				const projectId = options?.projectId ?? editor.project.getActiveOrNull()?.metadata.id;
+				const sceneId = options?.sceneId ?? editor.scenes.getActiveSceneOrNull()?.id;
 				// The agent's step (quiet: agent/tools.ts generate_media): its price and the user's OK first, then a
 				// generation refused when it would cost more (the Generate tab's own button shows the price on it).
-				let allowed: number | undefined;
+				let allowed = options?.allowed;
 				if (options?.quiet) {
 					const price = await estimatePoint(input);
 					const ok = await approveSpend(describeInput(input), price, input.prompt);
@@ -226,24 +240,34 @@ export const usePoint = create<State>()(
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, ...(allowed === undefined ? {} : { allowed }), ...(options?.once ? { once: true } : {}), ...(options?.again ? { again: true } : {}) };
-				const { jobId, cost, note } = await api<{ jobId: string; cost: number; note?: string }>("generate", { method: "POST", body: JSON.stringify(body) });
-				const job: PointJob = { id: jobId, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
-				const projectId = EditorCore.getInstance().project.getActiveOrNull()?.metadata.id;
-				if (projectId) job.projectId = projectId;
-				set({ jobs: [job, ...get().jobs].slice(0, 40) });
+				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, take: options?.take, scope: projectId };
+				const { jobId, cost, note, take, backend, same } = await api<{ jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } }>("generate", { method: "POST", body: JSON.stringify(body) });
+				const existing = get().jobs.find((item) => item.id === jobId);
+				if (existing) {
+					if (options?.retry && (!same || same.state === "running") && existing.state === "failed") {
+						const resumed: PointJob = { ...existing, state: "queued", error: null };
+						set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
+						return { ...resumed, same };
+					}
+					return same ? { ...existing, same } : existing;
+				}
+				const pinned = backend ?? input.backend ?? "modal";
+				const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
+				const jobs = get().jobs;
+				const completed = jobs.filter((item) => !isActive(item)).slice(0, 39);
+				set({ jobs: [job, ...jobs.filter((item) => isActive(item) || completed.includes(item))] });
 				void get().refresh();
 				// an own-card job starts the card: the machine line reads the state now (it polls every 15 s while the card
 				// is off, so it said «Card off» through the whole start) — 1.0.74
 				if (String(input.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
-				return job;
+				return same ? { ...job, same } : job;
 			},
 			poll: async () => {
-				const active = get().jobs.filter((j) => j.state === "queued" || j.state === "running");
+				const active = get().jobs.filter(isActive);
 				for (const j of active) {
 					try {
 						const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`);
-						set({ jobs: get().jobs.map((x) => (x.id === j.id ? { ...x, state: v.state, progress: v.progress, error: v.error, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost > 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
+						set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, state: v.state, progress: v.progress, error: v.error, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
 						if (v.state === "succeeded") void get().refresh();
 						// a run that ended may have moved the job to another service (WaveSpeed out of money → kie.ai): the word
 						// beside the model lists reads the services again, so it says where the runs go now (1.0.74)
@@ -254,35 +278,26 @@ export const usePoint = create<State>()(
 					}
 				}
 			},
-			forget: (id) => set({ jobs: get().jobs.filter((j) => j.id !== id) }),
+			forget: (id) => set({ jobs: get().jobs.filter((j) => j.id !== id || isActive(j)) }),
 			cancel: async (id) => {
 				await api(`cancel/${id}`, { method: "POST" });
-				// The server's own word for it: fal stops the job («Cancelled»); kie.ai and ArgoLink are not told and may still bill
-				// (check-ai D3, 06.11: the page wrote «Cancelled» over that warning and never read the job again).
-				let said = "Cancelled";
-				for (let i = 0; i < 6; i++) {
-					await new Promise((r) => setTimeout(r, 250));
-					const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${id}`).catch(() => null);
-					if (v?.state === "failed") {
-						said = v.error || said;
-						break;
-					}
-				}
-				set({ jobs: get().jobs.map((x) => (x.id === id && (x.state === "queued" || x.state === "running" || x.error === "Cancelled") ? { ...x, state: "failed", error: said } : x)) });
+				await get().poll();
 			},
 			retry: async (id) => {
 				const old = get().jobs.find((j) => j.id === id);
 				if (!old?.input) throw new Error("This generation can't be repeated: start it again from the form.");
-				const job = await get().start(old.input);
-				if (old.projectId) job.projectId = old.projectId;
+				const backend = old.backend ?? old.input.backend ?? "modal";
+				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, ...(backend === "wavespeed" && { allowed: old.cost }) });
 				// The new run takes the old card's place.
-				set({ jobs: get().jobs.filter((j) => j.id !== id) });
+				if (job.id !== id) get().forget(id);
 				return job;
 			},
 		}),
 		{ name: "gaziyav-ai-generate", partialize: (s) => ({ jobs: s.jobs, video: s.video }) },
 	),
 );
+
+const isActive = (job: PointJob) => job.state === "queued" || job.state === "running";
 
 /**
  * A model's name from the catalog by its id or fal endpoint («Seedance 1.0 Pro Fast»); the id itself when it isn't
@@ -310,7 +325,8 @@ export async function estimatePoint(input: PointInput): Promise<number> {
  * card's row has its parts and its wait (`own`: always «≈»).
  */
 export async function quotePoint(input: PointInput): Promise<{ cost: number; exact: boolean; own?: OwnQuote }> {
-	const r = await api<{ cost: number; exact?: boolean; own?: OwnQuote }>("estimate", { method: "POST", body: JSON.stringify(input) });
+	const r = await api<{ cost?: number; exact?: boolean; own?: OwnQuote; error?: string }>("estimate", { method: "POST", body: JSON.stringify(input) });
+	if (typeof r.cost !== "number" || !Number.isFinite(r.cost) || r.cost < 0) throw new Error(r.error ?? "The generation price is unavailable.");
 	return { cost: r.cost, exact: r.exact === true, ...(r.own ? { own: r.own } : {}) };
 }
 
@@ -343,29 +359,89 @@ export async function pointUpload(file: Blob, kind: Kind, trim?: { from: number;
 	return { id: data.assetId, ...(typeof data.seconds === "number" ? { seconds: data.seconds } : {}) };
 }
 
-export async function pointModels(kind: Kind, mode?: VideoMode): Promise<PointModel[]> {
-	const data = await api<{ models?: PointModel[] }>(`models/${kind}${mode ? `?mode=${mode}` : ""}`);
+export async function pointModels(kind: Kind, mode?: VideoMode | "all", backend?: GenerationBackend): Promise<PointModel[]> {
+	const query = new URLSearchParams();
+	if (mode) query.set("mode", mode);
+	if (backend) query.set("service", backend);
+	const data = await api<{ models?: PointModel[] }>(`models/${kind}${query.size ? `?${query}` : ""}`);
 	return (data.models ?? []).filter((m) => m.kind === kind);
 }
 
-const imported = new Map<string, Promise<MediaAsset>>();
+const imported = new Map<string, { pending: Promise<MediaAsset>; saved?: MediaAsset; failed?: boolean }>();
+export const resultMediaId = (jobId: string, index = 0): string => "ai-result-" + jobId + "-" + index;
 
 /** A finished result in the project's Media (once; the same file is reused afterwards). */
 export async function resultToMedia(job: PointJob, index = 0): Promise<MediaAsset> {
 	const key = `${job.id}:${index}`;
 	const ed = EditorCore.getInstance();
-	const pending = imported.get(key);
-	if (pending) {
-		const known = await pending.catch(() => null);
-		if (known && ed.media.getAssets().some((a) => a.id === known.id)) return known;
+	const projectId = job.projectId ?? ed.project.getActiveOrNull()?.metadata.id;
+	const previous = imported.get(key);
+	if (previous && !previous.failed) {
+		if (!previous.saved) return previous.pending;
+		const id = previous.saved.id;
+		if (ed.project.getActiveOrNull()?.metadata.id === projectId) {
+			const known = ed.media.getAssets().find((asset) => asset.id === id);
+			if (known) return known;
+		} else if (projectId) {
+			const known = await storageService.loadMediaAsset({ projectId, id });
+			if (known) return known;
+			if (imported.get(key) !== previous) return resultToMedia(job, index);
+		}
 	}
-	const run = importResult(job, index);
-	imported.set(key, run);
-	return run;
+	const entry: NonNullable<ReturnType<typeof imported.get>> = { pending: importResult(job, index, projectId) };
+	imported.set(key, entry);
+	void entry.pending.then(
+		(asset) => { entry.saved = asset; },
+		() => { entry.failed = true; },
+	);
+	return entry.pending;
 }
 
-async function importResult(job: PointJob, index: number): Promise<MediaAsset> {
+/** Whether the result of a generation was asked for: its import started (it then ends the job, or fails it). */
+export const importStarted = ({ jobId, index = 0 }: { jobId: string; index?: number }) => imported.has(`${jobId}:${index}`);
+
+/**
+ * Retry of a job whose finished result could not be brought into Media: it shows again and the result is imported once
+ * more. The generation is paid for already — a second one is never started for it.
+ */
+export function retryImport({ job, index = 0 }: { job: PointJob; index?: number }) {
+	const id = `ai:${job.id}`;
+	jobCenter.update(id, { status: "running", progress: 0.97, retry: undefined, message: undefined });
+	void resultToMedia(job, index).then(
+		(asset) => {
+			if (useJobsStore.getState().jobs.find((j) => j.id === id)?.status === "running") jobCenter.finish(id, asset.name);
+		},
+		() => {}, // importResult has already failed the job with its reason and put the retry back
+	);
+}
+
+async function importResult(job: PointJob, index: number, projectId: string | undefined): Promise<MediaAsset> {
+	// Its placeholder in Media (src/jobs/point-source.ts) is taken over: the same id, the same spot.
+	const placeholder = index === 0 ? useJobsStore.getState().jobs.find((j) => j.id === `ai:${job.id}`) : undefined;
+	try {
+		return await importResultBody({ job, index, placeholder, projectId });
+	} catch (error) {
+		// A finished generation that could not be brought into Media must not stay «running» for ever (its Media tile
+		// breathing, nothing to cancel): it comes back as failed with its reason, and Retry only brings the result in again.
+		if (placeholder?.status === "running") {
+			const reason = error instanceof Error ? error.message : "";
+			jobCenter.fail(placeholder.id, reason || "The result couldn't be added to Media.");
+			jobCenter.update(placeholder.id, { retry: () => retryImport({ job, index }) });
+		}
+		throw error;
+	}
+}
+
+async function importResultBody({ job, index, placeholder, projectId }: { job: PointJob; index: number; placeholder: Job | undefined; projectId: string | undefined }): Promise<MediaAsset> {
 	const ed = EditorCore.getInstance();
+	const assetId = placeholder?.place?.media?.assetId ?? resultMediaId(job.id, index);
+	const previous = !projectId ? undefined : ed.project.getActiveOrNull()?.metadata.id === projectId
+		? ed.media.getAssets().find((asset) => asset.id === assetId)
+		: await storageService.loadMediaAsset({ projectId, id: assetId });
+	if (previous) {
+		if (placeholder?.status === "running") jobCenter.finish(placeholder.id, previous.name);
+		return previous;
+	}
 	const f = job.files[index];
 	if (!f) throw new Error("This result has no file.");
 	const res = await fetch(`/api/cloud/file/${job.id}/${index}`, { headers: { "X-Studio": "1" } });
@@ -376,10 +452,8 @@ async function importResult(job: PointJob, index: number): Promise<MediaAsset> {
 	const ext = f.name.match(/\.[a-z0-9]+$/i)?.[0] ?? "";
 	const [processed] = await processMediaAssets({ files: [new File([blob], own ? `${own}${index ? ` ${index + 1}` : ""}${ext}` : f.name, { type: blob.type })] });
 	if (!processed) throw new Error("The editor couldn't read this result.");
-	const project = ed.project.getActive();
-	// Its placeholder in Media (src/jobs/point-source.ts) is taken over: the same id, the same spot.
-	const placeholder = index === 0 ? useJobsStore.getState().jobs.find((j) => j.id === `ai:${job.id}`) : undefined;
-	const asset = await ed.media.addMediaAsset({ projectId: project.metadata.id, asset: { ...processed, origin: "result", id: placeholder?.place?.media?.assetId } });
+	if (!projectId) throw new Error(t("Open the project to add this result."));
+	const asset = await ed.media.addMediaAsset({ projectId, asset: { ...processed, origin: "result", id: assetId } });
 	if (!asset) throw new Error("Not enough disk space.");
 	if (placeholder?.status === "running") jobCenter.finish(placeholder.id, asset.name);
 	return asset;
@@ -391,8 +465,15 @@ async function importResult(job: PointJob, index: number): Promise<MediaAsset> {
  * 06.11: «↓» stacked the clip on a new track and left the picture under it.
  */
 export async function resultToTimeline(job: PointJob, index = 0): Promise<MediaAsset> {
-	const asset = await resultToMedia(job, index);
 	const ed = EditorCore.getInstance();
+	const projectId = job.projectId ?? ed.project.getActiveOrNull()?.metadata.id;
+	const sceneId = ed.scenes.getActiveSceneOrNull()?.id;
+	const asset = await resultToMedia(job, index);
+	if (ed.project.getActiveOrNull()?.metadata.id !== projectId ||
+		ed.scenes.getActiveSceneOrNull()?.id !== sceneId ||
+		(job.replaces && job.sceneId && job.sceneId !== sceneId)) {
+		throw new Error(t("The active timeline changed. The result is in Media."));
+	}
 	const still = job.replaces ? ed.timeline.getTrackById({ trackId: job.replaces.trackId })?.elements.find((e) => e.id === job.replaces?.elementId) : undefined;
 	if (still && job.replaces) {
 		placeOnTimeline(ed, asset, still.startTime / TICKS_PER_SECOND);

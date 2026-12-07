@@ -12,7 +12,7 @@ type Made = ReturnType<typeof createWebLipsync>;
 const g = globalThis as { __gzMade?: Made; __gzNativeFetch?: typeof fetch };
 const realFetch = g.__gzNativeFetch ?? window.fetch.bind(window);
 // mounted by pubdemo's own shim (page-pubdemo.ts) — or by the small shim below
-const made: Made = g.__gzMade ?? createWebLipsync({ route: (u) => u.replace(/^https:\/\//, `${FAKE}/`), pollMs: 150, lang: () => "ru" });
+const made: Made = g.__gzMade ?? createWebLipsync({ fetch: realFetch, route: (u) => `${FAKE}${u}`, pollMs: 150, lang: () => "ru" });
 if (!g.__gzMade) {
 	window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);

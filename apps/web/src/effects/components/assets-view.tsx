@@ -20,6 +20,7 @@ import { FxThumbnail, thumbnailModeFor } from "./fx-thumbnail";
 import { EFFECT_CATEGORY_ORDER, EFFECT_TRENDING } from "@/effects/definitions";
 import { FxBrowser } from "./fx-browser";
 import { applyEffectToSelection } from "./apply-effect";
+import { TileHint } from "./tile-selection";
 import type { NeuralEffect } from "@/neural/catalog";
 import { AI_CATEGORY, AiEffectTile } from "@/neural/components/ai-tiles";
 import { EFFECT_SETS, type EffectSet } from "@/effects/sets/catalog";
@@ -36,7 +37,7 @@ const CATEGORY_ORDER = [EFFECT_TRENDING, SETS_CATEGORY, ...EFFECT_CATEGORY_ORDER
 /** Idle still: the most telling moment of each effect (seconds). */
 const REST_TIME: Record<string, number> = {
 	"studio.flash": 0.04,
-	"studio.shake": 0.05,
+	"studio.shake": 0.08,
 	"studio.handheld": 0.9,
 	// the punch is done (no motion blur): the same still as the clip's own 0.12 s punch
 	"studio.zoomPunch": 0.6,
@@ -59,7 +60,8 @@ const REST_TIME: Record<string, number> = {
 	"pro.fx.neonPulse": 0.7,
 	"pro.fx.colorCycle": 0.7,
 	"pro.fx.lasers": 0.7,
-	"pro.fx.colorStrobe": 0.06,
+	// A strobe is lit for the second half of each half-second at its default speed.
+	"pro.fx.colorStrobe": 0.38,
 	"pro.fx.heartbeat": 0.12,
 	"pro.fx.beatPulse": 0.1,
 	"pro.fx.zoomBounce": 0.15,
@@ -101,6 +103,7 @@ export function EffectsView() {
 		<PanelView title="Effects">
 			{/*
 			    are headings inside the list — «Music» and its effects, below it «Fitness» and its effects */}
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			<FxBrowser
 				groupLabel="Video effects"
 				items={items}

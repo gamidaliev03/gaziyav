@@ -6,7 +6,7 @@
 import { assistPost } from "@/assist/scenes";
 import { dubLanguage } from "@/assist/languages";
 import { EditorCore } from "@/core";
-import { generate, useGenerateStore } from "@/generate/run";
+import { generate } from "@/generate/run";
 import type { MediaAsset } from "@/media/types";
 import { transcribeWords } from "@/transcribe/client";
 import { chosenModel } from "./actions";
@@ -15,13 +15,12 @@ import { importToMedia } from "./editor-bridge";
 
 type Stage = (text: string) => void;
 
-/** The words voiced by the Voice-over generator: the take's server file (it is also in Media). */
-async function voiceFile(text: string, speaker: string, lang: string): Promise<string> {
-	const before = useGenerateStore.getState().results[0]?.id;
-	const ok = await generate("voice", { text, speaker, lang });
-	const made = useGenerateStore.getState().results[0];
-	if (!ok || !made || made.id === before) throw new Error("The voice wasn't made");
-	return made.id;
+/** The finished voice is in Media, including a reused take from an earlier editing session. */
+async function voiceAsset(text: string, speaker: string, lang: string): Promise<MediaAsset> {
+	let voice: MediaAsset | undefined;
+	const ok = await generate("voice", { text, speaker, lang }, { toMedia: (asset) => { voice = asset; } });
+	if (!ok || !voice) throw new Error("The voice wasn't made");
+	return voice;
 }
 
 /** A Media clip speaks the words: voice → lipsync of the whole file → the result into Media. */
@@ -30,7 +29,8 @@ export async function lipsyncMediaClip(asset: MediaAsset, o: { text: string; spe
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	if (!projectId) throw new Error("Open a project first.");
 	stage("Voicing the words");
-	const audioFileId = await voiceFile(o.text, o.speaker, o.lang);
+	const voice = await voiceAsset(o.text, o.speaker, o.lang);
+	const { fileId: audioFileId } = await uploadOnce(`voice:${voice.id}`, voice.file);
 	stage("Sending the clip");
 	const up = await uploadOnce(`media:${asset.id}`, asset.file);
 	const model = chosenModel(projectId, asset.duration ?? 0);
@@ -63,6 +63,6 @@ export async function translateMediaClip(asset: MediaAsset, o: { language: strin
 	if (o.lips && asset.type === "video") return lipsyncMediaClip(asset, { text: r.text, speaker: o.speaker, lang: o.language }, stage);
 	// a voice only: the Voice-over generator puts it in Media itself
 	stage("Voicing the words");
-	await voiceFile(r.text, o.speaker, o.language);
+	await voiceAsset(r.text, o.speaker, o.language);
 	return null;
 }

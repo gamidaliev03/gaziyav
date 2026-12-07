@@ -24,7 +24,7 @@ export const ROWS: Row[] = [
 	{ id: "web-search", ru: { name: "Поиск в интернете", note: "Факты для титров и сценариев" }, en: { name: "Web search", note: "Facts for titles and scripts" } },
 ];
 
-/** A service with a key of its own (kept by the app like the fal.ai key; `gz` = the key the app keeps for it). */
+/** A search or stock service with a key kept by the Mac app. Modal's two tokens have their own connection card. */
 export interface Service {
 	id: string;
 	name: string;
@@ -36,16 +36,11 @@ export interface Service {
 }
 
 export const SERVICES: Service[] = [
-	{ id: "wavespeed", name: "WaveSpeed", keysUrl: "https://wavespeed.ai/accesskey" },
-	{ id: "kie", name: "kie.ai", keysUrl: "https://kie.ai/api-key" },
 	{ id: "pexels", name: "Pexels", keysUrl: "https://www.pexels.com/api/" },
 	{ id: "pixabay", name: "Pixabay", keysUrl: "https://pixabay.com/api/docs/" },
 	{ id: "brave", name: "Brave Search", keysUrl: "https://api-dashboard.search.brave.com/app/keys" },
 	{ id: "tavily", name: "Tavily", keysUrl: "https://app.tavily.com/home" },
 	{ id: "keenable", name: "Keenable", keysUrl: "https://app.keenable.ai/console", keyless: true },
-	// the own card (docs/OWN-GPU.md §2 «Licences»): a few open models sit behind their authors' terms on Hugging Face —
-	// the user's OWN read key opens them (never a bypass); everything else on the own card needs no key here
-	{ id: "huggingface", name: "Hugging Face", keysUrl: "https://huggingface.co/settings/tokens", hint: { ru: "Для некоторых моделей своей карты: токен «Read» с вашего аккаунта", en: "For some models of the own card: a «Read» token of your account" } },
 ];
 
 /**
@@ -54,15 +49,15 @@ export const SERVICES: Service[] = [
  */
 export const HIDDEN_WITHOUT_KEY: ReadonlySet<string> = new Set(["elevenlabs"]);
 
-/** The keys the app hands this listener (services.ts): WaveSpeed's and kie.ai's have listeners of their own. */
-export const OWN_KEYS = ["pexels", "pixabay", "brave", "tavily", "keenable", "huggingface"];
+/** Secure values the Mac app hands this listener. Modal values are requested together but never included in keysView(). */
+export const OWN_KEYS = ["modal-token-id", "modal-token-secret", "wavespeed", "pexels", "pixabay", "brave", "tavily", "keenable"];
 
 export interface Option {
 	/** "gaziyav" (Gaziyav's own way), a provider id, or "<provider>:<model>". */
 	id: string;
 	ru: string;
 	en: string;
-	/** The keys it needs, any of them (none: «без ключа»). */
+	/** The secure values it needs, all of them (none: «без ключа»). */
 	keys: string[];
 	/** OpenFilm's provider id that runs it, and its model. */
 	provider?: string;
@@ -74,7 +69,7 @@ export interface Option {
 }
 
 /** OpenFilm's models of each ability, by provider (openfilm/*.mjs `models`, read 21.11). */
-/** The search services' models (22.11: the AI services of OpenFilm's list are out; WaveSpeed and kie.ai are Gaziyav's own). */
+/** Search/stock models only; generative media models come from the Modal catalog, not this provider registry. */
 const MODELS: Record<string, Partial<Record<Ability, Array<[string, string]>>>> = {
 	pexels: { "image-search": [["photos", "Photos"]], "video-search": [["videos", "Videos"]] },
 	pixabay: { "image-search": [["photo", "Photos"], ["illustration", "Illustrations"], ["all", "Photos and illustrations"]], "video-search": [["film", "Footage"], ["animation", "Animation"], ["all", "Footage and animation"]] },
@@ -88,14 +83,14 @@ const RU_MODEL: Record<string, string> = { Photos: "Фото", Illustrations: "�
 
 /** What Gaziyav 1 itself does for each ability (1.0.58), the default of its row. */
 const OWN: Record<Ability, Omit<Option, "id" | "wired"> | null> = {
-	tts: { ru: "WaveSpeed", en: "WaveSpeed", keys: ["wavespeed"] },
+	tts: { ru: "Modal", en: "Modal", keys: ["modal-token-id", "modal-token-secret"] },
 	music: { ru: "Газияв: музыка из библиотеки", en: "Gaziyav: music from the library", keys: [], free: true },
 	sfx: { ru: "Газияв: звуки из библиотеки", en: "Gaziyav: sounds from the library", keys: [], free: true },
 	asr: { ru: "Газияв: на этом Mac (Whisper)", en: "Gaziyav: on this Mac (Whisper)", keys: [], free: true },
 	cutout: { ru: "Газияв: на этом Mac", en: "Gaziyav: on this Mac", keys: [], free: true },
-	image: { ru: "kie.ai", en: "kie.ai", keys: ["kie"] },
+	image: { ru: "Modal", en: "Modal", keys: ["modal-token-id", "modal-token-secret"] },
 	"image-search": { ru: "Wikimedia Commons", en: "Wikimedia Commons", keys: [], free: true },
-	video: { ru: "kie.ai", en: "kie.ai", keys: ["kie"] },
+	video: { ru: "Modal", en: "Modal", keys: ["modal-token-id", "modal-token-secret"] },
 	"video-search": { ru: "Газияв: Pexels, Pixabay и Wikimedia", en: "Gaziyav: Pexels, Pixabay and Wikimedia", keys: [], free: true },
 	translate: { ru: "Gaziyav AI", en: "Gaziyav AI", keys: [], free: true },
 	"web-search": { ru: "Википедия", en: "Wikipedia", keys: [], free: true },

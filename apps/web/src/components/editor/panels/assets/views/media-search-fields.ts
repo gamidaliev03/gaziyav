@@ -19,9 +19,10 @@ interface TracksLike {
 
 /** The words spoken in each media item, from the captions over its clips in every scene: media id → its words once. */
 export function spokenByMedia(scenes: ReadonlyArray<{ tracks: TracksLike }>): Map<string, string> {
-	const mediaOfElement = new Map<string, string>();
-	const captions: Array<{ source: string; text: string }> = [];
+	const texts = new Map<string, string[]>();
 	for (const scene of scenes) {
+		const mediaOfElement = new Map<string, string>();
+		const captions: Array<{ source: string; text: string }> = [];
 		const t = scene.tracks;
 		for (const track of [t.main, ...t.overlay, ...t.audio]) {
 			for (const element of track.elements) {
@@ -31,14 +32,13 @@ export function spokenByMedia(scenes: ReadonlyArray<{ tracks: TracksLike }>): Ma
 				if (element.type === "text" && typeof source === "string" && source && typeof text === "string" && text) captions.push({ source, text });
 			}
 		}
-	}
-	const texts = new Map<string, string[]>();
-	for (const { source, text } of captions) {
-		const media = mediaOfElement.get(source);
-		if (!media) continue;
-		const list = texts.get(media);
-		if (list) list.push(text);
-		else texts.set(media, [text]);
+		for (const { source, text } of captions) {
+			const media = mediaOfElement.get(source);
+			if (!media) continue;
+			const list = texts.get(media);
+			if (list) list.push(text);
+			else texts.set(media, [text]);
+		}
 	}
 	return new Map([...texts].map(([media, list]) => [media, uniqueWords(list.join(" "))]));
 }
@@ -49,19 +49,28 @@ interface AssetLike {
 	type: string;
 	duration?: number;
 	origin?: "source" | "result";
-	attribution?: { title: string };
+	source?: { path: string };
+	attribution?: { title: string; author?: string; license?: string };
+	neural?: { effect: string; label: string };
+	probe?: { codec: string | null; make: string | null; model: string | null; hdr: string | null; alpha: boolean };
 }
 
 /** One asset's search fields. `promptOf` gives what a generated item was made from, when the app still knows it. */
 export function mediaFieldsOf(asset: AssetLike, spoken: ReadonlyMap<string, string>, promptOf?: (id: string) => string | undefined): MediaSearchFields {
 	const prompt = promptOf?.(asset.id);
-	const title = asset.attribution?.title;
+	const original = asset.source?.path.split(/[\\/]/).at(-1);
+	const titles = [...new Set([asset.attribution?.title, original, asset.neural?.label].filter((word): word is string => !!word && word !== asset.name))];
+	const tags = [asset.attribution?.author, asset.attribution?.license, asset.probe?.codec, asset.probe?.make, asset.probe?.model,
+		asset.probe?.hdr && "HDR " + asset.probe.hdr, asset.probe?.alpha && "alpha transparent прозрачность",
+		asset.neural?.effect.replace(/([a-z])([A-Z])/g, "$1 $2"),
+	].filter((word): word is string => typeof word === "string" && word.length > 0);
 	return {
 		name: asset.name,
 		kind: asset.type,
 		...(asset.type !== "image" && asset.duration ? { seconds: asset.duration } : {}),
 		...(asset.origin === "result" ? { generated: true } : {}),
-		...(title && title !== asset.name ? { titles: [title] } : {}),
+		...(titles.length ? { titles } : {}),
+		...(tags.length ? { tags } : {}),
 		...(prompt && prompt !== asset.name ? { prompt } : {}),
 		...(spoken.get(asset.id) ? { spoken: spoken.get(asset.id) } : {}),
 	};

@@ -8,6 +8,7 @@ import { materialGrid, MATERIAL_TILE } from "@/components/editor/panels/assets/m
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { useEditor } from "@/editor/use-editor";
+import { TileHint } from "@/effects/components/tile-selection";
 import { useT } from "@/i18n";
 import type { ParamValues } from "@/params";
 import { buildGraphicElement } from "@/timeline/element-utils";
@@ -43,6 +44,7 @@ export function ShapesSection() {
 	const t = useT();
 	return (
 		<PanelView title={t("Shapes")}>
+			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			<div style={materialGrid(MATERIAL_TILE)} data-shapes-grid>
 				{SHAPE_PRESETS.map((preset) => (
 					<ShapeTile key={preset.id} preset={preset} />

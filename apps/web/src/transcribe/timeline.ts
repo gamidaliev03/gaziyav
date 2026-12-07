@@ -5,6 +5,7 @@ import { extractTimelineAudio } from "@/media/mediabunny";
 import { wordsToCues } from "@/studio/client/captions";
 import type { SceneTracks, TimelineElement } from "@/timeline";
 import { isRetimableElement } from "@/timeline";
+import { getClipTimeAtSourceTime } from "@/retime";
 import type { CaptionChunk } from "@/transcription/types";
 import { mediaTimeToSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { type Span, type Transcript, transcribeTracked, type Word } from "./client";
@@ -45,16 +46,19 @@ export function selectedSpeechClip(editor: EditorCore, target?: { trackId: strin
 	return null;
 }
 
-/** Source seconds → timeline seconds for a clip (constant speed). */
-function clipMapper(el: TimelineElement) {
-	const rate = isRetimableElement(el) ? (el.retime?.rate ?? 1) : 1;
+/**
+ * Source seconds → timeline seconds for a clip: constant speed, or a speed ramp by its own table (a ramp is not its
+ * average speed: the words of its slow end would land seconds away from where they are spoken).
+ */
+export function clipMapper(el: TimelineElement) {
+	const retime = isRetimableElement(el) ? el.retime : undefined;
 	const start = secs(el.startTime);
 	const trim = secs(el.trimStart);
 	const length = secs(el.duration);
 	return {
 		from: start,
 		to: start + length,
-		map: (t: number) => start + (t - trim) / rate,
+		map: (t: number) => start + getClipTimeAtSourceTime({ sourceTime: t - trim, retime, duration: length }),
 	};
 }
 

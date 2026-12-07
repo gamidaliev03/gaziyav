@@ -120,7 +120,7 @@ const DialogBody = ({
 	className,
 	...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
-	<div data-dialog-body="" className={cn("flex min-w-0 flex-col gap-4 p-[var(--dialog-inset,24px)]", withoutPadding(className))} {...props} />
+	<div data-dialog-body="" className={cn("flex min-h-0 min-w-0 flex-col gap-4 p-[var(--dialog-inset,24px)]", withoutPadding(className))} {...props} />
 );
 DialogBody.displayName = "DialogBody";
 

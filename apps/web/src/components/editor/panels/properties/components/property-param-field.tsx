@@ -82,6 +82,7 @@ export function PropertyParamField({
 	label,
 	unit,
 	mixed = false,
+	onReset: rowReset,
 }: {
 	param: ParamDefinition;
 	value: ParamValue;
@@ -93,11 +94,18 @@ export function PropertyParamField({
 	unit?: string;
 	/** Several clips with different values. */
 	mixed?: boolean;
+	/** The row's own reset (several clips chosen): the parameter's keys go and its default comes back, one undo step. */
+	onReset?: () => void;
 }) {
 	const parsed = splitUnit(label ?? param.label);
 	const rowLabel = parsed.label;
 	const rowUnit = unit ?? parsed.unit;
 	const reset = () => {
+		// The caller's own reset (several clips chosen): it takes the keys of every chosen clip away with it.
+		if (rowReset) {
+			rowReset();
+			return;
+		}
 		// An animated parameter: its keys go too, with the default value, in one ⌘Z.
 		if (keyframe?.isAnimated && keyframe.onReset) {
 			keyframe.onReset();
@@ -202,8 +210,10 @@ function ParamInput({
 				value={numeric}
 				unit={unit}
 				mixed={mixed}
+				ariaLabel={label}
 				onPreview={onPreview}
 				onCommit={onCommit}
+				onReset={onReset}
 			/>
 		);
 		if (!hasSliderRange(param)) return field;
@@ -293,6 +303,7 @@ function ParamInput({
 		const picker = (
 			<ColorPicker
 				className="w-full"
+				ariaLabel={label}
 				value={String(value).replace(/^#/, "").toUpperCase()}
 				onChange={(color) => onPreview(`#${color}`)}
 				onChangeEnd={(color) => {
@@ -445,8 +456,10 @@ export function NumberParamField({
 	unit,
 	mixed = false,
 	icon,
+	ariaLabel,
 	onPreview,
 	onCommit,
+	onReset,
 }: {
 	param: NumberParamDefinition;
 	value: number;
@@ -454,8 +467,12 @@ export function NumberParamField({
 	mixed?: boolean;
 	/** The drag handle inside the field (X, Y, °…). Default: the param's short label, else an empty drag zone (the row's label drags too). */
 	icon?: React.ReactNode;
+	/** The field's own name (a screen reader reads it): the row's label, else the parameter's. */
+	ariaLabel?: string;
 	onPreview: (value: number) => void;
 	onCommit: () => void;
+	/** Double-click resets this row's parameter (Scale can need both axes, not just param.default). */
+	onReset?: () => void;
 }) {
 	const { min, max, step, displayMultiplier = 1 } = param;
 	const displayValue = value * displayMultiplier;
@@ -491,6 +508,8 @@ export function NumberParamField({
 	const perPixel = scrubUnitsPerPixel({ min, max, step });
 	return (
 		<NumberField
+			// The field had no name of its own: a screen reader read only the type («INPUT»).
+			aria-label={ariaLabel ?? param.label}
 			icon={icon ?? param.shortLabel ?? SCRUB_ZONE}
 			value={draft.displayValue}
 			suffix={unit && /^[a-z]/i.test(unit) ? `\u2009${unit}` : unit}
@@ -506,6 +525,7 @@ export function NumberParamField({
 			// clip's value (it used to set every clip to the distance dragged).
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
+			onDoubleClick={onReset}
 		/>
 	);
 }

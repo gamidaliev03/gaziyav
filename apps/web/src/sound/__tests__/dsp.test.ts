@@ -4,6 +4,9 @@ import { applyMasterInPlace, core, measureProgramme, toDb } from "../dsp/offline
 import { LIMITER_PROCESSOR, METER_PROCESSOR, STRIP_PROCESSOR, type StripMeterMessage, workletSource } from "../dsp/worklet";
 import { chainCore } from "../dsp/chain";
 import { resolveParams } from "../console/registry";
+import type { ConsoleSource } from "../engine/offline";
+import type { SceneTracks } from "@/timeline/types";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 
 const RATE = 48000;
 // a minute of sound is measured in a second on a quiet Mac; the Mac is not always quiet
@@ -353,5 +356,37 @@ describe("the worklet's text", () => {
 		expect(last.spectrum?.length).toBe(1024);
 		node.port.onmessage?.({ data: "stop" });
 		expect(node.process([[left.subarray(0, 128)]], [[new Float32Array(128), new Float32Array(128)]])).toBe(false);
+	});
+});
+
+describe("offline mixer cancellation", () => {
+	test("an aborted mix releases every source, including one still decoding", async () => {
+		let released = 0;
+		const source: ConsoleSource = {
+			stripId: "audio",
+			start: 0,
+			end: RATE * 2,
+			mix: () => {},
+			release: () => released++,
+		};
+		const tracks = {
+			overlay: [],
+			main: { id: "main", name: "Main", type: "video", muted: false, hidden: false, elements: [] },
+			audio: [],
+		} as unknown as SceneTracks;
+		const controller = new AbortController();
+		controller.abort();
+		await installOpenCutWasm();
+		const { renderConsoleMix } = await import("../engine/offline");
+		await expect(
+			renderConsoleMix({
+				tracks,
+				sources: [source],
+				output: [new Float32Array(RATE), new Float32Array(RATE)],
+				sampleRate: RATE,
+				signal: controller.signal,
+			}),
+		).rejects.toThrow("Cancelled.");
+		expect(released).toBe(1);
 	});
 });

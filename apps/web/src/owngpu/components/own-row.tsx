@@ -31,7 +31,6 @@ import { Segmented } from "@/components/ui/segmented";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { isInvite, parseInvite } from "../host/invite";
-import { FALLBACK_RATE } from "../price";
 import { stateWords, useMachineRing } from "./machine-line";
 import { Ring } from "./start-ring";
 import { type OwnPrefs, useOwn, useOwnStatus } from "./own-status";
@@ -51,36 +50,22 @@ const WHY: Record<string, string> = {
 	cap: "Turned off at today's limit.",
 };
 const money = (v: number): string => (!Number.isFinite(v) ? "$—" : v <= 0 ? "$0.00" : v < 0.01 ? "< $0.01" : `$${v.toFixed(2)}`);
-/** The flight's price when the host layer has no offer to say it: the fast card's rate for about four minutes, twice (two machines). */
-const FLIGHT_USD = Math.round(((FALLBACK_RATE.fast * 8) / 60) * 100) / 100;
 
-/** The row's «Card» (§4): Auto (the smallest that runs the model), Fast (32 GB), Powerful (96 GB). */
-const CARDS: Array<{ id: OwnPrefs["card"]; label: string }> = [
-	{ id: "auto", label: "Auto" },
-	{ id: "fast", label: "Fast · 32 GB" },
-	{ id: "big", label: "Powerful · 96 GB" },
-];
-const CEILINGS: Array<{ id: keyof OwnPrefs["capUsdHour"]; label: string }> = [
-	{ id: "light", label: "24 GB" },
-	{ id: "fast", label: "32 GB" },
-	{ id: "big", label: "96 GB" },
-];
-const IDLE: OwnPrefs["idleMinutes"][] = [2, 5, 10, 20];
+// The old «which video card» chooser (Auto | Fast | Powerful, the ceilings, the idle times) is gone: the row draws the
+// cards on offer now (the host layer's own list, ./CardPicker below) and the idle time is the machine's own (§4).
 
 export function OwnGpuRow() {
 	const t = useT();
 	const status = useOwnStatus();
 	const [value, setValue] = useState("");
-	const [busy, setBusy] = useState<"key" | "check" | "flight" | "switch" | null>(null);
+	const [busy, setBusy] = useState<"key" | "check" | "switch" | null>(null);
 	const [line, setLine] = useState<{ ok: boolean; usd?: number; words?: string; keyPage?: boolean; card?: string } | null>(null);
-	const [flight, setFlight] = useState<string[] | null>(null);
 	const [askOff, setAskOff] = useState(false);
-	const [invite, setInvite] = useState<{ line?: string; words?: string } | null>(null);
 	/** The card list shown when the card is turned on (the mode it was turned on to, applied after the pick). */
 	const [pick, setPick] = useState<{ mode: "auto" | "hold" } | null>(null);
 	// (a flight already run on this account: its lines stay in the row)
 	// only a check running now or the one just run in this window: an old check's lines (an old balance, old cards) read as
-	const shownFlight = status?.flight?.running ? status.flight.lines : flight;
+	const shownFlight = status?.flight?.running ? status.flight.lines : null;
 	const [more, setMore] = useState(false);
 	const alive = useRef(true);
 	useEffect(
@@ -167,18 +152,6 @@ export function OwnGpuRow() {
 			if (alive.current) setBusy(null);
 		}
 	};
-	const fly = async () => {
-		setBusy("flight");
-		setFlight(null);
-		try {
-			const lines = await useOwn.getState().flight();
-			if (alive.current) setFlight(lines);
-		} catch (e) {
-			if (alive.current) setFlight([(e as Error).message]);
-		} finally {
-			if (alive.current) setBusy(null);
-		}
-	};
 
 	const m = status?.machine;
 	const on = !!status?.charging?.on || (!!m && ["renting", "booting", "ready", "busy", "idle", "returning"].includes(m.state));
@@ -204,8 +177,6 @@ export function OwnGpuRow() {
 	const myCard = line?.card ?? status?.my?.card;
 	const cash = status?.money ?? null;
 	const balance = cash?.usd ?? line?.usd ?? null;
-	const flightUsd = status?.flightUsd ?? FLIGHT_USD;
-	const capUsd = status?.flightCapUsd ?? 1;
 	const prefs = status?.prefs;
 	const setPrefs = (p: Partial<OwnPrefs>) =>
 		void useOwn
@@ -217,7 +188,7 @@ export function OwnGpuRow() {
 	const turned = status?.charging?.turned;
 	const why = turned && Date.now() - turned.at < 30 * 60_000 && turned.why !== "user" ? WHY[turned.why] : undefined;
 	const keysPage = status?.keysPage ?? KEYS_URL;
-	const flightRunning = busy === "flight" || !!status?.flight?.running;
+	const flightRunning = !!status?.flight?.running;
 
 	return (
 		<div className="flex flex-col gap-1 py-1.5" data-service-key="vast" data-own-row data-key-state={word.toLowerCase()}>
@@ -449,34 +420,6 @@ export function OwnGpuRow() {
 						{/* no disk / storage line (29.11: «Disk 500 GB» showed the project's plan while 124 GB was rented, and nothing is kept after off) */}
 				</p>
 			)}
-			{invite && (
-				<div
-					className="text-muted-foreground flex min-w-0 items-center gap-2 pl-[min(9.25rem,25%)] min-w-0 max-w-full break-words text-[11px]"
-					data-own-invite-line
-				>
-					{invite.line ? (
-						<>
-							<span className="min-w-0 flex-1 truncate font-mono" title={invite.line}>
-								{invite.line}
-							</span>
-							<button
-								type="button"
-								className="hover:text-foreground inline-flex min-h-6 shrink-0 items-center underline-offset-2 hover:underline"
-								onClick={() =>
-									void navigator.clipboard
-										?.writeText(invite.line ?? "")
-										.then(() => toast.success(t("Copied: paste it into the Vast.ai row of the other Gaziyav.")))
-								}
-								data-own-invite-copy
-							>
-								{t("Copy")}
-							</button>
-						</>
-					) : (
-						<span>{t(invite.words ?? "")}</span>
-					)}
-				</div>
-			)}
 			{my && status?.my?.crew && status.my.crew.people > 1 && (
 				<p className="text-muted-foreground pl-[min(9.25rem,25%)] min-w-0 max-w-full break-words text-[11px] tabular-nums" data-own-crew>
 					{t("The card is on, {n} people on it · your share {usd}", { n: status.my.crew.people, usd: money(status.my.crew.shareUsd ?? 0) })}
@@ -621,53 +564,6 @@ export function OwnGpuRow() {
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>
-		</div>
-	);
-}
-
-/** «⋯ → Details»: the steps of the last check and key check and the last calls to Vast, in plain words (never a key). */
-function Details({ status }: { status: ReturnType<typeof useOwnStatus> }) {
-	const t = useT();
-	const [open, setOpen] = useState(false);
-	const d = status?.diag;
-	if (!d) return null;
-	const steps = [...(d.check?.steps ?? []).map((s) => ({ ...s, of: "key" })), ...(d.flight?.steps ?? []).map((s) => ({ ...s, of: "check" }))];
-	return (
-		<div className="flex flex-col gap-0.5" data-own-details>
-			<button
-				type="button"
-				className="text-muted-foreground hover:text-foreground w-fit underline-offset-2 hover:underline"
-				onClick={() => setOpen((v) => !v)}
-				data-own-details-toggle
-			>
-				{t("Details")}
-			</button>
-			{open && (
-				<div className="text-muted-foreground flex flex-col gap-0.5 tabular-nums">
-					{steps.map((s, i) => (
-						<span
-							key={`${s.of}-${i}`}
-						>{`${t(s.step)} · ${t(s.verdict)}${s.line ? ` · ${t(s.line)}` : ""}${s.status ? ` · ${s.status}${s.code ? ` ${s.code}` : ""}` : ""}`}</span>
-					))}
-					{d.flight && !d.flight.running && d.flight.destroyed !== undefined && (
-						<span>
-							{d.flight.destroyed === true
-								? t("The card of the check is gone, confirmed by Vast.ai.")
-								: t("Vast.ai has not confirmed the return yet; the card switches itself off within 10 minutes.")}
-						</span>
-					)}
-					{d.start?.trace?.length ? <span className="pt-1">{t("Last start")}</span> : null}
-					{d.start?.trace?.map((l, i) => (
-						<span key={`s-${i}`} className="font-mono">
-							{l}
-						</span>
-					))}
-					{d.start?.log ? <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[10px]">{d.start.log}</pre> : null}
-					{d.calls.slice(-8).map((c, i) => (
-						<span key={`c-${i}`}>{`Vast.ai · ${c.call} · ${c.status || t("no answer")}${c.code ? ` ${c.code}` : ""} · ${c.ms} ms`}</span>
-					))}
-				</div>
-			)}
 		</div>
 	);
 }

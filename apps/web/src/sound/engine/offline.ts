@@ -199,71 +199,74 @@ export async function renderConsoleMix({
 	const pace = pacer(signal);
 	const released = new Set<ConsoleSource>();
 
-	for (let w0 = 0; w0 < length + total; w0 += windowLength) {
-		const w1 = Math.min(length + total, w0 + windowLength);
-		const n = w1 - w0;
-		const heardTo = Math.min(w1, length);
-		dryL.fill(0, 0, n);
-		dryR.fill(0, 0, n);
-		for (const entry of buses) {
-			entry.left.fill(0, 0, n);
-			entry.right.fill(0, 0, n);
-		}
-		for (const run of runs) {
-			scratchL.fill(0, 0, n);
-			scratchR.fill(0, 0, n);
-			if (w0 < length) {
+	try {
+		for (let w0 = 0; w0 < length + total; w0 += windowLength) {
+			const w1 = Math.min(length + total, w0 + windowLength);
+			const n = w1 - w0;
+			const heardTo = Math.min(w1, length);
+			dryL.fill(0, 0, n);
+			dryR.fill(0, 0, n);
+			for (const entry of buses) {
+				entry.left.fill(0, 0, n);
+				entry.right.fill(0, 0, n);
+			}
+			for (const run of runs) {
+				scratchL.fill(0, 0, n);
+				scratchR.fill(0, 0, n);
+				if (w0 < length) {
+					for (const source of run.sources) {
+						if (source.start >= heardTo || source.end <= w0) continue;
+						await source.mix(scratchL, scratchR, w0, heardTo);
+					}
+				}
+				run.chain?.process(scratchL, scratchR, 0, n);
+				run.align.process(scratchL, scratchR, n);
+				const strip = run.strip;
+				if (!strip) {
+					addInto(dryL, dryR, scratchL, scratchR, n);
+				} else {
+					for (const send of strip.sends) {
+						const target = send.pre ? busById.get(send.bus) : undefined;
+						if (target) addInto(target.left, target.right, scratchL, scratchR, n, send.gain);
+					}
+					faderAndBalance(scratchL, scratchR, n, strip.gain, strip.pan);
+					for (const send of strip.sends) {
+						const target = send.pre ? undefined : busById.get(send.bus);
+						if (target) addInto(target.left, target.right, scratchL, scratchR, n, send.gain);
+					}
+					const out = strip.out === MASTER_STRIP ? null : busById.get(strip.out);
+					if (out) addInto(out.left, out.right, scratchL, scratchR, n);
+					else addInto(dryL, dryR, scratchL, scratchR, n);
+				}
 				for (const source of run.sources) {
-					if (source.start >= heardTo || source.end <= w0) continue;
-					await source.mix(scratchL, scratchR, w0, heardTo);
+					if (source.end <= w1 && !released.has(source)) {
+						released.add(source);
+						source.release?.();
+					}
 				}
+				await pace();
 			}
-			run.chain?.process(scratchL, scratchR, 0, n);
-			run.align.process(scratchL, scratchR, n);
-			const strip = run.strip;
-			if (!strip) {
-				addInto(dryL, dryR, scratchL, scratchR, n);
-			} else {
-				for (const send of strip.sends) {
-					const target = send.pre ? busById.get(send.bus) : undefined;
-					if (target) addInto(target.left, target.right, scratchL, scratchR, n, send.gain);
-				}
-				faderAndBalance(scratchL, scratchR, n, strip.gain, strip.pan);
-				for (const send of strip.sends) {
-					const target = send.pre ? undefined : busById.get(send.bus);
-					if (target) addInto(target.left, target.right, scratchL, scratchR, n, send.gain);
-				}
-				const out = strip.out === MASTER_STRIP ? null : busById.get(strip.out);
-				if (out) addInto(out.left, out.right, scratchL, scratchR, n);
-				else addInto(dryL, dryR, scratchL, scratchR, n);
+			// the strips that play straight into the master wait as long as the slowest bus
+			direct.process(dryL, dryR, n);
+			for (const entry of buses) {
+				entry.chain?.process(entry.left, entry.right, 0, n);
+				entry.align.process(entry.left, entry.right, n);
+				faderAndBalance(entry.left, entry.right, n, entry.bus.gain, entry.bus.pan);
+				addInto(dryL, dryR, entry.left, entry.right, n, entry.bus.muted ? 0 : 1);
 			}
-			for (const source of run.sources) {
-				if (source.end <= w1 && !released.has(source)) {
-					released.add(source);
-					source.release?.();
-				}
+			master?.process(dryL, dryR, 0, n);
+			// written back by the programme's delay
+			const [outL, outR] = output;
+			for (let i = 0; i < n; i++) {
+				const at = w0 + i - total;
+				if (at < 0 || at >= length) continue;
+				outL[at] = dryL[i];
+				outR[at] = dryR[i];
 			}
 			await pace();
 		}
-		// the strips that play straight into the master wait as long as the slowest bus
-		direct.process(dryL, dryR, n);
-		for (const entry of buses) {
-			entry.chain?.process(entry.left, entry.right, 0, n);
-			entry.align.process(entry.left, entry.right, n);
-			faderAndBalance(entry.left, entry.right, n, entry.bus.gain, entry.bus.pan);
-			addInto(dryL, dryR, entry.left, entry.right, n, entry.bus.muted ? 0 : 1);
-		}
-		master?.process(dryL, dryR, 0, n);
-		// written back by the programme's delay
-		const [outL, outR] = output;
-		for (let i = 0; i < n; i++) {
-			const at = w0 + i - total;
-			if (at < 0 || at >= length) continue;
-			outL[at] = dryL[i];
-			outR[at] = dryR[i];
-		}
-		await pace();
+	} finally {
+		for (const source of sources) if (!released.has(source)) source.release?.();
 	}
-	for (const source of sources) if (!released.has(source)) source.release?.();
 	return { latency: total };
 }

@@ -4,7 +4,7 @@ import { timelineTimeToPixels } from "@/timeline/pixel-utils";
 import {
 	TIMELINE_CONTENT_TOP_PADDING_PX,
 } from "./layout";
-import { getCumulativeHeightBefore, getTrackHeight } from "./track-layout";
+import { getCumulativeHeightBefore, getRowExpansionHeight, getTrackHeight } from "./track-layout";
 
 type TimelineElementRef = { trackId: string; elementId: string };
 
@@ -100,9 +100,12 @@ export function resolveTimelineElementIntersections({
 	const selectedElements: TimelineElementRef[] = [];
 
 	for (const [trackIndex, track] of tracks.entries()) {
+		// the rows above may be taller (a clip with open keyframe lanes): the row under the pointer is not the
+		// one the base heights alone would name
 		const trackTop = getCumulativeHeightBefore({
 			tracks,
 			trackIndex,
+			getExtraHeight: (i) => getRowExpansionHeight(tracks[i]),
 		});
 		const trackHeight = getTrackHeight({ type: track.type });
 		const elementTop = TIMELINE_CONTENT_TOP_PADDING_PX + getTracksTopOffset() + trackTop;

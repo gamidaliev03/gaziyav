@@ -7,7 +7,7 @@
 //   POST /api/studio/prewarm/voice         → { started: false }   (nothing to warm: the voice runs on fal)
 //   GET  /api/voice-sample/local:<id>      → the sample one of «My voices» was cloned from
 import { elevenPreview } from "@/wavespeed/eleven-previews";
-import { chosenModel, type FalTask } from "@/fal/models";
+import { type FalTask } from "@/fal/models";
 import type { PublicSettings } from "@/studio/server/settings";
 import { failure, json, jsonBody, matches, pageLang, type Route } from "../answer";
 import type { WebAiAdapter } from "../lipsync/adapter";
@@ -27,11 +27,11 @@ const ROUTES: Route[] = [
 ];
 
 /** The Mac's settings file as the page reads it (studio/server/settings.ts publicSettings), for a browser with one fal key. */
-export function browserSettings(hasKey: boolean, choices: Partial<Record<FalTask, string>>): PublicSettings {
+export function browserSettings(_hasKey: boolean, choices: Partial<Record<FalTask, string>>): PublicSettings {
 	return {
 		speechSpeed: 1,
 		deepseekModel: "deepseek-flash",
-		agentProvider: hasKey ? "fal" : "",
+		agentProvider: "",
 		agentModels: {},
 		agentBaseUrl: "",
 		sampleLength: 30,
@@ -40,12 +40,12 @@ export function browserSettings(hasKey: boolean, choices: Partial<Record<FalTask
 		youtubeBrowser: "",
 		backgroundLargeModels: false,
 		falModels: choices as Record<string, string>,
-		aiApi: "fal",
+		aiApi: "modal",
 		kieModels: {},
 		lipsyncPipeline: {},
-		// Gaziyav AI thinks on fal (OpenRouter's models through the one key: web/agent)
-		agent: hasKey,
-		brain: hasKey ? { provider: "fal", name: "The AI service", model: chosenModel("llm", choices).id } : null,
+		// The media proxy does not expose the desktop text-agent connector in hosted web edition.
+		agent: false,
+		brain: null,
 	};
 }
 
@@ -65,7 +65,7 @@ export function createVoiceAdapter(voice: WebVoice, voices: VoiceStore, d: { has
 						const cache = await caches.open(MADE_CACHE);
 						return json({ ids: (await cache.keys()).map((r) => decodeURIComponent(new URL(r.url).pathname.split("/").pop() ?? "").replace(/^made:/, "")) });
 					}
-					if (/^made:[\w:.-]{2,80}$/.test(id)) {
+					if (/^made:[\w:.\/|-]{2,200}$/.test(id)) {
 						const cache = await caches.open(MADE_CACHE);
 						const key = `/api/voice-sample/${encodeURIComponent(id)}`;
 						if ((init?.method ?? "GET").toUpperCase() === "POST") {

@@ -1,6 +1,5 @@
-// Keys of the AI APIs (WaveSpeed, kie.ai): encrypted with the Mac's Keychain (Electron safeStorage) exactly like the fal.ai
-// key in main.js, handed to the server as a message, never in its environment, never in a file in clear, never to the
-// page. The page only sets or clears a key through the `gz:` channels; the server asks for it with «provider-key-request».
+// Modal and search/stock keys: sealed by the Mac app, handed to the server as messages, never in its environment,
+// never in clear files and never exposed to the page. The page only sets or clears a key through the `gz:` channels.
 // Hooked up by one line in main.js, right after vpn.attachServer?.(server):
 //   require("./modules/provider-keys").attachServer(server, { fromApp, test: TEST });
 const fs = require("node:fs");
@@ -8,18 +7,16 @@ const path = require("node:path");
 const { app, ipcMain, safeStorage } = require("electron");
 const sealed = require("./seal").make({ userData: () => app.getPath("userData"), test: false, safeStorage });
 
-// pexels / pixabay: free keys for stock video (B-roll for Claude's edits; Settings → AI), kept exactly like the others.
-const PROVIDERS = { wavespeed: { file: "wavespeed-key", name: "WaveSpeed" }, kie: { file: "kie-key", name: "kie.ai" }, pexels: { file: "pexels-key", name: "Pexels" }, pixabay: { file: "pixabay-key", name: "Pixabay" } };
-// 22.11, the owner: the paid AI is WaveSpeed (voices, lipsync, text) and kie.ai (pictures, video) and nothing else;
-// fal.ai, ArgoLink, ElevenLabs, OpenAI, Google, Inworld, Cartesia, OpenRouter, Groq, Azure, Doubao and MiMo keys are no longer
-// taken. The search keys stay (not AI).
+// Media and search/stock credentials. Modal saves two independent tokens.
+const PROVIDERS = { pexels: { file: "pexels-key", name: "Pexels" }, pixabay: { file: "pixabay-key", name: "Pixabay" } };
 Object.assign(PROVIDERS, {
+	"modal-token-id": { file: "modal-token-id", name: "Modal token ID", min: 8 },
+	"modal-token-secret": { file: "modal-token-secret", name: "Modal token secret", min: 8 },
+	wavespeed: { file: "wavespeed-key", name: "WaveSpeed", min: 8 },
 	brave: { file: "brave-key", name: "Brave Search", min: 8 },
 	tavily: { file: "tavily-key", name: "Tavily", min: 8 },
 	keenable: { file: "keenable-key", name: "Keenable", min: 8 },
-	// the own card (docs/OWN-GPU.md): the Vast.ai key that rents a GPU per session (instances + reading the balance)
-	vast: { file: "vast-key", name: "Vast.ai" },
-	// the own card's gated models (LTX-2.5, FLUX 3 Klein): the user's own Hugging Face read token, kept the same way
+	// Optional author-gated weights only; never a second mandatory connection.
 	huggingface: { file: "hf-key", name: "Hugging Face", min: 8 },
 });
 

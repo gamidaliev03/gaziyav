@@ -13,6 +13,8 @@ import { addFollowPaths } from "@/motion/follow";
 import { type Flattened, flattenCompositions } from "./flatten";
 import { planGroups, TOP_TRACK } from "./layer-groups";
 import type { MontageInput, MontageItem } from "./types";
+import type { CompositionSnapshot } from "./compositions";
+import type { TProjectSettings } from "@/project/types";
 
 export interface LayerGroup {
 	key: string;
@@ -132,6 +134,9 @@ function dropStale(key: string) {
 }
 
 async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" | "durationInFrames">, signal?: AbortSignal, onProgress?: (fraction: number) => void): Promise<boolean> {
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	if (!projectId) return false;
 	dropStale(group.key);
 	// Another render of the same layer (the background one) is awaited; when it stops without a clip (cancelled as
 	// superseded, or failed) this caller renders it itself.
@@ -165,12 +170,9 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 		const webm = job.result.name?.endsWith(".webm");
 		const file = new File([await res.blob()], webm ? "AI layer.webm" : "AI layer.mov", { type: webm ? "video/webm" : "video/quicktime" });
 		void fetch(`/api/studio/file/${job.result.fileId}`, { method: "DELETE", headers }).catch(() => {});
-		const editor = EditorCore.getInstance();
-		const project = editor.project.getActiveOrNull();
-		if (!project) return false;
 		const [processed] = await processMediaAssets({ files: [file] });
-		if (!processed) return false;
-		const asset = await editor.media.addMediaAsset({ projectId: project.metadata.id, asset: { ...processed, ephemeral: true } });
+		if (!processed || signal?.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) return false;
+		const asset = await editor.media.addMediaAsset({ projectId, asset: { ...processed, ephemeral: true } });
 		if (!asset) return false;
 		useLayerProxies.setState((s) => ({ ready: { ...s.ready, [group.key]: { assetId: asset.id, offset: job!.result!.offset } }, version: s.version + 1 }));
 		return true;
@@ -185,8 +187,7 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 	}
 }
 
-function baseInput(): Omit<MontageInput, "items" | "durationInFrames"> | null {
-	const settings = EditorCore.getInstance().project.getActiveOrNull()?.settings;
+function baseInput(settings = EditorCore.getInstance().project.getActiveOrNull()?.settings): Omit<MontageInput, "items" | "durationInFrames"> | null {
 	if (!settings) return null;
 	const fps = settings.fps.denominator > 0 ? settings.fps.numerator / settings.fps.denominator : 30;
 	return { words: [], origin: window.location.origin, width: settings.canvasSize.width, height: settings.canvasSize.height, fps };
@@ -235,8 +236,9 @@ export function scheduleProxies(groups: LayerGroup[]) {
 }
 
 /** Export: every AI layer is rendered first (the export then places it like any clip). Unchanged ones are reused. */
-export async function ensureProxies(groups: LayerGroup[], isCancelled: () => boolean, onProgress?: (fraction: number) => void): Promise<boolean> {
-	const base = baseInput();
+export async function ensureProxies(groups: LayerGroup[], settings: TProjectSettings, isCancelled: () => boolean, onProgress?: (fraction: number) => void): Promise<boolean> {
+	if (isCancelled()) return false;
+	const base = baseInput(settings);
 	if (!base) return false;
 	const controller = new AbortController();
 	const timer = window.setInterval(() => isCancelled() && controller.abort(), 200);
@@ -253,11 +255,8 @@ export async function ensureProxies(groups: LayerGroup[], isCancelled: () => boo
 }
 
 /** Every AI-layer group of what the export will render (the same tracks, and keys, as playbackTracks during it). */
-export function exportGroups(base: SceneTracks): LayerGroup[] {
-	const editor = EditorCore.getInstance();
-	const settings = editor.project.getActiveOrNull()?.settings;
-	if (!settings) return [];
+export function exportGroups(base: SceneTracks, { settings, scenes }: CompositionSnapshot): LayerGroup[] {
 	const fps = settings.fps.denominator > 0 ? settings.fps.numerator / settings.fps.denominator : 30;
-	const flat = flattenCompositions({ tracks: base, scenes: editor.scenes.getScenes(), canvas: settings.canvasSize, fps });
+	const flat = flattenCompositions({ tracks: base, scenes, canvas: settings.canvasSize, fps });
 	return layerGroups(flat, settings.canvasSize, fps, true);
 }

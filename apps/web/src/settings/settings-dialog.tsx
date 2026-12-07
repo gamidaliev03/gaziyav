@@ -30,12 +30,15 @@ import { Group, Help, SettingRow } from "./parts";
 import { ProjectDefaultsSync } from "./project-defaults";
 import { OndeviceSlot } from "./ondevice-slot";
 import { ClaudeSection } from "@/mcp/claude-section";
+import { CodexSection } from "@/mcp/codex-section";
 import { ShareSettings } from "@/share/components/share-settings";
 import { LibraryRow } from "@/ondevice/components/ondevice-dialogs";
 import { THIS_COMPUTER } from "@/utils/platform";
 import { type BuildCacheInfo, buildCacheInfo } from "@/export/build/cache-client";
 import { buildExportOn } from "@/export/build/switch";
 import { AppearanceSection } from "@/themes/appearance-section";
+import { useThemeStore } from "@/themes/store";
+import type { ThemeState } from "@/themes/engine";
 
 const FAMILY_SETTINGS: { CallSettings: () => null; WorkshopThemeRow: () => null } | null = null;
 
@@ -75,7 +78,11 @@ export function SettingsDialog() {
 	const open = useSettingsStore((s) => s.open);
 	const section = useSettingsStore((s) => s.section);
 	const { setOpen, setSection } = useSettingsStore.getState();
-	const { setTheme } = useTheme();
+	const { theme: currentTheme, setTheme } = useTheme();
+	const originalAppearance = useRef<{ state: ThemeState; mode: string } | null>(null);
+	const previewAppearance = () => {
+		originalAppearance.current ??= { state: useThemeStore.getState().state, mode: currentTheme ?? "system" };
+	};
 	// Old links: the models on this Mac are in Performance, Claude in General, the keys and defaults in Services.
 	const aliased: SettingsSection = section === "ondevice" ? "performance" : section === "claude" || section === "pointagent" ? "general" : section === "services" ? "ai" : section;
 	const current = SECTIONS.some((s) => s.id === aliased) ? aliased : "projects";
@@ -101,12 +108,29 @@ export function SettingsDialog() {
 	}, []);
 
 	const close = () => {
+		const appearance = originalAppearance.current;
+		originalAppearance.current = null;
+		if (appearance) {
+			useThemeStore.getState().set(appearance.state);
+			setTheme(appearance.mode);
+			studio()?.setTheme?.(appearance.mode);
+		}
 		useDraft.getState().clear();
 		setOpen(false);
 	};
 	const save = () => {
+		originalAppearance.current = null;
 		const { language, theme, ...prefs } = useDraft.getState().draft;
 		if (Object.keys(prefs).length > 0) useAppPrefs.getState().setPrefs(prefs);
+		if (prefs.cacheLimitGb != null) {
+			void fetch("/api/settings/storage", {
+				method: "POST",
+				headers: { "x-studio": "1", "content-type": "application/json" },
+				body: JSON.stringify({ limitBytes: prefs.cacheLimitGb * 1_000_000_000 }),
+			}).then((response) => {
+				if (!response.ok) throw new Error();
+			}).catch(() => toast.error(t("Couldn't clear the cache.")));
+		}
 		if (language) setLanguage(language);
 		if (theme) {
 			setTheme(theme);
@@ -150,7 +174,7 @@ export function SettingsDialog() {
 					{current === "edit" && <EditSection />}
 					{current === "performance" && <PerformanceSection />}
 					{current === "general" && <GeneralSection />}
-					{current === "appearance" && <AppearanceSection />}
+					{current === "appearance" && <AppearanceSection onPreview={previewAppearance} />}
 					{current === "ai" && <AiSection />}
 					{current === "share" && <ShareSettings />}
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
@@ -200,12 +224,15 @@ function PathBox({ path, onReveal }: { path?: string; onReveal?: () => void }) {
 
 /** A size and CapCut's bin beside it (clears at once). */
 function SizeWithBin({ size, onClear, kind }: { size: string; onClear: () => void; kind: "cache" | "media" | "export" }) {
+	const t = useT();
+	// the words are the control's only name (title / aria-label): without t() a Russian window showed them in English
+	const label = t(kind === "cache" ? "Clear cache" : kind === "media" ? "Clear downloaded media" : "Clear export cache");
 	return (
 		<div className="flex items-center gap-2">
 			<span className="text-muted-foreground text-sm tabular-nums" data-settings-size={kind}>
 				{size}
 			</span>
-			<Button size="icon" variant="ghost" className="size-7" onClick={onClear} title="Clear" aria-label="Clear" data-settings-bin={kind}>
+			<Button size="icon" variant="ghost" className="size-7" onClick={onClear} title={label} aria-label={label} data-settings-bin={kind}>
 				<HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
 			</Button>
 		</div>
@@ -311,6 +338,7 @@ function GeneralSection() {
 			{true && (
 				<section className="flex flex-col gap-2.5" data-settings-group="claude">
 					<ClaudeSection />
+					<CodexSection />
 				</section>
 			)}
 			<section className="flex flex-col gap-3">
@@ -396,6 +424,8 @@ const formatSize = (bytes: number, t: (text: string, values?: Record<string, str
 /** The cache sizes from the app (and clearing them). */
 function useStorage() {
 	const [report, setReport] = useState<StorageReport | null>(null);
+	const [error, setError] = useState(false);
+	// false when the app folder could not be read (a full or unavailable disk): the caller says so instead of «Cache cleared»
 	const refresh = useCallback(async (body?: { olderThanDays?: number; limitBytes?: number }) => {
 		try {
 			const response = await fetch("/api/settings/storage", {
@@ -403,13 +433,21 @@ function useStorage() {
 				headers: { "x-studio": "1", ...(body ? { "content-type": "application/json" } : {}) },
 				body: body ? JSON.stringify(body) : undefined,
 			});
-			setReport((await response.json()) as StorageReport);
-		} catch {}
+			if (!response.ok) throw new Error(String(response.status));
+			const next = (await response.json()) as StorageReport;
+			if (!next || typeof next.support !== "string") throw new Error("bad report");
+			setReport(next);
+			setError(false);
+			return true;
+		} catch {
+			setError(true);
+			return false;
+		}
 	}, []);
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
-	return { report, refresh };
+	return { report, error, refresh };
 }
 
 /** The content cloud's cache: music, sounds, stickers and graphics downloaded on use (and clearing it). */
@@ -444,7 +482,7 @@ function useExportCache() {
 function DraftSection() {
 	const t = useT();
 	const prefs = usePrefs();
-	const { report, refresh } = useStorage();
+	const { report, error: storageError, refresh } = useStorage();
 	const cloud = useCloudCache();
 	const exported = useExportCache();
 	const reveal = studio()?.reveal;
@@ -452,11 +490,22 @@ function DraftSection() {
 		<div data-settings-projects className="flex flex-col gap-6">
 			<Group title="Folders" id="folders">
 				<SettingRow label="Save to" help="Projects, their media and versions are kept in the app's folder on this Mac.">
-					<PathBox path={report?.support} onReveal={reveal && report ? () => reveal(report.data) : undefined} />
+					{/* the folder shown is the one the button shows: it used to display `support` but open `data` (…/Studio) */}
+					<PathBox path={report?.support} onReveal={reveal && report ? () => reveal(report.support) : undefined} />
 				</SettingRow>
 				{/* The user's own folder of music, sounds, graphics and fonts: where the app's media lives, not under AI. */}
 				<LibraryRow />
 			</Group>
+			{/* The app folder could not be read (moved, unavailable, the disk full): said, with the way to try again — the
+			    «…» sizes alone were a dead end. */}
+			{storageError && (
+				<div className="text-destructive bg-destructive/10 flex items-center gap-3 rounded-md px-3 py-2 text-xs" role="alert" data-settings-storage-error>
+					<p className="min-w-0 flex-1">{t("Couldn't read the app folder and the cache sizes. The disk may be full or the folder unavailable.")}</p>
+					<Button variant="outline" size="sm" className="h-7 shrink-0 text-xs" onClick={() => void refresh()} data-settings-storage-retry>
+						{t("Try again")}
+					</Button>
+				</div>
+			)}
 			<Group title="Disk space" id="disk">
 				<SettingRow label="Cache">
 					<RadioGroup
@@ -498,7 +547,6 @@ function DraftSection() {
 						onValueChange={(value) => {
 							const gb = value === "none" ? null : Number(value);
 							prefs.setPrefs({ cacheLimitGb: gb });
-							if (gb != null) void refresh({ limitBytes: gb * 1_000_000_000 });
 						}}
 					>
 						<SelectTrigger size="sm" className="w-28" aria-label={t("Keep the cache under")} data-setting="cache-limit">
@@ -519,8 +567,8 @@ function DraftSection() {
 						size={report ? formatSize(report.total, t) : "…"}
 						kind="cache"
 						onClear={async () => {
-							await refresh({});
-							toast.success(t("Cache cleared"));
+							// a failed clear must not say «Cache cleared» (the error line above says what happened)
+							if (await refresh({})) toast.success(t("Cache cleared"));
 						}}
 					/>
 				</SettingRow>

@@ -4,13 +4,16 @@ import { create } from "zustand";
 import { openSettings } from "@/settings/settings-store";
 import { DEMO } from "@/demo/flag";
 import { useMemo } from "react";
-import { apiOf, chosenModel, cloneTts, type FalModel, falModel, type FalTask, liveUnit, modelsFor, price, usd } from "./models";
+import { apiOf, chosenModel, type FalModel, falModel, type FalTask, liveUnit, modelsFor, price, usd } from "./models";
 import { optionsOfService, rowService } from "@/settings/jobs";
 import { useServices } from "@/settings/services-store";
 import type { AiApi, Keys } from "./video";
 
 export interface FalStatus {
 	key: boolean;
+	backend?: "modal" | "wavespeed";
+	modal?: boolean;
+	wavespeed?: boolean;
 	hint: string | null;
 	choices: Record<FalTask, string>;
 	/** Settings' own picks (choices = what runs now, with the open project's picks over them). */
@@ -57,11 +60,14 @@ export const checkKieKey = () => api<{ ok: boolean; error?: string; credits?: nu
 /** Which APIs have a key (undefined until the status has come: then every model is on offer). */
 // The status's own `key` is WaveSpeed's. `wavespeed` says so by name (the page never learned that key was in:
 // `keys.wavespeed` was undefined everywhere); `fal` stays the same flag for the callers that still read it.
-export const keysOf = (s: FalStatus | null | undefined): Keys | undefined => (s ? { wavespeed: s.key, fal: s.key, kie: s.kie.key } : undefined);
+export const keysOf = (s: FalStatus | null | undefined): Keys | undefined => s
+	? s.backend
+		? { backend: s.backend, modal: s.modal, wavespeed: s.wavespeed, kie: s.kie.key, argo: s.argo.key }
+		: { wavespeed: s.key, fal: s.key, kie: s.kie.key }
+	: undefined;
 export function useKeys(): Keys | undefined {
-	const wavespeed = useFal((s) => s.status?.key);
-	const kie = useFal((s) => s.status?.kie.key);
-	return useMemo(() => (wavespeed === undefined || kie === undefined ? undefined : { wavespeed, fal: wavespeed, kie }), [wavespeed, kie]);
+	const status = useFal((s) => s.status);
+	return useMemo(() => keysOf(status), [status]);
 }
 /** Whether any API has a key (null: not read yet). */
 export const useAnyKey = (): boolean | null => useFal((s) => (s.status ? s.status.key || s.status.kie.key || s.status.argo.key : null));
@@ -82,7 +88,13 @@ export const useApiOf = (task: FalTask): AiApi => apiOf(useChoice(task));
 /** Whether the API the picked model of a task runs on has its key (null: not read yet). */
 export function useApiKey(task: FalTask): boolean | null {
 	const api = useApiOf(task);
-	return useFal((s) => (s.status ? (api === "kie" ? s.status.kie.key : api === "argo" ? s.status.argo.key : s.status.key) : null));
+	return useFal((s) => {
+		if (!s.status) return null;
+		if (api === "kie") return s.status.kie.key;
+		if (api === "argo") return s.status.argo.key;
+		if (api === "wavespeed") return s.status.wavespeed ?? s.status.key;
+		return s.status.modal ?? s.status.key;
+	});
 }
 
 /** fal's live price for a model when known (Settings shows it), else the catalog's — the same rule the server bills by (fal/server.ts liveUnitPrice). */
@@ -91,10 +103,9 @@ export function unitPrice(m: FalModel): number {
 }
 
 /** The speech model a cloned voice (the clip's own, My voices) really speaks with: fal's, whatever voice model is picked. */
-export const falTts = (): FalModel => cloneTts(useFal.getState().status?.choices);
+export const falTts = (): FalModel => falChoice("tts");
 export function useFalTts(): FalModel {
-	const choices = useFal((s) => s.status?.choices);
-	return useMemo(() => cloneTts(choices), [choices]);
+	return useChoice("tts");
 }
 /** Whether the voice id names a clone (the clip's own voice or one of My voices): it speaks on fal. */
 export const isCloneVoice = (voice: string | undefined) => voice === "clone" || !!voice?.startsWith("local:");

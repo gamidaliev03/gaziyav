@@ -51,6 +51,79 @@ function lipsyncBoard() {
 
 const out = (type: NodeOutput["type"], extra: Partial<NodeOutput> = {}): NodeOutput => ({ type, mediaId: `m-${Math.random().toString(36).slice(2, 8)}`, madeAt: Date.now(), sig: "", ...extra });
 
+test("a result is never written into another project's board (a duplicated project keeps the board and node ids)", async () => {
+	const harness = lipsyncBoard();
+	const written: string[] = [];
+	const jobs: string[] = [];
+	let project = "p1";
+	const runner: NodeRunner = {
+		price: () => ({ usd: 0, steps: 1 }),
+		run: async (_node, _inputs, ctl) => {
+			// the user opened another project while the node was running
+			project = "p2";
+			ctl.onJob?.({ api: "voice", id: "id", startedAt: 42, sig: ctl.sig });
+			return out("audio");
+		},
+	};
+	const hooks: EngineHooks = {
+		...harness.hooks,
+		projectId: () => project,
+		setOutput: (_b, n) => {
+			written.push(n);
+		},
+		setJob: (_board, node) => jobs.push(node),
+	};
+	const engine = createEngine({ voice: runner }, hooks);
+	const plan = engine.plan(harness.board, harness.ids.voice);
+	await engine.run(plan);
+	expect(written).toEqual([]);
+	expect(jobs).toEqual([]);
+});
+
+test("changing an upstream prompt while it runs blocks the obsolete downstream lipsync", async () => {
+	const b = lipsyncBoard();
+	let lipsyncCalls = 0;
+	const voice: NodeRunner = {
+		price: () => ({ usd: 0.1, steps: 1 }),
+		run: async () => {
+			b.board = settle({
+				...b.board,
+				nodes: b.board.nodes.map((node) => node.id === b.ids.text ? { ...node, params: { text: "A newer script" } } : node),
+			});
+			return out("audio", { costUsd: 0.1 });
+		},
+	};
+	const lip: NodeRunner = {
+		price: () => ({ usd: 0.2, steps: 1 }),
+		run: async () => {
+			lipsyncCalls++;
+			return out("video");
+		},
+	};
+	const engine = createEngine({ voice, lipsync: lip }, b.hooks);
+	const report = await engine.run(engine.plan(b.board, b.ids.lip));
+	expect(lipsyncCalls).toBe(0);
+	expect(report.done).toEqual([b.ids.voice]);
+	expect(report.failed?.nodeId).toBe(b.ids.lip);
+	expect(freshness(b.board, b.ids.voice)).toBe("stale");
+});
+
+test("changing project while approving a price cannot run an identical board in the new project", async () => {
+	const b = lipsyncBoard();
+	const provider = standIns();
+	let projectId = "p1";
+	const engine = createEngine(provider.table, { ...b.hooks, projectId: () => projectId }, {
+		limitUsd: () => 0,
+		confirm: async () => {
+			projectId = "duplicate";
+			return true;
+		},
+	});
+	const report = await engine.run(engine.plan(b.board, b.ids.lip));
+	expect(report.cancelled).toBe(true);
+	expect(provider.calls).toEqual([]);
+});
+
 interface Call {
 	kind: string;
 	inputs: NodeInputs;
@@ -276,5 +349,55 @@ describe("the node engine", () => {
 		const one = createEngine({ "picture:generate": gen, "video:generate": gen }, hooks, { concurrency: 1 });
 		await one.run(one.plan(board, v.id));
 		expect(peak).toBe(1);
+	});
+
+	test("a second press after settings change waits for the old flight, then makes the current settings", async () => {
+		const b = lipsyncBoard();
+		const words: string[] = [];
+		let release = () => {};
+		const voice: NodeRunner = {
+			price: () => ({ usd: 0.01, steps: 1 }),
+			run: async (_node, inputs) => {
+				const text = inputs.text?.[0]?.text ?? "";
+				words.push(text);
+				if (words.length === 1) await new Promise<void>((resolve) => (release = resolve));
+				return out("audio", { mediaId: `m-${text}` });
+			},
+		};
+		const e = createEngine({ voice }, b.hooks);
+		const first = e.run(e.plan(b.board, b.ids.voice));
+		for (let i = 0; i < 50 && !words.length; i++) await new Promise((r) => setTimeout(r, 2));
+		b.board = settle({ ...b.board, nodes: b.board.nodes.map((n) => (n.id === b.ids.text ? { ...n, params: { text: "Other words" } } : n)) });
+		const second = e.run(e.plan(b.board, b.ids.voice));
+		await new Promise((r) => setTimeout(r, 5));
+		release();
+		await Promise.all([first, second]);
+		expect(words).toEqual(["Hello there", "Other words"]);
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.output?.mediaId).toBe("m-Other words");
+		expect(freshness(b.board, b.ids.voice)).toBe("fresh");
+	});
+
+	test("a failed pickup keeps the saved job so the next resume retries it", async () => {
+		const b = lipsyncBoard();
+		let attempts = 0;
+		const voice: NodeRunner = {
+			price: () => ({ usd: 0.01, steps: 1 }),
+			run: async () => out("audio"),
+			reattach: async () => {
+				attempts++;
+				if (attempts === 1) throw new Error("The local server is temporarily unavailable");
+				return out("audio", { mediaId: "m-recovered" });
+			},
+		};
+		b.board = { ...b.board, nodes: b.board.nodes.map((n) => (n.id === b.ids.voice ? { ...n, job: { api: "voice", id: "job-saved", startedAt: 1, sig: "saved-sig" } } : n)) };
+		const e = createEngine({ voice }, b.hooks);
+		await e.reattach(b.board);
+		expect(attempts).toBe(1);
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.job?.id).toBe("job-saved");
+		expect(b.runs[b.ids.voice]).toMatchObject({ status: "error", error: "The local server is temporarily unavailable" });
+		await e.reattach(b.board);
+		expect(attempts).toBe(2);
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.output).toMatchObject({ mediaId: "m-recovered", sig: "saved-sig" });
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)?.job).toBeUndefined();
 	});
 });

@@ -1,15 +1,16 @@
-// The price of THIS run, from the one table (fal/models.ts): the same formulas the desktop bills by
-// (fal/voice.ts voicePrice, fal/lipsync.ts falLipsync), with one honest difference — the whole used span is sent.
+// Catalog estimates for this run, using the app's compatibility-named FalModel shape with Modal ids and GPU prices.
+// Completed Modal jobs may report actual spend; the browser keeps the same preflight and JobState response shapes.
 import { cents } from "@/studio/client/money";
 import { FAL_DEFAULTS, type FalModel, falModel, price } from "@/fal/models";
+import { migrateModelId } from "../models";
 
 export const TTS_MODEL = FAL_DEFAULTS.tts;
 export const CLONE_MODEL = FAL_DEFAULTS.clone;
 
-/** A lipsync model the page can run (fal's own; kie.ai's and ArgoLink's work only in the app). */
+/** A current Modal lipsync model, with exact legacy LatentSync ids migrated and unsupported ones rejected. */
 export function webLipModel(id: string | undefined): FalModel | null {
-	const m = falModel(id || FAL_DEFAULTS.lipsync);
-	return m && m.task === "lipsync" && !m.api ? m : null;
+	const migrated = migrateModelId(id || FAL_DEFAULTS.lipsync, "lipsync");
+	return migrated ? falModel(migrated) ?? null : null;
 }
 
 /** The voice still to make: the speech, plus a clone when the sample has none yet (fal/voice.ts voicePrice). */

@@ -57,10 +57,11 @@ export interface DragDropConfig {
 	getActiveProjectFps: () => FrameRate | null;
 	getActiveProjectId: () => string | null;
 	getSceneTracks: () => SceneTracks;
+	getActiveSceneId?: () => string | undefined;
 	getCurrentPlayheadTime: () => MediaTime;
 	getMediaAssets: () => MediaAsset[];
-	/** The size of the user's own file behind an editing copy (MediaManager.getEditingOriginal). */
-	originalSizeOf?: (assetId: string) => number | undefined;
+	/** The user's own file behind an editing copy (MediaManager.getEditingOriginal). */
+	originalOf?: (assetId: string) => File | undefined;
 	dragSource: TimelineDragSource;
 	addMediaAsset: (args: {
 		projectId: string;
@@ -342,9 +343,12 @@ export class DragDropController {
 				event.dataTransfer.dropEffect = "none";
 				return;
 			}
-			const fileType: ElementType = types[0]?.startsWith("audio/") ? "audio" : "video";
+			const placeable = types.filter(isPlaceableFileType);
+			const pictures = placeable.filter((type) => !type.startsWith("audio/"));
+			const row = pictures.length > 0 ? pictures : placeable;
+			const fileType: ElementType = row[0]?.startsWith("audio/") ? "audio" : "video";
 			const count = Math.max(1, types.length);
-			const duration = mediaTime({ ticks: DEFAULT_NEW_ELEMENT_DURATION * count });
+			const duration = mediaTime({ ticks: DEFAULT_NEW_ELEMENT_DURATION * Math.max(1, row.length) });
 			const target = this.resolveDropTarget({ elementType: fileType, coords, duration, isExternalDrop: true, free: event.shiftKey || event.metaKey });
 			this.setOver({ dropTarget: target, elementType: fileType, ghost: { duration, count }, forbidden: false });
 			event.dataTransfer.dropEffect = "copy";
@@ -898,38 +902,33 @@ export class DragDropController {
 	}): Promise<void> {
 		const projectId = this.config.getActiveProjectId();
 		if (!projectId) return;
+		const sceneId = this.config.getActiveSceneId?.();
 
 		await showMediaUploadToast({
 			filesCount: files.length,
 			promise: async () => {
-				// A file already in Media (same name and size) is placed from its asset: dropping it again used to
-				// import it a second time, two identical tiles in Media.
-				const { fresh, known } = splitKnownFiles({ files, assets: this.config.getMediaAssets(), originalSizeOf: this.config.originalSizeOf });
-				const processedAssets = await processMediaAssets({ files: fresh });
-				const knownById = new Map(this.config.getMediaAssets().map((asset) => [asset.id, asset]));
-				const placements: Array<MediaAsset | ProcessedMediaAsset> = [
-					...known.flatMap(({ assetId }) => knownById.get(assetId) ?? []),
-					...processedAssets,
-				];
-
-				// Sequential on purpose: each iteration reads getSceneTracks()
-				// to decide placement (reuse empty main vs new track) and that
-				// decision depends on the effects of prior inserts.
+				const currentAssets = this.config.getMediaAssets();
+				const { fresh, known } = await splitKnownFiles({ files, assets: currentAssets, originalOf: this.config.originalOf });
+				const assetsById = new Map(currentAssets.map((asset) => [asset.id, asset]));
+				const knownByFile = new Map(known.map(({ file, assetId }) => [file, assetsById.get(assetId)]));
+				const freshFiles = new Set(fresh);
 				const assets: MediaAsset[] = [];
-				for (const asset of placements) {
-					const createdAsset =
-						"id" in asset && knownById.has(asset.id)
-							? (asset as MediaAsset)
-							: await this.config.addMediaAsset({
-									projectId,
-									asset: asset as ProcessedMediaAsset,
-								});
-					if (createdAsset) assets.push(createdAsset);
+				for (const file of files) {
+					const existing = knownByFile.get(file);
+					if (existing) {
+						assets.push(existing);
+						knownByFile.delete(file);
+					} else if (freshFiles.delete(file)) {
+						const [processed] = await processMediaAssets({ files: [file] });
+						if (!processed) continue;
+						const created = await this.config.addMediaAsset({ projectId, asset: processed });
+						if (created) assets.push(created);
+					}
 				}
 				if (assets.length === 0) return { uploadedCount: 0, assetNames: [] };
-				// In the order they were dragged (known files come back from Media first).
-				const order = new Map(files.map((file, index) => [file.name, index]));
-				assets.sort((a, b) => (order.get(a.name) ?? 0) - (order.get(b.name) ?? 0));
+				if (this.config.getActiveProjectId() !== projectId || this.config.getActiveSceneId?.() !== sceneId) {
+					return { uploadedCount: assets.length, assetNames: assets.map((asset) => asset.name) };
+				}
 
 				const sceneTracks = this.config.getSceneTracks();
 				const first = assets.find((asset) => asset.type !== "audio") ?? assets[0];
@@ -960,8 +959,8 @@ export class DragDropController {
 				this.placeInRow({ assets, target });
 
 				return {
-					uploadedCount: placements.length,
-					assetNames: placements.map((asset) => asset.name),
+					uploadedCount: assets.length,
+					assetNames: assets.map((asset) => asset.name),
 				};
 			},
 		});

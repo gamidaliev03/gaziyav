@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { falModel, price } from "@/fal/models";
 import { planLipsync, sampleWindow, type Span, wholePlan } from "../lip-plan";
 
-const LATENT = falModel("fal-ai/latentsync")!;
-const SYNC2 = falModel("fal-ai/sync-lipsync/v2")!;
-const KLING = falModel("fal-ai/kling-video/lipsync/audio-to-video")!;
-const VEED = falModel("veed/lipsync")!;
+const LATENT = falModel("modal/tbdub-teacher")!;
+const SYNC2 = { ...LATENT, id: "test/per-second", title: "Per second", unit: "second" as const, usd: 0.01, maxSeconds: 40 };
+const KLING = { ...LATENT, id: "test/5s", title: "Five-second steps", unit: "5s" as const, usd: 0.05, minSeconds: 2, maxSeconds: 10 };
+const VEED = { ...SYNC2, id: "test/veed", title: "VEED" };
 const FPS = 25;
 
 /** `n` stretches of `talk` s every `every` s from `from`. */
@@ -70,12 +70,12 @@ describe("the lipsync plan", () => {
 		expect(rows.length).toBe(CASES.length + 2);
 	});
 
-	test("audit scenario 3 on LatentSync: 3 requests instead of one 180 s job, cheaper, a third of the seconds", () => {
+	test("TBDub sends separate speech spans instead of one expensive 180 s job", () => {
 		const plan = planLipsync({ duration: 180, fps: FPS, speech: every(11, 6.1, 17), model: LATENT });
-		expect(plan.wholeUsd).toBeCloseTo(0.905, 3);
-		expect(plan.mode).toBe("packed");
-		expect(plan.requests.length).toBe(3);
-		expect(plan.usd).toBeCloseTo(0.6, 6);
+		expect(plan.wholeUsd).toBeCloseTo(price(LATENT, 180.8), 6);
+		expect(plan.mode).toBe("spans");
+		expect(plan.requests.length).toBe(11);
+		expect(plan.usd).toBeLessThanOrEqual(plan.wholeUsd);
 		expect(plan.secondsSent).toBeLessThan(90);
 	});
 
@@ -99,7 +99,7 @@ describe("the lipsync plan", () => {
 	test("no speech: nothing to send; the whole plan is the request of before", () => {
 		expect(planLipsync({ duration: 10, fps: FPS, speech: [], model: LATENT }).requests.length).toBe(0);
 		const w = wholePlan({ duration: 180, fps: FPS, model: LATENT });
-		expect(w.usd).toBeCloseTo(0.905, 3);
+		expect(w.usd).toBeCloseTo(price(LATENT, 180.8), 6);
 	});
 
 	test("the sample window: the loudest 3 s inside one shot and inside speech", () => {

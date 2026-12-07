@@ -12,6 +12,8 @@ import {
 	type ConnectCheck,
 	emptyBoard,
 	dropMissingMedia,
+	replaceBoardMedia,
+	replaceBoardsMedia,
 	emptyDoc,
 	isPicked,
 	MAX_TAKES,
@@ -52,7 +54,11 @@ export interface Selection {
 	edges: string[];
 }
 
-export type Saver = (projectId: string, doc: BoardsDoc) => void;
+/**
+ * Where the boards are written (the window installs it): the project they belong to and its boards. false: they could
+ * not be written (the project is not the active one any more) — they wait and are written when it is active again.
+ */
+export type Saver = (projectId: string, doc: BoardsDoc) => boolean | void;
 
 export interface NodesState {
 	open: boolean;
@@ -118,6 +124,8 @@ export interface NodesState {
 	clearOutput(id: string): void;
 	/** The service job of a running node (saved, for reattach); undefined clears it. Not an undo step. */
 	setJob(id: string, job: NodeJob | undefined, boardId?: string): void;
+	/** A media replacement is one timeline undo step. Board history follows the new media identity. */
+	replaceMedia(projectId: string, from: { id: string; name: string }, to: { id: string; name: string }): BoardsDoc | null;
 	/** Results whose Media asset is gone are emptied. */
 	pruneMedia(has: (mediaId: string) => boolean): void;
 
@@ -131,8 +139,8 @@ export interface NodesState {
 
 	/** The window installs where the boards are written (project + markDirty). Returns the uninstall. */
 	setSaver(saver: Saver | null): () => void;
-	/** Writes now what is waiting for the save delay. */
-	flushSave(): void;
+	/** Writes now what is waiting for the save delay. false: it could not be written (they wait for the project). */
+	flushSave(): boolean;
 }
 
 // ─── helpers outside the store (testable, no React) ───────────────────────────────────────────────────────────────
@@ -163,6 +171,11 @@ let saver: Saver | null = null;
 const madeHere = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let pending = false;
+/**
+ * The boards of a project that could not be written when it was left (its project was not the active one any more):
+ * they are put back when that project is opened again, never lost.
+ */
+const keptDocs = new Map<string, BoardsDoc>();
 
 export const useNodesStore = create<NodesState>()((set, get) => {
 	const scheduleSave = () => {
@@ -242,17 +255,26 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 				return;
 			}
 			if (s.projectId && s.projectId !== projectId) s.unload();
-			const loaded = validateBoards(saved);
+			// the boards of this project that could not be written when it was left come back (they are newer
+			// than what the project holds)
+			const kept = keptDocs.get(projectId);
+			if (kept) keptDocs.delete(projectId);
+			const loaded = kept ? { v: 1 as const, shown: kept.shown, list: kept.list } : validateBoards(saved);
 			const doc = loaded ? { ...loaded, list: loaded.list.map((b) => settle(b)) } : emptyDoc(hint);
 			set({ open: true, projectId, doc, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
-			if (!loaded && hint) scheduleSave();
+			if (kept) scheduleSave();
+			else if (!loaded && hint) scheduleSave();
 		},
 		close() {
 			set({ open: false });
 			get().flushSave();
 		},
 		unload() {
-			get().flushSave();
+			const written = get().flushSave();
+			// the boards could not be written (the project is not the active one any more): they are kept and put
+			// back when that project is opened again
+			const { projectId, doc } = get();
+			if (!written && projectId && doc) keptDocs.set(projectId, doc);
 			set({ open: false, projectId: null, doc: null, selection: { nodes: [], edges: [] }, history: {}, runs: {}, sizes: {} });
 		},
 
@@ -529,6 +551,27 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 				return next;
 			});
 		},
+		replaceMedia(projectId, from, to) {
+			const state = get();
+			if (state.projectId !== projectId) {
+				const kept = keptDocs.get(projectId);
+				if (!kept) return null;
+				const next = replaceBoardsMedia(kept, from, to);
+				if (next !== kept) keptDocs.set(projectId, next);
+				return next;
+			}
+			const { doc, history } = state;
+			if (!doc) return null;
+			const next = replaceBoardsMedia(doc, from, to);
+			const swap = (board: Board) => replaceBoardMedia(board, from, to);
+			const patchedHistory = Object.fromEntries(Object.entries(history).map(([id, entry]) => [
+				id,
+				{ ...entry, past: entry.past.map(swap), future: entry.future.map(swap), mergeKey: undefined },
+			]));
+			set({ doc: next, history: patchedHistory });
+			if (next !== doc) scheduleSave();
+			return next;
+		},
 		pruneMedia(has) {
 			const doc = get().doc;
 			if (!doc) return;
@@ -592,9 +635,13 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 			if (saveTimer) clearTimeout(saveTimer);
 			saveTimer = null;
 			const { projectId, doc } = get();
-			if (!pending || !saver || !projectId || !doc) return;
+			if (!pending) return true;
+			if (!saver || !projectId || !doc) return true;
+			// the saver says whether the boards were written: when it could not, they wait (they are written when
+			// that project is the active one again) — never dropped
+			if (saver(projectId, doc) === false) return false;
 			pending = false;
-			saver(projectId, doc);
+			return true;
 		},
 	};
 });

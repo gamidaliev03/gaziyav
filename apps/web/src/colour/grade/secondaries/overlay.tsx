@@ -9,7 +9,14 @@
 // Every change is the node's own edit: live while dragged, one ⌘Z when let go.
 import { FeatherIcon, RotateClockwiseIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState } from "react";
-import { resolveTarget } from "@/effects/components/adjustment-view";
+import { toast } from "sonner";
+import type { EditorCore } from "@/core";
+import { getElementLocalTime } from "@/animation";
+import { cropAtTime } from "@/complete/crop-params";
+import { t } from "@/i18n";
+import { trackClip } from "@/motion/client";
+import { isTrackLocked } from "@/timeline/track-lock";
+import { resolveTarget, tracksNow } from "@/effects/components/adjustment-view";
 import { useEditor } from "@/editor/use-editor";
 import { getMaskDefinition } from "@/masks";
 import { appendPointToFreeformPathMask } from "@/masks/freeform/definition";
@@ -28,14 +35,15 @@ import {
 import { usePreviewViewport } from "@/preview/components/preview-viewport";
 import { type ElementBounds, getVisibleElementsWithBounds } from "@/preview/element-bounds";
 import type { SceneTracks } from "@/timeline";
-import { activeGradeRow, type GradeTarget, gradeNodes, nodeEdit, nodeParams } from "../edit";
+import { activeGradeRow, findElement, type GradeTarget, nodeEdit, nodeParams } from "../edit";
 import { useGrading } from "../store";
 import { oklchOf, CHROMA_FULL } from "./hue";
 import { formatDeltaPoints, parseDeltaPoints, pointsAroundHue } from "./hue-spline";
-import { PERIODIC_CURVES, qualifierFromSamples, WINDOWS_KEY } from "./params";
+import { PERIODIC_CURVES, qualifierFromSamples, qualifierOn, WINDOWS_KEY } from "./params";
 import { meanOf, sampleNodeInput } from "./sampler";
 import { formatWindows, type GradeWindow, parseWindows } from "./windows";
 import { useSecondaries } from "./view";
+import { COLOR_MASK_TRACK_KEY, colorMaskJob, trackedRect, type MaskRect } from "./tracked-mask";
 
 /**
  * happens in the workspace (it covers the player), so only the viewer's copy draws (`inWorkspace`).
@@ -46,11 +54,7 @@ export function GradePlayerOverlay({ inWorkspace = false }: { inWorkspace?: bool
 	const pick = useSecondaries((s) => s.pick);
 	const windowsShown = useSecondaries((s) => s.windowsShown);
 	const target = useEditor(() => (open ? resolveTarget() : null), ["selection", "timeline", "scenes"]);
-	const node = useEditor(() => {
-		if (!target) return null;
-		const shown = activeGradeRow(target, row);
-		return shown !== "colour" ? (gradeNodes(target).find((n) => n.id === shown) ?? null) : null;
-	}, ["timeline", "scenes"]);
+	const nodeId = target ? activeGradeRow(target, row) : "colour";
 	useEffect(() => {
 		if (!pick) return;
 		const onKey = (event: KeyboardEvent) => {
@@ -59,18 +63,20 @@ export function GradePlayerOverlay({ inWorkspace = false }: { inWorkspace?: bool
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [pick]);
-	if (!inWorkspace || !open || !target || !node) return null;
+	if (!inWorkspace || !open || !target || nodeId === "colour") return null;
 	return (
 		<div className="pointer-events-none absolute inset-0 overflow-hidden" data-grade-player-overlay>
-			{windowsShown && !pick && <WindowHandles target={target} nodeId={node.id} />}
-			{pick && <Picker target={target} nodeId={node.id} mode={pick} />}
+			{windowsShown && !pick && <WindowHandles target={target} nodeId={nodeId} />}
+			{pick && <Picker key={`${target.element.id}:${nodeId}:${pick}`} target={target} nodeId={nodeId} mode={pick} />}
 		</div>
 	);
 }
 
 /** A full cover of the picture that turns a click or a drag into picked colours. */
-function Picker({ target, nodeId, mode }: { target: GradeTarget; nodeId: string; mode: "qualifier" | "hue" }) {
+function Picker({ target, nodeId, mode }: { target: GradeTarget; nodeId: string; mode: "qualifier" | "hue" | "track" }) {
 	const viewport = usePreviewViewport();
+	const editor = useEditor();
+	const bounds = useTargetBounds(target);
 	const canvasSize = useEditor((e) => e.project.getActive().settings.canvasSize);
 	const start = useRef<{ x: number; y: number } | null>(null);
 	const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -84,9 +90,31 @@ function Picker({ target, nodeId, mode }: { target: GradeTarget; nodeId: string;
 		start.current = null;
 		setBox(null);
 		if (!s || busy.current) return;
+		if (mode === "track") {
+			const clip = findElement(tracksNow(), target);
+			if (!clip || clip.type !== "video" || !bounds) {
+				toast.info(t("Move the playhead over the clip"));
+				return;
+			}
+			const asset = editor.media.getAssets().find((media) => media.id === clip.mediaId);
+			const localTime = getElementLocalTime({ timelineTime: editor.playback.getCurrentTime(), elementStartTime: clip.startTime, elementDuration: clip.duration });
+			const crop = cropAtTime({ params: clip.params, animations: clip.animations, localTime });
+			const point = (p: { x: number; y: number }) => ({ x: p.x * canvasSize.width, y: p.y * canvasSize.height });
+			const rect = trackedRect(point(s), point(end), bounds, crop, { width: asset?.width ?? canvasSize.width, height: asset?.height ?? canvasSize.height });
+			if (!rect) {
+				toast.info(t("Drag a larger box around the subject."));
+				return;
+			}
+			useSecondaries.getState().setPick(null);
+			void trackColorMask(editor, target, nodeId, rect);
+			return;
+		}
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		busy.current = true;
 		try {
 			const samples = await sampleNodeInput(target, nodeId, { x0: s.x, y0: s.y, x1: end.x, y1: end.y });
+			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId || !findElement(tracksNow(), target)) return;
 			const params = nodeParams(target, nodeId);
 			if (!samples || samples.length === 0 || !params) return;
 			const edit = nodeEdit(target, nodeId, { current: null });
@@ -115,6 +143,7 @@ function Picker({ target, nodeId, mode }: { target: GradeTarget; nodeId: string;
 				const p = at(event);
 				if (!p) return;
 				event.stopPropagation();
+				if (editor.playback.getIsPlaying()) editor.playback.pause();
 				event.currentTarget.setPointerCapture(event.pointerId);
 				start.current = p;
 			}}
@@ -135,6 +164,26 @@ function Picker({ target, nodeId, mode }: { target: GradeTarget; nodeId: string;
 			{a && b && <div className="absolute border border-white/90 shadow-[0_0_0_.5px_rgba(0,0,0,.6)]" style={{ left: a.x, top: a.y, width: b.x - a.x, height: b.y - a.y }} />}
 		</div>
 	);
+}
+
+async function trackColorMask(editor: EditorCore, target: GradeTarget, nodeId: string, rect: MaskRect) {
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	const clip = findElement(tracksNow(), target);
+	const params = nodeParams(target, nodeId);
+	if (!projectId || !sceneId || !clip || clip.type !== "video" || !params || !qualifierOn(params)) return;
+	const mediaId = clip.mediaId;
+	try {
+		const tracker = await trackClip({ elementId: clip.id, kind: "object", rect, add: false, quiet: true, jobKey: colorMaskJob(clip.id, nodeId), title: t("Track Color Mask") });
+		if (!tracker) return;
+		if (tracker.samples.length < 2) throw new Error(t("The subject could not be tracked. Draw the box around a clear detail."));
+		if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+		const now = nodeParams(target, nodeId);
+		if (!now || !qualifierOn(now) || now[COLOR_MASK_TRACK_KEY] !== params[COLOR_MASK_TRACK_KEY] || isTrackLocked(editor.timeline.getTrackById({ trackId: target.trackId }))) return;
+		nodeEdit(target, nodeId, { current: null }).apply({ [COLOR_MASK_TRACK_KEY]: JSON.stringify({ mediaId, tracker }) });
+	} catch (error) {
+		toast.error(t((error as Error).message));
+	}
 }
 
 /** Where the target sits on the canvas (a clip's box; an adjustment layer is the whole canvas). */

@@ -16,33 +16,49 @@ import { trendVoice } from "@/trending/voices";
 import { langByCode } from "@/fal/model-voices";
 import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
 import { freeSpeechTakesOver } from "./free-speech";
+import { voiceInstruction } from "./voiceover";
+import { detectSpeechLanguage, SPEECH_LANGUAGE_NAMES } from "@/fal/speech-language";
 
 const clean = (text: unknown, max: number) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
+/**
+ * The voice's own instruction (its VoiceDesign description and the text's language) AND the style the user typed, as one
+ * sentence. The typed words used to be dropped whenever a language was known — which is always for real text — so the
+ * Style field did nothing.
+ */
+export function speechStyle(o: { voiceInstruction?: string; typed?: string }): string | undefined {
+	const lines = [o.voiceInstruction, o.typed ? clean(o.typed, 40) : undefined].filter((line): line is string => !!line && !!line.trim());
+	return lines.length ? lines.map((line) => line.replace(/[.;]\s*$/, "")).join(". ") : undefined;
+}
 
 /**
  * A voice-over from text: a ready voice of the speech model, a trending voice (a ready voice + its sound) or one of «My
  * voices» (`local:<id>`, added for the model's platform). `model`: a speech model for this call only (Claude's connector);
  * without it the picked one speaks.
  */
-export function startGenerateVoice(body: { text?: string; speaker?: string; style?: string; lang?: string; trend?: string; model?: string; ui?: string }) {
-	const text = String(body.text ?? "").trim().slice(0, WS_SPEECH_MAX_CHARS);
+export function startGenerateVoice(body: { text?: string; speaker?: string; style?: string; lang?: string; trend?: string; model?: string; ui?: string; takeId?: string }) {
+	const text = String(body.text ?? "").trim();
 	if (!text) throw new StudioError("Type what the voice should say.");
+	if (Array.from(text).length > WS_SPEECH_MAX_CHARS) throw new StudioError("The text is too long for one voice. Split it into shorter parts.");
 	const model = speechModel(body.model);
+	const api = provider(model.api);
+	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
 	// a look by its own field, or as the picker names it (`trend:<id>`)
 	const lookId = body.trend ? String(body.trend) : String(body.speaker ?? "").startsWith("trend:") ? String(body.speaker).slice(6) : "";
 	const trend = lookId ? trendVoice(lookId) : null;
 	const asked = lookId ? `trend:${lookId}` : body.speaker === undefined || body.speaker === null ? undefined : String(body.speaker);
 	const voice = pickVoice(asked, model, { mine: lookId ? null : myVoice(asked), look: trend ? { speaker: trend.speaker, name: trend.name } : null });
 	const mine = voice.mine;
-	const style = trend ? trend.style : clean(body.style, 40) || undefined;
-	// The language picked beside the voice wins; «Auto» (or none) = the text's own (Cyrillic → Russian, else the model's detection)
+	// The chosen language wins; Auto follows the text, including all languages supported by Qwen.
 	const picked = speechLanguage(model, clean(body.lang, 20));
-	const lang = picked ?? (/[а-яё]/i.test(text) ? "ru" : "");
+	const lang = picked ?? detectSpeechLanguage(text) ?? "";
+	const style = speechStyle({ voiceInstruction: voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang }), typed: clean(body.style, 40) });
 	// The text as a person says it: no emoji or link mumble, «3,5 млн» and «50%» as words.
-	const say = speechText(text, lang === "ru" ? "russian" : "english");
+	const say = speechText(text, SPEECH_LANGUAGE_NAMES[lang] ?? "english");
 	// what the clip was made with, kept in its name and in the job's answer (the connector reads it)
 	const made = { model: model.title, modelId: model.id, voice: voice.id, voiceName: voice.name, language: lang || "auto" };
-	return startJob("generate-voice", [{ id: "voice", title: `Voicing the text on ${provider(model.api).label}`, timeout: 1800 }], async (job: Job) =>
+	const takeId = typeof body.takeId === "string" && /^[0-9a-f-]{36}$/i.test(body.takeId) ? body.takeId : "";
+	return startJob("generate-voice", [{ id: "voice", title: `Voicing the text on ${api.label}`, timeout: 1800 }], async (job: Job) =>
 		job.step("voice", async (signal) => {
 			const work = workDir();
 			try {
@@ -59,7 +75,7 @@ export function startGenerateVoice(body: { text?: string; speaker?: string; styl
 						sent = "";
 					}
 				}
-				const { cost, note } = await speak({ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang || undefined, style, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text ?? "" } } : {}) }, { signal, onStatus: (t) => job.detail("voice", t), onProgress: (p) => job.progress("voice", p) });
+				const { cost, note } = await speak({ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang || undefined, style, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text ?? "" } } : {}) }, { signal, ...(takeId ? { resumeKey: `voice-take:${takeId}`, separateAttempt: true } : {}), onStatus: (t) => job.detail("voice", t), onProgress: (p) => job.progress("voice", p) });
 				job.charge(cost);
 				// the money-free voice spoke (the paid one was refused): its one line stays on the job
 				if (note) job.detail("voice", note);

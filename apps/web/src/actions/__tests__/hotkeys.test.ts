@@ -10,7 +10,7 @@ import {
 	KEYMAP_PRESETS,
 } from "@/actions/keybindings/presets";
 import { isActionWithOptionalArgs } from "@/actions/definitions";
-import { ShuttleController } from "@/actions/shuttle";
+import { ShuttleController, shuttlePlayback } from "@/actions/shuttle";
 import {
 	buildAttributesPatch,
 	captureAttributes,
@@ -311,8 +311,12 @@ describe("J/K/L shuttle", () => {
 		shuttle.forward();
 		expect(playing).toBe(true);
 		expect(shuttle.getRate()).toBe(1);
+		// ×1 is the normal player: the program monitor reads playback.getIsPlaying(), not the shuttle
+		expect(shuttlePlayback.isRunning()).toBe(false);
 		shuttle.forward();
 		expect(shuttle.getRate()).toBe(2);
+		// a stepping loop runs the player paused: the program monitor's Play/Pause must read it from here
+		expect(shuttlePlayback.isRunning()).toBe(true);
 		expect(playing).toBe(false);
 		now = 100;
 		frames.shift()?.();
@@ -324,8 +328,53 @@ describe("J/K/L shuttle", () => {
 		expect(time).toBe(1100);
 		shuttle.backward();
 		expect(shuttle.getRate()).toBe(-2);
+		expect(shuttlePlayback.isRunning()).toBe(true);
 		shuttle.stop();
 		expect(shuttle.getRate()).toBe(0);
+		expect(shuttlePlayback.isRunning()).toBe(false);
+	});
+
+	test("a seek of exactly one frame ends the shuttle (it does not overwrite the frame)", () => {
+		let time = 900;
+		let playing = false;
+		let now = 0;
+		const frames: Array<() => void> = [];
+		const shuttle = new ShuttleController(
+			{
+				isPlaying: () => playing,
+				play: () => {
+					playing = true;
+				},
+				pause: () => {
+					playing = false;
+				},
+				getTime: () => time,
+				seek: (ticks) => {
+					time = ticks;
+				},
+				getDuration: () => 10_000,
+				ticksPerSecond: 1000,
+				ticksPerFrame: () => 40,
+			},
+			{
+				now: () => now,
+				requestFrame: (cb) => frames.push(cb),
+				cancelFrame: () => {
+					frames.length = 0;
+				},
+			},
+		);
+		shuttle.backward();
+		expect(shuttle.isShuttling()).toBe(true);
+		now = 100;
+		frames.shift()?.();
+		expect(time).toBe(800);
+		// somebody moved the playhead by exactly one frame: the shuttle stops and leaves that frame alone
+		time = 840;
+		now = 200;
+		frames.shift()?.();
+		expect(shuttle.isShuttling()).toBe(false);
+		expect(time).toBe(840);
 	});
 });
 

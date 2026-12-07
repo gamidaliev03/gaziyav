@@ -62,10 +62,13 @@ export interface GenCardProps {
 	addLabel?: string;
 	addTitle?: string;
 	onReveal?: () => void;
+	revealLabel?: string;
 	onAnother?: () => void;
+	anotherLabel?: string;
 	/** The file to save (Download in ⋯). */
 	download?: { url: string; name: string };
 	onRemove?: () => void;
+	removeLabel?: string;
 	/** Stops a job that is being made (in More's place). */
 	onStop?: () => void;
 	/** A failed card's one way on (e.g. «Find it free on the web»), in the primary place. */
@@ -141,6 +144,9 @@ function RowButton({ label, icon, onClick, disabled, attrs, children }: { label:
 export function GenCard(props: GenCardProps) {
 	const { kind, state, name, meta = [], url, progress = 0, stage, error, extra, onAdd, onReveal, onAnother, download, onRemove, onStop, failedAction, moreItems = [], dragData, busy, attrs, className } = props;
 	const t = useT();
+	const revealLabel = t(props.revealLabel ?? "Show in Media");
+	const anotherLabel = t(props.anotherLabel ?? "Another take");
+	const removeLabel = t(props.removeLabel ?? "Remove");
 	const editor = useEditor();
 	const done = state === "done";
 	const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
@@ -179,7 +185,7 @@ export function GenCard(props: GenCardProps) {
 	};
 	const metaLine = [...meta.filter((m) => m !== "" && m != null && m !== false), ...(length > 0 && kind !== "image" ? [clock(length)] : [])];
 	// known to the tool's large preview (its window at its widest): a press on the card shows it there
-	const onStage = useStageItem(done && url ? { id: url, kind, url, name, meta: metaLine.filter((m) => typeof m === "string" || typeof m === "number").join(" · "), peaks, take: props.hand } : null);
+	const onStage = useStageItem(done && url ? { id: url, kind, url, name, meta: metaLine.filter((m) => typeof m === "string" || typeof m === "number").join(" · "), peaks, take: props.hand, onAdd: props.onAdd, addLabel: props.addLabel, onReveal: props.onReveal, download: props.download } : null);
 	// a press chooses the take (the large preview); ⌘-press adds it to the selection, Shift-press selects up to it (the Finder's way)
 	const choose = (e: React.MouseEvent) => {
 		// a press on the card gives Space to this take while the press stays in its tool (generate/space.ts)
@@ -199,10 +205,10 @@ export function GenCard(props: GenCardProps) {
 	};
 	// «В канве»: the node canvas's ready chain for this take (or the takes selected with it)
 	const canvasRows = () => {
-		const items = onStage.together().filter((x) => x.kind !== "audio" && x.take);
+		const items = onStage.together().filter((x) => x.take);
 		if (!props.hand || !items.length) return null;
-		const picks = (ids: string[]) => items.map((x, i) => ({ mediaId: ids[i], type: x.kind as "image" | "video", name: x.name }));
-		return canvasChoicesFor(items.map((x) => ({ mediaId: x.id, type: x.kind as "image" | "video", name: x.name }))).map((c) => (
+		const picks = (ids: string[]) => items.map((x, i) => ({ mediaId: ids[i], type: x.kind, name: x.name }));
+		return canvasChoicesFor(picks(items.map((item) => item.id))).map((c) => (
 			<DropdownMenuItem
 				key={c.id}
 				data-hand={`canvas-${c.id}`}
@@ -240,7 +246,7 @@ export function GenCard(props: GenCardProps) {
 			{done && url && kind === "audio" && <WaveStrip peaks={peaks} progress={at} playing={playing} onSeek={seek} onAdd={onAdd} className="absolute inset-0 h-full max-w-none px-1" />}
 			{done && url && kind === "image" && (
 				// biome-ignore lint/performance/noImgElement: a local preview served by the app
-				<img src={url} alt="" className="size-full object-contain" draggable={false} {...props.mediaAttrs} />
+				<img src={url} alt={name} className="size-full object-contain" draggable={false} {...props.mediaAttrs} />
 			)}
 			{done && url && kind === "video" && (
 				// biome-ignore lint/a11y/useMediaCaption: a generated clip's preview
@@ -303,7 +309,7 @@ export function GenCard(props: GenCardProps) {
 				{handItems(DropdownMenuItem)}
 				{canvasRows()}
 				{handTo().options.length > 0 && <DropdownMenuSeparator />}
-				{onAnother && <DropdownMenuItem onSelect={onAnother} data-gen-more="another">{t("Another take")}</DropdownMenuItem>}
+				{onAnother && <DropdownMenuItem onSelect={onAnother} data-gen-more="another">{anotherLabel}</DropdownMenuItem>}
 				{moreItems.map((m) => (
 					<DropdownMenuItem key={m.label} onSelect={m.onSelect} {...m.attrs}>
 						{t(m.label)}
@@ -319,7 +325,7 @@ export function GenCard(props: GenCardProps) {
 				{onRemove && (onAnother || download || moreItems.length > 0) && <DropdownMenuSeparator />}
 				{onRemove && (
 					<DropdownMenuItem onSelect={onRemove} data-gen-more="remove" {...props.removeAttrs}>
-						{t("Remove")}
+						{removeLabel}
 					</DropdownMenuItem>
 				)}
 			</DropdownMenuContent>
@@ -330,14 +336,14 @@ export function GenCard(props: GenCardProps) {
 		<DropdownMenu modal={false}>
 			<Hint label={t("More")}>
 				<DropdownMenuTrigger asChild>
-					<button type="button" aria-label={t("More")} data-gen-action="more" onDoubleClick={(e) => e.stopPropagation()} className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
+					<button type="button" aria-label={t("More")} data-gen-action="more" onDoubleClick={(e) => e.stopPropagation()} className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md outline-none transition-colors focus-visible:ring-2">
 						<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 					</button>
 				</DropdownMenuTrigger>
 			</Hint>
 			<DropdownMenuContent align="end" collisionPadding={8} className="min-w-40">
-				{onReveal && <DropdownMenuItem onSelect={onReveal} data-gen-more="reveal" {...props.revealAttrs}>{t("Show in Media")}</DropdownMenuItem>}
-				{onAnother && <DropdownMenuItem onSelect={onAnother} data-gen-more="another">{t("Another take")}</DropdownMenuItem>}
+				{onReveal && <DropdownMenuItem onSelect={onReveal} data-gen-more="reveal" {...props.revealAttrs}>{revealLabel}</DropdownMenuItem>}
+				{onAnother && <DropdownMenuItem onSelect={onAnother} data-gen-more="another">{anotherLabel}</DropdownMenuItem>}
 				{moreItems.map((m) => (
 					<DropdownMenuItem key={m.label} onSelect={m.onSelect} {...m.attrs}>
 						{t(m.label)}
@@ -353,7 +359,7 @@ export function GenCard(props: GenCardProps) {
 				{onRemove && <DropdownMenuSeparator />}
 				{onRemove && (
 					<DropdownMenuItem onSelect={onRemove} data-gen-more="remove" {...props.removeAttrs}>
-						{t("Remove")}
+						{removeLabel}
 					</DropdownMenuItem>
 				)}
 			</DropdownMenuContent>
@@ -390,11 +396,11 @@ export function GenCard(props: GenCardProps) {
 			) : (
 				<span className="min-w-0 flex-1" />
 			)}
-			{onReveal && state !== "failed" && <RowButton label={t("Show in Media")} icon={FolderOpenIcon} onClick={onReveal} disabled={!done || busy} attrs={{ "data-gen-action": "reveal", ...props.revealAttrs }} />}
+			{onReveal && state !== "failed" && <RowButton label={revealLabel} icon={FolderOpenIcon} onClick={onReveal} disabled={!done || busy} attrs={{ "data-gen-action": "reveal", ...props.revealAttrs }} />}
 			{onStop && (state === "queued" || state === "running") ? (
 				<RowButton label={t("Stop")} icon={Cancel01Icon} onClick={onStop} attrs={{ "data-gen-action": "stop", ...props.stopAttrs }} />
 			) : state === "failed" && onRemove ? (
-				<RowButton label={t("Remove")} icon={Cancel01Icon} onClick={onRemove} attrs={{ "data-gen-action": "remove", ...props.removeAttrs }} />
+				<RowButton label={removeLabel} icon={Cancel01Icon} onClick={onRemove} attrs={{ "data-gen-action": "remove", ...props.removeAttrs }} />
 			) : (
 				(onAnother || download || onRemove || moreItems.length > 0 || !!props.hand) && done && more
 			)}
@@ -442,7 +448,7 @@ export function GenCard(props: GenCardProps) {
 							{making && onStop ? (
 								<RowButton label={t("Stop")} icon={Cancel01Icon} onClick={onStop} attrs={{ "data-gen-action": "stop", ...props.stopAttrs }} />
 							) : state === "failed" && onRemove ? (
-								<RowButton label={t("Remove")} icon={Cancel01Icon} onClick={onRemove} attrs={{ "data-gen-action": "remove", ...props.removeAttrs }} />
+								<RowButton label={removeLabel} icon={Cancel01Icon} onClick={onRemove} attrs={{ "data-gen-action": "remove", ...props.removeAttrs }} />
 							) : (
 								done && rowMore
 							)}
@@ -518,11 +524,11 @@ export function GenCard(props: GenCardProps) {
 export function GenList({ kind, children, className, attrs }: { kind: GenKind; children: ReactNode; className?: string; attrs?: Attrs }) {
 	const grid =
 		kind === "audio"
-			? "grid-cols-1 @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]"
+			? "grid-cols-1 @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))]"
 			: kind === "video"
 				? // a clip's tile carries ▶ too: its smallest width keeps «Add to timeline» ≥ 40 px
-					"grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]"
-				: "grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))]";
+					"grid-cols-[repeat(auto-fill,minmax(min(100%,10.5rem),1fr))] @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))]"
+				: "grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] @[40rem]/genlist:grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))]";
 	return (
 		<div className="@container/genlist">
 			<div className={cn("grid gap-2", grid, className)} data-gen-list={kind} {...attrs}>

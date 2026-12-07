@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { activeAgent, NOT_SET_UP } from "./agent-keys";
 import { anthropicBase, CLAUDE_MODELS } from "./agent-providers";
 import { StudioError } from "./errors";
+import { type AttemptBudget } from "./http";
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
@@ -28,7 +29,29 @@ const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 function client(key: string, timeout = 180_000) {
 	// Only the user's key: never a token or an address from the environment (the SDK would read ANTHROPIC_*).
-	return new Anthropic({ apiKey: key, authToken: null, baseURL: anthropicBase() ?? "https://api.anthropic.com", maxRetries: 2, timeout });
+	// The SDK's own retries are off: they repeat an answer that was lost, and a lost answer may already be paid for.
+	return new Anthropic({ apiKey: key, authToken: null, baseURL: anthropicBase() ?? "https://api.anthropic.com", maxRetries: 0, timeout });
+}
+
+/**
+ * One ask of Claude, from the step's ceiling: a refusal the provider made itself (429, 5xx) is asked once more, an
+ * answer that was lost on the way is not — it may already have been paid for.
+ */
+async function askClaude<T>(run: () => Promise<T>, budget?: AttemptBudget): Promise<T> {
+	for (let attempt = 1; ; attempt++) {
+		if (budget) {
+			if (budget.left <= 0) throw new StudioError("Claude was asked as often as this step may. Nothing was changed — send the message again.");
+			budget.left -= 1;
+		}
+		try {
+			return await run();
+		} catch (error) {
+			const status = (error as { status?: number })?.status;
+			const refused = status === 429 || (status !== undefined && status >= 500);
+			if (attempt >= 2 || !refused || (budget ? budget.left <= 0 : false)) throw error;
+			await new Promise((r) => setTimeout(r, 2000));
+		}
+	}
 }
 
 function image(url: string): Anthropic.Beta.BetaImageBlockParam | null {
@@ -122,29 +145,31 @@ function answerText(message: Anthropic.Beta.BetaMessage): string {
 }
 
 /** One Gaziyav AI step on Claude: the window's conversation and tools in, the next message (text and tool calls) out. */
-export async function claudeAgentStep(messages: WireMessage[], tools: unknown[], signal?: AbortSignal) {
+export async function claudeAgentStep(messages: WireMessage[], tools: unknown[], signal?: AbortSignal, budget?: AttemptBudget) {
 	const { key, model } = claudeKey();
 	const { system, context, turns } = toClaude(messages);
 	if (!turns.length || turns[0].role !== "user") throw new StudioError("Empty conversation");
 	// A mid-conversation system message must come right after a user turn (the request or the tool results).
 	if (context && turns[turns.length - 1].role === "user") turns.push({ role: "system", content: context } as unknown as Anthropic.Beta.BetaMessageParam);
-	const message = await client(key)
-		.beta.messages.create(
-			{
-				model,
-				max_tokens: 16000,
-				betas: [FALLBACK_BETA],
-				fallbacks: "default",
-				// The system prompt and the tool list are the same every step: cached after the first one.
-				cache_control: { type: "ephemeral" },
-				system: [{ type: "text", text: system }],
-				tools: toolsFor(tools),
-				output_config: { effort: "medium" },
-				messages: turns,
-			},
-			{ signal },
-		)
-		.catch(explain);
+	const message = await askClaude(
+		() =>
+			client(key).beta.messages.create(
+				{
+					model,
+					max_tokens: 16000,
+					betas: [FALLBACK_BETA],
+					fallbacks: "default",
+					// The system prompt and the tool list are the same every step: cached after the first one.
+					cache_control: { type: "ephemeral" },
+					system: [{ type: "text", text: system }],
+					tools: toolsFor(tools),
+					output_config: { effort: "medium" },
+					messages: turns,
+				},
+				{ signal },
+			),
+		budget,
+	).catch(explain);
 	const text = answerText(message);
 	const calls = message.content
 		.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use")
@@ -172,8 +197,8 @@ export async function claudeComplete({
 	const { key, model } = claudeKey();
 	const turns = messages.map((m) => ({ role: m.role, content: blocks(m.content) })).filter((m) => m.content.length) as Anthropic.Beta.BetaMessageParam[];
 	if (!turns.length) throw new StudioError("Empty request");
-	const message = await client(key, (timeout ?? 180) * 1000)
-		.beta.messages.create(
+	const message = await askClaude(() =>
+		client(key, (timeout ?? 180) * 1000).beta.messages.create(
 			{
 				model,
 				max_tokens: Math.max(1024, maxTokens),
@@ -184,8 +209,8 @@ export async function claudeComplete({
 				messages: turns,
 			},
 			{ signal },
-		)
-		.catch(explain);
+		),
+	).catch(explain);
 	const text = answerText(message).trim();
 	if (!json) return text;
 	// The JSON object itself, even if a sentence slipped around it.

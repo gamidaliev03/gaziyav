@@ -10,6 +10,7 @@ import { openVideoForDecoding, reportDecodeFailure } from "./decoder-config";
 import { byTier } from "@/platform/hardware-client";
 import { budgetLimit, joinBudget, noteUse, type BudgetMember } from "@/platform/memory-budget";
 import { backCapacity, findBackFrame, isReverseStep } from "./back-frames";
+import { forgetThumbnails } from "./thumbnails";
 
 interface VideoSinkData {
 	/** The decoder key (failures are reported under it). */
@@ -70,6 +71,8 @@ export class VideoCache {
 	private initPromises = new Map<string, Promise<void>>();
 	private frameChain = new Map<string, Promise<unknown>>();
 	private seekGenerations = new Map<string, number>();
+	/** Bumped when a decoder of a key is closed: the one opening meanwhile is of a file that is gone — it does not come back. */
+	private generations = new Map<string, number>();
 	/**
 	 * Frame requests in flight per decoder (polish3, 11.11). An eviction must never close a decoder a frame is being
 	 * read from: the main clip's request closed the B-roll's decoder (idle > 10 s) between the B-roll's own ensureSink
@@ -152,8 +155,11 @@ export class VideoCache {
 	}): Promise<WrappedCanvas | null> {
 		// In flight from the first line (before any await): a parallel request's eviction leaves this decoder alone.
 		this.inFlight.set(mediaId, (this.inFlight.get(mediaId) ?? 0) + 1);
+		// The decoder's generation when the request started: one closed since then (its file was replaced, the media is
+		// gone) is not opened again for this request — the old file's decoder would come back.
+		const openedAt = this.generations.get(mediaId) ?? 0;
 		try {
-			return await this.frameAt({ mediaId, file, time });
+			return await this.frameAt({ mediaId, file, time, openedAt });
 		} finally {
 			const left = (this.inFlight.get(mediaId) ?? 1) - 1;
 			if (left > 0) this.inFlight.set(mediaId, left);
@@ -165,16 +171,21 @@ export class VideoCache {
 		mediaId,
 		file,
 		time,
+		openedAt,
 	}: {
 		mediaId: string;
 		file: File;
 		time: number;
+		/** The decoder's generation when the request started. */
+		openedAt?: number;
 	}): Promise<WrappedCanvas | null> {
 		await this.ensureSink({ mediaId, file });
 
 		let sinkData = this.sinks.get(mediaId);
-		// Closed between its opening and this read (memory pressure, a media change): opened again, once.
+		// Closed between its opening and this read (memory pressure, a media change): opened again, once — unless it was
+		// closed for good (the file behind it is gone): then nothing is opened for it.
 		if (!sinkData) {
+			if ((this.generations.get(mediaId) ?? 0) !== (openedAt ?? this.generations.get(mediaId) ?? 0)) return null;
 			await this.ensureSink({ mediaId, file });
 			sinkData = this.sinks.get(mediaId);
 		}
@@ -540,8 +551,15 @@ export class VideoCache {
 		mediaId: string;
 		file: File;
 	}): Promise<void> {
+		const generation = this.generations.get(mediaId) ?? 0;
 		try {
 			const { input, track: videoTrack, alpha } = await openVideoForDecoding(file);
+			// The decoder was closed while it opened (the file was replaced or the media is gone): it goes, it does not
+			// come back — the old file's demuxer stays open otherwise.
+			if ((this.generations.get(mediaId) ?? 0) !== generation) {
+				input.dispose();
+				return;
+			}
 			const size = this.getFrameSize(videoTrack.displayWidth, videoTrack.displayHeight);
 
 			this.sinks.set(mediaId, {
@@ -697,6 +715,8 @@ export class VideoCache {
 		for (const key of new Set([...this.sinks.keys(), ...this.initPromises.keys(), mediaId])) {
 			if (keyBelongsTo(key, mediaId)) this.closeSink({ key });
 		}
+		// the filmstrips of this media are of its old file too (the worker's decoder of it goes with them)
+		forgetThumbnails(mediaId);
 	}
 
 	private closeSink({ key }: { key: string }): void {
@@ -710,10 +730,13 @@ export class VideoCache {
 		this.initPromises.delete(key);
 		this.frameChain.delete(key);
 		this.seekGenerations.delete(key);
+		// the decoder opening meanwhile is of the file that is gone
+		this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
 	}
 
 	clearAll(): void {
-		for (const key of [...this.sinks.keys()]) {
+		// the ones opening meanwhile too (their file is gone as well)
+		for (const key of new Set([...this.sinks.keys(), ...this.initPromises.keys()])) {
 			this.closeSink({ key });
 		}
 	}

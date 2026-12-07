@@ -1,8 +1,8 @@
-// An in-process stand-in of the provider (the protocol of GaziyavShell/test/fake-fal.mjs) and of the page's media,
-// for the unit tests: every call recorded, nothing leaves the process.
+// In-process stand-in for the same-origin Modal proxy and the page's media. Every request is recorded; no network,
+// credential or paid API is involved.
 import type { Media, Probe } from "../media";
 
-export const KEY = "test-key-0000-not-real-abcd";
+export const KEY = "legacy-browser-key-that-must-be-forgotten";
 
 export interface Call {
 	method: string;
@@ -11,61 +11,94 @@ export interface Call {
 	body?: unknown;
 }
 
+interface FakeJob {
+	endpoint: string;
+	input: Record<string, unknown>;
+	output: "image" | "video" | "audio";
+	resumeKey?: string;
+	polls: number;
+	cancelled: boolean;
+}
+
 export function fakeProvider() {
 	const calls: Call[] = [];
 	const files = new Map<string, Blob>();
-	const jobs = new Map<string, { endpoint: string; input: Record<string, unknown>; polls: number; cancelled: boolean }>();
-	const mode = { polls: 2, failNext: 0, failDownload: 0, hang: false };
+	const jobs = new Map<string, FakeJob>();
+	const idempotency = new Map<string, string>();
+	const mode = { polls: 2, failNext: 0, failDownload: 0, hang: false, connected: true };
 	let n = 0;
 	const json = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { "Content-Type": "application/json" } });
-	const result = (endpoint: string) =>
-		/clone-voice/.test(endpoint)
-			? { speaker_embedding: { url: "https://v3.fal.media/files/embedding.safetensors" } }
-			: /text-to-speech/.test(endpoint)
-				? { audio: { url: "https://v3.fal.media/files/speech.mp3" } }
-				: { video: { url: "https://v3.fal.media/files/result.mp4" } };
-	files.set("speech.mp3", new Blob([JSON.stringify({ d: 3.2, a: true })], { type: "audio/mpeg" }));
+	const request = (id: string, endpoint: string) => ({ request_id: id, endpoint, status_url: `/api/modal/jobs/${id}/status`, response_url: `/api/modal/jobs/${id}`, cancel_url: `/api/modal/jobs/${id}/cancel` });
+	files.set("speech.wav", new Blob([JSON.stringify({ d: 3.2, a: true })], { type: "audio/wav" }));
 	files.set("result.mp4", new Blob([JSON.stringify({ d: 3.2, v: true, a: true })], { type: "video/mp4" }));
+	files.set("picture.png", new Blob(["picture"], { type: "image/png" }));
+
 	const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		if (mode.hang) return new Promise<Response>(() => {});
-		const url = String(input);
+		const u = new URL(String(input), "http://page.test");
 		const headers = (init.headers ?? {}) as Record<string, string>;
 		const method = (init.method ?? "GET").toUpperCase();
-		const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
-		calls.push({ method, url, auth: headers.Authorization ?? null, body });
-		const u = new URL(url);
-		const keyed = headers.Authorization === `Key ${KEY}`;
-		if (u.hostname === "v3.fal.media") {
-			if (method === "PUT") return files.set(u.pathname.split("/").pop() as string, init.body as Blob), json({});
-			if (mode.failDownload > 0) return mode.failDownload--, json({ detail: "unavailable" }, 503);
-			const f = files.get(u.pathname.split("/").pop() as string);
-			return f ? new Response(f) : json({ detail: "not found" }, 404);
+		let body: unknown = init.body;
+		if (typeof init.body === "string") {
+			try { body = JSON.parse(init.body); } catch {}
 		}
-		if (!keyed) return json({ detail: "Authentication is required" }, 401);
-		if (u.hostname === "rest.fal.ai") {
-			const name = `${++n}-${(body as { file_name: string }).file_name}`;
-			return json({ upload_url: `https://v3.fal.media/upload/${name}`, file_url: `https://v3.fal.media/files/${name}` });
+		calls.push({ method, url: `${u.pathname}${u.search}`, auth: headers.Authorization ?? null, body });
+		if (u.origin !== "http://page.test" || !u.pathname.startsWith("/api/modal/")) return json({ error: "external provider access is forbidden" }, 403);
+		if (method !== "GET" && headers["X-Studio"] !== "1") return json({ error: "missing editor marker" }, 403);
+		if (u.pathname === "/api/modal/status") return json({ connected: mode.connected, name: "Gaziyav Modal", ...(mode.connected ? {} : { error: "not configured" }) });
+		if (u.pathname === "/api/modal/check") return json({ ok: mode.connected });
+		if (u.pathname === "/api/modal/upload" && method === "POST") {
+			if (!mode.connected) return json({ error: "not configured", errorKey: "web.no_key" }, 503);
+			const handle = `modal-file:uploads/${++n}-${u.searchParams.get("name") ?? "file.bin"}`;
+			files.set(handle, init.body as Blob);
+			return json({ url: handle });
 		}
-		const m = /^\/(.+?)\/requests\/([\w-]+)(\/status|\/cancel)?$/.exec(u.pathname);
-		if (method === "POST" && !m) {
+		if (u.pathname === "/api/modal/jobs" && method === "POST") {
+			if (!mode.connected) return json({ error: "not configured", errorKey: "web.no_key" }, 503);
+			const b = body as { endpoint: string; input: Record<string, unknown>; output: FakeJob["output"]; resumeKey?: string };
+			const held = b.resumeKey ? idempotency.get(b.resumeKey) : undefined;
+			if (held) return json(request(held, jobs.get(held)?.endpoint ?? b.endpoint));
 			const id = `req-${++n}`;
-			jobs.set(id, { endpoint: u.pathname.slice(1), input: body as Record<string, unknown>, polls: 0, cancelled: false });
-			const at = `https://queue.fal.run/${u.pathname.slice(1).split("/").slice(0, 2).join("/")}/requests/${id}`;
-			return json({ request_id: id, status_url: `${at}/status`, response_url: at, cancel_url: `${at}/cancel` });
+			jobs.set(id, { endpoint: b.endpoint, input: b.input, output: b.output, resumeKey: b.resumeKey, polls: 0, cancelled: false });
+			if (b.resumeKey) idempotency.set(b.resumeKey, id);
+			return json(request(id, b.endpoint));
 		}
-		const job = m && jobs.get(m[2]);
-		if (!job || !m) return json({ status: "NOT_FOUND" }, 404);
-		if (m[3] === "/cancel") return (job.cancelled = true), json({ status: "CANCELLATION_REQUESTED" }, 202);
-		if (m[3] === "/status") {
+		let match = /^\/api\/modal\/jobs\/([\w-]+)\/status$/.exec(u.pathname);
+		if (match) {
+			const job = jobs.get(match[1]);
+			if (!job) return json({ status: "NOT_FOUND" });
+			if (job.cancelled) return json({ status: "CANCELLED" });
 			job.polls++;
 			if (job.polls === 1) return json({ status: "IN_QUEUE", queue_position: 1 });
-			if (job.polls <= mode.polls) return json({ status: "IN_PROGRESS" });
+			if (job.polls <= mode.polls) return json({ status: "IN_PROGRESS", progress: Math.min(0.9, job.polls / (mode.polls + 1)), stage: "mock Modal worker" });
 			if (mode.failNext > 0) return mode.failNext--, json({ status: "COMPLETED", error: "Stand-in failure", error_type: "internal_error" });
-			return json({ status: "COMPLETED" });
+			return json({ status: "COMPLETED", progress: 1 });
 		}
-		return json(result(job.endpoint));
+		match = /^\/api\/modal\/jobs\/([\w-]+)\/cancel$/.exec(u.pathname);
+		if (match) {
+			const job = jobs.get(match[1]);
+			if (job) job.cancelled = true;
+			return json({ cancelled: !!job });
+		}
+		match = /^\/api\/modal\/jobs\/([\w-]+)$/.exec(u.pathname);
+		if (match) {
+			const job = jobs.get(match[1]);
+			if (!job) return json({ error: "unknown job" }, 404);
+			const url = `modal-result:${match[1]}/0`;
+			return json(job.output === "audio" ? { audio: { url } } : job.output === "video" ? { video: { url } } : { images: [{ url }] });
+		}
+		if (u.pathname === "/api/modal/download" && method === "POST") {
+			if (mode.failDownload > 0) return mode.failDownload--, json({ detail: "unavailable" }, 503);
+			const b = body as { url: string; output: FakeJob["output"] };
+			const id = /^modal-result:([\w-]+)\/\d+$/.exec(b.url)?.[1];
+			if (!id || !jobs.has(id)) return json({ error: "not found" }, 404);
+			const name = b.output === "audio" ? "speech.wav" : b.output === "video" ? "result.mp4" : "picture.png";
+			const file = files.get(name) as Blob;
+			return new Response(file, { headers: { "Content-Type": file.type } });
+		}
+		return json({ error: `${method} ${u.pathname}` }, 404);
 	}) as typeof globalThis.fetch;
-	const submits = (re: RegExp) => calls.filter((c) => c.method === "POST" && c.url.startsWith("https://queue.fal.run/") && re.test(c.url)).length;
+	const submits = (re: RegExp) => calls.filter((c) => c.method === "POST" && c.url === "/api/modal/jobs" && re.test(String((c.body as { endpoint?: string })?.endpoint ?? ""))).length;
 	return { fetch, calls, files, jobs, mode, submits };
 }
 

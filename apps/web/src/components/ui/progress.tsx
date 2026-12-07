@@ -18,10 +18,11 @@ export function progressPercent(value: number | null | undefined): number {
 const Progress = React.forwardRef<
 	React.ElementRef<typeof ProgressPrimitive.Root>,
 	React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root>
->(({ className, value, ...props }, ref) => (
+>(({ className, value, max = 100, ...props }, ref) => (
 	<ProgressPrimitive.Root
 		ref={ref}
-		value={value == null ? value : progressPercent(value)}
+		max={max}
+		value={value == null ? null : Math.min(max, Math.max(0, Number.isFinite(value) ? value : 0))}
 		className={cn(
 			"bg-foreground/10 relative h-1.5 w-full overflow-hidden rounded-full",
 			className,
@@ -29,8 +30,11 @@ const Progress = React.forwardRef<
 		{...props}
 	>
 		<ProgressPrimitive.Indicator
-			className="bg-primary size-full flex-1 rounded-full transition-transform duration-300 ease-out"
-			style={{ transform: `translateX(-${100 - progressPercent(value)}%)` }}
+			className={cn(
+				"from-primary/70 via-primary to-primary h-full rounded-full bg-linear-to-r",
+				value == null ? "gaziyav-progress-wait absolute w-1/3" : "w-full motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out",
+			)}
+			style={value == null ? undefined : { transform: `translateX(-${100 - progressPercent(value / max * 100)}%)` }}
 		/>
 	</ProgressPrimitive.Root>
 ));

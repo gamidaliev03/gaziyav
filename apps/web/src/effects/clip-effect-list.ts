@@ -6,6 +6,15 @@ import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { LOOKS } from "@/effects/luts/looks";
 import type { Effect } from "@/effects/types";
 
+const SHORT_FORM_TYPES: Record<string, string> = {
+	"studio.zoomPunch": "Camera", "studio.shake": "Camera", "studio.glitch": "Glitch", "studio.zoomBlur": "Blur",
+	"studio.rgbSplit": "Glitch", "studio.vhs": "Retro", "studio.lightLeak": "Light", "kadr.effect.oldFilm": "Film",
+};
+
+export function effectCategory(type: string, libraryCategory?: string): string {
+	return SHORT_FORM_TYPES[type] ?? libraryCategory ?? "Effects";
+}
+
 export const CHROMA_KEY_EFFECT_TYPE = "kadr.effect.chromaKey";
 
 export type ClipEffectRow =

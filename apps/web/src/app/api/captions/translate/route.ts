@@ -29,6 +29,7 @@ export async function POST(req: Request) {
 		for (let start = 0; start < lines.length; start += 120) {
 			const part = lines.slice(start, start + 120);
 			const answer = await ds.chat({
+				task: "caption-translation",
 				system: TRANSLATE_SYSTEM,
 				user: JSON.stringify({ to, lines: part }),
 				json: true,

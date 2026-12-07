@@ -104,7 +104,9 @@ const ContextMenuSubContent = React.forwardRef<
 		<ContextMenuPrimitive.SubContent
 			ref={ref}
 			className={cn(
-				"bg-popover text-popover-foreground z-[300] min-w-48 overflow-hidden rounded-md border shadow-xl p-1",
+				// A long submenu is cut off by the window's edge without this: it scrolls instead (the same room the
+				// menu itself gets — Radix hands it over as --radix-context-menu-content-available-height).
+				"bg-popover text-popover-foreground z-[300] min-w-48 max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
 				className,
 			)}
 			{...props}

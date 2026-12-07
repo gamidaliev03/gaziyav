@@ -164,7 +164,7 @@ describe("magnet", () => {
 		// 2 s to the right at zoom 1: BASE_TIMELINE_PIXELS_PER_SECOND px per second.
 		const { BASE_TIMELINE_PIXELS_PER_SECOND } = require("@/timeline/scale") as typeof import("@/timeline/scale");
 		mouse("mousemove", 2 * BASE_TIMELINE_PIXELS_PER_SECOND);
-		mouse("mouseup");
+		mouse("mouseup", 2 * BASE_TIMELINE_PIXELS_PER_SECOND);
 		if (!hadDocument) delete g.document;
 		expect(spans()).toEqual([
 			["A", 0, 6],
@@ -198,7 +198,7 @@ function dragEdge(editor: ReturnType<typeof setupEditor>, name: string, side: "l
 	const clip = main().elements.find((e) => e.name === name)!;
 	controller.onResizeStart({ event: { clientX: 0, stopPropagation() {}, preventDefault() {} } as never, element: clip, track: main(), side });
 	mouse("mousemove", dxPx);
-	mouse("mouseup");
+	mouse("mouseup", dxPx);
 	if (!hadDocument) delete g.document;
 }
 

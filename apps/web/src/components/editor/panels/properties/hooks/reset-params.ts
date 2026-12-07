@@ -48,6 +48,33 @@ export function resetParams({
 
 const TRANSFORM_PARAM_KEYS = ["transform.positionX", "transform.positionY", "transform.scaleX", "transform.scaleY", "transform.rotate"];
 
+/**
+ * The reset ↺ of a row with several clips chosen: the same as for one clip — the parameters' keys go and their
+ * default values come back — for every chosen clip in one step (one ⌘Z). Each clip's own parameters are looked up in
+ * it, so a clip that does not have the parameter at all is left alone.
+ */
+export function resetParamsOfClips({
+	editor,
+	clips,
+	entriesFor,
+}: {
+	editor: EditorCore;
+	clips: Array<{ trackId: string; element: TimelineElement }>;
+	/** The parameters to reset in this clip (their values: the defaults, or a flip kept as a flip). */
+	entriesFor: (element: TimelineElement) => ParamReset[];
+}): void {
+	const updates = clips.flatMap(({ trackId, element }) => {
+		const params = getElementParams({ element });
+		const entries = entriesFor(element).flatMap((entry) => {
+			const own = params.find((candidate) => candidate.key === entry.param.key);
+			return own ? [{ ...entry, param: own }] : [];
+		});
+		if (entries.length === 0) return [];
+		return [{ trackId, elementId: element.id, patch: buildResetPatch({ element, entries }) }];
+	});
+	if (updates.length > 0) editor.timeline.updateElements({ updates });
+}
+
 /** ⌥⇧R: Transform of every given clip back to defaults with its keys gone (flips too), one ⌘Z for all. */
 export function resetTransform({ editor, clips }: { editor: EditorCore; clips: Array<{ trackId: string; element: TimelineElement }> }): number {
 	const updates = clips.flatMap(({ trackId, element }) => {

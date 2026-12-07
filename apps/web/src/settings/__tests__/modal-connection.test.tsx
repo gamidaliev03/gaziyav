@@ -1,0 +1,338 @@
+import { afterAll, afterEach, expect, mock, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { JobRow } from "@/settings/jobs";
+import type { ServicesState } from "@/settings/services-store";
+// UI modules are loaded after the editor boundary is mocked below.
+import {
+	DEFAULT_MODAL_DAILY_LIMIT,
+	MODAL_TOKEN_ID_KEY,
+	MODAL_TOKEN_SECRET_KEY,
+	modalSpendView,
+	parseModalDailyLimit,
+} from "@/settings/modal-shared";
+// ServiceSwitch is imported dynamically in its test.
+// The services store is replaced below for SSR, avoiding alias-specific module instances.
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "gz-modal-settings-test-"));
+process.env.LIPSYNC_HOME = home;
+process.env.STUDIO_TEST = "1";
+delete process.env.MODAL_TEST_URL;
+delete process.env.MODAL_TEST_KEY;
+delete process.env.MODAL_DAILY_CAP_USD;
+let testState: ServicesState | null = null;
+mock.module("@/settings/services-store", () => ({
+	useServices: Object.assign(
+		<T,>(selector: (store: { state: ServicesState | null }) => T): T => selector({ state: testState }),
+		{ getState: () => ({ state: testState, load: async () => {
+			const response = await fetch("/api/services");
+			testState = (await response.json()) as ServicesState;
+			return testState;
+		} }) },
+	),
+	servicesCall: mock(async () => { throw new Error("SSR tests do not call services"); }),
+}));
+mock.module("@/settings/project-defaults", () => ({
+	chooseHere: mock(async () => {}),
+	setAppDefault: mock(async () => {}),
+	setProjectDefault: mock(async () => {}),
+	ProjectDefaultsSync: () => null,
+}));
+afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
+afterEach(() => {
+	testState = null;
+});
+
+const service = (id: string, start: string) => ({
+	id,
+	name: id,
+	needs: null,
+	usable: true,
+	start,
+});
+const option = (id: string, api?: string) => ({
+	id,
+	title: id,
+	needs: null,
+	usable: true,
+	free: true,
+	...(api ? { api } : {}),
+});
+const image: JobRow = {
+	id: "image",
+	title: "Pictures",
+	services: [service("modal", "modal/a"), service("legacy", "legacy/b")],
+	service: "modal",
+	projectService: null,
+	options: [option("modal/a", "modal"), option("modal/b", "modal")],
+	app: "modal/a",
+	project: null,
+};
+const search: JobRow = {
+	id: "web-search",
+	title: "Web search",
+	services: [service("gaziyav", "gaziyav"), service("brave", "brave:web")],
+	service: "gaziyav",
+	projectService: null,
+	options: [option("gaziyav"), option("brave:web")],
+	app: "gaziyav",
+	project: null,
+};
+
+function givenJobs(): void {
+	testState = { keyRows: [], jobs: [image, search], project: null, live: {} };
+}
+
+async function modalRequest(
+	method: "GET" | "POST",
+	body?: unknown,
+): Promise<Response> {
+	const route = await import("@/app/api/services/[[...path]]/route");
+	const request = new Request("http://localhost/api/services/modal", {
+		method,
+		headers: {
+			host: "localhost",
+			origin: "http://localhost",
+			"x-studio": "1",
+			...(body === undefined ? {} : { "content-type": "application/json" }),
+		},
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	const context = { params: Promise.resolve({ path: ["modal"] }) };
+	return method === "GET"
+		? route.GET(request, context)
+		: route.POST(request, context);
+}
+
+test("the secure channel uses two explicit key ids, never one JSON credential", () => {
+	expect(MODAL_TOKEN_ID_KEY).toBe("modal-token-id");
+	expect(MODAL_TOKEN_SECRET_KEY).toBe("modal-token-secret");
+	expect(MODAL_TOKEN_ID_KEY).not.toBe("modal");
+	expect(MODAL_TOKEN_SECRET_KEY).not.toBe("modal");
+});
+
+test("daily limit parsing and stats never confuse all-time spend with today's", () => {
+	expect(parseModalDailyLimit("2.345")).toBe(2.35);
+	expect(parseModalDailyLimit(0)).toBe(0);
+	expect(parseModalDailyLimit("")).toBeNull();
+	expect(parseModalDailyLimit(-0.01)).toBeNull();
+	expect(modalSpendView({ today_usd: 1.25, daily_cap_usd: 3 }, 0.8)).toEqual({
+		spent: 1.25,
+		limit: 3,
+	});
+	expect(
+		modalSpendView({ today: { cost_usd: 0.4 }, daily: { dayCapUsd: 2 } }, 0.8),
+	).toEqual({ spent: 0.4, limit: 2 });
+	expect(modalSpendView(null, DEFAULT_MODAL_DAILY_LIMIT)).toEqual({
+		spent: null,
+		limit: 0.8,
+	});
+});
+
+test("ModalConnection renders two password fields and its lifecycle controls without exposing credentials", async () => {
+	const { ModalConnection } = await import("@/settings/modal-connection");
+	const html = renderToStaticMarkup(createElement(ModalConnection));
+	expect(html).toContain("data-modal-connection");
+	expect(html).toContain("data-modal-token-id");
+	expect(html).toContain("data-modal-token-secret");
+	expect(html.match(/type="password"/g)?.length).toBe(2);
+	expect(html).toContain("data-modal-limit");
+	expect(html).toContain("data-modal-connect");
+	expect(html).toContain('data-modal-state="checking"');
+});
+
+test("Defaults are model-only for MODEL_JOBS; search keeps its service picker", async () => {
+	const { DefaultsList } = await import("@/settings/defaults-list");
+	givenJobs();
+	const html = renderToStaticMarkup(
+		createElement(DefaultsList, { scope: "app" }),
+	);
+	expect(html).toContain('data-default-trigger="image"');
+	expect(html).not.toContain('data-default-service="image"');
+	expect(html).not.toContain('data-default-service-option="legacy"');
+	expect(html).not.toContain('data-service-now="modal"');
+	expect(html).toContain('data-default-service="web-search"');
+	expect(html).toContain('data-default-service-option="brave"');
+});
+
+test("project model overrides follow a model, not a provider; search still follows a service", async () => {
+	const { DefaultsList } = await import("@/settings/defaults-list");
+	givenJobs();
+	const html = renderToStaticMarkup(
+		createElement(DefaultsList, { scope: "project" }),
+	);
+	expect(html).not.toContain('data-default-service="image"');
+	expect(html).toContain("As in Settings: modal/a");
+	expect(html).toContain('data-default-service="web-search"');
+});
+
+test("generator windows render no provider switch while the search switch is unchanged", async () => {
+	const { ServiceSwitch } = await import("@/settings/service-switch");
+	givenJobs();
+	expect(
+		renderToStaticMarkup(createElement(ServiceSwitch, { job: "image" })),
+	).toBe("");
+	const html = renderToStaticMarkup(
+		createElement(ServiceSwitch, { job: "web-search" }),
+	);
+	expect(html).toContain('data-service-switch="web-search"');
+	expect(html).toContain('data-service-now="gaziyav"');
+	// Dropdown items stay closed during SSR; the mounted trigger is the compatibility contract here.
+});
+
+test("services Modal lifecycle persists a cap without accepting or returning tokens", async () => {
+	const response = await modalRequest("POST", {
+		action: "limit",
+		dailyLimit: 2.35,
+		id: "must-not-be-used",
+		secret: "must-not-be-returned",
+	});
+	expect(response.status).toBe(200);
+	const view = (await response.json()) as Record<string, unknown>;
+	expect(view.limit).toBe(2.35);
+	expect(view.ready).toBe(false);
+	expect(view.credentials).toBe(false);
+	expect(JSON.stringify(view)).not.toContain("must-not-be");
+	const stored = JSON.parse(
+		fs.readFileSync(path.join(home, "modal-preferences.json"), "utf8"),
+	) as { dailyLimit: number };
+	expect(stored.dailyLimit).toBe(2.35);
+	const bad = await modalRequest("POST", { action: "limit", dailyLimit: -1 });
+	expect(bad.status).toBe(400);
+});
+
+test("Disconnect removes the local deployment pointer and returns no connection secret", async () => {
+	const file = path.join(home, "modal-connection.json");
+	fs.writeFileSync(
+		file,
+		JSON.stringify({
+			baseUrl: "https://fake.modal.run",
+			studioKey: "fake-studio-key",
+		}),
+	);
+	const before = await (await modalRequest("GET")).json();
+	expect(before.configured).toBe(true);
+	const response = await modalRequest("POST", { action: "disconnect" });
+	expect(response.status).toBe(200);
+	const view = (await response.json()) as Record<string, unknown>;
+	expect(view.configured).toBe(false);
+	expect(view.credentials).toBe(false);
+	expect(fs.existsSync(file)).toBe(false);
+	expect(JSON.stringify(view)).not.toContain("fake-studio-key");
+	expect(JSON.stringify(view)).not.toContain("fake.modal.run");
+});
+
+test("connect/check verifies health and catalog and returns today's spend and cap", async () => {
+	process.env.MODAL_TEST_URL = "https://fake.modal.run";
+	process.env.MODAL_TEST_KEY = "fake-test-key";
+	const realFetch = globalThis.fetch;
+	const asked: string[] = [];
+	globalThis.fetch = (async (input: string | URL | Request) => {
+		const url = String(input);
+		asked.push(url);
+		if (url.endsWith("/api/health"))
+			return Response.json({ ok: true, version: "test-v1" });
+		if (url.endsWith("/api/catalog"))
+			return Response.json({ models: [{ id: "a" }, { id: "b" }] });
+		if (url.endsWith("/api/stats"))
+			return Response.json({ today_usd: 1.23, daily_cap_usd: 2.35 });
+		throw new Error(`Unexpected URL ${url}`);
+	}) as typeof fetch;
+	try {
+		const response = await modalRequest("POST", {
+			action: "connect",
+			redeploy: true,
+			dailyLimit: 2.35,
+		});
+		expect(response.status).toBe(200);
+		const view = (await response.json()) as Record<string, unknown>;
+		expect(view.ready).toBe(true);
+		expect(view.spent).toBe(1.23);
+		expect(view.limit).toBe(2.35);
+		expect(view.version).toBe("test-v1");
+		expect(view.models).toBe(2);
+		expect(view).not.toHaveProperty("baseUrl");
+		expect(JSON.stringify(view)).not.toContain("fake-test-key");
+		expect(asked.some((url) => url.endsWith("/api/health"))).toBe(true);
+		expect(asked.some((url) => url.endsWith("/api/catalog"))).toBe(true);
+		expect(asked.some((url) => url.endsWith("/api/stats"))).toBe(true);
+	} finally {
+		globalThis.fetch = realFetch;
+		delete process.env.MODAL_TEST_URL;
+		delete process.env.MODAL_TEST_KEY;
+	}
+});
+
+test("changing the cap updates the existing backend without a health-check deploy", async () => {
+	process.env.MODAL_TEST_URL = "https://fake.modal.run";
+	process.env.MODAL_TEST_KEY = "fake-test-key";
+	const realFetch = globalThis.fetch;
+	const asked: string[] = [];
+	globalThis.fetch = (async (input: string | URL | Request) => {
+		const url = String(input);
+		asked.push(url);
+		if (url.endsWith("/api/daily-cap"))
+			return Response.json({ spent_today_usd: 0.42, daily_cap_usd: 3.21 });
+		throw new Error(`Unexpected URL ${url}`);
+	}) as typeof fetch;
+	try {
+		const response = await modalRequest("POST", { action: "limit", dailyLimit: 3.21 });
+		expect(response.status).toBe(200);
+		const view = (await response.json()) as Record<string, unknown>;
+		expect(view.ready).toBe(true);
+		expect(view.limit).toBe(3.21);
+		expect(view.spent).toBe(0.42);
+		expect(asked).toEqual(["https://fake.modal.run/api/daily-cap"]);
+	} finally {
+		globalThis.fetch = realFetch;
+		delete process.env.MODAL_TEST_URL;
+		delete process.env.MODAL_TEST_KEY;
+	}
+});
+
+test("a rejected backend cap does not overwrite the saved local cap", async () => {
+	await modalRequest("POST", { action: "limit", dailyLimit: 2.35 });
+	process.env.MODAL_TEST_URL = "https://fake.modal.run";
+	process.env.MODAL_TEST_KEY = "fake-test-key";
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async () => Response.json({ detail: "temporary" }, { status: 500 })) as unknown as typeof fetch;
+	try {
+		const response = await modalRequest("POST", { action: "limit", dailyLimit: 9.99 });
+		expect(response.status).toBe(400);
+		const stored = JSON.parse(fs.readFileSync(path.join(home, "modal-preferences.json"), "utf8")) as { dailyLimit: number };
+		expect(stored.dailyLimit).toBe(2.35);
+	} finally {
+		globalThis.fetch = realFetch;
+		delete process.env.MODAL_TEST_URL;
+		delete process.env.MODAL_TEST_KEY;
+	}
+});
+
+test("every new Modal UI string has Russian", async () => {
+	const { RU } = await import("@/i18n/ru");
+	const words = [
+		"Modal token ID",
+		"Modal token secret",
+		"Paste token ID",
+		"Paste token secret",
+		"Daily spend limit",
+		"Spent today: {spent} / {limit}",
+		"One private deployment for every AI model. Tokens are stored by the Mac app and are never shown.",
+		"Not connected",
+		"Deploying…",
+		"Ready",
+		"Connection error",
+		"Connect",
+		"Retry",
+		"Disconnect",
+		"Both Modal tokens are required.",
+		"Enter a daily limit of 0 or more.",
+		"Modal could not be disconnected. Try again.",
+		"The tokens were saved, but the Mac app has not shared them yet. Retry.",
+		"Modal connected, but its health check failed.",
+	];
+	expect(words.filter((word) => !RU[word])).toEqual([]);
+});

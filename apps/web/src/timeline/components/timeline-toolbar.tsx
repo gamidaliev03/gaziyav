@@ -22,7 +22,7 @@ import {
 	getSourceAudioActionLabel,
 	isSourceAudioSeparated,
 } from "@/timeline/audio-separation";
-import { getElementsAtTime, hasMediaId } from "@/timeline";
+import { hasMediaId } from "@/timeline";
 import { cn } from "@/utils/ui";
 import { NestedTimelineBar } from "./nested-timeline-bar";
 import { useTimelineStore } from "@/timeline/timeline-store";
@@ -163,20 +163,10 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	// ⌫'s own precondition (actions/preconditions.ts): greyed with its reason, like Split, never a button that does nothing
 	const clickedCut = useSelectedCut((s) => s.cut);
 	const deleteWhy = useEditor(() => (clickedCut ? null : whyNot("delete-selected")), ["selection", "scenes", "timeline"]);
-	// The split action's own rule (use-editor-actions «split»): the selected clips under the playhead, or every clip
-	// under it when none is selected. Nothing there = greyed out, as in CapCut, not a button that does nothing.
-	const canSplit = useEditor(
-		(e) => {
-			const tracks = e.scenes.getActiveSceneOrNull()?.tracks;
-			if (!tracks) return false;
-			const under = getElementsAtTime({ tracks, time: e.playback.getCurrentTime() });
-			const selected = e.selection.getSelectedElements();
-			return selected.length > 0
-				? selected.some((ref) => under.some((at) => at.trackId === ref.trackId && at.elementId === ref.elementId))
-				: under.length > 0;
-		},
-		["playback", "scenes", "timeline", "selection"],
-	);
+	// The split action's own rule (actions/preconditions.ts): the selected clips under the playhead, or the main
+	// track's clip there; a locked track is never cut. Greyed with its reason, like Delete: never a button that does
+	// nothing (the old rule counted every track's clip and a locked one too).
+	const splitWhy = useEditor(() => whyNot("split"), ["playback", "scenes", "timeline", "selection"]);
 
 	return (
 		<div className="flex items-center gap-1">
@@ -206,9 +196,9 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={ScissorIcon} />}
-					tooltip="Split"
+					tooltip={splitWhy ?? "Split"}
 					shortcutAction="split"
-					disabled={!canSplit}
+					disabled={!!splitWhy}
 					onClick={({ event }) => handleToolbarAction({ action: "split", event })}
 				/>
 

@@ -24,6 +24,7 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { closeAllGaps, closeGapAt, closeTrackGapAt, closeTrackGaps } from "@/timeline/gaps";
+import { TimelineClipToolWindows } from "@/extend/on-clip";
 import { getLivePixelsPerSecond } from "@/timeline/live-pps";
 import { useTimelineZoom } from "@/timeline/hooks/use-timeline-zoom";
 import { fitZoomFor, useTimelineZoomActions } from "@/actions/use-timeline-zoom-actions";
@@ -832,6 +833,7 @@ export function Timeline() {
 			ref={sectionRef}
 			aria-label="Timeline"
 		>
+			<TimelineClipToolWindows />
 			<TimelineToolbar
 				zoomLevel={zoomLevel}
 				minZoom={minZoomLevel}

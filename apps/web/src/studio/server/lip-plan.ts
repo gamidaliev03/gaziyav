@@ -13,7 +13,7 @@ export interface Span {
 }
 
 /** How a model charges, as models.ts states it (only what the plan needs). */
-export type PriceShape = Pick<FalModel, "unit" | "usd" | "included" | "extra" | "minSeconds" | "maxSeconds" | "task">;
+export type PriceShape = Pick<FalModel, "unit" | "usd" | "included" | "extra" | "minSeconds" | "maxSeconds" | "task" | "wholeSeconds">;
 
 export interface PlanRules {
 	/** Seconds of picture kept around every voiced stretch (the lips start before the first sound). */

@@ -1,9 +1,11 @@
 // The way in (the AI hub's «Canvas», ⌘K): opens the canvas on the open project's boards. Light on purpose — no React
 // Flow, no window code — so the hub and the tool list never pull the canvas chunk in.
+import { activePointBackend } from "@/cloud/client";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { EditorCore } from "@/core";
+import { videoModelsFor } from "@/fal/video";
 import type { StarterHint } from "../model";
-import { buildPickChain, PICK_CHAINS, type PickChainId, type PickItem, pickChains } from "../recipes";
+import { buildPickChain, PICK_CHAINS, type PickChainId, type PickItem, pickChains, runnableChains } from "../recipes";
 import { useNodesStore } from "../store";
 import { useCanvasFocus } from "./canvas-state";
 
@@ -37,21 +39,25 @@ export function closeCanvas(): void {
 
 // ─── «В канве» (the right-click menu of a result card, Media and the timeline) ───────────────────────────────────
 
-/** The chains a choice offers, for the menu: ids and English titles (shown through t()). Empty: no «В канве» for it. */
+/** Whether the selected catalog has a video model for this tab (the rule generate/handover.ts follows). */
+const hasVideoMode = (mode: Parameters<typeof videoModelsFor>[0]): boolean => videoModelsFor(mode, { kie: false, backend: activePointBackend() }).length > 0;
+
+/** The chains a choice offers, for the menu: ids and English titles (shown through t()). Empty: no «В канве» for it.
+ * Only chains whose generated clip has a provider model are listed: a menu item must not open a board that cannot run. */
 export function canvasChoicesFor(items: readonly PickItem[]): Array<{ id: PickChainId; title: string; line: string }> {
-	return pickChains(items).map((id) => ({ id, ...PICK_CHAINS[id] }));
+	return runnableChains(pickChains(items), hasVideoMode).map((id) => ({ id, ...PICK_CHAINS[id] }));
 }
 
 /**
  * Opens the canvas on a new board with the chain for the choice, its inputs already wired; the cursor goes to the
  * field to fill. `chain`: one of canvasChoicesFor's ids (none: the first). false: no project, or nothing for it.
  */
-export function openCanvasWith(items: readonly PickItem[], chain?: PickChainId): boolean {
-	const ids = pickChains(items);
-	const id = chain && ids.includes(chain) ? chain : ids[0];
+export function openCanvasWith(items: readonly PickItem[], chain?: PickChainId, voiceText?: string): boolean {
+	const ids = runnableChains(pickChains(items), hasVideoMode);
+	const id = chain ? ids.find((id) => id === chain) : ids[0];
 	if (!id || !openCanvas()) return false;
 	const assets = EditorCore.getInstance().media.getAssets().filter((a) => !a.ephemeral);
-	const built = buildPickChain(id, items, { x: 0, y: 0 }, (kind) => assets.some((a) => (kind === "picture" ? a.type === "image" : a.type === kind)));
+	const built = buildPickChain(id, items, { x: 0, y: 0 }, (kind) => assets.some((a) => (kind === "picture" ? a.type === "image" : a.type === kind)), voiceText);
 	const s = useNodesStore.getState();
 	s.addBoard(built.name);
 	s.addGraph(built.nodes, built.edges);

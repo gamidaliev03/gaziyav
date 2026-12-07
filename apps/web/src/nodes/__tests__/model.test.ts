@@ -14,12 +14,13 @@ import {
 	nodeSig,
 	planRun,
 	portsOf,
+	replacementSource,
 	settle,
 	starterBoard,
 	upstreamOrder,
 	validateBoards,
 } from "../model";
-import { createStubEngine, type NodeRunner, priceChain, type RunnerTable } from "../types";
+import { createStubEngine, type NodeRunner, onCancel, priceChain, type RunnerTable } from "../types";
 
 const add = (b: Board, kind: NodeKind, mode?: NodeMode, params: Record<string, unknown> = {}): BoardNode => {
 	const n = makeNode(kind, { x: 0, y: 0 }, { ...(mode && { mode }), params });
@@ -136,6 +137,23 @@ describe("order and freshness", () => {
 		expect(inputsOf(b, lip.id).sound[0].mediaId).toBe("another-take");
 	});
 
+	test("a paid take targets the source clip, even if the new wire carries the same file and trim", () => {
+		const { b, voice, video, lip } = chain();
+		const source = { from: "clip", type: "video", elementId: "a", trackId: "row", mediaId: "clip1", name: "A", trim: { from: 1, length: 2 } } as const;
+		b.nodes = b.nodes.map((node) => node.id === video.id ? { ...node, mode: "timeline", source } : node);
+		const board = settle(b);
+		made(board, voice);
+		made(board, lip);
+		const last = board.nodes.find((node) => node.id === lip.id)?.output;
+		if (!last) throw new Error("Lipsync take is missing");
+		last.sourceClip = source;
+		expect(replacementSource(board, lip.id, last)?.elementId).toBe("a");
+
+		const switched = { ...board, nodes: board.nodes.map((node) => node.id === video.id ? { ...node, source: { ...source, elementId: "b" } } : node) };
+		const repriced = settle(switched);
+		expect(replacementSource(repriced, lip.id, last)).toBeUndefined();
+	});
+
 	test("a missing pick or a missing wire blocks", () => {
 		const b = emptyBoard();
 		const v = add(b, "video", "media");
@@ -204,6 +222,24 @@ describe("chain price and the stub engine", () => {
 		expect(runs).toEqual([voice.id, lip.id]);
 		expect(report).toMatchObject({ done: [voice.id, lip.id], cancelled: false, usd: 0.21 });
 		expect(freshness(b, lip.id)).toBe("fresh");
+	});
+});
+
+describe("job cancellation", () => {
+	test("cancelling before a job is followed still reaches the service, and a later cancel fires once", () => {
+		const early = new AbortController();
+		let earlyStops = 0;
+		early.abort();
+		const offEarly = onCancel(early.signal, () => earlyStops++);
+		expect(earlyStops).toBe(1);
+		offEarly();
+
+		const later = new AbortController();
+		let laterStops = 0;
+		const offLater = onCancel(later.signal, () => laterStops++);
+		later.abort();
+		offLater();
+		expect(laterStops).toBe(1);
 	});
 });
 

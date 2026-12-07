@@ -6,6 +6,7 @@ import type {
 	SceneTracks,
 } from "@/timeline";
 import { shouldMaintainPitch } from "@/retime/rate";
+import { t } from "@/i18n";
 import type { MediaAsset } from "@/media/types";
 import { applyAudioMasteringToBuffer } from "@/media/audio-mastering";
 import type { AudioCapableElement } from "@/timeline/audio-state";
@@ -178,7 +179,7 @@ export function processedAudio(element: AudioCapableElement, mediaAsset: MediaAs
 			});
 			if (!r.ok) {
 				const data = await r.json().catch(() => null);
-				throw new Error(data?.error ?? `Audio effects failed (HTTP ${r.status}).`);
+				throw new Error(data?.error ?? t("Audio effects failed (HTTP {status}).", { status: r.status }));
 			}
 			const file = new File([await r.blob()], `${element.name} (effects).wav`, { type: "audio/wav" });
 			fxDone.set(id.key, file);
@@ -197,7 +198,7 @@ export function processedAudio(element: AudioCapableElement, mediaAsset: MediaAs
 				setApplying(element.id, false);
 				const message = error instanceof Error ? error.message : String(error);
 				useAudioFxStatus.setState((s) => ({ error: { ...s.error, [element.id]: message } }));
-				toast.error(`Audio effects on “${element.name}”: ${message}`);
+				toast.error(t("Audio effects on «{name}»: {message}", { name: element.name, message }));
 			},
 		);
 		fxFiles.set(id.key, pending);

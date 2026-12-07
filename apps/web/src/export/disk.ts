@@ -10,16 +10,17 @@ import { type Room, whileDiskIsFull } from "./space";
 
 /** The Mac app's side (preload.js `studioApp.exportFile`); every method may be missing in an older shell. */
 export interface AppExportFile {
+	supportsSaveId?: boolean;
 	open: (where?: { folder: string; filename: string } | null) => Promise<string>;
 	write: (id: string, position: number, data: Uint8Array) => Promise<void>;
-	save: (id: string, filename: string, again?: boolean) => Promise<void>;
+	save: (id: string, filename: string, again?: boolean, saveId?: string) => Promise<void>;
 	path: (id: string) => Promise<string>;
 	moveTo: (id: string, folder: string, filename: string) => Promise<string>;
 	discard: (id: string) => Promise<void>;
 	room: (bytes: number, folder: string | null, extra?: { masterBytes: number } | null) => Promise<Room>;
 	space: (id: string) => Promise<{ freeBytes: number | null }>;
 	reset: (id: string) => Promise<void>;
-	saveFrom: (file: string, filename: string, again?: boolean) => Promise<void>;
+	saveFrom: (file: string, filename: string, again?: boolean, saveId?: string) => Promise<void>;
 	journal: (op: "begin" | "update" | "end" | "interrupted", a?: unknown, b?: unknown) => Promise<unknown>;
 }
 

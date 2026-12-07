@@ -1,0 +1,12 @@
+{
+  "photos": [
+    {
+      "file": "preview.jpg",
+      "scene": "film",
+      "about": "man standing near beach at sunset",
+      "source": "https://images.unsplash.com/photo-1500389723459-ca24a5564899",
+      "license": "Unsplash License (free to use, no attribution required)",
+      "testOnly": false
+    }
+  ]
+}

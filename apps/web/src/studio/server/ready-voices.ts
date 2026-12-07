@@ -7,7 +7,9 @@ import path from "node:path";
 export const READY_STYLES = ["neutral", "energetic", "calm", "serious"] as const;
 export type ReadyStyle = (typeof READY_STYLES)[number];
 
-const dir = () => path.join(process.env.STUDIO_BIN_DIR || "", "..", "voices");
+const dir = () => process.env.STUDIO_BIN_DIR
+	? path.join(process.env.STUDIO_BIN_DIR, "..", "voices")
+	: path.resolve(process.cwd(), "../../../GaziyavShell-modal/native/voices");
 
 /** The style a free-text request asks for ("excited", "спокойно", "like a news anchor"…), else "neutral". */
 export function styleOf(text: string): ReadyStyle {
@@ -22,8 +24,8 @@ export function styleOf(text: string): ReadyStyle {
 export function readyVoice(speaker: string, style: string): { ref: string; text: string } | null {
 	try {
 		const meta = JSON.parse(fs.readFileSync(path.join(dir(), "voices.json"), "utf8")) as { text: string; speakers: string[] };
-		const who = meta.speakers.includes(speaker) ? speaker : meta.speakers[0];
-		const ref = path.join(dir(), `${who}-${styleOf(style)}.m4a`);
+		if (!meta.speakers.includes(speaker)) return null;
+		const ref = path.join(dir(), `${speaker}-${styleOf(style)}.m4a`);
 		return fs.existsSync(ref) ? { ref, text: meta.text } : null;
 	} catch {
 		return null;

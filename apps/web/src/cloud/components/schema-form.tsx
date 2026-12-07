@@ -1,10 +1,10 @@
 "use client";
 
-// The form of a WaveSpeed model, built from the model's own schema (src/wavespeed/schema.ts): its file inputs (a
+// The form of a Modal model, built from the model's own schema (src/wavespeed/schema.ts): its file inputs (a
 // picture, several reference pictures, a first and a last frame, a reference clip, a sound — picked from Media, the
 // selected clip or a file, like every other form), its description, its shape, length, resolution and switches, and
 // the rest under «More settings». What is shown is what is sent, under the schema's own names. The price on the button
-// is WaveSpeed's own quote for this very request; when it can't be exact yet it reads «from».
+// is the local estimate for this very request, so it reads «from».
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -41,6 +41,7 @@ export interface SchemaRun {
 	busy: boolean;
 	ready: boolean;
 	generate: () => void;
+	reset: () => void;
 }
 
 const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
@@ -69,12 +70,11 @@ export function inModeTab(f: WsField, kind: Kind, mode?: VideoMode): boolean {
 }
 
 /** The row of the list as the model the schema helpers read. */
-const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({ id: m.id, api: "wavespeed", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode ?? mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
+export const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({ id: m.id, api: m.api === "wavespeed" ? "wavespeed" : "modal", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode ?? mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
 
 /**
- * A WaveSpeed model's form. `model`: the picked row when it is WaveSpeed's (it has `fields`), else undefined and the
- * hook returns null (the fixed form of a kie.ai model shows instead). The description is the form's own state, shared
- * with the fixed form, so words typed for one model stay when another is picked.
+ * A Modal model's form. `model`: the picked row when it has schema `fields`, else undefined and the hook returns null.
+ * The description is the form's own state, shared with the fixed form, so words typed for one model stay when another is picked.
  */
 export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mode?: VideoMode; prompt: string; setPrompt: (v: string) => void; placeholder: string; portrait: boolean; onStart: Start }): SchemaRun | null {
 	const t = useT();
@@ -86,6 +86,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const roomy = useToolMode() !== "narrow";
 	const [busy, setBusy] = useState(false);
 	const [quote, setQuote] = useState<{ key: string; cost: number; exact: boolean; own?: OwnQuote } | null>(null);
+	const [quoteError, setQuoteError] = useState<{ key: string; message: string } | null>(null);
 	const running = useRef(false);
 	const lastStart = useRef(0);
 	const lastSig = useRef("");
@@ -100,7 +101,10 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	useEffect(() => {
 		if (!handed || !ws || o.kind !== "video" || o.mode !== handed.mode) return;
 		useHandover.setState({ schema: null });
-		const media = (id: string): Source => ({ from: "media", id });
+		const media = (id: string): Source => {
+			const range = handed.clipRanges?.[id];
+			return { from: "media", id, ...(range && { trim: { from: range.from, length: range.to - range.from } }) };
+		};
 		const next: Record<string, Source[]> = {};
 		for (const f of ws.fields) {
 			if (!f.media || !inModeTab(f, o.kind, o.mode)) continue;
@@ -148,6 +152,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		const { [promptField?.name ?? ""]: _prompt, ...fields } = values;
 		return {
 			kind: o.kind,
+			backend: ws?.api,
 			model: ws?.id ?? "",
 			prompt: promptField ? o.prompt.trim() : "",
 			...(o.kind === "video" && ws?.mode ? { mode: ws.mode } : {}),
@@ -167,8 +172,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		if (!priced) return;
 		const timer = window.setTimeout(() => {
 			quotePoint(priced)
-				.then((r) => setQuote({ key, ...r }))
-				.catch(() => {});
+				.then((r) => { setQuote((current) => current?.key === key && current.exact && !r.exact ? current : { key, ...r }); setQuoteError(null); })
+				.catch((error) => setQuoteError({ key, message: (error as Error).message }));
 		}, 600);
 		return () => window.clearTimeout(timer);
 	}, [key, ownWarm]);
@@ -190,7 +195,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			const asset = EditorCore.getInstance().media.getAssets().find((a) => a.id === (s.from === "media" ? s.id : s.mediaId));
 			if (!asset?.file) throw new Error(t("A file was removed from Media. Pick it again."));
 			file = asset.file;
-			if (s.from === "clip") trim = s.trim;
+			trim = s.trim;
 		}
 		const sent = await pointUpload(file, type, trim);
 		uploaded.current.set(cacheKey, sent);
@@ -199,7 +204,9 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	const generate = async () => {
 		const sig = JSON.stringify([ws.id, values, ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
-		if (running.current || problem || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		if (running.current || problem || (ws.api === "wavespeed" && !shown) || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
 		lastStart.current = Date.now();
 		lastSig.current = sig;
@@ -221,7 +228,18 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				const first = list[0];
 				if (f.role === "image" && o.kind === "video" && first.from === "clip" && first.type === "image" && first.trackId) still = { trackId: first.trackId, elementId: first.elementId };
 			}
-			await o.onStart(request(media), still ? { replaces: still } : undefined);
+			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+			const submission = request(media);
+			if (ws.api === "wavespeed" && shown && !shown.exact) {
+				const exactQuote = await quotePoint(submission);
+				if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+				if (exactQuote.cost > shown.cost + 1e-9) {
+					setQuote({ key, ...exactQuote });
+					setQuoteError({ key, message: t("The price changed after checking the references. Confirm the new price to generate.") });
+					return;
+				}
+			}
+			await o.onStart(submission, { projectId, sceneId, ...(still && { replaces: still }), ...(ws.api === "wavespeed" && shown && { allowed: shown.cost }) });
 		} catch (e) {
 			const message = (e as Error).message;
 			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
@@ -360,10 +378,18 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	// the own card (docs/OWN-GPU.md §11): «≈» always, and the wait said with the price
 	const ownWords = model?.api === "own" && shown?.own && price !== null && price > 0 ? generateWords(usd(price), shown.own) : null;
 	const label = ownWords ? t(ownWords.text, ownWords.vars) : price === null || !(price > 0) ? t("Generate") : exact ? t("Generate · {price}", { price: usd(price) }) : t("Generate · from {price}", { price: usd(price) });
-	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : null, price, exact, label, busy, ready: !problem, generate: () => void generate() };
+	const failure = quoteError?.key === key ? quoteError.message : null;
+	const reset = () => {
+		setSet({});
+		setFiles({});
+		setMore(false);
+		setQuote(null);
+		setQuoteError(null);
+	};
+	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : failure ? t(failure) : null, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
 }
 
-/** What the APIs with a key have left («WaveSpeed $12.34 · kie.ai $3.10»), under the price: read with the tab's status. */
+/** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */
 export function BalanceLine() {
 	const balances = usePoint((s) => s.status?.balances);
 	const parts = [balances?.wavespeed != null ? `WaveSpeed ${usdCents(balances.wavespeed)}` : "", balances?.kie != null ? `kie.ai ${usdCents(balances.kie)}` : ""].filter(Boolean);

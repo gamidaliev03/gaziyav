@@ -75,7 +75,9 @@ function findFirstAvailableTrackIndex({
 	trackType: TrackType;
 	timeSpans: PlacementTimeSpan[];
 }): number {
-	return tracks.findIndex((track) => {
+	const firstActiveEffect = trackType === "audio" || trackType === "effect" ? -1 : tracks.findIndex((track) => track.type === "effect" && track.elements.some((element) => timeSpans.some(({ startTime, duration }) => startTime < element.startTime + element.duration && startTime + duration > element.startTime)));
+	return tracks.findIndex((track, index) => {
+		if (firstActiveEffect >= 0 && index >= firstActiveEffect) return false;
 		return (
 			track.type === trackType &&
 			canPlaceTimeSpansOnTrack({

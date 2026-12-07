@@ -12,9 +12,11 @@
 // The timeline mounts ONE menu for all clips and renders this only while it is open (timeline/components/index.tsx).
 import { KeyframeClipMenu } from "@/timeline/keyframes/clip-menu";
 import { handOptions, handOver } from "@/generate/handover";
+import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import { toast } from "sonner";
 import { openClipTool, subtitlesFromSpeech } from "./clip-tools";
 import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
+import { canvasPickFor } from "./canvas-pick";
 import {
 	AiMagicIcon,
 	AlignLeftIcon,
@@ -163,12 +165,12 @@ export function ClipContextMenuContent({
 
 	const stop = (event: React.MouseEvent) => event.stopPropagation();
 	const ref = { trackId, elementId: element.id };
-	const one = selectedElements.length <= 1;
 	const hasAudio = mediaSupportsAudio({ media: mediaAsset });
 	const isCurrentElementSelected = selectedElements.some(
 		(selected) =>
 			selected.elementId === element.id && selected.trackId === trackId,
 	);
+	const one = selectedElements.length <= 1 || !isCurrentElementSelected;
 	const isMuted = canElementHaveAudio(element) && isElementMuted({ element });
 	const canToggleCurrentSourceAudio =
 		selectedElements.length === 1 &&
@@ -201,24 +203,32 @@ export function ClipContextMenuContent({
 	// hand the clip's picture / clip on to AI video (generate/handover.ts); «Continue» is «Extend clip…» here already
 	// by the ELEMENT's kind on the timeline, not its file's: a sound detached from a video is a sound (the owner, 28.11)
 	const handAsset = one && !DEMO && (element.type === "video" || element.type === "image") && "mediaId" in element ? editor.media.getAssets().find((a) => a.id === (element as { mediaId?: string }).mediaId && a.type === element.type) : undefined;
+	// The clip's own piece of its file (its trim and its speed): a node made of it takes that piece, not the whole
+	// file. Without it a trimmed or sped-up clip was handed over whole (the node ran on the whole source).
+	const canvasPick = handAsset ? canvasPickFor(element, trackId, handAsset) : undefined;
 	const hands = handAsset ? handOptions([handAsset]).filter((o) => o.action !== "extend") : [];
-	// the clip's own small windows (extend/clip-tools.tsx): a picture talks; a sound makes a voice
-	const talk = one && !DEMO && picture;
+	// the clip's own small windows: a picture or video talks; a sound makes a voice
+	const talk = !!handAsset;
 	const cloneVoice = one && !DEMO && sound;
 	// a SOUND element: its translation in place and its subtitles (a video's own sound has the video's Translate…)
 	const soundOnly = one && !DEMO && element.type === "audio";
 	// a TEXT: its words translated in place by Gaziyav AI (complete/translate-text.tsx)
 	const textTranslate = one && !DEMO && element.type === "text";
+	// The rows that really sit in the AI group (the submenu appears only above four of them): a video's sound tools are
+	// ONE «Sound ▸» row, not a row each; on a sound element they are rows of their own. «Lipsync…» comes with its
+	// «Translate…» (a clip with takes adds one more); counting lipsync three times pushed a plain video into the submenu.
+	const aiSections = sections.filter((s) => !(element.type === "video" && s.id.startsWith("audio.")));
+	const soundCount = Number(!!cloneVoice) + Number(soundOnly || lipsync) + sections.filter((s) => s.id.startsWith("audio.")).length;
 	const aiCount =
 		hands.length +
 		Number(textTranslate) +
 		Number(!!talk) +
-		Number(!!cloneVoice) +
+		(element.type === "video" ? 0 : Number(!!cloneVoice)) +
 		(soundOnly ? 2 : 0) +
-		Number(lipsync) +
-		Number(extend) +
 		Number(lipsync) * 2 +
-		sections.length +
+		Number(extend) +
+		aiSections.length +
+		(element.type === "video" && soundCount > 0 ? 1 : 0) +
 		Number(picture) +
 		Number(scenes) +
 		parts +
@@ -269,7 +279,6 @@ export function ClipContextMenuContent({
 			))}
 		</>
 	);
-	const soundCount = Number(!!cloneVoice) + Number(soundOnly || lipsync) + sections.filter((s) => s.id.startsWith("audio.")).length;
 	const aiItems = (
 		<>
 			{extend && (
@@ -326,14 +335,14 @@ export function ClipContextMenuContent({
 
 
 			{handAsset &&
-				canvasChoicesFor([{ mediaId: handAsset.id, type: handAsset.type as "image" | "video", name: handAsset.name, clip: { elementId: element.id, trackId } }]).map((c) => (
+				canvasChoicesFor([canvasPick!]).map((c) => (
 					<ContextMenuItem
 						key={c.id}
 						icon={<HugeiconsIcon icon={SparklesIcon} />}
 						data-clip-menu={`canvas-${c.id}`}
 						onClick={(event: React.MouseEvent) => {
 							stop(event);
-							openCanvasWith([{ mediaId: handAsset.id, type: handAsset.type as "image" | "video", name: handAsset.name, clip: { elementId: element.id, trackId } }], c.id);
+							openCanvasWith([canvasPick!], c.id);
 						}}
 					>
 						{t("In the canvas")}: {t(c.title)}
@@ -347,13 +356,19 @@ export function ClipContextMenuContent({
 						data-clip-menu={`hand-${o.action}`}
 						onClick={(event: React.MouseEvent) => {
 							stop(event);
-							void handOver(o.action, [handAsset]).catch((e) => toast.error((e as Error).message));
+							const trim = canvasPick?.clip?.trim;
+							const fps = editor.project.getActiveOrNull()?.settings.fps;
+							const frame = fps ? TICKS_PER_SECOND * fps.denominator / fps.numerator : TICKS_PER_SECOND / 30;
+							const duration = element.duration;
+							const lastFrameOffset = getSourceTimeAtClipTime({ clipTime: Math.max(0, duration - frame), duration, retime: "retime" in element ? element.retime : undefined });
+							const ranges = trim ? { [handAsset.id]: { from: trim.from, to: trim.from + trim.length, lastFrameAt: trim.from + lastFrameOffset / TICKS_PER_SECOND } } : undefined;
+							void handOver(o.action, [handAsset], [], ranges).catch((e) => toast.error((e as Error).message));
 						}}
 					>
 						{t(o.label)}
 					</ContextMenuItem>
 				))}
-			{sections.filter((s) => !(element.type === "video" && s.id.startsWith("audio."))).map((s) => (
+			{aiSections.map((s) => (
 				<ContextMenuItem
 					key={s.id}
 					icon={<HugeiconsIcon icon={s.icon} />}
@@ -489,6 +504,9 @@ export function ClipContextMenuContent({
 				data-clip-menu="split"
 				onClick={(event: React.MouseEvent) => {
 					stop(event);
+					// The clip under the pointer is the one to cut: it is selected first (the action cuts the
+					// selected clips the playhead is in — another clip selected would be cut instead).
+					selectMenuClip();
 					seekIntoClipIfOutside(element);
 					invokeAction("split");
 				}}

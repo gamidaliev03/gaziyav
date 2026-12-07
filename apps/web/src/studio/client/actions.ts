@@ -37,7 +37,7 @@ import { draftKey, isRunning, type LipDest, loadPendingDurable, type PendingJob,
 import { mediaTimeFromSeconds, mediaTimeToSeconds } from "@/wasm";
 import { requireModel } from "@/ondevice/client";
 import { falChoice, useFal } from "@/fal/client";
-import { apiOf, falModel } from "@/fal/models";
+import { falModel } from "@/fal/models";
 import { voiceForModel } from "@/wavespeed/voice-rules";
 import { jobCenter, type PendingMedia, useJobsStore } from "@/jobs/store";
 import { registerResumer } from "@/jobs/durable";
@@ -45,16 +45,12 @@ import { generateUUID } from "@/utils/id";
 
 const store = () => useStudioStore.getState();
 
-/** The lipsync model: the one picked in the Lipsync window for this project, else the one chosen in Settings. */
+/** The Modal lipsync model picked for this clip, else the project's model-only default. */
 export function chosenModel(projectId?: string, _seconds?: number): LipsyncModel {
-	// a draft key or a project id (its chosen clip)
 	const picked = projectId ? store().draft(projectId).model : "";
-	// the model picked in the window runs — while it belongs to the service Lipsync runs on now (Settings / this project's
-	// Services pick); under another service the pick of THAT service (falChoice) stands, and the window's pick comes back
-	// when its service does. Never a silent swap to another service's model (the owner, 28.11: own card → LatentSync).
-	const service = falChoice("lipsync");
 	const mine = picked ? falModel(picked) : undefined;
-	return getModel(mine && String(apiOf(mine)) === String(apiOf(service)) ? picked : service.id);
+	const fallback = falChoice("lipsync");
+	return getModel(mine?.task === "lipsync" && mine.api === fallback.api ? mine.id : fallback.id);
 }
 
 export async function refreshServer() {
@@ -66,20 +62,28 @@ export async function refreshServer() {
 // MARK: Slots — several clips at once (at most three lipsyncs in flight, the rest wait in line, visibly)
 
 export const LIPSYNC_SLOTS = 3;
+/** The slots in use, by key: a key can hold more than one (the same run asked twice). */
 const holders = new Map<string, number>();
 /** A «voice → lipsync» run's slot, kept from its voice to its lipsync. */
 const chainSlots = new Map<string, () => void>();
 const waiting: Array<{ key: string; go: () => void; onWait: (ahead: number) => void }> = [];
+/**
+ * The slots in use. The limit counts the slots, not the runs: three runs under one key (the nodes' identical ones) are
+ * three slots, and the limit says how many lipsyncs run at once.
+ */
+const occupied = () => {
+	let total = 0;
+	for (const count of holders.values()) total += count;
+	return total;
+};
 function tellQueue() {
-	waiting.forEach((w, i) => w.onWait(i + 1 + Math.max(0, holders.size - LIPSYNC_SLOTS)));
+	waiting.forEach((w, i) => w.onWait(i + 1 + Math.max(0, occupied() - LIPSYNC_SLOTS)));
 }
 /** A slot for this clip's run (a «voice → lipsync» run keeps its one slot through both). */
 export async function takeSlot(key: string, onWait: (ahead: number) => void, signal: AbortSignal): Promise<() => void> {
 	const held = holders.get(key);
-	if (held) {
-		holders.set(key, held + 1);
-	} else if (holders.size < LIPSYNC_SLOTS && !waiting.length) {
-		holders.set(key, 1);
+	if (occupied() < LIPSYNC_SLOTS && !waiting.length) {
+		holders.set(key, (held ?? 0) + 1);
 	} else {
 		await new Promise<void>((resolve, reject) => {
 			const entry = { key, go: resolve, onWait };
@@ -92,7 +96,7 @@ export async function takeSlot(key: string, onWait: (ahead: number) => void, sig
 				reject(new DOMException("cancelled", "AbortError"));
 			});
 		});
-		holders.set(key, (holders.get(key) ?? 0) + 1);
+		// the slot was taken when the queue granted it (not here: a run that took a slot in between would break the limit)
 	}
 	let freed = false;
 	return () => {
@@ -101,9 +105,9 @@ export async function takeSlot(key: string, onWait: (ahead: number) => void, sig
 		const n = (holders.get(key) ?? 1) - 1;
 		if (n > 0) holders.set(key, n);
 		else holders.delete(key);
-		while (holders.size < LIPSYNC_SLOTS && waiting.length) {
+		while (occupied() < LIPSYNC_SLOTS && waiting.length) {
 			const next = waiting.shift()!;
-			holders.set(next.key, 0);
+			holders.set(next.key, (holders.get(next.key) ?? 0) + 1);
 			next.go();
 		}
 		tellQueue();
@@ -164,7 +168,15 @@ async function operate<T>(
 	let ok = false;
 	try {
 		if (key && (kind === "lipsync" || kind === "voiceover")) {
-			release = await takeSlot(key, (ahead) => update({ queued: ahead, local: { title: "Waiting for a free slot" } }), abort.signal);
+			// A «voice → lipsync» run keeps its one slot: the lipsync takes over the slot its voice held (no second slot,
+			// and no waiting for one it already has).
+			const chained = kind === "lipsync" ? chainSlots.get(key) : undefined;
+			if (chained) {
+				chainSlots.delete(key);
+				release = chained;
+			} else {
+				release = await takeSlot(key, (ahead) => update({ queued: ahead, local: { title: "Waiting for a free slot" } }), abort.signal);
+			}
 			update({ queued: undefined, local: undefined });
 		}
 		const result = await body(ctl);
@@ -314,7 +326,7 @@ export async function voiceover(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: { name: string; key?: string; clipId?: string; chain?: boolean } },
-	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean } = {},
+	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clipId ?? (resume?.meta.key?.split("|")[1] || undefined);
 	const clip = clipFor(editor, clipId);
@@ -327,10 +339,19 @@ export async function voiceover(
 		if (opts.resumed) ctl.local("Paid before the restart: resuming that job");
 		const text = draft.text.trim();
 		if (!text) throw new Error("Type the voice-over text (or use AI script)");
+		if (!useFal.getState().status) await useFal.getState().refresh();
+		const voiceModel = opts.modelId ? falModel(opts.modelId) : falChoice("tts");
+		if (voiceModel?.task !== "tts") throw new Error("Pick a voice model before starting.");
 		// The voice runs on the picked voice model; the word timings on this Mac (Whisper downloads here on first use, inside this progress).
 		{
 			ctl.local("Checking the speech model");
-			await requireModel("whisper", { signal: ctl.signal, onProgress: (f: number, label: string) => ctl.local(label, f) });
+			// The words only TIME the result (subtitles). A Mac without the speech model — a fresh install, a blocked
+			// download, no room on disk — must still speak the text: the voice is the paid part and never waits on this.
+			// The «words» stage after it stays best effort and leaves the timings empty.
+			await requireModel("whisper", { signal: ctl.signal, onProgress: (f: number, label: string) => ctl.local(label, f) }).catch((error) => {
+				if (ctl.signal.aborted) throw error;
+				ctl.local("The words will be timed later: the speech model isn't ready");
+			});
 		}
 		ctl.local("Starting the voice-over");
 		const name = nextName(editor, `Voice · ${clip?.asset.name.replace(/\.[^.]+$/, "") || draft.voiceName || "speech"}`, ".m4a");
@@ -338,13 +359,13 @@ export async function voiceover(
 		// voice of another platform or what an older build saved («clone», a service's voice) is the model's first ready voice
 		// — the same rule the pickers show (generate/service-voices.ts), and the draft learns it. Nothing is cloned.
 		// (the picked model must be known first: the default model must not throw out another platform's voice)
-		if (!useFal.getState().status) await useFal.getState().refresh();
-		const voiceId = voiceForModel(draft.voice, falChoice("tts").id, store().server?.voices);
+		const voiceId = voiceForModel(draft.voice, voiceModel.id, store().server?.voices);
 		if (voiceId !== draft.voice) store().patch(key, { voice: voiceId, voiceName: "" });
 		const r = await ctl.job<R>(
 			() =>
 				studioApi.startVoiceover({
 					voiceId,
+					model: voiceModel.id,
 					voiceName: draft.voiceName || clip?.asset.name.replace(/\.[^.]+$/, "") || "Voice",
 					text,
 					language: draft.dub?.text === text ? draft.dub.language : undefined, // Translate & dub (assist6)
@@ -428,6 +449,7 @@ export async function preflight(
 	const clip = clipFor(editor, clipId);
 	const key = keyFor(editor, projectId, clip?.elementId ?? clipId);
 	const draft = store().draft(key);
+	const voice = o.voice ? { ...o.voice, model: falChoice("tts").id } : undefined;
 	if (o.estimateSeconds != null || o.voiceOnly) {
 		if (!clip) return null;
 		// nothing is sent for an estimate: the server needs only the piece's length and the picture's smaller side
@@ -436,7 +458,7 @@ export async function preflight(
 		const a = clip.asset;
 		const side = a.width && a.height ? Math.min(a.width, a.height) : 0;
 		return studioApi.preflight(
-			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice: o.voice, voiceOnly: o.voiceOnly, model: model0.id, fit: serverFit(o.fit ?? "trim") },
+			{ estimate: { seconds: o.estimateSeconds ?? 0, length: piece ? piece.end - piece.start : clip.length, side, fps: a.fps }, voice, voiceOnly: o.voiceOnly, model: model0.id, fit: serverFit(o.fit ?? "trim") },
 			signal,
 		);
 	}
@@ -461,7 +483,7 @@ export async function preflight(
 	const audioFileId = await voiceFileFor(editor, key, ctl, span);
 	const model = chosenModel(key, draft.speech.seconds);
 	const { fit } = lipsyncPlan(editor, projectId, clip?.elementId);
-	return studioApi.preflight({ video, audioFileId, voice: o.voice, model: model.id, fit: serverFit(fit) }, signal);
+	return studioApi.preflight({ video, audioFileId, voice, model: model.id, fit: serverFit(fit) }, signal);
 }
 
 function firstVideoClip(editor: EditorCore): ClipRef | null {
@@ -540,7 +562,7 @@ export async function lipsync(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: LipsyncMeta },
-	opts: { fresh?: boolean; resumed?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number } = {},
+	opts: { fresh?: boolean; resumed?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clip?.elementId;
 	const plan = lipsyncPlan(editor, projectId, clipId);
@@ -548,7 +570,7 @@ export async function lipsync(
 	const key = resume?.meta.key ?? keyFor(editor, projectId, shown?.elementId ?? clipId);
 	// A clip that shows a version is lipsynced again from its original footage (the new version joins the same list).
 	const clip = shown ? originalOf(editor, projectId, shown) : null;
-	const model = chosenModel(key, draft.speech?.seconds);
+	const model = opts.modelId ? getModel(opts.modelId) : chosenModel(key, draft.speech?.seconds);
 	// Only the piece that goes is sent, paid and replaced (In/Out, or as long as the speech). "Use more video" takes the
 	// footage right after it (past the clip's end when the whole clip goes: the source has more).
 	const extra = fit === "extend" ? speech - videoSeconds + 0.04 : 0;
@@ -620,9 +642,12 @@ export async function lipsync(
  */
 export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; seed?: number; guidance?: number } = {}): Promise<Run | undefined> {
 	const key = draftKey(projectId, clipId);
-	let maxUsd: number | undefined;
+	if (!useFal.getState().status) await useFal.getState().refresh();
+	const voiceModel = falChoice("tts");
+	const lipModel = chosenModel(key);
+	let maxUsd = opts.agreedUsd;
 	if (!speechIsCurrent(key)) {
-		const v = await voiceover(editor, projectId, undefined, { clipId, chain: true });
+		const v = await voiceover(editor, projectId, undefined, { clipId, chain: true, modelId: voiceModel.id });
 		if (!v?.done || !speechIsCurrent(key)) {
 			chainSlots.get(key)?.();
 			chainSlots.delete(key);
@@ -632,7 +657,7 @@ export async function speakAndLipsync(editor: EditorCore, projectId: string, cli
 		// server plans it and stops before sending anything above — errorKey lipsync.over_limit)
 		if (opts.agreedUsd != null) maxUsd = Math.max(0, opts.agreedUsd - (v.job?.cost ?? 0));
 	}
-	return lipsync(editor, projectId, undefined, { clipId, fresh: opts.fresh, maxUsd, seed: opts.seed, guidance: opts.guidance });
+	return lipsync(editor, projectId, undefined, { clipId, modelId: lipModel.id, fresh: opts.fresh, maxUsd, seed: opts.seed, guidance: opts.guidance });
 }
 
 /** lip5: the run key of a clip's sample (its own run: its progress, stop and error, never the clip's lipsync). */

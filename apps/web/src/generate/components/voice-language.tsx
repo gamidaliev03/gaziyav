@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { unitPrice, useChoice } from "@/fal/client";
 import { languagesOf } from "@/fal/model-voices";
-import { apiOf, modelsFor } from "@/fal/models";
+import { apiOf, falModel, modelsFor } from "@/fal/models";
 import { useLang, useT } from "@/i18n";
 import { chooseHere } from "@/settings/project-defaults";
 import { platformOf } from "@/wavespeed/voice-platforms";
@@ -16,9 +16,9 @@ import { platformOf } from "@/wavespeed/voice-platforms";
  * checker, 28.11: a language the model can't speak leads to a voice that can — never a dead end). */
 function otherLanguages(modelId: string): Array<{ code: string; en: string; ru: string; model: string; title: string }> {
 	const own = new Set(languagesOf(modelId).map((l) => l.code));
-	const api = String(apiOf(modelsFor("tts").find((m) => m.id === modelId)));
-	const models = modelsFor("tts")
-		.filter((m) => platformOf(m.id) && String(apiOf(m)) === api && m.id !== modelId)
+	const api = apiOf(falModel(modelId));
+	const models = modelsFor("tts", { kie: false, backend: api === "wavespeed" ? "wavespeed" : "modal" })
+		.filter((m) => platformOf(m.id) && apiOf(m) === api && m.id !== modelId)
 		.sort((a, b) => unitPrice(a) - unitPrice(b));
 	const out = new Map<string, { code: string; en: string; ru: string; model: string; title: string }>();
 	for (const m of models) for (const l of languagesOf(m.id)) if (!own.has(l.code) && !out.has(l.code)) out.set(l.code, { code: l.code, en: l.en, ru: l.ru, model: m.id, title: m.title });

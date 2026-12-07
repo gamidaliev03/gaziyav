@@ -8,8 +8,7 @@ import { EditorCore } from "@/core";
 import { CAPTION_STYLES } from "@/subtitles/styles";
 import { isCaptionElement } from "@/subtitles/apply-style";
 import { voiceListing } from "@/agent/voice-choice";
-import { chosenModel } from "@/fal/models";
-import { keysOf, serviceModelsNow, unitPrice, useFal } from "@/fal/client";
+import { falChoice, serviceModelsNow, useFal } from "@/fal/client";
 import { TEMPLATES } from "@/templates/catalog";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
@@ -600,7 +599,7 @@ async function findContent(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	if (kind === "voice") {
 		// the picker's own voices for the chosen speech model, by language (agent/voice-choice.ts)
 		const saved = (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices;
-		return { ok: true, content: await voiceListing(query, ttsModel(), saved, speechModelsByPrice()) };
+		return { ok: true, content: await voiceListing(query, await ttsModel(), saved, speechModelsByPrice()) };
 	}
 	if (kind === "template") {
 		const hits = TEMPLATES.filter((t) => match(`${t.id} ${t.name} ${t.category} ${t.themes.join(" ")}`)).slice(0, 24);
@@ -771,7 +770,10 @@ async function editOps(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 }
 
 /** The speech model chosen in Settings (the voice picker lists its voices). */
-const ttsModel = () => chosenModel("tts", useFal.getState().status?.choices, keysOf(useFal.getState().status));
+async function ttsModel() {
+	if (!useFal.getState().status) await useFal.getState().refresh();
+	return falChoice("tts");
+}
 
 async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	const kind = String(args.kind ?? "") as keyof typeof GENERATE_TOOL;
@@ -782,7 +784,7 @@ async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	if (kind === "voice" && !String(args.text ?? "").trim()) {
 		// no words: the voices to choose from (for the language asked), not a guess
 		const saved = (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices;
-		return { ok: true, content: await voiceListing(String(args.language ?? ""), ttsModel(), saved, speechModelsByPrice()) };
+		return { ok: true, content: await voiceListing(String(args.language ?? ""), await ttsModel(), saved, speechModelsByPrice()) };
 	}
 	if (kind === "voice") {
 		// A character's voice, or a saved voice by its name.
@@ -790,15 +792,7 @@ async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 		const saved = typeof a.speaker === "string" ? (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices.find((v) => v.name.toLowerCase() === String(a.speaker).toLowerCase()) : undefined;
 		if (saved) a.speaker = saved.speaker;
 	}
-	// service:"own" (or an own-card model id): this project's pick for the job becomes that own-card model — the very
-	// choice Project settings → Services makes by hand — so the call runs where a user's press would, and says so
-	if (args.service === "own" || (typeof args.model === "string" && args.model.startsWith("own/"))) {
-		const chosen = await chooseOwnForProject(kind, typeof args.model === "string" ? args.model : "");
-		if (chosen) return { ok: false, content: chosen };
-		const { service: _s, ...noService } = a;
-		const r0 = await runAny(tool, noService, ctx);
-		return r0;
-	}
+	// Media always uses Modal. Legacy `service` values remain accepted by the connector but cannot switch providers.
 	const r = await runAny(tool, a, ctx);
 	// Principle 1: a picture or clip that can't be made for money (empty balance, no key) — one line and the nearest free
 	// thing ready for place: web pictures for a picture, stock clips (then stills) for a clip. Never bought elsewhere.
@@ -819,58 +813,11 @@ async function servicesNow(): Promise<string> {
 	try {
 		const { useServices } = await import("@/settings/services-store");
 		const { servicesBlock } = await import("@/settings/services-lines");
-		const { useOwn } = await import("@/owngpu/components/own-status");
 		const st = useServices.getState().state ?? (await useServices.getState().load());
-		return servicesBlock(st?.jobs, { ownMode: useOwn.getState().status?.prefs.mode });
+		return servicesBlock(st?.jobs);
 	} catch {
 		return "";
 	}
-}
-
-/** The job of a generate kind (Settings → Services' rows). */
-const JOB_OF: Record<string, string> = { image: "image", video: "video", voice: "tts", lipsync: "lipsync" };
-
-/**
- * The open project runs this kind on the own card with this model (its Services pick, as Project settings does it).
- * Returns a sentence when that cannot be (no project, an own model of another kind), else "".
- */
-async function chooseOwnForProject(kind: string, model: string): Promise<string> {
-	const job = JOB_OF[kind];
-	if (!job) return `The own card makes pictures, video, voice and lipsync; «${kind}» runs on its own service.`;
-	if (!model) return "Name the own card's model: price_plan {kind} lists them (own/…).";
-	if (!ed().project.getActiveOrNull()) return "Open a project first.";
-	// the very call Project settings → Services makes when a model is picked there
-	const { setProjectDefault } = await import("@/settings/project-defaults");
-	const { useServices } = await import("@/settings/services-store");
-	const { ownGenModel, OWN_FAL_MODELS } = await import("@/owngpu/catalog");
-	const st0 = useServices.getState().state ?? (await useServices.getState().load());
-	const row = st0?.jobs?.find((r) => r.id === job);
-	const pick = row?.project ?? row?.app;
-	// already on the own card for this job: the named model runs as it is (any mode: avatar, image, frames, reference…)
-	if (typeof pick === "string" && pick.startsWith("own/")) return knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS);
-	// the job's list holds one mode only (Video: text): another mode's own model moves the job to the own card through
-	// the own model of the list (the project's pick), and the named model runs in its own mode
-	const listed = row?.options.some((o) => o.id === model);
-	const via = listed ? model : row?.options.find((o) => o.id.startsWith("own/"))?.id;
-	if (!via) return knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS) || `The own card is not on offer for ${kind} here (add the Vast.ai key in Settings → Services).`;
-	const unknown = knownOwn(kind, model, ownGenModel, OWN_FAL_MODELS);
-	if (unknown) return unknown;
-	try {
-		await setProjectDefault(job as never, via);
-	} catch (e) {
-		return String((e as Error).message || "The project's services could not be set.");
-	}
-	if (useServices.getState().state?.project?.picks?.[job] !== via) return `The project's ${kind} could not be moved to the own card: price_plan {kind:"${kind}"} lists its models.`;
-	return "";
-}
-
-/** "" when `model` is an own-card model of this kind (a generator row of any video mode, or a voice / lipsync row), else the refusal. */
-function knownOwn(kind: string, model: string, gen: (id: string) => { ws: { kind: string } } | undefined, table: Array<{ id: string; task: string }>): string {
-	const g = gen(model);
-	if (g && (g.ws.kind === kind || (kind === "lipsync" && g.ws.kind === "video"))) return "";
-	const t = table.find((m) => m.id === model);
-	if (t && ((kind === "voice" && (t.task === "tts" || t.task === "clone")) || (kind === "lipsync" && t.task === "lipsync") || (kind === "video" && t.task === "lipsync"))) return "";
-	return `There is no own-card model «${model}» for ${kind}: price_plan {kind:"${kind}"${kind === "video" ? ', mode' : ""}} lists them.`;
 }
 
 /** The free stand-in for a generation that can't run: «Free instead (nothing was spent): …» with place-ready items. */
@@ -881,12 +828,12 @@ async function nearestFree(kind: "image" | "video", prompt: string, ctx: McpCtx)
 		const c = ed().project.getActiveOrNull()?.settings.canvasSize;
 		const res = await fetch(`/api/mcp/stock?q=${encodeURIComponent(words)}&vertical=${c && c.width > c.height ? 0 : 1}&source=all`, { headers: { "X-Studio": "1" }, signal: ctx.signal });
 		const data = (await res.json().catch(() => ({}))) as { items?: Array<{ item: string; source: string; seconds?: number }> };
-		if (data.items?.length) return `Free instead (nothing was spent; topping up brings the generated clip back): stock clips for «${words}» — ${data.items.slice(0, 6).map((x) => `${x.item} (${x.source}${x.seconds ? `, ${Math.round(x.seconds)} s` : ""})`).join(" · ")}; place {item, at, duration}.`;
+		if (data.items?.length) return `Free instead (nothing was spent; connecting Modal or adjusting its limit brings the generated clip back): stock clips for «${words}» — ${data.items.slice(0, 6).map((x) => `${x.item} (${x.source}${x.seconds ? `, ${Math.round(x.seconds)} s` : ""})`).join(" · ")}; place {item, at, duration}.`;
 	}
 	const res = await fetch(`/api/images/search?q=${encodeURIComponent(words)}&page=1&source=all`, { signal: ctx.signal });
 	const data = (await res.json().catch(() => ({}))) as { items?: Array<{ title: string; provider?: string }> };
 	if (!data.items?.length) return "";
-	return `Free instead (nothing was spent; topping up brings the generated ${kind === "video" ? "clip" : "picture"} back): web pictures for «${words}» — ${data.items.slice(0, 6).map((x, i) => `image:${words}#${i} «${x.title.slice(0, 40)}» ${x.provider ?? ""}`).join(" · ")}; place {item, at, duration}.`;
+	return `Free instead (nothing was spent; connecting Modal or adjusting its limit brings the generated ${kind === "video" ? "clip" : "picture"} back): web pictures for «${words}» — ${data.items.slice(0, 6).map((x, i) => `image:${words}#${i} «${x.title.slice(0, 40)}» ${x.provider ?? ""}`).join(" · ")}; place {item, at, duration}.`;
 }
 
 /** Pictures for Claude: small unless it asked for large (a frame ~300 px wide is enough to judge a cut). */
@@ -1194,5 +1141,5 @@ async function runMcpCall(tool: string, args: Args, ctx: McpCtx): Promise<McpAns
 
 /** The Voice service's speech models, cheapest first (where a language the picked model lacks is spoken). */
 function speechModelsByPrice() {
-	return serviceModelsNow("tts").sort((a, b) => unitPrice(a) - unitPrice(b));
+	return serviceModelsNow("tts").sort((a, b) => a.usd - b.usd);
 }

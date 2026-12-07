@@ -54,9 +54,10 @@ Not in the tree:
   `Music/library.json` and `Sound Effects/library.json`. Rows with a `url` download from their publisher on first use.
 - **Your own graphics library.** `GRAPHICS_LIBRARY=<folder with Graphics/>` adds it to your build; `PUBLIC_RELEASE`
   drops it again.
-- **Ready-made voice samples** for the voice picker (`desktop/native/voices/` is not in the tree).
-- **AI keys.** None are included. The app asks for your own fal.ai / kie.ai / ArgoLink / Anthropic key in Settings and
-  keeps it in the macOS Keychain.
+- **Local voice recordings** from `desktop/native/voices/`. English and Russian synthetic VoiceDesign presets ship
+  with `modal-studio/`; their source and checksums are recorded in the voice manifest.
+- **AI keys.** Connect your Modal account or add a WaveSpeed key in Settings. Saved credentials stay in the macOS
+  Keychain. The local Claude and Codex chat use the respective agent's sign-in.
 
 ### Run it
 
@@ -103,4 +104,9 @@ There is no Windows or Linux build. On those systems, use the browser edition of
 |---|---|
 | `apps/web/` | the editor (Next.js): `src/` the app, `mcp/` the Claude connector, `public/` its bundled content |
 | `desktop/` | the shell: `main.js`, `preload.js`, `modules/`, `native/` (Swift and Python helpers), build scripts, `test/` |
+| `modal-studio/` | the canonical Modal backend, its tests, and the verified synthetic voice samples |
 | `rust/` | the WebAssembly effects / compositor engine (from OpenCut), built copy in `rust/wasm/pkg` |
+
+## Bundled sound catalog
+
+Set `MEDIA_CATALOG="$PWD/desktop/library-catalog"` when building from the repository root to include the release's licensed music and sound effect catalog. The credits and source links are included in `desktop/library-catalog/LIBRARY.md`.

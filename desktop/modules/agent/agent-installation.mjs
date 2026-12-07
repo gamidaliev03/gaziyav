@@ -163,7 +163,7 @@ export function claudeAppCli(home = homedir(), { win = windows } = {}) {
 
 /** Where the Claude app keeps Claude Code's versions. */
 function claudeAppRoots(home, win) {
-  if (!win) return [join(home, 'Library/Application Support/Claude/claude-code')];
+  if (!win) return [join(home, 'Library', 'Application Support', 'Claude', 'claude-code')];
   const appData = roamingAppData(home);
   const packages = join(localAppData(home), 'Packages');
   let store = [];

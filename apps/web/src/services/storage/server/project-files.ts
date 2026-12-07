@@ -4,6 +4,7 @@
 // (pro-reliable, 09.11). Each save is copied here (fsync'ed, renamed into place: a cut write never replaces a good
 // copy), and a project the browser storage no longer has comes back from it (services/storage/disk-copies.ts).
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
 
@@ -24,18 +25,32 @@ function fileOf(id: string): string {
 export function writeProjectFile(id: string, raw: string): void {
 	if (raw.length > MAX_BYTES) throw new Error("The project copy is too large");
 	const file = fileOf(id);
-	const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+	const tmp = `${file}.${randomUUID()}.tmp`;
+	const previous = `${tmp}.prev.tmp`;
 	let fd: number | null = null;
 	try {
-		fd = fs.openSync(tmp, "w");
+		fd = fs.openSync(tmp, "wx", 0o600);
 		fs.writeSync(fd, raw);
 		fs.fsyncSync(fd);
 		fs.closeSync(fd);
 		fd = null;
-		// the copy before stays as <id>.json.prev (a save that wrote nonsense never takes the last good one with it)
-		try {
-			if (fs.existsSync(file)) fs.renameSync(file, `${file}.prev`);
-		} catch {}
+		// Keep the current name readable during rotation. The hard link also avoids
+		// copying a large project a second time while space is low.
+		if (fs.existsSync(file)) {
+			try {
+				try {
+					fs.linkSync(file, previous);
+				} catch {
+					fs.copyFileSync(file, previous, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+					const copy = fs.openSync(previous, "r");
+					try { fs.fsyncSync(copy); } finally { fs.closeSync(copy); }
+				}
+				fs.renameSync(previous, `${file}.prev`);
+			} catch {
+				try { fs.rmSync(previous, { force: true }); } catch {}
+				// A complete, flushed new snapshot can still replace the current one.
+			}
+		}
 		fs.renameSync(tmp, file);
 		syncDir(path.dirname(file));
 		keepVersion(id, file, raw.length);
@@ -54,7 +69,7 @@ export function writeProjectFile(id: string, raw: string): void {
 /** The projects with a copy here, and when it was written. Leftovers of cut writes (older than an hour) go. */
 export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 	const dir = folder();
-	const out: Array<{ id: string; savedAt: number }> = [];
+	const copies = new Map<string, number>();
 	for (const name of fs.readdirSync(dir)) {
 		const full = path.join(dir, name);
 		try {
@@ -62,12 +77,12 @@ export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 				if (Date.now() - fs.statSync(full).mtimeMs > 3600_000) fs.rmSync(full, { force: true });
 				continue;
 			}
-			if (!name.endsWith(".json")) continue;
-			const id = name.slice(0, -5);
-			if (ID.test(id)) out.push({ id, savedAt: fs.statSync(full).mtimeMs });
+			const match = /^(.+)\.json(?:\.prev)?$/.exec(name);
+			const id = match?.[1];
+			if (id && ID.test(id)) copies.set(id, Math.max(copies.get(id) ?? 0, fs.statSync(full).mtimeMs));
 		} catch {}
 	}
-	return out;
+	return Array.from(copies, ([id, savedAt]) => ({ id, savedAt }));
 }
 
 /** The project's copy; a damaged one is passed over for the previous copy, then the newest version that reads. */

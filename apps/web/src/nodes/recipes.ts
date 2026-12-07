@@ -1,5 +1,6 @@
 // videos make, each one press away, already wired and laid out by «Tidy», the first field to fill named. Pure: the
 // board's window builds the chain with the store's addGraph (one ⌘Z takes it back).
+import type { VideoMode } from "@/fal/video";
 import { guessSize, tidyLayout } from "./components/flow";
 import { type Board, type BoardEdge, type BoardNode, emptyBoard, makeEdge, makeNode, type NodeKind, type NodeMode } from "./model";
 
@@ -92,7 +93,7 @@ export function buildRecipe(recipe: Recipe, at: { x: number; y: number }, hasMed
 /** One chosen item: a Media item, or a timeline clip's piece (then the card takes that piece, as «From the timeline»). */
 export interface PickItem {
 	mediaId: string;
-	type: "image" | "video";
+	type: "image" | "video" | "audio";
 	name?: string;
 	clip?: { elementId: string; trackId: string; trim?: { from: number; length: number } };
 }
@@ -106,7 +107,7 @@ export const PICK_CHAINS: Record<PickChainId, { title: string; line: string }> =
 	refs: { title: "Video from these pictures", line: "All of them as references" },
 	extend: { title: "Continue the clip", line: "More of the same shot, from its last frame" },
 	"clip-lipsync": { title: "Make it talk", line: "The clip says your words" },
-	motion: { title: "Move a picture like this clip", line: "The clip's motion on your picture" },
+	motion: { title: "Use as a motion reference", line: "Generate from a picture and a reference clip" },
 	restyle: { title: "New video from this clip", line: "The clip as the reference, your words for the rest" },
 };
 
@@ -114,16 +115,40 @@ export const PICK_CHAINS: Record<PickChainId, { title: string; line: string }> =
 export function pickChains(items: readonly PickItem[]): PickChainId[] {
 	const pictures = items.filter((i) => i.type === "image");
 	const clips = items.filter((i) => i.type === "video");
+	const sounds = items.filter((i) => i.type === "audio");
+	if (sounds.length) return sounds.length === 1 && pictures.length + clips.length === 1 ? ["clip-lipsync"] : [];
 	if (clips.length === 1 && !pictures.length) return ["extend", "clip-lipsync", "motion", "restyle"];
 	if (clips.length) return [];
-	if (pictures.length === 1) return ["animate"];
+	if (pictures.length === 1) return ["animate", "clip-lipsync"];
 	if (pictures.length === 2) return ["frames", "refs"];
 	return pictures.length > 2 ? ["refs"] : [];
 }
 
+/** The video tab a chain's generated clip runs on: with the Modal catalog there may be no worker for it at all. */
+export const PICK_CHAIN_MODE: Partial<Record<PickChainId, VideoMode>> = {
+	animate: "image",
+	frames: "frames",
+	refs: "reference",
+	extend: "extend",
+	motion: "reference",
+	restyle: "reference",
+};
+
+/**
+ * The choices that can really run: a chain whose generated clip needs a video tab with no Modal worker is never offered
+ * in a menu (a menu item is a promise of a real run — the same rule generate/handover.ts follows). Built chains stay
+ * buildable, so a saved board with one is still read.
+ */
+export function runnableChains(ids: readonly PickChainId[], hasMode: (mode: VideoMode) => boolean): PickChainId[] {
+	return ids.filter((id) => {
+		const mode = PICK_CHAIN_MODE[id];
+		return !mode || hasMode(mode);
+	});
+}
+
 /** A card holding a chosen item: the Media item, or the timeline clip's piece. */
 function heldNode(item: PickItem, at: { x: number; y: number }): BoardNode {
-	const kind: NodeKind = item.type === "image" ? "picture" : "video";
+	const kind: NodeKind = item.type === "image" ? "picture" : item.type;
 	if (item.clip)
 		return makeNode(kind, at, {
 			mode: "timeline",
@@ -133,7 +158,7 @@ function heldNode(item: PickItem, at: { x: number; y: number }): BoardNode {
 }
 
 /** The chain for a choice, wired and laid out from `at`; `first`: the card whose field is filled first. */
-export function buildPickChain(id: PickChainId, items: readonly PickItem[], at: { x: number; y: number }, hasMedia: (kind: NodeKind) => boolean): { nodes: BoardNode[]; edges: BoardEdge[]; first: string; name: string } {
+export function buildPickChain(id: PickChainId, items: readonly PickItem[], at: { x: number; y: number }, hasMedia: (kind: NodeKind) => boolean, voiceText?: string): { nodes: BoardNode[]; edges: BoardEdge[]; first: string; name: string } {
 	const nodes: BoardNode[] = [];
 	const edges: BoardEdge[] = [];
 	const add = (n: BoardNode) => {
@@ -169,24 +194,26 @@ export function buildPickChain(id: PickChainId, items: readonly PickItem[], at: 
 			break;
 		}
 		case "clip-lipsync": {
-			const voice = add(makeNode("voice", at));
+			const selectedSound = items.find((item) => item.type === "audio");
+			const sound = add(selectedSound ? heldNode(selectedSound, at) : makeNode("voice", at, voiceText ? { params: { text: voiceText } } : undefined));
 			const lip = add(makeNode("lipsync", at));
-			if (held) wire(held, lip, "face");
-			wire(voice, lip, "sound");
-			first = voice;
+			const face = held ?? pictures[0];
+			if (face) wire(face, lip, "face");
+			wire(sound, lip, "sound");
+			first = selectedSound ? lip : sound;
 			break;
 		}
 		case "motion": {
 			const pic = add(makeNode("picture", at, { mode: hasMedia("picture") ? "media" : "file" }));
-			const v = video();
-			wire(pic, v, "start");
+			const v = video("reference");
+			wire(pic, v, "refs");
 			if (held) wire(held, v, "clip");
 			first = pic;
 			break;
 		}
 		case "restyle": {
 			const words = add(makeNode("text", at));
-			const v = video();
+			const v = video("reference");
 			wire(words, v, "prompt");
 			if (held) wire(held, v, "clip");
 			first = words;

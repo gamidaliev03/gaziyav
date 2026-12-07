@@ -1,0 +1,280 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "editing",
+      "title": {
+        "ru": "Монтаж",
+        "en": "Editing"
+      }
+    },
+    {
+      "id": "script",
+      "title": {
+        "ru": "Сценарий и идеи",
+        "en": "Script & ideas"
+      }
+    },
+    {
+      "id": "smm",
+      "title": {
+        "ru": "СММ и упаковка",
+        "en": "SMM & packaging"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "name": "gaziyav-editing",
+      "path": "gaziyav-editing",
+      "group": "editing",
+      "icon": "clapperboard",
+      "default": "on",
+      "locked": true,
+      "available": true,
+      "title": {
+        "ru": "Монтаж в Газияве",
+        "en": "Editing in Gaziyav"
+      },
+      "description": {
+        "ru": "Как Claude делает видео в Газияве: проект, материал, сборка, проверка, экспорт и публикация — без лишних вопросов и в пределах бюджета.",
+        "en": "How Claude makes a video in Gaziyav: project, material, cut, review, export and posting — without needless questions, within budget."
+      },
+      "details": {
+        "ru": "Когда: при любой просьбе о видео, монтаже, субтитрах или правке проекта.\nЧему учит: порядок работы, стандарты для каждой площадки, правила денег и публикации, мелкие правки одним вызовом.\nВыключить нельзя: без неё Claude не умеет работать в Газияве.",
+        "en": "When: any request for a video, an edit, captions or a change to a project.\nWhat it teaches: the working loop, defaults per platform, money and posting rules, small fixes in one call.\nCannot be turned off: without it Claude cannot work in Gaziyav."
+      },
+      "license": "Gaziyav"
+    },
+    {
+      "name": "editing-craft",
+      "path": "editing-craft",
+      "group": "editing",
+      "icon": "scissors",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Ремесло монтажа",
+        "en": "Editing craft"
+      },
+      "description": {
+        "ru": "Как класть клипы, дорожки, движение, скорость, звук, титры и свою графику, чтобы проект оставался чистым и правился руками.",
+        "en": "How clips, tracks, motion, speed, sound, captions and your own graphics are laid down so the project stays clean and editable by hand."
+      },
+      "details": {
+        "ru": "Когда: перед тем как собрать проект, изменить его или проверить кадры.\nЧему учит: одна дорожка — клипы одного рода, длинная запись режется обрезкой, скорость только через «скорость», один слой графики — один кадр, картинка зависит только от времени, субтитры из речи, смотреть кадры перед словом «готово».\nЕсли выключить: Claude будет класть клипы как попало, и проект труднее править руками. Лучше оставить.",
+        "en": "When: before a project is built, changed or looked at.\nWhat it teaches: one kind of clip per track, long recordings cut by trimming, speed only through speed, one graphic layer per shot, a picture that depends only on time, captions from speech, looking at frames before saying done.\nTurned off: clips get laid down anyhow and the project is harder to edit by hand. Best left on."
+      },
+      "license": "MIT (NOTICE.md)"
+    },
+    {
+      "name": "media",
+      "path": "media",
+      "group": "editing",
+      "icon": "music",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Материалы",
+        "en": "Media"
+      },
+      "description": {
+        "ru": "Откуда брать музыку, звуки, переходы, эффекты, титры, шаблоны, стоки и картинки, и когда генерировать картинки, видео и голос.",
+        "en": "Where music, sounds, transitions, effects, titles, templates, stock and pictures come from, and when to generate pictures, video and voice."
+      },
+      "details": {
+        "ru": "Когда: добавить музыку, звук, переход, эффект, фильтр, стикер, титр или шаблон; сделать озвучку, картинку или видео; найти факты.\nЧему учит: сначала ваши файлы и встроенная библиотека (бесплатно), потом стоки и веб, и только потом ИИ — с ценой заранее и в пределах бюджета.\nЕсли выключить: Claude чаще тратит деньги на генерацию там, где хватило бы библиотеки.",
+        "en": "When: music, a sound, a transition, an effect, a filter, a sticker, a title or a template goes in; a voice-over, picture or video is made; facts are looked up.\nWhat it teaches: your files and the built-in library first (free), then stock and the web, AI last — priced first, within budget.\nTurned off: Claude spends more on generation where the library would do."
+      },
+      "license": "MIT (NOTICE.md)"
+    },
+    {
+      "name": "replicate",
+      "path": "replicate",
+      "group": "editing",
+      "icon": "copy",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Повторить видео",
+        "en": "Replicate a video"
+      },
+      "description": {
+        "ru": "Дайте видео — Газияв соберёт такое же: кадр в кадр или с вашим товаром, людьми и текстом. Склейки и акценты совпадают по замеру.",
+        "en": "Give it a video and Gaziyav remakes it: shot for shot, or with your product, people and words. Cuts and hits are matched by measurement."
+      },
+      "details": {
+        "ru": "Когда: понравилось чужое видео и нужно такое же или своё по его образцу.\nЧто делает: разбирает образец на кадры, склейки, ритм и звук, собирает копию с вашим содержимым и сверяет склейки по кадрам. Каждую часть потом можно поменять.\nОграничение: палитра и раскладка кадров сверяются на глаз по кадрам рядом, отдельного числового замера сходства нет.",
+        "en": "When: you like a video and want one just like it, or yours made after it.\nWhat it does: breaks the reference into shots, cuts, pace and sound, builds the copy with your content and checks the cuts frame by frame. Every part can be changed afterwards.\nLimit: palette and layout are compared by eye on frames side by side; there is no numeric similarity score."
+      },
+      "license": "MIT (NOTICE.md)"
+    },
+    {
+      "name": "motion-design",
+      "path": "motion-design",
+      "group": "editing",
+      "icon": "sparkles",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Моушн-дизайн",
+        "en": "Motion design"
+      },
+      "description": {
+        "ru": "Анимированные титры, инфографика, продуктовые и логотипные ролики: какие события показать, сценарий движения по времени, звук к движению, проверка на реальной скорости; шаблон, где меняются тексты и цвета.",
+        "en": "Kinetic type, infographics, product and logo pieces: which events to show, a timed action script, sound tied to motion, review at real speed; a template whose texts and colours change."
+      },
+      "details": {
+        "ru": "Когда: просите моушн, анимированный ролик, инфографику, «сделай динамично» или шаблон под замену текста.\nЧему учит: выбирать видимые события из своего материала, писать сценарий движения, сначала проверять самый трудный кусок, ставить звук на заметные события, останавливаться, когда цель достигнута. Сначала готовая графика Газиява, потом свои слои.\nЕсли выключить: Claude чаще делает слайды с одинаковыми въездами.",
+        "en": "When: you ask for motion graphics, an animated piece, an infographic, «make it dynamic», or a template to swap text in.\nWhat it teaches: pick visible events from your material, write an action script, test the hardest stretch first, put sound on perceived events, stop when the goal is met. Gaziyav's ready graphics first, own layers next.\nTurned off: Claude more often makes slides with identical entrances."
+      },
+      "license": "Apache-2.0 (NOTICE.md)"
+    },
+    {
+      "name": "storyboard",
+      "path": "storyboard",
+      "group": "script",
+      "icon": "layout-grid",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Раскадровка и персонажи",
+        "en": "Storyboard and characters"
+      },
+      "description": {
+        "ru": "Раскадровка картинками до монтажа, персонажи, которые одинаковы в каждом кадре, и озвучка — потом всё превращается в клипы на таймлайне.",
+        "en": "A storyboard in pictures before the edit, characters who look the same in every shot, and voice-over — then turned into clips on the timeline."
+      },
+      "details": {
+        "ru": "Когда: просите раскадровку, кадры для сцены, персонажа или актёрский состав.\nЧто делает: список кадров, картинка на каждый кадр в «Медиа», персонаж с портретом, ростом, эмоциями и разворотом, сохранённый для всех проектов; видео — только когда вы просите видео.\nЕсли выключить: Claude сразу генерирует видео без раскадровки.",
+        "en": "When: you ask for a storyboard, shots for a scene, a character or a cast.\nWhat it does: a shot list, a picture per shot in Media, a character with portrait, full body, expressions and turnaround kept for every project; video only when you ask for video.\nTurned off: Claude goes straight to video without a storyboard."
+      },
+      "license": "MIT (NOTICE.md)"
+    },
+    {
+      "name": "ideas",
+      "path": "ideas",
+      "group": "script",
+      "icon": "lightbulb",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Идея и угол",
+        "en": "Idea and angle"
+      },
+      "description": {
+        "ru": "О чём снять: тема по надёжности источника, для кого, одно обещание первой секунды, длина, чем ролик не похож на прошлые, факты из источников.",
+        "en": "What to film: a topic by how reliable its source is, who it is for, the one promise of the first second, the length, what makes it unlike the last ones, facts from sources."
+      },
+      "details": {
+        "ru": "Когда: просите идею, тему или даёте только направление.\nЧто делает: бриф ролика — аудитория, обещание, длина, угол, материал и факты; новая тема — сначала дешёвая проба.\nЕсли выключить: Claude берёт первую пришедшую тему.",
+        "en": "When: you ask for an idea or a topic, or give only a theme.\nWhat it does: the piece's brief — audience, promise, length, angle, material and facts; a new topic starts as a cheap probe.\nTurned off: Claude takes the first topic that comes."
+      },
+      "license": "Gaziyav"
+    },
+    {
+      "name": "script",
+      "path": "script",
+      "group": "script",
+      "icon": "file-text",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Сценарий",
+        "en": "Script"
+      },
+      "description": {
+        "ru": "Сценарий короткого и длинного ролика: хук, обещание, доказательство, развязка; истории и юмор; список кадров, которые вы снимете на телефон.",
+        "en": "The script of a short or a long video: hook, promise, proof, payoff; stories and humour; the shot list you film on a phone."
+      },
+      "details": {
+        "ru": "Когда: просите сценарий, текст для озвучки, скетч, историю или что снять.\nЧто делает: кадры по секундам — что видно, что звучит, что написано; факты только из источников; 5–7 кадров для телефона, чтобы хорошо монтировалось.\nЕсли выключить: Claude пишет текст без структуры по времени.",
+        "en": "When: you ask for a script, a voice-over text, a sketch, a story or what to film.\nWhat it does: beats by the second — what is seen, said and written; facts only from sources; 5–7 phone shots that cut well.\nTurned off: Claude writes text without a timed structure."
+      },
+      "license": "Gaziyav"
+    },
+    {
+      "name": "formats-series",
+      "path": "formats-series",
+      "group": "script",
+      "icon": "layout-list",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Форматы, серии и персонаж",
+        "en": "Formats, series and persona"
+      },
+      "description": {
+        "ru": "Какой формат выбрать — говорящая голова, без лица, нарезки, объяснялки, истории, музыка — и как держать серию и персонажа одинаковыми.",
+        "en": "Which format to choose — talking head, faceless, cuts, explainers, stories, music — and how to keep a series and a character consistent."
+      },
+      "details": {
+        "ru": "Когда: просите формат канала, серию или постоянного персонажа.\nЧто делает: семьи форматов с длиной, структурой и рецептом Газиява; серия с одной линией героев; персонаж с одним лицом и голосом; как такие каналы проваливаются (с датами).\nЕсли выключить: Claude выбирает формат без учёта правил площадок.",
+        "en": "When: you ask for a channel format, a series or a recurring character.\nWhat it does: format families with length, structure and the Gaziyav recipe; a series with one line of heroes; a character with one face and voice; how such channels fail (dated).\nTurned off: Claude picks a format without the networks' rules."
+      },
+      "license": "Gaziyav"
+    },
+    {
+      "name": "canvas",
+      "group": "script",
+      "icon": "layers",
+      "default": "off",
+      "available": false,
+      "reason": {
+        "ru": "В Газияве нет доски с узлами рядом с монтажом; раскадровку делает навык «Раскадровка и персонажи».",
+        "en": "Gaziyav has no node board beside the edit; the Storyboard and characters skill covers storyboards."
+      },
+      "title": {
+        "ru": "Доска",
+        "en": "Canvas"
+      },
+      "description": {
+        "ru": "Доска рядом с монтажом: заметки, файлы и узлы генерации, связанные между собой.",
+        "en": "A board beside the edit: notes, files and generation nodes wired together."
+      },
+      "license": "MIT (NOTICE.md)"
+    },
+    {
+      "name": "post-packaging",
+      "path": "post-packaging",
+      "group": "smm",
+      "icon": "tag",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "Упаковка для публикации",
+        "en": "Post packaging"
+      },
+      "description": {
+        "ru": "Название, описание, первая строка, хэштеги и слова на обложке для YouTube Shorts, TikTok, Reels, Telegram и VK — по правилам и лимитам каждой сети.",
+        "en": "Title, description, first line, hashtags and cover words for YouTube Shorts, TikTok, Reels, Telegram and VK — by each network's rules and limits."
+      },
+      "details": {
+        "ru": "Когда: «Написать с Газияв ИИ» в окне публикации, перед публикацией или когда просите описание и хэштеги.\nЧто делает: тексты под каждую сеть с её лимитами (Reels — не больше 5 хэштегов), пометка ИИ и серий. Публикует, только если вы попросили.\nЕсли выключить: тексты одинаковые для всех сетей.",
+        "en": "When: «Write with Gaziyav AI» in the Post sheet, before posting, or when you ask for a description and hashtags.\nWhat it does: texts per network within its limits (Reels: at most 5 hashtags), AI and series marks. Posts only when you ask.\nTurned off: the same text for every network."
+      },
+      "license": "Gaziyav"
+    },
+    {
+      "name": "smm",
+      "path": "smm",
+      "group": "smm",
+      "icon": "trending-up",
+      "default": "on",
+      "available": true,
+      "title": {
+        "ru": "СММ и рост канала",
+        "en": "SMM and channel growth"
+      },
+      "description": {
+        "ru": "Хук и первые секунды, что и когда выкладывать, серии и повторы, как растёт маленький канал, разбор цифр и что сети поощряют и наказывают сейчас — с датами.",
+        "en": "The hook and first seconds, what to post and when, series and repeats, how a small channel grows, reading the numbers, and what networks reward and punish now — dated."
+      },
+      "details": {
+        "ru": "Когда: спрашиваете, что выложить, когда, почему мало просмотров, как расти, нужен контент-план.\nЧто делает: план по проверенным источникам тем, лестница ставок, часы публикации, серии; разбирает цифры, которые вы дадите. Газияв сам не видит просмотры и удержание. Ничего не публикует.\nЕсли выключить: Claude советует без свежих правил площадок.",
+        "en": "When: you ask what to post, when, why views are low, how to grow, or for a content plan.\nWhat it does: a plan from reliable topic sources, the ladder of bets, posting hours, series; reads the numbers you give. Gaziyav cannot see views or retention itself. Posts nothing.\nTurned off: Claude advises without the networks' current rules."
+      },
+      "license": "Gaziyav"
+    }
+  ]
+}

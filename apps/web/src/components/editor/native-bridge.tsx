@@ -166,12 +166,13 @@ export function NativeBridge() {
 		if (!project || picked.length === 0) return;
 		// A file already in Media is shown, not added a second time (as the Media panel's Import does): File → Import
 		// of a file imported before (or after a restart) made a second tile of it.
-		const { fresh: files, known } = splitKnownFiles({
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+		const { fresh: files, known } = await splitKnownFiles({
 			files: picked,
 			assets: editor.media.getAssets(),
-			originalSizeOf: (id) => editor.media.getEditingOriginal(id)?.file.size,
+			originalOf: (id) => editor.media.getEditingOriginal(id)?.file,
 		});
-		if (known.length > 0) {
+		if (known.length > 0 && editor.project.getActiveOrNull()?.metadata.id === project.metadata.id) {
 			useAssetsPanelStore.getState().requestRevealMedia(known[0].assetId);
 			toast(known.length === 1 ? t("{name} is already in Media", { name: known[0].file.name }) : t("{n} files are already in Media", { n: known.length }));
 		}
@@ -183,8 +184,10 @@ export function NativeBridge() {
 			for (const asset of assets) {
 				added.push(await editor.media.addMediaAsset({ projectId: project.metadata.id, asset: { ...asset, origin: "source" } }));
 			}
-			placeFirstVideoIfEmpty(editor, added);
-			useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
+			if (editor.project.getActiveOrNull()?.metadata.id === project.metadata.id && editor.scenes.getActiveSceneOrNull()?.id === sceneId) {
+				placeFirstVideoIfEmpty(editor, added);
+				useImportedSelection.getState().set(added.flatMap((asset) => (asset ? [asset.id] : [])));
+			}
 			// Nothing could be read: processMediaAssets already said why for each file, so no green "Added 0 files".
 			if (assets.length === 0) toast.dismiss(id);
 			else toast.success(assets.length === 1 ? t("Added {name}", { name: assets[0].name }) : t("Added {n} files", { n: assets.length }), { id });

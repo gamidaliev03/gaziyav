@@ -12,11 +12,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { clonePriceOf, platformOf } from "@/wavespeed/voice-platforms";
-import { unitPrice, useChoice, useFal } from "../client";
-import { apiOf, byPrice, comparable, type FalModel, falModel, modelsFor, usd } from "../models";
-import { KEY_NAMES, keyOfApi, optionsOfService } from "@/settings/jobs";
+import { keysOf, unitPrice, useChoice, useFal } from "../client";
+import { apiOf, byPrice, comparable, type FalModel, modelsFor, usd } from "../models";
+import { KEY_NAMES, keyOfApi } from "@/settings/jobs";
 import { chooseHere } from "@/settings/project-defaults";
-import { ServiceSwitch, useJobService } from "@/settings/service-switch";
+import { ServiceSwitch } from "@/settings/service-switch";
 
 export function VoiceModelSelect({ className }: { className?: string }) {
 	const t = useT();
@@ -26,7 +26,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 	const missing = (m: FalModel): string | null => {
 		if (!status) return null;
 		const k = keyOfApi(apiOf(m));
-		const on = k === "kie" ? status.kie.key : k === "wavespeed" ? status.key : true;
+		const on = k === "wavespeed" ? status.wavespeed ?? status.key : status.modal ?? status.key;
 		return on ? null : k;
 	};
 	// the live prices re-sort the list when they come
@@ -36,9 +36,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 		if (!useFal.getState().status) void useFal.getState().refresh();
 	}, []);
 	const choose = (id: string) => void chooseHere("tts", id).catch((e) => toast.error((e as Error).message));
-	// the service's models as Settings → Services lists them (the server knows the own card's key even before this page does)
-	const { row, service } = useJobService("tts");
-	const listed = row ? optionsOfService(row.options, service).map((o) => falModel(o.id)).filter((m): m is FalModel => !!m) : modelsFor("tts").filter((m) => String(apiOf(m)) === String(apiOf(current)));
+	const listed = modelsFor("tts", keysOf(status));
 	const models = byPrice(listed.filter((m) => platformOf(m.id)), (m) => comparable(m, unitPrice(m)));
 	return (
 		<div className="flex min-w-0 items-center gap-1">
@@ -72,7 +70,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 				})}
 			</SelectContent>
 		</Select>
-		<ServiceSwitch job="tts" />
+			{current.api !== "wavespeed" && <ServiceSwitch job="tts" />}
 		</div>
 	);
 }

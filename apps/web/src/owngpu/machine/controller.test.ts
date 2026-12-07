@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { sampleOffers } from "../../../../../../GaziyavShell/test/fake-vast.mjs";
+import { sampleOffers } from "../../../../../desktop/test/fake-vast.mjs";
 import { HostBook } from "../host/hostbook";
 import { fromVast } from "../host/offers";
 import { type Boot, type Host, HostError, type Live, type Need, type Offer, type Rented } from "../host/types";

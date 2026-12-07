@@ -2,6 +2,20 @@
 
 /** Lines the whole app reads through t() (⌘K, the shortcuts list). */
 export const RU_AGENTVIEW: Record<string, string> = {
+	"Editing assistant": "Помощник по монтажу",
+	"Assistant edits in this project": "Правки помощника в этом проекте",
+	"The assistant is working. Click to see its steps": "Помощник работает. Нажмите, чтобы увидеть шаги",
+	"Take back each assistant edit separately to keep your changes": "Отменяйте правки помощника по одной, чтобы сохранить свои",
+	"Undo all assistant edits. ⌘⇧Z restores them": "Отменить все правки помощника. ⇧⌘Z вернёт их",
+	"Assistant action waiting: {what}": "Помощник ждёт, чтобы продолжить: {what}",
+	"Edits from the right sidebar will appear here.": "Здесь появятся правки, сделанные через правую панель.",
+	"Assistant settings…": "Настройки помощника…",
+	"Stopped. The assistant is waiting.": "Остановлено. Помощник ждёт.",
+	"Assistant edits are paused.": "Правки помощника на паузе.",
+	"Resume assistant edits": "Продолжить правки помощника",
+	"Pause assistant edits. The assistant can still inspect the project": "Приостановить правки. Помощник сможет просматривать проект",
+	"Stop the assistant first": "Сначала остановите помощника",
+
 	"Claude: what was done": "Claude: что сделано",
 	"Claude: stop": "Claude: стоп",
 	"Claude: pause": "Claude: пауза",

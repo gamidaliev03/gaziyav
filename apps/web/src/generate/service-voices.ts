@@ -6,12 +6,12 @@
 // kie.ai makes no voices, and no «service» voices exist.
 import { useEffect, useMemo } from "react";
 import { platformCards, type VoiceCard } from "./components/voice-picker";
-import { unitPrice, useChoice, useFal, useKeys } from "@/fal/client";
-import { apiOf, modelsFor } from "@/fal/models";
+import { useChoice, useFal } from "@/fal/client";
 import { useStudioStore } from "@/studio/client/studio-store";
-import { firstVoiceOf, platformOf, VOICE_PLATFORMS, type VoicePlatform } from "@/wavespeed/voice-platforms";
+import { firstVoiceOf, platformOf, type VoicePlatform } from "@/wavespeed/voice-platforms";
 import { voiceForModel } from "@/wavespeed/voice-rules";
 import { useAllSavedVoices } from "./components/my-voices";
+import { useDesignedVoiceCards } from "./voice-design";
 
 /** The platform of the picked voice model (undefined: a model that makes no voices). */
 export const useVoicePlatform = (): VoicePlatform | undefined => platformOf(useChoice("tts").id);
@@ -32,21 +32,12 @@ export function useLibraryCards(ui: "en" | "ru", sample: "en" | "ru" = ui): Voic
 	// WISHES 165: «просто список голосов каждой модели и мои созданные голоса» — and no invented «Trending» looks); a
 	// voice of another model carries that model: picking it switches the voice model (generate/components/voice-picker.tsx)
 	void ui;
-	void sample;
-	const keys = useKeys();
+	const designed = useDesignedVoiceCards(model, sample);
 	return useMemo(() => {
 		const here = platformOf(model);
-		const usable = modelsFor("tts").filter((m) => platformOf(m.id) && (apiOf(m) === "own" || (apiOf(m) === "kie" ? !!keys?.kie : keys?.wavespeed !== false)));
-		const groupOf = (id: string): VoiceCard["groups"][number] => `platform:${id}`;
-		const own: VoiceCard[] = platformCards(model).map((c) => ({ ...c, groups: [...c.groups, groupOf(here?.id ?? "")] }));
-		const others: VoiceCard[] = VOICE_PLATFORMS.filter((p) => p.id !== here?.id).flatMap((p) => {
-			const m = usable.filter((x) => platformOf(x.id)?.id === p.id).sort((a, b) => unitPrice(a) - unitPrice(b))[0];
-			return m ? platformCards(m.id).map((c) => ({ ...c, model: m.id, groups: [groupOf(p.id)], ...(c.make ? { make: { model: m.id } } : {}) })) : [];
-		});
-		// only the picked model's own voices; the others stay in their own models
-		void others;
-		return own;
-	}, [model, keys]);
+		const group: VoiceCard["groups"][number] = `platform:${here?.id ?? ""}`;
+		return [...platformCards(model).map((card) => ({ ...card, groups: [...card.groups, group] })), ...designed];
+	}, [model, designed]);
 }
 
 /**

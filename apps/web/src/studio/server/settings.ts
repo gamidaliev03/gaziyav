@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { supportDir } from "@/platform/paths";
 import { activeAgent, getKey } from "./agent-keys";
-import { brainReadyNow } from "./brain";
+import { brainReadyNow, hasBrainBridge } from "./brain";
 
 export interface StudioSettings {
 	speechSpeed: number;
@@ -114,7 +114,7 @@ export function saveSettings(patch: Partial<StudioSettings>): StudioSettings {
 export function publicSettings(s: StudioSettings) {
 	const { deepseekKey, ...rest } = s;
 	// One brain (brain.ts): Gaziyav AI is the connected Claude; no model name is shown outside the chat's picker.
-	const ready = brainReadyNow() || !!activeAgent();
+	const ready = hasBrainBridge() ? brainReadyNow() : brainReadyNow() || !!activeAgent();
 	return { ...rest, agent: ready, brain: ready ? { provider: "claude", name: "Gaziyav AI", model: "" } : null };
 }
 

@@ -7,7 +7,7 @@ import type { ExportOptions } from "@/export";
 import { jobCenter } from "@/jobs/store";
 import { EditorCore } from "@/core";
 import type { SceneTracks, TimelineElement } from "@/timeline";
-import { playbackTracks } from "./compositions";
+import { type CompositionSnapshot, playbackTracks } from "./compositions";
 import { ensureProxies, exportGroups, setExportAll, useLayerProxies } from "./layer-proxies";
 
 export type LayerClips =
@@ -22,30 +22,32 @@ export type LayerClips =
 export async function prepareLayerClips({
 	base,
 	options,
+	snapshot,
 	isCancelled,
 	onProgress,
 }: {
 	base: SceneTracks;
 	options: ExportOptions;
+	snapshot: CompositionSnapshot;
 	isCancelled: () => boolean;
 	onProgress?: (fraction: number) => void;
 }): Promise<LayerClips> {
 	const noop = { ok: true as const, rendered: 0, release: () => {} };
 	// the main track alone, or chosen elements: no AI layer is in that file
 	if (options.mainTrackOnly || options.elements) return noop;
-	const groups = exportGroups(base);
+	const groups = exportGroups(base, snapshot);
 	if (!groups.length) return noop;
 	const assets = new Set(EditorCore.getInstance().media.getAssets().map((a) => a.id));
 	const ready = useLayerProxies.getState().ready;
 	const missing = groups.filter((g) => !(ready[g.key] && assets.has(ready[g.key].assetId))).length;
 	if (missing) jobCenter.update("export", { stage: "Rendering AI layers" });
 	// (progress only when something is rendered: cached clips take no share of the bar)
-	const ok = await ensureProxies(groups, isCancelled, missing ? onProgress : undefined);
-	if (!ok) return isCancelled() ? { ok: false, cancelled: true } : { ok: false, error: "Rendering an AI layer failed. Try Export again." };
+	const ok = await ensureProxies(groups, snapshot.settings, isCancelled, missing ? onProgress : undefined);
+	if (!ok || isCancelled()) return isCancelled() ? { ok: false, cancelled: true } : { ok: false, error: "Rendering an AI layer failed. Try Export again." };
 	setExportAll(true);
 	// A layer missing from the tracks the export draws would leave a silently wrong file: checked, never assumed.
 	const drawn = new Set<string>();
-	for (const t of playbackTracks(EditorCore.getInstance(), base).overlay) for (const e of t.elements as TimelineElement[]) drawn.add(e.id);
+	for (const t of playbackTracks(EditorCore.getInstance(), base, snapshot).overlay) for (const e of t.elements as TimelineElement[]) drawn.add(e.id);
 	if (groups.some((g) => !drawn.has(`ai-proxy~${g.key}`))) {
 		setExportAll(false);
 		return { ok: false, error: "Rendering an AI layer failed. Try Export again." };

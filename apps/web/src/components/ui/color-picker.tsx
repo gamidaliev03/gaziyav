@@ -450,6 +450,8 @@ interface ColorPickerProps {
 	className?: string;
 	contentSide?: ComponentProps<typeof PopoverContent>["side"];
 	contentAlign?: ComponentProps<typeof PopoverContent>["align"];
+	/** The picker's own name (a screen reader reads it): the row's label. */
+	ariaLabel?: string;
 }
 
 const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
@@ -461,6 +463,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 			onChangeEnd,
 			contentSide,
 			contentAlign,
+			ariaLabel,
 			...props
 		},
 		ref,
@@ -526,6 +529,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 							// an 18 px swatch with a 24 px target around it (no overflow clip, so the margin stays)
 							className="size-4.5 relative cursor-pointer rounded-sm border hover:ring-1 hover:ring-foreground/20 after:absolute after:-inset-[4px] after:content-['']"
 							type="button"
+							aria-label={ariaLabel}
 						>
 							<span
 								className="absolute inset-0 rounded-[inherit] dark:invert"
@@ -542,6 +546,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 							className="border-0! bg-transparent p-0 ring-0! ring-offset-0! uppercase"
 							size="sm"
 							containerClassName="w-full"
+							aria-label={ariaLabel}
 							value={inputValue}
 							onChange={handleInputChange}
 							onBlur={handleInputBlur}

@@ -22,8 +22,10 @@ export interface MediaSearchFields {
 	seconds?: number;
 	/** Made by the app (a generated picture, clip or voice). */
 	generated?: boolean;
+	compound?: boolean;
 	/** Other names it answers to (a web picture's title on its site). */
 	titles?: readonly string[];
+	tags?: readonly string[];
 	/** What it was made from: the description of a generated picture or clip, the text of a generated voice. */
 	prompt?: string;
 	/** The words spoken in it, each once (uniqueWords): from the captions over its clips, from its voice text. */
@@ -40,6 +42,7 @@ interface Facet {
 	/** «музыка», music: among the sounds, the ones without words come first. */
 	music?: boolean;
 	generated?: boolean;
+	compound?: boolean;
 	min?: number;
 	max?: number;
 }
@@ -90,6 +93,10 @@ const RU_STEMS: Array<[string, Facet]> = [
 	["короток", { max: SHORT_SECONDS }],
 	["сгенерир", { generated: true }],
 	["нейросет", { generated: true }],
+	["результат", { generated: true }],
+	["исходн", { generated: false }],
+	["импорт", { generated: false }],
+	["составн", { compound: true }],
 ];
 const EN_WORDS: Array<[string[], Facet]> = [
 	[["video", "videos", "clip", "clips", "footage", "movie", "movies"], { kind: "video" }],
@@ -99,7 +106,9 @@ const EN_WORDS: Array<[string[], Facet]> = [
 	[["voice", "voices", "voiceover", "speech"], { kind: "audio", voice: true }],
 	[["long", "longest"], { min: LONG_SECONDS }],
 	[["short", "shortest"], { max: SHORT_SECONDS }],
-	[["generated", "ai", "ии"], { generated: true }],
+	[["generated", "result", "results", "ai", "ии"], { generated: true }],
+	[["source", "sources", "original", "originals", "imported"], { generated: false }],
+	[["compound", "compounds"], { compound: true }],
 ];
 const MAX_ENDING = 4;
 
@@ -237,7 +246,8 @@ function termScore(term: Term, item: MediaSearchFields): number {
 	if (facet) {
 		let fits = true;
 		if (facet.kind && item.kind !== facet.kind) fits = false;
-		if (facet.generated && !item.generated) fits = false;
+		if (facet.generated !== undefined && Boolean(item.generated) !== facet.generated) fits = false;
+		if (facet.compound && !item.compound) fits = false;
 		if (facet.min !== undefined && !(item.seconds !== undefined && item.seconds >= facet.min)) fits = false;
 		if (facet.max !== undefined && !(item.seconds !== undefined && item.seconds > 0 && item.seconds <= facet.max)) fits = false;
 		if (fits) {
@@ -252,7 +262,8 @@ function termScore(term: Term, item: MediaSearchFields): number {
 	if (byName > 0) return byName;
 	const byPrompt = item.prompt ? text.score(["", item.prompt]) * 0.85 : 0;
 	const bySpoken = item.spoken ? text.score(["", item.spoken]) * 0.8 : 0;
-	return Math.max(byPrompt, bySpoken);
+	const byTags = item.tags?.length ? text.score(["", ...item.tags]) * 0.75 : 0;
+	return Math.max(byPrompt, bySpoken, byTags);
 }
 
 /** 0 = the item is not what was asked. */

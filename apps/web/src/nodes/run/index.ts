@@ -53,6 +53,16 @@ export const nodeEngine: Engine = createEngine(RUNNERS, nodeHooks, {
 	confirm: async (price: ChainPrice) => !!(await approveSpend(t("{n} steps on the canvas", { n: price.steps }), price.usd)),
 });
 
+useNodesStore.subscribe((current, previous) => {
+	if (!current.projectId || current.projectId !== previous.projectId || current.doc === previous.doc) return;
+	for (const oldBoard of previous.doc?.list ?? []) {
+		const board = boardOf(current, oldBoard.id);
+		if (board === oldBoard) continue;
+		const ids = new Set(board?.nodes.map((node) => node.id));
+		for (const node of oldBoard.nodes) if (!ids.has(node.id)) nodeEngine.cancel(node.id);
+	}
+});
+
 /** The plan of a press on a node of the shown board (null: no board). */
 export function planFor(nodeId: string, scope: RunScope = "node"): ChainPlan | null {
 	const board = shownBoard(S());
@@ -90,7 +100,7 @@ export async function previewBoard(board = shownBoard(S())): Promise<BoardPrevie
 	// a result whose Media item was removed counts as not made (Run makes it again), a pick as not picked
 	board = dropMissingMedia(board, hasAsset);
 	const whole = planBoard(board);
-	const plan0: ChainPlan = { boardId: board.id, target: "", scope: "downstream", steps: whole.steps, blocked: [] };
+	const plan0: ChainPlan = { boardId: board.id, projectId: nodeHooks.projectId(), target: "", scope: "downstream", steps: whole.steps, blocked: [] };
 	const first = await nodeEngine.priceOf(plan0, board);
 	const held: Record<string, string> = {};
 	for (const s of plan0.steps) {
