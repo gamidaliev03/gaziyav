@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CancelledError, StudioError } from "@/studio/server/errors";
 import { dataDir, getFile, newFile } from "@/studio/server/files";
 import { cancelJob, getJob, type Job, startJob } from "@/studio/server/jobs";
@@ -303,6 +304,42 @@ const waiters: Map<string, number> = ((globalThis as any).__montageLayerWaiters 
 // 44 → 45.5 dB, the file 2.7× larger, still a fraction of the ProRes it comes from).
 const CLIP_SUFFIX = IS_MAC ? ".hevc80-bt709.mov" : ".vp9.webm";
 
+interface Conversion {
+	controller: AbortController;
+	done: Promise<void>;
+	waiters: number;
+}
+
+const sharedState = globalThis as typeof globalThis & { __montageProxyConversions?: Map<string, Conversion> };
+const conversions = sharedState.__montageProxyConversions ??= new Map<string, Conversion>();
+
+/** Each proxy request owns its cancellation and handout; only the encoder is shared. */
+async function joinConversion(cached: string, signal: AbortSignal, encode: (signal: AbortSignal) => Promise<void>) {
+	if (signal.aborted) throw new CancelledError();
+	let active = conversions.get(cached);
+	if (!active) {
+		const controller = new AbortController();
+		active = { controller, done: encode(controller.signal), waiters: 0 };
+		conversions.set(cached, active);
+	}
+	const shared = active;
+	shared.waiters++;
+	let onAbort!: () => void;
+	const cancelled = new Promise<never>((_, reject) => {
+		onAbort = () => reject(new CancelledError());
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	try {
+		await Promise.race([shared.done, cancelled]);
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+		if (--shared.waiters === 0) {
+			conversions.delete(cached);
+			if (signal.aborted) shared.controller.abort();
+		}
+	}
+}
+
 /** The cached clip of a layer (null while it isn't made). */
 function cachedClip(input: MontageInput): string | null {
 	try {
@@ -373,7 +410,7 @@ export function startLayerProxy(body: { input: MontageInput }) {
 					if (!r) throw new StudioError("The AI layer render was lost. Try again.");
 					if (r.status === "done") return r.result as { overlay: string; offset: number };
 					if (r.status === "failed" || r.status === "cancelled") throw new StudioError(r.error || "Rendering the AI layer failed.");
-					await new Promise((res) => setTimeout(res, 150));
+					await sleep(150, undefined, { signal });
 				}
 			}));
 		} catch (error) {
@@ -383,24 +420,28 @@ export function startLayerProxy(body: { input: MontageInput }) {
 		release(false);
 		const cached = overlay.replace(/\.mov$/, CLIP_SUFFIX);
 		if (!fs.existsSync(cached)) {
-			await job.step("convert", async (signal) => {
-				const tmp = IS_MAC ? `${cached}.tmp.mov` : `${cached}.tmp.webm`;
+			await job.step("convert", (signal) => joinConversion(cached, signal, async (sharedSignal) => {
+				const tmp = `${cached}.${crypto.randomUUID()}.tmp${path.extname(cached)}`;
 				// Remotion writes limited-range SDR ProRes with BT.709 coefficients and no matrix tag.
 				// Declare its input matrix when converting to BGRA for VideoToolbox, which keeps the alpha channel.
 				const codec = IS_MAC
 					? ["-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=bgra", "-c:v", "hevc_videotoolbox", "-alpha_quality", "1", "-pix_fmt", "bgra", "-q:v", "80", "-tag:v", "hvc1"]
 					: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "20", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-auto-alt-ref", "0"];
 				if (!fs.existsSync(overlay)) throw new StudioError("The AI layer render was lost. Try again.");
-				const c = await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", overlay, ...codec, "-an", tmp], { timeout: limits.convert, signal });
-				if (c.status !== 0 || !fs.existsSync(tmp)) throw new StudioError(`Preparing the AI layer failed: ${reason(c)}`);
-				fs.renameSync(tmp, cached);
-			});
-			// The ProRes intermediate is ~10× the clip: gone once the clip exists, unless another job is still reading it.
-			if (!waiters.has(render.id)) fs.rmSync(overlay, { force: true });
+				try {
+					const c = await run(findTool("ffmpeg"), ["-nostdin", "-y", "-v", "error", "-i", overlay, ...codec, "-an", tmp], { timeout: limits.convert, signal: sharedSignal });
+					if (sharedSignal.aborted) throw new CancelledError();
+					if (c.status !== 0 || !fs.existsSync(tmp)) throw new StudioError(`Preparing the AI layer failed: ${reason(c)}`);
+					fs.renameSync(tmp, cached);
+				} finally {
+					fs.rmSync(tmp, { force: true });
+				}
+			}));
 		} else {
 			touch(cached);
 			job.skip("convert", "Unchanged — reused");
 		}
+		if (!waiters.has(render.id)) fs.rmSync(overlay, { force: true });
 		pruneCache(cached);
 		const out = handOut(cached);
 		return { fileId: out.id, name: out.name, offset };
