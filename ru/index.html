@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов</title>
-<meta name="description" content="Бесплатная монтажка с открытым кодом, альтернатива CapCut для рилсов, тиктоков и шортсов, снятых на телефон. На Mac в ней может монтировать Claude. Откройте редактор здесь же: ничего не нужно ставить, аккаунт не нужен.">
+<title>Gaziyav — монтаж, цвет и нейросети в одном редакторе</title>
+<meta name="description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../icons/icon-180.png">
@@ -15,17 +15,17 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов">
-<meta property="og:description" content="Бесплатная монтажка с открытым кодом, альтернатива CapCut для рилсов, тиктоков и шортсов, снятых на телефон. На Mac в ней может монтировать Claude. Откройте редактор здесь же: ничего не нужно ставить, аккаунт не нужен.">
+<meta property="og:title" content="Gaziyav — монтаж, цвет и нейросети в одном редакторе">
+<meta property="og:description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/ru/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Gaziyav — монтажка, переизобретённая с ИИ. Бесплатно, открытый код, Claude монтирует внутри.">
+<meta property="og:image:height" content="800">
+<meta property="og:image:alt" content="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — бесплатная монтажка для рилсов, тиктоков и шортсов">
-<meta name="twitter:description" content="Бесплатная монтажка с открытым кодом, альтернатива CapCut для рилсов, тиктоков и шортсов, снятых на телефон. На Mac в ней может монтировать Claude. Откройте редактор здесь же: ничего не нужно ставить, аккаунт не нужен.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-ru.png">
+<meta name="twitter:title" content="Gaziyav — монтаж, цвет и нейросети в одном редакторе">
+<meta name="twitter:description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
 </head>
@@ -33,6 +33,7 @@
 <header class="bar">
 	<a class="brand" href="../ru/"><img src="../icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
+		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.ru.md">Мануал</a>
 		<a href="../tour/ru.html">Экскурсия</a>
 		<a href="https://github.com/gamidaliev03/gaziyav">Код</a>
 		<a class="lang" href="../" data-lang="en" hreflang="en">English</a>
@@ -40,40 +41,35 @@
 </header>
 <main>
 	<section class="hero">
-		<h1>Бесплатная монтажка для рилсов, тиктоков и шортсов</h1>
-		<p class="lead">Открытый код, альтернатива CapCut. Попробуйте прямо здесь: ничего не нужно ставить, аккаунт не нужен.</p>
-		<p class="cta"><a class="primary" href="../editor/" data-open-editor>Открыть редактор</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для macOS</a> <a class="plain" href="../tour/ru.html" data-tour>Экскурсия →</a></p>
-		<p class="privacy">Ваши файлы остаются в этом браузере. Только липсинк, ИИ-фото и ИИ-видео, если вы запускаете их своим ключом, отправляют в fal.ai то, что им нужно.</p>
+		<h1>Смонтируйте историю. Создайте нужные кадры.</h1>
+		<p class="lead">Режьте клипы, работайте с цветом и звуком. На Mac создавайте кадры и голоса в своём ИИ-аккаунте или поручайте монтажные задачи чату рядом с таймлайном.</p>
+		<p class="cta"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac с Apple silicon</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a></p>
+		<p class="privacy">Редактор бесплатен и экспортирует без водяного знака. Облачную генерацию оплачивает ваш аккаунт Modal или WaveSpeed.</p>
 		<p class="browser" data-browser-note hidden></p>
-		<img class="banner" src="../banner-ru.svg" width="1280" height="400" alt="Gaziyav — монтажка, переизобретённая с ИИ. Бесплатно, открытый код, Claude монтирует внутри.">
+		<figure class="editor-shot"><img src="../gaziyav-desktop-88.webp" width="1440" height="900" alt="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта"><figcaption>Редактор для Mac · референсы ИИ-видео, просмотр и таймлайн</figcaption></figure>
 	</section>
-	<section class="hooks">
-		<div><h2>Одни правила для любого клипа</h2><p>Резка, подрезка, сдвиг, прилипание и отмена работают одинаково для любого клипа. Титры, переходы, эффекты, 311 музыкальных треков и 2514 звуков, темы, экспорт точно до кадра.</p></div>
-		<div><h2>Claude монтирует прямо в Gaziyav</h2><p>В приложении для Mac рядом с таймлайном — чат с Claude. Claude монтирует открытый проект инструментами самого редактора; каждый шаг появляется на таймлайне и отменяется ⌘Z. По вашей подписке Claude через Claude Code: без кредитов и API-ключа.</p></div>
-		<div><h2>Без аккаунта и водяного знака</h2><p>Открытый код. Проекты остаются в браузере или в файле на вашем диске. После первого открытия редактор работает без интернета.</p></div>
+	<section class="hooks" aria-label="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+		<div><h2>От черновика до экспорта</h2><p>Подрезайте и накладывайте клипы, анимируйте кейфреймами и корректируйте цвет маской с трекингом.</p></div>
+		<div><h2>Доснимите недостающий кадр</h2><p>Начните с текста, фото или кадра под курсором. Заберите результат в медиапул и перетащите на таймлайн.</p></div>
+		<div><h2>Монтаж через чат</h2><p>Попросите Codex или Claude сделать правку в открытом проекте. Навыки монтажа, моушна и SMM доступны в той же панели.</p></div>
+	</section>
+	<section class="creator-workflow">
+		<h2>От идеи до готового ролика</h2>
+		<ol>
+			<li><strong>Начните с материала</strong><span>Импортируйте видео, найдите нужный дубль в медиапуле и соберите первый монтаж.</span></li>
+			<li><strong>Создайте то, чего не хватает</strong><span>Возьмите референс из медиапула, с таймлайна или из файла. Выберите Modal с дневным лимитом или посмотрите цену WaveSpeed.</span></li>
+			<li><strong>Доведите до публикации</strong><span>Добавьте голос, синхронизируйте его с видео, поправьте цвет и экспортируйте результат.</span></li>
+		</ol>
+	</section>
+	<section class="example">
+		<div><h2>Посмотрите готовый кадр</h2><p>MiniMax H3 Quick сгенерировал этот пятисекундный кадр на Modal. Расчётная стоимость вычислений составила $0.0527.</p></div>
+		<video controls preload="none" playsinline width="854" height="480" poster="../h3-sample-poster.webp" aria-label="Посмотрите готовый кадр" src="../h3-sample.mp4"></video>
 	</section>
 	<section class="download" id="download">
-		<h2>Приложение для Mac</h2>
-		<p>Всё то же, плюс чат с Claude и навыки с переключателями, публикация в Shorts, TikTok и Reels одним сообщением, «Настройки → Сервисы» с поиском картинок и видео без ключа, примерно 2300 новых голосов на ваших ключах, 1515 музыкальных треков и 7765 звуковых эффектов, клип по ссылке и остальной ИИ на устройстве. Для Mac на Apple silicon с macOS 14 и новее. Файл для скачивания один — та же полная сборка, в которой монтирует сам автор.</p>
-		<p class="other">Как подключить Claude: установите Claude Code с claude.com/download, войдите в аккаунт и нажмите в чате «Подключить».</p>
-		<p class="other">На Windows, Linux и любом другом компьютере работайте прямо здесь, в браузере.</p>
-		<p class="buttons">
-			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для macOS</a>
-			<a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код на GitHub</a>
-		</p>
-	</section>
-	<section class="limits">
-		<h2>Ещё в браузере</h2>
-		<ul>
-			<li>На вашем ключе fal.ai (бета): липсинк (напишите новую реплику, и то же лицо её произнесёт), ИИ-фото и ИИ-видео. Цена видна до каждого запуска. В приложении для Mac липсинк дешевле: оно отправляет только речь.</li>
-			<li>Установите редактор из меню браузера, чтобы открывать его как приложение. Он работает и без интернета.</li>
-		</ul>
-		<h2>Какой браузер</h2>
-		<ul>
-			<li>Лучше всего Chrome или Edge: они кодируют видео прямо на странице и пишут экспорт сразу на диск, любой длины.</li>
-			<li>Safari и Firefox: страница сразу скажет, чего этот браузер не умеет и что работает.</li>
-			<li>Субтитры из речи работают прямо на странице. Чат с Claude, голос из текста, клип по ссылке и публикация есть только в приложении для Mac.</li>
-		</ul>
+		<h2>Скачать Gaziyav для Mac</h2>
+		<p>В сборку уже входит всё для подключения Modal. Введите токены Modal или ключ WaveSpeed в настройках. Для чата выберите Codex или Claude и войдите в свой аккаунт.</p>
+		<p>Браузерный редактор доступен для локального монтажа. Генерация и чат описаны в релизе для Mac.</p>
+		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac с Apple silicon</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код и релизы</a></p>
 	</section>
 </main>
 <footer>

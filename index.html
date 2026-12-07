@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — a free video editor for Reels, TikToks and Shorts</title>
-<meta name="description" content="A free, open-source alternative to CapCut for Reels, TikToks and Shorts shot on a phone. On the Mac, Claude can edit your project inside it. Open the editor right here: nothing to install, no account.">
+<title>Gaziyav — edit, grade and generate in one workspace</title>
+<meta name="description" content="A free video editor for independent creators, with keyframes, color masks, AI nodes and a Mac chat that works on your timeline.">
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="./icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
@@ -15,17 +15,17 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Gaziyav — a free video editor for Reels, TikToks and Shorts">
-<meta property="og:description" content="A free, open-source alternative to CapCut for Reels, TikToks and Shorts shot on a phone. On the Mac, Claude can edit your project inside it. Open the editor right here: nothing to install, no account.">
+<meta property="og:title" content="Gaziyav — edit, grade and generate in one workspace">
+<meta property="og:description" content="A free video editor for independent creators, with keyframes, color masks, AI nodes and a Mac chat that works on your timeline.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/">
-<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
+<meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Gaziyav — the video editor, reinvented with AI. Free, open source, Claude edits right inside.">
+<meta property="og:image:height" content="800">
+<meta property="og:image:alt" content="Gaziyav editor with the AI reference picker, a video preview and the project timeline">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — a free video editor for Reels, TikToks and Shorts">
-<meta name="twitter:description" content="A free, open-source alternative to CapCut for Reels, TikToks and Shorts shot on a phone. On the Mac, Claude can edit your project inside it. Open the editor right here: nothing to install, no account.">
-<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/og-en.png">
+<meta name="twitter:title" content="Gaziyav — edit, grade and generate in one workspace">
+<meta name="twitter:description" content="A free video editor for independent creators, with keyframes, color masks, AI nodes and a Mac chat that works on your timeline.">
+<meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <link rel="stylesheet" href="./site.css">
 <script src="./site.js" defer></script>
 </head>
@@ -33,6 +33,7 @@
 <header class="bar">
 	<a class="brand" href="./"><img src="./icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
+		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.md">User guide</a>
 		<a href="./tour/en.html">The tour</a>
 		<a href="https://github.com/gamidaliev03/gaziyav">Source</a>
 		<a class="lang" href="ru/" data-lang="ru" hreflang="ru">Русский</a>
@@ -40,40 +41,35 @@
 </header>
 <main>
 	<section class="hero">
-		<h1>A free video editor for Reels, TikToks and Shorts</h1>
-		<p class="lead">Open source, an alternative to CapCut. Try it right here: nothing to install, no account.</p>
-		<p class="cta"><a class="primary" href="./editor/" data-open-editor>Open the editor</a> <a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for macOS</a> <a class="plain" href="./tour/en.html" data-tour>The tour →</a></p>
-		<p class="privacy">Your files stay in this browser. Only lipsync, AI image and AI video, when you run them on your own key, send what they need to fal.ai.</p>
+		<h1>Edit the story. Make the shots you need.</h1>
+		<p class="lead">Cut, color and finish your video in Gaziyav. On Mac, create new footage and voices on your own AI account or ask the side chat to make an edit.</p>
+		<p class="cta"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Apple silicon Mac</a><a class="secondary" href="./editor/" data-open-editor>Open browser editor</a></p>
+		<p class="privacy">Free editor with no watermark. Cloud generation uses your own Modal or WaveSpeed account.</p>
 		<p class="browser" data-browser-note hidden></p>
-		<img class="banner" src="./banner-en.svg" width="1280" height="400" alt="Gaziyav — the video editor, reinvented with AI. Free, open source, Claude edits right inside.">
+		<figure class="editor-shot"><img src="./gaziyav-desktop-88.webp" width="1440" height="900" alt="Gaziyav editor with the AI reference picker, a video preview and the project timeline"><figcaption>Desktop editor · AI video references, viewer and timeline</figcaption></figure>
 	</section>
-	<section class="hooks">
-		<div><h2>One set of rules for every clip</h2><p>Cut, trim, ripple, snap and undo work the same on every clip. Titles, transitions, effects, 311 music tracks and 2,514 sounds, looks, frame-exact export.</p></div>
-		<div><h2>Claude edits inside Gaziyav</h2><p>In the Mac app, a chat with Claude sits beside your timeline. Claude edits the open project with the editor's own tools; every step appears on your timeline, and ⌘Z undoes it. Your own Claude subscription through Claude Code: no credits, no API key.</p></div>
-		<div><h2>No account, no watermark</h2><p>Open source. Projects stay in this browser or in a file on your disk. After the first open, the editor works offline.</p></div>
+	<section class="hooks" aria-label="A free video editor for independent creators, with keyframes, color masks, AI nodes and a Mac chat that works on your timeline.">
+		<div><h2>Cut and finish</h2><p>Trim and layer clips, animate with keyframes, grade a tracked color mask, and export a finished video.</p></div>
+		<div><h2>Create a shot</h2><p>Start from text, a picture, or the frame under your playhead. Move the result from your project media onto the timeline.</p></div>
+		<div><h2>Edit by chat</h2><p>Ask Codex or Claude to work on the open project. Editing, motion and social content skills share the same side panel.</p></div>
+	</section>
+	<section class="creator-workflow">
+		<h2>From an idea to a finished clip</h2>
+		<ol>
+			<li><strong>Start with your footage</strong><span>Import clips, find the right take in the Media Pool and make the first cut.</span></li>
+			<li><strong>Fill a gap</strong><span>Pick a reference from Media, Timeline or a file. Choose Modal with a daily limit or price the run on WaveSpeed.</span></li>
+			<li><strong>Make it yours</strong><span>Add a voice, sync it to a clip, refine the grade, then export.</span></li>
+		</ol>
+	</section>
+	<section class="example">
+		<div><h2>See a generated shot</h2><p>MiniMax H3 Quick made this 5-second shot on Modal. The measured compute estimate was $0.0527.</p></div>
+		<video controls preload="none" playsinline width="854" height="480" poster="./h3-sample-poster.webp" aria-label="See a generated shot" src="./h3-sample.mp4"></video>
 	</section>
 	<section class="download" id="download">
-		<h2>The Mac app</h2>
-		<p>Everything above, plus the Claude chat with skills you switch on and off, posting to Shorts, TikTok and Reels from one message, Settings → Services with keyless picture and video search, about 2,300 more voices on your own keys, 1,515 music tracks and 7,765 sound effects, a clip by link and more on-device AI. For Apple silicon Macs with macOS 14 or later. One download: the same full build the author edits with.</p>
-		<p class="other">To connect Claude: install Claude Code from claude.com/download and sign in, then press Connect in the chat.</p>
-		<p class="other">On Windows, Linux or any other computer, use it right here in your browser.</p>
-		<p class="buttons">
-			<a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for macOS</a>
-			<a class="plain" href="https://github.com/gamidaliev03/gaziyav">Source code on GitHub</a>
-		</p>
-	</section>
-	<section class="limits">
-		<h2>Also in the browser</h2>
-		<ul>
-			<li>On your own fal.ai key (beta): lipsync (type a new line and the same face says it), AI image and AI video. The price shows before every run. Lipsync is cheaper in the Mac app, because it sends only the speech.</li>
-			<li>Install it from the browser's menu to open it like an app. It works offline.</li>
-		</ul>
-		<h2>Which browser</h2>
-		<ul>
-			<li>Best in Chrome or Edge: they encode video in the page and write exports straight to disk, any length.</li>
-			<li>Safari and Firefox: the page says up front what this browser can't do and what still works.</li>
-			<li>Captions from speech run in the page. The Claude chat, a voice from text, a clip by link and posting are only in the Mac app.</li>
-		</ul>
+		<h2>Get Gaziyav for Mac</h2>
+		<p>The desktop release includes the runtime for connecting Modal. In Settings, add your Modal tokens or a WaveSpeed key. For the chat, choose Codex or Claude and sign in with your own account.</p>
+		<p>The browser editor is also available for local editing. Desktop generation and chat are described in the Mac release.</p>
+		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Download for Apple silicon Mac</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Source and release notes</a></p>
 	</section>
 </main>
 <footer>
