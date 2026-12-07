@@ -43,13 +43,13 @@ import type { ThemeState } from "@/themes/engine";
 const FAMILY_SETTINGS: { CallSettings: () => null; WorkshopThemeRow: () => null } | null = null;
 
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
-	{ id: "projects", label: "Draft" },
-	{ id: "edit", label: "Edit" },
-	{ id: "performance", label: "Performance" },
 	{ id: "general", label: "General" },
 	{ id: "appearance", label: "Themes" },
-	// «Сервисы» (WISHES 101, 27.11): two lists, the API keys and the defaults (id "ai": every old link lands here)
+	{ id: "projects", label: "Projects" },
+	{ id: "edit", label: "Edit" },
+	{ id: "performance", label: "Performance" },
 	{ id: "ai", label: "Services" },
+	...(FAMILY_SETTINGS ? [] : [{ id: "claude" as const, label: "Claude / Codex" }]),
 	{ id: "share", label: "Share" },
 	...(FAMILY_SETTINGS ? [{ id: "calls" as const, label: "Calls" }] : []),
 ];
@@ -83,15 +83,16 @@ export function SettingsDialog() {
 	const previewAppearance = () => {
 		originalAppearance.current ??= { state: useThemeStore.getState().state, mode: currentTheme ?? "system" };
 	};
-	// Old links: the models on this Mac are in Performance, Claude in General, the keys and defaults in Services.
-	const aliased: SettingsSection = section === "ondevice" ? "performance" : section === "claude" || section === "pointagent" ? "general" : section === "services" ? "ai" : section;
-	const current = SECTIONS.some((s) => s.id === aliased) ? aliased : "projects";
-	// …and the group they named is scrolled into view
+	const aliased = section === "ondevice" ? "performance" : section === "pointagent" ? "claude" : section === "services" ? "ai" : section;
+	const hasDraft = useDraft((s) => Object.keys(s.draft).length > 0);
+	const current = SECTIONS.some((s) => s.id === aliased) ? aliased : "general";
+	const immediate = !hasDraft && !originalAppearance.current && (current === "ai" || current === "claude");
+	const panel = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (!open || (section !== "ondevice" && section !== "claude" && section !== "pointagent")) return;
-		const id = section === "ondevice" ? "ondevice" : "claude";
-		const timer = window.setTimeout(() => document.querySelector(`[data-settings-group="${id}"]`)?.scrollIntoView({ block: "start" }), 120);
-		return () => window.clearTimeout(timer);
+		const body = panel.current?.querySelector<HTMLElement>("[data-settings-body]");
+		if (!open || !body) return;
+		body.scrollTop = 0;
+		if (section === "ondevice") body.querySelector('[data-settings-group="ondevice"]')?.scrollIntoView({ block: "start" });
 	}, [open, section]);
 
 	// Outside the Mac app (no menu bar) ⌘, opens Settings from the keyboard.
@@ -145,46 +146,50 @@ export function SettingsDialog() {
 		<ProjectDefaultsSync />
 		<Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
 			<DialogContent
+				layout="custom"
 				data-settings
-				className="flex h-[min(44rem,90vh)] w-[min(42rem,calc(var(--gz-editor-w,100vw)-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0"
+				className="@container/settings flex h-[min(41rem,90dvh)] w-[min(52rem,calc(var(--gz-editor-w,100vw)-2rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl p-0"
 			>
 				<DialogHeader className="shrink-0 gap-3">
 				<DialogTitle>{t("Settings")}</DialogTitle>
-				<DialogDescription className="sr-only">Draft, editing, performance, general preferences and on-device AI</DialogDescription>
-				<nav className="bg-foreground/[0.05] flex shrink-0 gap-0.5 rounded-lg p-0.5" aria-label={t("Settings")} data-settings-tabs>
-					{SECTIONS.map((s) => (
-						<button
-							key={s.id}
-							type="button"
-							data-settings-section={s.id}
-							aria-current={current === s.id ? "page" : undefined}
-							onClick={() => setSection(s.id)}
-							className={cn(
-								"h-8 min-w-0 flex-auto truncate rounded-md px-2 text-[13px] transition-colors",
-								current === s.id ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{t(s.label)}
-						</button>
-					))}
-				</nav>
+				<DialogDescription className="sr-only">{t("Settings")}</DialogDescription>
 				</DialogHeader>
-				<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" data-settings-body>
+				<div ref={panel} className="flex min-h-0 flex-1 flex-col @min-[40rem]/settings:flex-row">
+					<nav aria-label={t("Settings")} data-settings-tabs className="shrink-0 border-b px-4 pb-2 @min-[40rem]/settings:w-40 @min-[40rem]/settings:overflow-y-auto @min-[40rem]/settings:border-r @min-[40rem]/settings:border-b-0 @min-[40rem]/settings:px-2">
+						<Select value={current} onValueChange={(value) => setSection(value as SettingsSection)}>
+							<SelectTrigger data-settings-picker={current} aria-label={t("Settings")} className="w-full @min-[40rem]/settings:hidden"><SelectValue /></SelectTrigger>
+							<SelectContent>
+								{SECTIONS.map((s) => <SelectItem key={s.id} value={s.id} data-settings-option={s.id}>{t(s.label)}</SelectItem>)}
+							</SelectContent>
+						</Select>
+						<div className="hidden flex-col gap-1 @min-[40rem]/settings:flex">
+							{SECTIONS.map((s) => (
+								<button type="button" key={s.id} data-settings-section={s.id}
+									aria-current={current === s.id ? "page" : undefined} onClick={() => setSection(s.id)}
+									className={cn("rounded-md px-3 py-2 text-start text-sm", current === s.id ? "bg-foreground/10 font-medium" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground")}>
+									{t(s.label)}
+								</button>
+							))}
+						</div>
+					</nav>
+				<DialogBody className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto" data-settings-body>
 					{current === "projects" && <DraftSection />}
 					{current === "edit" && <EditSection />}
 					{current === "performance" && <PerformanceSection />}
 					{current === "general" && <GeneralSection />}
 					{current === "appearance" && <AppearanceSection onPreview={previewAppearance} />}
 					{current === "ai" && <AiSection />}
+					{current === "claude" && <section className="flex flex-col gap-5" data-settings-group="claude"><ClaudeSection /><CodexSection /></section>}
 					{current === "share" && <ShareSettings />}
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
 				</DialogBody>
+				</div>
 				<DialogFooter className="shrink-0 flex-nowrap" data-settings-footer>
-					<Button variant="outline" className="flex-1" onClick={close} data-settings-cancel>
+					{!immediate && <Button variant="outline" className="flex-1" onClick={close} data-settings-cancel>
 						{t("Cancel")}
-					</Button>
+					</Button>}
 					<Button className="flex-1" onClick={save} data-settings-save>
-						{t("Save")}
+						{t(immediate ? "Done" : "Save")}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
@@ -333,12 +338,6 @@ function GeneralSection() {
 						))}
 					</div>
 					<FAMILY_SETTINGS.WorkshopThemeRow />
-				</section>
-			)}
-			{true && (
-				<section className="flex flex-col gap-2.5" data-settings-group="claude">
-					<ClaudeSection />
-					<CodexSection />
 				</section>
 			)}
 			<section className="flex flex-col gap-3">

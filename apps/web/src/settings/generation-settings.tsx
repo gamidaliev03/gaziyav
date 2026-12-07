@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/spinner";
 import { Group } from "./parts";
+import { RemoveKeyButton } from "./keys-list";
 import { serviceCredential } from "./modal-shared";
 import { servicesCall, useServices } from "./services-store";
 
@@ -25,13 +26,23 @@ export function GenerationSettings() {
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(true);
 	const [error, setError] = useState("");
+	const [providerError, setProviderError] = useState(false);
 
 	const load = async () => {
 		const current = await fetchMode();
 		setView(current);
-		setAccount(current.waveSpeedKeyHint ? await accountInfo() : null);
+		if (!current.waveSpeedKeyHint) {
+			setAccount(null);
+			return;
+		}
+		try {
+			setAccount(await accountInfo());
+		} catch (error) {
+			setAccount({ balance: null, error: error instanceof Error ? error.message : String(error) });
+		}
 	};
-	const run = async (action: () => Promise<void>) => {
+	const run = async (action: () => Promise<void>, provider = false) => {
+		setProviderError(provider);
 		setBusy(true);
 		setError("");
 		try {
@@ -42,7 +53,7 @@ export function GenerationSettings() {
 			setBusy(false);
 		}
 	};
-	useEffect(() => { void run(load); }, []);
+	useEffect(() => { void run(load, true); }, []);
 
 	const refreshViews = async () => {
 		const [{ useFal }, { usePoint }, { refreshServer }] = await Promise.all([
@@ -54,7 +65,7 @@ export function GenerationSettings() {
 	const select = (backend: GenerationBackend) => void run(async () => {
 		setView(await servicesCall<GenerationBackendView>("/generation", { backend }));
 		await refreshViews();
-	});
+	}, true);
 
 	const saveKey = (remove = false) => void run(async () => {
 		const mac = bridge();
@@ -90,6 +101,9 @@ export function GenerationSettings() {
 					/>
 					{busy && <Spinner className="size-3.5" />}
 				</div>
+				{providerError && error && <div role="status" className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+					<span>{t(error)}</span><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(load, true)}>{t("Try again")}</Button>
+				</div>}
 			</Group>
 			<Group title="WaveSpeed" id="wavespeed">
 				<div className="flex flex-col gap-2.5 py-2.5" data-wavespeed-connection>
@@ -106,13 +120,13 @@ export function GenerationSettings() {
 							className="min-w-36 flex-1 text-xs"
 						/>
 						<Button size="sm" type="submit" disabled={busy || !key.trim()}>{t("Save key")}</Button>
-						{view?.waveSpeedKeyHint && <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => saveKey(true)}>{t("Remove")}</Button>}
+						{view?.waveSpeedKeyHint && <RemoveKeyButton provider="WaveSpeed" site="wavespeed.ai" disabled={busy} onConfirm={() => saveKey(true)} attrs={{ "data-wavespeed-remove": "" }} />}
 					</form>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<a className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline" href="https://wavespeed.ai/top-up" target="_blank" rel="noreferrer">{t("Invoices and payments")}</a>
 						<Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(load)}>{t("Refresh")}</Button>
 					</div>
-					{(error || account?.error) && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t(error || account?.error || "")}</p>}
+					{((!providerError && error) || account?.error) && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t((!providerError && error) || account?.error || "")}</p>}
 				</div>
 			</Group>
 		</>

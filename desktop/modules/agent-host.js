@@ -31,6 +31,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 let opts = null; // { getWindow, origin, test, log, language }
 let view = null;
 let shown = false;
+let fullChat = false;
 let docked = false;
 let project = null; // { id, name, path }
 let layout = { open: true, width: 400, agent: "claude" };
@@ -214,7 +215,15 @@ function ensureView(win) {
 		},
 	});
 	paintView();
-	view.webContents.loadURL(`${SCHEME}://chat/index.html`).catch((e) => log("page", e.message));
+	const child = view;
+	const release = (reason) => {
+		if (view !== child) return;
+		log("chat page unavailable", reason);
+		setOpen(false);
+		view = null;
+		setImmediate(() => { if (!child.webContents.isDestroyed()) child.webContents.close(); });
+	};
+	child.webContents.loadURL(`${SCHEME}://chat/index.html`).catch((e) => release(e.message));
 	// links in replies open in the browser, never in the column
 	view.webContents.setWindowOpenHandler(({ url }) => {
 		if (/^https?:\/\//.test(url)) shell.openExternal(url).catch(() => {});
@@ -223,12 +232,8 @@ function ensureView(win) {
 	view.webContents.on("will-navigate", (e, url) => {
 		if (!url.startsWith(`${SCHEME}://`)) e.preventDefault();
 	});
-	view.webContents.on("render-process-gone", (_e, d) => {
-		log("chat page gone", d?.reason);
-		setTimeout(() => {
-			if (view && !view.webContents.isDestroyed()) view.webContents.reload();
-		}, 1000);
-	});
+	child.webContents.on("render-process-gone", (_e, d) => release(d?.reason));
+
 	if (opts.test && process.env.GZ_CHAT_DEVTOOLS === "1") view.webContents.openDevTools({ mode: "detach" });
 	return view;
 }
@@ -249,7 +254,8 @@ function place() {
 	}
 	const wc = win.webContents;
 	const [w, h] = win.getContentSize();
-	if (layout.open && p && w - MIN_WIDTH < EDITOR_MIN) {
+	if (w - MIN_WIDTH >= EDITOR_MIN || !p) fullChat = false;
+	if (layout.open && p && w - MIN_WIDTH < EDITOR_MIN && !fullChat) {
 		layout.open = false;
 		saveLayout();
 		tell("gz-chat:open", false);
@@ -258,7 +264,7 @@ function place() {
 	const want = layout.open && Boolean(p);
 	const column = (open, width) => {
 		try {
-			if (!wc.isDestroyed()) wc.send("studio:chat-column", { open, width });
+			if (!wc.isDestroyed()) wc.send("studio:chat-column", { open, width, full: open && fullChat });
 		} catch {}
 	};
 	if (!want) {
@@ -273,7 +279,7 @@ function place() {
 		return;
 	}
 	const v = ensureView(win);
-	const width = Math.min(clampWidth(layout.width), Math.max(MIN_WIDTH, w - EDITOR_MIN));
+	const width = fullChat ? w : Math.min(clampWidth(layout.width), Math.max(MIN_WIDTH, w - EDITOR_MIN));
 	if (!docked) {
 		win.contentView.addChildView(v);
 		docked = true;
@@ -288,6 +294,8 @@ function place() {
 }
 
 function setOpen(open) {
+	const win = opts?.getWindow?.();
+	fullChat = Boolean(open && win && !win.isDestroyed() && win.getContentSize()[0] < EDITOR_MIN + MIN_WIDTH);
 	layout.open = open === true;
 	saveLayout();
 	place();
@@ -634,7 +642,7 @@ function registerPageIpc() {
 	ipcMain.handle("gz-chat:state", (event) => {
 		const win = opts.getWindow?.();
 		if (!win || event.sender !== win.webContents) return null;
-		return { open: layout.open && docked, width: docked && view ? view.getBounds().width : 0 };
+		return { open: layout.open && docked, width: docked && view ? view.getBounds().width : 0, full: docked && fullChat };
 	});
 }
 

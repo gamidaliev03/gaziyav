@@ -16,7 +16,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { TrashProjectDialog } from "@/project/components/trash-project-dialog";
 import { useRouter } from "next/navigation";
-import { ChatButton } from "./chat-column";
+import { ChatButton, closeChat, useFullChat } from "./chat-column";
 import { DisplaysButton } from "@/displays/menu";
 import { ExportButton } from "./export-button";
 import { toast } from "sonner";
@@ -75,6 +75,15 @@ export function EditorHeader() {
 		window.addEventListener("keydown", onKeyDown, { capture: true });
 		return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
 	}, []);
+	const fullChat = useFullChat();
+	const t = useT();
+	if (fullChat) return (
+		<header ref={ref} className="studio-titlebar pc-header flex h-9 shrink-0 items-center justify-between pr-2 pl-[78px]" data-chat-full-header>
+			<span className="text-sm font-medium">{t("Editing assistant")}</span>
+			<button type="button" className="hover:bg-accent rounded-md px-3 py-1 text-sm" data-chat-toggle="open" onClick={closeChat}>{t("Back")}</button>
+		</header>
+	);
+
 	return (
 		<header
 			ref={ref}

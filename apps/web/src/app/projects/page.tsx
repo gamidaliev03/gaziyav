@@ -331,8 +331,10 @@ function TitleBar() {
 }
 
 function TitleBarButton({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: () => void }) {
+	const [ready, setReady] = useState(false);
+	useEffect(() => setReady(true), []);
 	const button = (
-		<Button variant="ghost" size="icon" aria-label={label} onClick={onClick} className="text-muted-foreground hover:text-foreground size-8 rounded-lg">
+		<Button variant="ghost" size="icon" disabled={!ready} aria-label={label} onClick={onClick} className="text-muted-foreground hover:text-foreground size-8 rounded-lg">
 			<HugeiconsIcon icon={icon} className="size-[18px]" />
 		</Button>
 	);

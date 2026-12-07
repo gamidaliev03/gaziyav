@@ -7,14 +7,26 @@
 // - `ChatButton`: the header's last button at the top right — the one header button (WsIconButton: 28 px, 16 px glyph),
 //   pressed while the column is open, ⌃⌘K (View → Claude Chat stays the second way).
 import { AiChat02Icon } from "@hugeicons/core-free-icons";
-import { useEffect } from "react";
-import { chatInset, setChatInset, useChatInset } from "@/components/ui/chat-inset";
+import { useEffect, useSyncExternalStore } from "react";
+import { setChatInset, useChatInset } from "@/components/ui/chat-inset";
 import { WsIconButton } from "@/components/ui/workspace-window";
 import { useT } from "@/i18n";
 
-type Column = { open: boolean; width: number };
-/** The editor's own minimum width (the app window's minimum); the shell holds the same number (agent-host.js). */
-const EDITOR_MIN_PX = 720;
+type Column = { open: boolean; width: number; full?: boolean };
+let full = false;
+const listeners = new Set<() => void>();
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+export const useFullChat = () => useSyncExternalStore(subscribe, () => full, () => false);
+function applyColumn(v: Column | null) {
+	const nextFull = Boolean(v?.open && v.full);
+	if (nextFull !== full) {
+		full = nextFull;
+		const editor = document.querySelector<HTMLElement>("[data-editor-root]");
+		if (editor) editor.inert = full;
+		for (const cb of listeners) cb();
+	}
+	setChatInset(v?.open && !full ? v.width : 0);
+}
 type ChatApi = {
 	toggle: (open?: boolean) => Promise<boolean>;
 	state: () => Promise<Column | null>;
@@ -23,27 +35,20 @@ type ChatApi = {
 };
 const chatApi = (): ChatApi | undefined => (typeof window === "undefined" ? undefined : (window as unknown as { studioApp?: { chat?: ChatApi } }).studioApp?.chat);
 
+export const closeChat = () => {
+	void chatApi()?.toggle(false).then(() => {
+		requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-chat-toggle="closed"]')?.focus());
+	});
+};
+
 export function ChatColumnBridge() {
 	useEffect(() => {
 		const api = chatApi();
 		if (!api) return;
-		// the editor is never squeezed under its minimum beside the column: too narrow, the column closes by itself
-		const fits = (width: number) => window.innerWidth - width >= EDITOR_MIN_PX;
-		const apply = (v: Column | null) => {
-			if (v?.open && !fits(v.width)) {
-				setChatInset(0);
-				void api.toggle(false);
-				return;
-			}
-			setChatInset(v?.open ? v.width : 0);
-		};
-		const onResize = () => {
-			const w = chatInset();
-			if (w > 0 && !fits(w)) apply({ open: true, width: w });
-		};
-		window.addEventListener("resize", onResize);
-		void api.state().then(apply).catch(() => {});
-		const off = api.onColumn?.(apply);
+		let live = true;
+		let received = false;
+		const off = api.onColumn?.((v) => { received = true; applyColumn(v); });
+		void api.state().then((v) => { if (live && !received) applyColumn(v); }).catch(() => {});
 		// the header row's bottom, as drawn (and again whenever it changes)
 		const header = document.querySelector<HTMLElement>(".pc-header.studio-titlebar");
 		const tell = () => header && api.frame?.(header.getBoundingClientRect().bottom);
@@ -52,9 +57,9 @@ export function ChatColumnBridge() {
 		if (header) watch?.observe(header);
 		return () => {
 			off?.();
-			window.removeEventListener("resize", onResize);
+			live = false;
 			watch?.disconnect();
-			setChatInset(0);
+			applyColumn(null);
 		};
 	}, []);
 	return null;
@@ -62,12 +67,14 @@ export function ChatColumnBridge() {
 
 export function ChatButton() {
 	const t = useT();
-	const open = useChatInset() > 0;
+	const inset = useChatInset();
+	const full = useFullChat();
+	const open = full || inset > 0;
 	if (!chatApi()) return null;
 	return (
 		<WsIconButton
 			icon={AiChat02Icon}
-			label={t("Editing assistant")}
+			label={t(full ? "Back" : "Editing assistant")}
 			shortcut="⌃⌘K"
 			active={open}
 			aria-pressed={open}

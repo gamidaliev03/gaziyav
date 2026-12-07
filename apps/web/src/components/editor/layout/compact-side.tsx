@@ -1,8 +1,10 @@
 "use client";
 
-// and the inspector share one side column beside the player — two tabs over it, one click each. A click on the open
-// tab folds the column to a rail of the same two tabs (so does dragging its divider to the floor); a click on the rail
+// Media and the inspector share the column beside the player. Each tab keeps its panel open.
+// The fold button or dragging the divider to its minimum leaves a rail. A click on the rail
 // opens it again. The panel elements themselves are the ones of the wide layout (page.tsx's hosts): nothing remounts.
+import { ArrowLeft01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { useEffect } from "react";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { type CompactSide, usePanelStore } from "@/editor/panel-store";
@@ -39,7 +41,7 @@ export function CompactTabs({ rail = false }: { rail?: boolean }) {
 	const setFolded = usePanelStore((state) => state.setCompactFolded);
 	return (
 		<div
-			role="tablist"
+			role="group"
 			data-compact-rail={rail ? "" : undefined}
 			data-compact-tabs
 			className={cn(
@@ -53,11 +55,9 @@ export function CompactTabs({ rail = false }: { rail?: boolean }) {
 					<button
 						key={tab.id}
 						type="button"
-						role="tab"
-						aria-selected={open}
+						aria-pressed={open}
 						data-compact-tab={tab.id}
-						title={open ? t("Fold the side panel") : undefined}
-						onClick={() => (open ? setFolded(true) : setSide(tab.id, true))}
+						onClick={() => setSide(tab.id, true)}
 						className={cn(
 							"text-muted-foreground hover:text-foreground flex items-center justify-center rounded-[5px] text-xs font-medium whitespace-nowrap transition-colors",
 							rail ? "w-7 px-0 py-3 [writing-mode:vertical-rl] rotate-180" : "h-7 px-3",
@@ -68,6 +68,10 @@ export function CompactTabs({ rail = false }: { rail?: boolean }) {
 					</button>
 				);
 			})}
+			{!rail && <button type="button" aria-label={t("Fold the side panel")} title={t("Fold the side panel")} data-compact-fold
+				className="text-muted-foreground hover:bg-accent ml-auto grid size-7 place-items-center rounded-md" onClick={() => setFolded(true)}>
+				<HugeiconsIcon icon={ArrowLeft01Icon} className="size-4" />
+			</button>}
 		</div>
 	);
 }

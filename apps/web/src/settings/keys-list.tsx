@@ -333,10 +333,12 @@ export function RemoveKeyButton({
 	attrs?: Record<string, string>;
 }) {
 	const t = useT();
+	const cancel = useRef<HTMLButtonElement>(null);
 	return (
 		<AlertDialog>
 			<AlertDialogTrigger asChild>
 				<Button
+					type="button"
 					size="sm"
 					variant="ghost"
 					className="h-7 px-2"
@@ -346,7 +348,10 @@ export function RemoveKeyButton({
 					{t("Remove")}
 				</Button>
 			</AlertDialogTrigger>
-			<AlertDialogContent data-key-remove-dialog>
+			<AlertDialogContent data-key-remove-dialog onOpenAutoFocus={(event) => {
+				event.preventDefault();
+				cancel.current?.focus();
+			}}>
 				<AlertDialogHeader>
 					<AlertDialogTitle>
 						{t("Remove the {provider} key?", { provider })}
@@ -359,7 +364,7 @@ export function RemoveKeyButton({
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
-					<AlertDialogCancel data-key-remove-cancel>
+					<AlertDialogCancel ref={cancel} data-key-remove-cancel>
 						{t("Cancel")}
 					</AlertDialogCancel>
 					<AlertDialogAction data-key-remove-go onClick={onConfirm}>
