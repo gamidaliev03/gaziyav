@@ -473,7 +473,6 @@ def _run_comfy(job_id: str, server: ComfyServer, started_at: Optional[float] = N
     _update(store, job_id, status="running", started_at=started, gpu_started_at=started_at if started_at is not None else started, stage="Проверяю веса", progress=0.01)
     try:
         _check_limits(store, job_id, started, gpu)
-        server.start(should_stop=lambda: _check_limits(store, job_id, started, gpu))
         try:
             data_vol.reload()
         except Exception:  # noqa: BLE001
@@ -488,15 +487,21 @@ def _run_comfy(job_id: str, server: ComfyServer, started_at: Optional[float] = N
             local_only="prepare_weights" in job,
         )
         _check_limits(store, job_id, started, gpu)
-        for _attempt in range(16):
-            missing = [item["rel"] for items in job.get("inputs", {}).values() for item in (items or []) if not resolve_rel(item["rel"]).exists()]
-            if not missing:
+        references = [resolve_rel(item["rel"]) for items in job.get("inputs", {}).values() for item in (items or [])]
+        for attempt in range(17):
+            if all(ref.exists() for ref in references):
                 break
+            if attempt == 16:
+                raise ComfyError("The uploaded reference is unavailable on the worker.")
+            _check_limits(store, job_id, started, gpu)
             try:
                 data_vol.reload()
             except Exception:  # noqa: BLE001
-                pass
+                # A reused process can still have a model mapped on the volume.
+                if attempt == 0:
+                    server.stop()
             time.sleep(0.75)
+        server.start(should_stop=lambda: _check_limits(store, job_id, started, gpu))
         prepared = _prepare_images(job, job_id)
         prefix = f"studio_{job_id}"
         if model["task"] == "h3_extend":

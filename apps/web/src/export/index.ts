@@ -61,6 +61,8 @@ export interface ExportResult {
 	buffer?: ArrayBuffer;
 	/** Size of a file written through `toFile`. */
 	bytes?: number;
+	/** Whether this render's inputs require an audio stream in the delivered file. */
+	expectedAudio?: boolean;
 	error?: string;
 	cancelled?: boolean;
 }

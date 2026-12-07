@@ -178,3 +178,30 @@ def test_unsafe_daily_cap_environment_is_rejected(monkeypatch, value):
     monkeypatch.setenv("STUDIO_DAILY_CAP_USD", value)
     with pytest.raises(ValueError, match="STUDIO_DAILY_CAP_USD"):
         config._finite_setting("STUDIO_DAILY_CAP_USD", "0.8")
+
+
+def test_comfy_keeps_open_process_files_off_the_shared_volume(tmp_path, monkeypatch):
+    from studio import comfy
+
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "main.py").touch()
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    server = ComfyServer(src=src, base=shared)
+    launched = {}
+    process = SimpleNamespace(poll=lambda: None)
+    def fake_launch(command, **kwargs):
+        launched.update(command=command, **kwargs)
+        return process
+    monkeypatch.setattr(config, "ensure_dirs", lambda: None)
+    monkeypatch.setattr(comfy.subprocess, "Popen", fake_launch)
+    monkeypatch.setattr(server, "wait_ready", lambda **kwargs: None)
+    server.start()
+    assert "stdout" not in launched and "stderr" not in launched
+    args = launched["command"]
+    assert Path(args[args.index("--base-directory") + 1]) == shared
+    for option in ("--user-directory", "--temp-directory"):
+        local = Path(args[args.index(option) + 1])
+        assert not local.is_relative_to(shared) and local.parent.is_dir()
+    assert not list(shared.iterdir())

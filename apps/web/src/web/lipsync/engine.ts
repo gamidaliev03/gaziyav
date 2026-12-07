@@ -419,8 +419,10 @@ export function createEngine(d: EngineDeps) {
 				if (vi?.hdr) out.checks.push({ level: "warn", text: l === "ru" ? "HDR-клип: в браузере цвета могут сдвинуться" : "HDR clip: colours may shift in the browser" });
 			} else span = Number(body.estimate?.length) || 0;
 			if (model.maxSeconds && span > model.maxSeconds + 0.05) out.blocking ??= say("web.too_long", l);
-			const p = runPrice({ model, span, speech, estimateSeconds: Number(body.estimate?.seconds) || 0, voice, lang: l });
-			out.seconds = speech ?? Number(body.estimate?.seconds) ?? 0;
+			const requestedSeconds = Number(body.estimate?.seconds);
+			const estimateSeconds = Number.isFinite(requestedSeconds) ? Math.max(0, requestedSeconds) : 0;
+			const p = runPrice({ model, span, speech, estimateSeconds, voice, lang: l });
+			out.seconds = speech ?? estimateSeconds;
 			out.usd = p.lipUsd;
 			out.total = p.total;
 			out.estimated = p.estimated;

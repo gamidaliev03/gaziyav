@@ -365,12 +365,13 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 				</span>
 			</div>
 			{modes.length > 1 && (
-				<div className="px-2.5 pt-2">
+				<div className="@container/source px-2.5 pt-2">
 					<Segmented<NodeMode>
+						multiline
 						aria-label={t("Source")}
 						value={mode as NodeMode}
 						onValueChange={(m) => useNodesStore.getState().setMode(node.id, m)}
-						className={cn(FIELD, "w-full [&>button]:flex-1 [&>button]:px-1")}
+						className={cn(FIELD, "grid w-full grid-flow-col auto-cols-fr @max-[17.5rem]/source:grid-flow-row @max-[17.5rem]/source:grid-cols-2 [&>button]:px-1")}
 						items={modes.map((m) => ({ value: m, label: t(MODE_LABEL[m].short), title: t(MODE_LABEL[m].long) }))}
 						itemProps={(m) => ({ "data-node-mode-pick": m })}
 					/>

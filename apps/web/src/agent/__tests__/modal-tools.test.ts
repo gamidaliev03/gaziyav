@@ -1,16 +1,34 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import type { TProject } from "@/project/types";
 
 let tools: typeof import("@/agent/tools");
+let point: typeof import("@/cloud/client");
+let spend: typeof import("@/cloud/spend");
 beforeAll(async () => {
 	await installOpenCutWasm();
 	tools = await import("@/agent/tools");
+	point = await import("@/cloud/client");
+	spend = await import("@/cloud/spend");
 }, 60_000);
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
 	globalThis.fetch = realFetch;
+	spend.answerSpend("no");
+	spend.useSpend.setState({ budget: null, spent: 0 });
+	point.usePoint.setState({ jobs: [], status: null });
 });
+
+const localStatus = "/api/cloud/status?check=0";
+const probeStatus = "/api/cloud/status?service=modal";
+const modal = { configured: true, name: "Modal", backend: "modal" };
+const requestUrl = (input: string | URL | Request) => typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+const stockStatus = (url: string, online = true) => url === localStatus
+	? Response.json({ ...modal, connected: false })
+	: url === probeStatus
+		? Response.json({ ...modal, connected: online })
+		: undefined;
 
 describe("the agent's Modal generation surface", () => {
 	test("ai_models and ai_generate advertise Modal and only implemented video modes", () => {
@@ -29,27 +47,140 @@ describe("the agent's Modal generation surface", () => {
 	test.each(["motion", "edit", "avatar"])("%s is refused before catalog, upload or generation", async (mode: string) => {
 		const fetched: string[] = [];
 		globalThis.fetch = (async (input: string | URL | Request) => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const url = requestUrl(input);
 			fetched.push(url);
-			if (url === "/api/cloud/status") return Response.json({ connected: true, name: "Modal" });
+			const status = stockStatus(url);
+			if (status) return status;
 			throw new Error(`unexpected request before refusal: ${url}`);
 		}) as typeof fetch;
 		const answer = await tools.runTool("ai_generate", JSON.stringify({ kind: "video", mode, prompt: "test" }), new AbortController().signal);
 		expect(answer.ok).toBe(false);
 		expect(answer.content).toContain(`video mode "${mode}" is not available on Modal yet`);
 		expect(answer.content).toContain("Nothing was spent");
-		expect(fetched).toEqual(["/api/cloud/status"]);
+		expect(fetched).toEqual([localStatus, probeStatus]);
+	});
+
+	test("the first ai_models call waits for the configured Modal probe", async () => {
+		const fetched: string[] = [];
+		globalThis.fetch = (async (input: string | URL | Request) => {
+			const url = requestUrl(input);
+			fetched.push(url);
+			if (url === "/api/cloud/models/image?service=modal") return Response.json({ models: [] });
+			const status = stockStatus(url);
+			if (status) return status;
+			throw new Error(`unexpected list request: ${url}`);
+		}) as typeof fetch;
+		const answer = await tools.runTool("ai_models", JSON.stringify({ kind: "image" }), new AbortController().signal);
+		expect(answer.ok).toBe(true);
+		expect(fetched).toEqual([localStatus, probeStatus, "/api/cloud/models/image?service=modal"]);
 	});
 });
 
 
 test("Extend is allowed and asks for the source clip instead of a provider refusal", async () => {
 	globalThis.fetch = (async (input: string | URL | Request) => {
-		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-		if (url === "/api/cloud/status") return Response.json({ connected: true, name: "Modal" });
-		return Response.json({ models: [] });
+		const url = requestUrl(input);
+		const status = stockStatus(url);
+		if (status) return status;
+		throw new Error(`unexpected Extend request before source has been selected: ${url}`);
 	}) as typeof fetch;
 	const answer = await tools.runTool("ai_generate", JSON.stringify({ kind: "video", mode: "extend", prompt: "continue" }), new AbortController().signal);
 	expect(answer.content).not.toContain("not available on Modal yet");
 	expect(answer.content).toContain("clip");
+});
+
+async function setProject() {
+	const { EditorCore } = await import("@/core");
+	const { buildDefaultScene } = await import("@/timeline/scenes");
+	EditorCore.reset();
+	const editor = EditorCore.getInstance();
+	editor.save.stop();
+	const scene = buildDefaultScene({ name: "Main", isMain: true });
+	editor.project.setActiveProject({ project: {
+		metadata: { id: "spend-project", name: "Test", createdAt: new Date(0), updatedAt: new Date(0) },
+		scenes: [scene],
+		currentSceneId: scene.id,
+		settings: { fps: { numerator: 30, denominator: 1 }, canvasSize: { width: 1920, height: 1080 }, background: { type: "color", color: "#000000" } },
+		version: 31,
+	} as TProject });
+	editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
+}
+
+const approval = { maxUsd: 0.08, forecast: 0.012, account: "a".repeat(64) };
+const generated = { jobId: "fixture-job", backend: "modal", cost: approval.forecast };
+
+function mockGeneration(reuse = false) {
+	const requests: Record<string, unknown>[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = requestUrl(input);
+		const status = stockStatus(url, !reuse);
+		if (status) return status;
+		if (url === "/api/cloud/models/image?service=modal") return Response.json({ models: [{ id: "fixture-model", title: "Fixture", default: true }] });
+		if (url.startsWith("/api/mcp/budget?")) return Response.json({ capped: true, left: 0.03, budget: 0.03 });
+		if (url === "/api/cloud/generate") {
+			const request = JSON.parse(String(init?.body));
+			requests.push(request);
+			if (reuse) return Response.json({ ...generated, same: { state: "running" } });
+			return request.approvalAccount ? Response.json(generated) : Response.json({ approval });
+		}
+		if (url === "/api/cloud/job/fixture-job") return Response.json({ state: "failed", files: [], error: "Fixture job ended." });
+		throw new Error(`unexpected generation request: ${url}`);
+	}) as typeof fetch;
+	return requests;
+}
+
+const runImage = () => tools.runTool("ai_generate", JSON.stringify({ kind: "image", prompt: "Test card" }), new AbortController().signal);
+
+test.each(["no", "once"] as const)("agent Modal quote uses the real cap and answers %s", async (answer) => {
+	await setProject();
+	const requests = mockGeneration();
+	const run = runImage();
+	for (let i = 0; i < 40 && !spend.useSpend.getState().ask; i++) await Bun.sleep(10);
+	const ask = spend.useSpend.getState().ask;
+	expect(ask).toMatchObject({ cost: approval.maxUsd, forecast: approval.forecast });
+	expect(requests).toHaveLength(1);
+	expect(requests[0]).toMatchObject({ backend: "modal", confirmModal: true });
+	expect(requests[0]).not.toHaveProperty("allowed");
+	spend.answerSpend(answer);
+	const result = await run;
+	if (answer === "once") {
+		expect(requests).toHaveLength(2);
+		expect(requests[1]).toMatchObject({ allowed: approval.maxUsd, approvalAccount: approval.account });
+	} else {
+		expect(requests).toHaveLength(1);
+		expect(result.content).toContain("Nothing was spent");
+	}
+});
+
+test("the existing session budget uses the exact cap without a second prompt", async () => {
+	await setProject();
+	const requests = mockGeneration();
+	spend.useSpend.setState({ budget: 0.10, spent: 0.01 });
+	await runImage();
+	expect(spend.useSpend.getState().ask).toBeNull();
+	expect(spend.useSpend.getState().spent).toBeCloseTo(0.09);
+	expect(requests).toHaveLength(2);
+	expect(requests[1]).toMatchObject({ allowed: approval.maxUsd, approvalAccount: approval.account });
+});
+
+test("the exact cap is checked against the MCP project's budget before consent or dispatch", async () => {
+	await setProject();
+	const requests = mockGeneration();
+	const { asClaude } = await import("@/mcp/context");
+	const result = await asClaude("ai_generate", runImage);
+	expect(result.ok).toBe(false);
+	expect(result.content).toContain("more than this video's budget");
+	expect(spend.useSpend.getState().ask).toBeNull();
+	expect(requests).toHaveLength(1);
+});
+
+test("an accepted job can reattach without a new quote or spend prompt", async () => {
+	await setProject();
+	const requests = mockGeneration(true);
+	const { asClaude } = await import("@/mcp/context");
+	const result = await asClaude("ai_generate", runImage);
+	expect(result.content).toContain("Fixture job ended");
+	expect(spend.useSpend.getState().ask).toBeNull();
+	expect(requests).toHaveLength(1);
+	expect(requests[0]).not.toHaveProperty("allowed");
 });

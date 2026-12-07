@@ -16,15 +16,16 @@ export async function runPointMcpTool(_name: string, _rawArgs: string, _signal: 
 
 /** A picture for the AI Composition. Null when the user didn't allow the price. */
 export async function pointPicture(prompt: string, portrait: boolean): Promise<File | null> {
-	const model = (await pointModels("image"))[0];
+	const status = await usePoint.getState().refresh("unless-modal");
+	const model = (await pointModels("image", undefined, status.backend))[0];
 	if (!model) throw new Error("No picture model is available.");
 	const aspects = model.limits?.supported_aspect_ratios ?? [];
 	const want = portrait ? "9:16" : "16:9";
 	let job: PointJob;
 	try {
-		job = await usePoint.getState().start({ kind: "image", prompt: prompt.slice(0, 900), model: model.id, ...(aspects.includes(want) ? { aspect_ratio: want } : aspects[0] ? { aspect_ratio: aspects[0] } : {}) }, { quiet: true });
+		job = await usePoint.getState().start({ kind: "image", backend: status.backend, prompt: prompt.slice(0, 900), model: model.id, ...(aspects.includes(want) ? { aspect_ratio: want } : aspects[0] ? { aspect_ratio: aspects[0] } : {}) }, { quiet: true });
 	} catch (error) {
-		if (/didn't allow/.test((error as Error).message)) return null;
+		if ((error as Error).name === "AbortError" || /didn't allow/.test((error as Error).message)) return null;
 		throw error;
 	}
 	const t0 = Date.now();

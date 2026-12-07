@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -49,6 +52,7 @@ class ComfyServer:
         self.proc: Optional[Any] = None
         self.client_id = uuid.uuid4().hex
         self._lock = threading.Lock()
+        self._runtime = tempfile.TemporaryDirectory(prefix="gaziyav-comfy-")
 
     # ------------------------------------------------------------- lifecycle
     def start(
@@ -73,12 +77,14 @@ class ComfyServer:
         env.update({k: v for k, v in os.environ.items() if k not in env})
         if extra_env:
             env.update(extra_env)
-        log_path = self.base / "comfy.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        log = open(log_path, "ab", buffering=0)
-        self.proc = __import__("subprocess").Popen(
+        # An open logfile or SQLite database on the model Volume blocks reloads.
+        # Logs go to the worker console. Per-process files belong on local disk.
+        runtime = Path(self._runtime.name)
+        user_dir = runtime / "user"
+        user_dir.mkdir(exist_ok=True)
+        self.proc = subprocess.Popen(
             [
-                str(Path(__import__("sys").executable)),
+                sys.executable,
                 "main.py",
                 "--listen",
                 "127.0.0.1",
@@ -86,14 +92,16 @@ class ComfyServer:
                 str(config.COMFY_PORT),
                 "--base-directory",
                 str(self.base),
+                "--user-directory",
+                str(user_dir),
+                "--temp-directory",
+                str(runtime / "temp"),
                 "--disable-auto-launch",
                 "--preview-method",
                 "none",
             ],
             cwd=str(self.src),
             env=env,
-            stdout=log,
-            stderr=log,
         )
         try:
             self.wait_ready(timeout=300, should_stop=should_stop)
@@ -108,7 +116,7 @@ class ComfyServer:
             if should_stop and should_stop():
                 raise ComfyError("ComfyUI startup stopped")
             if self.proc is not None and self.proc.poll() is not None:
-                raise ComfyError(f"ComfyUI exited with code {self.proc.returncode}; see {self.base/'comfy.log'}")
+                raise ComfyError(f"ComfyUI exited with code {self.proc.returncode}; see the worker log")
             try:
                 response = requests.get(f"{config.COMFY_URL}/system_stats", timeout=2)
                 if response.ok:

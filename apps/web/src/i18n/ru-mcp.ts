@@ -1,6 +1,7 @@
 // Russian text of Settings → Claude (the Gaziyav connector for the Claude app), keyed by the English source text like ru.ts.
 export const RU_MCP: Record<string, string> = {
 	Claude: "Claude",
+	"Claude / Codex": "Claude и Codex",
 	"Claude Code": "Claude Code",
 	"Gaziyav in Claude": "Gaziyav в Claude",
 	"Add the Gaziyav connector to the Claude app, then just ask there: «edit a 30-second promo from my clips in Gaziyav». Claude builds the project here — cuts, captions, music, titles, transitions — and you can open and change all of it.":

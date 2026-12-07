@@ -838,9 +838,12 @@ async function webSearch(args: Args, signal: AbortSignal) {
 }
 
 /** Modal's private deployment: billed video / image generations. */
-async function pointReady() {
-	const st = await usePoint.getState().refresh();
-	if (!st.connected) fail(`${st.name || (st.backend === "wavespeed" ? "WaveSpeed" : "Modal")} is not connected: tell the user to connect it in Gaziyav → Settings → Services, then ask again.`);
+async function pointReady(allowModalRecovery = false) {
+	const st = await usePoint.getState().refresh(allowModalRecovery ? "unless-modal" : true);
+	// A saved Modal result can be reopened even when the connectivity/quote service is unavailable.
+	if (!st.connected && !(allowModalRecovery && st.backend === "modal" && st.configured && st.problem !== "deploy")) {
+		fail(st.error || `${st.name || (st.backend === "wavespeed" ? "WaveSpeed" : "Modal")} is not connected: tell the user to connect it in Gaziyav → Settings → Services, then ask again.`);
+	}
 	return st;
 }
 
@@ -954,7 +957,7 @@ const ago = (at: number) => {
 async function pointGenerate(args: Args, signal: AbortSignal) {
 	const scope = { projectId: editor().project.getActiveOrNull()?.metadata.id, sceneId: editor().scenes.getActiveSceneOrNull()?.id };
 	const activeScope = () => editor().project.getActiveOrNull()?.metadata.id === scope.projectId && editor().scenes.getActiveSceneOrNull()?.id === scope.sceneId;
-	const status = await pointReady();
+	const status = await pointReady(true);
 	const api = status.backend ?? "modal";
 	const providerLabel = API_LABEL[api] ?? api;
 	if (args.kind === "audio") fail("Music and sound generation isn't part of this app: use find_sound for library music, or generate_voice for speech.");
@@ -1088,23 +1091,40 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	const model = fit?.model ?? chosen ?? list.find((m) => m.default) ?? list[0] ?? fail("No models for that.");
 	const input: PointInput = fit ? fit.input : inputFor(model);
 	const pickDuration = input.duration_seconds ?? duration;
-	// Claude (the connector): estimated first; the spend is capped and Modal's measured cost is recorded on completion.
 	const billed = inputSeconds !== undefined ? Math.max(1, Math.ceil(inputSeconds - 0.1)) : undefined;
 	const what = kind === "image" ? `a picture with ${model.title}` : inputSeconds !== undefined ? `a ${inputSeconds.toFixed(1)} s video (${billed} s billed) with ${model.title}` : `a ${pickDuration} s video with ${model.title}`;
 	const picked = fit ? `the cheapest of ${fit.of} models that take these inputs${fit.exact ? "" : " (none makes it exactly as asked: the nearest)"}` : "";
+	const budgeted = underBudget();
 	let paid = "";
 	let job: Awaited<ReturnType<ReturnType<typeof usePoint.getState>["start"]>>;
-	let same: { state: "running" | "succeeded"; at: number } | undefined;
-	if (quote || underBudget()) {
+	let same: typeof job.same;
+	if (quote) {
 		const cost = fit?.cost ?? (await estimatePoint(input).catch((error: Error) => fail(`Not run: ${forClaude(error.message)} Nothing was spent.`)));
-		if (quote) return `${what} [${model.id}] on ${providerLabel}: ≈ ${usd(cost)} (local estimate, nothing spent)${soundLabel ? ` · sound: ${soundLabel}` : ""}${swapNote ? ` · ${swapNote}` : ""}${picked ? ` · ${picked}` : ""} · ${budgetLine(await readBudget())}.`;
+		return `${what} [${model.id}] on ${providerLabel}: ≈ ${usd(cost)} (local estimate, nothing spent)${soundLabel ? ` · sound: ${soundLabel}` : ""}${swapNote ? ` · ${swapNote}` : ""}${picked ? ` · ${picked}` : ""} · ${budgetLine(await readBudget())}.`;
+	}
+	if (api === "modal") {
+		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
+		const checkModalApproval = budgeted ? async ({ maxUsd }: { maxUsd: number }) => {
+			await gate(what, maxUsd, api, otherThan(model), args.again === true, scope.projectId);
+		} : undefined;
+		try {
+			job = await usePoint.getState().start(input, { ...scope, quiet: true, confirmModal: true, checkModalApproval, signal, again: args.again === true });
+		} catch (error) {
+			if ((error as Error).name !== "AbortError" || signal.aborted) throw error;
+			return fail("Generation was not started. Nothing was spent.");
+		}
+		same = job.same;
+		if (budgeted) paid = what;
+	} else if (budgeted) {
+		const cost = fit?.cost ?? (await estimatePoint(input).catch((error: Error) => fail(`Not run: ${forClaude(error.message)} Nothing was spent.`)));
 		await gate(what, cost, api, otherThan(model), args.again === true, scope.projectId);
 		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
 		({ job, same } = await startLocked(input, cost, scope, args.again === true));
 		paid = what;
 	} else {
 		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
-		job = await usePoint.getState().start(input, { ...scope, quiet: true, again: args.again === true });
+		job = await usePoint.getState().start(input, { ...scope, quiet: true, signal, again: args.again === true });
+		same = job.same;
 	}
 	// Followed every second (C2d: every 4 s made answers miss Claude's 45 s by a few seconds), as long as the job may run.
 	const limit = (kind === "image" ? 240 : 900) + 120;
@@ -1144,7 +1164,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 			const r2 = (n: number) => Math.round(n * 100) / 100;
 			const spent = paid
 				? same?.state === "succeeded"
-					? `nothing new charged: made ${ago(same.at)} by the same request (again:true makes a new take) · ${(await charged(paid, real, api, job.id, scope.projectId), budgetLine(await readBudget()))}`
+					? `nothing new charged: made ${ago(same.at ?? job.at)} by the same request (again:true makes a new take) · ${(await charged(paid, real, api, job.id, scope.projectId), budgetLine(await readBudget()))}`
 					: `${await charged(paid, real, api, job.id, scope.projectId)}${same ? " (joined the same request already running: charged once)" : ""}`
 				: undefined;
 			return {

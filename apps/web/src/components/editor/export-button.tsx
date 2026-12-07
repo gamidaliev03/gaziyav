@@ -840,6 +840,9 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			]);
 			if (result.buffer) dropDisk();
 			const buffer: ArrayBuffer | DiskRender = result.buffer ?? { disk: disk as string, bytes: result.bytes ?? 0 };
+			const renderedManifest = manifest && result.expectedAudio !== undefined
+				? { ...manifest, audio: result.expectedAudio, loudness_lufs: result.expectedAudio ? manifest.loudness_lufs : null }
+				: manifest;
 			try {
 				if (share > 0) {
 					await transcodeAndSave({
@@ -852,11 +855,11 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 						seconds: delivery.seconds,
 						folder: delivery.folder,
 						signal: abort.signal,
-						manifest,
+						manifest: renderedManifest,
 						journal,
 					});
 				} else {
-					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], manifest, delivery.folder, { journal, signal: abort.signal });
+					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal });
 				}
 			} catch (error) {
 				dropDisk();

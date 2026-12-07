@@ -12,7 +12,7 @@ import { cloudPause } from "@/content/client/pause";
 import { waitForLibraryFiles } from "@/library/export-wait";
 import { requireFonts } from "@/fonts/bundled";
 import { getElementFontFamilies } from "@/timeline/element-utils";
-import { createTimelineAudioBuffer } from "@/media/audio";
+import { createTimelineAudioBuffer, timelineExpectsExportAudio } from "@/media/audio";
 import { formatTimecode } from "opencut-wasm";
 import { downloadBlob } from "@/utils/browser";
 import { calculateTotalDuration, type SceneTracks, type TimelineElement } from "@/timeline";
@@ -167,6 +167,8 @@ export class RendererManager {
 			if (onCancel?.()) return stopped;
 			const mediaAssets = await this.editor.media.withExportOriginals(this.editor.media.getAssets());
 			if (onCancel?.()) return stopped;
+			const expectedAudio = !!includeAudio && (await timelineExpectsExportAudio({ tracks, mediaAssets }));
+			if (onCancel?.()) return stopped;
 
 			const duration = options.mainTrackOnly
 				? sceneTracks.main.elements.reduce(
@@ -265,7 +267,7 @@ export class RendererManager {
 					const made = await exporter.export({ rootNode: scene });
 					if (cancelled || onCancel?.()) return stopped;
 					if (!made) return { success: false, error: "Export failed to produce buffer" };
-					return made instanceof ArrayBuffer ? { success: true, buffer: made } : { success: true, bytes: made.bytes };
+					return made instanceof ArrayBuffer ? { success: true, buffer: made, expectedAudio } : { success: true, bytes: made.bytes, expectedAudio };
 				} finally {
 					clearInterval(cancelInterval);
 				}

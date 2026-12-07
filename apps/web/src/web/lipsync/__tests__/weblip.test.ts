@@ -103,6 +103,8 @@ describe("price", () => {
 		expect(pf.total).toBeCloseTo(lipUsd(latent, 6, 12) + voiceUsd(100, true), 10);
 		expect(pf.estimated).toBe(false);
 		expect(pf.checks.map((c: { text: string }) => c.text)).toContain(APP_CHEAPER.ru);
+		const blank = (await r.call("POST", "/api/studio/preflight", { model: "fal-ai/latentsync" })).data;
+		expect(blank.seconds).toBe(0);
 		const bad = (await r.call("POST", "/api/studio/preflight", { estimate: { seconds: 4, length: 8 }, model: "fal-ai/sync-lipsync/v2" })).data;
 		expect(bad.blocking).toBe(SENTENCES["web.model_app_only"].ru);
 	});

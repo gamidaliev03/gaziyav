@@ -415,6 +415,28 @@ export function timelineHasAudio({
 	);
 }
 
+/** Sound the export is meant to carry, even if mixing or encoding that sound later fails. */
+export async function timelineExpectsExportAudio({ tracks, mediaAssets }: { tracks: SceneTracks; mediaAssets: MediaAsset[] }): Promise<boolean> {
+	const unknownVideos = new Set<File>();
+	for (const { element, mediaAsset } of collectAudibleCandidates({ tracks, mediaAssets })) {
+		if (isElementMuted({ element })) continue;
+		if (element.type === "audio" || mediaAsset?.hasAudio === true) return true;
+		if (mediaAsset) unknownVideos.add(mediaAsset.file);
+	}
+	// Older imports may lack the audio metadata. Read their container headers without decoding samples.
+	for (const file of unknownVideos) {
+		const input = new Input({ source: fileSource(file), formats: ALL_FORMATS });
+		try {
+			if (await input.getPrimaryAudioTrack()) return true;
+		} catch {
+			return true; // Unreadable media cannot establish that the export is intentionally silent.
+		} finally {
+			input.dispose();
+		}
+	}
+	return false;
+}
+
 export async function collectAudioElements({
 	tracks,
 	mediaAssets,

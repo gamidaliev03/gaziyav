@@ -195,6 +195,25 @@ export interface VideoPrefs {
 	models?: Record<string, string>;
 }
 
+interface PointStartOptions {
+	quiet?: boolean;
+	confirmModal?: boolean;
+	checkModalApproval?: (approval: ModalGenerationApproval) => Promise<void>;
+	signal?: AbortSignal;
+	allowed?: number;
+	replaces?: { trackId: string; elementId: string };
+	once?: boolean;
+	again?: boolean;
+	retry?: boolean;
+	resumeOnly?: boolean;
+	variantAccount?: string;
+	projectId?: string;
+	sceneId?: string;
+	take?: string;
+}
+
+type SameGeneration = { state: "running" | "succeeded" | "failed"; at?: number };
+
 interface State {
 	status: PointStatus | null;
 	jobs: PointJob[];
@@ -202,8 +221,8 @@ interface State {
 	video: VideoPrefs;
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
-	refresh: (waitForCheck?: boolean) => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; confirmModal?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; variantAccount?: string; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
+	refresh: (waitForCheck?: boolean | "unless-modal") => Promise<PointStatus>;
+	start: (input: PointInput, options?: PointStartOptions) => Promise<PointJob & { same?: SameGeneration }>;
 	poll: (id?: string) => Promise<void>;
 	forget: (id: string) => void;
 	/** Requests a stop. Polling reports the outcome from the server. */
@@ -247,43 +266,50 @@ export const usePoint = create<State>()(
 						if (revision === statusRevision) set({ status: checked });
 						return checked;
 					});
-				return waitForCheck ? probe : visible;
+				return waitForCheck === true || (waitForCheck === "unless-modal" && local.backend !== "modal") ? probe : visible;
 			},
 			start: async (input, options) => {
 				const editor = EditorCore.getInstance();
 				const projectId = options?.projectId ?? editor.project.getActiveOrNull()?.metadata.id;
 				const sceneId = options?.sceneId ?? editor.scenes.getActiveSceneOrNull()?.id;
-				// The agent's step (quiet: agent/tools.ts generate_media): its price and the user's OK first, then a
-				// generation refused when it would cost more (the Generate tab's own button shows the price on it).
+				const backend = input.backend ?? activePointBackend();
+				const confirmModal = options?.confirmModal ?? (options?.quiet === true && backend === "modal");
 				let allowed = options?.allowed;
-				if (options?.quiet) {
+				if (options?.quiet && !confirmModal) {
 					const price = await estimatePoint(input);
 					const ok = await approveSpend(describeInput(input), price, input.prompt);
 					if (!ok) throw new Error(`The user didn't allow spending ${usd(price)} on this. Don't try again; ask what to do instead.`);
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal: options?.confirmModal, scope: projectId };
-				type Accepted = { jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } };
+				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
+				type Accepted = { jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: SameGeneration };
 				let approvalAccount: string | undefined;
-				const submit = () => api<Accepted | { approval: ModalGenerationApproval }>("generate", {
-					method: "POST", body: JSON.stringify({ ...body, allowed, approvalAccount }),
-				});
+				const submit = () => {
+					options?.signal?.throwIfAborted();
+					return api<Accepted | { approval: ModalGenerationApproval }>("generate", {
+						method: "POST", body: JSON.stringify({ ...body, allowed, approvalAccount }),
+					});
+				};
 				let result = await submit();
 				while ("approval" in result) {
 					const { account, forecast, maxUsd } = result.approval;
-					if (!options?.confirmModal || !/^[a-f0-9]{64}$/.test(account) || !Number.isFinite(forecast) || forecast < 0 || !Number.isFinite(maxUsd) || maxUsd <= 0) {
+					if (!confirmModal || backend !== "modal" || !/^[a-f0-9]{64}$/.test(account) || !Number.isFinite(forecast) || forecast < 0 || !Number.isFinite(maxUsd) || maxUsd <= 0) {
 						throw new Error("The generation price is unavailable.");
 					}
-					const consent = await approveSpend(describeInput(input), maxUsd, input.prompt, "modal", { forecast });
-					if (consent?.usd == null || projectId !== editor.project.getActiveOrNull()?.metadata.id || sceneId !== editor.scenes.getActiveSceneOrNull()?.id) {
+					options?.signal?.throwIfAborted();
+					await options?.checkModalApproval?.(result.approval);
+					options?.signal?.throwIfAborted();
+					const consent = (await approveSpend(describeInput(input), maxUsd, input.prompt, options?.quiet ? false : "modal", { forecast }))?.usd;
+					if (consent == null || projectId !== editor.project.getActiveOrNull()?.metadata.id || sceneId !== editor.scenes.getActiveSceneOrNull()?.id) {
 						throw new DOMException("Generation was not started.", "AbortError");
 					}
-					allowed = Math.min(consent.usd, maxUsd);
+					if (!Number.isFinite(consent) || consent <= 0) throw new Error("The approved Modal spending limit is invalid.");
+					allowed = Math.min(consent, maxUsd);
 					approvalAccount = account;
 					result = await submit();
 				}
-				const { jobId, cost, note, take, backend, same } = result;
+				const { jobId, cost, note, take, backend: acceptedBackend, same } = result;
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
 					if (options?.retry && same?.state === "succeeded" && existing.state === "failed") {
@@ -299,7 +325,7 @@ export const usePoint = create<State>()(
 					}
 					return same ? { ...existing, same } : existing;
 				}
-				const pinned = backend ?? input.backend ?? "modal";
+				const pinned = acceptedBackend ?? backend;
 				const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
 				const jobs = get().jobs;
 				const completed = jobs.filter((item) => !isActive(item)).slice(0, 39);

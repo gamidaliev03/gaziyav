@@ -69,9 +69,11 @@ describe("Gaziyav AI's AI providers", () => {
 });
 
 describe("the Keychain (a stand-in service, never the real one)", () => {
+	const enabled = process.platform === "darwin" && process.env.GAZIYAV_RUN_KEYCHAIN_INTEGRATION === "1";
 	const SERVICE = `com.gaziyav.app.agent.selftest-${process.pid}`;
 	const saved = { s: process.env.GAZIYAV_KEYCHAIN_SERVICE, r: process.env.GAZIYAV_REAL_KEYCHAIN };
 	afterAll(() => {
+		if (!enabled) return;
 		spawnSync("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", "openai"], { stdio: "ignore" });
 		if (saved.s === undefined) delete process.env.GAZIYAV_KEYCHAIN_SERVICE;
 		else process.env.GAZIYAV_KEYCHAIN_SERVICE = saved.s;
@@ -79,7 +81,7 @@ describe("the Keychain (a stand-in service, never the real one)", () => {
 		else process.env.GAZIYAV_REAL_KEYCHAIN = saved.r;
 	});
 
-	test("write, read and delete through /usr/bin/security, the secret never on the command line", async () => {
+	test.skipIf(!enabled)("write, read and delete through /usr/bin/security, the secret never on the command line", async () => {
 		process.env.GAZIYAV_KEYCHAIN_SERVICE = SERVICE;
 		process.env.GAZIYAV_REAL_KEYCHAIN = "1";
 		const keys = await import("../agent-keys");

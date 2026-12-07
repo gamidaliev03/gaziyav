@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { FAKE_VAST_KEY, startFakeVast } from "../../../../../desktop/test/fake-vast.mjs";
+import { realWorkerAvailable } from "../../../../../desktop/test/fake-gpu-worker.mjs";
 import { HostBook } from "../host/hostbook";
 import { parseInvite, formatInvite } from "../host/invite";
 import { ManualHost } from "../host/manual";
@@ -231,7 +232,8 @@ describe("the cheap seat and the crew's card on stand-ins", () => {
 		expect(fake.instances.size).toBe(0);
 	}, 60_000);
 
-	test("the crew: an invite line, a member makes a picture on the renter's card, the card stays warm while the member works", async () => {
+// Crew tokens and activity are implemented by the optional Python worker; the mini worker only covers one owner.
+test.skipIf(!realWorkerAvailable())("the crew: an invite line, a member makes a picture on the renter's card, the card stays warm while the member works", async () => {
 		const savedIdle = G.idleOverrideMin;
 		const renter = controller("crew-r");
 		await renter.ensureMachine({ model: "x", cls: "fast", packs: [], downloadGb: 1 });

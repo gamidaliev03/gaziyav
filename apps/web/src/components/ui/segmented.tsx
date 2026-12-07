@@ -22,6 +22,8 @@ interface SegmentedProps<T extends string> {
 	"aria-label": string;
 	/** sm: 24 px, in panel headers and dense rows; md: 28 px, in forms and dialogs. */
 	size?: "sm" | "md";
+	/** Keep all tabs mounted when the caller lays them out in multiple rows. */
+	multiline?: boolean;
 	className?: string;
 	/** Extra attributes per item (test ids, data-* hooks the views already rely on). */
 	itemProps?: (value: T) => React.ButtonHTMLAttributes<HTMLButtonElement> & Record<`data-${string}`, string>;
@@ -80,6 +82,7 @@ export function Segmented<T extends string>({
 	onValueChange,
 	items,
 	size = "sm",
+	multiline = false,
 	className,
 	itemProps,
 	"aria-label": ariaLabel,
@@ -94,7 +97,7 @@ export function Segmented<T extends string>({
 	const labels = items.map((item) => (typeof item.label === "string" ? item.label : item.value)).join("\u0000");
 	React.useLayoutEffect(() => {
 		const el = row.current, m = measure.current;
-		if (!el || !m) return;
+		if (!el || !m || multiline) return;
 		const fit = () => {
 			const widths = [...m.children].map((c) => (c as HTMLElement).getBoundingClientRect().width);
 			const cs = getComputedStyle(el);
@@ -107,8 +110,8 @@ export function Segmented<T extends string>({
 		const watch = new ResizeObserver(fit);
 		watch.observe(el);
 		return () => watch.disconnect();
-	}, [labels, chosen, size, items.length]);
-	const folded = shownIdx ? items.filter((_, i) => !shownIdx.includes(i)) : [];
+	}, [labels, chosen, size, items.length, multiline]);
+	const folded = !multiline && shownIdx ? items.filter((_, i) => !shownIdx.includes(i)) : [];
 	const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 		event.preventDefault();
@@ -136,7 +139,7 @@ export function Segmented<T extends string>({
 				))}
 			</div>
 			{items.map((item, index) => {
-				if (shownIdx && !shownIdx.includes(index)) return null;
+				if (!multiline && shownIdx && !shownIdx.includes(index)) return null;
 				const active = item.value === value;
 				return (
 					<button

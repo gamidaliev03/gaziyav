@@ -26,6 +26,7 @@ export function SpendDialog() {
 	useEffect(() => {
 		if (!ask) return;
 		fromAgent.current = !ask.manual && useAgentStore.getState().busy;
+		setBudget(ask.cost != null ? String(suggestedBudget(ask.cost)) : "");
 		// The Media quote checks the workspace capability and admission checks its daily limit.
 		if (ask.forecast != null) return;
 		if (ask.manual) {
@@ -37,7 +38,6 @@ export function SpendDialog() {
 		}
 		// the balance as it is now (a job may have finished since the last read)
 		void usePoint.getState().refresh().catch(() => {});
-		setBudget(ask.cost != null ? String(suggestedBudget(ask.cost)) : "");
 	}, [ask?.id]);
 	useEffect(() => {
 		if (ask && fromAgent.current && !busy) answerSpend("no");
@@ -48,16 +48,17 @@ export function SpendDialog() {
 	const generation = forecast != null;
 	const checking = !!manual && !generation && funds?.id !== ask.id;
 	const remaining = funds?.id === ask.id ? funds.remaining : null;
-	const short = manual ? remaining != null && ask.cost != null && remaining + 1e-9 < ask.cost : shortOf(balances, ask.cost);
+	const short = !generation && (manual ? remaining != null && ask.cost != null && remaining + 1e-9 < ask.cost : shortOf(balances, ask.cost));
+	const modal = manual === "modal" || generation;
 	const n = Number(budget);
 	return (
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
-				<DialogTitle>{ask.cost != null ? t(manual === "modal" ? "Allow up to {cost} on Modal?" : "Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
-				<DialogDescription>{generation ? ask.what : manual
+				<DialogTitle>{ask.cost != null ? t(modal ? "Allow up to {cost} on Modal?" : "Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
+				<DialogDescription>{generation && manual ? ask.what : manual
 					? t("Create a new variant with {model} on {service}.", { model: ask.what, service: manual === "modal" ? "Modal" : "WaveSpeed" })
 					: t("The agent wants to make: {what}", { what: ask.what })}</DialogDescription>
-				{ask.prompt && <p className="bg-muted line-clamp-3 rounded-md px-2 py-1.5 text-xs">{ask.prompt}</p>}
+				{ask.prompt && <p tabIndex={0} className="bg-muted max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md px-2 py-1.5 text-xs [overflow-wrap:anywhere]">{ask.prompt}</p>}
 				{forecast != null ? (
 					<p className="text-muted-foreground text-xs tabular-nums" data-point-spend-estimate>{t("Estimated cost {cost}", { cost: bolt(forecast) })}</p>
 				) : (
@@ -72,7 +73,7 @@ export function SpendDialog() {
 				)}
 				<div className="flex flex-col gap-2 pt-1">
 					<Button disabled={short || checking} onClick={() => answerSpend("once")} data-point-spend-once>
-						{ask.cost != null ? t(manual === "modal" ? "Allow up to {cost}" : "Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
+						{ask.cost != null ? t(modal ? "Allow up to {cost}" : "Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
 					</Button>
 					{!manual && ask.cost != null && (
 						<div className="flex items-center gap-2 text-xs">
