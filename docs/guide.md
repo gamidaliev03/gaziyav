@@ -37,6 +37,8 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
 
+If a completed WaveSpeed download link expires, click **Retry** on the result card. In 1.0.97 Gaziyav uses the accepted job ID to request a fresh link, even while the balance service is unavailable. If WaveSpeed did not supply an ID, check your account’s job history before starting another generation.
+
 To stop an active generation, use **Stop** beside its progress. Gaziyav 1.0.96 follows the job from CPU model preparation to its GPU call. The service can take a few seconds to confirm the stop. Work completed before cancellation can still appear in workspace billing.
 
 ### What one result cost on Modal
