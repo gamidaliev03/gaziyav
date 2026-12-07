@@ -8,6 +8,7 @@ import { generationBackend } from "@/ai/backend-settings";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
 import { hasModalConnection, modalAccountMark, modalConnection } from "@/modal/connection";
+import { modelPreparationStage } from "@/modal/preparation-stage";
 import { fetchModalResult, probeModalConnection, quoteModal, quoteModalReservation, uploadToModal } from "@/modal/provider";
 import { genDefault } from "@/studio/server/providers/defaults";
 import { keysReady } from "@/studio/server/providers/services";
@@ -695,7 +696,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			},
 			onStatus: (text) => {
 				view.stage = text;
-				view.state = /queue|prepar|load/i.test(text) ? "queued" : "running";
+				view.state = modelPreparationStage(text) || /queue|prepar|load/i.test(text) ? "queued" : "running";
 			},
 			onProgress: (progress) => {
 				view.state = "running";

@@ -13,6 +13,7 @@ import { CancelledError, StudioError, throwIfAborted } from "@/studio/server/err
 import { studioHome } from "@/studio/server/settings";
 import { ensureModalConnection, hasModalConnection, modalAccountMark, modalConnection, type ModalConnection } from "./connection";
 import { MODAL_CLONE, MODAL_PREFIX, MODAL_TTS, modalBaseId, modalRawModel } from "./models";
+import { modelPreparationStage } from "./preparation-stage";
 import {
 	acknowledgeModalStage, copyStagedModalOutput, modalResultScope, modalResultUrl, parseModalResult, pendingModalStage, readStagedOutput,
 	stageModalOutputs, type ModalAsset,
@@ -656,7 +657,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 				throw new CancelledError();
 			}
 			if (job.stage) o.onStatus?.(job.stage);
-			if (typeof job.progress === "number") o.onProgress?.(Math.max(0, Math.min(0.99, job.progress)));
+			if (typeof job.progress === "number" && !modelPreparationStage(job.stage)) o.onProgress?.(Math.max(0, Math.min(0.99, job.progress)));
 			await sleep(process.env.STUDIO_TEST === "1" ? 30 : 1200, o.signal);
 			try {
 				const polled = await request<ModalJob>(c, `/api/jobs/${encodeURIComponent(job.id)}`, { signal: o.signal }, 45);

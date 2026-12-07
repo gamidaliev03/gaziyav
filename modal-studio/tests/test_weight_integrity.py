@@ -48,6 +48,26 @@ def test_cpu_repairs_only_the_wrong_sized_file(tmp_path, monkeypatch, weight_id)
     assert all((tmp_path / name).read_bytes() == b"accepted" for name in sizes if name != broken)
 
 
+def test_preparation_progress_counts_only_complete_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "COMFY_MODELS", tmp_path)
+    model = registry.get_model("h3-video-quick")
+    expected = {}
+    for weight_id in registry.required_weights(model, {}):
+        weight = registry.weights_registry()[weight_id]
+        for name in weight["files"]:
+            expected[name] = downloads.FILE_BYTES[weight["repo"]][name]
+    assert len(expected) > 1
+    assert downloads.preparation_file_counts(model, {}) == (0, len(expected))
+    name, size = next(iter(expected.items()))
+    file = tmp_path / name
+    file.parent.mkdir(parents=True)
+    with file.open("wb") as handle:
+        handle.truncate(size - 1)
+        assert downloads.preparation_file_counts(model, {}) == (0, len(expected))
+        handle.truncate(size)
+    assert downloads.preparation_file_counts(model, {}) == (1, len(expected))
+
+
 def test_bad_cpu_download_cannot_spawn_gpu(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "COMFY_MODELS", tmp_path)
     monkeypatch.setattr(config, "ensure_dirs", lambda: None)

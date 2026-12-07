@@ -26,7 +26,7 @@ On a second Mac, enter the workspace tokens in **Settings → Services → Modal
 
 In **Media → AI image** or **AI video**, the button shows an estimate. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
 
-Modal prepares weights on CPU where possible and rents a GPU for inference. A model's first run may take longer. Check the estimate and options before generating. Model, resolution, duration and inputs affect the price. Once the app confirms a local copy, the remote Modal output becomes eligible for cleanup after a grace period.
+When a model runs for the first time, Modal prepares its files on CPU. The job card shows the download, the number of files ready when available, and when the graphics card starts. Later jobs reuse those files. Review the estimate and spending limit before generating. Model, resolution, duration and inputs affect the price. After the result is saved in your project, the server removes its copy following a grace period.
 
 ## Reference media, voices and lip sync
 

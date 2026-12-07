@@ -25,7 +25,7 @@ import { ToolLayout } from "@/generate/components/tool-layout";
 import { useDraft } from "@/generate/run";
 import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
-import { ActiveJobLine } from "./active-job";
+import { ActiveJobLine, preparationStatus } from "./active-job";
 import { useSchemaRun } from "./schema-form";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { VideoComposer } from "./video-composer";
@@ -557,7 +557,8 @@ function ResultCard({ job }: { job: PointJob }) {
 			setAdding(false);
 		}
 	};
-	const state = job.state === "succeeded" ? "done" : job.state;
+	const preparation = preparationStatus(job.stage, t);
+	const state = job.state === "succeeded" ? "done" : job.state === "running" && preparation ? "queued" : job.state;
 	const error = job.state === "failed" ? t((job.error ?? "Failed").split("\n\nDetails:")[0].split("\n")[0]).replace(/,? then press Retry\./, ".") : undefined;
 	return (
 		<GenCard
@@ -575,7 +576,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			]}
 			url={src}
 			progress={job.progress}
-			stage={job.stage ? t(job.stage) : undefined}
+			stage={preparation ? [preparation.label, preparation.detail].filter(Boolean).join(" · ") : job.stage ? t(job.stage) : undefined}
 			error={error}
 			busy={adding || submitting}
 			extra={

@@ -55,7 +55,7 @@ const log: Log[] = [];
 const remote = new Map<string, Remote>();
 const cancelled = new Set<string>();
 const realFetch = globalThis.fetch;
-const net = { hold: false, cost: 0.123456, quote: null as number | null, quoteCapability: true };
+const net = { hold: false, stage: "Generating", cost: 0.123456, quote: null as number | null, quoteCapability: true };
 let ids = 0;
 let pictureIds = 0;
 
@@ -92,7 +92,7 @@ async function fake(input: string | URL | Request, init?: RequestInit): Promise<
 	if (status && method === "GET") {
 		const job = remote.get(status[1]);
 		if (!job || job.workspace !== workspace) return json({ detail: "unknown job" }, 404);
-		if (net.hold && !cancelled.has(job.id)) return json({ id: job.id, status: "running", stage: "Generating", progress: 0.4 });
+		if (net.hold && !cancelled.has(job.id)) return json({ id: job.id, status: "running", stage: net.stage, progress: 0.4 });
 		const ext = job.output === "image" ? "png" : "mp4";
 		return json({ id: job.id, status: "done", progress: 1, cost_usd: net.cost, outputs: [{ rel: `results/${job.id}.${ext}`, kind: job.output }] });
 	}
@@ -137,6 +137,7 @@ beforeEach(() => {
 	globalThis.fetch = fake as unknown as typeof fetch;
 	log.length = 0;
 	net.hold = false;
+	net.stage = "Generating";
 	net.cost = 0.123456;
 	net.quote = null;
 	net.quoteCapability = true;
@@ -150,6 +151,25 @@ afterAll(() => {
 	globalThis.fetch = realFetch;
 	fs.rmSync(dir, { recursive: true, force: true });
 	for (const [key, value] of Object.entries(ENV_BEFORE)) value === undefined ? delete process.env[key] : (process.env[key] = value);
+});
+
+test("Modal preparation forwards measured file stages without showing the provider progress as a percentage", async () => {
+	net.hold = true;
+	net.stage = "Downloading the model · 1/4";
+	const { jobId } = await S.generate({ kind: "image", model: TEXT_IMAGE, prompt: "Cold model progress" });
+	const view = () => S.job(jobId);
+	await waitFor(() => view().stage === "Downloading the model · 1/4");
+	expect(view()).toMatchObject({ state: "queued", progress: 0 });
+	for (const stage of ["Saving the model", "Starting the graphics card"]) {
+		net.stage = stage;
+		await waitFor(() => view().stage === stage);
+		expect(view()).toMatchObject({ state: "queued", progress: 0 });
+	}
+	net.stage = "Generating";
+	await waitFor(() => view().state === "running");
+	expect(view()).toMatchObject({ stage: "Generating", progress: 40 });
+	net.hold = false;
+	expect((await settled(jobId)).state).toBe("succeeded");
 });
 
 describe("the Modal compatibility catalog", () => {

@@ -57,6 +57,47 @@ def cold_cpu_job(monkeypatch):
     return store, worker, now
 
 
+def test_cold_cpu_reports_measured_files_then_save_and_graphics_card(cold_cpu_job, monkeypatch):
+    store, worker, now = cold_cpu_job
+    ready = [0]
+    stages = []
+    update = store.update
+
+    def record(job_id, **fields):
+        if "stage" in fields:
+            stages.append(fields["stage"])
+        return update(job_id, **fields)
+
+    def transfer(model, on_progress, *, params):
+        on_progress("untranslated-filename.safetensors", 0.75)
+        assert store.get("cold")["progress"] == 0.02
+        ready[0] = 1
+        on_progress("next-long-filename.safetensors", 0.99)
+        on_progress("same file in flight", 0.99)
+        ready[0] = 2
+        on_progress("the model arrived", 1)
+        now[0] = 115.0
+
+    def commit():
+        assert store.get("cold")["stage"] == "Saving the model"
+        assert not worker.spawned
+
+    monkeypatch.setattr(store, "update", record)
+    monkeypatch.setattr(modal_app.downloads, "preparation_file_counts", lambda *_: (ready[0], 2))
+    monkeypatch.setattr(modal_app.downloads, "materialize", transfer)
+    monkeypatch.setattr(modal_app.data_vol, "commit", commit)
+    modal_app.prepare_weights_then_generate.local("cold")
+    assert stages == [
+        "Checking the model",
+        "Downloading the model · 0/2",
+        "Downloading the model · 1/2",
+        "Downloading the model · 2/2",
+        "Saving the model",
+        "Starting the graphics card",
+    ]
+    assert worker.spawned == ["cold"]
+
+
 def test_cold_cpu_persists_elapsed_and_preserves_gpu_cost_limit(cold_cpu_job):
     store, worker, _ = cold_cpu_job
     modal_app.prepare_weights_then_generate.local("cold")

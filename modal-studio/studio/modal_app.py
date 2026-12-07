@@ -1280,17 +1280,38 @@ def prepare_weights_then_generate(job_id: str) -> None:
         current = store.get(job_id) or {}
         check_job_limits({**current, "timeout_seconds": budget}, started=started, gpu_rate=0.0)
 
-    def on_progress(_stage: str, fraction: float) -> None:
-        _update(store, job_id, stage="Preparing model weights on CPU", progress=min(0.09, 0.02 + fraction * 0.07))
+    previous_stage = "Checking the model"
+
+    def publish_stage(stage: str) -> None:
+        nonlocal previous_stage
+        if stage == previous_stage:
+            return
+        try:
+            current = store.update(job_id, stage=stage)
+        except Exception:  # Progress reporting must not interrupt a download.
+            return
+        if current and current.get("stage") == stage:
+            previous_stage = stage
+
+    def on_progress(_label: str, _fraction: float) -> None:
+        # The downloader's fraction counts groups, regardless of their size.
+        # Report only complete files, with no estimate of bytes in flight.
+        try:
+            counts = downloads.preparation_file_counts(model, params)
+        except OSError:
+            counts = None
+        publish_stage(f"Downloading the model · {counts[0]}/{counts[1]}" if counts else "Downloading the model")
 
     try:
         check()
         _record_cpu_stage(store, job_id, status="running", started_at=started, weight_prep_started_at=started,
-                          stage="Preparing model weights on CPU", progress=0.02)
+                          stage=previous_stage, progress=0.02)
         data_vol.reload()
         check()
         if downloads.missing_weights_gb(model, params):
+            on_progress("", 0)
             downloads.materialize(model, on_progress, params=params)
+            publish_stage("Saving the model")
             data_vol.commit()
         check()
         worker = _worker_for_job(job["task"], gpu)
@@ -1302,7 +1323,7 @@ def prepare_weights_then_generate(job_id: str) -> None:
         finished = time.time()
         remaining = _remaining_gpu_seconds(job, started, finished)
         _record_cpu_stage(store, job_id, weight_prep_seconds=round(max(0.0, finished - started), 2),
-                          timeout_seconds=remaining, stage="Model ready · starting GPU", progress=0.09)
+                          timeout_seconds=remaining, stage="Starting the graphics card", progress=0.09)
         check()
         allowed = min(remaining, _remaining_gpu_seconds(job, started, time.time()))
         worker_timeout = _worker_timeout_seconds({**job, "timeout_seconds": allowed}, gpu)

@@ -78,6 +78,25 @@ def missing_weights_gb(model: Dict[str, Any], params: Optional[Dict[str, Any]] =
     )
 
 
+def preparation_file_counts(model: Dict[str, Any], params: Optional[Dict[str, Any]] = None) -> Optional[tuple[int, int]]:
+    """Count complete files on the current volume. Unknown snapshots have no reliable total."""
+    files: Dict[Path, Optional[int]] = {}
+    for weight_id in registry.required_weights(model, params):
+        weight = registry.weights_registry()[weight_id]
+        sizes = FILE_BYTES.get(weight["repo"])
+        if weight.get("kind") == "snapshot":
+            if not sizes:
+                return None
+            root, names = _snapshot_dir(weight), sizes
+        else:
+            root, names = config.COMFY_MODELS, weight.get("files", [])
+        for name in names:
+            files[root / name] = sizes.get(name) if sizes is not None else None
+    if not files:
+        return None
+    return sum(_valid_file(path, size) for path, size in files.items()), len(files)
+
+
 def weight_paths(weight_id: str) -> List[Path]:
     weight = registry.weights_registry()[weight_id]
     if weight.get("kind") == "snapshot":
