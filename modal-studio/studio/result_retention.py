@@ -58,8 +58,7 @@ class ResultRetention:
         self.commit = commit
         self.lock = threading.Lock()
         self.next_scan = 0.0
-        self.after = ""
-        self.dirty = False
+        self.uncommitted: set[str] = set()
 
     def receipt(self, job_id: str) -> Optional[dict[str, Any]]:
         return self.store.get_result_receipt(job_id)
@@ -89,6 +88,8 @@ class ResultRetention:
                 return False
             finished = job.get("finished_at")
         else:
+            if job_id in self.uncommitted:
+                return True
             directory = output_folder(job_id)
             if directory is None:
                 return False
@@ -106,6 +107,29 @@ class ResultRetention:
             due = min(due, float(receipt["expires_at"]))
         return now >= due
 
+    def _remove_expired(self, job_id: str, now: float) -> None:
+        directory = output_folder(job_id)
+        if directory is None or not self.expired(job_id, self.store.get(job_id), now):
+            return
+        if not directory.is_dir() or directory.is_symlink():
+            return
+        try:
+            shutil.rmtree(directory)
+            self.uncommitted.add(job_id)
+        except FileNotFoundError:
+            pass
+
+    def _commit_changes(self) -> None:
+        if self.uncommitted and self.commit:
+            self.commit()
+        self.uncommitted.clear()
+
+    def purge_expired(self, job_id: str) -> None:
+        """Remove a requested expired result and persist it without waiting for the sweep."""
+        with self.lock:
+            self._remove_expired(job_id, time.time())
+            self._commit_changes()
+
     def sweep(self) -> None:
         if not self.lock.acquire(blocking=False):
             return
@@ -115,25 +139,19 @@ class ResultRetention:
                 return
             self.next_scan = now + 60
             oldest = now - min(config.RESULT_RECEIPT_GRACE_SECONDS, config.RESULT_UNCLAIMED_TTL_SECONDS)
+            # A new web container must continue where the last cleanup stopped.
+            after = self.store.get_result_sweep_cursor()
             with os.scandir(config.OUT_DIR) as entries:
                 candidates = sorted(
                     entry.name for entry in entries
-                    if entry.name > self.after and _JOB_ID.fullmatch(entry.name)
+                    if entry.name > after and _JOB_ID.fullmatch(entry.name)
                     and entry.is_dir(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime <= oldest
                 )[:32]
-            self.after = candidates[-1] if len(candidates) == 32 else ""
+            next_cursor = candidates[-1] if len(candidates) == 32 else ""
             for job_id in candidates:
-                job = self.store.get(job_id)
-                directory = output_folder(job_id)
-                if directory is not None and self.expired(job_id, job, now):
-                    if directory.is_dir() and not directory.is_symlink():
-                        try:
-                            shutil.rmtree(directory)
-                            self.dirty = True
-                        except FileNotFoundError:
-                            continue
-            if self.dirty and self.commit:
-                self.commit()
-                self.dirty = False
+                self._remove_expired(job_id, now)
+            self._commit_changes()
+            if next_cursor != after:
+                self.store.set_result_sweep_cursor(next_cursor)
         finally:
             self.lock.release()

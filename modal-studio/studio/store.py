@@ -87,6 +87,15 @@ class MemoryStore:
         self._tbdub_handoffs: Dict[str, str] = {}
         self._dispatches: set[str] = set()
         self._result_receipts: Dict[str, Dict[str, Any]] = {}
+        self._result_sweep_cursor = ""
+
+    def get_result_sweep_cursor(self) -> str:
+        with self._lock:
+            return self._result_sweep_cursor
+
+    def set_result_sweep_cursor(self, job_id: str) -> None:
+        with self._lock:
+            self._result_sweep_cursor = job_id
 
     def get_result_receipt(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -230,6 +239,7 @@ class DictStore:
     STATUS_SUFFIX = ":status"
     DISPATCH_SUFFIX = ":dispatch"
     RESULT_RECEIPT_SUFFIX = ":result_receipt"
+    RESULT_SWEEP_CURSOR = "__result_sweep_cursor__"
     TERMINAL_SUFFIX = ":terminal"
     CANCEL_SUFFIX = ":cancel"
     CALL_SUFFIX = ":call"
@@ -298,6 +308,12 @@ class DictStore:
         if terminal:
             job.update(terminal)
         return job
+
+    def get_result_sweep_cursor(self) -> str:
+        return self._dict.get(self.RESULT_SWEEP_CURSOR) or ""
+
+    def set_result_sweep_cursor(self, job_id: str) -> None:
+        self._dict[self.RESULT_SWEEP_CURSOR] = job_id
 
     def get_result_receipt(self, job_id: str) -> Optional[Dict[str, Any]]:
         return self._dict.get(job_id + self.RESULT_RECEIPT_SUFFIX)

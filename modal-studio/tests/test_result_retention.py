@@ -75,3 +75,28 @@ def test_complete_receipt_is_idempotent_and_purges_after_grace(tmp_path, monkeyp
     assert legacy.exists()
     assert upload.exists()
     assert len(commits) == 2
+
+
+def test_cold_web_containers_continue_past_old_unmanaged_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(config, "RESULT_UNCLAIMED_TTL_SECONDS", 600)
+    monkeypatch.setattr(config, "RESULT_RECEIPT_GRACE_SECONDS", 60)
+    clock = time.time()
+    shared = LocalDict()
+    for n in range(34):
+        folder = tmp_path / f"batch-{n:03d}"
+        folder.mkdir()
+        (folder / "clip.wav").write_bytes(b"paid result")
+        os.utime(folder, (clock - 700, clock - 700))
+    store = DictStore("jobs", jobs=shared)
+    last = "batch-033"
+    store.put({"id": last, "status": "done", "result_retention_policy": 1, "finished_at": clock - 650})
+    first = result_retention.ResultRetention(store, None)
+    first.sweep()
+    assert (tmp_path / last / "clip.wav").exists()
+    # Simulate scale-to-zero: both the web service and its store wrapper are rebuilt.
+    second = result_retention.ResultRetention(DictStore("jobs", jobs=shared), None)
+    second.sweep()
+    assert not (tmp_path / last).exists()
+    assert (tmp_path / "batch-000" / "clip.wav").read_bytes() == b"paid result"
+    assert store.get(last)["status"] == "done"

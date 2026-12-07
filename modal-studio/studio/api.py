@@ -490,6 +490,13 @@ def create_app(runtime: Runtime) -> FastAPI:
         # Check the resolved path as the output may still await a bounded cleanup batch.
         slots = path.relative_to(config.DATA_DIR.resolve()).parts
         if len(slots) >= 3 and slots[0] == "out" and retention.expired(slots[1], runtime.store.get(slots[1])):
+            # An alias can resolve to an expired file, but only the job's own path can purge it.
+            if Path(rel).parts[:2] == slots[:2]:
+                try:
+                    retention.purge_expired(slots[1])
+                except Exception:
+                    # Expiry still applies if disk cleanup or the volume commit must be retried.
+                    pass
             raise HTTPException(
                 status_code=410,
                 detail="Срок хранения результата в Modal истёк",
