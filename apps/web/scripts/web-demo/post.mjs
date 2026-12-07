@@ -254,7 +254,13 @@ function drawPreview(file, t) {
 if (fs.existsSync(path.join(TOUR, "index.html"))) {
 	const dest = path.join(site, "tour");
 	fs.cpSync(TOUR, dest, { recursive: true, dereference: true });
-	for (const file of walk(dest).filter(name => name.endsWith(".html"))) fs.writeFileSync(file, stampPages(fs.readFileSync(file, "utf8")));
+	for (const file of walk(dest).filter(name => name.endsWith(".html"))) {
+		const html = stampPages(fs.readFileSync(file, "utf8"));
+		for (const [, image] of html.matchAll(/\bsrc="(img\/[^"]+)"/g)) {
+			if (!fs.existsSync(path.join(path.dirname(file), image))) throw new Error(`Missing tour image ${image} for ${path.basename(file)}`);
+		}
+		fs.writeFileSync(file, html);
+	}
 }
 
 // 5. the old address, 404, .nojekyll
