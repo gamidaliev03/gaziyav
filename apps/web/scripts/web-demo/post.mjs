@@ -12,6 +12,22 @@ import { execFileSync } from "node:child_process";
 const [outDir, site, here, docs, hostsFile, webArg] = process.argv.slice(2);
 const webDir = webArg ?? path.join(here, "../..");
 if (!outDir || !site || !here) throw new Error("usage: post.mjs <out> <site> <here> <docs> <hosts>");
+// Explicit owner/repo supports source archives and forks. CI supplies GITHUB_REPOSITORY by default.
+function pagesRepository() {
+	let name = process.env.GZ_PAGES_REPOSITORY || process.env.GITHUB_REPOSITORY;
+	if (!name) {
+		try {
+			const url = execFileSync("git", ["-C", webDir, "remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+			name = url.match(/^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)([^/]+\/[^/]+?)\/?$/i)?.[1]?.replace(/\.git$/i, "");
+		} catch {}
+	}
+	const match = name?.match(/^([a-z\d](?:[a-z\d-]{0,37}[a-z\d])?)\/([a-z\d_.-]{1,100})$/i);
+	if (!match || match[2] === "." || match[2] === "..") throw new Error("Set GZ_PAGES_REPOSITORY=owner/repo or configure a GitHub origin.");
+	const [, owner, repo] = match;
+	const base = `https://${owner.toLowerCase()}.github.io/${repo.toLowerCase() === owner.toLowerCase()+".github.io" ? "" : repo+"/"}`;
+	return text => text.replaceAll("https://{{OWNER}}.github.io/{{REPO}}/", base).replaceAll("{{OWNER}}", owner).replaceAll("{{REPO}}", repo);
+}
+const stampPages = pagesRepository();
 const PREFIX = "/__GZDEMO__/";
 // public/ folders the browser edition never uses (motion graphics, sticker packs, voice samples…); the sound pack
 // (sfx/, 1.4 MB) stays: it is the Sounds tab of the browser edition
@@ -219,7 +235,7 @@ for (const lang of ["en", "ru"]) {
 		tourHero: fs.existsSync(path.join(TOUR, `${lang}.html`)) ? ` <a class="plain" href="${base}tour/${lang}.html" data-tour>${t.t_tour} →</a>` : "",
 		...Object.fromEntries(Object.entries(t).map(([k, v]) => [k.startsWith("t_") ? k : k, v])),
 	};
-	let html = template.replace(/\{\{(\w+)\}\}/g, (m, k) => (k === "OWNER" || k === "REPO" || k === "csp" ? m : (vars[k] ?? m)));
+	let html = stampPages(template).replace(/\{\{(\w+)\}\}/g, (m, k) => k === "csp" ? m : (vars[k] ?? m));
 	html = html.replace("{{csp}}", cspFor(html, { editorPage: false }));
 	const dir = lang === "en" ? site : path.join(site, "ru");
 	fs.mkdirSync(dir, { recursive: true });
@@ -235,7 +251,11 @@ function drawPreview(file, t) {
 }
 
 // the feature tour (the docs' deck, static pages + PDFs, kept in site/tour/), as it is, when it is there
-if (fs.existsSync(path.join(TOUR, "index.html"))) fs.cpSync(TOUR, path.join(site, "tour"), { recursive: true, dereference: true });
+if (fs.existsSync(path.join(TOUR, "index.html"))) {
+	const dest = path.join(site, "tour");
+	fs.cpSync(TOUR, dest, { recursive: true, dereference: true });
+	for (const file of walk(dest).filter(name => name.endsWith(".html"))) fs.writeFileSync(file, stampPages(fs.readFileSync(file, "utf8")));
+}
 
 // 5. the old address, 404, .nojekyll
 fs.mkdirSync(path.join(site, "demo"), { recursive: true });
@@ -248,6 +268,11 @@ fs.writeFileSync(path.join(site, "demo", "index.html"), `<!doctype html><html la
 	);
 }
 fs.writeFileSync(path.join(site, ".nojekyll"), "");
+
+for (const file of walk(site).filter(name => name.endsWith(".html"))) {
+	const unresolved = fs.readFileSync(file, "utf8").match(/\{\{(?:OWNER|REPO|[a-z][a-zA-Z0-9_]*)\}\}/);
+	if (unresolved) throw new Error(`Unresolved placeholder ${unresolved[0]} in ${path.relative(site, file)}`);
+}
 
 // 6. the service worker: the site's own files, kept for offline use (cache first; a new version replaces them all)
 {
