@@ -31,6 +31,7 @@ export interface ModalRawModel {
 	gpu?: string;
 	gpu_options?: string[];
 	estimate_seconds?: number;
+	benchmark_revision?: string;
 	weights?: string[];
 	params?: string[];
 	defaults?: Record<string, unknown>;
@@ -43,6 +44,9 @@ export interface ModalRawModel {
 
 interface ModalCatalog {
 	gpus: Record<string, { usd_per_sec?: number; vram_gb?: number; label?: string }>;
+	planner?: {
+		benchmarks?: Record<string, Record<string, { ok: boolean; revision: string; setup_seconds: number; load_seconds: number; generation_seconds: number }>>;
+	};
 	param_defs: Record<string, ModalParamDef>;
 	models: ModalRawModel[];
 }
@@ -56,6 +60,19 @@ export const modalRawModel = (id: string | undefined) => modalRawModels().find((
 export function modalEstimateUsd(model: ModalRawModel): number {
 	const rate = Number(modalCatalog.gpus[model.gpu ?? ""]?.usd_per_sec ?? 0);
 	return Math.max(0, rate * Number(model.estimate_seconds ?? 0));
+}
+
+/** GPU cost estimate with the checkpoint on the Volume and a cold worker. Mirrors the Qwen planner in studio/registry.py. */
+export function modalSpeechEstimateUsd(chars: number): number {
+	const model = modalRawModel("qwen3-tts");
+	const gpu = model?.gpu ?? "";
+	const rate = modalCatalog.gpus[gpu]?.usd_per_sec ?? 0;
+	const workload = Math.max(1, chars / 80);
+	const measured = modalCatalog.planner?.benchmarks?.["qwen3-tts"]?.[gpu];
+	if (measured?.ok && measured.revision === model?.benchmark_revision) {
+		return rate * (12 + measured.setup_seconds + measured.load_seconds + 1.25 * measured.generation_seconds * workload);
+	}
+	return rate * (12 + (model?.estimate_seconds ?? 0) * workload);
 }
 
 export function modalBaseId(endpoint: string): string {
@@ -84,8 +101,8 @@ export function modalToFal(model: ModalRawModel, id = `${MODAL_PREFIX}${model.id
 		title: model.title,
 		maker: model.maker ?? "Open source",
 		note: model.description ?? "",
-		unit: task === "image" ? "image" : task === "tts" ? "1k-chars" : task === "lipsync" ? "clip" : "second",
-		usd: task === "video" ? estimate / Math.max(1, Number(model.defaults?.duration ?? model.defaults?.duration_max ?? 5)) : task === "lipsync" ? estimate : estimate,
+		unit: task === "image" ? "image" : model.id === "qwen3-tts" ? "speech" : task === "tts" ? "1k-chars" : task === "lipsync" ? "clip" : "second",
+		usd: model.id === "qwen3-tts" ? modalSpeechEstimateUsd(80) : task === "video" ? estimate / Math.max(1, Number(model.defaults?.duration ?? model.defaults?.duration_max ?? 5)) : estimate,
 	};
 	if (task === "lipsync") {
 		base.included = 5;

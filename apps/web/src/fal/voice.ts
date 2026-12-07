@@ -142,7 +142,13 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 	return { seconds: (await probe(s.out, o.signal)).duration, cost };
 }
 
-/** Pre-run estimate only. The completed job charges its actual `r.usd` whenever Modal reports it. */
+/** A local pre-flight can use this without uploading text or samples to a provider. */
+export function voiceQuote(chars: number, model?: string): { usd: number; estimated: boolean } {
+	const speech = speechModel(model);
+	return { usd: speechUsd(speech, chars), estimated: speech.unit === "speech" };
+}
+
+/** Sample-based clones use the same speech quote without a separate training charge. */
 export function voicePrice(chars: number, _clone?: boolean, model?: string): number {
-	return speechUsd(speechModel(model), chars);
+	return voiceQuote(chars, model).usd;
 }

@@ -1,6 +1,6 @@
 // Qwen3 TTS on Modal: nine preset voices and sample-based «My voices». Legacy platform ids remain in saved records only.
 // Shared by page and server: no Node imports.
-import { MODAL_CLONE, MODAL_TTS, modalTableModels } from "../modal/models";
+import { MODAL_CLONE, MODAL_TTS, modalSpeechEstimateUsd, modalTableModels } from "../modal/models";
 import type { FalModel } from "../fal/models";
 import { PAID_QWEN_CLONE, PAID_QWEN_TTS } from "./paid-speech";
 
@@ -108,8 +108,9 @@ export const readyVoicesOf = (modelId: string | undefined): PlatformVoice[] => p
 export const firstVoiceOf = (modelId: string | undefined): string => (platformOf(modelId) ?? VOICE_PLATFORMS[0]).voices[0].id;
 export const clonePriceOf = (modelId: string | undefined): number | null => platformOf(modelId)?.clone?.usd ?? null;
 
-/** Character-based estimate only; a completed Modal run's real `usd` replaces it in the ledger. */
+/** Estimate only. A completed Modal run's real `usd` replaces it in the ledger. */
 export function speechUsd(model: Pick<FalModel, "id" | "usd">, chars: number, unitUsd = model.usd): number {
+	if (model.id === MODAL_TTS || model.id === OWN_TTS) return modalSpeechEstimateUsd(chars);
 	const byChars = (unitUsd * Math.max(1, chars)) / 1000;
 	return Math.max(platformOf(model.id)?.minUsd ?? 0, byChars);
 }

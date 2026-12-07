@@ -48,6 +48,7 @@ export const isProRes = (codec: ExportCodec) => codec.startsWith("prores");
  * 10-bit ramp of 600 levels leaves as 328). A 10-bit, ProRes or HDR export is a 10-bit FILE whose picture has 8-bit
  * steps — the Export window and the manifest say so wherever such a file is chosen (render, 11.11). A real 10-bit
  * path needs frames uploaded as ≥ 10-bit textures, a float chain in the compositor and raw 10-bit frames carried to
+ * the encoder (WebCodecs here takes no 10-bit HEVC or ProRes encode at all): docs/night/ideal-render.md, part C.
  */
 export const PICTURE_BITS = 8;
 /** Bits per channel of the picture inside a file of `target`: never more than the frames carry. */
@@ -184,7 +185,9 @@ export interface TranscodeExtras {
 /** ffmpeg arguments that turn the H.264 master into the target file. */
 export function transcodeArgs(target: ExportTarget, input: string, output: string, extras: TranscodeExtras = {}): string[] {
 	const t = normalizeTarget(target);
-	const args = ["-hide_banner", "-nostdin", "-y", "-i", input, ...(extras.audio ? ["-i", extras.audio] : [])];
+	// A damaged AVC master can decode with concealed or missing frames and still produce a successful MOV.
+	const strictDecode = isProRes(t.codec) || t.codec === "rle";
+	const args = ["-hide_banner", "-nostdin", "-y", ...(strictDecode ? ["-xerror"] : []), "-i", input, ...(extras.audio ? ["-i", extras.audio] : [])];
 	// Back to real time after interpolation, then exactly the target size (the upscaler gives 2× / 4×).
 	const pre = [
 		extras.slow && extras.slow > 1 ? `setpts=PTS/${extras.slow}` : "",

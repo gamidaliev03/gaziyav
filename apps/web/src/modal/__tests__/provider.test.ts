@@ -398,6 +398,7 @@ test("managed results ACK only a complete durable copy and stay readable after M
 	const receipt = new Promise<unknown>((resolve) => { recordReceipt = resolve; });
 	const receiptResponse = new Promise<void>((resolve) => { releaseReceipt = resolve; });
 	const downloads: string[] = [];
+	let resultRetries = 0;
 	setFetch(async (input, init) => {
 		const pathname = new URL(String(input)).pathname;
 		if (pathname === "/api/jobs") return Response.json({ id: "staged", status: "queued" });
@@ -410,6 +411,10 @@ test("managed results ACK only a complete durable copy and stay readable after M
 			return Response.json({ received_at: 1, expires_at: 2 });
 		}
 		downloads.push(pathname);
+		if (pathname.endsWith("/first.png") && ++resultRetries <= 2) {
+			if (resultRetries === 1) throw new TypeError("fetch failed");
+			return Response.json({ detail: "Temporarily unavailable" }, { status: 503 });
+		}
 		if (pathname.endsWith("/second.png")) {
 			requestSecond();
 			await secondReady;
@@ -434,7 +439,7 @@ test("managed results ACK only a complete durable copy and stay readable after M
 		const second = path.join(directory, "second-local.png");
 		await provider.fetchModalResult(answer.images?.[1]?.url, second);
 		expect(fs.readFileSync(second, "utf8")).toBe("second");
-		expect(downloads).toEqual(["/api/files/out/staged/first.png", "/api/files/out/staged/second.png"]);
+		expect(downloads).toEqual(["/api/files/out/staged/first.png", "/api/files/out/staged/first.png", "/api/files/out/staged/first.png", "/api/files/out/staged/second.png"]);
 
 		releaseReceipt();
 		setFetch(async () => Response.json({ detail: "expired" }, { status: 410 }));

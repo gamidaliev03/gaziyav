@@ -1,6 +1,7 @@
 // Settings → Services as one system (WISHES 101): the jobs that have a default (one picker each, app-wide in Settings and
 // per project in Project settings) and the shapes the server answers with. Shared by the page and the server: no Node here.
 import { platformOf } from "@/wavespeed/voice-platforms";
+import type { PriceUnit } from "@/fal/models";
 
 /** A job with a default. The model jobs are FalTask ids (settings.json falModels); the search jobs are registry abilities (services.json). */
 export type JobId = "tts" | "clone" | "lipsync" | "image" | "video" | "llm" | "image-search" | "video-search" | "web-search";
@@ -34,7 +35,7 @@ export const isServiceJob = (v: unknown): v is ServiceJob => (SERVICE_JOBS as re
 /** How an option is priced: the unit of priceLine() in fal/models.ts, or «run» (one generated result). */
 export interface JobPrice {
 	usd: number;
-	unit: "clip" | "second" | "5s" | "1k-chars" | "image" | "voice" | "minute" | "tokens" | "run";
+	unit: PriceUnit | "run";
 	included?: number;
 	extra?: number;
 	/** A list price that depends on the request: shown as «from». */

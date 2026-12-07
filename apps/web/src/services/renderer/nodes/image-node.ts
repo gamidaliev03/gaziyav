@@ -17,6 +17,13 @@ export interface CachedImageSource {
 
 const imageSourceCache = new Map<string, Promise<CachedImageSource>>();
 
+/** An object URL used for one exported still does not belong in the shared preview cache. */
+export function releaseImageSource(url: string): void {
+	for (const key of imageSourceCache.keys()) {
+		if (key.startsWith(`${url}::`)) imageSourceCache.delete(key);
+	}
+}
+
 export function loadImageSource({
 	url,
 	maxSourceSize,

@@ -207,8 +207,8 @@ describe("the node engine", () => {
 		// the job was saved while it ran and cleared at the end
 		expect(b.jobs.some(([n, j]) => n === b.ids.lip && j?.id === "job-lip")).toBe(true);
 		expect(b.board.nodes.every((n) => !n.job)).toBe(true);
-		// the estimate's budget goes with the steps: what was agreed, minus what was spent before
-		expect(s.calls[0].ctl.budgetUsd).toBe(0.21);
+		// The exact voice quote is reserved first. The estimated lipsync gets the remaining consent.
+		expect(s.calls[0].ctl.budgetUsd).toBe(0.01);
 		expect(s.calls[1].ctl.budgetUsd).toBe(0.2);
 	});
 
@@ -296,6 +296,54 @@ describe("the node engine", () => {
 		expect(s.calls.filter((c) => c.kind === "lipsync").length).toBe(1);
 		expect(ra.done).toContain(b.ids.lip);
 		expect(rb.done).toContain(b.ids.lip);
+	});
+
+	test("a second quote returning after the first result keeps that result", async () => {
+		const b = lipsyncBoard();
+		let quotes = 0;
+		let runs = 0;
+		let finishQuote = () => {};
+		const voice: NodeRunner = {
+			price: async () => {
+				if (++quotes === 2) await new Promise<void>((resolve) => { finishQuote = resolve; });
+				return { usd: 0.01, steps: 1 };
+			},
+			run: async () => { runs++; return out("audio", { costUsd: 0.01 }); },
+		};
+		const e = createEngine({ voice }, b.hooks);
+		const plan = e.plan(b.board, b.ids.voice);
+		const first = e.run(plan);
+		const second = e.run(plan);
+		await first;
+		finishQuote();
+		expect(await second).toMatchObject({ done: [b.ids.voice], usd: 0 });
+		expect(runs).toBe(1);
+	});
+
+	test("retry follows an accepted job after the temporary connection error", async () => {
+		const b = lipsyncBoard();
+		let runs = 0;
+		let pickups = 0;
+		const voice: NodeRunner = {
+			price: () => ({ usd: 0.01, steps: 1 }),
+			run: async (_node, _inputs, ctl) => {
+				runs++;
+				ctl.onJob?.({ api: "voice", id: "accepted-voice", startedAt: 1, sig: ctl.sig });
+				throw new Error("Connection temporarily down");
+			},
+			reattach: async (_node, job) => {
+				pickups++;
+				expect(job.id).toBe("accepted-voice");
+				return out("audio", { mediaId: "recovered" });
+			},
+		};
+		const e = createEngine({ voice }, b.hooks);
+		const first = await e.run(e.plan(b.board, b.ids.voice));
+		expect(first.failed?.error).toBe("Connection temporarily down");
+		expect(b.board.nodes.find((node) => node.id === b.ids.voice)?.job?.id).toBe("accepted-voice");
+		expect(await e.run(e.plan(b.board, b.ids.voice))).toMatchObject({ done: [b.ids.voice], usd: 0 });
+		expect(b.board.nodes.find((node) => node.id === b.ids.voice)?.output?.mediaId).toBe("recovered");
+		expect({ runs, pickups }).toEqual({ runs: 1, pickups: 1 });
 	});
 
 	test("after a reload a saved job is followed again: its result lands on the node, the job is cleared", async () => {

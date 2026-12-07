@@ -79,6 +79,7 @@ interface ColorPickerContentProps {
 	value?: string;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
+	allowAlpha?: boolean;
 	side?: ComponentProps<typeof PopoverContent>["side"];
 	align?: ComponentProps<typeof PopoverContent>["align"];
 }
@@ -87,6 +88,7 @@ function ColorPickerContent({
 	value = "FFFFFF",
 	onChange,
 	onChangeEnd,
+	allowAlpha = true,
 	side = "left",
 	align = "center",
 }: ColorPickerContentProps) {
@@ -385,27 +387,29 @@ function ColorPickerContent({
 					/>
 				</button>
 
-				<button
-					ref={opacityRef}
-					className="relative h-4 w-full overflow-hidden rounded-lg appearance-none border-0 p-0"
-					type="button"
-					onMouseDown={handleOpacityMouseDown}
-				>
-					<div className="absolute inset-0 dark:invert" style={CHECKERBOARD_STYLE} />
-					<div
-						className="absolute inset-0 rounded-lg"
-						style={{
-							background: `linear-gradient(to right, transparent, #${rgbValue})`,
-						}}
-					/>
-					<ColorCircle
-						size="md"
-						position={{
-							left: `calc(0.5rem + (100% - 1rem) * ${alpha})`,
-							top: "50%",
-						}}
-					/>
-				</button>
+				{allowAlpha && (
+					<button
+						ref={opacityRef}
+						className="relative h-4 w-full overflow-hidden rounded-lg appearance-none border-0 p-0"
+						type="button"
+						onMouseDown={handleOpacityMouseDown}
+					>
+						<div className="absolute inset-0 dark:invert" style={CHECKERBOARD_STYLE} />
+						<div
+							className="absolute inset-0 rounded-lg"
+							style={{
+								background: `linear-gradient(to right, transparent, #${rgbValue})`,
+							}}
+						/>
+						<ColorCircle
+							size="md"
+							position={{
+								left: `calc(0.5rem + (100% - 1rem) * ${alpha})`,
+								top: "50%",
+							}}
+						/>
+					</button>
+				)}
 
 				<div className="flex items-center gap-2">
 					<Select
@@ -447,6 +451,7 @@ interface ColorPickerProps {
 	value?: string;
 	onChange?: (value: string) => void;
 	onChangeEnd?: (value: string) => void;
+	allowAlpha?: boolean;
 	className?: string;
 	contentSide?: ComponentProps<typeof PopoverContent>["side"];
 	contentAlign?: ComponentProps<typeof PopoverContent>["align"];
@@ -461,6 +466,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 			value = "FFFFFF",
 			onChange,
 			onChangeEnd,
+			allowAlpha,
 			contentSide,
 			contentAlign,
 			ariaLabel,
@@ -559,6 +565,7 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
 					value={value}
 					onChange={onChange}
 					onChangeEnd={onChangeEnd}
+					allowAlpha={allowAlpha}
 					side={contentSide}
 					align={contentAlign}
 				/>

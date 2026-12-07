@@ -298,6 +298,17 @@ def test_daily_cap_is_applied_without_redeploy(tmp_path, monkeypatch):
     assert client.get("/api/stats").json()["daily_cap_usd"] == 12.5
 
 
+def test_spend_summary_does_not_wait_for_job_reconciliation(tmp_path, monkeypatch):
+    client, store = make_client(tmp_path, monkeypatch, auth_key="secret")
+    monkeypatch.setattr(config, "DAILY_CAP_USD", 1.23)
+    def cannot_scan():
+        raise AssertionError("The settings summary must not scan active jobs")
+    monkeypatch.setattr(store, "budget_jobs", cannot_scan)
+    assert client.get("/api/spend-summary").status_code == 401
+    response = client.get("/api/spend-summary", headers={"X-Studio-Key": "secret"})
+    assert response.json() == {"spent_today_usd": 0, "daily_cap_usd": 1.23}
+
+
 @pytest.mark.parametrize("name", ["broken.png", "audio.wav", "folder.png"])
 def test_edit_rejects_non_images_before_spawning(tmp_path, monkeypatch, name):
     client, store = make_client(tmp_path, monkeypatch)

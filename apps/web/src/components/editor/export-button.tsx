@@ -73,6 +73,7 @@ import { exportSaveName, matchesDownload } from "./export/file-name";
 import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
+import { SendToTelegram } from "@/workspace/telegram/send";
 import { lookAtWrittenExport } from "./export/check-written";
 import {
 	type ExportPrefs,
@@ -1747,7 +1748,11 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		? planCompact({ seconds, canvas: canvasSize, resolution, fps: Math.min(fps, projectFps), features: filmFeatures, bytes: compactBytes, audio: shouldIncludeAudio })
 		: null;
 	// The frame rate picks the table's column (12 Mbit/s above 30 fps at 1080p), as the encoder's config does.
-	const bitrate = customBitrate ? Math.round((prefs.customMbps ?? 10) * 1_000_000) : videoBitrate({ width, height, fps, format: "mp4", quality });
+	// ProRes and Animation have no bit-rate control. Keep a prior H.264 choice for when the user switches back.
+	const profileSetsRate = isProRes(savedCodec) || savedCodec === "rle";
+	const bitrate = customBitrate && !profileSetsRate
+		? Math.round((prefs.customMbps ?? 10) * 1_000_000)
+		: videoBitrate({ width, height, fps, format: "mp4", quality: profileSetsRate ? "high" : quality });
 	const target = compactPlan
 		? normalizeTarget({ container: "mp4", codec: "hevc", width: compactPlan.width, height: compactPlan.height, fps: compactPlan.fps, bitrate: compactPlan.videoBps, color: "sdr", bitDepth: 10, hardware: false })
 		: normalizeTarget({
@@ -2075,7 +2080,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const handleStillFrame = async () => {
 		try {
-			const { blob, seconds: at } = await renderStillFrame(editor, size);
+			const { blob, seconds: at } = await renderStillFrame(editor, size, undefined, { includeMotionGraphics: true });
 			const stamp = `${Math.floor(at / 60)}-${String(Math.floor(at % 60)).padStart(2, "0")}`;
 			const filename = exportSaveName(`${exportFileBase(resolvedName)}_${stamp}.png`);
 			if (folder) {
@@ -2330,7 +2335,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									<ExportSelect label="Format" value={target.container} items={formatItems} onChange={(value) => chooseContainer(value as ExportContainer)} />
 								</ExportField>
 								{/* The few choices first (resolution, format); bit rate, codec, frame rate and colour open with the one
-								    */}
+								    «More options» below (the owner, 12.11: «максимальная простота … всё сложное — за «Ещё»»; one «Ещё», not two). */}
 								{(moreOpen || clipMode) && (
 								<>
 								<ExportField label="Bit rate" hint={fixedBitrate ? t("{codec} sets its own bit rate.", { codec: codecLabel }) : undefined}>
@@ -2736,6 +2741,7 @@ function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () =>
 					Export again
 				</Button>
 			</div>
+			{!failed && !waiting && job.reveal && <SendToTelegram file={job.messageTitle} />}
 		</div>
 	);
 }

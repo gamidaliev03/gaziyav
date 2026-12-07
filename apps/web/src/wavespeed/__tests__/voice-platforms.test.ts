@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { modelsFor } from "@/fal/models";
+import { modelsFor, price, priceLine } from "@/fal/models";
 import { languagesOf, voicesOf } from "@/fal/model-voices";
 import { MODAL_CLONE, MODAL_TTS, modalRawModel } from "@/modal/models";
 import { WS_MODELS, wsSpeechRequest } from "../catalog";
@@ -73,10 +73,15 @@ describe("the Modal speech request", () => {
 });
 
 describe("the speech estimate", () => {
-	test("it is proportional to the bundled Modal unit estimate and never replaces an actual run cost", () => {
-		const model = { ...WS_SPEECH_MODELS[0], usd: 0.02 };
-		expect(speechUsd(model, 1000)).toBeCloseTo(0.02, 8);
-		expect(speechUsd(model, 100)).toBeCloseTo(0.002, 8);
-		expect(speechUsd(model, 0)).toBeCloseTo(0.00002, 8);
+	test("a short Modal job has a fixed GPU load cost and longer speech adds inference time", () => {
+		const model = WS_SPEECH_MODELS[0];
+		const short = speechUsd(model, 86);
+		expect(short).toBeCloseTo(0.010925, 6);
+		expect(price(model, 86)).toBe(short);
+		expect(speechUsd({ ...model, id: OWN_TTS }, 86)).toBe(short);
+		expect(speechUsd(model, 20)).toBe(speechUsd(model, 80));
+		expect(speechUsd(model, 800)).toBeGreaterThan(short * 4);
+		expect(speechUsd(model, 800)).toBeLessThan(short * 10);
+		expect(priceLine(model)).toContain("per short line");
 	});
 });

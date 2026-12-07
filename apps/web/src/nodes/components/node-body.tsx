@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { unitPrice, useChoice } from "@/fal/client";
-import { type FalModel, usd } from "@/fal/models";
+import { type FalModel, priceLine, usd } from "@/fal/models";
 import { videoModelsFor } from "@/fal/video";
 import { AddVoiceDialog, removeSavedVoice, useAllSavedVoices } from "@/generate/components/my-voices";
 import { VoiceLanguage } from "@/generate/components/voice-language";
@@ -472,7 +472,7 @@ function NodeVoiceModelSelect({ node, models, value }: { node: BoardNode; models
 					{models.map((m) => (
 						<SelectItem key={m.id} value={m.id} className="text-xs" data-node-model-row={m.id}>
 							{m.title}
-							<span className="text-muted-foreground ml-1 tabular-nums">{usd(unitPrice(m))}/1k</span>
+							<span className="text-muted-foreground ml-1 tabular-nums">{priceLine(m, unitPrice(m), t)}</span>
 						</SelectItem>
 					))}
 				</SelectContent>

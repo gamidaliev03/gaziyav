@@ -10,6 +10,7 @@ import { EditorCore } from "@/core";
 import { usePanelStore } from "@/editor/panel-store";
 import { currentClip } from "@/studio/client/editor-bridge";
 import { draftKey, useStudioStore } from "@/studio/client/studio-store";
+import { selectedPhoto } from "./photo-avatar";
 
 /** The left panel's AI tab and its Lipsync place (components/editor/panels/assets/capcut-tabs.tsx AI_TOOLS). */
 export const LIPSYNC_PLACE = { tab: "avatar", section: "photo" } as const;
@@ -29,7 +30,7 @@ export function openLipsync(ref?: { trackId: string; elementId: string }): boole
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	if (!projectId) return false;
 	let target = ref;
-	if (!target) {
+	if (!target && !selectedPhoto(editor)) {
 		const clip = currentClip(editor);
 		if (clip) target = { trackId: clip.trackId, elementId: clip.elementId };
 	}

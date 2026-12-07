@@ -13,7 +13,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { clonePriceOf, platformOf } from "@/wavespeed/voice-platforms";
 import { keysOf, unitPrice, useChoice, useFal } from "../client";
-import { apiOf, byPrice, comparable, type FalModel, modelsFor, usd } from "../models";
+import { apiOf, byPrice, comparable, type FalModel, modelsFor, priceLine, usd } from "../models";
 import { KEY_NAMES, keyOfApi } from "@/settings/jobs";
 import { chooseHere } from "@/settings/project-defaults";
 import { ServiceSwitch } from "@/settings/service-switch";
@@ -63,7 +63,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 										</span>
 									)
 								)}
-								<span className="ml-auto shrink-0 tabular-nums">{usd(unitPrice(m))}/1k</span>
+								<span className="ml-auto shrink-0 tabular-nums">{priceLine(m, unitPrice(m), t)}</span>
 							</span>
 						</SelectItem>
 					);

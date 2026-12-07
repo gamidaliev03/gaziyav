@@ -118,7 +118,7 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 		for (;;) {
 			await new Promise((r) => setTimeout(r, 1500));
 			aborted(ctl.signal);
-			await store().poll();
+			await store().poll(id);
 			const job = store().jobs.find((j) => j.id === id);
 			if (!job) throw new Error("Lost track of the generation. Generate it again.");
 			if (job.state === "succeeded") return job;
@@ -180,12 +180,15 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			if (backend === "wavespeed") {
 				const exact = await quotePoint(input);
 				verifyRun(ctl);
-				if (allowed === undefined || exact.cost > allowed + 1e-9) {
+				if (allowed !== undefined && exact.cost > allowed + 1e-9) {
+					throw new Error("The updated price exceeds the remaining canvas budget. Check the price and run again.");
+				}
+				if (allowed === undefined) {
 					const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
 					if (!consent) throw new DOMException("Cancelled", "AbortError");
 					allowed = consent.usd ?? exact.cost;
 				}
-			} else allowed = undefined;
+			}
 			verifyRun(ctl);
 			ctl.onStage("Starting", 0);
 			// once: the same request pressed again joins the job that runs it (never paid twice); again: a new take on purpose
@@ -207,6 +210,14 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 				if (!v) return null;
 				known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
 				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs].slice(0, 40) }));
+			}
+			if (known.state === "queued" || known.state === "running") {
+				await usePoint.getState().poll(known.id);
+				known = usePoint.getState().jobs.find((item) => item.id === job.id) ?? known;
+			}
+			if (known.state === "failed" && known.canResume) {
+				if (!known.input) throw new Error("The previous Modal job is saved, but its project inputs are missing. Open the original generation card or check the Modal workspace.");
+				known = await usePoint.getState().retry(known.id, true);
 			}
 			if (known.state === "failed") return null;
 			const done = known.state === "succeeded" ? known : await followCloud(known.id, ctl);

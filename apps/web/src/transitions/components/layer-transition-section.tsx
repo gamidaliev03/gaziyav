@@ -21,6 +21,7 @@ import { getTransitionDefinition, LIBRARY_TRANSITIONS, TRANSITION_CATEGORY_ORDER
 import { layerTransitionMode, layerTransitionWindow, tracksBelowLayer } from "../layer";
 import { applyLayerTransition, type LayerRef, removeLayerTransition } from "../layer-commands";
 import { layerWithTransition, useSelectedLayerTransition } from "../layer-selection";
+import { TransitionColorField } from "./color-field";
 
 const byCategory = () => {
 	const groups = new Map<string, typeof LIBRARY_TRANSITIONS>();
@@ -88,6 +89,14 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 						))}
 					</div>
 				</div>
+			))}
+			{definition.numberParams?.filter((param) => param.type === "color").map((param) => (
+				<TransitionColorField
+					key={`${transition.id}:${param.key}`}
+					param={param}
+					value={transition.params[param.key]}
+					onCommit={(color) => applyLayerTransition({ layer, type: transition.type, params: { ...transition.params, [param.key]: color } })}
+				/>
 			))}
 			<div className="flex items-center gap-2">
 				<span className="text-muted-foreground w-16 text-[11px]">{t("Swap for")}</span>

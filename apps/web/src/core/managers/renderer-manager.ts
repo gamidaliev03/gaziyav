@@ -2,8 +2,7 @@ import type { EditorCore } from "@/core";
 import { type CompositionSnapshot, playbackTracks } from "@/montage/compositions";
 import type { RootNode } from "@/services/renderer/nodes/root-node";
 import type { ExportOptions, ExportResult } from "@/export";
-import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
-import { VideoCache } from "@/services/video-cache/service";
+import { renderStillFrame } from "@/export/still-frame";
 import { SceneExporter } from "@/services/renderer/scene-exporter";
 import { type BuildAudio, BuildExporter, BuildFallback } from "@/export/build/exporter";
 import { planBuild } from "@/export/build/plan";
@@ -101,41 +100,13 @@ export class RendererManager {
 				return { success: false, error: "Project is empty" };
 			}
 
-			const { canvasSize, fps } = activeProject.settings;
+			const { fps } = activeProject.settings;
 			const renderTime = Math.min(
 				this.editor.playback.getCurrentTime(),
 				this.editor.timeline.getLastFrameTime(),
 			);
 
-			// Own decoders: the preview's draw frames only as sharp as the panel shows them.
-			const renderer = new CanvasRenderer({
-				width: canvasSize.width,
-				height: canvasSize.height,
-				fps,
-				videoCache: new VideoCache(),
-			});
-
-			const tempCanvas = document.createElement("canvas");
-			tempCanvas.width = canvasSize.width;
-			tempCanvas.height = canvasSize.height;
-
-			try {
-				await renderer.renderToCanvas({
-					node: renderTree,
-					time: renderTime,
-					targetCanvas: tempCanvas,
-				});
-			} finally {
-				renderer.videoCache.clearAll();
-			}
-
-			const blob = await new Promise<Blob | null>((resolve) => {
-				tempCanvas.toBlob((result) => resolve(result), "image/png");
-			});
-
-			if (!blob) {
-				return { success: false, error: "Failed to create image" };
-			}
+			const { blob } = await renderStillFrame(this.editor, undefined, renderTime, { includeMotionGraphics: true });
 
 			const timecode = formatTimecode({ time: renderTime, rate: fps })!.replace(/:/g, "-");
 			const safeName =

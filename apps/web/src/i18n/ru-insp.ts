@@ -18,4 +18,7 @@ export const RU_INSP: Record<string, string> = {
 	"Turn on": "Включить",
 	"Apply to selected clips": "Применить к выделенным клипам",
 	"Apply to all clips on the track": "Применить ко всем клипам дорожки",
+	"Copy effect": "Копировать эффект",
+	"Effect pasted to the selected clips": "Эффект вставлен в выделенные клипы",
+	"No other clips on this track": "На этой дорожке больше нет клипов",
 };

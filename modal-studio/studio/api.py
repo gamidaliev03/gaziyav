@@ -388,6 +388,13 @@ def create_app(runtime: Runtime) -> FastAPI:
             pass
         return result
 
+    @app.get("/api/spend-summary", dependencies=[Depends(check_key)])
+    def spend_summary() -> Dict[str, Any]:
+        return {
+            "spent_today_usd": runtime.store.spent_today(),
+            "daily_cap_usd": config.DAILY_CAP_USD,
+        }
+
     # ----------------------------------------------------------- uploads
     @app.post("/api/upload", dependencies=[Depends(check_key)])
     async def upload(file: UploadFile = File(...)) -> Dict[str, Any]:

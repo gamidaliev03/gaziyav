@@ -248,13 +248,16 @@ def test_success_passes_the_container_start_to_cost(monkeypatch):
     assert captured["container_started_at"] == 5.0
 
 
-def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch):
+@pytest.mark.parametrize("modern", [False, True])
+def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch, modern):
     from pathlib import Path
 
+    preparations = []
     monkeypatch.setattr(modal_app.config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(modal_app.config, "OUT_DIR", tmp_path / "out")
-    monkeypatch.setattr(modal_app, "data_vol", SimpleNamespace(reload=lambda: None, commit=lambda: None))
-    monkeypatch.setattr(modal_app.downloads, "materialize", lambda *args, **kwargs: {})
+    monkeypatch.setattr(modal_app, "data_vol", SimpleNamespace(reload=lambda: preparations.append("reload"), commit=lambda: None))
+    monkeypatch.setattr(modal_app.downloads, "materialize", lambda *args, **kwargs: preparations.append("materialize"))
+    monkeypatch.setattr(modal_app.downloads, "missing_weights_gb", lambda *args: 0)
 
     class Store:
         def __init__(self):
@@ -274,6 +277,8 @@ def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch):
             self.job.update(fields)
 
     store = Store()
+    if modern:
+        store.job["prepare_weights"] = False
     monkeypatch.setattr(modal_app, "_store", lambda: store)
 
     def synthesize(**kwargs):
@@ -289,6 +294,8 @@ def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch):
     started_at = time.time() - 30
     modal_app._run_tts("voice-job", started_at=started_at)
     assert captured["container_started_at"] == started_at
+    assert "tts" in captured["result_metadata"]
+    assert preparations == ([] if modern else ["reload", "materialize"])
 
 
 def test_prefetch_fetches_every_tts_mode_weight(monkeypatch):

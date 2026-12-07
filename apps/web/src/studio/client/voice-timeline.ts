@@ -123,8 +123,9 @@ export function timelineVoiceFile(editor: EditorCore, from: number, to: number):
 }
 
 /** "Audio under the clip" as the voice of the selected clip (`from…to`: the clip on the timeline). */
-export async function setVoiceFromTimeline(editor: EditorCore, projectId: string, from: number, to: number): Promise<void> {
+export async function setVoiceFromTimeline(editor: EditorCore, projectId: string, from: number, to: number, signal?: AbortSignal): Promise<void> {
 	const { fileId, seconds } = await timelineVoiceFile(editor, from, to);
+	signal?.throwIfAborted();
 	useStudioStore.getState().patch(projectId, {
 		voice: "timeline",
 		voiceName: "Audio under the clip",
@@ -133,9 +134,10 @@ export async function setVoiceFromTimeline(editor: EditorCore, projectId: string
 }
 
 /** An audio file of the project's Media as the voice. */
-export async function setVoiceFromAsset(projectId: string, asset: MediaAsset): Promise<void> {
+export async function setVoiceFromAsset(projectId: string, asset: MediaAsset, signal?: AbortSignal): Promise<void> {
 	if (!asset.file) throw new Error("This audio file is not available any more. Import it again.");
 	const up = await uploadOnce(`media:${asset.id}`, asset.file);
+	signal?.throwIfAborted();
 	if (!up.hasAudio) throw new Error("This file has no sound");
 	useStudioStore.getState().patch(projectId, {
 		voice: "file",

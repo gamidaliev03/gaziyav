@@ -16,20 +16,45 @@ const MAGIC = Buffer.from("GZK1");
 
 const folderOf = (userData) => (typeof userData === "function" ? userData() : userData);
 
+/** Keep the existing file until the replacement is complete, even if writing runs out of space. */
+function stage(file, value, publish) {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const temporary = `${file}.${crypto.randomUUID()}.part`;
+	try {
+		const handle = fs.openSync(temporary, "wx", 0o600);
+		try {
+			fs.writeFileSync(handle, value);
+			fs.fsyncSync(handle);
+		} finally {
+			fs.closeSync(handle);
+		}
+		publish(temporary, file);
+	} finally {
+		fs.rmSync(temporary, { force: true });
+	}
+}
+
 /** The 32-byte secret, made on first use and kept beside the keys. */
 function secret(userData, test) {
 	const folder = folderOf(userData);
 	const file = path.join(folder, test ? ".seal.test.key" : ".seal-key");
-	try {
+	const read = () => {
 		const raw = fs.readFileSync(file);
-		if (raw.length === 32) return raw;
-	} catch {}
+		if (raw.length !== 32) throw new Error("The local key store cannot be read.");
+		return raw;
+	};
+	try {
+		return read();
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
 	const made = crypto.randomBytes(32);
 	try {
-		fs.mkdirSync(folder, { recursive: true });
-		fs.writeFileSync(file, made, { mode: 0o600 });
-		fs.chmodSync(file, 0o600);
-	} catch {}
+		stage(file, made, fs.linkSync);
+	} catch (error) {
+		if (error.code !== "EEXIST") throw error;
+		return read();
+	}
 	return made;
 }
 
@@ -57,11 +82,7 @@ function make({ userData, test = false, safeStorage = null }) {
 	};
 
 	/** Writes a key (our format). Throws what fs throws; the caller turns it into a message. */
-	const write = (file, value) => {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		fs.writeFileSync(file, seal(value), { mode: 0o600 });
-		fs.chmodSync(file, 0o600);
-	};
+	const write = (file, value) => stage(file, seal(value), fs.renameSync);
 
 	/**
 	 * Reads a key. A file written by an older build (the Keychain, `safeStorage`) is opened once and re-written in our

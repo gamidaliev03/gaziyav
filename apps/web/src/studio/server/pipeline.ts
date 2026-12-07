@@ -20,7 +20,7 @@ import { lipOptions, lipOptionsKey } from "@/fal/wire";
 import { lipSettings, piecesVariant, preflightExtras, runPieces } from "./lip-run";
 import { PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { ladder } from "./lip-ladder";
-import { voicePrice } from "@/fal/voice";
+import { voiceQuote } from "@/fal/voice";
 
 /** A piece of an uploaded file: the clip as it sits on the timeline. `length` null = to the end. */
 export interface Segment {
@@ -144,8 +144,9 @@ export interface Preflight {
 	sent?: Awaited<ReturnType<typeof preflightExtras>>["sent"];
 	/** The plan's price in dollars (null: not known, e.g. kie.ai) — the number the button shows. */
 	usd?: number;
-	/** The voice still to be made (typed words): its price from the same table the voice job bills by (fal/voice.ts). */
+	/** Price of the speech still to make. Modal reports actual GPU cost after the job. */
 	voiceUsd?: number;
+	voiceEstimated?: boolean;
 	/** The button's one total: the voice still to make + the lipsync (none when it comes back from the cache). */
 	total?: number;
 	/** The voice is not made yet: the lipsync is priced on its estimated length, spoken all along (the run plans the real one). */
@@ -192,9 +193,12 @@ export async function preflight({
 	const fal = lipsyncModel(modelId);
 	const model = getModel(fal.id);
 	const out: Preflight = { checks: [], seconds: 0, typical: model.typical };
-	const chars = Math.max(0, Math.round(Number(voice?.chars) || 0));
-	const voiceUsd = voice && chars > 0 ? voicePrice(chars, voice.clone === true, typeof voice.model === "string" ? voice.model : undefined) : 0;
+	const count = Number(voice?.chars);
+	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
+	const speechQuote = voice && chars > 0 ? voiceQuote(chars, typeof voice.model === "string" ? voice.model : undefined) : undefined;
+	const voiceUsd = speechQuote?.usd ?? 0;
 	if (voice) out.voiceUsd = voiceUsd;
+	if (speechQuote?.estimated) out.voiceEstimated = true;
 	if (voiceOnly === true) {
 		out.total = voiceUsd;
 		return out;

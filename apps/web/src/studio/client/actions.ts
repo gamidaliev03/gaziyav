@@ -668,7 +668,7 @@ export const sampleKey = (key: string) => `${key}#sample`;
  * piece, sound and model, `mode: "sample"`) and the answer plays in the panel — nothing is placed, no undo step. A job
  * like any other: progress, stop, an error in one line, picked up again after a quit (resumePaid).
  */
-export async function lipsyncSample(editor: EditorCore, projectId: string, clipId?: string | null, resume?: { jobId: string; startedAt: number; meta: Record<string, unknown> }, opts: { sampleModel?: string } = {}): Promise<Run | undefined> {
+export async function lipsyncSample(editor: EditorCore, projectId: string, clipId?: string | null, resume?: { jobId: string; startedAt: number; meta: Record<string, unknown> }, opts: { sampleModel?: string; maxUsd?: number } = {}): Promise<Run | undefined> {
 	const plan = lipsyncPlan(editor, projectId, clipId);
 	const { draft, clip: shown, sent, fit } = plan;
 	const key = (resume?.meta.owner as string | undefined) ?? keyFor(editor, projectId, shown?.elementId ?? clipId);
@@ -691,7 +691,7 @@ export async function lipsyncSample(editor: EditorCore, projectId: string, clipI
 				const audioFileId = await voiceFileFor(editor, key, ctl, piece);
 				before = { beforeAssetId: clip.asset.id, beforeStart: video.start };
 				ctl.local("Starting the lipsync");
-				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", ...(opts.sampleModel ? { sampleModel: opts.sampleModel } : {}) }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
+				r = await ctl.job<R>(() => studioApi.startLipsync({ video, audioFileId, model: model.id, fit: serverFit(fit), mode: "sample", sampleModel: opts.sampleModel, maxUsd: opts.maxUsd }), { sample: true, sampleModel: opts.sampleModel, owner: key, clipId: shown?.elementId, ownerDraft: { ...draft, placed: undefined }, ...before });
 			}
 			store().updateRun("lipsync", { done: "Sample ready", local: undefined, sample: { fileId: r.fileId, from: r.sample?.from ?? 0, to: r.sample?.to ?? r.duration, model: r.sample?.model ?? model.id, cost: r.cost, ...before } }, skey);
 		},

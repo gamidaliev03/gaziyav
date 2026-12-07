@@ -5,7 +5,7 @@
 // onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder. The clip's grading lives in Color,
 // so a colour effect without a look is not listed, and the chroma key is a tool (effects/clip-effect-list.ts). «+» and
 // «paste» sit on the list's heading (EffectsHeaderButtons). An effect layer shows the same settings under its own name.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState, useSyncExternalStore } from "react";
 import { useT } from "@/i18n";
 import { buildEffectParamPath } from "@/animation/effect-param-channel";
 import { resolveAnimationPathValueAtTime } from "@/animation";
@@ -16,12 +16,13 @@ import { removeAnimationPaths } from "@/components/editor/panels/properties/hook
 import { EditorCore } from "@/core";
 import type { ParamDefinition } from "@/params";
 import { toast } from "sonner";
-import { applyEffect, type ClipScope } from "@/actions/apply-to-all";
+import { applyEffect } from "@/actions/apply-to-all";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { ParamValues } from "@/params";
 import type { Effect } from "@/effects/types";
-import type { EffectElement, VisualElement } from "@/timeline";
+import type { EffectElement, ElementRef, VisualElement } from "@/timeline";
 import { effectsRegistry } from "@/effects";
 import { useEditor } from "@/editor/use-editor";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
@@ -130,19 +131,38 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 	);
 }
 
+/** A single clip has a paste icon in Effects. The multiselection inspector shows an explicit paste button. */
+export function PasteEffectButton({ target }: { target?: ElementRef }) {
+	const editor = useEditor();
+	const t = useT();
+	const hasCopiedEffect = useSyncExternalStore(
+		(listener) => editor.clipboard.subscribe(listener),
+		() => editor.clipboard.getEntry()?.type === "effect",
+		() => false,
+	);
+	if (!hasCopiedEffect) return null;
+
+	const label = t("Paste effect");
+	const pasteEffect = () => {
+		if (target) editor.selection.setSelectedElements({ elements: [target] });
+		const pasted = editor.clipboard.paste();
+		if (!target && pasted) toast.success(t("Effect pasted to the selected clips"));
+	};
+	return target ? (
+		<ItemButton icon={ClipboardPaste} label={label} data-paste-effect="" onClick={pasteEffect} />
+	) : (
+		<Button variant="secondary" size="sm" data-paste-effect="" onClick={pasteEffect}>
+			<HugeiconsIcon icon={ClipboardPaste} />
+			{label}
+		</Button>
+	);
+}
+
 /** «Paste effect» (when one is copied) and «+» (the Effects panel) on the list's heading. */
 export function EffectsHeaderButtons({ element, trackId }: { element: { id: string }; trackId: string }) {
-	const editor = useEditor();
-	// ⧉ on an effect copies it with its keys; «Paste» (or ⌘V with clips selected) adds it to them.
-	const [hasCopiedEffect, setHasCopiedEffect] = useState(() => editor.clipboard.getEntry()?.type === "effect");
-	useEffect(() => editor.clipboard.subscribe(() => setHasCopiedEffect(editor.clipboard.getEntry()?.type === "effect")), [editor]);
-	const pasteEffect = () => {
-		editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
-		editor.clipboard.paste();
-	};
 	return (
 		<div className="flex items-center">
-			{hasCopiedEffect && <ItemButton icon={ClipboardPaste} label="Paste effect" title="Paste effect" data-paste-effect="" onClick={pasteEffect} />}
+			<PasteEffectButton target={{ trackId, elementId: element.id }} />
 			<ItemButton icon={Add01Icon} label="Add effect" title="Add effect" data-add-effect="" onClick={() => useAssetsPanelStore.getState().setActiveTab("effects")} />
 		</div>
 	);
@@ -241,9 +261,13 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 				const { effect, category, definition } = row;
 				const name = definition?.name ?? effect.type;
 				const isDropTarget = dropId === effect.id && dragIndex >= 0 && dragIndex !== index;
-				const apply = (scope: ClipScope) => {
-					const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, scope);
-					if (changed > 0) toast.success(`${name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
+				const applyToTrack = () => {
+					const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, "track");
+					if (changed > 0) {
+						toast.success(`${name} added to ${changed} ${changed === 1 ? "clip" : "clips"}`);
+					} else {
+						toast.info(t("No other clips on this track"));
+					}
 				};
 				return (
 					<Fragment key={effect.id}>
@@ -294,11 +318,8 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 											<ItemButton icon={MoreHorizontalIcon} label={`Apply ${name} to other clips`} title="More" data-effect-apply-menu="" />
 										</DropdownMenuTrigger>
 										<DropdownMenuContent align="end">
-											<DropdownMenuItem data-effect-apply="selected" onSelect={() => apply("selected" satisfies ClipScope)}>
-												Apply to selected clips
-											</DropdownMenuItem>
-											<DropdownMenuItem data-effect-apply="track" onSelect={() => apply("track" satisfies ClipScope)}>
-												Apply to all clips on the track
+											<DropdownMenuItem data-effect-apply="track" onSelect={applyToTrack}>
+												{t("Apply to all clips on the track")}
 											</DropdownMenuItem>
 											<DropdownMenuItem
 												data-copy-effect={effect.type}
@@ -306,7 +327,7 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 													if (editor.clipboard.copyEffect({ element, effectId: effect.id })) toast.success(`${name} copied: select clips and press ⌘V`);
 												}}
 											>
-												Copy
+												{t("Copy effect")}
 											</DropdownMenuItem>
 										</DropdownMenuContent>
 									</DropdownMenu>

@@ -6,7 +6,7 @@
 import { create } from "zustand";
 import { EditorCore } from "@/core";
 import { processMediaAssets } from "@/media/processing";
-import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
+import type { OverlayTrack, SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { addFollowPaths } from "@/motion/follow";
@@ -94,7 +94,7 @@ export function proxiedItemKeys(groups: LayerGroup[]): Set<string> {
 export function withProxies(tracks: SceneTracks, groups: LayerGroup[]): SceneTracks {
 	const ready = useLayerProxies.getState().ready;
 	const assets = EditorCore.getInstance().media.getAssets();
-	let overlay = [...tracks.overlay];
+	let result = tracks;
 	for (const g of groups) {
 		const r = ready[g.key];
 		const asset = r && assets.find((a) => a.id === r.assetId);
@@ -110,14 +110,18 @@ export function withProxies(tracks: SceneTracks, groups: LayerGroup[]): SceneTra
 			id: `ai-proxy~${g.key}`,
 			isSourceAudioEnabled: false,
 		} as TimelineElement;
-		// Right above the AI layer's track (on the main track: just above it, i.e. the bottom of the overlays; on no
-		// known track: on top of everything, where the live overlay drew it).
-		const index = g.zTrack === TOP_TRACK ? 0 : overlay.findIndex((t) => t.id === g.zTrack);
-		const at = index === -1 ? overlay.length : index;
-		const track = { id: `ai-proxy-track~${g.key}`, name: "AI layer", type: "video", elements: [element], hidden: false, muted: true } as unknown as (typeof overlay)[number];
-		overlay = [...overlay.slice(0, at), track, ...overlay.slice(at)];
+		const track = { id: `ai-proxy-track~${g.key}`, name: "AI layer", type: "video", elements: [element], hidden: false, muted: true } as OverlayTrack;
+		result = withLayerTrack(result, g.zTrack, track);
 	}
-	return overlay === tracks.overlay ? tracks : { ...tracks, overlay };
+	return result;
+}
+
+/** Puts a raster layer in the same slot as the editable layer it represents. */
+export function withLayerTrack(tracks: SceneTracks, zTrack: string, track: OverlayTrack): SceneTracks {
+	const { overlay } = tracks;
+	const index = zTrack === TOP_TRACK ? 0 : overlay.findIndex((candidate) => candidate.id === zTrack);
+	const at = index < 0 ? overlay.length : index;
+	return { ...tracks, overlay: [...overlay.slice(0, at), track, ...overlay.slice(at)] };
 }
 
 const headers = { "X-Studio": "1" };

@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.89")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.90")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -268,6 +268,7 @@ def _succeed(
     container_started_at: Optional[float] = None,
     *,
     inference_finished: bool = False,
+    result_metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
     if outputs:
         write_marker(store.get(job_id) or {}, time.time())
@@ -281,6 +282,7 @@ def _succeed(
     _finish(
         store, job_id, started, gpu, container_started_at=container_started_at,
         status="done", stage="Готово", progress=1.0, outputs=outputs, error=None,
+        **({"meta": result_metadata} if result_metadata is not None else {}),
     )
 
 
@@ -675,25 +677,28 @@ def _run_tts(job_id: str, started_at: Optional[float] = None) -> None:
     model = registry.get_model(job["model_id"]) or {}
     started = time.time()
     container_started_at = started_at
-    gpu = _job_gpu(store, job_id, model)
+    gpu = str(job.get("gpu") or registry.resolve_gpu(model))
     _register_current_call(store, job_id, tbdub_gpu=bool(job.get("task") == "tbdub" or job.get("prepare_weights")))
     _update(store, job_id, status="running", started_at=started, gpu_started_at=started_at if started_at is not None else started, stage="Загружаю модель", progress=0.05)
     try:
         _check_limits(store, job_id, started, gpu)
-        try:
-            data_vol.reload()
-        except Exception:  # noqa: BLE001
-            pass
         params = job["params"]
-        _weights_required(model, params, job)
-        downloads.materialize(
-            model,
-            lambda stage, fraction: _stage(
-                store, job_id, started, gpu, stage, round(0.05 + fraction * 0.2, 3)
-            ),
-            params=params,
-        )
         ref = (job["inputs"].get("audio") or [None])[0]
+        modern = "prepare_weights" in job
+        if not modern or ref or downloads.missing_weights_gb(model, params):
+            try:
+                data_vol.reload()
+            except Exception:  # noqa: BLE001
+                pass
+            _weights_required(model, params, job)
+        if not modern:
+            downloads.materialize(
+                model,
+                lambda stage, fraction: _stage(
+                    store, job_id, started, gpu, stage, round(0.05 + fraction * 0.2, 3)
+                ),
+                params=params,
+            )
         ref_path = str(resolve_rel(ref["rel"])) if ref else None
         out_path = config.OUT_DIR / job_id / "speech.wav"
         tts_result = tts_synthesize(
@@ -709,12 +714,12 @@ def _run_tts(job_id: str, started_at: Optional[float] = None) -> None:
         )
         check_job_state(store.get(job_id) or {})
         meta = {**(job.get("meta") or {}), "tts": tts_result}
-        _update(store, job_id, meta=meta)
         if meta.get("voice_preset_sample"):
             voice_presets.cache_sample(str(meta.get("voice_preset_id") or ""), out_path)
         descriptor = asset_descriptor(f"out/{job_id}/speech.wav", out_path)
         _succeed(
             store, job_id, started, gpu, [descriptor], container_started_at=container_started_at, inference_finished=True,
+            result_metadata=meta,
         )
     except Exception as exc:  # noqa: BLE001
         _fail(store, job_id, started, gpu, exc, container_started_at=container_started_at)

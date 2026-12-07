@@ -275,6 +275,7 @@ export interface JobView {
 	progress: number;
 	cost: number;
 	error: string | null;
+	canResume?: boolean;
 	files: { path: string; name: string; kind: Kind }[];
 	note?: string | null;
 	/** The provider's current queue, model-loading or generation stage. */
@@ -366,7 +367,7 @@ type SavedFile = { filename: string; name: string; kind: Kind };
 type JobMeta = {
 	kind: Kind; model: string; api: AiApi; task: "image" | "video"; cost: number; spent: boolean;
 	note?: string | null; job?: string; at?: number; state?: "pending" | "succeeded" | "failed";
-	files?: SavedFile[]; error?: string; take?: string; rejected?: boolean;
+	files?: SavedFile[]; error?: string; take?: string; rejected?: boolean; canResume?: boolean;
 };
 const metaFile = (jobId: string) => path.join(resultsDir(), `${jobId}.json`);
 const scopedJob = /^gen-v2-[a-f0-9]{32}$/;
@@ -502,6 +503,7 @@ export interface GenerateOptions {
 	once?: boolean;
 	again?: boolean;
 	retry?: boolean;
+	resumeOnly?: boolean;
 	scope?: string;
 	take?: string;
 }
@@ -549,6 +551,9 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	const live = jobs.get(id)?.view;
 	const view = live ?? (prior ? job(id) : undefined);
 	const reusable = view?.state === "succeeded" && view.files.length > 0 && view.files.every((file) => fs.existsSync(file.path));
+	if (o.resumeOnly && (backend !== "modal" || !prior?.job || o.again)) {
+		throw new StudioError("The previous Modal job could not be matched. Nothing new was submitted.");
+	}
 	if (view && (view.state === "running" || (live && view.state === "queued") || reusable)) {
 		return { jobId: id, backend, cost: view.cost, take, same: { state: reusable ? "succeeded" : "running", at: prior?.at ?? Date.now() } };
 	}
@@ -670,8 +675,9 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			view.stage = undefined;
 			view.error = error instanceof CancelledError ? "Cancelled" : (error as Error).message;
 			const status = (error as { status?: number }).status;
+			view.canResume = backend === "modal" && !!record.job && (error instanceof StudioError && error.transient);
 			const rejected = !record.job && typeof status === "number" && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(status);
-			try { writeMeta(id, { ...record, state: "failed", error: view.error, rejected }); } catch { /* The original pending record still stops a second dispatch. */ }
+			try { writeMeta(id, { ...record, state: "failed", error: view.error, rejected, canResume: view.canResume }); } catch { /* The original pending record still stops a second dispatch. */ }
 			// A picture the filter refused on this model: not sent to it again for 3 hours (C13).
 			const field = (error as { refused?: unknown }).refused;
 			if (typeof field === "string" && /image|frame|photo|picture/i.test(field)) for (const pic of pictureIds(g)) refused_.set(`${g.model}|${pic}`, Date.now());
@@ -704,7 +710,8 @@ export function job(jobId: string): JobView {
 					writeMeta(jobId, { ...meta, spent: true });
 				} catch { /* A later read can reconcile the receipt for this same provider ID. */ }
 			}
-			return { id: jobId, backend: meta.api === "wavespeed" ? "wavespeed" : "modal", kind: meta.kind, model: meta.model, state: done ? "succeeded" : "failed", progress: done ? 100 : 0, cost: meta.cost, files: done ? files : [], error: done ? null : meta.error ?? (meta.state === "succeeded" ? "The saved generation is missing. Retry fetches the same job." : "This generation was interrupted. Press Retry to check the same job."), note: meta.note };
+			const canResume = !done && meta.api === "modal" && !!meta.job && (meta.state !== "failed" || meta.canResume === true);
+			return { id: jobId, backend: meta.api === "wavespeed" ? "wavespeed" : "modal", kind: meta.kind, model: meta.model, state: done ? "succeeded" : "failed", progress: done ? 100 : 0, cost: meta.cost, files: done ? files : [], error: done ? null : meta.error ?? (meta.state === "succeeded" ? "The saved generation is missing. Retry fetches the same job." : "This generation was interrupted. Press Retry to check the same job."), note: meta.note, canResume };
 		}
 	}
 	// After a relaunch: the files on disk are the result, the note beside them says the model and the price (and the

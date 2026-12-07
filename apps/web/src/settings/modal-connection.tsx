@@ -3,6 +3,7 @@
 // Settings → Services → Modal: the ONE cloud connection for every generative model. The two tokens go through the same
 // encrypted Mac key channel as the other service keys. A replacement is verified locally before saving it.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -125,7 +126,7 @@ export function ModalConnection() {
 					action,
 					redeploy,
 					dailyLimit,
-				}, action === "connect" ? 46 * 60_000 : 65_000);
+				}, action === "connect" ? 46 * 60_000 : 95_000);
 				if (!alive.current) return;
 				setView(next);
 				setLimit(String(next.limit));
@@ -445,15 +446,21 @@ export function ModalConnection() {
 							</Button>
 						)}
 						{view?.configured && (
-							<Button
-								size="sm"
-								variant="ghost"
-								onClick={() => void disconnect()}
-								disabled={busy}
-								data-modal-disconnect
-							>
-								{t("Disconnect")}
-							</Button>
+							<AlertDialog>
+								<AlertDialogTrigger asChild>
+									<Button size="sm" variant="ghost" disabled={busy} data-modal-disconnect>{t("Disconnect")}</Button>
+								</AlertDialogTrigger>
+								<AlertDialogContent>
+									<AlertDialogHeader>
+										<AlertDialogTitle>{t("Disconnect Modal?")}</AlertDialogTitle>
+										<AlertDialogDescription>{t("This removes the saved Modal keys from this Mac. Your downloaded results stay in the project.")}</AlertDialogDescription>
+									</AlertDialogHeader>
+									<AlertDialogFooter>
+										<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+										<AlertDialogAction data-modal-disconnect-confirm onClick={() => void disconnect()}>{t("Disconnect")}</AlertDialogAction>
+									</AlertDialogFooter>
+								</AlertDialogContent>
+							</AlertDialog>
 						)}
 					</div>
 				</div>

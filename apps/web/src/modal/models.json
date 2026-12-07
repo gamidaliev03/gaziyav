@@ -58,7 +58,7 @@
     }
   },
   "planner": {
-    "source": "Unverified planning estimates only; not real-GPU benchmarks or guaranteed prices/times",
+    "source": "Planning estimates. The Qwen3 TTS timings match the backend's measured BF16 L4 reference.",
     "gpu_profiles": {
       "L4": {
         "startup_seconds": 25,
@@ -113,6 +113,17 @@
         "download_gbps": 0.25,
         "load_gbps": 2.8,
         "generation_speed": 1.8
+      }
+    },
+    "benchmarks": {
+      "qwen3-tts": {
+        "L4": {
+          "ok": true,
+          "revision": "qwen3-tts-bf16-sdpa-v2",
+          "setup_seconds": 0.179,
+          "load_seconds": 16.777,
+          "generation_seconds": 17.917
+        }
       }
     }
   },

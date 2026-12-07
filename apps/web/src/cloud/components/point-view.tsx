@@ -75,11 +75,12 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			last = Date.now();
 			void refresh();
 		};
+		const onOnline = () => void refresh();
 		window.addEventListener("focus", onFocus);
-		window.addEventListener("online", onFocus);
+		window.addEventListener("online", onOnline);
 		return () => {
 			window.removeEventListener("focus", onFocus);
-			window.removeEventListener("online", onFocus);
+			window.removeEventListener("online", onOnline);
 		};
 	}, [refresh]);
 

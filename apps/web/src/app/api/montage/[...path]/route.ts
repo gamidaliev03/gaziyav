@@ -3,11 +3,14 @@
 // (content-addressed, read-only, also to the export renderer's page on another local port).
 import fs from "node:fs";
 import { explain, StudioError } from "@/studio/server/errors";
+import { workDir } from "@/studio/server/files";
 import { cancelJob, getJob } from "@/studio/server/jobs";
 import { cancelRun, getRun, startAgent } from "@/montage/server/agent";
 import { assetFile, putMedia } from "@/montage/server/assets";
 import type { PlanRequest } from "@/montage/server/plan";
 import { startComposite, startLayerProxy, startLayerRender } from "@/montage/server/render";
+import { renderStills } from "@/montage/server/still";
+import type { MontageInput } from "@/montage/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -111,6 +114,25 @@ export async function POST(req: Request, ctx: Ctx) {
 				return json(startLayerRender(body));
 			case "layer-proxy":
 				return json(startLayerProxy(body));
+			case "layer-still": {
+				const { input, frame } = body as { input?: MontageInput; frame?: number };
+				if (!input || !Array.isArray(input.items) || input.items.length === 0 ||
+					!Number.isInteger(input.width) || input.width < 1 || !Number.isInteger(input.height) || input.height < 1 ||
+					!Number.isFinite(input.fps) || input.fps <= 0 || !Number.isInteger(input.durationInFrames) ||
+					frame === undefined || !Number.isInteger(frame) || frame < 0 || frame >= input.durationInFrames) {
+					throw new StudioError("The motion graphics frame is invalid.");
+				}
+				const work = workDir();
+				try {
+					const origin = `http://${req.headers.get("host")}`;
+					const report = await renderStills({ input: { ...input, origin }, frames: [frame], outDir: work.dir, signal: req.signal, measureCoverage: false });
+					const still = report.frames[0];
+					if (!still?.file) throw new StudioError(still?.error || "Couldn't render the motion graphics frame.");
+					return new Response(fs.readFileSync(still.file), { headers: { "Content-Type": "image/png" } });
+				} finally {
+					work.dispose();
+				}
+			}
 			case "composite":
 				return json(startComposite(body));
 		}

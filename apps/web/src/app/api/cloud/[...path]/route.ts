@@ -98,11 +98,12 @@ export async function POST(req: Request, ctx: Ctx) {
 			}
 			case "generate": {
 				// `allowed`: what the user agreed to spend on the agent's step (the Generate tab's own button sends none).
-				const { allowed, once, again, retry, scope, take, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; scope?: string; take?: string };
+				const { allowed, once, again, retry, resumeOnly, scope, take, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string };
 				return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
 					once: once === true,
 					again: again === true,
 					retry: retry === true,
+					resumeOnly: resumeOnly === true,
 					scope: typeof scope === "string" ? scope.slice(0, 200) : undefined,
 					take: typeof take === "string" && /^[a-f0-9-]{36}$/.test(take) ? take : undefined,
 				}));

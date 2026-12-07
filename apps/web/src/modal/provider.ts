@@ -607,7 +607,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 					throw new StudioError("Modal no longer knows this job (its record was lost). Press Retry to start it again.", { key: "modal.job_gone" });
 				}
 				if (!(error instanceof StudioError) || !error.transient) throw error;
-				if (++pollFailures >= 4) throw new StudioError("Modal is unreachable. Retry follows the same job.");
+				if (++pollFailures >= 4) throw new StudioError("Modal is unreachable. Retry follows the same job.", { transient: true });
 				o.onStatus?.("The connection dropped; the same Modal job is still being followed");
 			}
 		}
@@ -671,13 +671,21 @@ async function downloadResultFile(c: ModalConnection, asset: Asset, signal?: Abo
 	const timeout = AbortSignal.timeout(600_000);
 	const downloadSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 	for (let attempt = 0; ; attempt++) {
-		const response = await fetch(`${c.baseUrl}${route}`, { headers, signal: downloadSignal, redirect: "error" });
-		if (response.ok && response.body) return response;
-		void response.body?.cancel().catch(() => {});
-		if (response.status === 410) throw new StudioError("This Modal result expired before it could be stored on this Mac.");
-		if (response.status !== 404 || attempt === 5) throw new StudioError(`Modal could not return the result (HTTP ${response.status}).`);
-		// The job row and its volume files become visible separately.
-		await sleep((attempt + 1) * (process.env.STUDIO_TEST === "1" ? 5 : 1000), signal);
+		const headersWait = new AbortController();
+		const timer = setTimeout(() => headersWait.abort(), 55_000);
+		const response = await fetch(`${c.baseUrl}${route}`, { headers, signal: AbortSignal.any([downloadSignal, headersWait.signal]), redirect: "error" })
+			.catch(() => null)
+			.finally(() => clearTimeout(timer));
+		if (response?.ok && response.body) return response;
+		void response?.body?.cancel().catch(() => {});
+		throwIfAborted(signal);
+		if (response?.status === 410) throw new StudioError("This Modal result expired before it could be stored on this Mac.");
+		const retryable = !response || response.status === 404 || response.status === 429 || response.status >= 500;
+		if (!retryable || attempt >= 5 || downloadSignal.aborted) {
+			throw new StudioError(response ? `Modal could not return the result (HTTP ${response.status}).` : "The Modal result could not be downloaded. Retry follows the same job.", { transient: retryable });
+		}
+		// A completed job may be visible before its files. Retry this GET on the same result after a network error as well.
+		await sleep((attempt + 1) * (process.env.STUDIO_TEST === "1" ? 5 : 1000), downloadSignal);
 	}
 }
 
@@ -803,7 +811,12 @@ export async function setModalDailyLimit(value: number) {
 
 export async function modalStats() {
 	const c = await ensureModalConnection();
-	return request<Record<string, unknown>>(c, "/api/stats", {}, 15);
+	try {
+		return await request<Record<string, unknown>>(c, "/api/spend-summary", {}, 12);
+	} catch (error) {
+		if (!(error instanceof ModalHttpError) || error.status !== 404) throw error;
+		return request<Record<string, unknown>>(c, "/api/stats", {}, 45);
+	}
 }
 
 async function verifyModalConnection(c: ModalConnection) {

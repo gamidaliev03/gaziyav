@@ -2,7 +2,7 @@
 
 // The finished lipsync on the timeline, on the one result card of every generator (generate/components/gen-card.tsx):
 // a small player with a Before / After switch (the same piece of the clip), «Watch» in the edit as the primary act,
-// ⋯ for another model, Undo and Hide. It is on the timeline already, so there is no «Add to timeline».
+// ⋯ for another model, the original take and Hide.
 import { useState } from "react";
 import { Segmented } from "@/components/ui/segmented";
 import { useEditor } from "@/editor/use-editor";
@@ -13,7 +13,7 @@ import type { Run } from "@/studio/client/studio-store";
 /** 0:01.6 on the timeline. */
 const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 
-export function ResultCard({ run, meta, onTryAnother, onUndo, onWatch, onHide }: { run: Run; meta?: string[]; onTryAnother: () => void; onUndo: () => void; onWatch: () => void; onHide: () => void }) {
+export function ResultCard({ run, meta, onTryAnother, onShowOriginal, onWatch, onHide }: { run: Run; meta?: string[]; onTryAnother: () => void; onShowOriginal?: () => void; onWatch: () => void; onHide: () => void }) {
 	const t = useT();
 	const editor = useEditor();
 	const result = run.result;
@@ -34,8 +34,10 @@ export function ResultCard({ run, meta, onTryAnother, onUndo, onWatch, onHide }:
 			onAdd={onWatch}
 			addLabel="Watch"
 			onAnother={onTryAnother}
-			moreItems={[{ label: "Undo (⌘Z)", onSelect: onUndo }]}
+			anotherLabel="Choose another model"
+			moreItems={onShowOriginal ? [{ label: "Show the original take", onSelect: onShowOriginal }] : undefined}
 			onRemove={onHide}
+			removeLabel="Hide result"
 			extra={
 				<>
 					{before && (

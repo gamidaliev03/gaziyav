@@ -1,3 +1,4 @@
+// Russian for the 27.11 list, area «lipsync» (docs/WISHES.md 88–115). One file per area so the areas never edit the same table.
 // Exact strings: English → Russian. Patterns: a RegExp for the English with its Russian ($1, $2… are the parts in brackets).
 export const RU_1127_LIPSYNC: Record<string, string> = {
 	"The AI agent needs a WaveSpeed key: Settings → Services.": "ИИ-агенту нужен ключ WaveSpeed: Настройки → Сервисы.",
@@ -7,6 +8,12 @@ export const RU_1127_LIPSYNC: Record<string, string> = {
 	Words: "Слова",
 	Recording: "Запись",
 	"Choose a recording": "Выберите запись",
+	"Preparing the recording…": "Подготавливаем запись…",
+	"Choose another model": "Выбрать другую модель",
+	"Show the original take": "Показать исходный дубль",
+	"The original take is unavailable.": "Исходный дубль недоступен.",
+	"The photo will become a {s}-second clip.": "Фото станет клипом длительностью {s} с.",
+	"Play the clip": "Воспроизвести клип",
 	"Insert and shift": "Вставить со сдвигом",
 	"Only Media": "Только в Медиа",
 	"Into Media · the timeline stays as it is": "В Медиа · таймлайн не меняется",
@@ -31,6 +38,7 @@ export const RU_1127_LIPSYNC: Record<string, string> = {
 	"Realistic, billed by the length of the speech": "Реалистично, цена по длине речи",
 	// an estimate before the voice is made: an upper bound (the bill follows the real speech)
 	"up to {price}": "до {price}",
+	"≈ {p} per short line": "≈ {p} за короткую реплику",
 };
 
 export const RU_1127_LIPSYNC_PATTERNS: Array<[RegExp, string]> = [

@@ -30,7 +30,8 @@ spyOn(media, "lastFrame").mockImplementation(async (_source, destination) => { f
 spyOn(media, "voiceSample").mockImplementation(async () => 3.25);
 const tools = await import("@/studio/server/tools");
 
-const { myVoiceFor, speak, voicePrice } = await import("../voice");
+const { myVoiceFor, speak, voiceQuote } = await import("../voice");
+const { preflight } = await import("@/studio/server/pipeline");
 const { modalProvider } = await import("@/modal/provider");
 const qwen = falModel(MODAL_TTS)!;
 let fetchMock: ReturnType<typeof spyOn>;
@@ -78,7 +79,7 @@ afterAll(() => {
 });
 
 describe("Modal voice execution", () => {
-	test("a completed run spends its real usd, not the character estimate", async () => {
+	test("a completed run spends its real usd, not the GPU estimate", async () => {
 		state.usd = 0.087;
 		const result = await speak({ text: "Hi one", voiceId: "Ryan", out: path.join(directory, "one.m4a"), model: qwen });
 		expect(state.run?.model).toBe("qwen3-tts");
@@ -87,11 +88,19 @@ describe("Modal voice execution", () => {
 		expect(state.spend).toEqual({ task: "tts", usd: 0.087 });
 	});
 
-	test("without actual usd it uses the existing estimate only as fallback", async () => {
+	test("without actual usd it uses the local GPU estimate only as fallback", async () => {
 		const result = await speak({ text: "Hi two", voiceId: "Ryan", out: path.join(directory, "two.m4a"), model: qwen });
-		expect(result.cost).toBeCloseTo((qwen.usd * 6) / 1000, 10);
+		expect(result.cost).toBeCloseTo(qwen.usd, 10);
 		expect(state.spend?.usd).toBe(result.cost);
-		expect(voicePrice(2)).toBeCloseTo((qwen.usd * 2) / 1000, 10);
+		expect(voiceQuote(2, qwen.id)).toEqual({ usd: qwen.usd, estimated: true });
+	});
+
+	test("Lipsync voice-only pre-flight estimates a Modal job locally without a provider request", async () => {
+		const result = await preflight({ model: "modal/tbdub-teacher", voiceOnly: true, voice: { chars: 86, model: qwen.id } });
+		expect(result.voiceUsd).toBeCloseTo(0.010925, 6);
+		expect(result.total).toBe(result.voiceUsd);
+		expect(result.voiceEstimated).toBe(true);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	test("an old qwen «My voice» record uploads its sample to Modal and needs no training call", async () => {

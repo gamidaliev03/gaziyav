@@ -360,9 +360,11 @@ describe("Modal jobs and results", () => {
 		const held = JSON.parse(fs.readFileSync(file, "utf8"));
 		fs.writeFileSync(file, JSON.stringify({ ...held, job: undefined }));
 		await expect(S.generate(input, undefined, { scope: "project-resume" })).rejects.toThrow("did not confirm the previous submission");
+		await expect(S.generate(input, undefined, { scope: "project-resume", retry: true, resumeOnly: true })).rejects.toThrow("Nothing new was submitted");
 		expect(posts()).toHaveLength(1);
 		fs.writeFileSync(file, JSON.stringify(held));
-		const resumed = await S.generate(input, undefined, { scope: "project-resume", retry: true });
+		expect(S.job(first.jobId).canResume).toBe(true);
+		const resumed = await S.generate(input, undefined, { scope: "project-resume", retry: true, resumeOnly: true });
 		net.hold = false;
 		expect(resumed.jobId).toBe(first.jobId);
 		expect((await settled(first.jobId)).state).toBe("succeeded");

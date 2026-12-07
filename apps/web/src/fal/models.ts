@@ -3,7 +3,7 @@
 import { WS_LLM_DEFAULT, WS_MODELS } from "../wavespeed/catalog";
 import { platformOf } from "../wavespeed/voice-platforms";
 import { PAID_SPEECH_DEFAULTS, PAID_SPEECH_MODELS } from "../wavespeed/paid-speech";
-import { MODAL_CLONE, MODAL_TTS, modalTableModels } from "../modal/models";
+import { MODAL_CLONE, MODAL_TTS, modalSpeechEstimateUsd, modalTableModels } from "../modal/models";
 import { modalGenAsFal } from "../modal/gen-catalog";
 import { wsCatalog } from "../wavespeed/gen-catalog";
 import type { AiApi, Keys } from "./video";
@@ -21,7 +21,7 @@ export const FAL_TASKS: { id: FalTask; title: string; note: string }[] = [
 ];
 
 /** How a model is billed: what one run of it costs is `price(...)` below. */
-export type PriceUnit = "clip" | "second" | "5s" | "1k-chars" | "image" | "voice" | "minute" | "tokens";
+export type PriceUnit = "clip" | "second" | "5s" | "1k-chars" | "image" | "speech" | "voice" | "minute" | "tokens";
 
 export interface FalModel {
 	/** Modal model id (or an OpenAI-compatible text model id for the separate agent catalog). */
@@ -174,6 +174,8 @@ export function price(m: FalModel, amount = 1, unitUsd = m.usd): number {
 			return unitUsd * Math.max(1, Math.ceil(amount / 5));
 		case "1k-chars":
 			return (unitUsd * Math.max(1, amount)) / 1000;
+		case "speech":
+			return modalSpeechEstimateUsd(amount);
 		case "image":
 			return unitUsd * Math.max(1, amount);
 		case "voice":
@@ -200,6 +202,8 @@ export function priceLine(m: FalModel, unitUsd = m.usd, t: (en: string, vars?: R
 			return t("{p} per 5 s", { p });
 		case "1k-chars":
 			return t("{p} per 1,000 characters", { p });
+		case "speech":
+			return t("≈ {p} per short line", { p });
 		case "image":
 			return t("{p} per picture", { p });
 		case "voice":

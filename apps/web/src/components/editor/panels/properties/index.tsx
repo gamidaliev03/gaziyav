@@ -26,6 +26,7 @@ import type { TimelineElement, TimelineTrack } from "@/timeline";
 import type { ElementRef } from "@/timeline/types";
 import { EditorCore } from "@/core";
 import { findTrackInSceneTracks } from "@/timeline/track-element-update";
+import { isVisualElement } from "@/timeline/element-utils";
 import { onlyPlacementChanged, onlyTypedTextChanged, typingInInspector } from "./hooks/placement";
 import { currentTabId, elementKind, kindLabel } from "./registry";
 import { usePropertiesStore } from "./stores/properties-store";
@@ -40,7 +41,7 @@ import {
 import { registerBuiltInSections } from "./sections/builtin";
 import { GroupDefaultsContext, InspectorGroup } from "./components/inspector-ui";
 import { type BlockId, GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
-import { EffectsHeaderButtons } from "@/effects/components/effects-tab";
+import { EffectsHeaderButtons, PasteEffectButton } from "@/effects/components/effects-tab";
 import { AudioEffectsAdd } from "@/sounds/components/audio-effects";
 import { DetailsView } from "./details-view";
 import { findCut, useSelectedCut } from "@/transitions/commands";
@@ -452,6 +453,7 @@ function MultiPanel({ pairs }: { pairs: Pair[] }) {
 			{/* what is selected, by kind, on hover: the panel itself shows only what they share */}
 			<PanelHeader
 				data-inspector-header
+				actions={pairs.some(({ element }) => isVisualElement(element)) ? <PasteEffectButton /> : undefined}
 				title={
 					<span data-testid="multi-properties" title={summary}>
 						{pairs.length} clips selected

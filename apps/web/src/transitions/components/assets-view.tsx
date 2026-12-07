@@ -7,6 +7,7 @@ import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { useEditor } from "@/editor/use-editor";
+import { TransitionColorField } from "./color-field";
 import { EditorCore } from "@/core";
 import type { EffectPass, EffectTimeContext } from "@/effects/types";
 import { FxThumbnail } from "@/effects/components/fx-thumbnail";
@@ -296,15 +297,27 @@ export function SelectedCutSection() {
 						</div>
 					))}
 					{definition.numberParams?.flatMap((param) => {
+						if (param.type === "color") {
+							return (
+								<TransitionColorField
+									key={`${transition.id}:${param.key}`}
+									param={param}
+									value={transition.params?.[param.key]}
+									onPreview={(color) => {
+										startEdit();
+										previewTransitionPatch(info, { params: { ...transition.params, [param.key]: color } });
+									}}
+									onCommit={endEdit}
+								/>
+							);
+						}
 						const rows =
 							param.type === "vec2"
 								? [
 										{ key: `${param.key}X`, label: `${param.label} X`, index: 0 },
 										{ key: `${param.key}Y`, label: `${param.label} Y`, index: 1 },
 									]
-								: param.type === "color"
-									? []
-									: [{ key: param.key, label: param.label, index: 0 }];
+								: [{ key: param.key, label: param.label, index: 0 }];
 						return rows.map((row) => {
 							const raw = transition.params?.[row.key];
 							if (param.type === "bool") {

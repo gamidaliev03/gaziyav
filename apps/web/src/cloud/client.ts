@@ -102,6 +102,7 @@ export interface PointJob {
 	state: "queued" | "running" | "succeeded" | "failed";
 	progress: number;
 	error: string | null;
+	canResume?: boolean;
 	files: { path: string; name: string; kind: Kind }[];
 	at: number;
 	/** Seconds asked for (video / audio). */
@@ -201,18 +202,19 @@ interface State {
 	setDraft: (draft: PointDraft | null) => void;
 	setVideo: (prefs: VideoPrefs) => void;
 	refresh: (waitForCheck?: boolean) => Promise<PointStatus>;
-	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
-	poll: () => Promise<void>;
+	start: (input: PointInput, options?: { quiet?: boolean; allowed?: number; replaces?: { trackId: string; elementId: string }; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; projectId?: string; sceneId?: string; take?: string }) => Promise<PointJob & { same?: { state: "running" | "succeeded" | "failed" } }>;
+	poll: (id?: string) => Promise<void>;
 	forget: (id: string) => void;
 	/** Requests a stop. Polling reports the outcome from the server. */
 	cancel: (id: string) => Promise<void>;
 	/** Runs a failed or stopped generation again with the same settings (a new job in its place). */
-	retry: (id: string) => Promise<PointJob>;
+	retry: (id: string, resumeOnly?: boolean) => Promise<PointJob>;
 }
 
 export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
 
 let statusRevision = 0;
+const pollingJobs = new Map<string, Promise<void>>();
 
 export const usePoint = create<State>()(
 	persist(
@@ -260,10 +262,16 @@ export const usePoint = create<State>()(
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, take: options?.take, scope: projectId };
+				const body = { ...sent, allowed, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, scope: projectId };
 				const { jobId, cost, note, take, backend, same } = await api<{ jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: { state: "running" | "succeeded" | "failed" } }>("generate", { method: "POST", body: JSON.stringify(body) });
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
+					if (options?.retry && same?.state === "succeeded" && existing.state === "failed") {
+						const result = await api<Omit<PointJob, "prompt" | "at">>(`job/${jobId}`);
+						const restored = { ...existing, ...result };
+						set({ jobs: get().jobs.map((job) => job.id === jobId ? restored : job) });
+						return { ...restored, same };
+					}
 					if (options?.retry && (!same || same.state === "running") && existing.state === "failed") {
 						const resumed: PointJob = { ...existing, state: "queued", error: null };
 						set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
@@ -282,32 +290,38 @@ export const usePoint = create<State>()(
 				if (String(input.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 				return same ? { ...job, same } : job;
 			},
-			poll: async () => {
-				const active = get().jobs.filter(isActive);
-				for (const j of active) {
-					try {
-						const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`);
-						set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, state: v.state, progress: v.progress, error: v.error, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
-						if (v.state === "succeeded") void get().refresh();
-						// a run that ended may have moved the job to another service (WaveSpeed out of money → kie.ai): the word
-						// beside the model lists reads the services again, so it says where the runs go now (1.0.74)
-						if (v.state === "succeeded" || v.state === "failed") void import("@/settings/services-store").then((m) => m.useServices.getState().load()).catch(() => {});
-						if ((v.state === "succeeded" || v.state === "failed") && String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
-					} catch (e) {
-						set({ jobs: get().jobs.map((x) => (x.id === j.id ? { ...x, error: (e as Error).message } : x)) });
-					}
-				}
+			poll: async (id) => {
+				const active = get().jobs.filter((job) => isActive(job) && (!id || job.id === id));
+				await Promise.all(active.map((j) => {
+					const existing = pollingJobs.get(j.id);
+					if (existing) return existing;
+					const read = (async () => {
+						try {
+							const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.timeout(12_000) });
+							set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, state: v.state, progress: v.progress, error: v.error, canResume: v.canResume, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
+							if (v.state === "succeeded") void get().refresh();
+							if (v.state === "succeeded" || v.state === "failed") {
+								void import("@/settings/services-store").then((m) => m.useServices.getState().load()).catch(() => {});
+								if (String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
+							}
+						} catch (e) {
+							set({ jobs: get().jobs.map((x) => (x.id === j.id && isActive(x) ? { ...x, error: (e as Error).message } : x)) });
+						}
+					})().finally(() => pollingJobs.delete(j.id));
+					pollingJobs.set(j.id, read);
+					return read;
+				}));
 			},
 			forget: (id) => set({ jobs: get().jobs.filter((j) => j.id !== id || isActive(j)) }),
 			cancel: async (id) => {
 				await api(`cancel/${id}`, { method: "POST" });
-				await get().poll();
+				await get().poll(id);
 			},
-			retry: async (id) => {
+			retry: async (id, resumeOnly = false) => {
 				const old = get().jobs.find((j) => j.id === id);
 				if (!old?.input) throw new Error("This generation can't be repeated: start it again from the form.");
 				const backend = old.backend ?? old.input.backend ?? "modal";
-				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, ...(backend === "wavespeed" && { allowed: old.cost }) });
+				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, ...(backend === "wavespeed" && { allowed: old.cost }) });
 				// The new run takes the old card's place.
 				if (job.id !== id) get().forget(id);
 				return job;

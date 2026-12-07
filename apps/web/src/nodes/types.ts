@@ -124,7 +124,7 @@ export interface NodeEngine {
 	/** One node, or everything running when no id. */
 	cancel(nodeId?: string): void;
 	/** On opening a board: every node with a saved job is followed again. */
-	reattach(board: Board): Promise<void>;
+	reattach(board: Board, nodeId?: string): Promise<void>;
 }
 
 export const BLOCK_TEXT: Record<PlanBlock["reason"], string> = {

@@ -37,6 +37,7 @@ import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 import { aiScript, applyLipVersion, chosenModel, lipsyncPlan, lipsyncSample, preflight, refreshServer, sampleKey, speakAndLipsync, speechIsCurrent, voiceOnly, voiceover } from "@/studio/client/actions";
 import { type Preflight, studioApi } from "@/studio/client/api";
 import { type ClipRef, currentClip, placeOnTimeline, projectFps, videoClipCount } from "@/studio/client/editor-bridge";
+import { showTake, takesOf } from "@/studio/client/takes";
 import type { FitChoice } from "@/studio/client/fit";
 import { draftKey, isRunning, type LipDest, placeOf, type Run, useStudioStore, versionKey } from "@/studio/client/studio-store";
 import { useTimelineStore } from "@/timeline/timeline-store";
@@ -84,6 +85,7 @@ export function LipsyncView() {
 	const t = useT();
 	const editor = useEditor();
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
+	const photo = useSelectedPhoto();
 	// Primitive snapshots of the timeline, so the window follows the selection without re-rendering on every frame.
 	const pins = useStudioStore((s) => s.pins);
 	const clipKey = useEditor((e) => {
@@ -91,7 +93,6 @@ export function LipsyncView() {
 		return c ? [c.elementId, c.asset.id, c.start, c.length, c.at, c.asset.name, c.element.retime?.rate ?? 1] : [];
 	});
 	const hasSelection = useEditor((e) => e.selection.getSelectedElements().length > 0);
-	const photo = useSelectedPhoto();
 	const videoCount = useEditor((e) => videoClipCount(e));
 	const audioBelow = useEditor((e) => {
 		const c = currentClip(e);
@@ -101,12 +102,11 @@ export function LipsyncView() {
 		e.media
 			.getAssets()
 			.filter((a) => a.type === "audio" && !a.ephemeral)
-			.slice(-12)
 			.reverse()
 			.map((a) => `${a.id}\t${a.name}`),
 	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the pin changes the picked clip
-	const clip = useMemo(() => (clipKey.length ? currentClip(editor) : null), [clipKey.join("|"), pins, editor]);
+	const clip = useMemo(() => (!photo && clipKey.length ? currentClip(editor) : null), [clipKey.join("|"), photo, pins, editor]);
 	// Everything below is this clip's: its draft, its run, its card (another clip never shows them).
 	const key = clip ? draftKey(projectId, clip.elementId) : projectId;
 	const clipId = clip?.elementId ?? null;
@@ -150,13 +150,23 @@ export function LipsyncView() {
 	const busyVoice = isRunning(voiceRun);
 	const busyLip = isRunning(lipRun);
 	const busySample = isRunning(sampleRun);
-	const busy = busyVoice || busyLip || busySample;
+	const [recordingPending, setRecordingPending] = useState(false);
+	const recording = useRef<AbortController | null>(null);
+	useEffect(() => {
+		setRecordingPending(false);
+		return () => {
+			recording.current?.abort();
+			recording.current = null;
+		};
+	}, [key]);
+	const running = busyVoice || busyLip || busySample;
+	const busy = running || recordingPending;
 
 	const settings = server?.settings;
 	const text = draft.text.trim();
 	const audioOnly = !!draft.audioOnly;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the plan reads the timeline and the draft
-	const plan = useMemo(() => (projectId ? lipsyncPlan(editor, projectId, clipId) : null), [editor, projectId, clip, draft]);
+	const plan = useMemo(() => (projectId && clipId ? lipsyncPlan(editor, projectId, clipId) : null), [editor, projectId, clip, draft]);
 	// The magnet as the timeline button shows it now (the editor's own flag follows it a moment later).
 	const magnetOn = useTimelineStore((s) => s.rippleEditingEnabled);
 	const lastPlace = useStudioStore((s) => s.lastPlace);
@@ -183,10 +193,6 @@ export function LipsyncView() {
 	const model = useMemo(() => chosenModel(key, speechSeconds), [key, speechSeconds, drafts, fal]);
 	const models = useMemo(() => modelsFor("lipsync", keysOf(fal)), [fal]);
 	const voiceModels = useMemo(() => modelsFor("tts", keysOf(fal)).filter((m) => platformOf(m.id)), [fal]);
-	// Model selection stays; retired provider/model ids are cleared from the clip's draft.
-	useEffect(() => {
-		if (draft.model && !models.some((m) => m.id === draft.model)) patch({ model: "" });
-	}, [models, key, draft.model]);
 	// «My voices» of the picked voice model only (a voice belongs to one platform)
 	const savedVoices = useSavedVoices();
 	const [addingVoice, setAddingVoice] = useState(false);
@@ -200,23 +206,42 @@ export function LipsyncView() {
 	const canAddVoice = useCanAddVoice();
 	const audioInput = useRef<HTMLInputElement>(null);
 	const pickVoice = (v: string) => patch({ voice: v, wordsVoice: v, voiceName: voiceCards.find((x) => x.id === v)?.name ?? "" });
+	const prepareRecording = async (prepare: (signal: AbortSignal) => Promise<void>) => {
+		recording.current?.abort();
+		const next = new AbortController();
+		recording.current = next;
+		setRecordingPending(true);
+		try {
+			await prepare(next.signal);
+		} catch (error) {
+			if (!next.signal.aborted) toast.error(sayStudio((error as Error).message));
+		} finally {
+			if (recording.current === next) {
+				recording.current = null;
+				setRecordingPending(false);
+			}
+		}
+	};
 	const pickRecording = (v: string) => {
 		if (v === "pick-file") return audioInput.current?.click();
 		if (v === "timeline") {
 			if (!clip) return toast.error(t("Select the video clip on the timeline first"));
 			// The marked In/Out piece when there is one: its own sound, not the whole clip's.
 			const span = plan?.piece ?? { start: clip.at, end: clip.at + clip.length };
-			setVoiceFromTimeline(editor, key, span.start, span.end).catch((err) => toast.error(sayStudio((err as Error).message)));
+			void prepareRecording((signal) => setVoiceFromTimeline(editor, key, span.start, span.end, signal));
 			return;
 		}
 		if (v.startsWith("media:")) {
 			const asset = editor.media.getAssets().find((a) => a.id === v.slice(6));
 			if (!asset) return;
-			setVoiceFromAsset(key, asset).catch((err) => toast.error(sayStudio((err as Error).message)));
+			void prepareRecording((signal) => setVoiceFromAsset(key, asset, signal));
 		}
 	};
 	const chooseMode = (m: string) => {
 		if (m === "words") {
+			recording.current?.abort();
+			recording.current = null;
+			setRecordingPending(false);
 			setMode("words");
 			if (source !== "text") patch({ voice: draft.wordsVoice ?? "", voiceName: "" });
 		} else setMode("recording");
@@ -263,12 +288,12 @@ export function LipsyncView() {
 	// «estimate»: the words are not voiced yet; «voice»: the voice under the clip only; «real»: the sound exists.
 	const checkMode: "real" | "estimate" | "voice" | null = !projectId || !clip || waitingRecording ? null : needVoice ? (audioOnly ? (text ? "voice" : null) : "estimate") : speech && current && !audioOnly ? "real" : null;
 	const [check, setCheck] = useState<{ loading: boolean; result?: Preflight | null; error?: string; for?: string }>({ loading: false });
-	const voiceAsk = needVoice && text ? { chars: text.length } : undefined;
+	const voiceAsk = needVoice && text ? { chars: Array.from(text).length } : undefined;
 	// no words yet: every model's price for the whole clip (the list compares them); the button stays without a price
 	const askSeconds = text ? estimateSeconds : videoSeconds || 5;
 	const estimateFit = needVoice && lastFit === "pad" ? "pad" : "trim";
 	// A finished lipsync is checked again: the same one now comes from the cache (free), and the price must say so.
-	const checkKey = [key, checkMode, speech?.fileId, current, model.id, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${voiceAsk?.chars}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
+	const checkKey = [key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${voiceAsk?.chars}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: checkKey lists everything the pre-flight depends on
 	useEffect(() => {
 		if (!checkMode) {
@@ -304,11 +329,12 @@ export function LipsyncView() {
 	}, [cardRun?.done, cardRun?.result?.assetId]);
 
 	type Press = { fresh?: boolean; voiceOnly?: boolean; sample?: boolean };
-	const [confirm, setConfirm] = useState<null | Press>(null);
-	const [queued, setQueued] = useState<null | Press>(null);
+	type PendingPress = { key: string; press: Press };
+	const [confirm, setConfirm] = useState<(PendingPress & { usd: number }) | null>(null);
+	const [queued, setQueued] = useState<PendingPress | null>(null);
+	const pressKey = JSON.stringify([checkKey, text, source, place, draft.muteOriginal, draft.captions, limit]);
+	const confirmation = confirm?.key === pressKey ? confirm : null;
 	const [ladderOpen, setLadderOpen] = useState(false);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a press waiting for its price belongs to this clip only
-	useEffect(() => setQueued(null), [key]);
 	const [fitting, setFitting] = useState(false);
 
 	// The versions of this piece (the clip's original media and where the piece starts in it).
@@ -354,7 +380,7 @@ export function LipsyncView() {
 							: checkMode && checked && !pf && check.error
 								? sayStudio(check.error)
 								: audioOnly
-									? null
+									? source === "timeline" ? "This voice is already on the timeline. Use Lipsync for the face." : null
 									: (pf?.blocking ?? null);
 	// the answered pre-flight, for the department's walk (test/lipsync-walk.mjs compares the panel with it)
 	useEffect(() => {
@@ -368,14 +394,17 @@ export function LipsyncView() {
 	// The pre-flight is an estimate; completed jobs keep the actual cost returned by Modal.
 	const voiceUsd = pf?.voiceUsd ?? 0;
 	const lipUsd = pf?.usd ?? 0;
+	const newTakeUsd = Math.max(lipUsd, pf?.plan?.wholeUsd ?? 0);
 	const total = heldLip ? 0 : (pf?.total ?? 0);
 	const exact = !!pf && !pf.estimated;
 	const money = usd;
 	const priced = !checkMode ? !needVoice : !!pf && !(needVoice && !text);
-	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : t("free")) : exact ? money(total) : t("up to {price}", { price: money(total) });
+	const displayedTotal = pf?.voiceEstimated ? `≈ ${money(total)}` : exact ? money(total) : t("up to {price}", { price: money(total) });
+	const priceText = !checked || !priced ? "" : heldLip ? t("paid") : total <= 0 ? (remade ? t("free · made before") : t("free")) : displayedTotal;
 	const ready = !problem && checked && priced && !busy;
+	const allows = (press: Press) => !busy && (press.voiceOnly ? !!pf && needVoice && !!text : ready);
 	/** What a press costs, as the server states it: a sample its `sample.usd`; a new take the lipsync again. */
-	const pressSum = (o: Press) => (o.voiceOnly ? voiceUsd : o.sample ? (sampleOffer?.usd ?? 0) : o.fresh ? (needVoice ? voiceUsd : 0) + lipUsd : total);
+	const pressSum = (o: Press) => (o.voiceOnly ? voiceUsd : o.sample ? (sampleOffer?.usd ?? 0) : o.fresh ? voiceUsd + newTakeUsd : total);
 	// lip5: the result's length as the run will make it — the pre-flight's plan (its frames + the tail it bills), not a guess
 	const planSeconds = pf?.plan && pf.plan.wholeSeconds > (falModel(model.id)?.minSeconds ?? 0) + LIPSYNC_TAIL_SECONDS ? pf.plan.wholeSeconds - LIPSYNC_TAIL_SECONDS : undefined;
 	const resultSeconds = planSeconds ?? pf?.seconds ?? 0;
@@ -391,23 +420,22 @@ export function LipsyncView() {
 		editor.playback.play();
 	};
 	const hideCard = () => cardRun && setRun("lipsync", undefined, cardRun.key);
-	const undo = () => {
-		// The panel shows the button again and the timeline the original: no toast over that button.
-		editor.command.undo();
-		hideCard();
-	};
+	const take = clip && cardRun?.result?.replaced ? takesOf(editor, projectId, clip.elementId) : null;
+	const showOriginal = take?.shown && clip ? () => {
+		if (!showTake(editor, projectId, clip.elementId, 0)) toast.error(t("The original take is unavailable."));
+	} : undefined;
 	const tryAnother = () => {
-		if (cardRun?.result?.replaced && editor.media.getAssets().some((a) => a.id === cardRun.result?.assetId)) editor.command.undo();
-		hideCard();
+		root.current?.querySelector("[data-lipsync-ladder]")?.scrollIntoView({ block: "nearest" });
+		setLadderOpen(true);
 	};
 
 	/** The press: the run (voice → lipsync, or the voice under the clip). `agreed`:
 	 * the total the press consented to (the lipsync after a new voice may not cost more than that or the limit). */
-	const run = (o: Press = {}, agreed = 0) => {
+	const run = (o: Press, agreed: number) => {
 		if (!clip) return;
 		const id = clip.elementId;
 		if (o.sample) {
-			void lipsyncSample(editor, projectId, id, undefined, { sampleModel: sampleOffer?.own && sampleOffer.model !== pf?.sample?.model ? sampleOffer.model : undefined });
+			void lipsyncSample(editor, projectId, id, undefined, { sampleModel: sampleOffer?.model, maxUsd: agreed });
 			return;
 		}
 		if (o.voiceOnly) {
@@ -424,30 +452,31 @@ export function LipsyncView() {
 			})();
 			return;
 		}
-		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: needVoice ? Math.max(limit, agreed) : undefined });
+		void speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: heldLip ? undefined : agreed });
 	};
 	/** The button: no question under the limit of Settings → Services; above it, one dialog with the total. A press while the
 	 * pre-flight is still answering waits for its price (⌘↵ right after the typing is never lost, never unpriced). */
 	const go = (o: Press = {}) => {
-		if (!checked && !busy) {
-			setQueued(o);
+		if (busy) return;
+		if (checkMode && !checked) {
+			setQueued({ key: pressKey, press: o });
 			return;
 		}
-		if (o.voiceOnly ? !pf : !ready) return;
+		if (!allows(o)) return;
 		if (o.sample && !sampleOffer) return;
 		const sum = pressSum(o);
-		if (sum > limit + 1e-9) {
-			setConfirm(o);
+		if (o.fresh || sum > limit + 1e-9) {
+			setConfirm({ key: pressKey, press: o, usd: sum });
 			return;
 		}
 		run(o, sum);
 	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: go reads the answered pre-flight
 	useEffect(() => {
-		if (!queued || !checked) return;
+		if (!queued || (queued.key === pressKey && !checked)) return;
 		setQueued(null);
-		go(queued);
-	}, [queued, checked]);
+		if (queued.key === pressKey) go(queued.press);
+	}, [queued, checked, pressKey]);
 
 	const footerRun: Run | undefined = busyVoice ? voiceRun : busyLip ? lipRun : busySample ? sampleRun : lipRun?.error ? lipRun : sampleRun?.error ? sampleRun : voiceRun?.error ? voiceRun : undefined;
 	const label = audioOnly ? (needVoice ? "Voice it under the clip" : "Put the voice under the clip") : needVoice ? "Voice and lipsync" : "Lipsync";
@@ -467,13 +496,19 @@ export function LipsyncView() {
 	const foldSummary = [audioOnly ? t("Voice under the clip") : "", !audioOnly && clip ? t(PLACES.find((p) => p.value === place)?.label ?? "") : ""].filter(Boolean).join(" · ");
 
 	if (!projectId) return null;
+	if (photo) return (
+		<ToolLayout
+			attrs={{ "data-lipsync-window": "", "data-lipsync-key": key }}
+			form={<div className="p-3"><PhotoAvatar /></div>}
+		/>
+	);
 
 	return (
 		<ToolLayout
 			rootRef={root}
 			attrs={{ "data-lipsync-window": "", "data-lipsync-key": key }}
 			form={
-			<div className="flex shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2" data-lipsync-form>
+			<fieldset className="flex min-w-0 shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2" disabled={running} data-lipsync-form>
 			<input
 				ref={audioInput}
 				type="file"
@@ -484,11 +519,11 @@ export function LipsyncView() {
 					const f = e.target.files?.[0];
 					e.target.value = "";
 					if (!f) return;
-					setVoiceFromFile(editor, key, f).catch((err) => toast.error(sayStudio((err as Error).message)));
+					void prepareRecording((signal) => setVoiceFromFile(editor, key, f, signal));
 				}}
 			/>
 				{/* 1 · the clip that will speak (a selected photo becomes one first) */}
-				{photo ? <PhotoAvatar /> : <ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />}
+				<ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />
 
 				{/* 2 · the sound: words to say, or a recording */}
 				<Segmented
@@ -731,7 +766,7 @@ export function LipsyncView() {
 					</div>
 				)}
 
-			</div>
+			</fieldset>
 			}
 			// what was made: under the form, as every generator's results (beside it in a wide window)
 			results={
@@ -743,16 +778,13 @@ export function LipsyncView() {
 							reuse={!!pf?.sample?.reuse && pf.sample.model === model.id}
 							wholeModel={model.title}
 							onWhole={() => go()}
-							onOtherModel={() => {
-								root.current?.querySelector("[data-lipsync-ladder]")?.scrollIntoView({ block: "nearest" });
-								setLadderOpen(true);
-							}}
+							onOtherModel={tryAnother}
 							onHide={() => setRun("lipsync", undefined, sampleKey(key))}
 						/>
 					)}
 					{cardRun?.done && !busy && cardRun.result?.toMedia && <MediaResultCard run={cardRun} meta={cardMeta} onHide={hideCard} />}
-					{cardRun?.done && !busy && !cardRun.result?.toMedia && <ResultCard run={cardRun} meta={cardMeta} onTryAnother={tryAnother} onUndo={undo} onWatch={watch} onHide={hideCard} />}
-					{cardRun?.done && !busy && !audioOnly && <TakeButton price={checked && pf?.usd != null ? money(lipUsd) : ""} disabled={!ready} onTake={() => go({ fresh: true })} />}
+					{cardRun?.done && !busy && !cardRun.result?.toMedia && <ResultCard run={cardRun} meta={cardMeta} onTryAnother={tryAnother} onShowOriginal={showOriginal} onWatch={watch} onHide={hideCard} />}
+					{cardRun?.done && !busy && !audioOnly && <TakeButton price={checked && pf?.usd != null ? money(newTakeUsd) : ""} disabled={!ready || pf?.usd == null} onTake={() => go({ fresh: true })} />}
 					{versions.length > 0 && (
 						<div className="flex flex-wrap items-center gap-1.5" data-lipsync-versions>
 							<span className="text-muted-foreground text-[11px]">{t("Versions")}</span>
@@ -783,6 +815,7 @@ export function LipsyncView() {
 					</p>
 				)}
 				{footerRun && isRunning(footerRun) && <RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />}
+				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}
 				{footerRun?.error && !busy && (
 					<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={() => (footerRun === sampleRun ? go({ sample: true }) : footerRun.kind === "voiceover" && !footerRun.chain ? go({ voiceOnly: true }) : go())} />
 				)}
@@ -798,12 +831,12 @@ export function LipsyncView() {
 								</span>
 							)}
 						</Button>
-						{((source === "text" && !audioOnly && needVoice && text && !problem) || (sampleOffer && ready) || (remade && !audioOnly && ready && !cardRun?.done)) && (
+						{((source === "text" && !audioOnly && needVoice && text && !problem) || (sampleOffer && ready) || (remade && !audioOnly && ready && pf?.usd != null && !cardRun?.done)) && (
 							<div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[11px]">
 								{/* the words voiced only (listen first) */}
 								{source === "text" && !audioOnly && needVoice && text && !problem && (
 									<button type="button" className="text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 tabular-nums underline-offset-2 hover:underline" data-testid="voice-go" onClick={() => go({ voiceOnly: true })}>
-										{t("Voice only")} <span data-testid="voice-price">{pf ? money(voiceUsd) : ""}</span>
+										{t("Voice only")} <span data-testid="voice-price">{pf ? `${pf.voiceEstimated ? "≈ " : ""}${money(voiceUsd)}` : ""}</span>
 									</button>
 								)}
 								{/* lip5: a sample of the hardest ~3 s first (rule E) — its price is the server's */}
@@ -820,9 +853,9 @@ export function LipsyncView() {
 										{t("Sample · {s} s ≈ {sum}", { s: formatNumber(Math.max(1, Math.round(sampleOffer.to - sampleOffer.from)), 0), sum: money(sampleOffer.usd) })}
 									</button>
 								)}
-								{remade && !audioOnly && ready && !cardRun?.done && (
+								{remade && !audioOnly && ready && pf?.usd != null && !cardRun?.done && (
 									<button type="button" className="text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 tabular-nums underline-offset-2 hover:underline" data-confirm-fresh onClick={() => go({ fresh: true })}>
-										{t("Another take")} {money(lipUsd)}
+									{t("Another take")} {money(newTakeUsd)}
 									</button>
 								)}
 							</div>
@@ -831,15 +864,16 @@ export function LipsyncView() {
 				)}
 			</div>
 
-			<AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+			<AlertDialog open={confirmation !== null} onOpenChange={(o) => !o && setConfirm(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>{t("Spend {sum}?", { sum: money(pressSum(confirm ?? {})) })}</AlertDialogTitle>
+						<AlertDialogTitle>{t("Spend {sum}?", { sum: money(confirmation?.usd ?? 0) })}</AlertDialogTitle>
 						<AlertDialogDescription asChild>
 							<div className="flex flex-col gap-1.5 text-sm" data-lipsync-confirm>
 								{needVoice && <span>{t("Voice: {n} characters, {model} · {sum}", { n: text.length, model: tts.title, sum: money(voiceUsd) })}</span>}
-								{!confirm?.voiceOnly && !confirm?.sample && !audioOnly && <span>{t("Lipsync: {s} of video, {model} · {sum}", { s: sec(pf?.plan?.secondsSent ?? pf?.seconds ?? sentVideo), model: model.title, sum: money(lipUsd) })}</span>}
-								<span className="text-muted-foreground text-xs">{t("Above the limit of Settings → Services ({sum})", { sum: money(limit) })}</span>
+								{confirmation?.press.sample && sampleOffer && <span>{t("Sample by {model}", { model: sampleTitle(sampleOffer.model) })}</span>}
+								{!confirmation?.press.voiceOnly && !confirmation?.press.sample && !audioOnly && <span>{t("Lipsync: {s} of video, {model} · {sum}", { s: sec(pf?.plan?.secondsSent ?? pf?.seconds ?? sentVideo), model: model.title, sum: money(confirmation?.press.fresh ? newTakeUsd : lipUsd) })}</span>}
+								{confirmation && confirmation.usd > limit + 1e-9 && <span className="text-muted-foreground text-xs">{t("Above the limit of Settings → Services ({sum})", { sum: money(limit) })}</span>}
 							</div>
 						</AlertDialogDescription>
 					</AlertDialogHeader>
@@ -848,12 +882,11 @@ export function LipsyncView() {
 						<AlertDialogAction
 							data-confirm-go
 							onClick={() => {
-								const o = confirm ?? {};
 								setConfirm(null);
-								run(o);
+								if (confirmation && allows(confirmation.press)) run(confirmation.press, confirmation.usd);
 							}}
 						>
-							{t(confirm?.voiceOnly ? "Voice only" : confirm?.sample ? "Sample" : label)}
+							{t(confirmation?.press.voiceOnly ? "Voice only" : confirmation?.press.sample ? "Sample" : confirmation?.press.fresh ? "Another take" : label)}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
@@ -928,6 +961,7 @@ function MediaResultCard({ run, meta, onHide }: { run: Run; meta?: string[]; onH
 
 /** The trimmed piece of the clip: click to play it with sound, it stops at the clip's end. */
 function ClipPreview({ url, poster, start, length }: { url?: string; poster?: string; start: number; length: number }) {
+	const t = useT();
 	const video = useRef<HTMLVideoElement>(null);
 	const [playing, setPlaying] = useState(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new length reloads the preview
@@ -940,6 +974,7 @@ function ClipPreview({ url, poster, start, length }: { url?: string; poster?: st
 		};
 		if (v.readyState >= 1) seek();
 		else v.addEventListener("loadedmetadata", seek, { once: true });
+		return () => v.removeEventListener("loadedmetadata", seek);
 	}, [url, start, length]);
 	const toggle = () => {
 		const v = video.current;
@@ -973,7 +1008,7 @@ function ClipPreview({ url, poster, start, length }: { url?: string; poster?: st
 				}}
 			/>
 			<div className="pointer-events-none absolute right-1 bottom-1 left-1 flex items-center justify-between">
-				<button type="button" aria-label={playing ? "Pause the clip" : "Play the clip"} className="bg-background/90 text-foreground focus-visible:ring-ring pointer-events-auto flex size-6 items-center justify-center rounded-full border outline-none focus-visible:ring-2" onClick={toggle}>
+				<button type="button" aria-label={t(playing ? "Pause the clip" : "Play the clip")} className="bg-background/90 text-foreground focus-visible:ring-ring pointer-events-auto flex size-6 items-center justify-center rounded-full border outline-none focus-visible:ring-2" onClick={toggle}>
 					<HugeiconsIcon icon={playing ? PauseIcon : PlayIcon} className="size-3" />
 				</button>
 			</div>

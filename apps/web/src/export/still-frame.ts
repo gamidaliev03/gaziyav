@@ -4,12 +4,14 @@ import type { EditorCore } from "@/core";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { VideoCache } from "@/services/video-cache/service";
 import { TICKS_PER_SECOND } from "@/wasm";
+import { hasCompositionsOrLayers } from "@/montage/compositions";
 
 export async function renderStillFrame(
 	editor: EditorCore,
 	size?: { width: number; height: number },
 	/** Media ticks; the playhead when not given. */
 	at?: number,
+	{ includeMotionGraphics = false }: { includeMotionGraphics?: boolean } = {},
 ): Promise<{ blob: Blob; seconds: number }> {
 	const tree = editor.renderer.getRenderTree();
 	const project = editor.project.getActiveOrNull();
@@ -20,9 +22,14 @@ export async function renderStillFrame(
 	const canvas = document.createElement("canvas");
 	canvas.width = size?.width ?? canvasSize.width;
 	canvas.height = size?.height ?? canvasSize.height;
+	const tracks = editor.timeline.getPreviewTracks() ?? editor.scenes.getActiveSceneOrNull()?.tracks;
+	const motion = includeMotionGraphics && tracks && hasCompositionsOrLayers(tracks)
+		? await (await import("@/montage/snapshot")).motionSnapshotTree(editor, project.settings, time)
+		: null;
 	try {
-		await renderer.renderToCanvas({ node: tree, time, targetCanvas: canvas });
+		await renderer.renderToCanvas({ node: motion?.tree ?? tree, time, targetCanvas: canvas });
 	} finally {
+		motion?.release();
 		renderer.videoCache.clearAll();
 	}
 	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));

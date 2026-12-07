@@ -100,8 +100,9 @@ export const voiceRunner: NodeRunner = {
 		const words = wordsOf(node, inputs);
 		const known = words !== undefined;
 		const chars = Array.from((words ?? "").trim()).length;
-		const blocking = keyProblem(speechModel(voice, model)) ?? (known ? voiceTextProblem(chars) : undefined);
-		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), steps: 1, ...(!known && { estimated: true }), ...(blocking && { blocking }) };
+		const speech = speechModel(voice, model);
+		const blocking = keyProblem(speech) ?? (known ? voiceTextProblem(chars) : undefined);
+		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), steps: 1, estimated: !known || speech.unit === "speech", ...(blocking && { blocking }) };
 	},
 	run(node, inputs, ctl) {
 		return speak({ text: wordsOf(node, inputs) ?? "", model: nodeModelId(node), voice: str(node.params.voice), style: str(node.params.style), lang: str(node.params.lang, "auto") }, ctl);

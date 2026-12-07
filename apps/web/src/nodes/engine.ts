@@ -183,11 +183,12 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				setRun(projectId, node.id, { status: "done", stage: undefined, progress: 1, error: undefined });
 				return output;
 			} catch (e) {
-				setJob(projectId, boardId, node.id, undefined);
 				if (ac.signal.aborted || isAbort(e)) {
+					setJob(projectId, boardId, node.id, undefined);
 					setRun(projectId, node.id, { status: "cancelled", stage: undefined, progress: undefined });
 					throw new DOMException("Cancelled", "AbortError");
 				}
+				if (!runner.reattach) setJob(projectId, boardId, node.id, undefined);
 				setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
 				throw e;
 			} finally {
@@ -240,9 +241,11 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			const pending = [...plan.steps];
 			const finished = new Set<string>();
 			const active = new Map<string, Promise<void>>();
+			let reserved = 0;
+			let estimating = false;
 			let stop = false;
 
-			const exec = async (step: (typeof plan.steps)[number]) => {
+			const exec = async (step: (typeof plan.steps)[number], budgetUsd?: number) => {
 				const id = step.nodeId;
 				const planned = nodeById(board0, id);
 				for (;;) {
@@ -270,8 +273,19 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 						continue;
 					}
+					if (node.output && stableJson(node.output) !== stableJson(planned.output) && freshness(board, id) === "fresh") {
+						finished.add(id);
+						report.done.push(id);
+						return;
+					}
+					if (node.job && runner.reattach) {
+						await engine.reattach(board, id);
+						const resumed = hooks.board(plan.boardId);
+						if (resumed && nodeById(resumed, id)?.job) throw new Error("The previous job could not be verified. Retry follows the same job.");
+						continue;
+					}
 					const inputs = readyInputs(board, node);
-					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, ...(price.estimated && { budgetUsd: Math.max(0, round(agreed - report.usd)) }) }, chain.ac.signal);
+					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd }, chain.ac.signal);
 					const out = await flight.done;
 					if (out) {
 						finished.add(id);
@@ -285,14 +299,25 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			try {
 				while (pending.length || active.size) {
 					if (!stop) {
-						for (let i = 0; i < pending.length && active.size < concurrency; ) {
+						for (let i = 0; i < pending.length && active.size < concurrency && !estimating; ) {
 							const step = pending[i];
 							if (!(feeders.get(step.nodeId) ?? []).every((f) => finished.has(f))) {
 								i++;
 								continue;
 							}
+							const quote = price.perNode[step.nodeId];
+							const uncertain = !!quote?.estimated && !quote.cached;
+							// Exact branches can run together. An estimated charge gets the remainder after they settle.
+							if (uncertain && active.size) {
+								i++;
+								continue;
+							}
+							const available = Math.max(0, round(agreed - report.usd - reserved));
+							const budget = price.estimated ? (uncertain ? available : Math.min(available, quote?.usd ?? 0)) : undefined;
+							reserved += budget ?? 0;
+							estimating = uncertain;
 							pending.splice(i, 1);
-							const job = exec(step).catch((e) => {
+							const job = exec(step, budget).catch((e) => {
 								if (report.failed || report.cancelled) return;
 								if (chain.ac.signal.aborted || isAbort(e)) {
 									report.cancelled = true;
@@ -303,7 +328,11 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 								}
 								stop = true;
 							});
-							active.set(step.nodeId, job.finally(() => active.delete(step.nodeId)));
+							active.set(step.nodeId, job.finally(() => {
+								active.delete(step.nodeId);
+								reserved = round(reserved - (budget ?? 0));
+								if (uncertain) estimating = false;
+							}));
 						}
 						if (chain.ac.signal.aborted) {
 							report.cancelled = true;
@@ -333,10 +362,11 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			for (const c of chains) if (c.projectId === projectId && (!nodeId || c.nodes.has(nodeId))) c.ac.abort();
 		},
 
-		async reattach(board) {
+		async reattach(board, nodeId) {
 			const projectId = hooks.projectId();
 			const picks: Promise<unknown>[] = [];
 			for (const node of board.nodes) {
+				if (nodeId !== undefined && node.id !== nodeId) continue;
 				const job = node.job;
 				const flightKey = key(projectId, board.id, node.id);
 				if (!job || flights.has(flightKey)) continue;

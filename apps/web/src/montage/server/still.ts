@@ -5,8 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CancelledError } from "@/studio/server/errors";
-import { dataDir, getFile } from "@/studio/server/files";
-import { findTool, run } from "@/studio/server/tools";
+import { getFile } from "@/studio/server/files";
+import { findTool, reason, run } from "@/studio/server/tools";
 import { LOOPBACK_ONLY_SOURCE, VIA_VPN_SOURCE } from "@/net/remotion-proxy";
 import type { MontageInput } from "../types";
 import { browserFor, bundleDir, nodeCommand, remotionDir } from "./render";
@@ -25,6 +25,7 @@ const onBrowserLog = (log) => {
 	if (text.includes("[montage-error]") || log.type === "error") say("LOG", { type: log.type, text: text.slice(0, 600) });
 };
 ${VIA_VPN_SOURCE}
+// Chrome through the master VPN (net/remotion-proxy.ts)
 const vpn = await viaVpn(a.browserExecutable, path.dirname(process.argv[2]));
 const browser = await openBrowser("chrome", { browserExecutable: vpn.exe || null, chromiumOptions: { gl: "angle" }, logLevel: "error" });
 try {
@@ -67,13 +68,15 @@ export async function renderStills({
 	frames,
 	outDir,
 	signal,
+	measureCoverage = true,
 }: {
 	input: MontageInput;
 	frames: number[];
 	outDir: string;
 	signal?: AbortSignal;
+	measureCoverage?: boolean;
 }): Promise<StillReport> {
-	const script = path.join(dataDir(), "montage-still.mjs");
+	const script = path.join(outDir, "montage-still.mjs");
 	fs.writeFileSync(script, STILL_SCRIPT);
 	const args = path.join(outDir, "still-args.json");
 	const engine = remotionDir();
@@ -105,10 +108,11 @@ export async function renderStills({
 	});
 	if (signal?.aborted) throw new CancelledError();
 	if (r.status !== 0 && report.frames.every((f) => !f.file && !f.error)) {
-		const why = (r.stderr || r.stdout).split("\n").filter(Boolean).slice(-2).join(" ").slice(0, 400);
-		for (const f of report.frames) f.error = `the renderer did not start: ${why || `exit ${r.status}`}`;
+		for (const f of report.frames) f.error = `the renderer did not start: ${reason(r)}`;
 	}
-	for (const f of report.frames) if (f.file) f.coverage = await coverage(f.file, signal).catch(() => undefined);
+	if (measureCoverage) {
+		for (const f of report.frames) if (f.file) f.coverage = await coverage(f.file, signal).catch(() => undefined);
+	}
 	return report;
 }
 

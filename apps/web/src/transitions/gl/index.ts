@@ -34,6 +34,13 @@ export function packGlParams(params: TransitionNumberParam[], values: ParamValue
 			const y = values[`${param.key}Y`];
 			if (typeof x === "number") out[param.slot] = x;
 			if (typeof y === "number") out[param.slot + 1] = y;
+		} else if (param.type === "color") {
+			const raw = values[param.key];
+			if (typeof raw !== "string" || !/^#?(?:[\da-f]{6}|[\da-f]{8})$/i.test(raw)) continue;
+			const hex = raw.replace(/^#/, "").padEnd(8, "f");
+			for (let channel = 0; channel < param.size; channel++) {
+				out[param.slot + channel] = Number.parseInt(hex.slice(channel * 2, channel * 2 + 2), 16) / 255;
+			}
 		}
 	}
 	return out;
