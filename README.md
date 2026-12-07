@@ -42,7 +42,7 @@ Modal used 83.7 GPU seconds. Its figure excludes storage and other account charg
 
 ### How much did a short voice-over cost?
 
-We used Qwen3 TTS to read the same 48-character English line in Ryan’s voice. With weights already downloaded, Modal saved a WAV in 77.34 s and the job meter recorded $0.0138. WaveSpeed delivered an MP3 in 15.00 s and charged $0.005. Both files were mono at 24 kHz. These figures are from one run on each service. [WaveSpeed Qwen3 TTS pricing](https://wavespeed.ai/docs/docs-api/wavespeed-ai/qwen3-tts/text-to-speech)
+We used Qwen3 TTS to read the same 48-character English line in Ryan’s voice. With the weights already downloaded, our updated Modal service saved a 24 kHz WAV in **51.10 s** and its job meter recorded **$0.0083**. WaveSpeed delivered a 24 kHz MP3 in **15.00 s** and charged **$0.005**. Both recordings contain all nine words. Timing and cost can change with the text and the state of the worker. [WaveSpeed Qwen3 TTS pricing](https://wavespeed.ai/docs/docs-api/wavespeed-ai/qwen3-tts/text-to-speech)
 
 The editor is free. Cloud generation uses your provider account, and only a job's required inputs go to the selected service. Saved outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
 
