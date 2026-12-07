@@ -25,7 +25,7 @@ const onBrowserLog = (log) => {
 	if (text.includes("[montage-error]") || log.type === "error") say("LOG", { type: log.type, text: text.slice(0, 600) });
 };
 ${VIA_VPN_SOURCE}
-// Chrome through the master VPN (net/remotion-proxy.ts)
+// Open Chrome through the configured render proxy (net/remotion-proxy.ts).
 const vpn = await viaVpn(a.browserExecutable, path.dirname(process.argv[2]));
 const browser = await openBrowser("chrome", { browserExecutable: vpn.exe || null, chromiumOptions: { gl: "angle" }, logLevel: "error" });
 try {

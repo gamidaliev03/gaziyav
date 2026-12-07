@@ -1,4 +1,4 @@
-// Russian for the 27.11 list, area «lipsync» (docs/WISHES.md 88–115). One file per area so the areas never edit the same table.
+// Russian strings for the Lip Sync panel.
 // Exact strings: English → Russian. Patterns: a RegExp for the English with its Russian ($1, $2… are the parts in brackets).
 export const RU_1127_LIPSYNC: Record<string, string> = {
 	"The AI agent needs a WaveSpeed key: Settings → Services.": "ИИ-агенту нужен ключ WaveSpeed: Настройки → Сервисы.",

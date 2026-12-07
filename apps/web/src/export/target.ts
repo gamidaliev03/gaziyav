@@ -48,7 +48,7 @@ export const isProRes = (codec: ExportCodec) => codec.startsWith("prores");
  * 10-bit ramp of 600 levels leaves as 328). A 10-bit, ProRes or HDR export is a 10-bit FILE whose picture has 8-bit
  * steps — the Export window and the manifest say so wherever such a file is chosen (render, 11.11). A real 10-bit
  * path needs frames uploaded as ≥ 10-bit textures, a float chain in the compositor and raw 10-bit frames carried to
- * the encoder (WebCodecs here takes no 10-bit HEVC or ProRes encode at all): docs/night/ideal-render.md, part C.
+ * the encoder (WebCodecs here takes no 10-bit HEVC or ProRes encode at all).
  */
 export const PICTURE_BITS = 8;
 /** Bits per channel of the picture inside a file of `target`: never more than the frames carry. */

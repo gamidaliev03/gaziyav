@@ -73,7 +73,6 @@ import { exportSaveName, matchesDownload } from "./export/file-name";
 import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
-import { SendToTelegram } from "@/workspace/telegram/send";
 import { lookAtWrittenExport } from "./export/check-written";
 import {
 	type ExportPrefs,
@@ -2741,7 +2740,6 @@ function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () =>
 					Export again
 				</Button>
 			</div>
-			{!failed && !waiting && job.reveal && <SendToTelegram file={job.messageTitle} />}
 		</div>
 	);
 }
