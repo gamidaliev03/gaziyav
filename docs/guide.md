@@ -28,6 +28,15 @@ In **Media → AI image** or **AI video**, the button shows an estimate. A new M
 
 When a model runs for the first time, Modal prepares its files on CPU. The job card shows the download, the number of files ready when available, and when the graphics card starts. Later jobs reuse those files. Review the estimate and spending limit before generating. Model, resolution, duration and inputs affect the price. After the result is saved in your project, the server removes its copy following a grace period.
 
+### Choose a service for your first take
+
+| What you need | What happened in a matched test |
+| --- | --- |
+| Spend less on a five-second MiniMax H3 video at 480p | With weights already downloaded, Modal delivered the file in 159 s and the job meter recorded $0.0463. WaveSpeed charged $0.10 and delivered its file in 41 s. |
+| Get a short voice-over quickly | For a 48-character English line read by Ryan in Qwen3 TTS, WaveSpeed charged $0.005 and delivered an MP3 in 15 s. Modal saved a WAV in 77 s and its job meter recorded $0.0138. |
+
+Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
+
 ## Reference media, voices and lip sync
 
 - In **AI → AI video**, choose a mode. Pick an image, video or frame from the **Media Pool**, **Timeline** or a **File**. Set the playhead to the frame you want and check the thumbnail before generating.
