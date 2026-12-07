@@ -160,8 +160,9 @@ async function renderGroup(group: LayerGroup, base: Omit<MontageInput, "items" |
 		const end = group.items.reduce((m, it) => Math.max(m, it.from + it.dur), 0);
 		const input: MontageInput = { ...base, items: group.items, durationInFrames: Math.max(2, Math.ceil(end * base.fps) + 1) };
 		const start = await fetch("/api/montage/layer-proxy", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ input }) });
-		let job = (await start.json().catch(() => null)) as { id: string; status: string; error?: string; result?: { fileId: string; name: string; offset: number }; stages?: { id: string; progress?: number }[] } | null;
-		if (!start.ok || !job?.id) throw new Error(job?.error || t("The graphics renderer could not start."));
+		const accepted = (await start.json().catch(() => null)) as { id: string; status: string; error?: string; result?: { fileId: string; name: string; offset: number }; stages?: { id: string; progress?: number }[] } | null;
+		if (!start.ok || !accepted?.id) throw new Error(accepted?.error || t("The graphics renderer could not start."));
+		let job = accepted;
 		while (job.status === "running") {
 			if (signal?.aborted) {
 				await fetch(`/api/montage/jobs/${job.id}`, { method: "DELETE", headers }).catch(() => {});
