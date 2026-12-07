@@ -28,14 +28,14 @@ from .lipsync_engine import run as latentsync_run
 from .store import SILENCE_DB, DictStore, asset_descriptor, audio_peak_db, probe_file, resolve_rel
 from .tts_engine import synthesize as tts_synthesize
 from .chatterbox_engine import synthesize as chatterbox_synthesize
-from .tbdub_engine import ensure_checkpoints as tbdub_prepare_weights, run as tbdub_run, preprocess as tbdub_preprocess, video_digest as tbdub_video_digest
+from .tbdub_engine import ensure_checkpoints as tbdub_prepare_weights, run as tbdub_run, preprocess as tbdub_preprocess, video_digest as tbdub_video_digest, missing_checkpoint_gb as tbdub_missing_gb
 from . import video_extend, voice_presets
 from .audio_utils import fit_audio_to_video
-from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, check_job_limits, check_job_state
+from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, check_job_limits, check_job_state, tbdub_cpu_accounting
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.90")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.91")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -190,6 +190,18 @@ def _register_current_call(store: Any, job_id: str, *, tbdub_gpu: bool = False) 
         store.update(job_id, **{field: call_id})
 
 
+def _tbdub_cpu_budget(job: Dict[str, Any]) -> int:
+    if job.get("tbdub_cpu_budget_seconds"):
+        return int(job["tbdub_cpu_budget_seconds"])
+    timeout = int(job.get("timeout_seconds") or JOB_TIMEOUT)
+    if not job.get("cost_limit_usd"):
+        return timeout
+    # Older queued jobs reserved GPU money only. Carve the CPU stage out of that same reserve.
+    clips = (job.get("inputs") or {}).get("video") or [{}]
+    estimate = registry.tbdub_preprocessing_seconds(float(clips[0].get("duration") or 0))
+    return min(timeout, math.ceil(estimate * config.JOB_COST_SAFETY_FACTOR))
+
+
 def _finish(
     store: Any,
     job_id: str,
@@ -206,7 +218,10 @@ def _finish(
     elapsed = max(0.0, time.time() - billed_from)
     job = store.get(job_id) or {}
     prep_seconds = float(job.get("weight_prep_seconds") or 0)
-    cost = round(elapsed * _rate(gpu) + prep_seconds * config.WEIGHT_PREP_USD_PER_SECOND, 4)
+    _, cpu_cost = tbdub_cpu_accounting(job, time.time())
+    if job.get("task") == "tbdub":
+        fields["tbdub_cpu_cost_usd"] = round(cpu_cost, 6)
+    cost = round(elapsed * _rate(gpu) + prep_seconds * config.WEIGHT_PREP_USD_PER_SECOND + cpu_cost, 4)
     final = store.update(job_id, gpu_seconds=round(elapsed, 1), cost_usd=cost, finished_at=time.time(), **fields)
     if final and final.get("status") in ("done", "error", "canceled"):
         elapsed = float(final.get("gpu_seconds") or 0)
@@ -230,22 +245,17 @@ def _cpu_stage_heartbeat(
     label,
     interval: float = 4.0,
 ) -> None:
-    """Publish the elapsed CPU preprocessing time.
-
-    The face preprocessing runs as a separate process that reports no
-    progress of its own, so without this the client would stare at a frozen
-    bar for the whole (multi-minute) stage.
-    """
+    """Keep reporting elapsed time during face preprocessing and checkpoint downloads."""
     while not stop.wait(interval):
         elapsed = int(time.time() - started)
         current = store.get(job_id) or {}
-        if current.get("status") not in ("queued", "running"):
+        if stop.is_set() or current.get("status") not in ("queued", "running"):
             return
         _update(
             store,
             job_id,
             stage=f"{label()} · {elapsed} с",
-            progress=round(0.02 + min(0.08, elapsed / 2250.0), 3),
+            progress=max(float(current.get("progress") or 0), round(0.02 + min(0.08, elapsed / 2250.0), 3)),
         )
 
 
@@ -391,6 +401,16 @@ WEIGHT_PREP_TASKS = COMFY_TASKS | {"tts", "chatterbox", "lipsync"}
 
 
 def _missing_weights_for_workflow(model: Dict[str, Any], params: Dict[str, Any]) -> Optional[float]:
+    if model.get("task") == "tbdub":
+        mode = "student" if model["id"] == "tbdub-student" else "teacher"
+        # A ready mount is sufficient for a quote. Refresh an incomplete view before adding download costs.
+        if not tbdub_missing_gb(mode):
+            return 0.0
+        try:
+            data_vol.reload()
+        except Exception:  # A busy/unavailable mount cannot establish a cache hit.
+            return None
+        return tbdub_missing_gb(mode)
     if model.get("task") not in WEIGHT_PREP_TASKS:
         return None
     missing = downloads.missing_weights_gb(model, params)
@@ -904,7 +924,7 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
             benchmark_hook=benchmark,
         )
         post_stop.set()
-        _check_limits(store, job_id, started, gpu)
+        check_job_state(store.get(job_id) or {})
         # A lipsync that writes a truncated or mute file would be paid for and
         # silently unusable: verify the produced media before calling it done.
         output_info = probe_file(out_path)
@@ -933,7 +953,7 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
         }
         _update(store, job_id, meta=meta)
         descriptor = asset_descriptor(f"out/{job_id}/lipsync.mp4", out_path)
-        _succeed(store, job_id, started, gpu, [descriptor], container_started_at=container_started_at)
+        _succeed(store, job_id, started, gpu, [descriptor], container_started_at=container_started_at, inference_finished=True)
     except Exception as exc:  # noqa: BLE001
         try:
             post_stop.set()
@@ -973,9 +993,9 @@ TBDUB_WORKERS = {
     volumes={"/data": data_vol},
     secrets=[secret],
     timeout=JOB_TIMEOUT,
-    cpu=4,
-    memory=32768,
-    scaledown_window=60,
+    cpu=config.TBDUB_CPU_CORES,
+    memory=config.TBDUB_MEMORY_MIB,
+    scaledown_window=config.TBDUB_CPU_IDLE_SECONDS,
     min_containers=0,
     buffer_containers=0,
     max_containers=1,
@@ -989,14 +1009,25 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
     started = time.time()
     _register_current_call(store, job_id)
 
+    cpu_timeout = _tbdub_cpu_budget(job)
+
     def check_cpu() -> bool:
         current = store.get(job_id) or {}
-        return check_job_limits(current, started=started, gpu_rate=0.0)
+        return check_job_limits({**current, "timeout_seconds": cpu_timeout}, started=started, gpu_rate=0.0)
 
     spawning_gpu = False
     try:
         check_cpu()
-        _update(store, job_id, stage="TBDub CPU: подготавливаю входы", progress=0.02)
+        legacy_fields = {}
+        if not job.get("tbdub_cpu_budget_seconds") and job.get("cost_limit_usd"):
+            reserve = (cpu_timeout + config.TBDUB_CPU_IDLE_SECONDS) * config.TBDUB_CPU_USD_PER_SECOND
+            remaining_gpu = math.floor((float(job.get("gpu_cost_limit_usd") or job["cost_limit_usd"]) - reserve) * 10000) / 10000
+            if remaining_gpu <= 0:
+                raise JobCostLimit("Лимита не хватает на CPU preprocessing и GPU")
+            legacy_fields["gpu_cost_limit_usd"] = remaining_gpu
+            job = {**job, **legacy_fields}
+        store.update(job_id, status="running", tbdub_cpu_started_at=started, tbdub_cpu_budget_seconds=cpu_timeout,
+                     stage="TBDub CPU: подготавливаю входы", progress=0.02, **legacy_fields)
         data_vol.reload()
         inputs = job.get("inputs") or {}
         video = (inputs.get("video") or [None])[0]
@@ -1029,16 +1060,16 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
                 video=str(video_path),
                 output_dir=out_dir / "tbdub-preprocess",
                 cache_path=cache_path,
-                timeout_seconds=float(job.get("timeout_seconds") or JOB_TIMEOUT),
+                timeout_seconds=float(cpu_timeout),
                 should_cancel=check_cpu,
                 on_stage=on_cpu_stage,
             )
+            check_cpu()
+            mode = "student" if job["model_id"] == "tbdub-student" else "teacher"
+            tbdub_prepare_weights(on_cpu_stage, mode=mode)
+            check_cpu()
         finally:
             stop_heartbeat.set()
-        check_cpu()
-        mode = "student" if job["model_id"] == "tbdub-student" else "teacher"
-        tbdub_prepare_weights(on_cpu_stage, mode=mode)
-        check_cpu()
         _update(
             store,
             job_id,
@@ -1051,7 +1082,7 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
         data_vol.commit()
         remaining = max(1, int(float(job.get("timeout_seconds") or JOB_TIMEOUT) - (time.time() - started)))
         cpu_seconds = round(time.time() - started, 2)
-        _update(store, job_id, timeout_seconds=remaining, tbdub_cpu_seconds=cpu_seconds)
+        store.update(job_id, timeout_seconds=remaining, tbdub_cpu_seconds=cpu_seconds)
         check_cpu()
         gpu_job = {**job, "timeout_seconds": remaining}
         gpu = _job_gpu(store, job_id, registry.get_model(job["model_id"]) or {})
@@ -1085,15 +1116,20 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
                     submit_error=str(exc)[:500],
                 )
             return
-        _update(
-            store,
+        finished = time.time()
+        seconds, cost = tbdub_cpu_accounting({**current, "tbdub_cpu_started_at": started}, finished)
+        final = store.update(
             job_id,
+            tbdub_cpu_seconds=round(seconds, 2), tbdub_cpu_cost_usd=round(cost, 6),
+            gpu_seconds=0, cost_usd=round(cost, 4),
             status="canceled" if canceled else "error",
             stage="Отменено" if canceled else "Ошибка CPU preprocessing",
             error=None if canceled else str(exc)[:2000],
             finished_at=time.time(),
             progress=0,
         )
+        if final:
+            store.record_cost(job_id, float(final.get("gpu_seconds") or 0), float(final.get("cost_usd") or 0), ok=final["status"] == "done")
 
 
 def _run_lipsync(job_id: str, started_at: Optional[float] = None) -> None:
@@ -1266,7 +1302,7 @@ def spawn_job(job_id: str) -> str:
     task = job.get("task")
     if task == "tbdub" or job.get("prepare_weights"):
         if task == "tbdub":
-            configured = tbdub_cpu_pipeline.with_options(timeout=int(job.get("timeout_seconds") or JOB_TIMEOUT))
+            configured = tbdub_cpu_pipeline.with_options(timeout=_tbdub_cpu_budget(job))
         else:
             configured = prepare_weights_then_generate.with_options(timeout=int(job["weight_prep_budget_seconds"]))
         call = configured.spawn(job_id)

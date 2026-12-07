@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional
 
+from . import config
 from .store import TERMINAL_STATUSES
 
 
@@ -30,6 +31,19 @@ class JobCostLimit(JobStopped):
 
 def elapsed_seconds(started: float, now: Optional[float] = None) -> float:
     return max(0.0, (time.time() if now is None else now) - float(started))
+
+
+def tbdub_cpu_accounting(job: Dict[str, Any], finished: float) -> tuple[float, float]:
+    """Measured worker wall time, or bounded elapsed time if the call was killed. No queue/idle time billed as measured."""
+    elapsed = job.get("tbdub_cpu_seconds")
+    if elapsed is None:
+        start = job.get("tbdub_cpu_started_at")
+        if start is None:
+            return 0.0, 0.0
+        limit = float(job.get("tbdub_cpu_budget_seconds") or job.get("timeout_seconds") or config.MAX_JOB_SECONDS)
+        elapsed = min(limit, elapsed_seconds(start, finished))
+    seconds = max(0.0, float(elapsed))
+    return seconds, seconds * config.TBDUB_CPU_USD_PER_SECOND
 
 
 def check_job_state(job: Dict[str, Any]) -> None:

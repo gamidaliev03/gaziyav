@@ -273,6 +273,12 @@ def test_tbdub_student_uses_only_official_two_steps(tmp_path, monkeypatch):
     assert response.status_code == 200, response.json()
     assert response.json()["gpu"] == "L40S"
     assert response.json()["params"]["lipsync_steps"] == 2
+    quote = client.post("/api/quote?input_seconds=5", json={"model_id": "tbdub-student"}).json()
+    job = response.json()
+    assert job["cost_limit_usd"] == quote["cost_limit_usd"]
+    assert job["gpu_cost_limit_usd"] < job["cost_limit_usd"]
+    assert job["tbdub_cpu_budget_seconds"] >= quote["tbdub_cpu_seconds"] > 0
+    assert not job["prepare_weights"] and job["weight_prep_budget_seconds"] == 0
     rejected = client.post(
         "/api/jobs",
         json={

@@ -61,6 +61,13 @@ def test_complete_receipt_is_idempotent_and_purges_after_grace(tmp_path, monkeyp
     assert folder.exists()
     assert not novel.exists()
     clock += 61
+    assert folder.exists()
+    denied = client.get(f"/api/files/{outputs[0]['rel']}", headers={"Range": "bytes=0-1"})
+    assert denied.status_code == 410
+    assert denied.headers["Cache-Control"] == "private, no-store"
+    assert client.get(f"/api/download/{outputs[1]['rel']}").status_code == 410
+    assert client.get("/api/files/out//finished/first.png").status_code == 410
+    assert client.get("/api/files/out/legacy/original.png").content == b"legacy"
     assert client.get("/api/stats").status_code == 200
     assert not folder.exists()
     assert client.get(f"/api/files/{outputs[0]['rel']}").status_code == 410

@@ -243,6 +243,11 @@ def _workload_factor(
     return max(0.01, factor)
 
 
+def tbdub_preprocessing_seconds(input_seconds: Optional[float]) -> float:
+    # Student 1.0.90: 39.66 s on a 4.48 s, 720x1280/25 fps clip; Teacher shares preprocessing.
+    return 40.0 * max(1.0, (input_seconds or 4.48) / 4.48)
+
+
 def execution_plan(
     model: Dict[str, Any],
     params: Optional[Dict[str, Any]] = None,
@@ -273,11 +278,22 @@ def execution_plan(
         # Setup + persistent-volume writes measured separately from GPU inference.
         cpu_download = min(config.WEIGHT_PREP_MAX_SECONDS, 15.0 + cpu_download_gb / 0.12)
 
+    tbdub_cpu = 0.0
+    tbdub_download = 0.0
+    if model.get("task") == "tbdub":
+        # Do not assume the face/weights cache hits or bill its wall time to the GPU.
+        # Unknown volume state: allow a cold download, including up to 25 GB. The CPU worker owns this pull.
+        missing = cpu_download_gb if cpu_download_gb is not None else (0.0 if weights_cached else 25.0)
+        # A first download has network + persistence latency; 50 MB/s is a planning assumption.
+        tbdub_download = 15.0 + missing / 0.05 if missing > 0 else 0.0
+        tbdub_cpu = tbdub_preprocessing_seconds(input_seconds) + tbdub_download
+        cpu_download = 0.0
+
     for gpu in options:
         profile = profiles.get(gpu) or {}
         rate = float(gpus()[gpu]["usd_per_sec"])
         startup = float(profile.get("startup_seconds", 30 if cold_start else 2)) if cold_start else 2.0
-        download = 0.0 if weights_cached or cpu_download_gb is not None else weight_gb / max(0.01, float(profile.get("download_gbps", 0.15)))
+        download = 0.0 if tbdub_cpu or weights_cached or cpu_download_gb is not None else weight_gb / max(0.01, float(profile.get("download_gbps", 0.15)))
         load = weight_gb / max(0.01, float(profile.get("load_gbps", 1.0)))
         speed = max(0.01, float(profile.get("generation_speed", 1.0)))
         generation = float(model.get("estimate_seconds", 0)) * workload * reference_speed / speed
@@ -301,9 +317,10 @@ def execution_plan(
                 startup += 12.0
             generation *= 1.25
         gpu_total = startup + download + load + generation
-        total = gpu_total + cpu_download
+        total = gpu_total + cpu_download + tbdub_cpu
         gpu_cost = gpu_total * rate
         cpu_cost = cpu_download * config.WEIGHT_PREP_USD_PER_SECOND
+        tbdub_cost = (tbdub_cpu + config.TBDUB_CPU_IDLE_SECONDS) * config.TBDUB_CPU_USD_PER_SECOND if tbdub_cpu else 0.0
         candidates.append(
             {
                 "gpu": gpu,
@@ -316,7 +333,10 @@ def execution_plan(
                 "gpu_cost_usd": round(gpu_cost, 6),
                 "cpu_prep_seconds": round(cpu_download, 2),
                 "cpu_prep_usd": round(cpu_cost, 6),
-                "cost_usd": round(gpu_cost + cpu_cost, 6),
+                "tbdub_cpu_seconds": round(tbdub_cpu, 2),
+                "tbdub_weight_download_seconds": round(tbdub_download, 2),
+                "tbdub_cpu_usd": round(tbdub_cost, 6),
+                "cost_usd": round(gpu_cost + cpu_cost + tbdub_cost, 6),
                 "measured": measured is not None,
             }
         )

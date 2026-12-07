@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config, registry, voice_presets
-from .job_limits import SpawnRejected
+from .job_limits import SpawnRejected, tbdub_cpu_accounting
 from .result_retention import RESULT_POLICY, ResultRetention
 from .store import asset_descriptor, new_id, now, resolve_rel, retry_job_id
 
@@ -99,16 +99,23 @@ def _job_budget(model: Dict[str, Any], plan: Dict[str, Any]) -> tuple[float, flo
     if max_job_cost > 0 and estimate > max_job_cost:
         raise HTTPException(status_code=429, detail=f"Оценка ${estimate:.4f} превышает лимит задачи ${max_job_cost:.4f}")
     safety_factor = max(1.0, float(getattr(config, "JOB_COST_SAFETY_FACTOR", 1.5)))
-    prep_estimate = float(plan["cpu_prep_seconds"])
+    tbdub = model.get("task") == "tbdub"
+    prep_estimate = float(plan["tbdub_cpu_seconds"] if tbdub else plan["cpu_prep_seconds"])
+    idle = config.TBDUB_CPU_IDLE_SECONDS if tbdub else 0
+    rate = config.TBDUB_CPU_USD_PER_SECOND if tbdub else config.WEIGHT_PREP_USD_PER_SECOND
+    timeout_seconds = min(config.MAX_JOB_SECONDS, int(model.get("timeout_seconds") or config.MAX_JOB_SECONDS))
+    if not math.isfinite(float(plan["total_seconds"])) or float(plan["total_seconds"]) > timeout_seconds:
+        raise HTTPException(status_code=429, detail=f"Оценка длительности превышает жёсткий лимит {timeout_seconds} с")
+    prep_max = timeout_seconds - math.ceil(plan["gpu_seconds"]) if tbdub else config.WEIGHT_PREP_MAX_SECONDS
     gpu_estimate = float(plan["gpu_cost_usd"])
-    prep_seconds = min(config.WEIGHT_PREP_MAX_SECONDS, math.ceil(prep_estimate * safety_factor))
+    prep_seconds = min(prep_max, math.ceil(prep_estimate * safety_factor))
     if max_job_cost > 0:
         # A tight cap must leave time for inference as well as weight preparation.
         # Spend margin on CPU only after reserving the expected GPU runtime.
-        prep_seconds = min(prep_seconds, math.floor(max(0.0, max_job_cost - gpu_estimate) / config.WEIGHT_PREP_USD_PER_SECOND))
+        prep_seconds = min(prep_seconds, math.floor(max(0.0, max_job_cost - gpu_estimate) / rate) - idle)
         if prep_seconds < prep_estimate:
             raise HTTPException(status_code=429, detail="Лимита не хватает на подготовку модели и запуск GPU")
-    prep_budget = round(prep_seconds * config.WEIGHT_PREP_USD_PER_SECOND, 4)
+    prep_budget = (math.ceil((prep_seconds + idle) * rate * 10000) / 10000 if tbdub else round(prep_seconds * rate, 4))
     gpu_budget = gpu_estimate * safety_factor
     cost_limit = gpu_budget + prep_budget
     if max_job_cost > 0:
@@ -117,12 +124,6 @@ def _job_budget(model: Dict[str, Any], plan: Dict[str, Any]) -> tuple[float, flo
     gpu_budget = round(cost_limit - prep_budget, 4)
     if gpu_budget <= 0:
         raise HTTPException(status_code=429, detail="Лимита не хватает на подготовку модели и запуск GPU")
-    timeout_seconds = min(
-        int(getattr(config, "MAX_JOB_SECONDS", 1800)),
-        int(model.get("timeout_seconds") or getattr(config, "MAX_JOB_SECONDS", 1800)),
-    )
-    if not math.isfinite(float(plan["total_seconds"])) or float(plan["total_seconds"]) > timeout_seconds:
-        raise HTTPException(status_code=429, detail=f"Оценка длительности превышает жёсткий лимит {timeout_seconds} с")
     return estimate, cost_limit, gpu_budget, prep_seconds, timeout_seconds
 
 
@@ -160,6 +161,12 @@ def _stale_deadline(job: Dict[str, Any]) -> Optional[float]:
     if status not in ACTIVE_STATUSES:
         return None
     limit = float(job.get("timeout_seconds") or getattr(config, "MAX_JOB_SECONDS", 1800) or 1800)
+    cpu_started = job.get("tbdub_cpu_started_at")
+    if cpu_started and not job.get("gpu_started_at"):
+        if job.get("tbdub_cpu_seconds") is None:
+            return float(cpu_started) + float(job.get("tbdub_cpu_budget_seconds") or limit)
+        # The CPU finished and the GPU may be waiting for capacity.
+        return float(cpu_started) + float(job["tbdub_cpu_seconds"]) + 2 * limit
     if status == "running":
         started = float(job.get("started_at") or job.get("created_at") or 0)
         # A running worker is bounded by Modal's own per-call timeout.
@@ -225,7 +232,7 @@ def _settle_stopped_job(
         return job
     finished = now()
     started = float(job.get("gpu_started_at") or 0)
-    if not started and not job.get("prepare_weights"):
+    if not started and not job.get("prepare_weights") and not job.get("tbdub_cpu_started_at"):
         started = float(job.get("started_at") or 0)
     prep_started = float(job.get("weight_prep_started_at") or 0)
     prep_budget = float(job.get("weight_prep_budget_seconds") or 0)
@@ -243,13 +250,15 @@ def _settle_stopped_job(
             limit = min(limit, cost_limit / rate)
         startup = max(0.0, float(job.get("started_at") or started) - started)
         elapsed = min(elapsed, limit + startup)
+    cpu_seconds, cpu_cost = tbdub_cpu_accounting(job, finished)
     fields = {
+        **({"tbdub_cpu_seconds": round(cpu_seconds, 2), "tbdub_cpu_cost_usd": round(cpu_cost, 6)} if job.get("task") == "tbdub" else {}),
         "status": "error" if expired else "canceled",
         "stage": "Жёсткий лимит" if expired else "Отменено",
         "progress": 0,
         "finished_at": finished,
         "gpu_seconds": round(elapsed, 1),
-        "cost_usd": round(elapsed * rate + prep_seconds * config.WEIGHT_PREP_USD_PER_SECOND, 4),
+        "cost_usd": round(elapsed * rate + prep_seconds * config.WEIGHT_PREP_USD_PER_SECOND + cpu_cost, 4),
         "error": "Задача остановлена сервером: воркер не сообщил результат (превышен лимит длительности)" if expired else None,
     }
     settled = runtime.store.update(job["id"], **fields) or {**job, **fields}
@@ -365,6 +374,11 @@ def create_app(runtime: Runtime) -> FastAPI:
         _, cost_limit, _, _, _ = _job_budget(model, plan)
         return {
             "cost_usd": plan["cost_usd"],
+            **({
+                "tbdub_cpu_seconds": plan["tbdub_cpu_seconds"],
+                "tbdub_cpu_usd": plan["tbdub_cpu_usd"],
+                "tbdub_weight_download_seconds": plan["tbdub_weight_download_seconds"],
+            } if model.get("task") == "tbdub" else {}),
             "cost_limit_usd": cost_limit,
             "estimated_seconds": plan["total_seconds"],
             "gpu": plan["gpu"],
@@ -445,44 +459,40 @@ def create_app(runtime: Runtime) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def result_missing(rel: str) -> None:
-        slots = rel.split("/", 2)
-        if len(slots) == 3 and slots[0] == "out":
-            if retention.expired(slots[1], runtime.store.get(slots[1])):
-                raise HTTPException(status_code=410, detail="Срок хранения результата в Modal истёк")
-        raise HTTPException(status_code=404, detail="Файл не найден")
+    def readable_file(rel: str, reload_delay: float = 0) -> Path:
+        try:
+            path = resolve_rel(rel)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Плохой путь")
+        # Check the resolved path as the output may still await a bounded cleanup batch.
+        slots = path.relative_to(config.DATA_DIR.resolve()).parts
+        if len(slots) >= 3 and slots[0] == "out" and retention.expired(slots[1], runtime.store.get(slots[1])):
+            raise HTTPException(
+                status_code=410,
+                detail="Срок хранения результата в Modal истёк",
+                headers={"Cache-Control": "private, no-store"},
+            )
+        if not path.exists() and runtime.on_file_missing:
+            try:
+                runtime.on_file_missing()
+            except Exception:  # noqa: BLE001
+                pass
+            if reload_delay:
+                time.sleep(reload_delay)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Файл не найден")
+        return path
 
     @app.get("/api/files/{rel:path}", dependencies=[Depends(check_key)])
     def files(rel: str) -> FileResponse:
-        try:
-            path = resolve_rel(rel)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Плохой путь")
-        if not path.exists() and runtime.on_file_missing:
-            try:
-                runtime.on_file_missing()
-            except Exception:  # noqa: BLE001
-                pass
-            time.sleep(0.2)
-        if not path.is_file():
-            result_missing(rel)
+        path = readable_file(rel, reload_delay=0.2)
         media_type = "audio/mp4" if path.suffix.lower() == ".m4a" else mimetypes.guess_type(path.name)[0]
-        return FileResponse(path, media_type=media_type or "application/octet-stream", filename=path.name)
+        return FileResponse(path, media_type=media_type or "application/octet-stream", filename=path.name, headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/download/{rel:path}", dependencies=[Depends(check_key)])
     def download(rel: str) -> FileResponse:
-        try:
-            path = resolve_rel(rel)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Плохой путь")
-        if not path.exists() and runtime.on_file_missing:
-            try:
-                runtime.on_file_missing()
-            except Exception:  # noqa: BLE001
-                pass
-        if not path.is_file():
-            result_missing(rel)
-        return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+        path = readable_file(rel)
+        return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers={"Cache-Control": "private, no-store"})
 
     # -------------------------------------------------- synthetic voice library
     @app.get("/api/voice-presets", dependencies=[Depends(check_key)])
@@ -698,7 +708,7 @@ def create_app(runtime: Runtime) -> FastAPI:
             "params": params,
             "inputs": inputs,
             "status": "queued",
-            "stage": "Preparing model weights on CPU" if prep_seconds else INITIAL_STAGE.get(str(model.get("task") or ""), "Поднимаю GPU"),
+            "stage": "Preparing model weights on CPU" if prep_seconds and model.get("task") != "tbdub" else INITIAL_STAGE.get(str(model.get("task") or ""), "Поднимаю GPU"),
             "progress": 0.01,
             "created_at": now(),
             "started_at": None,
@@ -708,13 +718,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             "cost_estimate": estimate,
             "cost_limit_usd": cost_limit,
             "gpu_cost_limit_usd": gpu_budget,
-            "prepare_weights": bool(prep_seconds),
-            "weight_prep_budget_seconds": prep_seconds,
+            "prepare_weights": bool(prep_seconds) and model.get("task") != "tbdub",
+            "weight_prep_budget_seconds": 0 if model.get("task") == "tbdub" else prep_seconds,
+            **({"tbdub_cpu_budget_seconds": prep_seconds, "tbdub_cpu_idle_allowance_seconds": config.TBDUB_CPU_IDLE_SECONDS} if model.get("task") == "tbdub" else {}),
             "result_retention_policy": RESULT_POLICY,
             "estimated_seconds": plan["total_seconds"],
             "cost_breakdown": {
                 key: plan[key]
-                for key in ("startup_seconds", "download_seconds", "load_seconds", "generation_seconds", "total_seconds")
+                for key in ("startup_seconds", "download_seconds", "load_seconds", "generation_seconds", "total_seconds", "tbdub_cpu_seconds", "tbdub_cpu_usd")
             },
             "timeout_seconds": timeout_seconds,
             "modal_function_call_id": None,
@@ -869,7 +880,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
     if config.WEB_DIR.exists():
         app.mount("/", StaticFiles(directory=str(config.WEB_DIR), html=True), name="web")

@@ -50,6 +50,11 @@ MAX_JOB_COST_USD = _finite_setting("STUDIO_MAX_JOB_COST_USD", "0.8")
 MAX_JOB_SECONDS = int(os.environ.get("STUDIO_MAX_JOB_SECONDS", "1800"))
 JOB_COST_SAFETY_FACTOR = _finite_setting("STUDIO_JOB_COST_SAFETY_FACTOR", "1.5", minimum=1.0)
 # Provisioned CPU pull (1 core, 2 GiB) has a fixed small budget and scales to zero.
+# Modal lists physical cores and GiB; the estimate uses requested resources, before credits.
+TBDUB_CPU_CORES = 4
+TBDUB_MEMORY_MIB = 32768
+TBDUB_CPU_USD_PER_SECOND = TBDUB_CPU_CORES * 0.0000131 + (TBDUB_MEMORY_MIB / 1024) * 0.00000222
+TBDUB_CPU_IDLE_SECONDS = 2
 WEIGHT_PREP_MAX_SECONDS = 600
 WEIGHT_PREP_USD_PER_SECOND = 0.000020
 MAX_UPLOAD_BYTES = int(os.environ.get("STUDIO_MAX_UPLOAD_MB", "256")) * 1024 * 1024

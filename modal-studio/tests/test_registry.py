@@ -77,7 +77,7 @@ def test_execution_plan_prices_all_phases_and_ignores_manual_gpu():
         assert plan["startup_seconds"] >= 0
         assert plan["generation_seconds"] > 0
         if plan["weights_gb"]:
-            assert plan["download_seconds"] > 0
+            assert plan["download_seconds"] + plan["tbdub_weight_download_seconds"] > 0
             assert plan["load_seconds"] >= 0
         for candidate in plan["candidates"]:
             phases = sum(
@@ -85,8 +85,8 @@ def test_execution_plan_prices_all_phases_and_ignores_manual_gpu():
                 for key in ("startup_seconds", "download_seconds", "load_seconds", "generation_seconds")
             )
             rate = registry.gpus()[candidate["gpu"]]["usd_per_sec"]
-            assert candidate["total_seconds"] == pytest.approx(phases, abs=0.02)
-            assert candidate["cost_usd"] == pytest.approx(phases * rate, abs=0.0001)
+            assert candidate["total_seconds"] == pytest.approx(phases + candidate["tbdub_cpu_seconds"], abs=0.02)
+            assert candidate["cost_usd"] == pytest.approx(phases * rate + candidate["tbdub_cpu_usd"], abs=0.0001)
         assert registry.resolve_gpu(model, "B300", params) == plan["gpu"]
         assert plan["estimate_kind"] in ("unverified_cold_start_estimate", "measured_gpu_benchmark")
 

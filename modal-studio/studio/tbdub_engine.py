@@ -32,6 +32,36 @@ _PIPELINE: Dict[str, Any] = {}
 _OFFICIAL_MODULE = None
 
 
+def checkpoint_files(mode: str):
+    """Selected DiT and shared HF files. Sizes are decimal-GB planning inputs, not hashes."""
+    if mode not in ("student", "teacher"):
+        raise ValueError("Неизвестный режим TBDub")
+    return (
+        ("TaoLiveAIGC/TBDub", "config.json", "config.json", 0.000002),
+        ("TaoLiveAIGC/TBDub", "null_prompt_emb.pt", "null_prompt_emb.pt", 0.0042),
+        ("TaoLiveAIGC/TBDub", f"tbdub_{mode}.safetensors", f"tbdub_{mode}.safetensors", 12.6),
+        ("KlingTeam/X-Dub", "Wan2.2_VAE.safetensors", "Wan2.2_VAE.safetensors", 1.41),
+        ("facebook/hubert-large-ll60k", "config.json", "hubert-large-ll60k/config.json", 0.000002),
+        ("facebook/hubert-large-ll60k", "preprocessor_config.json", "hubert-large-ll60k/preprocessor_config.json", 0.000001),
+        ("facebook/hubert-large-ll60k", "pytorch_model.bin", "hubert-large-ll60k/pytorch_model.bin", 1.262),
+    )
+
+
+def missing_checkpoint_gb(mode: str) -> float:
+    files = [(name, size) for _, _, name, size in checkpoint_files(mode)]
+    files.append(("face_landmarker.task", 0.004))
+    missing = 0.0
+    for name, size in files:
+        target = CKPT / name
+        try:
+            if target.is_file() and target.stat().st_size > 0:
+                continue
+        except OSError:
+            pass
+        missing += size
+    return missing
+
+
 def _download(url: str, dest: Path) -> None:
     import requests
 
@@ -89,17 +119,13 @@ def ensure_checkpoints(on_stage=None, *, include_preprocessor: bool = False, mod
         return
     if on_stage:
         on_stage(f"Скачиваю TBDub {mode.title()} BF16 (12.6 ГБ)")
-    for name in ("config.json", "null_prompt_emb.pt", f"tbdub_{mode}.safetensors"):
-        _fetch("TaoLiveAIGC/TBDub", name, CKPT / name)
+    checkpoints = checkpoint_files(mode)
+    for repo, name, relative, _size in checkpoints[:3]:
+        _fetch(repo, name, CKPT / relative)
     if on_stage:
-        on_stage("Скачиваю общие VAE и HuBERT")
-    for repo, name, target in (
-        ("KlingTeam/X-Dub", "Wan2.2_VAE.safetensors", CKPT / "Wan2.2_VAE.safetensors"),
-        ("facebook/hubert-large-ll60k", "config.json", CKPT / "hubert-large-ll60k" / "config.json"),
-        ("facebook/hubert-large-ll60k", "preprocessor_config.json", CKPT / "hubert-large-ll60k" / "preprocessor_config.json"),
-        ("facebook/hubert-large-ll60k", "pytorch_model.bin", CKPT / "hubert-large-ll60k" / "pytorch_model.bin"),
-    ):
-        _fetch(repo, name, target)
+        on_stage("Проверяю общие VAE и HuBERT")
+    for repo, name, relative, _size in checkpoints[3:]:
+        _fetch(repo, name, CKPT / relative)
     if include_preprocessor:
         _ensure_face_landmarker()
     _MODEL_READY.add(mode)
