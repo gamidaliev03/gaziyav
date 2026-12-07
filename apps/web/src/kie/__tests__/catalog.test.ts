@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { videoDefaults, videoInput, videoModel, videoModelsFor, videoModes, videoProblem } from "../../fal/video";
+import { videoDefaults, videoDefaultsOf, videoInput, videoModel, videoModelsFor, videoModes, videoProblem } from "../../fal/video";
 import { KIE_VIDEO_DEFAULTS } from "../catalog";
 
 const LEGACY_IDS = [
@@ -30,6 +30,17 @@ describe("the retired kie catalog and the active Modal video catalog", () => {
 				expect(model.resolutions ?? []).not.toContain("2k");
 			}
 		}
+	});
+
+	test("every bundled Modal video mode resolves a default before the connected catalog loads", () => {
+		const keys = { kie: false, backend: "modal" } as const;
+		const defaults = videoDefaultsOf(keys);
+		for (const { id } of videoModes(keys)) {
+			expect(videoModel(defaults[id])?.mode).toBe(id);
+		}
+		const extend = videoModel(defaults.extend);
+		expect(extend?.id).toBe("modal/h3-video-extend/extend");
+		expect(extend && videoDefaults(extend).resolution).toBe("480p");
 	});
 
 	test("Extend uses its validated Modal adapter and carries the selected clip", () => {

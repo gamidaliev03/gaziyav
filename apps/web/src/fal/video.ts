@@ -143,15 +143,16 @@ const waveVideoModels = () => paidVideoModels ??= wsCatalog("wavespeed").flatMap
 
 export const VIDEO_MODELS: VideoModel[] = ALL_MODELS;
 
-const PREFERRED: Partial<Record<SharedMode, string>> = {
+const PREFERRED: Partial<Record<VideoMode, string>> = {
 	text: "modal/h3-video-quick/text",
 	image: "modal/h3-video-quick/image",
 	frames: "modal/h3-video-quick/frames",
 	reference: "modal/h3-video-ref-quick/reference",
+	extend: "modal/h3-video-extend/extend",
 };
 
-export const VIDEO_DEFAULTS: Partial<Record<SharedMode, string>> = Object.fromEntries(
-	VIDEO_MODES.flatMap(({ id }) => {
+export const VIDEO_DEFAULTS: Partial<Record<VideoMode, string>> = Object.fromEntries(
+	[...VIDEO_MODES, ...KIE_ONLY_MODES].flatMap(({ id }) => {
 		const preferred = PREFERRED[id];
 		const model = ALL_MODELS.find((m) => m.id === preferred) ?? ALL_MODELS.find((m) => m.mode === id);
 		return model ? [[id, model.id]] : [];
