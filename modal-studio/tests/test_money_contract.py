@@ -249,27 +249,31 @@ def test_a_tbdub_job_announces_the_cpu_preprocessing_first(tmp_path, monkeypatch
     assert response.json()["stage"].startswith("TBDub CPU")
 
 
-def test_cancel_during_tbdub_handoff_waits_for_the_gpu_call_id(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("task", "prepare_weights"), [
+    ("tbdub", False), ("tts", True), ("video", True), ("image", True),
+])
+def test_cancel_during_cpu_handoff_waits_for_the_gpu_call_id(tmp_path, monkeypatch, task, prepare_weights):
     canceled = []
     client, store, _ = make_client(tmp_path, monkeypatch, cancel=canceled.append)
     store.put({
-        "id": "tbdub-job",
+        "id": "cold-job",
         "status": "queued",
-        "task": "tbdub",
+        "task": task,
+        "prepare_weights": prepare_weights,
         "created_at": time.time(),
         "modal_function_call_id": "fc-cpu",
     })
-    cancel_url = "/api/jobs/tbdub-job/cancel"
+    cancel_url = "/api/jobs/cold-job/cancel"
     headers = {"X-Studio-Key": "secret"}
-    assert store.claim_tbdub_handoff("tbdub-job", "gpu")
+    assert store.claim_tbdub_handoff("cold-job", "gpu")
     first = client.post(cancel_url, headers=headers).json()
     assert first["status"] == "cancel_requested"
     assert canceled == []
 
-    store.update("tbdub-job", tbdub_gpu_call_id="fc-gpu")
+    store.update("cold-job", tbdub_gpu_call_id="fc-gpu")
     # POST /jobs can receive the initial spawn response after the CPU already
     # recorded the GPU call.
-    store.update("tbdub-job", modal_function_call_id="fc-cpu")
+    store.update("cold-job", modal_function_call_id="fc-cpu")
     second = client.post(cancel_url, headers=headers).json()
     assert second["status"] == "canceled"
     assert canceled == ["fc-gpu"]

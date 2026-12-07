@@ -279,7 +279,8 @@ class DictStore:
         call = self._dict.get(job_id + self.CALL_SUFFIX)
         if isinstance(call, dict) and "modal_function_call_id" in call:
             job["modal_function_call_id"] = call["modal_function_call_id"]
-        if job.get("task") == "tbdub":
+        # A CPU worker also hands cold image, video and speech requests to a separate GPU call.
+        if job.get("task") == "tbdub" or job.get("prepare_weights"):
             gpu_call = self._dict.get(job_id + self.TBDUB_GPU_CALL_SUFFIX)
             if gpu_call and gpu_call.get("tbdub_gpu_call_id"):
                 job.update(gpu_call)
