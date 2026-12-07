@@ -44,6 +44,41 @@ const PLACEHOLDERS: Record<VideoMode, string> = {
 	extend: "What happens next: the action, the camera, the mood…",
 };
 
+/** Focus the newly rendered form only while no other control claims focus. */
+function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMode) {
+	const previous = document.activeElement;
+	const listeners = new AbortController();
+	let frame: number;
+	const cancel = () => {
+		window.cancelAnimationFrame(frame);
+		listeners.abort();
+	};
+	const capture = { capture: true, signal: listeners.signal };
+	document.addEventListener("pointerdown", cancel, capture);
+	document.addEventListener("keydown", cancel, capture);
+	document.addEventListener("focusin", cancel, capture);
+	document.addEventListener("visibilitychange", cancel, capture);
+
+	// Let React commit the selected mode and close the context menu before moving focus.
+	frame = window.requestAnimationFrame(() => {
+		frame = window.requestAnimationFrame(() => {
+			cancel();
+			const form = getForm();
+			const tool = form?.closest<HTMLElement>("[data-video-composer]");
+			const prompt = form?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]");
+			if (tool?.dataset.videoModeNow !== mode || !prompt?.getClientRects().length || prompt.disabled) return;
+			const active = document.activeElement;
+			if (active !== previous && active !== document.body) return;
+			if (active?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=combobox], [role=listbox]")) return;
+			const activeDialog = active?.closest("[role=dialog], [role=alertdialog]");
+			if (activeDialog && !activeDialog.contains(tool)) return;
+			if (document.querySelector('[role=dialog][aria-modal=true][data-state=open], [role=alertdialog][data-state=open]')) return;
+			prompt.focus({ preventScroll: true });
+		});
+	});
+	return cancel;
+}
+
 /** A per-second price with its own precision: $0.0216 · $0.07 · $0.242 (two decimals would round $0.0216 to $0.02). */
 // The rate exactly as the API bills it ($0.2419/s, $0.0097/s); three digits rounded $0.2419 to $0.242.
 const perSecond = (v: number) => usd(v);
@@ -132,6 +167,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	// A picture or a clip handed on from a result, Media or the timeline (generate/handover.ts): its tab, its inputs set,
 	// the words field focused — read once.
 	const handed = useHandover((h) => h.pending);
+	const cancelPromptFocus = useRef<(() => void) | undefined>(undefined);
+	useEffect(() => () => cancelPromptFocus.current?.(), []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new hand-over is the reason
 	useEffect(() => {
 		if (!handed) return;
@@ -148,7 +185,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		}
 		if (handed.clips[0]) setClip(media(handed.clips[0]));
 		if (handed.sounds?.[0]) setSound(media(handed.sounds[0]));
-		window.setTimeout(() => (document.querySelector("[data-video-composer] [data-point-field=prompt]") as HTMLTextAreaElement | null)?.focus(), 400);
+		cancelPromptFocus.current?.();
+		cancelPromptFocus.current = focusHandoverPrompt(() => form.current, handed.mode);
 	}, [handed?.at]);
 	/** Set at once on press (state is async: a fast double click would start two paid jobs). */
 	const running = useRef(false);
