@@ -116,7 +116,7 @@ class MemoryStore:
             job = self._data.get(job_id) if job_id else None
             return dict(job) if job else None
 
-    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, job_id: str, *, worker_limits: bool = False) -> Optional[Dict[str, Any]]:
         with self._lock:
             job = self._data.get(job_id)
             return self._with_gpu_call(job) if job else None
@@ -160,7 +160,7 @@ class MemoryStore:
             ids = self._index[:limit]
             return [dict(self._data[i]) for i in ids if i in self._data]
 
-    def budget_jobs(self) -> List[Dict[str, Any]]:
+    def budget_jobs(self, *, compact_finished: bool = False) -> List[Dict[str, Any]]:
         with self._lock:
             return [self._with_gpu_call(job) for job in self._data.values()]
 
@@ -268,7 +268,7 @@ class DictStore:
             pass
 
     # ------------------------------------------------------------- job rows
-    def _merge(self, job_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+    def _merge(self, job_id: str, row: Dict[str, Any], *, worker_limits: bool = False) -> Dict[str, Any]:
         job = dict(row)
         status = self._dict.get(job_id + self.STATUS_SUFFIX)
         if isinstance(status, dict) and status.get("status"):
@@ -276,18 +276,21 @@ class DictStore:
         cancel = self._dict.get(job_id + self.CANCEL_SUFFIX)
         if isinstance(cancel, dict) and "cancel_requested" in cancel:
             job["cancel_requested"] = bool(cancel["cancel_requested"])
-        call = self._dict.get(job_id + self.CALL_SUFFIX)
-        if isinstance(call, dict) and "modal_function_call_id" in call:
-            job["modal_function_call_id"] = call["modal_function_call_id"]
-        # A CPU worker also hands cold image, video and speech requests to a separate GPU call.
-        if job.get("task") == "tbdub" or job.get("prepare_weights"):
-            gpu_call = self._dict.get(job_id + self.TBDUB_GPU_CALL_SUFFIX)
-            if gpu_call and gpu_call.get("tbdub_gpu_call_id"):
-                job.update(gpu_call)
-                job["modal_function_call_id"] = gpu_call["tbdub_gpu_call_id"]
-        cost = self._dict.get(job_id + self.COST_SUFFIX)
-        if isinstance(cost, dict):
-            job.update({key: value for key, value in cost.items() if value is not None})
+        # The GPU checks live stop and spending limits between inference stages.
+        # Call IDs and already recorded charges are used by the API and settlement.
+        if not worker_limits:
+            call = self._dict.get(job_id + self.CALL_SUFFIX)
+            if isinstance(call, dict) and "modal_function_call_id" in call:
+                job["modal_function_call_id"] = call["modal_function_call_id"]
+            # A CPU worker also hands cold image, video and speech requests to a separate GPU call.
+            if job.get("task") == "tbdub" or job.get("prepare_weights"):
+                gpu_call = self._dict.get(job_id + self.TBDUB_GPU_CALL_SUFFIX)
+                if gpu_call and gpu_call.get("tbdub_gpu_call_id"):
+                    job.update(gpu_call)
+                    job["modal_function_call_id"] = gpu_call["tbdub_gpu_call_id"]
+            cost = self._dict.get(job_id + self.COST_SUFFIX)
+            if isinstance(cost, dict):
+                job.update({key: value for key, value in cost.items() if value is not None})
         limits = self._dict.get(job_id + self.LIMITS_SUFFIX)
         if isinstance(limits, dict):
             job.update({key: value for key, value in limits.items() if value is not None})
@@ -362,11 +365,11 @@ class DictStore:
                 return job
             job = successor
 
-    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, job_id: str, *, worker_limits: bool = False) -> Optional[Dict[str, Any]]:
         row = self._dict.get(job_id)
         if not row:
             return None
-        return self._merge(job_id, row)
+        return self._merge(job_id, row, worker_limits=worker_limits)
 
     def update(self, job_id: str, *, return_job: bool = True, **fields: Any) -> Optional[Dict[str, Any]]:
         row = self._dict.get(job_id)
@@ -421,13 +424,23 @@ class DictStore:
     def tbdub_handoff_owner(self, job_id: str) -> Optional[str]:
         return (self._dict.get(job_id + self.TBDUB_HANDOFF_SUFFIX) or {}).get("owner")
 
-    def _jobs_for_ids(self, ids: List[str]) -> List[Dict[str, Any]]:
+    def _get_for_budget(self, job_id: str) -> Optional[Dict[str, Any]]:
+        # The terminal record is write-once. Its actual cost replaces the reservation.
+        # Older records may still keep their cost or finish time on a different key.
+        receipt = self._dict.get(job_id + self.TERMINAL_SUFFIX)
+        if (isinstance(receipt, dict) and receipt.get("status") in TERMINAL_STATUSES
+                and receipt.get("cost_usd") is not None and receipt.get("finished_at")):
+            return {"id": job_id, **receipt}
+        return self.get(job_id)
+
+    def _jobs_for_ids(self, ids: List[str], *, compact_finished: bool = False) -> List[Dict[str, Any]]:
         if not ids:
             return []
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(10, len(ids))) as pool:
-            docs = list(pool.map(self.get, ids))
+            read_job = self._get_for_budget if compact_finished else self.get
+            docs = list(pool.map(read_job, ids))
         return [job for job in docs if job]
 
     def list(self, limit: int = 20) -> List[Dict[str, Any]]:
@@ -437,10 +450,12 @@ class DictStore:
     def _budget_ids(daily: Dict[str, Any]) -> List[str]:
         return list(dict.fromkeys((daily.get("ids") or []) + (daily.get("carry") or [])))
 
-    def budget_jobs(self) -> List[Dict[str, Any]]:
+    def budget_jobs(self, *, compact_finished: bool = False) -> List[Dict[str, Any]]:
         daily = self._dict.get(self.DAY_INDEX_KEY) or {}
         ids = self._budget_ids(daily)
-        return self._jobs_for_ids(ids) if ids else self.list(200)
+        if not ids:
+            ids = list(self._dict.get(self.INDEX_KEY) or [])[:200]
+        return self._jobs_for_ids(ids, compact_finished=compact_finished)
 
     # ----------------------------------------------------------- cost ledger
     def _claim(self, key: str, record: Dict[str, Any]) -> bool:
@@ -540,11 +555,11 @@ class DictStore:
         return round(float(stats.get("spent_today_usd", 0)), 4)
 
     def committed_today(self) -> float:
-        return committed_spend_today(self.budget_jobs())
+        return committed_spend_today(self.budget_jobs(compact_finished=True))
 
     def stats(self, jobs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         if jobs is None:
-            jobs = self.budget_jobs()
+            jobs = self.budget_jobs(compact_finished=True)
         daily_cost = actual_spend_today(jobs)
         stats = dict(self._dict.get(self.STATS_KEY) or {})
         day = _utc_day()

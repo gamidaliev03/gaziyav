@@ -17,6 +17,16 @@ from studio.job_limits import SpawnRejected
 from studio.store import DictStore, LocalDict
 
 
+class ReadTrackingDict(LocalDict):
+    def __init__(self):
+        super().__init__()
+        self.reads = []
+
+    def get(self, key, default=None):
+        self.reads.append(key)
+        return super().get(key, default)
+
+
 def make_client(
     tmp_path,
     monkeypatch,
@@ -280,16 +290,7 @@ def test_cancel_during_cpu_handoff_waits_for_the_gpu_call_id(tmp_path, monkeypat
 
 
 def test_progress_write_skips_readback_but_keeps_terminal_guard():
-    class CountReads(LocalDict):
-        def __init__(self):
-            super().__init__()
-            self.reads = []
-
-        def get(self, key, default=None):
-            self.reads.append(key)
-            return super().get(key, default)
-
-    data = CountReads()
+    data = ReadTrackingDict()
     store = DictStore("jobs", jobs=data)
     store.put({"id": "job", "task": "tts", "status": "running", "prepare_weights": True})
     data.reads.clear()
@@ -446,3 +447,56 @@ def test_stats_repairs_a_persisted_charge_for_a_terminal_job():
     assert store.stats()["spent_today_usd"] == 0.2
     assert store.stats()["spent_usd"] == 0.2
     assert store.stats()["jobs"] == 1
+
+
+def test_worker_checks_live_limits_without_fetching_unrelated_ledger_or_call_ids(monkeypatch):
+    from studio import modal_app
+    from studio.job_limits import JobCanceled, JobCostLimit, JobStopped, JobTimeout
+
+    data = ReadTrackingDict()
+    store = DictStore("jobs", jobs=data)
+    store.put({"id": "voice", "status": "queued", "prepare_weights": True,
+               "gpu_started_at": 80, "gpu_cost_limit_usd": 30, "timeout_seconds": 100})
+    store.update("voice", status="running", timeout_seconds=90)
+    monkeypatch.setattr(modal_app, "_rate", lambda gpu: 1.0)
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    data.reads.clear()
+    assert modal_app._check_limits(store, "voice", 95, "L4") is False
+    assert set(data.reads) == {"voice", "voice:limits", "voice:cancel", "voice:status", "voice:terminal"}
+    assert len(data.reads) == 5
+
+    store.update("voice", gpu_cost_limit_usd=15)
+    with pytest.raises(JobCostLimit):
+        modal_app._check_limits(store, "voice", 95, "L4")
+    store.update("voice", timeout_seconds=4)
+    with pytest.raises(JobTimeout):
+        modal_app._check_limits(store, "voice", 95, "L4")
+    store.update("voice", status="cancel_requested")
+    with pytest.raises(JobCanceled):
+        modal_app._check_limits(store, "voice", 95, "L4")
+    store.update("voice", status="done", cancel_requested=False, finished_at=96)
+    with pytest.raises(JobStopped):
+        modal_app._check_limits(store, "voice", 95, "L4")
+    with pytest.raises(JobStopped):
+        modal_app._check_limits(store, "missing", 95, "L4")
+
+
+def test_admission_reads_settled_cost_once_and_preserves_active_and_legacy_reservations():
+    data = ReadTrackingDict()
+    store = DictStore("jobs", jobs=data)
+    today = time.time()
+    for job_id in ("settled", "active", "old", "sparse"):
+        store.put({"id": job_id, "status": "queued", "cost_limit_usd": 0.50, "model_id": "qwen3-tts"})
+    store.update("settled", status="done", cost_usd=0.05, finished_at=today)
+    store.update("active", status="running", modal_function_call_id="fc-active")
+    # Old jobs may keep their status, actual cost, or finish time in the main row.
+    legacy = dict(data["old"])
+    legacy.update(status="done", cost_usd=0.03, finished_at=today)
+    data["old"] = legacy
+    data["sparse:terminal"] = {"status": "canceled", "finished_at": today}
+    data["sparse:cost"] = {"cost_usd": 0.02}
+    data.reads.clear()
+    assert store.committed_today() == 0.60
+    assert [key for key in data.reads if key.startswith("settled")] == ["settled:terminal"]
+    assert store.get("active")["modal_function_call_id"] == "fc-active"
+    assert store.budget_jobs()[0]["model_id"] == "qwen3-tts"

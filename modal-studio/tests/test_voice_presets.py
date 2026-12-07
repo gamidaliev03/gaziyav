@@ -97,7 +97,7 @@ def test_tts_worker_persists_generated_preset_sample(tmp_path, monkeypatch):
                 "meta": {"voice_preset_sample": True, "voice_preset_id": preset["id"]},
             }
 
-        def get(self, job_id):
+        def get(self, job_id, *, worker_limits=False):
             return dict(self.job) if job_id == self.job["id"] else None
 
         def update(self, job_id, **fields):

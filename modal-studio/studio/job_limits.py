@@ -47,7 +47,9 @@ def tbdub_cpu_accounting(job: Dict[str, Any], finished: float) -> tuple[float, f
 
 
 def check_job_state(job: Dict[str, Any]) -> None:
-    if job.get("cancel_requested") or job.get("status") == "canceled":
+    if not job:
+        raise JobStopped("Запись задачи недоступна")
+    if job.get("cancel_requested") or job.get("status") in ("canceled", "cancel_requested"):
         raise JobCanceled("Отменено пользователем")
     if job.get("status") in TERMINAL_STATUSES:
         raise JobStopped("Задача уже завершена")

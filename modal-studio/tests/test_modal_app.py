@@ -401,7 +401,7 @@ def test_tts_worker_bills_from_container_start(tmp_path, monkeypatch, modern):
                 "meta": {},
             }
 
-        def get(self, job_id):
+        def get(self, job_id, *, worker_limits=False):
             return dict(self.job) if job_id == self.job["id"] else None
 
         def update(self, job_id, **fields):
@@ -461,7 +461,7 @@ def _tbdub_store():
                 "meta": {},
             }
 
-        def get(self, job_id):
+        def get(self, job_id, *, worker_limits=False):
             return dict(self.job) if job_id == self.job["id"] else None
 
         def update(self, job_id, **fields):

@@ -413,7 +413,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         jobs = None
         try:
             with runtime.budget_lock:
-                jobs = _sweep_jobs(runtime, runtime.store.budget_jobs())
+                jobs = _sweep_jobs(runtime, runtime.store.budget_jobs(compact_finished=True))
         except Exception:  # noqa: BLE001
             pass
         result = runtime.store.stats(jobs)
@@ -784,7 +784,7 @@ def create_app(runtime: Runtime) -> FastAPI:
                 # Forget reservations of jobs whose worker is long dead before
                 # telling the user the daily cap is reached.
                 try:
-                    _sweep_jobs(runtime, runtime.store.budget_jobs())
+                    _sweep_jobs(runtime, runtime.store.budget_jobs(compact_finished=True))
                 except Exception:  # noqa: BLE001
                     pass
                 committed = (

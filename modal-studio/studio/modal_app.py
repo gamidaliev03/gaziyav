@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.96")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.97")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -262,7 +262,7 @@ def _cpu_stage_heartbeat(
 
 
 def _check_limits(store: Any, job_id: str, started: float, gpu: str) -> bool:
-    job = store.get(job_id) or {}
+    job = store.get(job_id, worker_limits=True) or {}
     return check_job_limits(job, started=started, gpu_rate=_rate(gpu))
 
 
@@ -288,7 +288,7 @@ def _succeed(
     if inference_finished:
         # Modal still enforces the hard execution timeout. A completed WAV
         # should be returned even if staging it used the last of the soft budget.
-        check_job_state(store.get(job_id) or {})
+        check_job_state(store.get(job_id, worker_limits=True) or {})
     else:
         _check_limits(store, job_id, started, gpu)
     _finish(
@@ -763,7 +763,7 @@ def _run_tts(job_id: str, started_at: Optional[float] = None) -> None:
             out_path=out_path,
             on_stage=lambda stage: _stage(store, job_id, started, gpu, stage, 0.35),
         )
-        check_job_state(store.get(job_id) or {})
+        check_job_state(store.get(job_id, worker_limits=True) or {})
         meta = {**(job.get("meta") or {}), "tts": tts_result}
         if meta.get("voice_preset_sample"):
             voice_presets.cache_sample(str(meta.get("voice_preset_id") or ""), out_path)
@@ -955,7 +955,7 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
             benchmark_hook=benchmark,
         )
         post_stop.set()
-        check_job_state(store.get(job_id) or {})
+        check_job_state(store.get(job_id, worker_limits=True) or {})
         # A lipsync that writes a truncated or mute file would be paid for and
         # silently unusable: verify the produced media before calling it done.
         output_info = probe_file(out_path)
