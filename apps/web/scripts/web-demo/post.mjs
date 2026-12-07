@@ -56,10 +56,13 @@ for (const entry of fs.readdirSync(outDir)) {
 }
 // Tie every lazy-loaded palette asset to the licensed public source projection.
 const resources = JSON.parse(fs.readFileSync(new URL("./editor-assets.json", import.meta.url), "utf8"));
+const blobHash = (data) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+const crlfAssets = new Set(["fonts/font-atlas.json", "fonts/bundled/licenses/oswald-OFL.txt"]);
 for (const [name, digest] of Object.entries(resources)) {
-	const data = fs.readFileSync(path.join(webDir, "public", name));
-	const hash = crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
-	if (hash !== digest) throw new Error(`Unexpected browser asset: ${name}`);
+	let data = fs.readFileSync(path.join(webDir, "public", name));
+	// A Git text checkout may use LF. Reconstruct these two original CRLF blobs before the existing digest check.
+	if (crlfAssets.has(name) && blobHash(data) !== digest) data = Buffer.from(data.toString("utf8").replace(/\r?\n/g, "\r\n"));
+	if (blobHash(data) !== digest) throw new Error(`Unexpected browser asset: ${name}`);
 	fs.mkdirSync(path.dirname(path.join(editor, name)), { recursive: true });
 	fs.writeFileSync(path.join(editor, name), data);
 }
