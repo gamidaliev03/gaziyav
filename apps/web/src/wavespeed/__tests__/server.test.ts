@@ -6,7 +6,7 @@ import { provider } from "@/ai/provider";
 import { GET as servicesGet, POST as servicesPost } from "@/app/api/services/[[...path]]/route";
 import { POST as cloudPost } from "@/app/api/cloud/[...path]/route";
 import { startCardVariant, type CardVariantPurchase } from "@/cloud/card-variant";
-import { estimate, generate, job, models } from "@/cloud/server";
+import { estimate, generate, job, models, status } from "@/cloud/server";
 import { modalProvider } from "@/modal/provider";
 import { setServiceKeysForTests } from "@/studio/server/providers/services";
 import { checkWavespeedKey, runWavespeed, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, wavespeedPrice } from "../server";
@@ -467,4 +467,39 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 	for (let i = 0; i < 60 && job(initial.jobId).state !== "succeeded"; i++) await Bun.sleep(20);
 	expect(job(initial.jobId)).toMatchObject({ state: "succeeded" });
 	expect({ paid, quotes }).toEqual({ paid: 1, quotes: 1 });
+});
+
+for (const missingJournal of [false, true]) test(`Retry refreshes an expired output for the accepted ID (missing journal: ${missingJournal})`, async () => {
+	const input = { backend: "wavespeed" as const, model, kind: "image" as const, prompt: "expired download" };
+	const scope = "expired-output";
+	let paid = 0;
+	let reads = 0;
+	handle = (request) => {
+		const pathname = new URL(request.url).pathname;
+		if (pathname.endsWith("/balance")) return new Response(null, { status: 503 });
+		if (pathname.endsWith("/models")) return response([{ model_id: model, name: "QA", type: "text-to-image", base_price: 0.05, unit: "image" }]);
+		if (pathname.endsWith("/model/price")) return response({ price: 0.05 });
+		if (request.method === "POST" && pathname.endsWith(`/${model}`)) {
+			paid++;
+			return response({ id: "paid-id", status: "completed", outputs: [output + "?expired"] });
+		}
+		if (request.method === "GET" && pathname.endsWith("/predictions/paid-id/result")) {
+			reads++;
+			return response({ status: "completed", outputs: [output + "?fresh"] });
+		}
+		if (pathname.endsWith("/output.png") && new URL(request.url).search === "?fresh") return new Response("media");
+		return new Response("expired", { status: 403 });
+	};
+	await models("image", undefined, undefined, "wavespeed", true);
+	const initial = await generate(input, .05, { scope });
+	for (let i = 0; i < 80 && job(initial.jobId).state !== "failed"; i++) await Bun.sleep(10);
+	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
+	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(initial.jobId);
+	if (missingJournal) fs.rmSync(path.join(home, "wavespeed-attempts"), { recursive: true });
+	expect(await status("wavespeed")).toMatchObject({ configured: true, connected: false, problem: "offline" });
+	expect((await generate(input, .05, { scope, retry: true, resumeOnly: !missingJournal })).jobId).toBe(initial.jobId);
+	for (let i = 0; i < 80 && job(initial.jobId).state !== "succeeded"; i++) await Bun.sleep(10);
+	expect(paid).toBe(1);
+	expect(reads).toBe(1);
+	expect(job(initial.jobId).state).toBe("succeeded");
 });

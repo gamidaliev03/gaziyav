@@ -320,7 +320,10 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	throwIfAborted(options.signal);
 	const file = attemptPath(model, options.resumeKey ?? `${hash(key)}\n${contentIdentity(input)}`);
 	const attempt = readAttempt(file);
-	let predicted = attempt?.prediction;
+	// The project receipt also survives loss of the adapter journal. Resume by GET even
+	// when the journal holds a completed response whose download URLs may have expired.
+	const resumeId = options.resumeJobId ?? (options.resumeOnly ? attempt?.prediction?.id : undefined);
+	let predicted: Prediction | undefined = resumeId ? { id: resumeId } : attempt?.prediction;
 	let pending = submitting.get(file);
 	if (!predicted && !pending && !attempt) {
 		if (options.resumeOnly) throw message("The previous WaveSpeed job could not be matched. Nothing new was submitted.");
@@ -341,7 +344,7 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	const limit = (testing() && Number(process.env.STUDIO_TEST_WS_LIMIT)) || Math.round(1000 * (Number.isFinite(timeout) ? Math.min(1800, Math.max(1, timeout)) : 1800));
 	const deadline = Date.now() + limit;
 	const pollDelay = testing() ? 15 : 2000;
-	let delay = pollDelay;
+	let delay = resumeId ? 0 : pollDelay;
 	let failures = 0;
 	try {
 		for (;;) {

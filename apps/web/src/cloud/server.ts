@@ -605,7 +605,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	const view = live ?? (prior ? job(id) : undefined);
 	const reusable = view?.state === "succeeded" && view.files.length > 0 && view.files.every((file) => fs.existsSync(file.path));
 	const waveCanResume = o.resumeOnly && backend === "wavespeed" ? wavespeedHasAttempt(launch.endpoint, attempt) : undefined;
-	if (o.resumeOnly && (o.again || !(backend === "wavespeed" ? waveCanResume : prior?.job))) {
+	if (o.resumeOnly && (o.again || !(prior?.job || waveCanResume))) {
 		throw new StudioError(backend === "wavespeed" ? "The previous WaveSpeed job could not be matched. Nothing new was submitted." : "The previous Modal job could not be matched. Nothing new was submitted.");
 	}
 	if (view && (view.state === "running" || (live && view.state === "queued") || reusable)) {
@@ -616,6 +616,9 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	if (o.retry && !prior && !waveAttempt) throw new StudioError("This generation could not be matched to the current account and project. Retry did not submit a new request.");
 	if (!prior && !take && !waveAttempt && hasPreviousGeneration(backend, launch, scope)) {
 		throw new StudioError("This request already has a generation from an earlier version. Open it from the results or choose New variant to generate again.");
+	}
+	if (prior && backend === "wavespeed" && !prior.job && !prior.rejected && !waveAttempt) {
+		throw new StudioError("The previous WaveSpeed submission is unconfirmed. Check your WaveSpeed history before starting another generation.");
 	}
 	if (prior && backend === "modal" && !prior.job && !prior.rejected) {
 		throw new StudioError("Modal did not confirm the previous submission. Check the workspace history before starting a new variant.");
@@ -690,8 +693,8 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			expectedAccount,
 			approvedMaxUsd: o.approvedMaxUsd,
 			separateAttempt: true,
-			resumeJobId: backend === "modal" ? o.prior?.job : undefined,
-			resumeOnly: o.resumeOnly,
+			resumeJobId: o.prior?.job,
+			resumeOnly: o.resumeOnly || (backend === "wavespeed" && o.resuming),
 			onSubmitted: ({ requestId }) => {
 				record.job = requestId;
 				try { writeMeta(id, record); } catch { /* Keep following the accepted job if local storage is temporarily unavailable. */ }
