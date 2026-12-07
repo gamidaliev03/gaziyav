@@ -37,6 +37,22 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
 
+### What one result cost on Modal
+
+Each row is a completed request in Gaziyav 1.0.95. Time to file includes the GPU queue, processing and delivery. For jobs with reference files, timing starts after input upload. The job meter covers compute assigned to the request. Modal bills storage and other workspace charges separately.
+
+| Model | What we made | Job meter, USD | Time to file, s |
+| --- | --- | ---: | ---: |
+| MiniMax H3 Image Quick | Text to image, two weight groups downloaded | 0.0421 | 213 |
+| MiniMax H3 Image Edit Quick | Reference image edit, weights available | 0.0684 | 72 |
+| Qwen Image 2.1 | Text to image, first download of all weights | 0.0584 | 390 |
+| MiniMax H3 Quick | Text to video, first run, 5 s | 0.0557 | 363 |
+| MiniMax H3 Reference Quick | Reference to video, first download of mode-specific weights | 0.0994 | 200 |
+| MiniMax H3 Extend | Extend a Media Pool clip by 5 s, weights available | 0.1036 | 105 |
+| Qwen3 TTS | Ryan voice-over, weights available | 0.0138 | 77 |
+| TBDub Student | 4.48 s lip sync, first run | 0.0520 | 225 |
+| TBDub Teacher | Same clip, reused the face analysis | 0.1619 | 693 |
+
 ## Reference media, voices and lip sync
 
 - In **AI → AI video**, choose a mode. Pick an image, video or frame from the **Media Pool**, **Timeline** or a **File**. Set the playhead to the frame you want and check the thumbnail before generating.
