@@ -1,12 +1,11 @@
-import { afterAll, afterEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { JobRow } from "@/settings/jobs";
-import type { ServicesState } from "@/settings/services-store";
-// UI modules are loaded after the editor boundary is mocked below.
+import { useServices } from "@/settings/services-store";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	MODAL_TOKEN_ID_KEY,
@@ -14,8 +13,6 @@ import {
 	modalSpendView,
 	parseModalDailyLimit,
 } from "@/settings/modal-shared";
-// ServiceSwitch is imported dynamically in its test.
-// The services store is replaced below for SSR, avoiding alias-specific module instances.
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "gz-modal-settings-test-"));
 process.env.LIPSYNC_HOME = home;
@@ -23,28 +20,12 @@ process.env.STUDIO_TEST = "1";
 delete process.env.MODAL_TEST_URL;
 delete process.env.MODAL_TEST_KEY;
 delete process.env.MODAL_DAILY_CAP_USD;
-let testState: ServicesState | null = null;
-mock.module("@/settings/services-store", () => ({
-	useServices: Object.assign(
-		<T,>(selector: (store: { state: ServicesState | null }) => T): T => selector({ state: testState }),
-		{ getState: () => ({ state: testState, load: async () => {
-			const response = await fetch("/api/services");
-			testState = (await response.json()) as ServicesState;
-			return testState;
-		} }) },
-	),
-	servicesCall: mock(async () => { throw new Error("SSR tests do not call services"); }),
-}));
-mock.module("@/settings/project-defaults", () => ({
-	chooseHere: mock(async () => {}),
-	setAppDefault: mock(async () => {}),
-	setProjectDefault: mock(async () => {}),
-	ProjectDefaultsSync: () => null,
-}));
+// Zustand uses its initial snapshot for server rendering. Supply the fixture
+// there and restore it so other suites still exercise the real services client.
+const initial = useServices.getInitialState();
+const originalState = initial.state;
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
-afterEach(() => {
-	testState = null;
-});
+afterEach(() => { initial.state = originalState; });
 
 const service = (id: string, start: string) => ({
 	id,
@@ -83,7 +64,7 @@ const search: JobRow = {
 };
 
 function givenJobs(): void {
-	testState = { keyRows: [], jobs: [image, search], project: null, live: {} };
+	initial.state = { keyRows: [], jobs: [image, search], project: null, live: {} };
 }
 
 async function modalRequest(
