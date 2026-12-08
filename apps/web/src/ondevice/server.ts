@@ -253,9 +253,15 @@ export function ondevicePython(id: ModelId): string {
 	return pythonOf(specOf(id));
 }
 
-// macOS arm64: the locked OpenVoice environment occupies 646 MB unpacked.
-// uv keeps its unpacked wheel cache alongside the copied venv until installation finishes.
-function voiceChangeSetupBytes(spec: ModelSpec, inPlace: boolean): number {
+// Peak incremental space measured on macOS arm64. uv retains unpacked wheels until installation finishes.
+// Retouch compiles the restorer in Core ML during its self-test; its compiled and source weights coexist.
+const macSetupSpace = new Map<ModelId, { env: number; wheels: number; compile: number }>([
+	["voicechange", { env: 660e6, wheels: 810e6, compile: 0 }],
+	["separate", { env: 680e6, wheels: 810e6, compile: 0 }],
+	["retouch", { env: 250e6, wheels: 300e6, compile: 760e6 }],
+]);
+
+function macPythonSetupBytes(spec: ModelSpec, inPlace: boolean, space: { env: number; wheels: number; compile: number }): number {
 	const work = inPlace ? spec.root() : partial(spec);
 	const requiredFiles = spec.files.reduce((bytes, file) => {
 		if (file.optional) return bytes;
@@ -272,9 +278,9 @@ function voiceChangeSetupBytes(spec: ModelSpec, inPlace: boolean): number {
 		requirements.length > 0 && requirements.every(([, name, version]) =>
 			fs.existsSync(path.join(site, `${name.replace(/[-.]/g, "_")}-${version}.dist-info`, "RECORD")));
 	// Repair re-downloads the wheels; a resumed sync can reuse a complete environment.
-	const envBytes = completeEnv ? 0 : 660_000_000;
-	const cacheBytes = completeEnv && !inPlace ? 0 : 810_000_000;
-	return requiredFiles + pythonBytes + envBytes + cacheBytes;
+	const envBytes = completeEnv ? 0 : space.env;
+	const cacheBytes = completeEnv && !inPlace ? 0 : space.wheels;
+	return requiredFiles + pythonBytes + envBytes + cacheBytes + space.compile;
 }
 
 /**
@@ -284,7 +290,8 @@ function voiceChangeSetupBytes(spec: ModelSpec, inPlace: boolean): number {
  */
 export function installBytes(spec: ModelSpec, inPlace = false): number {
 	if (isBundled(spec)) return spec.python ? 2e9 : 0;
-	if (IS_MAC && spec.id === "voicechange") return voiceChangeSetupBytes(spec, inPlace);
+	const measured = IS_MAC && macSetupSpace.get(spec.id);
+	if (measured) return macPythonSetupBytes(spec, inPlace, measured);
 	return Math.max(0, downloadBytes(spec) * (spec.python ? 1.6 : 1.05) - (inPlace ? spec.diskBytes : 0));
 }
 
@@ -300,7 +307,7 @@ export function ondeviceStatus(): ModelStatus[] {
 			purpose: spec.purpose,
 			downloadBytes: downloadBytes(spec),
 			diskBytes: spec.diskBytes,
-			installBytes: IS_MAC && spec.id === "voicechange" && installed ? 0 : installBytes(spec),
+			installBytes: installed ? 0 : installBytes(spec, previousInstall && IS_MAC && macSetupSpace.has(spec.id)),
 			installed,
 			verified: installed && (spec.id === "whisper" || previousInstall),
 			...(!installed && previousInstall ? { needsRepair: true } : {}),
@@ -812,7 +819,7 @@ export async function startInstall(id: string, { repair = false, background = fa
 	if (addons.length) return startAddons(spec, addons, root, { background, pace });
 	const inPlace = installed ? repair : hasPreviousInstall(spec);
 	const bundled = isBundled(spec);
-	const need = installBytes(spec, inPlace && installed);
+	const need = installBytes(spec, inPlace && (installed || (IS_MAC && macSetupSpace.has(spec.id))));
 	const free = freeBytes(parent);
 	if (free < need) throw new StudioError(`Not enough disk space: needs ${GB(need)}, ${WINDOWS ? "this PC" : "this Mac"} has ${GB(free)} free.`);
 	if (!bundled && !(await online())) throw new StudioError("No internet connection.");

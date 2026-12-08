@@ -356,7 +356,7 @@ const MAC_ORIGINALS: ModelSpec[] = [
 		],
 		python: { env: "env", lock: SEPARATE_LOCK, bytes: 110_000_000 },
 		credit: "Demucs v4 htdemucs (Meta, MIT), Open-Unmix filtering (MIT), PyTorch (BSD)",
-		diskBytes: 520_000_000,
+		diskBytes: IS_WINDOWS ? 520_000_000 : 740_000_000,
 	},
 	{
 		id: "voicechange",
@@ -392,7 +392,7 @@ const MAC_ORIGINALS: ModelSpec[] = [
 		// The same small environment as CleanUp (ONNX Runtime, OpenCV, NumPy).
 		python: { env: "env", lock: ONNX_LOCK, bytes: 70_000_000 },
 		credit: "GFPGAN 1.4 (Tencent ARC, Apache-2.0; ONNX by FaceFusion), BiSeNet face parser (MIT), ONNX Runtime (Microsoft, MIT), OpenCV (Apache-2.0)",
-		diskBytes: 510_000_000,
+		diskBytes: IS_WINDOWS ? 510_000_000 : 1_360_000_000,
 	},
 	{
 		id: "hear",

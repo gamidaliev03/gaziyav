@@ -4,7 +4,7 @@ export const RU_AI: Record<string, string> = {
 	// Separate voice and music (Inspector → Audio)
 	"Best": "Лучшее",
 	"Quick": "Быстро",
-	"The separation model on this Mac (520 MB once)": "Модель разделения на этом Mac (520 МБ один раз)",
+	"Separate voice and music with the on-device model": "Отделить голос от музыки с помощью модели на устройстве",
 	"What macOS has built in: faster, rougher": "Встроенное в macOS: быстрее, грубее",
 	// Video translator (AI → Video translator) and the dub pipeline
 	"Voice only": "Только голос",

@@ -8,6 +8,7 @@
 #     [--strength 0..1] --video clip.mp4 --out out.mp4 [--cpu]
 # Prints "STATUS"/"PROGRESS" lines; "ERROR <text>" and exit 1 on failure.
 import argparse, collections, json, math, os, queue, re, subprocess, sys, time
+from contextlib import chdir
 from concurrent.futures import ThreadPoolExecutor
 
 p = argparse.ArgumentParser()
@@ -54,13 +55,25 @@ def session(name):
     if args.cpu:
         return ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
     fmt, units = UNITS[name]
-    cache = os.path.join(args.models, "coreml-cache", units)
-    os.makedirs(cache, exist_ok=True)
     o = {"ModelFormat": fmt, "MLComputeUnits": units}
+    stable = False
     if fmt == "MLProgram":
-        o["ModelCacheDirectory"] = cache
+        cache = os.path.abspath(os.path.join(args.models, "coreml-cache", units))
+        os.makedirs(cache, exist_ok=True)
+        # ORT hashes the input path. A basename survives the installer's atomic rename from .partial.
+        # Keep existing absolute-path caches in use on older installations.
+        named = os.path.join(cache, "by-filename")
+        stable = os.path.isdir(named) or not os.listdir(cache)
+        if stable:
+            os.makedirs(named, exist_ok=True)
+        o["ModelCacheDirectory"] = named if stable else cache
     try:
-        return ort.InferenceSession(path, opts, providers=[("CoreMLExecutionProvider", o), "CPUExecutionProvider"])
+        providers = [("CoreMLExecutionProvider", o), "CPUExecutionProvider"]
+        if stable:
+            # Sessions are initialised on the main thread before frame processing starts.
+            with chdir(args.models):
+                return ort.InferenceSession(name, opts, providers=providers)
+        return ort.InferenceSession(path, opts, providers=providers)
     except Exception:  # noqa: BLE001
         return ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
 

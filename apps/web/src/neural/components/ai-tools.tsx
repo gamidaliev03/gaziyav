@@ -349,7 +349,7 @@ export function SeparateVoice({ element, trackId }: { element: TimelineElement; 
 					label={t("Quality")}
 					value={engine}
 					options={[
-						{ value: "best", label: t("Best"), title: t("The separation model on this Mac (520 MB once)") },
+						{ value: "best", label: t("Best"), title: t("Separate voice and music with the on-device model") },
 						{ value: "quick", label: t("Quick"), title: t("What macOS has built in: faster, rougher") },
 					]}
 					onChange={setEngine}

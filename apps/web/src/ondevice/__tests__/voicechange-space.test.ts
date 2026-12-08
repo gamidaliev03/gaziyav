@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PYTHON_VERSION } from "../locks";
 import { modelSpec } from "../manifest";
-import { installBytes } from "../server";
+import { installBytes, startInstall } from "../server";
 
 test.skipIf(process.platform !== "darwin")("OpenVoice reserves the unpacked Python environment and cache, crediting resumable files", () => {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "voicechange-space-"));
@@ -37,6 +37,43 @@ test.skipIf(process.platform !== "darwin")("OpenVoice reserves the unpacked Pyth
 	} finally {
 		if (old === undefined) delete process.env.STUDIO_MODELS_DIR;
 		else process.env.STUDIO_MODELS_DIR = old;
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+});
+
+test.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || Number(os.release().split(".")[0]) < 23)("local Retouch and Demucs reject insufficient space before changing downloaded files", async () => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "model-space-"));
+	const previous = process.env.STUDIO_MODELS_DIR;
+	process.env.STUDIO_MODELS_DIR = tmp;
+	const previousBin = process.env.STUDIO_BIN_DIR;
+	const bin = path.join(tmp, "bin");
+	process.env.STUDIO_BIN_DIR = bin;
+	fs.mkdirSync(bin);
+	for (const name of ["local-faceswap.py", "lipmarks", "local-separate.py", "uv"]) fs.writeFileSync(path.join(bin, name), "");
+	const diskApi: { statfsSync(path: fs.PathLike): fs.StatsFs } = fs;
+	const actual = diskApi.statfsSync(tmp);
+	const disk = spyOn(diskApi, "statfsSync").mockReturnValue({ ...actual, bavail: 1 });
+	try {
+		for (const id of ["retouch", "separate"] as const) {
+			const spec = modelSpec(id)!;
+			const cold = installBytes(spec);
+			expect(cold).toBeGreaterThan(1_500_000_000);
+			const file = spec.files.find((file) => file.size > 100_000)!;
+			const partial = path.join(spec.root() + ".partial", file.dest + ".part");
+			fs.mkdirSync(path.dirname(partial), { recursive: true });
+			const saved = Buffer.alloc(65_536, 7);
+			fs.writeFileSync(partial, saved);
+			expect(installBytes(spec)).toBe(cold - saved.length);
+			await expect(startInstall(id)).rejects.toThrow("Not enough disk space");
+			expect(fs.readFileSync(partial).equals(saved)).toBe(true);
+			expect(fs.existsSync(spec.root())).toBe(false);
+		}
+	} finally {
+		disk.mockRestore();
+		if (previousBin === undefined) delete process.env.STUDIO_BIN_DIR;
+		else process.env.STUDIO_BIN_DIR = previousBin;
+		if (previous === undefined) delete process.env.STUDIO_MODELS_DIR;
+		else process.env.STUDIO_MODELS_DIR = previous;
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}
 });
