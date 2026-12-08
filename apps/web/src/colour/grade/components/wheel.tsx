@@ -200,6 +200,7 @@ export function NumberBox({
 			</span>
 			<input
 				data-grade-field={dataKey}
+				data-handles-escape
 				inputMode="decimal"
 				aria-label={`${dataKey}`}
 				className="h-6 w-full min-w-0 bg-transparent text-right text-[11px] tabular-nums outline-none"
