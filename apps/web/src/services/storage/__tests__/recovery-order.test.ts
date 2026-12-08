@@ -16,14 +16,14 @@ const snapshot = (name: string) => ({ metadata: { id: projectId, name } }) as Se
 
 test("an older save cannot clear or replace a newer recovery snapshot on the device or server", async () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-recovery-order-"));
-	const previousHome = process.env.LIPSYNC_HOME;
+	const previousDataDir = process.env.STUDIO_DATA_DIR;
 	const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 	const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 	const fetchBefore = globalThis.fetch;
 	const records = new Map<string, string>();
 	const requested: Request[] = [];
 	try {
-		process.env.LIPSYNC_HOME = root;
+		process.env.STUDIO_DATA_DIR = root;
 		Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
 		Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
 			getItem: (key: string) => records.get(key) ?? null,
@@ -42,6 +42,7 @@ test("an older save cannot clear or replace a newer recovery snapshot on the dev
 		const newer = recoverySnapshotTime();
 		expect(newer).toBeGreaterThan(firstSave);
 		writeRecoveryJournal({ serialized: snapshot("Newer edit"), reason: "unload", savedAt: newer });
+		expect(fs.existsSync(path.join(root, "recovery", `${projectId}.json`))).toBe(true);
 		clearRecoveryJournal({ projectId, through: firstSave });
 		writeRecoveryJournal({ serialized: snapshot("Older save failure"), reason: "save-failed", savedAt: firstSave });
 		expect(requested.map((request) => request.method)).toEqual(["POST"]);
@@ -63,8 +64,8 @@ test("an older save cannot clear or replace a newer recovery snapshot on the dev
 		else Reflect.deleteProperty(globalThis, "localStorage");
 		if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
 		else Reflect.deleteProperty(globalThis, "window");
-		if (previousHome === undefined) delete process.env.LIPSYNC_HOME;
-		else process.env.LIPSYNC_HOME = previousHome;
+		if (previousDataDir === undefined) delete process.env.STUDIO_DATA_DIR;
+		else process.env.STUDIO_DATA_DIR = previousDataDir;
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
