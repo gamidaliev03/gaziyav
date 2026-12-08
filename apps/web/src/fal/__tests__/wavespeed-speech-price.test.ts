@@ -166,6 +166,26 @@ test("a WaveSpeed Qwen sample is sent to the clone endpoint with its uploaded au
 	expect(fs.readFileSync(out).toString("ascii", 0, 4)).toBe("RIFF");
 });
 
+test("a translated dub preflight prices both steps on the same WaveSpeed account without submitting", async () => {
+	price = 0.006;
+	const text = "Hola, esto es una prueba.";
+	const priced = await preflight({
+		model: PAID_SYNC_2,
+		estimate: { seconds: 4.2, length: 4.2, fps: 25, side: 1080 },
+		voice: { chars: text.length, model: PAID_QWEN_TTS, text, voiceId: "own:vivian", language: "es" },
+	});
+	expect(priced).toMatchObject({ voiceUsd: 0.006, estimated: true });
+	expect(priced.voiceAccount).toMatch(/^[a-f0-9]{64}$/);
+	expect(priced.lipsyncAccount).toBe(priced.voiceAccount);
+	expect(priced.usd).toBeGreaterThan(0);
+	expect(priced.total).toBeCloseTo((priced.voiceUsd ?? 0) + (priced.usd ?? 0));
+	expect(calls).toEqual([`POST ${quoteEndpoint}`, `POST ${quoteEndpoint}`]);
+	expect(bodies).toEqual([
+		expect.objectContaining({ model_id: PAID_QWEN_TTS, input: expect.objectContaining({ text, voice: "Vivian", language: "Spanish" }) }),
+		{ model_id: PAID_SYNC_2 },
+	]);
+});
+
 test("WaveSpeed lip sync refuses when its final input costs more than the locally approved duration", async () => {
 	price = 0.3;
 	const clip = { video, audio, model: PAID_SYNC_2, out: path.join(home, "out.mp4"), options: { syncMode: "cut_off" } } as const;

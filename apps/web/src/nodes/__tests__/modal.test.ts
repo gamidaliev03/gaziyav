@@ -88,9 +88,11 @@ describe("Modal generator inputs", () => {
 });
 
 describe("Modal voice compatibility", () => {
-	test("a stale ready voice falls back exactly as the picker shows, while a clone is preserved", () => {
+	test("saved speaker names migrate and the picker and runner agree on absent voices", () => {
 		expect(nodeVoiceId(MODAL_TTS, "own:ryan")).toBe("own:ryan");
 		expect(nodeVoiceId(MODAL_TTS, "local:mine")).toBe("local:mine");
-		expect(nodeVoiceId(MODAL_TTS, "serena")).toBe("own:ryan");
+		expect(nodeVoiceId(MODAL_TTS, "serena")).toBe("own:serena");
+		expect(nodeVoiceId(MODAL_TTS, "unknown-speaker")).toBe("own:ryan");
+		expect(nodeVoiceId(MODAL_TTS, "local:mine", [{ id: "local:mine", platform: "wavespeed-qwen" }])).toBe("own:ryan");
 	});
 });

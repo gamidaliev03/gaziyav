@@ -14,7 +14,8 @@
 import type { VideoMode } from "@/fal/video";
 import { FAL_DEFAULTS, type FalModel, modelsFor } from "@/fal/models";
 import { getModel, type LipsyncModel } from "@/studio/shared/models";
-import { firstVoiceOf, platformOf } from "@/wavespeed/voice-platforms";
+import { platformOf } from "@/wavespeed/voice-platforms";
+import { type OwnVoice, voiceForModel } from "@/wavespeed/voice-rules";
 import { type Board, edgesInto, type NodeKind } from "./model";
 
 export const PARAM = {
@@ -55,11 +56,10 @@ export function nodeVoiceModel(params: Record<string, unknown>, chosen?: FalMode
 	return model;
 }
 
-/** The same fallback as the voice picker: custom samples stay; a ready voice must belong to the selected model. */
-export function nodeVoiceId(modelId: string, saved?: string): string {
-	const custom = saved === "clone" || !!saved?.startsWith("local:") || !!saved?.startsWith("trend:");
-	const ready = !!saved && !!platformOf(modelId)?.voices.some((v) => v.id === saved);
-	return saved && (custom || ready) ? saved : firstVoiceOf(modelId);
+/** The picker and generator use the same model-specific fallback for saved voices. */
+export function nodeVoiceId(modelId: string, saved?: string, added?: Array<Pick<OwnVoice, "platform"> & { id: string }>): string {
+	const voice = saved === "file" || saved === "timeline" || saved?.startsWith("media:") ? undefined : saved;
+	return voiceForModel(voice, modelId, added);
 }
 
 export function nodeLipModel(params: Record<string, unknown>, chosen?: FalModel): LipsyncModel {

@@ -3,9 +3,11 @@
 //   params: voice (a voice id of the model, "trend:<id>", or one of My voices; "" = the model's first ready voice),
 //           style (Qwen's free words), lang ("auto" | a code), text (the words when nothing is wired into «Text»)
 import { falChoice, falTts, isCloneVoice, unitPrice } from "@/fal/client";
+import { compatibleSpeechLanguage } from "@/fal/model-voices";
 import { type FalModel, falModel } from "@/fal/models";
 import { modalParam } from "@/modal/models";
 import { studioApi } from "@/studio/client/api";
+import { useStudioStore } from "@/studio/client/studio-store";
 import { generateUUID } from "@/utils/id";
 import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
 import { platformOf, speechUsd } from "@/wavespeed/voice-platforms";
@@ -58,13 +60,13 @@ export function wordsOf(node: BoardNode, inputs: NodeInputs): string | undefined
 export function voiceBody(ask: VoiceAsk): Record<string, unknown> {
 	const model = speechModel(ask.voice, ask.model);
 	// The picker falls back to its first compatible card; the request must make the same fallback, not the stale saved id.
-	const voice = nodeVoiceId(model.id, ask.voice);
-	const lang = ask.lang || "auto";
+	const voice = nodeVoiceId(model.id, ask.voice, useStudioStore.getState().server?.voices);
+	const lang = compatibleSpeechLanguage(model.id, ask.lang);
 	const on = { model: model.id };
 	if (voice.startsWith("trend:")) return { text: ask.text, trend: voice.slice(6), lang, ...on };
 	// the style goes where the model takes one: Qwen's free words for a ready voice (as generate-view.tsx)
 	const styled = !!platformOf(model.id) && !voice.startsWith("local:");
-	return { text: ask.text, speaker: voice, style: styled ? (ask.style ?? "") : "", lang, ...on };
+	return { text: ask.text, speaker: voice, ...(styled && ask.style && { style: ask.style }), lang, ...on };
 }
 
 /** One voice made and put into Media: the Voice generator's job, followed with the node's Stop. */
@@ -75,6 +77,8 @@ export async function speak(ask: VoiceAsk, ctl: RunCtl, nextLipsyncModelId?: str
 	aborted(ctl.signal);
 	ctl.onStage("Preparing", 0);
 	const modelId = speechModel(ask.voice, ask.model).id;
+	const quotedModel = (ctl as StepCtl).quotedVoiceModelId;
+	if (quotedModel && modelId !== quotedModel) throw new Error("The voice model changed. Check the price and run again.");
 	const expectedAccount = (ctl as StepCtl).budgetAccount;
 	// An exact zero-cost quote resumes an existing provider receipt. Keep the ceiling at zero.
 	const maxUsd = budgetOf(ctl) ?? (expectedAccount ? 0 : undefined);
@@ -115,9 +119,9 @@ export const voiceRunner: NodeRunner = {
 		if (known && !blocking && (speech.api === "modal" || speech.api === "wavespeed")) {
 			const body = voiceBody({ text: words, model, voice, style: str(node.params.style), lang: str(node.params.lang, "auto") });
 			const quote = await studioApi.quoteGenerateVoice({ ...body, newTake: options?.again === true });
-			return { usd: Math.ceil(quote.usd * 1e4 - 1e-9) / 1e4, account: quote.account, steps: 1, estimated: !quote.cached, cached: quote.cached };
+			return { usd: Math.ceil(quote.usd * 1e4 - 1e-9) / 1e4, account: quote.account, voiceModelId: model, steps: 1, estimated: !quote.cached, cached: quote.cached };
 		}
-		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), steps: 1, estimated: !known || speech.unit === "speech", ...(blocking && { blocking }) };
+		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), voiceModelId: model, steps: 1, estimated: !known || speech.unit === "speech", ...(blocking && { blocking }) };
 	},
 	run(node, inputs, ctl) {
 		return speak({ text: wordsOf(node, inputs) ?? "", model: nodeModelId(node), voice: str(node.params.voice), style: str(node.params.style), lang: str(node.params.lang, "auto") }, ctl);

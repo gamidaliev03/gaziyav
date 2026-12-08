@@ -85,6 +85,12 @@ export function languagesOf(modelId: string): Lang[] {
 	return values ? LANGS.filter((l) => l.code in values) : [];
 }
 
+/** The language displayed and sent when reopening settings or changing speech models. */
+export function compatibleSpeechLanguage(modelId: string, value?: string): string {
+	const code = langByWord(value)?.code;
+	return code && platformOf(modelId)?.language?.values[code] ? code : "auto";
+}
+
 /** Whether this speech model has an explicit language field. */
 export const takesLanguage = (modelId: string): boolean => !!platformOf(modelId)?.language;
 

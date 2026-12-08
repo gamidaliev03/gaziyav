@@ -7,6 +7,9 @@ export const RU_1127_PLACE: Record<string, string> = {
 	"Create · from {price}": "Создать · от {price}",
 	"Read aloud · from {price}": "Озвучить · от {price}",
 	"Dub · from {price}": "Дублировать · от {price}",
+	"Dub into {lang} with {model}.": "Дублировать на {lang} голосом {model}.",
+	"Choose voice and lipsync models on the same service.": "Выберите модели озвучки и липсинка на одном сервисе.",
+	"Could not verify the lipsync price for this account.": "Не удалось проверить цену липсинка для этого аккаунта.",
 	"{n} characters with {model}: from {usd}": "{n, plural, one {# символ} few {# символа} many {# символов} other {# символа}} голосом {model}: от {usd}",
 	"Lipsync with {model}, about {s} s of video: up to {usd}": "Липсинк {model}, около {s} с видео: не больше {usd}",
 	// the balance in the money dialogs

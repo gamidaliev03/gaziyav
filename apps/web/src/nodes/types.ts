@@ -25,6 +25,8 @@ export interface PriceQuote {
 	usd: number;
 	/** Account that supplied a reservation used in the spend confirmation. */
 	account?: string;
+	/** Voice model the price used, including when the node follows the project's default. */
+	voiceModelId?: string;
 	/** Priced before its inputs exist (lengths guessed): the real price may differ. */
 	estimated?: boolean;
 	/** The service already has this result (a cached lipsync): usd is 0. */

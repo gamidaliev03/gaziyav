@@ -24,7 +24,7 @@ const CHARS_PER_SECOND = 14;
 
 const languageOf = (code: string) => dubLanguage(code || "en");
 
-/** `params.model` belongs to the lips; speech uses the Modal voice default and the node's chosen voice. */
+/** `params.model` belongs to the lips; speech uses the project's voice default and the node's chosen voice. */
 const dubVoiceModel = (): string => nodeVoiceModel({}, falChoice("tts")).id;
 
 /** What is said in the video (its piece), translated. */
@@ -74,7 +74,7 @@ export const dubRunner: NodeRunner = {
 			const blocking = keyProblem(speechModel(voice, speaks)) ?? (languageOf(str(node.params.language)) ? undefined : "Pick the language to dub into.");
 			const voicePart = voiceUsd(voice, chars, speaks);
 			const lipPart = lipsyncListUsd(model, speech);
-			return { usd: voicePart + lipPart, steps: 2, estimated: voicePart + lipPart > 0, ...(blocking && { blocking }) };
+			return { usd: voicePart + lipPart, voiceModelId: speaks, steps: 2, estimated: voicePart + lipPart > 0, ...(blocking && { blocking }) };
 		} catch (error) {
 			return { usd: 0, steps: 2, blocking: (error as Error).message };
 		}
@@ -84,6 +84,8 @@ export const dubRunner: NodeRunner = {
 		if (!video) throw new Error("Connect the inputs first");
 		const language = languageOf(str(node.params.language))?.code ?? "en";
 		const speech = dubVoiceModel();
+		const quotedModel = (ctl as StepCtl).quotedVoiceModelId;
+		if (quotedModel && speech !== quotedModel) throw new Error("The voice model changed. Check the price and run again.");
 		const model = lipModelOf(node);
 		const text = await translated(video, language, ctl);
 		verifyRun(ctl);

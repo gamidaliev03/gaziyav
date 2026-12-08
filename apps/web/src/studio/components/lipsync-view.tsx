@@ -57,10 +57,10 @@ import { ScriptButton } from "./script-button";
 import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/service-voices";
 import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "@/generate/components/my-voices";
+import { VoiceModelSelect } from "@/fal/components/voice-model-select";
 import { t as tr, useLang, useT } from "@/i18n";
-import { falChoice, keysOf, useFal } from "@/fal/client";
+import { keysOf, useChoice, useFal } from "@/fal/client";
 import { falModel, modelsFor, usd } from "@/fal/models";
-import { platformOf } from "@/wavespeed/voice-platforms";
 
 /** 0:01.2 */
 const tc = (s: number) => {
@@ -202,15 +202,7 @@ export function LipsyncView() {
 	}, [source]);
 	const waitingRecording = mode === "recording" && source === "text";
 	const lang = useLang((s) => s.code);
-	const current = speechIsCurrent(key) && !!draft.speech;
-	const speech = waitingRecording ? undefined : draft.speech;
-	// New words still to be voiced: the button voices them first (one run), the price includes the voice.
-	const needVoice = source === "text" && !current && !waitingRecording;
-	const speechSeconds = speech && current ? speech.seconds : text ? estimateSeconds : videoSeconds || 5;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: drafts and the status feed the model
-	const model = useMemo(() => chosenModel(key, speechSeconds), [key, speechSeconds, drafts, fal]);
-	const models = useMemo(() => modelsFor("lipsync", keysOf(fal)), [fal]);
-	const voiceModels = useMemo(() => modelsFor("tts", keysOf(fal)).filter((m) => platformOf(m.id)), [fal]);
+	const tts = useChoice("tts");
 	// «My voices» of the picked voice model only (a voice belongs to one platform)
 	const savedVoices = useSavedVoices();
 	const [addingVoice, setAddingVoice] = useState(false);
@@ -221,6 +213,15 @@ export function LipsyncView() {
 	// The voice follows the voice model: one of its platform stays (through a change of the model too), any other — and a
 	// new draft — is the model's first ready voice.
 	const voiceNow = useVoiceFitsModel(source === "text" ? draft.voice : (draft.wordsVoice ?? ""), (v) => (source === "text" ? patch({ voice: v, voiceName: "" }) : patch({ wordsVoice: v })));
+	const selectedVoice = { modelId: tts.id, voiceId: voiceNow };
+	const current = speechIsCurrent(key, source === "text" ? selectedVoice : undefined);
+	const speech = waitingRecording ? undefined : draft.speech;
+	// New words still to be voiced: the button voices them first (one run), the price includes the voice.
+	const needVoice = source === "text" && !current && !waitingRecording;
+	const speechSeconds = speech && current ? speech.seconds : text ? estimateSeconds : videoSeconds || 5;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: drafts and the status feed the model
+	const model = useMemo(() => chosenModel(key, speechSeconds), [key, speechSeconds, drafts, fal]);
+	const models = useMemo(() => modelsFor("lipsync", keysOf(fal)), [fal]);
 	const canAddVoice = useCanAddVoice();
 	const audioInput = useRef<HTMLInputElement>(null);
 	const pickVoice = (v: string) => patch({ voice: v, wordsVoice: v, voiceName: voiceCards.find((x) => x.id === v)?.name ?? "" });
@@ -278,8 +279,6 @@ export function LipsyncView() {
 	};
 	const fit = plan?.fit ?? "loop";
 	const fitChoices = current ? plan?.options : null;
-	// Every price comes from the pre-flight (the server's table, the run's own plan): the page computes none.
-	const tts = falChoice("tts");
 	// A lipsync of this clip paid before the window reloaded and not picked up yet: it comes back, nothing is charged again.
 	const pendingLip = useStudioStore((s) => Object.values(s.pending).find((j) => {
 		const meta = j.meta as { key?: string; clip?: { elementId?: string }; sample?: boolean };
@@ -322,13 +321,13 @@ export function LipsyncView() {
 	// «estimate»: the words are not voiced yet; «voice»: the voice under the clip only; «real»: the sound exists.
 	const checkMode: "real" | "estimate" | "voice" | null = heldLip || !projectId || !clip || waitingRecording ? null : needVoice ? (audioOnly ? (text ? "voice" : null) : "estimate") : speech && current && !audioOnly ? "real" : null;
 	const [check, setCheck] = useState<{ loading: boolean; result?: Preflight | null; error?: string; for?: string }>({ loading: false });
-	const voiceAsk = needVoice && text ? { chars: Array.from(text).length } : undefined;
+	const voiceAsk = needVoice && text ? { ...selectedVoice, chars: Array.from(text).length } : undefined;
 	// no words yet: every model's price for the whole clip (the list compares them); the button stays without a price
 	const askSeconds = text ? estimateSeconds : videoSeconds || 5;
 	const estimateFit = needVoice && lastFit === "pad" ? "pad" : "trim";
 	// A finished lipsync is checked again: the same one now comes from the cache (free), and the price must say so.
 	const [quoteRevision, setQuoteRevision] = useState(0);
-	const checkKey = [quoteRevision, key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${text}:${draft.voice}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}` : "", ...clipKey].join("|");
+	const checkKey = [quoteRevision, key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${text}:${voiceNow}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}:${draft.dub?.language ?? ""}` : "", ...clipKey].join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: checkKey lists everything the pre-flight depends on
 	useEffect(() => {
 		if (!checkMode) {
@@ -338,7 +337,7 @@ export function LipsyncView() {
 		const abort = new AbortController();
 		setCheck({ loading: true, for: checkKey });
 		const timer = setTimeout(() => {
-			preflight(editor, projectId, abort.signal, clipId, checkMode === "real" ? {} : { voice: voiceAsk, estimateSeconds: askSeconds, voiceOnly: checkMode === "voice", fit: estimateFit })
+			preflight(editor, projectId, abort.signal, clipId, checkMode === "real" ? { modelId: model.id } : { voice: voiceAsk, estimateSeconds: askSeconds, voiceOnly: checkMode === "voice", fit: estimateFit, modelId: model.id })
 				.then((result) => !abort.signal.aborted && setCheck({ loading: false, result, for: checkKey }))
 				.catch((e) => !abort.signal.aborted && setCheck({ loading: false, error: (e as Error).message, for: checkKey }));
 		}, 300);
@@ -476,15 +475,15 @@ export function LipsyncView() {
 				if (o.sample) {
 					await lipsyncSample(editor, projectId, id, undefined, { sampleModel: sampleOffer?.model, maxUsd: agreed });
 				} else if (o.voiceOnly) {
-					await voiceover(editor, projectId, undefined, { clipId: id, maxUsd: agreed });
+					await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed });
 				} else if (audioOnly) {
 					if (needVoice) {
-						const v = await voiceover(editor, projectId, undefined, { clipId: id, maxUsd: agreed });
+						const v = await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed });
 						if (!v?.done) return;
 					}
 					voiceOnly(editor, projectId, id);
 				} else {
-					await speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: agreed, voiceBudget: needVoice ? voiceUsd : undefined });
+					await speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: agreed, voiceBudget: needVoice ? voiceUsd : undefined, voice: selectedVoice, lipsyncModelId: model.id });
 				}
 			} catch (error) {
 				toast.error(sayStudio(error instanceof Error ? error.message : String(error)));
@@ -684,18 +683,7 @@ export function LipsyncView() {
 				{mode === "words" && (
 					<>
 						<Field label="Voice model">
-							<Select value={tts.id} onValueChange={(id) => void chooseHere("tts", id).catch((e) => toast.error((e as Error).message))}>
-								<SelectTrigger className="h-auto min-h-8 py-1 text-xs" data-voice-model-trigger>
-									<SelectValue>{tts.title}</SelectValue>
-								</SelectTrigger>
-								<SelectContent>
-									{voiceModels.map((m) => (
-										<SelectItem key={m.id} value={m.id} className="text-xs" data-voice-model={m.id}>
-											{m.title}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+							<VoiceModelSelect />
 						</Field>
 						<div data-lipsync-voice={voiceNow}>
 							<VoicePicker

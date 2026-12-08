@@ -154,6 +154,7 @@ export interface Preflight {
 	lipsyncAccount?: string;
 	/** Price of the speech still to make. Modal reports actual GPU cost after the job. */
 	voiceUsd?: number;
+	voiceAccount?: string;
 	voiceEstimated?: boolean;
 	/** The button's one total: the voice still to make + the lipsync (none when it comes back from the cache). */
 	total?: number;
@@ -211,13 +212,14 @@ export async function preflight({
 	const count = Number(voice?.chars);
 	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
 	const voiceModel = typeof voice?.model === "string" ? voice.model : undefined;
-	const speechQuote = voice && chars > 0
+	const speechQuote: Awaited<ReturnType<typeof quoteVoiceoverJob>> | undefined = voice && chars > 0
 		? (typeof voice.text === "string" && voice.text.trim()
 			? await quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal })
 			: voiceQuote(chars, voiceModel))
 		: undefined;
 	const voiceUsd = speechQuote?.usd ?? 0;
 	if (voice) out.voiceUsd = voiceUsd;
+	if (speechQuote?.account) out.voiceAccount = speechQuote.account;
 	if (speechQuote?.estimated) out.voiceEstimated = true;
 	if (voiceOnly === true) {
 		out.total = voiceUsd;
@@ -355,12 +357,17 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 		out.total = o.voiceUsd;
 		return out;
 	}
-	if (fal.api === "wavespeed") fal = (await quoteWavespeedLipsyncRate(fal, o.signal)).model;
+	if (fal.api === "wavespeed") {
+		const quote = await quoteWavespeedLipsyncRate(fal, o.signal);
+		fal = quote.model;
+		out.lipsyncAccount = quote.account;
+	}
 	const s = lipSettings();
 	const input = { duration: wanted, fps: Math.min(120, Math.max(1, o.fps)), speech: [{ start: 0, end: voiced }], cuts: [], model: fal, rules: { pack: s.pack, tail: TAIL_SECONDS } };
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
 	const budget = fal.api === "modal" ? await quoteModalLipsyncPlan(plan, fal, o.signal) : null;
 	out.usd = budget?.usd ?? plan.usd;
+	if (budget) out.lipsyncAccount = budget.pieces.find(Boolean)?.account;
 	// every fal model's price for the same estimate (the model list compares them; lipb's ladder, the same plan)
 	out.models = ladder({ plan: { duration: input.duration, fps: input.fps, speech: input.speech, cuts: [], rules: { ...PLAN_RULES, ...input.rules } }, pieces: s.pieces, side: o.side, api: fal.api }).map((m) => ({ ...m, recommended: false }));
 	out.total = o.voiceUsd + out.usd;

@@ -23,6 +23,8 @@ import { AddVoiceDialog, removeSavedVoice, useAllSavedVoices } from "@/generate/
 import { VoiceLanguage } from "@/generate/components/voice-language";
 import { myCards, platformCards, useVoiceLang, VoicePicker } from "@/generate/components/voice-picker";
 import { useCanAddVoice } from "@/generate/service-voices";
+import { useDesignedVoiceCards } from "@/generate/voice-design";
+import { useStudioStore } from "@/studio/client/studio-store";
 import { platformOf, sharesVoices } from "@/wavespeed/voice-platforms";
 import { useLang, useT } from "@/i18n";
 import { modalParam } from "@/modal/models";
@@ -32,7 +34,7 @@ import { importToMedia } from "@/studio/client/editor-bridge";
 import { cn } from "@/utils/ui";
 import { type WsField, type WsGenModel, wsLabel } from "@/wavespeed/schema";
 import { type Board, type BoardNode, edgesInto, modeOf } from "../model";
-import { nodeLipModel, nodeLipModels, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
+import { nodeLipModel, nodeLipModels, nodeVoiceId, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
 import { useNodesStore } from "../store";
 import { selectedClipFor } from "./clip-source";
 import { NodeModelSelect } from "./model-select";
@@ -413,12 +415,14 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 	const platform = platformOf(model.id);
 	// the voices of THAT model's platform: its ready voices (with the looks where it has them) and My voices of it
 	const all = useAllSavedVoices();
+	const voicesRead = useStudioStore((s) => !!s.server);
 	const saved = useMemo(() => all.filter((v) => sharesVoices(v.platform, platform?.id)), [all, platform?.id]);
 	const library = useMemo(() => platformCards(model.id), [model.id]);
-	const cards = useMemo(() => [...myCards(saved), ...library], [saved, library]);
+	const designed = useDesignedVoiceCards(model.id, lang.sample, lang.ui);
+	const cards = useMemo(() => [...myCards(saved), ...library, ...designed], [saved, library, designed]);
 	const picked = str(node.params[PARAM.voice]);
 	// a voice of another model's platform is not offered: the model's first ready voice shows (and runs) in its place
-	const value = cards.some((c) => c.id === picked) ? picked : (cards[0]?.id ?? "");
+	const value = nodeVoiceId(model.id, picked, voicesRead ? all : undefined);
 	const wired = edgesInto(board, node.id).some((e) => e.to.port === "text");
 	// «＋ Add voice»: the Voice panel's own dialog, offered where the chosen voice model can clone (and the node speaks on
 	// that platform: the dialog adds the voice for Settings' model)
@@ -443,7 +447,12 @@ function VoiceControls({ node, board }: { node: BoardNode; board: Board }) {
 			</div>
 			<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={pick} />
 			<div className={FIELD}>
-				<VoiceLanguage value={str(node.params[PARAM.lang]) || "auto"} onChange={(code) => setParams(node.id, { [PARAM.lang]: code })} />
+				<VoiceLanguage
+					modelId={model.id}
+					value={str(node.params[PARAM.lang]) || "auto"}
+					onChange={(code) => setParams(node.id, { [PARAM.lang]: code })}
+					onModelChange={(id, code) => setParams(node.id, { [PARAM.model]: id, [PARAM.lang]: code })}
+				/>
 			</div>
 			{!value && <span className="text-muted-foreground text-[11px]">{t("Choose a voice")}</span>}
 		</div>

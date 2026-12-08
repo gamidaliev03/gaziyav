@@ -33,12 +33,13 @@ import {
 import { type FitChoice, fitOptions, resolveFit, serverFit } from "./fit";
 import { timelineVoiceFile } from "./voice-timeline";
 import { recordTake } from "./takes";
-import { draftKey, isRunning, type LipDest, loadPendingDurable, type PendingJob, placeOf, type Run, type RunKind, resolveKey, runningLipsyncs, useStudioStore, versionKey } from "./studio-store";
+import { draftKey, isRunning, type LipDest, loadPendingDurable, type PendingJob, placeOf, type ProjectDraft, type Run, type RunKind, resolveKey, runningLipsyncs, useStudioStore, versionKey } from "./studio-store";
 import { mediaTimeFromSeconds, mediaTimeToSeconds } from "@/wasm";
 import { requireModel } from "@/ondevice/client";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { t } from "@/i18n";
 import { falChoice, useFal } from "@/fal/client";
+import { compatibleSpeechLanguage } from "@/fal/model-voices";
 import { falModel } from "@/fal/models";
 import { voiceForModel } from "@/wavespeed/voice-rules";
 import { jobCenter, type PendingMedia, useJobsStore } from "@/jobs/store";
@@ -333,11 +334,24 @@ interface VoiceChainApproval {
 	guidance?: number;
 }
 
+type VoiceSelection = { modelId?: string; voiceId?: string };
+
+function voiceRequest(draft: ProjectDraft, text: string, choice: VoiceSelection, language?: string) {
+	const model = choice.modelId ? falModel(choice.modelId) : falChoice("tts");
+	if (model?.task !== "tts") throw new Error("Pick a voice model before starting.");
+	const lang = compatibleSpeechLanguage(model.id, language ?? (draft.dub?.text === text ? draft.dub.language : undefined));
+	return {
+		model: model.id,
+		voiceId: voiceForModel(choice.voiceId ?? draft.voice, model.id, store().server?.voices),
+		language: lang === "auto" ? undefined : lang,
+	};
+}
+
 export async function voiceover(
 	editor: EditorCore,
 	projectId: string,
-	resume?: { jobId: string; startedAt: number; meta: { name: string; key?: string; clipId?: string; chain?: boolean } },
-	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string; maxUsd?: number; expectedAccount?: string; chainApproval?: VoiceChainApproval } = {},
+	resume?: { jobId: string; startedAt: number; meta: { name: string; key?: string; clipId?: string; chain?: boolean; modelId?: string } },
+	opts: VoiceSelection & { resumed?: boolean; clipId?: string | null; chain?: boolean; maxUsd?: number; expectedAccount?: string; chainApproval?: VoiceChainApproval } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clipId ?? (resume?.meta.key?.split("|")[1] || undefined);
 	const clip = clipFor(editor, clipId);
@@ -346,13 +360,12 @@ export async function voiceover(
 	const chain = !!(opts.chain ?? resume?.meta.chain);
 	await operate("voiceover", projectId, async (ctl) => {
 		type R = { voiceId: string; fileId: string; duration: number; text: string; words?: Array<{ text: string; start: number; end: number }> };
-		if (resume) return completeVoice(editor, key, await ctl.job<R>(() => studioApi.job(resume.jobId)), resume.meta.name, ctl);
+		if (resume) return completeVoice(editor, key, await ctl.job<R>(() => studioApi.job(resume.jobId)), resume.meta.name, ctl, resume.meta.modelId);
 		if (opts.resumed) ctl.local("Paid before the restart: resuming that job");
 		const text = draft.text.trim();
 		if (!text) throw new Error("Type the voice-over text (or use AI script)");
 		if (!useFal.getState().status) await useFal.getState().refresh();
-		const voiceModel = opts.modelId ? falModel(opts.modelId) : falChoice("tts");
-		if (voiceModel?.task !== "tts") throw new Error("Pick a voice model before starting.");
+		const request = voiceRequest(draft, text, opts);
 		// A complete lipsync uses the voice file, independent of word timings. The server uses Whisper if it is
 		// already installed; a download or a Low Disk dialog would only delay this chain's optional captions.
 		if (!chain) {
@@ -369,22 +382,19 @@ export async function voiceover(
 		// voice of another platform or what an older build saved («clone», a service's voice) is the model's first ready voice
 		// — the same rule the pickers show (generate/service-voices.ts), and the draft learns it. Nothing is cloned.
 		// (the picked model must be known first: the default model must not throw out another platform's voice)
-		const voiceId = voiceForModel(draft.voice, voiceModel.id, store().server?.voices);
-		if (voiceId !== draft.voice) store().patch(key, { voice: voiceId, voiceName: "" });
+		if (request.voiceId !== draft.voice) store().patch(key, { voice: request.voiceId, voiceName: "" });
 		const r = await ctl.job<R>(
 			() =>
 				studioApi.startVoiceover({
-					voiceId,
-					model: voiceModel.id,
+					...request,
 					voiceName: draft.voiceName || clip?.asset.name.replace(/\.[^.]+$/, "") || "Voice",
 					text,
-					language: draft.dub?.text === text ? draft.dub.language : undefined, // Translate & dub (assist6)
 					maxUsd: opts.maxUsd,
 					expectedAccount: opts.expectedAccount,
 				}),
-			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: voiceModel.id, voiceMaxUsd: opts.maxUsd },
+			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: request.model, voiceId: request.voiceId, voiceMaxUsd: opts.maxUsd, voiceAccount: opts.expectedAccount },
 		);
-		await completeVoice(editor, key, r, name, ctl);
+		await completeVoice(editor, key, r, name, ctl, request.model);
 	}, resume?.startedAt, key, { chain });
 	return store().clipRuns[`voiceover|${key}`];
 }
@@ -395,6 +405,7 @@ async function completeVoice(
 	r: { voiceId: string; fileId: string; duration: number; text: string; name?: string; words?: Array<{ text: string; start: number; end: number }> },
 	name: string,
 	ctl: Ctl,
+	modelId?: string,
 ) {
 	{
 		ctl.local("Adding the voice to Media");
@@ -405,7 +416,7 @@ async function completeVoice(
 		const asset = await importToMedia(editor, file, key.split("|")[0]);
 		store().patch(key, {
 			voice: r.voiceId, // the voice the job really spoke with
-			speech: { fileId: r.fileId, mediaId: asset.id, name, seconds: r.duration, text: r.text, voiceId: r.voiceId, words: r.words },
+			speech: { fileId: r.fileId, mediaId: asset.id, name, seconds: r.duration, text: r.text, voiceId: r.voiceId, words: r.words, modelId },
 		});
 		await refreshServer();
 		finish("voiceover", `Done: ${name} · ${r.duration.toFixed(1)} s. Listen to it below.`, key);
@@ -438,11 +449,12 @@ async function speechFile(editor: EditorCore, key: string): Promise<string> {
 	return up.fileId;
 }
 
-export function speechIsCurrent(projectId: string): boolean {
+export function speechIsCurrent(projectId: string, choice?: VoiceSelection): boolean {
 	const d = store().draft(projectId);
 	if (d.voice === "file") return d.speech?.voiceId === "file"; // the user's own audio: the text doesn't matter
 	if (d.voice === "timeline") return d.speech?.voiceId === "timeline"; // the audio under the clip, taken when sent
-	return !!d.speech && d.speech.text === d.text.trim() && (d.speech.voiceId === d.voice);
+	return !!d.speech && d.speech.text === d.text.trim() && d.speech.voiceId === (choice?.voiceId ?? d.voice) &&
+		(!choice?.modelId || !d.speech.modelId || choice.modelId === d.speech.modelId);
 }
 
 // MARK: Pre-flight
@@ -456,18 +468,13 @@ export async function preflight(
 	projectId: string,
 	signal: AbortSignal,
 	clipId?: string | null,
-	o: { voice?: { chars: number; clone?: boolean }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice; modelId?: string } = {},
+	o: { voice?: VoiceSelection & { chars: number; clone?: boolean; text?: string; language?: string }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice; modelId?: string } = {},
 ) {
 	const clip = clipFor(editor, clipId);
 	const key = keyFor(editor, projectId, clip?.elementId ?? clipId);
 	const draft = store().draft(key);
-	const voiceModel = falChoice("tts").id;
-	const text = draft.text.trim();
-	const voice = o.voice ? {
-		...o.voice, model: voiceModel, text,
-		voiceId: voiceForModel(draft.voice, voiceModel, store().server?.voices),
-		language: draft.dub?.text === text ? draft.dub.language : undefined,
-	} : undefined;
+	const text = (o.voice?.text ?? draft.text).trim();
+	const voice = o.voice ? { chars: o.voice.chars, clone: o.voice.clone, text, ...voiceRequest(draft, text, o.voice, o.voice.language) } : undefined;
 	if (o.estimateSeconds != null || o.voiceOnly) {
 		if (!clip) return null;
 		// nothing is sent for an estimate: the server needs only the piece's length and the picture's smaller side
@@ -694,19 +701,19 @@ async function retryLipsyncTake(editor: EditorCore, projectId: string, meta: Lip
  * The podcast's one button (rule J): the new words are voiced in the clip's own voice, then the clip speaks them — one
  * run for the clip, its stages visible, one slot of the three. The voice is skipped when it is already made.
  */
-export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; voiceBudget?: number; seed?: number; guidance?: number } = {}): Promise<Run | undefined> {
+export async function speakAndLipsync(editor: EditorCore, projectId: string, clipId: string, opts: { fresh?: boolean; agreedUsd?: number; voiceBudget?: number; seed?: number; guidance?: number; voice?: VoiceSelection; lipsyncModelId?: string } = {}): Promise<Run | undefined> {
 	const key = draftKey(projectId, clipId);
 	if (!useFal.getState().status) await useFal.getState().refresh();
-	const voiceModel = falChoice("tts");
-	const lipModel = chosenModel(key);
+	const voiceModelId = opts.voice?.modelId ?? falChoice("tts").id;
+	const lipModel = opts.lipsyncModelId ? getModel(opts.lipsyncModelId) : chosenModel(key);
 	let maxUsd = opts.agreedUsd;
-	if (!speechIsCurrent(key)) {
+	if (!speechIsCurrent(key, opts.voice)) {
 		const voiceMax = opts.voiceBudget ?? opts.agreedUsd;
 		const v = await voiceover(editor, projectId, undefined, {
-			clipId, chain: true, modelId: voiceModel.id, maxUsd: voiceMax,
+			clipId, chain: true, modelId: voiceModelId, voiceId: opts.voice?.voiceId, maxUsd: voiceMax,
 			chainApproval: { total: opts.agreedUsd, voiceMax, lipsyncModel: lipModel.id, fresh: opts.fresh, seed: opts.seed, guidance: opts.guidance },
 		});
-		if (!v?.done || !speechIsCurrent(key)) {
+		if (!v?.done || !speechIsCurrent(key, { modelId: voiceModelId })) {
 			chainSlots.get(key)?.();
 			chainSlots.delete(key);
 			return v;
@@ -939,7 +946,7 @@ export async function resumePaid(editor: EditorCore, job: PendingJob) {
 async function recoverPaid(editor: EditorCore, job: PendingJob) {
 	const meta = job.meta as {
 		clip?: { elementId?: string } | null; clipId?: string; key?: string;
-		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceMaxUsd?: number;
+		chain?: boolean; chainApproval?: VoiceChainApproval; modelId?: string; voiceId?: string; voiceMaxUsd?: number; voiceAccount?: string;
 	};
 	// The clip the job was for (the selection is empty after a relaunch): by its id, whatever is selected.
 	const clipId = meta.clip?.elementId ?? meta.clipId ?? (meta.key?.split("|")[1] || undefined);
@@ -975,7 +982,7 @@ async function recoverPaid(editor: EditorCore, job: PendingJob) {
 	if (editor.project.getActiveOrNull()?.metadata.id !== job.projectId) return;
 	if (clipId) store().pin(job.projectId, clipId);
 	if (job.kind === "voiceover") return then(await voiceover(editor, job.projectId, undefined, {
-		resumed: true, clipId, chain: meta.chain, chainApproval: meta.chainApproval, modelId: meta.modelId, maxUsd: meta.voiceMaxUsd,
+		resumed: true, clipId, chain: meta.chain, chainApproval: meta.chainApproval, modelId: meta.modelId, voiceId: meta.voiceId, maxUsd: meta.voiceMaxUsd, expectedAccount: meta.voiceAccount,
 	}));
 	const saved = job.meta as unknown as LipsyncMeta;
 	if (saved.takeRequest || saved.recoveryRequest) return retryLipsyncTake(editor, job.projectId, saved, true);

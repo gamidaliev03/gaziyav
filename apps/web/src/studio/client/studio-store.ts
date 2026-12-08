@@ -19,6 +19,8 @@ export interface Speech {
 	seconds: number;
 	text: string;
 	voiceId: string;
+	/** Set for generated speech. Older audio and recordings can still be used as they are. */
+	modelId?: string;
 	/** Word timings from the TTS, for captions. */
 	words?: Array<{ text: string; start: number; end: number }>;
 }

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { AiMagicIcon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { openFalSettings, unitPrice, useApiKey, useChoice, useFal } from "@/fal/client";
+import { compatibleSpeechLanguage } from "@/fal/model-voices";
 import { VoiceModelSelect } from "@/fal/components/voice-model-select";
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel, useVoicePlatform } from "../service-voices";
 import { VoiceLanguage } from "./voice-language";
@@ -190,9 +191,10 @@ function VoiceForm({ projectId }: { projectId: string }) {
 	// The list price of what is spoken (at most WS_SPEECH_MAX_CHARS; numbers are read out as words, so «from»).
 	// the own card speaks in time, never in money (the own-card rule): no price on its button or its takes
 	const own = isOwnId(tts?.id);
+	const request = { model: tts.id, text, lang: compatibleSpeechLanguage(tts.id, voiceLang), ui: useLang.getState().lang };
 	const body = value.startsWith("trend:")
-		? { model: tts.id, text, trend: value.slice(6), lang: voiceLang, ui: useLang.getState().lang }
-		: { model: tts.id, text, speaker: value, style: styled ? style : "", lang: voiceLang, ui: useLang.getState().lang };
+		? { ...request, trend: value.slice(6) }
+		: { ...request, speaker: value, ...(styled && { style }) };
 	const savedTake = useGenerateStore((state) => !!findVoiceResult(state.results, projectId, body));
 	const running = useGenerateStore((state) => !!state.running.voice);
 	const estimate = words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : "";

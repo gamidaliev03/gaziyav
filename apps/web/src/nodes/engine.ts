@@ -49,6 +49,7 @@ export interface StepCtl extends RunCtl {
 	budgetUsd?: number;
 	budgetAccount?: string;
 	quotedUsd?: number;
+	quotedVoiceModelId?: string;
 	/** On a pick-up after a reload: what is wired into the node now (a job of several calls goes on from it). */
 	inputs?: NodeInputs;
 }
@@ -357,7 +358,9 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					}
 					const inputs = readyInputs(board, node);
 					const quote = price.perNode[id];
-					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: quote?.account, quotedUsd: quote?.usd });
+					const flight = fly(plan.boardId, projectId, node, runner, inputs, {
+						projectId, again: step.again, budgetUsd, budgetAccount: quote?.account, quotedUsd: quote?.usd, quotedVoiceModelId: quote?.voiceModelId,
+					});
 					return consume(flight, true);
 				}
 			};

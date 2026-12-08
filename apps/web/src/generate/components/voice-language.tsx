@@ -6,7 +6,7 @@
 import { toast } from "sonner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { unitPrice, useChoice } from "@/fal/client";
-import { languagesOf } from "@/fal/model-voices";
+import { compatibleSpeechLanguage, languagesOf } from "@/fal/model-voices";
 import { apiOf, falModel, modelsFor } from "@/fal/models";
 import { useLang, useT } from "@/i18n";
 import { chooseHere } from "@/settings/project-defaults";
@@ -25,18 +25,25 @@ function otherLanguages(modelId: string): Array<{ code: string; en: string; ru: 
 	return [...out.values()].sort((a, b) => a.en.localeCompare(b.en));
 }
 
-export function VoiceLanguage({ value, onChange }: { value: string; onChange: (code: string) => void }) {
+export function VoiceLanguage({ value, onChange, modelId, onModelChange }: {
+	value: string;
+	onChange: (code: string) => void;
+	modelId?: string;
+	onModelChange?: (modelId: string, code: string) => void;
+}) {
 	const t = useT();
 	const ru = useLang((s) => s.lang) === "ru";
-	const model = useChoice("tts").id;
+	const defaultModel = useChoice("tts").id;
+	const model = modelId ?? defaultModel;
 	const langs = languagesOf(model);
-	const now = value !== "auto" && langs.some((l) => l.code === value) ? value : "auto";
-	const others = otherLanguages(model);
+	const now = compatibleSpeechLanguage(model, value);
+	const others = !modelId || onModelChange ? otherLanguages(model) : [];
 	if (!langs.length) return null;
 	const pick = (v: string) => {
 		if (!v.startsWith("other:")) return onChange(v);
 		const o = others.find((x) => x.code === v.slice(6));
 		if (!o) return;
+		if (onModelChange) return onModelChange(o.model, o.code);
 		// the model that speaks it becomes the voice model (here: this project's pick), then the language is set
 		void chooseHere("tts", o.model)
 			.then(() => onChange(o.code))

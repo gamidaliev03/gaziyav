@@ -4,6 +4,7 @@
 // Color (the Color section itself), Motion (animation, stabilize) and, for text, Style and Voice.
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/service-voices";
 import { VoiceLanguage } from "@/generate/components/voice-language";
+import { compatibleSpeechLanguage } from "@/fal/model-voices";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -136,14 +137,16 @@ function TextToSpeech({ element }: { element: TimelineElement }) {
 	const voice = useVoiceFitsModel(picked, setVoice);
 	// the list price before the paid run, as on Generate → Voice
 	const tts = useChoice("tts");
-	const chars = content.trim().length;
+	const chars = Array.from(content.trim()).length;
 	const read = async () => {
 		setBusy(true);
 		const editor = EditorCore.getInstance();
 		// Into Media; the toast's one button puts it where the text starts (the playhead stays where it is).
 		const at = element.startTime / TICKS_PER_SECOND;
 		try {
-			await generate("voice", voice.startsWith("trend:") ? { text: content, trend: voice.slice(6), lang: voiceLang } : { text: content, speaker: voice, style: "", lang: voiceLang }, { toMedia: (asset) => announceInMedia(editor, asset, "Voice", { at }) });
+			const request = { model: tts.id, text: content, lang: compatibleSpeechLanguage(tts.id, voiceLang) };
+			const body = voice.startsWith("trend:") ? { ...request, trend: voice.slice(6) } : { ...request, speaker: voice };
+			await generate("voice", body, { toMedia: (asset) => announceInMedia(editor, asset, "Voice", { at }) });
 		} finally {
 			setBusy(false);
 		}
