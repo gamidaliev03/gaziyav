@@ -133,50 +133,42 @@ const linkUnavailable = (error) => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"].
 
 async function placeFileFree(from, folder, name, io = fs.promises, move = moveExclusive) {
 	const { name: base, ext } = path.parse(name);
-	for (let n = 0; n < 1000; n++) {
-		const target = n === 0 ? path.join(folder, name) : path.join(folder, `${base} (${n})${ext}`);
-		try {
-			await io.link(from, target);
-		} catch (error) {
-			// the name was taken between the look and the claim: the next one is free
-			if (error?.code === "EEXIST") continue;
-			if (linkUnavailable(error) && process.platform === "darwin") {
-				try {
-					await move(from, target);
-					await syncDir(folder, io);
-					return target;
-				} catch (moveError) {
-					if (moveError?.code === "EEXIST") continue;
-					if (moveError?.code !== "EXDEV") throw moveError;
-				}
-			} else if (error?.code !== "EXDEV") throw error;
-			// another volume: the bytes are copied beside the place under a hidden part name, and the name is claimed
-			// with a link of that part (the copy is whole before the claim)
-			const part = partPath(target);
+	let part;
+	try {
+		let n = 0;
+		while (n < 1000) {
+			const target = path.join(folder, n === 0 ? name : `${base} (${n})${ext}`);
+			const source = part ?? from;
 			try {
+				try {
+					await io.link(source, target);
+				} catch (error) {
+					if (process.platform !== "darwin" || !linkUnavailable(error)) throw error;
+					await move(source, target);
+				}
+			} catch (error) {
+				if (error?.code === "EEXIST") {
+					n++;
+					continue;
+				}
+				if (error?.code !== "EXDEV" || part) throw error;
+				// Keep one complete copy on the destination volume while claiming a free name.
+				const temporary = partPath(target);
+				const handle = await io.open(temporary, "wx");
+				part = temporary;
+				await handle.close();
 				await io.copyFile(from, part);
 				await syncFile(part, io);
-				try {
-					await io.link(part, target);
-				} catch (linkError) {
-					if (!linkUnavailable(linkError) || process.platform !== "darwin") throw linkError;
-					await move(part, target);
-				}
-			} catch (inner) {
-				await io.rm(part, { force: true }).catch(() => {});
-				if (inner?.code === "EEXIST") continue;
-				throw inner;
+				continue;
 			}
-			await io.rm(part, { force: true }).catch(() => {});
-			await io.rm(from, { force: true }).catch(() => {});
 			await syncDir(folder, io);
+			await io.rm(from, { force: true }).catch(() => {});
 			return target;
 		}
-		await io.rm(from, { force: true }).catch(() => {});
-		await syncDir(folder, io);
-		return target;
+		throw new Error("The folder has too many files of that name.");
+	} finally {
+		if (part) await io.rm(part, { force: true }).catch(() => {});
 	}
-	throw new Error("The folder has too many files of that name.");
 }
 
 /** What macOS and Windows take as a file name: no folders, no ":" "/" "\". */
