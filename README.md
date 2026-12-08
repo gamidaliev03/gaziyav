@@ -24,7 +24,7 @@ Choose your service under **Settings → Services → AI generation**.
 
 | Service | How it works |
 | --- | --- |
-| **Modal** | Enter a token ID and secret. Gaziyav includes its Python runtime and Modal SDK, prepares model weights on CPU, and chooses a GPU using cost and measured runtime. The app shows a job estimate and respects your daily limit. |
+| **Modal** | Enter a token ID and secret. Gaziyav includes Python and the Modal SDK. Settings show the deployment stages, available models and cached weights. The first approved run prepares the files it needs on CPU, and Gaziyav selects a GPU using cost and measured runtime. |
 | **WaveSpeed** | Enter your own API key. Gaziyav shows available credit and prices jobs before submission. Billing and payment records live in your WaveSpeed account. |
 
 ### What did a five-second shot cost?
@@ -44,7 +44,7 @@ Modal used 83.7 GPU seconds. Its figure excludes storage and other account charg
 
 We used Qwen3 TTS to read the same 48-character English line in Ryan’s voice. With the weights already downloaded, our updated Modal service saved a 24 kHz WAV in **51.10 s** and its job meter recorded **$0.0083**. WaveSpeed delivered a 24 kHz MP3 in **15.00 s** and charged **$0.005**. Both recordings contain all nine words. Timing and cost can change with the text and the state of the worker. [WaveSpeed Qwen3 TTS pricing](https://wavespeed.ai/docs/docs-api/wavespeed-ai/qwen3-tts/text-to-speech)
 
-The editor is free. Cloud generation uses your provider account, and only a job's required inputs go to the selected service. Saved outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
+The editor is free. Before a new cloud voice-over, Gaziyav shows the quote for the current account. Saved takes can be reopened without a second order. Outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
 
 ## Install and build
 

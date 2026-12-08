@@ -81,6 +81,7 @@ export function startGenerateVoice(body: VoiceGeneration) {
 	const { model, api, trend, voice, mine, lang, style, say } = prepareVoice(body);
 	if (body.maxUsd !== undefined && (typeof body.maxUsd !== "number" || !Number.isFinite(body.maxUsd) || body.maxUsd < 0)) throw new StudioError("Invalid approved voice budget.");
 	if (body.expectedAccount !== undefined && (typeof body.expectedAccount !== "string" || !/^[0-9a-f]{64}$/i.test(body.expectedAccount))) throw new StudioError("Invalid voice account confirmation.");
+	if ((model.api === "modal" || model.api === "wavespeed") && body.maxUsd === undefined) throw new StudioError("Check and confirm the price before generating a voice.");
 	// what the clip was made with, kept in its name and in the job's answer (the connector reads it)
 	const made = { model: model.title, modelId: model.id, voice: voice.id, voiceName: voice.name, language: lang || "auto" };
 	const takeId = typeof body.takeId === "string" && /^[0-9a-f-]{36}$/i.test(body.takeId) ? body.takeId : "";

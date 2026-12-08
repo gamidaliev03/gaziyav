@@ -22,7 +22,7 @@ import { ScriptButton } from "@/studio/components/script-button";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { cancelGenerate, discardResult, findVoiceResult, generate, type GeneratorKind, type GenResult, resultUrl, takeResult, useDraft, useGenerateStore } from "../run";
+import { cancelGenerate, discardResult, findVoiceResult, generate, type GeneratorKind, type GenResult, resultUrl, takeResult, useDraft, useGenerateStore, voiceRecipeBody } from "../run";
 import { toast } from "sonner";
 import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
@@ -125,7 +125,7 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-						<AlertDialogAction disabled={busy} onClick={() => { if (another?.body) void generate(kind, another.body, { meta: another.meta, again: true }); }} data-voice-confirm-start>
+						<AlertDialogAction disabled={busy} onClick={() => { if (another?.body) void generate(kind, voiceRecipeBody(another.body), { meta: another.meta, again: true }); }} data-voice-confirm-start>
 							{t("New variant")}
 						</AlertDialogAction>
 					</AlertDialogFooter>

@@ -24,7 +24,11 @@ In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 s
 
 On a second Mac, enter the workspace tokens in **Settings → Services → Modal**. Gaziyav pairs that editor with the existing deployment and keeps the other Mac connected. If setup stops midway, reopen Settings and choose **Finish setup**. When switching workspaces, the previous connection stays active until the new one passes its connection check.
 
+Settings show four stages from starting the bundled runtime through checking the new deployment. When the indicator turns green, open **Available models** for the GPU and cache state of each model's default configuration. In the voice presets, bundled and previously saved samples play immediately.
+
 In **Media → AI image** or **AI video**, the button shows an estimate. A new Modal generation asks you to approve a maximum in dollars. Cancelling leaves the job unsubmitted. If a previous request was accepted, Gaziyav can recover it after a restart.
+
+The same price check runs for a new cloud voice-over in Audio, Inspector, Media and the clip tools. Choose **Don't spend** to keep your draft and close the quote. **New variant** gets a fresh quote for the selected account.
 
 When a model runs for the first time, Modal prepares its files on CPU. The job card shows the download, the number of files ready when available, and when the graphics card starts. Later jobs reuse those files. Review the estimate and spending limit before generating. Model, resolution, duration and inputs affect the price. After Gaziyav confirms that it saved the result locally, its download link normally stays available for ten minutes. The server removes expired files in batches when the service is in use and resumes cleanup after a restart. Opening an expired link also triggers cleanup of that result. Your project keeps its local file.
 

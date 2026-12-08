@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { followJob } from "@/studio/client/api";
 import { platformOf, speechUsd, WS_SPEECH_MODELS } from "@/wavespeed/voice-platforms";
 import { voiceDesignInfo } from "@/wavespeed/voice-design";
+import { confirmVoiceSpend } from "./voice-spend";
 
 /** The fixed line a made sample says, in the interface's language. */
 export const SAMPLE_LINE: Record<"en" | "ru", string> = { en: "Hi! This is how my voice sounds.", ru: "Привет! Вот так звучит мой голос." };
@@ -79,7 +80,9 @@ async function createSample(voiceId: string, modelId: string, lang: "en" | "ru")
 		if (voiceDesignInfo(voiceId)) {
 			file = await fetch(`/api/voice-sample/${encodeURIComponent(`vd:${voiceId}`)}`, { headers: { "X-Studio": "1" } });
 		} else {
-			const res = await fetch("/api/studio/jobs/generate-voice", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify({ text: SAMPLE_LINE[lang], speaker: voiceId, model: modelId, lang, ui: lang, sample: true }) });
+			const approved = await confirmVoiceSpend({ text: SAMPLE_LINE[lang], speaker: voiceId, model: modelId, lang, ui: lang, sample: true }, { sample: true });
+			if (!approved) throw new DOMException("Stopped", "AbortError");
+			const res = await fetch("/api/studio/jobs/generate-voice", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify(approved) });
 			const start = (await res.json().catch(() => null)) as { id?: string; error?: string } | null;
 			if (!res.ok || !start?.id) throw new Error(start?.error || "The sample wasn't made");
 			const done = await followJob(start.id, () => {});

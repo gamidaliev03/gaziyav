@@ -75,8 +75,9 @@ export async function speak(ask: VoiceAsk, ctl: RunCtl, nextLipsyncModelId?: str
 	aborted(ctl.signal);
 	ctl.onStage("Preparing", 0);
 	const modelId = speechModel(ask.voice, ask.model).id;
-	const maxUsd = budgetOf(ctl);
 	const expectedAccount = (ctl as StepCtl).budgetAccount;
+	// An exact zero-cost quote resumes an existing provider receipt. Keep the ceiling at zero.
+	const maxUsd = budgetOf(ctl) ?? (expectedAccount ? 0 : undefined);
 	verifyRun(ctl);
 	const job = await startStudioJob("jobs/generate-voice", {
 		...voiceBody({ ...ask, text, model: modelId }),

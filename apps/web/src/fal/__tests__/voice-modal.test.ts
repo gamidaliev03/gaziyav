@@ -102,6 +102,8 @@ describe("Modal voice execution", () => {
 			return getJob(id);
 		};
 		state.quoteUsd = 0.019;
+		expect(() => startGenerateVoice(body)).toThrow("Check and confirm the price before generating a voice.");
+		expect(state.submittedCaps).toEqual([]);
 		const approval = await quoteGenerateVoice(body);
 		expect(approval.account).toMatch(/^[0-9a-f]{64}$/);
 		expect(approval).toMatchObject({ usd: 0.019, forecast: 0.008 });

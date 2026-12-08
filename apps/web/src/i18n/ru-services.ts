@@ -105,6 +105,10 @@ export const RU_SERVICES: Record<string, string> = {
 	"Weights cached": "Веса уже загружены",
 	"Weights load on first use": "Веса загрузятся при первом запуске",
 	"Model available": "Модель доступна",
+	"Could not verify the voice price for this account.": "Не удалось проверить цену озвучки для этого аккаунта.",
+	"Create a voice-over with {model}.": "Сделать озвучку в {model}.",
+	"Create and save a preview with {model}.": "Создать и сохранить пример голоса в {model}.",
+	"Check and confirm the price before generating a voice.": "Проверьте и подтвердите цену перед озвучкой.",
 	Ready: "Готово",
 	"Connection error": "Ошибка подключения",
 };

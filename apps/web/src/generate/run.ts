@@ -15,6 +15,7 @@ import { followJob, studioApi } from "@/studio/client/api";
 import { importToMedia } from "@/studio/client/editor-bridge";
 import { generateUUID } from "@/utils/id";
 import type { JobState } from "@/studio/server/jobs";
+import { confirmVoiceSpend } from "./voice-spend";
 
 export type GeneratorKind = "voice";
 
@@ -66,6 +67,11 @@ function voiceRecipe(body: Record<string, unknown>) {
 export function findVoiceResult(results: GenResult[], projectId: string, body: Record<string, unknown>) {
 	const recipe = voiceRecipe(body);
 	return results.findLast((entry) => entry.kind === "voice" && entry.projectId === projectId && entry.body && voiceRecipe(entry.body) === recipe);
+}
+
+export function voiceRecipeBody(body: Record<string, unknown>): Record<string, unknown> {
+	const { maxUsd: _approved, expectedAccount: _account, ...recipe } = body;
+	return recipe;
 }
 
 const useDrafts = create<{ values: Record<string, unknown> }>()(
@@ -216,7 +222,10 @@ export async function generate(
 	const center = jobCenter.start({ kind: kind === "voice" ? "voice" : "other", title: TITLE[kind], stage: "Preparing", cancel: stopDownload });
 	try {
 		const floor = 0;
-		const start = await post(`jobs/generate-${kind}`, options?.again ? { ...body, takeId: generateUUID() } : body);
+		const approved = await confirmVoiceSpend(body, { again: options?.again, signal: download.signal });
+		if (!approved || editor.project.getActiveOrNull()?.metadata.id !== projectId) throw new DOMException("Stopped", "AbortError");
+		download.signal.throwIfAborted();
+		const start = await post(`jobs/generate-${kind}`, options?.again ? { ...approved, takeId: generateUUID() } : approved);
 		const stopJob = () => void studioApi.cancel(start.id);
 		setRunning(kind, { jobId: start.id, stage: "Starting", progress: floor, cancel: stopJob });
 		jobCenter.update(center, { cancel: stopJob });
@@ -241,7 +250,7 @@ export async function generate(
 		if (done.status !== "done") throw new Error(done.error || "The generator stopped");
 		const out = done.result as { fileId: string; name: string };
 		// the take belongs to the project it was made in (not to the one open when it finished)
-		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId, meta: options?.meta, body };
+		const result: GenResult = { id: out.fileId, kind, name: out.name, projectId, meta: options?.meta, body: voiceRecipeBody(body) };
 		useGenerateStore.setState((s) => ({ results: [result, ...s.results].slice(0, 30) }));
 		jobCenter.finish(center, "Ready");
 		let asset: MediaAsset;

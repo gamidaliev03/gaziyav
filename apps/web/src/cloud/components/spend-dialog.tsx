@@ -55,9 +55,9 @@ export function SpendDialog() {
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
 				<DialogTitle>{ask.cost != null ? t(modal ? "Allow up to {cost} on Modal?" : "Spend {cost}?", { cost: bolt(ask.cost) }) : t("Run this paid step?")}</DialogTitle>
-				<DialogDescription>{generation && manual ? ask.what : manual
+				<DialogDescription>{ask.description ?? (generation && manual ? ask.what : manual
 					? t("Create a new variant with {model} on {service}.", { model: ask.what, service: manual === "modal" ? "Modal" : "WaveSpeed" })
-					: t("The agent wants to make: {what}", { what: ask.what })}</DialogDescription>
+					: t("The agent wants to make: {what}", { what: ask.what }))}</DialogDescription>
 				{ask.prompt && <p tabIndex={0} className="bg-muted max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md px-2 py-1.5 text-xs [overflow-wrap:anywhere]">{ask.prompt}</p>}
 				{forecast != null ? (
 					<p className="text-muted-foreground text-xs tabular-nums" data-point-spend-estimate>{t("Estimated cost {cost}", { cost: bolt(forecast) })}</p>

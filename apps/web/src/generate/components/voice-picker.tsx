@@ -123,7 +123,7 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 		void makeSample(card.id, card.make.model, lang)
 			// the URL it gives plays (the kept file, or the made one itself when keeping it failed): never a silent ▶
 			.then((url) => playSample(card, url))
-			.catch((e) => toast.error("Sample failed. Check Modal and try again.", { description: (e as Error).message }));
+			.catch((e: Error) => { if (e.name !== "AbortError") toast.error(t("The voice sample couldn't be played. Press Play to try again."), { description: e.message }); });
 		return;
 	}
 	// Space now plays / stops this voice while the press stays in the tool (generate/space.ts)
