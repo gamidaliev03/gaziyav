@@ -8,7 +8,7 @@ import { type ColorEdit, ColorSlider } from "@/effects/components/color-controls
 import { useT } from "@/i18n";
 import type { ParamValues } from "@/params";
 import { NODE_NUMBERS, WHEEL_IDS } from "../math";
-import { GradeWheel } from "./wheel";
+import { GradeWheel, WHEEL_COLUMN_MIN } from "./wheel";
 
 const ROWS: Array<{ key: string; label: string }> = [
 	{ key: "contrast", label: "Contrast" },
@@ -33,15 +33,11 @@ export const numberColumns = (w: number) => (w >= 780 ? 3 : w >= 520 ? 2 : 1);
 /** Their height: rows of 28 px, the gap above them and the padding. */
 const numbersH = (w: number) => Math.ceil(ROWS.length / numberColumns(w)) * 28 + 12 + 16;
 
-/**
- * A wheel's column is never narrower than its three exact fields need (R G B, each ≥ 44 px, 8 px apart): the rule for
- * lack of room (28.11) — four wheels in a row while four such columns fit (each field ≥ 36 px, 6 px apart), else two
- * rows of two. Fields drawn 4–12 px
- * wide (1.0.75 build 1, 1024 × 640) are unreachable.
- */
-export const WHEEL_COLUMN_MIN = 3 * 36 + 2 * 6;
 /** How many wheels a row holds in a slot w px wide (12 px apart, 12 px padding each side). */
-export const wheelsPerRow = (w: number) => (w - 24 - 3 * 12 >= 4 * WHEEL_COLUMN_MIN ? 4 : 2);
+export function wheelsPerRow(w: number): number {
+	if (w - 24 - 3 * 12 >= 4 * WHEEL_COLUMN_MIN) return 4;
+	return w - 24 - 12 >= 2 * WHEEL_COLUMN_MIN ? 2 : 1;
+}
 
 /** The wheel's size for a slot of w × h px. */
 export function wheelSize(w: number, h: number, reserve = 0): number {

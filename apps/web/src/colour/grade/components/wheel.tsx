@@ -23,6 +23,9 @@ const NAMES: Record<WheelId, string> = { lift: "Lift", gamma: "Gamma", gain: "Ga
 
 const round = (v: number) => Math.round(v * 10000) / 10000;
 
+// Each channel has room for its label and the longest display value, such as -1.00.
+export const WHEEL_COLUMN_MIN = 3 * 48 + 2 * 6;
+
 /** The ring's colours: the push each direction makes, around mid grey. */
 const RING = (() => {
 	const stops: string[] = [];
@@ -152,7 +155,7 @@ export function GradeWheel({ wheel, params, edit }: { wheel: WheelId; params: Pa
 				thumbSize={12}
 				thumbClassName="block size-3 rounded-full border-0 bg-white shadow-[0_1px_3px_rgba(0,0,0,.55),0_0_0_.5px_rgba(0,0,0,.3)] focus-visible:ring-2 focus-visible:ring-[var(--ring)] outline-none"
 			/>
-			<div className="flex w-full gap-1.5" style={{ maxWidth: `max(var(--gz-wheel, 8.25rem), ${3 * 36 + 2 * 6}px)` }}>
+			<div className="grid w-full grid-cols-3 gap-1.5" style={{ maxWidth: `max(var(--gz-wheel, 8.25rem), ${WHEEL_COLUMN_MIN}px)` }}>
 				{keys.map((key, i) => (
 					<NumberBox key={key} channel={"RGB"[i]} value={nodeNumber(params, key)} neutral={spec.neutral} min={spec.min} max={spec.max} onCommit={(v) => edit.apply({ [key]: round(v) })} dataKey={key} />
 				))}
@@ -180,38 +183,36 @@ export function NumberBox({
 	dataKey: string;
 }) {
 	const [draft, setDraft] = useState<string | null>(null);
+	const cancelBlur = useRef(false);
 	const shown = draft ?? value.toFixed(2);
 	const commit = () => {
-		if (draft === null) return;
-		const v = Number.parseFloat(draft.replace(",", "."));
+		const next = cancelBlur.current ? null : draft;
+		cancelBlur.current = false;
 		setDraft(null);
+		if (next === null) return;
+		const v = Number.parseFloat(next.replace(",", "."));
 		if (Number.isFinite(v)) onCommit(Math.min(max, Math.max(min, v)));
 	};
 	return (
-		// the channel letter lies over the field's left end: the input itself is the whole box (≥ 36 px, a 24 px target)
-		<label className={cn("bg-foreground/[0.06] relative flex h-6 min-w-9 flex-1 items-center rounded-[4px]", Math.abs(value - neutral) > 1e-6 && "text-foreground")}>
-			<span className="text-muted-foreground pointer-events-none absolute left-1 text-[10px] font-medium" data-no-translate>
+		<label className={cn("bg-foreground/[0.06] flex h-6 min-w-0 items-center gap-1 rounded-[4px] px-1", Math.abs(value - neutral) > 1e-6 && "text-foreground")}>
+			<span className="text-muted-foreground shrink-0 text-[10px] font-medium" data-no-translate>
 				{channel}
 			</span>
 			<input
 				data-grade-field={dataKey}
 				inputMode="decimal"
 				aria-label={`${dataKey}`}
-				className="h-6 w-full min-w-0 bg-transparent pr-1 pl-3 text-right text-[11px] tabular-nums outline-none"
+				className="h-6 w-full min-w-0 bg-transparent text-right text-[11px] tabular-nums outline-none"
 				value={shown}
 				onFocus={(event) => event.currentTarget.select()}
 				onChange={(event) => setDraft(event.target.value)}
 				onBlur={commit}
 				onKeyDown={(event) => {
 					event.stopPropagation();
-					if (event.key === "Enter") {
-						commit();
-						event.currentTarget.blur();
-					}
-					if (event.key === "Escape") {
-						setDraft(null);
-						event.currentTarget.blur();
-					}
+					if (event.key !== "Enter" && event.key !== "Escape") return;
+					event.preventDefault();
+					cancelBlur.current = event.key === "Escape";
+					event.currentTarget.blur();
 				}}
 			/>
 		</label>
