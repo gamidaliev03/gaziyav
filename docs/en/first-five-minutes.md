@@ -28,14 +28,14 @@ Right-click a clip → **Make vertical** → **9:16**. Gaziyav reframes each cli
 
 ## 5. Sound (1 minute)
 
-Take a track from **Audio → Music** or a sound from **Audio → Sound effects** (1,515 tracks and 7,765 sounds in the Mac app, 311 and 2,514 in the browser; each downloads the first time you use it). Or drop your own file on the window, like the clips. Put it on the timeline under your clips. Volume and fades are in the inspector on the right; for a quick fade, drag the small handles at the clip's corners.
+Take a track from **Audio → Music** or a sound from **Audio → Sound effects**. Or drop your own file on the window, like the clips. Put it on the timeline under your clips. Volume and fades are in the inspector on the right; for a quick fade, drag the small handles at the clip's corners.
 
 ## 6. Export (30 seconds)
 
 Press <kbd>⌘E</kbd>. The defaults suit the project (1080 × 1920, H.264, your project's frame rate). Click **Export** and choose where to save. There is no watermark.
 
-## Next: let Claude edit
+## Make an edit with ChatGPT or Claude
 
-In the Mac app, open the chat at the right (**View → Claude Chat**, <kbd>⌃⌘K</kbd>), press **Connect** (you need Claude Code from [claude.com/download](https://claude.com/download), signed in) and write «remove the pauses and add bold captions». Claude edits this same project step by step, and <kbd>⌘Z</kbd> undoes each step. See [Claude inside Gaziyav](manual/claude.md).
+On Mac, open **Settings → Claude / Codex** and connect the assistant you use. Open **Editing assistant** at the top right and ask “Add the title ‘Morning swim’ for the first three seconds.” Play the opening and press ⌘Z to undo the edit. [Connect the editing assistant](manual/claude.md)
 
-Optional, for cents: to make a face say new words, select the clip and press <kbd>⌥L</kbd>; it runs on [your own rented card](manual/own-card.md) or on a paid model. See [Lipsync](lipsync.md).
+To give a clip a new line, select it on the timeline and open **Lipsync…** from its context menu. [Make a lip-sync take](lipsync.md)
