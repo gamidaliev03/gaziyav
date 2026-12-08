@@ -47,7 +47,7 @@ import {
 } from "@/studio/server/providers/defaults";
 import { projectScope, setProjectScope } from "@/studio/server/project-scope";
 import { studioHome } from "@/studio/server/settings";
-import { assertModalConnection, ensureModalConnection, pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, managedModalDailyLimit, modalConnection, modalSetupStage, modalTokenPair, saveManagedModalDailyLimit } from "@/modal/connection";
+import { assertModalConnection, ensureModalConnection, pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, managedModalDailyLimit, modalAccountMark, modalConnection, modalSetupStage, modalTokenPair, saveManagedModalDailyLimit } from "@/modal/connection";
 import { modalStats, setModalDailyLimit, syncModalVoicePresetSamples, verifyModalConnection } from "@/modal/provider";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
@@ -153,10 +153,11 @@ function modalView(
 	const limit = modalDailyLimit();
 	return {
 		configured: hasModalConnection(),
-		pendingPairing: pendingModalPairing(),
+		...pendingModalPairing(),
 		setupStage: modalSetupStage(),
 		deployed: !!connection,
 		credentials: !!pair,
+		billingAccount: pair && connection?.source === "managed" ? modalAccountMark(connection) ?? undefined : undefined,
 		tokenIdHint: pair ? hint(pair.id) : null,
 		tokenSecretHint: pair ? hint(pair.secret) : null,
 		ready,
@@ -209,12 +210,14 @@ export async function GET(req: Request, ctx: Ctx) {
 		if (head === "modal") return json(modalView());
 		if (head === "modal-billing") {
 			const pair = modalTokenPair();
-			if (!pair) return json({ metered: null, billed: null });
+			const connection = modalConnection();
+			const account = connection?.source === "managed" ? modalAccountMark(connection) : null;
+			if (!pair || !account) return json({ metered: null, billed: null });
 			try {
 				const { modalWorkspaceBilling } = await import("@/modal/manager");
-				return json(await modalWorkspaceBilling(pair));
+				return json({ ...await modalWorkspaceBilling(pair), account });
 			} catch (error) {
-				return json({ metered: null, billed: null, error: explain(error) });
+				return json({ metered: null, billed: null, account, error: explain(error) });
 			}
 		}
 		if (head === "generation") return json(generationView());
@@ -305,7 +308,7 @@ export async function POST(req: Request, ctx: Ctx) {
 		if (head === "modal") {
 			const action = String(body.action ?? "check");
 			if (action === "pair") {
-				const dailyLimit = body.dailyLimit === undefined ? modalDailyLimit() : parseModalDailyLimit(body.dailyLimit);
+				const dailyLimit = body.dailyLimit === undefined ? undefined : parseModalDailyLimit(body.dailyLimit);
 				if (dailyLimit === null) throw new StudioError("Enter 0 or a daily limit of at least $0.01.");
 				const { stats, ...checked } = await promoteModalPairing(String(body.pending ?? ""), dailyLimit);
 				return json(modalView(true, stats, checked));

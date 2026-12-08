@@ -58,8 +58,9 @@ describe("Modal connection", () => {
 		const pending = "e14be614-cf14-4ef1-98ce-febad23916ae";
 		const old = { id: "old-id", secret: "old-secret" };
 		const next = { id: "candidate-id", secret: "candidate-secret" };
+		const chosenCap = 0.25;
 		services.setServiceKeysForTests({ "modal-token-id": old.id, "modal-token-secret": old.secret,
-			"modal-pairing": JSON.stringify({ pending, pairs: { [pending]: next } }) });
+			"modal-pairing": JSON.stringify({ pending, pairs: { [pending]: { ...next, dailyLimit: chosenCap } } }) });
 		connection.saveModalConnection({ baseUrl: "https://old.modal.run", studioKey: "old-key" });
 		const file = path.join(directory, "modal-connection.json");
 		const original = fs.readFileSync(file, "utf8");
@@ -71,7 +72,6 @@ describe("Modal connection", () => {
 		mock.module("@/modal/manager", () => ({ deployModalStudio: deploy }));
 		let healthy = false;
 		let catalogReady = false;
-		const chosenCap = 0.25;
 		let cap = 5;
 		let capError: "offline" | "wrong-cap" | undefined;
 		let capWrites = 0;
@@ -104,7 +104,7 @@ describe("Modal connection", () => {
 				finally { rename?.mockRestore(); }
 				expect(fs.readFileSync(file, "utf8")).toBe(original);
 				expect(connection.modalTokenPair()).toEqual(old);
-				expect(connection.pendingModalPairing()).toBe(pending);
+				expect(connection.pendingModalPairing()).toEqual({ pendingPairing: pending, pendingDailyLimit: chosenCap });
 				expect(connection.modalSetupStage()).toBeUndefined();
 			}
 			expect(capWrites).toBe(3);
@@ -116,8 +116,14 @@ describe("Modal connection", () => {
 			expect(ready.modelReadiness).toMatchObject([{ id: "qwen", weights: "first-run" }]);
 			expect(connection.modalTokenPair()).toEqual(next);
 			expect(connection.modalConnection()?.baseUrl).toBe("https://candidate.modal.run");
-			expect(connection.pendingModalPairing()).toBeUndefined();
+			expect(connection.pendingModalPairing()).toEqual({});
 			expect(fs.readFileSync(file, "utf8")).not.toContain(next.secret);
+			// The vault finalized the new binding, but the renderer lost its first response.
+			services.setServiceKeysForTests({ "modal-pairing": JSON.stringify({ pairs: { [pending]: { ...next, dailyLimit: chosenCap } } }) });
+			deploy.mockClear();
+			expect((await connection.promoteModalPairing(pending, chosenCap)).stats.daily_cap_usd).toBe(chosenCap);
+			expect(deploy).not.toHaveBeenCalled();
+			expect(capWrites).toBe(3);
 		} finally {
 			fetchMock.mockRestore();
 			connection.clearModalConnection();

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	MODAL_TOKEN_ID_KEY,
 	MODAL_TOKEN_SECRET_KEY,
+	modalLimitDraft,
 	modalSpendView,
 	parseModalDailyLimit,
 } from "@/settings/modal-shared";
@@ -206,6 +207,75 @@ test("Disconnect removes the local deployment pointer and returns no connection 
 	expect(JSON.stringify(view)).not.toContain("fake.modal.run");
 });
 
+test("an offline pending setup restores its own cap, and a legacy pending setup never inherits the active cap", async () => {
+	const { saveModalConnection, clearModalConnection } = await import("@/modal/connection");
+	const { setServiceKeysForTests } = await import("@/studio/server/providers/services");
+	const old = "8dfea986-348f-4f9d-b21f-51c97fb83442";
+	const pending = "d7c4d123-a90f-4480-816a-fc31694ac26e";
+	const fake = (dailyLimit?: number) => setServiceKeysForTests({ "modal-pairing": JSON.stringify({ pending, pairs: {
+		[old]: { id: "old-token-id", secret: "old-token-secret" },
+		[pending]: { id: "candidate-token-id", secret: "candidate-token-secret", dailyLimit },
+	} }) });
+	saveModalConnection({ baseUrl: "https://fake.modal.run", studioKey: "old-studio-key" }, old, 0);
+	try {
+		fake(0.25);
+		const resumed = await (await modalRequest("GET")).json();
+		expect(resumed).toMatchObject({ limit: 0, pendingPairing: pending, pendingDailyLimit: 0.25 });
+		expect(modalLimitDraft(resumed)).toBe("0.25");
+		expect(JSON.stringify(resumed)).not.toContain("candidate-token-secret");
+		fake(0);
+		expect(modalLimitDraft(await (await modalRequest("GET")).json())).toBe("0");
+		fake();
+		const legacy = await (await modalRequest("GET")).json();
+		expect(legacy).toMatchObject({ limit: 0, pendingPairing: pending });
+		expect(modalLimitDraft(legacy)).toBe("");
+		const refused = await modalRequest("POST", { action: "pair", pending });
+		expect(refused.status).toBe(400);
+		expect((await refused.json()).error).toBe("Confirm the daily spend limit to finish Modal setup.");
+	} finally {
+		setServiceKeysForTests(null);
+		clearModalConnection();
+	}
+});
+
+test("a delayed billing reply still names its original account after Settings switches workspace", async () => {
+	const { saveModalConnection, clearModalConnection } = await import("@/modal/connection");
+	const { setServiceKeysForTests } = await import("@/studio/server/providers/services");
+	const route = await import("@/app/api/services/[[...path]]/route");
+	const manager = await import("@/modal/manager");
+	setServiceKeysForTests({ "modal-pairing": JSON.stringify({ pairs: {
+		accountA: { id: "mock-id-a", secret: "mock-secret-a" },
+		accountB: { id: "mock-id-b", secret: "mock-secret-b" },
+	} }) });
+	const started = Promise.withResolvers<void>();
+	const oldBill = Promise.withResolvers<{ metered: number; billed: number }>();
+	const billing = spyOn(manager, "modalWorkspaceBilling").mockImplementation(pair => {
+		if (pair.id === "mock-id-b") return Promise.resolve({ metered: 3, billed: 2 });
+		started.resolve();
+		return oldBill.promise;
+	});
+	const readBilling = async () => (await route.GET(new Request("http://localhost/api/services/modal-billing", {
+		headers: { host: "localhost", origin: "http://localhost", "x-studio": "1" },
+	}), { params: Promise.resolve({ path: ["modal-billing"] }) })).json();
+	try {
+		saveModalConnection({ baseUrl: "https://old.modal.run", studioKey: "old-studio-key" }, "accountA", 0.25);
+		const oldView = await (await modalRequest("GET")).json();
+		const delayed = readBilling();
+		await started.promise;
+		saveModalConnection({ baseUrl: "https://new.modal.run", studioKey: "new-studio-key" }, "accountB", 0.5);
+		const newView = await (await modalRequest("GET")).json();
+		expect(newView.billingAccount).not.toBe(oldView.billingAccount);
+		expect(await readBilling()).toEqual({ account: newView.billingAccount, metered: 3, billed: 2 });
+		oldBill.resolve({ metered: 9, billed: 8 });
+		expect(await delayed).toEqual({ account: oldView.billingAccount, metered: 9, billed: 8 });
+	} finally {
+		oldBill.resolve({ metered: 0, billed: 0 });
+		billing.mockRestore();
+		setServiceKeysForTests(null);
+		clearModalConnection();
+	}
+});
+
 test("connect/check verifies health and catalog and returns today's spend and cap", async () => {
 	process.env.MODAL_TEST_URL = "https://fake.modal.run";
 	process.env.MODAL_TEST_KEY = "fake-test-key";
@@ -293,7 +363,7 @@ test("a rejected backend cap does not overwrite the saved local cap", async () =
 			Response.json({ detail: "temporary" }, { status: 500 }),
 			Response.json({ daily_cap_usd: 2.35 }),
 		]) {
-			globalThis.fetch = (async () => backendResponse) as typeof fetch;
+			globalThis.fetch = (async () => backendResponse) as unknown as typeof fetch;
 			const response = await modalRequest("POST", { action: "limit", dailyLimit: 9.99 });
 			expect(response.status).toBe(400);
 			const stored = JSON.parse(fs.readFileSync(path.join(home, "modal-preferences.json"), "utf8")) as { dailyLimit: number };

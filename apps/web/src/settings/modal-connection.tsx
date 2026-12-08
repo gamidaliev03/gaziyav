@@ -14,6 +14,7 @@ import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	MODAL_TOKEN_ID_KEY,
 	MODAL_TOKEN_SECRET_KEY,
+	modalLimitDraft,
 	type ModalPhase,
 	type ModalSetupStage,
 	type ModalView,
@@ -46,6 +47,7 @@ const setupLabels = {
 	deploy: "Deploying model workers on Modal…",
 	verify: "Checking the deployment and model catalog…",
 } as const satisfies Record<ModalSetupStage, string>;
+type ModalBilling = { account?: string; metered: number | null; billed: number | null; error?: string };
 
 async function clearTokens(bridge: GzBridge): Promise<boolean> {
 	const results = await Promise.all([
@@ -67,26 +69,33 @@ export function ModalConnection() {
 	const [tokenId, setTokenId] = useState("");
 	const [tokenSecret, setTokenSecret] = useState("");
 	const [limit, setLimit] = useState(String(DEFAULT_MODAL_DAILY_LIMIT));
-	const [billing, setBilling] = useState<{ metered: number | null; billed: number | null; error?: string } | null>(null);
+	const [billingResult, setBillingResult] = useState<ModalBilling | null>(null);
+	const billingAccount = view?.billingAccount;
+	const billing = billingAccount && billingResult?.account === billingAccount ? billingResult : null;
+	const billingRevision = useRef(0);
 	const [checkingBilling, setCheckingBilling] = useState(false);
 	const savingLimit = useRef(false);
 	const [limitBusy, setLimitBusy] = useState(false);
 	const busy = phase === "checking" || phase === "deploying";
 	const reloadBilling = useCallback(async () => {
+		if (!billingAccount) return;
+		const revision = ++billingRevision.current;
+		const current = () => alive.current && revision === billingRevision.current;
 		setCheckingBilling(true);
 		try {
-			const summary = await servicesCall<NonNullable<typeof billing>>("/modal-billing");
-			if (alive.current) setBilling(summary);
+			const summary = await servicesCall<ModalBilling>("/modal-billing");
+			if (current() && summary.account === billingAccount) setBillingResult(summary);
 		} catch (error) {
-			if (alive.current) setBilling({ metered: null, billed: null, error: message(error) });
+			if (current()) setBillingResult({ account: billingAccount, metered: null, billed: null, error: message(error) });
 		} finally {
-			if (alive.current) setCheckingBilling(false);
+			if (current()) setCheckingBilling(false);
 		}
-	}, []);
+	}, [billingAccount]);
 	useEffect(() => {
-		if (view?.ready && view.credentials) void reloadBilling();
-		else if (!view?.configured) setBilling(null);
-	}, [view?.ready, view?.credentials, view?.configured, reloadBilling]);
+		if (view?.ready && billingAccount) void reloadBilling();
+		else setCheckingBilling(false);
+		return () => { billingRevision.current++; };
+	}, [view?.ready, billingAccount, reloadBilling]);
 
 	useEffect(() => {
 		alive.current = true;
@@ -114,7 +123,7 @@ export function ModalConnection() {
 				}, action === "connect" ? 46 * 60_000 : 95_000);
 				if (!alive.current) return;
 				setView(next);
-				setLimit(String(next.limit));
+				setLimit(modalLimitDraft(next));
 				setPhase(next.ready ? "ready" : "disconnected");
 			} catch (cause) {
 				if (!alive.current) return;
@@ -132,7 +141,7 @@ export function ModalConnection() {
 				const current = await servicesCall<ModalView>("/modal");
 				if (canceled) return;
 				setView(current);
-				setLimit(String(current.limit));
+				setLimit(modalLimitDraft(current));
 				if (current.setupStage) {
 					setSetupStage(current.setupStage);
 					setFollowingSetup(true);
@@ -160,6 +169,7 @@ export function ModalConnection() {
 				else if (followingSetup) {
 					setFollowingSetup(false);
 					setView(current);
+					setLimit(modalLimitDraft(current));
 					if (current.deployed) void verify("check", "checking");
 					else setPhase("disconnected");
 					return;
@@ -191,25 +201,36 @@ export function ModalConnection() {
 		setSetupStage("runtime");
 		setPhase("deploying");
 		try {
-			const staged = await bridge.invoke("gz:modal:stage", id, secret);
-			if (!staged.ok || !staged.pending) throw new Error(t("That doesn't look like a whole key. Copy it again."));
-			if (alive.current) {
-				setView(current => current && ({ ...current, pendingPairing: staged.pending }));
-				setTokenId("");
-				setTokenSecret("");
-			}
-			await finishPairing(staged.pending, dailyLimit);
+			const staged = await bridge.invoke("gz:modal:stage", id, secret, dailyLimit);
+			if (!staged.ok || !staged.pending) throw new Error(t("Modal setup could not be saved. Try again."));
+			if (!alive.current) return;
+			const pendingPairing = staged.pending;
+			setView(current => ({
+				...(current ?? { configured: false, credentials: false, ready: false, spent: null, limit: DEFAULT_MODAL_DAILY_LIMIT }),
+				pendingPairing, pendingDailyLimit: dailyLimit,
+			}));
+			setTokenId("");
+			setTokenSecret("");
+			await finishPairing(pendingPairing, dailyLimit, true);
 		} catch (cause) {
 			fail(cause);
 		}
 	};
 
-	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit)) => {
+	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit), alreadySaved = dailyLimit === view?.pendingDailyLimit) => {
 		if (dailyLimit === null) return setError(t("Enter 0 or a daily limit of at least $0.01."));
 		setPhase("deploying");
 		setSetupStage("runtime");
 		setError("");
 		try {
+			if (!alreadySaved) {
+				const bridge = gz();
+				if (!bridge) throw new Error(t("The key can only be saved in the Mac app."));
+				const staged = await bridge.invoke("gz:modal:stage-limit", pending, dailyLimit);
+				if (!staged.ok) throw new Error(t("Modal setup could not be saved. Try again."));
+				if (!alive.current) return;
+				setView(current => current?.pendingPairing === pending ? { ...current, pendingDailyLimit: dailyLimit } : current);
+			}
 			const next = await servicesCall<ModalView>("/modal", { action: "pair", pending, dailyLimit }, 46 * 60_000);
 			if (!alive.current) return;
 			setView(next);
@@ -239,8 +260,10 @@ export function ModalConnection() {
 			setView({
 				...next,
 				pendingPairing: undefined,
+				pendingDailyLimit: undefined,
 				configured: false,
 				credentials: false,
+				billingAccount: undefined,
 				ready: false,
 				spent: null,
 				tokenIdHint: null,
@@ -360,7 +383,7 @@ export function ModalConnection() {
 			<div className="flex flex-col gap-1 border-t border-border/60 pt-2 text-xs" data-modal-billing>
 				<div className="flex items-center justify-between gap-2">
 					<a href="https://modal.com/settings/usage" target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground hover:underline">{t("Modal balance and invoices")}</a>
-					{view?.credentials && <Button variant="ghost" size="sm" onClick={() => void reloadBilling()} disabled={checkingBilling}>{t("Refresh")}</Button>}
+					{billingAccount && <Button variant="ghost" size="sm" onClick={() => void reloadBilling()} disabled={checkingBilling}>{t("Refresh")}</Button>}
 				</div>
 				{billing?.metered != null && <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
 					<span>{t("This month: {amount}", { amount: money(billing.metered) })}</span>
@@ -416,7 +439,7 @@ export function ModalConnection() {
 						htmlFor="modal-daily-limit"
 					>
 						<span className="text-muted-foreground">
-							{t("Daily spend limit")}
+						{t(view?.pendingPairing ? "Daily spend limit for this setup" : "Daily spend limit")}
 						</span>
 						<span className="flex items-center gap-2">
 							<Input

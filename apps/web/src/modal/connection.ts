@@ -35,40 +35,61 @@ async function withModalSetup<T>(work: (setStage: (stage: ModalSetupStage) => vo
 	}
 }
 
-type PairingStore = { pending?: string; pairs: Record<string, ModalTokenPair> };
+type StagedModalPair = ModalTokenPair & { dailyLimit?: number };
+type PairingStore = { pending?: string; pairs: Record<string, StagedModalPair> };
 
 function pairingStore(): PairingStore {
 	const raw = serviceKey("modal-pairing");
 	return raw ? JSON.parse(raw) : { pairs: {} };
 }
 
-export function pendingModalPairing(): string | undefined {
-	const pending = pairingStore().pending;
-	return pending && pending !== readManaged()?.pairingId ? pending : undefined;
+export function pendingModalPairing(): { pendingPairing?: string; pendingDailyLimit?: number } {
+	const { pending, pairs } = pairingStore();
+	if (!pending || pending === readManaged()?.pairingId || !Object.hasOwn(pairs, pending)) return {};
+	const dailyLimit = parseModalDailyLimit(pairs[pending].dailyLimit);
+	return { pendingPairing: pending, pendingDailyLimit: dailyLimit ?? undefined };
 }
 
-export async function promoteModalPairing(pending: string, dayCapUsd: number) {
+export async function promoteModalPairing(pending: string, expectedDailyLimit?: number) {
 	if (!/^[a-f0-9-]{36}$/.test(pending)) throw new StudioError("Modal credentials changed. Retry.");
 	const effective = modalConnection();
 	if (effective && effective.source !== "managed") throw new StudioError("An externally configured Modal connection is active.");
+	const active = readManaged();
+	if (active?.pairingId === pending) {
+		// The pairing committed and the UI still holds the previous form, for example after a lost reply.
+		if (expectedDailyLimit !== undefined && expectedDailyLimit !== active.dailyLimit) throw new StudioError("Modal setup changed. Check its daily spend limit and try again.");
+		return withModalSetup(async onStatus => {
+			onStatus("verify");
+			const { modalStats, verifyModalConnection } = await import("./provider");
+			const [checked, stats] = await Promise.all([verifyModalConnection(active), modalStats(active)]);
+			assertModalConnection(active);
+			return { ...checked, stats };
+		});
+	}
 	let store = pairingStore();
 	// The renderer IPC acknowledgement and the utility-process key notification use different ports.
-	for (let n = 0; n < 20 && !store.pairs[pending]; n++) {
+	for (let n = 0; n < 20 && (!store.pairs[pending] || (expectedDailyLimit !== undefined && store.pairs[pending].dailyLimit !== expectedDailyLimit)); n++) {
 		await new Promise(resolve => setTimeout(resolve, 50));
 		store = pairingStore();
 	}
 	const pair = Object.hasOwn(store.pairs, pending) ? store.pairs[pending] : null;
 	if (!pending || !pair || pending !== store.pending) throw new StudioError("Modal credentials changed. Retry.");
+	const dayCapUsd = parseModalDailyLimit(pair.dailyLimit);
+	if (dayCapUsd === null) throw new StudioError("Confirm the daily spend limit to finish Modal setup.");
+	if (expectedDailyLimit !== undefined && expectedDailyLimit !== dayCapUsd) throw new StudioError("Modal setup changed. Check its daily spend limit and try again.");
 	const generation = connectionGeneration;
 	return withModalSetup(async onStatus => {
 		const { deployModalStudio } = await import("./manager");
-		const made = await deployModalStudio(pair, { dayCapUsd, onStatus });
+		const made = await deployModalStudio({ id: pair.id, secret: pair.secret }, { dayCapUsd, onStatus });
 		onStatus("verify");
 		if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(made.baseUrl) || !made.studioKey) throw new StudioError("Modal connected, but its health check failed.");
 		const candidate: ModalConnection = { ...made, source: "managed" };
 		const { modalStats, setModalDailyLimit, verifyModalConnection } = await import("./provider");
 		const assertCurrentPairing = () => {
-			if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
+			const latest = pairingStore();
+			if (generation !== connectionGeneration || latest.pending !== pending || latest.pairs[pending]?.dailyLimit !== dayCapUsd) {
+				throw new StudioError("Modal setup changed. Check its daily spend limit and try again.");
+			}
 		};
 		const checked = await verifyModalConnection(candidate);
 		let stats = await modalStats(candidate);
@@ -89,7 +110,10 @@ export async function promoteModalPairing(pending: string, dayCapUsd: number) {
 
 export function modalTokenPair(value?: string): ModalTokenPair | null {
 	const binding = value === undefined ? readManaged()?.pairingId : undefined;
-	if (binding) return pairingStore().pairs[binding] ?? null;
+	if (binding) {
+		const pair = pairingStore().pairs[binding];
+		return pair ? { id: pair.id, secret: pair.secret } : null;
+	}
 	const id = serviceKey("modal-token-id").trim();
 	const secret = serviceKey("modal-token-secret").trim();
 	const text = value !== undefined ? value.trim() : id && secret ? JSON.stringify({ id, secret }) : serviceKey("modal").trim();

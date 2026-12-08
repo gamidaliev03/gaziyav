@@ -39,6 +39,8 @@ function read(id) {
 }
 
 const pairingFile = () => path.join(app.getPath("userData"), options.test ? "modal-pairing.test.bin" : "modal-pairing.bin");
+const validDailyLimit = (value) => typeof value === "number" && Number.isFinite(value * 100) &&
+	(value === 0 || value >= 0.01) && Math.round(value * 100) / 100 === value;
 
 function pairingData() {
 	const file = pairingFile();
@@ -57,15 +59,24 @@ function send(id) {
 function register() {
 	if (registered) return;
 	registered = true;
-	ipcMain.handle("gz:modal:stage", (event, id, secret) => {
-		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value))) return { ok: false };
+	ipcMain.handle("gz:modal:stage", (event, id, secret, dailyLimit) => {
+		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value)) || !validDailyLimit(dailyLimit)) return { ok: false };
 		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
 		const pending = randomUUID();
-		store.pairs[pending] = { id, secret };
+		store.pairs[pending] = { id, secret, dailyLimit };
 		store.pending = pending;
 		sealed.write(pairingFile(), JSON.stringify(store));
 		send("modal-pairing");
 		return { ok: true, pending };
+	});
+	ipcMain.handle("gz:modal:stage-limit", (event, pending, dailyLimit) => {
+		if (!options.fromApp(event) || typeof pending !== "string" || !validDailyLimit(dailyLimit)) return { ok: false };
+		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
+		if (store.pending !== pending || !Object.hasOwn(store.pairs, pending)) return { ok: false };
+		store.pairs[pending].dailyLimit = dailyLimit;
+		sealed.write(pairingFile(), JSON.stringify(store));
+		send("modal-pairing");
+		return { ok: true };
 	});
 	ipcMain.handle("gz:modal:clear", (event) => {
 		if (!options.fromApp(event)) return { ok: false };
@@ -106,6 +117,7 @@ function attachServer(next, opts) {
 				const store = JSON.parse(pairingData() ?? "{}");
 				if (store.pending === m.pending && store.pairs?.[m.pending]) {
 					store.pairs = { [m.pending]: store.pairs[m.pending] };
+					delete store.pending;
 					sealed.write(pairingFile(), JSON.stringify(store));
 					for (const id of ["modal-token-id", "modal-token-secret"]) {
 						fs.rmSync(keyFile(id), { force: true });

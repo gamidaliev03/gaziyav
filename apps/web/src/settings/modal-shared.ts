@@ -25,8 +25,11 @@ export interface ModalView {
 	/** The local profile holds a deployment URL and access key, even during an outage. */
 	deployed?: boolean;
 	pendingPairing?: string;
+	pendingDailyLimit?: number;
 	/** Whether the Mac app has handed both Modal tokens to the server. Never includes either token. */
 	credentials: boolean;
+	/** Opaque workspace identity used to scope monthly billing responses. */
+	billingAccount?: string;
 	/** Last-four hints are the only credential details the services API may return. */
 	tokenIdHint?: string | null;
 	tokenSecretHint?: string | null;
@@ -38,6 +41,10 @@ export interface ModalView {
 	models?: number;
 	modelReadiness?: ModalModelReadiness[];
 	setupStage?: ModalSetupStage;
+}
+
+export function modalLimitDraft(view: Pick<ModalView, "pendingPairing" | "pendingDailyLimit" | "limit">): string {
+	return view.pendingPairing ? String(view.pendingDailyLimit ?? "") : String(view.limit);
 }
 
 /** A non-negative dollar amount kept to cents. Only explicit zero disables the cap. */
