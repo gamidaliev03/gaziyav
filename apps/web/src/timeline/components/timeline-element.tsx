@@ -1498,6 +1498,7 @@ function TiledMediaContent({
 				/>
 				{element.type === "video" && mediaAsset?.file && (
 					<VideoFilmstrip
+						key={mediaAsset.id}
 						clipId={element.id}
 						mediaId={mediaAsset.id}
 						file={mediaAsset.file}
