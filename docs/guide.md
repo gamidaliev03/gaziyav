@@ -14,7 +14,7 @@ Most imported media stay linked to their original files. Before moving those fil
 
 Select the clip and open **Inspector → Effects**. Click **×** on the row you want to remove. Two instances of the same effect have separate rows and keyframes. You can also remove the main effect on an adjustment layer while keeping the effects attached to it. Use **⌘Z** to restore the edit.
 
-**Live effects** lists adjustments applied during playback. Filter and Color Correction have independent switches. Look here for active masks, shadow and animation too. Click a setting to open its controls. In **Processed on this Mac**, check the source name before changing a step. Switch the last step off to compare it, or use **×** to remove a step. Generating a new take is a separate action.
+**Live effects** lists adjustments applied during playback. Filter and Color Correction have independent switches. Active masks, shadow and animation appear under **Clip settings in use**. With four or more live effects, older parameter groups start collapsed. Click a row to expand it. Gaziyav remembers your choice. Click a setting to open its controls. In **Processed on this Mac**, check the source name before changing a step. Switch the last step off to compare it, or use **×** to remove a step. Generating a new take is a separate action.
 
 On Mac, Stabilize and Remove objects need processed frames. Gaziyav keeps these working files inside the project. Removing an earlier processing step can take a moment while later steps are recalculated. A CleanUp result created before 1.0.107 can remain a separate media item because those versions did not save the marked object or its source link.
 

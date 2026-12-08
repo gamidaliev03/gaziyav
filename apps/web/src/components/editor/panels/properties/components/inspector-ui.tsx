@@ -117,7 +117,8 @@ export function InspectorGroup({
 	const defaults = useContext(GroupDefaultsContext);
 	const depth = useContext(GroupDepthContext);
 	// "*": every top group of this part of the list (the tools start folded); a group inside one keeps its own default
-	const [open, setOpen] = useState(() => openGroups().get(id) ?? defaults?.[id] ?? (depth === 0 ? defaults?.["*"] : undefined) ?? defaultOpen);
+	const [choice, setChoice] = useState<{ id: string; open: boolean }>();
+	const open = choice?.id === id ? choice.open : (openGroups().get(id) ?? defaults?.[id] ?? (depth === 0 ? defaults?.["*"] : undefined) ?? defaultOpen);
 	// The body stays mounted while open or closing and unmounts once the collapse has run: a closed group costs nothing.
 	const [mounted, setMounted] = useState(open);
 	// Only an open by the user runs from 0fr (@starting-style). Every open group that showed again after display: none
@@ -130,7 +131,7 @@ export function InspectorGroup({
 			if (!ids.has(id)) return;
 			setMounted(true);
 			setAnimateOpen(true);
-			setOpen(true);
+			setChoice({ id, open: true });
 		};
 		openRequests.add(listener);
 		return () => {
@@ -144,7 +145,7 @@ export function InspectorGroup({
 			setMounted(true);
 			setAnimateOpen(true);
 		}
-		setOpen(!open);
+		setChoice({ id, open: !open });
 	};
 	const label = typeof title === "string" ? title : id;
 	return (
@@ -162,6 +163,7 @@ export function InspectorGroup({
 				<button
 					type="button"
 					tabIndex={-1}
+					title={typeof title === "string" ? title : undefined}
 					onClick={toggle}
 					className={cn(
 						// peer: the fold arrow lights up while the pointer is on the name too (the whole head folds the section)
@@ -205,7 +207,7 @@ export function InspectorGroup({
 					<span className="size-7 shrink-0" aria-hidden />
 				)}
 			</div>
-			{mounted && hasBody && (
+			{(open || mounted) && hasBody && (
 				// Eased open/close (grid rows 0fr ↔ 1fr, 180 ms; opacity 140 ms); @starting-style runs the user's open from 0fr.
 				<div
 					data-inspector-group-body

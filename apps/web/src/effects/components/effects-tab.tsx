@@ -204,6 +204,8 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		const category = row.kind === "filter" ? "Filters" : row.kind === "adjustment" || row.effect.type === GRADE_EFFECT_TYPE ? "Color" : effectCategory(row.effect.type, definition?.category);
 		return { ...row, definition, category };
 	});
+	const compactStack = rows.length > 3;
+	const showCategories = rows.some((row) => row.category !== rows[0]?.category);
 	const primaryColorId = element.type !== "effect" ? effects.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.id : undefined;
 	const primaryChromaId = element.type === "video" || element.type === "image" ? effects.find((effect) => effect.type === CHROMA_KEY_EFFECT_TYPE)?.id : undefined;
 	const dragIndex = effects.findIndex((effect) => effect.id === dragId);
@@ -321,10 +323,11 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 				};
 				return (
 					<Fragment key={`${effect.id}:${row.kind}`}>
-						{category !== rows[rowIndex - 1]?.category && <EffectSectionLabel label={t(category)} />}
+						{showCategories && category !== rows[rowIndex - 1]?.category && <EffectSectionLabel label={t(category)} />}
 						<InspectorGroup
 							id={row.kind === "effect" ? `effect.${effect.id}` : `effect.${effect.id}.${row.kind}`}
 							title={name}
+							defaultOpen={!compactStack || rowIndex === rows.length - 1}
 							muted={!enabled}
 							leading={<FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />}
 							sectionProps={{
@@ -358,7 +361,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 									setDragId(null);
 									setDropId(null);
 								},
-								className: "cursor-grab active:cursor-grabbing",
+								className: "cursor-grab active:cursor-grabbing @max-[20rem]/insp:gap-1 @max-[20rem]/insp:pl-2",
 							}}
 							trailing={
 								<>
