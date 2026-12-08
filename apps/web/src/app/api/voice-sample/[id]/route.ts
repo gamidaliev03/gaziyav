@@ -21,11 +21,11 @@ export const dynamic = "force-dynamic";
 
 const TYPES: Record<string, string> = { ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".aac": "audio/aac" };
 
-function send(file: string, range: string | null) {
+function send(file: string, range: string | null, personal: boolean) {
 	const bytes = new Uint8Array(fs.readFileSync(file));
 	const headers = new Headers({
 		"Content-Type": TYPES[path.extname(file).toLowerCase()] ?? "audio/mp4",
-		"Cache-Control": "max-age=3600",
+		"Cache-Control": personal ? "private, no-store" : "max-age=3600",
 		"Accept-Ranges": "bytes",
 		"Content-Length": String(bytes.byteLength),
 	});
@@ -111,7 +111,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 	else if (/^lib:[a-z0-9-]{2,40}$/.test(id)) file = (await import("@/owngpu/voice-library-files")).librarySample(id.slice(4));
 	else if (/^[a-z_]{2,20}$/.test(id)) file = readyVoice(id, "neutral")?.ref ?? null;
 	if (!file || !fs.existsSync(file)) return Response.json({ error: "No sample for this voice" }, { status: 404 });
-	return send(file, req.headers.get("range"));
+	return send(file, req.headers.get("range"), id.startsWith("local:"));
 }
 
 /** Keeps the sample made by a voice's first ▶ (its original audio type), for every project. */

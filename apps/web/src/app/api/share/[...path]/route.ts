@@ -80,12 +80,21 @@ export async function GET(req: Request, ctx: Ctx) {
 	return json({ error: "Unknown request" }, 404);
 }
 
+function postPrivacy(value: unknown): "private" | "unlisted" | "public" {
+	if (value === undefined) return "public"; // Older clients omitted the default setting.
+	if (value === "private" || value === "unlisted" || value === "public") return value;
+	throw new StudioError("Choose who can watch this post.");
+}
+
 export async function POST(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);
 	if (denied) return denied;
-	posts.startScheduler();
 	const route = (await ctx.params).path.join("/");
 	try {
+		const binary = route === "video" || route === "cover";
+		const body: Record<string, unknown> = binary ? {} : await req.json().catch(() => ({}));
+		const privacy = route === "post" ? postPrivacy(body.privacy) : undefined;
+		posts.startScheduler();
 		if (route === "video") {
 			// a long render is already on disk: read from there, not through the page's memory
 			const from = new URL(req.url).searchParams.get("from");
@@ -93,7 +102,6 @@ export async function POST(req: Request, ctx: Ctx) {
 			return json({ id: (await saveVideo(from ? renderedStream(from) : req.body)).id });
 		}
 		if (route === "cover") return json({ id: await smm.saveCover(await req.arrayBuffer()) });
-		const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 		const id = String(body.id ?? "");
 		switch (route) {
 			case "post": {
@@ -115,7 +123,7 @@ export async function POST(req: Request, ctx: Ctx) {
 							};
 						}),
 						text: { title: String(text.title ?? ""), description: String(text.description ?? ""), hashtags: String(text.hashtags ?? "") },
-						privacy: body.privacy === "private" || body.privacy === "unlisted" ? body.privacy : "public",
+						privacy,
 						tiktok: tk ? { privacyLevel: String(tk.privacyLevel ?? ""), allowComment: tk.allowComment === true, allowDuet: tk.allowDuet === true, allowStitch: tk.allowStitch === true } : undefined,
 						at: typeof body.at === "number" ? body.at : null,
 					});
@@ -126,7 +134,7 @@ export async function POST(req: Request, ctx: Ctx) {
 					project: String(body.project ?? "Video"),
 					platforms: Array.isArray(body.platforms) ? (body.platforms as never[]) : [],
 					text: { title: String(text.title ?? ""), description: String(text.description ?? ""), hashtags: String(text.hashtags ?? "") },
-					privacy: body.privacy === "private" || body.privacy === "unlisted" ? body.privacy : "public",
+					privacy,
 					at: typeof body.at === "number" ? body.at : null,
 				});
 				return json({ posts: made });

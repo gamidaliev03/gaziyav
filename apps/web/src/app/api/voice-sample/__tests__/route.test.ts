@@ -96,3 +96,26 @@ test("the desktop layout finds VoiceDesign audio inside Resources/modal-backend"
 		else process.env.STUDIO_BIN_DIR = previous;
 	}
 });
+
+test("personal recordings are never cached, including ranges; removing a recording revokes its URL", async () => {
+	const previous = process.env.STUDIO_SUPPORT_DIR;
+	process.env.STUDIO_SUPPORT_DIR = directory;
+	const { saveVoice, removeVoice } = await import("@/studio/server/my-voices");
+	try {
+		const sample = path.join(directory, "synthetic.wav");
+		fs.writeFileSync(sample, new Uint8Array(800));
+		const voice = saveVoice(sample, "Synthetic test speech", "Test", 10);
+		for (const [range, status] of [["", 200], ["bytes=4-15", 206], ["bytes=900-", 416]] as const) {
+			const headers = new Headers();
+			if (range) headers.set("Range", range);
+			const res = await GET(request(voice.id, { headers }), context(voice.id));
+			expect(res.status).toBe(status);
+			expect(res.headers.get("cache-control")).toBe("private, no-store");
+		}
+		removeVoice(voice.id);
+		expect((await GET(request(voice.id), context(voice.id))).status).toBe(404);
+	} finally {
+		if (previous === undefined) delete process.env.STUDIO_SUPPORT_DIR;
+		else process.env.STUDIO_SUPPORT_DIR = previous;
+	}
+});
