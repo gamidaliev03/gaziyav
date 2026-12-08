@@ -375,9 +375,9 @@ const MAC_ORIGINALS: ModelSpec[] = [
 			hfFile("myshell-ai/OpenVoiceV2", OPENVOICE_REV, "converter/config.json", "converter/config.json", 838, "9dfff60350b8c63f2c664efd92a61b2516efb22671466960f0e5dfebd881fa47"),
 			hfFile("myshell-ai/OpenVoiceV2", OPENVOICE_REV, "converter/checkpoint.pth", "converter/checkpoint.pth", 131_320_490, "9652c27e92b6b2a91632590ac9962ef7ae2b712e5c5b7f4c34ec55ee2b37ab9e"),
 		],
-		python: { env: "env", lock: VOICECHANGE_LOCK, bytes: 100_000_000 },
+		python: { env: "env", lock: VOICECHANGE_LOCK, bytes: 180_000_000 },
 		credit: "OpenVoice v2 tone colour converter (MyShell, MIT), PyTorch (BSD)",
-		diskBytes: 480_000_000,
+		diskBytes: IS_WINDOWS ? 480_000_000 : 790_000_000,
 	},
 	{
 		id: "retouch",

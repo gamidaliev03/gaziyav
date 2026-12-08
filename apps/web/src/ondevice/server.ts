@@ -218,6 +218,30 @@ export function ondevicePython(id: ModelId): string {
 	return pythonOf(specOf(id));
 }
 
+// macOS arm64: the locked OpenVoice environment occupies 646 MB unpacked.
+// uv keeps its unpacked wheel cache alongside the copied venv until installation finishes.
+function voiceChangeSetupBytes(spec: ModelSpec, inPlace: boolean): number {
+	const work = inPlace ? spec.root() : partial(spec);
+	const requiredFiles = spec.files.reduce((bytes, file) => {
+		if (file.optional) return bytes;
+		const dest = path.join(work, file.dest);
+		if (fs.statSync(dest, { throwIfNoEntry: false })?.size === file.size) return bytes;
+		const have = fs.statSync(dest + ".part", { throwIfNoEntry: false })?.size ?? 0;
+		return bytes + file.size - (have <= file.size ? have : 0);
+	}, 0);
+	const runtime = path.join(modelDirs.python(), `cpython-${PYTHON_VERSION}-macos-aarch64-none`, "bin", "python3.11");
+	const pythonBytes = fs.existsSync(runtime) ? 0 : 120_000_000;
+	const site = sitePackagesOf(spec, work);
+	const requirements = [...(spec.python?.lock ?? "").matchAll(/^([\w.-]+)==([\w.]+)\s/gm)];
+	const completeEnv = envIsOurs(envOf(spec, work)) && fs.existsSync(pythonOf(spec, work)) &&
+		requirements.length > 0 && requirements.every(([, name, version]) =>
+			fs.existsSync(path.join(site, `${name.replace(/[-.]/g, "_")}-${version}.dist-info`, "RECORD")));
+	// Repair re-downloads the wheels; a resumed sync can reuse a complete environment.
+	const envBytes = completeEnv ? 0 : 660_000_000;
+	const cacheBytes = completeEnv && !inPlace ? 0 : 810_000_000;
+	return requiredFiles + pythonBytes + envBytes + cacheBytes;
+}
+
 /**
  * Room an install needs on the disk: the download, the unpacked runtime and uv's cache (removed at the end); a Repair
  * in place reuses what is there; from the «with models» build: clones, ~no room. The page asks the same question with
@@ -225,11 +249,13 @@ export function ondevicePython(id: ModelId): string {
  */
 export function installBytes(spec: ModelSpec, inPlace = false): number {
 	if (isBundled(spec)) return spec.python ? 2e9 : 0;
+	if (IS_MAC && spec.id === "voicechange") return voiceChangeSetupBytes(spec, inPlace);
 	return Math.max(0, downloadBytes(spec) * (spec.python ? 1.6 : 1.05) - (inPlace ? spec.diskBytes : 0));
 }
 
 export function ondeviceStatus(): ModelStatus[] {
 	return MODELS.map((spec) => {
+		const installed = isInstalled(spec);
 		const jobId = jobs.get(owner(spec.id) as ModelId);
 		const job = jobId ? (getJob(jobId) ?? undefined) : undefined;
 		return {
@@ -238,9 +264,9 @@ export function ondeviceStatus(): ModelStatus[] {
 			purpose: spec.purpose,
 			downloadBytes: downloadBytes(spec),
 			diskBytes: spec.diskBytes,
-			installBytes: installBytes(spec),
-			installed: isInstalled(spec),
-			verified: spec.id === "whisper" ? isInstalled(spec) : isVerified(spec),
+			installBytes: IS_MAC && spec.id === "voicechange" && installed ? 0 : installBytes(spec),
+			installed,
+			verified: spec.id === "whisper" ? installed : isVerified(spec),
 			unsupported: unsupported(spec),
 			note: note(spec),
 			bundled: isBundled(spec),
