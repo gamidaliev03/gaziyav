@@ -67,7 +67,7 @@ const hostVoice = SAY(path.join(MEDIA, "host-voice.m4a"), "Welcome back to the c
 media.line = SAY(path.join(MEDIA, "new-line.m4a"), "Hi! This whole clip was edited for free, and my lips were synced for a few cents. Try it yourself.");
 media.host = path.join(MEDIA, "host.mp4");
 if (!fs.existsSync(media.host)) {
-	const photo = path.join(RES, "web", "apps", "web", "public", "faces", "hero.jpg");
+	const photo = path.join(RES, "web", "apps", "web", "public", "model-checks", "retouch.jpg");
 	ff(["-f", "lavfi", "-i", "color=c=0x3a3f48:s=1080x1920:r=30:d=12", "-loop", "1", "-i", photo, "-i", hostVoice, "-filter_complex", "[1:v]scale=900:900[f];[0:v][f]overlay=x='90+30*sin(t*0.9)':y='420+20*cos(t*0.7)':shortest=1,format=yuv420p[v]", "-map", "[v]", "-map", "2:a", "-t", "12", ...enc, "-c:a", "aac", media.host]);
 }
 

@@ -78,6 +78,7 @@ const APPLE_SILICON = IS_MAC && ARCH === "arm64";
 /** macOS major version (Darwin 23 = macOS 14). */
 const MACOS = IS_MAC ? Number(os.release().split(".")[0]) - 9 : 0;
 const GB = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
+export const RETOUCH_TEST_PORTRAIT = path.join("public", "model-checks", "retouch.jpg");
 const MB = (b: number) => `${Math.round(b / 1e6)} MB`;
 const fmtTime = (s: number) => (s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.round(s))} s`);
 
@@ -664,11 +665,11 @@ async function selfTest(spec: ModelSpec, root: string, job: Job, signal: AbortSi
 			);
 			if (r.status !== 0 || !fs.existsSync(out) || fs.statSync(out).size < 8000) throw new StudioError(`The voice self-test failed: ${error || reason(r)}`);
 		} else if (spec.id === "retouch") {
-			// The whole retouch once, on a half-second clip of a made-up face (also compiles Core ML).
+			// The whole retouch once, on a half-second clip of the bundled test portrait (also compiles Core ML).
 			job.detail("check", "Retouching a test face");
 			const clip = path.join(dir, "face.mp4");
 			const encoder = WINDOWS ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"] : ["-c:v", "h264_videotoolbox", "-b:v", "4M"];
-			const made = await run(findTool("ffmpeg"), ["-y", "-v", "error", "-loop", "1", "-i", path.join(process.cwd(), "public", "faces", "hero.jpg"), "-t", "0.5", "-r", "10", "-vf", "scale=512:512,format=yuv420p", ...encoder, clip], { timeout: 60, signal });
+			const made = await run(findTool("ffmpeg"), ["-y", "-v", "error", "-loop", "1", "-i", path.join(process.cwd(), RETOUCH_TEST_PORTRAIT), "-t", "0.5", "-r", "10", "-vf", "scale=512:512,format=yuv420p", ...encoder, clip], { timeout: 60, signal });
 			if (made.status !== 0) throw new StudioError(`The retouch self-test couldn't make its clip: ${reason(made)}`);
 			const out = path.join(dir, "retouched.mp4");
 			const args = ["-I", path.join(bin, "local-faceswap.py"), "--models", root, "--lipmarks", path.join(bin, LIPMARKS), "--ffmpeg", findTool("ffmpeg"), "--look", "retouch", "--video", clip, "--out", out];

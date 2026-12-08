@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { PYTHON_VERSION } from "../locks";
 import { type ModelSpec, modelSpec } from "../manifest";
-import { ondevicePython, ondeviceState, ondeviceStatus } from "../server";
+import { ondevicePython, ondeviceState, ondeviceStatus, RETOUCH_TEST_PORTRAIT } from "../server";
 
 let directory: string;
 let oldModelDirectory: string | undefined;
@@ -116,4 +116,10 @@ test("Settings offers Repair for a bad Whisper file and recognises a usable lega
 		if (previousModel === undefined) delete process.env.WHISPER_MODEL;
 		else process.env.WHISPER_MODEL = previousModel;
 	}
+});
+
+test("the public distribution ships the attributed portrait used by the Retouch install self-test", () => {
+	const portrait = path.resolve(import.meta.dir, "../../..", RETOUCH_TEST_PORTRAIT);
+	const hash = crypto.createHash("sha256").update(fs.readFileSync(portrait)).digest("hex");
+	expect(hash).toBe("50dd40711ed4c656a17910277c5e401d6469cdd23113fc2e829ad7c349b26f19");
 });

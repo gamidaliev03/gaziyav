@@ -21,7 +21,7 @@ export function personClip() {
 	const file = path.join(OUT, "person.mp4");
 	if (fs.existsSync(file)) return file;
 	const res = path.dirname(path.dirname(APP));
-	const photo = path.join(res, "Resources", "web", "apps", "web", "public", "faces", "hero.jpg");
+	const photo = path.join(res, "Resources", "web", "apps", "web", "public", "model-checks", "retouch.jpg");
 	execFileSync(path.join(res, "Resources", "bin", "ffmpeg"), ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x4a4a4a:s=720x1280:r=30:d=6",
 		"-loop", "1", "-i", photo, "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000",
 		"-filter_complex", "[1:v]scale=480:480[f];[0:v][f]overlay=x='120+80*sin(t*1.5)':y='400+40*cos(t)':shortest=1,format=yuv420p[v]",
