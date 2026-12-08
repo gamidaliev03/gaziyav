@@ -5,6 +5,8 @@ export const RU_STUDIO: Record<string, string> = {
 	// ── Lipsync
 	"Lipsync…": "Липсинк…",
 	"Lipsync done": "Липсинк готов",
+	"Lipsync is ready. Word timings are unavailable.": "Липсинк готов. Не удалось определить время произнесения слов.",
+	"Use Auto captions to add subtitles from the saved audio.": "Создайте субтитры из сохранённой озвучки через «Автосубтитры».",
 	"Listen, then lipsync": "Послушать, потом липсинк",
 	"Original voice": "Оригинальный голос",
 	"The person's own voice, cloned from the clip": "Собственный голос человека, клонированный из клипа",

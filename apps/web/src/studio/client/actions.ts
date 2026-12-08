@@ -36,6 +36,8 @@ import { recordTake } from "./takes";
 import { draftKey, isRunning, type LipDest, loadPendingDurable, type PendingJob, placeOf, type Run, type RunKind, resolveKey, runningLipsyncs, useStudioStore, versionKey } from "./studio-store";
 import { mediaTimeFromSeconds, mediaTimeToSeconds } from "@/wasm";
 import { requireModel } from "@/ondevice/client";
+import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
+import { t } from "@/i18n";
 import { falChoice, useFal } from "@/fal/client";
 import { falModel } from "@/fal/models";
 import { voiceForModel } from "@/wavespeed/voice-rules";
@@ -351,12 +353,11 @@ export async function voiceover(
 		if (!useFal.getState().status) await useFal.getState().refresh();
 		const voiceModel = opts.modelId ? falModel(opts.modelId) : falChoice("tts");
 		if (voiceModel?.task !== "tts") throw new Error("Pick a voice model before starting.");
-		// The voice runs on the picked voice model; the word timings on this Mac (Whisper downloads here on first use, inside this progress).
-		{
+		// A complete lipsync uses the voice file, independent of word timings. The server uses Whisper if it is
+		// already installed; a download or a Low Disk dialog would only delay this chain's optional captions.
+		if (!chain) {
 			ctl.local("Checking the speech model");
-			// The words only TIME the result (subtitles). A Mac without the speech model — a fresh install, a blocked
-			// download, no room on disk — must still speak the text: the voice is the paid part and never waits on this.
-			// The «words» stage after it stays best effort and leaves the timings empty.
+			// Standalone voice-over also keeps the spoken audio when timing the words fails.
 			await requireModel("whisper", { signal: ctl.signal, onProgress: (f: number, label: string) => ctl.local(label, f) }).catch((error) => {
 				if (ctl.signal.aborted) throw error;
 				ctl.local("The words will be timed later: the speech model isn't ready");
@@ -530,6 +531,8 @@ interface LipsyncMeta {
 	place?: LipDest;
 	muteOriginal: boolean;
 	words: Array<{ text: string; start: number; end: number }> | null;
+	/** Typed words asked for captions, even if local recognition could not time the voice. */
+	captionsRequested?: boolean;
 	/** The voice is the audio under the video on the timeline: the result plays silent over it (never doubled). */
 	silent?: boolean;
 	/** The timeline it was started on: the result lands there, even when another one is open by then. */
@@ -624,6 +627,7 @@ export async function lipsync(
 			const span =
 				draft.source === "timeline" ? (range ?? wholeEdit(editor)) : piece ?? (clip ? { start: clip.at, end: clip.at + clip.length } : null);
 			const audioFileId = await voiceFileFor(editor, key, ctl, span);
+			const captionsRequested = draft.captions && draft.voice !== "file" && draft.voice !== "timeline";
 			ctl.local("Starting the lipsync");
 			const meta: LipsyncMeta = {
 				name: nextName(
@@ -642,7 +646,8 @@ export async function lipsync(
 				replace: place !== "above" && place !== "media",
 				place,
 				muteOriginal: draft.muteOriginal,
-				words: draft.captions && draft.speech?.words?.length ? draft.speech.words : null,
+				words: captionsRequested && draft.speech?.words?.length ? draft.speech.words : null,
+				...(captionsRequested && { captionsRequested: true }),
 				silent: draft.voice === "timeline",
 				sceneId: editor.scenes.getActiveSceneOrNull()?.id,
 				model: model.title,
@@ -865,6 +870,20 @@ async function completeLipsync(editor: EditorCore, projectId: string, r: { fileI
 	// The result is highlighted on the timeline (selected: the panel shows it and its versions now) — only when the user
 	// is not working on another clip meanwhile (several clips run at once).
 	if (landed && (!selectedBefore.length || selectedBefore.some((x) => x.elementId === meta.clip?.elementId))) editor.selection.setSelectedElements({ elements: [landed] });
+	if (meta.captionsRequested && !captions?.length && dest !== "media") {
+		toast.info(t("Lipsync is ready. Word timings are unavailable."), {
+			description: t("Use Auto captions to add subtitles from the saved audio."),
+			action: {
+				label: t("Auto captions"),
+				onClick: () => {
+					if (!isActiveProject(editor, projectId) || (meta.sceneId && editor.scenes.getActiveSceneOrNull()?.id !== meta.sceneId)) return;
+					const target = clipById(editor, landed?.elementId);
+					if (target?.asset.id === asset.id) editor.selection.setSelectedElements({ elements: [{ trackId: target.trackId, elementId: target.elementId }] });
+					useAssetsPanelStore.getState().openSection("captions", "auto");
+				},
+			},
+		});
+	}
 }
 
 // MARK: Resume after a window reload
