@@ -37,6 +37,19 @@ describe("keys while a control has the focus", () => {
 		expect(OWN_ARROW_ROLES.has("combobox")).toBe(true);
 	});
 
+	test("a native select retains navigation, Space and typeahead without an explicit ARIA role", async () => {
+		const { nativeSelectOwnsKey } = await import("@/actions/keybinding-scope");
+		const select = { tagName: "SELECT" };
+		const plain = { altKey: false, ctrlKey: false, metaKey: false };
+		for (const key of ["ArrowDown", "ArrowUp", "Home", "End", " ", "Enter", "Escape", "t"]) {
+			expect(nativeSelectOwnsKey({ element: select, event: { key, ...plain } })).toBe(true);
+		}
+		expect(nativeSelectOwnsKey({ element: select, event: { key: "ArrowDown", ...plain, altKey: true } })).toBe(true);
+		expect(nativeSelectOwnsKey({ element: select, event: { key: "Tab", ...plain } })).toBe(false);
+		expect(nativeSelectOwnsKey({ element: select, event: { key: "s", ...plain, metaKey: true } })).toBe(false);
+		expect(nativeSelectOwnsKey({ element: { tagName: "DIV" }, event: { key: "End", ...plain } })).toBe(false);
+	});
+
 	test("⌘S, ⌘E, ⌘/ work from a text field; editing keys stay the field's", async () => {
 		const { FIELD_SAFE_ACTIONS } = await import("@/actions/keybinding-scope");
 		for (const action of ["save-project", "export-project", "show-shortcuts"] as const) expect(FIELD_SAFE_ACTIONS.has(action)).toBe(true);

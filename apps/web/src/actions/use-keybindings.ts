@@ -5,7 +5,7 @@ import { useKeybindingsStore } from "@/actions/keybindings-store";
 import { isTypableDOMElement } from "@/utils/browser";
 import { toolSpace } from "@/generate/space";
 import type { TActionWithOptionalArgs } from "@/actions";
-import { FIELD_SAFE_ACTIONS, OWN_ARROW_ROLES } from "@/actions/keybinding-scope";
+import { FIELD_SAFE_ACTIONS, nativeSelectOwnsKey, NAV_KEYS, OWN_ARROW_ROLES } from "@/actions/keybinding-scope";
 import { deleteSelectedMedia, isSourceActive, routeSourceAction, skimActive } from "@/components/editor/panels/assets/source/source-store";
 import { shuttleStopKey } from "@/actions/shuttle";
 import {
@@ -62,13 +62,6 @@ const REPEATABLE_ACTIONS: ReadonlySet<TActionWithOptionalArgs> = new Set([
 ]);
 
 /**
- * a composable that hooks to the caller component's
- * lifecycle and hooks to the keyboard events to fire
- * the appropriate actions based on keybindings
- */
-const NAV_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-
-/**
  * Global hotkeys: one capture listener for the whole editor, matched by physical key.
  * They work whatever panel has focus, except while typing in a text field and while a
  * dialog, popover or menu owns the keyboard. Asset tiles and dialogs get Enter/arrows first.
@@ -88,6 +81,7 @@ export function useKeybindingsListener() {
 			const normalizedKey = (ev.key ?? "").toLowerCase();
 
 			if (isLoadingProject || isRecording || ev.isComposing) return;
+			if (nativeSelectOwnsKey({ element: document.activeElement, event: ev })) return;
 			if ((ev.key === "Enter" || ev.key === " ") && document.activeElement?.matches("[data-timeline-track-select]")) return;
 			// K held: J / L step a frame (shuttle.ts).
 			const pressed = getKeybindingString(ev);
