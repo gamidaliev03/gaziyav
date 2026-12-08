@@ -104,6 +104,8 @@ export interface Analysis {
 	holes: Span[];
 	levels: Levels;
 	words: TimedWord[];
+	/** Older cached analyses may not record whether the words were requested. */
+	transcribed?: boolean;
 	speech: Span[];
 	breaths: Span[];
 	rhythm: Rhythm;
@@ -315,7 +317,9 @@ export async function startHearing(body: { fileId?: string; language?: string; w
 	fileOfKey.set(key, file.path);
 	scoreOfKey.set(key, await scoreKey(file.path));
 	const summary = (a: Analysis) => ({ key: a.key, duration: a.duration, words: a.words.length, language: a.language });
-	const cached = load(key);
+	const previous = load(key);
+	// Old empty word lists include cancelled and sound-only passes. Recheck an ambiguous words request once.
+	const cached = previous && (!wantWords || previous.transcribed === true || previous.words.length > 0) ? previous : null;
 	// Quick edits (split, trim) only use what was already heard: they never wait for a first listen.
 	if (!cached && body.cachedOnly) throw new StudioError("not heard yet");
 	return startJob(
@@ -332,7 +336,7 @@ export async function startHearing(body: { fileId?: string; language?: string; w
 			}
 			const analyser = new StreamAnalyser();
 			const meter = new LoudnessMeter(48000);
-			const recognize = wantWords ? startTranscribe({ fileId: body.fileId, language }) : null;
+			const recognize = wantWords ? await startTranscribe({ fileId: body.fileId, language }) : null;
 			await job.step("sound", async (signal) => {
 				await Promise.all([
 					decode(file.path, { rate: ANALYSIS_RATE, channels: 1 }, (x) => analyser.push(x), signal),
@@ -360,8 +364,9 @@ export async function startHearing(body: { fileId?: string; language?: string; w
 			let detected = language;
 			if (recognize) {
 				await job.step("words", async (signal) => {
-					const done = await waitJob((await recognize).id, signal);
-					if (done.status === "failed") throw new StudioError(done.error || "Speech recognition failed.");
+					const done = await waitJob(recognize.id, signal);
+					if (done.status === "cancelled") throw new CancelledError();
+					if (done.status !== "done") throw new StudioError(done.error || "Speech recognition failed.");
 					const r = (done.result ?? {}) as { words?: TimedWord[]; speech?: Span[]; language?: string };
 					words = r.words ?? [];
 					speech = r.speech ?? [];
@@ -396,6 +401,7 @@ export async function startHearing(body: { fileId?: string; language?: string; w
 				holes: analyser.holes,
 				levels,
 				words: shape.words.map(({ text, start, end, p }) => ({ text, start, end, ...(p !== undefined ? { p } : {}) })),
+				transcribed: wantWords,
 				speech,
 				breaths: shape.breaths,
 				rhythm: shape.rhythm,
@@ -631,19 +637,28 @@ export async function hearMapWith(body: Parameters<typeof hearMap>[0] & { captio
 		return { ...m, model: model.state, note: `the hearing model failed (${error instanceof Error ? error.message : String(error)})` };
 	}
 	const of = new Map(all.map((w, i) => [`${w.t}+${w.len}`, data[i]]));
+	const taggedKinds = new Map<Segment, Segment["kind"]>();
 	const heard: HeardStretch[] = segs
 		.filter((x) => plan.has(x))
 		.map((seg) => {
 			const raw = (plan.get(seg) ?? []).map((w) => of.get(`${w.t}+${w.len}`)?.g);
 			const all = mergeTags(raw, 12, 0.05);
-			return { start: seg.start, end: seg.end, kind: seg.kind, tags: mergeTags(raw), speech: all.some(([l, p]) => VOICE.test(l) && p >= 0.25) };
+			const speech = all.some(([l, p]) => VOICE.test(l) && p >= 0.25);
+			let kind = seg.kind;
+			if (!(a.transcribed ?? a.words.length > 0) && all.some(([l, p]) => VOICE.test(l) && p >= 0.5)) {
+				kind = all.some(([l, p]) => MUSICAL.test(l) && p >= 0.2) ? "speech+music" : "speech";
+				taggedKinds.set(seg, kind);
+			}
+			return { start: seg.start, end: seg.end, kind, tags: mergeTags(raw), speech };
 		});
 	// What the tagger hears corrects two guesses of the measurements: a «click» inside rain or applause is the sound
 	// itself (no fix to offer), and a beat found in a noise with no music in it is no music grid.
 	const inImpulsive = (t: number) => heard.some((h) => t >= h.start && t <= h.end && h.tags.some(([l, p]) => IMPULSIVE.test(l) && p >= 0.3));
-	const musicHeard = data.some((d) => (d.g ?? []).some(([l, p]) => MUSICAL.test(l) && p >= 0.2)) || m.segments.some((x) => x.kind === "music" || x.kind === "speech+music");
+	const segments = m.segments.map((seg) => ({ ...seg, kind: taggedKinds.get(seg) ?? seg.kind }));
+	const musicHeard = data.some((d) => (d.g ?? []).some(([l, p]) => MUSICAL.test(l) && p >= 0.2)) || segments.some((x) => x.kind === "music" || x.kind === "speech+music");
 	return {
 		...m,
+		segments,
 		clicks: m.clicks.filter((c) => !inImpulsive(c.at)),
 		...(data.length && !musicHeard ? { grid: null, beats: [], bpm: 0 } : {}),
 		model: model.state,
@@ -774,7 +789,8 @@ export async function hearAsk(body: { key?: string; fileId?: string; place?: Pla
 	const v = viewOf(a, p, from, to, fps, 0.5);
 	const slow = a.slow.map((s) => ({ ...s, t: toT(p, s.t), low: new Float32Array(0) }));
 	const ctx = { words: v.words, slow, pulse: v.grid?.pulse ?? 0, bpm: v.grid && v.grid.pulse >= 5 ? v.grid.bpm : 0, reverb: a.reverb, hum: !!a.hum };
-	const measured = (q: string, t0: number, t1: number) => answer(q, featuresOf(v.ctx.frames, t0, t1, ctx));
+	const transcribed = a.transcribed ?? a.words.length > 0;
+	const measured = (q: string, t0: number, t1: number) => answer(q, featuresOf(v.ctx.frames, t0, t1, ctx), transcribed);
 	const model: HearModelState = hearModelState();
 	const file = model.state === "ready" ? sourceFile(a.key, body.fileId) : null;
 	let note = file ? null : model.state === "ready" ? "the hearing model needs the clip's file again: listen to it once more" : modelNote(model);
@@ -834,7 +850,7 @@ export async function hearAsk(body: { key?: string; fileId?: string; place?: Pla
 	const found = like.map((q) => {
 		const e = vec.get(q);
 		const dsp = measured(q, from, to);
-		if (!bank || !e || !data.length || (dsp.concepts.length && dsp.concepts.every((c) => MEASURED.has(c)))) return measuredFind(q);
+		if (!bank || !e || !data.length || (dsp.score !== null && dsp.concepts.length && dsp.concepts.every((c) => MEASURED.has(c)))) return measuredFind(q);
 		const named = { labels: bank.labels, words: wordsOf(q) };
 		const per: Hit[] = wins.map((w, i) => {
 			const d = data[i]?.e;

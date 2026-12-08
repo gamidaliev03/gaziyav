@@ -193,9 +193,16 @@ export interface Answer {
 	why: string;
 }
 
-export function answer(question: string, f: Features): Answer {
+export function answer(question: string, f: Features, transcribed = true): Answer {
 	const cs = conceptsIn(question);
 	if (!cs.length) return { question, score: null, concepts: [], why: `not in the vocabulary (${CONCEPTS.map((c) => c.id).join(", ")})` };
+	// No transcript was requested on a sound-only pass. Its empty word list cannot rule out speech
+	// or turn pitched speech into music. Let the hearing model answer when available.
+	if (!transcribed && cs.some((c) => c.id === "speech" || c.id === "music")) {
+		const concepts = cs.map((c) => c.id);
+		if (f.silent >= 0.99) return { question, score: 0, concepts, why: "the range is silent" };
+		return { question, score: null, concepts, why: "speech and music need the hearing model or a transcript for this range" };
+	}
 	const scores = cs.map((c) => c.score(f));
 	// «sad piano»: both must hold — the weaker one weighs most.
 	const s = cs.length === 1 ? scores[0] : 0.7 * Math.min(...scores) + 0.3 * mean(...scores);

@@ -440,11 +440,11 @@ describe("seamless cuts on the timeline", () => {
 });
 
 describe("asking the sound (sounds_like)", () => {
-	const ask = async (x: Float32Array, q: string, words: TimedWord[] = [], from = 0, to = x.length / RATE) => {
+	const ask = async (x: Float32Array, q: string, words: TimedWord[] = [], from = 0, to = x.length / RATE, transcribed = true) => {
 		const { answer, featuresOf } = await import("../ask");
 		const h = hear(x, words);
 		const f = featuresOf(h.frames, from, to, { words: h.words, slow: h.slow, pulse: h.grid?.pulse ?? 0, bpm: h.grid && h.grid.pulse >= 5 ? h.grid.bpm : 0, reverb: null, hum: !!h.hum });
-		const a = answer(q, f);
+		const a = answer(q, f, transcribed);
 		if (process.env.ASKDBG) console.log("ASK", q, a.score, JSON.stringify(f), a.why);
 		return a;
 	};
@@ -468,6 +468,14 @@ describe("asking the sound (sounds_like)", () => {
 		}
 		return x;
 	};
+	test("an unrequested transcript gives no word-based verdict; a completed empty transcript and measured silence stay distinct", async () => {
+		const sound = pad();
+		for (const query of ["speech", "music"]) {
+			expect((await ask(sound, query, [], 0, 2, false)).score).toBeNull();
+			expect((await ask(new Float32Array(2 * RATE), query, [], 0, 2, false)).score).toBe(0);
+		}
+		expect((await ask(sound, "speech", [], 0, 2, true)).score).toBe(0);
+	});
 	test("a soft slow pad sounds calm, not energetic; a loud 128 BPM beat the other way round, with drums", async () => {
 		const calm = pad();
 		const loud = beat();
