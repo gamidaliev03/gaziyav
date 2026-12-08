@@ -21,7 +21,7 @@ let home: string;
 let fake: ReturnType<typeof Bun.serve>;
 let handle: (request: Request) => Response | Promise<Response>;
 let previous: Record<string, string | undefined>;
-const envKeys = ["LIPSYNC_HOME", "STUDIO_TEST", "STUDIO_FAKE_NET", "STUDIO_TEST_WS_LIMIT"];
+const envKeys = ["LIPSYNC_HOME", "STUDIO_TEST", "STUDIO_FAKE_NET", "STUDIO_TEST_WS_LIMIT", "STUDIO_TEST_WS_QUEUE_LIMIT"];
 
 beforeEach(() => {
 	previous = Object.fromEntries(envKeys.map((name) => [name, process.env[name]]));
@@ -112,7 +112,7 @@ test("same paid attempt submits once and retries only the documented result GET"
 	expect(await second).toEqual(expected);
 	expect(await runWavespeed(model, { prompt: "cloud" }, options)).toEqual(expected);
 	expect(posts).toEqual([`/api.wavespeed.ai/api/v3/${model}`]);
-	expect(reads.length).toBeGreaterThanOrEqual(2);
+	expect(reads).toHaveLength(2);
 	expect(reads.every((pathname) => pathname.endsWith("/predictions/paid/result"))).toBe(true);
 });
 
@@ -149,10 +149,13 @@ test("a lost result poll keeps the ID and never posts again", async () => {
 			return response({ id: "paid", status: "created" });
 		}
 		jobs.push(new URL(request.url).pathname);
-		return new Response("rate limit", { status: 429, headers: { "Retry-After": "10" } });
+		return new Response("rate limit", { status: 429, headers: { "Retry-After": "1" } });
 	};
 	const options = { resumeKey: "queued" };
 	await expect(runWavespeed(model, { prompt: "cloud" }, options)).rejects.toThrow("same prediction");
+	await expect(runWavespeed(model, { prompt: "cloud" }, options)).rejects.toThrow("same prediction");
+	expect(jobs).toHaveLength(1);
+	await Bun.sleep(1050);
 	handle = (request) => {
 		expect(request.method).toBe("GET");
 		jobs.push(new URL(request.url).pathname);
@@ -161,6 +164,94 @@ test("a lost result poll keeps the ID and never posts again", async () => {
 	expect(await runWavespeed(model, { prompt: "cloud" }, options)).toEqual({ job: "paid", urls: [output] });
 	expect(posts).toBe(1);
 	expect(jobs).toHaveLength(2);
+});
+
+test("a long queue does not use up the processing allowance and polls faster when processing begins", async () => {
+	process.env.STUDIO_TEST_WS_LIMIT = "180";
+	process.env.STUDIO_TEST_WS_QUEUE_LIMIT = "650";
+	const stages: string[] = [];
+	const reads: number[] = [];
+	let submits = 0;
+	handle = async (request) => {
+		if (request.method === "POST") {
+			submits++;
+			return response({ id: "slow-queue", status: "created" });
+		}
+		reads.push(performance.now());
+		expect(new URL(request.url).pathname).toEndWith("/predictions/slow-queue/result");
+		if (reads.length === 1) {
+			await Bun.sleep(220);
+			return response({ status: "created" });
+		}
+		if (reads.length === 2) return response({ status: "processing" });
+		return response({ status: "completed", outputs: [output] });
+	};
+	expect(await runWavespeed(model, { prompt: "wait in queue" }, { resumeKey: "slow-queue", onStatus: (stage) => stages.push(stage) })).toEqual({ job: "slow-queue", urls: [output] });
+	expect(stages).toEqual(["Submitting to WaveSpeed", "Waiting in the WaveSpeed queue", "Generating on WaveSpeed"]);
+	expect(submits).toBe(1);
+	expect(reads).toHaveLength(3);
+	expect(reads[1] - reads[0]).toBeGreaterThan(244);
+	expect(reads[2] - reads[1]).toBeGreaterThanOrEqual(10);
+});
+
+test("queue wait stays bounded and a new watch resumes the same accepted prediction", async () => {
+	process.env.STUDIO_TEST_WS_QUEUE_LIMIT = "130";
+	let complete = false;
+	let submits = 0;
+	let reads = 0;
+	handle = (request) => {
+		if (request.method === "POST") {
+			submits++;
+			return response({ id: "still-queued", status: "created" });
+		}
+		reads++;
+		expect(new URL(request.url).pathname).toEndWith("/predictions/still-queued/result");
+		return response(complete ? { status: "completed", outputs: [output] } : { status: "created" });
+	};
+	const options = { resumeKey: "still-queued" };
+	await expect(runWavespeed(model, { prompt: "queue" }, options)).rejects.toThrow("may still be in the queue");
+	expect(reads).toBeGreaterThan(1);
+	complete = true;
+	expect(await runWavespeed(model, { prompt: "queue" }, { ...options, resumeOnly: true })).toEqual({ job: "still-queued", urls: [output] });
+	expect(submits).toBe(1);
+});
+
+test("the accepted prediction and a dated Retry-After survive a server restart", async () => {
+	let posts = 0;
+	let reads = 0;
+	const retryAfter = new Date(Date.now() + 20_000).toUTCString();
+	handle = (request) => {
+		if (request.method === "POST") {
+			posts++;
+			return response({ id: "restart-rate-limit", status: "created" });
+		}
+		reads++;
+		expect(new URL(request.url).pathname).toEndWith("/predictions/restart-rate-limit/result");
+		return reads === 1 ? new Response(null, { status: 429, headers: { "Retry-After": retryAfter } }) : response({ status: "completed", outputs: [output] });
+	};
+	await expect(runWavespeed(model, { prompt: "restart" }, { resumeKey: "restart-rate-limit" })).rejects.toThrow("same prediction");
+	await expect(runWavespeed(model, { prompt: "another request" }, { resumeKey: "not-yet-submitted" })).rejects.toThrow("Nothing new was submitted");
+	expect(wavespeedHasAttempt(model, "not-yet-submitted")).toBe(false);
+	const worker = `
+		import { setServiceKeysForTests } from '@/studio/server/providers/services';
+		import { runWavespeed } from '@/wavespeed/server';
+		setServiceKeysForTests({ wavespeed: ${JSON.stringify(secret)} });
+		const check = () => runWavespeed(${JSON.stringify(model)}, { prompt: 'restart' }, { resumeKey: 'restart-rate-limit', resumeOnly: true });
+		try { await check(); throw new Error('polled before Retry-After'); }
+		catch (error) { if (!String(error).includes('same prediction')) throw error; }
+		const clock = Date.now;
+		Date.now = () => clock() + 23_000;
+		console.log(JSON.stringify(await check()));
+	`;
+	const child = Bun.spawn([process.execPath, "-e", worker], {
+		env: { ...process.env, LIPSYNC_HOME: home, STUDIO_TEST: "1", STUDIO_FAKE_NET: fake.url.href, STUDIO_TEST_WS_LIMIT: "600" },
+		stdout: "pipe", stderr: "pipe",
+	});
+	const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+	expect(stderr).toBe("");
+	expect(status).toBe(0);
+	expect(JSON.parse(stdout)).toEqual({ job: "restart-rate-limit", urls: [output] });
+	expect({ posts, reads }).toEqual({ posts: 1, reads: 2 });
 });
 
 test("local abort during a paid POST preserves its eventual ID and never claims remote cancellation", async () => {
@@ -257,10 +348,12 @@ test("an existing paid prediction resumes with GET only after key rotation", asy
 			submits++;
 			return response({ id: "paid-before-rotation", status: "created" });
 		}
-		return new Response("temporarily unavailable", { status: 429, headers: { "Retry-After": "10" } });
+		return new Response("temporarily unavailable", { status: 429, headers: { "Retry-After": "1" } });
 	};
 	await expect(runWavespeed(model, input, options)).rejects.toThrow("same prediction");
 	setServiceKeysForTests({ wavespeed: "rotated-test-key" });
+	await expect(runWavespeed(model, input, options)).rejects.toThrow("same prediction");
+	await Bun.sleep(1050);
 	handle = (request) => {
 		expect(request.method).toBe("GET");
 		expect(request.headers.get("authorization")).toBe("Bearer rotated-test-key");
@@ -481,7 +574,7 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 			return response({ id: "accepted-before-restart", status: "created" });
 		}
 		if (pathname.endsWith("/predictions/accepted-before-restart/result")) {
-			if (!reachable) return new Response(null, { status: 429, headers: { "Retry-After": "10" } });
+			if (!reachable) return new Response(null, { status: 429, headers: { "Retry-After": "1" } });
 			return response({ status: "completed", outputs: [output] });
 		}
 		if (pathname.endsWith("/output.png")) return new Response("mock png", { headers: { "Content-Type": "image/png" } });
@@ -507,6 +600,7 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
 	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(initial.jobId);
 	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
+	await Bun.sleep(1050);
 	reachable = true;
 	pricingAvailable = false;
 	expect(pendingCanvasVariant({ ...source, projectId: "different-project" }, storage)).toBeUndefined();

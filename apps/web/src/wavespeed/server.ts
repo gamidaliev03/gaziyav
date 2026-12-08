@@ -242,7 +242,7 @@ export function wavespeedHasInputAttempt(model: string, input: Record<string, un
 	return !!key && wavespeedHasAttempt(model, inputAttemptKey(key, input));
 }
 
-function writeAttempt(file: string, record: Attempt): void {
+function writeRecord(file: string, record: object): void {
 	const fd = fs.openSync(file, "wx", 0o600);
 	try {
 		fs.writeFileSync(fd, JSON.stringify(record));
@@ -265,7 +265,7 @@ function claimAttempt(file: string): boolean {
 	try {
 		const createdDirectory = fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		if (createdDirectory) syncAttemptDirectory(createdDirectory);
-		writeAttempt(file, { submitted: true });
+		writeRecord(file, { submitted: true });
 		syncAttemptDirectory(file);
 		return true;
 	} catch (error) {
@@ -274,18 +274,60 @@ function claimAttempt(file: string): boolean {
 	}
 }
 
-function rememberPrediction(file: string, prediction: Prediction) {
-	const record = { prediction };
+function replaceRecord(file: string, record: object): void {
 	const tmp = `${file}.${randomUUID()}.tmp`;
 	try {
-		writeAttempt(tmp, record);
+		writeRecord(tmp, record);
 		fs.renameSync(tmp, file);
 		syncAttemptDirectory(file);
+	} finally {
+		try { fs.rmSync(tmp, { force: true }); } catch {}
+	}
+}
+
+function rememberPrediction(file: string, prediction: Prediction) {
+	const record = { prediction };
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+		replaceRecord(file, record);
 		observed.delete(file);
 	} catch {
 		observed.set(file, record);
-		try { fs.rmSync(tmp, { force: true }); } catch {}
 		// The prior claim blocks a second purchase even if its accepted ID is held only in memory.
+	}
+}
+
+const cooling = new Map<string, number>();
+const cooldownFile = (scope: string) => path.join(studioHome(), "wavespeed-polling", `${hash(scope)}.json`);
+const accountScope = (key: string) => `account:${accountMark(key)}`;
+const predictionScope = (id: string) => `prediction:${id}`;
+
+function cooldown(scope: string): number {
+	const file = cooldownFile(scope);
+	const cached = cooling.get(file);
+	if (cached !== undefined) return cached;
+	if (cooling.size >= 1024) {
+		const now = Date.now();
+		for (const [key, until] of cooling) if (until <= now) cooling.delete(key);
+	}
+	let until = 0;
+	try {
+		const saved = JSON.parse(fs.readFileSync(file, "utf8"))?.until;
+		if (typeof saved === "number" && Number.isFinite(saved)) until = saved;
+	} catch {}
+	cooling.set(file, until);
+	return until;
+}
+
+function deferRequests(scope: string, until: number): void {
+	if (until <= cooldown(scope)) return;
+	const file = cooldownFile(scope);
+	cooling.set(file, until);
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+		replaceRecord(file, { until });
+	} catch {
+		// Keep honoring the provider's limit within this process if the journal cannot be written.
 	}
 }
 
@@ -297,6 +339,9 @@ function submit(model: string, input: Record<string, unknown>, key: string, file
 		rememberPrediction(file, prediction);
 		return prediction;
 	}, (error: unknown) => {
+		if (error instanceof WaveSpeedError && error.status === 429) {
+			deferRequests(accountScope(key), Date.now() + Math.max(error.retryAfter ?? 0, pollInterval() * 2));
+		}
 		if (error instanceof WaveSpeedError && error.rejected) {
 			fs.rmSync(file, { force: true });
 			throw error;
@@ -309,7 +354,7 @@ function submit(model: string, input: Record<string, unknown>, key: string, file
 
 const stopped = () => message("Stopped waiting for WaveSpeed. The task may still run or be charged. Retry follows the same prediction.");
 
-function followSubmit(pending: Promise<Prediction>, signal?: AbortSignal): Promise<Prediction> {
+function follow<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
 	if (!signal) return pending;
 	if (signal.aborted) return Promise.reject(stopped());
 	return new Promise((resolve, reject) => {
@@ -320,6 +365,87 @@ function followSubmit(pending: Promise<Prediction>, signal?: AbortSignal): Promi
 }
 
 const done = new Set(["failed", "cancelled", "canceled", "timeout", "deleted"]);
+const pollInterval = () => testing() ? 15 : 2000;
+const statusOf = (prediction: Prediction) => typeof prediction.status === "string" ? prediction.status.toLowerCase() : "";
+
+type PollResult = { prediction: Prediction; at: number } | { error: unknown; at: number };
+type Poll = {
+	status: string;
+	statusSince: number;
+	nextAt: number;
+	failures: number;
+	watchers: number;
+	result?: PollResult;
+	pending?: Promise<PollResult>;
+};
+const polls = new Map<string, Poll>();
+
+function watchPrediction(key: string, id: string, initial: Prediction): Poll {
+	const now = Date.now();
+	if (polls.size >= 256) {
+		for (const [scope, poll] of polls) {
+			if (!poll.watchers && !poll.pending && poll.nextAt < now) polls.delete(scope);
+		}
+	}
+	const scope = cooldownFile(`${accountScope(key)}:${predictionScope(id)}`);
+	const poll = polls.get(scope) ?? {
+		status: statusOf(initial), statusSince: now, nextAt: now + pollInterval(), failures: 0, watchers: 0,
+	};
+	polls.set(scope, poll);
+	poll.watchers++;
+	return poll;
+}
+
+function nextPoll(poll: Poll, resultPath: string, key: string, id: string): Promise<PollResult> {
+	return request<Prediction>(resultPath, { key }).then((prediction) => {
+		const at = Date.now();
+		const status = statusOf(prediction) || poll.status;
+		// A fresh processing phase polls quickly even after a long queue wait.
+		if ((status === "processing") !== (poll.status === "processing")) poll.statusSince = at;
+		poll.status = status;
+		poll.failures = 0;
+		const base = pollInterval();
+		const age = at - poll.statusSince;
+		const multiplier = age >= base * 30 && status !== "processing" ? 5 : age >= base * 8 ? 2.5 : 1;
+		poll.nextAt = at + Math.ceil(base * multiplier);
+		return poll.result = { prediction: { ...prediction, status, id }, at };
+	}, (error: unknown) => {
+		const at = Date.now();
+		poll.failures++;
+		const backoff = Math.min(testing() ? 120 : 30_000, pollInterval() * 2 ** Math.min(poll.failures, 6));
+		poll.nextAt = at + backoff;
+		if (error instanceof WaveSpeedError && (error.status === 429 || error.retryAfter !== null)) {
+			poll.nextAt = Math.max(poll.nextAt, at + (error.retryAfter ?? 0));
+			deferRequests(accountScope(key), poll.nextAt);
+			deferRequests(predictionScope(id), poll.nextAt);
+		}
+		return poll.result = { error, at };
+	}).finally(() => { poll.pending = undefined; });
+}
+
+async function readPrediction(
+	poll: Poll, seen: PollResult | undefined, resultPath: string, key: string, id: string, deadline: number, signal?: AbortSignal,
+): Promise<PollResult | undefined> {
+	for (;;) {
+		throwIfAborted(signal);
+		if (poll.result && poll.result !== seen) return poll.result;
+		const now = Date.now();
+		const nextAt = Math.max(poll.nextAt, cooldown(accountScope(key)), cooldown(predictionScope(id)));
+		if (now >= deadline || (!poll.pending && nextAt >= deadline)) return undefined;
+		if (!poll.pending && nextAt > now) {
+			await sleep(nextAt - now, signal);
+			continue;
+		}
+		poll.pending ??= nextPoll(poll, resultPath, key, id);
+		const timeout = AbortSignal.timeout(Math.max(1, deadline - now));
+		try {
+			return await follow(poll.pending, signal ? AbortSignal.any([signal, timeout]) : timeout);
+		} catch (error) {
+			if (timeout.aborted && !signal?.aborted) return undefined;
+			throw error;
+		}
+	}
+}
 const urlsOf = (outputs: unknown[] | undefined): string[] => (outputs ?? []).flatMap((output) => {
 	const url = output && typeof output === "object" && "url" in output ? output.url : output;
 	return httpsUrl(url) ? [url] : [];
@@ -347,12 +473,14 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	if (!predicted && !pending && !attempt) {
 		if (options.resumeOnly) throw message("The previous WaveSpeed job could not be matched. Nothing new was submitted.");
 		verifyAccount(key, options.expectedAccount);
+		const wait = Math.ceil((cooldown(accountScope(key)) - Date.now()) / 1000);
+		if (wait > 0) throw message(`WaveSpeed reached its request limit. Try again in ${wait} s. Nothing new was submitted.`);
 		if (claimAttempt(file)) {
 			pending = submit(model, input, key, file);
 			options.onStatus?.("Submitting to WaveSpeed");
 		}
 	}
-	if (!predicted && pending) predicted = await followSubmit(pending, options.signal);
+	if (!predicted && pending) predicted = await follow(pending, options.signal);
 	const job = predicted?.id;
 	if (!predicted || !job) throw message("The previous WaveSpeed submission is unconfirmed. Check your WaveSpeed history before starting another generation.");
 
@@ -360,15 +488,22 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	const resultUrl = `${API}/${resultPath}`;
 	options.onSubmitted?.({ endpoint: model, requestId: job, statusUrl: resultUrl, responseUrl: resultUrl, cancelUrl: "" });
 	const timeout = Number(options.timeoutSeconds ?? 1800);
-	const limit = (testing() && Number(process.env.STUDIO_TEST_WS_LIMIT)) || Math.round(1000 * (Number.isFinite(timeout) ? Math.min(1800, Math.max(1, timeout)) : 1800));
-	const deadline = Date.now() + limit;
-	const pollDelay = testing() ? 15 : 2000;
-	let delay = resumeId ? 0 : pollDelay;
-	let failures = 0;
+	const testLimit = testing() && Number(process.env.STUDIO_TEST_WS_LIMIT);
+	const executionLimit = testLimit || Math.round(1000 * (Number.isFinite(timeout) ? Math.min(1800, Math.max(1, timeout)) : 1800));
+	const queueLimit = (testing() && Number(process.env.STUDIO_TEST_WS_QUEUE_LIMIT)) || testLimit || 15 * 60_000;
+	const began = Date.now();
+	const queueDeadline = began + queueLimit;
+	const finalDeadline = queueDeadline + executionLimit;
+	const knownProcessing = attempt?.prediction?.id === job && statusOf(attempt.prediction) === "processing";
+	let processingAt = statusOf(predicted) === "processing" || knownProcessing ? began : undefined;
+	const poll = watchPrediction(key, job, predicted);
+	const freshStatus = !resumeId && poll.result && "prediction" in poll.result && began < poll.nextAt;
+	let seen = freshStatus ? undefined : poll.result;
+	let reported: string | undefined;
 	try {
 		for (;;) {
 			throwIfAborted(options.signal);
-			const status = predicted.status?.toLowerCase() ?? "";
+			const status = statusOf(predicted);
 			if (status === "completed") {
 				const urls = urlsOf(predicted.outputs);
 				if (!urls.length) throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job} completed without a downloadable file.`);
@@ -378,29 +513,37 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 			}
 			if (done.has(status)) {
 				rememberPrediction(file, predicted);
-				throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job}: ${status}.${predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
+				throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job}: ${status}.${typeof predicted.error === "string" && predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
 			}
-			const remaining = deadline - Date.now();
-			if (remaining <= delay) throw message(`WaveSpeed prediction ${job} may still be running. Retry to continue waiting for the same prediction.`);
-			options.onStatus?.(failures ? "WaveSpeed did not answer. Waiting for the same prediction." : status === "processing" ? "Generating on WaveSpeed" : "Waiting in the WaveSpeed queue");
-			await sleep(delay, options.signal);
-			try {
-				predicted = await request<Prediction>(resultPath, { key, signal: options.signal, timeout: Math.max(1, Math.min(30_000, deadline - Date.now())) });
-				predicted.id = job;
-				delay = pollDelay;
-				failures = 0;
-			} catch (error) {
-				if (!(error instanceof WaveSpeedError)) throw error;
-				if (!temporary.has(error.status)) {
-					throw message(`Could not retrieve WaveSpeed prediction ${job}. ${error.message} Retry uses the same prediction ID.`);
-				}
-				failures += 1;
-				delay = Math.max(error.retryAfter ?? 0, Math.min(testing() ? 120 : 30_000, pollDelay * 2 ** Math.min(failures, 6)));
+			const stage = processingAt === undefined ? "Waiting in the WaveSpeed queue"
+				: poll.failures ? "WaveSpeed did not answer. Waiting for the same prediction." : "Generating on WaveSpeed";
+			if (reported !== stage) {
+				reported = stage;
+				options.onStatus?.(stage);
+			}
+			const deadline = processingAt === undefined ? queueDeadline : Math.min(finalDeadline, processingAt + executionLimit);
+			const result = await readPrediction(poll, seen, resultPath, key, job, deadline, options.signal);
+			if (!result) {
+				const phase = processingAt === undefined ? "may still be in the queue" : "may still be running";
+				throw message(`WaveSpeed prediction ${job} ${phase}. Retry to continue waiting for the same prediction.`);
+			}
+			seen = result;
+			if ("error" in result) {
+				if (!(result.error instanceof WaveSpeedError)) throw result.error;
+				if (!temporary.has(result.error.status)) throw message(`Could not retrieve WaveSpeed prediction ${job}. ${result.error.message} Retry uses the same prediction ID.`);
+				continue;
+			}
+			predicted = result.prediction;
+			if (processingAt === undefined && statusOf(predicted) === "processing") {
+				processingAt = result.at;
+				rememberPrediction(file, predicted);
 			}
 		}
 	} catch (error) {
 		if (options.signal?.aborted) throw stopped();
 		throw error;
+	} finally {
+		poll.watchers--;
 	}
 }
 
