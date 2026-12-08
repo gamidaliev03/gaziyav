@@ -33,20 +33,7 @@ Choose your service under **Settings → Services → AI generation**.
 | **Modal** | Enter a token ID and secret. Gaziyav includes Python and the Modal SDK. Settings show the deployment stages, available models and cached weights. The first approved run prepares the files it needs on CPU, and Gaziyav selects a GPU using cost and measured runtime. |
 | **WaveSpeed** | Enter your own API key. Gaziyav shows available credit and prices jobs before submission. Billing and payment records live in your WaveSpeed account. |
 
-### What did a five-second shot cost?
-
-We generated a sunrise over a lake twice with MiniMax H3 using the same prompt, seed and 480p setting. Both delivered 124 frames with stereo audio. The Modal clip was 864 × 480 and the WaveSpeed clip was 832 × 480.
-
-| Service | Cost for this run | Click to local file |
-| --- | ---: | ---: |
-| Modal · L40S | $0.0463 estimated GPU compute | 159 s |
-| WaveSpeed | $0.10 deducted from the account | 41 s |
-
-Modal used 83.7 GPU seconds. Its figure excludes storage and other account charges. Input, startup time and provider pricing affect the result. [Modal rates](https://modal.com/pricing) · [WaveSpeed MiniMax H3](https://wavespeed.ai/docs/docs-api/wavespeed-ai/minimax-h3/text-to-video)
-
-![Three frames from each provider's output, Modal above and WaveSpeed below](assets/h3-provider-comparison.jpg)
-
-The editor is free. Before a new cloud voice-over, Gaziyav shows the quote for the current account. Saved takes can be reopened without a second order. Outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
+Review the price in the generator. For supported requests you can approve one job or allow spending up to a total for the connected account. Revoke that permission in **Settings → Services**.
 
 ### One shot, two ways to pay
 
@@ -57,6 +44,10 @@ The editor is free. Before a new cloud voice-over, Gaziyav shows the quote for t
 | Lip sync, the same 4.48-second clip | TBDub Student · $0.052 · 225 s | Sync Lipsync 2 · $0.25 · 55 s |
 
 The video and speech trials used downloaded weights on Modal. The lip-sync trial used different models and included the first Modal run. Times run through local delivery. A Modal workspace invoice can include other charges. [Measured examples and setup](docs/guide.md#connect-cloud-generation)
+
+Both video outputs contained 124 frames with stereo audio, at 864 × 480 on Modal and 832 × 480 on WaveSpeed. The rows below show three frames from each result.
+
+![Three frames from each provider's output, Modal above and WaveSpeed below](assets/h3-provider-comparison.jpg)
 
 ## Install and build
 
