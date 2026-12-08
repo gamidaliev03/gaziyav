@@ -21,15 +21,25 @@ import { TICKS_PER_SECOND } from "@/wasm";
 
 export type SourceType = "image" | "video" | "audio";
 
+type TimelineFrame = { from: "frame"; mediaId: string; name: string; at: number };
+
 /** An input of a generation: a Media file, the selected timeline clip (its piece, taken when picked) or a file from the Mac. */
 export type Source =
 	| { from: "media"; id: string; trim?: { from: number; length: number } }
 	| { from: "clip"; elementId: string; trackId?: string; mediaId: string; name: string; type: SourceType; trim?: { from: number; length: number } }
+	| TimelineFrame
 	| { from: "file"; file: File; seconds?: number; timelineFrame?: boolean };
 
+const fileSignature = (file: File): string =>
+	file instanceof File ? `f:${file.name}:${file.size}:${file.lastModified}` : "";
+
 /** One input, as a double click would send it again (the same file, clip piece or Media item). */
-export const sourceSig = (x: Source | null | undefined): string =>
-	!x ? "" : x.from === "media" ? `m:${x.id}:${x.trim?.from ?? ""}:${x.trim?.length ?? ""}` : x.from === "clip" ? `c:${x.elementId}:${x.trim?.from ?? ""}:${x.trim?.length ?? ""}` : `f:${x.file.name}:${x.file.size}:${x.file.lastModified}`;
+export function sourceSig(source: Source | null | undefined): string {
+	if (!source) return "";
+	if (source.from === "media") return `m:${source.id}:${source.trim?.from ?? ""}:${source.trim?.length ?? ""}`;
+	if (source.from === "clip") return `c:${source.elementId}:${source.trim?.from ?? ""}:${source.trim?.length ?? ""}`;
+	return sourceKey(source);
+}
 
 export const MISSING_REFERENCE = "Reference unavailable. Replace or remove it.";
 
@@ -59,11 +69,13 @@ export const fits = (type: SourceType, kind: string) => kind === type || (type =
 /** A source's name and seconds now (the price before anything is uploaded). */
 export function describe(editor: EditorCore, s: Source | null, type: SourceType): { name: string; seconds?: number } | null {
 	if (!s) return null;
-	if (s.from === "file") return { name: s.file.name, seconds: s.seconds };
+	// Drafts serialized to JSON can retain the reference without its File.
+	if (s.from === "file") return s.file instanceof File ? { name: s.file.name, seconds: s.seconds } : null;
 	if (s.from === "media") {
 		const a = editor.media.getAssets().find((x) => x.id === s.id);
 		return a && fits(type, a.type) ? { name: a.name, seconds: s.trim?.length ?? (a.duration || undefined) } : null;
 	}
+	if (s.from === "frame") return type === "image" && frameAsset(editor, s) ? { name: s.name } : null;
 	if (!fits(type, s.type) || !editor.media.getAssets().some((a) => a.id === s.mediaId)) return null;
 	return { name: s.name, seconds: s.trim?.length };
 }
@@ -126,17 +138,26 @@ function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: Medi
 	);
 }
 
-async function clipFrame(editor: EditorCore, clip: TimelineClip, asset: MediaAsset, fallback: string): Promise<File> {
+function captureFrame(editor: EditorCore, clip: TimelineClip, asset: MediaAsset): TimelineFrame {
 	const { element } = clip;
 	const elapsed = editor.playback.getCurrentTime() - element.startTime;
 	const relative = elapsed > 0 && elapsed < element.duration ? elapsed : 0;
 	const retime = "retime" in element ? element.retime : undefined;
 	const offset = getSourceTimeAtClipTime({ clipTime: relative, duration: element.duration, retime });
 	const seconds = Math.max(0, (element.trimStart + offset) / TICKS_PER_SECOND);
-	const time = asset.duration ? Math.min(seconds, Math.max(0, asset.duration - 0.001)) : seconds;
+	const at = asset.duration ? Math.min(seconds, Math.max(0, asset.duration - 0.001)) : seconds;
+	return { from: "frame", mediaId: asset.id, at, name: `${asset.name.replace(/\.[^.]+$/, "")} · ${at.toFixed(2)}s.png` };
+}
+
+function frameAsset(editor: EditorCore, source: TimelineFrame): MediaAsset | undefined {
+	if (!Number.isFinite(source.at) || source.at < 0) return undefined;
+	return editor.media.getAssets().find((asset) => asset.id === source.mediaId && asset.type === "video" && (!asset.duration || source.at < asset.duration));
+}
+
+async function readFrame(source: TimelineFrame, asset: MediaAsset, fallback: string): Promise<File> {
 	const cache = new VideoCache();
 	try {
-		const frame = await cache.getFrameAt({ mediaId: asset.id, file: asset.file, time });
+		const frame = await cache.getFrameAt({ mediaId: asset.id, file: asset.file, time: source.at });
 		if (!frame) throw new Error(fallback);
 		const canvas = frame.canvas;
 		const blob = "convertToBlob" in canvas
@@ -144,10 +165,40 @@ async function clipFrame(editor: EditorCore, clip: TimelineClip, asset: MediaAss
 			: await new Promise<Blob>((resolve, reject) =>
 				canvas.toBlob((data) => data ? resolve(data) : reject(new Error(fallback)), "image/png"),
 			);
-		return new File([blob], `${asset.name.replace(/\.[^.]+$/, "")} · ${time.toFixed(2)}s.png`, { type: "image/png" });
+		return new File([blob], source.name, { type: "image/png" });
 	} finally {
 		cache.clearAll();
 	}
+}
+
+const frameFiles = new WeakMap<TimelineFrame, { original: File; frame: Promise<File> }>();
+
+function frameFile(source: TimelineFrame, asset: MediaAsset, fallback: string): Promise<File> {
+	const saved = frameFiles.get(source);
+	if (saved?.original === asset.file) return saved.frame;
+	const frame = readFrame(source, asset, fallback).catch((error: unknown) => {
+		if (frameFiles.get(source)?.frame === frame) frameFiles.delete(source);
+		throw error;
+	});
+	frameFiles.set(source, { original: asset.file, frame });
+	return frame;
+}
+
+/** The bytes and optional trim used by both generation forms. */
+export async function resolveSourceUpload(editor: EditorCore, source: Source, fallback: string): Promise<{ file: File; trim?: { from: number; length: number } }> {
+	if (source.from === "file") {
+		if (source.file instanceof File) return { file: source.file };
+		throw new Error(fallback);
+	}
+	if (source.from === "frame") {
+		const asset = frameAsset(editor, source);
+		if (!asset) throw new Error(fallback);
+		return { file: await frameFile(source, asset, fallback) };
+	}
+	const id = source.from === "media" ? source.id : source.mediaId;
+	const asset = editor.media.getAssets().find((item) => item.id === id);
+	if (!asset?.file) throw new Error(fallback);
+	return { file: asset.file, trim: source.trim };
 }
 
 /** The same reference picker for fixed and model-defined generation forms. */
@@ -166,11 +217,25 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [draggingOver, setDraggingOver] = useState(false);
+	const [framePreview, setFramePreview] = useState<{ source: TimelineFrame; original: File; file?: File }>();
 	useEffect(() => () => { operation.current++; }, []);
 	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" ? value.mediaId : undefined;
 	const asset = assets.find((item) => item.id === sourceId);
-	const chosen = describe(editor, value, type);
-	const sourceLabel = value?.from === "media" ? t("Media pool") : value?.from === "clip" ? t("Timeline") : value?.timelineFrame ? t("Timeline frame") : t("File");
+	const captured = value?.from === "frame" ? value : null;
+	const original = captured ? frameAsset(editor, captured) : undefined;
+	const currentFrame = framePreview && framePreview.source === captured && framePreview.original === original?.file ? framePreview : undefined;
+	const chosen = currentFrame && !currentFrame.file ? null : describe(editor, value, type);
+	const sourceLabel = value?.from === "media" ? t("Media pool") : value?.from === "clip" ? t("Timeline") : value?.from === "frame" || value?.timelineFrame ? t("Timeline frame") : t("File");
+	const frameUnavailable = t("The frame can't be taken");
+	useEffect(() => {
+		if (!captured || !original) return;
+		let current = true;
+		void frameFile(captured, original, frameUnavailable).then(
+			(file) => { if (current) setFramePreview({ source: captured, original: original.file, file }); },
+			() => { if (current) setFramePreview({ source: captured, original: original.file }); },
+		);
+		return () => { current = false; };
+	}, [captured, original, frameUnavailable]);
 	const soundOf = (kind: string, name: string) => type === "audio" && kind === "video" ? t("Sound of {name}", { name }) : name;
 
 	function selectSource(source: Source | null) {
@@ -230,8 +295,9 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 			setBusy(true);
 			setError("");
 			try {
-				const file = await clipFrame(editor, clip, media, t("The frame can't be taken"));
-				if (operation.current === request) selectSource({ from: "file", file, timelineFrame: true });
+				const frame = captureFrame(editor, clip, media);
+				await frameFile(frame, media, frameUnavailable);
+				if (operation.current === request) selectSource(frame);
 			} catch {
 				if (operation.current === request) setError(t("The frame can't be taken"));
 			} finally {
@@ -266,7 +332,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 			</div>
 			{value && (
 				<div className="border-border/70 bg-accent/45 flex min-w-0 items-center gap-2 rounded-lg border p-1.5" data-reference-preview={chosen ? "" : undefined} data-reference-missing={!chosen ? "" : undefined}>
-					<SourceThumbnail type={type} asset={chosen ? asset : undefined} file={value.from === "file" ? value.file : undefined} />
+					<SourceThumbnail type={type} asset={chosen ? asset : undefined} file={chosen && value.from === "file" ? value.file : currentFrame?.file} />
 					<div className="min-w-0 grow">
 						{chosen ? (
 							<>
@@ -355,7 +421,8 @@ export function Choice({ value, options, onChange, label, field, title }: { valu
 /** Upload identity: both Media handovers and picked clips can carry a range of the same file. */
 export function sourceKey(source: Source | null): string {
 	if (!source) return "";
-	if (source.from === "file") return `f:${source.file.name}:${source.file.size}:${source.file.lastModified}`;
+	if (source.from === "file") return fileSignature(source.file);
+	if (source.from === "frame") return JSON.stringify(["frame", source.mediaId, source.at]);
 	const id = source.from === "media" ? source.id : source.mediaId;
 	const trim = source.trim;
 	// Match the millisecond precision used by pointUpload.

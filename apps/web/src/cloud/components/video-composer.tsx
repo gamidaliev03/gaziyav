@@ -18,7 +18,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToolLayout } from "@/generate/components/tool-layout";
 import { useDraft } from "@/generate/run";
 import { useHandover } from "@/generate/handover";
-import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { openFalSettings, useKeys } from "@/fal/client";
 import { usd } from "@/fal/models";
@@ -28,7 +27,7 @@ import { cn } from "@/utils/ui";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { type PointInput, type PointModel, pointModels, pointUpload, usePoint } from "../client";
 import { asModel, useSchemaRun } from "./schema-form";
-import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
 import { chooseHere } from "@/settings/project-defaults";
 import { GenerationActions, GenerationProblem } from "./generation-actions";
@@ -249,19 +248,9 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const send = async (s: Source | null, type: SourceType): Promise<{ id: string; seconds?: number } | undefined> => {
 		if (!s) return undefined;
 		const key = `${type}|${sourceKey(s)}`;
-		let file: Blob;
-		let trim: { from: number; length: number } | undefined;
-		if (s.from === "file") file = s.file;
-		else {
-			const mediaId = s.from === "media" ? s.id : s.mediaId;
-			const asset = EditorCore.getInstance().media.getAssets().find((a) => a.id === mediaId);
-			if (!asset?.file) throw new Error(t("A file was removed from Media. Pick it again."));
-			file = asset.file;
-			// The timeline's piece of a clip (not the whole file).
-			trim = s.trim;
-		}
 		const hit = uploaded.current.get(key);
 		if (hit) return hit;
+		const { file, trim } = await resolveSourceUpload(editor, s, t(MISSING_REFERENCE));
 		const sent = await pointUpload(file, type, trim);
 		uploaded.current.set(key, sent);
 		return sent;

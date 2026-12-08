@@ -13,7 +13,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { useDraft } from "@/generate/run";
 import { useHandover } from "@/generate/handover";
 import { useToolMode } from "@/generate/components/tool-layout";
-import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { openFalSettings } from "@/fal/client";
 import { usd, usdCents } from "@/fal/models";
@@ -24,7 +23,7 @@ import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsLabel, wsProb
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
-import { Choice, describe, MISSING_REFERENCE, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
 
 type Start = ReturnType<typeof usePoint.getState>["start"];
 
@@ -195,17 +194,9 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	const send = async (s: Source, type: "image" | "video" | "audio") => {
 		const cacheKey = `${type}|${sourceKey(s)}`;
-		let file: Blob;
-		let trim: { from: number; length: number } | undefined;
-		if (s.from === "file") file = s.file;
-		else {
-			const asset = EditorCore.getInstance().media.getAssets().find((a) => a.id === (s.from === "media" ? s.id : s.mediaId));
-			if (!asset?.file) throw new Error(t("A file was removed from Media. Pick it again."));
-			file = asset.file;
-			trim = s.trim;
-		}
 		const hit = uploaded.current.get(cacheKey);
 		if (hit) return hit;
+		const { file, trim } = await resolveSourceUpload(editor, s, t(MISSING_REFERENCE));
 		const sent = await pointUpload(file, type, trim);
 		uploaded.current.set(cacheKey, sent);
 		return sent;

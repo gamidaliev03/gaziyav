@@ -157,7 +157,9 @@ export async function DELETE(req: Request, ctx: Ctx) {
 	if (head === "jobs") return json({ cancelled: cancelJob(id ?? "") });
 	if (head === "journal") {
 		try {
-			removeJournal(id ?? "");
+			const through = Number(new URL(req.url).searchParams.get("through"));
+			if (!Number.isSafeInteger(through) || through <= 0) throw new StudioError("Invalid project recovery timestamp");
+			removeJournal(id ?? "", through);
 			return json({ ok: true });
 		} catch (error) {
 			return fail(error);

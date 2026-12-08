@@ -4,6 +4,7 @@
 // own IndexedDB / OPFS names): a reload opens it where the visitor left it, «Start over» builds it again.
 import { EditorCore } from "@/core";
 import { importToMedia, placeOnTimeline } from "@/studio/client/editor-bridge";
+import { IndexedDBAdapter } from "@/services/storage/indexeddb-adapter";
 import { storageService } from "@/services/storage/service";
 import { TEXT_PRESETS } from "@/text/presets";
 import { buildPresetElement } from "@/text/insert-preset";
@@ -19,6 +20,10 @@ export const SAMPLE_FILES = [
 // the project open in this browser, and which one is the sample
 const CURRENT = "gzdemo.project";
 const SAMPLE = "gzdemo.sample";
+const projectSelection = new IndexedDBAdapter<{ projectId: string | null }>({
+	dbName: "gaziyav-demo-session",
+	storeName: "selection",
+});
 
 const read = (key: string): string | null => {
 	try {
@@ -35,16 +40,20 @@ const write = (key: string, id: string | null) => {
 };
 
 export const storedSampleId = (): string | null => read(SAMPLE);
-/** The project the editor opens next time (the File menu's new / opened / chosen project). */
-export const rememberProject = (id: string | null) => write(CURRENT, id);
+/** Commit the selection before navigating. Chromium can lose a recent localStorage write on a hard close. */
+export async function rememberProject(id: string | null): Promise<void> {
+	await projectSelection.set({ key: CURRENT, value: { projectId: id } }).catch(() => {});
+	write(CURRENT, id);
+}
 
 /** The project to open: the one the visitor had open in this browser, else the sample (built now the first time). */
 export async function openSample({ ru, onStep }: { ru: boolean; onStep: (done: number, total: number) => void }): Promise<string> {
-	for (const kept of [read(CURRENT), read(SAMPLE)]) {
+	const selection = await projectSelection.get(CURRENT).catch(() => null);
+	for (const kept of [selection ? selection.projectId : read(CURRENT), read(SAMPLE)]) {
 		if (!kept) continue;
 		const project = await storageService.loadProject({ id: kept }).catch(() => null);
 		if (project) {
-			rememberProject(kept);
+			if (kept !== selection?.projectId) await rememberProject(kept);
 			return kept;
 		}
 	}
@@ -87,7 +96,7 @@ export async function buildSample({ ru, onStep }: { ru: boolean; onStep: (done: 
 	await editor.project.saveCurrentProject();
 	onStep(total, total);
 	write(SAMPLE, id);
-	rememberProject(id);
+	await rememberProject(id);
 	return id;
 }
 
@@ -95,6 +104,6 @@ export async function buildSample({ ru, onStep }: { ru: boolean; onStep: (done: 
 export async function forgetSample(): Promise<void> {
 	const id = storedSampleId();
 	write(SAMPLE, null);
-	rememberProject(null);
+	await rememberProject(null);
 	if (id) await EditorCore.getInstance().project.deleteProjects({ ids: [id] }).catch(() => {});
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Source, sourceKey } from "../components/source-pick";
+import { describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey } from "../components/source-pick";
 
 test("references to different pieces of the same Media file upload separately", () => {
 	const asset: Source = { from: "media", id: "clip" };
@@ -17,4 +17,27 @@ test("the same timeline piece is reused across handover and explicit selection",
 	const handed: Source = { from: "media", id: "clip", trim };
 	expect(sourceKey(row)).toBe(sourceKey(handed));
 	expect(sourceKey({ ...row, trim: { ...trim, from: 1.004 } })).not.toBe(sourceKey(row));
+});
+
+const editor = {
+	media: { getAssets: () => [{ id: "clip", type: "video", duration: 5 }] },
+} as Parameters<typeof describe>[0];
+
+test("a saved timeline frame keeps its source time and picture identity", () => {
+	const frame: Source = { from: "frame", mediaId: "clip", name: "Piece · 1.50s.png", at: 1.5 };
+	const restored = JSON.parse(JSON.stringify(frame)) as Source;
+	expect(describe(editor, restored, "image")).toEqual({ name: frame.name });
+	expect(describe(editor, restored, "video")).toBeNull();
+	expect(describe(editor, { ...frame, at: 5 }, "image")).toBeNull();
+	expect(sourceKey(restored)).toBe(sourceKey(frame));
+	expect(sourceKey({ ...frame, at: 1.75 })).not.toBe(sourceKey(frame));
+});
+
+test("old drafts with a serialized File ask for a replacement before upload", async () => {
+	const picked: Source = { from: "file", file: new File(["frame"], "frame.png", { type: "image/png" }), timelineFrame: true };
+	const restored = JSON.parse(JSON.stringify(picked)) as Source;
+	expect(describe(editor, picked, "image")?.name).toBe("frame.png");
+	expect(describe(editor, restored, "image")).toBeNull();
+	expect(sourceKey(restored)).toBe("");
+	await expect(resolveSourceUpload(editor, restored, MISSING_REFERENCE)).rejects.toThrow(MISSING_REFERENCE);
 });

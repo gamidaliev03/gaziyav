@@ -38,15 +38,24 @@ function hasLocalStorage(): boolean {
 // synchronous (works during unload) but Chromium persists it lazily, so a
 // force-quit of the whole app could lose it; the server copy survives that.
 const SERVER_JOURNAL = "/api/studio/journal";
-const serverJournalIds = new Set<string>();
+const serverJournalTimes = new Map<string, number>();
+let recoveryTime = 0;
+
+/** Order two snapshots taken in the same millisecond. */
+export function recoverySnapshotTime(): number {
+	recoveryTime = Math.max(Date.now(), recoveryTime + 1);
+	return recoveryTime;
+}
 
 function canUseServer(): boolean {
 	return typeof window !== "undefined" && typeof fetch === "function";
 }
 
-function mirrorToServer({ projectId, raw }: { projectId: string; raw: string }) {
+function mirrorToServer(entry: RecoveryJournalEntry, raw: string) {
 	if (!canUseServer()) return;
-	serverJournalIds.add(projectId);
+	const { projectId, savedAt } = entry;
+	if ((serverJournalTimes.get(projectId) ?? 0) > savedAt) return;
+	serverJournalTimes.set(projectId, savedAt);
 	void fetch(`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`, {
 		method: "POST",
 		headers: { "X-Studio": "1", "Content-Type": "text/plain" },
@@ -56,11 +65,12 @@ function mirrorToServer({ projectId, raw }: { projectId: string; raw: string }) 
 	}).catch(() => {});
 }
 
-function parseEntry(raw: string | null): RecoveryJournalEntry | null {
+function parseEntry(raw: string | null, projectId: string): RecoveryJournalEntry | null {
 	if (!raw) return null;
 	try {
 		const entry = JSON.parse(raw) as RecoveryJournalEntry;
-		if (!entry?.project?.metadata?.id || typeof entry.savedAt !== "number") {
+		if (entry?.project?.metadata?.id !== projectId || entry.projectId !== projectId ||
+			!Number.isSafeInteger(entry.savedAt) || entry.savedAt <= 0) {
 			return null;
 		}
 		return entry;
@@ -72,18 +82,23 @@ function parseEntry(raw: string | null): RecoveryJournalEntry | null {
 export function writeRecoveryJournal({
 	serialized,
 	reason,
+	savedAt = recoverySnapshotTime(),
 }: {
 	serialized: SerializedProject;
 	reason: RecoveryJournalEntry["reason"];
+	savedAt?: number;
 }): boolean {
+	const projectId = serialized.metadata.id;
+	const local = readRecoveryJournal({ projectId });
+	if (local && local.savedAt > savedAt) return true;
 	const entry: RecoveryJournalEntry = {
-		projectId: serialized.metadata.id,
-		savedAt: Date.now(),
+		projectId,
+		savedAt,
 		reason,
 		project: serialized,
 	};
 	const raw = JSON.stringify(entry);
-	mirrorToServer({ projectId: entry.projectId, raw });
+	mirrorToServer(entry, raw);
 	if (!hasLocalStorage()) return canUseServer();
 	try {
 		localStorage.setItem(JOURNAL_PREFIX + serialized.metadata.id, raw);
@@ -108,11 +123,14 @@ export async function readRecoveryJournalAnywhere({
 				cache: "no-store",
 			});
 			if (res.ok) {
-				remote = parseEntry(await res.text());
-				if (remote) serverJournalIds.add(projectId);
+				remote = parseEntry(await res.text(), projectId);
+				if (remote) {
+					serverJournalTimes.set(projectId, Math.max(serverJournalTimes.get(projectId) ?? 0, remote.savedAt));
+				}
 			}
 		} catch {}
 	}
+	recoveryTime = Math.max(recoveryTime, local?.savedAt ?? 0, remote?.savedAt ?? 0);
 	if (!local) return remote;
 	if (!remote) return local;
 	return remote.savedAt > local.savedAt ? remote : local;
@@ -125,17 +143,23 @@ export function readRecoveryJournal({
 }): RecoveryJournalEntry | null {
 	if (!hasLocalStorage()) return null;
 	try {
-		return parseEntry(localStorage.getItem(JOURNAL_PREFIX + projectId));
+		return parseEntry(localStorage.getItem(JOURNAL_PREFIX + projectId), projectId);
 	} catch {
 		return null;
 	}
 }
 
-export function clearRecoveryJournal({ projectId }: { projectId: string }): void {
-	if (serverJournalIds.delete(projectId) && canUseServer()) {
-		void fetch(`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`, {
+export function clearRecoveryJournal({ projectId, through }: { projectId: string; through: number }): void {
+	const local = readRecoveryJournal({ projectId });
+	if (local && local.savedAt > through) return;
+	const remote = serverJournalTimes.get(projectId);
+	if (canUseServer() && remote !== undefined && remote <= through) {
+		const base = `${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`;
+		void fetch(`${base}?through=${through}`, {
 			method: "DELETE",
 			headers: { "X-Studio": "1" },
+		}).then((response) => {
+			if (response.ok && serverJournalTimes.get(projectId) === remote) serverJournalTimes.delete(projectId);
 		}).catch(() => {});
 	}
 	if (!hasLocalStorage()) return;

@@ -43,6 +43,7 @@ import {
 	isOpenableProject,
 	type ProjectBackup,
 	readRecoveryJournalAnywhere,
+	recoverySnapshotTime,
 	writeRecoveryJournal,
 	type RecoveryJournalEntry,
 } from "@/services/storage/recovery";
@@ -285,19 +286,21 @@ export class ProjectManager {
 		return typed ? scenes.map((scene) => (scene.id === active.id ? { ...scene, tracks: typed } : scene)) : scenes;
 	}
 
-	private buildProjectForSave(): TProject | null {
+	private buildProjectForSave(): { project: TProject; signature: string } | null {
 		if (!this.active) return null;
 		const scenes = this.scenesForSave();
 		const signature = this.signatureOf(scenes, this.active.settings);
 		const changed = signature !== this.contentSignature;
-		this.contentSignature = signature;
 		return {
-			...this.active,
-			scenes,
-			metadata: {
-				...this.active.metadata,
-				duration: getProjectDurationFromScenes({ scenes }),
-				updatedAt: changed ? new Date() : this.active.metadata.updatedAt,
+			signature,
+			project: {
+				...this.active,
+				scenes,
+				metadata: {
+					...this.active.metadata,
+					duration: getProjectDurationFromScenes({ scenes }),
+					updatedAt: changed ? new Date() : this.active.metadata.updatedAt,
+				},
 			},
 		};
 	}
@@ -329,8 +332,10 @@ export class ProjectManager {
 
 	async saveCurrentProject(): Promise<void> {
 		if (this.active && this.discarded.has(this.active.metadata.id)) return;
-		const updatedProject = this.buildProjectForSave();
-		if (!updatedProject) return;
+		const snapshotAt = recoverySnapshotTime();
+		const snapshot = this.buildProjectForSave();
+		if (!snapshot) return;
+		const { project: updatedProject, signature } = snapshot;
 
 		let serialized: SerializedProject | null = null;
 		try {
@@ -339,14 +344,14 @@ export class ProjectManager {
 		} catch (error) {
 			console.error("Failed to save project:", error);
 			const journaled = serialized
-				? writeRecoveryJournal({ serialized, reason: "save-failed" })
+				? writeRecoveryJournal({ serialized, reason: "save-failed", savedAt: snapshotAt })
 				: false;
 			void this.reportSaveFailure({ error, journaled });
 			throw error;
 		}
 
 		const projectId = updatedProject.metadata.id;
-		clearRecoveryJournal({ projectId });
+		clearRecoveryJournal({ projectId, through: snapshotAt });
 		if (this.saveFailing) {
 			this.saveFailing = false;
 			toast.success("Project saved", { id: SAVE_ERROR_TOAST_ID });
@@ -354,6 +359,7 @@ export class ProjectManager {
 		// The project may have been closed or switched while the write was in
 		// flight: never resurrect it, and keep edits made meanwhile.
 		if (this.active?.metadata.id === projectId) {
+			this.contentSignature = signature;
 			this.active = {
 				...this.active,
 				metadata: {
@@ -375,7 +381,7 @@ export class ProjectManager {
 	}: {
 		reason: RecoveryJournalEntry["reason"];
 	}): boolean {
-		const project = this.buildProjectForSave();
+		const project = this.buildProjectForSave()?.project;
 		if (!project) return false;
 		try {
 			return writeRecoveryJournal({
@@ -403,7 +409,7 @@ export class ProjectManager {
 		const entry = this.recoveryEntry;
 		if (!entry) return;
 		this.recoveryEntry = null;
-		clearRecoveryJournal({ projectId: entry.projectId });
+		clearRecoveryJournal({ projectId: entry.projectId, through: entry.savedAt });
 		this.notify();
 	}
 
@@ -429,6 +435,7 @@ export class ProjectManager {
 		const joined = joinedDocument(entry.project);
 		if (joined !== entry.project && !(await projectBackups.list({ projectId: entry.projectId }).catch(() => [])).some((b) => b.reason === "before-join"))
 			await projectBackups.add({ serialized: entry.project, reason: "before-join" }).catch(() => {});
+		if (this.active?.metadata.id !== entry.projectId) return false;
 		const restored = storageService.deserializeProject({
 			serializedProject: joined,
 		});
@@ -451,7 +458,7 @@ export class ProjectManager {
 
 		const saved = await this.editor.save.flush();
 		if (saved) {
-			clearRecoveryJournal({ projectId: entry.projectId });
+			clearRecoveryJournal({ projectId: entry.projectId, through: entry.savedAt });
 			toast.success("Unsaved changes restored");
 		}
 		return saved;
@@ -471,17 +478,17 @@ export class ProjectManager {
 			entry.project.scenes.length > 0 &&
 			entry.savedAt > project.metadata.updatedAt.getTime();
 		if (!isUsable) {
-			clearRecoveryJournal({ projectId });
+			clearRecoveryJournal({ projectId, through: entry.savedAt });
 			return null;
 		}
 		// A journal written just before a save that did land is not news.
 		const onDisk = storageService.serializeProject({ project });
 		if (
-			JSON.stringify(onDisk.scenes.map((scene) => scene.tracks)) ===
-				JSON.stringify(entry.project.scenes.map((scene) => scene.tracks)) &&
-			JSON.stringify(onDisk.settings) === JSON.stringify(entry.project.settings)
+			JSON.stringify([onDisk.scenes, onDisk.settings, onDisk.currentSceneId, onDisk.timelineViewState, onDisk.boards, onDisk.metadata.name]) ===
+			JSON.stringify([entry.project.scenes, entry.project.settings, entry.project.currentSceneId,
+				entry.project.timelineViewState, entry.project.boards, entry.project.metadata.name])
 		) {
-			clearRecoveryJournal({ projectId });
+			clearRecoveryJournal({ projectId, through: entry.savedAt });
 			return null;
 		}
 		return entry;
@@ -489,7 +496,7 @@ export class ProjectManager {
 
 	/** ⌘S: a copy of the project as it is now goes into its backups (Restore previous version). */
 	backupNow(): void {
-		const project = this.buildProjectForSave();
+		const project = this.buildProjectForSave()?.project;
 		if (project) this.backupInBackground({ project, reason: "save" });
 	}
 

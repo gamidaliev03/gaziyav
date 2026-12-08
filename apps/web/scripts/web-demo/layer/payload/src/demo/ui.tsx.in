@@ -75,8 +75,8 @@ function pickFile(accept: string): Promise<File | null> {
 	});
 }
 
-const openProject = (id: string) => {
-	rememberProject(id);
+const openProject = async (id: string) => {
+	await rememberProject(id);
 	location.reload();
 };
 
@@ -105,7 +105,7 @@ export function DemoBar() {
 					return;
 				}
 			} while (editor.save.getIsDirty());
-			openProject(id);
+			await openProject(id);
 		} finally {
 			switchingProject.current = false;
 		}
@@ -113,7 +113,7 @@ export function DemoBar() {
 	const newProject = async () => {
 		await editor.project.saveCurrentProject().catch(() => {});
 		const id = await editor.project.createNewProject({ name: tr("Untitled Project") });
-		openProject(id);
+		await openProject(id);
 	};
 	const saveFile = async () => {
 		const project = editor.project.getActiveOrNull();
@@ -128,7 +128,7 @@ export function DemoBar() {
 		if (!file) return;
 		try {
 			await editor.project.saveCurrentProject().catch(() => {});
-			openProject(await importProjectFile(file));
+			await openProject(await importProjectFile(file));
 		} catch (error) {
 			toast.error(tr("This file couldn't be opened"), { description: error instanceof Error ? error.message : undefined });
 		}
