@@ -15,6 +15,7 @@ import {
 	MODAL_TOKEN_ID_KEY,
 	MODAL_TOKEN_SECRET_KEY,
 	type ModalPhase,
+	type ModalSetupStage,
 	type ModalView,
 	parseModalDailyLimit,
 	serviceCredential,
@@ -39,6 +40,12 @@ const money = (value: number | null): string =>
 			: `$${value.toFixed(2)}`;
 const message = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
+const setupLabels = {
+	runtime: "Preparing the bundled Modal runtime…",
+	workspace: "Connecting to your Modal workspace…",
+	deploy: "Deploying model workers on Modal…",
+	verify: "Checking the deployment and model catalog…",
+} as const satisfies Record<ModalSetupStage, string>;
 
 async function clearTokens(bridge: GzBridge): Promise<boolean> {
 	const results = await Promise.all([
@@ -54,6 +61,8 @@ export function ModalConnection() {
 	const alive = useRef(true);
 	const [view, setView] = useState<ModalView | null>(null);
 	const [phase, setPhase] = useState<ModalPhase>("checking");
+	const [setupStage, setSetupStage] = useState<ModalSetupStage>();
+	const [followingSetup, setFollowingSetup] = useState(false);
 	const [error, setError] = useState("");
 	const [tokenId, setTokenId] = useState("");
 	const [tokenSecret, setTokenSecret] = useState("");
@@ -95,6 +104,7 @@ export function ModalConnection() {
 		) => {
 			if (!alive.current) return;
 			setPhase(nextPhase);
+			if (nextPhase === "deploying") setSetupStage("runtime");
 			setError("");
 			try {
 				const next = await servicesCall<ModalView>("/modal", {
@@ -123,7 +133,11 @@ export function ModalConnection() {
 				if (canceled) return;
 				setView(current);
 				setLimit(String(current.limit));
-				if (current.configured && current.deployed !== false) await verify("check", "checking");
+				if (current.setupStage) {
+					setSetupStage(current.setupStage);
+					setFollowingSetup(true);
+					setPhase("deploying");
+				} else if (current.configured && current.deployed !== false) await verify("check", "checking");
 				else setPhase("disconnected");
 			} catch (cause) {
 				if (canceled) return;
@@ -133,6 +147,29 @@ export function ModalConnection() {
 		})();
 		return () => { canceled = true; };
 	}, [verify]);
+
+	useEffect(() => {
+		if (phase !== "deploying") return;
+		let stopped = false;
+		let next: ReturnType<typeof setTimeout>;
+		const check = async () => {
+			try {
+				const current = await servicesCall<ModalView>("/modal", undefined, 5000);
+				if (stopped) return;
+				if (current.setupStage) setSetupStage(current.setupStage);
+				else if (followingSetup) {
+					setFollowingSetup(false);
+					setView(current);
+					if (current.deployed) void verify("check", "checking");
+					else setPhase("disconnected");
+					return;
+				}
+			} catch { /* The in-flight setup still controls the result of a transient status failure. */ }
+			if (!stopped) next = setTimeout(check, 900);
+		};
+		void check();
+		return () => { stopped = true; clearTimeout(next); };
+	}, [phase, followingSetup, verify]);
 
 	const fail = useCallback((cause: unknown) => {
 		if (!alive.current) return;
@@ -151,6 +188,7 @@ export function ModalConnection() {
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
 		setError("");
+		setSetupStage("runtime");
 		setPhase("deploying");
 		try {
 			const staged = await bridge.invoke("gz:modal:stage", id, secret);
@@ -160,17 +198,19 @@ export function ModalConnection() {
 				setTokenId("");
 				setTokenSecret("");
 			}
-			await finishPairing(staged.pending);
+			await finishPairing(staged.pending, dailyLimit);
 		} catch (cause) {
 			fail(cause);
 		}
 	};
 
-	const finishPairing = async (pending: string) => {
+	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit)) => {
+		if (dailyLimit === null) return setError(t("Enter a daily limit of 0 or more."));
 		setPhase("deploying");
+		setSetupStage("runtime");
 		setError("");
 		try {
-			const next = await servicesCall<ModalView>("/modal", { action: "pair", pending }, 46 * 60_000);
+			const next = await servicesCall<ModalView>("/modal", { action: "pair", pending, dailyLimit }, 46 * 60_000);
 			if (!alive.current) return;
 			setView(next);
 			setLimit(String(next.limit));
@@ -215,7 +255,7 @@ export function ModalConnection() {
 	};
 
 	const saveLimit = async () => {
-		if (!view || busy || savingLimit.current) return;
+		if (!view?.deployed || busy || savingLimit.current || tokenId.trim() || tokenSecret.trim() || view.pendingPairing) return;
 		const dailyLimit = parseModalDailyLimit(limit);
 		if (dailyLimit === null)
 			return setError(t("Enter a daily limit of 0 or more."));
@@ -231,7 +271,7 @@ export function ModalConnection() {
 				dailyLimit,
 			});
 			if (!alive.current) return;
-			setView(next);
+			setView(current => ({ ...current, ...next }));
 			setLimit(String(next.limit));
 			setError("");
 			setPhase(next.ready ? "ready" : "disconnected");
@@ -293,6 +333,29 @@ export function ModalConnection() {
 						"One private deployment for every AI model. Tokens are stored by the Mac app and are never shown.",
 					)}
 				</p>
+			{phase === "deploying" && setupStage && (
+				<p className="text-muted-foreground text-xs" role="status" data-modal-setup={setupStage}>
+					{t(setupLabels[setupStage])}
+				</p>
+			)}
+			{phase === "ready" && !!view?.modelReadiness?.length && (
+				<details className="border-border/60 border-t pt-2 text-xs" data-modal-models>
+					<summary className="cursor-pointer py-1 font-medium" data-modal-model-count={view.modelReadiness.length}>
+						{t("Available models ({count})", { count: view.modelReadiness.length })}
+					</summary>
+					<ul className="mt-2 flex flex-col gap-2">
+						{view.modelReadiness.map(model => (
+							<li key={model.id} data-modal-model={model.id} data-modal-weights={model.weights}
+								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-md bg-muted/40 px-2 py-1.5">
+								<span>{model.title}{model.gpu && <span className="text-muted-foreground ml-2">{model.gpu}</span>}</span>
+								<span className={cn("shrink-0", model.weights === "cached" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+									{t(model.weights === "cached" ? "Weights cached" : model.weights === "first-run" ? "Weights load on first use" : "Model available")}
+								</span>
+							</li>
+						))}
+					</ul>
+				</details>
+			)}
 			<div className="flex flex-col gap-1 border-t border-border/60 pt-2 text-xs" data-modal-billing>
 				<div className="flex items-center justify-between gap-2">
 					<a href="https://modal.com/settings/usage" target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground hover:underline">{t("Modal balance and invoices")}</a>

@@ -70,23 +70,31 @@ describe("Modal connection", () => {
 		});
 		mock.module("@/modal/manager", () => ({ deployModalStudio: deploy }));
 		let healthy = false;
+		let catalogReady = false;
 		const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
-			expect(String(url)).toBe("https://candidate.modal.run/api/connection");
+			const target = new URL(String(url));
+			expect(target.origin).toBe("https://candidate.modal.run");
 			expect(init?.method ?? "GET").toBe("GET");
-			return Response.json({ ok: healthy });
+			expect(connection.modalSetupStage()).toBe("verify");
+			if (target.pathname === "/api/health") return Response.json({ ok: healthy });
+			expect(target.pathname).toBe("/api/catalog");
+			return Response.json({ models: catalogReady ? [{ id: "qwen", weight_cache: "first-run" }] : [] });
 		}) as typeof fetch);
 		try {
-			for (const failure of ["deploy", "health", "disk"]) {
+			for (const failure of ["deploy", "health", "catalog", "disk"]) {
 				deployFails = failure === "deploy";
-				healthy = failure === "disk";
-				const rename = healthy ? spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("disk full"); }) : null;
+				healthy = failure !== "health";
+				catalogReady = failure !== "catalog";
+				const rename = failure === "disk" ? spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("disk full"); }) : null;
 				try { await expect(connection.promoteModalPairing(pending, 0.8)).rejects.toThrow(); }
 				finally { rename?.mockRestore(); }
 				expect(fs.readFileSync(file, "utf8")).toBe(original);
 				expect(connection.modalTokenPair()).toEqual(old);
 				expect(connection.pendingModalPairing()).toBe(pending);
+				expect(connection.modalSetupStage()).toBeUndefined();
 			}
-			await connection.promoteModalPairing(pending, 0.8);
+			const ready = await connection.promoteModalPairing(pending, 0.8);
+			expect(ready.modelReadiness).toMatchObject([{ id: "qwen", weights: "first-run" }]);
 			expect(connection.modalTokenPair()).toEqual(next);
 			expect(connection.modalConnection()?.baseUrl).toBe("https://candidate.modal.run");
 			expect(connection.pendingModalPairing()).toBeUndefined();

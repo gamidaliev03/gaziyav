@@ -10,6 +10,15 @@ export type ModalPhase =
 	| "ready"
 	| "error";
 
+export type ModalSetupStage = "runtime" | "workspace" | "deploy" | "verify";
+
+export interface ModalModelReadiness {
+	id: string;
+	title: string;
+	gpu?: string;
+	weights?: "cached" | "first-run";
+}
+
 export interface ModalView {
 	/** A saved token pair or an already prepared private deployment. */
 	configured: boolean;
@@ -27,6 +36,8 @@ export interface ModalView {
 	version?: string;
 	updateAvailable?: boolean;
 	models?: number;
+	modelReadiness?: ModalModelReadiness[];
+	setupStage?: ModalSetupStage;
 }
 
 /** A non-negative dollar amount, kept to cents; null is invalid input rather than a silent unlimited cap. */

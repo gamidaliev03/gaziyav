@@ -6,10 +6,11 @@ import path from "node:path";
 import { StudioError } from "@/studio/server/errors";
 import { studioHome } from "@/studio/server/settings";
 import type { ModalTokenPair } from "./connection";
+import type { ModalSetupStage } from "@/settings/modal-shared";
 
 interface DeployOptions {
 	dayCapUsd?: number;
-	onStatus?: (line: string) => void;
+	onStatus?: (stage: ModalSetupStage) => void;
 	existingKey?: string;
 }
 
@@ -40,7 +41,7 @@ export function pythonCandidates(): string[] {
 	].filter((x): x is string => !!x);
 }
 
-async function run(command: string, args: string[], o: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number; onLine?: (line: string) => void } = {}): Promise<string> {
+async function run(command: string, args: string[], o: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number } = {}): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const env = {
 			...process.env,
@@ -54,7 +55,6 @@ async function run(command: string, args: string[], o: { env?: NodeJS.ProcessEnv
 		const push = (chunk: unknown) => {
 			const text = String(chunk);
 			output = `${output}${text}`.slice(-24_000);
-			for (const line of text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) o.onLine?.(line);
 		};
 		child.stdout.on("data", push);
 		child.stderr.on("data", push);
@@ -147,6 +147,7 @@ function readDiscovery(raw: string): WorkspaceDiscovery {
 }
 
 async function deploy(pair: ModalTokenPair, options: DeployOptions): Promise<{ baseUrl: string; studioKey: string }> {
+	options.onStatus?.("runtime");
 	const backend = backendDir();
 	const python = await firstPython();
 	const packagePath = await ensureModalPackage(python, backend);
@@ -164,7 +165,7 @@ async function deploy(pair: ModalTokenPair, options: DeployOptions): Promise<{ b
 		STUDIO_JOBS_DICT: "gaziyav-modal-jobs",
 		STUDIO_STATS_DICT: "gaziyav-modal-stats",
 	};
-	options.onStatus?.("Preparing your private Modal deployment");
+	options.onStatus?.("workspace");
 	try {
 		const discover = async () => readDiscovery(await run(python, ["-m", "studio.provision", "discover"], { cwd: backend, env, timeoutMs: 120_000 }));
 		const current = await discover();
@@ -174,17 +175,16 @@ async function deploy(pair: ModalTokenPair, options: DeployOptions): Promise<{ b
 			await run(python, ["-m", "studio.provision", "create-secret"], { cwd: backend, env, timeoutMs: 120_000 });
 		}
 
+		options.onStatus?.("deploy");
 		await run(python, ["-m", "modal", "deploy", "app.py"], {
 			env,
 			cwd: backend,
 			timeoutMs: 45 * 60_000,
-			onLine: (line) => { if (/created|deploy|building|image|mounted/i.test(line)) options.onStatus?.("Deploying Gaziyav models on Modal"); },
 		});
 		// Modal may keep the previous revision visible briefly during rollout.
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const result = await discover();
 			if (result.state === "ready") {
-				options.onStatus?.("Modal is connected");
 				return { baseUrl: result.baseUrl, studioKey: result.studioKey };
 			}
 			if (attempt < 7) await new Promise(resolve => setTimeout(resolve, 1500));

@@ -19,6 +19,15 @@ def test_public_catalog_has_prices_and_params():
         assert "weights" not in model
 
 
+def test_catalog_distinguishes_cached_cold_and_unknown_weights():
+    missing = {"h3-image-quick": 0.0, "qwen3-tts": 4.5}
+    catalog = registry.public_catalog(lambda model, params: missing.get(model["id"]))
+    by_id = {model["id"]: model for model in catalog["models"]}
+    assert by_id["h3-image-quick"]["weight_cache"] == "cached"
+    assert by_id["qwen3-tts"]["weight_cache"] == "first-run"
+    assert "weight_cache" not in by_id["tbdub-student"]
+
+
 def test_image_size_is_on_the_32px_grid():
     width, height = registry.image_size("16:9", "2k")
     assert width % 32 == 0 and height % 32 == 0

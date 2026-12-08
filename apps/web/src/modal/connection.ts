@@ -4,6 +4,7 @@ import path from "node:path";
 import { serviceKey } from "@/studio/server/providers/services";
 import { studioHome } from "@/studio/server/settings";
 import { StudioError } from "@/studio/server/errors";
+import type { ModalSetupStage } from "@/settings/modal-shared";
 
 export interface ModalConnection {
 	baseUrl: string;
@@ -18,6 +19,21 @@ export interface ModalTokenPair {
 
 const file = () => path.join(studioHome(), "modal-connection.json");
 let connectionGeneration = 0;
+let setupStage: ModalSetupStage | undefined;
+
+export function modalSetupStage(): ModalSetupStage | undefined {
+	return setupStage;
+}
+
+async function withModalSetup<T>(work: (setStage: (stage: ModalSetupStage) => void) => Promise<T>): Promise<T> {
+	if (setupStage) throw new StudioError("A Modal deployment is already in progress. Try again when it finishes.");
+	setupStage = "runtime";
+	try {
+		return await work(stage => { setupStage = stage; });
+	} finally {
+		setupStage = undefined;
+	}
+}
 
 type PairingStore = { pending?: string; pairs: Record<string, ModalTokenPair> };
 
@@ -44,17 +60,21 @@ export async function promoteModalPairing(pending: string, dayCapUsd: number) {
 	const pair = Object.hasOwn(store.pairs, pending) ? store.pairs[pending] : null;
 	if (!pending || !pair || pending !== store.pending) throw new StudioError("Modal credentials changed. Retry.");
 	const generation = connectionGeneration;
-	const { deployModalStudio } = await import("./manager");
-	const made = await deployModalStudio(pair, { dayCapUsd });
-	const { probeModalConnection } = await import("./provider");
-	if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(made.baseUrl) || !made.studioKey ||
-		await probeModalConnection({ ...made, source: "managed" })) throw new StudioError("Modal connected, but its health check failed.");
-	if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
-	saveModalConnection(made, pending);
-	connectionGeneration++;
-	// A crash before cleanup leaves the selected pair readable on the next launch.
-	const port = (process as unknown as { parentPort?: { postMessage: (message: unknown) => void } }).parentPort;
-	try { port?.postMessage({ type: "modal-pair-promoted", pending }); } catch {}
+	return withModalSetup(async onStatus => {
+		const { deployModalStudio } = await import("./manager");
+		const made = await deployModalStudio(pair, { dayCapUsd, onStatus });
+		onStatus("verify");
+		if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(made.baseUrl) || !made.studioKey) throw new StudioError("Modal connected, but its health check failed.");
+		const { verifyModalConnection } = await import("./provider");
+		const checked = await verifyModalConnection({ ...made, source: "managed" });
+		if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
+		saveModalConnection(made, pending);
+		connectionGeneration++;
+		// A crash before cleanup leaves the selected pair readable on the next launch.
+		const port = (process as unknown as { parentPort?: { postMessage: (message: unknown) => void } }).parentPort;
+		try { port?.postMessage({ type: "modal-pair-promoted", pending }); } catch {}
+		return checked;
+	});
 }
 
 export function modalTokenPair(value?: string): ModalTokenPair | null {
@@ -139,11 +159,16 @@ export async function ensureModalConnection(options: { forceDeploy?: boolean; da
 	if (!pair) throw new StudioError("Connect Modal first: Settings → Services.");
 	if (options.deployIfMissing === false && !options.forceDeploy) throw new StudioError("Modal has not been deployed. Connect it in Settings → Services.");
 	const generation = connectionGeneration;
-	const { deployModalStudio } = await import("./manager");
-	const made = await deployModalStudio(pair, { dayCapUsd: options.dayCapUsd ?? Number(process.env.MODAL_DAILY_CAP_USD ?? 0.8), existingKey: current?.studioKey });
-	const latest = modalTokenPair();
-	if (generation !== connectionGeneration || latest?.id !== pair.id || latest?.secret !== pair.secret) {
-		throw new StudioError("The Modal credentials changed during deployment. Connect again.");
-	}
-	return saveModalConnection(made);
+	return withModalSetup(async onStatus => {
+		const { deployModalStudio } = await import("./manager");
+		const made = await deployModalStudio(pair, { dayCapUsd: options.dayCapUsd ?? Number(process.env.MODAL_DAILY_CAP_USD ?? 0.8), existingKey: current?.studioKey, onStatus });
+		onStatus("verify");
+		const { verifyModalConnection } = await import("./provider");
+		await verifyModalConnection({ ...made, source: "managed" });
+		const latest = modalTokenPair();
+		if (generation !== connectionGeneration || latest?.id !== pair.id || latest?.secret !== pair.secret) {
+			throw new StudioError("The Modal credentials changed during deployment. Connect again.");
+		}
+		return saveModalConnection(made);
+	});
 }

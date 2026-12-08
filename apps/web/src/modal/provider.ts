@@ -1,3 +1,4 @@
+import type { ModalModelReadiness } from "@/settings/modal-shared";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { openAsBlob } from "node:fs";
@@ -897,14 +898,24 @@ export async function modalStats() {
 	}
 }
 
-async function verifyModalConnection(c: ModalConnection) {
+export async function verifyModalConnection(c: ModalConnection) {
 	const [health, catalog] = await Promise.all([
 		request<{ ok?: boolean; mode?: string; version?: string }>(c, "/api/health", {}, 45),
-		request<{ models?: unknown[] }>(c, "/api/catalog", {}, 45),
+		request<{ models?: Array<{ id?: string; title?: string; gpu_label?: string; weight_cache?: string }> }>(c, "/api/catalog", {}, 45),
 	]);
 	if (health.ok !== true) throw new StudioError("The Modal backend did not pass its health check.");
-	if (!catalog.models?.length) throw new StudioError("The Modal backend returned no usable models.");
-	return { ok: true as const, version: health.version ?? "", models: catalog.models.length, baseUrl: c.baseUrl };
+	const modelReadiness = (Array.isArray(catalog.models) ? catalog.models : []).flatMap<ModalModelReadiness>(model => {
+		if (!model?.id || typeof model.id !== "string") return [];
+		const weights = model.weight_cache === "cached" || model.weight_cache === "first-run" ? model.weight_cache : undefined;
+		return [{
+			id: model.id,
+			title: typeof model.title === "string" && model.title ? model.title : model.id,
+			gpu: typeof model.gpu_label === "string" ? model.gpu_label : undefined,
+			weights,
+		}];
+	});
+	if (!modelReadiness.length) throw new StudioError("The Modal backend returned no usable models.");
+	return { ok: true as const, version: health.version ?? "", models: modelReadiness.length, modelReadiness, baseUrl: c.baseUrl };
 }
 
 export async function checkModalConnection(options: Parameters<typeof ensureModalConnection>[0] = { deployIfMissing: false }) {

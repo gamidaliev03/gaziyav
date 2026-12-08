@@ -217,7 +217,10 @@ test("connect/check verifies health and catalog and returns today's spend and ca
 		if (url.endsWith("/api/health"))
 			return Response.json({ ok: true, version: "test-v1" });
 		if (url.endsWith("/api/catalog"))
-			return Response.json({ models: [{ id: "a" }, { id: "b" }] });
+			return Response.json({ models: [
+				{ id: "a", title: "Model A", gpu_label: "L4", weight_cache: "cached", internal: "private-detail" },
+				{ id: "b", weight_cache: "first-run" },
+			] });
 		if (url.endsWith("/api/spend-summary")) return new Response(null, { status: 404 });
 		if (url.endsWith("/api/stats"))
 			return Response.json({ today_usd: 1.23, daily_cap_usd: 2.35 });
@@ -236,6 +239,11 @@ test("connect/check verifies health and catalog and returns today's spend and ca
 		expect(view.limit).toBe(2.35);
 		expect(view.version).toBe("test-v1");
 		expect(view.models).toBe(2);
+		expect(view.modelReadiness).toEqual([
+			{ id: "a", title: "Model A", gpu: "L4", weights: "cached" },
+			{ id: "b", title: "b", weights: "first-run" },
+		]);
+		expect(JSON.stringify(view)).not.toContain("private-detail");
 		expect(view).not.toHaveProperty("baseUrl");
 		expect(JSON.stringify(view)).not.toContain("fake-test-key");
 		expect(asked.some((url) => url.endsWith("/api/health"))).toBe(true);

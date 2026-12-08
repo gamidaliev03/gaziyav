@@ -47,7 +47,7 @@ import {
 } from "@/studio/server/providers/defaults";
 import { projectScope, setProjectScope } from "@/studio/server/project-scope";
 import { studioHome } from "@/studio/server/settings";
-import { pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, modalConnection, modalTokenPair } from "@/modal/connection";
+import { pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, modalConnection, modalSetupStage, modalTokenPair } from "@/modal/connection";
 import { checkModalConnection, modalStats, setModalDailyLimit, syncModalVoicePresetSamples } from "@/modal/provider";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
@@ -142,7 +142,7 @@ function saveModalDailyLimit(raw: unknown): number {
 function modalView(
 	ready = false,
 	stats: Record<string, unknown> | null = null,
-	checked?: { version?: string; models?: number },
+	checked?: Pick<ModalView, "version" | "models" | "modelReadiness">,
 ): ModalView {
 	const pair = modalTokenPair();
 	const connection = modalConnection();
@@ -155,6 +155,7 @@ function modalView(
 	return {
 		configured: hasModalConnection(),
 		pendingPairing: pendingModalPairing(),
+		setupStage: modalSetupStage(),
 		deployed: !!connection,
 		credentials: !!pair,
 		tokenIdHint: pair ? hint(pair.id) : null,
@@ -164,6 +165,7 @@ function modalView(
 		...(checked?.version ? { version: checked.version } : {}),
 		...(updateAvailable ? { updateAvailable: true } : {}),
 		...(typeof checked?.models === "number" ? { models: checked.models } : {}),
+		...(checked?.modelReadiness ? { modelReadiness: checked.modelReadiness } : {}),
 	};
 }
 
@@ -301,8 +303,11 @@ export async function POST(req: Request, ctx: Ctx) {
 		if (head === "modal") {
 			const action = String(body.action ?? "check");
 			if (action === "pair") {
-				await promoteModalPairing(String(body.pending ?? ""), modalDailyLimit());
-				return json(modalView(true, await modalStats().catch(() => null)));
+				const dailyLimit = body.dailyLimit === undefined ? modalDailyLimit() : parseModalDailyLimit(body.dailyLimit);
+				if (dailyLimit === null) throw new StudioError("Enter a daily limit of 0 or more.");
+				const checked = await promoteModalPairing(String(body.pending ?? ""), dailyLimit);
+				const stats = await modalStats().catch(() => null);
+				return json(modalView(true, stats, checked));
 			}
 			if (action === "verify-credentials") {
 				const id = serviceCredential(body.tokenId);

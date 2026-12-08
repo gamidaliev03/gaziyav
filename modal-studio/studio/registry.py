@@ -414,6 +414,8 @@ def public_catalog(missing_weights_gb=None) -> Dict[str, Any]:
         entry["verification"] = model.get("verification", "unverified")
         entry["verified"] = entry["verification"] == "real-gpu"
         entry["weights_gb"] = round(weights_gb(model, params), 1)
+        if missing is not None:
+            entry["weight_cache"] = "first-run" if missing > 0 else "cached"
         items.append(entry)
     # A model that is enabled and running must not be announced as unsupported:
     # stale notes here are worse than no note (they contradict the catalog row).
