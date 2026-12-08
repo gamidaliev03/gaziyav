@@ -29,9 +29,13 @@ export async function POST(req: Request) {
 	}
 	sweepOldWork();
 	const encoder = new TextEncoder();
+	const client = new AbortController();
+	const signal = AbortSignal.any([req.signal, client.signal]);
 	const stream = new ReadableStream<Uint8Array>({
 		async start(controller) {
-			const send = (data: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(data)}\n`));
+			const send = (data: unknown) => {
+				if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(data)}\n`));
+			};
 			let last = -1;
 			try {
 				const result = await transcode({
@@ -41,7 +45,7 @@ export async function POST(req: Request) {
 					name,
 					folder,
 					seconds,
-					signal: req.signal,
+					signal,
 					onStage: (stage) => send({ stage }),
 					onProgress: (progress) => {
 						if (progress - last < 0.01) return;
@@ -55,8 +59,11 @@ export async function POST(req: Request) {
 				const kept = (error as { kept?: { id: string; path: string; bytes: number } }).kept;
 				send({ error: error instanceof Error ? error.message : "The file couldn't be made.", ...(kept ? { kept } : {}) });
 			} finally {
-				controller.close();
+				if (!client.signal.aborted) controller.close();
 			}
+		},
+		cancel() {
+			client.abort();
 		},
 	});
 	return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });

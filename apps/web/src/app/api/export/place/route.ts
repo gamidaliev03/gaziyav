@@ -11,7 +11,7 @@ export async function POST(req: Request) {
 	if (blocked) return blocked;
 	const url = new URL(req.url);
 	try {
-		return Response.json({ path: placeReady(url.searchParams.get("id") ?? "", url.searchParams.get("folder") ?? "", url.searchParams.get("name") ?? undefined) });
+		return Response.json({ path: await placeReady(url.searchParams.get("id") ?? "", url.searchParams.get("folder") ?? "", url.searchParams.get("name") ?? undefined, req.signal) });
 	} catch (error) {
 		return Response.json({ error: error instanceof Error ? error.message : "Couldn't save the file." });
 	}

@@ -382,7 +382,7 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 	}
 	if (folder) {
 		jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
-		const saved = await saveToFolder({ data: buffer, folder, name: filename });
+		const saved = await saveToFolder({ data: buffer, folder, name: filename, signal: extra.signal });
 		exportSaved(projectId, saved, buffer.byteLength, manifest, EXPORT_JOB, extra.journal);
 		return;
 	}
@@ -446,7 +446,7 @@ async function transcodeAndSave(input: {
 	const folder = input.folder;
 	const result = await throughFullDisk<{ path: string; id?: string; bytes: number }>(
 		async () => {
-			if (kept && folder) return { path: await placeOnServer({ id: kept.id, folder, name: filename }), bytes: kept.bytes };
+			if (kept && folder) return { path: await placeOnServer({ id: kept.id, folder, name: filename, signal: input.signal }), bytes: kept.bytes };
 			try {
 				const force = "target" in input.job ? forcedFallbacks() : [];
 				const made = await transcodeOnServer({

@@ -77,18 +77,18 @@ export interface KeptFile {
 export const keptFileOf = (error: unknown): KeptFile | null => (error as { kept?: KeptFile } | null)?.kept ?? null;
 
 /** Puts a file the server holds into `folder` (a free name); returns its path. */
-export async function placeOnServer({ id, folder, name }: { id: string; folder: string; name: string }): Promise<string> {
+export async function placeOnServer({ id, folder, name, signal }: { id: string; folder: string; name: string; signal?: AbortSignal }): Promise<string> {
 	const query = new URLSearchParams({ id, folder, name });
-	const response = await fetch(`/api/export/place?${query}`, { method: "POST", headers: HEADERS });
+	const response = await fetch(`/api/export/place?${query}`, { method: "POST", headers: HEADERS, signal });
 	const result = (await response.json().catch(() => ({}))) as { path?: string; error?: string };
 	if (!result.path) throw new Error(result.error ?? "Couldn't save the file.");
 	return result.path;
 }
 
 /** Saves a file the page made into the «Export to» folder; returns its path. */
-export async function saveToFolder({ data, folder, name }: { data: ArrayBuffer | Blob; folder: string; name: string }): Promise<string> {
+export async function saveToFolder({ data, folder, name, signal }: { data: ArrayBuffer | Blob; folder: string; name: string; signal?: AbortSignal }): Promise<string> {
 	const query = new URLSearchParams({ folder, name });
-	const response = await fetch(`/api/export/save?${query}`, { method: "POST", headers: HEADERS, body: data });
+	const response = await fetch(`/api/export/save?${query}`, { method: "POST", headers: HEADERS, body: data, signal });
 	const result = (await response.json().catch(() => ({}))) as { path?: string; error?: string };
 	if (!result.path) throw new Error(result.error ?? "Couldn't save the file.");
 	return result.path;

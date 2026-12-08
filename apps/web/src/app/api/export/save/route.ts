@@ -10,7 +10,7 @@ export async function POST(req: Request) {
 	if (blocked) return blocked;
 	const url = new URL(req.url);
 	try {
-		const file = await saveToFolder({ body: req.body, folder: url.searchParams.get("folder") ?? "", name: url.searchParams.get("name") ?? "Export" });
+		const file = await saveToFolder({ body: req.body, folder: url.searchParams.get("folder") ?? "", name: url.searchParams.get("name") ?? "Export", signal: req.signal });
 		return Response.json({ path: file });
 	} catch (error) {
 		return Response.json({ error: error instanceof Error ? error.message : "Couldn't save the file." });

@@ -1,10 +1,9 @@
-// A finished file reaches its name in one step (render, 11.11): nobody — Finder, an upload, a crash, a full disk — ever
-// sees half of it under that name. The same volume: a rename. Another volume: a copy beside the target under a hidden
-// part name that carries the owner's pid («.<name>.<pid>-<rand>.gaziyav-part», the same names GaziyavShell's
-// modules/export-save.js writes and sweeps at the next start), on the disk, then the rename.
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { findTool } from "@/studio/server/tools";
 
 export const PART_EXT = ".gaziyav-part";
 
@@ -14,37 +13,69 @@ export function partPath(target: string, pid = process.pid): string {
 	return path.join(path.dirname(target), `.${base}.${pid}-${randomBytes(3).toString("hex")}${PART_EXT}`);
 }
 
-function syncPath(file: string, flags: "r" | "r+") {
+function syncFolder(folder: string) {
 	let fd: number | null = null;
 	try {
-		fd = fs.openSync(file, flags);
+		fd = fs.openSync(folder, "r");
 		fs.fsyncSync(fd);
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (flags === "r+" && (code === "ENOSPC" || code === "EIO")) throw error;
-	} finally {
+	} catch {} finally {
 		if (fd !== null) fs.closeSync(fd);
 	}
 }
 
-/** Puts `file` at `target` (a path nothing is at) in one step; the source is gone after, or whole after a failure. */
-export function placeFile(file: string, target: string): void {
+/** Claim the whole file atomically, even on Mac volumes without hard links. */
+function claim(source: string, target: string) {
 	try {
-		fs.renameSync(file, target);
-		syncPath(path.dirname(target), "r");
-		return;
+		fs.linkSync(source, target);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+		const code = (error as NodeJS.ErrnoException).code ?? "";
+		if (process.platform !== "darwin" || !["ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes(code)) throw error;
+		const move = spawnSync(findTool("move-exclusive"), [source, target], { encoding: "utf8" });
+		if (move.error) throw move.error;
+		if (move.status === 0) return;
+		if (move.status === 17 || move.status === 18) {
+			throw Object.assign(new Error("Exclusive move could not claim the destination."), { code: move.status === 17 ? "EEXIST" : "EXDEV" });
+		}
+		throw new Error(move.stderr.trim() || "Could not move the export.");
 	}
-	const part = partPath(target);
+}
+
+/** Place under the first available name. Across volumes, copy once before claiming a complete file. */
+export async function placeFile(file: string, target: string, signal?: AbortSignal): Promise<string> {
+	const { dir, name, ext } = path.parse(target);
+	let part: string | undefined;
 	try {
-		fs.copyFileSync(file, part);
-		syncPath(part, "r+");
-		fs.renameSync(part, target);
-		syncPath(path.dirname(target), "r");
-	} catch (error) {
-		fs.rmSync(part, { force: true });
-		throw error;
+		let n = 1;
+		for (;;) {
+			signal?.throwIfAborted();
+			const next = n === 1 ? target : path.join(dir, `${name} (${n})${ext}`);
+			try {
+				claim(part ?? file, next);
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EEXIST") {
+					n++;
+					continue;
+				}
+				if (code !== "EXDEV" || part) throw error;
+				const tmp = partPath(target);
+				const handle = await fs.promises.open(tmp, "wx");
+				part = tmp;
+				await handle.close();
+				await pipeline(fs.createReadStream(file), fs.createWriteStream(part), { signal });
+				const copied = await fs.promises.open(part, "r+");
+				try {
+					await copied.sync();
+				} finally {
+					await copied.close();
+				}
+				continue;
+			}
+			syncFolder(dir);
+			fs.rmSync(file, { force: true });
+			return next;
+		}
+	} finally {
+		if (part) fs.rmSync(part, { force: true });
 	}
-	fs.rmSync(file, { force: true });
 }

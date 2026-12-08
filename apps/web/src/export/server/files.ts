@@ -111,6 +111,7 @@ function endSoundOf(file: string, seconds: number) {
 
 const WORK = path.join(os.tmpdir(), "Gaziyav-export-work");
 const ready = new Map<string, string>();
+const placing = new Set<string>();
 
 /** What macOS and Windows take as a file name: no folders, no ":" "/" "\", never empty. */
 export function safeName(name: string): string {
@@ -119,16 +120,6 @@ export function safeName(name: string): string {
 		.join("")
 		.trim();
 	return (base || "Export").slice(0, 200);
-}
-
-/** A name not taken in the folder: «Video.mp4», then «Video (2).mp4» … — an export never overwrites a file. */
-export function freePath(folder: string, name: string): string {
-	const ext = path.extname(name);
-	const stem = name.slice(0, name.length - ext.length);
-	for (let n = 1; ; n++) {
-		const candidate = path.join(folder, n === 1 ? name : `${stem} (${n})${ext}`);
-		if (!fs.existsSync(candidate)) return candidate;
-	}
 }
 
 /** The «Export to» folder the user picked: absolute, there, a folder. */
@@ -144,9 +135,9 @@ export function checkFolder(folder: string): string {
 	return folder;
 }
 
-async function writeBody(body: ReadableStream<Uint8Array> | null, file: string): Promise<number> {
+async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, signal?: AbortSignal): Promise<number> {
 	if (!body) throw new Error("Nothing was sent to save.");
-	await pipeline(Readable.fromWeb(body as unknown as import("node:stream/web").ReadableStream<Uint8Array>), fs.createWriteStream(file));
+	await pipeline(Readable.fromWeb(body as unknown as import("node:stream/web").ReadableStream<Uint8Array>), fs.createWriteStream(file), { signal });
 	// on the disk before it gets its name (a power cut after the rename must not leave a file of nothing)
 	const fd = fs.openSync(file, "r+");
 	try {
@@ -158,26 +149,17 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string):
 }
 
 /** Saves the request body as `name` in `folder` (a free name), returns the path. */
-export async function saveToFolder({ body, folder, name }: { body: ReadableStream<Uint8Array> | null; folder: string; name: string }) {
+export async function saveToFolder({ body, folder, name, signal }: { body: ReadableStream<Uint8Array> | null; folder: string; name: string; signal?: AbortSignal }) {
 	const dir = checkFolder(folder);
-	const part = partPath(path.join(dir, safeName(name)));
+	const target = path.join(dir, safeName(name));
+	const part = partPath(target);
 	try {
-		await writeBody(body, part);
-		return moveInto(part, dir, safeName(name));
+		await writeBody(body, part, signal);
+		return await placeFile(part, target, signal);
 	} catch (error) {
 		fs.rmSync(part, { force: true });
 		throw error;
 	}
-}
-
-/**
- * Puts a finished file into the folder under a free name in one step: nobody (Finder, an upload, a test) ever sees a
- * half-written file there. Another disk: copied beside its place under a hidden part name first, then renamed (place.ts).
- */
-function moveInto(file: string, folder: string, name: string): string {
-	const target = freePath(folder, name);
-	placeFile(file, target);
-	return target;
 }
 
 /** The length of a file's picture in seconds (its video stream, not the container), or null when it can't be read. */
@@ -248,17 +230,20 @@ export async function transcode({
 	const fallbacks: { step: ExportFallback; reason: string }[] = [];
 	let compact: CompactResult | undefined;
 	const fellBack = (step: ExportFallback, error: unknown) => fallbacks.push({ step, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
+	signal?.throwIfAborted();
+	if (folder) checkFolder(folder);
 	// (the folder carries this server's pid: what a kill leaves is cleared at the next start, not a day later)
 	const id = `${process.pid}-${randomUUID()}`;
-	const dir = path.join(WORK, id);
-	fs.mkdirSync(dir, { recursive: true });
+	const workspace = path.join(WORK, id);
+	const dir = path.join(workspace, "work");
 	// A master the app already has on disk is read where it is: no second copy of gigabytes, no time spent copying.
 	const input = inputFile ?? path.join(dir, "audio" in job ? "mix.wav" : "master.mp4");
 	const file = safeName(name);
-	if (folder) checkFolder(folder);
-	const output = path.join(dir, file);
+	const output = path.join(workspace, "result", file);
 	try {
-		if (!inputFile) await writeBody(body, input);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.mkdirSync(path.dirname(output));
+		if (!inputFile) await writeBody(body, input, signal);
 		let args: string[];
 		let base = 0;
 		// «Compact» (wish 118): its own two-pass encode, check and second try (export/compact/server.ts)
@@ -338,13 +323,14 @@ export async function transcode({
 			}
 		}
 		if (args.length) await runFfmpeg(args, seconds, (p) => onProgress(base + p * (1 - base)), signal);
+		signal?.throwIfAborted();
 		if (!fs.existsSync(output) || fs.statSync(output).size === 0) throw new Error("ffmpeg wrote an empty file.");
 		if (!("audio" in job) && (job.target.container === "mp4" || job.target.container === "mov")) endSoundOf(output, seconds);
-	} catch (error) {
 		fs.rmSync(dir, { recursive: true, force: true });
+	} catch (error) {
+		fs.rmSync(workspace, { recursive: true, force: true });
 		throw error;
 	}
-	if (!inputFile) fs.rmSync(input, { force: true });
 	const bytes = fs.statSync(output).size;
 	ready.set(id, output);
 	const fell = { ...(fallbacks.length ? { fallbacks } : {}), ...(compact ? { compact } : {}) };
@@ -352,8 +338,13 @@ export async function transcode({
 	// Made; only its place is left. A folder whose disk is full or gone keeps the file here (`id`): the page waits for
 	// room, or the user picks another place, and it is placed without being encoded again.
 	try {
-		return { path: placeReady(id, folder, file), bytes, ...fell };
+		return { path: await placeReady(id, folder, file, signal), bytes, ...fell };
 	} catch (error) {
+		if (signal?.aborted) {
+			ready.delete(id);
+			fs.rmSync(workspace, { recursive: true, force: true });
+			throw error;
+		}
 		throw Object.assign(error instanceof Error ? error : new Error(String(error)), { kept: { id, path: output, bytes } });
 	}
 }
@@ -365,13 +356,19 @@ function hardwareEncodes(target: ExportTarget): boolean {
 }
 
 /** A file made earlier and kept (`id`) goes into `folder` under a free name, in one step; returns where. */
-export function placeReady(id: string, folder: string, name?: string): string {
+export async function placeReady(id: string, folder: string, name?: string, signal?: AbortSignal): Promise<string> {
 	const file = readyFile(id);
 	if (!file) throw new Error("This export is gone: export it again.");
-	const saved = moveInto(file, checkFolder(folder), safeName(name || path.basename(file)));
-	ready.delete(id);
-	fs.rmSync(path.dirname(file), { recursive: true, force: true });
-	return saved;
+	if (placing.has(id)) throw new Error("This export is already being saved.");
+	placing.add(id);
+	try {
+		const saved = await placeFile(file, path.join(checkFolder(folder), safeName(name || path.basename(file))), signal);
+		ready.delete(id);
+		fs.rmSync(path.join(WORK, id), { recursive: true, force: true });
+		return saved;
+	} finally {
+		placing.delete(id);
+	}
 }
 
 /** A finished file waiting for the Save dialog. */
