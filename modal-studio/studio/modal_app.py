@@ -18,7 +18,7 @@ import time
 import threading
 import traceback
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import modal
 
@@ -35,7 +35,7 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.103")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.105")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
@@ -282,10 +282,14 @@ def _succeed(
     *,
     inference_finished: bool = False,
     result_metadata: Optional[Dict[str, Any]] = None,
+    after_commit: Optional[Callable[[float], None]] = None,
 ) -> None:
+    publish_started = time.perf_counter()
     if outputs:
         write_marker(store.get(job_id) or {}, time.time())
     data_vol.commit()
+    if after_commit is not None:
+        after_commit(time.perf_counter() - publish_started)
     if inference_finished:
         # Modal still enforces the hard execution timeout. A completed WAV
         # should be returned even if staging it used the last of the soft budget.
@@ -863,6 +867,25 @@ def _worker_class(gpu: str, base: Any, image: Any, timeout: int, prefix: str) ->
 
 
 
+def _tbdub_timing(records: list, phase: str, started: float) -> None:
+    records.append({"phase": phase, "seconds": round(max(0.0, time.perf_counter() - started), 3)})
+
+
+def _flush_tbdub_timings(store: Any, job_id: str, records: list, **metadata: Any) -> None:
+    if not records and not metadata:
+        return
+    try:
+        current = store.get(job_id) or {}
+        meta = dict(current.get("meta") or {})
+        meta.update(metadata)
+        meta["tbdub_benchmarks"] = [*(meta.get("tbdub_benchmarks") or []), *records][-24:]
+        _update(store, job_id, meta=meta)
+    except Exception:  # Timing diagnostics cannot fail a run or its receipt.
+        pass
+    finally:
+        records.clear()
+
+
 def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
     store = _store()
     job = store.get(job_id)
@@ -872,10 +895,12 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
     started = time.time()
     container_started_at = started_at
     gpu = _job_gpu(store, job_id, model)
+    timings: list = []
     _register_current_call(store, job_id, tbdub_gpu=bool(job.get("task") == "tbdub" or job.get("prepare_weights")))
     _update(store, job_id, status="running", started_at=started, gpu_started_at=started_at if started_at is not None else started, stage="Загружаю TBDub", progress=0.03)
     try:
         _check_limits(store, job_id, started, gpu)
+        mount_started = time.perf_counter()
         try:
             data_vol.reload()
         except Exception:  # noqa: BLE001
@@ -900,6 +925,7 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
         preprocess_cache = str(job.get("tbdub_preprocess_cache") or "")
         if not driving_audio or not preprocess_cache:
             raise RuntimeError("TBDub CPU preprocessing не завершён")
+        _tbdub_timing(timings, "gpu_input_mount", mount_started)
         last_progress = [-1.0]
         post_stop = threading.Event()
         post_thread: list = [None]
@@ -936,14 +962,6 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
                 stage=f"TBDub: {label or f'{round(fraction * 100)}%'}",
                 progress=round(0.3 + fraction * 0.65, 3),
             )
-        def benchmark(record: Dict[str, Any]) -> None:
-            current = store.get(job_id) or {}
-            meta = dict(current.get("meta") or {})
-            records = list(meta.get("tbdub_benchmarks") or [])
-            records.append(record)
-            meta["tbdub_benchmarks"] = records[-20:]
-            _update(store, job_id, meta=meta)
-
         tbdub_run(
             video=str(resolve_rel(video["rel"])),
             audio=driving_audio,
@@ -954,12 +972,13 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
             on_stage=lambda stage: _stage(store, job_id, started, gpu, stage, 0.3),
             on_progress=tbdub_progress,
             should_cancel=lambda: _check_limits(store, job_id, started, gpu),
-            benchmark_hook=benchmark,
+            benchmark_hook=timings.append,
         )
         post_stop.set()
         check_job_state(store.get(job_id, worker_limits=True) or {})
         # A lipsync that writes a truncated or mute file would be paid for and
         # silently unusable: verify the produced media before calling it done.
+        validation_started = time.perf_counter()
         output_info = probe_file(out_path)
         if output_info.get("kind") != "video" or int(output_info.get("width") or 0) <= 0:
             raise RuntimeError("TBDub вернул файл без видеодорожки")
@@ -974,24 +993,31 @@ def _run_tbdub(job_id: str, started_at: Optional[float] = None) -> None:
         peak = audio_peak_db(out_path)
         if peak is not None and peak <= SILENCE_DB:
             raise RuntimeError("TBDub вернул видео без звука: звуковая дорожка пустая")
-        source_info = probe_file(resolve_rel(video["rel"]))
-        source_seconds = float(source_info.get("duration") or 0)
+        source_seconds = float(video.get("duration") or 0)
+        if not source_seconds:  # Jobs submitted before the API retained the server's own probe.
+            source_seconds = float(probe_file(resolve_rel(video["rel"])).get("duration") or 0)
         if source_seconds > 0.5 and abs(output_seconds - source_seconds) > max(0.5, source_seconds * 0.1):
             raise RuntimeError(f"TBDub вернул видео {output_seconds:.2f} с вместо {source_seconds:.2f} с")
-        meta = dict((store.get(job_id) or {}).get("meta") or {})
-        meta["tbdub_output"] = {
+        _tbdub_timing(timings, "gpu_output_validation", validation_started)
+        output_meta = {
             key: output_info.get(key)
             for key in ("duration", "width", "height", "channels", "bytes")
             if output_info.get(key) is not None
         }
-        _update(store, job_id, meta=meta)
-        descriptor = asset_descriptor(f"out/{job_id}/lipsync.mp4", out_path)
-        _succeed(store, job_id, started, gpu, [descriptor], container_started_at=container_started_at, inference_finished=True)
+        descriptor = asset_descriptor(f"out/{job_id}/lipsync.mp4", out_path, info=output_info)
+
+        def published(seconds: float) -> None:
+            timings.append({"phase": "gpu_output_publish", "seconds": round(seconds, 3)})
+            _flush_tbdub_timings(store, job_id, timings, tbdub_output=output_meta)
+
+        _succeed(store, job_id, started, gpu, [descriptor], container_started_at=container_started_at,
+                 inference_finished=True, after_commit=published)
     except Exception as exc:  # noqa: BLE001
         try:
             post_stop.set()
         except Exception:  # noqa: BLE001
             pass
+        _flush_tbdub_timings(store, job_id, timings)
         _fail(store, job_id, started, gpu, exc, container_started_at=container_started_at)
 
 
@@ -1049,6 +1075,7 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
         return check_job_limits({**current, "timeout_seconds": cpu_timeout}, started=started, gpu_rate=0.0)
 
     spawning_gpu = False
+    timings: list = []
     try:
         check_cpu()
         legacy_fields = {}
@@ -1061,7 +1088,9 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
             job = {**job, **legacy_fields}
         store.update(job_id, status="running", tbdub_cpu_started_at=started, tbdub_cpu_budget_seconds=cpu_timeout,
                      stage="TBDub CPU: подготавливаю входы", progress=0.02, **legacy_fields)
+        mount_started = time.perf_counter()
         data_vol.reload()
+        _tbdub_timing(timings, "cpu_input_mount", mount_started)
         inputs = job.get("inputs") or {}
         video = (inputs.get("video") or [None])[0]
         audio = (inputs.get("audio") or [None])[0]
@@ -1071,8 +1100,12 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
         audio_path = resolve_rel(audio["rel"])
         out_dir = config.OUT_DIR / job_id
         out_dir.mkdir(parents=True, exist_ok=True)
+        fit_started = time.perf_counter()
         driving_audio = fit_audio_to_video(video_path, audio_path, out_dir)
+        _tbdub_timing(timings, "cpu_audio_fit", fit_started)
+        digest_started = time.perf_counter()
         cache_path = config.DATA_DIR / "tbdub-cache" / f"{tbdub_video_digest(str(video_path))}.pkl"
+        _tbdub_timing(timings, "cpu_video_digest", digest_started)
         # MediaPipe reports no progress of its own and the preprocessing
         # takes minutes on a real clip: publish the honest elapsed time so
         # the client shows a stage instead of a frozen bar.
@@ -1096,10 +1129,13 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
                 timeout_seconds=float(cpu_timeout),
                 should_cancel=check_cpu,
                 on_stage=on_cpu_stage,
+                benchmark_hook=timings.append,
             )
             check_cpu()
             mode = "student" if job["model_id"] == "tbdub-student" else "teacher"
+            checkpoints_started = time.perf_counter()
             tbdub_prepare_weights(on_cpu_stage, mode=mode)
+            _tbdub_timing(timings, "cpu_checkpoint_check", checkpoints_started)
             check_cpu()
         finally:
             stop_heartbeat.set()
@@ -1112,7 +1148,10 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
             tbdub_preprocess_cache=str(cache_path),
             tbdub_preprocess_cache_hit=bool(prepared.get("cache_hit")),
         )
+        publish_started = time.perf_counter()
         data_vol.commit()
+        _tbdub_timing(timings, "cpu_cache_publish", publish_started)
+        _flush_tbdub_timings(store, job_id, timings)
         check_cpu()
         gpu = _job_gpu(store, job_id, registry.get_model(job["model_id"]) or {})
         worker = TBDUB_WORKERS.get(gpu)
@@ -1136,6 +1175,7 @@ def tbdub_cpu_pipeline(job_id: str) -> None:
         function_call_id = _spawn_worker(worker, job_id, worker_timeout)
         store.update(job_id, tbdub_gpu_call_id=function_call_id)
     except Exception as exc:  # noqa: BLE001
+        _flush_tbdub_timings(store, job_id, timings)
         current = store.get(job_id) or {}
         canceled = isinstance(exc, JobCanceled) or current.get("cancel_requested") or current.get("status") == "canceled"
         if spawning_gpu:

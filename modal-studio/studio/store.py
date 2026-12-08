@@ -778,8 +778,9 @@ def probe_file(path: Path) -> Dict[str, Any]:
     return info
 
 
-def asset_descriptor(rel: str, path: Path) -> Dict[str, Any]:
-    info = probe_file(path)
+def asset_descriptor(rel: str, path: Path, *, info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if info is None:
+        info = probe_file(path)
     return {
         "rel": rel,
         "name": path.name,

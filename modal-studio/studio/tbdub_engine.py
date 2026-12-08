@@ -8,13 +8,14 @@ hooks report model-load and inference timings independently.
 
 from __future__ import annotations
 
+import ast
 import fcntl
 import hashlib
 import importlib.util
+import json
 import os
 import pickle
 import signal
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,9 +146,9 @@ def _download(url: str, dest: Path) -> Path:
 
 
 def _fetch(checkpoint: Checkpoint) -> None:
-    from huggingface_hub import hf_hub_download
-
     def download(staged: Path) -> Path:
+        from huggingface_hub import hf_hub_download
+
         return Path(hf_hub_download(repo_id=checkpoint.repo, filename=staged.name,
                                     revision=_REVISIONS[checkpoint.repo], local_dir=str(staged.parent)))
 
@@ -193,7 +194,7 @@ def _base_command() -> list[str]:
 
 
 def build_preprocess_command(*, video: str, output_dir: Path, cache_path: Path) -> list[str]:
-    return _base_command() + [
+    return [sys.executable, "-m", "studio.tbdub_engine", *_base_command()[2:]] + [
         "--video",
         str(video),
         "--output-dir",
@@ -339,21 +340,139 @@ def video_digest(video: str) -> str:
     return digest.hexdigest()
 
 
-def _valid_preprocess_cache(cache_path: Path) -> bool:
+def _cache_shape_valid(raw_video, reference_video, bboxes) -> bool:
+    return bool(
+        reference_video
+        and len(raw_video) == len(reference_video) == len(bboxes)
+        and all(len(bbox) == 4 for bbox in bboxes)
+    )
+
+
+def _cache_revision():
+    # Read the upstream stamp without constructing PyTorch or the pipeline
+    # in the CPU supervisor just to check an already validated file.
     try:
+        module = ast.parse((REPO / "inference.py").read_text(encoding="utf-8"))
+        for stmt in module.body:
+            if isinstance(stmt, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "PREPROCESS_REVISION" for target in stmt.targets
+            ):
+                return ast.literal_eval(stmt.value)
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return getattr(_load_official_module(), "PREPROCESS_REVISION", None)
+
+
+def _cache_marker(cache_path: Path) -> Path:
+    return cache_path.with_name(f"{cache_path.name}.verified.json")
+
+
+def _cache_signature(cache_path: Path, revision) -> dict:
+    stat = cache_path.stat()
+    return {"revision": revision, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def _mark_cache(cache_path: Path, signature: dict, timings: tuple = ()) -> None:
+    marker = _cache_marker(cache_path)
+    temporary = marker.with_name(f"{marker.name}.{uuid.uuid4().hex}.part")
+    try:
+        temporary.write_text(
+            json.dumps({"signature": signature, "timings": timings}),
+            encoding="utf-8",
+        )
+        temporary.replace(marker)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_cache_marker(cache_path: Path, revision) -> Optional[dict]:
+    try:
+        if revision is None:
+            return None
+        marked = json.loads(_cache_marker(cache_path).read_text(encoding="utf-8"))
+        return marked if marked.get("signature") == _cache_signature(cache_path, revision) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _valid_preprocess_cache(cache_path: Path) -> bool:
+    if not cache_path.is_file():
+        return False
+    try:
+        revision = _cache_revision()
+        if _read_cache_marker(cache_path, revision) is not None:
+            return True
+        before = _cache_signature(cache_path, revision)
         with cache_path.open("rb") as handle:
             cached = pickle.load(handle)
-        revision = getattr(_load_official_module(), "PREPROCESS_REVISION", None)
-        return bool(
+        valid = bool(
             isinstance(cached, dict)
+            and revision is not None
             and cached.get("preprocess_backend") == "mediapipe"
             and cached.get("preprocess_backend_revision") == revision
-            and cached["reference_video"]
-            and len(cached["raw_video"]) == len(cached["reference_video"]) == len(cached["bboxes"])
-            and all(len(bbox) == 4 for bbox in cached["bboxes"])
+            and _cache_shape_valid(cached["raw_video"], cached["reference_video"], cached["bboxes"])
+            and _cache_signature(cache_path, revision) == before
         )
+        if valid:
+            try:
+                _mark_cache(cache_path, before)
+            except OSError:
+                pass
+        return valid
     except Exception:  # A partial, old or foreign cache is simply regenerated.
         return False
+
+
+def _prepare_cache_cli() -> None:
+    """Run the exact upstream preprocessing and write the cache without the demo preview."""
+    module = _load_official_module()
+    args = module.parse_args(sys.argv[1:])
+    cache_path = Path(args.preprocess_cache)
+    with tempfile.TemporaryDirectory(prefix="tbdub-report-") as directory:
+        report = Path(directory) / "report.json"
+        args.preprocess_report = str(report)
+        sample = module.preprocess_inputs(args.video, args.video, args)
+        module.validate_sample(sample)
+        if not _cache_shape_valid(sample.raw_video, sample.reference_video, sample.bboxes):
+            raise ValueError("TBDub CPU preprocessing создал повреждённый или несовместимый cache")
+        timings = []
+        if report.is_file():
+            try:
+                measured = json.loads(report.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                measured = {}
+            for field, phase in (
+                ("detection_seconds", "cpu_face_detection"),
+                ("landmark_seconds", "cpu_face_landmarks"),
+                ("worker_wall_seconds", "cpu_face_worker"),
+                ("preprocessing_seconds", "cpu_decode_crop"),
+            ):
+                value = measured.get(field)
+                if isinstance(value, (int, float)) and 0 <= value < float("inf"):
+                    worker_seconds = measured.get("worker_wall_seconds")
+                    if field == "preprocessing_seconds" and isinstance(worker_seconds, (int, float)):
+                        # Upstream's total includes the isolated MediaPipe worker.
+                        value = max(0.0, value - worker_seconds)
+                    timings.append({"phase": phase, "seconds": round(value, 3)})
+        started = time.time()
+        with cache_path.open("wb") as handle:
+            pickle.dump(
+                {
+                    "preprocess_backend": "mediapipe",
+                    "preprocess_backend_revision": module.PREPROCESS_REVISION,
+                    "raw_video": sample.raw_video,
+                    "reference_video": sample.reference_video,
+                    "bboxes": sample.bboxes,
+                },
+                handle,
+                protocol=pickle.HIGHEST_PROTOCOL,
+            )
+        timings.append(_benchmark(None, "cpu_cache_write", started))
+        try:
+            _mark_cache(cache_path, _cache_signature(cache_path, module.PREPROCESS_REVISION), tuple(timings))
+        except OSError:
+            # The CPU supervisor can still verify the compatible pickle.
+            pass
 
 
 def preprocess(
@@ -382,7 +501,7 @@ def preprocess(
         on_stage("TBDub CPU: поиск лица и выравнивание")
     proc = subprocess.Popen(
         command,
-        cwd=str(REPO),
+        cwd=str(Path(__file__).resolve().parent.parent),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -407,16 +526,37 @@ def preprocess(
     except Exception:
         _terminate_process_group(proc)
         temporary.unlink(missing_ok=True)
+        _cache_marker(temporary).unlink(missing_ok=True)
         raise
     if proc.returncode != 0:
         temporary.unlink(missing_ok=True)
+        _cache_marker(temporary).unlink(missing_ok=True)
         raise RuntimeError(f"TBDub preprocessing failed: {(output or '')[-1600:]}")
     if not _valid_preprocess_cache(temporary):
         temporary.unlink(missing_ok=True)
+        _cache_marker(temporary).unlink(missing_ok=True)
         raise RuntimeError("TBDub CPU preprocessing создал повреждённый или несовместимый cache")
-    temporary.replace(cache_path)
+    marked = _read_cache_marker(temporary, _cache_revision()) or {}
+    records = list(marked.get("timings") or [])
+    try:
+        temporary.replace(cache_path)
+        if marked:
+            # An optional marker must never prevent publication of a valid cache.
+            try:
+                _cache_marker(temporary).replace(_cache_marker(cache_path))
+            except OSError:
+                pass
+    finally:
+        temporary.unlink(missing_ok=True)
+        _cache_marker(temporary).unlink(missing_ok=True)
+    if benchmark_hook:
+        for record in records:
+            try:
+                benchmark_hook(record)
+            except Exception:  # noqa: BLE001
+                pass
     timing = _benchmark(benchmark_hook, "cpu_preprocess", started, cache_hit=False)
-    return {"cache_path": str(cache_path), "cache_hit": False, "timings": [timing]}
+    return {"cache_path": str(cache_path), "cache_hit": False, "timings": [*records, timing]}
 
 
 def _load_official_module():
@@ -492,7 +632,9 @@ def run(
     if not cache_path.is_file():
         raise FileNotFoundError(f"TBDub preprocessing cache не найден: {cache_path}")
     _check_cancel(should_cancel)
+    checkpoint_started = time.time()
     ensure_checkpoints(on_stage, mode=mode)
+    _benchmark(benchmark_hook, "gpu_checkpoint_check", checkpoint_started)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     module = _load_official_module()
     build_command = build_teacher_command if mode == "teacher" else build_student_command
@@ -514,7 +656,9 @@ def run(
         _benchmark(benchmark_hook, "model_load", load_started, cold_start=True)
     pipeline, prompt_embedding = _PIPELINE[mode]
     _check_cancel(should_cancel)
+    read_started = time.time()
     sample = _sample_from_cache(module, cache_path, audio)
+    _benchmark(benchmark_hook, "gpu_cache_read", read_started)
     if on_stage:
         on_stage(f"TBDub {mode.title()}: синхронизирую губы ({expected_steps} шага)")
     inference_started = time.time()
@@ -525,7 +669,8 @@ def run(
     if not target.exists() or target.stat().st_size < 1024:
         raise RuntimeError("TBDub не создал выходной файл")
     if target.resolve() != out_path.resolve():
-        shutil.copy2(target, out_path)
+        # The upstream export and the published result share one output directory.
+        target.replace(out_path)
     return {
         "path": str(out_path),
         "seconds": timing["seconds"],
@@ -536,3 +681,7 @@ def run(
         "cold_start": cold,
         "timings": [timing],
     }
+
+
+if __name__ == "__main__":
+    _prepare_cache_cli()

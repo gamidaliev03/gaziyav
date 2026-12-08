@@ -83,6 +83,46 @@ def test_cpu_preprocess_command_does_not_load_generative_weights(tmp_path):
     assert "--hubert-checkpoint" not in command
 
 
+def test_preprocess_producer_validates_frames_and_skips_preview_and_repeat_reads(tmp_path, monkeypatch):
+    cache = tmp_path / "prepared.pkl"
+    calls = []
+    args = SimpleNamespace(preprocess_cache=str(cache), video="source.mp4")
+    sample = SimpleNamespace(
+        raw_video=["full"], reference_video=["aligned"], bboxes=[[0, 0, 2, 2]],
+    )
+
+    def prepare(video, audio, requested):
+        assert video == audio == "source.mp4"
+        Path(requested.preprocess_report).write_text(
+            '{"detection_seconds": 2, "landmark_seconds": 1, "worker_wall_seconds": 4, "preprocessing_seconds": 5}',
+            encoding="utf-8",
+        )
+        calls.append("prepare")
+        return sample
+
+    module = SimpleNamespace(
+        PREPROCESS_REVISION="upstream",
+        parse_args=lambda _: args,
+        preprocess_inputs=prepare,
+        validate_sample=lambda value: calls.append(("validate", value)),
+        save_preprocess_preview=lambda *a: pytest.fail("an inference job does not use the preview"),
+    )
+    monkeypatch.setattr(tbdub_engine, "_load_official_module", lambda: module)
+    monkeypatch.setattr(tbdub_engine, "_cache_revision", lambda: "upstream")
+    tbdub_engine._prepare_cache_cli()
+    assert calls == ["prepare", ("validate", sample)]
+    assert pickle.loads(cache.read_bytes())["raw_video"] == sample.raw_video
+    marker = tbdub_engine._read_cache_marker(cache, "upstream")
+    assert marker["timings"][0] == {"phase": "cpu_face_detection", "seconds": 2}
+    assert marker["timings"][3] == {"phase": "cpu_decode_crop", "seconds": 1}
+
+    monkeypatch.setattr(tbdub_engine.pickle, "load", lambda *_: pytest.fail("the CPU reopened a validated pickle"))
+    reused = tbdub_engine.preprocess(video="source.mp4", output_dir=tmp_path, cache_path=cache)
+    assert reused["cache_hit"]
+    cache.write_bytes(b"truncated")
+    assert tbdub_engine._read_cache_marker(cache, "upstream") is None
+
+
 def test_warm_pipeline_is_reused_and_benchmarked(tmp_path, monkeypatch):
     calls = []
     benchmarks = []
@@ -142,8 +182,15 @@ def test_warm_pipeline_is_reused_and_benchmarked(tmp_path, monkeypatch):
     assert calls == ["load", "inference", "inference"]
     assert first["cold_start"] is True
     assert second["cold_start"] is False
-    assert [record["phase"] for record in benchmarks] == ["model_load", "inference", "inference"]
-    assert benchmarks[0]["cold_start"] is True
+    assert [record["phase"] for record in benchmarks] == [
+        "gpu_checkpoint_check", "model_load", "gpu_cache_read", "inference",
+        "gpu_checkpoint_check", "gpu_cache_read", "inference",
+    ]
+    assert benchmarks[1]["cold_start"] is True
+    assert (tmp_path / "first.mp4").read_bytes() == b"0" * 2048
+    assert (tmp_path / "second.mp4").read_bytes() == b"0" * 2048
+    assert not (tmp_path / "result-2.mp4").exists()
+    assert not (tmp_path / "result-3.mp4").exists()
 
 
 def test_official_step_counts_are_enforced_per_variant(tmp_path):

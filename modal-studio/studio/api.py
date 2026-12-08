@@ -798,7 +798,10 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                     if duration > duration_limit:
                         raise HTTPException(status_code=400, detail=f"Длительность «{slot}» больше безопасного лимита {duration_limit:g} с")
                     input_seconds = max(input_seconds, duration)
-                checked.append({"rel": rel, "kind": descriptor["kind"], "name": descriptor["name"]})
+                transport = {"rel": rel, "kind": descriptor["kind"], "name": descriptor["name"]}
+                if model.get("task") == "tbdub" and slot == "video" and descriptor.get("duration"):
+                    transport["duration"] = descriptor["duration"]
+                checked.append(transport)
             inputs[slot] = checked
 
         missing = registry.missing_inputs(model, inputs)

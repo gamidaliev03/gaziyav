@@ -518,12 +518,25 @@ def test_tbdub_rejects_a_truncated_output(tmp_path, monkeypatch):
 
 def test_tbdub_valid_output_is_done_and_probed(tmp_path, monkeypatch):
     store = _prepare_tbdub(tmp_path, monkeypatch, {"kind": "video", "width": 512, "height": 512, "duration": 5.0, "channels": 2, "audio_duration": 5.0, "bytes": 4096})
+    store.job["inputs"]["video"][0]["duration"] = 5.0
+    probes = []
+    original = modal_app.probe_file
+    monkeypatch.setattr(modal_app, "probe_file", lambda path: probes.append(path.name) or original(path))
     captured = {}
-    monkeypatch.setattr(modal_app, "_succeed", lambda *args, **kwargs: captured.update({"outputs": args[4], **kwargs}))
+
+    def published(*args, after_commit, **kwargs):
+        after_commit(0.1)
+        captured.update({"outputs": args[4], **kwargs})
+
+    monkeypatch.setattr(modal_app, "_succeed", published)
     monkeypatch.setattr(modal_app, "_fail", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError(str(args[4]))))
     modal_app._run_tbdub("job-tbdub", started_at=time.time())
-    assert captured["outputs"]
+    assert captured["outputs"][0]["width"] == 512
+    assert probes == ["lipsync.mp4"]
     assert store.job["meta"]["tbdub_output"]["duration"] == 5.0
+    assert [record["phase"] for record in store.job["meta"]["tbdub_benchmarks"]] == [
+        "gpu_input_mount", "gpu_output_validation", "gpu_output_publish",
+    ]
 
 
 def test_budget_below_one_gpu_second_is_rejected():
