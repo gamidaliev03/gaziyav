@@ -1,60 +1,60 @@
 # Gaziyav
 
-**An open-source video editor for footage you shot and shots you still need.**
+**Cut the footage you have. Make the shot you're missing.**
 
-Cut your footage, pick a frame from the timeline and turn it into the next shot. On an Apple silicon Mac, generate video and voice with your own Modal or WaveSpeed account, or ask ChatGPT or Claude to edit the open project. Try a local cut and export in the browser without signing up.
+Gaziyav is an open-source video editor with a multitrack timeline, color grading and AI tools. Take a frame from your cut, generate the next shot and bring it straight back into the edit. On Mac, ChatGPT can make changes to the open timeline that you can inspect and undo.
 
-[Download the Mac app](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Try the browser editor](https://gamidaliev03.github.io/gaziyav/editor/) · [User guide](docs/guide.md) · [Русский](README.ru.md)
+**[Download for Mac](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Try it in your browser](https://gamidaliev03.github.io/gaziyav/editor/)**
 
-![Gaziyav with a MiniMax H3 clip and a reference from the timeline](assets/gaziyav-desktop-88.webp)
+[User guide](docs/guide.md) · [Visual tour](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [Русский](README.ru.md)
 
-## A creator's workflow
+[![Gaziyav's editor with source clips in the media pool and separate video, title and audio tracks on the timeline](assets/screens/en/02-editor.jpg)](https://gamidaliev03.github.io/gaziyav/editor/)
 
-1. **Find and cut.** Import clips, find a take by name, type or metadata, trim it and arrange it on the timeline. Adjust transform, speed, sound and effects in the Inspector.
-2. **Fill a gap.** Use an image, video or a frame under the playhead as a reference. Pick it from the Media Pool, Timeline or a file. Generate a shot, extend a clip, add a voice or sync the lips.
-3. **Finish.** Track a color mask on a moving subject, refine the grade, check the sound, and export without a watermark.
+## Make your first cut
 
-See a [timeline edit](assets/loops/edit-en.gif), [lip-sync](assets/loops/lipsync-en.gif) or [an assistant edit](assets/loops/claude-en.gif). [Explore the editor tour](https://gamidaliev03.github.io/gaziyav/tour/en.html).
+- **In your browser** with no account. Open the sample project, split a clip, add a title and export a watermark-free MP4. Save an editable `.gaziyav` project with its media to continue on Mac. [Open the sample project](https://gamidaliev03.github.io/gaziyav/editor/)
+- **On an Apple silicon Mac** with macOS 14 or later. Download the arm64 DMG and drag Gaziyav into Applications. Connect your own AI service account in Settings when you need generation. [Install and first launch](docs/en/install.md#macos)
 
-Start a rough cut in the browser and pick it up on Mac. In 1.0.102 and later, **Save project file…** carries the editable timeline and its media in a `.gaziyav` file. [Move an edit between Mac and browser](docs/guide.md#move-an-edit-between-mac-and-browser)
+## See what you can make
 
-## Editing through chat
+### Generate the missing shot
 
-On Mac, open **Editing assistant** in the top right. In **Settings → Claude / Codex**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.
+Pick a frame under the playhead or grab a reference from your media pool. The fields follow the model you choose, including first and last frames, reference video or speaker audio where supported. Check the cost estimate and use the result in your edit. Build a repeatable chain on the node canvas. [Reference media and voices](docs/guide.md#reference-media-voices-and-lip-sync) · [See the node canvas](assets/screens/en/canvas.png)
 
-Try a specific edit on a test project: “Add the title ‘Harbour morning’ at 0:00 for three seconds.” Play the opening, select the title to adjust it, or press ⌘Z to undo.
+[![A timeline frame selected as a start frame for MiniMax H3](assets/gaziyav-desktop-88.webp)](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
 
-## Cloud generation
+[Watch the MiniMax sample](https://gamidaliev03.github.io/gaziyav/h3-sample.mp4)
 
-Choose your service under **Settings → Services → AI generation**.
+### Ask ChatGPT to make an edit
 
-| Service | How it works |
-| --- | --- |
-| **Modal** | Enter a token ID and secret. Gaziyav includes Python and the Modal SDK. Settings show the deployment stages, available models and cached weights. The first approved run prepares the files it needs on CPU, and Gaziyav selects a GPU using cost and measured runtime. |
-| **WaveSpeed** | Enter your own API key. Gaziyav shows available credit and prices jobs before submission. Billing and payment records live in your WaveSpeed account. |
+Try “Add the title ‘Harbour morning’ at the start for three seconds.” In a live test, ChatGPT added the editable title below from **0:00 to 0:03**. Select it to change the style or press **⌘Z** to undo. ChatGPT and Claude can connect from Settings on Mac. [Connect the editing assistant](docs/guide.md#connect-the-editing-assistant)
 
-Review the price in the generator. For supported requests you can approve one job or allow spending up to a total for the connected account. Revoke that permission in **Settings → Services**.
+![The Harbour morning title created by ChatGPT stretches from the start to the three-second mark](assets/showcase/chatgpt-title.jpg)
 
-### One shot, two ways to pay
+### Finish picture and sound
 
-| Measured task | Modal job meter | WaveSpeed debit |
-| --- | --- | --- |
-| MiniMax H3, 5-second 480p video | $0.0463 · 159 s | $0.10 · 41 s |
-| Qwen3 TTS, 48 characters | $0.0083 · 51 s | $0.005 · 15 s |
-| Lip sync, the same 4.48-second clip | TBDub Student · $0.052 · 225 s | Sync Lipsync 2 · $0.25 · 55 s |
+Trim to the frame, keyframe adjustments and stack effects on the same clip. Track a color mask on a moving subject, check the grade on scopes and mix dialogue against music. For a new line, bring your own recording into lip sync or pick a saved voice. [See the grading workspace](assets/screens/en/grading.png) · [Watch a timeline edit](assets/loops/edit-en.gif) · [Lip-sync walkthrough](https://gamidaliev03.github.io/gaziyav/tour/en.html)
 
-The video and speech trials used downloaded weights on Modal. The lip-sync trial used different models and included the first Modal run. Times run through local delivery. A Modal workspace invoice can include other charges. [Measured examples and setup](docs/guide.md#connect-cloud-generation)
+## What cloud generation actually cost in our tests
 
-Both video outputs contained 124 frames with stereo audio, at 864 × 480 on Modal and 832 × 480 on WaveSpeed. The rows below show three frames from each result.
+Gaziyav is free to install and edit with. Cloud jobs use the Modal or WaveSpeed account you connect. The app shows an estimate before you submit, and supported jobs can use an allowance you set for that account. [Connect a provider and set an allowance](docs/guide.md#connect-cloud-generation)
 
-![Three frames from each provider's output, Modal above and WaveSpeed below](assets/h3-provider-comparison.jpg)
+| Measured job | Modal job meter | WaveSpeed debit |
+| --- | ---: | ---: |
+| MiniMax H3 · 5 seconds at 480p | **$0.0463** · 159 s | $0.10 · **41 s** |
+| Qwen3 TTS · 48 characters | $0.0083 · 51 s | **$0.005 · 15 s** |
+| Lip sync · same 4.48-second input | **$0.052** · 225 s · TBDub Student | $0.25 · **55 s** · Sync Lipsync 2 |
 
-## Install and build
+![Three frames from each measured MiniMax H3 run. Modal above, WaveSpeed below.](assets/h3-provider-comparison.jpg)
 
-The desktop release requires **Apple silicon and macOS 14 or later**. Verify the downloaded DMG against the release checksum, then drag Gaziyav into Applications. The install guide covers the first-launch prompt. [Install on Mac](docs/en/install.md#macos) · [FAQ](docs/en/faq.md)
+[Modal sample video](assets/showcase/minimax-h3-modal.mp4) · [WaveSpeed sample video](assets/showcase/minimax-h3-wavespeed.mp4) · [Inputs, timing and cost details](docs/guide.md#choose-a-service-for-your-first-take)
 
-For source builds, see [BUILDING.md](BUILDING.md). Report reproducible issues with the Gaziyav version, project action and expected result. [Open an issue](https://github.com/gamidaliev03/gaziyav/issues/new/choose)
+Times include delivery to the editor. The Modal video and speech tests used cached weights. The lip-sync runs used different models. Other workspace charges, such as storage, can affect the Modal bill.
 
-## Licence
+## Join the project
 
-Gaziyav builds on [OpenCut](https://github.com/opencut-app/opencut) and includes work adapted from [OpenFilm](https://github.com/openfilm/openfilm). See [MIT licence](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md). Models and bundled assets keep their respective licences.
+If you'd like to follow Gaziyav, give the repo a **★ Star**. If you make a clip you want to share, post it in [Discussions](https://github.com/gamidaliev03/gaziyav/discussions). A clip or a few steps that reproduce a problem can help us improve the editor. [Report a bug](https://github.com/gamidaliev03/gaziyav/issues/new/choose)
+
+[Build from source](BUILDING.md) · [Contribute](.github/CONTRIBUTING.md) · [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+
+Gaziyav builds on [OpenCut](https://github.com/opencut-app/opencut) and includes work adapted from [OpenFilm](https://github.com/openfilm/openfilm). Models and bundled assets keep their own licences.
