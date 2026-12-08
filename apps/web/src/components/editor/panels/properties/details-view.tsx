@@ -84,14 +84,14 @@ export function DetailsView() {
 
 function Rows({ rows }: { rows: Row[] }) {
 	return (
-		<dl className="flex flex-col">
+		<dl className="@container flex flex-col">
 			{rows.map((row) => (
-				<div key={row.label} className="grid grid-cols-[minmax(110px,max-content)_minmax(0,1fr)] items-baseline gap-3 py-2 text-[13px] leading-4">
-					<dt className="text-muted-foreground flex items-center gap-1">
-						{row.label}
+				<div key={row.label} className="grid grid-cols-1 items-baseline gap-x-3 gap-y-1 @min-[250px]:grid-cols-2 py-2 text-[13px] leading-4">
+					<dt className="text-muted-foreground flex min-w-0 items-center gap-1">
+						<span className="[overflow-wrap:anywhere]">{row.label}</span>
 						{row.hint && <HintIcon hint={row.hint} />}
 					</dt>
-					<dd className="break-words" data-no-translate title={row.value}>
+					<dd className="min-w-0 [overflow-wrap:anywhere]" data-no-translate title={row.value}>
 						{row.value}
 					</dd>
 				</div>
