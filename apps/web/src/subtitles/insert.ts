@@ -111,8 +111,25 @@ export function insertCaptionChunksAsTextTrack({
 	// A second run over the same speech (a retry after a cancel that couldn't stop the model download, or the
 	// Captions tab opened again mid-run) gave two identical tracks: the track that is already there is kept.
 	const overlay = editor.scenes.getActiveScene().tracks.overlay;
-	const same = replace ? null : overlay.find((track) => track.type === "text" && isSameCaptionTrack(track.elements, elements));
-	if (same) return same.id;
+	if (!replace) {
+		const captionsOnly = overlay.filter((track) => track.type === "text" && track.elements.every(ofKind));
+		const same = captionsOnly.find((track) => isSameCaptionTrack(track.elements, elements));
+		if (same) return same.id;
+		if (source) {
+			// Caption tracks made by older assistants did not record the source clip. Attach matching cues in place.
+			const legacy = captionsOnly.find((track) => isSameCaptionTrack(track.elements, built));
+			if (legacy) {
+				editor.timeline.updateElements({
+					updates: legacy.elements.map((element) => ({
+						trackId: legacy.id,
+						elementId: element.id,
+						patch: { params: { ...element.params, "caption.source": source } },
+					})),
+				});
+				return legacy.id;
+			}
+		}
+	}
 	// Delete current captions: a track of captions only goes as a whole (no empty track left); elsewhere the captions.
 	const captionTracks = replace ? overlay.filter((track) => track.elements.some((element) => ofKind(element))) : [];
 	const wholeTracks = captionTracks.filter((track) => track.elements.every((element) => ofKind(element)));
@@ -138,7 +155,7 @@ export function insertCaptionChunksAsTextTrack({
 	return trackId;
 }
 
-/** The same captions (count, start within 10 ms, text) as the elements about to be inserted. */
+/** The same captions (count, start within 10 ms, text and source) as the elements about to be inserted. */
 export function isSameCaptionTrack(
 	existing: readonly { startTime: number; params?: Record<string, unknown> }[],
 	incoming: readonly { startTime: number; params?: Record<string, unknown> }[],
@@ -149,6 +166,8 @@ export function isSameCaptionTrack(
 	const b = byStart(incoming);
 	return a.every(
 		(element, i) =>
-			Math.abs(element.startTime - b[i].startTime) < TICKS_PER_SECOND / 100 && element.params?.content === b[i].params?.content,
+			Math.abs(element.startTime - b[i].startTime) < TICKS_PER_SECOND / 100 &&
+			element.params?.content === b[i].params?.content &&
+			(element.params?.["caption.source"] ?? "") === (b[i].params?.["caption.source"] ?? ""),
 	);
 }

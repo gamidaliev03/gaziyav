@@ -25,4 +25,12 @@ describe("a second captions run over the same speech", () => {
 		expect(insert.isSameCaptionTrack([], [])).toBe(false);
 		expect(insert.isSameCaptionTrack(first, [cue(0.2, "В 2026"), cue(1.2, "ГОДУ ВСЁ")])).toBe(false);
 	});
+
+	test("identical cues linked to different clips are distinct tracks", () => {
+		const original = cue(1.2, "ГОДУ ВСЁ");
+		const from = (source: string) => ({ ...original, params: { ...original.params, "caption.source": source } });
+		expect(insert.isSameCaptionTrack([from("A")], [from("A")])).toBe(true);
+		expect(insert.isSameCaptionTrack([from("A")], [from("B")])).toBe(false);
+		expect(insert.isSameCaptionTrack([original], [from("A")])).toBe(false);
+	});
 });

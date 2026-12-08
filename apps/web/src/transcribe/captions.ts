@@ -1,6 +1,7 @@
 // Captions from speech with the local recognizer (default engine of the Captions tab).
 // Returns null when whisper-cli or its model is not installed, so the panel can fall back to in-browser Whisper.
 import type { EditorCore } from "@/core";
+import type { ElementRef } from "@/timeline";
 import type { CaptionChunk } from "@/transcription/types";
 import { engineStatus } from "./client";
 import { transcribeTimeline, wordsToCaptionChunks } from "./timeline";
@@ -8,23 +9,35 @@ import { transcribeTimeline, wordsToCaptionChunks } from "./timeline";
 export async function generateLocalCaptions({
 	editor,
 	language = "auto",
+	target,
+	wholeTimeline,
 	signal,
 	onStep,
 	maxWords,
 }: {
 	editor: EditorCore;
 	language?: string;
+	target?: ElementRef;
+	wholeTimeline?: boolean;
 	signal?: AbortSignal;
 	onStep?: (step: string) => void;
 	/** Words per caption line (the panel's «Words per line»). */
 	maxWords?: number;
 }): Promise<CaptionChunk[] | null> {
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 	const status = await engineStatus();
+	signal?.throwIfAborted();
+	if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) {
+		throw new Error("The open timeline changed before speech recognition could start.");
+	}
 	// Not installed yet: the one-click install of the speech model (in place) instead of a silent in-browser download.
 	if (!status.available && !status.needsDownload) return null;
 	const t = await transcribeTimeline({
 		editor,
 		language,
+		target,
+		wholeTimeline,
 		signal,
 		title: "Captions from speech",
 		onProgress: (stage, progress) =>

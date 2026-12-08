@@ -55,6 +55,7 @@ import type { CaptionStyleId } from "@/subtitles/styles";
 import type { Bookmark, TimelineElement, TimelineTrack, VideoElement } from "@/timeline";
 import { buildElementFromMedia, buildTextElement } from "@/timeline/element-utils";
 import { generateLocalCaptions } from "@/transcribe/captions";
+import { selectedSpeechClip } from "@/transcribe/timeline";
 import { transcribeTimeline } from "@/transcribe/timeline";
 import { applyCuts } from "@/silence/remove";
 import { applyTransition, findNearestCut } from "@/transitions/commands";
@@ -1232,21 +1233,32 @@ async function addSound(args: Args, signal: AbortSignal) {
 
 async function captions(args: Args, signal: AbortSignal) {
 	const ed = editor();
-	// The recognizer reads the selected clip (the Captions tab's rule), and the agent's last step leaves its clip
-	// selected: captions cover the whole edit unless `id` names one clip. The user's selection comes back after.
-	const kept = ed.selection.getSelectedElements();
+	const projectId = ed.project.getActive().metadata.id;
+	const scene = ed.scenes.getActiveScene();
 	const f = args.id ? find(args.id) : null;
-	if (f) ed.selection.setSelectedElements({ elements: [{ trackId: f.track.id, elementId: f.element.id }] });
-	else ed.selection.clearSelection();
-	let chunks: Awaited<ReturnType<typeof generateLocalCaptions>>;
-	try {
-		chunks = await generateLocalCaptions({ editor: ed, language: String(args.language ?? "auto"), signal });
-	} finally {
-		ed.selection.setSelectedElements({ elements: kept });
+	const target = f ? { trackId: f.track.id, elementId: f.element.id } : undefined;
+	const clip = target && selectedSpeechClip(ed, target);
+	if (target && !clip) fail("Choose a video or an imported audio clip for captions.");
+	const chunks = await generateLocalCaptions({ editor: ed, language: String(args.language ?? "auto"), target, wholeTimeline: !target, signal });
+	signal.throwIfAborted();
+	const current = ed.scenes.getActiveSceneOrNull();
+	if (ed.project.getActiveOrNull()?.metadata.id !== projectId || current?.id !== scene.id) {
+		fail("The open timeline changed while speech was being recognized. No captions were added.");
+	}
+	if (target ? selectedSpeechClip(ed, target) !== clip : current.tracks !== scene.tracks) {
+		fail("The audio or its timing changed while speech was being recognized. Run captions again on the current edit.");
 	}
 	if (!chunks) fail(`Speech recognition isn't available on ${THIS_COMPUTER}.`);
-	const trackId = insertCaptionChunksAsTextTrack({ editor: ed, captions: chunks!, style: args.style ? (String(args.style) as CaptionStyleId) : undefined });
+	const selection = ed.selection.getSelectedElements();
+	const trackId = insertCaptionChunksAsTextTrack({
+		editor: ed,
+		captions: chunks!,
+		style: args.style ? (String(args.style) as CaptionStyleId) : undefined,
+		source: target?.elementId,
+	});
+	ed.selection.setSelectedElements({ elements: selection });
 	if (!trackId) fail("No speech found for captions.");
+	if (current.tracks.overlay.some((track) => track.id === trackId)) return "Kept the existing captions for this speech.";
 	return `Added ${chunks!.length} captions on their own track.`;
 }
 

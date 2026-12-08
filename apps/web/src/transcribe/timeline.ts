@@ -3,7 +3,7 @@
 import type { EditorCore } from "@/core";
 import { extractTimelineAudio } from "@/media/mediabunny";
 import { wordsToCues } from "@/studio/client/captions";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import type { ElementRef, SceneTracks, TimelineElement } from "@/timeline";
 import { isRetimableElement } from "@/timeline";
 import { getClipTimeAtSourceTime } from "@/retime";
 import type { CaptionChunk } from "@/transcription/types";
@@ -35,7 +35,7 @@ function voiceOnly(tracks: SceneTracks): SceneTracks {
 	};
 }
 
-export function selectedSpeechClip(editor: EditorCore, target?: { trackId: string; elementId: string }): TimelineElement | null {
+export function selectedSpeechClip(editor: EditorCore, target?: ElementRef): TimelineElement | null {
 	const refs = target ? [target] : editor.selection.getSelectedElements();
 	if (refs.length !== 1) return null;
 	const [ref] = refs;
@@ -88,7 +88,7 @@ export async function transcribeTimeline({
 	/** Ignore the selection (pause removal always works on the whole edit). */
 	wholeTimeline?: boolean;
 	/** A specific clip instead of the selection (right-click menu). */
-	target?: { trackId: string; elementId: string };
+	target?: ElementRef;
 	signal?: AbortSignal;
 	onProgress?: (stage: string, progress?: number) => void;
 	title?: string;
@@ -103,6 +103,7 @@ export async function transcribeTimeline({
 			return { ...mapTranscript(result, m.map, m.from, m.to), from: m.from, to: m.to, language: result.language, source: "clip" };
 		}
 	}
+	if (target && !wholeTimeline) throw new Error("The selected clip has no readable audio source.");
 	onProgress?.("Mixing timeline audio", 0);
 	const totalDuration = editor.timeline.getTotalDuration();
 	if (!totalDuration) throw new Error("The timeline is empty. Add a clip with speech first.");
