@@ -8,7 +8,7 @@ import { studioApi } from "@/studio/client/api";
 export async function confirmVoiceSpend(body: Record<string, unknown>, options: { again?: boolean; sample?: boolean; signal?: AbortSignal } = {}): Promise<Record<string, unknown> | null> {
 	const model = typeof body.model === "string" ? falModel(body.model) : undefined;
 	const api = model?.api;
-	if (DEMO || (api !== "modal" && api !== "wavespeed")) return body;
+	if (DEMO || !model || (api !== "modal" && api !== "wavespeed")) return body;
 	if (typeof body.maxUsd === "number" && typeof body.expectedAccount === "string") return body;
 	const price = await studioApi.quoteGenerateVoice({ ...body, newTake: options.again === true }, options.signal);
 	if (!price.account || !Number.isFinite(price.usd) || price.usd < 0) throw new Error(t("Could not verify the voice price for this account."));
