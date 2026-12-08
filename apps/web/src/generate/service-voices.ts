@@ -31,8 +31,7 @@ export function useLibraryCards(ui: "en" | "ru", sample: "en" | "ru" = ui): Voic
 	// the voices of EVERY voice model he can use, one group per platform, the picked model's first (the owner, 28.11,
 	// WISHES 165: «просто список голосов каждой модели и мои созданные голоса» — and no invented «Trending» looks); a
 	// voice of another model carries that model: picking it switches the voice model (generate/components/voice-picker.tsx)
-	void ui;
-	const designed = useDesignedVoiceCards(model, sample);
+	const designed = useDesignedVoiceCards(model, sample, ui);
 	return useMemo(() => {
 		const here = platformOf(model);
 		const group: VoiceCard["groups"][number] = `platform:${here?.id ?? ""}`;

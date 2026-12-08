@@ -2,22 +2,55 @@ import fs from "node:fs";
 import path from "node:path";
 import { voiceDesignInfo } from "@/wavespeed/voice-design";
 
-export function bundledVoiceDesignSample(id: string): string | null {
-	if (!voiceDesignInfo(id)) return null;
+interface SampleFolder {
+	dir: string;
+	nested: boolean;
+}
+
+function sampleFolders(): SampleFolder[] {
 	const override = process.env.STUDIO_VOICE_DESIGN_DIR;
-	const packagedBin = process.env.STUDIO_BIN_DIR;
-	const candidates = override
-		? [path.join(override, id + ".m4a"), path.join(override, id + ".wav")]
-		: [
-			// The desktop bundle and clean source trees ship the checked recordings with the Modal runtime.
-			...(packagedBin ? [path.resolve(packagedBin, "..", "modal-backend", "studio", "voice_samples", id, "sample.m4a")] : []),
-			path.resolve("public", "voice-design-samples", id + ".m4a"),
-			path.resolve("public", "voice-design-samples", id + ".wav"),
-			path.resolve("../../modal-studio", "studio", "voice_samples", id, "sample.m4a"),
-			path.resolve("../../../modal-studio", "studio", "voice_samples", id, "sample.m4a"),
-		];
-	return candidates.find((file) => {
+	if (override) return [{ dir: override, nested: false }];
+	const bin = process.env.STUDIO_BIN_DIR;
+	return [
+		...(bin ? [{ dir: path.resolve(bin, "../modal-backend/studio/voice_samples"), nested: true }] : []),
+		{ dir: path.resolve("public/voice-design-samples"), nested: false },
+		{ dir: path.resolve("../../modal-studio/studio/voice_samples"), nested: true },
+		{ dir: path.resolve("../../../modal-studio/studio/voice_samples"), nested: true },
+	];
+}
+
+function recording(folder: SampleFolder, id: string): string | undefined {
+	const base = folder.nested ? path.join(folder.dir, id, "sample") : path.join(folder.dir, id);
+	return [base + ".m4a", base + ".wav"].find((file) => {
 		const stat = fs.statSync(file, { throwIfNoEntry: false });
 		return stat?.isFile() && stat.size > 500;
-	}) ?? null;
+	});
+}
+
+export function bundledVoiceDesignSample(id: string): string | null {
+	if (!voiceDesignInfo(id)) return null;
+	for (const folder of sampleFolders()) {
+		const file = recording(folder, id);
+		if (file) return file;
+	}
+	return null;
+}
+
+/** Read the picker and its recordings from the same shipped folder, including the desktop bundle. */
+export function bundledVoiceDesignCatalog(): Array<{ id: string; language: string }> {
+	for (const folder of sampleFolders()) {
+		const file = path.join(folder.dir, "manifest.json");
+		if (!fs.existsSync(file)) continue;
+		try {
+			const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as { samples?: Array<{ id?: string } | null> };
+			if (!Array.isArray(manifest?.samples)) continue;
+			return manifest.samples.flatMap((row) => {
+				const info = voiceDesignInfo(row?.id);
+				return info && recording(folder, info.id) ? [{ id: info.id, language: info.language }] : [];
+			});
+		} catch {
+			// A damaged installation can still have a complete catalog in the other shipped location.
+		}
+	}
+	return [];
 }

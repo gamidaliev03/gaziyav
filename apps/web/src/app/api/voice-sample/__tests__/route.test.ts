@@ -84,10 +84,15 @@ test("the desktop layout finds VoiceDesign audio inside Resources/modal-backend"
 	const packaged = path.join(resources, "modal-backend", "studio", "voice_samples", preset, "sample.m4a");
 	fs.mkdirSync(path.dirname(packaged), { recursive: true });
 	fs.writeFileSync(packaged, bytes);
+	fs.writeFileSync(path.join(resources, "modal-backend", "studio", "voice_samples", "manifest.json"), JSON.stringify({
+		samples: [{ id: preset }, { id: "vd-russian-male-adult-warm-calm" }, { id: "../missing" }, null],
+	}));
 	const previous = process.env.STUDIO_BIN_DIR;
 	process.env.STUDIO_BIN_DIR = path.join(resources, "bin");
 	try {
 		expect(bundledVoiceDesignSample(preset)).toBe(packaged);
+		const list = await GET(request("designs"), context("designs"));
+		expect(await list.json()).toEqual({ samples: [{ id: preset, language: "english" }] });
 		const result = await GET(request(id, { headers: { Range: "bytes=0-15" } }), context(id));
 		expect(result.status).toBe(206);
 		expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes.subarray(0, 16));

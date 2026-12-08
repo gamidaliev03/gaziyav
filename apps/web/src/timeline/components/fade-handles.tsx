@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEditor } from "@/editor/use-editor";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import type { TimelineElement } from "@/timeline/types";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { useT } from "@/i18n";
@@ -24,12 +25,24 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 	const editor = useEditor();
 	const t = useT();
 	const surface = useRef<HTMLDivElement>(null);
-	const drag = useRef<{ side: Side; pointerId: number; startX: number; start: number; other: number; pps: number; changed: boolean } | null>(null);
+	const drag = useRef<{ side: Side; pointerId: number; startX: number; start: number; other: number; pps: number; changed: boolean; unregister: () => void } | null>(null);
 	const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
 	const [near, setNear] = useState<Side | null>(null);
 	const duration = element.duration / TICKS_PER_SECOND;
 	const durationRef = useRef(duration);
 	durationRef.current = duration;
+
+	const finish = useCallback((commit: boolean) => {
+		const active = drag.current;
+		if (!active) return;
+		drag.current = null;
+		active.unregister();
+		setTip(null);
+		if (commit && active.changed) editor.timeline.commitPreview();
+		else editor.timeline.discardPreview();
+	}, [editor]);
+
+	useEffect(() => () => finish(false), [finish]);
 
 	/** The side whose edge the pointer is near now (null: over the middle, or off the clip). */
 	const sideAt = useCallback(
@@ -72,17 +85,17 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 
 	const begin = useCallback(
 		(side: Side) => (event: React.PointerEvent<HTMLButtonElement>) => {
-			if (event.button !== 0) return;
+			if (event.button !== 0 || !event.isPrimary || drag.current) return;
 			event.preventDefault();
 			event.stopPropagation();
 			const rect = surface.current?.getBoundingClientRect();
 			if (!rect || duration <= 0) return;
 			editor.selection.setSelectedElements({ elements: [{ trackId, elementId: element.id }] });
-			drag.current = { side, pointerId: event.pointerId, startX: event.clientX, start: side === "in" ? fadeIn : fadeOut, other: side === "in" ? fadeOut : fadeIn, pps: rect.width / duration, changed: false };
+			drag.current = { side, pointerId: event.pointerId, startX: event.clientX, start: side === "in" ? fadeIn : fadeOut, other: side === "in" ? fadeOut : fadeIn, pps: rect.width / duration, changed: false, unregister: registerCanceller({ fn: () => finish(false) }) };
 			setNear(side);
 			event.currentTarget.setPointerCapture(event.pointerId);
 		},
-		[duration, editor, element.id, fadeIn, fadeOut, trackId],
+		[duration, editor, element.id, fadeIn, fadeOut, finish, trackId],
 	);
 
 	const move = useCallback(
@@ -95,7 +108,7 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			// In steps, then held to the limit: rounded after the limit, a fade-in took 3.55 s of the 3.53 s a 1.5 s
 			// fade-out leaves on a 151-frame clip, and the two crossed (pro-core, 09.11).
 			const seconds = Math.max(0, Math.min(fadeLimit(duration, d.other, MAX_FADE_S), Math.round((d.start + dx / d.pps) / STEP_S) * STEP_S));
-			d.changed = d.changed || Math.abs(seconds - d.start) > 1e-6;
+			d.changed = Math.abs(seconds - d.start) > 1e-6;
 			editor.timeline.previewElements({
 				updates: [{ trackId, elementId: element.id, updates: { params: fadeParams(element, d.side, seconds) } as Partial<TimelineElement> }],
 			});
@@ -108,13 +121,10 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 		(event: React.PointerEvent<HTMLButtonElement>) => {
 			const d = drag.current;
 			if (!d || d.pointerId !== event.pointerId) return;
-			drag.current = null;
-			setTip(null);
 			setNear(sideAt(event.clientX, event.clientY));
-			if (d.changed) editor.timeline.commitPreview();
-			else editor.timeline.discardPreview();
+			finish(event.type === "pointerup");
 		},
-		[editor, sideAt],
+		[finish, sideAt],
 	);
 
 	const stop = (event: React.SyntheticEvent) => event.stopPropagation();
@@ -131,10 +141,11 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			onPointerMove={move}
 			onPointerUp={end}
 			onPointerCancel={end}
+			onLostPointerCapture={end}
 			onMouseDown={stop}
 			onClick={stop}
 			className={cn(
-				"pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white shadow-sm transition-opacity before:absolute before:-inset-0.5 before:content-['']",
+				"pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white shadow-sm transition-opacity before:absolute before:-inset-0.5 before:content-['']",
 				seconds > 0 || near === side ? "opacity-90" : "opacity-0",
 			)}
 			// 16 px in from the corner at least: clear of the 12 px trim handle on the clip's edge (a trim started at the top

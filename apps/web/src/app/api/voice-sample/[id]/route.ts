@@ -15,7 +15,7 @@ import { readyVoice } from "@/studio/server/ready-voices";
 import { studioHome } from "@/studio/server/settings";
 import { findTool, run } from "@/studio/server/tools";
 import { ELEVEN_WITH_PREVIEW, elevenPreview } from "@/wavespeed/eleven-previews";
-import { bundledVoiceDesignSample } from "@/studio/server/voice-design-samples";
+import { bundledVoiceDesignCatalog, bundledVoiceDesignSample } from "@/studio/server/voice-design-samples";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -104,6 +104,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 	const host = (req.headers.get("host") ?? "").toLowerCase();
 	if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return Response.json({ error: "Request refused" }, { status: 403 });
 	const id = decodeURIComponent((await ctx.params).id);
+	if (id === "designs") return Response.json({ samples: bundledVoiceDesignCatalog() });
 	if (id === "kept") return Response.json({ ids: fs.existsSync(madeDir()) ? fs.readdirSync(madeDir()).filter((f) => /\.(m4a|wav|mp3)$/.test(f)).map(madeId) : [] });
 	let file: string | null = null;
 	if (MADE.test(id)) file = existingMadeFile(id) ?? bundledMadeSample(id);

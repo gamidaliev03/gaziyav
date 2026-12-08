@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { DEMO } from "@/demo/flag";
+import { LANGUAGES } from "@/i18n/languages";
 import { platformOf } from "@/wavespeed/voice-platforms";
 import { voiceDesignInfo } from "@/wavespeed/voice-design";
 import type { VoiceCard, VoiceGroup } from "./components/voice-picker";
@@ -9,32 +10,42 @@ interface PresetRow {
 	language?: string;
 }
 
-/** The bundled manifest of the 240 prerecorded VoiceDesign samples (public/voice-design-samples/manifest.json). */
+/** The catalog lists only presets with a recording available on this installation. */
 let bundled: Promise<PresetRow[]> | null = null;
 function bundledRows(language: "russian" | "english"): Promise<PresetRow[]> {
-	bundled ??= fetch("/voice-design-samples/manifest.json")
-		.then((response) => (response.ok ? (response.json() as Promise<{ samples?: Array<{ id?: unknown; language?: unknown }> }>) : { samples: [] }))
+	bundled ??= fetch("/api/voice-sample/designs")
+		.then((response) => {
+			if (!response.ok) throw new Error("The voice catalog could not be read.");
+			return response.json() as Promise<{ samples?: Array<{ id?: unknown; language?: unknown }> }>;
+		})
 		.then((data) => (data.samples ?? []).filter((row) => typeof row.id === "string" && typeof row.language === "string").map((row) => ({ id: row.id as string, language: row.language as string })))
 		.catch(() => { bundled = null; return []; });
 	return bundled.then((rows) => rows.filter((row) => row.language === language));
 }
 
-function cardsOf(rows: PresetRow[], platform: string): VoiceCard[] {
+const ru: Record<string, string> = {
+	female: "женский", male: "мужской",
+	"young-adult": "молодой голос", adult: "взрослый голос", senior: "возрастной голос",
+	warm: "Тёплый", bright: "Звонкий", deep: "Глубокий", soft: "Мягкий", husky: "Хрипловатый",
+	calm: "спокойная речь", energetic: "энергичная речь", narrative: "повествование", confident: "уверенная речь",
+};
+
+function cardsOf(rows: PresetRow[], platform: string, ui: "en" | "ru"): VoiceCard[] {
 	return rows.flatMap((row) => {
 		const info = voiceDesignInfo(row.id);
 		if (!info) return [];
 		const category: VoiceGroup = info.delivery === "energetic" ? "character" : "narration";
 		return [{
 			id: info.id,
-			name: info.name,
-			hint: info.hint,
+			name: ui === "ru" ? `${ru[info.timbre]} ${ru[info.gender]} голос · ${ru[info.delivery]}` : info.name,
+			hint: ui === "ru" ? `${LANGUAGES.find((lang) => lang.en === info.languageName)?.ru ?? info.languageName} · ${ru[info.age]}` : info.hint,
 			sample: `/api/voice-sample/${encodeURIComponent(`vd:${info.id}`)}`,
 			groups: [category, info.gender === "female" ? "female" : "male", `platform:${platform}`],
 		}];
 	});
 }
 
-export function useDesignedVoiceCards(modelId: string, language: "en" | "ru"): VoiceCard[] {
+export function useDesignedVoiceCards(modelId: string, language: "en" | "ru", ui: "en" | "ru"): VoiceCard[] {
 	const [cards, setCards] = useState<VoiceCard[]>([]);
 	useEffect(() => {
 		const platform = platformOf(modelId);
@@ -46,9 +57,9 @@ export function useDesignedVoiceCards(modelId: string, language: "en" | "ru"): V
 		const wanted = language === "ru" ? "russian" : "english";
 		setCards([]);
 		void bundledRows(wanted).then((rows) => {
-			if (!controller.signal.aborted) setCards(cardsOf(rows, platform.id));
+			if (!controller.signal.aborted) setCards(cardsOf(rows, platform.id, ui));
 		});
 		return () => controller.abort();
-	}, [modelId, language]);
+	}, [modelId, language, ui]);
 	return cards;
 }
