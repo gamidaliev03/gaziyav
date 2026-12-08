@@ -4,7 +4,7 @@
 
 С чего начать:
 
-1. [Экскурсия](tour.md): пятнадцать слайдов, две минуты — что умеет Gaziyav. Ещё [слайдами](../../tour/) и [в PDF](../../tour/Gaziyav-tour-ru.pdf).
+1. [Экскурсия](tour.md): пятнадцать слайдов, две минуты — что умеет Gaziyav. Ещё [слайдами](https://gamidaliev03.github.io/gaziyav/tour/ru.html) и [в PDF](https://gamidaliev03.github.io/gaziyav/tour/Gaziyav-tour-ru.pdf).
 2. [Установка](install.md): приложение для Mac, версия в браузере для любого другого компьютера и разбор каждого предупреждения macOS.
 3. [Первые пять минут](first-five-minutes.md): рилс 9:16 из своих клипов.
 4. [Руководство](manual/README.md): каждая часть редактора на своей странице.

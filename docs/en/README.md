@@ -4,7 +4,7 @@
 
 Start here:
 
-1. [The tour](tour.md): fifteen slides, two minutes, what Gaziyav does. Also [as slides](../../tour/) and [as a PDF](../../tour/Gaziyav-tour-en.pdf).
+1. [The tour](tour.md): fifteen slides, two minutes, what Gaziyav does. Also [as slides](https://gamidaliev03.github.io/gaziyav/tour/en.html) and [as a PDF](https://gamidaliev03.github.io/gaziyav/tour/Gaziyav-tour-en.pdf).
 2. [Install](install.md): the Mac app, the browser edition for every other computer, and every macOS warning explained.
 3. [Your first five minutes](first-five-minutes.md): a 9:16 reel from your own clips.
 4. [The manual](manual/README.md): every area of the editor, one page each.
