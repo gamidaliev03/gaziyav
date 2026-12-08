@@ -51,24 +51,30 @@ function clip(): TimelineElement {
 	} as unknown as TimelineElement;
 }
 
-function setup() {
+function setup({ follower = false, linkage = true, locked = false } = {}) {
 	const element = clip();
-	const tracks = { overlay: [], main: { id: "main", type: "video", name: "Main", elements: [element], muted: false, hidden: false, isMain: true }, audio: [] } as unknown as SceneTracks;
+	const nextClip = { ...element, id: "b", startTime: 4 * S };
+	const still = { ...element, id: "still", name: "Photo", type: "image", startTime: 5 * S, duration: S };
+	const tracks = {
+		overlay: follower ? [{ id: "above", type: "video", name: "Above", elements: [still], locked }] : [],
+		main: { id: "main", type: "video", name: "Main", elements: follower ? [element, nextClip] : [element], muted: false, hidden: false, isMain: true },
+		audio: [],
+	} as unknown as SceneTracks;
 	const committed: unknown[] = [];
-	const previewed: unknown[] = [];
+	const previewed: Array<{ updates: Array<{ elementId: string; updates: Partial<TimelineElement> }> }> = [];
 	const editor = {
 		project: { getActiveOrNull: () => ({ settings: { fps: FPS } }) },
 		scenes: { getActiveSceneOrNull: () => ({ tracks }), getActiveScene: () => ({ tracks }) },
-		command: { isRippleEnabled: false },
+		command: { isRippleEnabled: follower, linkage: { enabled: linkage, kinds: ["overlay"] } },
 		timeline: {
 			discardPreview: () => {},
-			previewElements: (input: unknown) => previewed.push(input),
+			previewElements: (input: (typeof previewed)[number]) => previewed.push(input),
 			updateElements: (input: unknown) => committed.push(input),
 		},
 	} as unknown as EditorCore;
 	const host = { editor, getZoomLevel: () => 1, getScrollLeft: () => 0, isSnapping: () => false };
 	const controller = new RateStretchControllerClass({ current: host });
-	return { controller, element, committed, previewed };
+	return { controller, element, track: tracks.main, committed, previewed };
 }
 
 describe("the rate stretch commits the release at clientX 0", () => {
@@ -97,4 +103,31 @@ describe("the rate stretch commits the release at clientX 0", () => {
 			else delete global.document;
 		}
 	});
+});
+
+test("a rate stretch shows an unlocked linked overlay following the magnetic clip before release", () => {
+	const previous = global.document;
+	global.document = fakeDocument;
+	listeners.clear();
+	try {
+		for (const [linkage, locked] of [[true, false], [false, false], [true, true]]) {
+			const { controller, element, track, committed, previewed } = setup({ follower: true, linkage, locked });
+			expect(controller.start({
+				event: { button: 0, clientX: 100, metaKey: false, shiftKey: false, stopPropagation() {}, preventDefault() {} } as never,
+				element, track, side: "right",
+			})).toBe(true);
+			fire("mousemove", 150);
+			const updates = previewed[0]?.updates;
+			expect(updates?.find(({ elementId }) => elementId === "b")?.updates.startTime).toBe(5 * S);
+			expect(updates?.find(({ elementId }) => elementId === "still")?.updates.startTime).toBe(linkage && !locked ? 6 * S : undefined);
+			fire("mousemove", 150.2);
+			expect(previewed).toHaveLength(1);
+			expect(committed).toHaveLength(0);
+			fire("mouseup", 150.2);
+			expect(committed).toHaveLength(1);
+		}
+	} finally {
+		if (hadDocument) global.document = previous;
+		else delete global.document;
+	}
 });

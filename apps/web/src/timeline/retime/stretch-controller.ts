@@ -13,10 +13,14 @@ import { registerCanceller } from "@/editor/cancel-interaction";
 import { hapticTrimLimit } from "@/haptics";
 import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-snap-points";
 import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
+import { findElementById } from "@/timeline/element-index";
+import { endOnFrame } from "@/timeline/frame-grid";
 import { buildResizeMembers } from "@/timeline/group-resize/members";
+import { applyLinkage } from "@/timeline/linkage";
 import { getPlayheadSnapPoints } from "@/timeline/playhead-snap-source";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
 import { type SnapPoint, buildTimelineSnapPoints, getTimelineSnapThresholdInTicks, resolveTimelineSnap } from "@/timeline/snapping";
+import { updateElementInSceneTracks } from "@/timeline/track-element-update";
 import { isTrackLocked } from "@/timeline/track-lock";
 import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
 import { applyElementUpdate } from "@/timeline/update-pipeline";
@@ -56,10 +60,26 @@ interface Session {
 	additive: boolean;
 	range: boolean;
 	result: StretchResult | null;
+	previewBase: SceneTracks | null;
+	previewLinkage: EditorCore["command"]["linkage"] | null;
+	shown: Set<string>;
 	stopCanceller: () => void;
 }
 
 const allTracks = (tracks: SceneTracks): TimelineTrack[] => [...tracks.overlay, tracks.main, ...tracks.audio];
+type PreviewUpdate = { trackId: string; elementId: string; updates: Partial<TimelineElement> };
+
+function previewFields(element: TimelineElement): Partial<TimelineElement> {
+	return {
+		startTime: element.startTime,
+		duration: element.duration,
+		trimStart: element.trimStart,
+		trimEnd: element.trimEnd,
+		animations: element.animations,
+		beats: element.beats,
+		...(isRetimableClip(element) ? { retime: element.retime } : {}),
+	};
+}
 
 /** The update a stretch makes: the speed, and the start when the left edge moved (the end stays where it is). */
 export function stretchPatch(side: "left" | "right", result: StretchResult): Partial<TimelineElement> {
@@ -144,6 +164,9 @@ export class RateStretchController {
 			additive: event.metaKey || event.shiftKey,
 			range: event.shiftKey && !event.metaKey,
 			result: null,
+			previewBase: null,
+			previewLinkage: null,
+			shown: new Set(),
 			stopCanceller: registerCanceller({ fn: () => this.cancel() }),
 		};
 		stretching = true;
@@ -221,6 +244,7 @@ export class RateStretchController {
 		const zoomLevel = this.host.getZoomLevel();
 		const scrolledPx = this.host.getScrollLeft() - session.startScrollLeft;
 		const raw = (((clientX - session.startX + scrolledPx) / (BASE_TIMELINE_PIXELS_PER_SECOND * zoomLevel)) * TICKS_PER_SECOND) * session.sign;
+		const previous = session.result;
 		const result = stretchClip({
 			element: session.element,
 			side: session.side,
@@ -235,22 +259,67 @@ export class RateStretchController {
 		hapticTrimLimit(result.limited);
 		if (!result.changed) {
 			editor.timeline.discardPreview();
+			session.previewBase = null;
+			session.shown.clear();
 			return;
 		}
 		// the clip as the command will make it (its length from the speed, its keys and beat marks stretched with it)
 		const tracks = editor.scenes.getActiveScene().tracks;
-		const next = applyElementUpdate({ element: session.element, patch: stretchPatch(session.side, result), context: { tracks, trackId: session.trackId } });
-		const grew = next.duration - session.element.duration;
-		editor.timeline.previewElements({
-			updates: [
-				{
-					trackId: session.trackId,
-					elementId: session.element.id,
-					updates: { retime: (next as RetimableClip).retime, duration: next.duration, startTime: next.startTime, animations: next.animations, beats: next.beats } as Partial<TimelineElement>,
-				},
-				...session.followers.map((f) => ({ trackId: f.trackId, elementId: f.elementId, updates: { startTime: mediaTime({ ticks: f.startTime + grew }) } as Partial<TimelineElement> })),
-			],
+		const linkage = editor.command.linkage;
+		if (session.previewBase === tracks && session.previewLinkage === linkage && previous?.duration === result.duration
+			&& previous.startTime === result.startTime && previous.rate === result.rate) return;
+		const next = endOnFrame(applyElementUpdate({
+			element: session.element,
+			patch: stretchPatch(session.side, result),
+			context: { tracks, trackId: session.trackId },
+		}), session.fps);
+		const retimed = updateElementInSceneTracks({
+			tracks, trackId: session.trackId, elementId: session.element.id, update: () => next,
 		});
+		const grew = next.duration - session.element.duration;
+		const follows = new Map(session.followers.map((follower) => [follower.elementId, follower.startTime]));
+		const draft = follows.size > 0 && grew !== 0 ? {
+			...retimed,
+			main: {
+				...retimed.main,
+				elements: retimed.main.elements.map((element) => {
+					const start = follows.get(element.id);
+					return start === undefined ? element : { ...element, startTime: mediaTime({ ticks: start + grew }) };
+				}),
+			},
+		} : retimed;
+		const { enabled, kinds } = linkage;
+		// A follower on the main track carries its titles, overlays and audio while it moves, just as on release.
+		const linked = tracks.overlay.length > 0 || tracks.audio.length > 0
+			? applyLinkage({ before: tracks, after: draft, kinds: new Set(enabled ? kinds : []) })
+			: draft;
+		this.showPreview(session, tracks, linked);
+		session.previewBase = tracks;
+		session.previewLinkage = linkage;
+	}
+
+	private showPreview(session: Session, before: SceneTracks, after: SceneTracks): void {
+		const updates: PreviewUpdate[] = [];
+		const shown = new Set<string>();
+		const previousTracks = new Map(allTracks(before).map((track) => [track.id, track]));
+		for (const track of allTracks(after)) {
+			const previous = previousTracks.get(track.id);
+			if (!previous || previous === track || isTrackLocked(previous)) continue;
+			const old = new Map(previous.elements.map((element) => [element.id, element]));
+			for (const element of track.elements) {
+				const committed = old.get(element.id);
+				if (!committed || element === committed) continue;
+				shown.add(element.id);
+				updates.push({ trackId: track.id, elementId: element.id, updates: previewFields(element) });
+			}
+		}
+		for (const id of session.shown) {
+			if (shown.has(id)) continue;
+			const committed = findElementById({ tracks: before, elementId: id });
+			if (committed) updates.push({ trackId: committed.track.id, elementId: id, updates: previewFields(committed.element) });
+		}
+		session.shown = shown;
+		this.host.editor.timeline.previewElements({ updates });
 	}
 
 	private handleMouseUp(event?: MouseEvent): void {
