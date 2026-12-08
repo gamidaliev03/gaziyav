@@ -22,7 +22,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 export const EDIT_OPS = [
 	"place", "camera", "add_media", "add_text", "add_text_style", "add_sound", "add_graphic", "add_motion", "captions",
 	"split", "trim", "move", "delete", "duplicate", "reorder", "cut_out", "remove_pauses",
-	"set", "keyframes", "speed", "freeze_frame", "reverse",
+	"set", "mix_track", "keyframes", "speed", "freeze_frame", "reverse",
 	"add_transition", "add_effect", "set_effect", "apply_filter", "auto_color",
 	"beat_markers", "split_scenes", "make_vertical", "track", "follow", "ai_effect", "action", "playhead", "split_parts",
 	"stabilize", "sync_waveform", "add_generator",
@@ -39,6 +39,7 @@ Steps ({op, …}):
 - split {time, ids?} · trim {id, start?, end?, closeGap?, exact?} · move {id, start?, track?} · delete {ids, closeGap?} · duplicate {ids} · reorder {id, index}
 - cut_out {ranges:[{from,to}]} every track · remove_pauses {id} silences and fillers
 - set {id|ids, params} the keys get_project {id} lists (volume dB, fades, duckUnderVoice, fx.*, transform.*, opacity, blendMode, content, color, fontSize 3–12, anim.*, mask, shadow.*)
+- mix_track {track, control, value}: mixer track id (or master for gainDb), control gainDb|pan|muted|solo.
 - keyframes {id, key, points:[{time,value}], interpolation?} · camera {id, move push_in|pull_out|pan_left|pan_right|tilt_up|tilt_down|ken_burns|shake|punch_in, amount?, from?, to?}
 - speed {id, rate?, keepPitch?, opticalFlow?} · freeze_frame {id, at?} · reverse {id}
 - set_effect {id, effect, params?, remove?} · add_effect {id, type, params} (chroma key, colour) · auto_color {id} · beat_markers {id} · split_scenes {id} · make_vertical {ids?, aspect?} · track {id, kind?, effect?} · follow {id, clip}

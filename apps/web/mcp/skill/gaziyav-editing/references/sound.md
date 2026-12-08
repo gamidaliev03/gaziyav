@@ -102,6 +102,10 @@ its snare hits; the words with times put each lyric caption exactly (`captions` 
 3. `check_cuts {}` again: done when it reports nothing.
 
 ## Levels and mix
+- For the mixer itself use `edit {ops:[{op:"mix_track", track:"<track id>", control:"gainDb", value:-6}]}`.
+  Get track ids from `get_project`. Use `pan` from −100 to +100, or `muted` and `solo` with true or false.
+  Use `track:"master"` for the master gain. Each step is undoable. For a single clip, use its own volume and fades.
+- When several clips could be the music or voice, identify the clip by its timeline time or id before changing it.
 - Voice peaks −6…−3 dB; music −18…−14 dB under speech, louder only where nobody talks. Music on a library clip ducks
   under voices by itself (`duckUnderVoice`); set it with `edit set {id:"music", params:{volume:-16}}`.
 - What `analyze audio` flags, fix with `fix_sound {id, what}`: noise, hum (`hz` 50/60), mud, sibilance, echo, level,

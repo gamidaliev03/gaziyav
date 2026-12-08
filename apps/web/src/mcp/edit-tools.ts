@@ -4,6 +4,11 @@ import { EditorCore } from "@/core";
 import type { AnimationInterpolation } from "@/animation/types";
 import { getElementParam, getElementParams } from "@/params/registry";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
+import { commitStripGain, commitStripPan } from "@/sound/console/actions";
+import { MASTER_STRIP, STRIP_DB_MAX, STRIP_DB_MIN, trackMixOf } from "@/sound/console/model";
+import { MASTER_DB_MAX, MASTER_DB_MIN, masterOf } from "@/sound/master";
+import { toggleSolo } from "@/sound/actions";
+import { isSoloed } from "@/sound/solo";
 import { reorderMainTrack } from "@/timeline/main-order";
 import { mediaTimeFromSeconds, TICKS_PER_SECOND } from "@/wasm";
 
@@ -44,6 +49,16 @@ EDIT_TOOL_SPECS.push({
 	parameters: obj({ id: { type: "string", description: "Clip id" }, move: { type: "string", description: "The move" }, amount: { type: "number", description: "How far, 0.1 = 10 %" }, from: { type: "number", description: "Seconds" }, to: { type: "number", description: "Seconds" } }, ["id", "move"]),
 });
 
+EDIT_TOOL_SPECS.push({
+	name: "mix_track",
+	description: "Set one mixer control to an absolute value. Repeating a setting leaves the mix unchanged. Use the track id from get_project, or master for the master fader.",
+	parameters: obj({
+		track: { type: "string", description: "Mixer track id, or master" },
+		control: { type: "string", enum: ["gainDb", "pan", "muted", "solo"] },
+		value: { description: "Gain in dB, pan from -100 to +100, or true/false for muted and solo" },
+	}, ["track", "control", "value"]),
+});
+
 export const EDIT_TOOL_NAMES = new Set(EDIT_TOOL_SPECS.map((t) => t.name));
 
 const editor = () => EditorCore.getInstance();
@@ -60,7 +75,40 @@ function findElement(id: unknown): { track: TimelineTrack; element: TimelineElem
 	throw new Error(`No element "${key}" on the timeline. Call get_project for the current ids.`);
 }
 
+function setMixerControl(args: Args): string {
+	const owner = editor();
+	const tracks = owner.scenes.getActiveScene().tracks;
+	const key = String(args.track ?? "").trim();
+	const control = args.control;
+	const value = args.value;
+	if (!key) throw new Error("Give a mixer track id from get_project.");
+	const master = key === MASTER_STRIP;
+	const available = [tracks.main, ...tracks.overlay, ...tracks.audio].filter((t) => t.type === "audio" || t.type === "video");
+	const exact = available.find((t) => t.id === key);
+	const matches = exact ? [exact] : available.filter((t) => t.id.startsWith(key));
+	if (!master && matches.length !== 1) throw new Error(`No unique mixer track for "${key}". Use its full track id from get_project.`);
+	const track = matches[0];
+	const id = master ? MASTER_STRIP : track.id;
+	if (master && control !== "gainDb") throw new Error("The master fader takes gainDb. For pan, mute or solo give a track id.");
+	if (control === "gainDb" || control === "pan") {
+		const min = control === "pan" ? -100 : master ? MASTER_DB_MIN : STRIP_DB_MIN;
+		const max = control === "pan" ? 100 : master ? MASTER_DB_MAX : STRIP_DB_MAX;
+		if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new Error(`${control} needs a number from ${min} to ${max}.`);
+		if (control === "pan") commitStripPan(owner, id, value);
+		else commitStripGain(owner, id, value);
+		const result = owner.scenes.getActiveScene().tracks;
+		const actual = master ? masterOf(result).gainDb : (trackMixOf(result, id)[control] ?? 0);
+		return `Mixer ${id} · ${control} ${actual}.`;
+	}
+	if (control !== "muted" && control !== "solo") throw new Error("Mixer controls are gainDb, pan, muted and solo.");
+	if (typeof value !== "boolean") throw new Error(`${control} needs true or false.`);
+	if (control === "muted" && track.muted !== value) owner.timeline.toggleTrackMute({ trackId: id });
+	if (control === "solo" && isSoloed(track) !== value) toggleSolo(owner, id);
+	return `Mixer ${id} · ${control} ${value}.`;
+}
+
 export function runEditTool(name: string, args: Args): string {
+	if (name === "mix_track") return setMixerControl(args);
 	if (name === "reorder") {
 		const key = String(args.id ?? "");
 		const clip = (editor().scenes.getActiveScene().tracks.main.elements as TimelineElement[]).find((e) => e.id === key || e.id.startsWith(key));
@@ -73,12 +121,14 @@ export function runEditTool(name: string, args: Args): string {
 	const { track, element } = findElement(args.id);
 	const key = String(args.key ?? "");
 	const paths = key === "transform.scale" ? ["transform.scaleX", "transform.scaleY"] : [key];
-	for (const p of paths) {
-		if (!getElementParam({ element, key: p })) {
-			const valid = getElementParams({ element }).map((x) => x.key);
-			throw new Error(`No parameter ${p} on this ${element.type}. Valid: ${valid.join(", ")}`);
+	const parameters = paths.map((propertyPath) => {
+		const parameter = getElementParam({ element, key: propertyPath });
+		if (parameter?.type !== "number" || parameter.keyframable === false) {
+			const valid = getElementParams({ element }).filter((p) => p.type === "number" && p.keyframable !== false).map((p) => p.key);
+			throw new Error(`Cannot keyframe ${propertyPath} on this ${element.type}. Available: ${valid.join(", ")}.`);
 		}
-	}
+		return parameter;
+	});
 	const animations = (element as { animations?: Record<string, { keys?: Array<{ id: string }> } | undefined> }).animations;
 	if (args.remove) {
 		const keyframes = paths.flatMap((propertyPath) =>
@@ -93,13 +143,22 @@ export function runEditTool(name: string, args: Args): string {
 	const start = element.startTime / TICKS_PER_SECOND;
 	const length = element.duration / TICKS_PER_SECOND;
 	const interpolation = (["linear", "hold", "bezier"].includes(String(args.interpolation)) ? args.interpolation : "bezier") as AnimationInterpolation;
-	const keyframes = paths.flatMap((propertyPath) =>
-		points.map((pt) => ({
+	const numeric = (n: unknown) => typeof n === "number" || (typeof n === "string" && n.trim()) ? Number(n) : NaN;
+	const parsed = points.map((point, index) => {
+		const time = numeric(point?.time);
+		const value = numeric(point?.value);
+		if (!Number.isFinite(time) || !Number.isFinite(value)) throw new Error(`Point ${index + 1} needs a finite timeline time and value.`);
+		if (time < start - 0.005 || time > start + length + 0.005) throw new Error(`Point ${index + 1} is outside the clip (${start.toFixed(2)}–${(start + length).toFixed(2)} s).`);
+		// get_project displays timeline positions to two decimal places.
+		return { time: mediaTimeFromSeconds({ seconds: Math.max(0, Math.min(length, time - start)) }), value };
+	});
+	const keyframes = parameters.flatMap((parameter) =>
+		parsed.map(({ time, value }) => ({
 			trackId: track.id,
 			elementId: element.id,
-			propertyPath,
-			time: mediaTimeFromSeconds({ seconds: Math.min(length, Math.max(0, Number(pt.time) - start)) }),
-			value: Number(pt.value),
+			propertyPath: parameter.key,
+			time,
+			value: Math.min(parameter.max ?? Infinity, Math.max(parameter.min ?? -Infinity, value)),
 			interpolation,
 		})),
 	);

@@ -12,6 +12,7 @@ import { falChoice, serviceModelsNow, useFal } from "@/fal/client";
 import { TEMPLATES } from "@/templates/catalog";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
+import { requestedAudioRole, resolveAudioTarget } from "./audio-target";
 import { callLabel, clip, compactElement, compactProject, FONT_UNIT, hhmm, idOf, isHelperMedia, mediaLine, mediaList, oneLine, type ProjectJson, withRefs } from "./compact";
 import { CONTENT_TOOL_NAMES, runContentTool } from "./content-tools";
 import { asClaude, claudeCall, claudeCallsEnded } from "./context";
@@ -341,7 +342,7 @@ const ORDINALS: Record<string, number> = { first: 1, second: 2, third: 3, fourth
 
 /** "0:05", "at 5", "5s", "1:02.5" → seconds. */
 function timeIn(text: string): number | null {
-	const m = /(\d+):(\d{1,2}(?:\.\d+)?)|(?:\bat|\bна|\bв)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:s|с|сек)\b/i.exec(text);
+	const m = /(\d+):(\d{1,2}(?:\.\d+)?)|(?<![\p{L}\p{N}])(?:at|на|в)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:s|сек|с)(?![\p{L}\p{N}])/iu.exec(text);
 	if (!m) return null;
 	if (m[1] !== undefined) return Number(m[1]) * 60 + Number(m[2]);
 	return Number(m[3] ?? m[4]);
@@ -350,14 +351,6 @@ function timeIn(text: string): number | null {
 const covers = (e: TimelineElement, t: number) => e.startTime / TICKS_PER_SECOND <= t + 0.05 && (e.startTime + e.duration) / TICKS_PER_SECOND >= t - 0.05;
 function nearest<T extends { element: TimelineElement }>(list: T[], t: number): T {
 	return list.find((x) => covers(x.element, t)) ?? [...list].sort((a, b) => Math.abs(a.element.startTime / TICKS_PER_SECOND - t) - Math.abs(b.element.startTime / TICKS_PER_SECOND - t))[0];
-}
-
-/** A clip of a separated song (separate_voice): its voice stem or its music stem (the media's neural label says which). */
-function stem(e: TimelineElement): "voice" | "music" | null {
-	const id = (e as { mediaId?: string }).mediaId;
-	const n = id ? (ed().media.getAssets().find((a) => a.id === id) as { neural?: { effect?: string; label?: string } } | undefined)?.neural : undefined;
-	if (n?.effect !== "ai.separate") return null;
-	return n.label === "Music" ? "music" : "voice";
 }
 
 /** Words for elements → their ids (several for "captions", "selected"…); null when it isn't a reference. */
@@ -376,20 +369,17 @@ export function resolveTarget(word: string): string[] | null {
 		if (!caps.length) throw new Error(`"${word}": there are no captions (edit op captions makes them).`);
 		return caps.map((x) => x.element.id.slice(0, 8));
 	}
-	if (/music|музык/.test(w)) {
-		const audio = all.filter((x) => x.role === "audio").sort((a, b) => b.element.duration - a.element.duration);
-		const music = audio.filter((x) => stem(x.element) === "music" || params(x.element).duckUnderVoice === true || /music|track|song|музык/i.test(x.element.name));
-		const hit = music[0] ?? audio[0];
-		if (!hit) throw new Error(`"${word}": there is no music (edit op add_sound puts some).`);
-		return [hit.element.id.slice(0, 8)];
-	}
-	if (/voice|vocal|голос|вокал/.test(w)) {
-		// A song's voice stem or a clip named so first; never a music stem or a clip whose name says it is music.
-		const audio = all.filter((x) => x.role === "audio" && stem(x.element) !== "music" && !/music|musik|музык|instrumental|инструментал|минус/i.test(x.element.name));
-		const named = audio.filter((x) => stem(x.element) === "voice" || /voice|vocal|голос|вокал/i.test(x.element.name));
-		const voice = named.length ? named : audio.filter((x) => params(x.element).duckUnderVoice !== true);
-		if (!voice.length) throw new Error(`"${word}": no voice clip on an audio track (the voice may be in the video itself; a clip named music is never taken for it).`);
-		return [voice[0].element.id.slice(0, 8)];
+	const audioRole = requestedAudioRole(w);
+	if (audioRole) {
+		const assets = new Map(ed().media.getAssets().map((asset) => [asset.id, asset]));
+		const audio = all.flatMap(({ element }) => {
+			const asset = "mediaId" in element ? assets.get(element.mediaId) : undefined;
+			if (element.type !== "audio" && !(element.type === "video" && element.isSourceAudioEnabled !== false && asset?.hasAudio !== false && element.params.voiceRole === "yes")) return [];
+			const neural = asset?.neural;
+			const stem = neural?.effect === "ai.separate" ? (neural.label === "Music" ? "music" as const : "voice" as const) : undefined;
+			return [{ element, stem }];
+		});
+		return [resolveAudioTarget(word, audioRole, t, audio)];
 	}
 	if (/title|text|heading|hook|титр|заголов|текст|надпис/.test(w)) {
 		const texts = all.filter((x) => x.element.type === "text" && !isCaptionElement(x.element)).sort((a, b) => a.element.startTime - b.element.startTime);
