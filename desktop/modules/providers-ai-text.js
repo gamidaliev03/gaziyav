@@ -6,9 +6,8 @@
 //      «sonnet», «opus»… — a word of the session's own model list; agent-host.js oneShot)
 //   server → app  { type: "ai-status-request" }                         app → server  { type: "ai-status", connected }
 // Hooked up by one line in main.js, after the server starts (each time it starts), by the chat worker:
-//   require("./modules/providers-ai-text").attachServer(server, { text: (req) => <one-shot>(req), status: () => <status>() });
-// `text({ task, prompt, json })` resolves to the answer's text; `status()` resolves to { connected } (or a boolean);
-// `language()` (optional) the interface's language code, said to Claude when the feature names none.
+// `selectedAgent()` captures the user's choice for each new task. `text(request, agent)` resolves to the answer;
+// `status(agent)` resolves to { connected } (or a boolean). `language()` is the interface language when no job sets one.
 const OFF = "Gaziyav AI isn't connected. Connect Claude or Codex in the right sidebar.";
 const MISS = "Gaziyav AI didn't manage this — nothing was changed.";
 const SIGN_IN = "Sign in to the AI account selected in the right sidebar.";
@@ -32,6 +31,7 @@ function why(code, text) {
 
 let server = null;
 let options = { text: null, status: null };
+let statusRevision = 0;
 
 const post = (m) => {
 	try {
@@ -110,14 +110,18 @@ function attachServer(next, opts = {}) {
 	server = next;
 	next.on("message", (m) => {
 		if (m?.type === "ai-text-request") void answer(m);
-		if (m?.type === "ai-status-request") void connected().then((c) => post({ type: "ai-status", connected: c }));
+		if (m?.type === "ai-status-request") statusChanged();
 	});
-	void connected().then((c) => post({ type: "ai-status", connected: c }));
+	statusChanged();
 }
 
-/** The chat connected or disconnected Claude: the server hears it at once. */
+/** A slow status check for a previous selection must not replace the current status. */
 function statusChanged() {
-	void connected().then((c) => post({ type: "ai-status", connected: c }));
+	const revision = ++statusRevision;
+	const agent = options.selectedAgent?.();
+	void connected(agent).then((ready) => {
+		if (revision === statusRevision) post({ type: "ai-status", connected: ready });
+	});
 }
 
 module.exports = { attachServer, statusChanged };

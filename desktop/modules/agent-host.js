@@ -8,7 +8,7 @@
 //
 // Isolation: the chat is a page of its own in a view of its own; the agent host is loaded the first time the chat is
 // opened. Claude missing, slow or failing never reaches the editor: every call here is caught, and the editor page is
-// never touched (it is only told it is narrower while the column is shown, by viewport emulation).
+// never touched (it reserves room for the native column when it is shown).
 "use strict";
 const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme, BrowserWindow } = require("electron");
 const fs = require("node:fs");
@@ -32,6 +32,7 @@ let opts = null; // { getWindow, origin, test, log, language }
 let view = null;
 let shown = false;
 let fullChat = false;
+let compactRequested = false;
 let docked = false;
 let project = null; // { id, name, path }
 let layout = { open: true, width: 400, agent: "claude" };
@@ -239,10 +240,8 @@ function ensureView(win) {
 }
 
 /**
- * or takes it away, and tells the editor page how wide it is: the page keeps its room clear of it (components/ui/
- * chat-inset.ts — the layout, dialogs, veils, menus, tool and workspace windows). The page itself keeps the whole
- * window, so the header row stays whole across the top and nothing is squeezed or re-laid out by an emulated viewport.
- * A window too narrow for the editor's minimum beside the column's closes the column (the editor is never squeezed).
+ * Temporarily hide the dock when there isn't room for the editor beside it. An explicit open at a narrow width uses
+ * the full panel until the user closes it. The window resize never overwrites the user's saved choice.
  */
 function place() {
 	const win = opts?.getWindow?.();
@@ -254,32 +253,37 @@ function place() {
 	}
 	const wc = win.webContents;
 	const [w, h] = win.getContentSize();
-	if (w - MIN_WIDTH >= EDITOR_MIN || !p) fullChat = false;
-	if (layout.open && p && w - MIN_WIDTH < EDITOR_MIN && !fullChat) {
-		layout.open = false;
-		saveLayout();
-		tell("gz-chat:open", false);
-		for (const l of listeners) l(false);
-	}
-	const want = layout.open && Boolean(p);
+	const canDock = w >= EDITOR_MIN + MIN_WIDTH;
+	if (!p) compactRequested = false;
+	const want = layout.open && Boolean(p) && (canDock || compactRequested);
+	const full = want && !canDock;
 	const column = (open, width) => {
+		const changed = shown !== open;
+		shown = open;
+		fullChat = full;
 		try {
-			if (!wc.isDestroyed()) wc.send("studio:chat-column", { open, width, full: open && fullChat });
+			if (!wc.isDestroyed()) wc.send("studio:chat-column", { open, width, full });
 		} catch {}
+		if (changed) {
+			tell("gz-chat:open", open);
+			for (const listener of listeners) listener(open);
+			if (open) void loadHost().catch((e) => log("host", e.message));
+		}
 	};
 	if (!want) {
 		if (docked) {
+			const hadFocus = view && !view.webContents.isDestroyed() && view.webContents.isFocused();
 			try {
 				win.contentView.removeChildView(view);
 			} catch {}
 			docked = false;
+			if (hadFocus && !wc.isDestroyed()) wc.focus();
 		}
-		shown = false;
 		column(false, 0);
 		return;
 	}
 	const v = ensureView(win);
-	const width = fullChat ? w : Math.min(clampWidth(layout.width), Math.max(MIN_WIDTH, w - EDITOR_MIN));
+	const width = full ? w : Math.min(clampWidth(layout.width), w - EDITOR_MIN);
 	if (!docked) {
 		win.contentView.addChildView(v);
 		docked = true;
@@ -287,20 +291,14 @@ function place() {
 	const top = Math.max(0, Math.min(120, Math.round(headerBottom)));
 	v.setBounds({ x: w - width, y: top, width, height: Math.max(0, h - top) });
 	column(true, width);
-	if (!shown) {
-		shown = true;
-		void loadHost().catch((e) => log("host", e.message));
-	}
 }
 
 function setOpen(open) {
 	const win = opts?.getWindow?.();
-	fullChat = Boolean(open && win && !win.isDestroyed() && win.getContentSize()[0] < EDITOR_MIN + MIN_WIDTH);
+	compactRequested = Boolean(open && win && !win.isDestroyed() && win.getContentSize()[0] < EDITOR_MIN + MIN_WIDTH);
 	layout.open = open === true;
 	saveLayout();
 	place();
-	tell("gz-chat:open", layout.open);
-	for (const l of listeners) l(layout.open);
 }
 
 // ---------- the agent host (OpenFilm's modules, ESM) ----------
@@ -577,7 +575,7 @@ function registerPageIpc() {
 			version: app.getVersion(),
 			ffmpeg: true,
 			update: null,
-			chatOpen: layout.open,
+			chatOpen: shown,
 			chatWidth: layout.width,
 			chatMin: MIN_WIDTH,
 			studioMin: EDITOR_MIN,
@@ -624,9 +622,9 @@ function registerPageIpc() {
 	// the editor's own button for the column (preload.js studioApp.chat)
 	ipcMain.handle("gz-chat:toggle", (event, open) => {
 		const win = opts.getWindow?.();
-		if (!win || event.sender !== win.webContents) return layout.open;
-		setOpen(typeof open === "boolean" ? open : !layout.open);
-		return layout.open;
+		if (!win || event.sender !== win.webContents) return shown;
+		setOpen(typeof open === "boolean" ? open : !shown);
+		return shown;
 	});
 	ipcMain.handle("gz-chat:codex-status", async (event) => {
 		const win = opts.getWindow?.();
@@ -642,7 +640,7 @@ function registerPageIpc() {
 	ipcMain.handle("gz-chat:state", (event) => {
 		const win = opts.getWindow?.();
 		if (!win || event.sender !== win.webContents) return null;
-		return { open: layout.open && docked, width: docked && view ? view.getBounds().width : 0, full: docked && fullChat };
+		return { open: shown, width: docked && view ? view.getBounds().width : 0, full: fullChat };
 	});
 }
 
@@ -834,6 +832,8 @@ function attach(win) {
 	win.on("closed", () => {
 		docked = false;
 		shown = false;
+		fullChat = false;
+		compactRequested = false;
 		if (view && !view.webContents.isDestroyed()) view.webContents.close();
 		view = null;
 	});
@@ -842,12 +842,12 @@ function attach(win) {
 module.exports = {
 	register,
 	attach,
-	toggle: () => setOpen(!layout.open),
+	toggle: () => setOpen(!shown),
 	/** the editor's language changed (Settings → General → Language): the chat's words follow it */
 	languageChanged: () => tell("gz-chat:language", language()),
 	/** the editor's look as the column's tokens (Settings → Themes: the variant, the accent, the glass's tint) */
 	lookChanged,
-	isOpen: () => layout.open,
+	isOpen: () => shown,
 	onOpen: (l) => listeners.add(l),
 	busy: () => Boolean(lipc?.isBusy?.()),
 	/** the chat page, when it has the keyboard (the Edit menu's commands are then its own) */
