@@ -90,6 +90,11 @@ function BoardSwitch() {
 	const doc = useNodesStore((s) => s.doc);
 	const board = useNodesStore(shownBoard);
 	const [renaming, setRenaming] = useState(false);
+	const renameCancelled = useRef(false);
+	const startRename = () => {
+		renameCancelled.current = false;
+		setRenaming(true);
+	};
 	const [asking, setAsking] = useState(false);
 	if (!doc || !board) return null;
 	return (
@@ -99,22 +104,38 @@ function BoardSwitch() {
 					// biome-ignore lint/a11y/noAutofocus: renaming starts in the field
 					autoFocus
 					defaultValue={board.name}
+					onFocus={(event) => event.currentTarget.select()}
 					onBlur={(e) => {
-						useNodesStore.getState().renameBoard(board.id, e.target.value);
+						if (!renameCancelled.current) useNodesStore.getState().renameBoard(board.id, e.target.value);
 						setRenaming(false);
 					}}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") e.currentTarget.blur();
 						if (e.key === "Escape") {
+							e.preventDefault();
 							e.stopPropagation();
+							renameCancelled.current = true;
 							setRenaming(false);
 						}
 					}}
 					className="bg-background h-7 w-40 rounded-md border px-2 text-[13px] outline-none"
 					data-canvas-board-name-field
+					data-keep-enter
+					data-handles-escape
 				/>
 			) : (
-				<button type="button" onDoubleClick={() => setRenaming(true)} title={t("Double-click to rename")} className="hover:bg-accent h-7 max-w-52 truncate rounded-md px-2 text-[13px] font-medium transition-colors" data-canvas-board-name>
+				<button
+					type="button"
+					onClick={startRename}
+					onKeyDown={(event) => {
+						if (event.key !== "Enter" && event.key !== " ") return;
+						event.preventDefault();
+						startRename();
+					}}
+					title={t("Rename board")}
+					className="hover:bg-accent h-7 max-w-52 truncate rounded-md px-2 text-[13px] font-medium transition-colors"
+					data-canvas-board-name
+				>
 					{t(board.name)}
 				</button>
 			)}
@@ -134,7 +155,7 @@ function BoardSwitch() {
 					<DropdownMenuItem onSelect={() => useNodesStore.getState().addBoard(`Board ${doc.list.length + 1}`)} data-canvas-board-new>
 						{t("New board")}
 					</DropdownMenuItem>
-					<DropdownMenuItem onSelect={() => setRenaming(true)}>{t("Rename board")}</DropdownMenuItem>
+					<DropdownMenuItem onSelect={startRename}>{t("Rename board")}</DropdownMenuItem>
 					<DropdownMenuItem onSelect={() => setAsking(true)} className="text-destructive" data-canvas-board-delete>
 						{t("Delete board")}
 					</DropdownMenuItem>
@@ -214,6 +235,8 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 	const rf = useReactFlow();
 	const tr = useT();
 	const board = useNodesStore(shownBoard);
+	const boardProject = useNodesStore((s) => s.projectId);
+	const boardHost = useRef<HTMLDivElement>(null);
 	const menuOpener = useRef<((state: AddMenuState) => void) | null>(null);
 	const onAddAt = useCallback((open: (state: AddMenuState) => void) => {
 		menuOpener.current = open;
@@ -226,7 +249,7 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 	}, [boardId]);
 
 	const middle = () => {
-		const el = document.querySelector("[data-canvas-board]")?.getBoundingClientRect();
+		const el = boardHost.current?.querySelector("[data-canvas-board]")?.getBoundingClientRect();
 		return el ? { x: el.left + el.width / 2, y: el.top + el.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
 	};
 	// the cards on the board as React Flow measured them: a new card goes where it hides none of them
@@ -237,22 +260,25 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 			{ w: NODE_W, h: 260 },
 		);
 	const dropAsset = (assetId: string, client: { x: number; y: number } | null) => {
-		const asset = EditorCore.getInstance().media.getAssets().find((a) => a.id === assetId);
+		const editor = EditorCore.getInstance();
+		const s = useNodesStore.getState();
+		const current = shownBoard(s);
+		if (!boardHost.current || current?.id !== boardId || s.projectId !== boardProject || editor.project.getActiveOrNull()?.metadata.id !== boardProject) return;
+		const asset = editor.media.getAssets().find((a) => a.id === assetId);
 		const kind = asset && kindOfMedia(asset.type);
-		const current = shownBoard(useNodesStore.getState());
-		if (!kind || !current) return;
+		if (!kind) return;
 		let at: { x: number; y: number };
 		let onCard: string | null = null;
 		if (client) {
 			const under = document.elementFromPoint(client.x, client.y);
-			if (!under?.closest("[data-canvas-board]")) return;
-			onCard = under.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
+			const targetBoard = under?.closest("[data-canvas-board]");
+			if (!targetBoard || !boardHost.current.contains(targetBoard)) return;
+			onCard = under?.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
 			at = rf.screenToFlowPosition(client);
 		} else {
 			const c = rf.screenToFlowPosition(middle());
 			at = freeNear({ x: c.x - NODE_W / 2, y: c.y - 80 });
 		}
-		const s = useNodesStore.getState();
 		const id = s.addNode(kind, { x: Math.round(at.x), y: Math.round(at.y) }, { mode: "media", source: { from: "media", id: assetId } });
 		// let go on a card: the item goes into that card's fitting port (a picture on a Video by AI: its first frame)
 		const after = onCard && shownBoard(useNodesStore.getState());
@@ -318,8 +344,8 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 	if (!board) return null;
 	return (
 		<div className="flex min-h-0 flex-1">
-			{drawer && <MediaDrawer onDrop={dropAsset} />}
-			<div className="relative min-w-0 flex-1">
+			{drawer && <MediaDrawer key={`${boardProject}:${board.id}`} onDrop={dropAsset} />}
+			<div ref={boardHost} className="relative min-w-0 flex-1">
 				<BoardCanvas key={board.id} board={board} onAddAt={onAddAt} />
 			</div>
 		</div>

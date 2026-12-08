@@ -3,14 +3,20 @@
 // The project's Media beside the board (the editor's Media panel is under the canvas): a tile dragged onto the board
 // becomes a node of its kind holding that item; a click puts it in the middle of the view. The drag is the pointer's
 // own (not the browser's drag and drop), so it follows the hand exactly and a real mouse in a test drives it the same.
-import { AudioWave01Icon } from "@hugeicons/core-free-icons";
-import { useRef, useState } from "react";
+import { AudioWave01Icon, Image02Icon, Search01Icon, SortingOneNineIcon, Video01Icon } from "@hugeicons/core-free-icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { useAssetUrl } from "@/components/editor/panels/assets/source/tile-media";
+import { groupByKind, kindHeading } from "@/components/editor/panels/assets/views/media-groups";
+import { isAppliedToolResult } from "@/components/editor/panels/assets/views/origin";
+import { useProjectMediaSearch } from "@/components/editor/panels/assets/views/use-project-media-search";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HugeiconsIcon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import type { MediaAsset } from "@/media/types";
-import { cn } from "@/utils/ui";
+import { compareMedia, type MediaSortKey } from "@/search/media-sort";
 
 export type DropAsset = (assetId: string, client: { x: number; y: number } | null) => void;
 
@@ -20,47 +26,62 @@ function Thumb({ asset }: { asset: MediaAsset }) {
 	if (asset.type === "audio" || !src) {
 		return (
 			<span className="bg-muted/60 text-muted-foreground grid aspect-video w-full place-items-center rounded-md">
-				<HugeiconsIcon icon={AudioWave01Icon} className="size-4" />
+				<HugeiconsIcon icon={asset.type === "audio" ? AudioWave01Icon : asset.type === "video" ? Video01Icon : Image02Icon} className="size-4" />
 			</span>
 		);
 	}
-	return <img src={src} alt="" draggable={false} className="bg-muted/60 aspect-video w-full rounded-md object-cover" />;
+	return <img src={src} alt="" draggable={false} loading="lazy" className="bg-muted/60 aspect-video w-full rounded-md object-cover" />;
 }
 
 function Tile({ asset, onDrop }: { asset: MediaAsset; onDrop: DropAsset }) {
-	const start = useRef<{ x: number; y: number; id: number } | null>(null);
+	const start = useRef<{ x: number; y: number; id: number; moved: boolean } | null>(null);
 	const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+	const cancel = useCallback(() => {
+		start.current = null;
+		setGhost(null);
+		window.removeEventListener("blur", cancel);
+	}, []);
+	useEffect(() => () => window.removeEventListener("blur", cancel), [cancel]);
 	return (
 		<>
 			<button
 				type="button"
 				title={asset.name}
-				className="hover:bg-accent flex cursor-grab touch-none flex-col gap-1 rounded-lg p-1 text-left transition-colors active:cursor-grabbing"
+				className="hover:bg-accent focus-visible:ring-ring flex min-w-0 cursor-grab touch-none flex-col gap-1 rounded-lg p-1 text-left outline-none transition-colors focus-visible:ring-2 active:cursor-grabbing"
 				data-canvas-media-tile={asset.id}
 				data-canvas-media-type={asset.type}
 				onPointerDown={(e) => {
-					if (e.button !== 0) return;
-					start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+					if (e.button !== 0 || !e.isPrimary) return;
 					e.currentTarget.setPointerCapture(e.pointerId);
+					start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
+					window.addEventListener("blur", cancel, { once: true });
 				}}
 				onPointerMove={(e) => {
 					const s = start.current;
-					if (!s || (!ghost && Math.hypot(e.clientX - s.x, e.clientY - s.y) < 4)) return;
+					if (s?.id !== e.pointerId || (!s.moved && Math.hypot(e.clientX - s.x, e.clientY - s.y) < 4)) return;
+					s.moved = true;
 					setGhost({ x: e.clientX, y: e.clientY });
 				}}
 				onPointerUp={(e) => {
-					const dragged = !!ghost;
-					start.current = null;
-					setGhost(null);
-					onDrop(asset.id, dragged ? { x: e.clientX, y: e.clientY } : null);
+					const s = start.current;
+					if (s?.id !== e.pointerId || e.button !== 0) return;
+					const { clientX: x, clientY: y } = e;
+					cancel();
+					if (s.moved || Math.hypot(x - s.x, y - s.y) >= 4) onDrop(asset.id, { x, y });
+					else if (e.currentTarget.contains(document.elementFromPoint(x, y))) onDrop(asset.id, null);
 				}}
-				onPointerCancel={() => {
-					start.current = null;
-					setGhost(null);
+				onPointerCancel={(e) => { if (start.current?.id === e.pointerId) cancel(); }}
+				onLostPointerCapture={(e) => { if (start.current?.id === e.pointerId) cancel(); }}
+				onClick={(e) => { if (e.detail === 0) onDrop(asset.id, null); }}
+				onKeyDown={(e) => {
+					if (e.key !== "Enter" || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+					e.preventDefault();
+					e.stopPropagation();
+					if (!e.repeat) onDrop(asset.id, null);
 				}}
 			>
 				<Thumb asset={asset} />
-				<span className="truncate px-0.5 text-[11px]" data-no-translate>
+				<span className="w-full truncate px-0.5 text-[11px]" data-no-translate>
 					{asset.name}
 				</span>
 			</button>
@@ -73,16 +94,86 @@ function Tile({ asset, onDrop }: { asset: MediaAsset; onDrop: DropAsset }) {
 	);
 }
 
+const SORTS: ReadonlyArray<{ key: MediaSortKey; label: string }> = [
+	{ key: "name", label: "Name" },
+	{ key: "type", label: "Type" },
+	{ key: "duration", label: "Duration" },
+	{ key: "size", label: "Size" },
+	{ key: "date", label: "Date modified" },
+	{ key: "origin", label: "Source or result" },
+];
+
 export function MediaDrawer({ onDrop }: { onDrop: DropAsset }) {
 	const t = useT();
-	const assets = useEditor((e) => e.media.getAssets().filter((a) => !a.ephemeral && !a.motionProxy && (a.type === "image" || a.type === "video" || a.type === "audio")), ["media"]);
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const sortBy = useAssetsPanelStore((s) => s.mediaSortBy);
+	const order = useAssetsPanelStore((s) => s.mediaSortOrder);
+	const [query, setQuery] = useState("");
+	const [rank, setRank] = useState(true);
+	const searching = !!query.trim();
+	const sorted = useMemo(() => assets
+		.filter((a) => !a.ephemeral && !a.motionProxy && !isAppliedToolResult(a) && (a.type === "image" || a.type === "video" || a.type === "audio"))
+		.sort((a, b) => compareMedia(a, b, sortBy, order)), [assets, sortBy, order]);
+	const matches = useProjectMediaSearch(sorted, query, rank);
+	const groups = useMemo(() => groupByKind(matches, (asset) => asset.type), [matches]);
 	return (
-		<aside className="flex w-44 shrink-0 flex-col border-r" data-canvas-media>
-			<div className="text-muted-foreground flex h-8 shrink-0 items-center px-3 text-[11px] font-medium">{t("Media")}</div>
-			<div className={cn("scrollbar-hidden grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-1 overflow-y-auto px-1.5 pb-2")}>
-				{assets.length === 0 && <span className="text-muted-foreground col-span-2 px-1.5 py-1 text-[11px]">{t("Media is empty")}</span>}
-				{assets.map((a) => (
-					<Tile key={a.id} asset={a} onDrop={onDrop} />
+		<aside aria-label={t("Media")} className="flex w-48 max-w-[44%] shrink-0 flex-col border-r" data-canvas-media>
+			<div className="text-muted-foreground flex h-8 shrink-0 items-center justify-between gap-1 px-2 text-xs font-medium">
+				<span>{t("Media")}</span>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<button type="button" aria-label={t("Sort by")} title={t("Sort by")} className="hover:bg-accent focus-visible:ring-ring grid size-6 place-items-center rounded outline-none focus-visible:ring-2" data-canvas-media-sort>
+							<HugeiconsIcon icon={SortingOneNineIcon} className="size-4" />
+						</button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end">
+						{searching && <DropdownMenuItem data-canvas-media-sort-by="relevance" onSelect={() => setRank(true)}>{t("Relevance")} {rank && "✓"}</DropdownMenuItem>}
+						{SORTS.map(({ key, label }) => {
+							const active = sortBy === key && !(searching && rank);
+							return (
+								<DropdownMenuItem key={key} data-canvas-media-sort-by={key} onSelect={() => {
+									setRank(false);
+									useAssetsPanelStore.getState().setMediaSort({ key, order: active && order === "asc" ? "desc" : "asc" });
+								}}>
+									{t(label)} {active && (order === "asc" ? "↑" : "↓")}
+								</DropdownMenuItem>
+							);
+						})}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+			<div className="relative mx-2 mb-1 shrink-0">
+				<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2" />
+				<Input
+					type="search"
+					value={query}
+					onChange={(e) => { setQuery(e.currentTarget.value); if (!e.currentTarget.value.trim()) setRank(true); }}
+					onKeyDown={(e) => {
+						if (e.key !== "Escape" || !query) return;
+						e.preventDefault();
+						e.stopPropagation();
+						setQuery("");
+						setRank(true);
+					}}
+					aria-label={t("Search project media")}
+					placeholder={t("Search project media")}
+					className="h-7 pl-6 text-xs"
+					data-canvas-media-search
+				/>
+			</div>
+			<div className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+				{groups.length === 0 && (
+					<p role="status" className="text-muted-foreground px-1.5 py-1 text-[11px] [overflow-wrap:anywhere]">
+						{searching ? t("No media matches “{q}”", { q: query.trim() }) : t("Media is empty")}
+					</p>
+				)}
+				{groups.map(({ kind, items }) => (
+					<section key={kind} data-canvas-media-group={kind}>
+						<h3 className="text-muted-foreground px-1.5 pt-1.5 text-[11px] font-medium">{t(kindHeading(kind))}</h3>
+						<div className="grid grid-cols-2 gap-1">
+							{items.map((asset) => <Tile key={asset.id} asset={asset} onDrop={onDrop} />)}
+						</div>
+					</section>
 				))}
 			</div>
 		</aside>

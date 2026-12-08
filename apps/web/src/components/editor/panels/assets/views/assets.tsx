@@ -10,7 +10,7 @@ import { mediaCopy } from "@/complete/media-actions";
 import { TileHint } from "@/effects/components/tile-selection";
 import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
 import { type MediaRow, PendingMediaTile, SETTLE_CLASS, landingAssetIds, usePendingMedia, withPending } from "@/jobs/components/pending-media";
-import { type Job, jobCenter, useJobsStore } from "@/jobs/store";
+import { type Job, jobCenter } from "@/jobs/store";
 import { generateUUID } from "@/utils/id";
 import Image from "next/image";
 import { CONVERTIBLE_ACCEPT } from "@/media/convert";
@@ -85,7 +85,7 @@ import { compareMedia } from "@/search/media-sort";
 import { Input } from "@/components/ui/input";
 import { groupByKind, groupWithPending, kindHeading } from "./media-groups";
 import { useMediaGroupStore } from "./media-group-store";
-import { mediaFieldsOf, spokenByMedia } from "./media-search-fields";
+import { useProjectMediaSearch } from "./use-project-media-search";
 import { useStudioStore } from "@/studio/client/studio-store";
 import {
 	CloudUploadIcon,
@@ -262,8 +262,6 @@ export function MediaView() {
 		setMediaSort({ key, order });
 	};
 	const compounds = useMediaCompoundItems(query, mediaSortBy, mediaSortOrder, rankSearch);
-	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
-	const spoken = useMemo(() => searching ? spokenByMedia(scenes) : new Map<string, string>(), [searching, scenes]);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const openWebSearch = (text = "") => {
 		setWebQuery(text);
@@ -288,18 +286,7 @@ export function MediaView() {
 	// Smart search (WISHES 111, src/search/media-search.ts): a kind said in words («видео», «фото», «музыка», «голос»),
 	// a name typed loosely (typos, the other layout, translit), the words spoken in a clip (the captions heard in it —
 	// nothing is transcribed for a search), what a generated item was made from, a length («длинные», «до 10 с»).
-	const items = useMemo(() => {
-		if (!searching) return filteredMediaItems;
-		const prompts = new Map<string, string>();
-		for (const job of useJobsStore.getState().jobs) {
-			const id = job.place?.media?.assetId;
-			const media = job.place?.media;
-			const input = job.resume?.input as { prompt?: unknown; text?: unknown } | undefined;
-			const source = input?.prompt ?? input?.text ?? job.title;
-			if (id && (!media?.projectId || media.projectId === activeProjectId) && typeof source === "string") prompts.set(id, source);
-		}
-		return searchMedia({ items: filteredMediaItems, query, rank: rankSearch, fieldsOf: (item) => mediaFieldsOf(item, spoken, (id) => prompts.get(id)) });
-	}, [filteredMediaItems, query, rankSearch, searching, spoken, activeProjectId]);
+	const items = useProjectMediaSearch(filteredMediaItems, query, rankSearch);
 	// (a generated picture, a lipsync take, a YouTube piece) are all media, in the order the user sorts by.
 	// By kind (WISHES 110): Video, Photos, Audio… under headings inside the list, each folded or open as the user left it.
 	// ⇧-click and the arrows go in the order the list shows; a folded group's items are not in it.

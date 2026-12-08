@@ -201,7 +201,8 @@ export function focusPanel(step: 1 | -1) {
 		return;
 	}
 	currentTile = null;
-	focusElement(next);
+	const tracks = [...next.querySelectorAll<HTMLElement>("[data-timeline-track-select]:not(:disabled)")].filter(isVisible);
+	focusElement((step > 0 ? tracks[0] : tracks.at(-1)) ?? next);
 }
 
 /** ⌘F: the search field of the focused panel, else of the asset panel. */
@@ -382,12 +383,14 @@ const FOCUSABLE = 'input, button, select, textarea, a[href], [tabindex]';
  * Tab in the inspector walks its controls (fields, ◆, switches, buttons) the browser's way; only from the last one
  * (⇧Tab: the first) it jumps to the next panel. The global Tab = next panel made the ◆ unreachable.
  */
-export function tabStaysInInspector(ev: KeyboardEvent): boolean {
+export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 	const active = document.activeElement;
 	if (!(active instanceof HTMLElement)) return false;
 	const inspector = active.closest<HTMLElement>("[data-inspector-tab]");
-	if (!inspector) return false;
-	const controls = [...inspector.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+	const tracks = active.matches("[data-timeline-track-select]") ? active.closest<HTMLElement>("[data-timeline-tracks-scroll]") : null;
+	const panel = inspector ?? tracks;
+	if (!panel) return false;
+	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(
 		(control) => control.tabIndex >= 0 && !control.hasAttribute("disabled") && isVisible(control),
 	);
 	return tabStaysInList({ index: controls.indexOf(active), count: controls.length, backwards: ev.shiftKey });

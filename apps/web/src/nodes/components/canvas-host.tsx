@@ -87,6 +87,7 @@ export function CanvasHost() {
 			const root = document.querySelector("[data-node-canvas-root]");
 			if (overlayAbove(root)) return;
 			const active = document.activeElement;
+			if (active?.closest("[data-node-canvas-root] [data-handles-escape]")) return;
 			// Esc in a field leaves the field first
 			if (active instanceof HTMLElement && active.closest("[data-node-canvas-root]") && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)) {
 				active.blur();

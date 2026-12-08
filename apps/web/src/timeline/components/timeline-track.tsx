@@ -3,6 +3,7 @@
 import { Film01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { selectTrackClips } from "@/timeline/hooks/element/use-element-selection";
 import { touchingEdges } from "@/timeline/trim/touching";
 import { useLinkedItemIds } from "@/timeline/hooks/use-linked-items";
 import { toast } from "sonner";
@@ -217,8 +218,16 @@ function TimelineTrackContentImpl({
 			    pointer goes through this one instead of finding a button it can't press. */}
 			<button
 				type="button"
-				className="pointer-events-none absolute inset-0 m-0 size-full appearance-none border-0 bg-transparent p-0"
-				aria-label={`Select ${/track$/i.test(track.name) ? track.name : `${track.name} track`}`}
+				className="pointer-events-none absolute inset-0 m-0 size-full appearance-none border-0 bg-transparent p-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+				aria-label={t("Select clips on {track}", { track: track.name })}
+				data-timeline-track-select
+				disabled={track.locked || track.elements.length === 0}
+				onKeyDown={(event) => {
+					if (event.key !== "Enter" && event.key !== " ") return;
+					event.preventDefault();
+					if (!event.repeat) selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey);
+				}}
+				onClick={(event) => selectTrackClips(EditorCore.getInstance(), track, event.metaKey || event.ctrlKey || event.shiftKey)}
 			/>
 			{/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- spatial gesture surface; the wrapping <button> handles keyboard track selection, this <div> only forwards background clicks for box-select / deselect. */}
 			<div

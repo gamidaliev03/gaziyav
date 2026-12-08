@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { groupByTopic, topicSearchWords } from "../../topics";
 import { groupByKind, groupWithPending, kindHeading } from "../media-groups";
-import { mediaFieldsOf, spokenByMedia } from "../media-search-fields";
+import { mediaFieldsOf, mediaJobText, spokenByMedia } from "../media-search-fields";
 import { nextWebSelection } from "../web-selection";
 import { compareMedia } from "@/search/media-sort";
 import { searchMedia } from "@/search/media-search";
@@ -73,6 +73,19 @@ describe("what Media's search knows (WISHES 111)", () => {
 		const f = mediaFieldsOf({ id: "m1", name: "a.mp4", type: "video", duration: 12, origin: "result", attribution: { title: "Ocean" } }, new Map([["m1", "кофе"]]), () => "a calm sea");
 		expect(f).toEqual({ name: "a.mp4", kind: "video", seconds: 12, generated: true, titles: ["Ocean"], prompt: "a calm sea", spoken: "кофе" });
 		expect(mediaFieldsOf({ id: "p", name: "p.png", type: "image", duration: 5 }, new Map()).seconds).toBeUndefined();
+	});
+	test("project jobs expose saved prompts and voice text only in their owning project", () => {
+		const job = (id: string, projectId: string | undefined, input: object) => ({
+			title: "Generated take",
+			resume: { type: "generate", input },
+			place: { media: { assetId: id, projectId, name: id, type: "audio" as const } },
+		});
+		const prompts = mediaJobText([
+			job("picture", "p1", { prompt: "Ivory lighthouse" }),
+			job("voice", undefined, { text: "Night watch" }),
+			job("hidden", "p2", { prompt: "A different project's take" }),
+		], "p1");
+		expect([...prompts]).toEqual([["picture", "Ivory lighthouse"], ["voice", "Night watch"]]);
 	});
 
 	test("renamed originals and existing metadata are searchable without reading file contents", () => {

@@ -97,6 +97,7 @@ import {
 import { TIMELINE_HORIZONTAL_WHEEL_STEP_PX } from "./interaction";
 import { TimelineToolbar } from "./timeline-toolbar";
 import {
+	selectTrackClips,
 	useElementSelection,
 	useElementSelectionActions,
 } from "@/timeline/hooks/element/use-element-selection";
@@ -1176,13 +1177,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 											title={`${trackLabels[index]} — click to select its clips, ⌘-click to add them`}
 											onClick={(event) => {
 												if ((event.target as HTMLElement).closest("button")) return;
-												const own = track.elements.map((element) => ({ trackId: track.id, elementId: element.id }));
-												const additive = event.metaKey || event.ctrlKey || event.shiftKey;
-												const current = additive ? editor.selection.getSelectedElements() : [];
-												const seen = new Set(current.map((ref) => ref.elementId));
-												editor.selection.setSelectedElements({
-													elements: [...current, ...own.filter((ref) => !seen.has(ref.elementId))],
-												});
+												selectTrackClips(editor, track, event.metaKey || event.ctrlKey || event.shiftKey);
 											}}
 										>
 											{/* CapCut's track header: type, lock, eye, sound, ⋯ (and Cover on the main track). */}

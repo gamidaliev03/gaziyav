@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useEditor } from "@/editor/use-editor";
 import type { EditorCore } from "@/core";
-import type { ElementRef } from "@/timeline/types";
+import type { ElementRef, TimelineTrack } from "@/timeline/types";
 import { type ClickKeys, clickSelection } from "@/timeline/selection-click";
 import { expandToGroups } from "@/timeline/groups";
 
@@ -14,6 +14,17 @@ export function clickSelect(editor: EditorCore, target: ElementRef, keys: ClickK
 	const next = clickSelection({ tracks, current: editor.selection.getSelectedElements(), anchor: editor.selection.getSelectionAnchor(), target, keys });
 	// A grouped clip (⌘G) never comes alone: the rest of its group joins the selection.
 	editor.selection.setSelectedElements({ elements: expandToGroups({ tracks, elements: next.elements }), anchor: next.anchor });
+}
+
+/** The same selection whether the track is activated by its header or by keyboard. */
+export function selectTrackClips(editor: EditorCore, track: TimelineTrack, additive: boolean): void {
+	if (track.locked || track.elements.length === 0) return;
+	const current = additive ? editor.selection.getSelectedElements() : [];
+	const seen = new Set(current.map((ref) => ref.elementId));
+	const added = track.elements
+		.filter((element) => !seen.has(element.id))
+		.map((element) => ({ trackId: track.id, elementId: element.id }));
+	editor.selection.setSelectedElements({ elements: [...current, ...added] });
 }
 
 /**

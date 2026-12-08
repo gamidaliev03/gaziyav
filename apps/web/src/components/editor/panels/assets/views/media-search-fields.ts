@@ -4,6 +4,20 @@
 // that made it (while the app remembers it), a web picture's title on its site from its credit. Free of React.
 import type { MediaSearchFields } from "@/search/media-search";
 import { uniqueWords } from "@/search/media-search";
+import type { Job } from "@/jobs/store";
+
+/** What each completed or pending job calls its own asset. Legacy unscoped IDs still match by their unique asset ID. */
+export function mediaJobText(jobs: readonly Pick<Job, "title" | "resume" | "place">[], projectId: string | undefined): Map<string, string> {
+	const texts = new Map<string, string>();
+	for (const job of jobs) {
+		const media = job.place?.media;
+		if (!media?.assetId || (media.projectId && media.projectId !== projectId)) continue;
+		const input = job.resume?.input as { prompt?: unknown; text?: unknown } | undefined;
+		const source = input?.prompt ?? input?.text ?? job.title;
+		if (typeof source === "string" && source.trim()) texts.set(media.assetId, source);
+	}
+	return texts;
+}
 
 interface ElementLike {
 	id: string;

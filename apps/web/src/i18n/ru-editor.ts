@@ -160,6 +160,7 @@ export const RU_EDITOR: Record<string, string> = {
 	"Short": "Низкая",
 	"Tall": "Высокая",
 	"Audio waveform size": "Размер волны звука",
+	"Select clips on {track}": "Выделить клипы на дорожке «{track}»",
 	"Hide track": "Скрыть дорожку",
 	"Show track": "Показать дорожку",
 	"Lock track": "Закрепить дорожку",

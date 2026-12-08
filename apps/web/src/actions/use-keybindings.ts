@@ -20,7 +20,7 @@ import {
 	isFocusFromTab,
 	noteFocusInput,
 	spacePressesFocused,
-	tabStaysInInspector,
+	tabStaysInPanelControls,
 } from "@/keyboard/navigation";
 
 /** Timeline edits a floating window's own keys must never reach (its fields and slots handle ⌫, ⌘C / ⌘V, ⌘A). */
@@ -88,6 +88,7 @@ export function useKeybindingsListener() {
 			const normalizedKey = (ev.key ?? "").toLowerCase();
 
 			if (isLoadingProject || isRecording || ev.isComposing) return;
+			if ((ev.key === "Enter" || ev.key === " ") && document.activeElement?.matches("[data-timeline-track-select]")) return;
 			// K held: J / L step a frame (shuttle.ts).
 			const pressed = getKeybindingString(ev);
 			if (pressed && keybindings.get(pressed) === "shuttle-stop" && !isTextEntryElement(document.activeElement)) shuttleStopKey.press(ev.code);
@@ -172,7 +173,7 @@ export function useKeybindingsListener() {
 			if (WINDOW_OWNED.has(boundAction) && activeElement instanceof HTMLElement && activeElement.closest("[data-tool-window]")) return;
 
 			if (isTextInput && !FIELD_SAFE_ACTIONS.has(boundAction)) return;
-			if ((boundAction === "focus-next-panel" || boundAction === "focus-previous-panel") && tabStaysInInspector(ev)) return;
+			if ((boundAction === "focus-next-panel" || boundAction === "focus-previous-panel") && tabStaysInPanelControls(ev)) return;
 			const role = activeElement instanceof HTMLElement ? activeElement.getAttribute("role") : null;
 			if (role && OWN_ARROW_ROLES.has(role) && NAV_KEYS.has(ev.key)) return;
 			if (ev.repeat && !REPEATABLE_ACTIONS.has(boundAction)) {
