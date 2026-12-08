@@ -116,6 +116,7 @@ const museCode = (file: string, size: number, sha256: string): ModelFile => ({
 
 const WHISPER_REV = "5359861c739e955e79d9a303bcbc70fb988958b1";
 export const WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
+export const WHISPER_BYTES = 574_041_195;
 /** The speech detector beside the speech model (transcribe/server/whisper.ts findVad): Silero VAD 6.2.0 as ggml-org publishes it for whisper.cpp. */
 const WHISPER_VAD_REV = "9ffd54a1e1ee413ddf265af9913beaf518d1639b";
 export const WHISPER_VAD_FILE = "ggml-silero-v6.2.0.bin";
@@ -226,11 +227,11 @@ const MAC_ORIGINALS: ModelSpec[] = [
 		appleSiliconOnly: false,
 		root: modelDirs.whisper,
 		files: [
-			hfFile("ggerganov/whisper.cpp", WHISPER_REV, WHISPER_FILE, WHISPER_FILE, 574_041_195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
+			hfFile("ggerganov/whisper.cpp", WHISPER_REV, WHISPER_FILE, WHISPER_FILE, WHISPER_BYTES, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"),
 			{ ...hfFile("ggml-org/whisper-vad", WHISPER_VAD_REV, WHISPER_VAD_FILE, WHISPER_VAD_FILE, 885_098, "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"), optional: true },
 		],
 		credit: "Whisper large-v3-turbo (OpenAI, MIT) in the whisper.cpp format (ggml-org, MIT), Silero VAD 6.2.0 (Silero Team, MIT) in the whisper.cpp format (ggml-org, MIT)",
-		diskBytes: 574_041_195,
+		diskBytes: WHISPER_BYTES,
 		minMemory: 4e9,
 	},
 	{

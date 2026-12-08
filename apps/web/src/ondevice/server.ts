@@ -116,6 +116,11 @@ function hasVerifiedMarker(spec: ModelSpec): boolean {
 	}
 }
 
+/** A partial download (.part) stays resumable. An unusable final speech file needs Repair. */
+function hasPreviousInstall(spec: ModelSpec): boolean {
+	return spec.id === "whisper" ? fs.existsSync(path.join(spec.root(), spec.files[0].dest)) : hasVerifiedMarker(spec);
+}
+
 function hasPython(spec: ModelSpec, root = spec.root()): boolean {
 	const file = pythonOf(spec, root);
 	try {
@@ -225,7 +230,7 @@ export function ondeviceUnavailable(id: ModelId): string | null {
 	const why = unsupported(spec);
 	if (why) return why;
 	if (!isInstalled(spec)) {
-		return hasVerifiedMarker(spec) ? "Repair the model in Settings → Performance → Models." : `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
+		return hasPreviousInstall(spec) ? "Repair the model in Settings → Performance → Models." : `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
 	}
 	return null;
 }
@@ -285,7 +290,7 @@ export function installBytes(spec: ModelSpec, inPlace = false): number {
 export function ondeviceStatus(): ModelStatus[] {
 	return MODELS.map((spec) => {
 		const installed = isInstalled(spec);
-		const verifiedMarker = spec.id !== "whisper" && hasVerifiedMarker(spec);
+		const previousInstall = hasPreviousInstall(spec);
 		const jobId = jobs.get(owner(spec.id) as ModelId);
 		const job = jobId ? (getJob(jobId) ?? undefined) : undefined;
 		return {
@@ -296,8 +301,8 @@ export function ondeviceStatus(): ModelStatus[] {
 			diskBytes: spec.diskBytes,
 			installBytes: IS_MAC && spec.id === "voicechange" && installed ? 0 : installBytes(spec),
 			installed,
-			verified: installed && (spec.id === "whisper" || verifiedMarker),
-			...(!installed && verifiedMarker ? { needsRepair: true } : {}),
+			verified: installed && (spec.id === "whisper" || previousInstall),
+			...(!installed && previousInstall ? { needsRepair: true } : {}),
 			unsupported: unsupported(spec),
 			note: note(spec),
 			bundled: isBundled(spec),
@@ -526,6 +531,11 @@ async function fetchFiles(spec: ModelSpec, root: string, job: Job, signal: Abort
 	const t0 = Date.now();
 	let first = -1;
 	for (const f of files) {
+		// Preserve a folder accidentally placed at the speech weight's filename; the repaired weight needs that path.
+		if (verifyExisting && spec.id === "whisper") {
+			const dest = path.join(root, f.dest);
+			if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isDirectory()) fs.renameSync(dest, `${dest}.folder-${crypto.randomUUID()}`);
+		}
 		const existing = verifyExisting ? modelFileOnDisk(root, f) : undefined;
 		if (existing) {
 			const dest = path.join(root, existing.dest);
@@ -799,7 +809,7 @@ export async function startInstall(id: string, { repair = false, background = fa
 	const installed = isInstalled(spec);
 	const addons = !repair && installed ? missingAddons(spec, root) : [];
 	if (addons.length) return startAddons(spec, addons, root, { background, pace });
-	const inPlace = installed ? repair : hasVerifiedMarker(spec);
+	const inPlace = installed ? repair : hasPreviousInstall(spec);
 	const bundled = isBundled(spec);
 	const need = installBytes(spec, inPlace && installed);
 	const free = freeBytes(parent);
@@ -813,7 +823,7 @@ export async function startInstall(id: string, { repair = false, background = fa
 	const stages = [
 		...(spec.python ? [{ id: "runtime", title: "Setting up the runtime", timeout: 3600 }] : []),
 		// A background download waits out every export and AI run: its time limit is a day, not six hours.
-		{ id: "files", title: inPlace ? "Checking the model files" : bundled ? "Preparing the model" : `Downloading the model (${GB(fileBytes)})`, timeout: (background ? 24 : 6) * 3600 },
+		{ id: "files", title: inPlace ? "Checking the model files" : bundled ? "Preparing the model" : `Downloading the model (${fileBytes < 1e9 ? MB(fileBytes) : GB(fileBytes)})`, timeout: (background ? 24 : 6) * 3600 },
 		...(spec.python || spec.id === "denoise" ? [{ id: "check", title: "Self-test", timeout: 900 }] : []),
 	];
 	// The pace stops applying the moment a feature asks for this very model (it then waits for it in its own progress).

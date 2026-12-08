@@ -99,7 +99,7 @@ function ModelRow({ model }: { model: ModelStatus }) {
 							</div>
 						) : (
 							<div className="flex gap-1.5">
-								{model.id !== "whisper" && (
+								{(model.id !== "whisper" || model.needsRepair) && (
 									<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => ondeviceApi.repair(model.id))} data-testid={`ondevice-repair-${model.id}`}>
 										{t("Repair")}
 									</Button>

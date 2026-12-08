@@ -9,6 +9,7 @@ import { isPackaged, modelDirs } from "@/platform/paths";
 import type { Span, Word } from "@/transcribe/align";
 import { VAD_PAD, vadSegmentOf } from "@/transcribe/vad";
 import { IS_WINDOWS } from "@/platform/os";
+import { WHISPER_BYTES, WHISPER_FILE } from "@/ondevice/manifest";
 import { pausableTimeout, trackProcess, waitCool } from "@/ondevice/thermal";
 import { MODEL_NICE } from "@/studio/server/tools";
 
@@ -44,7 +45,7 @@ export function findWhisper(): string | null {
 
 /** Best first: the quantized large-v3-turbo is the accuracy/speed sweet spot (~1% WER on Russian). */
 const PREFERRED = [
-	"ggml-large-v3-turbo-q5_0.bin",
+	WHISPER_FILE,
 	"ggml-large-v3-turbo-q8_0.bin",
 	"ggml-large-v3-turbo.bin",
 	"ggml-large-v3.bin",
@@ -62,18 +63,37 @@ function speechModelDirs(): string[] {
 	].filter(Boolean) as string[];
 }
 
+// Check the GGML header without loading the weights when Settings polls. The app's pinned file also has a known size.
+function readableSpeechModel(file: string): boolean {
+	try {
+		const stat = fs.statSync(file, { throwIfNoEntry: false });
+		// Even the smallest quantized speech model is several megabytes.
+		if (!stat?.isFile() || stat.size < 1024 * 1024) return false;
+		if (path.basename(file) === WHISPER_FILE && stat.size !== WHISPER_BYTES) return false;
+		const fd = fs.openSync(file, "r");
+		try {
+			const header = Buffer.alloc(4);
+			return fs.readSync(fd, header, 0, header.length, 0) === header.length && header.readUInt32LE() === 0x67676d6c;
+		} finally {
+			fs.closeSync(fd);
+		}
+	} catch {
+		return false;
+	}
+}
+
 export function findModel(): string | null {
-	if (process.env.WHISPER_MODEL && fs.existsSync(process.env.WHISPER_MODEL)) return process.env.WHISPER_MODEL;
+	if (process.env.WHISPER_MODEL && readableSpeechModel(process.env.WHISPER_MODEL)) return process.env.WHISPER_MODEL;
 	const dirs = speechModelDirs();
 	for (const name of PREFERRED) {
 		for (const dir of dirs) {
 			const p = path.join(dir, name);
-			if (fs.existsSync(p)) return p;
+			if (readableSpeechModel(p)) return p;
 		}
 	}
 	for (const dir of dirs) {
 		try {
-			const any = fs.readdirSync(dir).find((n) => /^ggml-.*\.bin$/.test(n) && !n.includes("silero"));
+			const any = fs.readdirSync(dir).find((n) => /^ggml-.*\.bin$/.test(n) && !n.includes("silero") && !PREFERRED.includes(n) && readableSpeechModel(path.join(dir, n)));
 			if (any) return path.join(dir, any);
 		} catch {}
 	}

@@ -76,3 +76,44 @@ test("complete earlier installs stay verified, truncated weights and a missing r
 	fs.rmSync(python);
 	expect(status()).toMatchObject({ installed: false, verified: false, needsRepair: true });
 });
+
+test("Settings offers Repair for a bad Whisper file and recognises a usable legacy speech model", () => {
+	const spec = modelSpec("whisper")!;
+	const file = spec.files[0];
+	const weight = path.join(spec.root(), file.dest);
+	const previousBin = process.env.STUDIO_BIN_DIR;
+	const previousModel = process.env.WHISPER_MODEL;
+	// Isolate the bundled, explicit and legacy locations from any models on the developer's machine.
+	process.env.STUDIO_BIN_DIR = path.join(directory, "App", "bin");
+	delete process.env.WHISPER_MODEL;
+	const speech = () => ondeviceStatus().find((model) => model.id === "whisper");
+	try {
+		fs.mkdirSync(spec.root(), { recursive: true });
+		createSparseFile(weight + ".part", 12);
+		expect(speech()).toMatchObject({ installed: false, verified: false });
+		expect(speech()?.needsRepair).toBeUndefined();
+		fs.mkdirSync(weight);
+		expect(speech()).toMatchObject({ installed: false, verified: false, needsRepair: true });
+		fs.rmdirSync(weight);
+		fs.writeFileSync(weight, "broken");
+		expect(ondeviceState("whisper").installed).toBe(false);
+		expect(speech()?.needsRepair).toBe(true);
+		createSparseFile(weight, file.size);
+		expect(speech()?.installed).toBe(false);
+		const old = path.join(spec.root(), "ggml-tiny.en.bin");
+		createSparseFile(old, 2 ** 20);
+		const fd = fs.openSync(old, "r+");
+		try {
+			fs.writeSync(fd, Buffer.from("lmgg"));
+		} finally {
+			fs.closeSync(fd);
+		}
+		expect(speech()).toMatchObject({ installed: true, verified: true });
+		expect(speech()?.needsRepair).toBeUndefined();
+	} finally {
+		if (previousBin === undefined) delete process.env.STUDIO_BIN_DIR;
+		else process.env.STUDIO_BIN_DIR = previousBin;
+		if (previousModel === undefined) delete process.env.WHISPER_MODEL;
+		else process.env.WHISPER_MODEL = previousModel;
+	}
+});
