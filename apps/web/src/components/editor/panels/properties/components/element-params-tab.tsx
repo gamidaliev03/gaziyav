@@ -38,7 +38,7 @@ export function ParamRows({
 	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
 		startTime: element.startTime,
 		duration: element.duration,
-		animated: Object.keys(element.animations ?? {}).length > 0,
+		animated: rows.some((row) => !!element.animations?.[typeof row === "string" ? row : row.key]),
 		elementId: element.id,
 	});
 	const all = getElementParams({ element });

@@ -88,6 +88,8 @@ export class TimelineManager {
 	private listeners = new Set<() => void>();
 	private previewOverlay = new Map<string, Partial<TimelineElement>>();
 	private previewTracks: SceneTracks | null = null;
+	// A committed edit replaces the scene's tracks. Playback and preview ask for the end several times per frame.
+	private durations = new WeakMap<SceneTracks, MediaTime>();
 	private previewLayout: { before: SceneTracks; tracks: SceneTracks } | null = null;
 	/** The committed tracks `previewTracks` was built from: when they change by any path, it is built again. */
 	private previewBase: SceneTracks | null = null;
@@ -231,7 +233,12 @@ export class TimelineManager {
 			return ZERO_MEDIA_TIME;
 		}
 
-		return calculateTotalDuration({ tracks: activeScene.tracks });
+		const tracks = activeScene.tracks;
+		const cached = this.durations.get(tracks);
+		if (cached !== undefined) return cached;
+		const duration = calculateTotalDuration({ tracks });
+		this.durations.set(tracks, duration);
+		return duration;
 	}
 
 	getLastFrameTime(): MediaTime {

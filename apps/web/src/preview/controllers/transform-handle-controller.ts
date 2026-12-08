@@ -1,7 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { MediaAsset } from "@/media/types";
 import {
-	getVisibleElementsWithBounds,
+	getVisibleElementWithBounds,
 	type Corner,
 	type Edge,
 	type ElementBounds,
@@ -215,28 +215,7 @@ export function resolveSelectedWithBounds({
 	mediaAssets: MediaAsset[];
 }): ElementWithBounds | null {
 	if (selectedElements.length !== 1) return null;
-	return buildSelectedWithBounds({
-		selectedElements,
-		elementsWithBounds: getVisibleElementsWithBounds({ tracks, currentTime, canvasSize, mediaAssets }),
-	});
-}
-
-function buildSelectedWithBounds({
-	selectedElements,
-	elementsWithBounds,
-}: {
-	selectedElements: readonly ElementRef[];
-	elementsWithBounds: readonly ElementWithBounds[];
-}): ElementWithBounds | null {
-	if (selectedElements.length !== 1) return null;
-
-	return (
-		elementsWithBounds.find(
-			(entry) =>
-				entry.trackId === selectedElements[0].trackId &&
-				entry.elementId === selectedElements[0].elementId,
-		) ?? null
-	);
+	return getVisibleElementWithBounds({ selection: selectedElements[0], tracks, currentTime, canvasSize, mediaAssets });
 }
 
 function buildCornerScaleAnimationReset({
@@ -326,9 +305,12 @@ export class TransformHandleController {
 	}
 
 	get selectedWithBounds(): ElementWithBounds | null {
-		return buildSelectedWithBounds({
+		return resolveSelectedWithBounds({
 			selectedElements: this.deps.scene.getSelectedElements(),
-			elementsWithBounds: this.getVisibleElementsWithBounds(),
+			tracks: this.deps.scene.getTracks(),
+			currentTime: this.deps.scene.getCurrentTime(),
+			canvasSize: this.deps.scene.getCanvasSize(),
+			mediaAssets: this.deps.scene.getMediaAssets(),
 		});
 	}
 
@@ -568,15 +550,6 @@ export class TransformHandleController {
 		}
 
 		pointerState.captureTarget.releasePointerCapture(pointerState.pointerId);
-	}
-
-	private getVisibleElementsWithBounds(): ElementWithBounds[] {
-		return getVisibleElementsWithBounds({
-			tracks: this.deps.scene.getTracks(),
-			currentTime: this.deps.scene.getCurrentTime(),
-			canvasSize: this.deps.scene.getCanvasSize(),
-			mediaAssets: this.deps.scene.getMediaAssets(),
-		});
 	}
 
 	private getSelectedVisualContext(): VisualSelectionContext | null {

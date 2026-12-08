@@ -1,3 +1,4 @@
+import { findElementById } from "@/timeline/element-index";
 import { useEditor } from "@/editor/use-editor";
 import { getElementLocalTime } from "@/animation";
 import { addMediaTime, mediaTime, type MediaTime } from "@/wasm";
@@ -74,11 +75,7 @@ export function useElementPlayhead({
 		if (!elementId) return { startTime, duration };
 		const tracks = e.timeline.getPreviewTracks() ? null : e.scenes.getActiveSceneOrNull()?.tracks;
 		if (!tracks) return { startTime, duration };
-		for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
-			const found = (track.elements as Array<{ id: string; startTime: MediaTime; duration: MediaTime }>).find((x) => x.id === elementId);
-			if (found) return { startTime: found.startTime, duration: found.duration };
-		}
-		return { startTime, duration };
+		return findElementById({ tracks, elementId })?.element ?? { startTime, duration };
 	};
 	const key = useEditor(
 		(e) => {

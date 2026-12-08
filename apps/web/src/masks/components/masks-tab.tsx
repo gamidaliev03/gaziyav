@@ -10,7 +10,7 @@ import {
 } from "@/masks";
 import { useEditor } from "@/editor/use-editor";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
-import { getVisibleElementsWithBounds } from "@/preview/element-bounds";
+import { getVisibleElementWithBounds } from "@/preview/element-bounds";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
 	ArrowExpandIcon,
@@ -19,7 +19,6 @@ import {
 	RotateClockwiseIcon,
 	TextFontIcon,
 } from "@hugeicons/core-free-icons";
-import { useMemo } from "react";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { FontPicker } from "@/components/ui/font-picker";
 import { NumberField } from "@/components/ui/number-field";
@@ -109,42 +108,8 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 			fallback: element,
 		});
 	const maskDefs = getMaskDefinitionsForMenu();
-	const tracks = useEditor(
-		(e) => e.timeline.getPreviewTracks() ?? e.scenes.getActiveScene().tracks,
-	);
-	const currentTime = useEditor((e) => e.playback.getCurrentTime());
-	const mediaAssets = useEditor((e) => e.media.getAssets());
-	const canvasSize = useEditor(
-		(e) => e.project.getActive().settings.canvasSize,
-	);
 	const masks = element.masks ?? [];
 	const renderMasks = renderElement.masks ?? masks;
-	const elementBounds = useMemo(() => {
-		const clampedTime = Math.min(
-			Math.max(currentTime, element.startTime),
-			element.startTime + element.duration - 1,
-		);
-
-		return (
-			getVisibleElementsWithBounds({
-				tracks,
-				currentTime: clampedTime,
-				canvasSize,
-				mediaAssets,
-			}).find(
-				(item) => item.trackId === trackId && item.elementId === element.id,
-			)?.bounds ?? null
-		);
-	}, [
-		canvasSize,
-		currentTime,
-		element.duration,
-		element.id,
-		element.startTime,
-		mediaAssets,
-		trackId,
-		tracks,
-	]);
 
 	const chooseShape = (type: MaskType | "none") => {
 		// A numeric field can still have a draft when the user clicks a shape.
@@ -153,6 +118,14 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 		if (!live || !isMaskableElement(live)) return;
 		const existing = live.masks ?? [];
 		const remaining = existing.slice(1);
+		const currentTime = Math.min(Math.max(editor.playback.getCurrentTime(), live.startTime), live.startTime + live.duration - 1);
+		const elementBounds = type === "none" ? null : getVisibleElementWithBounds({
+			tracks: editor.scenes.getActiveScene().tracks,
+			selection: { trackId, elementId: live.id },
+			currentTime,
+			canvasSize: editor.project.getActive().settings.canvasSize,
+			mediaAssets: editor.media.getAssets(),
+		})?.bounds;
 		const first = type === "none" ? undefined : buildDefaultMaskInstance({
 			maskType: type,
 			elementSize: elementBounds ? { width: elementBounds.width, height: elementBounds.height } : undefined,

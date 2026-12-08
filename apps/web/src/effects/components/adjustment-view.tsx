@@ -431,85 +431,87 @@ export function ColorControls({ target }: { target: Target }) {
 }
 
 const lookThumbCache = new Map<string, string>();
+const baseImages = new Map<string, Promise<ImageData | null>>();
+const pendingThumbnails = new Map<string, Set<(url: string) => void>>();
 onMemoryPressure(() => {
 	lookThumbCache.clear();
 	baseImages.clear();
 });
-/** The small photo each look is graded on, per photo (the default portrait or a theme's). */
-const baseImages = new Map<string, ImageData>();
-/** One canvas encodes every look tile's JPEG (made on first use: there is no document on the server). */
 let encodeCanvas: HTMLCanvasElement | null = null;
 const LOOK_PREVIEW_PHOTO = "/effects/preview.jpg";
+
+function loadLookPhoto(photo: string): Promise<ImageData | null> {
+	const cached = baseImages.get(photo);
+	if (cached) return cached;
+	const pending = new Promise<ImageData | null>((resolve) => {
+		const image = new Image();
+		image.onload = () => {
+			try {
+				const canvas = document.createElement("canvas");
+				canvas.width = canvas.height = 80;
+				const ctx = canvas.getContext("2d", { willReadFrequently: true });
+				const side = Math.min(image.naturalWidth, image.naturalHeight);
+				ctx?.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 80, 80);
+				resolve(ctx?.getImageData(0, 0, 80, 80) ?? null);
+			} catch {
+				resolve(null);
+			}
+		};
+		image.onerror = () => resolve(null);
+		image.src = photo;
+	});
+	baseImages.set(photo, pending);
+	void pending.then((data) => {
+		if (!data && baseImages.get(photo) === pending) baseImages.delete(photo);
+	});
+	return pending;
+}
+
+function encodeLookThumbnail(id: string, base: ImageData): string {
+	const out = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
+	const look = LOOKS.find((item) => item.id === id);
+	if (look) {
+		const d = out.data;
+		for (let i = 0; i < d.length; i += 4) {
+			const [r, g, b] = look.fn([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
+			d[i] = r * 255;
+			d[i + 1] = g * 255;
+			d[i + 2] = b * 255;
+		}
+	}
+	encodeCanvas ??= document.createElement("canvas");
+	encodeCanvas.width = out.width;
+	encodeCanvas.height = out.height;
+	encodeCanvas.getContext("2d", { willReadFrequently: true })?.putImageData(out, 0, 0);
+	return encodeCanvas.toDataURL("image/jpeg", 0.85);
+}
 
 function useLookThumbnail(id: string, photo: string = LOOK_PREVIEW_PHOTO): string | null {
 	const key = `${photo}|${id}`;
 	const [url, setUrl] = useState<string | null>(lookThumbCache.get(key) ?? null);
 	useEffect(() => {
-		const cachedUrl = lookThumbCache.get(key);
-		if (cachedUrl) {
-			setUrl(cachedUrl);
-			return;
-		}
-		let cancelled = false;
-		const render = (baseImage: ImageData) => {
-			// every tile also asks for the original ("none"): the first one queued makes it, the rest take it
-			const made = lookThumbCache.get(key);
-			if (made) {
-				if (!cancelled) setUrl(made);
-				return;
-			}
-			const size = baseImage.width;
-			const out = new ImageData(new Uint8ClampedArray(baseImage.data), size, size);
-			// The look's own function on the tile's 80×80 pixels (6 400 calls). A 33³ cube per tile was 36 000 calls
-			// each: with 105 filters opening at once, the page froze for 2.7 s.
-			const look = id === "none" || id === "custom" ? null : LOOKS.find((l) => l.id === id);
-			if (look) {
-				const d = out.data;
-				for (let i = 0; i < d.length; i += 4) {
-					const [r, g, b] = look.fn([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
-					d[i] = r * 255;
-					d[i + 1] = g * 255;
-					d[i + 2] = b * 255;
+		const cached = lookThumbCache.get(key);
+		setUrl(cached ?? null);
+		if (cached) return;
+		const subscribers = pendingThumbnails.get(key) ?? new Set<(url: string) => void>();
+		subscribers.add(setUrl);
+		if (!pendingThumbnails.has(key)) {
+			pendingThumbnails.set(key, subscribers);
+			void loadLookPhoto(photo).then((base) => {
+				if (!base || !subscribers.size) {
+					pendingThumbnails.delete(key);
+					return;
 				}
-			}
-			// a CPU canvas (willReadFrequently): a GPU one read every tile back from the GPU for the JPEG
-			encodeCanvas ??= document.createElement("canvas");
-			encodeCanvas.width = size;
-			encodeCanvas.height = size;
-			encodeCanvas.getContext("2d", { willReadFrequently: true })?.putImageData(out, 0, 0);
-			const dataUrl = encodeCanvas.toDataURL("image/jpeg", 0.85);
-			lookThumbCache.set(key, dataUrl);
-			if (!cancelled) setUrl(dataUrl);
-		};
-		// one tile per frame, none while a list scrolls (utils/scroll-idle-queue)
-		const queued = (baseImage: ImageData) =>
-			whenScrollIdle(() => {
-				if (!cancelled) render(baseImage);
+				whenScrollIdle(() => {
+					pendingThumbnails.delete(key);
+					if (!subscribers.size) return;
+					const thumbnail = encodeLookThumbnail(id, base);
+					lookThumbCache.set(key, thumbnail);
+					for (const show of subscribers) show(thumbnail);
+				});
 			});
-		const base = baseImages.get(photo);
-		if (base) {
-			queued(base);
-		} else {
-			const image = new Image();
-			image.onload = () => {
-				const canvas = document.createElement("canvas");
-				canvas.width = 80;
-				canvas.height = 80;
-				// read once with getImageData: a CPU canvas, not a GPU readback (a 110 ms frame on the first Filters open)
-				const ctx = canvas.getContext("2d", { willReadFrequently: true });
-				if (!ctx) return;
-				// The middle of a photo that isn't square (object-fit: cover).
-				const side = Math.min(image.naturalWidth, image.naturalHeight) || 80;
-				ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 80, 80);
-				const data = ctx.getImageData(0, 0, 80, 80);
-				baseImages.set(photo, data);
-				queued(data);
-			};
-			image.src = photo;
 		}
-		return () => {
-			cancelled = true;
-		};
+		return () => { subscribers.delete(setUrl); };
 	}, [id, key, photo]);
 	return url;
 }

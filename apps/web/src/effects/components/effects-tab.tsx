@@ -436,9 +436,10 @@ function EffectParamRow({
 	onCommit: () => void;
 }) {
 	const numeric = param.type === "number" && param.keyframable !== false;
-	const animatedClip = Object.keys(element.animations ?? {}).length > 0;
-	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({ startTime: element.startTime, duration: element.duration, animated: animatedClip });
 	const path = buildEffectParamPath({ effectId, paramKey: param.key });
+	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
+		startTime: element.startTime, duration: element.duration, animated: numeric && !!element.animations?.[path],
+	});
 	const resolved = numeric
 		? (resolveAnimationPathValueAtTime({ animations: element.animations, propertyPath: path as never, localTime, fallbackValue: base as number }) as number)
 		: base;

@@ -36,7 +36,7 @@ function CropSection({ element, trackId }: { element: TimelineElement; trackId: 
 	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
 		startTime: element.startTime,
 		duration: element.duration,
-		animated: Object.keys(element.animations ?? {}).length > 0,
+		animated: CROP_CHANNELS.some((key) => !!element.animations?.[key]),
 	});
 	const params = CROP_CHANNELS.map((key) => getElementParam({ element, key })).filter((p): p is ElementParamDefinition => !!p);
 	if (params.length !== 4) return null;

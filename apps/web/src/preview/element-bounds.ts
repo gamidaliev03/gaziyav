@@ -1,4 +1,5 @@
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import { findElementOnTrack } from "@/timeline/element-index";
+import type { ElementRef, SceneTracks, TimelineElement } from "@/timeline";
 import { croppedSize } from "@/timeline/crop";
 import { cropAtTime } from "@/complete/crop-params";
 import type { MediaAsset } from "@/media/types";
@@ -296,6 +297,30 @@ export function getEdgeHandlePosition({
 		x: bounds.cx + (localX * cos - localY * sin),
 		y: bounds.cy + (localX * sin + localY * cos),
 	};
+}
+
+/** The handles of a single selection only need its own geometry, even in a densely layered scene. */
+export function getVisibleElementWithBounds({
+	tracks, selection, currentTime, canvasSize, mediaAssets,
+}: {
+	tracks: SceneTracks;
+	selection: ElementRef;
+	currentTime: number;
+	canvasSize: { width: number; height: number };
+	mediaAssets: MediaAsset[];
+}): ElementWithBounds | null {
+	const hit = findElementOnTrack({ tracks, ...selection });
+	if (!hit || hit.track.type === "audio" || ("hidden" in hit.track && hit.track.hidden)) return null;
+	const { track, element } = hit;
+	if (currentTime < element.startTime || currentTime >= element.startTime + element.duration) return null;
+	const localTime = getElementLocalTime({
+		timelineTime: currentTime, elementStartTime: element.startTime, elementDuration: element.duration,
+	});
+	const mediaAsset = element.type === "video" || element.type === "image" ? mediaAssets.find((asset) => asset.id === element.mediaId) : undefined;
+	const bounds = getElementBounds({ element, canvasSize, mediaAsset, localTime });
+	if (!bounds) return null;
+	const offset = element.follow && makeFollowResolver(tracks, canvasSize)(element.follow, currentTime);
+	return { trackId: track.id, elementId: element.id, element, bounds: offset ? followBounds(bounds, offset) : bounds };
 }
 
 export function getVisibleElementsWithBounds({

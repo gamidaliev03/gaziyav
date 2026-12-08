@@ -5,7 +5,7 @@ import { useShiftKey } from "@/hooks/use-shift-key";
 import { getMaskDefinition } from "@/masks";
 import { appendPointToFreeformPathMask } from "@/masks/freeform/definition";
 import {
-	getVisibleElementsWithBounds,
+	getVisibleElementWithBounds,
 	type ElementBounds,
 } from "@/preview/element-bounds";
 import {
@@ -118,21 +118,10 @@ export function useMaskHandles({
 		e.selection.getSelectedMaskPointSelection(),
 	);
 
-	const elementsWithBounds = getVisibleElementsWithBounds({
-		tracks,
-		currentTime,
-		canvasSize,
-		mediaAssets,
-	});
-
 	const selectedWithMask =
 		selectedElements.length === 1
 			? (() => {
-					const sel = selectedElements[0];
-					const entry = elementsWithBounds.find(
-						(item) =>
-							item.trackId === sel.trackId && item.elementId === sel.elementId,
-					);
+					const entry = getVisibleElementWithBounds({ tracks, selection: selectedElements[0], currentTime, canvasSize, mediaAssets });
 					if (!entry) return null;
 					if (!isMaskableElement(entry.element)) return null;
 					const element = entry.element;

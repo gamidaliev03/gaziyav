@@ -51,7 +51,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
 		startTime: element.startTime,
 		duration: element.duration,
-		animated: Object.keys(element.animations ?? {}).length > 0,
+		animated: TRANSFORM_KEYS.some((key) => !!element.animations?.[key]),
 	});
 	const uniform = usePropertiesStore((s) => s.isScaleUniform);
 	const setUniform = usePropertiesStore((s) => s.setScaleUniform);
