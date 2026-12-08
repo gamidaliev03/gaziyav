@@ -1,5 +1,5 @@
 // Command-line tools (ffmpeg, ffprobe, yt-dlp) with timeouts, cancellation and live output.
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -170,13 +170,11 @@ function spawnRun(tool: string, args: string[], { timeout = 120, signal, onLine,
 				os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
 			} catch {}
 		}
-		const group = child.pid;
-		if (group) liveGroups.add(group);
+		trackToolLifetime(child);
 		// A model stands still while the Mac is hot (its whole group: the helper and what it started).
 		const untrack = heavy && child.pid ? trackProcess(child.pid, { group: !IS_WIN }) : null;
 		// "close" waits for every process holding the pipes (grandchildren too).
 		child.once("close", () => {
-			if (group) liveGroups.delete(group);
 			untrack?.();
 		});
 		const killTree = () => {
@@ -244,6 +242,14 @@ function spawnRun(tool: string, args: string[], { timeout = 120, signal, onLine,
 // (SIGTERM from the shell) every running tool group is killed with it, and quitting stays instant.
 const liveGroups: Set<number> =
 	((globalThis as any).__studioToolGroups as Set<number>) ?? ((globalThis as any).__studioToolGroups = new Set());
+
+/** Detached tools must quit with the server, even while the editor has paused their work. */
+export function trackToolLifetime(child: ChildProcess): void {
+	const pid = child.pid;
+	if (!pid) return;
+	liveGroups.add(pid);
+	child.once("close", () => liveGroups.delete(pid));
+}
 
 function killLiveGroups() {
 	for (const pid of liveGroups) {

@@ -5,7 +5,8 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
-import { findTool } from "@/studio/server/tools";
+import { CancelledError } from "@/studio/server/errors";
+import { findTool, trackToolLifetime } from "@/studio/server/tools";
 import { BRIEF_VERSION, type MaterialBrief } from "../material";
 import { DEFAULT_TASTE, normalizeTaste, type TasteProfile } from "../taste";
 
@@ -158,8 +159,10 @@ export interface Ran {
  */
 export function runQuiet(tool: string, args: string[], { timeout = 600, signal }: { timeout?: number; signal?: AbortSignal } = {}): Promise<Ran> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(new CancelledError());
 		const bin = tool.includes("/") ? tool : findTool(tool);
 		const child = spawn("/usr/bin/nice", ["-n", "10", bin, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true });
+		trackToolLifetime(child);
 		const out: Buffer[] = [];
 		let err = "";
 		let ran = 0;
@@ -170,22 +173,19 @@ export function runQuiet(tool: string, args: string[], { timeout = 600, signal }
 				process.kill(-child.pid, "SIGSTOP");
 			} catch {}
 		}
+		const abort = () => {
+			if (!child.pid) return;
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {}
+		};
 		// The time limit counts only the time it ran (a long playback doesn't fail it).
 		const tick = setInterval(() => {
 			const now = Date.now();
 			if (!isQuiet()) ran += now - last;
 			last = now;
-			if (ran > timeout * 1000) {
-				try {
-					process.kill(-(child.pid ?? 0), "SIGKILL");
-				} catch {}
-			}
+			if (ran > timeout * 1000) abort();
 		}, 500);
-		const abort = () => {
-			try {
-				process.kill(-(child.pid ?? 0), "SIGKILL");
-			} catch {}
-		};
 		signal?.addEventListener("abort", abort, { once: true });
 		child.stdout.on("data", (d: Buffer) => out.push(d));
 		child.stderr.on("data", (d: Buffer) => {
@@ -194,6 +194,7 @@ export function runQuiet(tool: string, args: string[], { timeout = 600, signal }
 		});
 		child.on("error", (e) => {
 			clearInterval(tick);
+			signal?.removeEventListener("abort", abort);
 			if (child.pid) running.delete(child.pid);
 			reject(e);
 		});
