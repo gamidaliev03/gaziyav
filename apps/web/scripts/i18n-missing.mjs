@@ -101,7 +101,7 @@ function translated(text) {
 }
 
 // quotes and backslashes allowed: a Tailwind arbitrary value («after:content-['']») is still a class, not text
-const CLASS_TOKEN = /^-?[a-z0-9]+(?:[-:/.[\]%!#_()@&,='"]+[a-zA-Z0-9[\]%!#_()@&,=.'"\\-]*)*$/;
+const CLASS_TOKEN = /^@?-?[a-z0-9]+(?:[-:/.[\]%!#_()@&,='"]+[a-zA-Z0-9[\]%!#_()@&,=.'"\\-]*)*$/;
 /** Text a person reads, as opposed to classes, ids, paths, codes, mime types and the like. */
 function looksLikeUiText(s, kind) {
 	if (!/[A-Za-z]{2}/.test(s)) return false;
