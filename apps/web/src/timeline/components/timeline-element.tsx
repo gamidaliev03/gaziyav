@@ -992,6 +992,8 @@ function ElementInnerImpl({
 					<div
 						className={cn(
 							"flex shrink-0 items-center overflow-hidden group-data-[narrow]/clip:hidden",
+							// Anchor the video's sound strip to the clip row above the expanded keyframe lanes.
+							isExpanded && element.type === "video" && "relative",
 							getTimelineElementClassName({
 								type: getTrackTypeForElementType({
 									elementType: element.type,
