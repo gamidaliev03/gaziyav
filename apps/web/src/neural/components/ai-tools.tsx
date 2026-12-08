@@ -22,7 +22,7 @@ import { useT } from "@/i18n";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
 import type { TimelineElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { applyToClip, jobIdsOfClip, restoreOriginal } from "../apply";
+import { applyToClip, jobIdsOfClip } from "../apply";
 import { type NeuralFamilyId, neuralEffect, TOOL_FAMILIES, VOICE_EFFECTS } from "../catalog";
 import { AiStepSwitch } from "./ai-step-switch";
 
@@ -49,7 +49,7 @@ export function ToolStatus({ element, trackId, tools, steps = tools }: { element
 	const failed = jobs.find((j) => j.status === "error" && jobIds.includes(j.id) && !j.seen && tools.some((id) => j.title.startsWith(TOOL_FAMILIES[id].name)));
 	const now = Date.now();
 	return (
-		<>
+		<div className="contents" data-ai-tool-applied={shown?.effect}>
 			{running.map((job) => {
 				const eta = etaSeconds(job, now);
 				return (
@@ -76,20 +76,7 @@ export function ToolStatus({ element, trackId, tools, steps = tools }: { element
 			)}
 			{/* an AI step of this tool anywhere in the clip's chain: its switch (on = result, off = the clip without it) */}
 			<AiStepSwitch element={element} trackId={trackId} families={steps} />
-			{shown && (
-				<div className="flex justify-end" data-ai-tool-applied={shown.effect}>
-					<button
-						type="button"
-						className="text-muted-foreground hover:text-foreground shrink-0 text-[11px]"
-						data-ai-tool-original
-						title={t("Back to your own file: every AI step on this clip goes (⌘Z brings them back)")}
-						onClick={() => restoreOriginal(trackId, element.id)}
-					>
-						{t("Use original")}
-					</button>
-				</div>
-			)}
-		</>
+		</div>
 	);
 }
 

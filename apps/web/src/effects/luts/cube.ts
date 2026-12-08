@@ -144,7 +144,7 @@ export function cubeToStrip(cube: Cube): Uint8ClampedArray {
 /** Compact project storage for imported LUTs: 8-bit, base64. */
 export function encodeCube(cube: Cube): string {
 	const bytes = new Uint8Array(cube.data.length);
-	for (let i = 0; i < bytes.length; i++) bytes[i] = Math.round(cube.data[i] * 255);
+	for (let i = 0; i < bytes.length; i++) bytes[i] = Math.round(clamp01(cube.data[i]) * 255);
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) {
 		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

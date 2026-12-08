@@ -4,12 +4,15 @@
 import { Switch } from "@/components/ui/switch";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
+import { clipSettingEffects } from "@/effects/clip-setting-effects";
 import { hasListedClipEffects } from "@/effects/clip-effect-list";
 import { ClipEffectsTab, StandaloneEffectTab } from "@/effects/components/effects-tab";
 import { isAdjustmentLayer, isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { isAiDefinition } from "@/montage/catalog";
+import { aiStepsOf } from "@/neural/apply";
+import { soundStepHome } from "@/neural/sound-steps";
 import { getElementParam, readElementParamValue, writeElementParamValue } from "@/params/registry";
 import { AudioEffectsSection } from "@/sounds/components/audio-effects";
 import { isCaptionElement } from "@/subtitles/apply-style";
@@ -44,7 +47,7 @@ export const isColorLayer = isAdjustmentLayer;
 // A text gets its Effects list once an effect is on it (dropped from Effects, ⌘K, pasted): it renders, so it needs a
 // place to be edited and removed (audit 21.11); a plain title keeps its short row of tabs.
 const hasEffects = (e: TimelineElement): e is EffectTarget =>
-	isEffectTarget(e) && (e.type !== "text" || hasListedClipEffects(e.effects));
+	isEffectTarget(e) && (e.type !== "text" || hasListedClipEffects(e.effects) || clipSettingEffects(e).length > 0);
 const videoHasAudio = (e: TimelineElement): e is VideoElement => {
 	if (e.type !== "video") return false;
 	// after «Extract audio» the sound plays from its own audio clip, which has these controls (audit 21.11)
@@ -375,6 +378,8 @@ export function registerBuiltInSections() {
 	// process the sound (one home: the clip's sound).
 	for (const tab of ["basic", "audio"] as const) {
 		const applies = (e: TimelineElement) => (tab === "basic" ? isAudioClip(e) : hasOwnSound(e));
+		const hasAudioStack = (e: TimelineElement) => applies(e) || (tab === "audio" && e.type === "video" &&
+			aiStepsOf(EditorCore.getInstance().media.getAssets(), e).some((step) => soundStepHome(step.neural?.effect, "video")));
 		registerInspectorSection({
 			id: `audio.cleanup@${tab}`,
 			tab,
@@ -391,7 +396,7 @@ export function registerBuiltInSections() {
 			title: "Audio effects",
 			order: 300,
 			bare: true,
-			appliesTo: applies,
+			appliesTo: hasAudioStack,
 			render: ({ element, trackId }) => <AudioEffectsSection element={element} trackId={trackId} part="effects" />,
 			placementFree: true,
 		});

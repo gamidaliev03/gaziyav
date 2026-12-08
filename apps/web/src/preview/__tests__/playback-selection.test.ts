@@ -40,12 +40,12 @@ test("playback duration follows trim, undo and scene changes", () => {
 	const initial = film();
 	let tracks: SceneTracks = initial;
 	const manager = new TimelineManager({ scenes: { getActiveSceneOrNull: () => ({ tracks }) } } as unknown as EditorCore);
-	expect(manager.getTotalDuration()).toBe(7000);
-	expect(manager.getTotalDuration()).toBe(7000);
+	expect(manager.getTotalDuration()).toBe(ticks(7000));
+	expect(manager.getTotalDuration()).toBe(ticks(7000));
 	tracks = { ...initial, main: { ...initial.main, elements: initial.main.elements.map((clip) => ({ ...clip, duration: ticks(2000) })) } };
-	expect(manager.getTotalDuration()).toBe(3000);
+	expect(manager.getTotalDuration()).toBe(ticks(3000));
 	tracks = initial;
-	expect(manager.getTotalDuration()).toBe(7000);
+	expect(manager.getTotalDuration()).toBe(ticks(7000));
 	tracks = buildDefaultScene({ name: "Empty", isMain: false }).tracks;
-	expect(manager.getTotalDuration()).toBe(0);
+	expect(manager.getTotalDuration()).toBe(ticks(0));
 });

@@ -1,3 +1,4 @@
+import { isTrackLocked } from "@/timeline/track-lock";
 import { EditorCore } from "@/core";
 import { AddClipEffectCommand, BatchCommand } from "@/commands";
 import { isEffectTarget } from "@/effects/targets";
@@ -9,7 +10,7 @@ export function getSelectedVisualClips(): Array<{ track: TimelineTrack; element:
 	const editor = EditorCore.getInstance();
 	return editor.timeline
 		.getElementsWithTracks({ elements: editor.selection.getSelectedElements() })
-		.filter(({ element }) => isVisualElement(element));
+		.filter(({ track, element }) => !isTrackLocked(track) && isVisualElement(element));
 }
 
 /**
@@ -20,7 +21,7 @@ export function applyEffectToSelection({ effectType }: { effectType: string }): 
 	const editor = EditorCore.getInstance();
 	const targets = editor.timeline
 		.getElementsWithTracks({ elements: editor.selection.getSelectedElements() })
-		.filter(({ element }) => isEffectTarget(element));
+		.filter(({ track, element }) => !isTrackLocked(track) && isEffectTarget(element));
 	if (targets.length === 0) return 0;
 	const commands = targets.map(
 		({ track, element }) =>

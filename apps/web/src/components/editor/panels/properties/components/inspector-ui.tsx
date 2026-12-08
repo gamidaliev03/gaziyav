@@ -237,6 +237,11 @@ export function InspectorGroup({
  */
 export function InspectorMore({ id, children }: { id: string; children: ReactNode }) {
 	const [open, setOpen] = useState(() => openGroups().get(id) ?? false);
+	useEffect(() => {
+		const reveal = (ids: ReadonlySet<string>) => { if (ids.has(id)) setOpen(true); };
+		openRequests.add(reveal);
+		return () => { openRequests.delete(reveal); };
+	}, [id]);
 	const hasBody = Boolean(children) && !(Array.isArray(children) && children.every((c) => !c));
 	if (!hasBody) return null;
 	return (

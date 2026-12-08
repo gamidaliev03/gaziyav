@@ -1,5 +1,6 @@
 import { BatchCommand, type Command, InsertElementCommand } from "@/commands";
 import { TracksSnapshotCommand } from "@/commands/timeline";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
 import { getSelectedVisualClips } from "@/effects/components/apply-effect";
@@ -124,9 +125,10 @@ export function setCommandsFor({
 /** The clips a set goes on: the selected visual clips, else the main-track clip under the playhead. */
 function setTargets(): Array<{ track: TimelineTrack; element: TimelineElement }> {
 	const selected = getSelectedVisualClips();
-	if (selected.length > 0) return selected;
+	if (EditorCore.getInstance().selection.getSelectedElements().length > 0) return selected;
 	const editor = EditorCore.getInstance();
 	const main = editor.scenes.getActiveScene().tracks.main;
+	if (isTrackLocked(main)) return [];
 	const time = editor.playback.getCurrentTime();
 	const under = main.elements.find((e) => e.startTime <= time && time < e.startTime + e.duration && isVisualElement(e));
 	return under ? [{ track: main, element: under }] : [];
@@ -136,7 +138,7 @@ function setTargets(): Array<{ track: TimelineTrack; element: TimelineElement }>
 export function applyEffectSetTo(set: EffectSet, clip: { trackId: string; elementId: string }): void {
 	const editor = EditorCore.getInstance();
 	const [target] = editor.timeline.getElementsWithTracks({ elements: [clip] });
-	if (!target || !isVisualElement(target.element)) return;
+	if (!target || isTrackLocked(target.track) || !isVisualElement(target.element)) return;
 	editor.command.execute({ command: new BatchCommand(setCommandsFor({ set, ...target })) });
 }
 

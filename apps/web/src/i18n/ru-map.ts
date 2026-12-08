@@ -1,6 +1,16 @@
 // Russian for the editor map (docs/EDITOR-MAP.md): the inspector's tabs, ⌘K «Find a tool», Stickers → Shapes,
 // Templates → My templates, Flatten. One key per line.
 export const RU_MAP: Record<string, string> = {
+	"Clip settings in use": "Настройки, применённые к клипу",
+	"Live effects": "Эффекты в реальном времени",
+	"Processed on this Mac": "Обработка на этом Mac",
+	"Original file · {name}": "Исходный файл · {name}",
+	"No effects applied to this clip.": "На этом клипе пока нет эффектов.",
+	"Double-click to replace the current LUT. Other effects stay on the clip.": "Двойной щелчок заменит текущий LUT. Остальные эффекты сохранятся.",
+	"Double-click to apply the LUT to this selection.": "Двойной щелчок применит LUT к выделенному клипу или слою.",
+	"Double-click to add a LUT layer above the timeline.": "Двойной щелчок добавит отдельный слой с LUT на таймлайн.",
+	"Double-click to set the LUT on the selected picture clips.": "Двойной щелчок применит LUT к выделенным клипам с изображением.",
+	"Select an unlocked picture clip or effect layer.": "Выберите клип с изображением или слой эффектов на разблокированной дорожке.",
 	"Basic": "Основное",
 	"Color": "Цвет",
 	"Fix": "Исправить",

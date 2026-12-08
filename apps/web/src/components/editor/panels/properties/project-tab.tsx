@@ -14,46 +14,54 @@ import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import type { MediaAsset } from "@/media/types";
-import { applyToClip, restoreOriginal } from "@/neural/apply";
+import { aiStepsOf, applyToClip, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { neuralEffect } from "@/neural/catalog";
 import { histogramOf } from "@/neural/components/ai-tools";
 import type { TimelineElement } from "@/timeline";
 
-type Clip = { trackId: string; element: TimelineElement; asset: MediaAsset };
+type Clip = { trackId: string; element: TimelineElement; asset: MediaAsset; steps: MediaAsset[] };
 type EditId = "colorsBetter" | "colorsConsistent" | "volumeConsistent" | "voiceClearer";
 
 /** The project's clips with a picture and the ones with sound (video with its sound, imported audio), timeline order. */
 function projectClips(editor: EditorCore): { video: Clip[]; sound: Clip[] } {
 	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
 	const assets = editor.media.getAssets();
+	const byId = new Map(assets.map((asset) => [asset.id, asset]));
 	const video: Clip[] = [];
 	const sound: Clip[] = [];
 	if (!tracks) return { video, sound };
 	for (const track of [tracks.main, ...(tracks.overlay ?? []), ...(tracks.audio ?? [])]) {
 		for (const element of track.elements) {
-			const asset = "mediaId" in element ? assets.find((a) => a.id === element.mediaId) : undefined;
+			if (element.type !== "video" && !(element.type === "audio" && element.sourceType === "upload")) continue;
+			const asset = byId.get(element.mediaId);
 			if (!asset) continue;
-			const clip = { trackId: track.id, element, asset };
+			const steps = asset.neural || asset.motionProxy || element.aiOff ? aiStepsOf(assets, element) : [];
+			const clip = { trackId: track.id, element, asset, steps };
 			if (element.type === "video") video.push(clip);
-			if (element.type === "audio" || (element.type === "video" && (asset as { hasAudio?: boolean }).hasAudio !== false)) sound.push(clip);
+			if (element.type === "audio" || (element.type === "video" && element.isSourceAudioEnabled !== false && asset.hasAudio !== false)) sound.push(clip);
 		}
 	}
 	video.sort((a, b) => a.element.startTime - b.element.startTime);
 	return { video, sound };
 }
 
-const familyOf = (clip: Clip) => (clip.asset.neural ? neuralEffect(clip.asset.neural.effect)?.family : undefined);
+function appliedStep(clip: Clip, family: string) {
+	return clip.steps.findLast((step) => step.neural && neuralEffect(step.neural.effect)?.family === family && !("aiOff" in clip.element && clip.element.aiOff === step.id));
+}
 const normalized = (clip: Clip) => (clip.element as { params?: Record<string, unknown> }).params?.["fx.normalize"] === true;
 
 function isOn(id: EditId, { video, sound }: { video: Clip[]; sound: Clip[] }): boolean {
-	if (id === "colorsBetter") return video.length > 0 && video.every((c) => familyOf(c) === "autoColor");
-	if (id === "colorsConsistent") return video.length > 1 && video.slice(1).every((c) => familyOf(c) === "colorMatch");
+	if (id === "colorsBetter") return video.length > 0 && video.every((c) => !!appliedStep(c, "autoColor"));
+	if (id === "colorsConsistent") return video.length > 1 && video.slice(1).every((c) => !!appliedStep(c, "colorMatch"));
 	if (id === "volumeConsistent") return sound.length > 0 && sound.every(normalized);
-	return sound.length > 0 && sound.every((c) => familyOf(c) === "voiceEnhance");
+	return sound.length > 0 && sound.every((c) => !!appliedStep(c, "voiceEnhance"));
 }
 
-async function setEdit(id: EditId, on: boolean) {
+export async function setProjectEdit(id: EditId, on: boolean) {
 	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	const stillHere = () => editor.project.getActiveOrNull()?.metadata.id === projectId && editor.scenes.getActiveSceneOrNull()?.id === sceneId;
 	const clips = projectClips(editor);
 	const family = { colorsBetter: "autoColor", colorsConsistent: "colorMatch", voiceClearer: "voiceEnhance" } as const;
 	if (id === "volumeConsistent") {
@@ -68,7 +76,11 @@ async function setEdit(id: EditId, on: boolean) {
 	}
 	const targets = id === "colorsConsistent" ? clips.video.slice(1) : id === "colorsBetter" ? clips.video : clips.sound;
 	if (!on) {
-		for (const c of targets) if (familyOf(c) === family[id]) restoreOriginal(c.trackId, c.element.id);
+		for (const clip of targets) {
+			if (!stillHere()) break;
+			const step = appliedStep(clip, family[id]);
+			if (step) await removeAiStep(clip.trackId, clip.element.id, step.id);
+		}
 		return;
 	}
 	// Voice clearer's model, when it isn't here yet, comes inside the first clip's job (the others wait for the same download).
@@ -79,7 +91,14 @@ async function setEdit(id: EditId, on: boolean) {
 		values = { ...values, ref: await histogramOf(reference.asset.file, reference.asset.type) };
 	}
 	let started = 0;
-	for (const c of targets) if (familyOf(c) !== family[id] && applyToClip(c.trackId, c.element.id, family[id], values)) started += 1;
+	for (const clip of targets) {
+		if (!stillHere()) break;
+		if (appliedStep(clip, family[id])) continue;
+		const off = clip.steps.at(-1);
+		if (off?.neural && neuralEffect(off.neural.effect)?.family === family[id] && "aiOff" in clip.element && clip.element.aiOff === off.id) {
+			toggleAiResult(clip.trackId, clip.element.id);
+		} else if (applyToClip(clip.trackId, clip.element.id, family[id], values)) started++;
+	}
 	if (started) toast.success(`${started} ${started === 1 ? "clip" : "clips"} started — see Jobs`);
 }
 
@@ -108,9 +127,9 @@ export function ProjectTab() {
 		const list: { text: string; action: string; run: () => void }[] = [];
 		if (clips.sound.length > 0 && !hasText)
 			list.push({ text: t("Speech without captions"), action: t("Auto captions"), run: () => useAssetsPanelStore.getState().openSection("captions", "auto") });
-		if (clips.sound.length > 1 && !isOn("volumeConsistent", clips)) list.push({ text: t("Clips may differ in loudness"), action: t("Make volume consistent"), run: () => void setEdit("volumeConsistent", true) });
-		if (clips.video.length > 1 && !isOn("colorsConsistent", clips)) list.push({ text: t("Clips may differ in colour"), action: t("Make colors consistent"), run: () => void setEdit("colorsConsistent", true) });
-		if (clips.video.length > 0 && !isOn("colorsBetter", clips)) list.push({ text: t("Colour and light can be corrected"), action: t("Make colors better"), run: () => void setEdit("colorsBetter", true) });
+		if (clips.sound.length > 1 && !isOn("volumeConsistent", clips)) list.push({ text: t("Clips may differ in loudness"), action: t("Make volume consistent"), run: () => void setProjectEdit("volumeConsistent", true) });
+		if (clips.video.length > 1 && !isOn("colorsConsistent", clips)) list.push({ text: t("Clips may differ in colour"), action: t("Make colors consistent"), run: () => void setProjectEdit("colorsConsistent", true) });
+		if (clips.video.length > 0 && !isOn("colorsBetter", clips)) list.push({ text: t("Colour and light can be corrected"), action: t("Make colors better"), run: () => void setProjectEdit("colorsBetter", true) });
 		setSuggestions(list);
 	};
 
@@ -151,7 +170,7 @@ export function ProjectTab() {
 						>
 							<HugeiconsIcon icon={edit.icon} className="text-muted-foreground size-4 shrink-0" />
 							<span className="min-w-0 flex-1 truncate">{t(edit.label)}</span>
-							<Checkbox id={`global-edit-${edit.id}`} checked={on} disabled={!can} onCheckedChange={(value) => void setEdit(edit.id, value === true)} aria-label={t(edit.label)} />
+							<Checkbox id={`global-edit-${edit.id}`} checked={on} disabled={!can} onCheckedChange={(value) => void setProjectEdit(edit.id, value === true)} aria-label={t(edit.label)} />
 						</label>
 					);
 				})}

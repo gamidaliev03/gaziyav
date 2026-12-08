@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { materialGrid } from "@/components/editor/panels/assets/material-grid";
 import { LookTile } from "@/effects/components/adjustment-view";
 import { type ColorEdit, ColorSlider } from "@/effects/components/color-controls";
-import { encodeCube, parseCube } from "@/effects/luts/cube";
+import { readCubeFile } from "@/effects/luts/import-cube";
 import { LOOKS } from "@/effects/luts/looks";
 import { t as tt, useT } from "@/i18n";
 import type { ParamValues } from "@/params";
@@ -18,8 +18,8 @@ export function GradeLut({ params, edit }: { params: ParamValues; edit: ColorEdi
 	const lut = typeof params.lut === "string" ? params.lut : "none";
 	const onImport = async (picked: File) => {
 		try {
-			const cube = parseCube(await picked.text());
-			edit.apply({ lut: "custom", lutData: encodeCube(cube), lutName: picked.name.replace(/\.cube$/i, ""), lutMix: 100 });
+			const lutData = await readCubeFile(picked);
+			edit.apply({ lut: "custom", lutData, lutName: picked.name.replace(/\.cube$/i, ""), lutMix: 100 });
 		} catch (error) {
 			toast.error(tt("Couldn't import {file}: {reason}", { file: picked.name, reason: error instanceof Error ? error.message : tt("unknown format") }));
 		}

@@ -83,6 +83,10 @@ export function runTool(tool: Tool): boolean {
 			toast.success(translate("{name} applied", { name: translate(tool.title) }), { duration: 2000 });
 			return true;
 		}
+		if (editor.selection.getSelectedElements().length) {
+			toast.info(translate("Select an unlocked picture clip or effect layer."));
+			return false;
+		}
 		const element = buildEffectElement({ effectType: target.effectType, startTime: editor.playback.getCurrentTime() });
 		editor.timeline.insertElement({ placement: { mode: "auto", trackType: "effect", newTrack: true }, element: { ...element, name: tool.title } });
 		toast.success(translate("{name} added as an effect layer at the playhead", { name: translate(tool.title) }), { duration: 2000 });

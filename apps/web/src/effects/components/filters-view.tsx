@@ -12,13 +12,16 @@ import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { LOOKS } from "@/effects/luts/looks";
 import { useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
-import { buildEffectElement } from "@/timeline/element-utils";
-import { addColorLayer, applyParams, LookTile, resolveTarget, targetParams } from "./adjustment-view";
+import { isAdjustmentLayer } from "@/effects/targets";
+import { isTrackLocked } from "@/timeline/track-lock";
+import { TracksSnapshotCommand } from "@/commands/timeline";
+import { buildEffectElement, isVisualElement } from "@/timeline/element-utils";
+import { addColorLayer, withParams, LookTile, resolveTarget, targetParams, type Target } from "./adjustment-view";
 import { materialGrid, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
 import { TileHint } from "@/effects/components/tile-selection";
 import { EFFECT_TARGET_ELEMENT_TYPES } from "@/effects";
-import { encodeCube, parseCube } from "@/effects/luts/cube";
+import { readCubeFile } from "@/effects/luts/import-cube";
 import type { ParamValues } from "@/params";
 import { FxBrowser } from "./fx-browser";
 import { useMemo, useRef, useState } from "react";
@@ -43,18 +46,34 @@ export function FiltersView() {
 	const [theme] = useState<Theme | null>(null);
 	const themes = useMemo(() => new Map(LOOKS.map((look) => [look.id, themesOf({ name: look.name, category: categoryOf(look) })])), []);
 	const shown = useMemo(() => (theme ? LOOKS.filter((look) => themes.get(look.id)?.includes(theme)) : [...LOOKS]), [theme, themes]);
-	useEditor((editor) => editor.selection.getSelectedElements());
+	const selected = useEditor((editor) => editor.selection.getSelectedElements(), ["selection"]);
 	useEditor((editor) => editor.timeline.getPreviewTracks());
 	const target = resolveTarget();
 	const current = target ? String(targetParams(target).look ?? "none") : null;
 	const apply = (look: ParamValues, name: string) => {
-		if (target) {
-			applyParams(target, { ...targetParams(target), ...look });
-			// where it is edited: the clip's Colour section opens on the filter (its name, strength, «Remove»)
-			if (target.kind === "clip") revealClipColor({ trackId: target.trackId, elementId: target.element.id });
+		const editor = EditorCore.getInstance();
+		if (selected.length) {
+			const scene = editor.scenes.getActiveSceneOrNull();
+			if (!scene) return;
+			let after = scene.tracks;
+			const applied: Target[] = [];
+			for (const { track, element } of editor.timeline.getElementsWithTracks({ elements: selected })) {
+				if (isTrackLocked(track)) continue;
+				const target: Target | undefined = isAdjustmentLayer(element)
+					? { kind: "layer", trackId: track.id, element }
+					: isVisualElement(element) ? { kind: "clip", trackId: track.id, element, effect: element.effects?.find((e) => e.type === COLOR_EFFECT_TYPE) ?? null } : undefined;
+				if (!target) continue;
+				after = withParams(after, target, { ...targetParams(target), ...look });
+				applied.push(target);
+			}
+			if (!applied.length) {
+				toast.info(t("Select an unlocked picture clip or effect layer."));
+				return;
+			}
+			editor.command.execute({ command: new TracksSnapshotCommand({ before: scene.tracks, after }) });
+			if (selected.length === 1) revealClipColor({ trackId: applied[0].trackId, elementId: applied[0].element.id });
 			return;
 		}
-		const editor = EditorCore.getInstance();
 		const element = buildEffectElement({ effectType: COLOR_EFFECT_TYPE, startTime: editor.playback.getCurrentTime() });
 		editor.timeline.insertElement({
 			placement: { mode: "auto", trackType: "effect", newTrack: true },
@@ -65,16 +84,16 @@ export function FiltersView() {
 	const pick = (id: string, name: string) => apply({ look: id }, t(name));
 	const importLut = async (file: File) => {
 		try {
-			const cube = parseCube(await file.text());
+			const lutData = await readCubeFile(file);
 			const name = file.name.replace(/\.cube$/i, "");
-			apply({ look: "custom", lutData: encodeCube(cube), lutName: name, lookIntensity: 100 }, name);
+			apply({ look: "custom", lutData, lutName: name, lookIntensity: 100 }, name);
 		} catch (error) {
 			toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: error instanceof Error ? error.message : t("unknown format") }));
 		}
 	};
 	return (
 		<PanelView title={t("Filters")}>
-			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
+			<TileHint hint={selected.length > 1 ? "Double-click to set the LUT on the selected picture clips." : selected.length && !target ? "Select an unlocked picture clip or effect layer." : target ? current && current !== "none" ? "Double-click to replace the current LUT. Other effects stay on the clip." : "Double-click to apply the LUT to this selection." : "Double-click to add a LUT layer above the timeline."} />
 			<AdjustTiles onImport={importLut} />
 			<FxBrowser
 				groupLabel="Filters"

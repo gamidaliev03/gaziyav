@@ -488,6 +488,38 @@ describe("ordered non-destructive effect chain", () => {
 		expect(clip().effects?.map((effect) => effect.type)).toEqual(["pro.fx.bloom", "pro.fx.camcorder90s"]);
 	});
 
+	test("turning off project color correction preserves the earlier cutout and clip effects", async () => {
+		const { editor, trackId, elementId, clip } = setup("colour");
+		const cutout = aiAsset("cutout", "ai.removeBackground", "source");
+		editor.media.setAssets({ assets: [aiAsset("source", "source"), cutout, aiAsset("colour", "ai.autoColor", cutout.id)] });
+		const grain = editor.timeline.addClipEffect({ trackId, elementId, effectType: "studio.grain" });
+		const { setProjectEdit } = await import("@/components/editor/panels/properties/project-tab");
+		await setProjectEdit("colorsBetter", false);
+		expect(clip().mediaId).toBe(cutout.id);
+		expect(clip().effects?.map((effect) => effect.id)).toEqual([grain]);
+		editor.command.undo();
+		expect(clip().mediaId).toBe("colour");
+	});
+
+	test("an enabled inspector shadow or animation appears beside effects and removes independently", async () => {
+		const { editor, trackId, elementId, clip } = setup();
+		const { clipSettingEffects, removeClipSettingEffect } = await import("../clip-setting-effects");
+		const grain = editor.timeline.addClipEffect({ trackId, elementId, effectType: "studio.grain" });
+		editor.timeline.updateElements({ updates: [{ trackId, elementId, patch: { params: {
+			...clip().params, "shadow.enabled": true, "shadow.distance": 28, "anim.in": "pop", "anim.out": "fade",
+		} } }] });
+		expect(clipSettingEffects(clip()).map((row) => row.id)).toEqual(["shadow", "anim.in", "anim.out"]);
+		removeClipSettingEffect(editor, trackId, elementId, "shadow");
+		expect(clip().params["shadow.enabled"]).toBe(false);
+		expect(clip().params["shadow.distance"]).not.toBe(28);
+		removeClipSettingEffect(editor, trackId, elementId, "anim.in");
+		expect(clipSettingEffects(clip()).map((row) => row.id)).toEqual(["anim.out"]);
+		expect(clip().effects?.[0].id).toBe(grain);
+		expect(clip().mediaId).toBe("source");
+		editor.command.undo();
+		editor.command.undo();
+		expect(clip().params["shadow.distance"]).toBe(28);
+	});
 	test("every AI row in the applied Effects list has a remove control alongside its settings shortcut", () => {
 		const { editor, trackId, clip } = setup("deflicker");
 		editor.media.setAssets({
@@ -509,7 +541,7 @@ describe("ordered non-destructive effect chain", () => {
 		const removals = [...html.matchAll(/aria-label="Remove ([^"]+)"/g)].map((match) => match[1]);
 		expect(removals).toEqual(["ai.autoColor", "ai.removeBackground", "ai.deflicker"]);
 		expect(html).toContain('aria-label="Toggle ai.deflicker"');
-		expect((html.match(/data-ai-step-open=/g) ?? []).length).toBe(2);
+		expect([...html.matchAll(/data-ai-step-open="([^"]+)"/g)].map((match) => match[1])).toEqual(["adjust.autoColor", "cutout.remove", "video.deflicker"]);
 	});
 
 	test("Inspector keeps nonadjacent effects of the same type in execution order", () => {
@@ -520,7 +552,7 @@ describe("ordered non-destructive effect chain", () => {
 		editor.timeline.reorderClipEffects({ trackId, elementId, fromIndex: -1, toIndex: 1 });
 		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: clip(), trackId })));
 		expect([...html.matchAll(/data-clip-effect="([^"]+)"/g)].map((item) => item[1])).toEqual(["studio.shake", "studio.zoomBlur", "studio.handheld"]);
-		expect([...html.matchAll(/data-effect-section="([^"]+)"/g)].map((item) => item[1])).toEqual(["Camera", "Blur", "Camera"]);
+		expect([...html.matchAll(/data-effect-section="([^"]+)"/g)].map((item) => item[1])).toEqual(["Live effects", "Camera", "Blur", "Camera"]);
 	});
 
 	test("removing a legacy stabilization rebases later effects, trims and trackers in one undo step", async () => {

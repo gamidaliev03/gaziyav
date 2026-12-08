@@ -161,9 +161,13 @@ function EffectItem({ effect, photo }: { effect: EffectDefinition; photo: string
 			toast.success(`${effect.name} applied`, { duration: 1500 });
 			return;
 		}
+		if (editor.selection.getSelectedElements().length) {
+			toast.info(t("Select an unlocked picture clip or effect layer."));
+			return;
+		}
 		addAsLayer();
 		toast.success(`${effect.name} added as an effect layer at the playhead`, { duration: 2000 });
-	}, [effect, addAsLayer]);
+	}, [effect, addAsLayer, editor, t]);
 
 	// time-based effects play on hover; static ones (grades, styles) show a before → after wipe
 	const mode = useMemo(() => thumbnailModeFor((effect.shaders ?? []).map((shader) => shader.wgsl)), [effect]);

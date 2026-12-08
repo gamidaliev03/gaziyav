@@ -46,7 +46,13 @@ import { ColorControls } from "./adjustment-view";
 import { FxSwitch } from "./fx-switch";
 import { CHROMA_KEY_EFFECT_TYPE, clipEffectRows, effectCategory, isFilterParam } from "../clip-effect-list";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
-import { neuralEffect } from "@/neural/catalog";
+import { familyOf, neuralEffect } from "@/neural/catalog";
+import { soundStepHome, soundStepPreset } from "@/neural/sound-steps";
+import { clipSettingEffects, removeClipSettingEffect } from "../clip-setting-effects";
+import { openInspectorGroups } from "@/components/editor/panels/properties/components/inspector-ui";
+import { useMotionStore } from "@/motion/store";
+import { DEMO } from "@/demo/flag";
+import { worksInABrowser } from "@/components/editor/panels/properties/layout-places";
 import { removeTracker } from "@/motion/commands";
 import { REVERSE_EFFECT, STABILIZE_EFFECT } from "@/motion/stabilization";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
@@ -67,6 +73,7 @@ function ItemButton({
 	icon: IconSvgElement;
 	label: string;
 	title?: string;
+	"aria-pressed"?: boolean;
 	/** Drawn as pressed (the eye of an effect that is on). */
 	on?: boolean;
 	disabled?: boolean;
@@ -135,16 +142,16 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 		<InspectorGroup
 			id="effect"
 			title={t(name)}
+			muted={!effect.enabled}
 			sectionProps={{ "data-effect-layer": effect.type }}
+			leading={<FxSwitch on={effect.enabled} name={t(name)} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
 			trailing={<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: t(name) })} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
 		>
 			{definition && <div className="flex flex-col gap-2">
 				<EffectParams effect={effect} renderParams={(renderElement as EffectElement).params} previewParam={previewParam} onCommit={commit} />
 			</div>}
 		</InspectorGroup>
-			muted={!effect.enabled}
 	);
-			leading={<FxSwitch on={effect.enabled} name={t(name)} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
 }
 
 /** A single clip has a paste icon in Effects. The multiselection inspector shows an explicit paste button. */
@@ -202,6 +209,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 	const dragIndex = effects.findIndex((effect) => effect.id === dragId);
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	const aiSteps = element.type === "video" || element.type === "image" ? aiStepsOf(assets, element) : [];
+	const settings = clipSettingEffects(element);
 	const trackers = element.type === "video" ? element.trackers ?? [] : [];
 
 	const renderParamsOf = (effectId: string): ParamValues =>
@@ -249,10 +257,29 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		setDropId(null);
 	};
 
-	if (rows.length === 0 && aiSteps.length === 0 && trackers.length === 0) return null;
+	if (!rows.length && !aiSteps.length && !trackers.length && !settings.length) {
+		if (element.type === "effect" && element.effectType) return null;
+		return <p className="text-muted-foreground px-4 pb-2 text-xs">{t("No effects applied to this clip.")}</p>;
+	}
 	return (
 		<div className="flex flex-col" data-effect-list="">
-			{(element.type === "video" || element.type === "image") && <AiEffectRows trackId={trackId} element={element} steps={aiSteps} />}
+			{(element.type === "video" || element.type === "image") && <AiEffectRows trackId={trackId} element={element} steps={aiSteps} sourceName={aiSteps.length ? assets.find((asset) => asset.id === aiSteps[0].neural?.sourceId)?.name : undefined} />}
+			{settings.length > 0 && (
+				<>
+					<EffectSectionLabel label={t("Clip settings in use")} />
+					{settings.map((setting) => {
+						const name = setting.detail ? t(setting.label) + " · " + t(setting.detail) : t(setting.label);
+						return <div key={setting.id} data-applied-setting={setting.id} className="flex min-h-8 items-center gap-2 border-b border-white/[.05] pl-4 pr-2">
+							<span className="min-w-0 flex-1 truncate text-xs" title={name}>{name}</span>
+							{(!DEMO || worksInABrowser(setting.section)) && <button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {
+								if (setting.group) openInspectorGroups([setting.group]);
+								revealInspectorSection(setting.section, { trackId, elementId: element.id });
+							}}>{t("Open")}</button>}
+							<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: name })} title={t("Remove this effect")} data-remove-effect="" onClick={() => removeClipSettingEffect(editor, trackId, element.id, setting.id)} />
+						</div>;
+					})}
+				</>
+			)}
 			{trackers.length > 0 && (
 				<>
 					<EffectSectionLabel label={t("Tracking")} />
@@ -264,7 +291,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 							sectionProps={{ "data-tracker-effect": tracker.id }}
 							trailing={
 								<>
-									<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => revealInspectorSection("motion.tracker", { trackId, elementId: element.id })}>
+									<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => { useMotionStore.getState().select(element.id, tracker.id); revealInspectorSection("motion.tracker", { trackId, elementId: element.id }); }}>
 										{t("Open")}
 									</button>
 									<ItemButton icon={Cancel01Icon} label={`Remove ${tracker.name}`} title={t("Remove")} data-remove-effect="" onClick={() => removeTracker(editor, element.id, tracker.id)} />
@@ -274,6 +301,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 					))}
 				</>
 			)}
+			{rows.length > 0 && <EffectSectionLabel label={t("Live effects")} />}
 			{rows.map((row, rowIndex) => {
 				const index = effects.indexOf(row.effect);
 				const { effect, category, definition } = row;
@@ -481,13 +509,15 @@ const AI_STEP_HOME: Partial<Record<string, string>> = {
 	denoise: "quality.picture",
 	upscale: "quality.picture",
 	retouch: "retouch.face",
+	autoColor: "adjust.autoColor",
+	colorMatch: "adjust.colorMatch",
 };
 
 /**
  * The AI steps on the clip (a new file made from it: Remove background, Remove flickers…), listed so nothing changes
  * the clip unseen; each leads to its own section, where its switch turns it off (the clip as it was) and back on.
  */
-function AiEffectRows({ trackId, element, steps }: { trackId: string; element: Extract<VisualElement, { type: "video" | "image" }>; steps: ReturnType<typeof aiStepsOf> }) {
+function AiEffectRows({ trackId, element, steps, sourceName }: { sourceName?: string; trackId: string; element: Extract<VisualElement, { type: "video" | "image" }>; steps: ReturnType<typeof aiStepsOf> }) {
 	const t = useT();
 	const [updating, setUpdating] = useState(false);
 	if (steps.length === 0) return null;
@@ -498,15 +528,22 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 	};
 	return (
 		<>
-			<EffectSectionLabel label={t("AI effects") + " · " + t("On this Mac")} />
+			<EffectSectionLabel label={t("Processed on this Mac")} />
+			{sourceName && <p className="text-muted-foreground truncate px-4 pt-1 text-[11px]" title={sourceName}>{t("Original file · {name}", { name: sourceName })}</p>}
 			{steps.map((step, index) => {
 				const last = index === steps.length - 1;
 				const off = element.aiOff === step.id;
-				const name = step.neural?.label ?? step.name;
+				const effectId = step.neural?.effect;
+				const soundHome = soundStepHome(effectId, element.type);
+				const preset = soundStepPreset(effectId, step.neural?.params);
+				const baseName = soundHome && effectId ? familyOf(effectId)?.name : undefined;
+				const title = t(baseName ?? step.neural?.label ?? step.name);
+				const name = preset ? title + " · " + t(preset) : title;
 				const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
 				const stabilization = step.neural?.effect === STABILIZE_EFFECT;
 				const reverse = step.neural?.effect === REVERSE_EFFECT;
-				const home = stabilization ? "stabilize" : step.neural?.effect === "ai.cleanup" ? "cleanup" : family ? AI_STEP_HOME[family] : undefined;
+				const section = soundHome ?? (stabilization ? "stabilize" : reverse ? "speed" : effectId === "ai.cleanup" ? "cleanup" : family ? AI_STEP_HOME[family] : undefined);
+				const home = section && (!DEMO || worksInABrowser(section)) ? section : undefined;
 				return (
 					<InspectorGroup
 						key={step.id}
@@ -514,12 +551,12 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 						title={
 							<span className="flex min-w-0 items-center gap-1.5">
 								<span className="truncate">{name}</span>
-								{!stabilization && !reverse && <span className="bg-primary/15 text-primary shrink-0 rounded px-1 text-[10px] font-semibold">AI</span>}
+								{off && <span className="text-muted-foreground shrink-0 text-[10px]">{t("Off")}</span>}
 							</span>
 						}
 						muted={last && off}
-						leading={last ? <ItemButton icon={off ? ViewOffIcon : ViewIcon} label={`Toggle ${name}`} title={off ? "Enable" : "Disable"} on={!off} disabled={updating} onClick={() => toggleAiResult(trackId, element.id)} /> : undefined}
-						sectionProps={{ "data-ai-effect": step.neural?.effect ?? "" }}
+						leading={last ? <ItemButton icon={off ? ViewOffIcon : ViewIcon} label={`Toggle ${name}`} title={t(off ? "Enable" : "Disable")} aria-pressed={!off} on={!off} disabled={updating} onClick={() => toggleAiResult(trackId, element.id)} /> : undefined}
+						sectionProps={{ "data-ai-effect": step.neural?.effect ?? "", "data-step-state": off ? "off" : "on" }}
 						trailing={
 							<>
 								{home && (
@@ -530,13 +567,13 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 										title={name}
 										onClick={() => revealInspectorSection(home, { trackId, elementId: element.id })}
 									>
-										Open
+										{t("Open")}
 									</button>
 								)}
 								<ItemButton
 									icon={Cancel01Icon}
-									label={`Remove ${name}`}
-									title="Remove"
+									label={t("Remove {effect}", { effect: name })}
+									title={t(last ? "Remove this effect" : "Remove and recalculate later effects")}
 									data-remove-effect=""
 									disabled={updating}
 									onClick={() => void remove(step.id)}

@@ -17,7 +17,7 @@ import { useEditor } from "@/editor/use-editor";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
 import type { ParamDefinition, ParamValue } from "@/params";
 import type { TimelineElement } from "@/timeline";
-import { aiStepsOf, applyToClip, applyToPhoto, jobIdsOfClip, removeAiStep, restoreOriginal } from "../apply";
+import { aiStepsOf, applyToClip, applyToPhoto, jobIdsOfClip, removeAiStep } from "../apply";
 import { FAMILIES, isVisible, type NeuralFamilyId, neuralEffect } from "../catalog";
 import { useNeuralSettings, valuesIn } from "../settings-store";
 import { AiStepSwitch } from "./ai-step-switch";
@@ -164,12 +164,9 @@ export function NeuralInspector({ element, trackId, only }: { element: TimelineE
 				}}>
 					{isRerun ? "Re-run" : "Apply to clip"}
 				</Button>
-				{asset && (
-					<Button size="sm" variant="secondary" className="h-7 text-xs" data-ai-original onClick={() => {
-						if (only) void removeAiStep(trackId, element.id, asset.id);
-						else restoreOriginal(trackId, element.id);
-					}}>
-						Use original
+				{!only && asset && appliedFamily === picked && (
+					<Button size="sm" variant="secondary" className="h-7 text-xs" data-ai-original onClick={() => void removeAiStep(trackId, element.id, asset.id)}>
+						Remove this effect
 					</Button>
 				)}
 			</div>
