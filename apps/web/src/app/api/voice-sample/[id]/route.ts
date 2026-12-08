@@ -6,6 +6,7 @@
 //   GET /api/voice-sample/made:<voice id> → the sample made by the voice's first ▶ (generate/voice-samples.ts); POST keeps it
 //   GET /api/voice-sample/kept            → the voices whose made sample is kept
 //   GET /api/voice-sample/el:<Name>       → ElevenLabs' own preview of that preset voice (fetched once, then kept)
+import { readLimitedBytes, RequestBodyTooLarge } from "@/utils/request-body";
 import fs from "node:fs";
 import path from "node:path";
 import { VOICE_FILTERS } from "@/studio/server/audio-ai";
@@ -85,9 +86,11 @@ async function elevenSample(name: string): Promise<string | null> {
 	return out;
 }
 
+const MAX_SAMPLE_BYTES = 5_000_000;
+
 export function keepMadeSample(id: string, bytes: Uint8Array, contentType: string): void {
 	if (!MADE.test(id)) throw new Error("Not a made sample");
-	if (bytes.length < 500 || bytes.length > 5_000_000) throw new Error("Not a sample");
+	if (bytes.length < 500 || bytes.length > MAX_SAMPLE_BYTES) throw new Error("Not a sample");
 	fs.mkdirSync(madeDir(), { recursive: true });
 	const extension = MADE_TYPES[contentType.split(";", 1)[0].toLowerCase()] ?? ".m4a";
 	const out = madeFile(id, extension);
@@ -120,7 +123,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || req.headers.get("x-studio") !== "1") return Response.json({ error: "Request refused" }, { status: 403 });
 	const id = decodeURIComponent((await ctx.params).id);
 	if (!MADE.test(id)) return Response.json({ error: "Not a made sample" }, { status: 400 });
-	const bytes = new Uint8Array(await req.arrayBuffer());
-	keepMadeSample(id, bytes, req.headers.get("content-type") ?? "");
+	try {
+		const bytes = await readLimitedBytes(req, MAX_SAMPLE_BYTES);
+		keepMadeSample(id, bytes, req.headers.get("content-type") ?? "");
+	} catch (error) {
+		if (error instanceof RequestBodyTooLarge) return Response.json({ error: "Not a sample" }, { status: 413 });
+		throw error;
+	}
 	return Response.json({ ok: true });
 }

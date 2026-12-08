@@ -1,6 +1,7 @@
 // The projects' disk copies (services/storage/server/project-files.ts): GET = the list, GET <id> = one copy ("null"
 // when there is none), POST <id> = write it, DELETE <id> = the project was deleted for good.
-import { listProjectFiles, listProjectVersions, readProjectFile, readProjectVersion, removeProjectFile, writeProjectFile } from "@/services/storage/server/project-files";
+import { readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
+import { MAX_PROJECT_CODE_UNITS, listProjectFiles, listProjectVersions, readProjectFile, readProjectVersion, removeProjectFile, writeProjectFile } from "@/services/storage/server/project-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,9 +43,10 @@ export async function POST(req: Request, ctx: Ctx) {
 	const [id] = (await ctx.params).path ?? [];
 	try {
 		if (!id) return json({ error: "No project" }, 400);
-		writeProjectFile(id, await req.text());
+		writeProjectFile(id, await readLimitedText(req, MAX_PROJECT_CODE_UNITS));
 		return json({ ok: true });
 	} catch (error) {
+		if (error instanceof RequestBodyTooLarge) return json({ error: "The project copy is too large" }, 413);
 		return fail(error);
 	}
 }

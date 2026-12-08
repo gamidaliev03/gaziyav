@@ -1,0 +1,50 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { readLimitedBytes, readLimitedText, RequestBodyTooLarge } from "../request-body";
+
+function parts(values: Uint8Array[]) {
+	return new Request("http://localhost", { method: "POST", body: new ReadableStream({
+		start(controller) {
+			for (const value of values) controller.enqueue(value);
+			controller.close();
+		},
+	}) });
+}
+
+test("project text keeps Request.text UTF-8 decoding and its UTF-16 unit limit across chunk boundaries", async () => {
+	const raw = new TextEncoder().encode("\uFEFF猫😀");
+	const chunks = [...raw].map(value => new Uint8Array([value]));
+	expect(await readLimitedText(parts(chunks), 3)).toBe("猫😀");
+	await expect(readLimitedText(parts(chunks), 2)).rejects.toBeInstanceOf(RequestBodyTooLarge);
+	expect(await readLimitedText(parts([new Uint8Array([0xe2])]), 1)).toBe("\uFFFD");
+});
+
+test("binary input accepts the limit exactly and rejects extra bytes without a declared length", async () => {
+	const data = [new Uint8Array([1, 2]), new Uint8Array([3])];
+	expect(await readLimitedBytes(parts(data), 3)).toEqual(new Uint8Array([1, 2, 3]));
+	await expect(readLimitedBytes(parts(data), 2)).rejects.toBeInstanceOf(RequestBodyTooLarge);
+});
+
+test("rejecting an oversized project upload preserves the previous disk copy", async () => {
+	const { POST } = await import("@/app/api/project-files/[[...path]]/route");
+	const { MAX_PROJECT_CODE_UNITS, readProjectFile } = await import("@/services/storage/server/project-files");
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "project-body-limit-"));
+	const prior = process.env.STUDIO_DATA_DIR;
+	process.env.STUDIO_DATA_DIR = tmp;
+	const id = "body-limit-fixture", ctx = { params: Promise.resolve({ path: [id] }) };
+	const save = (body: string, extra?: Record<string, string>) => POST(new Request("http://localhost/api/project-files/" + id, {
+		method: "POST", headers: { host: "localhost", "x-studio": "1", ...extra }, body,
+	}), ctx);
+	try {
+		const good = '{"title":"猫😀"}';
+		expect((await save(good)).status).toBe(200);
+		expect((await save("small fixture", { "content-length": String(3 * MAX_PROJECT_CODE_UNITS + 4) })).status).toBe(413);
+		expect(readProjectFile(id)).toBe(good);
+	} finally {
+		if (prior === undefined) delete process.env.STUDIO_DATA_DIR;
+		else process.env.STUDIO_DATA_DIR = prior;
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+});

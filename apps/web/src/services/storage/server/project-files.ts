@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
 
-const MAX_BYTES = 300 * 1024 * 1024;
+export const MAX_PROJECT_CODE_UNITS = 300 * 1024 * 1024;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 function folder(): string {
@@ -23,7 +23,7 @@ function fileOf(id: string): string {
 }
 
 export function writeProjectFile(id: string, raw: string): void {
-	if (raw.length > MAX_BYTES) throw new Error("The project copy is too large");
+	if (raw.length > MAX_PROJECT_CODE_UNITS) throw new Error("The project copy is too large");
 	const file = fileOf(id);
 	const tmp = `${file}.${randomUUID()}.tmp`;
 	const previous = `${tmp}.prev.tmp`;

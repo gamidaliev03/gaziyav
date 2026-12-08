@@ -119,3 +119,14 @@ test("personal recordings are never cached, including ranges; removing a recordi
 		else process.env.STUDIO_SUPPORT_DIR = previous;
 	}
 });
+
+test("an oversized sample is refused before it can replace a saved preview", async () => {
+	const id = "made:test|saved-preview";
+	const bytes = new Uint8Array(600).fill(42);
+	const headers = { "X-Studio": "1", "Content-Type": "audio/wav" };
+	expect((await POST(request(id, { method: "POST", headers, body: bytes }), context(id))).status).toBe(200);
+	const res = await POST(request(id, { method: "POST", headers: { ...headers, "Content-Length": "5000001" }, body: new Uint8Array(1) }), context(id));
+	expect(res.status).toBe(413);
+	const previous = await GET(request(id), context(id));
+	expect(new Uint8Array(await previous.arrayBuffer())).toEqual(bytes);
+});
