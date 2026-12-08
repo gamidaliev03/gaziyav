@@ -1,5 +1,5 @@
 :root{--bg:#0e0f12;--panel:#16171b;--fg:#f2efe9;--muted:#a49d92;--accent:#e8a33d;--accent-fg:#1a1206;--line:#26231f;color-scheme:dark}
-@media (prefers-color-scheme:light){:root{--bg:#f7f6f3;--panel:#ffffff;--fg:#141416;--muted:#5d5a55;--accent:#b8741a;--accent-fg:#fff;--line:#e4e1db;color-scheme:light}}
+@media (prefers-color-scheme:light){:root{--bg:#f7f6f3;--panel:#ffffff;--fg:#141416;--muted:#5d5a55;--accent:#b8741a;--accent-fg:#141416;--line:#e4e1db;color-scheme:light}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif}
@@ -7,9 +7,10 @@ a{color:inherit}
 .bar{display:flex;align-items:center;justify-content:space-between;max-width:1080px;margin:0 auto;padding:14px 16px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:700;text-decoration:none;letter-spacing:-.01em}
 .brand img{border-radius:5px}
-.bar nav{display:flex;gap:16px;font-size:14px}
+.bar nav{display:flex;align-items:center;gap:16px;font-size:14px}
 .bar nav a{color:var(--muted);text-decoration:none}
 .bar nav a:hover{color:var(--fg)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .lang{border:1px solid var(--line);border-radius:6px;padding:1px 8px}
 main{max-width:1080px;margin:0 auto;padding:0 16px}
 .hero{padding:40px 0 24px;text-align:center}
@@ -19,6 +20,7 @@ h1{font-size:clamp(30px,5vw,52px);line-height:1.08;letter-spacing:-.02em;margin:
 .primary:hover{filter:brightness(1.07)}
 .cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center}
 .cta .secondary{padding:12px 20px}
+.cta-mobile{display:none}
 .limits h2{margin-top:14px}
 .privacy{font-size:14px;color:var(--muted);margin:16px 0 0}
 .browser{font-size:14px;color:var(--muted);margin:6px auto 0;max-width:620px}
@@ -34,10 +36,10 @@ h1{font-size:clamp(30px,5vw,52px);line-height:1.08;letter-spacing:-.02em;margin:
 .plain{padding:10px 4px;color:var(--muted)}
 .limits ul{margin:0;padding-left:20px}
 footer{max-width:1080px;margin:0 auto;padding:30px 16px 40px;color:var(--muted);font-size:13px}
-@media (max-width:760px){.hooks{grid-template-columns:1fr}.hero{padding-top:24px}}
+
 
 .hero{padding-top:clamp(48px,8vw,110px)}
-.hero h1{max-width:920px;font-size:clamp(36px,6.4vw,72px);letter-spacing:-.05em}
+.hero h1{max-width:920px;font-size:clamp(36px,6.4vw,72px);letter-spacing:-.05em;text-wrap:balance}
 .editor-shot{margin:clamp(32px,6vw,60px) auto 0}
 .editor-shot img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 100px color-mix(in srgb,var(--accent) 13%,transparent)}
 .editor-shot figcaption{margin-top:10px;color:var(--muted);font-size:13px}
@@ -48,10 +50,24 @@ footer{max-width:1080px;margin:0 auto;padding:30px 16px 40px;color:var(--muted);
 .creator-workflow li{display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--line);padding-top:14px}
 .creator-workflow li span{color:var(--muted)}
 .download{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px}
-@media(max-width:760px){.creator-workflow ol{grid-template-columns:1fr}.bar nav a:first-child{display:none}.primary,.cta .secondary{width:min(100%,22rem)}}
+
 
 .example{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,2fr);gap:26px;align-items:center;margin:12px 0 36px;padding:22px 0;border-top:1px solid var(--line)}
 .example h2{font-size:clamp(21px,3vw,30px);letter-spacing:-.025em;margin:0 0 8px}
 .example p{color:var(--muted);margin:0;line-height:1.6}
+.example p + p{margin-top:12px}
+.comparison{margin:8px 0 12px}
+.comparison div{padding:7px 0;border-bottom:1px solid var(--line)}
+.comparison dt{font-weight:600}
+.comparison dd{margin:0;color:var(--muted);font-variant-numeric:tabular-nums}
 .example video{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:13px;background:#000;aspect-ratio:16/9}
-@media(max-width:760px){.example{grid-template-columns:1fr}.bar nav a:first-child{display:inline}.bar nav a:nth-child(2){display:none}}
+@media(max-width:760px){
+	.bar{flex-wrap:wrap;gap:4px 16px}
+	.bar nav{flex-wrap:wrap;gap:4px 14px}
+	.bar nav a{display:inline-flex;align-items:center;min-height:44px}
+	.hooks,.creator-workflow ol,.example{grid-template-columns:1fr}
+	.hero{padding-top:32px}
+	.cta-mobile{display:flex}
+	.cta-desktop{display:none}
+	.cta a{width:min(100%,22rem)}
+}

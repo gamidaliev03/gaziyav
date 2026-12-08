@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; font-src 'self' blob: data:; connect-src 'self' blob: data: https://queue.fal.run https://rest.fal.ai https://fal.run https://api.fal.ai https://fal.media https://*.fal.media https://huggingface.co https://*.huggingface.co https://*.hf.co https://assets.mixkit.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Gaziyav — монтаж, цвет и нейросети в одном редакторе</title>
-<meta name="description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+<title>Gaziyav — монтаж видео с ChatGPT на Mac</title>
+<meta name="description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
 <meta name="theme-color" content="#0e0f12">
 <link rel="icon" href="../icons/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../icons/icon-180.png">
@@ -15,16 +15,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gaziyav">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Gaziyav — монтаж, цвет и нейросети в одном редакторе">
-<meta property="og:description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+<meta property="og:title" content="Gaziyav — монтаж видео с ChatGPT на Mac">
+<meta property="og:description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
 <meta property="og:url" content="https://gamidaliev03.github.io/gaziyav/ru/">
 <meta property="og:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="800">
 <meta property="og:image:alt" content="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Gaziyav — монтаж, цвет и нейросети в одном редакторе">
-<meta name="twitter:description" content="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+<meta name="twitter:title" content="Gaziyav — монтаж видео с ChatGPT на Mac">
+<meta name="twitter:description" content="Монтируйте видео на таймлайне через ChatGPT и Codex на Mac. Попробуйте бесплатный монтаж и экспорт без водяного знака в совместимом браузере.">
 <meta name="twitter:image" content="https://gamidaliev03.github.io/gaziyav/gaziyav-social-88.jpg">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
@@ -33,25 +33,26 @@
 <header class="bar">
 	<a class="brand" href="../ru/"><img src="../icons/icon-32.png" width="22" height="22" alt=""> Gaziyav</a>
 	<nav>
-		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.ru.md">Мануал</a>
-		<a href="../tour/ru.html">Экскурсия</a>
+		<a href="https://github.com/gamidaliev03/gaziyav/blob/main/docs/guide.ru.md">Руководство</a>
+		<a href="../tour/ru.html">Тур по редактору</a>
 		<a href="https://github.com/gamidaliev03/gaziyav">Код</a>
 		<a class="lang" href="../" data-lang="en" hreflang="en">English</a>
 	</nav>
 </header>
 <main>
 	<section class="hero">
-		<h1>Смонтируйте ролик. Создайте нужный кадр.</h1>
-		<p class="lead">Монтируйте, правьте цвет и экспортируйте в браузере. На Mac создавайте видео и голос или поручайте монтаж ChatGPT и Claude.</p>
-		<p class="cta"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac на Apple silicon</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a></p>
-		<p class="privacy">Монтаж и экспорт без водяного знака бесплатны. Генерацию вы оплачиваете в Modal или WaveSpeed.</p>
+		<h1>Монтируйте видео с ChatGPT на Mac</h1>
+		<p class="lead">Подключите ChatGPT через Codex, чтобы вносить правки на таймлайне. Или откройте пример проекта в совместимом браузере и попробуйте монтаж, цвет и экспорт без аккаунта.</p>
+		<p class="cta cta-desktop"><a class="primary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a></p>
+		<p class="cta cta-mobile"><a class="primary" href="../editor/" data-open-editor>Открыть редактор в браузере</a><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a></p>
+		<p class="privacy">Монтаж и экспорт без водяного знака бесплатны. Облачную генерацию оплачиваете у провайдера.</p>
 		<p class="browser" data-browser-note hidden></p>
 		<figure class="editor-shot"><img src="../gaziyav-desktop-88.webp" width="1440" height="900" alt="Окно Gaziyav с панелью референсов, просмотром и таймлайном проекта"><figcaption>Редактор для Mac · референсы ИИ-видео, просмотр и таймлайн</figcaption></figure>
 	</section>
-	<section class="hooks" aria-label="Бесплатная монтажка для авторов видео. Кейфреймы, цветовые маски, ИИ-ноды и чат, который может редактировать открытый проект на Mac.">
+	<section class="hooks">
 		<div><h2>От черновика до экспорта</h2><p>Подрезайте и накладывайте клипы, анимируйте кейфреймами и корректируйте цвет маской с трекингом.</p></div>
 		<div><h2>Доснимите недостающий кадр</h2><p>Начните с текста, фото или кадра под курсором. Заберите результат в медиапул и перетащите на таймлайн.</p></div>
-		<div><h2>Монтаж через чат</h2><p>Попросите Codex или Claude сделать правку в открытом проекте. Навыки монтажа, моушна и SMM доступны в той же панели.</p></div>
+		<div><h2>Монтаж через чат</h2><p>Попросите ChatGPT через Codex добавить субтитры, поставить титр или изменить монтаж на открытом таймлайне. Также можно подключить Claude.</p></div>
 	</section>
 	<section class="creator-workflow">
 		<h2>От идеи до готового ролика</h2>
@@ -62,18 +63,18 @@
 		</ol>
 	</section>
 	<section class="example">
-		<div><h2>Посмотрите готовый кадр</h2><p>MiniMax H3 Quick сгенерировал этот пятисекундный кадр на Modal. Расчётная стоимость вычислений составила $0.0527. В отдельном сравнении для пятисекундного ролика 480p Modal затратил 159 секунд, с оценкой $0.0463 за GPU. WaveSpeed затратил 41 секунду и списал $0.10 с аккаунта.</p></div>
-		<video controls preload="none" playsinline width="854" height="480" poster="../h3-sample-poster.webp" aria-label="Посмотрите готовый кадр" src="../h3-sample.mp4"></video>
+		<div><h2>Посмотрите сгенерированный кадр</h2><p>MiniMax H3 Quick создал этот пятисекундный ролик на Modal. Оценка стоимости вычислений — $0.0527.</p><p>В отдельном тесте сравнили пятисекундные ролики в 480p.</p><dl class="comparison"><div><dt>Modal</dt><dd>159 с · $0.0463 по счётчику вычислений</dd></div><div><dt>WaveSpeed</dt><dd>41 с · $0.10 списано с аккаунта</dd></div></dl><p>На Modal веса модели были уже скачаны. Время включает сохранение результата.</p></div>
+		<video controls preload="none" playsinline width="864" height="480" poster="../h3-sample-poster.webp" aria-label="Посмотрите готовый кадр" src="../h3-sample.mp4"></video>
 	</section>
 	<section class="download" id="download">
 		<h2>Скачать Gaziyav для Mac</h2>
-		<p>В сборку уже входит всё для подключения Modal. Введите токены Modal или ключ WaveSpeed в настройках. Для работы через чат подключите Codex · ChatGPT или Claude в настройках.</p>
-		<p>Чтобы освоиться, откройте пример проекта в браузере. Для этого не нужен аккаунт.</p>
-		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac на Apple silicon</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код и релизы</a></p>
+		<p>Нужен Mac с Apple silicon и macOS 14 или новее. В настройках подключите Codex · ChatGPT через свой аккаунт ChatGPT. Действуют лимиты вашего тарифа.</p>
+		<p>Для генерации видео или голоса подключите свой аккаунт WaveSpeed или рабочее пространство Modal в разделе «Сервисы». Перед запуском проверьте стоимость.</p>
+		<p class="buttons"><a class="secondary" href="https://github.com/gamidaliev03/gaziyav/releases/latest">Скачать для Mac</a><a class="secondary" href="../editor/" data-open-editor>Открыть редактор в браузере</a><a class="plain" href="https://github.com/gamidaliev03/gaziyav">Исходный код</a></p>
 	</section>
 </main>
 <footer>
-	<p>Лицензия MIT. Сделан на основе <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>). MIT.</p>
+	<p>Лицензия MIT. Сделан на основе <a href="https://github.com/opencut-app/opencut">OpenCut</a> (<a href="https://github.com/opencut-app/opencut-classic">opencut-classic</a>).</p>
 </footer>
 </body>
 </html>
