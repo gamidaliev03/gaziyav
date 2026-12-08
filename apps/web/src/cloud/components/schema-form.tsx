@@ -20,10 +20,12 @@ import type { VideoMode } from "@/fal/video";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsFromGeneric, wsLabel, wsProblem, wsSizeFor, type WsValues } from "@/wavespeed/schema";
+import { PIXVERSE_V6_REFERENCE, wsRowMedia } from "@/wavespeed/structured-fields";
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
 import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, type SourceType, sourceKey, SourcePick, sourceSig } from "./source-pick";
+import { SchemaRows, type WsRowDraft } from "./schema-rows";
 
 type Start = ReturnType<typeof usePoint.getState>["start"];
 
@@ -83,6 +85,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const [set, setSet] = useDraft<WsValues>(`ws.${o.kind}.set`, {});
 	type PickedSource = Source & { referenceKind?: "image" | "video" };
 	const [files, setFiles] = useDraft<Record<string, PickedSource[]>>(`ws.${o.kind}.files`, {});
+	const [structured, setStructured] = useDraft<Record<string, WsRowDraft[]>>(`ws.${o.kind}.${model?.id ?? ""}.rows`, {});
 	const [more, setMore] = useDraft(`ws.${o.kind}.more`, false);
 	const roomy = useToolMode() !== "narrow";
 	const [busy, setBusy] = useState(false);
@@ -130,6 +133,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	// The values sent: the model's defaults, then what was set and still fits this model.
 	const values: WsValues = {};
 	const have: Record<string, number> = {};
+	const nestedSources: Array<{ slot: string; source: Source }> = [];
 	let seconds: { video?: number; audio?: number } = {};
 	let missingReference = false;
 	const sourceType = (f: WsField, source: PickedSource): SourceType => {
@@ -148,6 +152,22 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	if (ws) {
 		Object.assign(values, wsDefaults(ws, o.portrait));
 		for (const f of ws.fields) {
+			if (f.rows) {
+				const rows = structured[f.name] ?? [];
+				values[f.name] = rows.map(row => row.values);
+				for (const [index, row] of rows.entries()) {
+					for (const member of f.rows.members) {
+						if (member.type !== "image") continue;
+						const source = row.sources[member.name];
+						if (!source) continue;
+						const slot = wsRowMedia(f.name, index, member.name);
+						nestedSources.push({ slot, source });
+						if (describe(editor, source, "image")) have[slot] = 1;
+						else missingReference = true;
+					}
+				}
+				continue;
+			}
 			if (f.media) {
 				const list = sources(f);
 				const available = list.flatMap(source => {
@@ -168,6 +188,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			values[f.name] = v;
 		}
 		if (promptField) values[promptField.name] = o.prompt.trim();
+		if (ws.id === PIXVERSE_V6_REFERENCE && have.videos > 0) values.duration = 0;
 	}
 	const problem = ws ? (missingReference ? { text: MISSING_REFERENCE, vars: undefined } : wsProblem(ws, values, have)) : null;
 
@@ -186,7 +207,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		};
 	};
 	const priced = ws && !problem ? request() : null;
-	const key = priced ? JSON.stringify(priced) : "";
+	const key = priced ? JSON.stringify([priced, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)])]) : "";
 	// the own card's price and wait depend on whether the card is on: asked again when it starts or goes back (1.0.74:
 	// the button kept «first result in about 4 min» with the card already on)
 	const ownWarm = useOwn((s) => !!s.status && ["ready", "idle", "busy"].includes(s.status.machine.state));
@@ -218,7 +239,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 
 	const generate = async () => {
-		const sig = JSON.stringify([ws.id, values, ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
+		const sig = JSON.stringify([ws.id, values, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)]), ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
 		if (running.current || problem || (ws.api === "wavespeed" && !shown) || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
@@ -243,6 +264,10 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				// A clip made from a still of the timeline remembers it: «↓» on the result puts the clip in the still's place.
 				const first = list[0];
 				if (f.role === "image" && o.kind === "video" && first.from === "clip" && first.type === "image" && first.trackId) still = { trackId: first.trackId, elementId: first.elementId };
+			}
+			for (const { slot, source } of nestedSources) {
+				const sent = await send(source, "image");
+				media[slot] = [sent.id];
 			}
 			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			const submission = request(media);
@@ -270,14 +295,18 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	// ── the controls, by what each input is for ──
 	const name = (f: WsField) => t(wsLabel(f, ws));
 	const mediaFields = ws.fields.filter((f) => f.media && showField(f));
+	const nestedMedia = ws.fields.filter(f => f.rows?.members.some(member => member.type === "image"));
 	const main = ws.fields.filter((f) => !f.media && (f.role === "aspect" || f.role === "size" || f.role === "duration" || f.role === "resolution"));
 	const sound = ws.fields.filter((f) => f.role === "sound");
-	const rest = ws.fields.filter((f) => !f.media && !main.includes(f) && !sound.includes(f) && f.role !== "prompt");
+	const rest = ws.fields.filter((f) => !f.media && !nestedMedia.includes(f) && !main.includes(f) && !sound.includes(f) && f.role !== "prompt");
 	// what must be filled is on the form itself; the optional rest is under «More settings»
 	const needed = rest.filter((f) => f.required && f.default === undefined && f.role === "option");
 	const extra = rest.filter((f) => !needed.includes(f));
 
 	const choice = (f: WsField) => {
+		if (f.role === "duration" && ws.id === PIXVERSE_V6_REFERENCE && have.videos > 0) {
+			return <span key={f.name} className="text-muted-foreground text-xs" data-ws-fixed-duration>{t("Duration follows the reference clips")}</span>;
+		}
 		if (f.role === "size" && !f.options?.length) {
 			const cur = SHAPES.find((s) => wsSizeFor(f, s) === values[f.name]) ?? "";
 			return <Choice key={f.name} field={f.name} title={t("Frame shape")} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
@@ -299,6 +328,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 
 	const control = (f: WsField): ReactNode => {
+		if (f.rows) return <SchemaRows key={f.name} field={f.name} spec={f.rows} rows={structured[f.name] ?? []}
+			onChange={rows => setStructured(current => ({ ...current, [f.name]: rows }))} />;
 		if (f.type === "boolean") {
 			const id = `ws-${f.name}`;
 			return (
@@ -377,6 +408,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const compact = mediaFields.length > 3 && optionalMedia.length > 1;
 	const inputs = <>
 		{mediaFields.filter(f => !compact || !optionalMedia.includes(f)).map(renderMedia)}
+		{nestedMedia.map(control)}
 		{compact && <details className="rounded-md border px-2.5 py-1.5" data-optional-references>
 			<summary className="cursor-pointer text-xs font-medium">{t("Optional references ({count})", { count: optionalMedia.length })}</summary>
 			<div className="mt-2 grid gap-2">{optionalMedia.map(renderMedia)}</div>
@@ -412,11 +444,14 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const reset = () => {
 		setSet({});
 		setFiles({});
+		setStructured({});
 		setMore(false);
 		setQuote(null);
 		setQuoteError(null);
 	};
-	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
+	const problemVars = problem?.vars && Object.fromEntries(Object.entries(problem.vars).map(([key, value]) =>
+		[key, typeof value === "string" && (key === "group" || key === "field") ? t(value) : value]));
+	return { inputs, body, problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
 }
 
 /** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */

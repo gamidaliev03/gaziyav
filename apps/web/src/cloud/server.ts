@@ -17,6 +17,7 @@ import { keysReady } from "@/studio/server/providers/services";
 import { generationCatalog, generationCatalogInfo, generationQuote, loadGenerationCatalog } from "@/wavespeed/gen-catalog-server";
 import { checkWavespeedKey, hasWavespeedKey, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, WaveSpeedTerminalError } from "@/wavespeed/server";
 import { type WsField, type WsGenModel, wsDefaults, wsFromGeneric, wsInput, wsLimits, wsListPrice, wsProblem, wsRate, type WsValues } from "@/wavespeed/schema";
+import { PIXVERSE_V6_REFERENCE, wsRowMedia } from "@/wavespeed/structured-fields";
 import { type AiApi, isVideoMode, type VideoMode } from "@/fal/video";
 import { CancelledError, StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
@@ -187,12 +188,30 @@ function wsRequest(m: WsGenModel, g: GenerateInput): { values: WsValues; media: 
 	const generic = wsFromGeneric(m, g);
 	const values: WsValues = { ...wsDefaults(m), ...generic.values, ...(g.fields && typeof g.fields === "object" ? g.fields : {}) };
 	const media: Record<string, string[]> = { ...generic.media };
-	for (const [name, ids] of Object.entries(g.media ?? {})) if (Array.isArray(ids)) media[name] = ids.filter((x): x is string => typeof x === "string" && !!x);
+	const nested = new Set<string>();
+	for (const field of m.fields) {
+		const rows = values[field.name];
+		if (!field.rows || !Array.isArray(rows)) continue;
+		const members = field.rows.members.filter(member => member.type === "image");
+		for (let index = 0; index < Math.min(rows.length, field.rows.max); index++) {
+			for (const member of members) nested.add(wsRowMedia(field.name, index, member.name));
+		}
+	}
+	const checkSlot = (name: string) => {
+		if (name.includes(".") && !nested.has(name)) throw new StudioError("A reference no longer matches a row. Pick the file again.");
+	};
+	for (const [name, ids] of Object.entries(g.media ?? {})) {
+		checkSlot(name);
+		if (Array.isArray(ids)) media[name] = ids.filter((x): x is string => typeof x === "string" && !!x);
+	}
 	const have: Record<string, number> = Object.fromEntries(Object.entries(media).map(([k, v]) => [k, v.length]));
 	const planned = (name: string | undefined, n: number) => {
 		if (name && !have[name] && n > 0) have[name] = n;
 	};
-	for (const [name, n] of Object.entries(g.media_counts ?? {})) planned(name, Math.max(0, Math.round(Number(n) || 0)));
+	for (const [name, n] of Object.entries(g.media_counts ?? {})) {
+		checkSlot(name);
+		planned(name, Math.max(0, Math.round(Number(n) || 0)));
+	}
 	// a plan priced before anything is uploaded (price_plan): the counts and lengths it names
 	const count = Math.max(0, Math.round(Number(g.reference_count) || 0));
 	const of = (...roles: string[]) => m.fields.find((f) => roles.includes(f.role))?.name;
@@ -202,6 +221,7 @@ function wsRequest(m: WsGenModel, g: GenerateInput): { values: WsValues; media: 
 	}
 	if (g.reference_video_duration_seconds !== undefined) planned(of("video", "videos"), 1);
 	if (g.reference_audio_duration_seconds !== undefined) planned(of("audio", "audios"), 1);
+	if (m.id === PIXVERSE_V6_REFERENCE && have.videos > 0) values.duration = 0;
 	return { values, media, have };
 }
 
@@ -264,7 +284,8 @@ export async function estimate(g: GenerateInput, expectedAccount?: string, requi
 		const live = await quoteModal(planned.endpoint, planned.input, planned.task, seconds);
 		return { cost: live ?? list, exact: false };
 	}
-	const complete = model.fields.every((field) => !field.media || (request.have[field.name] ?? 0) <= (request.media[field.name]?.length ?? 0));
+	const complete = Object.entries(request.have).every(([name, count]) =>
+		(!name.includes(".") && !model.fields.some(field => field.name === name && field.media)) || count <= (request.media[name]?.length ?? 0));
 	const input = complete
 		? (await buildRequest(g, (id) => refUrl(id, provider("wavespeed"), expectedAccount))).input
 		: wsInput(model, request.values);

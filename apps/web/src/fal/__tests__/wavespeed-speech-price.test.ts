@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as media from "@/studio/server/media";
+import { check, estimate } from "@/cloud/server";
 import { preflight } from "@/studio/server/pipeline";
 import { setServiceKeysForTests } from "@/studio/server/providers/services";
 import { PAID_QWEN_CLONE, PAID_QWEN_TTS, PAID_SYNC_2 } from "@/wavespeed/paid-speech";
@@ -184,6 +185,22 @@ test("a translated dub preflight prices both steps on the same WaveSpeed account
 		expect.objectContaining({ model_id: PAID_QWEN_TTS, input: expect.objectContaining({ text, voice: "Vivian", language: "Spanish" }) }),
 		{ model_id: PAID_SYNC_2 },
 	]);
+});
+
+test("structured WaveSpeed references are approximate before upload and exact with the canonical nested payload", async () => {
+	price = 0.02;
+	const model = "wavespeed-ai/krea-v2-large/text-to-image";
+	const form = { kind: "image", backend: "wavespeed", model, prompt: "A paper sculpture", fields: { reference: [{ strength: "-0.5" }] } } as const;
+	const planned = await estimate({ ...form, media_counts: { "reference.0.image": 1 } });
+	expect(planned).toEqual({ cost: 0.02, exact: false });
+	const linked = "https://assets.test/paper.png";
+	const exact = await estimate({ ...form, media: { "reference.0.image": [linked] } });
+	expect(exact).toEqual({ cost: 0.02, exact: true });
+	expect(bodies[0]?.input).not.toHaveProperty("reference");
+	expect(bodies[1]).toMatchObject({ model_id: model, input: { reference: [{ image: linked, strength: -0.5 }] } });
+	expect(Object.keys(bodies[1]?.input as object)).not.toContain("reference.0.image");
+	await expect(check({ ...form, media: { "reference.1.image": [linked] } })).rejects.toThrow("reference no longer matches a row");
+	expect(calls.filter(call => call.startsWith("POST"))).toEqual([`POST ${quoteEndpoint}`, `POST ${quoteEndpoint}`]);
 });
 
 test("WaveSpeed lip sync refuses when its final input costs more than the locally approved duration", async () => {

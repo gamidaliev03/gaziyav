@@ -22,6 +22,7 @@ import { RU_AGENTVIEW } from "./ru-agentview";
 import { RU_FOOTAGE } from "./ru-footage";
 import { RU_POLISH, RU_POLISH_PATTERNS } from "./ru-polish";
 import { RU_POLISH3 } from "./ru-polish3";
+import { RU_WAVESPEED_ROWS } from "./ru-wavespeed-rows";
 import { RU_NOTES } from "./ru-notes";
 import { RU_EXAM } from "./ru-exam";
 import { RU_SPEECH } from "./ru-speech";
@@ -170,6 +171,7 @@ export const RU: Record<string, string> = {
 	...RU_FOOTAGE,
 	...RU_POLISH,
 	...RU_POLISH3,
+	...RU_WAVESPEED_ROWS,
 	...RU_NOTES,
 	...RU_EXAM,
 	...RU_SPEECH,

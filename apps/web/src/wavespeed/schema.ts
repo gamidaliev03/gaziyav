@@ -1,6 +1,7 @@
 // Schema-driven picture/video forms and request builders shared by the page and server. The active catalog supplies
 // Modal registry rows; WaveSpeed-shaped raw parsing remains only for pure compatibility callers and never performs I/O.
 import type { VideoMode } from "../fal/video";
+import { PIXVERSE_V6_REFERENCE, type WsRowSpec, wsRowInput, wsRowsProblem, wsRowSpec } from "./structured-fields";
 
 /** A model as WaveSpeed lists it (the API's row; `unit` and a readable `name` come from the snapshot when the API has none). */
 export interface WsRaw {
@@ -38,6 +39,7 @@ export type WsMedia = "image" | "video" | "audio";
 export interface WsField {
 	imageOrVideo?: boolean;
 	maxVideoItems?: number;
+	rows?: WsRowSpec;
 	/** The schema's own name: the request carries exactly this. */
 	name: string;
 	role: WsRole;
@@ -180,10 +182,14 @@ export function wsNormalize(raw: WsRaw, known?: Pick<WsRaw, "name" | "unit" | "t
 		const kind = p.type === "integer" || p.type === "number" || p.type === "boolean" || p.type === "array" ? p.type : "string";
 		const options = Array.isArray(p.enum) ? p.enum.filter((v): v is string | number => typeof v === "string" || typeof v === "number") : undefined;
 		const mixedWan = name === "reference_files" && /^alibaba\/wan-2\.6\/reference-to-video(?:-flash)?$/.test(raw.model_id);
+		const rows = p.type === "array" && p.items?.type === "object" ? wsRowSpec(raw.model_id, name) : undefined;
+		const isViduScript = name === "content" && /^vidu\/q3\/drama(?:-clip)?$/.test(raw.model_id);
 		fields.push({
 			name,
 			...(mixedWan ? { imageOrVideo: true, maxVideoItems: 3, maxItems: 5 } : {}),
 			...roleOf(name, p),
+			...(isViduScript && { role: "prompt" }),
+			...(rows && { rows }),
 			type: kind,
 			required: required.has(name),
 			...(p.default !== undefined && p.default !== null ? { default: p.default } : {}),
@@ -264,6 +270,11 @@ export function wsDefaults(m: Pick<WsGenModel, "fields" | "kind" | "mode">, port
 export function wsInput(m: WsGenModel, values: WsValues, links: Record<string, string[]> = {}): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const f of m.fields) {
+		if (f.rows) {
+			const rows = wsRowInput(f.rows, f.name, values[f.name] ?? f.default, links);
+			if (rows.length) out[f.name] = rows;
+			continue;
+		}
 		if (f.media) {
 			const got = (links[f.name] ?? []).filter(Boolean);
 			if (!got.length) continue;
@@ -296,6 +307,7 @@ export function wsInput(m: WsGenModel, values: WsValues, links: Record<string, s
 			out[f.name] = s;
 		}
 	}
+	if (m.id === PIXVERSE_V6_REFERENCE && out.videos) out.duration = 0;
 	return out;
 }
 
@@ -305,6 +317,11 @@ export type WsProblem = { text: string; vars?: Record<string, string | number> }
 /** What is missing before a run: `have` is how many files each file input got. */
 export function wsProblem(m: WsGenModel, values: WsValues, have: Record<string, number> = {}): WsProblem {
 	for (const f of m.fields) {
+		if (f.rows) {
+			const problem = wsRowsProblem(f.rows, f.name, f.required, values[f.name] ?? f.default, have);
+			if (problem) return problem;
+			continue;
+		}
 		const n = have[f.name] ?? 0;
 		if (f.media && f.many && f.maxItems && n > f.maxItems) return { text: f.media === "image" ? "{model} takes {n} pictures at most." : f.media === "video" ? "{model} takes {n} clips at most." : "{model} takes {n} sounds at most.", vars: { model: m.title, n: f.maxItems } };
 		if (!f.required) continue;
@@ -320,6 +337,7 @@ export function wsProblem(m: WsGenModel, values: WsValues, have: Record<string, 
 		const v = values[f.name] ?? f.default;
 		if (v === undefined || v === null || String(v).trim() === "") return f.role === "prompt" ? { text: m.kind === "image" ? "Describe what to generate." : m.mode === "edit" ? "Describe what to change." : "Describe what happens in the shot." } : { text: "Set «{name}».", vars: { name: wsLabel(f, m) } };
 	}
+	if (m.id === PIXVERSE_V6_REFERENCE && !(have.videos > 0) && !(Array.isArray(values.images) && values.images.length)) return { text: "Pick a reference picture or clip." };
 	return null;
 }
 
@@ -509,6 +527,7 @@ const OPTION_LABELS: Record<string, string> = {
 
 /** The English name of an input on the form (t() translates the known ones; a name never seen stays as WaveSpeed has it). */
 export function wsLabel(f: WsField, m: Pick<WsGenModel, "kind" | "mode">): string {
+	if (f.rows) return f.rows.title;
 	if (f.imageOrVideo) return "Reference pictures or clips";
 	if (f.media && Object.hasOwn(MEDIA_LABELS, f.name)) return MEDIA_LABELS[f.name];
 	switch (f.role) {
