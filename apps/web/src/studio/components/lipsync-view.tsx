@@ -649,6 +649,10 @@ export function LipsyncView() {
 				</div>
 			) : (
 			<fieldset className="flex min-w-0 shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2" disabled={running} data-lipsync-form>
+			{/* Keep detailed job messages in the scrollable form so the footer fits short panels. */}
+			{footerRun?.error && !busy && (
+				<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
+			)}
 			<input
 				ref={audioInput}
 				type="file"
@@ -961,9 +965,6 @@ export function LipsyncView() {
 					</p>
 				)}
 				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}
-				{footerRun?.error && !busy && (
-					<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
-				)}
 				{!busy && (
 					<>
 						<Button data-testid="lipsync-go" data-lipsync-go title="⌘↵" className="h-auto min-h-9 w-full justify-between gap-2 whitespace-normal py-1.5" disabled={!ready && !(checkMode && !checked && !problem)} onClick={() => go()}>
