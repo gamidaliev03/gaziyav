@@ -760,8 +760,8 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"Voice and music of a clip as two clips, cleaner than the built-in separation, on this Mac": "Голос и музыка клипа двумя клипами, чище встроенного разделения, на этом Mac",
 	"The clip's speech in another voice (ready-made or one of My voices), timing and intonation kept, on this Mac": "Речь клипа другим голосом (готовым или одним из «Моих голосов») с тем же таймингом и интонацией, на этом Mac",
 	"Sharper eyes and smoother skin on the person's own face, on this Mac": "Чётче глаза и ровнее кожа на собственном лице человека, на этом Mac",
-	"Sound recognition for Claude": "Распознавание звука для Claude",
-	"Lets Claude ask how any stretch sounds, in plain words, and name what is heard (rain, applause, music style, mood…), on this Mac": "Claude спрашивает словами, как звучит любой отрезок, и называет, что слышно (дождь, аплодисменты, стиль музыки, настроение…), на этом Mac",
+	"Sound recognition for the editing assistant": "Распознавание звука для помощника по монтажу",
+	"Identify sounds in the timeline audio on this Mac, including rain, applause and music. Available to ChatGPT and Claude.": "Распознаёт звуки на таймлайне, например дождь, аплодисменты и музыку. Работает на этом Mac с ChatGPT и Claude.",
 };
 
 /** Russian for strings with a value in them (the DOM translator and t() read them like the fixed lines). */

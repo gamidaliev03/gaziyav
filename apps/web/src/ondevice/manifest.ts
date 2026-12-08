@@ -396,8 +396,8 @@ const MAC_ORIGINALS: ModelSpec[] = [
 	},
 	{
 		id: "hear",
-		title: "Sound recognition for Claude",
-		purpose: "Lets Claude ask how any stretch sounds, in plain words, and name what is heard (rain, applause, music style, mood…), on this Mac",
+		title: "Sound recognition for the editing assistant",
+		purpose: "Identify sounds in the timeline audio on this Mac, including rain, applause and music. Available to ChatGPT and Claude.",
 		appleSiliconOnly: false,
 		minMemory: 4e9,
 		root: modelDirs.hear,
