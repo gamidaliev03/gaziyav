@@ -4,9 +4,11 @@
 
 ## Install and start a project
 
-Download the Apple silicon DMG from Releases. Compare its SHA-256 with the checksum beside the asset, open the image and drag Gaziyav into Applications. Check the release notes for signing information.
+Install Gaziyav on an Apple silicon Mac running macOS 14 or later. The install guide explains the download checksum and the first-launch prompt. [Install on Mac](en/install.md#macos)
 
 Choose a project format such as 9:16 for vertical video. Import with ⌘I or drop your clips into the editor. Find a take by name, type, captions or media details. Double-click an asset to add it to the timeline, or drag it to a specific position. In the Inspector, adjust framing, speed, sound and effects. The diamond next to a parameter adds a keyframe at the playhead.
+
+Most imported media stay linked to their original files. Before moving those files, choose **Collect files into the project** in the project menu. If the files have already moved, use **Relink…** on the missing media and point Gaziyav to their new folder.
 
 ## Connect the editing assistant
 

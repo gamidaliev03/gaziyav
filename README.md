@@ -52,7 +52,7 @@ The editor is free. Before a new cloud voice-over, Gaziyav shows the quote for t
 
 ## Install and build
 
-The desktop release is for **Apple silicon Macs**. Open the downloaded DMG and drag Gaziyav to Applications. The release notes show the build status and checksum. The browser editor remains available for local editing.
+The desktop release requires **Apple silicon and macOS 14 or later**. Verify the downloaded DMG against the release checksum, then drag Gaziyav into Applications. The install guide covers the first-launch prompt. [Install on Mac](docs/en/install.md#macos) · [FAQ](docs/en/faq.md)
 
 For source builds, see [BUILDING.md](BUILDING.md). Report reproducible issues with the Gaziyav version, project action and expected result. [Open an issue](https://github.com/gamidaliev03/gaziyav/issues/new/choose)
 

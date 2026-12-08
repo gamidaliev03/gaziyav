@@ -5,7 +5,7 @@
 <details>
 <summary><b>Is it really free?</b></summary>
 
-Yes. No plan, no trial, no watermark, no feature behind a paywall. The editor's own code is MIT-licensed (bundled third-party parts keep their own licences: see [THIRD-PARTY-NOTICES](../../THIRD-PARTY-NOTICES.md)). The editing AI (captions, pause removal, voice clean-up and more) runs on your Mac for free. Claude works through the Claude app you already use; Gaziyav sells no credits and needs no API key for it. Only the optional paid models (lipsync, voice, generation) cost money. You pay the provider, fal.ai, directly at its list price with your own key, and Gaziyav takes nothing.
+The editor is open source and free to use. Editing and local AI tools such as captions and voice clean-up run on your Mac. For chat, connect an account with access to ChatGPT or Claude. For cloud generation, you pay the service you connect. [Third-party licences](../../THIRD-PARTY-NOTICES.md) · [Cloud setup and costs](../guide.md#connect-cloud-generation)
 
 Motion-graphics layers are rendered with [Remotion](https://www.remotion.dev/license), which has its own licence: free for individuals, organisations of up to three people and non-profits; larger companies need Remotion's company licence.
 </details>
@@ -31,13 +31,13 @@ The link import is a tool, like a browser's «Save video as». Use it for materi
 <details>
 <summary><b>What is sent to servers?</b></summary>
 
-Nothing, until you use a feature that needs the internet. Then only what that feature needs goes to the service it names. The full list: [Privacy](privacy.md).
+The editor saves your projects and media locally. When you use a cloud tool it sends the inputs that tool needs to the chosen service. Model and library downloads can also use the network. [Privacy](privacy.md)
 </details>
 
 <details>
 <summary><b>Why is the Mac app not notarised?</b></summary>
 
-Notarisation needs a paid Apple Developer membership. It is on the roadmap. Until then, you confirm the first open once: [here is how](install.md#macos).
+The Mac release uses an ad hoc signature. The install guide explains how to verify the download and handle the first-launch prompt. [Install on Mac](install.md#macos)
 </details>
 
 <details>
@@ -55,13 +55,13 @@ The Mac app is built for Apple silicon (M1 and later). On an Intel Mac, use [Gaz
 <details>
 <summary><b>How much does lipsync really cost?</b></summary>
 
-On the default model, 20 ¢ for a line up to 40 s, then half a cent per second, plus about half a cent for the voice. A 3-minute clip that is mostly pauses costs about 60 ¢, because silence is never sent. The exact price is on the button before you press. [Lipsync →](lipsync.md#what-it-costs)
+The price depends on the selected model, the duration sent for processing and whether you generate a new voice line. Gaziyav shows the quote before submitting new work. [Cloud setup and costs](../guide.md#connect-cloud-generation)
 </details>
 
 <details>
 <summary><b>Can I use another AI provider?</b></summary>
 
-Yes. In the Mac app, WaveSpeed is the main paid provider and kie.ai a second one, each on your own key. Or skip paid providers and run open models on [your own rented card](manual/own-card.md), paying only for the card's minutes. The browser edition works on your own fal.ai key.
+Choose Modal or WaveSpeed under **Settings → Services → AI generation**. Each uses your own account. Modal costs can include compute and other workspace charges. The browser's optional cloud tools use a fal.ai key. [Provider setup and measured examples](../guide.md#connect-cloud-generation)
 </details>
 
 <details>
