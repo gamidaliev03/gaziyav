@@ -9,8 +9,9 @@ import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubCo
 import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
 import { EditorCore } from "@/core";
+import { useT } from "@/i18n";
 import type { TimelineElement, VideoElement } from "@/timeline/types";
-import { reframeClips, renderSmooth, toggleReverse, trackClip } from "../client";
+import { reframeClips, renderSmooth, reverseOf, toggleReverse, trackClip } from "../client";
 import { freezeFrame } from "../freeze";
 import { useMotionStore } from "../store";
 
@@ -39,8 +40,11 @@ function toggleSmooth(trackId: string, clip: VideoElement) {
 }
 
 export function MotionMenuItems({ trackId, element }: { trackId: string; element: TimelineElement | null }) {
+	const t = useT();
 	if (!element || element.type !== "video") return null;
 	const clip = element as VideoElement;
+	const reverse = reverseOf(clip);
+	const reverseLabel = reverse?.earlier && clip.reversed ? t("Remove Reverse") : clip.reversed ? t("Play forwards") : t("Reverse");
 	const stop = (e: React.MouseEvent) => e.stopPropagation();
 	return (
 		<>
@@ -111,12 +115,13 @@ export function MotionMenuItems({ trackId, element }: { trackId: string; element
 						<>
 					<ContextMenuItem
 						data-motion-menu="reverse"
+						title={reverse?.earlier && clip.reversed ? t("Remove and recalculate later effects") : undefined}
 						onClick={(e: React.MouseEvent) => {
 							stop(e);
 							void toggleReverse(clip.id);
 						}}
 					>
-						{clip.reversed ? "Reverse  ✓" : "Reverse"}
+						{reverseLabel}
 					</ContextMenuItem>
 					<ContextMenuItem
 						data-motion-menu="optical-flow"

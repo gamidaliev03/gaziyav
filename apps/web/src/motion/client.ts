@@ -341,9 +341,9 @@ export async function toggleReverse(elementId: string): Promise<boolean> {
 	const at = locate(ed, elementId);
 	const context = at && clipContext(ed, at.trackId, clip);
 	if (!at || !context) return false;
-	const step = aiStepsOf(ed.media.getAssets(), clip).findLast((candidate) => candidate.neural?.effect === REVERSE_EFFECT);
-	if (step && clip.reversed) return removeAiStep(at.trackId, elementId, step.id);
-	if (step && clip.aiOff === step.id) return toggleAiResult(at.trackId, elementId);
+	const link = reverseOf(clip);
+	if (link && clip.reversed) return link.earlier ? removeAiStep(at.trackId, elementId, link.step.id) : toggleAiResult(at.trackId, elementId);
+	if (link && !link.enabled) return toggleAiResult(at.trackId, elementId);
 	const outcome = await renderReverseStage(clip, asset);
 	const proxy = outcome?.result.motionProxy;
 	if (!outcome || !proxy || !context.current()) return false;
@@ -352,10 +352,17 @@ export async function toggleReverse(elementId: string): Promise<boolean> {
 
 export type { StabilizeLevel } from "./stabilization";
 
+export function reverseOf(clip: VideoElement, assets = editor().media.getAssets()) {
+	const steps = aiStepsOf(assets, clip);
+	const step = steps.findLast((asset) => asset.neural?.effect === REVERSE_EFFECT);
+	return step ? { step, enabled: clip.aiOff !== step.id, earlier: steps.at(-1)?.id !== step.id } : null;
+}
+
 export function stabilizeOf(clip: VideoElement, assets = editor().media.getAssets()) {
-	const step = aiStepsOf(assets, clip).find((asset) => asset.neural?.effect === STABILIZE_EFFECT);
+	const steps = aiStepsOf(assets, clip);
+	const step = steps.find((asset) => asset.neural?.effect === STABILIZE_EFFECT);
 	const level = step?.neural?.params.level;
-	return step && isStabilizeLevel(level) ? { step, level, enabled: clip.aiOff !== step.id } : null;
+	return step && isStabilizeLevel(level) ? { step, level, enabled: clip.aiOff !== step.id, earlier: steps.at(-1)?.id !== step.id } : null;
 }
 
 /** Render one stage. The caller commits the finished chain and its trims together. */
@@ -402,10 +409,7 @@ export async function setStabilize(elementId: string, level: StabilizeLevel | nu
 	if (level) return applyStabilizationStep(at.trackId, clip, level);
 	const link = stabilizeOf(clip);
 	if (!link?.enabled) return false;
-	const steps = aiStepsOf(ed.media.getAssets(), clip);
-	return steps.at(-1)?.id === link.step.id
-		? toggleAiResult(at.trackId, elementId)
-		: removeAiStep(at.trackId, elementId, link.step.id);
+	return link.earlier ? removeAiStep(at.trackId, elementId, link.step.id) : toggleAiResult(at.trackId, elementId);
 }
 
 /** The smooth-motion file this clip needs right now, if it is missing (null = nothing to render). */

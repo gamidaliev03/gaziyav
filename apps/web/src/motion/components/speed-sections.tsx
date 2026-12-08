@@ -3,16 +3,20 @@
 // Inspector → Speed, under the built-in Speed group: Speed ramp (CapCut-style curves), Optical flow (smooth
 // slow motion, rendered once in the background) and Reverse. Every change is one ⌘Z; the clip's media is
 // never changed — rendered copies sit next to it (hidden from the media pool).
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { InspectorGroup, InspectorRow } from "@/components/editor/panels/properties/components/inspector-ui";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
+import { removeAiStep } from "@/neural/apply";
+import { RemoveBakedEffectButton } from "@/neural/components/ai-step-switch";
 import { buildCurve, getCurveTable } from "@/retime/curve";
 import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import type { AudioElement, RetimeConfig, VideoElement } from "@/timeline";
 import { cn } from "@/utils/ui";
 import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
-import { missingSmooth, renderSmooth, smoothNeedKey, toggleReverse } from "../client";
+import { missingSmooth, renderSmooth, reverseOf, smoothNeedKey, toggleReverse } from "../client";
 import { smoothFactorFor } from "../smooth";
 import { jobFor, useMotionStore, type MotionJob } from "../store";
 import type { SpeedCurve, SpeedCurvePresetId } from "../types";
@@ -236,32 +240,53 @@ export function OpticalFlowSection({ element, trackId, inline = false }: { eleme
 }
 
 /** Reverse: plays the clip backwards (picture and sound) from a reversed copy rendered once. */
-export function ReverseSection({ element, inline = false }: { element: VideoElement; trackId: string; inline?: boolean }) {
+export function ReverseSection({ element, trackId, inline = false }: { element: VideoElement; trackId: string; inline?: boolean }) {
+	const t = useT();
+	const assets = useEditor((editor) => editor.media.getAssets(), ["media"]);
 	const jobs = useMotionStore((s) => s.jobs);
 	const job = jobFor(jobs, element.id, "reverse");
-	const on = !!element.reversed;
-	const busy = job?.status === "running";
-	const hint = on ? "Playing backwards; off brings the original back" : "Plays the clip backwards, picture and sound; the original is kept";
+	const [updating, setUpdating] = useState(false);
+	const link = reverseOf(element, assets);
+	const busy = updating || job?.status === "running";
+	const name = t("Reverse");
+	const hint = link ? t(link.enabled ? "Show the clip without it (the result is kept)" : "Show the result") : t("Play picture and sound backwards");
+	const toggle = () => void toggleReverse(element.id);
+	const remove = async (stepId: string) => {
+		setUpdating(true);
+		try {
+			await removeAiStep(trackId, element.id, stepId);
+		} finally {
+			setUpdating(false);
+		}
+	};
+	const control = (
+		<div className="flex items-center gap-2">
+			{!link && element.reversed ? (
+				<Button size="sm" variant="ghost" disabled={busy} onClick={toggle}>{t("Play forwards")}</Button>
+			) : !link?.earlier && (
+				<Switch aria-label={name} title={hint} data-motion-reverse checked={link?.enabled ?? false} disabled={busy} onCheckedChange={toggle} />
+			)}
+			{link && <RemoveBakedEffectButton name={name} earlier={link.earlier} disabled={busy} onRemove={() => void remove(link.step.id)} />}
+		</div>
+	);
 	if (inline) {
 		return (
 			<div className="flex flex-col gap-1" data-motion-section="reverse">
-				<InspectorRow rowId="speed.reverse" label="Reverse" hint={hint} inline>
-					<Switch aria-label="Reverse" title={hint} data-motion-reverse checked={on || busy} disabled={busy} onCheckedChange={() => void toggleReverse(element.id)} />
+				<InspectorRow rowId="speed.reverse" label={name} hint={link?.earlier ? undefined : hint} inline>
+					{control}
 				</InspectorRow>
-				{(busy || job?.status === "error") && <MotionJobLine job={job} onRetry={() => void toggleReverse(element.id)} />}
+				<MotionJobLine job={job} onRetry={toggle} />
 			</div>
 		);
 	}
 	return (
 		<InspectorGroup
 			id="motion.reverse"
-			title="Reverse"
-			trailing={
-				<Switch aria-label="Reverse" title={hint} data-motion-reverse checked={on || busy} disabled={busy} onCheckedChange={() => void toggleReverse(element.id)} />
-			}
+			title={name}
+			trailing={control}
 		>
 			<div className="flex flex-col gap-2" data-motion-section="reverse">
-				<MotionJobLine job={job} onRetry={() => void toggleReverse(element.id)} />
+				<MotionJobLine job={job} onRetry={toggle} />
 			</div>
 		</InspectorGroup>
 	);

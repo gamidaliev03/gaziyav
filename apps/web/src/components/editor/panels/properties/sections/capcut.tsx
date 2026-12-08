@@ -171,7 +171,7 @@ export function registerCapcutSections() {
 	registerInspectorSection({ id: "cutout.remove", tab: "cutout", title: "Remove background", order: 100, appliesTo: (e) => e.type === "video" || e.type === "image", render: (p) => <CutoutSection {...p} /> });
 	registerInspectorSection({ id: "cutout.chroma", tab: "cutout", title: "Chroma key", order: 200, appliesTo: (e) => e.type === "video" || e.type === "image", render: (p) => <ChromaKeySection {...p} /> });
 	// Motion: the clip's animation, then (motion/inspector.tsx) tracking, follow, make vertical, and stabilize last
-	registerInspectorSection({ id: "stabilize", tab: "animation", title: "Stabilize", order: 500, bare: true, appliesTo: (e) => e.type === "video", render: (p) => <StabilizeSection element={p.element as VideoElement} /> });
+	registerInspectorSection({ id: "stabilize", tab: "animation", title: "Stabilize", order: 500, bare: true, appliesTo: (e) => e.type === "video", render: (p) => <StabilizeSection element={p.element as VideoElement} trackId={p.trackId} /> });
 	registerInspectorSection({ id: "adjust.color", tab: "color", title: "Color", order: 50, bare: true, appliesTo: (e) => isVisualElement(e), render: (p) => <AdjustColor {...p} /> });
 	// the same In / Out / Loop presets as text, on the whole picture (services/renderer/resolve.ts); a graphic is a sticker here
 	registerInspectorSection({ id: "clip.animation", tab: "animation", title: "Animation", order: 100, appliesTo: (e) => e.type === "video" || e.type === "image" || e.type === "sticker" || e.type === "graphic", render: (p) => <TextAnimationTab element={p.element as TextElement} trackId={p.trackId} /> });
