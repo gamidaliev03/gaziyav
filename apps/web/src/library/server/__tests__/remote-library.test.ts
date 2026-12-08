@@ -13,6 +13,9 @@ const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 let hits: Record<string, number> = {};
 let server: ReturnType<typeof Bun.serve>;
 
+const libraryEnv = ["STUDIO_BIN_DIR", "STUDIO_SUPPORT_DIR", "LIPSYNC_HOME", "STUDIO_MEDIA_HOSTS", "STUDIO_KADR_DIR"] as const;
+const previousLibraryEnv = Object.fromEntries(libraryEnv.map((key) => [key, process.env[key]]));
+
 beforeAll(() => {
 	server = Bun.serve({
 		port: 0,
@@ -45,6 +48,10 @@ beforeAll(() => {
 
 afterAll(() => {
 	server.stop(true);
+	for (const key of libraryEnv) {
+		if (previousLibraryEnv[key] === undefined) delete process.env[key];
+		else process.env[key] = previousLibraryEnv[key];
+	}
 	fs.rmSync(tmp, { recursive: true, force: true });
 });
 
