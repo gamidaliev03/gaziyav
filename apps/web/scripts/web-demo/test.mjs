@@ -417,11 +417,11 @@ try {
 	// ---- 8. offline: the worker has the site; the server goes away; the editor opens with the project
 	if (BROWSER !== "brave" || process.env.GZ_OFFLINE === "1") {
 		await waitFor(`navigator.serviceWorker && navigator.serviceWorker.controller !== null`, 120000, "worker in control");
-		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz-")); if (!k) return false; const n = (await (await caches.open(k)).keys()).length; return n > 50; })()`, 300000, "worker cache filled");
+		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); if (!k) return false; const n = (await (await caches.open(k)).keys()).length; return n > 50; })()`, 300000, "worker cache filled");
 		const want = JSON.parse(/const FILES = (\[.*?\]);/s.exec(fs.readFileSync(path.join(SITE, "sw.js"), "utf8"))[1]).length;
 		const wantList = JSON.parse(/const FILES = (\[.*?\]);/s.exec(fs.readFileSync(path.join(SITE, "sw.js"), "utf8"))[1]);
-		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz-")); if (!k) return false; const c = await caches.open(k); const have = new Set((await c.keys()).map((r) => r.url)); const scope = (await navigator.serviceWorker.ready).scope; return ${JSON.stringify(wantList)}.every((f) => have.has(new URL(f, scope).href)); })()`, 300000, "worker copy complete (every listed file)");
-		const cached = await evaluate(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz-")); return (await (await caches.open(k)).keys()).length; })()`);
+		await waitFor(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); if (!k) return false; const c = await caches.open(k); const have = new Set((await c.keys()).map((r) => r.url)); const scope = (await navigator.serviceWorker.ready).scope; return ${JSON.stringify(wantList)}.every((f) => have.has(new URL(f, scope).href)); })()`, 300000, "worker copy complete (every listed file)");
+		const cached = await evaluate(`(async () => { const k = (await caches.keys()).find((x) => x.startsWith("gz:")); return (await (await caches.open(k)).keys()).length; })()`);
 		await sleep(1000);
 		// with the copy complete: every panel again, the looks, the export menu — not one request reaches the server
 		const s0 = served.length;
@@ -468,7 +468,7 @@ try {
 			const sounds = await (await fetchLocal("sfx/index.json")).json();
 			for(const row of sounds) { const b=await audio.decodeAudioData(await (await fetchLocal("sfx/"+row.file)).arrayBuffer()); if(!b.duration) throw Error(row.file); }
 			await audio.close();
-			const urls = (await (await caches.open((await caches.keys()).find(k=>k.startsWith("gz-")))).keys()).map(r=>new URL(r.url).pathname);
+			const urls = (await (await caches.open((await caches.keys()).find(k=>k.startsWith("gz:")))).keys()).map(r=>new URL(r.url).pathname);
 			const images=urls.filter(u=>u.includes("/mograph/themes/") && u.endsWith(".jpg") || u.includes("/fonts/font-chunk-") || u.endsWith("/effects/preview.jpg"));
 			for(const url of images){const img=new Image(); img.src=url; await img.decode(); if(!img.naturalWidth)throw Error(url)}
 			const fonts=urls.filter(u=>u.includes("/fonts/bundled/") && u.endsWith(".ttf"));
