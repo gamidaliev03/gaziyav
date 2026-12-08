@@ -47,8 +47,8 @@ import {
 } from "@/studio/server/providers/defaults";
 import { projectScope, setProjectScope } from "@/studio/server/project-scope";
 import { studioHome } from "@/studio/server/settings";
-import { pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, managedModalDailyLimit, modalConnection, modalSetupStage, modalTokenPair, saveManagedModalDailyLimit } from "@/modal/connection";
-import { checkModalConnection, modalStats, setModalDailyLimit, syncModalVoicePresetSamples } from "@/modal/provider";
+import { assertModalConnection, ensureModalConnection, pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, managedModalDailyLimit, modalConnection, modalSetupStage, modalTokenPair, saveManagedModalDailyLimit } from "@/modal/connection";
+import { modalStats, setModalDailyLimit, syncModalVoicePresetSamples, verifyModalConnection } from "@/modal/provider";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	type ModalView,
@@ -176,15 +176,18 @@ async function verifyModal(
 	const dailyLimit =
 		rawLimit === undefined ? modalDailyLimit() : parseModalDailyLimit(rawLimit);
 	if (dailyLimit === null) throw new StudioError("Enter 0 or a daily limit of at least $0.01.");
-	const checked = await checkModalConnection({ dayCapUsd: dailyLimit, forceDeploy: redeploy, deployIfMissing: connect });
-	if (!checked.ok)
-		throw new StudioError("Modal connected, but its health check failed.");
-	let stats = await modalStats().catch((error) => {
+	const connection = await ensureModalConnection({ dayCapUsd: dailyLimit, forceDeploy: redeploy, deployIfMissing: connect });
+	const checked = await verifyModalConnection(connection);
+	let stats = await modalStats(connection).catch((error) => {
 		if (connect && rawLimit !== undefined) throw error;
 		return null;
 	});
+	assertModalConnection(connection);
 	if (connect && rawLimit !== undefined) {
-		if (stats?.daily_cap_usd !== dailyLimit) stats = await setModalDailyLimit(dailyLimit);
+		if (stats?.daily_cap_usd !== dailyLimit) {
+			stats = await setModalDailyLimit(dailyLimit, connection);
+			assertModalConnection(connection);
+		}
 		saveModalDailyLimit(dailyLimit);
 	}
 	if (connect) void syncModalVoicePresetSamples().catch(() => {});
@@ -322,11 +325,13 @@ export async function POST(req: Request, ctx: Ctx) {
 			if (action === "limit") {
 				const dailyLimit = parseModalDailyLimit(body.dailyLimit);
 				if (dailyLimit === null) throw new StudioError("Enter 0 or a daily limit of at least $0.01.");
-				if (!modalConnection()) {
+				const connection = modalConnection();
+				if (!connection) {
 					saveModalDailyLimit(dailyLimit);
 					return json(modalView());
 				}
-				const stats = await setModalDailyLimit(dailyLimit);
+				const stats = await setModalDailyLimit(dailyLimit, connection);
+				assertModalConnection(connection);
 				saveModalDailyLimit(dailyLimit);
 				return json(modalView(true, stats));
 			}

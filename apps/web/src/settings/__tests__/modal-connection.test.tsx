@@ -319,6 +319,26 @@ test("Settings shows the confirmed managed cap before a network check", async ()
 	}
 });
 
+test("a delayed cap response cannot write to a replacement account", async () => {
+	const { saveModalConnection, clearModalConnection } = await import("@/modal/connection");
+	const realFetch = globalThis.fetch;
+	saveModalConnection({ baseUrl: "https://old.modal.run", studioKey: "old-key" }, undefined, 0.25);
+	globalThis.fetch = (async (input: string | URL | Request) => {
+		expect(String(input)).toBe("https://old.modal.run/api/daily-cap");
+		saveModalConnection({ baseUrl: "https://new.modal.run", studioKey: "new-key" }, undefined, 1.25);
+		return Response.json({ daily_cap_usd: 5 });
+	}) as typeof fetch;
+	try {
+		const stale = await modalRequest("POST", { action: "limit", dailyLimit: 5 });
+		expect(stale.status).toBe(400);
+		const view = await (await modalRequest("GET")).json();
+		expect(view.limit).toBe(1.25);
+	} finally {
+		globalThis.fetch = realFetch;
+		clearModalConnection();
+	}
+});
+
 test("every new Modal UI string has Russian", async () => {
 	const { RU } = await import("@/i18n/ru");
 	const words = [

@@ -48,10 +48,14 @@ export function parseModalDailyLimit(value: unknown): number | null {
 			: typeof value === "string" && value.trim()
 				? Number(value)
 				: Number.NaN;
+	if (number === 0) {
+		// Very small nonzero strings can underflow when converted to a Number.
+		return typeof value === "number" || /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(String(value).trim())
+			? 0
+			: null;
+	}
 	const cents = Math.round(number * 100);
-	return Number.isFinite(cents) && (number === 0 || number >= 0.01)
-		? cents / 100
-		: null;
+	return Number.isFinite(cents) && number >= 0.01 ? cents / 100 : null;
 }
 
 function numberAt(

@@ -150,6 +150,14 @@ export function modalAccountMark(connection = modalConnection()): string | null 
 	return createHash("sha256").update(`modal-workspace\n${origin}${pathname}`).digest("hex");
 }
 
+/** Ignore responses for an account that was disconnected or replaced while the request was in flight. */
+export function assertModalConnection(expected: ModalConnection): void {
+	const current = modalConnection();
+	if (current?.source !== expected.source || current.baseUrl !== expected.baseUrl || current.studioKey !== expected.studioKey) {
+		throw new StudioError("Modal credentials changed. Retry.");
+	}
+}
+
 export function managedModalDailyLimit(): number | undefined {
 	const current = modalConnection();
 	return current?.source === "managed" ? current.dailyLimit : undefined;
