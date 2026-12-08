@@ -31,6 +31,7 @@ export function ResultCard({ run, meta, onTryAnother, onShowOriginal, onWatch, o
 			meta={meta}
 			url={url}
 			attrs={{ "data-lipsync-card": "" }}
+			hand={side === "after" && after ? () => Promise.resolve(after) : undefined}
 			onAdd={onWatch}
 			addLabel="Watch"
 			onAnother={onTryAnother}

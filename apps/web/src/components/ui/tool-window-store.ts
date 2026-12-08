@@ -34,8 +34,8 @@ export const TITLE_BAR = 36;
 /** The window kept inside the viewport, under the app's title bar (at least its title bar and `margin` px of it stay reachable). */
 export function fitToolRect(rect: ToolRect, view: { w: number; h: number }, min: { w: number; h: number }, margin = 8): ToolRect {
 	const top = TITLE_BAR + 4;
-	const w = Math.min(Math.max(min.w, rect.w), Math.max(min.w, view.w - 2 * margin));
-	const h = Math.min(Math.max(min.h, rect.h), Math.max(min.h, view.h - top - margin));
+	const w = Math.min(Math.max(min.w, rect.w), Math.max(1, view.w - 2 * margin));
+	const h = Math.min(Math.max(min.h, rect.h), Math.max(1, view.h - top - margin));
 	const x = Math.min(Math.max(margin, rect.x), Math.max(margin, view.w - w - margin));
 	const y = Math.min(Math.max(top, rect.y), Math.max(top, view.h - h - margin));
 	return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };

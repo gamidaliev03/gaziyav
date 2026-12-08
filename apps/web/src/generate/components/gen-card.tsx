@@ -12,7 +12,7 @@
 // (GenList); it never squeezes a card. Nothing lands on the timeline from here except by «Add to timeline», a drag or
 // a double-click.
 import { Add01Icon, Alert02Icon, Cancel01Icon, FolderOpenIcon, MoreHorizontalIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -25,7 +25,8 @@ import { SoundRowAdd, SoundRowView } from "@/sounds/components/sound-row-view";
 import { WaveStrip } from "@/sounds/components/wave-strip";
 import { useStageItem } from "./gen-stage";
 import { setToolPlayer } from "../space";
-import { handOptions, handOver } from "@/generate/handover";
+import { handAudioToLipsync, handOptions, handOver } from "@/generate/handover";
+import { AiWindowKey } from "@/components/editor/panels/assets/ai-windows-store";
 import { canvasChoicesFor, openCanvasWith } from "@/nodes/components/open-canvas";
 import type { MediaAsset } from "@/media/types";
 import { toast } from "sonner";
@@ -148,6 +149,7 @@ export function GenCard(props: GenCardProps) {
 	const anotherLabel = t(props.anotherLabel ?? "Another take");
 	const removeLabel = t(props.removeLabel ?? "Remove");
 	const editor = useEditor();
+	const aiWindow = useContext(AiWindowKey);
 	const done = state === "done";
 	const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
 	const [playing, setPlaying] = useState(false);
@@ -224,19 +226,33 @@ export function GenCard(props: GenCardProps) {
 	};
 	const handItems = (Item: typeof DropdownMenuItem) => {
 		const { items, options } = handTo();
-		return options.map((o) => (
-			<Item
-				key={o.action}
-				data-hand={o.action}
-				onSelect={() =>
-					void Promise.all(items.map((x) => (x.take as () => Promise<MediaAsset>)()))
-						.then((assets) => handOver(o.action, assets))
-						.catch((e) => toast.error((e as Error).message))
-				}
-			>
-				{t(o.label)}
-			</Item>
-		));
+		const handAudio = aiWindow && kind === "audio" ? props.hand : undefined;
+		if (!options.length && !handAudio) return null;
+		return (
+			<>
+				{aiWindow && handAudio && (
+					<Item data-hand="lipsync-audio" onSelect={() => void handAudio()
+						.then((asset) => handAudioToLipsync(asset, aiWindow))
+						.catch((error) => toast.error((error as Error).message))}
+					>
+						{t("Use this sound in Lipsync")}
+					</Item>
+				)}
+				{options.map((o) => (
+					<Item
+						key={o.action}
+						data-hand={o.action}
+						onSelect={() =>
+							void Promise.all(items.map((x) => (x.take as () => Promise<MediaAsset>)()))
+								.then((assets) => handOver(o.action, assets, [], undefined, aiWindow ?? undefined))
+								.catch((e) => toast.error((e as Error).message))
+						}
+					>
+						{t(o.label)}
+					</Item>
+				))}
+			</>
+		);
 	};
 
 	// ── 1. the preview: a sound's wave is a strip; a picture and a clip a box of one shape per kind
@@ -342,6 +358,8 @@ export function GenCard(props: GenCardProps) {
 				</DropdownMenuTrigger>
 			</Hint>
 			<DropdownMenuContent align="end" collisionPadding={8} className="min-w-40">
+				{handItems(DropdownMenuItem)}
+				{canvasRows()}
 				{onReveal && <DropdownMenuItem onSelect={onReveal} data-gen-more="reveal" {...props.revealAttrs}>{revealLabel}</DropdownMenuItem>}
 				{onAnother && <DropdownMenuItem onSelect={onAnother} data-gen-more="another">{anotherLabel}</DropdownMenuItem>}
 				{moreItems.map((m) => (

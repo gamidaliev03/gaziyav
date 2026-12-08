@@ -105,6 +105,7 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 							attrs={{ "data-source-result": r.id }}
 							playAttrs={{ "data-source-play": "" }}
 							addAttrs={{ "data-source-to-timeline": "" }}
+							hand={take}
 							onAdd={() => void take().then((asset) => insertSourceRange({ editor, asset }), failed)}
 							onReveal={() => void take().then((asset) => useAssetsPanelStore.getState().requestRevealMedia(asset.id), failed)}
 							onAnother={r.body && !busy ? () => setAnother(r) : undefined}

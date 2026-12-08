@@ -5,6 +5,9 @@
 import { Add01Icon, Download04Icon, FolderOpenIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { toast } from "sonner";
+import { AiWindowKey } from "@/components/editor/panels/assets/ai-windows-store";
+import { handAudioToLipsync, handOptions, handOver } from "@/generate/handover";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
@@ -133,10 +136,20 @@ function ChosenStage({ scope }: { scope: GenScopeStore }) {
 
 function OneStage({ item }: { item: StageItem | null }) {
 	const t = useT();
+	const windowKey = useContext(AiWindowKey);
 	const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
 	const [playing, setPlaying] = useState(false);
 	const [at, setAt] = useState(0);
 	if (!item) return <div className="text-muted-foreground grid h-full place-items-center text-xs" data-gen-stage="" />;
+	const animate = item.kind === "image" && handOptions([{ type: "image" }]).some(({ action }) => action === "animate");
+	const take = item.take;
+	const continueTake = windowKey && take && (animate || item.kind === "audio") ? () => {
+		media.current?.pause();
+		void take().then((asset) => animate
+			? handOver("animate", [asset], [], undefined, windowKey)
+			: handAudioToLipsync(asset, windowKey))
+			.catch((error) => toast.error((error as Error).message));
+	} : null;
 	const toggle = () => {
 		const m = media.current;
 		if (!m) return;
@@ -189,12 +202,17 @@ function OneStage({ item }: { item: StageItem | null }) {
 				</span>
 				{item.meta && <span className="text-muted-foreground truncate text-[11px]">{item.meta}</span>}
 			</div>
-			{(item.onAdd || item.onReveal || item.download) && (
+			{(item.onAdd || item.onReveal || item.download || continueTake) && (
 				<div className="flex shrink-0 flex-wrap items-center gap-2" data-gen-stage-actions>
 					{item.onAdd && (
 						<Button size="sm" className="h-8 min-w-0 gap-1.5" onClick={item.onAdd}>
 							<HugeiconsIcon icon={Add01Icon} className="size-4" />
 							<span className="truncate">{t(item.addLabel ?? "Add to timeline")}</span>
+						</Button>
+					)}
+					{continueTake && (
+						<Button size="sm" variant="outline" className="h-8" onClick={continueTake} data-gen-continue>
+							{t(animate ? "Animate this image" : "Use this sound in Lipsync")}
 						</Button>
 					)}
 					{item.onReveal && (

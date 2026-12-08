@@ -7,7 +7,7 @@
 import { create } from "zustand";
 import { activePointBackend } from "@/cloud/client";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { useAiWindows } from "@/components/editor/panels/assets/ai-windows-store";
+import { switchAiWindow, useAiWindows } from "@/components/editor/panels/assets/ai-windows-store";
 import { EditorCore, type EditorCore as Editor } from "@/core";
 import { videoModelsFor, type VideoMode } from "@/fal/video";
 import { t } from "@/i18n";
@@ -75,6 +75,7 @@ export const HAND_MODE: Record<HandAction, VideoMode> = {
 
 /** What AI video takes on opening: the tab and the Media items in their places (read once by the form). */
 export interface Handed {
+	projectId: string;
 	mode: VideoMode;
 	pictures: string[];
 	clips: string[];
@@ -95,7 +96,19 @@ export interface HandRange {
 	lastFrameAt?: number;
 }
 
-export const useHandover = create<{ pending: Handed | null; schema: Handed | null }>(() => ({ pending: null, schema: null }));
+export const useHandover = create<{
+	pending: Handed | null;
+	schema: Handed | null;
+	lipsyncAudio: { projectId: string; mediaId: string } | null;
+}>(() => ({ pending: null, schema: null, lipsyncAudio: null }));
+
+export function handAudioToLipsync(asset: MediaAsset, fromWindow: string): void {
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id;
+	if (!projectId || asset.type !== "audio" || !editor.media.getAssets().some((item) => item.id === asset.id)) return;
+	useHandover.setState({ lipsyncAudio: { projectId, mediaId: asset.id } });
+	switchAiWindow(fromWindow, "photo");
+}
 
 /**
  * The item's own piece of the file: what the caller said, else the selected clip's (the timeline's right-click hands
@@ -152,6 +165,7 @@ export async function handOver(
 	sounds: readonly MediaAsset[] = [],
 	/** The items' own pieces of their files (a clip's trim), when the caller knows them. */
 	ranges?: Readonly<Record<string, HandRange>>,
+	fromWindow?: string,
 ): Promise<void> {
 	const backend = activePointBackend();
 	if (!videoModelsFor(HAND_MODE[action], { kie: false, backend }).length) throw new Error(t(backend === "modal" ? "This AI mode is not available in the connected Modal catalog yet." : "This AI mode is not available in the selected catalog yet."));
@@ -162,6 +176,10 @@ export async function handOver(
 	const editor = EditorCore.getInstance();
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	if (!projectId) throw new Error(t("Open a project first."));
+	if (fromWindow) {
+		const available = new Set(editor.media.getAssets().map((asset) => asset.id));
+		if (items.some((item) => !available.has(item.id))) throw new Error(t("Reference unavailable. Replace or remove it."));
+	}
 	const rangeOf = (asset: MediaAsset) => handRange({ mediaId: asset.id, given: ranges ?? {}, editor });
 	if (action === "last-frame" && items[0]) {
 		const range = rangeOf(items[0]);
@@ -175,6 +193,7 @@ export async function handOver(
 		if (range) clipRanges[item.id] = range;
 	}
 	const handed: Handed = {
+		projectId,
 		mode: HAND_MODE[action],
 		pictures,
 		clips: action === "last-frame" ? [] : clips,
@@ -183,8 +202,10 @@ export async function handOver(
 		...(Object.keys(clipRanges).length ? { clipRanges } : {}),
 	};
 	useHandover.setState({ pending: handed, schema: handed });
-	// where AI video was used last: its own window when it is open, else the left panel's AI tab
-	if (!useAiWindows.getState().open.includes("ai-video")) {
+	// A take used inside a generator continues in an AI window. The Media and timeline menus keep their original behavior.
+	if (fromWindow) switchAiWindow(fromWindow, "ai-video");
+	else if (useAiWindows.getState().open.includes("ai-video")) useAiWindows.getState().show("ai-video");
+	else {
 		const panel = useAssetsPanelStore.getState();
 		panel.setActiveTab("avatar");
 		panel.setSection("avatar", "ai-video");

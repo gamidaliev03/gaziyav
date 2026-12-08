@@ -7,6 +7,13 @@ export const RU_1127_LIPSYNC: Record<string, string> = {
 	// the window, top to bottom
 	Words: "Слова",
 	Recording: "Запись",
+	"Choose video for Lipsync": "Выбрать видео для липсинка",
+	"Source video": "Исходное видео",
+	"This audio file is not available any more. Import it again.": "Аудиофайл недоступен. Импортируйте его снова.",
+	"Sound from timeline": "Звук с таймлайна",
+	"Selected voice": "Выбранный голос",
+	"Result destination": "Куда попадёт результат",
+	"Preview in Lipsync": "Предпросмотр в липсинке",
 	"Choose a recording": "Выберите запись",
 	"Preparing the recording…": "Подготавливаем запись…",
 	"Choose another model": "Выбрать другую модель",

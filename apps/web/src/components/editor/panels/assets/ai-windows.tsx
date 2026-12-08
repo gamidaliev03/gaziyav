@@ -7,14 +7,17 @@
 // the room (generate/components/tool-layout.tsx: the form at a reading width on the left, the results growing on the
 // right, the button with its price always in view). While a tool is in its window the panel shows one quiet row with
 // «Bring back»; the two are never live at once. Opened by the tool header's button or ⌘K «… in a window».
+import { ArrowDown01Icon, WorkflowSquare03Icon } from "@hugeicons/core-free-icons";
 import { bindAction } from "@/actions/registry";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { ToolWindow } from "@/components/ui/tool-window";
 import type { ToolRect } from "@/components/ui/tool-window-store";
 import { useT } from "@/i18n";
 import { PanelErrorBoundary } from "@/reliability/panel-error-boundary";
-import { useAiWindows } from "./ai-windows-store";
+import { openAiWindow, AiWindowKey, switchAiWindow, useAiWindows } from "./ai-windows-store";
+import { hintOfSection, openCanvas } from "@/nodes/components/open-canvas";
 import { AI_TOOLS, renderAiTool } from "./capcut-tabs";
-import { openAiWindow } from "./ai-windows-store";
 
 bindAction("ai-window-image", () => openAiWindow("ai-image"));
 bindAction("ai-window-video", () => openAiWindow("ai-video"));
@@ -45,22 +48,56 @@ function firstRect(view: { w: number; h: number }): ToolRect {
 	return { x, y, w, h };
 }
 
+function ChangeAiTool({ current }: { current: string }) {
+	const t = useT();
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button type="button" className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 items-center gap-1 rounded-sm px-2 text-xs" aria-label={t("Switch AI tool")} data-ai-window-tools>
+					{t("AI tools")}
+					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5" aria-hidden />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="min-w-44">
+				{AI_TOOLS.map((tool) => (
+					<DropdownMenuItem key={tool.key} disabled={tool.key === current} aria-current={tool.key === current ? "true" : undefined} data-ai-window-switch={tool.key} onSelect={() => switchAiWindow(current, tool.key)}>
+						<HugeiconsIcon icon={tool.icon} />
+						{t(tool.label)}
+					</DropdownMenuItem>
+				))}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem data-ai-window-canvas onSelect={() => openCanvas(hintOfSection(current))}>
+					<HugeiconsIcon icon={WorkflowSquare03Icon} />
+					{t("Node canvas")}
+				</DropdownMenuItem>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 export function AiToolWindows() {
 	const t = useT();
 	const open = useAiWindows((s) => s.open);
 	return (
 		<>
-			{open.map((key) => {
+			{open.map((key, index) => {
 				const tool = AI_TOOLS.find((x) => x.key === key);
 				if (!tool) return null;
 				return (
-					<ToolWindow key={key} id={`ai:${key}`} title={t(tool.label)} defaultRect={firstRect} minSize={AI_WINDOW_MIN} onClose={() => useAiWindows.getState().close(key)} className="select-auto">
+					<ToolWindow
+						key={key} id={`ai:${key}`} title={t(tool.label)} defaultRect={firstRect} minSize={AI_WINDOW_MIN}
+						toolbar={<ChangeAiTool current={key} />}
+						stack={{ layer: 113 + index, active: index === open.length - 1, activate: () => useAiWindows.getState().show(key) }}
+						onClose={() => useAiWindows.getState().close(key)} className="select-auto"
+					>
+						<AiWindowKey.Provider value={key}>
 						<PanelErrorBoundary name={tool.label}>
 							<div className="flex min-h-0 flex-1 flex-col" data-ai-window={key} data-materials-section={key}>
 								{/* a tool with no results of its own (the Translator) keeps a reading width in the middle, never stretched */}
 								{key === "translator" ? <div className="mx-auto flex min-h-0 w-full max-w-[34rem] flex-1 flex-col">{renderAiTool(key)}</div> : renderAiTool(key)}
 							</div>
 						</PanelErrorBoundary>
+						</AiWindowKey.Provider>
 					</ToolWindow>
 				);
 			})}

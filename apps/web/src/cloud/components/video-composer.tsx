@@ -184,7 +184,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	const [busy, setBusy] = useState(false);
 	// A picture or a clip handed on from a result, Media or the timeline (generate/handover.ts): its tab, its inputs set,
 	// the words field focused — read once.
-	const handed = useHandover((h) => h.pending);
+	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
+	const handed = useHandover((h) => h.pending?.projectId === activeProject ? h.pending : null);
 	const cancelPromptFocus = useRef<(() => void) | undefined>(undefined);
 	useEffect(() => () => cancelPromptFocus.current?.(), []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new hand-over is the reason

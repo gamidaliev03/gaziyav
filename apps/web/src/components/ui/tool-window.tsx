@@ -62,9 +62,10 @@ export interface ToolWindowProps {
 	onClose: () => void;
 	children: ReactNode;
 	className?: string;
+	stack?: { layer: number; active: boolean; activate: () => void };
 }
 
-export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize, onClose, children, className }: ToolWindowProps) {
+export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize, onClose, children, className, stack }: ToolWindowProps) {
 	const t = useT();
 	// «ИИ» on a second display (src/displays): an AI tool's window opens in that screen's window, the screen its room
 	const host = useDisplayHost(id.startsWith("ai:") ? "ai" : null);
@@ -101,10 +102,11 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 		return () => watch.disconnect();
 	}, [toolbar, folded]);
 
-	// opens with its controls in reach of the keys
+	// Opens or returns to the foreground with its controls in reach of the keys.
+	const active = stack?.active ?? true;
 	useEffect(() => {
-		root.current?.focus({ preventScroll: true });
-	}, []);
+		if (active && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
+	}, [active]);
 
 	/** A drag of the title (move) or an edge (resize), kept on release. */
 	const startDrag = (event: React.PointerEvent, edge: Edge | "move") => {
@@ -163,7 +165,8 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 				"bg-popover text-popover-foreground fixed z-[120] flex flex-col rounded-lg border shadow-[0_8px_32px_rgba(0,0,0,0.28)] outline-hidden select-none",
 				className,
 			)}
-			style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+			style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, zIndex: stack?.layer }}
+			onPointerDownCapture={stack?.activate}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || moving) return;
 				const target = event.target as HTMLElement;

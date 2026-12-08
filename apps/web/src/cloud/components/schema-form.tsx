@@ -97,7 +97,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	const ws = useMemo(() => (model?.fields?.length ? asModel(model, o.kind, o.mode) : null), [model, o.kind, o.mode]);
 	// a hand-over (generate/handover.ts) puts its pictures and clips into this model's own inputs of the tab, by role
-	const handed = useHandover((h) => h.schema);
+	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
+	const handed = useHandover((h) => h.schema?.projectId === activeProject ? h.schema : null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: when the model of the handed tab is known
 	useEffect(() => {
 		if (!handed || !ws || o.kind !== "video" || o.mode !== handed.mode) return;
