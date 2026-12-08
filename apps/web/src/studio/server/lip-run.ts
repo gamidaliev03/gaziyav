@@ -17,7 +17,7 @@ import { CancelledError, StudioError } from "./errors";
 import { newFile, removeFile } from "./files";
 import type { Job } from "./jobs";
 import type { FaceMark } from "./lip-compose";
-import { judgeFaces, ladder, recommendedModel, sampleModel } from "./lip-ladder";
+import { ladder, sampleModel } from "./lip-ladder";
 import { cutRequest, faceMarks, partsOf, type Picture, pictureOf, sceneCuts, soundSpans, type StitchPart, type StitchStats, stitch, videoInfo, type VideoInfo } from "./lip-media";
 import { lipsyncPlanPrice, type Plan, PLAN_RULES, planLipsync, type PlanRules, sampleWindow, wholePlan } from "./lip-plan";
 import { colourTags, faceCheck, freezeVideo, loopVideo, pingpongVideo, probe, trimVideo } from "./media";
@@ -84,7 +84,9 @@ export interface Lengths {
 export async function fitLengths(o: { audio: string; pieceSeconds: number; fit: LengthFit; dir: string; signal?: AbortSignal }): Promise<Lengths> {
 	const { retimeSpeech, padSpeech, cutSpeech } = await import("./media");
 	let audio = o.audio;
-	let seconds = (await probe(audio, o.signal)).duration;
+	const sound = await probe(audio, o.signal);
+	if (!sound.hasAudio || !Number.isFinite(sound.duration) || sound.duration <= 0) throw new StudioError("This file has no sound");
+	let seconds = sound.duration;
 	const length = o.pieceSeconds;
 	if (o.fit === "speed" && Math.abs(seconds - length) > 0.1) {
 		const out = path.join(o.dir, "speech_fit.m4a");
@@ -242,13 +244,12 @@ export async function preflightExtras(o: {
 	const s = lipSettings();
 	// the picture's cuts are looked for in the pre-flight up to 5 min (a decode); a longer piece is checked by the run
 	const a = await analyse({ ...o, scan: o.pieceSeconds <= 300, chroma444: s.chroma444, build: false });
+	// Sample only the part that survives fitting. The price can be checked while this advisory scan runs.
+	const face = faceCheck(o.source, { start: o.start, length: a.lengths.keep }, o.signal);
 	const made = madeOf(await baseKey(o.source, o.start, o.pieceSeconds, a.lengths.audio, o.variant));
 	const plan = planFor(a, o.model, s, made.map((m) => ({ a: m.a, b: m.b })));
-	const face = await faceCheck(o.source, { start: o.start, length: a.lengths.keep }, o.signal);
-	const faces = judgeFaces(face?.faces ?? [], a.info, face?.frames || 5);
 	const side = Math.min(a.info.width, a.info.height);
 	const models = ladder({ plan: { duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, rules: rulesOf(s) }, pieces: s.pieces && a.speech.length > 0, side, api: o.model.api });
-	const rec = recommendedModel(faces, o.model);
 	const window = sampleWindow({ duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, levels: a.levels, levelStep: 0.01, at: o.sampleAt });
 	const sample = window ? sampleOffer(window, a.info.fps, o.model) : null;
 	if (sample && o.model.api === "wavespeed") {
@@ -259,9 +260,9 @@ export async function preflightExtras(o: {
 	return {
 		plan: { ...planData(plan, o.model), freshUsd: freshPlan.usd, cutsKnown: a.cutsKnown, cuts: a.cuts },
 		pricingPlans: { current: plan, fresh: freshPlan },
-		models: models.map((m) => ({ ...m, recommended: m.id === rec.id })),
-		recommended: rec,
-		faces,
+		models: models.map((m) => ({ ...m, recommended: false })),
+		face,
+		faceFrame: a.info,
 		sample,
 		sent: sentData(a),
 	};

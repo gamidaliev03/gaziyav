@@ -19,7 +19,7 @@ import { dubLanguage } from "@/assist/languages";
 import { lipOptions, lipOptionsKey } from "@/fal/wire";
 import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, runPieces } from "./lip-run";
 import { lipsyncPlanPrice, PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
-import { ladder } from "./lip-ladder";
+import { judgeFaces, ladder, recommendedModel } from "./lip-ladder";
 import { voiceQuote } from "@/fal/voice";
 
 /** A piece of an uploaded file: the clip as it sits on the timeline. `length` null = to the end. */
@@ -142,9 +142,9 @@ export interface Preflight {
 	plan?: Awaited<ReturnType<typeof preflightExtras>>["plan"];
 	/** Every lipsync model on fal with its price for THIS clip, cheapest first; `recommended` = what the checks pick and why (a key). */
 	models?: Awaited<ReturnType<typeof preflightExtras>>["models"];
-	recommended?: Awaited<ReturnType<typeof preflightExtras>>["recommended"];
+	recommended?: ReturnType<typeof recommendedModel>;
 	/** All faces seen, left to right, each judged (size / angle / occlusion). */
-	faces?: Awaited<ReturnType<typeof preflightExtras>>["faces"];
+	faces?: ReturnType<typeof judgeFaces>;
 	/** The sample offer (rule E): its window, model and price. */
 	sample?: Awaited<ReturnType<typeof preflightExtras>>["sample"];
 	/** Exactly what leaves the Mac. */
@@ -164,6 +164,13 @@ export interface Preflight {
 /** What a lipsync result is cached under besides its files (":fal": made on fal.ai; ":tail": with room after the last
  * word, the older ones lost it). The pre-flight must ask for the same name: it asked for ":fal" and never found one. */
 const lipsyncVariant = (modelId: string, fit: LengthFit, kie?: VolcengineOptions) => `${fit === "loop" ? `${modelId}:fal:tail` : `${modelId}:fal:tail:${fit}`}${kie?.mode === "basic" ? ":basic" : ""}${kie?.vocals ? ":vocals" : ""}`;
+
+function blocked(out: Preflight, message: string): Preflight {
+	out.blocking = message;
+	out.checks.push({ level: "fail", text: message });
+	out.total = out.voiceUsd ?? 0;
+	return out;
+}
 
 export async function preflight({
 	video,
@@ -216,117 +223,114 @@ export async function preflight({
 		out.total = voiceUsd;
 		return out;
 	}
-	if (!audioFileId || !video) return estimatePreflight(out, { model: model.id, fit, seconds: Number(estimate?.seconds) || 0, length: Number(estimate?.length) || 0, side: Number(estimate?.side) || 0, fps: Number(estimate?.fps) || 25, voiceUsd, signal });
-	const src = await probe(getFile(video.fileId).path, signal);
-	const speech = (await probe(getFile(audioFileId).path, signal)).duration;
+	if (estimate && !video && !audioFileId) return estimatePreflight(out, { model: model.id, fit, seconds: Number(estimate.seconds) || 0, length: Number(estimate.length) || 0, side: Number(estimate.side) || 0, fps: Number(estimate.fps) || 25, voiceUsd, signal });
+	if (!video?.fileId || !audioFileId) return blocked(out, "Pick the clip and the speech to lipsync");
+	const inputVideo = getFile(video.fileId).path;
+	const inputAudio = getFile(audioFileId).path;
+	const [src, sound] = await Promise.all([probe(inputVideo, signal), probe(inputAudio, signal)]);
+	if (!src.hasVideo) return blocked(out, "The chosen clip has no video — pick a video clip");
+	if (!sound.hasAudio || !(sound.duration > 0) || !Number.isFinite(sound.duration)) return blocked(out, "This file has no sound");
+	const speech = sound.duration;
 	const length = Math.max(0, video.length ?? src.duration - video.start);
+	const side = Math.min(src.width, src.height);
+	const api = provider(fal.api);
+	if (!api.hasKey()) return blocked(out, "Connect " + api.label + " in Settings → Services");
+	if (fal.api === "kie" && side < 360) return blocked(out, `${fal.title} takes 360p or better — this clip is ${side}p. Pick another model`);
+	if (fal.id.includes("kling") && side < 720) return blocked(out, `${fal.title} takes 720p or 1080p video — this clip is ${side}p. Pick another model`);
+	if (fal.maxSeconds && length > fal.maxSeconds + 0.05) return blocked(out, `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`);
 	out.seconds = speech;
 	out.checks.push({ level: "ok", text: `The result will be ≈ ${speech.toFixed(1)} s (speech length)` });
 	const note = fitNote(speech, length, model);
 	out.checks.push({ level: note.warn ? "warn" : "ok", text: note.text });
 
-	if (!src.hasVideo) {
-		out.blocking = "The chosen clip has no video — pick a video clip";
-		out.checks.push({ level: "fail", text: out.blocking });
-	} else {
-		const face = await faceCheck(getFile(video.fileId).path, { start: video.start, length }, signal);
-		if (face?.found) {
-			out.checks.push(
-				face.size < 0.1
-					? { level: "warn", text: "The face is small — lips will look worse. A close-up works better" }
-					: { level: "ok", text: "Face found, good size" },
-			);
-		} else if (face) {
-			out.checks.push({ level: "warn", text: "No face found in the frame — lipsync may fail. Pick a piece where the face is clearly visible" });
-		}
-		const side = Math.min(src.width, src.height);
-		if (side > 0 && side < 480) {
-			out.checks.push({ level: "warn", text: `Low-quality source (${side}p) — the result will look blurry` });
-		}
+	if (side > 0 && side < 480) {
+		out.checks.push({ level: "warn", text: `Low-quality source (${side}p) — the result will look blurry` });
 	}
+	const pieces = lipSettings().pieces;
+	// Match the whole-clip preparation below; the pieces planner knows its own fitted range.
+	const fittedToClip = (fit === "pad" && speech < length - 0.1) || (fit === "speed" && Math.abs(speech - length) > 0.1);
+	const kept = !fittedToClip && speech < length - 0.05 ? speech : length;
+	let scan = !pieces && kept > 0 ? faceCheck(inputVideo, { start: video.start, length: kept }, signal) : undefined;
+	let faceFrame: Parameters<typeof judgeFaces>[1] | undefined;
 	const options = lipOptions(rest);
 	try {
 		const old = lipsyncVariant(model.id, fit, kie);
 		const variants = lipOptionsKey(options) ? [piecesVariant(old, options)] : [old, piecesVariant(old, options)];
-		const keys = await Promise.all(variants.map((v) => lipsyncKey(getFile(video.fileId).path, video.start, length, getFile(audioFileId).path, v)));
+		const keys = await Promise.all(variants.map((v) => lipsyncKey(inputVideo, video.start, length, inputAudio, v)));
 		if (keys.some(hasCached)) {
 			out.cached = true;
 			out.checks.unshift({ level: "ok", text: "This lipsync was made before — taken from the cache at once, free" });
 		}
 	} catch {}
-	const api = provider(fal.api);
-	if (!api.hasKey()) {
-		out.blocking = "Connect " + api.label + " in Settings → Services";
-		out.checks.push({ level: "fail", text: out.blocking });
-	} else {
-		// kie's ByteDance lipsync takes 360p–1080p: under that it refuses the job.
-		if (fal.api === "kie" && src.hasVideo && Math.min(src.width, src.height) < 360) {
-			out.blocking = `${fal.title} takes 360p or better — this clip is ${Math.min(src.width, src.height)}p. Pick another model`;
-			out.checks.push({ level: "fail", text: out.blocking });
+	if (fal.api === "wavespeed" && !out.cached) {
+		const quote = await quoteWavespeedLipsyncRate(fal, signal);
+		fal = quote.model;
+		out.lipsyncAccount = quote.account;
+		out.estimated = true;
+	}
+	const bill = Math.max(speech, fal.id.includes("kling") ? length : speech);
+	let total = price(fal, bill);
+	let pricingPlans: Awaited<ReturnType<typeof preflightExtras>>["pricingPlans"] | undefined;
+	// the pieces plan: what the run will send and charge (the same function, the same files)
+	if (pieces) {
+		const work = workDir();
+		try {
+			const x = await preflightExtras({ source: inputVideo, start: video.start, pieceSeconds: Math.max(0.1, length), audio: inputAudio, fit, model: fal, cuts: numbers(cuts), variant: piecesVariant(lipsyncVariant(model.id, fit, kie), options), sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, dir: work.dir, signal });
+			const { pricingPlans: plans, face, faceFrame: frame, ...view } = x;
+			pricingPlans = plans;
+			scan = face;
+			faceFrame = frame;
+			Object.assign(out, view);
+			total = view.plan.usd;
+			out.checks.push({ level: "ok", key: "lipsync.pieces", text: `Only the speech goes out: ${x.plan.requests} piece(s), ${x.plan.secondsSent.toFixed(1)} s of ${x.plan.wholeSeconds.toFixed(1)} s` });
+		} catch (error) {
+			// the plan is a saving, never a blocker: the run plans again (and falls back to the whole piece)
+			out.checks.push({ level: "warn", key: "lipsync.plan_failed", text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent` });
+		} finally {
+			work.dispose();
 		}
-		// Kling refuses anything under 720 px after the upload: said here, before the wait.
-		if (fal.id.includes("kling") && src.hasVideo && Math.min(src.width, src.height) < 720) {
-			out.blocking = `${fal.title} takes 720p or 1080p video — this clip is ${Math.min(src.width, src.height)}p. Pick another model`;
-			out.checks.push({ level: "fail", text: out.blocking });
-		}
-		if (fal.maxSeconds && length > fal.maxSeconds + 0.05) {
-			out.blocking = `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`;
-			out.checks.push({ level: "fail", text: out.blocking });
-		}
-		if (fal.api === "wavespeed" && !out.cached) {
-			const quote = await quoteWavespeedLipsyncRate(fal, signal);
-			fal = quote.model;
+	}
+	if (fal.api === "wavespeed" && !pricingPlans) {
+		const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" ? length : fit === "cut" ? Math.min(speech, length) : speech;
+		const seconds = wanted + Math.max(0, Math.min(TAIL_SECONDS, (fal.maxSeconds ?? Infinity) - wanted - 0.05));
+		total = lipsyncPlanPrice(fal, seconds);
+	}
+	if (fal.api === "modal") {
+		if (pricingPlans && out.plan) {
+			const current = quoteModalLipsyncPlan(pricingPlans.current, fal, signal);
+			const fresh = pricingPlans.current === pricingPlans.fresh ? current : quoteModalLipsyncPlan(pricingPlans.fresh, fal, signal);
+			const sample = out.sample;
+			const [quoted, newTake, sampleQuote] = await Promise.all([
+				current, fresh,
+				sample ? quoteModalLipsync(lipsyncModel(sample.model), sample.seconds, signal).catch(() => null) : null,
+			]);
+			total = quoted.usd;
+			out.lipsyncAccount = quoted.pieces.find(Boolean)?.account;
+			out.plan = { ...out.plan, usd: total, freshUsd: newTake.usd };
+			out.sample = sample && sampleQuote ? { ...sample, usd: sampleQuote.usd } : null;
+		} else {
+			const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" || fit === "cut" ? Math.min(speech, length) : speech;
+			const seconds = Math.min(fal.maxSeconds ?? Infinity, Math.max(wanted, fal.minSeconds ?? 0) + TAIL_SECONDS);
+			const quote = await quoteModalLipsync(fal, seconds, signal);
+			total = quote.usd;
 			out.lipsyncAccount = quote.account;
-			out.estimated = true;
 		}
-		const bill = Math.max(speech, fal.id.includes("kling") ? length : speech);
-		let total = price(fal, bill);
-		let pricingPlans: Awaited<ReturnType<typeof preflightExtras>>["pricingPlans"] | undefined;
-		// the pieces plan: what the run will send and charge (the same function, the same files)
-		if (src.hasVideo && lipSettings().pieces) {
-			const work = workDir();
-			try {
-				const x = await preflightExtras({ source: getFile(video.fileId).path, start: video.start, pieceSeconds: Math.max(0.1, length), audio: getFile(audioFileId).path, fit, model: fal, cuts: numbers(cuts), variant: piecesVariant(lipsyncVariant(model.id, fit, kie), options), sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, dir: work.dir, signal });
-				const { pricingPlans: plans, ...view } = x;
-				pricingPlans = plans;
-				Object.assign(out, view);
-				total = view.plan.usd;
-				out.checks.push({ level: "ok", key: "lipsync.pieces", text: `Only the speech goes out: ${x.plan.requests} piece(s), ${x.plan.secondsSent.toFixed(1)} s of ${x.plan.wholeSeconds.toFixed(1)} s` });
-			} catch (error) {
-				// the plan is a saving, never a blocker: the run plans again (and falls back to the whole piece)
-				out.checks.push({ level: "warn", key: "lipsync.plan_failed", text: `Couldn't plan the pieces (${(error as Error).message}) — the whole piece will be sent` });
-			} finally {
-				work.dispose();
-			}
+	}
+	out.usd = total;
+	out.checks.push({ level: "ok", text: `${fal.title} on ${api.label} · about ${model.typical} · ≈ ${usd(total)}` });
+	const face = await scan;
+	if (face) {
+		out.checks.push(face.found
+			? face.size < 0.1
+				? { level: "warn", text: "The face is small — lips will look worse. A close-up works better" }
+				: { level: "ok", text: "Face found, good size" }
+			: { level: "warn", text: "No face found in the frame — lipsync may fail. Pick a piece where the face is clearly visible" });
+		if (faceFrame) {
+			out.faces = judgeFaces(face.faces, faceFrame, face.frames);
+			const recommendation = recommendedModel(out.faces, fal);
+			out.recommended = recommendation;
+			out.models = out.models?.map((rung) => ({ ...rung, recommended: rung.id === recommendation.id }));
 		}
-		if (fal.api === "wavespeed" && !pricingPlans) {
-			const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" ? length : fit === "cut" ? Math.min(speech, length) : speech;
-			const seconds = wanted + Math.max(0, Math.min(TAIL_SECONDS, (fal.maxSeconds ?? Infinity) - wanted - 0.05));
-			total = lipsyncPlanPrice(fal, seconds);
-		}
-		if (fal.api === "modal") {
-			if (pricingPlans && out.plan) {
-				const current = quoteModalLipsyncPlan(pricingPlans.current, fal, signal);
-				const fresh = pricingPlans.current === pricingPlans.fresh ? current : quoteModalLipsyncPlan(pricingPlans.fresh, fal, signal);
-				const sample = out.sample;
-				const [quoted, newTake, sampleQuote] = await Promise.all([
-					current, fresh,
-					sample ? quoteModalLipsync(lipsyncModel(sample.model), sample.seconds, signal).catch(() => null) : null,
-				]);
-				total = quoted.usd;
-				out.lipsyncAccount = quoted.pieces.find(Boolean)?.account;
-				out.plan = { ...out.plan, usd: total, freshUsd: newTake.usd };
-				out.sample = sample && sampleQuote ? { ...sample, usd: sampleQuote.usd } : null;
-			} else {
-				const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" || fit === "cut" ? Math.min(speech, length) : speech;
-				const seconds = Math.min(fal.maxSeconds ?? Infinity, Math.max(wanted, fal.minSeconds ?? 0) + TAIL_SECONDS);
-				const quote = await quoteModalLipsync(fal, seconds, signal);
-				total = quote.usd;
-				out.lipsyncAccount = quote.account;
-			}
-		}
-		out.usd = total;
-		out.checks.push({ level: "ok", text: `${fal.title} on ${api.label} · about ${model.typical} · ≈ ${usd(total)}` });
 	}
 	out.total = voiceUsd + (out.cached ? 0 : (out.usd ?? 0));
 	return out;
@@ -500,8 +504,10 @@ export function startLipsync({
 					return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 				}
 				const { inputVideo, inputAudio, wanted } = await job.step("prepare", async (signal) => {
-					const src = await probe(source, signal);
-					let audioSeconds = (await probe(audio, signal)).duration;
+					const [src, sound] = await Promise.all([probe(source, signal), probe(audio, signal)]);
+					if (!src.hasVideo) throw new StudioError("The chosen clip has no video — pick a video clip", { key: "lipsync.no_video_track" });
+					if (!sound.hasAudio || !Number.isFinite(sound.duration) || sound.duration <= 0) throw new StudioError("This file has no sound");
+					let audioSeconds = sound.duration;
 					const pieceSeconds = Math.max(0.1, video.length ?? src.duration - video.start);
 					if (fit === "speed" && Math.abs(audioSeconds - pieceSeconds) > 0.1) {
 						// The speech is sped up / slowed down to the piece: no loop, no cut.

@@ -275,7 +275,7 @@ export interface SeenFace {
 	hand: boolean;
 }
 
-/** Face check with Apple Vision (a small helper shipped inside the app). Null when the helper is missing. */
+/** Advisory Apple Vision check. An unavailable, slow or unreadable scan gives no opinion about the face. */
 export async function faceCheck(
 	file: string,
 	range: { start: number; length: number } | null,
@@ -285,16 +285,18 @@ export async function faceCheck(
 	if (!tool || !fs.existsSync(tool)) return null;
 	try {
 		const args = range ? [file, range.start.toFixed(3), range.length.toFixed(3)] : [file];
-		const r = await run(tool, args, { timeout: 60, signal });
+		const r = await run(tool, args, { timeout: 2.5, signal });
+		if (r.status !== 0) return null;
 		const j = JSON.parse(r.stdout.trim().split("\n").pop() || "{}");
-		if (j.error) return null;
+		const frames = Number(j.frames);
+		if (j.error || typeof j.found !== "boolean" || !Number.isFinite(frames) || frames <= 0 || (j.found && !Array.isArray(j.box))) return null;
 		// (an older helper has no "faces": its one box stands for one face)
 		const faces: SeenFace[] = Array.isArray(j.faces)
 			? j.faces.map((f: Partial<SeenFace>) => ({ box: (f.box ?? [0, 0, 0, 0]).map(Number) as SeenFace["box"], hits: Number(f.hits ?? 0), yaw: Number(f.yaw ?? 0), roll: Number(f.roll ?? 0), conf: Number(f.conf ?? 1), hand: !!f.hand }))
 			: j.found
 				? [{ box: j.box, hits: Number(j.hits ?? 1), yaw: 0, roll: 0, conf: 1, hand: false }]
 				: [];
-		return { found: !!j.found, size: j.found ? Number(j.box?.[2] ?? 0) : 0, frames: Number(j.frames ?? 0), faces };
+		return { found: j.found, size: j.found ? Number(j.box[2] ?? 0) : 0, frames, faces };
 	} catch {
 		return null;
 	}
