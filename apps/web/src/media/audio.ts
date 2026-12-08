@@ -344,20 +344,24 @@ export async function decodeAudioToFloat32({
 	audioBlob: Blob;
 	sampleRate?: number;
 }): Promise<DecodedAudio> {
-	const audioContext = createAudioContext({ sampleRate });
 	const arrayBuffer = await audioBlob.arrayBuffer();
-	const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+	const audioContext = createAudioContext({ sampleRate });
+	let audioBuffer: AudioBuffer;
+	try {
+		audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+	} finally {
+		await audioContext.close().catch(() => {});
+	}
 
 	// mix down to mono
 	const numChannels = audioBuffer.numberOfChannels;
 	const length = audioBuffer.length;
 	const samples = new Float32Array(length);
+	const channels = Array.from({ length: numChannels }, (_, index) => audioBuffer.getChannelData(index));
 
 	for (let i = 0; i < length; i++) {
 		let sum = 0;
-		for (let channel = 0; channel < numChannels; channel++) {
-			sum += audioBuffer.getChannelData(channel)[i];
-		}
+		for (const channel of channels) sum += channel[i];
 		samples[i] = sum / numChannels;
 	}
 
