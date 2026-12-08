@@ -219,7 +219,8 @@ while i < len(P):
         i += 1
 runs = sorted(cuts | {0, len(P)})
 for r0, r1 in zip(runs, runs[1:]):
-    if 0 < sum(P[k] is not None for k in range(r0, r1)) < 6 and r1 - r0 < 6:
+    # A short shot with the same face throughout is a valid input (including the installer self-test).
+    if len(runs) > 2 and r1 - r0 < 6:
         for k in range(r0, r1):
             if P[k] is not None:
                 P[k] = None
@@ -227,6 +228,8 @@ for r0, r1 in zip(runs, runs[1:]):
         cuts.discard(r0)
 if foreign:
     say("STATUS", f"skipped {foreign} frames where Vision saw another face")
+if not any(x is not None for x in P):
+    fail("couldn't follow one face in this clip — pick a section with a clearly visible face")
 for i in range(len(P)):  # short Vision misses (1–2 frames) are filled in
     if P[i] is None:
         a = next((j for j in range(i - 1, max(-1, i - 3), -1) if P[j] is not None), None)
