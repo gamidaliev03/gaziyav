@@ -397,7 +397,7 @@ describe("the node engine", () => {
 		expect(rb.done).toContain(b.ids.lip);
 	});
 
-	test("stopping one branch leaves the shared paid input running for the other branch", async () => {
+	test.each([false, true])("shared orders retain their original authorization when a branch stops (stop both: %s)", async (stopBoth) => {
 		const b = lipsyncBoard();
 		const sibling = makeNode("lipsync", { x: 700, y: 400 });
 		const wires = b.board.edges.filter((edge) => edge.to.node === b.ids.lip).map((edge) => makeEdge(edge.from, { ...edge.to, node: sibling.id }));
@@ -405,33 +405,62 @@ describe("the node engine", () => {
 		let release!: () => void;
 		const held = new Promise<void>((resolve) => { release = resolve; });
 		const calls: string[] = [];
+		let accepted!: () => void;
+		const ordered = new Promise<void>((resolve) => { accepted = resolve; });
 		const engine = createEngine({
 			voice: {
 				price: () => ({ usd: 0.1, steps: 1 }),
 				run: async (node, _inputs, ctl) => {
 					calls.push(node.id);
+					ctl.onJob?.({ api: "cloud", id: "same-order", startedAt: 1, sig: ctl.sig });
+					accepted();
 					await held;
 					ctl.signal.throwIfAborted();
 					return out("audio", { costUsd: 0.1 });
 				},
+				reattach: async (_node, job) => {
+					expect(stopBoth).toBe(true);
+					expect(job.id).toBe("same-order");
+					return null;
+				},
 			},
 			lipsync: {
 				price: () => ({ usd: 0.2, steps: 1 }),
-				run: async (node) => { calls.push(node.id); return out("video", { costUsd: 0.2 }); },
+				run: async (node, _inputs, ctl) => {
+					calls.push(node.id);
+					expect((ctl as StepCtl).budgetUsd).toBe(0.2);
+					return out("video", { costUsd: 0.2 });
+				},
 			},
 		}, b.hooks);
-		const first = engine.run(engine.plan(b.board, b.ids.lip));
-		const other = engine.run(engine.plan(b.board, sibling.id));
+		const firstPlan = engine.plan(b.board, b.ids.lip);
+		const first = engine.run(firstPlan, await engine.priceOf(firstPlan, b.board));
+		await ordered;
+		const otherPlan = engine.plan(b.board, sibling.id);
+		const shown = await engine.priceOf(otherPlan, b.board);
+		expect(shown.usd).toBe(0.2);
+		const other = engine.run(otherPlan, shown);
 		await Bun.sleep(0);
 		expect(b.runs[sibling.id].status).toBe("waiting");
 		engine.cancel(b.ids.lip);
+		if (stopBoth) engine.cancel(sibling.id);
 		release();
 		const [stopped, completed] = await Promise.all([first, other]);
 		expect(stopped.cancelled).toBe(true);
-		expect(completed.cancelled).toBe(false);
+		expect(completed.cancelled).toBe(stopBoth);
+		if (stopBoth) {
+			expect(calls).toEqual([b.ids.voice]);
+			const retry = engine.plan(b.board, b.ids.voice);
+			const recoveryQuote = await engine.priceOf(retry, b.board);
+			expect(recoveryQuote.usd).toBe(0);
+			expect((await engine.run(retry, recoveryQuote)).failed?.error).toContain("previous job ended");
+			expect(calls).toEqual([b.ids.voice]);
+			return;
+		}
 		expect(completed.done).toEqual([b.ids.voice, sibling.id]);
 		expect(calls).toEqual([b.ids.voice, sibling.id]);
-		expect(stopped.usd + completed.usd).toBeCloseTo(0.3);
+		expect(stopped.usd).toBe(0.1);
+		expect(completed.usd).toBe(0.2);
 	});
 
 	test("a second quote returning after the first result keeps that result", async () => {
