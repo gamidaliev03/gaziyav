@@ -17,7 +17,7 @@ There are two ways to talk to Claude: the **chat inside Gaziyav** (Mac app, at t
 **Use it**
 
 - Show or hide the chat with **View → Claude Chat** (<kbd>⌃⌘K</kbd>) or the collapse button on the column. With the chat hidden, the editor keeps its layout.
-- Conversations are kept per project. Start a new one, or go back to an earlier one, from the chat's top bar.
+- Conversation history is shared across projects on this Mac. Start a new one, or go back to an earlier one, from the chat's top bar.
 - Pick the model and the effort for each conversation.
 - Attach files, and type <kbd>@</kbd> to point Claude at a file or a skill.
 - On an empty chat, starter cards give you a first request in one click.
@@ -26,7 +26,7 @@ There are two ways to talk to Claude: the **chat inside Gaziyav** (Mac app, at t
 
 **Posting from the chat.** Ask for it, and one message edits, exports and posts to YouTube Shorts, TikTok and Reels through Zernio (your own Zernio key, formerly Late). Claude writes the title, description and hashtags for each site and puts the links in the chat. It posts only when your message asks for posting.
 
-**Gaziyav AI.** The text buttons in the app — **Create with Gaziyav AI**, **Write with Gaziyav AI** in the Post sheet, titles, caption styling and translation, scripts — run on the Claude you connected. Until it is connected, they say in one line how to connect.
+**Gaziyav AI.** The text buttons in the app — **Create with Gaziyav AI**, **Write with Gaziyav AI** in the Post sheet, titles, caption styling and translation, scripts — use the connected assistant selected in Settings (Codex or Claude). Until it is connected, they say in one line how to connect.
 
 ## The Claude app
 

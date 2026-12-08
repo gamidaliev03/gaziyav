@@ -739,8 +739,7 @@ function oneShotMayAsk(a) {
 	if (oneShotAsks.size > 200) for (const [k, v] of oneShotAsks) if (now - v.at > 120_000) oneShotAsks.delete(k);
 	return true;
 }
-async function oneShot(a = {}) {
-	const agent = layout.agent;
+async function oneShot(a = {}, agent = layout.agent) {
 	if (agent === "codex") {
 		if (!oneShotMayAsk(a)) return { ok: false, error: words(agent).failed, code: "failed" };
 		return oneShotOn({ ...a, agent, model: "" });
@@ -767,13 +766,13 @@ async function oneShot(a = {}) {
 	}
 	return last;
 }
-async function oneShotStatus() {
+async function oneShotStatus(agent = layout.agent) {
 	try {
 		await loadHost();
 	} catch {
 		return { ready: false, state: "checking", line: words().notReady };
 	}
-	const a = await sidebarAgent(layout.agent);
+	const a = await sidebarAgent(agent);
 	return { ready: a.status === "ready", state: a.status, line: a.status === "ready" ? "" : a.status === "missing" ? words(a.id).install : words(a.id).connect };
 }
 /** An agent's failure as the person reads it: one plain line in the UI's language (the raw one goes to the log). */
@@ -854,6 +853,7 @@ module.exports = {
 	/** the chat page, when it has the keyboard (the Edit menu's commands are then its own) */
 	focusedChat: () => (docked && view && !view.webContents.isDestroyed() && view.webContents.isFocused() ? view.webContents : null),
 	closeAll: () => lipc?.closeAll?.(),
+	selectedAgent: () => layout.agent,
 	oneShot,
 	oneShotStatus,
 };

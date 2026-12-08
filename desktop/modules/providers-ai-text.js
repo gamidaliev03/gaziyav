@@ -39,9 +39,9 @@ const post = (m) => {
 	} catch {}
 };
 
-async function connected() {
+async function connected(agent) {
 	try {
-		const s = await options.status?.();
+		const s = await options.status?.(agent);
 		return typeof s === "boolean" ? s : s?.connected === true || s?.ready === true;
 	} catch {
 		return false;
@@ -70,9 +70,13 @@ function languageLine(m) {
 	return name ? `\n\nLanguage: every word meant for the user (titles, texts, descriptions, labels, hashtags) is in ${name}, whatever language the material or these instructions are in; names stay as they are.` : "";
 }
 
-async function ask(m) {
+function textRequest(m) {
 	// the job's own id travels with the call: the app's ceiling of asks per job is counted by it
-	const r = await options.text({ task: String(m.task ?? "text").slice(0, 40), system: `${String(m.system ?? "")}${languageLine(m)}`.trim(), prompt: String(m.prompt ?? ""), json: false, ...(m.id ? { id: String(m.id) } : {}), ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}), ...(typeof m.model === "string" && m.model ? { model: m.model } : {}) });
+	return { task: String(m.task ?? "text").slice(0, 40), system: `${String(m.system ?? "")}${languageLine(m)}`.trim(), prompt: String(m.prompt ?? ""), json: false, ...(m.id ? { id: String(m.id) } : {}), ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}), ...(typeof m.model === "string" && m.model ? { model: m.model } : {}) };
+}
+
+async function ask(request, agent) {
+	const r = await options.text(request, agent);
 	if (typeof r === "string") return { ok: true, text: r };
 	if (r && typeof r === "object") {
 		if (r.ok === false) return { ok: false, error: typeof r.error === "string" ? r.error : "", code: r.code };
@@ -85,11 +89,13 @@ async function ask(m) {
 async function answer(m) {
 	const id = String(m.id ?? "");
 	if (!id) return;
-	if (typeof options.text !== "function" || !(await connected())) return post({ type: "ai-text", id, ok: false, error: OFF });
+	const agent = options.selectedAgent?.();
+	if (typeof options.text !== "function" || !(await connected(agent))) return post({ type: "ai-text", id, ok: false, error: OFF });
 	try {
-		let r = await ask(m);
+		const request = textRequest(m);
+		let r = await ask(request, agent);
 		// a call that just didn't come back is made once more before anything is said
-		if (!r.ok && r.code === "failed") r = await ask(m);
+		if (!r.ok && r.code === "failed") r = await ask(request, agent);
 		if (r.ok) return post({ type: "ai-text", id, ok: true, text: r.text });
 		post({ type: "ai-text", id, ok: false, error: why(r.code, r.error) });
 	} catch (error) {

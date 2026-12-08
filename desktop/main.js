@@ -370,8 +370,9 @@ async function startServer() {
 	// Text tools use the same selected assistant as the editing sidebar.
 	try {
 		require("./modules/providers-ai-text").attachServer(server, {
-			text: (request) => agentHost.oneShot(request),
-			status: () => agentHost.oneShotStatus(),
+			selectedAgent: agentHost.selectedAgent,
+			text: agentHost.oneShot,
+			status: agentHost.oneShotStatus,
 			language: () => menuCode(),
 		});
 	} catch {}
