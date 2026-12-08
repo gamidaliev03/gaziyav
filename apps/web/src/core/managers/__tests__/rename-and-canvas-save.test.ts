@@ -202,7 +202,8 @@ test("Home repair keeps an empty-looking project with Canvas work in its backup"
 		expect(stale).not.toHaveBeenCalled();
 		expect(remove).not.toHaveBeenCalled();
 	} finally {
-		if (!before) Reflect.deleteProperty(globalThis, "window");
+		if (before) Object.defineProperty(globalThis, "window", before);
+		else Reflect.deleteProperty(globalThis, "window");
 	}
 });
 
@@ -251,6 +252,7 @@ test("Projects page repair calls metadata-only storage instead of resaving a clo
 		expect(patch).toHaveBeenCalledWith(expect.objectContaining({ id: "closed", basedOn: closed.metadata, thumbnail: "data:image/png;base64,picture" }));
 		expect(fullSave).not.toHaveBeenCalled();
 	} finally {
-		if (!before) Reflect.deleteProperty(globalThis, "window");
+		if (before) Object.defineProperty(globalThis, "window", before);
+		else Reflect.deleteProperty(globalThis, "window");
 	}
 });
