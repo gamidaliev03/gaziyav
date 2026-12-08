@@ -592,9 +592,11 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 	if (family.id === "colorMatch") params.ref = String(values.ref ?? "");
 	const twoPass = family.op === "matte";
 	const label = describe(family, values);
+	// Older Retouch files can have invalid scanlines when the source has non-square pixels.
+	const version = request.op === "retouch" ? "retouch-2" : VERSION;
 	const keyFor = (quality: string) =>
 		sha(
-			[VERSION, source.id, source.file.size, request.op, JSON.stringify(Object.entries(params).sort()), start.toFixed(3), length.toFixed(3), quality].join("|"),
+			[version, source.id, source.file.size, request.op, JSON.stringify(Object.entries(params).sort()), start.toFixed(3), length.toFixed(3), quality].join("|"),
 		);
 	const key = await keyFor(twoPass ? "balanced" : "");
 	const musicKey = family.id === "separate" ? await keyFor("music") : null;

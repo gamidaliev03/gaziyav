@@ -170,8 +170,12 @@ say("PROGRESS", "0.04")
 
 say("STATUS", "finding the face in the clip (Apple Vision)")
 vm = marks(args.video)
-W, H, M = vm["w"], vm["h"], vm["frames"]
-P = [five(m) for m in M]
+display_w, display_h, M = vm["w"], vm["h"], vm["frames"]
+# Vision reports display dimensions, which can differ from the decoded pixels of anamorphic clips.
+# Use the same even raster for the FFmpeg pipe and H.264 output, and put Vision's points in that raster.
+W, H = max(2, display_w // 2 * 2), max(2, display_h // 2 * 2)
+point_scale = np.array([W / display_w, H / display_h], dtype=np.float32)
+P = [points * point_scale if points is not None else None for points in (five(m) for m in M)]
 if not any(x is not None for x in P):
     fail("no face found in this clip — pick a piece where the face is clearly visible")
 
@@ -428,7 +432,8 @@ def retouch(a, frame, crop, matrix, seg):
     return paste(frame, base + detail, np.minimum(BOX512, region) * (a * RETOUCH), matrix)
 
 
-reader = subprocess.Popen([FF, "-v", "error", "-hwaccel", "videotoolbox", "-i", args.video, "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=bgr24", "-f", "rawvideo", "-"],
+decode_filter = f"scale={W}:{H}:in_color_matrix=bt709:in_range=tv,setsar=1,format=bgr24"
+reader = subprocess.Popen([FF, "-v", "error", "-hwaccel", "videotoolbox", "-i", args.video, "-vf", decode_filter, "-f", "rawvideo", "-"],
                           stdout=subprocess.PIPE)
 cmd = [FF, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", fps, "-i", "-", "-i", args.video]
 conv = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
@@ -501,9 +506,12 @@ while True:
             fail(f"the face look stopped: {type(e).__name__}: {str(e)[:160]}")
     write_ready()
 prep.shutdown()
-reader.wait()
+decode_status = reader.wait()
 writer.stdin.close()
-if writer.wait() != 0 or not os.path.exists(args.out):
+encode_status = writer.wait()
+if decode_status != 0 or not written:
+    fail("couldn't read the video frames")
+if encode_status != 0 or not os.path.exists(args.out):
     fail("couldn't write the result")
 say("STATUS", f"done in {time.time() - t0:.0f} s ({written} frames)")
 say("PROGRESS", "1")
