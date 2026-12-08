@@ -269,27 +269,29 @@ export function useEditorActions() {
 	useActionHandler(
 		"delete-selected",
 		() => {
-			// The playhead parked exactly between two halves of one clip (nothing selected): ⌫ cancels the split — the way a
-			// person means it («ставлю плейхед на середину и жму Delete»), without having to pick the cut first.
 			if (editor.selection.getActiveSelectionKind() === null) {
-				// 0.05 s: snapping lands the playhead exactly on a cut; this much grace covers a hand-placed one.
-				const near = findNearestCut(editor.playback.getCurrentTime());
-				if (near && Math.abs(near.time - editor.playback.getCurrentTime()) <= 6000 && canJoinCut(near)) {
-					joinCut(near);
+				// A clicked cut is the explicit target even when the playhead sits on a different split.
+				const cut = useSelectedCut.getState().cut;
+				if (cut) {
+					const info = findCut(cut);
+					if (info?.locked) {
+						toast.info(translate("The track is locked: unlock it to edit its clips"));
+						return;
+					}
+					if (info?.transition) removeTransition(cut);
+					else if (info && !joinCut(cut)) {
+						toast.info(translate("Only matching parts of the same source can be joined."));
+						return;
+					}
 					useSelectedCut.getState().setCut(null);
 					return;
 				}
-			}
-			// A clicked transition (it let go of the clips): ⌫ / Delete take it off the cut, as the inspector's button does.
-			const cut = useSelectedCut.getState().cut;
-			if (cut && editor.selection.getActiveSelectionKind() === null) {
-				const info = findCut(cut);
-				// A transition: it comes off. Two halves of one clip: the cut goes (the clip is whole again). Either way ⌫
-				// takes back the cut and nothing else — the clips stay where they are.
-				if (info?.transition) removeTransition(cut);
-				else if (info) joinCut(cut);
-				useSelectedCut.getState().setCut(null);
-				return;
+				// Without a selection, Delete rejoins the two halves at the playhead (with 0.05 s of snap tolerance).
+				const near = findNearestCut(editor.playback.getCurrentTime());
+				if (near && Math.abs(near.time - editor.playback.getCurrentTime()) <= 6000 && canJoinCut(near)) {
+					joinCut(near);
+					return;
+				}
 			}
 			switch (editor.selection.getActiveSelectionKind()) {
 				case "mask-points":
