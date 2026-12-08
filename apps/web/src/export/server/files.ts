@@ -8,7 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
-import { findTool } from "@/studio/server/tools";
+import { findTool, run } from "@/studio/server/tools";
 import { type AudioFileFormat, audioArgs, type ExportTarget, type TranscodeExtras, transcodeArgs } from "../target";
 import { exactRate, rateValue } from "../frame-count";
 import { endSoundAt, findMoov } from "../mp4-edit-list";
@@ -163,19 +163,16 @@ export async function saveToFolder({ body, folder, name, signal }: { body: Reada
 }
 
 /** The length of a file's picture in seconds (its video stream, not the container), or null when it can't be read. */
-function videoSeconds(file: string): Promise<number | null> {
-	return new Promise((resolve) => {
-		const child = spawn(findTool("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", file], { stdio: ["ignore", "pipe", "ignore"] });
-		let out = "";
-		child.stdout.on("data", (chunk: Buffer) => {
-			out += String(chunk);
-		});
-		child.on("error", () => resolve(null));
-		child.on("close", () => {
-			const seconds = Number.parseFloat(out.trim().split("\n")[0] ?? "");
-			resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : null);
-		});
-	});
+async function videoSeconds(file: string, signal?: AbortSignal): Promise<number | null> {
+	signal?.throwIfAborted();
+	const result = await run(
+		findTool("ffprobe"),
+		["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", file],
+		{ signal, timeout: 60 },
+	).catch(() => null);
+	signal?.throwIfAborted();
+	const seconds = Number.parseFloat(result?.stdout.trim().split("\n")[0] ?? "");
+	return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
 /** Runs ffmpeg; `onProgress` gets 0…1 from its progress lines when the length is known. */
@@ -267,7 +264,7 @@ export async function transcode({
 				const rate = exactRate(job.target.fps);
 				const fps = rateValue(rate);
 				const frames = job.smooth.frames && job.smooth.frames > 0 ? Math.round(job.smooth.frames) : 0;
-				const measured = frames ? null : ((await videoSeconds(input)) ?? seconds);
+				const measured = frames ? null : ((await videoSeconds(input, signal)) ?? seconds);
 				const length = frames ? (frames * rate.denominator) / rate.numerator : (measured ?? 0);
 				if (length > 0) extras.frames = frames || Math.max(1, Math.ceil(length * fps - 1e-6));
 				try {
