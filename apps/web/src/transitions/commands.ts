@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { toast } from "sonner";
+import { t } from "@/i18n";
 import { EditorCore } from "@/core";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import type { SceneTracks, TimelineElement, VideoTrack } from "@/timeline";
@@ -21,6 +23,7 @@ export interface CutRef {
 }
 
 export interface CutInfo extends CutRef {
+	locked?: boolean;
 	time: number;
 	from: TimelineElement;
 	to: TimelineElement;
@@ -74,6 +77,7 @@ export function listTrackCuts(track: VideoTrack): CutInfo[] {
 		if (Math.abs(from.startTime + from.duration - to.startTime) > ADJACENT_TOLERANCE) continue;
 		cuts.push({
 			trackId: track.id,
+			...(track.locked ? { locked: true } : {}),
 			fromElementId: from.id,
 			toElementId: to.id,
 			time: to.startTime,
@@ -139,7 +143,7 @@ export function applyTransition({ cut, type }: { cut: CutRef; type: string }): b
 	const tracks = getTracks();
 	const definition = getTransitionDefinition(type);
 	const info = findCut(cut);
-	if (!tracks || !definition || !info) return false;
+	if (!tracks || !definition || !info || !acceptsTransition(info, true)) return false;
 	const existing = info.transition;
 	// Never longer than the two clips allow: on short clips the default length ran past them (fuzz, 03.11).
 	const duration = clampTransitionTicks(existing?.duration ?? Math.round(definition.defaultDuration * TICKS_PER_SECOND), info);
@@ -163,8 +167,39 @@ export function applyTransition({ cut, type }: { cut: CutRef; type: string }): b
 const mediaOf = (element: TimelineElement): string => (element as TimelineElement & { mediaId?: string }).mediaId ?? "";
 const plainClip = (element: TimelineElement): boolean =>
 	!(element as TimelineElement & { retime?: unknown }).retime &&
-	!(Array.isArray(element.animations) && element.animations.length > 0) &&
+	!(element.animations && Object.values(element.animations).some(Boolean)) &&
 	!(Array.isArray((element as TimelineElement & { beats?: unknown[] }).beats) && ((element as TimelineElement & { beats?: unknown[] }).beats?.length ?? 0) > 0);
+
+/** A join replaces the right clip. Keep edits to either half when their settings no longer agree. */
+function joinedParams(from: TimelineElement, to: TimelineElement): TimelineElement["params"] | null {
+	const a = from.params ?? {};
+	const b = to.params ?? {};
+	if (Number(a.fadeOut) > 0 || Number(b.fadeIn) > 0 || (a["anim.out"] && a["anim.out"] !== "none") || (b["anim.in"] && b["anim.in"] !== "none")) return null;
+	const edges = ["fadeIn", "fadeOut", "anim.in", "anim.out"];
+	for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+		if (!edges.includes(key) && a[key] !== b[key] && JSON.stringify(a[key]) !== JSON.stringify(b[key])) return null;
+	}
+	const result = { ...a };
+	for (const key of ["fadeOut", "anim.out"]) {
+		if (b[key] === undefined) delete result[key];
+		else result[key] = b[key];
+	}
+	return result;
+}
+
+const splitFields = new Set(["id", "startTime", "duration", "trimStart", "trimEnd", "params", "animations", "beats"]);
+
+/** Split halves initially share effects, masks, audio, trackers and other clip settings. */
+function sameClipSettings(from: TimelineElement, to: TimelineElement): boolean {
+	const left = Object.entries(from);
+	const right = new Map(Object.entries(to));
+	for (const [key, value] of left) {
+		if (!splitFields.has(key) && value !== right.get(key) && JSON.stringify(value) !== JSON.stringify(right.get(key))) return false;
+		right.delete(key);
+	}
+	return [...right].every(([key, value]) => splitFields.has(key) || value === undefined);
+}
+
 /** Close enough, in ticks: a split rounds one point and derives both halves from it, so the halves are exact; a
  *  trimmed-back edge may be a tick off. */
 const SAME_SOURCE_TICKS = 2;
@@ -175,7 +210,7 @@ const SAME_SOURCE_TICKS = 2;
  * speed, animations or beats is left alone: joining it would silently drop them).
  */
 export function canJoinCut(info: CutInfo | null | undefined): boolean {
-	if (!info || info.transition) return false;
+	if (!info || info.locked || info.transition) return false;
 	const { from, to } = info;
 	if (from.type !== to.type || !mediaOf(from) || mediaOf(from) !== mediaOf(to)) return false;
 	if (!plainClip(from) || !plainClip(to)) return false;
@@ -185,6 +220,7 @@ export function canJoinCut(info: CutInfo | null | undefined): boolean {
 	if (Math.abs(leftEnds - to.trimStart) > SAME_SOURCE_TICKS) return false;
 	const rightEnds = addMediaTime({ a: to.trimEnd, b: to.duration });
 	if (Math.abs(rightEnds - from.trimEnd) > SAME_SOURCE_TICKS) return false;
+	if (!sameClipSettings(from, to) || !joinedParams(from, to)) return false;
 	// Nothing may still point at the right half: a transition on its far cut would be orphaned by the join.
 	const tracks = getTracks();
 	const track = tracks ? videoTracks(tracks).find((t) => t.id === info.trackId) : undefined;
@@ -200,6 +236,7 @@ export function joinCut(cut: CutRef): boolean {
 	if (!tracks || !info || !canJoinCut(info)) return false;
 	const merged: TimelineElement = {
 		...info.from,
+		params: joinedParams(info.from, info.to)!,
 		duration: addMediaTime({ a: info.from.duration, b: info.to.duration }),
 		trimEnd: info.to.trimEnd,
 	};
@@ -219,7 +256,7 @@ export function joinCut(cut: CutRef): boolean {
 
 export function removeTransition(cut: CutRef): void {
 	const tracks = getTracks();
-	if (!tracks) return;
+	if (!tracks || videoTracks(tracks).some((track) => track.id === cut.trackId && track.locked)) return;
 	const after = withTrackTransitions(tracks, cut.trackId, (list) =>
 		list.filter((t) => !(t.fromElementId === cut.fromElementId && t.toElementId === cut.toElementId)),
 	);
@@ -237,6 +274,7 @@ export function moveTransition({ from, to }: { from: CutRef; to: CutRef }): bool
 	const source = findCut(from);
 	const target = findCut(to);
 	if (!tracks || !source?.transition || !target || sameCut(from, to)) return false;
+	if (!acceptsTransition(source, true) || !acceptsTransition(target, true)) return false;
 	const moved: TimelineTransition = {
 		...source.transition,
 		fromElementId: to.fromElementId,
@@ -260,7 +298,7 @@ export function moveTransition({ from, to }: { from: CutRef; to: CutRef }): bool
  */
 export function previewTransitionPatch(cut: CutRef, patch: Partial<Pick<TimelineTransition, "duration" | "params">>): void {
 	const tracks = getTracks();
-	if (!tracks) return;
+	if (!tracks || videoTracks(tracks).some((track) => track.id === cut.trackId && track.locked)) return;
 	const after = withTrackTransitions(tracks, cut.trackId, (list) =>
 		list.map((t) =>
 			t.fromElementId === cut.fromElementId && t.toElementId === cut.toElementId ? { ...t, ...patch } : t,
@@ -279,7 +317,24 @@ export function commitTransitionEdit(before: SceneTracks | null): void {
 	EditorCore.getInstance().command.push({ command: new TracksSnapshotCommand({ before, after }) });
 }
 
+export function transitionDurationLimit(info: CutInfo): number {
+	return Math.min(MAX_TRANSITION_SECONDS * TICKS_PER_SECOND, info.from.duration, info.to.duration);
+}
+
+/** A target that cannot retain the transition must leave the source and history alone. */
+export function acceptsTransition(info: CutInfo, explain = false): boolean {
+	if (info.locked) {
+		if (explain) toast.info(t("The track is locked: unlock it to edit its clips"));
+		return false;
+	}
+	if (transitionDurationLimit(info) < MIN_TRANSITION_SECONDS * TICKS_PER_SECOND) {
+		if (explain) toast.info(t("Both clips need at least {seconds} s for a transition.", { seconds: MIN_TRANSITION_SECONDS }));
+		return false;
+	}
+	return true;
+}
+
 export function clampTransitionTicks(ticks: number, info: CutInfo): number {
-	const max = Math.min(MAX_TRANSITION_SECONDS * TICKS_PER_SECOND, info.from.duration, info.to.duration);
+	const max = transitionDurationLimit(info);
 	return Math.round(Math.max(MIN_TRANSITION_SECONDS * TICKS_PER_SECOND, Math.min(max, ticks)));
 }

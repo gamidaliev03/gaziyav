@@ -9,7 +9,7 @@ import { withStableIds } from "@/utils/id";
 import { lockedTracksChanged } from "@/timeline/track-lock";
 import { toast } from "sonner";
 import { t as translate } from "@/i18n";
-import { packMainTrack, separateOverlaps } from "@/timeline/placement/main-track";
+import { packMainTrack, separateMovedOverlaps } from "@/timeline/placement/main-track";
 import { dropFit, endedByHand, followFilm, restoreFitted, snapshotFitted, type FitSnapshot } from "@/timeline/placement/fit-film";
 import { auditLinkedAudio, auditSame, auditState, snapshotTimeline, timelineAuditOn, type TimelineSnapshot } from "./timeline-audit";
 import { rideBookmarks } from "@/ripple/markers";
@@ -517,19 +517,8 @@ export class CommandManager {
 	 */
 	private separateIfOverlapping(before: SceneTracks | null): void {
 		const tracks = this.getTracksOrNull();
-		if (!tracks || !before || tracks === before) return;
-		const was = new Map<string, string>();
-		for (const track of [...before.overlay, before.main, ...before.audio]) {
-			for (const element of track.elements) was.set(element.id, `${track.id}|${element.startTime}|${element.duration}`);
-		}
-		const moved = new Set<string>();
-		for (const track of [...tracks.overlay, ...tracks.audio]) {
-			for (const element of track.elements) {
-				if (was.get(element.id) !== `${track.id}|${element.startTime}|${element.duration}`) moved.add(element.id);
-			}
-		}
-		if (moved.size === 0) return;
-		const settled = separateOverlaps({ tracks, moved });
+		if (!tracks || !before) return;
+		const settled = separateMovedOverlaps({ before, tracks });
 		if (settled !== tracks) this.editor.timeline.updateTracks(settled);
 	}
 

@@ -7,7 +7,7 @@ import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { useEditor } from "@/editor/use-editor";
-import { TransitionColorField } from "./color-field";
+import { TransitionParameterFields } from "./parameter-fields";
 import { EditorCore } from "@/core";
 import type { EffectPass, EffectTimeContext } from "@/effects/types";
 import { FxThumbnail } from "@/effects/components/fx-thumbnail";
@@ -23,7 +23,7 @@ import {
 	commitTransitionEdit,
 	findCut,
 	findNearestCut,
-	MAX_TRANSITION_SECONDS,
+	transitionDurationLimit,
 	MIN_TRANSITION_SECONDS,
 	previewTransitionPatch,
 	removeTransition,
@@ -258,7 +258,9 @@ export function SelectedCutSection() {
 						<Slider
 							className="flex-1"
 							min={MIN_TRANSITION_SECONDS}
-							max={MAX_TRANSITION_SECONDS}
+							max={transitionDurationLimit(info) / TICKS_PER_SECOND}
+							aria-label={t("Duration")}
+							resetValue={clampTransitionTicks(definition.defaultDuration * TICKS_PER_SECOND, info) / TICKS_PER_SECOND}
 							step={0.05}
 							value={[seconds]}
 							onPointerUp={endEdit}
@@ -296,76 +298,11 @@ export function SelectedCutSection() {
 							</div>
 						</div>
 					))}
-					{definition.numberParams?.flatMap((param) => {
-						if (param.type === "color") {
-							return (
-								<TransitionColorField
-									key={`${transition.id}:${param.key}`}
-									param={param}
-									value={transition.params?.[param.key]}
-									onPreview={(color) => {
-										startEdit();
-										previewTransitionPatch(info, { params: { ...transition.params, [param.key]: color } });
-									}}
-									onCommit={endEdit}
-								/>
-							);
-						}
-						const rows =
-							param.type === "vec2"
-								? [
-										{ key: `${param.key}X`, label: `${param.label} X`, index: 0 },
-										{ key: `${param.key}Y`, label: `${param.label} Y`, index: 1 },
-									]
-								: [{ key: param.key, label: param.label, index: 0 }];
-						return rows.map((row) => {
-							const raw = transition.params?.[row.key];
-							if (param.type === "bool") {
-								const on = typeof raw === "boolean" ? raw : (param.default[0] ?? 0) > 0.5;
-								return (
-									<div key={row.key} className="flex items-center gap-2">
-										<span className="text-muted-foreground w-16 truncate text-[11px]" title={row.label}>{row.label}</span>
-										<Button
-											size="sm"
-											variant={on ? "default" : "outline"}
-											className="h-6 px-2 text-[11px]"
-											onClick={() => {
-												const snapshot = snapshotTracks();
-												previewTransitionPatch(info, { params: { ...transition.params, [row.key]: !on } });
-												commitTransitionEdit(snapshot);
-											}}
-										>
-											{on ? "On" : "Off"}
-										</Button>
-									</div>
-								);
-							}
-							const value = typeof raw === "number" ? raw : (param.default[row.index] ?? 0);
-							const lo = param.type === "vec2" ? Math.min(-1, param.min) : param.min;
-							const hi = param.type === "vec2" ? Math.max(1, param.max) : param.max;
-							return (
-								<div key={row.key} className="flex items-center gap-2">
-									<span className="text-muted-foreground w-16 truncate text-[11px]" title={row.label}>{row.label}</span>
-									<Slider
-										className="flex-1"
-										min={lo}
-										max={hi}
-										step={param.type === "int" ? 1 : (hi - lo) / 100}
-										value={[value]}
-										onPointerUp={endEdit}
-										onValueChange={([next]) => {
-											startEdit();
-											previewTransitionPatch(info, { params: { ...transition.params, [row.key]: next } });
-										}}
-										onValueCommit={endEdit}
-									/>
-									<span className="w-10 text-right text-[11px] tabular-nums">
-										{param.type === "int" ? Math.round(value) : value.toFixed(2)}
-									</span>
-								</div>
-							);
-						});
-					})}
+					<TransitionParameterFields key={transition.id + transition.type} definition={definition} values={transition.params}
+						onPreview={(key, value) => {
+							startEdit();
+							previewTransitionPatch(info, { params: { ...transition.params, [key]: value } });
+						}} onCommit={endEdit} />
 					{definition.credit && <span className="text-muted-foreground text-[0.65rem]">{definition.credit}</span>}
 					{/* «Apply to all»: this transition (kind, length, settings) on other cuts, one ⌘Z. */}
 					<div className="flex flex-wrap gap-1.5">

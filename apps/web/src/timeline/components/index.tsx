@@ -189,6 +189,18 @@ const TRACK_ICONS: Record<TimelineTrack["type"], ReactNode> = {
 	),
 };
 
+function useTimelineTrackLayout() {
+	const layout = useEditor(
+		(editor) => editor.timeline.getPreviewTrackLayout() ?? editor.scenes.getActiveSceneOrNull()?.tracks ?? null,
+		["scenes", "timeline"],
+	);
+	const tracks = useMemo<TimelineTrack[]>(
+		() => layout ? [...layout.overlay, layout.main, ...layout.audio] : [],
+		[layout],
+	);
+	return { tracks, mainTrackId: layout?.main.id };
+}
+
 export function Timeline() {
 	const snappingEnabled = useTimelineStore((s) => s.snappingEnabled);
 	const timelineTool = useTimelineStore((s) => s.tool);
@@ -208,13 +220,7 @@ export function Timeline() {
 		(currentEditor) => currentEditor.scenes.getActiveSceneOrNull(),
 		["scenes", "timeline"],
 	);
-	const tracks = useMemo<TimelineTrack[]>(
-		() =>
-			scene
-				? [...scene.tracks.overlay, scene.tracks.main, ...scene.tracks.audio]
-				: [],
-		[scene],
-	);
+	const { tracks } = useTimelineTrackLayout();
 	const seek = (time: MediaTime) => editor.playback.seek({ time });
 
 	const sectionRef = useRef<HTMLElement>(null);
@@ -1085,14 +1091,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	// The main track's ⋯ → Track height: the rows take their new heights.
 	useTimelineStore((s) => s.trackHeight);
 	const editor = useEditor();
-	const scene = useEditor((e) => e.scenes.getActiveSceneOrNull());
-	const tracks = useMemo<TimelineTrack[]>(
-		() =>
-			scene
-				? [...scene.tracks.overlay, scene.tracks.main, ...scene.tracks.audio]
-				: [],
-		[scene],
-	);
+	const { tracks, mainTrackId } = useTimelineTrackLayout();
 	const { selectedElements } = useElementSelection();
 	const tracksWithSelection = useMemo(
 		() => new Set(selectedElements.map((el) => el.trackId)),
@@ -1102,17 +1101,17 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	const defaultLabels = useMemo(() => {
 		const total = new Map<string, number>();
 		for (const track of tracks) {
-			if (track.id !== scene?.tracks.main.id) total.set(track.type, (total.get(track.type) ?? 0) + 1);
+			if (track.id !== mainTrackId) total.set(track.type, (total.get(track.type) ?? 0) + 1);
 		}
 		const seen = new Map<string, number>();
 		return tracks.map((track) => {
-			if (track.id === scene?.tracks.main.id) return "Main";
+			if (track.id === mainTrackId) return "Main";
 			const n = (seen.get(track.type) ?? 0) + 1;
 			seen.set(track.type, n);
 			const name = TRACK_LABELS[track.type];
 			return (total.get(track.type) ?? 0) > 1 ? `${name} ${n}` : name;
 		});
-	}, [tracks, scene]);
+	}, [tracks, mainTrackId]);
 	// a name the person gave a track (its menu → Rename) is what the header says
 	const trackLabels = useMemo(() => tracks.map((track, i) => trackLabel(track) ?? defaultLabels[i]), [tracks, defaultLabels]);
 
@@ -1213,7 +1212,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 											{/* S: the mixer's Solo, beside the sound (DaVinci's header) */}
 											{canTrackHaveAudio(track) ? <TrackSoloButton track={track} /> : <span className="size-5 shrink-0" />}
 											{/* CapCut: ⋯ only on the main track's header (overlay and sticker tracks end with the eye). */}
-											{track.id === scene?.tracks.main.id && <TrackOptionsMenu track={track} shown={trackLabels[index]} />}
+											{track.id === mainTrackId && <TrackOptionsMenu track={track} shown={trackLabels[index]} />}
 											{/* a name the person gave: in the room left after the buttons (the columns stay where they are), whole on hover */}
 											{trackLabel(track) && (
 												<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]" data-track-label-text="">
@@ -1223,7 +1222,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 										</div>
 										</ContextMenuTrigger>
 										<ContextMenuContent className="w-56" data-track-menu-for={track.id}>
-											<TrackMenuItems kind="context" track={track} shown={trackLabels[index]} isMain={track.id === scene?.tracks.main.id} />
+											<TrackMenuItems kind="context" track={track} shown={trackLabels[index]} isMain={track.id === mainTrackId} />
 										</ContextMenuContent>
 										</ContextMenu>
 										{expandedRows.length > 0 && (
@@ -1337,17 +1336,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 	// The main track's ⋯ → Track height: the rows take their new heights.
 	useTimelineStore((s) => s.trackHeight);
 	const dragView = useElementDragView(dragController);
-	const scene = useEditor(
-		(e) => e.scenes.getActiveSceneOrNull(),
-		["scenes", "timeline"],
-	);
-	const tracks = useMemo<TimelineTrack[]>(
-		() =>
-			scene
-				? [...scene.tracks.overlay, scene.tracks.main, ...scene.tracks.audio]
-				: [],
-		[scene],
-	);
+	const { tracks, mainTrackId } = useTimelineTrackLayout();
 	const selectedElements = useEditor(
 		(e) => e.selection.getSelectedElements(),
 		["selection"],
@@ -1458,7 +1447,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 						mediaById={mediaById}
 						duplicateMarks={duplicateMarks}
 						renderWindow={renderWindow}
-						isMain={track.id === scene?.tracks.main.id}
+						isMain={track.id === mainTrackId}
 					/>
 				</div>
 			))}

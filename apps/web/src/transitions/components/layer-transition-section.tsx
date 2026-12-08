@@ -21,7 +21,11 @@ import { getTransitionDefinition, LIBRARY_TRANSITIONS, TRANSITION_CATEGORY_ORDER
 import { layerTransitionMode, layerTransitionWindow, tracksBelowLayer } from "../layer";
 import { applyLayerTransition, type LayerRef, removeLayerTransition } from "../layer-commands";
 import { layerWithTransition, useSelectedLayerTransition } from "../layer-selection";
-import { TransitionColorField } from "./color-field";
+import { TransitionParameterFields } from "./parameter-fields";
+import { useRef } from "react";
+import { EditorCore } from "@/core";
+import { snapshotTracks, commitTransitionEdit } from "../commands";
+import { withLayerTransition } from "../layer-commands";
 
 const byCategory = () => {
 	const groups = new Map<string, typeof LIBRARY_TRANSITIONS>();
@@ -40,6 +44,7 @@ const byCategory = () => {
 /** The picked layer's transition in the «Transition» panel. Nothing when the layer or its transition is gone. */
 export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 	const t = useT();
+	const beforeEdit = useRef<SceneTracks | null>(null);
 	const tracks = useEditor((editor) => editor.timeline.getPreviewTracks()) as SceneTracks | null;
 	const element = layerWithTransition(tracks, layer);
 	const transition = element?.transition;
@@ -90,14 +95,21 @@ export function LayerTransitionSettings({ layer }: { layer: LayerRef }) {
 					</div>
 				</div>
 			))}
-			{definition.numberParams?.filter((param) => param.type === "color").map((param) => (
-				<TransitionColorField
-					key={`${transition.id}:${param.key}`}
-					param={param}
-					value={transition.params[param.key]}
-					onCommit={(color) => applyLayerTransition({ layer, type: transition.type, params: { ...transition.params, [param.key]: color } })}
-				/>
-			))}
+			<TransitionParameterFields key={transition.id + transition.type} definition={definition} values={transition.params}
+				onPreview={(key, value) => {
+					const current = snapshotTracks();
+					const item = current && layerWithTransition(current, layer)?.transition;
+					if (!current || current.overlay.some((track) => track.id === layer.trackId && track.locked) || !item || item.id !== transition.id || item.type !== transition.type) return;
+					beforeEdit.current ??= current;
+					EditorCore.getInstance().timeline.updateTracks(withLayerTransition(current, layer, {
+						...item, params: { ...item.params, [key]: value },
+					}));
+				}}
+				onCommit={() => queueMicrotask(() => {
+					commitTransitionEdit(beforeEdit.current);
+					beforeEdit.current = null;
+				})}
+			/>
 			<div className="flex items-center gap-2">
 				<span className="text-muted-foreground w-16 text-[11px]">{t("Swap for")}</span>
 				<select

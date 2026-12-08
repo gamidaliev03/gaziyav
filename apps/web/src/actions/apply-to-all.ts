@@ -6,7 +6,7 @@ import type { EditorCore } from "@/core";
 import type { ParamValue } from "@/params";
 import { getElementParams, readElementParamValue, writeElementParamValue } from "@/params/registry";
 import type { ElementRef, SceneTracks, TimelineElement, TimelineTrack, VideoTrack } from "@/timeline";
-import { type CutRef, findCut, getTransitions, listTrackCuts } from "@/transitions/commands";
+import { acceptsTransition, type CutRef, findCut, getTransitions, listTrackCuts } from "@/transitions/commands";
 import { generateUUID } from "@/utils/id";
 import { buildAttributesPatch, captureAttributes } from "./timeline-edits";
 
@@ -114,6 +114,7 @@ export function applyTransitionToCuts(editor: EditorCore, cut: CutRef, scope: Cu
 		if (scope === "track" && track.id !== cut.trackId) return track;
 		const targets = listTrackCuts(track).filter(
 			(other) =>
+				acceptsTransition(other) &&
 				!(other.fromElementId === cut.fromElementId && other.toElementId === cut.toElementId) &&
 				(scope !== "selected" || selectedIds.has(other.fromElementId)),
 		);

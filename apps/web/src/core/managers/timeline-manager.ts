@@ -87,6 +87,7 @@ export class TimelineManager {
 	private listeners = new Set<() => void>();
 	private previewOverlay = new Map<string, Partial<TimelineElement>>();
 	private previewTracks: SceneTracks | null = null;
+	private previewLayout: { before: SceneTracks; tracks: SceneTracks } | null = null;
 	/** The committed tracks `previewTracks` was built from: when they change by any path, it is built again. */
 	private previewBase: SceneTracks | null = null;
 	public readonly dragSource = new TimelineDragSource();
@@ -721,7 +722,21 @@ export class TimelineManager {
 	}
 
 	isPreviewActive(): boolean {
-		return this.previewOverlay.size > 0;
+		return this.previewOverlay.size > 0 || this.getPreviewTrackLayout() !== null;
+	}
+
+	/** A retime can separate overlapping linked clips into different rows. This layout is display-only. */
+	previewTrackLayout({ before, tracks }: { before: SceneTracks; tracks: SceneTracks }): void {
+		if (this.editor.scenes.getActiveSceneOrNull()?.tracks !== before) return;
+		this.previewOverlay.clear();
+		this.previewTracks = null;
+		this.previewLayout = { before, tracks };
+		this.notify();
+	}
+
+	getPreviewTrackLayout(): SceneTracks | null {
+		const layout = this.previewLayout;
+		return layout && this.editor.scenes.getActiveSceneOrNull()?.tracks === layout.before ? layout.tracks : null;
 	}
 
 	previewElements({
@@ -733,6 +748,8 @@ export class TimelineManager {
 			updates: Partial<TimelineElement>;
 		}[];
 	}): void {
+		const hadLayout = this.previewLayout !== null;
+		this.previewLayout = null;
 		let changedOverlayCount = 0;
 		for (const { elementId, updates: elementUpdates } of updates) {
 			const existingOverlay = this.previewOverlay.get(elementId);
@@ -756,7 +773,7 @@ export class TimelineManager {
 		if (!committedTracks) {
 			return;
 		}
-		if (changedOverlayCount === 0) {
+		if (changedOverlayCount === 0 && !hadLayout) {
 			return;
 		}
 		this.previewTracks = this.applyPreviewOverlay(committedTracks);
@@ -811,9 +828,10 @@ export class TimelineManager {
 	}
 
 	discardPreview(): void {
-		if (this.previewOverlay.size === 0) return;
+		if (this.previewOverlay.size === 0 && !this.previewLayout) return;
 		this.previewOverlay.clear();
 		this.previewTracks = null;
+		this.previewLayout = null;
 		this.notify();
 	}
 
@@ -923,6 +941,7 @@ export class TimelineManager {
 
 	getPreviewTracks(): SceneTracks | null {
 		const committed = this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
+		if (this.previewLayout && this.previewLayout.before === committed) return this.previewLayout.tracks;
 		if (this.previewOverlay.size === 0 || !committed) return committed;
 		// The preview over what is committed now: tracks changed by any path (not only updateTracks) are not shown stale.
 		if (!this.previewTracks || this.previewBase !== committed) {
@@ -969,6 +988,7 @@ export class TimelineManager {
 	updateTracks(newTracks: SceneTracks): void {
 		this.previewOverlay.clear();
 		this.previewTracks = null;
+		this.previewLayout = null;
 		// Every committed edit: transitions whose clips are gone don't stay behind (undo brings both back together).
 		this.editor.scenes.updateSceneTracks({ tracks: dropOrphanTransitions(newTracks) });
 		this.notify();

@@ -280,7 +280,7 @@ export class RateStretchController {
 		const linked = tracks.overlay.length > 0 || tracks.audio.length > 0
 			? applyLinkage({ before: tracks, after: draft, kinds: new Set(enabled ? kinds : []) })
 			: draft;
-		session.shown = showRetimePreview({ editor, before: tracks, after: linked, previous: session.shown });
+		session.shown = showRetimePreview({ editor, before: tracks, made: retimed, after: linked, previous: session.shown });
 		session.previewBase = tracks;
 		session.previewLinkage = linkage;
 	}

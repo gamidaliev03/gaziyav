@@ -3,7 +3,7 @@
 // selected adjustment layer. Each copy is as long as the copied one, never longer than its two clips allow (on a layer:
 // the layer's length). One TracksSnapshotCommand: one ⌘Z for all.
 import type { SceneTracks, VideoTrack } from "@/timeline";
-import { type CutInfo, type CutRef, clampTransitionTicks, getTransitions, listTrackCuts } from "@/transitions/commands";
+import { acceptsTransition, type CutInfo, type CutRef, clampTransitionTicks, getTransitions, listTrackCuts } from "@/transitions/commands";
 import type { TimelineTransition } from "@/transitions/types";
 import { generateUUID } from "@/utils/id";
 import { findLayer, type LayerRef, layerTransitionFor, withLayerTransition } from "@/transitions/layer-commands";
@@ -31,7 +31,7 @@ export function transitionPasteCuts({
 	const selected = new Set(selectedElementIds);
 	const out: CutInfo[] = [];
 	for (const track of videoTracks(tracks)) {
-		const cuts = listTrackCuts(track);
+		const cuts = listTrackCuts(track).filter((cut) => acceptsTransition(cut));
 		if (selected.size === 0) {
 			const cut = selectedCut ? cuts.find((c) => sameCut(c, selectedCut)) : undefined;
 			if (cut) out.push(cut);
@@ -112,7 +112,7 @@ export function transitionPasteLayers({ tracks, selectedElementIds }: { tracks: 
 	const selected = new Set(selectedElementIds);
 	const out: LayerRef[] = [];
 	for (const track of tracks.overlay) {
-		if (track.type !== "effect") continue;
+		if (track.type !== "effect" || track.locked) continue;
 		for (const element of track.elements) if (selected.has(element.id)) out.push({ trackId: track.id, elementId: element.id });
 	}
 	return out;

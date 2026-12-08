@@ -83,6 +83,7 @@ export const RU_POLISH3: Record<string, string> = {
 	Navigate: "Навигация",
 	"The magnet keeps main-track clips in place: nudge one to slide it": "Магнит держит клипы основной дорожки: сдвигайте по одному — между соседями",
 	"Already at the start": "Уже в начале",
+	"Both clips need at least {seconds} s for a transition.": "Чтобы добавить переход, оба клипа должны длиться не меньше {seconds} с.",
 	"The track is locked: unlock it to edit its clips": "Дорожка закреплена: открепите её, чтобы править клипы",
 	"Click a clip in Media first: it goes in at the playhead": "Сначала выберите клип в Медиа — он встанет у курсора",
 	// tlmove (14.11): the magnetic main row never gets a hole it was not asked for

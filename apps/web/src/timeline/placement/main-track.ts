@@ -109,6 +109,7 @@ export function separateOverlaps({ tracks, moved }: { tracks: SceneTracks; moved
 		let changed = false;
 		const out = [...list];
 		for (let i = 0; i < out.length; i++) {
+			if (out[i].locked) continue;
 			const sorted = [...(out[i].elements as TimelineElement[])].sort((a, b) => a.startTime - b.startTime);
 			const keep: TimelineElement[] = [];
 			const evict: TimelineElement[] = [];
@@ -129,7 +130,7 @@ export function separateOverlaps({ tracks, moved }: { tracks: SceneTracks; moved
 				// layer only acts on what is below it; a sound below)
 				let target = -1;
 				for (let j = i + step; j >= 0 && j < out.length; j += step) {
-					if (out[j].type === out[i].type && fits(out[j], e)) {
+					if (!out[j].locked && out[j].type === out[i].type && fits(out[j], e)) {
 						target = j;
 						break;
 					}
@@ -162,4 +163,20 @@ export function separateOverlaps({ tracks, moved }: { tracks: SceneTracks; moved
 	const audio = settle(tracks.audio, 1);
 	if (!overlay && !audio) return tracks;
 	return { ...tracks, ...(overlay ? { overlay } : {}), ...(audio ? { audio } : {}) };
+}
+
+/** A moved clip gives way to the clips that were already on a secondary track. */
+export function separateMovedOverlaps({ before, tracks }: { before: SceneTracks; tracks: SceneTracks }): SceneTracks {
+	if (before === tracks) return tracks;
+	const was = new Map<string, string>();
+	for (const track of [...before.overlay, before.main, ...before.audio]) {
+		for (const element of track.elements) was.set(element.id, `${track.id}|${element.startTime}|${element.duration}`);
+	}
+	const moved = new Set<string>();
+	for (const track of [...tracks.overlay, ...tracks.audio]) {
+		for (const element of track.elements) {
+			if (was.get(element.id) !== `${track.id}|${element.startTime}|${element.duration}`) moved.add(element.id);
+		}
+	}
+	return moved.size === 0 ? tracks : separateOverlaps({ tracks, moved });
 }
