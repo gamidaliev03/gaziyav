@@ -1,18 +1,18 @@
 # The Gaziyav tour
 
-**English** · [Русский](../ru/tour.md) · [as slides](../../tour/) · [as a PDF](../../tour/Gaziyav-tour-en.pdf)
+**English** · [Русский](../ru/tour.md) · [as slides](https://gamidaliev03.github.io/gaziyav/tour/en.html) · [as a PDF](https://gamidaliev03.github.io/gaziyav/tour/Gaziyav-tour-en.pdf)
 
 Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 1 · A free video editor with AI inside
+### 1 · A free video editor for your next short
 
 <img src="../../assets/brand/banner-en-dark.png" width="100%" alt="Gaziyav: a bubble says «remove the pauses» and the timeline closes up">
 
-- For Reels, TikToks and Shorts shot on a phone. On the Mac and in the browser.
-- AI edits **inside** the editor with the editor's own commands; you see every step on the timeline.
-- Free, open source (the editor's own code is MIT), no account, no watermark.
+- Import a clip, trim your first cut and export without a watermark on Mac or in a browser.
+- On Mac, you can also edit the open project by chatting with ChatGPT or Claude.
+- The editor is open source. You can start cutting without creating an account.
 
 ---
 
@@ -26,33 +26,33 @@ Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 3 · Every edit is one undo
+### 3 · Try an edit, then undo it
 
 <img src="../../assets/screens/en/t-command.jpg" width="100%" alt="The command palette open over the editor">
 
-- Each change is one history step: <kbd>⌘Z</kbd> brings back the state before it, byte for byte.
-- 930 automated runs of every command broke no timeline rule.
-- <kbd>⌘K</kbd> finds and runs any command by name; <kbd>⌘/</kbd> lists every key, in CapCut's keymap or Final Cut Pro's.
+- Split a clip or change a transition. Press <kbd>⌘Z</kbd> to return to the previous edit.
+- Drag a transition’s Strength slider. Undo once to restore the value you started with.
+- Find a command by name with <kbd>⌘K</kbd>. Open the keyboard shortcuts with <kbd>⌘/</kbd>.
 
 ---
 
-### 4 · Claude edits inside Gaziyav
+### 4 · Edit with ChatGPT or Claude
 
 <img src="../../assets/loops/claude-en.gif" width="100%" alt="The request «remove the pauses» appears over the editor; through the connector the two silent pieces are cut out of the clip and the rest closes up on the timeline (12 s → 8.8 s); one ⌘Z would bring them back">
 
-- Write to Claude in the chat at the right of the editor, for example «remove the pauses». Claude does it in your open project.
-- It uses the editor's own operations: cut by words, remove pauses, captions, titles, music levels, export.
-- Every step appears on your timeline, and <kbd>⌘Z</kbd> undoes it.
+- Open the assistant at the top right of the Mac editor. Try “Lower the music under the voice.”
+- Both assistants use the editor’s tools and the skills you enable for editing, motion design and social posts.
+- Review the result on the timeline. Use <kbd>⌘Z</kbd> to undo a timeline edit.
 
 ---
 
-### 5 · No credits, no API key
+### 5 · Connect your editing assistant
 
-<img src="../../assets/screens/en/chat.png" width="100%" alt="The Claude chat at the right of the editor">
+<img src="../../apps/web/scripts/web-demo/site/tour/img/en-05.jpg" width="100%" alt="Assistant settings with Claude and ChatGPT through Codex">
 
-- Gaziyav sells no credits for Claude and asks for no key: the chat runs on your own Claude subscription through Claude Code on your Mac.
-- Install Claude Code from [claude.com/download](https://claude.com/download) and sign in, then press **Connect** in the chat (**View → Claude Chat**, <kbd>⌃⌘K</kbd>).
-- The **Skills** button lists 10 skills, each with an on/off switch. Prefer the Claude app? **Settings → Services → Claude → Connect Claude**.
+- Open **Settings → Claude / Codex**. For ChatGPT, choose **Connect Codex through ChatGPT** and sign in.
+- For Claude, sign in to Claude Code on your Mac, then select Claude in the sidebar.
+- Chat uses your account’s plan and limits. Cloud video, voice and lipsync use your separate Modal or WaveSpeed account.
 
 ---
 
@@ -66,13 +66,13 @@ Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 7 · Free AI on your Mac
+### 7 · Tools that run on your Mac
 
 <img src="../../assets/screens/en/t-settings-ai.jpg" width="100%" alt="Settings → Services with the on-device features">
 
-- Captions from speech, pause and filler removal, voice clean-up, voice and music apart, voice changer.
-- Remove an object, retouch, remove or blur the background, upscale, deflicker.
-- Auto colour, scenes, make vertical, beat markers, tracking. No key, no per-use price.
+- Download the speech recognition model in **Settings → Performance → Models** to make captions offline.
+- Use pause removal to tighten an interview. Separate voice and music to adjust their levels independently.
+- Local tools run on your Mac. Cloud voice generation uses the provider you select.
 
 ---
 
@@ -91,7 +91,7 @@ Fifteen slides, two minutes. One idea per slide.
 <img src="../../assets/screens/en/t-tab-text.jpg" width="100%" alt="The Text tab with title designs">
 
 - Title designs, effects, transitions and colour filters: drag onto the timeline or double-click.
-- 1,515 music tracks and 7,765 sound effects in the Mac app (311 and 2,514 in the browser); each downloads the first time you use it.
+- Browse music and sound effects in the library. A track downloads the first time you use it.
 - Keyframes with easing (<kbd>⌥⇧K</kbd>, <kbd>F9</kbd> for easy ease), speed and speed curves, freeze frame <kbd>⌥F</kbd>, reverse.
 
 ---
@@ -106,13 +106,13 @@ Fifteen slides, two minutes. One idea per slide.
 
 ---
 
-### 11 · Export, exact to the frame
+### 11 · Export the cut you need
 
 <img src="../../assets/screens/en/04-export.jpg" width="100%" alt="The Export window">
 
-- H.264, HEVC, AV1, ProRes, VP9 · MP4, MOV, WebM, GIF · up to 8K · 23.976–60 fps. Free.
-- 72 of 72 export cases exact to the frame.
-- <kbd>⌘E</kbd>.
+- On Mac, choose the resolution, frame rate, format and codec in Export.
+- For a title or overlay with transparency, choose ProRes 4444 in SDR and enable **Transparent background**.
+- Press <kbd>⌘E</kbd> to open Export. In the browser, available formats depend on WebCodecs support.
 
 ---
 
@@ -121,7 +121,7 @@ Fifteen slides, two minutes. One idea per slide.
 <img src="../../assets/screens/en/t-link.jpg" width="100%" alt="The link window: paste a link, mark a piece">
 
 - Paste a YouTube, TikTok or Instagram link in Media, or search YouTube.
-- Mark the piece with <kbd>I</kbd> / <kbd>O</kbd>. Only that piece downloads, ready to drag onto the timeline (Claude places it there itself).
+- Mark the section with <kbd>I</kbd> and <kbd>O</kbd>, then add the downloaded clip to your timeline.
 - For material you have the right to use. Mac app.
 
 ---
@@ -130,26 +130,26 @@ Fifteen slides, two minutes. One idea per slide.
 
 <img src="../../assets/screens/en/t-post.jpg" width="100%" alt="The Post sheet">
 
-- The arrow beside Export → **Post to Shorts, Reels, TikTok…**: YouTube, Instagram or TikTok, through Zernio on your own key or on the platform's own upload page inside the app.
-- Or ask in the chat: one message edits, exports and posts, with a title, description and hashtags Claude writes for each site.
-- Gaziyav never sees your password. Mac app.
+- Open the arrow beside Export and choose **Post to Shorts, Reels, TikTok…**.
+- Sign in on the platform’s upload page, or connect your own Zernio account to post from Gaziyav.
+- Ask your editing assistant to draft a title, description and hashtags. Review the copy before posting.
 
 ---
 
-### 14 · The browser edition
+### 14 · Start in your browser
 
 <img src="../../assets/screens/en/t-web.jpg" width="100%" alt="Gaziyav in a browser tab: the sample project on the timeline, Media, the player and the inspector">
 
-- For Windows, Linux, a Chromebook, a phone or a tablet. No install, no account; works offline after the first open; on a phone, a layout for a finger.
-- Timeline, titles, effects, transitions, generators, the music and sound library, looks, import and export. Captions from speech and pause removal, with the model running in the page. AI image, AI video and lipsync (beta) on your own key.
-- Only in the Mac app: the Claude chat and skills, the other on-device AI tools, a clip by link, posting, voice, motion graphics.
+- Open the demo, drag in a clip and trim it. Your project stays in this browser on this device.
+- Add titles, effects and transitions. Download the speech model once to make captions locally.
+- For the editing chat, cloud video or lipsync, open the Mac app.
 
 ---
 
-### 15 · Paid AI on your own key, and where to start
+### 15 · Choose how to generate
 
 <img src="../../assets/screens/en/05-lipsync.jpg" width="100%" alt="The lipsync panel with the model list open: every model with its price for this clip, LatentSync starred for a face to the camera">
 
-- Optional, never needed to edit: video, pictures, voices and lipsync with open models on [your own rented card](manual/own-card.md), for cents a clip, or on a paid model on your own WaveSpeed or kie.ai key, with the price on the button.
-- Start: [download for macOS](https://github.com/gamidaliev03/gaziyav/releases/latest) or [open it in your browser](https://gamidaliev03.github.io/gaziyav/editor/).
-- Then: [the manual](manual/README.md).
+- In the Mac app, connect Modal for GPU-based generation or WaveSpeed for paid models. Cost varies by model and clip length.
+- Compare estimates before you generate. The result goes into your project.
+- [Read the manual](manual/README.md) for setup, tested examples and costs.

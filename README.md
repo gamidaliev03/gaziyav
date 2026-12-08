@@ -14,7 +14,7 @@ Cut your footage, pick a frame from the timeline and turn it into the next shot.
 2. **Fill a gap.** Use an image, video or a frame under the playhead as a reference. Pick it from the Media Pool, Timeline or a file. Generate a shot, extend a clip, add a voice or sync the lips.
 3. **Finish.** Track a color mask on a moving subject, refine the grade, check the sound, and export without a watermark.
 
-[Watch the editing, lip-sync and assistant walkthroughs](https://gamidaliev03.github.io/gaziyav/tour/en.html)
+See a [timeline edit](assets/loops/edit-en.gif), [lip-sync](assets/loops/lipsync-en.gif) or [an assistant edit](assets/loops/claude-en.gif). [Explore the editor tour](https://gamidaliev03.github.io/gaziyav/tour/en.html).
 
 ## Editing through chat
 
