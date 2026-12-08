@@ -19,3 +19,9 @@ export function saveGenerationBackend(backend: GenerationBackend): void {
 	fs.writeFileSync(`${file}.tmp`, JSON.stringify({ backend }), { mode: 0o600 });
 	fs.renameSync(`${file}.tmp`, file);
 }
+
+/** Keep an explicit selection, including Modal. The first usable WaveSpeed key can select itself on a clean installation. */
+export function selectFirstWaveSpeed(): void {
+	const file = preferenceFile();
+	if (!fs.existsSync(file)) saveGenerationBackend("wavespeed");
+}

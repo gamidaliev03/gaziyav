@@ -29,7 +29,7 @@ To caption a single shot, give the assistant the clip’s name and language. Try
 | Action | Where to do it |
 | --- | --- |
 | Deploy to Modal | Under **Settings → Services**, enter the **Token ID** and **Token Secret** for your Modal workspace and click **Connect**. Gaziyav bundles Python and the Modal SDK. First deployment needs internet access, permission to create apps in the workspace and access to Modal GPUs. |
-| Use WaveSpeed | Save your own API key under **Settings → Services → WaveSpeed**. In **AI generation**, choose WaveSpeed. Switch back to Modal in the same setting. |
+| Use WaveSpeed | Save your own API key under **Settings → Services → WaveSpeed**. On a fresh installation with WaveSpeed as the first connected service, saving the verified key selects it. Change providers under **AI generation**. |
 | Review costs | The Modal section shows Gaziyav job spend, a daily limit and the workspace usage data the account can read. See the Modal dashboard for credits and invoices. WaveSpeed settings display available credit. The WaveSpeed dashboard lists payments and bills. |
 
 On a second Mac, enter the workspace tokens in **Settings → Services → Modal**. Gaziyav pairs that editor with the existing deployment and keeps the other Mac connected. If setup stops midway, reopen Settings and choose **Finish setup**. When switching workspaces, the previous connection stays active until the new one passes its connection check.
@@ -51,6 +51,9 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 | Compare lip-sync on the same 4.48-second clip and soundtrack | The first Modal TBDub Student run recorded $0.052 and confirmed delivery in 225 s. The WaveSpeed Sync Lipsync 2 API charged $0.25 and saved a fully decoded 720 × 1280 MP4 in 55 s after submission. The two services used different models. [WaveSpeed pricing](https://wavespeed.ai/docs/docs-api/sync/lipsync-2#pricing) |
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
+
+In a spending dialog, choose **Allow up to … in total** to approve a series of priced tasks on the quoted account. The current task uses part of that amount. Each later approval reserves its quoted maximum. The remaining permission survives a restart. Review or revoke it under **Settings → Services**. The provider balance and Modal’s daily limit are separate. A one-time approval is still available.
+
 
 If Gaziyav closes while a video is being generated, reopen the same project. In 1.0.99, pressing **Generate** with the same settings checks the accepted job. The recovered video appears on its original card, even if the cost estimate is temporarily unavailable. Generating a new variation can incur a new charge.
 

@@ -1,5 +1,15 @@
 // Russian text of the polish3 department (night 11 → 12.11, the Apple-minimal pass), keyed by the English source text.
 export const RU_POLISH3: Record<string, string> = {
+	"Review the price before creating this voice sample": "Посмотрите цену перед созданием образца голоса",
+	"Allow future steps on {service} up to": "Разрешить следующие задачи в {service} на сумму",
+	"Includes this step. Each approval uses its quoted maximum. Revoke in Settings → Services.": "Текущая задача входит в сумму. На каждую задачу резервируется её максимальная цена. Отозвать разрешение можно в Настройки → Сервисы.",
+	"Allow up to {cost} in total": "Разрешить до {cost} суммарно",
+	"Permission remaining: {left}": "Остаток разрешения: {left}",
+	"Saved spending permissions": "Разрешения на расходы",
+	"{left} of {total} left": "Осталось {left} из {total}",
+	"Revoke permission": "Отозвать разрешение",
+	"Could not revoke permission. Try again.": "Не удалось отозвать разрешение. Попробуйте ещё раз.",
+	"Could not save spending permission. Review the amount and try again.": "Не удалось сохранить разрешение. Проверьте сумму и повторите.",
 	"Drop files": "Перетащите файлы",
 	"Search the web": "Поиск в сети",
 	"Project menu · Assemble": "Меню проекта · Собрать",

@@ -20,6 +20,7 @@ import { useLang, useT } from "@/i18n";
 import {
 	SPEND_LIMIT_HELP,
 	SpendLimitInput,
+	SpendPermissions,
 } from "@/studio/components/spend-limit";
 import { cn } from "@/utils/ui";
 import {
@@ -440,6 +441,7 @@ export function DefaultsList({ scope }: { scope: "app" | "project" }) {
 					<SettingRow label="Confirm spending above" help={SPEND_LIMIT_HELP}>
 						<SpendLimitInput />
 					</SettingRow>
+					<SpendPermissions />
 				</div>
 			)}
 		</Group>

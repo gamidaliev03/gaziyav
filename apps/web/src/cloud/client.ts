@@ -385,7 +385,7 @@ export const usePoint = create<State>()(
 					options?.signal?.throwIfAborted();
 					await options?.checkModalApproval?.(result.approval);
 					options?.signal?.throwIfAborted();
-					const consent = (await approveSpend(describeInput(input), maxUsd, input.prompt, options?.quiet ? false : "modal", { forecast }))?.usd;
+					const consent = (await approveSpend(describeInput(input), maxUsd, input.prompt, options?.quiet ? false : "modal", { forecast, scope: { backend, account } }))?.usd;
 					if (consent == null || projectId !== editor.project.getActiveOrNull()?.metadata.id || sceneId !== editor.scenes.getActiveSceneOrNull()?.id) {
 						throw new DOMException("Generation was not started.", "AbortError");
 					}

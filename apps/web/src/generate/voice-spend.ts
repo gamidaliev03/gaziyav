@@ -20,6 +20,7 @@ export async function confirmVoiceSpend(body: Record<string, unknown>, options: 
 		String(body.text ?? ""),
 		api,
 		{
+			scope: { backend: api, account: price.account },
 			forecast: price.forecast ?? undefined,
 			description: t(options.sample ? "Create and save a preview with {model}." : "Create a voice-over with {model}.", { model: model.title }),
 		},

@@ -1,11 +1,6 @@
 "use client";
 
-// The voice model right where a voice is made (AI → Voice, Text → Text-to-speech, the Lipsync window): inside a project
-// the pick is that project's (Project settings → Services shows it), outside one it is Settings' default. The speech models of WaveSpeed's three voice platforms (Qwen3 TTS, MiniMax, ElevenLabs), cheapest
-// first; a row says what adding your own voice costs on its platform, where the platform can clone. Picking a model
-// brings that platform's voices into every voice list (generate/service-voices.ts). Only the models of the service chosen
-// for Voice (Settings → Services, or the project's pick: WaveSpeed or the own card) are listed; the quiet word beside the
-// list is that service, and the switch to the other (WISHES 122).
+// The selected generation service determines the available speech models.
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,7 +11,7 @@ import { keysOf, unitPrice, useChoice, useFal } from "../client";
 import { apiOf, byPrice, comparable, type FalModel, modelsFor, priceLine, usd } from "../models";
 import { KEY_NAMES, keyOfApi } from "@/settings/jobs";
 import { chooseHere } from "@/settings/project-defaults";
-import { ServiceSwitch } from "@/settings/service-switch";
+
 
 export function VoiceModelSelect({ className }: { className?: string }) {
 	const t = useT();
@@ -35,6 +30,8 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 	useEffect(() => {
 		if (!useFal.getState().status) void useFal.getState().refresh();
 	}, []);
+	const service = apiOf(current) === "wavespeed" ? "WaveSpeed" : "Modal";
+	const title = current.title.includes(service) ? current.title : `${current.title} · ${service}`;
 	const choose = (id: string) => void chooseHere("tts", id).catch((e) => toast.error((e as Error).message));
 	const listed = modelsFor("tts", keysOf(status));
 	const models = byPrice(listed.filter((m) => platformOf(m.id)), (m) => comparable(m, unitPrice(m)));
@@ -43,7 +40,7 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 		<Select value={current.id} onValueChange={choose}>
 			<SelectTrigger className={cn("h-8 text-xs", className)} data-voice-model-trigger data-voice-platform={platformOf(current.id)?.id} aria-label={t("Voice model")}>
 				<SelectValue>
-					<span className="truncate">{current.title}</span>
+					<span className="truncate">{title}</span>
 				</SelectValue>
 			</SelectTrigger>
 			<SelectContent>
@@ -70,7 +67,6 @@ export function VoiceModelSelect({ className }: { className?: string }) {
 				})}
 			</SelectContent>
 		</Select>
-			{current.api !== "wavespeed" && <ServiceSwitch job="tts" />}
 		</div>
 	);
 }

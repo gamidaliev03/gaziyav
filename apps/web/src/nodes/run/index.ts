@@ -1,6 +1,7 @@
 // The node canvas's working half: one runner per operation, the engine bound to the store, and what the window calls —
 // press (plan + one price + run), price, cancel, pick up jobs after a reload, «Add to timeline», picking a source.
 // Import this only in the editor page (it reaches the editor, the generators and the app's server).
+import { usePoint } from "@/cloud/client";
 import { approveSpend } from "@/cloud/spend";
 import { t } from "@/i18n";
 import { useStudioStore } from "@/studio/client/studio-store";
@@ -50,7 +51,13 @@ export const nodeHooks: EngineHooks = {
 /** The one engine of the page: the spend rule of the panels (a sum above «Ask above» in Settings asks once). */
 export const nodeEngine: Engine = createEngine(RUNNERS, nodeHooks, {
 	limitUsd: () => useStudioStore.getState().confirmAbove,
-	confirm: async (price: ChainPrice) => !!(await approveSpend(t("{n} steps on the canvas", { n: price.steps }), price.usd)),
+	confirm: async (price: ChainPrice) => {
+		const status = usePoint.getState().status;
+		const paid = Object.values(price.perNode).filter(quote => quote.usd > 0);
+		const scope = status?.account && status.backend && paid.length && paid.every(quote => quote.account === status.account)
+			? { backend: status.backend, account: status.account } : undefined;
+		return !!(await approveSpend(t("{n} steps on the canvas", { n: price.steps }), price.usd, undefined, false, { scope }));
+	},
 });
 
 useNodesStore.subscribe((current, previous) => {

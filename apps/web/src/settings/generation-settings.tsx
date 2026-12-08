@@ -96,8 +96,9 @@ export function GenerationSettings({ view, setView, providers }: {
 			if (remove ? !current.waveSpeedKeyHint : current.waveSpeedKeyHint?.endsWith(candidate.slice(-4))) break;
 			await new Promise((resolve) => window.setTimeout(resolve, 150));
 		}
+		if (!remove) await servicesCall("/generation", { action: "first-wavespeed-key" });
 		await load();
-		await refreshViews();
+		void refreshViews().catch(() => {});
 	});
 
 	return (

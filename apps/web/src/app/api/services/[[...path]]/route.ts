@@ -33,7 +33,7 @@ import {
 } from "@/studio/server/providers/services";
 import { checkFree, checkService } from "@/studio/server/providers/check";
 import { emptyView } from "@/ai/empty";
-import { generationBackend, saveGenerationBackend } from "@/ai/backend-settings";
+import { generationBackend, saveGenerationBackend, selectFirstWaveSpeed } from "@/ai/backend-settings";
 import { MODAL_BACKEND_VERSION, type GenerationBackendView } from "@/ai/generation-backend";
 import { falModel, modelsFor } from "@/fal/models";
 import { keysNow } from "@/fal/server";
@@ -305,6 +305,10 @@ export async function POST(req: Request, ctx: Ctx) {
 			return json({ ok: true });
 		}
 		if (head === "generation") {
+			if (body.action === "first-wavespeed-key") {
+				if (serviceKeyView("wavespeed").key && !hasModalConnection() && !pendingModalPairing().pendingPairing) selectFirstWaveSpeed();
+				return json(generationView());
+			}
 			if (body.backend !== "modal" && body.backend !== "wavespeed") throw new StudioError("Choose Modal or WaveSpeed.");
 			saveGenerationBackend(body.backend);
 			return json(generationView());

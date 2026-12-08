@@ -49,8 +49,9 @@ export function SpendDialog() {
 	const checking = !!manual && !generation && funds?.id !== ask.id;
 	const remaining = funds?.id === ask.id ? funds.remaining : null;
 	const short = !generation && (manual ? remaining != null && ask.cost != null && remaining + 1e-9 < ask.cost : shortOf(balances, ask.cost));
-	const modal = manual === "modal" || generation;
+	const modal = (ask.scope?.backend ?? manual) === "modal" || (!ask.scope && !manual && generation);
 	const n = Number(budget);
+	const service = ask.scope?.backend === "modal" ? "Modal" : "WaveSpeed";
 	return (
 		<Dialog open onOpenChange={(open) => !open && answerSpend("no")}>
 			<DialogContent className="max-w-md gap-3 p-5" data-point-spend={ask.cost ?? "unpriced"}>
@@ -75,7 +76,18 @@ export function SpendDialog() {
 					<Button disabled={short || checking} onClick={() => answerSpend("once")} data-point-spend-once>
 						{ask.cost != null ? t(modal ? "Allow up to {cost}" : "Allow {cost}", { cost: bolt(ask.cost) }) : t("Allow this step")}
 					</Button>
-					{!manual && ask.cost != null && (
+					{ask.canRemember && ask.scope && ask.cost != null && (
+						<div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5">
+							<label className="flex items-center justify-between gap-2 text-sm">
+								{t("Allow future steps on {service} up to", { service })}
+								<span className="flex items-center gap-1">$<Input type="number" min={ask.cost} step="any" value={budget} onChange={(e) => setBudget(e.target.value)} className="h-8 w-24" data-allowance-input /></span>
+							</label>
+							<p className="text-muted-foreground text-xs">{t("Includes this step. Each approval uses its quoted maximum. Revoke in Settings → Services.")}</p>
+							{ask.allowance && <p className="text-xs">{t("Permission remaining: {left}", { left: bolt(ask.allowance.left) })}</p>}
+							<Button variant="secondary" disabled={short || checking || !Number.isFinite(n) || n < ask.cost || n <= 0} onClick={() => void answerSpend({ allowance: n })} data-allowance-confirm>{t("Allow up to {cost} in total", { cost: Number.isFinite(n) && n > 0 ? bolt(n) : "…" })}</Button>
+						</div>
+					)}
+					{!ask.canRemember && !manual && ask.cost != null && (
 						<div className="flex items-center gap-2 text-xs">
 							<Button variant="secondary" className="flex-1" disabled={short || !(n >= ask.cost)} onClick={() => answerSpend({ budget: n })} data-point-spend-budget>
 								{t("Allow up to ${n} this session", { n: Number.isFinite(n) && n > 0 ? n : "…" })}

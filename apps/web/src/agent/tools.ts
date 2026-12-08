@@ -1116,7 +1116,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 		if (!exact || !account) return fail("Could not confirm the WaveSpeed price and account. Nothing was spent.");
 		if (budgeted) await gate(what, cost, api, otherThan(model), args.again === true, scope.projectId);
 		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
-		const approval = await approveSpend(`${providerLabel} · ${what}`, cost, prompt);
+		const approval = await approveSpend(`${providerLabel} · ${what}`, cost, prompt, false, { scope: { backend: "wavespeed", account } });
 		if (approval?.usd == null) return fail("Generation was not started. Nothing was spent.");
 		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
 		job = await usePoint.getState().start(input, { ...scope, quiet: true, signal, again: args.again === true, allowed: Math.min(cost, approval.usd), approvalAccount: account });
@@ -1444,7 +1444,7 @@ async function studioEstimate(what: string, cost: number, api: AiApi) {
 async function approveStudioStep(what: string, quote: { usd: number; account?: string; forecast?: number | null }, api: AiApi, text?: string) {
 	if (!quote.account) fail(`Could not verify the ${API_LABEL[api]} account for this price. Nothing was spent.`);
 	if (underBudget()) await gate(what, quote.usd, api);
-	const approval = await approveSpend(`${API_LABEL[api]} · ${what}`, quote.usd, text, false, quote.forecast != null ? { forecast: quote.forecast } : undefined);
+	const approval = await approveSpend(`${API_LABEL[api]} · ${what}`, quote.usd, text, false, { forecast: quote.forecast ?? undefined, scope: (api === "modal" || api === "wavespeed") && quote.account ? { backend: api, account: quote.account } : undefined });
 	if (approval?.usd == null) return fail("Generation was not started. Nothing was spent.");
 	return { maxUsd: approval.usd, expectedAccount: quote.account };
 }

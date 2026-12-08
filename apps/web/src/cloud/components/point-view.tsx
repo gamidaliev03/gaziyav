@@ -543,7 +543,7 @@ function ResultCard({ job }: { job: PointJob }) {
 		return startCardVariant({ id: job.id, projectId, backend }, async () => {
 			const { cost, account } = await quotePoint(input, true);
 			if (!account) throw new Error("Reconnect the generation service and check its price.");
-			const consent = await approveSpend(title, cost, job.prompt, backend);
+			const consent = await approveSpend(title, cost, job.prompt, backend, { scope: { backend, account } });
 			return consent?.usd == null ? undefined : { allowed: consent.usd, variantAccount: account };
 		}, purchase => usePoint.getState().start(input, {
 			...purchase, again: true, projectId, sceneId: job.sceneId, replaces: job.replaces,

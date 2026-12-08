@@ -11,11 +11,10 @@ import { DEMO } from "@/demo/flag";
 import { studioApi } from "@/studio/client/api";
 import { useStudioStore } from "@/studio/client/studio-store";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { setToolPlayer } from "../space";
+import { clearToolPlayer, setToolPlayer } from "../space";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
-import { chooseHere } from "@/settings/project-defaults";
 import { create } from "zustand";
 import { t, useLang, useT } from "@/i18n";
 import { trendSampleUrl, trendVoicesFor } from "@/trending/voices";
@@ -40,7 +39,7 @@ export interface VoiceCard {
 	groups: VoiceGroup[];
 	/** No recording here and no public preview: the first ▶ makes the sample on this speech model (generate/voice-samples.ts). */
 	make?: { model: string };
-	/** A voice of another voice model than the picked one: picking it makes this the voice model. */
+	/** The speech model that owns this card and its preview. */
 	model?: string;
 }
 
@@ -58,10 +57,11 @@ const groupsOf = (id: string, speaker: string, extra: VoiceGroup[] = []): VoiceG
 export function platformCards(modelId: string): VoiceCard[] {
 	const platform = platformOf(modelId);
 	if (!platform) return [];
+	if (platform.id !== "own" && platform.id !== "wavespeed-qwen") return [];
 	return platform.voices.map((v) => {
 		const speaker = v.id.replace(/^own:/, "");
 		const sample = DEMO ? `./voice-samples/ready/${speaker}.m4a` : `/api/voice-sample/${speaker}`;
-		return { id: v.id, name: v.name, hint: v.tone, sample, groups: groupsOf(speaker, speaker) };
+		return { id: v.id, model: modelId, name: v.name, hint: v.tone, sample, groups: groupsOf(speaker, speaker) };
 	});
 }
 
@@ -87,7 +87,17 @@ const usePlaying = create<{ id: string | null }>(() => ({ id: null }));
 registerAudioPreview(stopSample);
 let player: HTMLAudioElement | null = null;
 
+let playRequest = 0;
+let replaySample: (() => void) | null = null;
+
 export function stopSample() {
+	playRequest++;
+	if (replaySample) clearToolPlayer(replaySample);
+	replaySample = null;
+	stopAudio();
+}
+
+function stopAudio() {
 	const audio = player;
 	player = null;
 	if (audio) {
@@ -111,7 +121,7 @@ function useListenLabel(card: VoiceCard | undefined): { label: string; making: b
 	if (!card?.make || kept) return { label: t("Listen to this voice"), making: false };
 	if (making) return { label: t("Making the sample"), making: true };
 	const price = samplePrice(card.make.model, lang);
-	return { label: price == null ? t("Listen: the first press makes a sample on Modal, then it's kept") : t("Listen: the first press makes a sample for {price}, then it's kept", { price: usd(price) }), making: false };
+	return { label: price == null ? t("Review the price before creating this voice sample") : t("Listen: the first press makes a sample for {price}, then it's kept", { price: usd(price) }), making: false };
 }
 
 function playSample(card: VoiceCard | undefined, made?: string) {
@@ -119,15 +129,20 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 	const sk = card ? sampleKey(card.id, card.make?.model ?? "") : "";
 	if (!made && card?.make && !useKeptSamples.getState().ids.has(sk)) {
 		if (useKeptSamples.getState().making.has(sk)) return;
+		stopSample();
+		const request = playRequest;
 		const lang = useLang.getState().lang;
 		void makeSample(card.id, card.make.model, lang)
 			// the URL it gives plays (the kept file, or the made one itself when keeping it failed): never a silent ▶
-			.then((url) => playSample(card, url))
-			.catch((e: Error) => { if (e.name !== "AbortError") toast.error(t("The voice sample couldn't be played. Press Play to try again."), { description: e.message }); });
+			.then((url) => {
+				if (request === playRequest) playSample(card, url);
+				else if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+			})
+			.catch((e: Error) => { if (request === playRequest && e.name !== "AbortError") toast.error(t("The voice sample couldn't be played. Press Play to try again."), { description: e.message }); });
 		return;
 	}
 	// Space now plays / stops this voice while the press stays in the tool (generate/space.ts)
-	if (card?.make || card?.sample) setToolPlayer(() => playSample(card));
+
 	const was = usePlaying.getState().id;
 	// One sound at a time: the timeline stops for a voice sample, and the sample stops when the timeline starts.
 	try {
@@ -135,6 +150,10 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 		if (playback.getIsPlaying()) playback.pause();
 	} catch {}
 	stopSample();
+	if (card?.make || card?.sample) {
+		replaySample = () => playSample(card);
+		setToolPlayer(replaySample);
+	}
 	const src = made ?? (card ? sampleUrlFor(card) : null) ?? undefined;
 	if (!card || (!made && was === card.id) || !src) return;
 	const audio = new Audio(src);
@@ -142,7 +161,7 @@ function playSample(card: VoiceCard | undefined, made?: string) {
 	// The tests listen to it (currentTime grows while it plays).
 	(window as unknown as { __voiceSample?: HTMLAudioElement }).__voiceSample = audio;
 	const end = () => {
-		if (player === audio) stopSample();
+		if (player === audio) stopAudio();
 	};
 	const failed = () => {
 		if (player !== audio) return;
@@ -271,8 +290,9 @@ export function VoicePicker({
 }) {
 	const t = useT();
 	const playing = usePlaying((s) => s.id);
-	useEffect(() => () => stopSample(), []);
 	const picked = cards.find((c) => c.id === value);
+	const cardModel = cards.find((c) => c.model)?.model;
+	useEffect(() => () => stopSample(), [cardModel, value]);
 	const canPlay = !!picked && (!!picked.sample || !!picked.make);
 	const listen = useListenLabel(picked);
 	// the search field on top of the list: by name, its line, its platform
@@ -319,14 +339,7 @@ export function VoicePicker({
 					onValueChange={(v) => {
 						if (v === ADD) return onAdd?.();
 						setQuery("");
-						// a voice of another voice model: that model becomes the voice model first, then the voice is picked
-						const card = cards.find((c) => c.id === v);
-						if (card?.model) {
-							void chooseHere("tts", card.model)
-								.then(() => onPick(v))
-								.catch((e) => toast.error((e as Error).message));
-							return;
-						}
+						if (!cards.some((card) => card.id === v)) return;
 						onPick(v);
 					}}
 					onOpenChange={(o) => !o && setQuery("")}

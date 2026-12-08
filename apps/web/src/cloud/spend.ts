@@ -1,13 +1,16 @@
-// Every dollar the agent spends on a paid model (WaveSpeed, kie.ai) is the user's OK first: the price before the step, then «Allow $N» (this
-// step), «Up to $N this session» (later steps within it go ahead, each one shown) or «Don't spend». One question at a
-// time; a session's budget is never kept between launches.
+// Manual steps and agent calls share one queue. Account-specific allowances survive a restart.
 import { toast } from "sonner";
 import { create } from "zustand";
 import { t } from "@/i18n";
 import { usd } from "@/fal/models";
 import type { GenerationBackend } from "@/ai/generation-backend";
 
+import { pricedAccount, reserveAllowance, type SpendAccount, type SpendAllowance } from "./allowance";
+
 export interface SpendAsk {
+	scope?: SpendAccount;
+	allowance?: SpendAllowance;
+	canRemember?: boolean;
 	id: number;
 	/** What the step makes («Video · Seedance 2 Mini · 5 s»). */
 	what: string;
@@ -43,15 +46,30 @@ let nextId = 1;
 export const bolt = (n: number) => usd(n);
 
 /** The user's OK for one paid step (null = not allowed: nothing may be spent). */
-export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false, options?: Pick<SpendAsk, "forecast" | "description">): Promise<Approval | null> {
+export function approveSpend(what: string, cost: number | null, prompt?: string, confirm: boolean | GenerationBackend = false, options?: Pick<SpendAsk, "forecast" | "description" | "scope">): Promise<Approval | null> {
 	const run = queue.then(() => askNow(what, cost, prompt, confirm, options));
 	queue = run.catch(() => {});
 	return run;
 }
 
-function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend, options?: Pick<SpendAsk, "forecast" | "description">): Promise<Approval | null> {
+async function askNow(what: string, cost: number | null, prompt: string | undefined, confirm: boolean | GenerationBackend, options?: Pick<SpendAsk, "forecast" | "description" | "scope">): Promise<Approval | null> {
+	let allowance: SpendAllowance | undefined;
+	let canRemember = false;
+	if (pricedAccount(options?.scope, cost) && typeof indexedDB !== "undefined") {
+		try {
+			const result = await reserveAllowance(options.scope, cost!);
+			allowance = result.grant;
+			if (result.approved && allowance) {
+				toast(t("{cost} for {what}", { cost: bolt(cost!), what }), { description: t("Permission remaining: {left}", { left: bolt(allowance.left) }) });
+				return { usd: cost };
+			}
+			canRemember = true;
+		} catch {
+			// An unavailable store falls back to explicit approval for this request.
+		}
+	}
 	const s = useSpend.getState();
-	if (!confirm && cost != null && s.budget != null && s.spent + cost <= s.budget) {
+	if (!allowance && !confirm && cost != null && Number.isFinite(cost) && cost >= 0 && s.budget != null && s.spent + cost <= s.budget) {
 		useSpend.setState({ spent: s.spent + cost });
 		toast(t("{cost} for {what}", { cost: bolt(cost), what }), { description: t("From this session's budget — {left} of {budget} left", { left: bolt(s.budget - s.spent - cost), budget: bolt(s.budget) }) });
 		return Promise.resolve({ usd: cost });
@@ -59,16 +77,31 @@ function askNow(what: string, cost: number | null, prompt: string | undefined, c
 	return new Promise((resolve) => {
 		settle = resolve;
 		const manual = typeof confirm === "string" ? confirm : undefined;
-		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual, ...options } });
+		useSpend.setState({ ask: { id: nextId++, what, cost, prompt, manual, allowance, canRemember, ...options } });
 	});
 }
 
 /** The user's answer to the open question. */
-export function answerSpend(answer: "once" | "no" | { budget: number }) {
+export async function answerSpend(answer: "once" | "no" | { budget: number } | { allowance: number }) {
 	const ask = useSpend.getState().ask;
 	const done = settle;
-	settle = null;
 	if (!ask || !done) return;
+	settle = null;
+	if (typeof answer === "object" && "allowance" in answer) {
+		try {
+			if (!ask.canRemember || !ask.scope || ask.cost == null) throw new Error();
+			const result = await reserveAllowance(ask.scope, ask.cost, { total: answer.allowance, previous: ask.allowance?.id ?? null });
+			if (!result.approved) throw new Error();
+			useSpend.setState({ ask: null });
+			done({ usd: ask.cost });
+			return;
+		} catch {
+			toast.error(t("Could not save spending permission. Review the amount and try again."));
+			useSpend.setState({ ask: null });
+			done(null);
+			return;
+		}
+	}
 	if (answer === "no") {
 		useSpend.setState({ ask: null });
 		done(null);
@@ -76,7 +109,7 @@ export function answerSpend(answer: "once" | "no" | { budget: number }) {
 	}
 	if (answer === "once" || ask.cost == null || ask.manual) useSpend.setState({ ask: null });
 	// A new budget counts from this step on.
-	else useSpend.setState({ ask: null, budget: Math.max(ask.cost, answer.budget), spent: ask.cost });
+	else useSpend.setState({ ask: null, budget: Math.max(ask.cost, Number.isFinite(answer.budget) ? answer.budget : ask.cost), spent: ask.cost });
 	done({ usd: ask.cost });
 }
 

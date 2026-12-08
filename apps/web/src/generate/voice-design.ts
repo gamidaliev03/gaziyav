@@ -45,21 +45,21 @@ function cardsOf(rows: PresetRow[], platform: string, ui: "en" | "ru"): VoiceCar
 	});
 }
 
+const EMPTY_CARDS: VoiceCard[] = [];
+
 export function useDesignedVoiceCards(modelId: string, language: "en" | "ru", ui: "en" | "ru"): VoiceCard[] {
-	const [cards, setCards] = useState<VoiceCard[]>([]);
+	const platform = platformOf(modelId);
+	const supported = platform?.id === "own" || platform?.id === "wavespeed-qwen";
+	const scope = !DEMO && supported ? `${platform.id}/${language}/${ui}` : null;
+	const [loaded, setLoaded] = useState<{ scope: string; cards: VoiceCard[] } | null>(null);
 	useEffect(() => {
-		const platform = platformOf(modelId);
-		if (DEMO || !platform) {
-			setCards([]);
-			return;
-		}
-		const controller = new AbortController();
+		if (!scope || !platform) return;
+		let current = true;
 		const wanted = language === "ru" ? "russian" : "english";
-		setCards([]);
 		void bundledRows(wanted).then((rows) => {
-			if (!controller.signal.aborted) setCards(cardsOf(rows, platform.id, ui));
+			if (current) setLoaded({ scope, cards: cardsOf(rows, platform.id, ui) });
 		});
-		return () => controller.abort();
-	}, [modelId, language, ui]);
-	return cards;
+		return () => { current = false; };
+	}, [scope, platform, language, ui]);
+	return loaded && loaded.scope === scope ? loaded.cards : EMPTY_CARDS;
 }

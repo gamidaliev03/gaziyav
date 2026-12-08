@@ -22,6 +22,11 @@ export function setToolPlayer(play: (() => void) | null): void {
 	player = play;
 }
 
+/** A dismissed voice picker releases Space only if it still owns playback. */
+export function clearToolPlayer(play: () => void): void {
+	if (player === play) player = null;
+}
+
 /** Space for the tool: true when it was taken (the timeline must not play). */
 export function toolSpace(): boolean {
 	if (!inTool || !player) return false;
