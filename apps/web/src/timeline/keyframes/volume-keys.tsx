@@ -107,6 +107,7 @@ export function VolumeKeyLine({
 			element: fresh,
 			keys: keys.map((key) => ({ propertyPath: key.propertyPath, keyframeId: key.keyframeId })),
 			grabbed: { propertyPath: grabbed.propertyPath, keyframeId: grabbed.keyframeId },
+			pointerId: event.pointerId,
 			startX: event.clientX,
 			startY: event.clientY,
 			pps,

@@ -78,3 +78,52 @@ test("a subscription rejection is reported without retrying the text job", async
 	assert.deepEqual(await reply, { type: "ai-text", id: "billing", ok: false, error: billingMessage("claude", false) });
 	assert.equal(calls, 1);
 });
+
+test("cancelling a writing task stops its assistant and suppresses fallback", async () => {
+	const server = new EventEmitter();
+	const replies = [];
+	server.postMessage = (message) => replies.push(message);
+	let started;
+	const running = new Promise((resolve) => { started = resolve; });
+	let cancelled = false;
+	let attempts = 0;
+	attachServer(server, {
+		selectedAgent: () => "codex",
+		status: () => true,
+		text: ({ signal }) => new Promise((resolve) => {
+			attempts++;
+			signal.addEventListener("abort", () => {
+				cancelled = true;
+				resolve({ ok: false, code: "failed" });
+			}, { once: true });
+			started();
+		}),
+	});
+	server.emit("message", { type: "ai-text-request", id: "writing", prompt: "Write a title" });
+	await running;
+	server.emit("message", { type: "ai-text-cancel", id: "writing" });
+	await nextTick();
+	assert.equal(cancelled, true);
+	assert.equal(attempts, 1);
+	assert.equal(replies.some((reply) => reply.id === "writing"), false);
+});
+
+test("a task waiting for account status is never sent after the server is replaced", async () => {
+	const old = new EventEmitter();
+	const replacement = new EventEmitter();
+	old.postMessage = () => {};
+	replacement.postMessage = () => {};
+	let letStatusThrough;
+	const waiting = new Promise((resolve) => { letStatusThrough = resolve; });
+	let attempts = 0;
+	attachServer(old, {
+		selectedAgent: () => "codex",
+		status: () => waiting,
+		text: async () => { attempts++; return "ok"; },
+	});
+	old.emit("message", { type: "ai-text-request", id: "abandoned", prompt: "Write a title" });
+	attachServer(replacement, { status: () => true });
+	letStatusThrough(true);
+	await nextTick();
+	assert.equal(attempts, 0);
+});

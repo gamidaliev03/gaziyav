@@ -32,6 +32,7 @@ function why(code, text) {
 let server = null;
 let options = { text: null, status: null };
 let statusRevision = 0;
+const active = new Map();
 
 const post = (m) => {
 	try {
@@ -88,29 +89,50 @@ async function ask(request, agent) {
 
 async function answer(m) {
 	const id = String(m.id ?? "");
-	if (!id) return;
-	const agent = options.selectedAgent?.();
-	if (typeof options.text !== "function" || !(await connected(agent))) return post({ type: "ai-text", id, ok: false, error: OFF });
+	if (!id || active.has(id)) return;
+	const controller = new AbortController();
+	const { signal } = controller;
+	active.set(id, controller);
+	const reply = (data) => {
+		if (!signal.aborted) post({ type: "ai-text", id, ...data });
+	};
 	try {
-		const request = textRequest(m);
-		let r = await ask(request, agent);
-		// a call that just didn't come back is made once more before anything is said
-		if (!r.ok && r.code === "failed") r = await ask(request, agent);
-		if (r.ok) return post({ type: "ai-text", id, ok: true, text: r.text });
-		post({ type: "ai-text", id, ok: false, error: why(r.code, r.error) });
+		const agent = options.selectedAgent?.();
+		const ready = typeof options.text === "function" && await connected(agent);
+		if (signal.aborted) return;
+		if (!ready) return reply({ ok: false, error: OFF });
+		const request = { ...textRequest(m), signal };
+		let result = await ask(request, agent);
+		if (!signal.aborted && !result.ok && result.code === "failed") result = await ask(request, agent);
+		if (result.ok) return reply({ ok: true, text: result.text });
+		reply({ ok: false, error: why(result.code, result.error) });
 	} catch (error) {
-		// main.js's wrapper throws the call's own line (and its code, when it passes one)
-		post({ type: "ai-text", id, ok: false, error: why(error?.code, error?.message) });
+		reply({ ok: false, error: why(error?.code, error?.message) });
+	} finally {
+		if (active.get(id) === controller) active.delete(id);
 	}
+}
+
+function cancelActive() {
+	for (const controller of active.values()) controller.abort();
+	active.clear();
 }
 
 /** The server was started (again): it is answered from now on. */
 function attachServer(next, opts = {}) {
+	cancelActive();
 	options = { ...options, ...opts };
 	server = next;
 	next.on("message", (m) => {
+		if (server !== next) return;
 		if (m?.type === "ai-text-request") void answer(m);
+		if (m?.type === "ai-text-cancel") active.get(m.id)?.abort();
 		if (m?.type === "ai-status-request") statusChanged();
+	});
+	next.once("exit", () => {
+		if (server !== next) return;
+		cancelActive();
+		server = null;
 	});
 	statusChanged();
 }

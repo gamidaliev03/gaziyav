@@ -121,6 +121,7 @@ export async function readRecoveryJournalAnywhere({
 		try {
 			const res = await fetch(`${SERVER_JOURNAL}/${encodeURIComponent(projectId)}`, {
 				cache: "no-store",
+				signal: AbortSignal.timeout(2500),
 			});
 			if (res.ok) {
 				remote = parseEntry(await res.text(), projectId);

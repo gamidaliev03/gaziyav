@@ -24,7 +24,7 @@ export async function POST(req: Request) {
 		const speech = typeof body.speech === "string" ? body.speech.trim() : "";
 		if (speech.split(/\s+/).filter(Boolean).length < 3) {
 			// User-facing problems answer 200 + error, so they don't show up as failed requests.
-			return json({ error: "Not enough speech to write titles. Add captions or a clip with a voice first." });
+			return json({ error: "Add captions with at least three words to write titles." });
 		}
 		// Test harness only (STUDIO_TEST=1): a canned DeepSeek answer, so UI tests spend no money.
 		const mock = process.env.STUDIO_TEST === "1" ? process.env.STUDIO_TITLES_MOCK : undefined;

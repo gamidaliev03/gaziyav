@@ -9,7 +9,7 @@ import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
 import { hasModalConnection, modalAccountMark, modalConnection, modalPairingMark } from "@/modal/connection";
 import { modelPreparationStage } from "@/modal/preparation-stage";
-import { fetchModalResult, modalSpendReceiptsAvailable, probeModalConnection, quoteModal, quoteModalReservation, readModalJobSpend, uploadToModal } from "@/modal/provider";
+import { fetchModalResult, ModalTerminalError, modalSpendReceiptsAvailable, probeModalConnection, quoteModal, quoteModalReservation, readModalJobSpend, uploadToModal } from "@/modal/provider";
 import { scheduleModalSpendRecovery } from "@/modal/reconcile-spend";
 import { modalJobSpend, modalSpendJobId } from "@/modal/spend";
 import { genDefault } from "@/studio/server/providers/defaults";
@@ -309,6 +309,7 @@ export interface JobView {
 	chargePending?: boolean;
 	error: string | null;
 	canResume?: boolean;
+	terminal?: boolean;
 	files: { path: string; name: string; kind: Kind }[];
 	note?: string | null;
 	/** The provider's current queue, model-loading or generation stage. */
@@ -585,7 +586,7 @@ export interface GenerateOptions {
 	again?: boolean;
 	retry?: boolean;
 	resumeOnly?: boolean;
-	/** An explicit Canvas Make may start again after Modal confirmed a stop. */
+	/** An explicit Canvas Make may start again after the provider confirmed that the last job ended. */
 	retryStopped?: boolean;
 	scope?: string;
 	take?: string;
@@ -700,9 +701,9 @@ async function generateRequest(asked: GenerateInput, allowed: number | undefined
 	let attempt = identityHash([identity, take ?? null]);
 	let id = `gen-v2-${attempt.slice(0, 32)}`;
 	let prior = readMeta(id, true);
-	if (backend === "modal" && o.retryStopped && !o.retry && !o.resumeOnly && !take) {
+	if (o.retryStopped && !o.retry && !o.resumeOnly && !take) {
 		// Keep the replacement's identity stable if the editor loses its receipt or two presses overlap.
-		while (prior?.state === "failed" && prior.error === "Cancelled" && !prior.canResume) {
+		while (prior?.state === "failed" && (prior.terminal || (backend === "modal" && prior.error === "Cancelled" && !prior.canResume))) {
 			const next = identityHash(["after-stop", attempt]);
 			take = `${next.slice(0, 8)}-${next.slice(8, 12)}-${next.slice(12, 16)}-${next.slice(16, 20)}-${next.slice(20, 32)}`;
 			attempt = identityHash([identity, take]);
@@ -723,6 +724,7 @@ async function generateRequest(asked: GenerateInput, allowed: number | undefined
 	if (view && (view.state === "running" || (live && view.state === "queued") || reusable)) {
 		return { jobId: id, backend, cost: view.cost, take, same: { state: reusable ? "succeeded" : "running", at: prior?.at ?? Date.now() } };
 	}
+	if (view?.terminal && o.retry && !o.resumeOnly) throw new StudioError("This generation has ended. Choose New variant to start another generation.");
 	if (view?.state === "failed" && prior?.state === "failed" && !o.retry) return { jobId: id, backend, cost: view.cost, take };
 	const waveAttempt = waveCanResume ?? (backend === "wavespeed" && wavespeedHasAttempt(launch.endpoint, attempt));
 	if (o.retry && !prior && !waveAttempt) throw new StudioError("This generation could not be matched to the current account and project. Retry did not submit a new request.");
@@ -875,8 +877,9 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			if (backend === "modal" && record.job) view.chargedUsd = modalJobSpend(record.job);
 			const status = (error as { status?: number }).status;
 			const rejected = !record.job && ((typeof status === "number" && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(status)) || (error instanceof StudioError && error.key === "modal.approval_exceeded"));
-			const terminal = error instanceof WaveSpeedTerminalError;
-			view.canResume = backend === "wavespeed" ? !rejected && !terminal : !!record.job && error instanceof StudioError && error.transient;
+			const terminal = error instanceof WaveSpeedTerminalError || error instanceof ModalTerminalError || error instanceof CancelledError;
+			view.terminal = terminal;
+			view.canResume = !terminal && (backend === "wavespeed" ? !rejected : !!record.job);
 			try { writeMeta(id, { ...record, state: "failed", error: view.error, rejected, canResume: view.canResume, terminal }); } catch { /* The original pending record still stops a second dispatch. */ }
 			// A picture the filter refused on this model: not sent to it again for 3 hours (C13).
 			const field = (error as { refused?: unknown }).refused;
@@ -910,8 +913,9 @@ export function job(jobId: string): JobView {
 					writeMeta(jobId, { ...meta, spent: true });
 				} catch { /* A later read can reconcile the receipt for this same provider ID. */ }
 			}
-			const canResume = !done && (meta.api === "wavespeed" ? !meta.rejected && !meta.terminal : !!meta.job && (meta.state !== "failed" || meta.canResume === true));
-			return { id: jobId, backend: meta.api === "wavespeed" ? "wavespeed" : "modal", kind: meta.kind, model: meta.model, state: done ? "succeeded" : "failed", progress: done ? 100 : 0, cost: meta.cost, files: done ? files : [], error: done ? null : meta.error ?? (meta.state === "succeeded" ? "The saved generation is missing. Retry fetches the same job." : "This generation was interrupted. Press Retry to check the same job."), note: meta.note, canResume };
+			const terminal = !done && (meta.terminal === true || meta.error === "Cancelled");
+			const canResume = !done && !terminal && (meta.api === "wavespeed" ? !meta.rejected : !!meta.job && (meta.state !== "failed" || meta.canResume === true));
+			return { id: jobId, backend: meta.api === "wavespeed" ? "wavespeed" : "modal", kind: meta.kind, model: meta.model, state: done ? "succeeded" : "failed", progress: done ? 100 : 0, cost: meta.cost, files: done ? files : [], error: done ? null : meta.error ?? (meta.state === "succeeded" ? "The saved generation is missing. Retry fetches the same job." : "This generation was interrupted. Press Retry to check the same job."), note: meta.note, canResume, terminal };
 		}
 	}
 	// After a relaunch: the files on disk are the result, the note beside them says the model and the price (and the

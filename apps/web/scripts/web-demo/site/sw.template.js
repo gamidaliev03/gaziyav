@@ -1,47 +1,58 @@
 // Gaziyav in the browser: keeps the site's own files so the editor opens with no internet after the first visit.
 // Only this site's files, cache first; a new version of the site (another list) replaces them all. Requests to any
 // other host are never touched (the pages make none).
-const VERSION = "gz-__VERSION__";
+const CACHE_PREFIX = `gz:${self.registration.scope}:`;
+const VERSION = `${CACHE_PREFIX}__VERSION__`;
 const FILES = __FILES__;
-const scopeUrl = (f) => new URL(f, self.registration.scope).href;
+const scopeUrl = (file) => new URL(file, self.registration.scope).href;
+const knownFiles = new Set(FILES.map(scopeUrl));
 
 // Fills the copy: every listed file not in it yet, a few at a time, three rounds for the ones a busy link dropped.
 async function fill() {
 	const cache = await caches.open(VERSION);
 	for (let round = 0; round < 3; round++) {
 		const have = new Set((await cache.keys()).map((r) => r.url));
-		const missing = FILES.map(scopeUrl).filter((u) => !have.has(u));
+		const missing = [...knownFiles].filter((url) => !have.has(url));
 		if (!missing.length) return;
-		for (let i = 0; i < missing.length; i += 6) await Promise.all(missing.slice(i, i + 6).map((u) => cache.add(u).catch(() => {})));
+		for (let i = 0; i < missing.length; i += 6) await Promise.all(missing.slice(i, i + 6).map((url) => cache.add(new Request(url, { cache: "reload" })).catch(() => {})));
 	}
 	const complete = new Set((await cache.keys()).map((r) => r.url));
-	if (!FILES.every((file) => complete.has(scopeUrl(file)))) throw new Error("Offline copy incomplete");
+	if (![...knownFiles].every((url) => complete.has(url))) throw new Error("Offline copy incomplete");
 }
 
 self.addEventListener("install", (event) => {
 	event.waitUntil(fill().then(() => self.skipWaiting()));
 });
 
+async function removeOldCaches() {
+	for (const key of await caches.keys()) {
+		if (key === VERSION) continue;
+		if (key.startsWith(CACHE_PREFIX)) {
+			await caches.delete(key);
+		} else if (/^gz-[a-f0-9]{12}$/.test(key)) {
+			// Older releases used a shared prefix. Remove an old copy only if its files belong to this scope.
+			const oldCache = await caches.open(key);
+			const requests = await oldCache.keys();
+			if (requests.length && requests.every(({ url }) => url.startsWith(self.registration.scope))) await caches.delete(key);
+		}
+	}
+}
+
 self.addEventListener("activate", (event) => {
-	event.waitUntil(
-		caches
-			.keys()
-			.then((keys) => Promise.all(keys.filter((k) => k.startsWith("gz-") && k !== VERSION).map((k) => caches.delete(k))))
-			.then(() => self.clients.claim())
-			// anything the install could not get (offline for a moment) is fetched again in the background
-			.then(() => fill()),
-	);
+	event.waitUntil(removeOldCaches().catch(() => {}).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (event) => {
 	const request = event.request;
 	if (request.method !== "GET" || !request.url.startsWith(self.registration.scope)) return;
+	const url = new URL(request.url);
+	url.search = "";
+	const key = knownFiles.has(url.href) ? url.href : `${url.href}/`;
+	if (request.mode !== "navigate" && !knownFiles.has(key)) return;
 	event.respondWith(
-		caches.open(VERSION).then(async (cache) => {
-			const url = new URL(request.url);
-			url.search = "";
-			const key = request.mode === "navigate" && url.pathname.endsWith("/") ? url.href : url.href;
-			const hit = (await cache.match(key)) ?? (request.mode === "navigate" ? await cache.match(key.endsWith("/") ? key : `${key}/`) : undefined);
+		(async () => {
+			const cache = await caches.open(VERSION).catch(() => undefined);
+			const hit = cache && knownFiles.has(key) ? await cache.match(key).catch(() => undefined) : undefined;
 			if (hit && request.headers.has("range")) {
 				const bytes = await hit.blob();
 				const size = bytes.size;
@@ -58,15 +69,17 @@ self.addEventListener("fetch", (event) => {
 			if (hit) return hit;
 			try {
 				const response = await fetch(request);
-				if (response.status === 200 && response.type === "basic") cache.put(key, response.clone()).catch(() => {});
+				if (cache && knownFiles.has(key) && response.status === 200 && response.type === "basic") {
+					event.waitUntil(cache.put(key, response.clone()).catch(() => {}));
+				}
 				return response;
 			} catch (error) {
-				if (request.mode === "navigate") {
-					const home = await cache.match(new URL("editor/", self.registration.scope).href);
+				if (cache && request.mode === "navigate") {
+					const home = await cache.match(scopeUrl("editor/")).catch(() => undefined);
 					if (home) return home;
 				}
 				throw error;
 			}
-		}),
+		})(),
 	);
 });

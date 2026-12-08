@@ -28,6 +28,7 @@ import type { SavedSoundsData, SavedSound, SoundEffect } from "@/sounds/types";
 import {
 	migrations,
 	runStorageMigrations,
+	upgradeProjectSnapshot,
 } from "@/services/storage/migrations";
 import type { Bookmark, SceneTracks, TScene } from "@/timeline";
 import { roundMediaTime } from "@/wasm";
@@ -102,15 +103,15 @@ class StorageService {
 	}
 
 	private async ensureMigrations(): Promise<void> {
-		if (this.migrationsPromise) {
-			await this.migrationsPromise;
-			return;
-		}
-
-		this.migrationsPromise = runStorageMigrations({ migrations }).then(
+		const migration = (this.migrationsPromise ??= runStorageMigrations({ migrations }).then(
 			() => undefined,
-		);
-		await this.migrationsPromise;
+		));
+		try {
+			await migration;
+		} catch (error) {
+			if (this.migrationsPromise === migration) this.migrationsPromise = null;
+			throw error;
+		}
 	}
 
 	private getProjectMediaAdapters({ projectId }: { projectId: string }) {
@@ -300,15 +301,22 @@ class StorageService {
 		if (!copied) return [];
 		const have = new Set(await this.projectsAdapter.list());
 		const restored: string[] = [];
+		const deadline = AbortSignal.timeout(10_000);
 		for (const id of copied) {
+			if (deadline.aborted) break;
 			if (have.has(id)) continue;
-			const copy = await readDiskCopy(id, AbortSignal.timeout(10_000));
+			const copy = await readDiskCopy(id, deadline);
 			if (!isProjectDiskCopy(copy, id)) continue;
 			try {
-				this.deserializeProject({ serializedProject: copy.project });
+				const upgraded = await upgradeProjectSnapshot(copy.project);
+				if (!isProjectSnapshot(upgraded, id)) continue;
+				this.deserializeProject({ serializedProject: upgraded });
 				await this.restoreDiskMedia(copy);
-				const { replaced } = await this.projectsAdapter.replaceIf(id, (current) => current === null ? copy.project : null);
-				if (replaced) restored.push(copy.project.metadata.name);
+				const { replaced } = await this.projectsAdapter.replaceIf(id, (current) => current === null ? upgraded : null);
+				if (replaced) {
+					restored.push(upgraded.metadata.name);
+					if (upgraded !== copy.project) this.copyToDisk(id);
+				}
 			} catch (error) {
 				console.error("[storage] a project's disk copy couldn't be restored", id, error);
 			}
@@ -427,7 +435,8 @@ class StorageService {
 		const localProject = open(local);
 		// Give a project with an available local copy a short, bounded wait for disk reconciliation.
 		const disk = await readDiskCopy(id, AbortSignal.timeout(localProject ? 2_500 : 10_000));
-		const copy = isProjectDiskCopy(disk, id) ? disk : null;
+		const diskProject = isProjectDiskCopy(disk, id) ? await upgradeProjectSnapshot(disk.project).catch(() => null) : null;
+		const copy = isProjectSnapshot(diskProject, id) && disk ? { ...disk, project: diskProject } : null;
 		if (local && localProject) {
 			try {
 				const newer = copy && reconcileDiskProject(local, copy.project);
@@ -441,7 +450,7 @@ class StorageService {
 				if (!result.value) return null; // A concurrent deletion must not restore the project.
 				const project = open(result.value);
 				if (project) {
-					if (result.replaced && result.value !== copy.project) this.copyToDisk(id);
+					if (result.replaced && (result.value !== copy.project || diskProject !== disk?.project)) this.copyToDisk(id);
 					return { project, ...(result.replaced && { fromBackup: copy.savedAt }) };
 				}
 			} catch (error) {
@@ -457,14 +466,15 @@ class StorageService {
 		if (copy) candidates.push({ project: copy.project, time: copy.savedAt, copy });
 		candidates.sort((a, b) => projectEditTime(b.project) - projectEditTime(a.project));
 		for (const candidate of candidates) {
-			const restored = open(candidate.project);
-			if (!restored) continue;
 			try {
+				const upgraded = candidate.copy ? candidate.project : await upgradeProjectSnapshot(candidate.project);
+				const restored = open(upgraded);
+				if (!restored || !upgraded) continue;
 				if (candidate.copy) await this.restoreDiskMedia(candidate.copy);
-				const result = await this.projectsAdapter.replaceIf(id, (current) => open(current) ? null : candidate.project);
+				const result = await this.projectsAdapter.replaceIf(id, (current) => open(current) ? null : upgraded);
 				const project = result.replaced ? restored : open(result.value);
 				if (!project) continue;
-				if (result.replaced && !candidate.copy) this.copyToDisk(id);
+				if (result.replaced && (!candidate.copy || diskProject !== disk?.project)) this.copyToDisk(id);
 				return { project, ...(result.replaced && { fromBackup: candidate.time }) };
 			} catch {
 				// Try the next whole backup.

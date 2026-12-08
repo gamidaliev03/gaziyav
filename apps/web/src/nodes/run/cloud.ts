@@ -6,7 +6,7 @@
 //           also read: generate_audio, negative_prompt, seed, mode (video: overrides the mode the wires give)
 // The video mode follows the wires, as the panel's tabs: nothing → text; first frame → image; first + last → frames;
 // references → reference; first frame + video → motion; video → edit; first frame + sound → avatar.
-import { activePointBackend, type Kind, type PointInput, type PointJob, type PointModel, pointModels, pointUpload, quotePoint, resultToMedia, usePoint } from "@/cloud/client";
+import { activePointBackend, type Kind, type PointInput, type PointJob, type PointModel, pointModels, pointUpload, quotePoint, readPointJob, resultToMedia, usePoint } from "@/cloud/client";
 import { approveSpend } from "@/cloud/spend";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import type { VideoMode } from "@/fal/video";
@@ -72,7 +72,7 @@ async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl
 		aborted(ctl.signal);
 		const asset = await assetInProject(ctl.projectId, o.mediaId);
 		aborted(ctl.signal);
-		return pointUpload(asset.file, as, as === "image" ? undefined : o.trim);
+		return pointUpload(asset.file, as, as === "image" ? undefined : o.trim, ctl.signal);
 	};
 	const out: PointInput = { ...input };
 	const wanted = new Set(generationFilePorts(input.kind, input.mode));
@@ -112,16 +112,20 @@ async function cloudResult(job: PointJob, projectId: string, type: "picture" | "
 /** Follows a generation through the panel's store (its poll), with the node's Stop. */
 async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">): Promise<PointJob> {
 	const store = usePoint.getState;
-	const stop = () => void store().cancel(id).catch(() => {});
+	const { promise: stopped, reject } = Promise.withResolvers<never>();
+	const stop = () => {
+		void store().cancel(id).catch(() => {});
+		reject(new DOMException("Cancelled", "AbortError"));
+	};
 	const offCancel = onCancel(ctl.signal, stop);
 	// The poll swallows a network error and writes it on the job; its state stays «running», so a node that only
 	// watches the state would wait for ever. A few errors in a row end the wait with the error the poll gave.
-	let errors = 0;
-	try {
+	const follow = async () => {
+		let errors = 0;
 		for (;;) {
-			await new Promise((r) => setTimeout(r, 1500));
 			aborted(ctl.signal);
 			await store().poll(id);
+			aborted(ctl.signal);
 			const job = store().jobs.find((j) => j.id === id);
 			if (!job) throw new Error("The previous job could not be verified. Retry follows the same job.");
 			if (job.state === "succeeded") return job;
@@ -131,7 +135,11 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 				if (errors >= 3) throw new Error(job.error);
 			} else errors = 0;
 			ctl.onStage(job.stage || (job.state === "queued" ? "Queued" : "Generating"), Math.max(0, Math.min(1, ((job.state === "queued" ? (job.startPct ?? job.progress) : job.progress) ?? 0) / 100)));
+			await new Promise((resolve) => setTimeout(resolve, 1500));
 		}
+	};
+	try {
+		return await Promise.race([follow(), stopped]);
 	} finally {
 		offCancel();
 	}
@@ -184,6 +192,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 				const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
 				const backend = activePointBackend();
 				let allowed = budgetOf(ctl);
+				let account = budgetAccount;
 				if (backend === "modal") {
 					if (!budgetAccount || quotedUsd === undefined) throw new Error("The generation price is unavailable.");
 					allowed = Math.min(allowed ?? Number.POSITIVE_INFINITY, quotedUsd);
@@ -194,22 +203,24 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 				if (blocking) throw new Error(blocking);
 				const input = await withFiles({ ...generationInput(node, kind, model.id, prompt, mode, portrait, model), backend }, inputs, ctl);
 				if (backend === "wavespeed") {
-					const exact = await quotePoint(input, true);
+					const exact = await quotePoint(input, true, ctl.signal);
 					verifyRun(ctl);
+					if (!exact.account || !exact.exact) throw new Error("The generation price is unavailable.");
 					if (budgetAccount && exact.account !== budgetAccount) throw new Error(changedAccount);
+					account = exact.account;
 					if (allowed !== undefined && exact.cost > allowed + 1e-9) {
 						throw new Error(changedPrice);
 					}
 					if (allowed === undefined) {
-						const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
+						const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true, { scope: { backend, account } });
 						if (!consent) throw new DOMException("Cancelled", "AbortError");
 						allowed = consent.usd ?? exact.cost;
 					}
 				}
 				verifyRun(ctl);
-				return { input, sceneId, allowed };
+				return { input, sceneId, allowed, account };
 			};
-			const submit = (input: PointInput, sceneId?: string, allowed?: number, take?: string, resuming = false) => {
+			const submit = (input: PointInput, sceneId?: string, allowed?: number, take?: string, resuming = false, account?: string) => {
 				verifyRun(ctl);
 				ctl.onStage(resuming ? "Picking up" : "Starting", 0);
 				const modalApproval = !resuming && input.backend === "modal";
@@ -222,19 +233,19 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 					...(resuming ? { retry: true, resumeOnly: true } : { again: !!take, retryStopped: !take }),
 					...(modalApproval && {
 						confirmModal: true,
-						approvalAccount: budgetAccount,
+						approvalAccount: account,
 						checkModalApproval: async () => {
 							// An approval reply means that this submission did not start a purchase.
 							if (take) forgetFinishedCanvasVariant(source, take);
 							throw new Error(changedPrice);
 						},
 					}),
-					...(!resuming && input.backend === "wavespeed" && budgetAccount && take && { variantAccount: budgetAccount }),
+					...(!resuming && input.backend === "wavespeed" && { approvalAccount: account }),
 				});
 			};
 			const job = ctl.again
-				? await withCanvasVariant(source, prepare, (request, resuming, allowed) => submit(request.input, request.sceneId, allowed, request.take, resuming))
-				: await prepare().then(({ input, sceneId, allowed }) => submit(input, sceneId, allowed));
+				? await withCanvasVariant(source, prepare, (request, resuming, allowed, account) => submit(request.input, request.sceneId, allowed, request.take, resuming, account))
+				: await prepare().then(({ input, sceneId, allowed, account }) => submit(input, sceneId, allowed, undefined, false, account));
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);
 			ctl.onStage("Importing the result into Media…", 0.97);
@@ -245,10 +256,8 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			// the panel's store keeps its generations between launches; the server restores a finished one from disk
 			let known = usePoint.getState().jobs.find((j) => j.id === job.id);
 			if (!known) {
-				const res = await fetch(`/api/cloud/job/${job.id}`, { headers: { "X-Studio": "1" } });
-				if (!res.ok) throw new Error("The previous job could not be verified. Retry follows the same job.");
-				const v = (await res.json().catch(() => null)) as Omit<PointJob, "prompt" | "at"> | null;
-				if (!v || v.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
+				const v = await readPointJob(job.id, AbortSignal.any([ctl.signal, AbortSignal.timeout(12_000)]));
+				if (v.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
 				known = { ...v, prompt: "", at: job.startedAt, projectId: ctl.projectId };
 				usePoint.setState((s) => ({ jobs: [known as PointJob, ...s.jobs.filter((item) => item.id !== job.id)] }));
 			}
@@ -258,7 +267,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			}
 			if (known.state === "failed" && known.canResume) {
 				if (!known.input) throw new Error("The previous job is saved, but its inputs are missing. Check the provider's history.");
-				known = await usePoint.getState().retry(known.id, true);
+				known = await usePoint.getState().retry(known.id, true, ctl.signal);
 				if (known.id !== job.id) throw new Error("The previous job could not be verified. Retry follows the same job.");
 			}
 			if (known.state === "failed") {

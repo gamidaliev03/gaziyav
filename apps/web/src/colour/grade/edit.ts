@@ -8,7 +8,7 @@ import { buildEffectEntry, effectPastePatches } from "@/clipboard/handlers/effec
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
 import type { ColorEdit } from "@/effects/components/color-controls";
-import { commitFrom, previewParams, type Target, targetParams, tracksNow, withParams } from "@/effects/components/adjustment-view";
+import { commitFrom, holdColorPreview, previewParams, type Target, targetParams, tracksNow, withColorBypassed, withParams } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE, resetGrade } from "@/effects/definitions/studio/grade";
 import type { Effect } from "@/effects/types";
@@ -285,18 +285,10 @@ export function refreshed(target: Target): Target {
 
 /** Holds the picture without the target's whole grade (its Color effect and every node) — preview only. */
 export function holdOriginal(target: Target): () => void {
-	const editor = EditorCore.getInstance();
 	const saved = tracksNow();
 	if (!saved) return () => {};
-	const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 	const t = refreshed(target);
-	let off = withEffects(saved, t, (effects) => effects.map((e) => (isNode(e) || e.type === COLOR_EFFECT_TYPE ? { ...e, enabled: false } : e)));
-	if (t.kind === "layer") off = withParams(off, t, { ...neutral, lutData: t.element.params.lutData ?? "", lutName: t.element.params.lutName ?? "" });
-	editor.timeline.updateTracks(off);
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		editor.timeline.updateTracks(saved);
-	};
+	const bypassed = withColorBypassed(saved, t);
+	const off = withEffects(bypassed, t, (effects) => effects.map((effect) => isNode(effect) ? { ...effect, enabled: false } : effect));
+	return holdColorPreview(saved, off);
 }

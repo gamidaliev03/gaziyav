@@ -81,6 +81,35 @@ function installStorage() {
 	return { get, put, mediaAdapter };
 }
 
+function olderProject(name: string): SerializedProject {
+	const snapshot = project(2, name, "used");
+	snapshot.version = 30;
+	Object.assign(snapshot.scenes[0].tracks.main.elements[0], { masks: [{ type: "custom" }] });
+	return snapshot;
+}
+
+test("a pre-upgrade disk mirror is upgraded before restoring its newer edit", async () => {
+	installStorage();
+	local = project(1, "Earlier");
+	copy = diskCopy(olderProject("Disk edit"));
+	const result = await storageService.loadProjectOrBackup({ id });
+	expect(result?.project.version).toBe(31);
+	expect(local?.scenes[0].tracks.main.elements[0]).toMatchObject({ masks: [{ type: "freeform" }] });
+	expect(copy.project.scenes[0].tracks.main.elements[0]).toMatchObject({ masks: [{ type: "custom" }] });
+});
+
+test("an older browser backup gets migrated before publishing the fallback row", async () => {
+	const { put } = installStorage();
+	spyOn(projectBackups, "list").mockResolvedValue([
+		{ projectId: id, project: olderProject("Browser backup"), createdAt: 1, reason: "open" },
+	]);
+	const result = await storageService.loadProjectOrBackup({ id });
+	expect(result?.project.version).toBe(31);
+	expect(result?.fromBackup).toBe(1);
+	expect(result?.project.scenes[0].tracks.main.elements[0]).toMatchObject({ masks: [{ type: "freeform" }] });
+	expect(put).toHaveBeenCalledTimes(1);
+});
+
 test("a newer disk timeline is restored without replacing a present imported media row", async () => {
 	installStorage();
 	local = project(1, "Earlier");

@@ -13,7 +13,7 @@ type SliderProps = Omit<React.HTMLAttributes<HTMLSpanElement>, "defaultValue" | 
 	value?: number[];
 	defaultValue?: number[];
 	onValueChange?: (value: number[]) => void;
-	/** After a drag or a key step that changed the value. */
+	/** After a drag or a key step that changed the value, including a drag back to its start. */
 	onValueCommit?: (value: number[]) => void;
 	min?: number;
 	max?: number;
@@ -73,7 +73,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		const [uncontrolled, setUncontrolled] = React.useState(defaultValue?.[0] ?? min);
 		const value = valueProp?.[0] ?? uncontrolled;
 		const thumb = React.useRef<HTMLSpanElement>(null);
-		const atSlideStart = React.useRef<number | null>(null);
+		const drag = React.useRef<{ pointerId: number; startValue: number; thumbPressX: number | null; changed: boolean } | null>(null);
 		// A press on the handle grabs it where it was pressed (the value doesn't jump to the pointer); a press on the track
 		// moves the handle there.
 		const grab = React.useRef(0);
@@ -111,6 +111,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			const stuck = target !== undefined;
 			atDefault.current = stuck;
 			if (!set(target ?? next, false, stuck)) return;
+			if (drag.current) drag.current.changed = true;
 			const at = sliderDetents(min, max, origin).filter((value) => value !== resetValue);
 			const otherDetents = detents?.filter((value) => value !== resetValue) ?? [];
 			if (stuck || crossesDetent(prev, latest.current, at.concat(otherDetents))) haptic("limit");
@@ -118,6 +119,28 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		const fromPointer = (event: React.PointerEvent<HTMLSpanElement>) => {
 			const rect = event.currentTarget.getBoundingClientRect();
 			return { value: min + ((event.clientX - rect.left) / Math.max(1, rect.width)) * (max - min), width: rect.width };
+		};
+		const updateDrag = (event: React.PointerEvent<HTMLSpanElement>) => {
+			const active = drag.current;
+			if (!active || active.pointerId !== event.pointerId) return;
+			if (trackPress.current !== null) {
+				if (Math.abs(event.clientX - trackPress.current) < DRAG_THRESHOLD_PX) return;
+				cancelTrackClick();
+				trackPress.current = null;
+			}
+			if (event.clientX === active.thumbPressX) {
+				set(active.startValue, false, true);
+				return;
+			}
+			const pointer = fromPointer(event);
+			slide(pointer.value - grab.current, pointer.width);
+		};
+		const finishDrag = (pointerId: number) => {
+			const active = drag.current;
+			if (!active || active.pointerId !== pointerId) return;
+			drag.current = null;
+			trackPress.current = null;
+			if (active.changed) onValueCommit?.([latest.current]);
 		};
 
 		const toPercent = (v: number) => (max > min ? ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * 100 : 0);
@@ -143,13 +166,13 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 				}}
 				onPointerDown={(event) => {
 					onPointerDown?.(event);
-					if (disabled || event.button !== 0 || event.defaultPrevented) return;
+					if (disabled || drag.current || event.button !== 0 || event.defaultPrevented) return;
 					event.currentTarget.setPointerCapture(event.pointerId);
 					// keep the focus where it is until the thumb takes it (no focus ring on a mouse press)
 					event.preventDefault();
-					atSlideStart.current = latest.current;
 					thumb.current?.focus({ preventScroll: true });
 					const onHandle = Boolean(thumb.current?.contains(event.target as Node));
+					drag.current = { pointerId: event.pointerId, startValue: latest.current, thumbPressX: onHandle ? event.clientX : null, changed: false };
 					const pointer = fromPointer(event);
 					const canReset = resetValue !== undefined || Boolean(onDoubleClick);
 					trackPress.current = canReset && !onHandle ? event.clientX : null;
@@ -159,20 +182,14 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 				}}
 				onPointerMove={(event) => {
 					onPointerMove?.(event);
-					if (atSlideStart.current === null || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-					if (trackPress.current !== null) {
-						if (Math.abs(event.clientX - trackPress.current) < DRAG_THRESHOLD_PX) return;
-						cancelTrackClick();
-						trackPress.current = null;
-					}
-					const pointer = fromPointer(event);
-					slide(pointer.value - grab.current, pointer.width);
+					updateDrag(event);
 				}}
 				onPointerUp={(event) => {
 					onPointerUp?.(event);
-					if (atSlideStart.current === null) return;
+					if (drag.current?.pointerId !== event.pointerId) return;
+					updateDrag(event);
 					const clickedTrack = trackPress.current !== null;
-					trackPress.current = null;
+					finishDrag(event.pointerId);
 					if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
 					if (clickedTrack) {
 						cancelTrackClick();
@@ -187,17 +204,8 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 							if (latest.current !== before) onValueCommit?.([latest.current]);
 						}, DOUBLE_CLICK_WAIT_MS);
 					}
-					const started = atSlideStart.current;
-					atSlideStart.current = null;
-					if (latest.current !== started) onValueCommit?.([latest.current]);
 				}}
-				onLostPointerCapture={() => {
-					trackPress.current = null;
-					if (atSlideStart.current === null) return;
-					const started = atSlideStart.current;
-					atSlideStart.current = null;
-					if (latest.current !== started) onValueCommit?.([latest.current]);
-				}}
+				onLostPointerCapture={(event) => finishDrag(event.pointerId)}
 			>
 				<span
 					data-orientation="horizontal"

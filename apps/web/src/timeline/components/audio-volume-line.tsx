@@ -154,7 +154,7 @@ export function AudioVolumeLine({
 
 	// The line follows the pointer from where it was grabbed (a grab no longer jumps it to the pointer), and ⇧ moves it a
 	// fifth as fast: on a short audio row 8 px were +9 dB (targeted test 05.11).
-	const grabRef = useRef<{ y: number; pct: number } | null>(null);
+	const grabRef = useRef<{ y: number; pct: number; volume: number } | null>(null);
 	const fineRef = useRef(false);
 	const updateFromPointer = useCallback(
 		({ clientX, clientY, fine = false }: { clientX: number; clientY: number; fine?: boolean }) => {
@@ -170,6 +170,10 @@ export function AudioVolumeLine({
 			const grab = grabRef.current;
 			if (!grab || rect.height <= 0) {
 				previewVolume(getVolumeFromPointer({ clientY, rect }));
+				return;
+			}
+			if (clientY === grab.y) {
+				previewVolume(grab.volume);
 				return;
 			}
 			// Half the row's height per full travel: a 14 px drag was +15 dB on a 50 px row (check-edit), ⇧ a fifth of that.
@@ -211,10 +215,11 @@ export function AudioVolumeLine({
 			hasChangedRef.current = false;
 			setIsDragging(true);
 			event.currentTarget.setPointerCapture(event.pointerId);
-			grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: currentVolume }) };
+			fineRef.current = event.shiftKey;
+			grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: currentVolume }), volume: currentVolume };
 			setTooltipClientPos({ x: event.clientX + TOOLTIP_OFFSET_PX, y: event.clientY - TOOLTIP_OFFSET_PX });
 		},
-		[currentVolume, editor.selection, element, trackId, updateFromPointer],
+		[currentVolume, editor.selection, element, trackId],
 	);
 
 	const handlePointerMove = useCallback(
@@ -227,8 +232,8 @@ export function AudioVolumeLine({
 			if (event.shiftKey !== fineRef.current) {
 				// ⇧ pressed or let go mid-drag: go on from here at the new speed.
 				fineRef.current = event.shiftKey;
-				const rect = surfaceRef.current?.getBoundingClientRect();
-				if (rect) grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: lastPreviewVolumeRef.current }) };
+				const volume = lastPreviewVolumeRef.current;
+				grabRef.current = { y: event.clientY, pct: getLinePosFromDb({ db: volume }), volume };
 			}
 			updateFromPointer({
 				clientX: event.clientX,
@@ -247,9 +252,10 @@ export function AudioVolumeLine({
 
 			event.preventDefault();
 			event.stopPropagation();
+			handlePointerMove(event);
 			finishDrag({ shouldCommit: true });
 		},
-		[finishDrag],
+		[finishDrag, handlePointerMove],
 	);
 
 	const handlePointerCancel = useCallback(

@@ -397,7 +397,7 @@ function AgentCard({ project, kind, say, live, shown, progress }: { project: str
 			{rows.length === 0 ? (
 				<div className="mt-3 flex flex-col items-start gap-2.5" data-agent-empty>
 					<p className="text-muted-foreground text-[12.5px] leading-snug">{say("Edits from the right sidebar will appear here.")}</p>
-					<Button variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => openSettings("general")}>
+					<Button variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => openSettings("claude")}>
 						{say("Assistant settings…")}
 					</Button>
 				</div>

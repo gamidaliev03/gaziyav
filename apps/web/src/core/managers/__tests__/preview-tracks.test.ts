@@ -5,11 +5,13 @@ import type { SceneTracks, TimelineElement } from "@/timeline/types";
 
 let core: typeof import("@/core");
 let scenes: typeof import("@/timeline/scenes");
+let colorPreview: typeof import("@/effects/components/adjustment-view");
 
 beforeAll(async () => {
 	await installOpenCutWasm();
 	core = await import("@/core");
 	scenes = await import("@/timeline/scenes");
+	colorPreview = await import("@/effects/components/adjustment-view");
 	const storage = await import("@/services/storage/service");
 	(storage.storageService as unknown as Record<string, unknown>).saveProject = async () => {};
 });
@@ -17,9 +19,7 @@ beforeAll(async () => {
 const el = (id: string, start: number) =>
 	({ id, type: "text", name: id, startTime: start, duration: 120000, trimStart: 0, trimEnd: 0, params: { content: id } }) as unknown as TimelineElement;
 
-// Review of st45: the preview cache was rebuilt only by previewElements / updateTracks, so tracks changed by another
-// path showed stale under an active preview.
-test("a preview in progress is shown over what is committed now, whatever path changed it", () => {
+function setupEditor() {
 	const { EditorCore } = core;
 	EditorCore.reset();
 	const editor = EditorCore.getInstance();
@@ -34,6 +34,13 @@ test("a preview in progress is shown over what is committed now, whatever path c
 	} as unknown as TProject;
 	editor.project.setActiveProject({ project });
 	editor.scenes.setScenes({ scenes: project.scenes, activeSceneId: main.id });
+	return editor;
+}
+
+// Review of st45: the preview cache was rebuilt only by previewElements / updateTracks, so tracks changed by another
+// path showed stale under an active preview.
+test("a preview in progress is shown over what is committed now, whatever path changed it", () => {
+	const editor = setupEditor();
 	const tracks = editor.scenes.getActiveScene().tracks;
 	const withA: SceneTracks = { ...tracks, main: { ...tracks.main, elements: [el("a", 0)] } as SceneTracks["main"] };
 	editor.scenes.updateSceneTracks({ tracks: withA });
@@ -43,4 +50,20 @@ test("a preview in progress is shown over what is committed now, whatever path c
 	editor.scenes.updateSceneTracks({ tracks: { ...withA, main: { ...withA.main, elements: [el("a", 0), el("b", 240000)] } as SceneTracks["main"] } });
 	const shown = editor.timeline.getPreviewTracks()?.main.elements.map((e) => `${e.id}:${e.name}`);
 	expect(shown).toEqual(["a:previewed", "b:b"]);
+});
+
+test("holding and releasing the color comparison preserves edits committed during the comparison", () => {
+	const editor = setupEditor();
+	const tracks = editor.scenes.getActiveScene().tracks;
+	const before = { ...tracks, main: { ...tracks.main, elements: [el("graded", 0)] } as SceneTracks["main"] };
+	editor.timeline.updateTracks(before);
+	const comparison = { ...before, main: { ...before.main, elements: [el("ungraded", 0)] } as SceneTracks["main"] };
+	const release = colorPreview.holdColorPreview(editor.scenes.getActiveScene().tracks, comparison);
+	expect(editor.timeline.getPreviewTracks()).toBe(comparison);
+	expect(editor.scenes.getActiveScene().tracks).toEqual(before);
+	const during = { ...before, main: { ...before.main, elements: [el("graded", 0), el("new edit", 120000)] } as SceneTracks["main"] };
+	editor.timeline.updateTracks(during);
+	release();
+	expect(editor.timeline.getPreviewTracks()).toEqual(during);
+	expect(editor.scenes.getActiveScene().tracks).toEqual(during);
 });

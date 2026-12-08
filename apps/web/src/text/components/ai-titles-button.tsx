@@ -43,7 +43,7 @@ export function AiTitlesButton() {
 		if (request.current || !scene || !project) return;
 		const speech = captionCues(scene.tracks).map((cue) => cue.text).join(" ");
 		if (speech.split(/\s+/).filter(Boolean).length < 3) {
-			setError("Not enough speech to write titles. Add captions or a clip with a voice first.");
+			setError("Add captions with at least three words to write titles.");
 			return;
 		}
 		const controller = new AbortController();
@@ -92,7 +92,7 @@ export function AiTitlesButton() {
 			{!hasSpeech && <span className="text-muted-foreground text-xs">{t("Add captions to write an opening and a closing title.")}</span>}
 			{error && <p role="alert" className="text-destructive text-xs">{t(error)}</p>}
 			{/isn't connected|sign in to the ai account/i.test(error) && (
-				<Button size="sm" variant="ghost" onClick={() => openSettings("general")}>{t("Open Settings")}</Button>
+				<Button size="sm" variant="ghost" onClick={() => openSettings("claude")}>{t("Open Settings")}</Button>
 			)}
 		</div>
 	);

@@ -33,18 +33,18 @@ export function pendingCanvasVariant(source: VariantSource, storage: Store = loc
 /** The receipt outlives the reply and the board's delayed save. A new output identifies the next explicit take. */
 export async function withCanvasVariant<T>(
 	source: VariantSource,
-	prepare: () => Promise<{ input: PointInput; sceneId?: string; allowed?: number }>,
-	start: (request: VariantRequest, resuming: boolean, allowed?: number) => Promise<T>,
+	prepare: () => Promise<{ input: PointInput; sceneId?: string; allowed?: number; account?: string }>,
+	start: (request: VariantRequest, resuming: boolean, allowed?: number, account?: string) => Promise<T>,
 	storage: Store = localStorage,
 ): Promise<T> {
 	const key = keyOf(source);
 	const submit = async () => {
 		const saved = pendingCanvasVariant(source, storage);
 		if (saved) return start(saved, true);
-		const { input, sceneId, allowed } = await prepare();
+		const { input, sceneId, allowed, account } = await prepare();
 		const request = { take: generateUUID(), input, sceneId };
 		storage.setItem(key, JSON.stringify(request));
-		return start(request, false, allowed);
+		return start(request, false, allowed, account);
 	};
 	if (typeof navigator !== "undefined" && navigator.locks) {
 		return navigator.locks.request(key, { ifAvailable: true }, (lock) => {

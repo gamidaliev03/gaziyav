@@ -30,6 +30,8 @@ import { V27toV28Migration } from "./v27-to-v28";
 import { V28toV29Migration } from "./v28-to-v29";
 import { V29toV30Migration } from "./v29-to-v30";
 import { V30toV31Migration } from "./v30-to-v31";
+import type { SerializedProject } from "../types";
+import type { ProjectRecord } from "./transformers/types";
 export { runStorageMigrations } from "./runner";
 export type { MigrationProgress } from "./runner";
 
@@ -68,3 +70,20 @@ export const migrations = [
 	new V29toV30Migration(),
 	new V30toV31Migration(),
 ];
+
+/** Upgrade a whole, self-contained snapshot without rewriting the project it came from. */
+export async function upgradeProjectSnapshot(project: SerializedProject): Promise<SerializedProject | null> {
+	let version = project.version;
+	// Earlier projects kept their tracks in separate databases and require the normal storage migration.
+	if (!Number.isInteger(version) || version < 2 || version > CURRENT_PROJECT_VERSION) return null;
+	if (version === CURRENT_PROJECT_VERSION) return project;
+	let next: ProjectRecord = { ...project };
+	for (const migration of migrations) {
+		if (migration.from !== version) continue;
+		const result = await migration.run({ projectId: project.metadata.id, project: next });
+		if (result.skipped) return null;
+		next = result.project;
+		version = migration.to;
+	}
+	return version === CURRENT_PROJECT_VERSION ? next as SerializedProject : null;
+}

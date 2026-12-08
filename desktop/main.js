@@ -43,6 +43,7 @@ const vpn = workspace.network;
 const reaper = require("./modules/reaper");
 const exportIpc = require("./modules/export-ipc");
 const jobsJournal = require("./modules/jobs-journal");
+const { interruptedJobs, reportInterrupted } = require("./modules/recovery-jobs");
 // The Claude chat column beside the editor (OpenFilm's chat and agent host, MIT): its own page and view, loaded lazily.
 const agentHost = require("./modules/agent-host");
 // A second display: what it is, its mode («Монтаж», «Монитор», «Цвет»…), the windows on it (modules/displays.js).
@@ -200,17 +201,26 @@ function prefsFile() {
 	return path.join(app.getPath("userData"), "shell-prefs.json");
 }
 let prefs = {};
+let savedPrefs = "";
 function loadPrefs() {
 	try {
-		prefs = JSON.parse(fs.readFileSync(prefsFile(), "utf8")) || {};
+		const raw = JSON.parse(fs.readFileSync(prefsFile(), "utf8"));
+		prefs = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+		savedPrefs = JSON.stringify(prefs);
 	} catch {
 		prefs = {};
+		savedPrefs = "";
 	}
 }
 function savePrefs() {
+	const value = JSON.stringify(prefs);
+	if (value === savedPrefs) return;
+	const file = prefsFile();
 	try {
-		fs.mkdirSync(path.dirname(prefsFile()), { recursive: true });
-		fs.writeFileSync(prefsFile(), JSON.stringify(prefs));
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(`${file}.tmp`, value, { mode: 0o600 });
+		fs.renameSync(`${file}.tmp`, file);
+		savedPrefs = value;
 	} catch {}
 }
 
@@ -227,7 +237,7 @@ function themeBackground() {
 
 function savedBounds() {
 	const b = prefs.bounds;
-	if (!b || typeof b.width !== "number") return null;
+	if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0) return null;
 	const area = screen.getDisplayMatching(b).workArea;
 	const visible =
 		b.x + 100 < area.x + area.width && b.y + 50 < area.y + area.height && b.x + b.width > area.x + 100 && b.y >= area.y - 10;
@@ -312,6 +322,7 @@ async function recoverServer(code) {
 			restarts.push(now);
 			try {
 				await startServer();
+				if (quitting) return;
 				serverReady = true;
 				studioLog(`[server] restarted after exit code ${code}`);
 				// the new engine knows nothing of the heat of the Mac: it is told the level that is now
@@ -462,7 +473,7 @@ function isInternal(url) {
 // them), and one more while a freeze passes 10 s (a page that never comes back still leaves its line). The app itself
 // standing still (a sleeping Mac, SIGSTOP) is not the page's freeze: it is told apart by the main process's own clock.
 const FREEZE_MS = Number(process.env.STUDIO_TEST_FREEZE_MS) || 2000;
-const PAGE_STATE = `(() => { try { const all = (window.__studioJobs?.store.getState().jobs || []).filter((j) => j.status === "running"); const jobs = all.map((j) => j.id + (j.progress ? " " + Math.round(j.progress * (j.progress <= 1 ? 100 : 1)) + "%" : "")); const ed = window.__studioBridge?.editor?.(); const playing = ed?.playback?.getIsPlaying?.() ? "playing" : ""; return { s: [location.pathname.replace(/\\/editor\\/[^/]+/, "/editor"), jobs.length ? "jobs: " + jobs.join(", ") : "", playing, document.hidden ? "hidden" : ""].filter(Boolean).join(" · "), j: all.map((j) => ({ id: j.id, kind: j.kind, title: j.title })) }; } catch (e) { return { s: location.pathname, j: [] }; } })()`;
+const PAGE_STATE = `(() => { try { const all = (window.__studioJobs?.store.getState().jobs || []).filter((j) => j.status === "running"); const jobs = all.map((j) => j.id + (j.progress ? " " + Math.round(j.progress * (j.progress <= 1 ? 100 : 1)) + "%" : "")); const ed = window.__studioBridge?.editor?.(); const playing = ed?.playback?.getIsPlaying?.() ? "playing" : ""; return { s: [location.pathname.replace(/\\/editor\\/[^/]+/, "/editor"), jobs.length ? "jobs: " + jobs.join(", ") : "", playing, document.hidden ? "hidden" : ""].filter(Boolean).join(" · "), j: all.map((j) => ({ id: j.id, kind: j.kind, title: j.title, durable: Boolean(j.resume?.type) })) }; } catch (e) { return { s: location.pathname, j: [] }; } })()`;
 function watchFreezes(win) {
 	const wc = win.webContents;
 	let generation = 0;
@@ -539,39 +550,49 @@ function editorWindows() {
 		return isInternal(win.webContents.getURL() ?? "");
 	});
 }
+const pendingReloads = new WeakMap();
 async function reloadTelling(win, why) {
-	if (win.isDestroyed()) return;
-	// The server came back, and an export runs in the page (it needs the server only to hand the file over): the
-	// export goes on to its end first, then the page reloads — the film is not thrown away for a server restart.
-	if (why === "server" && (win.__gzRunningJobs || []).some((j) => j?.id === "export")) {
+	if (quitting || win.isDestroyed()) return;
+	const current = pendingReloads.get(win);
+	if (current && (why === "server" || current.why !== "server")) return;
+	const attempt = { why };
+	pendingReloads.set(win, attempt);
+
+	// The renderer can finish an export with the replacement server. The heartbeat provides the last confirmed
+	// status so a slow renderer response is never mistaken for a finished export.
+	if (why === "server" && (win.__gzRunningJobs || []).some((job) => job?.id === "export")) {
 		studioLog("[studio] the server restarted during an export: the page reloads after it");
-		const t0 = Date.now();
-		while (!win.isDestroyed() && Date.now() - t0 < 30 * 60_000) {
-			await new Promise((r) => setTimeout(r, 2000));
-			const running = await Promise.race([win.webContents.executeJavaScript(`(window.__studioJobs?.store.getState().jobs || []).some((j) => j.id === "export" && j.status === "running")`).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))]);
-			if (!running) break;
-		}
-		if (win.isDestroyed()) return;
-		win.__gzRunningJobs = (win.__gzRunningJobs || []).filter((j) => j?.id !== "export");
+		do {
+			await new Promise((resolve) => setTimeout(resolve, 2000));
+			if (quitting || win.isDestroyed() || pendingReloads.get(win) !== attempt) return;
+		} while ((win.__gzRunningJobs || []).some((job) => job?.id === "export"));
 	}
-	const lost = (win.__gzRunningJobs || []).filter((j) => j && j.id);
+	const lost = interruptedJobs(win.__gzRunningJobs || []);
 	win.__gzRunningJobs = [];
 	// the graphics process keeps dying: one line says so even when nothing ran
 	if (why === "gpu" && gpuLosses.length >= 3) lost.push({ id: "gpu-lost", kind: "other", title: menuLang() === "ru" ? "Графика" : "Graphics", repeat: true });
 	const wc = win.webContents;
+	// Register before starting navigation. Release the gate on either load outcome so a later crash can recover.
+	const clearAttempt = () => {
+		wc.removeListener("did-stop-loading", clearAttempt);
+		if (pendingReloads.get(win) === attempt) pendingReloads.delete(win);
+	};
+	wc.once("did-stop-loading", clearAttempt);
+	if (lost.length) {
+		studioLog(`[studio] reloaded (${why}) during: ${lost.map((j) => j.id).join(", ")}`);
+		const locale = menuLang() === "ru" ? 1 : 0;
+		const args = JSON.stringify([lost, RELOAD_WHY[why][locale], RELOAD_WHY.gpuRepeat[locale]]);
+		const report = async () => {
+			for (let i = 0; i < 40 && !win.isDestroyed(); i++) {
+				const ok = await wc.executeJavaScript(`(${reportInterrupted.toString()})(window.__studioJobs, ...${args})`).catch(() => false);
+				if (ok) return;
+				await new Promise((resolve) => setTimeout(resolve, 500));
+			}
+		};
+		wc.once("did-finish-load", report);
+		wc.once("did-stop-loading", () => wc.removeListener("did-finish-load", report));
+	}
 	wc.reload();
-	if (!lost.length) return;
-	studioLog(`[studio] reloaded (${why}) during: ${lost.map((j) => j.id).join(", ")}`);
-	const text = RELOAD_WHY[why][menuLang() === "ru" ? 1 : 0];
-	wc.once("did-finish-load", async () => {
-		for (let i = 0; i < 40 && !win.isDestroyed(); i++) {
-			const ok = await wc
-				.executeJavaScript(`(() => { const c = window.__studioJobs?.jobCenter; if (!c) return false; for (const j of ${JSON.stringify(lost)}) c.upsert(j.id, { kind: ["lipsync","voice","montage","youtube","transcribe","export","other"].includes(j.kind) ? j.kind : "other", title: j.title || "", status: "error", message: j.repeat ? ${JSON.stringify(RELOAD_WHY.gpuRepeat[menuLang() === "ru" ? 1 : 0])} : ${JSON.stringify(text)} }); return true; })()`)
-				.catch(() => false);
-			if (ok) return;
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	});
 }
 
 function createWindow() {
@@ -660,7 +681,8 @@ function createWindow() {
 		letMacSleep();
 		console.error(`[studio] editor process gone: ${details.reason} (exit code ${details.exitCode})`);
 		studioLog(`[studio] editor process gone: ${details.reason} (exit code ${details.exitCode}) at ${wc.getURL()}`);
-		if (details.reason === "clean-exit" || win.isDestroyed()) return;
+		if (details.reason === "clean-exit" || win.isDestroyed() || quitting) return;
+		pendingReloads.delete(win);
 		if (restartingRenderer || TEST) return reloadEditor();
 		const repeated = Date.now() - lastRendererCrash < 20000;
 		lastRendererCrash = Date.now();
@@ -707,15 +729,21 @@ function createWindow() {
 			});
 	});
 
-	// Remember size and position.
+	// Resizing a window can emit many intermediate events. Save once when the gesture settles.
+	let boundsTimer;
 	const rememberBounds = () => {
 		if (win.isDestroyed() || win.isFullScreen()) return;
 		prefs.maximized = win.isMaximized();
 		if (!prefs.maximized) prefs.bounds = win.getNormalBounds();
 		savePrefs();
 	};
-	win.on("resized", rememberBounds);
-	win.on("moved", rememberBounds);
+	const scheduleBoundsSave = () => {
+		clearTimeout(boundsTimer);
+		boundsTimer = setTimeout(rememberBounds, 250);
+	};
+	win.on("resized", scheduleBoundsSave);
+	win.on("moved", scheduleBoundsSave);
+	win.on("closed", () => clearTimeout(boundsTimer));
 
 	const markFullscreen = () => {
 		if (win.isDestroyed()) return;
@@ -728,6 +756,7 @@ function createWindow() {
 	// Closing saves the open project first (and refreshes its thumbnail), then closes for real.
 	let closeState = "open";
 	win.on("close", (event) => {
+		clearTimeout(boundsTimer);
 		rememberBounds();
 		if (closeState === "ready" || !serverReady || wc.isCrashed()) return;
 		event.preventDefault();
@@ -738,7 +767,7 @@ function createWindow() {
 		const timeout = new Promise((r) => { timer = setTimeout(r, 2500); });
 		Promise.race([Promise.allSettled([
 			wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"),
-			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" } }),
+			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" }, signal: AbortSignal.timeout(2000) }),
 		]), timeout])
 			.catch(() => {})
 			.finally(() => {

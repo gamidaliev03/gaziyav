@@ -1,0 +1,71 @@
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { EditorCore } from "@/core";
+import { storageService } from "@/services/storage/service";
+import type { SerializedProject } from "@/services/storage/types";
+import { mediaTime } from "@/wasm";
+import { openVersionAsCopy, type ProjectVersion } from "../versions";
+
+const id = "saved-project";
+const at = 1_700_000_000_000;
+const iso = new Date(at).toISOString();
+const requested: ProjectVersion = { where: "browser", reason: "open", key: String(at), at };
+
+function editorWithVersion() {
+	const project: SerializedProject = {
+		metadata: { id, name: "Original", duration: mediaTime({ ticks: 0 }), createdAt: iso, updatedAt: iso },
+		scenes: [],
+		currentSceneId: "",
+		settings: { canvasSize: { width: 1080, height: 1920 }, fps: { numerator: 30, denominator: 1 }, background: { type: "color", color: "#000" } },
+		version: 30,
+	};
+	const editor = EditorCore.getInstance();
+	editor.save.stop();
+	editor.project.setActiveProject({ project: storageService.deserializeProject({ serializedProject: project }) });
+	const flush = spyOn(editor.save, "flush").mockResolvedValue(true);
+	spyOn(editor.project, "listVersions").mockResolvedValue([{ project, projectId: id, createdAt: at, reason: "open" }]);
+	spyOn(editor.project, "loadAllProjects").mockResolvedValue();
+	const file = new File(["clip"], "clip.mov");
+	const load = spyOn(storageService, "loadAllMediaAssets").mockResolvedValue([{ id: "clip", name: file.name, type: "video", file }]);
+	const saveFile = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+	const saveProject = spyOn(storageService, "saveSerializedProject").mockResolvedValue();
+	const clear = spyOn(storageService, "deleteProjectMedia").mockResolvedValue();
+	const remove = spyOn(storageService, "deleteProject").mockResolvedValue();
+	return { clear, flush, load, remove, saveFile, saveProject };
+}
+
+afterEach(() => {
+	EditorCore.peekInstance()?.save.stop();
+	EditorCore.reset();
+	mock.restore();
+});
+
+test("a version is upgraded and its media staged before publishing an independent project", async () => {
+	const { saveFile, saveProject } = editorWithVersion();
+	saveProject.mockImplementationOnce(async () => { expect(saveFile).toHaveBeenCalledTimes(1); });
+	const idOfCopy = await openVersionAsCopy(id, requested, "Restored copy");
+	expect(idOfCopy).toBeTruthy();
+	expect(idOfCopy).not.toBe(id);
+	expect(saveFile.mock.calls[0][0].projectId).toBe(idOfCopy!);
+	expect(saveProject.mock.calls[0][0].serialized).toMatchObject({
+		metadata: { id: idOfCopy!, name: "Restored copy" },
+		version: 31,
+	});
+});
+
+test("a version copy failure rolls back its staged media and never publishes a partial project", async () => {
+	const { clear, remove, saveFile, saveProject } = editorWithVersion();
+	saveFile.mockRejectedValueOnce(new Error("disk full"));
+	await expect(openVersionAsCopy(id, requested, "Restored copy")).rejects.toThrow("disk full");
+	const failedId = saveFile.mock.calls[0][0].projectId;
+	expect(clear).toHaveBeenCalledWith({ projectId: failedId });
+	expect(remove).toHaveBeenCalledWith({ id: failedId });
+	expect(saveProject).not.toHaveBeenCalled();
+});
+
+test("opening a version cannot leave a project whose unsaved edits failed to flush", async () => {
+	const { flush, load, saveProject } = editorWithVersion();
+	flush.mockResolvedValueOnce(false);
+	expect(await openVersionAsCopy(id, requested, "Restored copy")).toBeNull();
+	expect(load).not.toHaveBeenCalled();
+	expect(saveProject).not.toHaveBeenCalled();
+});

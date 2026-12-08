@@ -26,12 +26,14 @@ interface PendingSession {
 	kind: "pending";
 	keyframeRefs: SelectedKeyframeRef[];
 	startMouseX: number;
+	selectOnDrag?: SelectedKeyframeRef[];
 }
 
 interface ActiveSession {
 	kind: "active";
 	keyframeRefs: SelectedKeyframeRef[];
 	startMouseX: number;
+	times: number[];
 	deltaTicks: number;
 }
 
@@ -121,8 +123,8 @@ export interface KeyframeDragConfigRef {
 
 export class KeyframeDragController {
 	private session: Session = { kind: "idle" };
-	// Persists through mouseup so the click handler can detect drag vs click
-	private mouseDownX: number | null = null;
+	// The release can still generate a click, including when a drag returns to its starting point.
+	private didDrag = false;
 	private readonly subscribers = new Set<() => void>();
 	private readonly configRef: KeyframeDragConfigRef;
 
@@ -133,6 +135,7 @@ export class KeyframeDragController {
 		this.getVisualOffsetPx = this.getVisualOffsetPx.bind(this);
 		this.handleMouseMove = this.handleMouseMove.bind(this);
 		this.handleMouseUp = this.handleMouseUp.bind(this);
+		this.cancel = this.cancel.bind(this);
 	}
 
 	private get config(): KeyframeDragConfig {
@@ -160,7 +163,7 @@ export class KeyframeDragController {
 	}
 
 	cancel(): void {
-		this.mouseDownX = null;
+		this.didDrag = this.session.kind !== "idle";
 		this.finishSession();
 	}
 
@@ -176,10 +179,11 @@ export class KeyframeDragController {
 		event: ReactMouseEvent;
 		keyframes: SelectedKeyframeRef[];
 	}): void {
+		if (event.button !== 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 
-		this.mouseDownX = event.clientX;
+		this.didDrag = false;
 
 		const anySelected = keyframes.some((kf) =>
 			this.config.isKeyframeSelected({ keyframe: kf }),
@@ -194,6 +198,7 @@ export class KeyframeDragController {
 			kind: "pending",
 			keyframeRefs: anySelected ? this.config.selectedKeyframes : keyframes,
 			startMouseX: event.clientX,
+			selectOnDrag: !anySelected && isModifierKey ? [...this.config.selectedKeyframes, ...keyframes] : undefined,
 		};
 		this.activate();
 		this.notify();
@@ -212,12 +217,10 @@ export class KeyframeDragController {
 	}): void {
 		event.stopPropagation();
 
-		const wasDrag =
-			this.mouseDownX !== null &&
-			Math.abs(event.clientX - this.mouseDownX) > TIMELINE_DRAG_THRESHOLD_PX;
-		this.mouseDownX = null;
+		const wasDrag = this.didDrag;
+		this.didDrag = false;
 
-		if (wasDrag) return;
+		if (wasDrag && event.detail !== 0) return;
 
 		const { displayedStartTime, getFps, getTotalDuration, seek } = this.config;
 		const fps = getFps();
@@ -282,11 +285,13 @@ export class KeyframeDragController {
 	private activate(): void {
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
+		window.addEventListener("blur", this.cancel);
 	}
 
 	private deactivate(): void {
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
+		window.removeEventListener("blur", this.cancel);
 	}
 
 	private notify(): void {
@@ -349,25 +354,26 @@ export class KeyframeDragController {
 		});
 	}
 
-	private handleMouseMove({ clientX }: MouseEvent): void {
+	private updateDrag(clientX: number): boolean {
+		let activated = false;
 		if (this.session.kind === "pending") {
-			const deltaX = Math.abs(clientX - this.session.startMouseX);
-			if (deltaX <= TIMELINE_DRAG_THRESHOLD_PX) return;
+			const { keyframeRefs, startMouseX, selectOnDrag } = this.session;
+			if (Math.abs(clientX - startMouseX) <= TIMELINE_DRAG_THRESHOLD_PX) return false;
 
+			activated = true;
+			this.didDrag = true;
 			this.session = {
 				kind: "active",
-				keyframeRefs: this.session.keyframeRefs,
-				startMouseX: this.session.startMouseX,
+				keyframeRefs,
+				startMouseX,
+				times: this.keysOf(keyframeRefs).map(({ keyframe }) => keyframe.time),
 				deltaTicks: 0,
 			};
-			this.notify();
-			return;
+			if (selectOnDrag) this.config.setKeyframeSelection({ keyframes: selectOnDrag });
 		}
 
-		if (this.session.kind !== "active") return;
-
 		const fps = this.config.getFps();
-		if (!fps) return;
+		if (this.session.kind !== "active" || !fps) return activated;
 
 		const pixelsPerSecond =
 			BASE_TIMELINE_PIXELS_PER_SECOND * this.config.zoomLevel;
@@ -375,31 +381,25 @@ export class KeyframeDragController {
 			((clientX - this.session.startMouseX) / pixelsPerSecond) *
 				TICKS_PER_SECOND,
 		);
-		this.session.deltaTicks = clampKeyGroupDelta({
+		const deltaTicks = clampKeyGroupDelta({
 			deltaTicks: roundFrameTicks({ ticks: rawDeltaTicks, fps }),
-			times: this.keysOf(this.session.keyframeRefs).map(({ keyframe }) => keyframe.time),
+			times: this.session.times,
 			duration: this.config.element.duration,
 		});
-		this.notify();
+		const changed = deltaTicks !== this.session.deltaTicks;
+		this.session.deltaTicks = deltaTicks;
+		return activated || changed;
 	}
 
-	private handleMouseUp(): void {
-		if (this.session.kind === "pending") {
-			this.finishSession();
-			return;
-		}
+	private handleMouseMove({ clientX }: MouseEvent): void {
+		if (this.updateDrag(clientX)) this.notify();
+	}
 
-		if (this.session.kind !== "active") return;
-
-		const { selectedKeyframes, element } = this.config;
-		const { keyframeRefs, deltaTicks } = this.session;
-		const draggingIds = new Set(keyframeRefs.map((r) => r.keyframeId));
-		const draggingRefs = selectedKeyframes.filter(
-			(kf) => kf.elementId === element.id && draggingIds.has(kf.keyframeId),
-		);
-
-		if (draggingRefs.length > 0 && deltaTicks !== 0) {
-			this.commitDrag({ keyframeRefs: draggingRefs, deltaTicks });
+	private handleMouseUp({ button, clientX }: MouseEvent): void {
+		if (button !== 0 || this.session.kind === "idle") return;
+		this.updateDrag(clientX);
+		if (this.session.kind === "active" && this.session.deltaTicks !== 0) {
+			this.commitDrag(this.session);
 		}
 
 		this.finishSession();

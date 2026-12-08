@@ -4,6 +4,7 @@
 // A version opens as a copy: the project itself is never touched. IDEAL reliable §4, audit #7–9, #11.
 import { EditorCore } from "@/core";
 import { generateUUID } from "@/utils/id";
+import { upgradeProjectSnapshot } from "@/services/storage/migrations";
 import { isOpenableProject } from "@/services/storage/recovery";
 import { storageService } from "@/services/storage/service";
 import type { SerializedProject } from "@/services/storage/types";
@@ -22,7 +23,9 @@ export async function listProjectVersions(projectId: string): Promise<ProjectVer
 	const browser = await EditorCore.getInstance().project.listVersions({ id: projectId }).catch(() => []);
 	for (const b of browser) out.push({ at: b.createdAt, where: "browser", reason: b.reason, key: String(b.createdAt) });
 	try {
-		const res = await fetch(`/api/project-files/${encodeURIComponent(projectId)}/versions`, { cache: "no-store" });
+		const res = await fetch(`/api/project-files/${encodeURIComponent(projectId)}/versions`, {
+			cache: "no-store", signal: AbortSignal.timeout(2500),
+		});
 		const disk = res.ok ? ((await res.json()) as Array<{ file: string; savedAt: number }>) : [];
 		for (const d of Array.isArray(disk) ? disk : []) out.push({ at: d.savedAt, where: "disk", reason: "kept", key: d.file });
 	} catch {}
@@ -34,7 +37,9 @@ async function serializedOf(projectId: string, v: ProjectVersion): Promise<Seria
 		const list = await EditorCore.getInstance().project.listVersions({ id: projectId });
 		return list.find((b) => String(b.createdAt) === v.key)?.project ?? null;
 	}
-	const res = await fetch(`/api/project-files/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(v.key)}`, { cache: "no-store" });
+	const res = await fetch(`/api/project-files/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(v.key)}`, {
+		cache: "no-store", signal: AbortSignal.timeout(10_000),
+	});
 	if (!res.ok) return null;
 	const copy = (await res.json().catch(() => null)) as { project?: unknown } | null;
 	return copy && isOpenableProject(copy.project) ? copy.project : null;
@@ -46,17 +51,33 @@ async function serializedOf(projectId: string, v: ProjectVersion): Promise<Seria
  */
 export async function openVersionAsCopy(projectId: string, v: ProjectVersion, name: string): Promise<string | null> {
 	const serialized = await serializedOf(projectId, v);
-	if (!serialized) return null;
+	if (!isOpenableProject(serialized) || serialized.metadata.id !== projectId) return null;
+	const upgraded = await upgradeProjectSnapshot(serialized);
+	if (!isOpenableProject(upgraded)) return null;
 	const core = EditorCore.getInstance();
+	const stillHere = () => core.project.getActiveOrNull()?.metadata.id === projectId;
 	// what is on the screen goes to storage first; the copy gets this project's media (files and their records)
-	await core.save.flush().catch(() => false);
+	if (!stillHere() || !(await core.save.flush()) || !stillHere()) return null;
 	const newId = generateUUID();
 	const now = new Date().toISOString();
 	// a stored record carries its store key as `id`: the copy must not keep the project's (it was written over it)
-	const { id: _ownId, ...content } = serialized as SerializedProject & { id?: string };
-	await storageService.saveSerializedProject({ serialized: { ...content, metadata: { ...serialized.metadata, id: newId, name, createdAt: now, updatedAt: now, renamed: true } } });
-	const media = await storageService.loadAllMediaAssets({ projectId }).catch(() => []);
-	for (const mediaAsset of media) await storageService.saveMediaAsset({ projectId: newId, mediaAsset });
-	await core.project.loadAllProjects();
+	const { id: _ownId, ...content } = upgraded as SerializedProject & { id?: string };
+	const media = await storageService.loadAllMediaAssets({ projectId });
+	try {
+		for (const mediaAsset of media) await storageService.saveMediaAsset({ projectId: newId, mediaAsset });
+		if (!stillHere() || (core.save.getIsDirty() && !(await core.save.flush())) || !stillHere()) {
+			await storageService.deleteProjectMedia({ projectId: newId });
+			return null;
+		}
+		await storageService.saveSerializedProject({
+			serialized: { ...content, metadata: { ...upgraded.metadata, id: newId, name, createdAt: now, updatedAt: now, renamed: true } },
+		});
+	} catch (error) {
+		await Promise.allSettled([storageService.deleteProject({ id: newId }), storageService.deleteProjectMedia({ projectId: newId })]);
+		throw error;
+	} finally {
+		for (const { url } of media) if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+	}
+	void core.project.loadAllProjects();
 	return newId;
 }

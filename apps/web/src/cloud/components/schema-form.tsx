@@ -89,7 +89,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const [more, setMore] = useDraft(`ws.${o.kind}.more`, false);
 	const roomy = useToolMode() !== "narrow";
 	const [busy, setBusy] = useState(false);
-	const [quote, setQuote] = useState<{ key: string; cost: number; exact: boolean; own?: OwnQuote } | null>(null);
+	const [quote, setQuote] = useState<{ key: string; cost: number; exact: boolean; own?: OwnQuote; account?: string } | null>(null);
 	const [quoteError, setQuoteError] = useState<{ key: string; message: string } | null>(null);
 	const running = useRef(false);
 	const lastStart = useRef(0);
@@ -207,19 +207,30 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		};
 	};
 	const priced = ws && !problem ? request() : null;
-	const key = priced ? JSON.stringify([priced, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)])]) : "";
+	const waveAccount = usePoint((state) => state.status?.backend === "wavespeed" ? state.status.account : undefined);
+	const key = priced ? JSON.stringify([priced, priced.backend === "wavespeed" ? waveAccount : undefined, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)])]) : "";
 	// the own card's price and wait depend on whether the card is on: asked again when it starts or goes back (1.0.74:
 	// the button kept «first result in about 4 min» with the card already on)
 	const ownWarm = useOwn((s) => !!s.status && ["ready", "idle", "busy"].includes(s.status.machine.state));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: key is the request itself (JSON)
 	useEffect(() => {
 		if (!priced) return;
+		const controller = new AbortController();
 		const timer = window.setTimeout(() => {
-			quotePoint({ ...priced, live: priced.backend === "modal" ? false : undefined })
-				.then((r) => { setQuote((current) => current?.key === key && current.exact && !r.exact ? current : { key, ...r }); setQuoteError(null); })
-				.catch((error) => setQuoteError({ key, message: (error as Error).message }));
+			quotePoint({ ...priced, live: priced.backend === "modal" ? false : undefined }, priced.backend === "wavespeed", controller.signal)
+				.then((r) => {
+					if (controller.signal.aborted) return;
+					setQuote((current) => current?.key === key && current.account === r.account && current.exact && !r.exact ? current : { key, ...r });
+					setQuoteError(null);
+				})
+				.catch((error) => {
+					if (!controller.signal.aborted) setQuoteError({ key, message: (error as Error).message });
+				});
 		}, 600);
-		return () => window.clearTimeout(timer);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
 	}, [key, ownWarm]);
 	const shown = quote && quote.key === key ? quote : null;
 
@@ -240,7 +251,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	const generate = async () => {
 		const sig = JSON.stringify([ws.id, values, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)]), ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
-		if (running.current || problem || (ws.api === "wavespeed" && !shown) || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		if (running.current || problem || (ws.api === "wavespeed" && !shown?.account) || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
@@ -272,15 +283,20 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			const submission = request(media);
 			if (ws.api === "wavespeed" && shown && !shown.exact) {
-				const exactQuote = await quotePoint(submission);
+				const exactQuote = await quotePoint(submission, true);
 				if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
+				if (exactQuote.account !== shown.account) {
+					setQuote({ key, ...exactQuote });
+					setQuoteError({ key, message: t("The generation account changed. Check the price and run again.") });
+					return;
+				}
 				if (exactQuote.cost > shown.cost + 1e-9) {
 					setQuote({ key, ...exactQuote });
 					setQuoteError({ key, message: t("The price changed after checking the references. Confirm the new price to generate.") });
 					return;
 				}
 			}
-			await o.onStart(submission, { projectId, sceneId, ...(still && { replaces: still }), ...(ws.api === "wavespeed" && shown && { allowed: shown.cost }) });
+			await o.onStart(submission, { projectId, sceneId, ...(still && { replaces: still }), ...(ws.api === "wavespeed" && shown && { allowed: shown.cost, approvalAccount: shown.account }) });
 		} catch (e) {
 			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
@@ -451,7 +467,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 	const problemVars = problem?.vars && Object.fromEntries(Object.entries(problem.vars).map(([key, value]) =>
 		[key, typeof value === "string" && (key === "group" || key === "field") ? t(value) : value]));
-	return { inputs, body, problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
+	return { inputs, body, problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown?.account), generate: () => void generate(), reset };
 }
 
 /** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */

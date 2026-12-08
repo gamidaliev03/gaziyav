@@ -90,6 +90,7 @@ export interface KeyDragSpec {
 	/** The keys that move (one clip); the grabbed one leads the snapping. */
 	keys: KeyRef[];
 	grabbed: KeyRef;
+	pointerId: number;
 	startX: number;
 	startY: number;
 	/** Timeline pixels per second at the current zoom. */
@@ -119,26 +120,31 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	let active = false;
 	let changed = false;
 	let moved: KeyRef[] = spec.keys;
+	let lastPosition: { x: number; y: number; fine: boolean } | null = null;
 
 	const move = (event: PointerEvent) => {
+		if (event.pointerId !== spec.pointerId) return;
 		const dx = event.clientX - spec.startX;
 		const dy = event.clientY - spec.startY;
 		if (!active) {
 			if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_START_PX) return;
 			active = true;
 			const canValue = spec.keys.some((ref) => spec.scaleOf(ref.propertyPath) !== null);
-			axis = axis ?? (canValue && Math.abs(dy) > Math.abs(dx) ? "value" : "time");
+			axis = axis ?? (!spec.copy && canValue && Math.abs(dy) > Math.abs(dx) ? "value" : "time");
 		}
 		event.preventDefault();
+		const fine = event.shiftKey;
+		if (lastPosition?.x === event.clientX && lastPosition.y === event.clientY && lastPosition.fine === fine) return;
+		lastPosition = { x: event.clientX, y: event.clientY, fine };
 		let dt = 0;
-		if (axis === "time" && grabbedKey) {
+		if (axis === "time" && dx !== 0 && grabbedKey) {
 			const target = grabbedKey.time + (dx / spec.pps) * TICKS_PER_SECOND;
 			const snapped = snapLocalTime({ element: spec.element, local: target, pps: spec.pps, free: event.shiftKey });
 			dt = clampKeyGroupDelta({ deltaTicks: snapped - grabbedKey.time, times, duration: spec.element.duration });
 		}
-		const fine = event.shiftKey;
 		const dyScaled = spec.valueTravelPx ? (dy * VALUE_TRAVEL_PX) / spec.valueTravelPx : dy;
-		const result = moveKeys({
+		changed = dt !== 0 || (axis === "value" && dy !== 0);
+		const result = changed ? moveKeys({
 			animations: base,
 			keys: spec.keys,
 			dt,
@@ -151,9 +157,8 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 							return scale ? draggedValue(scale, value, dyScaled, fine) : value;
 						}
 					: undefined,
-		});
+		}) : { animations: base, moved: spec.keys };
 		moved = result.moved;
-		changed = dt !== 0 || (axis === "value" && dy !== 0) || (spec.copy && dt !== 0);
 		ed.timeline.previewElements({
 			updates: [{ trackId: spec.trackId, elementId: spec.element.id, updates: { animations: result.animations } }],
 		});
@@ -167,7 +172,8 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 	const finish = (commit: boolean, event?: PointerEvent) => {
 		window.removeEventListener("pointermove", move, true);
 		window.removeEventListener("pointerup", up, true);
-		window.removeEventListener("pointercancel", cancel, true);
+		window.removeEventListener("pointercancel", cancelPointer, true);
+		window.removeEventListener("blur", cancel);
 		unregister();
 		showDragTip(0, 0, null);
 		if (!active) {
@@ -183,12 +189,20 @@ export function startKeyDrag(spec: KeyDragSpec): void {
 		}
 		spec.onEnd?.();
 	};
-	const up = (event: PointerEvent) => finish(true, event);
+	const up = (event: PointerEvent) => {
+		if (event.pointerId !== spec.pointerId) return;
+		move(event);
+		finish(true, event);
+	};
 	const cancel = () => finish(false);
+	const cancelPointer = (event: PointerEvent) => {
+		if (event.pointerId === spec.pointerId) cancel();
+	};
 	const unregister = registerCanceller({ fn: cancel });
 	window.addEventListener("pointermove", move, true);
 	window.addEventListener("pointerup", up, true);
-	window.addEventListener("pointercancel", cancel, true);
+	window.addEventListener("pointercancel", cancelPointer, true);
+	window.addEventListener("blur", cancel);
 }
 
 function keyTimeValue(element: TimelineElement, ref: KeyRef): { time: number; value: unknown } | null {
@@ -244,6 +258,9 @@ export function startHandleDrag({
 	element,
 	path,
 	keyframeId,
+	pointerId,
+	startX,
+	startY,
 	side,
 	lane,
 	scale,
@@ -255,6 +272,9 @@ export function startHandleDrag({
 	element: TimelineElement;
 	path: AnimationPath;
 	keyframeId: string;
+	pointerId: number;
+	startX: number;
+	startY: number;
 	side: "left" | "right";
 	/** The lane's box: the handle follows the pointer in it. */
 	lane: HTMLElement;
@@ -267,6 +287,8 @@ export function startHandleDrag({
 	const base = element.animations;
 	let changed = false;
 	const move = (event: PointerEvent) => {
+		if (event.pointerId !== pointerId) return;
+		if (!changed && event.clientX === startX && event.clientY === startY) return;
 		event.preventDefault();
 		const rect = lane.getBoundingClientRect();
 		const keyX = (keyTime / TICKS_PER_SECOND) * pps;
@@ -279,17 +301,26 @@ export function startHandleDrag({
 	const finish = (commit: boolean) => {
 		window.removeEventListener("pointermove", move, true);
 		window.removeEventListener("pointerup", up, true);
-		window.removeEventListener("pointercancel", cancel, true);
+		window.removeEventListener("pointercancel", cancelPointer, true);
+		window.removeEventListener("blur", cancel);
 		unregister();
 		if (commit && changed) ed.timeline.commitPreview();
 		else if (changed) ed.timeline.discardPreview();
 	};
-	const up = () => finish(true);
+	const up = (event: PointerEvent) => {
+		if (event.pointerId !== pointerId) return;
+		move(event);
+		finish(true);
+	};
 	const cancel = () => finish(false);
+	const cancelPointer = (event: PointerEvent) => {
+		if (event.pointerId === pointerId) cancel();
+	};
 	const unregister = registerCanceller({ fn: cancel });
 	window.addEventListener("pointermove", move, true);
 	window.addEventListener("pointerup", up, true);
-	window.addEventListener("pointercancel", cancel, true);
+	window.addEventListener("pointercancel", cancelPointer, true);
+	window.addEventListener("blur", cancel);
 }
 
 // ───────────────────────── adding a key ─────────────────────────

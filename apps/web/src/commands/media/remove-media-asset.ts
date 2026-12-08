@@ -56,12 +56,13 @@ export function holdOutOfUseMedia(projectId: string, id: string, held: boolean):
 export async function purgeRemovedMedia(projectId: string): Promise<void> {
 	const ids = removedMedia.get(projectId);
 	if (!ids?.size) return;
-	removedMedia.delete(projectId);
-	persistRemoved();
 	// Never a file a clip still uses: a removal whose clips came back (an undo of something else, a crash half-way)
 	// must not leave the timeline pointing at deleted media.
 	const result = await storageService.loadProject({ id: projectId }).catch(() => null);
-	const used = mediaIdsIn(result?.project.scenes);
+	if (!result || removedMedia.get(projectId) !== ids) return;
+	const used = mediaIdsIn(result.project.scenes);
+	removedMedia.delete(projectId);
+	persistRemoved();
 	await deleteRemoved(projectId, [...ids].filter((id) => !used.has(id)));
 }
 

@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
 	copyToDiskSoon,
 	flushPendingDiskCopy,
+	listDiskCopies,
 	removeDiskCopy,
 	type ProjectDiskCopy,
 } from "../disk-copies";
@@ -91,4 +92,20 @@ test("after a failed write an explicit retry uses the newest queued state", asyn
 	queue(2);
 	expect(await flushPendingDiskCopy(id)).toBe(true);
 	expect(writes).toEqual([1, 2]);
+});
+
+test("Home can use local projects when the disk mirror list stalls", async () => {
+	const controller = new AbortController();
+	const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+	try {
+		globalThis.fetch = ((_input: RequestInfo | URL, request?: RequestInit) => new Promise((_, reject) => {
+			expect(request?.signal).toBe(controller.signal);
+			request?.signal?.addEventListener("abort", () => reject(controller.signal.reason));
+			queueMicrotask(() => controller.abort());
+		})) as typeof fetch;
+		expect(await listDiskCopies()).toBeNull();
+		expect(timeout).toHaveBeenCalledWith(2500);
+	} finally {
+		timeout.mockRestore();
+	}
 });

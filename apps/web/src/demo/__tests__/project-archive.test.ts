@@ -128,18 +128,22 @@ test("archive export embeds both the linked original and editing copy without ex
 	await expect(projectFileBlob("original-project")).rejects.toThrow("missing or damaged");
 });
 
-test("archive export packs an uncopied catalog sound, or names it if unavailable", async () => {
+test.each([
+	"/api/library/file/b-voice",
+	"./sample/music.m4a",
+	"https://huggingface.co/datasets/adsfadfadsfadsf/gaziyav-media/resolve/main/Music/Example.m4a",
+])("archive export packs an uncopied catalog sound from %s, or names it if unavailable", async (url) => {
 	const file = await audio();
 	const project = timeline();
 	project.scenes[0].tracks.audio.push({ id: "sounds", type: "audio", name: "Audio", elements: [
-		{ id: "sound", type: "audio", sourceType: "library", sourceUrl: "/api/library/file/b-voice", name: "Voice",
+		{ id: "sound", type: "audio", sourceType: "library", sourceUrl: url, name: "Voice",
 			startTime: 0, duration: 120000, trimStart: 0, trimEnd: 0, params: { volume: -2 } },
 	] } as never);
 	persisted(project, []);
 	const get = spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(file, { headers: { "content-type": "audio/mp4" } }))
 		.mockResolvedValueOnce(new Response(null, { status: 404 }));
 	const result = await decode(await projectFileBlob("original-project"));
-	expect(get).toHaveBeenCalledWith("/api/library/file/b-voice");
+	expect(get).toHaveBeenCalledWith(url, expect.objectContaining({ signal: expect.any(AbortSignal) }));
 	const sound = result.header.project.scenes[0].tracks.audio[0].elements[0];
 	expect(sound).toMatchObject({ id: "sound", sourceType: "upload", mediaId: result.header.media[0].meta.id, params: { volume: -2 } });
 	expect("sourceUrl" in sound).toBe(false);

@@ -112,17 +112,22 @@ function restore(record: DurableRecord) {
 		progress: record.progress ?? undefined,
 	});
 	jobCenter.fail(record.id, record.error?.message || "Stopped when the app closed");
-	if (resumer)
-		jobCenter.update(record.id, {
-			// the tile stays until the new run has really started; a refused start comes back on it with its reason
-			retry: () => {
-				jobCenter.update(record.id, { status: "running", progress: 0, retry: undefined, message: undefined } as never);
-				Promise.resolve(resumer.retry(record)).then(
-					() => jobCenter.remove(record.id),
-					(err: unknown) => jobCenter.fail(record.id, err instanceof Error ? err.message : String(err || "Stopped")),
-				);
+	if (!resumer) return;
+	const retry = () => {
+		jobCenter.update(record.id, { status: "running", progress: 0, retry: undefined, message: undefined });
+		const placeholder = useJobsStore.getState().jobs.find((job) => job.id === record.id);
+		void Promise.resolve().then(() => resumer.retry(record)).then(
+			() => {
+				// The producer may have resumed this exact ID and replaced its placeholder with live progress.
+				if (useJobsStore.getState().jobs.includes(placeholder!)) jobCenter.remove(record.id);
 			},
-		});
+			(err: unknown) => {
+				jobCenter.fail(record.id, err instanceof Error && err.name === "AbortError" ? record.error?.message || "Stopped when the app closed" : err instanceof Error ? err.message : String(err || "Stopped"));
+				jobCenter.update(record.id, { retry });
+			},
+		);
+	};
+	jobCenter.update(record.id, { retry });
 }
 
 let started = false;

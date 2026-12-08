@@ -153,16 +153,14 @@ async function once(ask: BrainRequest, signal: AbortSignal | undefined, timeout:
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", stop);
 		};
-		const stop = () => {
+		const stopWork = (reason: Error) => {
 			s.pending.delete(id);
 			done();
-			reject(new CancelledError());
+			try { p.postMessage({ type: "ai-text-cancel", id }); } catch {}
+			reject(reason);
 		};
-		const timer = setTimeout(() => {
-			s.pending.delete(id);
-			done();
-			reject(new StudioError(BRAIN_SLOW));
-		}, timeout * 1000);
+		const stop = () => stopWork(new CancelledError());
+		const timer = setTimeout(() => stopWork(new StudioError(BRAIN_SLOW)), timeout * 1000);
 		s.pending.set(id, {
 			resolve: (t) => {
 				done();
@@ -174,7 +172,13 @@ async function once(ask: BrainRequest, signal: AbortSignal | undefined, timeout:
 			},
 		});
 		signal?.addEventListener("abort", stop, { once: true });
-		p.postMessage({ type: "ai-text-request", ...ask, id });
+		try {
+			p.postMessage({ type: "ai-text-request", ...ask, id });
+		} catch {
+			s.pending.delete(id);
+			done();
+			reject(new StudioError(BRAIN_OFF));
+		}
 	});
 }
 

@@ -122,6 +122,9 @@ class ModalHttpError extends StudioError {
 	}
 }
 
+/** The workspace confirmed that the accepted job cannot produce a result. */
+export class ModalTerminalError extends StudioError {}
+
 class ModalControllerBusy extends StudioError {
 	constructor(readonly retryAfterMs: number) {
 		super("The Modal controller is busy. Try again shortly.");
@@ -670,6 +673,13 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 	let sub: Submission | undefined;
 	let job: ModalJob;
 	let abandoned = false;
+	let reportedId: string | undefined;
+	const reportSubmitted = (id: string) => {
+		if (id === reportedId) return;
+		reportedId = id;
+		const statusUrl = `${c.baseUrl}/api/jobs/${encodeURIComponent(id)}`;
+		o.onSubmitted?.({ endpoint, requestId: id, statusUrl, responseUrl: statusUrl, cancelUrl: `${statusUrl}/cancel` });
+	};
 	try {
 		if (held) {
 			// A job bought by an earlier attempt of this caller (or by a retry): follow it, never buy a second one.
@@ -703,13 +713,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			job = await withAbort(sub.posted, o.signal);
 		}
 		paidJobs.set(storageKey, { id: job.id, scope, at, following: true });
-		o.onSubmitted?.({
-			endpoint,
-			requestId: job.id,
-			statusUrl: `${c.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`,
-			responseUrl: `${c.baseUrl}/api/jobs/${encodeURIComponent(job.id)}`,
-			cancelUrl: `${c.baseUrl}/api/jobs/${encodeURIComponent(job.id)}/cancel`,
-		});
+		reportSubmitted(job.id);
 		const configured = Number(process.env.MODAL_MAX_JOB_SECONDS);
 		const fallback = output === "video" ? 1200 : output === "audio" ? 300 : 600;
 		const hardSeconds = Number.isFinite(configured) && configured > 0 ? Math.min(fallback, configured) : fallback;
@@ -765,14 +769,14 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 					closeSubmission(identity, sub!, "canceled");
 				}
 				if (!isFinalState(state)) throw new StudioError("Modal did not confirm the stop after the time limit. Retry follows the same job.");
-				if (queued) throw new StudioError("The Modal job reached its queue time limit before generation started.");
-				throw new StudioError("The Modal job reached its time limit and ended.", { key: "modal.timeout", vars: { seconds: Math.round(allowedSeconds) } });
+				if (queued) throw new ModalTerminalError("The Modal job reached its queue time limit before generation started.");
+				throw new ModalTerminalError("The Modal job reached its time limit and ended.", { key: "modal.timeout", vars: { seconds: Math.round(allowedSeconds) } });
 			}
 			if (job.status === "done") o.onStatus?.("Finalizing the job and its actual cost");
 			if (job.status === "error" || job.status === "failed") {
 				paidJobs.delete(storageKey);
 				closeSubmission(identity, sub!, "error");
-				throw new StudioError(job.error || "Modal did not finish this generation.");
+				throw new ModalTerminalError(job.error || "Modal did not finish this generation.");
 			}
 			if (job.status === "canceled" || job.status === "cancelled") {
 				// Stopped (here or on another surface): a retry must be a new run, not a dead end on a canceled id.
@@ -794,7 +798,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 					// never be followed to a result: forget it so Retry starts ONE fresh run instead of a 404 loop for ever.
 					paidJobs.delete(storageKey);
 					closeSubmission(identity, sub!, "error");
-					throw new StudioError("Modal no longer knows this job (its record was lost). Press Retry to start it again.", { key: "modal.job_gone" });
+					throw new ModalTerminalError("Modal no longer knows this job (its record was lost).", { key: "modal.job_gone" });
 				}
 				if (!(error instanceof StudioError) || !error.transient) throw error;
 				if (++pollFailures >= 4) throw new StudioError("Modal is unreachable. Retry follows the same job.", { transient: true });
@@ -805,7 +809,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			// A job that ended without a file cannot be followed to a result: its row must not block a retry.
 			paidJobs.delete(storageKey);
 			closeSubmission(identity, sub!, "error");
-			throw new StudioError("Modal finished without a file. Run it again.");
+			throw new ModalTerminalError("Modal finished without a file. Run it again.");
 		}
 		const answer = answerFor(job.id, job, output, c);
 		paidJobs.set(storageKey, { id: job.id, scope, at, answer, saved: held?.saved ?? [], following: false });
@@ -817,6 +821,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			// Another caller may be following this job: the remote run is theirs too and goes on.
 			const others = (sub?.watchers ?? 1) - 1;
 			const knownId = sub?.job?.id ?? (await settleJob(sub!.posted));
+			if (knownId) reportSubmitted(knownId);
 			if (others > 0) throw new CancelledError();
 			if (!knownId) throw new StudioError("Modal has not confirmed the submission or cancellation. Retry checks the same job.");
 			sub!.cancelled = true;

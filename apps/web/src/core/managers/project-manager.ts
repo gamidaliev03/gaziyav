@@ -11,6 +11,7 @@ import type { ExportOptions, ExportResult, ExportState } from "@/export";
 import { sliceActiveSceneToRange } from "@/in-out/slice";
 import { storageService } from "@/services/storage/service";
 import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
+import { isProjectSnapshot } from "@/services/storage/project-copy";
 import { useNodesStore } from "@/nodes/store";
 import { toast } from "sonner";
 import { t } from "@/i18n";
@@ -30,6 +31,7 @@ import {
 	migrations,
 	runStorageMigrations,
 	type MigrationProgress,
+	upgradeProjectSnapshot,
 } from "@/services/storage/migrations";
 import { loadFonts } from "@/fonts/google-fonts";
 import { DEFAULTS } from "@/timeline/defaults";
@@ -502,26 +504,23 @@ export class ProjectManager {
 		const projectId = project.metadata.id;
 		const entry = await readRecoveryJournalAnywhere({ projectId });
 		if (!entry) return null;
-		const isUsable =
-			entry.project.version === project.version &&
-			Array.isArray(entry.project.scenes) &&
-			entry.project.scenes.length > 0 &&
-			entry.savedAt > project.metadata.updatedAt.getTime();
-		if (!isUsable) {
+		if (entry.savedAt <= project.metadata.updatedAt.getTime()) {
 			clearRecoveryJournal({ projectId, through: entry.savedAt });
 			return null;
 		}
+		const recovered = await upgradeProjectSnapshot(entry.project).catch(() => null);
+		if (!isProjectSnapshot(recovered, projectId) || !recovered.scenes?.length) return null;
 		// A journal written just before a save that did land is not news.
 		const onDisk = storageService.serializeProject({ project });
 		if (
 			JSON.stringify([onDisk.scenes, onDisk.settings, onDisk.currentSceneId, onDisk.timelineViewState, onDisk.boards, onDisk.metadata.name]) ===
-			JSON.stringify([entry.project.scenes, entry.project.settings, entry.project.currentSceneId,
-				entry.project.timelineViewState, entry.project.boards, entry.project.metadata.name])
+			JSON.stringify([recovered.scenes, recovered.settings, recovered.currentSceneId,
+				recovered.timelineViewState, recovered.boards, recovered.metadata.name])
 		) {
 			clearRecoveryJournal({ projectId, through: entry.savedAt });
 			return null;
 		}
-		return entry;
+		return { ...entry, project: recovered };
 	}
 
 	/** ⌘S: a copy of the project as it is now goes into its backups (Restore previous version). */
@@ -538,7 +537,9 @@ export class ProjectManager {
 	/** Makes a saved version the project again; what it was a moment ago becomes a version of its own first. */
 	async restoreVersion({ id, createdAt }: { id: string; createdAt: number }): Promise<boolean> {
 		const chosen = (await this.listVersions({ id })).find((backup) => backup.createdAt === createdAt);
-		if (!chosen || !isOpenableProject(chosen.project)) return false;
+		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) return false;
+		const restored = await upgradeProjectSnapshot(chosen.project);
+		if (!isOpenableProject(restored)) return false;
 		try {
 			const current = await storageService.loadProject({ id });
 			if (current) await projectBackups.add({ serialized: storageService.serializeProject({ project: current.project }), reason: "before-restore" });
@@ -546,7 +547,7 @@ export class ProjectManager {
 			console.warn("[recovery] backup before restore failed", error);
 		}
 		const now = new Date().toISOString();
-		await storageService.saveSerializedProject({ serialized: { ...chosen.project, metadata: { ...chosen.project.metadata, updatedAt: now } } });
+		await storageService.saveSerializedProject({ serialized: { ...restored, metadata: { ...restored.metadata, updatedAt: now } } });
 		await this.loadAllProjects();
 		return true;
 	}

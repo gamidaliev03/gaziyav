@@ -5,6 +5,7 @@ import { PACK_RU } from "@/text/presets";
 
 export const RU_TEXT: Record<string, string> = {
 	"Add AI titles from captions": "Добавить ИИ-титры по субтитрам",
+	"Add captions with at least three words to write titles.": "Добавьте субтитры хотя бы из трёх слов, чтобы написать титры.",
 	"Writing titles…": "Пишем титры…",
 	"Add captions to write an opening and a closing title.": "Добавьте субтитры, чтобы создать вступительный и финальный титры.",
 	"Couldn't write the titles. Try again.": "Не удалось написать титры. Попробуйте ещё раз.",

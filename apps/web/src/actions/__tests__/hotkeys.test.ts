@@ -218,6 +218,33 @@ describe("timeline edits", () => {
 		Object.assign(look, { params: { ...reordered.params }, animations: twoChannels });
 		expect(buildAttributesPatch({ source: captureAttributes(look), target: reordered })).toBeNull();
 	});
+
+	test("selective attribute paste preserves the animation of kept effects on an adjustment layer", () => {
+		const keyframes = { keys: [{ id: "k", time: 0, value: 1 }] } as never;
+		const blur = { id: "blur", type: "blur", enabled: true, params: { amount: 3 } };
+		const color = { id: "color", type: "color", enabled: true, params: { amount: 3 } };
+		const source = Object.assign(el("source", 0, 100), {
+			effects: [color],
+			animations: { "effects.color.params.amount": keyframes },
+		});
+		const target = Object.assign(el("target", 0, 100), {
+			type: "effect" as const,
+			effectType: "adjustment",
+			effects: [blur, { ...color, id: "old-color" }],
+			animations: { "effects.blur.params.amount": keyframes, "effects.old-color.params.amount": keyframes },
+		});
+		const options = {
+			source: captureAttributes(source),
+			target,
+			newId: () => "new-color",
+			isColorEffect: (effect: { type: string }) => effect.type === "color",
+		};
+		const withKeys = buildAttributesPatch({ ...options, include: new Set(["color", "keyframes"]) });
+		expect(withKeys).toMatchObject({ effects: [blur, { ...color, id: "new-color" }] });
+		expect(withKeys?.animations).toEqual({ "effects.blur.params.amount": keyframes, "effects.new-color.params.amount": keyframes });
+		const withoutKeys = buildAttributesPatch({ ...options, include: new Set(["color"]) });
+		expect(withoutKeys?.animations).toEqual({ "effects.blur.params.amount": keyframes });
+	});
 });
 
 describe("In / Out", () => {

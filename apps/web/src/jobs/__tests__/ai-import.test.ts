@@ -187,6 +187,38 @@ describe("Retry of a generation restored after a restart", () => {
 			fetchMock.mockRestore();
 		}
 	});
+
+	test("Job Center Retry keeps the same active row and restores the Retry action when loading fails", async () => {
+		const previous = generation({ id: "center-retry", state: "failed", error: "Lost connection" });
+		store.jobCenter.start({ id: `ai:${previous.id}`, kind: "other", title: previous.prompt, status: "error" });
+		const retry = spyOn(client.usePoint.getState(), "retry");
+		try {
+			retry.mockRejectedValueOnce(new Error("Still offline"));
+			await source.retryPointJobInCenter(previous);
+			expect(mine(`ai:${previous.id}`)).toMatchObject({ status: "error", retry: expect.any(Function), message: "Still offline" });
+			retry.mockResolvedValueOnce({ ...previous, state: "running", error: null });
+			await source.retryPointJobInCenter(previous);
+			expect(mine(`ai:${previous.id}`)).toMatchObject({ status: "running" });
+		} finally {
+			retry.mockRestore();
+		}
+	});
+
+	test("with no browser history, a durable receipt reads the saved result before considering any submission", async () => {
+		const id = "disk-only-result";
+		const completed = generation({ id, files: [{ path: "saved.png", name: "saved.png", kind: "image" }] });
+		const requests: string[] = [];
+		const net = spyOn(globalThis, "fetch").mockImplementation((async (url: RequestInfo | URL) => {
+			requests.push(String(url));
+			return String(url).endsWith(`/job/${id}`) ? Response.json(completed) : new Response("gone", { status: 404 });
+		}) as unknown as typeof fetch);
+		try {
+			await expect(source.retryAi(record({ jobId: id }))).rejects.toThrow(/no longer on this Mac/);
+			expect(requests).toEqual([`/api/cloud/job/${id}`, `/api/cloud/file/${id}/0`]);
+		} finally {
+			net.mockRestore();
+		}
+	});
 	test("ordinary Generate reconciles the existing failed card with the server after a restart", async () => {
 		const input = { kind: "video" as const, model: "modal/h3-video-quick", prompt: "a cat" };
 		const card = generation({ id: "interrupted-video", kind: "video", state: "failed", error: "interrupted", input, projectId: "project", sceneId: "scene" });

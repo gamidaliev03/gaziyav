@@ -174,7 +174,7 @@ export async function readDiskCopy(projectId: string, signal?: AbortSignal): Pro
 /** The projects that have a copy on disk; null when the app server can't be asked (then nothing is decided). */
 export async function listDiskCopies(): Promise<Set<string> | null> {
 	if (!enabled()) return null;
-	const list = (await fetch(BASE, { cache: "no-store" })
+	const list = (await fetch(BASE, { cache: "no-store", signal: AbortSignal.timeout(2500) })
 		.then((res) => (res.ok ? res.json() : null))
 		.catch(() => null)) as Array<{ id: string; savedAt: number }> | null;
 	return Array.isArray(list) ? new Set(list.map((entry) => entry.id).filter((id) => !gone.has(id))) : null;

@@ -95,6 +95,20 @@ test("a reattached job immediately replaces its old read and ignores the stale r
 	expect(point.getState().jobs[0]).toMatchObject({ id: job.id, state: "running", progress: 70, error: null });
 });
 
+test("a malformed response leaves the previous card active so it can recover on the next poll", async () => {
+	const job = generation("malformed-status", { state: "running", progress: 40 });
+	let reads = 0;
+	respondTo((url) => {
+		expect(url).toBe(`/api/cloud/job/${job.id}`);
+		return ++reads === 1 ? new Response("<html>Restarting</html>") : Response.json({ ...job, progress: 60 });
+	});
+	point.setState({ jobs: [job] });
+	await point.getState().poll(job.id);
+	expect(point.getState().jobs[0]).toMatchObject({ state: "running", progress: 40, files: [], error: expect.stringContaining("checked again") });
+	await point.getState().poll(job.id);
+	expect(point.getState().jobs[0]).toMatchObject({ state: "running", progress: 60, error: null });
+});
+
 test("Stop reads a newer status even if a pre-cancellation poll was already in flight", async () => {
 	const job = generation("stopping");
 	const previous = Promise.withResolvers<Response>();

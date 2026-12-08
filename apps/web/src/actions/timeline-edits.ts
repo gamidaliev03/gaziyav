@@ -5,6 +5,7 @@
 import { applyRippleAdjustments, computeRippleAdjustments } from "@/ripple";
 import { buildEffectParamPath, parseEffectParamPath, parseGraphicParamPath } from "@/animation/param-paths";
 import type { ElementAnimations } from "@/animation/types";
+import { isEffectTarget } from "@/effects/targets";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import type {
@@ -213,15 +214,6 @@ export function nudgeElements({
 /** Params that are the clip's content, not its look: never pasted. */
 const CONTENT_PARAM_KEYS: ReadonlySet<string> = new Set(["content", "highlight.index"]);
 
-/** Clip types that carry an effect stack. */
-const EFFECT_ELEMENT_TYPES: ReadonlySet<ElementType> = new Set([
-	"video",
-	"image",
-	"text",
-	"sticker",
-	"graphic",
-]);
-
 export interface ElementAttributes {
 	type: ElementType;
 	params: ParamValues;
@@ -281,9 +273,8 @@ function isSameAnimations(a: ElementAnimations | undefined, b: ElementAnimations
 	return channels(a) === channels(b);
 }
 
-/** The param an animation path keys ("opacity", "params.size" → "size"); null for an effect's param. */
-function animatedParamKey(path: string): string | null {
-	if (parseEffectParamPath({ propertyPath: path })) return null;
+/** The clip param an animation path keys ("opacity", "params.size" → "size"). */
+function animatedParamKey(path: string): string {
 	return parseGraphicParamPath({ propertyPath: path })?.paramKey ?? path;
 }
 
@@ -298,36 +289,40 @@ function pasteAnimations({
 	target,
 	pastedKeys,
 	effectIds,
+	replacedEffectIds,
+	includeKeyframes,
 }: {
 	source: ElementAttributes;
 	target: TimelineElement;
 	pastedKeys: ReadonlySet<string>;
-	effectIds: ReadonlyMap<string, string> | null;
+	effectIds: ReadonlyMap<string, string>;
+	replacedEffectIds: ReadonlySet<string>;
+	includeKeyframes: boolean;
 }): ElementAnimations | undefined {
 	const next: ElementAnimations = {};
 	for (const [path, channel] of Object.entries(target.animations ?? {})) {
 		if (!channel) continue;
-		const key = animatedParamKey(path);
-		if (key === null ? effectIds !== null : pastedKeys.has(key)) continue;
+		const effect = parseEffectParamPath({ propertyPath: path });
+		if (effect && replacedEffectIds.has(effect.effectId)) continue;
+		if (!effect && includeKeyframes && pastedKeys.has(animatedParamKey(path))) continue;
 		next[path] = channel;
 	}
-	for (const [path, channel] of Object.entries(source.animations ?? {})) {
+	for (const [path, channel] of Object.entries(includeKeyframes ? source.animations ?? {} : {})) {
 		if (!channel) continue;
-		const key = animatedParamKey(path);
-		if (key !== null) {
-			if (pastedKeys.has(key)) next[path] = structuredClone(channel);
+		const effect = parseEffectParamPath({ propertyPath: path });
+		if (!effect) {
+			if (pastedKeys.has(animatedParamKey(path))) next[path] = structuredClone(channel);
 			continue;
 		}
-		const effect = parseEffectParamPath({ propertyPath: path });
-		const effectId = effect ? effectIds?.get(effect.effectId) : undefined;
-		if (effect && effectId) next[buildEffectParamPath({ effectId, paramKey: effect.paramKey })] = structuredClone(channel);
+		const effectId = effectIds.get(effect.effectId);
+		if (effectId) next[buildEffectParamPath({ effectId, paramKey: effect.paramKey })] = structuredClone(channel);
 	}
 	return Object.keys(next).length > 0 ? next : undefined;
 }
 
 /**
  * Patch that gives `target` the look of `source`: every param both clips have
- * (except content) with its keyframes, plus the effect stack for visual clips. Null when nothing applies.
+ * (except content) with its keyframes, plus the effect stack for clips and adjustment layers. Null when nothing applies.
  */
 export function buildAttributesPatch({
 	source,
@@ -359,22 +354,28 @@ export function buildAttributesPatch({
 	}
 	const patch: Partial<TimelineElement> = {};
 	if (changed) patch.params = { ...target.params, ...params };
-	let effectIds: Map<string, string> | null = null;
+	const effectIds = new Map<string, string>();
+	const replacedEffectIds = new Set<string>();
 	const pasteColor = include.has("color");
 	const pasteOther = include.has("effects");
-	if (source.effects && EFFECT_ELEMENT_TYPES.has(target.type) && (pasteColor || pasteOther)) {
+	if (source.effects && isEffectTarget(target) && (pasteColor || pasteOther)) {
 		// Each pasted effect gets its own id so the clips stay independent. A group left unchecked keeps the
 		// target's own effects of that kind.
 		const pasted = (effect: Effect) => (isColorEffect(effect) ? pasteColor : pasteOther);
-		effectIds = new Map();
-		const kept = (("effects" in target && target.effects) || []).filter((effect) => !pasted(effect));
+		const kept = (target.effects ?? []).filter((effect) => {
+			if (!pasted(effect)) return true;
+			replacedEffectIds.add(effect.id);
+			return false;
+		});
 		const incoming = source.effects.filter(pasted).map((effect) => {
 			const id = newId();
-			effectIds?.set(effect.id, id);
+			effectIds.set(effect.id, id);
 			return { ...effect, id, params: { ...effect.params } };
 		});
-		Object.assign(patch, { effects: [...kept, ...incoming] });
-		changed = true;
+		if (replacedEffectIds.size > 0 || incoming.length > 0) {
+			Object.assign(patch, { effects: [...kept, ...incoming] });
+			changed = true;
+		}
 	}
 	if (include.has("speed") && source.hasRetime && hasSpeed(target.type)) {
 		const current = "retime" in target ? target.retime : undefined;
@@ -383,9 +384,9 @@ export function buildAttributesPatch({
 			changed = true;
 		}
 	}
-	// Without «Keyframes» the target keeps its own animation (pasted values sit under it where it has keys).
-	if (include.has("keyframes")) {
-		const animations = pasteAnimations({ source, target, pastedKeys, effectIds });
+	const includeKeyframes = include.has("keyframes");
+	if (includeKeyframes || replacedEffectIds.size > 0) {
+		const animations = pasteAnimations({ source, target, pastedKeys, effectIds, replacedEffectIds, includeKeyframes });
 		if (!isSameAnimations(animations, target.animations)) {
 			patch.animations = animations;
 			changed = true;

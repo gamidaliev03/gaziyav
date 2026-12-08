@@ -16,9 +16,7 @@ import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { Settings01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointJobPrice, pointModels, pointReference, quotePoint, resultToMedia, resultToTimeline, usePoint } from "../client";
-import { startCardVariant } from "../card-variant";
-import { approveSpend } from "../spend";
+import { estimatePoint, jobModelId, type Kind, modelName, newPointVariant, type PointInput, type PointJob, type PointModel, pointJobPrice, pointModels, pointReference, resultToMedia, resultToTimeline, usePoint } from "../client";
 import { useT } from "@/i18n";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
@@ -534,21 +532,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			setSubmitting(false);
 		}
 	};
-	const another = () => void runAction(async () => {
-		if (!job.input) return;
-		const backend = job.backend ?? job.input.backend ?? "modal";
-		const input = { ...job.input, backend };
-		const projectId = job.projectId ?? EditorCore.getInstance().project.getActiveOrNull()?.metadata.id;
-		if (!projectId) throw new Error("Open the source project before creating a variant.");
-		return startCardVariant({ id: job.id, projectId, backend }, async () => {
-			const { cost, account } = await quotePoint(input, true);
-			if (!account) throw new Error("Reconnect the generation service and check its price.");
-			const consent = await approveSpend(title, cost, job.prompt, backend, { scope: { backend, account } });
-			return consent?.usd == null ? undefined : { allowed: consent.usd, variantAccount: account };
-		}, purchase => usePoint.getState().start(input, {
-			...purchase, again: true, projectId, sceneId: job.sceneId, replaces: job.replaces,
-		}));
-	});
+	const another = () => void runAction(() => newPointVariant(job));
 	const add = async (where: "timeline" | "media") => {
 		setAdding(true);
 		try {
@@ -603,8 +587,8 @@ function ResultCard({ job }: { job: PointJob }) {
 						<span className="truncate">{t("Find it free on the web")}</span>
 					</Button>
 				) : job.input ? (
-					<Button size="sm" variant="outline" disabled={submitting} onClick={() => void runAction(() => usePoint.getState().retry(job.id))} data-point-retry>
-						{t("Retry")}
+					<Button size="sm" variant="outline" disabled={submitting} onClick={job.terminal ? another : () => void runAction(() => usePoint.getState().retry(job.id))} data-point-retry>
+						{t(job.terminal ? "New variant" : "Retry")}
 					</Button>
 				) : null
 			}

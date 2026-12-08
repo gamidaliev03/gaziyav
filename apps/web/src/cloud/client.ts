@@ -18,6 +18,7 @@ import { generateUUID } from "@/utils/id";
 const BODY_LIMIT = 64e6;
 import { TICKS_PER_SECOND } from "@/wasm";
 import { approveSpend } from "./spend";
+import { startCardVariant } from "./card-variant";
 import type { ModalGenerationApproval, Started } from "./server";
 import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
@@ -110,6 +111,7 @@ export interface PointJob {
 	progress: number;
 	error: string | null;
 	canResume?: boolean;
+	terminal?: boolean;
 	files: { path: string; name: string; kind: Kind }[];
 	at: number;
 	/** Seconds asked for (video / audio). */
@@ -138,7 +140,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(`/api/cloud/${path}`, { ...init, headers: { "Content-Type": "application/json", "X-Studio": "1", ...(init?.headers ?? {}) } });
 	const data = (await res.json().catch(() => ({}))) as T & { error?: string; refused?: boolean };
 	// (a price refused is answered with 200 and `refused`: the same error for the caller, no failed request on the page)
-	if (!res.ok || data.refused) throw new Error(data.error || "The generator didn't answer. Check the internet connection.");
+	if (!res.ok || data?.refused) throw new Error(data?.error || "The generator didn't answer. Check the internet connection.");
 	return data;
 }
 
@@ -273,7 +275,7 @@ interface State {
 	/** Requests a stop. Polling reports the outcome from the server. */
 	cancel: (id: string) => Promise<void>;
 	/** Runs a failed or stopped generation again with the same settings (a new job in its place). */
-	retry: (id: string, resumeOnly?: boolean) => Promise<PointJob>;
+	retry: (id: string, resumeOnly?: boolean, signal?: AbortSignal) => Promise<PointJob>;
 }
 
 export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
@@ -290,6 +292,16 @@ let statusRead: Promise<{ visible: PointStatus; checked?: Promise<PointStatus> }
 let connectionProbe: { backend: GenerationBackend; account?: string | null; abort: AbortController; result: Promise<PointStatus> } | undefined;
 const pollingJobs = new Map<string, { job: PointJob; abort: AbortController; read: Promise<void> }>();
 const checkingCharges = new WeakMap<PointJob, Promise<void>>();
+
+export async function readPointJob(id: string, signal?: AbortSignal): Promise<Omit<PointJob, "prompt" | "at">> {
+	const status = await api<Omit<PointJob, "prompt" | "at">>(`job/${encodeURIComponent(id)}`, { signal });
+	if (!status || (status.id !== undefined && status.id !== id) ||
+		(status.state !== "queued" && status.state !== "running" && status.state !== "succeeded" && status.state !== "failed") ||
+		!Array.isArray(status.files) || status.files.some((file) => !file || typeof file.name !== "string" || typeof file.path !== "string")) {
+		throw new Error("Could not read the generation status. The same job will be checked again.");
+	}
+	return status;
+}
 
 export const usePoint = create<State>()(
 	persist(
@@ -349,11 +361,18 @@ export const usePoint = create<State>()(
 				const backend = input.backend ?? activePointBackend();
 				const confirmModal = options?.confirmModal ?? (options?.quiet === true && backend === "modal");
 				let allowed = options?.allowed;
+				let approvalAccount = options?.approvalAccount;
 				if (options?.quiet && !confirmModal && allowed === undefined) {
-					const price = await estimatePoint(input);
-					const ok = await approveSpend(describeInput(input), price, input.prompt);
+					const { cost: price, account } = await quotePoint({ ...input, backend }, backend === "wavespeed");
+					if (backend === "wavespeed" && !account) throw new Error("The generation price is unavailable.");
+					options.signal?.throwIfAborted();
+					const ok = await approveSpend(describeInput(input), price, input.prompt, false, account ? { scope: { backend, account } } : undefined);
 					if (!ok) throw new Error(`The user didn't allow spending ${usd(price)} on this. Don't try again; ask what to do instead.`);
+					if (projectId !== editor.project.getActiveOrNull()?.metadata.id || sceneId !== editor.scenes.getActiveSceneOrNull()?.id) {
+						throw new DOMException("Generation was not started.", "AbortError");
+					}
 					allowed = ok.usd ?? price;
+					approvalAccount = account;
 				}
 				const { name: _name, ...sent } = input;
 				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, retryStopped: options?.retryStopped === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
@@ -365,7 +384,6 @@ export const usePoint = create<State>()(
 					set({ jobs: [job, ...jobs.filter((item) => isActive(item) || completed.includes(item))] });
 					return job;
 				};
-				let approvalAccount = options?.approvalAccount;
 				const submit = () => {
 					const send = (dispatchId?: string, signal?: AbortSignal) => api<Started | { approval: ModalGenerationApproval }>("generate", {
 						method: "POST", signal, body: JSON.stringify({ ...body, allowed, approvalAccount, dispatchId }),
@@ -377,7 +395,7 @@ export const usePoint = create<State>()(
 					});
 				};
 				let result = await submit();
-				while ("approval" in result) {
+				while (result && "approval" in result) {
 					const { account, forecast, maxUsd } = result.approval;
 					if (!confirmModal || backend !== "modal" || !/^[a-f0-9]{64}$/.test(account) || !Number.isFinite(forecast) || forecast < 0 || !Number.isFinite(maxUsd) || maxUsd <= 0) {
 						throw new Error("The generation price is unavailable.");
@@ -394,14 +412,14 @@ export const usePoint = create<State>()(
 					approvalAccount = account;
 					result = await submit();
 				}
-				const { jobId, same } = result;
-				if (typeof jobId !== "string" || !jobId) throw new Error("The generator didn't answer. Check the internet connection.");
+				const { jobId, same } = result ?? {};
+				if (!result || typeof jobId !== "string" || !jobId) throw new Error("The generator didn't answer. Check the internet connection.");
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
 					if (existing.state === "succeeded" && same?.state === "succeeded") return { ...existing, same };
 					// Submit accepted this ID again. Reconcile its receipt even when an earlier
 					// status read marked the local card interrupted during startup.
-					const resumed: PointJob = isActive(existing) ? { ...existing } : { ...existing, state: "queued", error: null, progress: 0, files: [] };
+					const resumed: PointJob = isActive(existing) ? { ...existing } : { ...existing, state: "queued", error: null, progress: 0, files: [], terminal: undefined };
 					set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
 					const poll = get().poll(jobId);
 					if (!options?.signal) await poll;
@@ -425,7 +443,7 @@ export const usePoint = create<State>()(
 					const abort = new AbortController();
 					const read = (async () => {
 						try {
-							const status = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]) });
+							const status = await readPointJob(j.id, AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]));
 							const jobs = get().jobs;
 							if (!jobs.includes(j)) return;
 							const chargedUsd = reportedCharge(status.chargedUsd);
@@ -433,9 +451,10 @@ export const usePoint = create<State>()(
 								...j,
 								backend: j.backend ?? status.backend,
 								state: status.state,
-								progress: status.progress,
-								error: status.error,
+								progress: typeof status.progress === "number" && Number.isFinite(status.progress) ? status.progress : j.progress,
+								error: typeof status.error === "string" ? status.error : null,
 								canResume: status.canResume,
+								terminal: status.terminal,
 								files: status.files,
 								model: status.model || j.model,
 								title: status.model || j.title,
@@ -490,11 +509,11 @@ export const usePoint = create<State>()(
 				}
 				await get().poll(id);
 			},
-			retry: async (id, resumeOnly = false) => {
+			retry: async (id, resumeOnly = false, signal) => {
 				const old = get().jobs.find((j) => j.id === id);
 				if (!old?.input) throw new Error("This generation can't be repeated: start it again from the form.");
 				const backend = old.backend ?? old.input.backend ?? "modal";
-				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, ...(backend === "wavespeed" ? { allowed: old.cost } : { confirmModal: true }) });
+				const job = await get().start({ ...old.input, backend }, { projectId: old.projectId, sceneId: old.sceneId, replaces: old.replaces, take: old.take, once: true, retry: true, resumeOnly, signal, ...(backend === "wavespeed" ? { allowed: old.cost } : { confirmModal: true }) });
 				// The new run takes the old card's place.
 				if (job.id !== id) get().forget(id);
 				return job;
@@ -515,6 +534,23 @@ export const modelName = (id: string, title?: string): string => videoModelTitle
 
 /** The model a job card names: its request's model (the server's view has its title, and nothing after a relaunch). */
 export const jobModelId = (job: Pick<PointJob, "model" | "input">): string => job.input?.model || job.model;
+
+/** A new paid take from an existing card, including after a provably terminal provider result. */
+export async function newPointVariant(job: PointJob): Promise<PointJob | undefined> {
+	if (!job.input) return;
+	const backend = job.backend ?? job.input.backend ?? "modal";
+	const input = { ...job.input, backend };
+	const projectId = job.projectId ?? EditorCore.getInstance().project.getActiveOrNull()?.metadata.id;
+	if (!projectId) throw new Error("Open the source project before creating a variant.");
+	return startCardVariant({ id: job.id, projectId, backend }, async () => {
+		const { cost, account } = await quotePoint(input, true);
+		if (!account) throw new Error("Reconnect the generation service and check its price.");
+		const consent = await approveSpend(modelName(jobModelId(job), job.title), cost, job.prompt, backend, { scope: { backend, account } });
+		return consent?.usd == null ? undefined : { allowed: consent.usd, variantAccount: account };
+	}, (purchase) => usePoint.getState().start(input, {
+		...purchase, again: true, projectId, sceneId: job.sceneId, replaces: job.replaces,
+	}));
+}
 
 function reportedCharge(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -545,9 +581,9 @@ export async function estimatePoint(input: PointInput): Promise<number> {
  * The price with its standing: `exact` is what will be charged (WaveSpeed's own quote), otherwise a «from» price; an own
  * card's row has its parts and its wait (`own`: always «≈»).
  */
-export async function quotePoint(input: PointInput, forVariant = false): Promise<{ cost: number; exact: boolean; own?: OwnQuote; account?: string }> {
-	const r = await api<{ cost?: number; exact?: boolean; own?: OwnQuote; error?: string; account?: string }>(forVariant ? "estimate-variant" : "estimate", { method: "POST", body: JSON.stringify(input) });
-	if (typeof r.cost !== "number" || !Number.isFinite(r.cost) || r.cost < 0) throw new Error(r.error ?? "The generation price is unavailable.");
+export async function quotePoint(input: PointInput, forVariant = false, signal?: AbortSignal): Promise<{ cost: number; exact: boolean; own?: OwnQuote; account?: string }> {
+	const r = await api<{ cost?: number; exact?: boolean; own?: OwnQuote; error?: string; account?: string }>(forVariant ? "estimate-variant" : "estimate", { method: "POST", signal, body: JSON.stringify(input) });
+	if (typeof r?.cost !== "number" || !Number.isFinite(r.cost) || r.cost < 0) throw new Error(r?.error ?? "The generation price is unavailable.");
 	return { cost: r.cost, exact: r.exact === true, ...(r.own ? { own: r.own } : {}), ...(r.account ? { account: r.account } : {}) };
 }
 
@@ -560,7 +596,8 @@ export async function pointReference(file: Blob, kind: Kind): Promise<string> {
  * A picture, clip or sound sent to fal for a generation: its id and (clips, sounds) its seconds. `trim` sends only
  * that piece of the file (a clip as the timeline plays it); a sound can come from a clip (its own sound).
  */
-export async function pointUpload(file: Blob, kind: Kind, trim?: { from: number; length: number }): Promise<{ id: string; seconds?: number }> {
+export async function pointUpload(file: Blob, kind: Kind, trim?: { from: number; length: number }, signal?: AbortSignal): Promise<{ id: string; seconds?: number }> {
+	signal?.throwIfAborted();
 	const type = file.type || (kind === "image" ? "image/png" : kind === "audio" ? "audio/mpeg" : "video/mp4");
 	const range = trim ? `&from=${trim.from.toFixed(3)}&length=${trim.length.toFixed(3)}` : "";
 	// A clip or sound that is big, or only a piece of its file: the file goes up once by the streaming upload (the one the
@@ -571,10 +608,11 @@ export async function pointUpload(file: Blob, kind: Kind, trim?: { from: number;
 	if (kind !== "image" && (trim || file.size > BODY_LIMIT)) {
 		const named = file instanceof File ? file : new File([file], kind === "video" ? "clip.mp4" : "sound.m4a", { type });
 		const sent = await uploadOnce(`ref:${named.name}:${named.size}:${named.lastModified}`, named);
+		signal?.throwIfAborted();
 		where = `&fileId=${sent.fileId}`;
 		body = undefined;
 	}
-	const res = await fetch(`/api/cloud/reference?kind=${kind}&type=${encodeURIComponent(type)}${range}${where}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body });
+	const res = await fetch(`/api/cloud/reference?kind=${kind}&type=${encodeURIComponent(type)}${range}${where}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body, signal });
 	const data = (await res.json().catch(() => ({}))) as { assetId?: string; seconds?: number; error?: string };
 	if (!res.ok || !data.assetId) throw new Error(data.error || (kind === "image" ? "The reference picture wasn't sent. Try again." : "The file wasn't sent. Try again."));
 	return { id: data.assetId, ...(typeof data.seconds === "number" ? { seconds: data.seconds } : {}) };

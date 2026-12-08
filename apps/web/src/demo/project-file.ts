@@ -3,7 +3,7 @@
 import type { MediaAsset, MediaType } from "@/media/types";
 import { validateBoards } from "@/nodes/model";
 import { storedFileDamaged } from "@/relink/damaged";
-import { CURRENT_PROJECT_VERSION, migrations } from "@/services/storage/migrations";
+import { upgradeProjectSnapshot } from "@/services/storage/migrations";
 import { StorageQuotaExceededError } from "@/services/storage/quota";
 import { isOpenableProject } from "@/services/storage/recovery";
 import { storageService } from "@/services/storage/service";
@@ -60,9 +60,13 @@ function portableLibraryUrl(url: unknown): string | undefined {
 	// Legacy archives can still refer to a catalog sound they didn't embed.
 	const bundled = /^(?:\.?(?:\/))?(?:sounds|sfx)\/[\w./-]+$/;
 	if ((/^\/?api\/library\/file\/[\w.-]+$/.test(url) || bundled.test(url)) && !url.split("/").includes("..")) return url;
+	if (url === "./sample/music.m4a") return url;
 	try {
 		const parsed = new URL(url);
-		if (parsed.protocol === "https:" && parsed.hostname === "assets.mixkit.co" && !parsed.username && !parsed.password) {
+		if (parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.port
+			&& (parsed.hostname === "assets.mixkit.co"
+				|| (parsed.hostname === "huggingface.co"
+					&& parsed.pathname.startsWith("/datasets/adsfadfadsfadsf/gaziyav-media/resolve/main/")))) {
 			return parsed.origin + parsed.pathname;
 		}
 		const sound = parsed.pathname.match(/(?:^|\/)((?:sounds|sfx)\/[\w./-]+)$/)?.[1];
@@ -161,25 +165,6 @@ function portableProject(project: SerializedProject, media: Entry[]): Serialized
 	});
 }
 
-async function migrateArchive(project: SerializedProject, id: string): Promise<SerializedProject> {
-	let version = project.version ?? 0;
-	if (!Number.isInteger(version) || version < 0 || version > CURRENT_PROJECT_VERSION) {
-		throw new Error("This project file uses an unsupported project version.");
-	}
-	let serialized: Record<string, unknown> = { ...project, metadata: { ...project.metadata, id } };
-	for (const migration of migrations) {
-		if (migration.from !== version) continue;
-		const result = await migration.run({ projectId: id, project: serialized });
-		if (result.skipped) break;
-		serialized = result.project;
-		version = migration.to;
-	}
-	if (version !== CURRENT_PROJECT_VERSION || !isOpenableProject(serialized)) {
-		throw new Error("The project file's timeline could not be upgraded.");
-	}
-	return serialized;
-}
-
 /** A library clip can exist before its background copy, or in a browser that has no media-copy watcher. */
 async function embedLibrarySounds(project: SerializedProject, media: Entry[], files: Blob[]): Promise<void> {
 	const embedded = new Set(media.filter(({ meta }) => meta.type === "audio").map(({ meta }) => meta.librarySourceUrl));
@@ -192,7 +177,7 @@ async function embedLibrarySounds(project: SerializedProject, media: Entry[], fi
 					if (!url) throw new Error("Unknown catalog sound");
 					// Retain a known same-origin address when saving; the normalized path is for legacy archive playback.
 					const sameOrigin = typeof location !== "undefined" && new URL(clip.sourceUrl, location.href).origin === location.origin;
-					const response = await fetch(sameOrigin ? clip.sourceUrl : url);
+					const response = await fetch(sameOrigin ? clip.sourceUrl : url, { signal: AbortSignal.timeout(45_000) });
 					if (!response.ok) throw new Error("Catalog sound unavailable");
 					const blob = await response.blob();
 					const type = blob.type || "audio/mpeg";
@@ -238,15 +223,18 @@ export async function projectFileBlob(projectId: string): Promise<Blob> {
 export async function importProjectFile(file: Blob): Promise<string> {
 	const { header, files } = await decode(file);
 	const id = generateUUID();
-	const serialized = portableProject(await migrateArchive(header.project, id), header.media);
+	const { id: _storedId, ...project } = header.project as SerializedProject & { id?: string };
+	const upgraded = await upgradeProjectSnapshot({ ...project, metadata: { ...project.metadata, id } });
+	if (!upgraded) throw new Error("This project file's timeline could not be upgraded.");
+	const serialized = portableProject(upgraded, header.media);
 	const media = header.media.map(portableEntry);
+	if (!(await storageService.canStoreFile({ size: file.size })).canStore) throw new StorageQuotaExceededError({ requiredBytes: file.size });
 	const assets: MediaAsset[] = media.map(({ meta, name, type }, i) => ({ ...meta, file: new File([files[i]], name, { type }) }));
 	for (const asset of assets) {
 		if (await storedFileDamaged({ file: asset.file, type: asset.type, name: asset.file.name })) {
 			throw new Error(`The media file “${asset.name}” is damaged.`);
 		}
 	}
-	if (!(await storageService.canStoreFile({ size: file.size })).canStore) throw new StorageQuotaExceededError({ requiredBytes: file.size });
 	try {
 		for (const mediaAsset of assets) await storageService.saveMediaAsset({ projectId: id, mediaAsset });
 		await storageService.saveSerializedProject({ serialized });

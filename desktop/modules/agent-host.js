@@ -666,12 +666,16 @@ function imageBlocksOf(images) {
  * `images`: pictures the answer is about (a rendered frame to judge, say), as ACP image blocks after the words.
  * `model`: a word of the model's value or name in the session's own list («haiku» by default; «sonnet», «opus»…).
  */
-async function oneShotOn({ agent = "claude", task = "text", prompt = "", system = "", json = false, model = "", images = [] } = {}) {
+const cancelledAnswer = () => ({ ok: false, code: "cancelled" });
+
+async function oneShotOn({ agent = "claude", task = "text", prompt = "", system = "", json = false, model = "", images = [], signal } = {}) {
+	if (signal?.aborted) return cancelledAnswer();
 	try {
 		await loadHost();
 	} catch {
 		return { ok: false, error: words().notReady, code: "not-ready" };
 	}
+	if (signal?.aborted) return cancelledAnswer();
 	const text = String(prompt ?? "").slice(0, 200_000);
 	if (!text.trim()) return { ok: false, error: words().empty, code: "empty" };
 	let said = "";
@@ -689,12 +693,16 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 		onQuestion: async () => null,
 	});
 	const started = Date.now();
+	const stop = () => session.close();
+	signal?.addEventListener("abort", stop, { once: true });
 	try {
 		const info = await session.start();
+		if (signal?.aborted) return cancelledAnswer();
 		const want = String(model || (agent === "claude" ? "haiku" : "")).toLowerCase();
 		const opt = info.configOptions?.find((o) => o?.category === "model");
 		const choice = want ? opt?.options?.find((c) => `${c.value} ${c.name ?? ""}`.toLowerCase().includes(want)) : null;
 		if (choice && opt.currentValue !== choice.value) await session.setConfigOption(opt.id, choice.value).catch(() => {});
+		if (signal?.aborted) return cancelledAnswer();
 		const pictures = info.promptCapabilities?.image === false ? [] : imageBlocksOf(images);
 		if (Array.isArray(images) && images.length && !pictures.length) log(`oneshot ${task}: pictures not sent (none readable, or the agent takes none)`);
 		await session.prompt([{ type: "text", text: json ? `${text}\n\nAnswer with JSON only.` : text }, ...pictures]);
@@ -707,12 +715,14 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 			return { ok: false, error: words().failed, code: "bad-json" };
 		}
 	} catch (e) {
+		if (signal?.aborted) return cancelledAnswer();
 		log(`oneshot ${task} failed: ${String(e?.message ?? e).slice(0, 300)}`);
 		if (isBillingRejection(e)) return { ok: false, error: billingMessage(agent, language() === "ru"), code: "billing" };
 		const m = String(e?.message ?? e);
 		const code = e?.code === "not-installed" ? "not-installed" : e?.code === "sign-in" || /sign.?in|log.?in|authenticat|unauthori/i.test(m) ? "sign-in" : /ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|fetch failed|network|offline/i.test(m) ? "offline" : /usage limit|rate.?limit|limit (reached|exceeded)|quota|out of usage|usage credits/i.test(m) ? "limit" : "failed";
 		return { ok: false, error: code === "failed" ? words().failed : code === "not-installed" ? words(agent).install : words(agent).connect, code };
 	} finally {
+		signal?.removeEventListener("abort", stop);
 		session.close();
 	}
 }
@@ -740,6 +750,7 @@ function oneShotMayAsk(a) {
 	return true;
 }
 async function oneShot(a = {}, agent = layout.agent) {
+	if (a.signal?.aborted) return cancelledAnswer();
 	if (agent === "codex") {
 		if (!oneShotMayAsk(a)) return { ok: false, error: words(agent).failed, code: "failed" };
 		return oneShotOn({ ...a, agent, model: "" });
@@ -750,6 +761,7 @@ async function oneShot(a = {}, agent = layout.agent) {
 	const failed = [];
 	let last = null;
 	for (let i = 0; i < order.length; i++) {
+		if (a.signal?.aborted) return cancelledAnswer();
 		const m = order[i];
 		if ((modelOut.get(m) ?? 0) > Date.now() && i < order.length - 1) continue;
 		// the ceiling of the job: no model is asked when the job may not ask any more

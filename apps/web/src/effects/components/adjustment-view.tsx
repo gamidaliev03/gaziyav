@@ -6,6 +6,7 @@ import { tileActivation } from "@/components/editor/panels/assets/tile-activatio
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
+import { registerCanceller } from "@/editor/cancel-interaction";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import { buildDefaultEffectInstance } from "@/effects";
 import {
@@ -21,7 +22,8 @@ import { encodeCube, parseCube } from "@/effects/luts/cube";
 import { getLutStrip, LOOKS, lookTextureId } from "@/effects/luts/looks";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
+import { useElementPreview } from "@/timeline/hooks/use-element-preview";
 import { isVisualElement } from "@/timeline/element-utils";
 import { buildEffectElement } from "@/timeline/element-utils";
 import { cn } from "@/utils/ui";
@@ -66,28 +68,24 @@ export function targetParams(target: Target): ParamValues {
 	return { ...defaults, ...(target.effect?.params ?? {}) };
 }
 
+function colorParamPatch(element: TimelineElement, target: Target, params: ParamValues): Partial<TimelineElement> {
+	if (target.kind === "layer") return { params };
+	if (!isVisualElement(element)) return {};
+	const effects = element.effects ?? [];
+	const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
+	return { effects: existing
+		? effects.map((effect) => effect.id === existing.id ? { ...effect, params, enabled: true } : effect)
+		: withColorEffect(effects, { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params }) };
+}
+
 /** Returns new tracks with the target's color params replaced. */
 export function withParams(tracks: SceneTracks, target: Target, params: ParamValues): SceneTracks {
-	const patchElement = (element: TimelineElement): TimelineElement => {
-		if (element.id !== target.element.id) return element;
-		if (target.kind === "layer") return { ...element, params } as TimelineElement;
-		if (!isVisualElement(element)) return element;
-		const effects = element.effects ?? [];
-		const existing = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
-		// a new colour effect goes before the clip's grade nodes (colour/grade): the window shows it as their first row
-		const added = { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params };
-		const nextEffects = existing
-			? effects.map((e) => (e.id === existing.id ? { ...e, params, enabled: true } : e))
-			: withColorEffect(effects, added);
-		return { ...element, effects: nextEffects } as TimelineElement;
-	};
-	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
-		track.id === target.trackId ? ({ ...track, elements: track.elements.map(patchElement) } as T) : track;
-	return {
-		...tracks,
-		main: patchTrack(tracks.main),
-		overlay: tracks.overlay.map((t) => patchTrack(t as never)) as SceneTracks["overlay"],
-	};
+	return updateElementInSceneTracks({
+		tracks,
+		trackId: target.trackId,
+		elementId: target.element.id,
+		update: (element) => ({ ...element, ...colorParamPatch(element, target, params) }) as TimelineElement,
+	});
 }
 
 /** Live update without history (during a slider drag). */
@@ -109,6 +107,34 @@ export function applyParams(target: Target, params: ParamValues) {
 	if (!before) return;
 	EditorCore.getInstance().command.execute({
 		command: new TracksSnapshotCommand({ before, after: withParams(before, target, params) }),
+	});
+}
+
+/** Hold a comparison frame without writing the project or restoring a stale scene on release. */
+export function holdColorPreview(before: SceneTracks, tracks: SceneTracks): () => void {
+	const { timeline } = EditorCore.getInstance();
+	timeline.previewTrackLayout({ before, tracks });
+	const release = () => {
+		unregister();
+		if (timeline.getPreviewTrackLayout() === tracks) timeline.discardPreview();
+	};
+	const unregister = registerCanceller({ fn: release });
+	return release;
+}
+
+export function withColorBypassed(tracks: SceneTracks, target: Target): SceneTracks {
+	return updateElementInSceneTracks({
+		tracks,
+		trackId: target.trackId,
+		elementId: target.element.id,
+		update: (element) => {
+			if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
+				const params = { ...NEUTRAL(), lutData: element.params.lutData ?? "", lutName: element.params.lutName ?? "" };
+				return { ...element, params };
+			}
+			if (!isVisualElement(element) || !element.effects) return element;
+			return { ...element, effects: element.effects.map((effect) => effect.type === COLOR_EFFECT_TYPE ? { ...effect, enabled: false } : effect) };
+		},
 	});
 }
 
@@ -141,48 +167,47 @@ const NEUTRAL = (): ParamValues => buildDefaultEffectInstance({ effectType: COLO
 
 export function ColorControls({ target }: { target: Target }) {
 	const t = useT();
-	const params = targetParams(target);
-	// The tracks before an edit: taken on its first change (never on a press alone, which may change nothing and would
-	// leave a stale snapshot for the next edit) and turned into one undo step once the edit's last value is in.
-	const beforeRef = useRef<SceneTracks | null>(null);
+	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId: target.trackId, elementId: target.element.id, fallback: target.element });
+	const startingParams = useRef<ParamValues | null>(null);
+	const committedParams = targetParams(target);
+	const params = startingParams.current
+		? target.kind === "layer"
+			? { ...NEUTRAL(), ...renderElement.params }
+			: { ...NEUTRAL(), ...(isVisualElement(renderElement) ? renderElement.effects?.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.params : undefined) }
+		: committedParams;
 	const latest = useRef(params);
 	latest.current = params;
 	const edit: ColorEdit = {
 		start: () => {
-			beforeRef.current ??= tracksNow();
+			startingParams.current ??= committedParams;
 		},
-		preview: (patch) => previewParams(target, { ...latest.current, ...patch }),
-		end: () =>
-			queueMicrotask(() => {
-				commitFrom(beforeRef.current);
-				beforeRef.current = null;
-			}),
+		preview: (patch) => {
+			latest.current = { ...latest.current, ...patch };
+			previewUpdates(colorParamPatch(renderElement, target, latest.current));
+		},
+		end: () => {
+			const initial = startingParams.current;
+			startingParams.current = null;
+			if (!initial) return;
+			if (Object.keys(initial).every((key) => initial[key] === latest.current[key])) {
+				EditorCore.getInstance().timeline.discardPreview();
+			} else {
+				commit();
+			}
+		},
 		apply: (patch) => applyParams(target, { ...latest.current, ...patch }),
 	};
-	// Before / after: held down, the picture shows the clip without its grading (preview only, no history).
-	const held = useRef<ParamValues | null>(null);
-	// the tracks as they were when the button went down: the release puts exactly them back (writing the grading back
-	// instead added a colour effect to a clip that had none — outside the undo history)
-	const heldTracks = useRef<SceneTracks | null>(null);
+	const releaseHeld = useRef<(() => void) | null>(null);
 	const holdBefore = () => {
-		if (held.current) return;
-		held.current = latest.current;
-		heldTracks.current = tracksNow();
-		previewParams(target, { ...NEUTRAL(), lutData: latest.current.lutData ?? "", lutName: latest.current.lutName ?? "" });
+		if (releaseHeld.current) return;
+		const before = tracksNow();
+		if (before) releaseHeld.current = holdColorPreview(before, withColorBypassed(before, target));
 	};
 	const releaseBefore = () => {
-		if (!held.current) return;
-		const graded = held.current;
-		const before = heldTracks.current;
-		held.current = null;
-		heldTracks.current = null;
-		if (before) EditorCore.getInstance().timeline.updateTracks(before);
-		else previewParams(target, graded);
+		releaseHeld.current?.();
+		releaseHeld.current = null;
 	};
-	// a section that closes while the button is held (selection changed) puts the grading back
-	const releaseRef = useRef(releaseBefore);
-	releaseRef.current = releaseBefore;
-	useEffect(() => () => releaseRef.current(), []);
+	useEffect(() => () => releaseHeld.current?.(), []);
 	const dirty = GROUPS.some((g) => !isColorGroupNeutral(g.id, params));
 
 	const fileRef = useRef<HTMLInputElement>(null);
@@ -311,6 +336,7 @@ export function ColorControls({ target }: { target: Target }) {
 					data-color-before
 					title={target.kind === "layer" ? t("Hold to see the picture without this layer's grading") : t("Hold to see the clip without its grading")}
 					onPointerDown={(event) => {
+						if (event.button !== 0) return;
 						event.currentTarget.setPointerCapture(event.pointerId);
 						holdBefore();
 					}}

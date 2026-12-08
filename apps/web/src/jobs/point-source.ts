@@ -2,7 +2,7 @@
 // `ai:<id>` — queued (it breathes), then its percent, cancel, a failure with retry, durable on disk. The Generate tab's card
 // is its placeholder (it reads the same generation); one Claude started (quiet: it lands in Media and on the timeline by
 // itself) also has a Media placeholder that the result takes the place of (cloud/client.ts importResult: the same id).
-import { importStarted, type PointJob, resultMediaId, resultToMedia, retryImport, usePoint } from "@/cloud/client";
+import { importStarted, newPointVariant, type PointInput, type PointJob, readPointJob, resultMediaId, resultToMedia, retryImport, usePoint } from "@/cloud/client";
 import { type DurableRecord, registerResumer } from "./durable";
 import { jobCenter, useJobsStore } from "./store";
 
@@ -32,6 +32,21 @@ export function watchQuietImport({ id, job, graceMs = QUIET_IMPORT_GRACE_MS }: {
 	watched.set(id, timer);
 }
 
+export function retryPointJobInCenter(job: PointJob) {
+	const id = jobId(job);
+	const fail = (message: string) => {
+		jobCenter.fail(id, message);
+		jobCenter.update(id, { retry: () => void retryPointJobInCenter(job) });
+	};
+	jobCenter.update(id, { status: "running", queued: true, retry: undefined, message: undefined });
+	return (job.terminal ? newPointVariant(job) : usePoint.getState().retry(job.id)).then((next) => {
+		if (!next) fail(job.error || "The generation failed");
+		else if (next.id !== job.id) jobCenter.remove(id);
+	}, (error: unknown) => {
+		fail(error instanceof Error && error.name !== "AbortError" ? error.message : job.error || "The generation failed");
+	});
+}
+
 function sync(list: PointJob[]) {
 	const jobs = useJobsStore.getState().jobs;
 	for (const j of list) {
@@ -48,6 +63,8 @@ function sync(list: PointJob[]) {
 				progress: j.state === "queued" ? undefined : Math.max(0, Math.min(1, (j.progress ?? 0) / 100)),
 				startedAt: j.at,
 				cancel: () => void usePoint.getState().cancel(j.id).catch(() => {}),
+				retry: undefined,
+				message: undefined,
 				resume: { type: "ai", jobId: j.id, ...(j.input ? { input: j.input } : {}), projectId: j.projectId, sceneId: j.sceneId, take: j.take, cost: j.cost },
 				...(j.quiet
 				? { place: { media: { assetId: aiAssetId(j.id), projectId: j.projectId, name: `${j.prompt.trim().slice(0, 40) || "AI"}`, type, origin: "result" as const, duration: j.duration } } }
@@ -65,48 +82,65 @@ function sync(list: PointJob[]) {
 		} else if (j.error === "Cancelled") jobCenter.cancelled(id);
 		else {
 			jobCenter.fail(id, j.error || "The generation failed");
-			if (j.input && !j.quiet)
-				jobCenter.update(id, {
-					// The tile stays until the new take has really started (the owner, 28.11: Retry made the tile vanish
-					// as if × was pressed — the retry failed silently after the tile was already removed): it shows
-					// «starting» meanwhile, and a refused retry comes back on the same tile with its reason.
-					retry: () => {
-						jobCenter.update(id, { status: "running", progress: 0, retry: undefined, message: undefined } as never);
-						void usePoint
-							.getState()
-							.retry(j.id)
-							.then(() => jobCenter.remove(id))
-							.catch((err: unknown) => jobCenter.fail(id, err instanceof Error ? err.message : String(err || "The generation failed")));
-					},
-				});
+			if (j.input) jobCenter.update(id, { retry: () => void retryPointJobInCenter(j) });
 		}
 	}
 }
 
 registerResumer("ai", {
-	// This run (the page reloaded): the generations list is kept and polled — its mirror carries on by itself.
-	resume: () => {},
-	// An earlier run: the server no longer knows it; Retry asks for it again (the user's own press, a new charge) —
-	// unless the generation itself had finished: its result is still on this Mac, and Retry only brings it into Media.
+	resume: (record) => {
+		const restored = pointJobFromRecord(record);
+		if (!restored || usePoint.getState().jobs.some((job) => job.id === restored.id)) return;
+		usePoint.setState(({ jobs }) => ({ jobs: [restored, ...jobs] }));
+		void usePoint.getState().poll(restored.id);
+	},
 	retry: (r) => retryAi(r),
 });
+
+type SavedPointJob = { input?: PointInput; projectId?: string; sceneId?: string; take?: string; cost?: number };
+
+function pointJobFromRecord(record: DurableRecord): PointJob | undefined {
+	const id = record.resume.jobId;
+	if (typeof id !== "string" || !id) return;
+	const saved = record.resume as SavedPointJob;
+	const media = record.place?.media;
+	return {
+		id, input: saved.input, backend: saved.input?.backend,
+		kind: saved.input?.kind ?? media?.type ?? "image", model: saved.input?.model ?? "", prompt: saved.input?.prompt ?? record.title,
+		projectId: saved.projectId ?? record.target.projectId, sceneId: saved.sceneId, take: saved.take, cost: saved.cost ?? 0,
+		state: record.state === "queued" ? "queued" : "running", progress: (record.progress ?? 0) * 100, at: record.startedAt,
+		files: [], error: null, quiet: !!media, duration: media?.duration,
+	};
+}
 
 /**
  * Retry restores the same take. A finished generation only needs its Media result to be recovered.
  */
-export function retryAi(r: DurableRecord) {
-	const jobId = typeof r.resume.jobId === "string" ? r.resume.jobId : undefined;
-	const known = jobId ? usePoint.getState().jobs.find((j) => j.id === jobId) : undefined;
+export async function retryAi(r: DurableRecord) {
+	const restored = pointJobFromRecord(r);
+	let known = usePoint.getState().jobs.find((j) => j.id === restored?.id);
+	if (!known && restored) {
+		const status = await readPointJob(restored.id, AbortSignal.timeout(12_000));
+		known = { ...restored, ...status, id: restored.id };
+		usePoint.setState(({ jobs }) => ({ jobs: [known!, ...jobs.filter((job) => job.id !== restored.id)] }));
+	}
 	if (known?.state === "succeeded" && known.files.length) return resultToMedia(known);
+	if (known && active(known)) return known;
+	if (known?.terminal && known.input) {
+		const replacement = await newPointVariant(known);
+		if (!replacement) throw new DOMException("Generation was not started.", "AbortError");
+		return replacement;
+	}
 	if (known?.input) return usePoint.getState().retry(known.id);
-	const saved = r.resume as { input?: Parameters<ReturnType<typeof usePoint.getState>["start"]>[0]; projectId?: string; sceneId?: string; take?: string; cost?: number };
+	const saved = r.resume as SavedPointJob;
 	if (saved.input) return usePoint.getState().start(saved.input, {
 		retry: true,
 		projectId: known?.projectId ?? saved.projectId,
 		sceneId: known?.sceneId ?? saved.sceneId,
 		take: known?.take ?? saved.take,
-		...(saved.input.backend === "wavespeed" ? { allowed: known?.cost ?? saved.cost } : {}),
+		...(saved.input.backend === "wavespeed" ? { allowed: known?.cost ?? saved.cost } : { confirmModal: true }),
 	});
+	throw new Error("This generation can't be repeated: start it again from the form.");
 }
 
 // A local model's download (ondevice/client.ts requireModel, craft B): a reload re-attaches to the server's running job;

@@ -463,6 +463,43 @@ describe("Modal jobs and results", () => {
 		expect(view.files).toHaveLength(0);
 		expect(cancels()).toHaveLength(1);
 	});
+
+	test("an accepted Modal result remains recoverable after delivery fails and a restart", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "Retry a blocked result download" };
+		const scope = "delivery-failure";
+		globalThis.fetch = (async (resource: string | URL | Request, init?: RequestInit) => {
+			if (String(resource).includes("/api/files/")) return json({ error: "download is blocked" }, 403);
+			return fake(resource, init);
+		}) as unknown as typeof fetch;
+		const { jobId } = await S.generate(input, undefined, { scope });
+		expect(await settled(jobId)).toMatchObject({ state: "failed", canResume: true, terminal: false });
+		((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(jobId);
+		expect(S.job(jobId)).toMatchObject({ state: "failed", canResume: true });
+		globalThis.fetch = fake as unknown as typeof fetch;
+		expect((await S.generate(input, undefined, { scope, retry: true, resumeOnly: true })).jobId).toBe(jobId);
+		expect((await settled(jobId)).state).toBe("succeeded");
+		expect(posts()).toHaveLength(1);
+	});
+
+	test("a terminal Modal failure keeps its job while a new explicit Canvas press starts one replacement", async () => {
+		const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "New run after a terminal job" };
+		const scope = "terminal-failure";
+		globalThis.fetch = (async (resource: string | URL | Request, init?: RequestInit) => {
+			const matches = /\/api\/jobs\/([^/]+)$/.exec(String(resource));
+			if (matches && (!init?.method || init.method === "GET")) return json({ id: matches[1], status: "failed", error: "Worker failed" });
+			return fake(resource, init);
+		}) as unknown as typeof fetch;
+		const { jobId } = await S.generate(input, undefined, { scope });
+		expect(await settled(jobId)).toMatchObject({ state: "failed", canResume: false, terminal: true, error: "Worker failed" });
+		await expect(S.generate(input, undefined, { scope, retry: true })).rejects.toThrow("Choose New variant");
+		expect(posts()).toHaveLength(1);
+		globalThis.fetch = fake as unknown as typeof fetch;
+		const replacement = await S.generate(input, undefined, { scope, retryStopped: true });
+		expect(replacement.jobId).not.toBe(jobId);
+		expect((await settled(replacement.jobId)).state).toBe("succeeded");
+		expect((await S.generate(input, undefined, { scope, retryStopped: true })).jobId).toBe(replacement.jobId);
+		expect(posts()).toHaveLength(2);
+	});
 });
 
 describe("unchanged file helpers", () => {
