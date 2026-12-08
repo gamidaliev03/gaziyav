@@ -46,11 +46,17 @@ Modal used 83.7 GPU seconds. Its figure excludes storage and other account charg
 
 ![Three frames from each provider's output, Modal above and WaveSpeed below](assets/h3-provider-comparison.jpg)
 
-### How much did a short voice-over cost?
-
-We used Qwen3 TTS to read the same 48-character English line in Ryan’s voice. With the weights already downloaded, our updated Modal service saved a 24 kHz WAV in **51.10 s** and its job meter recorded **$0.0083**. WaveSpeed delivered a 24 kHz MP3 in **15.00 s** and charged **$0.005**. Both recordings contain all nine words. Timing and cost can change with the text and the state of the worker. [WaveSpeed Qwen3 TTS pricing](https://wavespeed.ai/docs/docs-api/wavespeed-ai/qwen3-tts/text-to-speech)
-
 The editor is free. Before a new cloud voice-over, Gaziyav shows the quote for the current account. Saved takes can be reopened without a second order. Outputs appear in the project. Modal results are eligible for cloud cleanup after the local receipt grace period.
+
+### One shot, two ways to pay
+
+| Measured task | Modal job meter | WaveSpeed debit |
+| --- | --- | --- |
+| MiniMax H3, 5-second 480p video | $0.0463 · 159 s | $0.10 · 41 s |
+| Qwen3 TTS, 48 characters | $0.0083 · 51 s | $0.005 · 15 s |
+| Lip sync, the same 4.48-second clip | TBDub Student · $0.052 · 225 s | Sync Lipsync 2 · $0.25 · 55 s |
+
+The video and speech trials used downloaded weights on Modal. The lip-sync trial used different models and included the first Modal run. Times run through local delivery. A Modal workspace invoice can include other charges. [Measured examples and setup](docs/guide.md#connect-cloud-generation)
 
 ## Install and build
 
