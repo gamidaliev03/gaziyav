@@ -154,6 +154,7 @@ export const RU_STUDIO: Record<string, string> = {
 	// ── Models on this Mac
 	"Repair": "Починить",
 	"Model files are missing or incomplete. Repair the model to use this feature.": "Часть файлов модели отсутствует или повреждена. Почините модель, чтобы пользоваться инструментом.",
+	"Repair the model in Settings → Performance → Models.": "Восстановите модель в разделе «Настройки → Производительность → Модели».",
 	"· from an earlier version: press Repair once to check it": "· из прежней версии: нажмите «Починить», чтобы проверить",
 	"Downloading in the background · {p} %": "Загружается в фоне · {p} %",
 	"Downloads in the background later, or when you first use it.": "Загрузится в фоне позже или при первом использовании.",

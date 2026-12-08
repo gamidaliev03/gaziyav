@@ -225,7 +225,7 @@ export function ondeviceUnavailable(id: ModelId): string | null {
 	const why = unsupported(spec);
 	if (why) return why;
 	if (!isInstalled(spec)) {
-		return hasVerifiedMarker(spec) ? `${spec.title} needs repair in Settings → Services.` : `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
+		return hasVerifiedMarker(spec) ? "Repair the model in Settings → Performance → Models." : `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
 	}
 	return null;
 }
