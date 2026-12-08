@@ -266,6 +266,37 @@ describe("the node engine", () => {
 		expect(e.running()).toEqual([]);
 	});
 
+	test("a paid file finishing during Stop is kept and no downstream task is submitted", async () => {
+		const b = lipsyncBoard();
+		let accepted!: () => void;
+		let finish!: () => void;
+		const started = new Promise<void>((resolve) => { accepted = resolve; });
+		const importing = new Promise<void>((resolve) => { finish = resolve; });
+		let downstream = 0;
+		const e = createEngine({
+			voice: {
+				price: () => ({ usd: 0.01, steps: 1 }),
+				run: async (_node, _inputs, ctl) => {
+					ctl.onJob?.({ api: "voice", id: "paid", startedAt: 1, sig: ctl.sig });
+					accepted();
+					await importing;
+					return out("audio", { mediaId: "already-paid", costUsd: 0.01 });
+				},
+			},
+			lipsync: {
+				price: () => ({ usd: 0.02, steps: 1 }),
+				run: async () => { downstream++; return out("video"); },
+			},
+		}, b.hooks);
+		const running = e.run(e.plan(b.board, b.ids.lip));
+		await started;
+		e.cancel(b.ids.voice);
+		finish();
+		expect(await running).toMatchObject({ cancelled: true, done: [b.ids.voice], usd: 0.01 });
+		expect(b.board.nodes.find((n) => n.id === b.ids.voice)).toMatchObject({ output: { mediaId: "already-paid" } });
+		expect(downstream).toBe(0);
+	});
+
 	test("staleness: new words make the voice and the lipsync stale, and the next press makes both again", async () => {
 		const b = lipsyncBoard();
 		const s = standIns();

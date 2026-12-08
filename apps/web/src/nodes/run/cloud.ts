@@ -10,6 +10,7 @@ import { activePointBackend, type Kind, type PointInput, type PointJob, type Poi
 import { approveSpend } from "@/cloud/spend";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import type { VideoMode } from "@/fal/video";
+import type { StepCtl } from "../engine";
 import { outputKey, type BoardNode, type NodeInputs, type NodeJob, type NodeOutput } from "../model";
 import { generationFilePorts, generationInput, generationTextProblem, imageReferenceProblem, modelInMode } from "../generation";
 import { unsupportedNodeModel, videoModeForPorts } from "../params";
@@ -138,6 +139,8 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 
 function cloudRunner(type: "picture" | "video"): NodeRunner {
 	const kind: Kind = type === "picture" ? "image" : "video";
+	const changedPrice = "The updated price exceeds the remaining canvas budget. Check the price and run again.";
+	const changedAccount = "The generation account changed. Check the price and run again.";
 	return {
 		async price(node, inputs, options): Promise<PriceQuote> {
 			const projectId = editor().project.getActiveOrNull()?.metadata.id;
@@ -163,30 +166,39 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			const lastField = model.fields?.find((field) => field.role === "lastImage");
 			const q = await quotePoint({
 				...generationInput(node, kind, model.id, prompt ?? "…", mode, portrait, model),
+				backend,
 				...(pictures ? { reference_count: pictures } : {}),
 				...(clip !== undefined ? { reference_video_duration_seconds: Math.ceil(clip) } : {}),
 				...(sound !== undefined ? { reference_audio_duration_seconds: Math.ceil(sound) } : {}),
 				...(lastField && wanted.has("end") && inputs.end ? { media_counts: { [lastField.name]: 1 } } : {}),
-			});
-			return { usd: q.cost, steps: 1, ...((!q.exact || unmade || prompt === undefined) && { estimated: true }) };
+			}, true);
+			const usd = Math.ceil(q.cost * 1e4 - 1e-9) / 1e4;
+			return { usd, account: q.account, steps: 1, ...((!q.exact || unmade || prompt === undefined) && { estimated: true }) };
 		},
 		async run(node, inputs, ctl) {
+			const source = variantSource(node, ctl.projectId);
+			const { budgetAccount, quotedUsd } = ctl as StepCtl;
 			const prepare = async () => {
 				const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
 				const portrait = portraitCanvas();
 				const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
 				const backend = activePointBackend();
+				let allowed = budgetOf(ctl);
+				if (backend === "modal") {
+					if (!budgetAccount || quotedUsd === undefined) throw new Error("The generation price is unavailable.");
+					allowed = Math.min(allowed ?? Number.POSITIVE_INFINITY, quotedUsd);
+				}
 				const model = await modelOf(node, kind, mode, backend);
 				const prompt = promptOf(node, inputs) ?? "";
 				const blocking = generationTextProblem(prompt, kind, model) ?? (kind === "image" ? imageReferenceProblem(model.id, count(inputs, "refs"), model) : undefined);
 				if (blocking) throw new Error(blocking);
 				const input = await withFiles({ ...generationInput(node, kind, model.id, prompt, mode, portrait, model), backend }, inputs, ctl);
-				let allowed = budgetOf(ctl);
 				if (backend === "wavespeed") {
-					const exact = await quotePoint(input);
+					const exact = await quotePoint(input, true);
 					verifyRun(ctl);
+					if (budgetAccount && exact.account !== budgetAccount) throw new Error(changedAccount);
 					if (allowed !== undefined && exact.cost > allowed + 1e-9) {
-						throw new Error("The updated price exceeds the remaining canvas budget. Check the price and run again.");
+						throw new Error(changedPrice);
 					}
 					if (allowed === undefined) {
 						const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
@@ -200,13 +212,24 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			const submit = (input: PointInput, sceneId?: string, allowed?: number, take?: string, resuming = false) => {
 				verifyRun(ctl);
 				ctl.onStage(resuming ? "Picking up" : "Starting", 0);
+				const modalApproval = !resuming && input.backend === "modal";
 				return usePoint.getState().start(input, {
-					projectId: ctl.projectId, sceneId, once: true, allowed, take,
+					projectId: ctl.projectId, sceneId, once: true, allowed, take, signal: ctl.signal,
 					...(resuming ? { retry: true, resumeOnly: true } : { again: !!take }),
+					...(modalApproval && {
+						confirmModal: true,
+						approvalAccount: budgetAccount,
+						checkModalApproval: async () => {
+							// An approval reply means that this submission did not start a purchase.
+							if (take) forgetFinishedCanvasVariant(source, take);
+							throw new Error(changedPrice);
+						},
+					}),
+					...(!resuming && input.backend === "wavespeed" && budgetAccount && take && { variantAccount: budgetAccount }),
 				});
 			};
 			const job = ctl.again
-				? await withCanvasVariant(variantSource(node, ctl.projectId), prepare, (request, resuming, allowed) => submit(request.input, request.sceneId, allowed, request.take, resuming))
+				? await withCanvasVariant(source, prepare, (request, resuming, allowed) => submit(request.input, request.sceneId, allowed, request.take, resuming))
 				: await prepare().then(({ input, sceneId, allowed }) => submit(input, sceneId, allowed));
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);

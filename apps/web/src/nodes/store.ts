@@ -230,13 +230,22 @@ export const useNodesStore = create<NodesState>()((set, get) => {
 	const through = (boardId: string | undefined, id: string, fn: (n: BoardNode) => BoardNode) => {
 		const s = get();
 		const board = boardOf(s, boardId);
-		if (!board || !board.nodes.some((n) => n.id === id)) return;
+		if (!board) return;
+		// A paid job can be accepted or finish while its node exists only in Undo or Redo.
+		let touched = false;
+		const fix = (snapshot: Board) => {
+			if (!snapshot.nodes.some((n) => n.id === id)) return snapshot;
+			touched = true;
+			return settle(mapNode(snapshot, id, fn));
+		};
+		const next = fix(board);
 		const h = s.history[board.id];
 		if (h) {
-			const fix = (b: Board) => (b.nodes.some((n) => n.id === id) ? settle(mapNode(b, id, fn)) : b);
-			set({ history: { ...s.history, [board.id]: { ...h, past: h.past.map(fix), future: h.future.map(fix), mergeKey: undefined } } });
+			const past = h.past.map(fix);
+			const future = h.future.map(fix);
+			if (touched) set({ history: { ...s.history, [board.id]: { ...h, past, future, mergeKey: undefined } } });
 		}
-		putBoard({ ...settle(mapNode(board, id, fn)), updatedAt: Date.now() });
+		if (next !== board) putBoard({ ...next, updatedAt: Date.now() });
 	};
 
 	return {

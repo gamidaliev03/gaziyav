@@ -199,6 +199,8 @@ export interface VideoPrefs {
 interface PointStartOptions {
 	quiet?: boolean;
 	confirmModal?: boolean;
+	/** A Canvas run supplies its approved workspace and ceiling before submitting. */
+	approvalAccount?: string;
 	checkModalApproval?: (approval: ModalGenerationApproval) => Promise<void>;
 	signal?: AbortSignal;
 	allowed?: number;
@@ -285,7 +287,7 @@ export const usePoint = create<State>()(
 				const { name: _name, ...sent } = input;
 				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
 				type Accepted = { jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: SameGeneration };
-				let approvalAccount: string | undefined;
+				let approvalAccount = options?.approvalAccount;
 				const submit = () => {
 					options?.signal?.throwIfAborted();
 					return api<Accepted | { approval: ModalGenerationApproval }>("generate", {

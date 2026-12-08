@@ -47,6 +47,7 @@ import {
 export interface StepCtl extends RunCtl {
 	budgetUsd?: number;
 	budgetAccount?: string;
+	quotedUsd?: number;
 	/** On a pick-up after a reload: what is wired into the node now (a job of several calls goes on from it). */
 	inputs?: NodeInputs;
 }
@@ -185,7 +186,6 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						setJob(projectId, boardId, node.id, { ...job, sig, ...(sourceClip && { sourceClip }) });
 					},
 				} as StepCtl);
-				if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 				const output: NodeOutput = { ...out, type: out.type ?? OUT_TYPE[node.kind], sig, madeAt: out.madeAt || Date.now(), ...(sourceClip && { sourceClip }) };
 				// The result belongs to the project the press started in. Another project may hold a board with the
 				// same id (a duplicated project keeps the ids): the result is never written into that one.
@@ -291,6 +291,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					}
 					if (node.job && runner.reattach) {
 						await engine.reattach(board, id);
+						if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 						const resumed = hooks.board(plan.boardId);
 						const next = resumed && nodeById(resumed, id);
 						if (next?.job) throw new Error("The previous job could not be verified. Retry follows the same job.");
@@ -300,13 +301,15 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						return;
 					}
 					const inputs = readyInputs(board, node);
-				const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: price.perNode[id]?.account }, chain.ac.signal);
+					const quote = price.perNode[id];
+					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: quote?.account, quotedUsd: quote?.usd }, chain.ac.signal);
 					const out = await flight.done;
 					if (out) {
 						finished.add(id);
 						report.done.push(id);
 						report.usd = round(report.usd + (out.costUsd ?? 0));
 					}
+					if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 					return;
 				}
 			};
@@ -406,8 +409,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 							// a job of several calls (a dub: the voice, then the lips) saves the one it goes on to
 							onJob: (next: NodeJob) => setJob(projectId, board.id, node.id, { ...next, sig: job.sig, ...(job.sourceClip && { sourceClip: job.sourceClip }) }),
 						} as StepCtl);
-						if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 						if (!out) {
+							if (ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 							setJob(projectId, board.id, node.id, undefined);
 							setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: NO_RECOVERY });
 							return null;

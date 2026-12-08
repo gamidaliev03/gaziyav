@@ -219,6 +219,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"WaveSpeed did not report a valid balance.": "Не удалось получить баланс от WaveSpeed.",
 	"The previous WaveSpeed job could not be matched. Nothing new was submitted.": "Не удалось сопоставить предыдущую задачу WaveSpeed. Новый запрос не отправлен.",
 	"The updated price exceeds the remaining canvas budget. Check the price and run again.": "Новая цена превышает остаток бюджета канваса. Проверьте цену и запустите снова.",
+	"The generation account changed. Check the price and run again.": "Аккаунт сервиса изменился. Проверьте цену и запустите снова.",
 	"The previous Modal job is saved, but its project inputs are missing. Open the original generation card or check the Modal workspace.": "Предыдущая задача Modal сохранена, но в проекте не хватает её исходников. Откройте исходную карточку генерации или проверьте рабочее пространство Modal.",
 	"Open the project to add this result.": "Откройте проект, чтобы добавить результат.",
 	"The active timeline changed. The result is in Media.": "Открыт другой таймлайн. Результат сохранён в медиа.",

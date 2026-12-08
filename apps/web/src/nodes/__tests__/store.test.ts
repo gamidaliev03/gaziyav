@@ -60,6 +60,40 @@ describe("the canvas store", () => {
 		expect(board().nodes.find((n) => n.id === v)?.output?.mediaId).toBe("m1");
 	});
 
+	test("undoing deletion restores a paid result that finished while the node was hidden", () => {
+		S().openFor("p1", undefined);
+		const text = S().addNode("text", { x: 0, y: 0 }, { params: { text: "Hello" } });
+		const voice = S().addNode("voice", { x: 360, y: 0 });
+		S().connect({ node: text, port: "out" }, { node: voice, port: "text" });
+		const id = board().id;
+		const sig = nodeSig(board(), voice);
+		const job = { api: "voice" as const, id: "voice-order", startedAt: 1, sig };
+		S().setJob(voice, job, id);
+		S().removeNodes([voice]);
+		S().setOutput(voice, { type: "audio", mediaId: "paid-voice", madeAt: 1, sig }, id);
+		S().setJob(voice, undefined, id);
+		expect(board().nodes.map((n) => n.id)).toEqual([text]);
+		expect(board().edges).toEqual([]);
+		S().undo();
+		const restored = board().nodes.find((n) => n.id === voice);
+		expect(restored?.output?.mediaId).toBe("paid-voice");
+		expect(restored?.job).toBeUndefined();
+		expect(board().edges).toHaveLength(1);
+		expect(freshness(board(), voice)).toBe("fresh");
+	});
+
+	test("a receipt arriving after node creation was undone follows its redo entry", () => {
+		S().openFor("p1", undefined);
+		const voice = S().addNode("voice", { x: 0, y: 0 });
+		const id = board().id;
+		const job = { api: "voice" as const, id: "pending-order", startedAt: 1, sig: nodeSig(board(), voice) };
+		S().undo();
+		S().setJob(voice, job, id);
+		expect(board().nodes).toEqual([]);
+		S().redo();
+		expect(board().nodes[0]?.job).toEqual(job);
+	});
+
 	test("a picked Media asset is the node's output; removing it from Media empties the node", () => {
 		S().openFor("p1", undefined);
 		const id = S().addNode("video", { x: 0, y: 0 }, { mode: "media" });
