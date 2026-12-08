@@ -76,9 +76,12 @@ const charCount = (words: CaptionWord[]) =>
 export function chunkCaptionWords({
 	words,
 	limits,
+	notBefore = 0,
 }: {
 	words: CaptionWord[];
 	limits: ChunkLimits;
+	/** The start of a specific speaking clip, in timeline seconds. */
+	notBefore?: number;
 }): CaptionChunk[] {
 	const pause = limits.pause ?? 0.6;
 	const maxDuration = limits.maxDuration ?? 2.6;
@@ -119,8 +122,8 @@ export function chunkCaptionWords({
 		const first = chunkWords[0];
 		const lastWord = chunkWords[chunkWords.length - 1];
 		const previousEnd = index > 0 ? chunks[index - 1][chunks[index - 1].length - 1].endTime : 0;
-		// Appear 2 frames before the first word (perceived sync), never before the previous chunk ends.
-		const startTime = Math.max(0, Math.min(first.startTime, Math.max(previousEnd, first.startTime - 2 / 30)));
+		// Lead the first word by two frames when there is room inside the speech clip.
+		const startTime = Math.max(notBefore, Math.min(first.startTime, Math.max(previousEnd, first.startTime - 2 / 30)));
 		const nextStart = chunks[index + 1]?.[0].startTime;
 		// Small gaps are bridged so captions don't flicker; otherwise linger 0.25 s.
 		let end = lastWord.endTime + 0.25;

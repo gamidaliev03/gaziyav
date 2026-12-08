@@ -8,6 +8,7 @@ import {
 } from "@/commands";
 import { isCaptionElement } from "./apply-style";
 import { primeFont } from "@/fonts/bundled";
+import { findElementById } from "@/timeline/element-index";
 import { TICKS_PER_SECOND } from "@/wasm";
 import {
 	buildStyledCaptionElement,
@@ -30,11 +31,13 @@ export function chunkCaptionsForStyle({
 	captions,
 	styleId,
 	maxWords,
+	notBefore,
 }: {
 	captions: SubtitleCue[];
 	styleId: CaptionStyleId;
 	/** The panel's «Words per line» over the style's own count (its character limit scales with it). */
 	maxWords?: number;
+	notBefore?: number;
 }): SubtitleCue[] {
 	const allTimed = captions.length > 0 && captions.every((caption) => caption.words?.length);
 	if (!allTimed) return captions;
@@ -49,6 +52,7 @@ export function chunkCaptionsForStyle({
 	return chunkCaptionWords({
 		words: captions.flatMap((caption) => caption.words ?? []),
 		limits,
+		notBefore,
 	})
 		.filter((cue) => cue.startTime < end - 0.01)
 		.map((cue) => (cue.startTime + cue.duration > end ? { ...cue, duration: Math.max(0.05, end - cue.startTime) } : cue));
@@ -88,7 +92,10 @@ export function insertCaptionChunksAsTextTrack({
 	const styleId = style ?? getDefaultCaptionStyleId();
 	const captionStyle = getCaptionStyle(styleId);
 	const keepOwnLook = captions.some((caption) => caption.style);
-	const cues = keepOwnLook ? captions : chunkCaptionsForStyle({ captions, styleId, maxWords });
+	const tracks = editor.scenes.getActiveScene().tracks;
+	const speech = source ? findElementById({ tracks, elementId: source })?.element : undefined;
+	const notBefore = speech ? speech.startTime / TICKS_PER_SECOND : undefined;
+	const cues = keepOwnLook ? captions : chunkCaptionsForStyle({ captions, styleId, maxWords, notBefore });
 	// Fonts are local files; start loading so the first frame uses them.
 	void primeFont(String(captionStyle.params.fontFamily));
 
@@ -110,7 +117,7 @@ export function insertCaptionChunksAsTextTrack({
 		isCaptionElement(element) && (kind === "lyrics") === (element.params["caption.lyrics"] === true);
 	// A second run over the same speech (a retry after a cancel that couldn't stop the model download, or the
 	// Captions tab opened again mid-run) gave two identical tracks: the track that is already there is kept.
-	const overlay = editor.scenes.getActiveScene().tracks.overlay;
+	const { overlay } = tracks;
 	if (!replace) {
 		const captionsOnly = overlay.filter((track) => track.type === "text" && track.elements.every(ofKind));
 		const same = captionsOnly.find((track) => isSameCaptionTrack(track.elements, elements));

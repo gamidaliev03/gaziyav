@@ -86,6 +86,23 @@ describe("RU caption chunking", () => {
 		expect(chunks[1].startTime).toBeLessThan(chunks[1].words![0].startTime);
 	});
 
+	test("recreating captions after moving their source keeps the first cue on the clip boundary", () => {
+		const words = timed(PHRASES[0]);
+		const limits = { maxWords: 3, maxChars: 18 };
+		const original = chunkCaptionWords({ words, limits });
+		const movedBy = 2;
+		const regenerated = chunkCaptionWords({
+			words: words.map((word) => ({ ...word, startTime: word.startTime + movedBy, endTime: word.endTime + movedBy })),
+			limits,
+			notBefore: movedBy,
+		});
+		expect(regenerated).toHaveLength(original.length);
+		for (const [index, cue] of original.entries()) {
+			expect(regenerated[index].startTime).toBeCloseTo(cue.startTime + movedBy, 7);
+			expect(regenerated[index].duration).toBeCloseTo(cue.duration, 7);
+		}
+	});
+
 	test("fast speech: the 0.3 s minimum never makes one caption outlast the next one's start", () => {
 		// 24 words, 0.12 s apart, one to three words a caption: before the fix every caption after the third
 		// overlapped its neighbour by the two-frame early start (60 ms), and the timeline got two texts at once.
