@@ -6,6 +6,7 @@ import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { EditorCore } from "@/core";
 import type { RateStretchController } from "@/timeline/retime/stretch-controller";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
+import { mediaTime } from "@/wasm";
 
 let RateStretchControllerClass: typeof import("@/timeline/retime/stretch-controller").RateStretchController;
 beforeAll(async () => {
@@ -118,8 +119,8 @@ test("a rate stretch shows an unlocked linked overlay following the magnetic cli
 			})).toBe(true);
 			fire("mousemove", 150);
 			const updates = previewed[0]?.updates;
-			expect(updates?.find(({ elementId }) => elementId === "b")?.updates.startTime).toBe(5 * S);
-			expect(updates?.find(({ elementId }) => elementId === "still")?.updates.startTime).toBe(linkage && !locked ? 6 * S : undefined);
+			expect(updates?.find(({ elementId }) => elementId === "b")?.updates.startTime).toBe(mediaTime({ ticks: 5 * S }));
+			expect(updates?.find(({ elementId }) => elementId === "still")?.updates.startTime).toBe(linkage && !locked ? mediaTime({ ticks: 6 * S }) : undefined);
 			fire("mousemove", 150.2);
 			expect(previewed).toHaveLength(1);
 			expect(committed).toHaveLength(0);
