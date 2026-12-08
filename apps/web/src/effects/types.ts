@@ -1,5 +1,8 @@
 import type { ParamDefinition, ParamValues } from "@/params";
 
+export type ColorComponent = "adjustment" | "filter";
+export type EffectScope = "effect" | ColorComponent;
+
 export interface Effect {
 	id: string;
 	type: string;

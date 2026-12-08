@@ -279,6 +279,8 @@ export interface EffectElement extends BaseTimelineElement {
 	type: "effect";
 	/** The layer's first effect, or null when the layer only holds attached effects or a transition. */
 	effectType: string | null;
+	/** Bypasses only the layer's primary effect. Existing layers are enabled by default. */
+	primaryEffectEnabled?: boolean;
 	/** Switched off (V / the clip menu's Hide): the layer stays on the timeline and changes nothing in the frame. */
 	hidden?: boolean;
 	/** A transition dropped on the layer: it transitions everything below the layer over the layer's span (transitions/layer.ts). */

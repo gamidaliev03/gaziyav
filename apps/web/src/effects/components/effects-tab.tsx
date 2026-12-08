@@ -40,9 +40,10 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { COLOR_EFFECT_TYPE, colorComponentEnabled } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { ColorControls } from "./adjustment-view";
+import { FxSwitch } from "./fx-switch";
 import { CHROMA_KEY_EFFECT_TYPE, clipEffectRows, effectCategory, isFilterParam } from "../clip-effect-list";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { neuralEffect } from "@/neural/catalog";
@@ -124,7 +125,7 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 			</div>
 		);
 	}
-	const effect: Effect = { id: element.id, type: element.effectType, params: element.params, enabled: true };
+	const effect: Effect = { id: element.id, type: element.effectType, params: element.params, enabled: element.primaryEffectEnabled !== false };
 	const definition = effectsRegistry.has(effect.type) ? effectsRegistry.get(effect.type) : undefined;
 	const name = definition?.name ?? effect.type;
 	const previewParam = (key: string) => (value: number | string | boolean) => {
@@ -141,7 +142,9 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 				<EffectParams effect={effect} renderParams={(renderElement as EffectElement).params} previewParam={previewParam} onCommit={commit} />
 			</div>}
 		</InspectorGroup>
+			muted={!effect.enabled}
 	);
+			leading={<FxSwitch on={effect.enabled} name={t(name)} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
 }
 
 /** A single clip has a paste icon in Effects. The multiselection inspector shows an explicit paste button. */
@@ -178,27 +181,6 @@ export function EffectsHeaderButtons({ element, trackId }: { element: { id: stri
 			<PasteEffectButton target={{ trackId, elementId: element.id }} />
 			<ItemButton icon={Add01Icon} label="Add effect" title="Add effect" data-add-effect="" onClick={() => useAssetsPanelStore.getState().setActiveTab("effects")} />
 		</div>
-	);
-}
-
-/** Premiere's fx: the effect on or off (off keeps it and its settings). */
-function FxSwitch({ on, name, onToggle }: { on: boolean; name: string; onToggle: () => void }) {
-	return (
-		<Hint label={on ? "Turn off" : "Turn on"}>
-			<button
-				type="button"
-				aria-label={`Toggle ${name}`}
-				aria-pressed={on}
-				data-effect-toggle=""
-				onClick={onToggle}
-				className={cn(
-					"focus-visible:ring-ring flex h-5 min-w-6 items-center justify-center rounded-[5px] px-1 font-serif text-[11px] italic leading-none outline-none focus-visible:ring-1",
-					on ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground bg-foreground/[0.06]",
-				)}
-			>
-				fx
-			</button>
-		</Hint>
 	);
 }
 
@@ -295,8 +277,8 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 			{rows.map((row, rowIndex) => {
 				const index = effects.indexOf(row.effect);
 				const { effect, category, definition } = row;
-				const name = row.kind === "filter" ? t("Filter") + " · " + t(row.name) : t(definition?.name ?? effect.type);
-				const enabled = effect.enabled !== false;
+				const name = row.kind === "filter" ? t("Filter") + " · " + t(row.name) : row.kind === "adjustment" ? t("Color adjustment") : t(definition?.name ?? effect.type);
+				const enabled = effect.enabled !== false && (row.kind === "effect" || colorComponentEnabled(effect.params, row.kind));
 				const opensGrading = effect.type === GRADE_EFFECT_TYPE && (element.type !== "effect" || isAdjustmentLayer(element));
 				const settingsSection = effect.id === primaryColorId ? "adjust.color" : effect.id === primaryChromaId ? "cutout.chroma" : undefined;
 				const params = settingsSection || opensGrading ? [] : (definition?.params ?? []).filter((param) => row.kind === "effect" || (row.kind === "filter") === isFilterParam(param.key));
@@ -316,7 +298,7 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 							id={row.kind === "effect" ? `effect.${effect.id}` : `effect.${effect.id}.${row.kind}`}
 							title={name}
 							muted={!enabled}
-							leading={row.kind === "effect" ? <FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id })} /> : undefined}
+							leading={<FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />}
 							sectionProps={{
 								"data-clip-effect": effect.type,
 								"data-clip-effect-id": effect.id,

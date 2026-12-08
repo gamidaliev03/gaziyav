@@ -4,8 +4,7 @@
 // without touching the player. Meant for a paused film: the compositor is shared and the player redraws after it.
 import { drawAside } from "@/components/ui/workspace-viewer";
 import { EditorCore } from "@/core";
-import { buildDefaultEffectInstance } from "@/effects";
-import { type Target, withParams } from "@/effects/components/adjustment-view";
+import { type Target, withColorBypassed } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { playbackTracks } from "@/montage/compositions";
@@ -28,12 +27,8 @@ export function withoutGrade(tracks: SceneTracks, target: Target): SceneTracks {
 	const t = refreshed(target);
 	// the grade and the colour effect TAKEN OUT, not only switched off: a renderer cache keyed by the effect (not by its
 	// «enabled») gave «Original» the graded picture (1.0.75 builds after 19:00, grading-gallery)
-	let off = withEffects(tracks, t, (effects) => effects.filter((e) => e.type !== GRADE_EFFECT_TYPE && e.type !== COLOR_EFFECT_TYPE));
-	if (t.kind === "layer" && t.element.type === "effect" && t.element.effectType) {
-		const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
-		off = withParams(off, t, { ...neutral, lutData: t.element.params.lutData ?? "", lutName: t.element.params.lutName ?? "" });
-	}
-	return off;
+	const off = withEffects(tracks, t, (effects) => effects.filter((e) => e.type !== GRADE_EFFECT_TYPE && e.type !== COLOR_EFFECT_TYPE));
+	return t.kind === "layer" ? withColorBypassed(off, t) : off;
 }
 
 /** The frame at the playhead drawn from `tracks` as a PNG at the project's size, or null (no project, empty, export). */

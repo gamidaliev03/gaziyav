@@ -90,7 +90,7 @@ const effectKeys = new WeakMap<TimelineElement, string>();
 function effectKey(element: Extract<TimelineElement, { type: "effect" }>): string {
 	let key = effectKeys.get(element);
 	if (key === undefined) {
-		key = `effect:${element.effectType}:${stable(element.params)}:${stable(element.effects ?? [])}:${stable(element.animations ?? null)}:${stable(element.transition ?? null)}`;
+		key = `effect:${element.effectType}:${element.primaryEffectEnabled !== false}:${stable(element.params)}:${stable(element.effects ?? [])}:${stable(element.animations ?? null)}:${stable(element.transition ?? null)}`;
 		effectKeys.set(element, key);
 	}
 	return key;

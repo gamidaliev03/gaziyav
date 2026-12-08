@@ -1,10 +1,18 @@
 import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
-import type { EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
+import type { ColorComponent, EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
 import { num, numberParam } from "./shader-effect";
 
 export const COLOR_EFFECT_TYPE = "studio.color";
+export const COLOR_COMPONENT_ENABLED_PARAM: Record<ColorComponent, string> = {
+	adjustment: "adjustmentEnabled",
+	filter: "filterEnabled",
+};
+
+export function colorComponentEnabled(params: ParamValues, component: ColorComponent): boolean {
+	return params[COLOR_COMPONENT_ENABLED_PARAM[component]] !== false;
+}
 
 // The Color section is one effect in passes, in the colourist's order: basic tone + white balance + saturation, then
 // curves, HSL, colour wheels and last the LUT look (+ vignette). A pass whose settings are all neutral is skipped.
@@ -186,6 +194,7 @@ export const COLOR_LOOK_OPTIONS = [
 ];
 
 export function colorLutTextureId(p: ParamValues): string | null {
+	if (!colorComponentEnabled(p, "filter")) return null;
 	const look = typeof p.look === "string" ? p.look : "none";
 	if (look === "none") return null;
 	if (look === "custom") {
@@ -281,6 +290,7 @@ export function resetColorGroup(group: ColorGroup, p: ParamValues): ParamValues 
 
 function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	const p = ctx.effectParams;
+	const adjustment = colorComponentEnabled(p, "adjustment");
 	const pass = (shader: string, values: number[], textures?: string[]): EffectPass => ({
 		shader,
 		uniforms: { u_time: 0, u_progress: 0, u_frame: 0, u_params: values.slice(0, 32) },
@@ -300,10 +310,10 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	];
 	const passes: EffectPass[] = [];
 	// At these exact defaults the shader round-trips the compositor's 8-bit color unchanged.
-	if (basic.some((value, index) => value !== (index === 1 || index === 2 ? 1 : 0))) {
+	if (adjustment && basic.some((value, index) => value !== (index === 1 || index === 2 ? 1 : 0))) {
 		passes.push(pass(COLOR_EFFECT_TYPE, basic));
 	}
-	if (!isColorGroupNeutral("curves", p)) {
+	if (adjustment && !isColorGroupNeutral("curves", p)) {
 		const y = (ch: CurveChannel, i: number) => num(p, curveKey(ch, i), CURVE_X[i]) / 100;
 		passes.push(
 			pass(`${COLOR_EFFECT_TYPE}.curves`, [
@@ -318,11 +328,11 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 			]),
 		);
 	}
-	if (!isColorGroupNeutral("hsl", p)) {
+	if (adjustment && !isColorGroupNeutral("hsl", p)) {
 		const v = (axis: HslAxis) => HSL_RANGES.map((r) => num(p, hslKey(axis, r.id), 0) / 100);
 		passes.push(pass(`${COLOR_EFFECT_TYPE}.hsl`, [...v("h"), ...v("s"), ...v("l")]));
 	}
-	if (!isColorGroupNeutral("wheels", p)) {
+	if (adjustment && !isColorGroupNeutral("wheels", p)) {
 		passes.push(
 			pass(
 				`${COLOR_EFFECT_TYPE}.wheels`,
@@ -331,11 +341,12 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 		);
 	}
 	const lut = colorLutTextureId(p);
-	if (lut || num(p, "vignette", 0) > 0) {
+	const vignette = adjustment ? num(p, "vignette", 0) / 100 : 0;
+	if (lut || vignette > 0) {
 		passes.push(
 			pass(
 				`${COLOR_EFFECT_TYPE}.look`,
-				[num(p, "vignette", 0) / 100, num(p, "lookIntensity", 100) / 100, LUT_SIZE, lut ? 1 : 0],
+				[vignette, num(p, "lookIntensity", 100) / 100, LUT_SIZE, lut ? 1 : 0],
 				lut ? [lut] : undefined,
 			),
 		);

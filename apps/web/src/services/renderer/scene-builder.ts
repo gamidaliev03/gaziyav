@@ -249,7 +249,7 @@ function buildElementNode({
 	{
 		{
 			if (element.type === "effect") {
-				if (element.effectType) {
+				if (element.effectType && element.primaryEffectEnabled !== false) {
 					nodes.push(new EffectLayerNode({
 						effectType: element.effectType,
 						effectParams: element.params,

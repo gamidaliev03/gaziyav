@@ -1,6 +1,6 @@
 import { parseEffectParamPath } from "@/animation/param-paths";
 import type { ElementAnimations } from "@/animation/types";
-import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, colorEffect, isColorGroupNeutral } from "@/effects/definitions/studio/color";
+import { COLOR_COMPONENT_ENABLED_PARAM, COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, colorEffect, isColorGroupNeutral } from "@/effects/definitions/studio/color";
 import { LOOKS } from "@/effects/luts/looks";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
@@ -26,7 +26,7 @@ export function lookName(params: ParamValues): string {
 	return LOOKS.find((item) => item.id === look)?.name ?? look;
 }
 
-const filterKeys = new Set(["look", "lookIntensity", "lutData", "lutName"]);
+const filterKeys = new Set(["look", "lookIntensity", "lutData", "lutName", COLOR_COMPONENT_ENABLED_PARAM.filter]);
 const colorGroups = Object.keys(COLOR_GROUP_KEYS) as ColorGroup[];
 const adjustmentDefaults = Object.fromEntries(colorEffect.params.filter((param) => !filterKeys.has(param.key)).map((param) => [param.key, param.default]));
 
@@ -42,11 +42,14 @@ export function withoutFilterParams(params: ParamValues): ParamValues {
 	const next: ParamValues = { ...params, look: "none", lookIntensity: 100 };
 	delete next.lutData;
 	delete next.lutName;
+	delete next[COLOR_COMPONENT_ENABLED_PARAM.filter];
 	return next;
 }
 
 export function withoutAdjustmentParams(params: ParamValues): ParamValues {
-	return { ...params, ...adjustmentDefaults };
+	const next = { ...params, ...adjustmentDefaults };
+	delete next[COLOR_COMPONENT_ENABLED_PARAM.adjustment];
+	return next;
 }
 
 export function hasColorAdjustment(params: ParamValues, effectId: string, animations?: ElementAnimations): boolean {

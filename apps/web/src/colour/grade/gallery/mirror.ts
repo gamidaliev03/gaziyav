@@ -3,7 +3,7 @@
 // the Color effect, then every node (colour/grade/math.ts `gradeColor`) — can be baked into a .cube. The vignette is
 // a place in the frame, not a colour: it is not here (the caller says so). Keep in step with color.ts line by line.
 import type { RGB } from "@/colour/grade/math";
-import { CURVE_CHANNELS, type CurveChannel, CURVE_X, curveKey, colorLutTextureId, HSL_RANGES, hslKey, WHEELS, wheelKey } from "@/effects/definitions/studio/color";
+import { CURVE_CHANNELS, type CurveChannel, CURVE_X, curveKey, colorComponentEnabled, colorLutTextureId, HSL_RANGES, hslKey, WHEELS, wheelKey } from "@/effects/definitions/studio/color";
 import { type Cube, sampleCube } from "@/effects/luts/cube";
 import { getCubeForTextureId } from "@/effects/luts/looks";
 import type { ParamValues } from "@/params";
@@ -147,13 +147,16 @@ const neutralKeys = (p: ParamValues, keys: string[], defaults: (key: string) => 
  * `look`: the look's cube, when the caller has it (else it is fetched by its texture id).
  */
 export function colorEffectColor(input: RGB, p: ParamValues, look: Cube | null | undefined = undefined): RGB {
-	let c = basic(input, p);
-	const curveKeys = CURVE_CHANNELS.flatMap((ch) => CURVE_X.map((_, i) => curveKey(ch, i)));
-	if (!neutralKeys(p, curveKeys, (key) => CURVE_X[Number(key.slice(-1))])) c = curves(c, p);
-	const hslKeys = (["h", "s", "l"] as const).flatMap((axis) => HSL_RANGES.map((r) => hslKey(axis, r.id)));
-	if (!neutralKeys(p, hslKeys, () => 0)) c = hsl(c, p);
-	const wheelKeys = WHEELS.flatMap((w) => [wheelKey(w.id, "x"), wheelKey(w.id, "y"), wheelKey(w.id, "level")]);
-	if (!neutralKeys(p, wheelKeys, () => 0)) c = wheels(c, p);
+	let c = input;
+	if (colorComponentEnabled(p, "adjustment")) {
+		c = basic(input, p);
+		const curveKeys = CURVE_CHANNELS.flatMap((ch) => CURVE_X.map((_, i) => curveKey(ch, i)));
+		if (!neutralKeys(p, curveKeys, (key) => CURVE_X[Number(key.slice(-1))])) c = curves(c, p);
+		const hslKeys = (["h", "s", "l"] as const).flatMap((axis) => HSL_RANGES.map((r) => hslKey(axis, r.id)));
+		if (!neutralKeys(p, hslKeys, () => 0)) c = hsl(c, p);
+		const wheelKeys = WHEELS.flatMap((w) => [wheelKey(w.id, "x"), wheelKey(w.id, "y"), wheelKey(w.id, "level")]);
+		if (!neutralKeys(p, wheelKeys, () => 0)) c = wheels(c, p);
+	}
 	const id = colorLutTextureId(p);
 	const cube = look === undefined ? (id ? getCubeForTextureId(id) : null) : look;
 	if (id && cube) {
@@ -167,5 +170,5 @@ export function colorEffectColor(input: RGB, p: ParamValues, look: Cube | null |
 
 /** True when the Color effect has a vignette (a place in the frame: no LUT can hold it). */
 export function hasVignette(p: ParamValues): boolean {
-	return num(p, "vignette", 0) > 0;
+	return colorComponentEnabled(p, "adjustment") && num(p, "vignette", 0) > 0;
 }

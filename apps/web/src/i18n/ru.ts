@@ -288,6 +288,8 @@ export const RU: Record<string, string> = {
 	"Reset all": "Сбросить всё",
 	"Remove adjustment": "Убрать цветокоррекцию",
 	"Remove {effect}": "Убрать: {effect}",
+	"Toggle {effect}": "Включить или выключить: {effect}",
+	"Color adjustment": "Цветокоррекция",
 	Reset: "Сброс",
 	"Graded in the Color section": "Цвет настраивается в разделе «Цвет»",
 	"An effect on the clip: its eye or 🗑 in the clip's Effects tab (or ⌘Z) brings the original back": "Эффект на клипе: глаз или 🗑 на вкладке «Эффекты» клипа (или ⌘Z) возвращают исходник",

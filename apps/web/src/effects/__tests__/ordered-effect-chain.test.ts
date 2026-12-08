@@ -227,6 +227,76 @@ describe("ordered non-destructive effect chain", () => {
 		expect(clip()).toEqual(before);
 	});
 
+	test("filter and correction bypass separately without clearing values, keyframes or a following effect", async () => {
+		const { editor, trackId, elementId, clip } = setup();
+		const ref = { trackId, elementId };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { look: "clean", exposure: 0.4, lookIntensity: 81, vignette: 20 } });
+		const laterId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain" });
+		for (const [effectId, paramKey, value] of [[colorId, "exposure", 0.7], [colorId, "lookIntensity", 62], [laterId, "amount", 0.3]] as const) {
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: 0 as never, value });
+		}
+		const { resolveEffectPasses, effectsRegistry } = await import("@/effects");
+		const original = clip();
+		const passes = () => resolveEffectPasses({ definition: effectsRegistry.get("studio.color"), effectParams: clip().effects![0].params, width: 640, height: 360 });
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId, scope: "filter" });
+		expect(passes().map((pass) => pass.shader)).toEqual(["studio.color", "studio.color.look"]);
+		expect(passes()[1].textures).toBeUndefined();
+		expect((passes()[1].uniforms.u_params as number[])[0]).toBe(0.2);
+		expect(clip().effects?.[0].params).toEqual({ ...original.effects![0].params, filterEnabled: false });
+		expect(clip().animations).toEqual(original.animations);
+		expect(clip().effects?.[1]).toEqual(original.effects?.[1]);
+		let html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: clip(), trackId })));
+		expect(html).toContain('aria-label="Toggle Filter · Clean" aria-pressed="false"');
+		expect(html).toContain('aria-label="Toggle Color adjustment" aria-pressed="true"');
+
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId, scope: "adjustment" });
+		expect(passes()).toEqual([]);
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId, scope: "filter" });
+		expect(passes().map((pass) => pass.shader)).toEqual(["studio.color.look"]);
+		expect(passes()[0]).toMatchObject({ textures: ["lut:look:clean"], uniforms: { u_params: [0, 0.81, 33, 1] } });
+		expect(clip().animations).toEqual(original.animations);
+		editor.command.undo();
+		editor.command.undo();
+		editor.command.undo();
+		expect(clip()).toEqual(original);
+
+		// A saved aggregate bypass from before the split keeps the other part off when either row is switched on.
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId });
+		editor.timeline.toggleClipEffect({ ...ref, effectId: colorId, scope: "filter" });
+		expect(clip().effects?.[0]).toMatchObject({ enabled: true, params: { adjustmentEnabled: false, filterEnabled: true } });
+		expect(passes().map((pass) => pass.shader)).toEqual(["studio.color.look"]);
+		html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: clip(), trackId })));
+		expect(html).toContain('aria-label="Toggle Color adjustment" aria-pressed="false"');
+	});
+
+	test("bypassing a standalone primary leaves its later effect active with its original timing and animation", async () => {
+		const { editor } = setup();
+		const layer = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const track = () => editor.scenes.getActiveScene().tracks.overlay.find((row) => row.type === "effect")!;
+		const read = () => track().elements[0] as import("@/timeline").EffectElement;
+		const ref = { trackId: track().id, elementId: read().id };
+		const laterId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain" });
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: laterId, paramKey: "amount", time: 0 as never, value: 0.35 });
+		const original = read();
+		editor.timeline.toggleClipEffect({ ...ref, effectId: ref.elementId });
+		expect(read()).toEqual({ ...original, primaryEffectEnabled: false });
+		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.StandaloneEffectTab, { trackId: ref.trackId, element: read() })));
+		expect(html).toContain('aria-label="Toggle Sharpen" aria-pressed="false"');
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		for (const isPreview of [true, false]) {
+			const scene = sceneBuilder.buildScene({ tracks: editor.scenes.getActiveScene().tracks, mediaAssets: [],
+				duration: editor.timeline.getTotalDuration(), canvasSize: { width: 640, height: 360 }, background: { type: "color", color: "#000000" }, isPreview });
+			const nodes = scene.children.filter((node) => node instanceof EffectLayerNode);
+			expect(nodes.map((node) => node.params.effectType)).toEqual(["studio.grain"]);
+			expect(nodes[0].params.animation?.effectId).toBe(laterId);
+		}
+		editor.command.undo();
+		expect(read()).toEqual(original);
+		editor.command.redo();
+		expect(read()).toEqual({ ...original, primaryEffectEnabled: false });
+	});
+
 	test("ordinary effects: removing the first by id preserves the second, source and undo/redo", () => {
 		const { editor, trackId, elementId, clip } = setup();
 		editor.media.setAssets({ assets: [aiAsset("source", "source")] });
@@ -512,5 +582,48 @@ describe("ordered non-destructive effect chain", () => {
 		editor.command.undo();
 		expect(clip().reversed?.mediaId).toBe(source.id);
 		expect(clip().trackers?.[0]?.samples).toEqual([[2, 0.2], [5, 0.5]]);
+	});
+
+	test("earlier baked effects offer removal and only the terminal result offers reversible bypass", async () => {
+		const { editor, trackId, elementId, clip } = setup("deflicker");
+		const source = aiAsset("source", "source");
+		const stable = { ...aiAsset("stable", "source"), motionProxy: { of: source.id, a: 0, b: 4, m: 1, fps: 30, v: 0 } };
+		const cutout = aiAsset("cutout", "ai.removeBackground", stable.id);
+		const deflicker = aiAsset("deflicker", "ai.deflicker", cutout.id);
+		editor.media.setAssets({ assets: [source, stable, cutout, deflicker] });
+		editor.timeline.updateElements({ updates: [{ trackId, elementId, patch: { params: { "stabilize.level": "recommended", "stabilize.of": source.id } } }] });
+		const { AiStepSwitch } = await import("@/neural/components/ai-step-switch");
+		const { StabilizeSection } = await import("@/components/editor/panels/properties/sections/stabilize");
+		const render = (body: React.ReactElement) => renderToStaticMarkup(React.createElement(TooltipProvider, null, body));
+		const early = render(React.createElement(AiStepSwitch, { element: clip(), trackId, families: ["background"] }));
+		const stabilization = render(React.createElement(StabilizeSection, { element: clip(), trackId }));
+		expect(early).toContain('title="Remove and recalculate later effects"');
+		expect(early).not.toContain('role="switch"');
+		expect(stabilization).toContain('title="Remove and recalculate later effects"');
+		expect(stabilization).not.toContain('role="switch"');
+
+		const terminal = () => render(React.createElement(AiStepSwitch, { element: clip(), trackId, families: ["deflicker"] }));
+		expect(terminal()).toContain('aria-checked="true"');
+		expect(terminal()).toContain('title="Remove this effect"');
+		expect(neural.toggleAiResult(trackId, elementId)).toBe(true);
+		expect(terminal()).toContain('aria-checked="false"');
+		expect(clip().mediaId).toBe(cutout.id);
+		expect(clip().aiOff).toBe(deflicker.id);
+		expect(neural.toggleAiResult(trackId, elementId)).toBe(true);
+		expect(clip().mediaId).toBe(deflicker.id);
+	});
+
+	test("the terminal Reverse switch bypasses and restores the same rendered copy", async () => {
+		const { editor, trackId, elementId, clip } = setup("reverse");
+		const source = aiAsset("source", "source");
+		const reverse = { ...aiAsset("reverse", "source"), motionProxy: { of: source.id, a: 0, b: 4, m: 1, fps: 30, reverse: true } };
+		editor.media.setAssets({ assets: [source, reverse] });
+		editor.timeline.updateElements({ updates: [{ trackId, elementId, patch: { reversed: { mediaId: source.id, a: 0, b: 4 } } }] });
+		const { toggleReverse } = await import("@/motion/client");
+		expect(await toggleReverse(elementId)).toBe(true);
+		expect(clip()).toMatchObject({ mediaId: source.id, aiOff: reverse.id, reversed: undefined });
+		expect(await toggleReverse(elementId)).toBe(true);
+		expect(clip()).toMatchObject({ mediaId: reverse.id, aiOff: undefined, reversed: { mediaId: source.id } });
+		expect(editor.media.getAssets()).toEqual([source, reverse]);
 	});
 });

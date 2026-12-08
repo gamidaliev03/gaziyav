@@ -34,7 +34,7 @@ export function bakeInputOf(target: GradeTarget): BakeInput {
 	const defaults = buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params;
 	const colourEffect = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
 	const color = target.kind === "layer"
-		? (element.type === "effect" && element.effectType ? at({ id: element.id, type: element.effectType, enabled: true, params: element.params }) : null)
+		? (element.type === "effect" && element.effectType && element.primaryEffectEnabled !== false ? at({ id: element.id, type: element.effectType, enabled: true, params: element.params }) : null)
 		: colourEffect?.enabled ? at(colourEffect) : null;
 	return { color, nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE && e.enabled).map((e) => ({ ...defaults, ...at(e) })) };
 }
@@ -101,7 +101,7 @@ function bakeInputOfStill(target: GradeTarget): BakeInput {
 	const effects: Effect[] = ("effects" in element ? element.effects : undefined) ?? [];
 	const colourEffect = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
 	const color = target.kind === "layer"
-		? (element.type === "effect" && element.effectType ? { ...element.params } : null)
+		? (element.type === "effect" && element.effectType && element.primaryEffectEnabled !== false ? { ...element.params } : null)
 		: colourEffect?.enabled ? { ...colourEffect.params } : null;
 	return { color, nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE && e.enabled).map((e) => ({ ...e.params })) };
 }

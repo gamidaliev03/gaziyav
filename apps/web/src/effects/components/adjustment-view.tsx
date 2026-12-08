@@ -11,6 +11,7 @@ import { TracksSnapshotCommand } from "@/commands/timeline";
 import { buildDefaultEffectInstance } from "@/effects";
 import {
 	COLOR_EFFECT_TYPE,
+	colorComponentEnabled,
 	type ColorGroup,
 	isColorGroupNeutral,
 	resetColorGroup,
@@ -18,9 +19,9 @@ import {
 import { InspectorGroup } from "@/components/editor/panels/properties/components/inspector-ui";
 import { t, useT } from "@/i18n";
 import { ChangedDot, type ColorEdit, ColorSlider, CurvesEditor, HslControls, WheelsControls } from "./color-controls";
-import { encodeCube, parseCube } from "@/effects/luts/cube";
+import { readCubeFile } from "@/effects/luts/import-cube";
 import { getLutStrip, LOOKS, lookTextureId } from "@/effects/luts/looks";
-import type { Effect } from "@/effects/types";
+import type { ColorComponent, Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
@@ -40,6 +41,7 @@ import { withColorEffect } from "@/effects/effect-order";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { hasColorAdjustment } from "@/effects/clip-effect-list";
 import { isAdjustmentLayer } from "@/effects/targets";
+import { FxSwitch } from "./fx-switch";
 
 export type Target =
 	| { kind: "clip"; trackId: string; element: TimelineElement; effect: Effect | null }
@@ -131,8 +133,7 @@ export function withColorBypassed(tracks: SceneTracks, target: Target): SceneTra
 		elementId: target.element.id,
 		update: (element) => {
 			if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
-				const params = { ...NEUTRAL(), lutData: element.params.lutData ?? "", lutName: element.params.lutName ?? "" };
-				return { ...element, params };
+				return { ...element, primaryEffectEnabled: false };
 			}
 			if (!isVisualElement(element) || !element.effects) return element;
 			return { ...element, effects: element.effects.map((effect) => effect.type === COLOR_EFFECT_TYPE ? { ...effect, enabled: false } : effect) };
@@ -218,9 +219,16 @@ export function ColorControls({ target }: { target: Target }) {
 		? isAdjustmentLayer(target.element) && target.element.effectType ? target.element.id : undefined
 		: target.effect?.id;
 	const canRemoveAdjustment = adjustmentId && (look === "none" || hasColorAdjustment(params, adjustmentId, target.element.animations));
-	const removeColor = (scope: "filter" | "adjustment") => {
+	const enabled = target.kind === "layer"
+		? isAdjustmentLayer(target.element) && target.element.primaryEffectEnabled !== false
+		: target.effect?.enabled !== false;
+	const removeColor = (scope: ColorComponent) => {
 		if (!adjustmentId) return;
 		EditorCore.getInstance().timeline.removeClipEffect({ trackId: target.trackId, elementId: target.element.id, effectId: adjustmentId, scope });
+	};
+	const toggleColor = (scope: ColorComponent) => {
+		if (!adjustmentId) return;
+		EditorCore.getInstance().timeline.toggleClipEffect({ trackId: target.trackId, elementId: target.element.id, effectId: adjustmentId, scope });
 	};
 	const presetRef = useRef<HTMLInputElement>(null);
 	const [savedLooks, setSavedLooks] = useState<StudioLook[]>(() => loadSavedLooks());
@@ -239,8 +247,8 @@ export function ColorControls({ target }: { target: Target }) {
 	};
 	const onImport = async (file: File) => {
 		try {
-			const cube = parseCube(await file.text());
-			edit.apply({ look: "custom", lutData: encodeCube(cube), lutName: file.name.replace(/\.cube$/i, ""), lookIntensity: 100 });
+			const lutData = await readCubeFile(file);
+			edit.apply({ look: "custom", lutData, lutName: file.name.replace(/\.cube$/i, ""), lookIntensity: 100 });
 			toast.success(t("LUT “{name}” applied", { name: file.name }));
 		} catch (error) {
 			toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: error instanceof Error ? error.message : t("unknown format") }));
@@ -368,9 +376,12 @@ export function ColorControls({ target }: { target: Target }) {
 				<GradingButton />
 				<span className="min-w-0 flex-1" />
 				{canRemoveAdjustment && (
-					<button type="button" data-color-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("adjustment")}>
-						{t("Remove adjustment")}
-					</button>
+					<div className="flex items-center gap-2" data-color-adjustment-controls="">
+						<FxSwitch on={enabled && colorComponentEnabled(params, "adjustment")} name={t("Color adjustment")} onToggle={() => toggleColor("adjustment")} />
+						<button type="button" data-color-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("adjustment")}>
+							{t("Remove adjustment")}
+						</button>
+					</div>
 				)}
 				{dirty && (
 					<button type="button" data-color-reset-all className="text-muted-foreground hover:text-foreground text-xs" onClick={() => applyParams(target, NEUTRAL())}>
@@ -383,6 +394,7 @@ export function ColorControls({ target }: { target: Target }) {
 			{look !== "none" && (
 				<div className="pb-1" data-applied-filter={look}>
 					<div className="flex items-center gap-2 px-4 pb-1">
+						<FxSwitch on={enabled && colorComponentEnabled(params, "filter")} name={t("Filter")} onToggle={() => toggleColor("filter")} />
 						<span className="min-w-0 flex-1 truncate text-xs font-medium">
 							{t("Filter")} · {look === "custom" ? String(params.lutName ?? t("Imported")) : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
 						</span>
