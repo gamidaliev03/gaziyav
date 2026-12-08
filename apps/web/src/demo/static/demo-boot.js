@@ -15,9 +15,16 @@
 	} catch (e) {}
 	document.documentElement.lang = lang;
 	var T = lang === "ru"
-		? { files: "Загружаем редактор…", sample: "Кладём пример на таймлайн…", privacy: "Всё происходит в вашем браузере — файлы никуда не отправляются (кроме липсинка своим ключом, если вы его запустите)." }
-		: { files: "Loading the editor…", sample: "Putting the sample on the timeline…", privacy: "Everything runs in your browser — your files never leave it (except lipsync with your own key, if you run it)." };
+		? { files: "Загружаем редактор…", sample: "Кладём пример на таймлайн…", privacy: "Всё происходит в вашем браузере — файлы никуда не отправляются (кроме липсинка своим ключом, если вы его запустите).", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
+		: { files: "Loading the editor…", sample: "Putting the sample on the timeline…", privacy: "Everything runs in your browser — your files never leave it (except lipsync with your own key, if you run it).", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
 	var phase = "files", share = 0, timer = 0;
+	var retryKey = "gaziyav.boot-retry:" + location.pathname;
+	var chunks = new URL("./_next/static/chunks/", location.href).href;
+	var failedScript = false;
+	window.addEventListener("error", function (event) {
+		var script = event.target;
+		if (script instanceof HTMLScriptElement && script.src.startsWith(chunks)) failedScript = true;
+	}, true);
 	function set(p, text) {
 		var bar = document.getElementById("demo-boot-bar");
 		var t = document.getElementById("demo-boot-text");
@@ -38,12 +45,46 @@
 	function tick() {
 		if (phase === "files") set(0.05 + 0.65 * files(), T.files);
 	}
+	function bootScriptFailed() {
+		if (failedScript) return true;
+		// A parser script can fail before this file executes. Only count timing records for the page's own script tags.
+		var scripts = new Set(Array.from(document.scripts, function (script) { return script.src; }).filter(function (src) { return src.startsWith(chunks); }));
+		return performance.getEntriesByType("resource").some(function (entry) {
+			return entry.initiatorType === "script" && scripts.has(entry.name) && (entry.responseStatus === 0 || entry.responseStatus >= 400);
+		});
+	}
+	function recoverBoot() {
+		var screen = document.querySelector("[data-demo-booting]");
+		if (phase !== "files" || !screen || document.documentElement.dataset.demoReady === "1" || !bootScriptFailed()) return;
+		try {
+			if (!sessionStorage.getItem(retryKey)) {
+				sessionStorage.setItem(retryKey, "1");
+				location.reload();
+				return;
+			}
+		} catch (e) {}
+		clearInterval(timer);
+		set(0.7, T.failed);
+		var button = document.createElement("button");
+		button.type = "button";
+		button.setAttribute("data-demo-boot-reload", "");
+		button.className = "rounded border border-white/20 px-3 py-2 text-sm hover:bg-white/10";
+		button.textContent = T.reload;
+		button.addEventListener("click", function () { location.reload(); });
+		(screen.firstElementChild || screen).appendChild(button);
+	}
 	timer = setInterval(tick, 120);
 	window.__demoBoot = function (what, p) {
 		if (what === "sample") { phase = "sample"; share = p || 0; set(0.7 + 0.3 * share, T.sample); }
-		if (what === "ready" || what === "message") { clearInterval(timer); phase = what; }
+		if (what === "ready" || what === "message") {
+			clearInterval(timer);
+			phase = what;
+			try { sessionStorage.removeItem(retryKey); } catch (e) {}
+		}
 	};
 	document.addEventListener("DOMContentLoaded", tick);
+	// Wait for a failed script, not a slow boot. A mounted editor never enters this retry path.
+	window.addEventListener("load", function () { setTimeout(recoverBoot, 1000); }, { once: true });
 	// the site's own files, kept for offline use (../sw.js); nothing else
 	if ("serviceWorker" in navigator && location.protocol !== "file:") {
 		// A new version of the site took over while this page still shows the kept one (a returning visitor): the page
