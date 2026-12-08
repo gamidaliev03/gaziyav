@@ -1,13 +1,7 @@
 "use client";
 
-// The Lipsync window (WISHES 94, 27.11): a generator of the left panel's AI tab, laid out the way a person works, top to
-// bottom — the clip that will speak → the sound (words to say, or a recording) → the voice (the SAME picker as the Voice
-// generator and the Translator, with «＋ Add voice») → the lipsync model (the price-sorted list) → «More settings»
-// (folded, remembered: result, where it goes, length, captions, mute) — and one button with the price at the foot, never
-// scrolled away. What was made sits under the form as result cards, like every generator's. The press is the consent; a
-// dialog only above the limit of Settings → Services. Everything belongs to the clip: its draft, its run, its card —
-// several clips run at once. Nothing reaches the timeline except as «Where» (the user's own pick) says; «Only Media»
-// leaves the timeline as it is.
+// Clip, sound and a priced action. The model and timeline options stay available in More settings.
+// While a job runs, its source preview and cancellable progress replace the editing controls.
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -460,7 +454,8 @@ export function LipsyncView() {
 		if (!showTake(editor, projectId, clip.elementId, 0)) toast.error(t("The original take is unavailable."));
 	} : undefined;
 	const tryAnother = () => {
-		root.current?.querySelector("[data-lipsync-ladder]")?.scrollIntoView({ block: "nearest" });
+		setLipMore(true);
+		requestAnimationFrame(() => root.current?.querySelector("[data-lipsync-ladder]")?.scrollIntoView({ block: "nearest" }));
 		setLadderOpen(true);
 	};
 
@@ -548,7 +543,7 @@ export function LipsyncView() {
 	];
 	// the folded row says what is not the usual inside it, so a closed fold never hides why the button reads otherwise
 	const placeLabel = t(PLACES.find((p) => p.value === place)?.label ?? "");
-	const foldSummary = [audioOnly ? t("Voice under the clip") : "", !audioOnly && clip ? placeLabel : ""].filter(Boolean).join(" · ");
+	const foldSummary = [audioOnly ? t("Voice under the clip") : model.title, !audioOnly && clip ? placeLabel : ""].filter(Boolean).join(" · ");
 	const confirmationModel = confirmation?.press.sample ? sampleOffer?.model : model.id;
 	const confirmationVoiceOnly = audioOnly || confirmation?.press.voiceOnly;
 	const confirmationApi = falModel(confirmationVoiceOnly ? tts.id : confirmationModel)?.api;
@@ -569,7 +564,20 @@ export function LipsyncView() {
 		<ToolLayout
 			rootRef={root}
 			attrs={{ "data-lipsync-window": "", "data-lipsync-key": key }}
-			form={
+			className="[&[data-tool-layout=narrow]>section:first-child]:mx-auto [&[data-tool-layout=narrow]>section:first-child]:w-full [&[data-tool-layout=narrow]>section:first-child]:max-w-2xl"
+			form={running && footerRun ? (
+				<div className="mx-auto flex w-full max-w-lg flex-col gap-3 p-3 sm:p-5" data-lipsync-working>
+					{clip && (
+						<>
+							<div className="mx-auto w-full max-w-sm [[data-tool-short]_&]:hidden">
+								<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
+							</div>
+							<span className="truncate text-sm font-medium" title={clip.asset.name} data-no-translate>{clip.asset.name}</span>
+						</>
+					)}
+					<RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />
+				</div>
+			) : (
 			<fieldset className="flex min-w-0 shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2" disabled={running} data-lipsync-form>
 			<input
 				ref={audioInput}
@@ -586,7 +594,7 @@ export function LipsyncView() {
 			/>
 				{/* 1 · the clip that will speak (a selected photo becomes one first) */}
 				<ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />
-				{clipChoices.length > 0 && (
+				{(clipChoices.length > 1 || (!clipId && clipChoices.length === 1)) && (
 					<Select value={clipId ?? ""} onValueChange={(id) => {
 						const target = clipChoices.find((choice) => choice.id === id);
 						if (target) editor.selection.setSelectedElements({ elements: [{ trackId: target.trackId, elementId: target.id }] });
@@ -682,9 +690,6 @@ export function LipsyncView() {
 				{/* 3 · the voice: the voice model, then the one shared picker (with «＋ Add voice» where the platform clones) */}
 				{mode === "words" && (
 					<>
-						<Field label="Voice model">
-							<VoiceModelSelect />
-						</Field>
 						<div data-lipsync-voice={voiceNow}>
 							<VoicePicker
 								label="lipsync"
@@ -698,30 +703,6 @@ export function LipsyncView() {
 						</div>
 						<AddVoiceDialog open={addingVoice} onOpenChange={setAddingVoice} onAdded={pickVoice} />
 					</>
-				)}
-
-				{/* 4 · the lipsync model, cheapest first, this clip's price on each */}
-				{!audioOnly && (
-					<Field label="Model">
-						<div className="flex min-w-0 items-center gap-1 [&>button:first-child]:min-w-0 [&>button:first-child]:flex-1">
-						<ModelLadder
-							models={models}
-							chosen={{ id: model.id, title: model.title }}
-							pf={pf}
-							checked={checked}
-							sentSeconds={sentVideo}
-							money={money}
-							exact={exact}
-							remade={remade}
-							open={ladderOpen}
-							onOpenChange={setLadderOpen}
-							onChoose={(id) => {
-								patch({ model: id });
-								void chooseHere("lipsync", id).catch(() => {});
-							}}
-						/>
-						</div>
-					</Field>
 				)}
 
 				{/* 5 · everything rarely touched, folded and remembered */}
@@ -738,6 +719,36 @@ export function LipsyncView() {
 				</button>
 				{more && (
 					<div className="flex flex-col gap-2" data-lipsync-more-body>
+						{mode === "words" && (
+							<Field label="Voice model">
+								<VoiceModelSelect />
+							</Field>
+						)}
+						{/* 4 · the lipsync model, cheapest first, this clip's price on each */}
+						{!audioOnly && (
+							<Field label="Model">
+								<div className="flex min-w-0 items-center gap-1 [&>button:first-child]:min-w-0 [&>button:first-child]:flex-1">
+								<ModelLadder
+									models={models}
+									chosen={{ id: model.id, title: model.title }}
+									pf={pf}
+									checked={checked}
+									sentSeconds={sentVideo}
+									money={money}
+									exact={exact}
+									remade={remade}
+									open={ladderOpen}
+									onOpenChange={setLadderOpen}
+									onChoose={(id) => {
+										patch({ model: id });
+										void chooseHere("lipsync", id).catch(() => {});
+									}}
+								/>
+								</div>
+							</Field>
+						)}
+
+
 						{clip && (
 							<Field label="Result">
 								<Segmented
@@ -831,9 +842,9 @@ export function LipsyncView() {
 				)}
 
 			</fieldset>
-			}
+			)}
 			// what was made: under the form, as every generator's results (beside it in a wide window)
-			results={
+			results={!running && (sampleShown || cardRun?.done || versions.length > 0) ? (
 				<div ref={results} className="flex flex-col gap-2 px-2 pb-2 empty:hidden" data-lipsync-results>
 					{sampleShown && (
 						<SamplePlayer
@@ -868,17 +879,17 @@ export function LipsyncView() {
 						</div>
 					)}
 				</div>
-			}
+			) : undefined}
+			customResultsVisible
 			foot={
 			<>
 			{/* the foot: the problem in one line, the one button with its price, the quiet second actions */}
-			<div className="bg-background flex shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5" data-lipsync-footer>
+			<div className={cn("bg-background shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5", running ? "hidden" : "flex")} data-lipsync-footer>
 				{problem && !heldLip && !reasonOnButton && (
 					<p className="text-[11px] leading-snug text-amber-500" data-testid="footer-hint">
 						{t(problem)}
 					</p>
 				)}
-				{footerRun && isRunning(footerRun) && <RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />}
 				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}
 				{footerRun?.error && !busy && (
 					<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />

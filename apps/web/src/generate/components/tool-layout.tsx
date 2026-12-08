@@ -24,7 +24,7 @@ const ToolMode = createContext<ToolMode>("narrow");
 /** How much room the tool has (its window or a wide panel lays the model's settings out instead of folding them). */
 export const useToolMode = () => useContext(ToolMode);
 
-export function ToolLayout({ form, results, foot, attrs, className, rootRef }: { form: ReactNode; results?: ReactNode; foot?: ReactNode; attrs?: Attrs; className?: string; rootRef?: RefObject<HTMLDivElement | null> }) {
+export function ToolLayout({ form, results, foot, attrs, className, rootRef, customResultsVisible = false }: { form: ReactNode; results?: ReactNode; customResultsVisible?: boolean; foot?: ReactNode; attrs?: Attrs; className?: string; rootRef?: RefObject<HTMLDivElement | null> }) {
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
 	const root = rootRef ?? own;
@@ -81,7 +81,7 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef }: {
 						</div>
 						{foot}
 						{!wide && !short && hasResults && (
-							<div className="scrollbar-hidden hidden max-h-[50%] min-h-0 shrink-0 flex-col overflow-y-auto border-t has-[[data-gen-card]]:flex" data-tool-results>
+							<div className={cn("scrollbar-hidden max-h-[50%] min-h-0 shrink-0 flex-col overflow-y-auto border-t", customResultsVisible ? "flex" : "hidden has-[[data-gen-card]]:flex")} data-tool-results>
 								{heading}
 								{results}
 							</div>
@@ -98,11 +98,11 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef }: {
 						<section className={cn("group/results scrollbar-hidden relative flex min-h-0 min-w-0 flex-col overflow-y-auto", staged ? "w-[clamp(17rem,26%,22rem)] shrink-0" : "flex-1")} data-tool-results aria-label={t("Takes")}>
 							{heading}
 							<div className="min-h-0 flex-1">{results}</div>
-							<div className="text-muted-foreground pointer-events-none absolute inset-x-0 top-9 bottom-0 flex flex-col items-center justify-center gap-2 px-6 text-center group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
+							{!customResultsVisible && <div className="text-muted-foreground pointer-events-none absolute inset-x-0 top-9 bottom-0 flex flex-col items-center justify-center gap-2 px-6 text-center group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
 								<HugeiconsIcon icon={Album02Icon} className="size-12 opacity-40" strokeWidth={1.5} />
 								<span className="text-xs font-medium">{t("No takes yet")}</span>
 								<span className="max-w-56 text-[11px] leading-4">{t("Your results and history will appear here")}</span>
-							</div>
+							</div>}
 						</section>
 					)}
 				</div>
