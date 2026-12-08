@@ -8,4 +8,4 @@ export interface GenerationBackendView {
 	waveSpeedKeyHint: string | null;
 }
 
-export const MODAL_BACKEND_VERSION = "1.0.103";
+export const MODAL_BACKEND_VERSION = "1.0.105";

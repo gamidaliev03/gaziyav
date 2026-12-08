@@ -2,7 +2,14 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { MODAL_BACKEND_VERSION } from "../../ai/generation-backend";
 import { pythonCandidates, verifyModalCredentials } from "../manager";
+
+test("managed deployments advertise the revision shipped with the Modal backend", () => {
+	const backend = fs.readFileSync(new URL("../../../../../modal-studio/studio/modal_app.py", import.meta.url), "utf8");
+	const version = backend.match(/^RELEASE_VERSION = os\.environ\.get\("STUDIO_VERSION", "([\d.]+)"\)/m)?.[1];
+	expect(version).toBe(MODAL_BACKEND_VERSION);
+});
 
 test("the packaged Modal runtime is preferred before any system Python", () => {
 	const previousResources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
