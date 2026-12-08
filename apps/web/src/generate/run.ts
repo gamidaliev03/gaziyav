@@ -229,6 +229,8 @@ export async function generate(
 		const stopJob = () => void studioApi.cancel(start.id);
 		setRunning(kind, { jobId: start.id, stage: "Starting", progress: floor, cancel: stopJob });
 		jobCenter.update(center, { cancel: stopJob });
+		// A Stop can arrive while the local server is returning the accepted job ID.
+		if (download.signal.aborted) await studioApi.cancel(start.id);
 		// The bar always moves and never goes back: a step that tells nothing of its progress (the voice) moves by the
 		// time such a job usually takes (never past 90 %); the real figures take over once they are ahead.
 		const t0 = Date.now();
