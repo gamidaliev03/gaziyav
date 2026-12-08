@@ -75,71 +75,66 @@ export function WebImages({ query }: { query: string }) {
 	const { pick } = useSearchSource("picture");
 	const [clips, setClips] = useState<{ items: WebClip[]; notes: string[] } | null>(null);
 	const [clipsLoading, setClipsLoading] = useState(false);
-	const clipRequest = useRef(0);
 	const [result, setResult] = useState<WebImageSearchResult | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [page, setPage] = useState(1);
 	const q = query.trim();
-	const requestId = useRef(0);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new search (or source) starts again from page 1
-	useEffect(() => {
-		setPage(1);
-	}, [q, pick]);
+	const [pageSearch, setPageSearch] = useState({ query: q, source: pick, page: 1 });
+	const newSearch = pageSearch.query !== q || pageSearch.source !== pick;
+	if (newSearch) setPageSearch({ query: q, source: pick, page: 1 });
+	const page = newSearch ? 1 : pageSearch.page;
 
 	// Clips from the web: the same server search as the chat's find_content stock.
 	useEffect(() => {
 		if (q.length < 2 || pick === "library") {
 			setClips(null);
+			setClipsLoading(false);
 			return;
 		}
-		const id = ++clipRequest.current;
+		const abort = new AbortController();
+		setClips(null);
 		setClipsLoading(true);
 		const timer = window.setTimeout(async () => {
 			try {
 				const c = editor.project.getActiveOrNull()?.settings.canvasSize;
-				const res = await fetch(`/api/images/clips?q=${encodeURIComponent(q)}&vertical=${c && c.width > c.height ? 0 : 1}&source=${pick}`);
+				const res = await fetch(`/api/images/clips?q=${encodeURIComponent(q)}&vertical=${c && c.width > c.height ? 0 : 1}&source=${pick}`, { signal: abort.signal });
 				const data = (await res.json()) as { items?: WebClip[]; notes?: string[]; error?: string };
-				if (id === clipRequest.current) setClips({ items: data.items ?? [], notes: data.notes ?? (data.error ? [data.error] : []) });
+				if (!abort.signal.aborted) setClips({ items: data.items ?? [], notes: data.notes ?? (data.error ? [data.error] : []) });
 			} catch {
-				if (id === clipRequest.current) setClips({ items: [], notes: [] });
+				if (!abort.signal.aborted) setClips({ items: [], notes: [] });
 			} finally {
-				if (id === clipRequest.current) setClipsLoading(false);
+				if (!abort.signal.aborted) setClipsLoading(false);
 			}
 		}, 600);
-		return () => window.clearTimeout(timer);
+		return () => { window.clearTimeout(timer); abort.abort(); };
 	}, [q, pick, editor]);
 
 	useEffect(() => {
-		if (pick === "library") {
+		if (q.length < 2 || pick === "library") {
 			setResult(null);
 			setError(null);
 			setLoading(false);
 			return;
 		}
-		if (q.length < 2) {
-			setResult(null);
-			setError(null);
-			return;
-		}
-		const id = ++requestId.current;
+		const abort = new AbortController();
+		if (page === 1) setResult(null);
+		setError(null);
 		setLoading(true);
-		const t = window.setTimeout(async () => {
+		const timer = window.setTimeout(async () => {
 			try {
-				const res = await fetch(`/api/images/search?q=${encodeURIComponent(q)}&page=${page}&source=${pick}`);
+				const res = await fetch(`/api/images/search?q=${encodeURIComponent(q)}&page=${page}&source=${pick}`, { signal: abort.signal });
 				const data = (await res.json()) as WebImageSearchResult & { error?: string };
-				if (id !== requestId.current) return;
+				if (abort.signal.aborted) return;
 				if (!res.ok) throw new Error(data.error || "Image search failed — try again.");
 				setResult((prev) => (page > 1 && prev ? { ...data, items: [...prev.items, ...data.items] } : data));
 				setError(data.items.length ? null : (data.error ?? null));
 			} catch (e) {
-				if (id === requestId.current) setError(e instanceof Error ? e.message : "Image search failed — try again.");
+				if (!abort.signal.aborted) setError(e instanceof Error ? e.message : "Image search failed — try again.");
 			} finally {
-				if (id === requestId.current) setLoading(false);
+				if (!abort.signal.aborted) setLoading(false);
 			}
 		}, page > 1 ? 0 : 500);
-		return () => window.clearTimeout(t);
+		return () => { window.clearTimeout(timer); abort.abort(); };
 	}, [q, page, pick]);
 
 	// A picture asked for is in Media at once (grey, its thumbnail) and fills with colour as it downloads — the same
@@ -280,7 +275,7 @@ export function WebImages({ query }: { query: string }) {
 				</div>
 			)}
 			{!loading && result?.hasMore && (
-				<Button variant="ghost" size="sm" className="self-start text-xs" onClick={() => setPage((p) => p + 1)}>
+				<Button variant="ghost" size="sm" className="self-start text-xs" onClick={() => setPageSearch({ query: q, source: pick, page: page + 1 })}>
 					More images
 				</Button>
 			)}

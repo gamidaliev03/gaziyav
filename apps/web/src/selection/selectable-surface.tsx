@@ -26,7 +26,7 @@ export function SelectableSurface({
 	children,
 	className,
 	ariaLabel = "Selectable items",
-	revealId = null,
+	reveal = null,
 	onRevealComplete,
 	onSelectionChange,
 	newIds = null,
@@ -270,20 +270,21 @@ export function SelectableSurface({
 	}, [newIds, getItemElement]);
 
 	useEffect(() => {
-		if (!revealId) {
+		if (!reveal) {
+			setHighlightedId(null);
 			return;
 		}
 
-		setHighlightedId(revealId);
-		getItemElement(revealId)?.scrollIntoView({ block: "center" });
+		setHighlightedId(reveal.id);
+		getItemElement(reveal.id)?.scrollIntoView({ block: "center" });
 
 		const timer = setTimeout(() => {
 			setHighlightedId(null);
-			onRevealComplete?.();
+			onRevealComplete?.(reveal);
 		}, 1500);
 
 		return () => clearTimeout(timer);
-	}, [getItemElement, onRevealComplete, revealId]);
+	}, [getItemElement, onRevealComplete, reveal]);
 
 	const isBoxSelecting = isSelecting;
 

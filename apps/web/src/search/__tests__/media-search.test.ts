@@ -38,6 +38,16 @@ describe("Media search: a name typed loosely", () => {
 		expect(names("rjn")).toEqual(["Кот на диване.png"]);
 		expect(names("диван")).toEqual(["Кот на диване.png"]);
 	});
+	test("matches keep the user's explicit sort order instead of relevance when requested", () => {
+		const items = [
+			{ name: "01 appel.png", kind: "image" },
+			{ name: "02 apple.png", kind: "image" },
+			{ name: "03 harbour.png", kind: "image" },
+		];
+		const search = (rank: boolean) => searchMedia({ items, query: "apple", fieldsOf: (item) => item, rank });
+		expect(search(true)).toEqual([items[1], items[0]]);
+		expect(search(false)).toEqual([items[0], items[1]]);
+	});
 });
 
 describe("Media search: words spoken, what it was made from", () => {

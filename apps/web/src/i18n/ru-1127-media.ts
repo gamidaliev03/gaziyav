@@ -7,6 +7,10 @@ export const RU_1127_MEDIA: Record<string, string> = {
 	"Date modified": "Дата изменения",
 	"Source or result": "Источник или результат",
 	"Search media and web images": "Поиск медиа и картинок в интернете",
+	"Search project media": "Поиск по проекту",
+	"Back to project search": "Вернуться к поиску по проекту",
+	"Search for images and clips on the web": "Найдите фото и видео в интернете",
+	Relevance: "По релевантности",
 	// web pictures dragged onto the timeline (112)
 	"{n} pictures": "{n, plural, one {# картинка} few {# картинки} other {# картинок}}",
 	"The picture could not be fetched.": "Картинка не загрузилась.",

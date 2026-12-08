@@ -11,6 +11,7 @@ interface MediaGroupState {
 	folded: string[];
 	setGroupByKind: (on: boolean) => void;
 	toggleFolded: (kind: string) => void;
+	unfold: (kind: string) => void;
 }
 
 export const useMediaGroupStore = create<MediaGroupState>()(
@@ -20,6 +21,7 @@ export const useMediaGroupStore = create<MediaGroupState>()(
 			folded: [],
 			setGroupByKind: (on) => set({ groupByKind: on }),
 			toggleFolded: (kind) => set((state) => ({ folded: state.folded.includes(kind) ? state.folded.filter((k) => k !== kind) : [...state.folded, kind] })),
+			unfold: (kind) => set((state) => state.folded.includes(kind) ? { folded: state.folded.filter((k) => k !== kind) } : state),
 		}),
 		{ name: "gaziyav.media-groups", version: 1 },
 	),

@@ -17,7 +17,7 @@ import { compareMedia, type MediaSortKey, type MediaSortOrder } from "@/search/m
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-export function useMediaCompoundItems(query: string, sortBy: MediaSortKey, order: MediaSortOrder) {
+export function useMediaCompoundItems(query: string, sortBy: MediaSortKey, order: MediaSortOrder, rank: boolean) {
 	const t = useT();
 	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
 	return useMemo(() => {
@@ -31,9 +31,10 @@ export function useMediaCompoundItems(query: string, sortBy: MediaSortKey, order
 		return searchMedia({
 			items,
 			query,
+			rank,
 			fieldsOf: (item) => ({ name: item.name, kind: item.type, compound: true, seconds: item.duration, titles: [item.scene.name] }),
 		});
-	}, [scenes, query, sortBy, order, t]);
+	}, [scenes, query, sortBy, order, rank, t]);
 }
 
 export function MediaCompounds({ grid, items }: { grid: boolean; items: ReturnType<typeof useMediaCompoundItems> }) {

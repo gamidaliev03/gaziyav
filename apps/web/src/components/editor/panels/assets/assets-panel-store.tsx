@@ -2,6 +2,7 @@ import type { ElementType } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { MediaSortKey, MediaSortOrder } from "@/search/media-sort";
+import type { RevealRequest } from "@/selection/types";
 export type { MediaSortKey, MediaSortOrder } from "@/search/media-sort";
 import {
 	UserAiIcon,
@@ -145,9 +146,9 @@ interface AssetsPanelStore {
 	/** Last sub-tab opened in each group (Text → Captions, Effects → Transitions…). */
 	lastSubTab: Partial<Record<TabGroup, Tab>>;
 	openGroup: (group: TabGroup) => void;
-	highlightMediaId: string | null;
+	mediaReveal: RevealRequest | null;
 	requestRevealMedia: (mediaId: string) => void;
-	clearHighlight: () => void;
+	clearHighlight: (request: RevealRequest) => void;
 	/** Words for Media's search (its web pictures and free stock clips under it), set from another panel: an AI picture
 	 *  or clip refused for an empty balance offers the same words free there. Taken once by the Media view (not kept). */
 	mediaQuery: string | null;
@@ -194,10 +195,10 @@ export const useAssetsPanelStore = create<AssetsPanelStore>()(
 					const last = state.lastSubTab[group];
 					return { activeTab: last && members.includes(last) ? last : members[0] };
 				}),
-			highlightMediaId: null,
+			mediaReveal: null,
 			requestRevealMedia: (mediaId) =>
-				set({ activeTab: "media", highlightMediaId: mediaId }),
-			clearHighlight: () => set({ highlightMediaId: null }),
+				set({ activeTab: "media", mediaReveal: { id: mediaId } }),
+			clearHighlight: (request) => set((state) => state.mediaReveal === request ? { mediaReveal: null } : state),
 			mediaQuery: null,
 			searchMedia: (query) => set({ activeTab: "media", mediaQuery: query.trim().slice(0, 120) || null }),
 			clearMediaQuery: () => set({ mediaQuery: null }),

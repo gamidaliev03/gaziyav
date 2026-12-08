@@ -29,13 +29,17 @@ export type ResolveIntersections<TId = string> = ({
 	currentPos: { x: number; y: number };
 }) => TId[];
 
+export interface RevealRequest {
+	id: string;
+}
+
 export interface SelectableSurfaceProps {
 	orderedIds: string[];
 	children: React.ReactNode;
 	className?: string;
 	ariaLabel?: string;
-	revealId?: string | null;
-	onRevealComplete?: () => void;
+	reveal?: RevealRequest | null;
+	onRevealComplete?: (request: RevealRequest) => void;
 	onSelectionChange?: (state: SelectionState) => void;
 	/** Items just added (an import): scrolled into view and shown as new for a moment — NOT selected (place D: a
 	 *  selection the app made by itself turned the person's next «+» / drag of one tile into all of them). */

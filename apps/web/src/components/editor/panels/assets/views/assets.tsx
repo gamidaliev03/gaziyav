@@ -99,6 +99,8 @@ import {
 	Video01Icon,
 	YoutubeIcon,
 	Search01Icon,
+	Globe02Icon,
+	Cancel01Icon,
 	Add01Icon,
 	PauseIcon,
 	PlayIcon,
@@ -107,19 +109,21 @@ import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 import { isTileEnter } from "@/keyboard/navigation";
 
+type DisplaySort = MediaSortKey | "relevance";
+
 export function MediaView() {
 	const t = useT();
 	const editor = useEditor();
 	// a file's kept subtitles come with each new placement of it (subtitles/media-captions.ts)
 	useEffect(() => void import("@/subtitles/media-captions").then((m) => m.watch()), []);
-	const mediaFiles = useEditor((e) => e.media.getAssets());
+	const mediaFiles = useEditor((e) => e.media.getAssets(), ["media"]);
 	// Only the id: the project object changes on every timeline edit.
 	const activeProjectId = useEditor((e) => e.project.getActive()?.metadata.id);
 
 	const {
 		mediaViewMode,
 		setMediaViewMode,
-		highlightMediaId,
+		mediaReveal,
 		clearHighlight,
 		mediaSortBy,
 		mediaSortOrder,
@@ -241,35 +245,44 @@ export function MediaView() {
 		else removeNow(ids);
 	};
 
-	const handleSort = ({ key }: { key: MediaSortKey }) => {
-		if (mediaSortBy === key) {
-			setMediaSort({
-				key,
-				order: mediaSortOrder === "asc" ? "desc" : "asc",
-			});
-		} else {
-			setMediaSort({ key, order: "asc" });
-		}
-	};
-
 	const filteredMediaItems = useMemo(() => mediaFiles
 		.filter((item) => !item.ephemeral && !item.motionProxy && !isAppliedToolResult(item))
 		.sort((a, b) => compareMedia(a, b, mediaSortBy, mediaSortOrder)), [mediaFiles, mediaSortBy, mediaSortOrder]);
-	const [query, setQuery] = useState("");
+	const [projectQuery, setProjectQuery] = useState("");
+	const [webQuery, setWebQuery] = useState<string | null>(null);
+	const [rankSearch, setRankSearch] = useState(true);
+	const webMode = webQuery !== null;
+	const query = webQuery ?? projectQuery;
 	const searching = query.trim().length > 0;
-	const compounds = useMediaCompoundItems(query, mediaSortBy, mediaSortOrder);
+	const displaySort = searching && rankSearch ? "relevance" : mediaSortBy;
+	const handleSort = ({ key }: { key: DisplaySort }) => {
+		setRankSearch(!searching || key === "relevance");
+		if (key === "relevance") return;
+		const order = displaySort === key && mediaSortOrder === "asc" ? "desc" : "asc";
+		setMediaSort({ key, order });
+	};
+	const compounds = useMediaCompoundItems(query, mediaSortBy, mediaSortOrder, rankSearch);
 	const scenes = useEditor((e) => e.scenes.getScenes(), ["scenes"]);
 	const spoken = useMemo(() => searching ? spokenByMedia(scenes) : new Map<string, string>(), [searching, scenes]);
-	// "Web" in the header: the same search box, aimed at images on the web.
-	const [webMode, setWebMode] = useState(false);
 	const searchRef = useRef<HTMLInputElement>(null);
-	// Words sent here from another panel (an AI picture or clip refused for an empty balance): searched at once, the web
-	// pictures and free stock clips under the results.
+	const openWebSearch = (text = "") => {
+		setWebQuery(text);
+		searchRef.current?.focus();
+	};
+	const updateSearch = (text: string) => {
+		if (webMode) setWebQuery(text);
+		else setProjectQuery(text);
+		if (!text.trim()) setRankSearch(true);
+	};
+	const closeOrClearSearch = () => {
+		if (webMode) setWebQuery(null);
+		else updateSearch("");
+	};
+	// The user chose "Find it free on the web" on a generation card.
 	const mediaQuery = useAssetsPanelStore((s) => s.mediaQuery);
 	useEffect(() => {
 		if (!mediaQuery) return;
-		setQuery(mediaQuery);
-		setWebMode(true);
+		if (!DEMO) setWebQuery(mediaQuery);
 		useAssetsPanelStore.getState().clearMediaQuery();
 	}, [mediaQuery]);
 	// Smart search (WISHES 111, src/search/media-search.ts): a kind said in words («видео», «фото», «музыка», «голос»),
@@ -285,8 +298,8 @@ export function MediaView() {
 			const source = input?.prompt ?? input?.text ?? job.title;
 			if (id && (!media?.projectId || media.projectId === activeProjectId) && typeof source === "string") prompts.set(id, source);
 		}
-		return searchMedia({ items: filteredMediaItems, query, fieldsOf: (item) => mediaFieldsOf(item, spoken, (id) => prompts.get(id)) });
-	}, [filteredMediaItems, query, searching, spoken, activeProjectId]);
+		return searchMedia({ items: filteredMediaItems, query, rank: rankSearch, fieldsOf: (item) => mediaFieldsOf(item, spoken, (id) => prompts.get(id)) });
+	}, [filteredMediaItems, query, rankSearch, searching, spoken, activeProjectId]);
 	// (a generated picture, a lipsync take, a YouTube piece) are all media, in the order the user sorts by.
 	// By kind (WISHES 110): Video, Photos, Audio… under headings inside the list, each folded or open as the user left it.
 	// ⇧-click and the arrows go in the order the list shows; a folded group's items are not in it.
@@ -296,6 +309,24 @@ export function MediaView() {
 		() => (groupedByKind ? groupByKind(items, (item) => item.type).filter((g) => searching || !folded.includes(g.kind)).flatMap((g) => g.items) : items).map((item) => item.id),
 		[items, groupedByKind, folded, searching],
 	);
+	useEffect(() => {
+		if (!mediaReveal) return;
+		const item = filteredMediaItems.find((asset) => asset.id === mediaReveal.id);
+		if (!item) {
+			clearHighlight(mediaReveal);
+			return;
+		}
+		if (webMode) {
+			setWebQuery(null);
+			return;
+		}
+		if (!items.includes(item)) {
+			setProjectQuery("");
+			setRankSearch(true);
+		}
+		if (groupedByKind) useMediaGroupStore.getState().unfold(item.type);
+	}, [mediaReveal, filteredMediaItems, webMode, items, groupedByKind, clearHighlight]);
+	const reveal = !webMode && mediaReveal && orderedMediaIds.includes(mediaReveal.id) ? mediaReveal : null;
 	// Items on their way (a YouTube piece, a web picture, a file being read): there already, where they will land.
 	const assetIds = useMemo(() => new Set(mediaFiles.map((a) => a.id)), [mediaFiles]);
 	const pendingJobs = usePendingMedia(activeProjectId, assetIds);
@@ -346,22 +377,33 @@ export function MediaView() {
 				title="Media"
 				headerContent={
 					<div className="relative w-full">
-						<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2" />
+						<HugeiconsIcon icon={webMode ? Globe02Icon : Search01Icon} className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2" />
 						<Input
 							ref={searchRef}
 							value={query}
-							onChange={(e) => setQuery(e.target.value)}
+							onChange={(e) => updateSearch(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key !== "Escape") return;
-								setQuery("");
-								setWebMode(false);
+								if (e.key !== "Escape" || (!webMode && !query)) return;
+								e.stopPropagation();
+								closeOrClearSearch();
 							}}
-							onBlur={() => !query.trim() && setWebMode(false)}
-							placeholder={webMode ? "Search the web" : "Search"}
-							aria-label={t("Search media and web images")}
-							className="h-7 pl-8 text-xs"
+							placeholder={t(webMode ? "Search the web" : "Search project media")}
+							aria-label={t(webMode ? "Search the web" : "Search project media")}
+							className={cn("h-7 pl-8 text-xs", (webMode || query) && "pr-7")}
 							data-testid="media-search"
 						/>
+						{(webMode || query) && (
+							<button
+								type="button"
+								className="text-muted-foreground hover:text-foreground absolute inset-y-0 right-0 grid w-7 place-items-center rounded"
+								aria-label={t(webMode ? "Back to project search" : "Clear search")}
+								title={t(webMode ? "Back to project search" : "Clear search")}
+								data-media-search-close
+								onClick={() => { closeOrClearSearch(); searchRef.current?.focus(); }}
+							>
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							</button>
+						)}
 					</div>
 				}
 				actions={
@@ -369,14 +411,12 @@ export function MediaView() {
 						mediaViewMode={mediaViewMode}
 						setMediaViewMode={setMediaViewMode}
 						isProcessing={isProcessing}
-						sortBy={mediaSortBy}
+						sortBy={displaySort}
 						sortOrder={mediaSortOrder}
+						searching={searching}
 						onSort={handleSort}
 						onImport={openFilePicker}
-						onWeb={() => {
-							setWebMode(true);
-							searchRef.current?.focus();
-						}}
+						onWeb={() => openWebSearch()}
 					/>
 				}
 				className={cn(isDragOver && "bg-accent/30")}
@@ -386,7 +426,9 @@ export function MediaView() {
 				<div className="flex h-full flex-col gap-3">
 					{/* What a press on a tile did: the tile is marked with a ring and the panel says what a double-click does with it (effects/components/tile-selection.ts). */}
 					<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
-          {!searching && (isDragOver || (filteredMediaItems.length === 0 && pending.length === 0 && compounds.length === 0)) ? (
+					{webMode && !searching && !isDragOver ? (
+						<p className="text-muted-foreground px-1 text-xs">{t("Search for images and clips on the web")}</p>
+					) : !searching && (isDragOver || (filteredMediaItems.length === 0 && pending.length === 0 && compounds.length === 0)) ? (
 						<div className="min-h-0 flex-1">
 							<MediaDragOverlay
 								isVisible={true}
@@ -403,7 +445,7 @@ export function MediaView() {
 							className="-mx-2 px-2"
 							ariaLabel="Media"
 							orderedIds={orderedMediaIds}
-							revealId={highlightMediaId}
+							reveal={reveal}
 							newIds={importedPick}
 							onRevealComplete={clearHighlight}
 						>
@@ -415,7 +457,7 @@ export function MediaView() {
 										items={items}
 										pending={pending}
 										landing={landing}
-										sortBy={searching ? "relevance" : mediaSortBy}
+										sortBy={displaySort}
 										expandGroups={searching}
 										sortOrder={mediaSortOrder}
 										mode={mediaViewMode}
@@ -424,10 +466,13 @@ export function MediaView() {
 									/>
 								)}
 								<MediaCompounds grid={mediaViewMode === "grid"} items={compounds} />
-								{searching && items.length + pending.length + compounds.length === 0 && (
-									<p className="text-muted-foreground text-xs">{t("No media matches “{q}”", { q: query.trim() })}</p>
+								{!webMode && searching && items.length + pending.length + compounds.length === 0 && (
+									<div className="flex flex-col items-start gap-2">
+										<p className="text-muted-foreground text-xs">{t("No media matches “{q}”", { q: query.trim() })}</p>
+										{!DEMO && <Button type="button" variant="outline" size="sm" onClick={() => openWebSearch(query)}>{t("Search the web")}</Button>}
+									</div>
 								)}
-								{searching && <WebImages query={query} />}
+								{webMode && searching && !DEMO && <WebImages query={query} />}
 							</div>
 						</SelectableSurface>
 					)}
@@ -448,10 +493,7 @@ export function MediaView() {
 								<ContextMenuShortcut>⇧⌘Y</ContextMenuShortcut>
 							</ContextMenuItem>
 							<ContextMenuItem
-								onSelect={() => {
-									setWebMode(true);
-									window.setTimeout(() => searchRef.current?.focus(), 50);
-								}}
+								onSelect={() => window.setTimeout(() => openWebSearch(), 50)}
 							>
 								Web images…
 							</ContextMenuItem>
@@ -1001,6 +1043,7 @@ function MediaActions({
 	isProcessing,
 	sortBy,
 	sortOrder,
+	searching,
 	onSort,
 	onImport,
 	onWeb,
@@ -1008,9 +1051,10 @@ function MediaActions({
 	mediaViewMode: MediaViewMode;
 	setMediaViewMode: (mode: MediaViewMode) => void;
 	isProcessing: boolean;
-	sortBy: MediaSortKey;
+	sortBy: DisplaySort;
 	sortOrder: MediaSortOrder;
-	onSort: ({ key }: { key: MediaSortKey }) => void;
+	searching: boolean;
+	onSort: ({ key }: { key: DisplaySort }) => void;
 	onImport: () => void;
 	onWeb: () => void;
 }) {
@@ -1042,6 +1086,7 @@ function MediaActions({
 							</DropdownMenuItem>
 							<GroupByKindItem />
 							<DropdownMenuSeparator />
+							{searching && <SortMenuItem label="Relevance" sortKey="relevance" currentSortBy={sortBy} currentSortOrder={sortOrder} onSort={onSort} />}
 							<SortMenuItem
 								label="Name"
 								sortKey="name"
@@ -1177,17 +1222,17 @@ function SortMenuItem({
 	onSort,
 }: {
 	label: string;
-	sortKey: MediaSortKey;
-	currentSortBy: MediaSortKey;
+	sortKey: DisplaySort;
+	currentSortBy: DisplaySort;
 	currentSortOrder: MediaSortOrder;
-	onSort: ({ key }: { key: MediaSortKey }) => void;
+	onSort: ({ key }: { key: DisplaySort }) => void;
 }) {
 	const t = useT();
 	const isActive = currentSortBy === sortKey;
-	const arrow = isActive ? (currentSortOrder === "asc" ? "↑" : "↓") : "";
+	const arrow = !isActive ? "" : sortKey === "relevance" ? "✓" : currentSortOrder === "asc" ? "↑" : "↓";
 
 	return (
-		<DropdownMenuItem onClick={() => onSort({ key: sortKey })}>
+		<DropdownMenuItem onSelect={() => onSort({ key: sortKey })} data-media-sort={sortKey}>
 			{t(label)} {arrow}
 		</DropdownMenuItem>
 	);

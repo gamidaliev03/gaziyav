@@ -279,8 +279,8 @@ export function scoreMedia(query: MediaQuery, item: MediaSearchFields): number {
 	return total;
 }
 
-/** The items that are what was asked, best first (the list's own order for equal ones). Nothing asked: all of them. */
-export function searchMedia<T>({ items, query, fieldsOf }: { items: readonly T[]; query: string; fieldsOf: (item: T) => MediaSearchFields }): T[] {
+/** The matching items, by relevance unless the caller supplies their desired order. */
+export function searchMedia<T>({ items, query, fieldsOf, rank = true }: { items: readonly T[]; query: string; fieldsOf: (item: T) => MediaSearchFields; rank?: boolean }): T[] {
 	const parsed = parseMediaQuery(query);
 	if (parsed.empty) return [...items];
 	const found: Array<{ item: T; score: number; index: number }> = [];
@@ -288,7 +288,7 @@ export function searchMedia<T>({ items, query, fieldsOf }: { items: readonly T[]
 		const score = scoreMedia(parsed, fieldsOf(items[index]));
 		if (score > 0) found.push({ item: items[index], score, index });
 	}
-	found.sort((a, b) => (a.score !== b.score ? b.score - a.score : a.index - b.index));
+	if (rank) found.sort((a, b) => b.score - a.score || a.index - b.index);
 	return found.map((entry) => entry.item);
 }
 
