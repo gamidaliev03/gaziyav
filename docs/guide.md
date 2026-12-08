@@ -16,6 +16,8 @@ Open **Settings → Claude / Codex** and connect **Codex · ChatGPT** or **Claud
 
 In a test project, try “Add a title that says ‘Morning Lake’ from 0 to 3 seconds.” Review the new title on the timeline. Use ⌘Z to undo the edit. To make an opening and a closing title from spoken material, add captions and choose **Text → Add text → Add AI titles from captions**. Both titles use the captions' language and undo together.
 
+To caption a single shot, give the assistant the clip’s name and language. Try “Add English captions to Interview 01.” On Mac it can transcribe the clip on your machine and add editable cues. Moving the clip moves its captions with it.
+
 ## Connect cloud generation
 
 | Action | Where to do it |
