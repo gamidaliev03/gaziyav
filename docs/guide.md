@@ -81,6 +81,12 @@ Open color grading with a clip selected. Use **Color Mask** to pick a color and 
 
 Open **Export**, pick a resolution and use the advanced controls for format and codec. Review the resulting file and check the sound. The browser editor depends on your browser's WebCodecs support. The cloud setup and editing assistant in this guide apply to the Mac app.
 
+## Edit a voice without changing the music
+
+In the right-hand chat, try “Lower the narration at 2 seconds by 6 dB.” If several clips fit, specify the clip or track. For a change across a whole track, name the track and ask for a mixer adjustment. Play the section, then use ⌘Z to compare. The Inspector lets you add volume keyframes to the selected clip.
+
+To generate captions locally, open **Settings → Performance → Models** and download the speech recognition model. Once the download completes, captions can run offline. If the downloaded file is damaged, choose **Repair** in the same window.
+
 ## Links
 
 - [Gaziyav releases](https://github.com/gamidaliev03/gaziyav/releases/latest)

@@ -14,6 +14,8 @@ Cut your footage, pick a frame from the timeline and turn it into the next shot.
 2. **Fill a gap.** Use an image, video or a frame under the playhead as a reference. Pick it from the Media Pool, Timeline or a file. Generate a shot, extend a clip, add a voice or sync the lips.
 3. **Finish.** Track a color mask on a moving subject, refine the grade, check the sound, and export without a watermark.
 
+[Watch the editing, lip-sync and assistant walkthroughs](https://gamidaliev03.github.io/gaziyav/tour/en.html)
+
 ## Editing through chat
 
 On Mac, open **Editing assistant** in the top right. In **Settings → Claude / Codex**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.
