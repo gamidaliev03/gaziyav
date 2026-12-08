@@ -1,6 +1,6 @@
 import { getLutStrip } from "@/effects/luts/looks";
 import type { EffectPass } from "@/effects/types";
-import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, TextureUploadDescriptor } from "./types";
+import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, RenderedTextureDescriptor, TextureUploadDescriptor } from "./types";
 
 /**
  * Where a pass runs: the layer's quad on the canvas (null = the whole canvas: a scene effect, an adjustment layer),
@@ -34,6 +34,25 @@ function fromProviders(id: string, ctx: AuxTextureContext): TextureUploadDescrip
 	return null;
 }
 
+const lutDescriptors = new WeakMap<NonNullable<ReturnType<typeof getLutStrip>>, RenderedTextureDescriptor>();
+
+function lutDescriptor(id: string): RenderedTextureDescriptor | null {
+	const strip = getLutStrip(id);
+	if (!strip) return null;
+	const cached = lutDescriptors.get(strip);
+	if (cached) return cached;
+	const descriptor: RenderedTextureDescriptor = {
+		kind: "rendered",
+		id,
+		contentHash: id,
+		width: strip.width,
+		height: strip.height,
+		draw: (ctx) => ctx.putImageData(new ImageData(strip.pixels as Uint8ClampedArray<ArrayBuffer>, strip.width, strip.height), 0, 0),
+	};
+	lutDescriptors.set(strip, descriptor);
+	return descriptor;
+}
+
 /**
  * Adds the auxiliary textures (LUT strips) referenced by effect passes to the
  * frame's texture list. They are "rendered" textures keyed by id, so the
@@ -57,27 +76,13 @@ export function collectAuxTextures({
 				let ids: string[] | null = null;
 				(pass.textures ?? []).forEach((id, index) => {
 					if (textures.has(id)) return;
-					const strip = getLutStrip(id);
-					if (!strip) {
-						const provided = fromProviders(id, ctx);
-						if (!provided) return;
-						if (!textures.has(provided.id)) textures.set(provided.id, provided);
-						if (provided.id !== id) {
-							ids ??= [...(pass.textures ?? [])];
-							ids[index] = provided.id;
-						}
-						return;
+					const provided = lutDescriptor(id) ?? fromProviders(id, ctx);
+					if (!provided) return;
+					if (!textures.has(provided.id)) textures.set(provided.id, provided);
+					if (provided.id !== id) {
+						ids ??= [...(pass.textures ?? [])];
+						ids[index] = provided.id;
 					}
-					textures.set(id, {
-						kind: "rendered",
-						id,
-						contentHash: id,
-						width: strip.width,
-						height: strip.height,
-						draw: (draw) => {
-							draw.putImageData(new ImageData(strip.pixels as Uint8ClampedArray<ArrayBuffer>, strip.width, strip.height), 0, 0);
-						},
-					});
 				});
 				if (!ids) return pass;
 				groupChanged = true;

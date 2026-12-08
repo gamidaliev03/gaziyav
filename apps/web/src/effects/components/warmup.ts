@@ -1,4 +1,5 @@
 import { effectsRegistry, resolveEffectPasses } from "@/effects";
+import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { buildDefaultParamValues } from "@/params/registry";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition } from "@/transitions/definitions";
 import { timeAt, warmThumbnailShaders } from "./fx-thumbnail";
@@ -18,7 +19,7 @@ const TOP_EFFECTS = [
 	"studio.lightLeak",
 	"studio.kenBurns",
 	"kadr.effect.glow",
-	"studio.color",
+	COLOR_EFFECT_TYPE,
 ];
 const TOP_TRANSITIONS = [
 	"studio.transition.zoomThrough",
@@ -43,7 +44,10 @@ export function scheduleShaderWarmup() {
 		twoInputs: false,
 		passes: () => {
 			const definition = effectsRegistry.get(type);
-			return resolveEffectPasses({ definition, effectParams: buildDefaultParamValues(definition.params), width: 16, height: 16, time: t });
+			const defaults = buildDefaultParamValues(definition.params);
+			// A neutral color grade emits no passes. Vignette warms the same shader as a look without building a LUT.
+			const effectParams = type === COLOR_EFFECT_TYPE ? { ...defaults, exposure: 0.1, vignette: 1 } : defaults;
+			return resolveEffectPasses({ definition, effectParams, width: 16, height: 16, time: t });
 		},
 	}));
 	const transitionJobs = TOP_TRANSITIONS.map((type) => getTransitionDefinition(type))

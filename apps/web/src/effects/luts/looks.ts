@@ -93,11 +93,14 @@ const BASE_LOOKS: LookDefinition[] = [
 export const LOOKS: LookDefinition[] = [...BASE_LOOKS, ...GRADE_LOOKS];
 
 const cubeCache = new Map<string, Cube>();
-const stripCache = new Map<string, Uint8ClampedArray>();
+type LutStrip = { width: number; height: number; pixels: Uint8ClampedArray };
+const stripCache = new Map<string, LutStrip>();
+const recentCustomIds = new Map<string, string | null>();
 // Memory short: the look tables go (≈ 0.4 MB each; made again from the look on the next use).
 onMemoryPressure(() => {
 	cubeCache.clear();
 	stripCache.clear();
+	recentCustomIds.clear();
 });
 
 export function getLookCube(id: string): Cube | null {
@@ -125,13 +128,20 @@ const customCubes = new Map<string, Cube>();
 
 /** Registers an imported LUT (base64 8-bit cube) and returns its texture id. */
 export function customLutTextureId(encoded: string): string | null {
+	const cached = recentCustomIds.get(encoded);
+	if (cached !== undefined) return cached;
 	const id = `lut:custom:${hashString(encoded)}`;
 	if (!customCubes.has(id)) {
 		const cube = decodeCube(encoded);
-		if (!cube) return null;
-		customCubes.set(id, cube);
+		if (cube) customCubes.set(id, cube);
 	}
-	return id;
+	const resolved = customCubes.has(id) ? id : null;
+	recentCustomIds.set(encoded, resolved);
+	if (recentCustomIds.size > 8) {
+		const oldest = recentCustomIds.keys().next().value;
+		if (oldest !== undefined) recentCustomIds.delete(oldest);
+	}
+	return resolved;
 }
 
 export function lookTextureId(lookId: string): string {
@@ -145,15 +155,14 @@ export function getCubeForTextureId(textureId: string): Cube | null {
 }
 
 /** LUT strip pixels for a compositor aux texture id (cached). */
-export function getLutStrip(textureId: string): { width: number; height: number; pixels: Uint8ClampedArray } | null {
+export function getLutStrip(textureId: string): LutStrip | null {
+	const cached = stripCache.get(textureId);
+	if (cached) return cached;
 	const cube = getCubeForTextureId(textureId);
 	if (!cube) return null;
-	let pixels = stripCache.get(textureId);
-	if (!pixels) {
-		pixels = cubeToStrip(cube);
-		stripCache.set(textureId, pixels);
-	}
-	return { width: cube.size * cube.size, height: cube.size, pixels };
+	const strip = { width: cube.size * cube.size, height: cube.size, pixels: cubeToStrip(cube) };
+	stripCache.set(textureId, strip);
+	return strip;
 }
 
 export { LUT_SIZE };

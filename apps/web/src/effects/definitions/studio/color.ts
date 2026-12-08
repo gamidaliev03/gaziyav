@@ -286,21 +286,23 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 		uniforms: { u_time: 0, u_progress: 0, u_frame: 0, u_params: values.slice(0, 32) },
 		...(textures && textures.length > 0 ? { textures } : {}),
 	});
-	// The basic pass always runs (the effect is never empty); the others only when they change something.
-	const passes: EffectPass[] = [
-		pass(COLOR_EFFECT_TYPE, [
-			num(p, "exposure", 0),
-			1 + num(p, "contrast", 0) / 100,
-			1 + num(p, "saturation", 0) / 100,
-			num(p, "vibrance", 0) / 100,
-			num(p, "temperature", 0) / 100,
-			num(p, "tint", 0) / 100,
-			num(p, "highlights", 0) / 100,
-			num(p, "shadows", 0) / 100,
-			num(p, "whites", 0) / 100,
-			num(p, "blacks", 0) / 100,
-		]),
+	const basic = [
+		num(p, "exposure", 0),
+		1 + num(p, "contrast", 0) / 100,
+		1 + num(p, "saturation", 0) / 100,
+		num(p, "vibrance", 0) / 100,
+		num(p, "temperature", 0) / 100,
+		num(p, "tint", 0) / 100,
+		num(p, "highlights", 0) / 100,
+		num(p, "shadows", 0) / 100,
+		num(p, "whites", 0) / 100,
+		num(p, "blacks", 0) / 100,
 	];
+	const passes: EffectPass[] = [];
+	// At these exact defaults the shader round-trips the compositor's 8-bit color unchanged.
+	if (basic.some((value, index) => value !== (index === 1 || index === 2 ? 1 : 0))) {
+		passes.push(pass(COLOR_EFFECT_TYPE, basic));
+	}
 	if (!isColorGroupNeutral("curves", p)) {
 		const y = (ch: CurveChannel, i: number) => num(p, curveKey(ch, i), CURVE_X[i]) / 100;
 		passes.push(
@@ -349,5 +351,5 @@ export const colorEffect: EffectDefinition = {
 	hidden: true,
 	params,
 	shaders: SHADERS,
-	renderer: { passes: [], buildPasses },
+	renderer: { passes: [], buildPasses, staticPasses: true },
 };

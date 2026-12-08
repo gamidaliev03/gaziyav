@@ -46,6 +46,8 @@ export interface EffectPassTemplate {
 export interface EffectRendererConfig {
 	passes: EffectPassTemplate[];
 	buildPasses?: (params: EffectRenderParams) => EffectPass[];
+	/** This renderer uses only its immutable effect params, independent of frame time and size. */
+	staticPasses?: true;
 }
 
 /** A runtime WGSL shader body (`fn effect(uv: vec2f) -> vec4f`). */

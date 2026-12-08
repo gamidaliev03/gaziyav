@@ -1,4 +1,4 @@
-import type { ElementAnimations } from "@/animation/types";
+import type { EffectParamPath, ElementAnimations } from "@/animation/types";
 import type { ParamValues } from "@/params";
 import { removeElementKeyframe } from "./keyframes";
 import { resolveAnimationPathValueAtTime } from "./resolve";
@@ -29,22 +29,26 @@ export function resolveEffectParamsAtTime({
 	animations: ElementAnimations | undefined;
 	localTime: number;
 }): ParamValues {
-	const safeLocalTime = Math.max(0, localTime);
-	const resolved: ParamValues = {};
-
-	for (const [paramKey, staticValue] of Object.entries(params)) {
-		const path = buildEffectParamPath({ effectId, paramKey });
-		resolved[paramKey] = animations?.[path]
-			? resolveAnimationPathValueAtTime({
-					animations,
-					propertyPath: path,
-					localTime: safeLocalTime,
-					fallbackValue: staticValue,
-				})
-			: staticValue;
+	if (!animations) return params;
+	const prefix = `${EFFECT_PARAM_PATH_PREFIX}${effectId}${EFFECT_PARAM_PATH_SUFFIX}`;
+	let resolved: ParamValues | undefined;
+	for (const propertyPath of Object.keys(animations)) {
+		if (!propertyPath.startsWith(prefix)) continue;
+		const paramKey = propertyPath.slice(prefix.length);
+		if (!Object.hasOwn(params, paramKey) || !animations[propertyPath as EffectParamPath]) continue;
+		const fallbackValue = params[paramKey];
+		const value = resolveAnimationPathValueAtTime({
+			animations,
+			propertyPath: propertyPath as EffectParamPath,
+			localTime: Math.max(0, localTime),
+			fallbackValue,
+		});
+		if (value !== fallbackValue) {
+			resolved ??= { ...params };
+			resolved[paramKey] = value;
+		}
 	}
-
-	return resolved;
+	return resolved ?? params;
 }
 
 export function removeEffectParamKeyframe({
