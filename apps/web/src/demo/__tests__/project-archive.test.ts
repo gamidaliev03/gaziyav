@@ -8,15 +8,15 @@ import { importProjectFile, projectArchiveName, projectFileBlob } from "../proje
 const fixture = new Date("2026-01-01T00:00:00Z").toISOString();
 function timeline(): SerializedProject {
 	return {
-		metadata: { id: "original-project", name: "Project", duration: 120000, createdAt: fixture, updatedAt: fixture },
+		metadata: { id: "original-project", name: "Project", duration: 120000 as SerializedProject["metadata"]["duration"], createdAt: fixture, updatedAt: fixture },
 		currentSceneId: "cut",
 		version: 31,
 		settings: { canvasSize: { width: 1080, height: 1920 }, fps: { numerator: 30, denominator: 1 }, background: { type: "color", color: "#000" }, defaults: { tts: "original-provider" } },
 		scenes: [{
 			id: "cut", name: "Cut", isMain: true, createdAt: fixture, updatedAt: fixture, bookmarks: [],
-			tracks: { overlay: [], audio: [], main: { id: "video", name: "Video", type: "video", elements: [], transitions: [] } },
+			tracks: { overlay: [], audio: [], main: { id: "video", name: "Video", type: "video", elements: [], muted: false, hidden: false } },
 		}],
-	} as SerializedProject;
+	};
 }
 
 const video = async (file: string) => new File([await Bun.file(new URL(`../../../scripts/web-demo/sample/${file}`, import.meta.url)).arrayBuffer()], file, { type: "video/mp4" });
