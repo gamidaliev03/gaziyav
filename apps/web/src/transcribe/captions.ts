@@ -4,7 +4,7 @@ import type { EditorCore } from "@/core";
 import type { ElementRef } from "@/timeline";
 import type { CaptionChunk } from "@/transcription/types";
 import { engineStatus } from "./client";
-import { transcribeTimeline, wordsToCaptionChunks } from "./timeline";
+import { selectedSpeechClip, transcribeTimeline, wordsToCaptionChunks } from "./timeline";
 
 export async function generateLocalCaptions({
 	editor,
@@ -26,6 +26,8 @@ export async function generateLocalCaptions({
 }): Promise<CaptionChunk[] | null> {
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	const selection = editor.selection.getSelectedElements();
+	const source = wholeTimeline ? undefined : target ?? (selectedSpeechClip(editor) ? selection[0] : undefined);
 	const status = await engineStatus();
 	signal?.throwIfAborted();
 	if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) {
@@ -36,8 +38,8 @@ export async function generateLocalCaptions({
 	const t = await transcribeTimeline({
 		editor,
 		language,
-		target,
-		wholeTimeline,
+		target: source,
+		wholeTimeline: !source,
 		signal,
 		title: "Captions from speech",
 		onProgress: (stage, progress) =>

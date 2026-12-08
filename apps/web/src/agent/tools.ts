@@ -1242,24 +1242,24 @@ async function captions(args: Args, signal: AbortSignal) {
 	const chunks = await generateLocalCaptions({ editor: ed, language: String(args.language ?? "auto"), target, wholeTimeline: !target, signal });
 	signal.throwIfAborted();
 	const current = ed.scenes.getActiveSceneOrNull();
-	if (ed.project.getActiveOrNull()?.metadata.id !== projectId || current?.id !== scene.id) {
-		fail("The open timeline changed while speech was being recognized. No captions were added.");
+	if (!current || ed.project.getActiveOrNull()?.metadata.id !== projectId || current.id !== scene.id) {
+		return fail("The open timeline changed while speech was being recognized. No captions were added.");
 	}
 	if (target ? selectedSpeechClip(ed, target) !== clip : current.tracks !== scene.tracks) {
 		fail("The audio or its timing changed while speech was being recognized. Run captions again on the current edit.");
 	}
-	if (!chunks) fail(`Speech recognition isn't available on ${THIS_COMPUTER}.`);
+	if (!chunks) return fail(`Speech recognition isn't available on ${THIS_COMPUTER}.`);
 	const selection = ed.selection.getSelectedElements();
 	const trackId = insertCaptionChunksAsTextTrack({
 		editor: ed,
-		captions: chunks!,
+		captions: chunks,
 		style: args.style ? (String(args.style) as CaptionStyleId) : undefined,
 		source: target?.elementId,
 	});
 	ed.selection.setSelectedElements({ elements: selection });
 	if (!trackId) fail("No speech found for captions.");
 	if (current.tracks.overlay.some((track) => track.id === trackId)) return "Kept the existing captions for this speech.";
-	return `Added ${chunks!.length} captions on their own track.`;
+	return `Added ${chunks.length} captions on their own track.`;
 }
 
 /** A generator that isn't on this Mac (and isn't carried by the app) would open a multi-GB download mid-edit. */
