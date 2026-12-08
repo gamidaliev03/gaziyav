@@ -77,7 +77,7 @@ function ModelRow({ model }: { model: ModelStatus }) {
 						<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => ondeviceApi.cancel(model.id))}>
 							Cancel
 						</Button>
-					) : model.sharedWith ? null : model.installed ? (
+					) : model.sharedWith ? null : model.installed || model.needsRepair ? (
 						confirm ? (
 							<div className="flex gap-1.5">
 								<Button
@@ -101,7 +101,7 @@ function ModelRow({ model }: { model: ModelStatus }) {
 							<div className="flex gap-1.5">
 								{model.id !== "whisper" && (
 									<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => ondeviceApi.repair(model.id))} data-testid={`ondevice-repair-${model.id}`}>
-										Repair
+										{t("Repair")}
 									</Button>
 								)}
 								<Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
@@ -128,6 +128,9 @@ function ModelRow({ model }: { model: ModelStatus }) {
 					{model.sharedWith ? `Ready · works offline · uses the ${model.sharedWith} download` : `Ready · works offline · about ${formatBytes(model.diskBytes)} on disk`}
 					{!model.verified && <span className="text-muted-foreground"> · from an earlier version: press Repair once to check it</span>}
 				</div>
+			)}
+			{!model.unsupported && model.needsRepair && !running && (
+				<div className="text-caution text-xs">{t("Model files are missing or incomplete. Repair the model to use this feature.")}</div>
 			)}
 			{!model.unsupported && model.note && <div className="text-muted-foreground text-xs">{model.note}</div>}
 			{running && quiet && (

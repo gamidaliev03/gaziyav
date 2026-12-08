@@ -34,6 +34,8 @@ export interface ModelStatus {
 	installed: boolean;
 	/** Installed and passed the self-test with this build's pinned files. */
 	verified: boolean;
+	/** An install marker remains, but a required file or the model's runtime is missing. */
+	needsRepair?: boolean;
 	/** Why it can't run on this Mac (Intel, macOS, memory, missing helper). */
 	unsupported?: string;
 	/** A heads-up that doesn't block (8 GB Macs). */
@@ -105,7 +107,7 @@ const pythonOf = (spec: ModelSpec, root = spec.root()) =>
 export const sitePackagesOf = (spec: ModelSpec, root = spec.root()) =>
 	WINDOWS ? path.join(envOf(spec, root), "Lib", "site-packages") : path.join(envOf(spec, root), "lib", `python${PYTHON_VERSION.split(".").slice(0, 2).join(".")}`, "site-packages");
 
-function isVerified(spec: ModelSpec): boolean {
+function hasVerifiedMarker(spec: ModelSpec): boolean {
 	try {
 		const saved = JSON.parse(fs.readFileSync(marker(spec.root()), "utf8")).fingerprint;
 		return saved === fingerprint(spec) || saved === fingerprint(spec, true);
@@ -114,13 +116,38 @@ function isVerified(spec: ModelSpec): boolean {
 	}
 }
 
+function hasPython(spec: ModelSpec, root = spec.root()): boolean {
+	const file = pythonOf(spec, root);
+	try {
+		fs.accessSync(file, fs.constants.X_OK);
+		return fs.statSync(file).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function modelFileOnDisk(root: string, file: ModelFile): ModelFile | undefined {
+	const matches = (variant: ModelFile) => {
+		try {
+			const stat = fs.statSync(path.join(root, variant.dest), { throwIfNoEntry: false });
+			return stat?.isFile() && stat.size === variant.size;
+		} catch {
+			return false;
+		}
+	};
+	if (matches(file)) return file;
+	if (file.alt && matches(file.alt)) return file.alt;
+	return undefined;
+}
+
 function isInstalled(spec: ModelSpec): boolean {
 	if (spec.id === "whisper") return !!findModel();
-	// No Python: the downloaded program and model are all of it.
-	if (!spec.python) return isVerified(spec) && spec.files.every((f) => f.optional || fs.existsSync(path.join(spec.root(), f.dest)));
-	if (isVerified(spec)) return fs.existsSync(pythonOf(spec));
-	// Installed by an earlier build (moved over from the old app folder): usable when the key files are there.
 	const root = spec.root();
+	if (hasVerifiedMarker(spec)) {
+		return (!spec.python || hasPython(spec, root)) && spec.files.every((file) => file.optional || modelFileOnDisk(root, file));
+	}
+	if (!spec.python) return false;
+	// Installed by an earlier build (moved over from the old app folder): usable when the key files are there.
 	const has = (rel: string) => fs.existsSync(path.join(root, rel));
 	if (spec.id === "lipsync") {
 		// The helper replaces unet.pth by a half-precision copy on its first run (what the GPU runs anyway).
@@ -197,7 +224,9 @@ export function ondeviceUnavailable(id: ModelId): string | null {
 	const spec = specOf(id);
 	const why = unsupported(spec);
 	if (why) return why;
-	if (!isInstalled(spec)) return `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
+	if (!isInstalled(spec)) {
+		return hasVerifiedMarker(spec) ? `${spec.title} needs repair in Settings → Services.` : `${spec.title} isn't downloaded yet (${GB(downloadBytes(spec))}, once)`;
+	}
 	return null;
 }
 
@@ -256,6 +285,7 @@ export function installBytes(spec: ModelSpec, inPlace = false): number {
 export function ondeviceStatus(): ModelStatus[] {
 	return MODELS.map((spec) => {
 		const installed = isInstalled(spec);
+		const verifiedMarker = spec.id !== "whisper" && hasVerifiedMarker(spec);
 		const jobId = jobs.get(owner(spec.id) as ModelId);
 		const job = jobId ? (getJob(jobId) ?? undefined) : undefined;
 		return {
@@ -266,7 +296,8 @@ export function ondeviceStatus(): ModelStatus[] {
 			diskBytes: spec.diskBytes,
 			installBytes: IS_MAC && spec.id === "voicechange" && installed ? 0 : installBytes(spec),
 			installed,
-			verified: spec.id === "whisper" ? installed : isVerified(spec),
+			verified: installed && (spec.id === "whisper" || verifiedMarker),
+			...(!installed && verifiedMarker ? { needsRepair: true } : {}),
 			unsupported: unsupported(spec),
 			note: note(spec),
 			bundled: isBundled(spec),
@@ -418,7 +449,7 @@ async function setUpPython(spec: ModelSpec, root: string, job: Job, signal: Abor
 	const py = spec.python;
 	if (!py) return;
 	const env = envOf(spec, root);
-	if (!envIsOurs(env)) {
+	if (!envIsOurs(env) || !hasPython(spec, root)) {
 		job.detail("runtime", `Python ${PYTHON_VERSION}`);
 		fs.rmSync(env, { recursive: true, force: true });
 		await uv(["venv", "--python", PYTHON_VERSION, "--relocatable", "--no-project", env], signal, 1800, undefined, offline);
@@ -495,12 +526,16 @@ async function fetchFiles(spec: ModelSpec, root: string, job: Job, signal: Abort
 	const t0 = Date.now();
 	let first = -1;
 	for (const f of files) {
-		const dest = path.join(root, f.dest);
-		if (verifyExisting && fs.existsSync(dest)) {
-			job.detail("files", `Checking ${path.basename(f.dest)}`);
-			if (fs.statSync(dest).size !== f.size || (await sha256File(dest)) !== f.sha256) {
-				fs.rmSync(dest, { force: true });
+		const existing = verifyExisting ? modelFileOnDisk(root, f) : undefined;
+		if (existing) {
+			const dest = path.join(root, existing.dest);
+			job.detail("files", `Checking ${path.basename(existing.dest)}`);
+			if ((await sha256File(dest)) === existing.sha256) {
+				before += f.size;
+				job.progress("files", before / total);
+				continue;
 			}
+			fs.rmSync(dest, { force: true });
 		}
 		try {
 			await fetchModelFile(
@@ -745,12 +780,15 @@ function owner(id: string): string {
 export async function startInstall(id: string, { repair = false, background = false, pace = {} }: { repair?: boolean; background?: boolean; pace?: DownloadPace } = {}): Promise<JobState> {
 	const spec = modelSpec(owner(id));
 	if (!spec) throw new StudioError("Unknown on-device feature");
-	const running = jobs.get(spec.id);
-	const current = running ? getJob(running) : null;
-	if (current?.status === "running") {
+	const joinRunning = () => {
+		const running = jobs.get(spec.id);
+		const current = running ? getJob(running) : null;
+		if (current?.status !== "running") return null;
 		if (!background) urgent.add(spec.id);
 		return current;
-	}
+	};
+	const current = joinRunning();
+	if (current) return current;
 	urgent.delete(spec.id);
 	const why = unsupported(spec);
 	if (why) throw new StudioError(why);
@@ -758,14 +796,17 @@ export async function startInstall(id: string, { repair = false, background = fa
 	const parent = path.dirname(root);
 	fs.mkdirSync(parent, { recursive: true });
 	// The model is here and only add-on files are missing (ModelFile.optional): this job brings just those, in place.
-	const addons = !repair && isInstalled(spec) ? missingAddons(spec, root) : [];
+	const installed = isInstalled(spec);
+	const addons = !repair && installed ? missingAddons(spec, root) : [];
 	if (addons.length) return startAddons(spec, addons, root, { background, pace });
-	const inPlace = repair && isInstalled(spec);
+	const inPlace = installed ? repair : hasVerifiedMarker(spec);
 	const bundled = isBundled(spec);
-	const need = installBytes(spec, inPlace);
+	const need = installBytes(spec, inPlace && installed);
 	const free = freeBytes(parent);
 	if (free < need) throw new StudioError(`Not enough disk space: needs ${GB(need)}, ${WINDOWS ? "this PC" : "this Mac"} has ${GB(free)} free.`);
 	if (!bundled && !(await online())) throw new StudioError("No internet connection.");
+	const pending = joinRunning();
+	if (pending) return pending;
 
 	const work = spec.id === "whisper" || inPlace ? root : partial(spec);
 	const fileBytes = spec.files.reduce((s, f) => s + f.size, 0);

@@ -18,6 +18,7 @@ export interface ModelStatus {
 	installBytes: number;
 	installed: boolean;
 	verified: boolean;
+	needsRepair?: boolean;
 	unsupported?: string;
 	note?: string;
 	/** Carried by the app (the «with models» build): installs without the internet. */
