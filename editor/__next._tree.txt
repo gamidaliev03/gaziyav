@@ -2,4 +2,4 @@
 :HL["./_next/static/chunks/e7a9da6a307cd1a1.css","style"]
 :HL["./_next/static/chunks/0dc460bd3bc5aa71.css","style"]
 :HL["./_next/static/chunks/9cbb02c21e55814b.css","style"]
-0:{"buildId":"A6AkDkd_3ASyHBEGSy7y9","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":true},"staleTime":300}
+0:{"buildId":"e21mOzi9Rfg9VLKVf7s_z","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":true},"staleTime":300}
