@@ -242,6 +242,8 @@ function announceExport(file: string) {
  * save…» for ever, the second got its «Saved»).
  */
 const pendingSaves = new Set<{ jobId: string }>();
+// A completed file can outlast a placement error. Its visible Retry action owns the saved-file state.
+const retainedSaveLines = new WeakMap<NonNullable<Job["retry"]>, { jobId: string }>();
 
 /**
  * The Save dialog's answer for `filename`: saved (Show in Finder) or closed (Save again, no re-render). A place on a
@@ -252,34 +254,71 @@ function watchDownload(
 	projectId: string,
 	filename: string,
 	bytes: number,
-	again: (samePlace?: boolean) => void,
+	again: (samePlace?: boolean) => void | Promise<void>,
 	manifest?: ManifestDraft,
 	jobId = EXPORT_JOB,
-	options: { journal?: Journal; saveId?: string; waiting?: boolean; expect?: WrittenExportExpectation } = {},
+	options: { journal?: Journal; saveId?: string; waiting?: boolean; expect?: WrittenExportExpectation; failure?: string } = {},
 ) {
-	const { journal, saveId, waiting = false, expect } = options;
+	const { journal, saveId, waiting = false, expect, failure } = options;
 	const line = { jobId };
+	const saveAgain = () => {
+		if (!retainedSaveLines.delete(saveAgain)) return;
+		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { journal, saveId, expect });
+	};
+	const failed = (message: string) => {
+		journalEnd(journal);
+		jobCenter.fail(line.jobId, message);
+		retainedSaveLines.set(saveAgain, line);
+		jobCenter.update(line.jobId, { retry: saveAgain });
+	};
+	if (failure) {
+		failed(failure);
+		return;
+	}
 	// The file is made: the line is «done» while the dialog is open — also after «Save again» on a closed dialog (the
 	// line was «error», and the chip kept saying «Export failed» while the person was saving); the chip's own Retry
 	// removes the line before it calls back, so it is made again here.
-	if (!waiting) jobCenter.upsert(line.jobId, { kind: "export", title: "Export", status: "done", message: t("Choose where to save {file}", { file: filename }), messageDetail: undefined, retry: undefined });
 	const app = studioApp();
-	if (!app?.onDownload) {
-		journalEnd(journal);
-		jobCenter.update(line.jobId, { message: t("Saved {file}", { file: filename }), messageDetail: formatBytes(bytes) });
-		announceExport(filename);
-		return;
+	if (!waiting) {
+		jobCenter.upsert(line.jobId, {
+			kind: "export",
+			title: "Export",
+			status: app?.onDownload ? "done" : "running",
+			stage: undefined,
+			message: app?.onDownload ? t("Choose where to save {file}", { file: filename }) : undefined,
+			messageDetail: undefined,
+			progress: 1,
+			cancel: undefined,
+			retry: undefined,
+		});
 	}
 	pendingSaves.add(line);
-	const saveAgain = () => {
-		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: false });
-		again();
+	const startSave = () => Promise.resolve().then(() => again(waiting));
+	const startError = (error: unknown) => failed(isDiskFull(error) ? failedPlacementText(error) : saveErrorText(error instanceof Error ? error.message : undefined));
+	if (!app?.onDownload) {
+		void startSave().then(() => {
+			pendingSaves.delete(line);
+			journalEnd(journal);
+			jobCenter.finish(line.jobId, t("Download started for {file}", { file: filename }));
+			jobCenter.update(line.jobId, { messageDetail: formatBytes(bytes) });
+		}, (error: unknown) => {
+			pendingSaves.delete(line);
+			startError(error);
+		});
+		return;
+	}
+	let handled = false;
+	const stopWatching = () => {
+		if (handled) return false;
+		handled = true;
+		off();
+		pendingSaves.delete(line);
+		return true;
 	};
 	const off = app.onDownload((info) => {
 		// Chromium's own version of the name (" * ? < > | become _): still this export
 		if (!matchesDownload(info, filename, saveId)) return;
-		off();
-		pendingSaves.delete(line);
+		if (!stopWatching()) return;
 		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal, expect);
 		else if (info.state === "interrupted" && info.reason === "space") {
 			// The disk of the chosen place is full: the made file is kept, and tried again every few seconds.
@@ -291,7 +330,6 @@ function watchDownload(
 				pendingSaves.delete(line);
 				if (stopped) return;
 				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: true });
-				again(true);
 			}, SPACE_RETRY_MS);
 			jobCenter.upsert(line.jobId, {
 				kind: "export",
@@ -306,23 +344,21 @@ function watchDownload(
 					stopped = true;
 					window.clearTimeout(timer);
 					pendingSaves.delete(line);
-					journalEnd(journal);
-					jobCenter.fail(line.jobId, t("The video wasn't saved: the disk is full."));
-					jobCenter.update(line.jobId, { retry: saveAgain });
+					failed(t("The video wasn't saved: the disk is full."));
 				},
 			});
 		} else {
-			journalEnd(journal);
-			jobCenter.fail(
-				line.jobId,
+			failed(
 				info.state === "cancelled"
 					? t("The video wasn't saved: the save dialog was closed.")
 					: info.reason === "folder"
 						? t("That folder can't be written — save the video to another folder.")
 						: t("Saving the file failed — check free disk space and save again."),
 			);
-			jobCenter.update(line.jobId, { retry: saveAgain });
 		}
+	});
+	void startSave().catch((error: unknown) => {
+		if (stopWatching()) startError(error);
 	});
 }
 /** How often a save that found its disk full is tried again. */
@@ -348,6 +384,12 @@ function throughFullDisk<T>(step: () => Promise<T>, { bytes, folder, signal, sta
 			jobCenter.update(EXPORT_JOB, { stage: waitingForSpaceText(short || null) });
 		},
 	});
+}
+
+function failedPlacementText(error: unknown): string {
+	return isDiskFull(error)
+		? t("The video wasn't saved: the disk is full.")
+		: t("That folder can't be written — save the video to another folder.");
 }
 
 /** A file the page holds in memory, written to a file of the Mac app (so it is saved like a long render: one rename). */
@@ -381,38 +423,49 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 	// as it can be saved: no characters Chromium changes, within the file-name limit, its extension kept
 	const filename = exportSaveName(asked);
 	const file = studioApp()?.exportFile;
+	const saving = { folder, signal: extra.signal, stage: "Saving the file" };
 	let buffer = rendered;
+	let failure: string | undefined;
 	if (buffer instanceof ArrayBuffer && file && (folder ? file.moveTo : file.save)) {
-		jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
-		buffer = (await bufferToDisk(file, buffer, folder ? { folder, filename } : null, extra.signal)) ?? buffer;
+		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		try {
+			buffer = (await bufferToDisk(file, buffer, folder ? { folder, filename } : null, extra.signal)) ?? buffer;
+		} catch (error) {
+			failure = failedPlacementText(error);
+		}
 	}
 	if (!(buffer instanceof ArrayBuffer)) {
 		const { disk, bytes } = buffer;
 		if (folder && file?.moveTo) {
 			const moveTo = file.moveTo;
-			jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
-			const saved = await throughFullDisk(() => moveTo(disk, folder, filename), { bytes, folder, signal: extra.signal, stage: "Saving the file" });
-			exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal, extra.expect);
-			return;
+			jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+			try {
+				const saved = await throughFullDisk(() => moveTo(disk, folder, filename), { ...saving, bytes });
+				exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal, extra.expect);
+				return;
+			} catch (error) {
+				if (!file.save) throw error;
+				failure = failedPlacementText(error);
+			}
 		}
-		jobCenter.finish(EXPORT_JOB);
 		const saveId = file?.supportsSaveId ? crypto.randomUUID() : undefined;
-		const again = (samePlace?: boolean) => void file?.save?.(disk, filename, samePlace, saveId);
-		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, { ...extra, saveId });
-		again();
+		const again = (samePlace?: boolean) => file?.save?.(disk, filename, samePlace, saveId);
+		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, { ...extra, saveId, failure });
 		return;
 	}
-	if (folder) {
-		jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
-		const saved = await saveToFolder({ data: buffer, folder, name: filename, signal: extra.signal });
-		exportSaved(projectId, saved, buffer.byteLength, manifest, EXPORT_JOB, extra.journal, extra.expect);
-		return;
-	}
-	jobCenter.finish(EXPORT_JOB);
 	const held = buffer;
+	if (folder && !failure) {
+		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		try {
+			const saved = await throughFullDisk(() => saveToFolder({ data: held, folder, name: filename, signal: extra.signal }), { ...saving, bytes: held.byteLength });
+			exportSaved(projectId, saved, held.byteLength, manifest, EXPORT_JOB, extra.journal, extra.expect);
+			return;
+		} catch (error) {
+			failure = failedPlacementText(error);
+		}
+	}
 	const again = () => downloadBuffer({ buffer: held, filename, mimeType });
-	watchDownload(projectId, filename, buffer.byteLength, again, manifest, EXPORT_JOB, extra);
-	again();
+	watchDownload(projectId, filename, held.byteLength, again, manifest, EXPORT_JOB, { ...extra, failure });
 }
 
 /** What a second pass makes, as a name: its speed on this Mac is remembered under it. */
@@ -465,6 +518,7 @@ async function transcodeAndSave(input: {
 	// made and only can't reach its folder (that disk is full) is kept by the server and placed when there is room —
 	// never encoded twice.
 	let kept: ReturnType<typeof keptFileOf> = null;
+	let failure: string | undefined;
 	const folder = input.folder;
 	const result = await throughFullDisk<{ path: string; id?: string; bytes: number }>(
 		async () => {
@@ -489,27 +543,31 @@ async function transcodeAndSave(input: {
 				return made;
 			} catch (error) {
 				kept = keptFileOf(error);
+				noteFallbacks(kept?.fallbacks);
 				// (a pass that runs again after a full disk is timed from its own start)
 				passStarted = performance.now();
 				throw error;
 			}
 		},
 		{ bytes: master?.bytes ?? (input.data instanceof ArrayBuffer ? input.data.byteLength : 0), folder, signal: input.signal, stage: input.stage },
-	);
+	).catch((error: unknown) => {
+		if (!kept) throw error;
+		// The encode finished. A lost destination or Stop during the space wait leaves its output available.
+		failure = failedPlacementText(error);
+		return kept;
+	});
 	if (steady && !kept && input.seconds > 0) notePassSpeed(passKindOf(input.job), (performance.now() - passStarted) / 1000 / input.seconds);
 	if (master) void file?.discard?.(master.disk);
 	if (!result.id) {
 		exportSaved(input.projectId, result.path, result.bytes, input.manifest, EXPORT_JOB, input.journal);
 		return;
 	}
-	jobCenter.finish(EXPORT_JOB);
 	const id = result.id;
 	const held = result.path;
 	// (the Mac app places the server's file by one rename; a browser downloads it)
 	const saveId = file?.supportsSaveId && file.saveFrom ? crypto.randomUUID() : undefined;
-	const again = (samePlace?: boolean) => (file?.saveFrom ? void file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
-	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, { journal: input.journal, saveId });
-	again();
+	const again = (samePlace?: boolean) => (file?.saveFrom ? file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
+	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, { journal: input.journal, saveId, failure });
 }
 
 /** C:\Users\Name\Videos → "Videos": the last folder, full path in the tooltip. */
@@ -685,10 +743,8 @@ function sweepOlderExports() {
 }
 
 /**
- * A finished export keeps its line (Show in Finder) when the next one starts — and so does one whose file is made and
- * waits for room where it is saved. A failed one does not: the export now starting is its «Save again» / «Try again»
- * (or replaces it), and its red «Export failed» stayed in the header chip after the retry had saved the file
- * (acceptance on rc13, 07.11).
+ * When the next export starts, a finished export keeps its line and any action that saves its existing file.
+ * A failed render is replaced by the new run.
  */
 function keepFinishedExport() {
 	const previous = useJobsStore.getState().jobs.find((job) => job.id === EXPORT_JOB);
@@ -697,12 +753,18 @@ function keepFinishedExport() {
 	const notes = fallbackNotes.get(EXPORT_JOB);
 	fallbackNotes.delete(EXPORT_JOB);
 	const saving = [...pendingSaves].some((line) => line.jobId === EXPORT_JOB);
-	if (previous && (previous.status === "done" || (saving && previous.status === "running"))) {
+	const retained = previous?.status === "error" && previous.retry ? retainedSaveLines.get(previous.retry) : undefined;
+	if (previous && (retained || previous.status === "done" || (saving && previous.status === "running"))) {
 		const id = `export-done-${++queueCount}`;
+		if (retained) retained.jobId = id;
 		jobCenter.start({ ...previous, id });
 		if (notes) fallbackNotes.set(id, notes);
 		// a Save dialog still open for that export answers into its moved line
 		for (const line of pendingSaves) if (line.jobId === EXPORT_JOB) line.jobId = id;
+	}
+	const activeIds = new Set(useJobsStore.getState().jobs.map((job) => job.id));
+	for (const id of fallbackNotes.keys()) {
+		if (!activeIds.has(id)) fallbackNotes.delete(id);
 	}
 }
 
@@ -2817,7 +2879,7 @@ function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () =>
 						{job.message}
 					</p>
 					{job.messageDetail && <p className="text-muted-foreground truncate text-xs tabular-nums">{job.messageDetail.split(" · ").filter((part) => !fallbackSentences(job.id).some((note) => note.text === part)).join(" · ")}</p>}
-					{!failed &&
+					{!renderFailed &&
 						fallbackSentences(job.id).map((note) => (
 							<p key={note.step} className="text-xs text-amber-500" data-export-fallback={note.step}>
 								{note.text}

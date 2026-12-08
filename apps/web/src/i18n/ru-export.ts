@@ -90,6 +90,7 @@ export const RU_EXPORT: Record<string, string> = {
 	"Your export will continue in the background, so you can keep editing.": "Экспорт продолжится в фоне, можно продолжать монтаж.",
 	"{n} more waiting to export.": "Ещё в очереди: {n}.",
 	"Saved {file}": "Сохранено {file}",
+	"Download started for {file}": "Скачивание {file} началось",
 	"in {folder}": "в {folder}",
 	"manifest saved": "манифест сохранён",
 	"manifest not saved": "манифест не сохранён",

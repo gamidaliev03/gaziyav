@@ -1,6 +1,7 @@
 // Export → the ffmpeg pass (HEVC, AV1, ProRes, GIF, HDR, MP3/AAC/FLAC). POST the page's master (or WAV mix) with
 // ?job=<json>&name=…&seconds=…[&folder=…]; the answer streams JSON lines: {"progress":0.4} …, then {"done":true,
 // "path","id"} or {"error"}.
+import type { KeptFile } from "@/export/deliver";
 import { sweepOldWork, type TranscodeJob, transcode } from "@/export/server/files";
 import { rejectForeign } from "@/export/server/guard";
 import { isRenderedFile } from "@/export/server/rendered-file";
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
 				send({ done: true, ...result });
 			} catch (error) {
 				// (`kept`: the file is made and held here, only its place failed — the page places it again without a new encode)
-				const kept = (error as { kept?: { id: string; path: string; bytes: number } }).kept;
+				const kept = (error as { kept?: KeptFile }).kept;
 				send({ error: error instanceof Error ? error.message : "The file couldn't be made.", ...(kept ? { kept } : {}) });
 			} finally {
 				if (!client.signal.aborted) controller.close();

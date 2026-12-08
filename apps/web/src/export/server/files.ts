@@ -342,7 +342,7 @@ export async function transcode({
 			fs.rmSync(workspace, { recursive: true, force: true });
 			throw error;
 		}
-		throw Object.assign(error instanceof Error ? error : new Error(String(error)), { kept: { id, path: output, bytes } });
+		throw Object.assign(error instanceof Error ? error : new Error(String(error)), { kept: { id, path: output, bytes, ...(fallbacks.length ? { fallbacks } : {}) } });
 	}
 }
 

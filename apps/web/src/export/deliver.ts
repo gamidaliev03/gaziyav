@@ -73,6 +73,7 @@ export interface KeptFile {
 	id: string;
 	path: string;
 	bytes: number;
+	fallbacks?: ExportFallbackNote[];
 }
 export const keptFileOf = (error: unknown): KeptFile | null => (error as { kept?: KeptFile } | null)?.kept ?? null;
 
