@@ -475,7 +475,7 @@ describe("ordered non-destructive effect chain", () => {
 		expect(await neural.removeAiStep(trackId, elementId, legacy.id, async ({ asset, element, step }) => {
 			expect(asset).toBe(source);
 			expect(step.id).toBe(top.id);
-			expect(element.trimStart).toBe(13 * S);
+			expect(Number(element.trimStart)).toBe(13 * S);
 			return { result: rebuilt, patch: neural.mediaPatch(element, rebuilt, 0, undefined) };
 		})).toBe(true);
 		expect(clip()).toMatchObject({ mediaId: rebuilt.id, trimStart: 13 * S, trimEnd: 13 * S, sourceDuration: 30 * S });
@@ -503,7 +503,7 @@ describe("ordered non-destructive effect chain", () => {
 		} }] });
 		expect(await neural.removeAiStep(trackId, elementId, reverse.id, async ({ asset, element }) => {
 			expect(asset).toBe(source);
-			expect(element.trimStart).toBe(9 * S);
+			expect(Number(element.trimStart)).toBe(9 * S);
 			return { result: rebuilt, patch: neural.mediaPatch(element, rebuilt, 0, undefined) };
 		})).toBe(true);
 		expect(clip().mediaId).toBe(rebuilt.id);

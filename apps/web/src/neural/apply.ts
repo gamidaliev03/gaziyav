@@ -199,7 +199,7 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	try {
-		let result = assets.find((a) => a.neural?.key === key && a.file);
+		let result = await cachedResult(editor, projectId, key);
 		if (!result) {
 			const query = new URLSearchParams({ key, params: JSON.stringify(params) });
 			const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
@@ -286,7 +286,7 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	try {
-		let result = assets.find((a) => a.neural?.key === key && a.file);
+		let result = await cachedResult(editor, projectId, key);
 		if (!result) {
 			const query = new URLSearchParams({ key, params: JSON.stringify(params) });
 			const res = await fetch(`${BASE}/neural/photo?${query}`, { method: "POST", headers: { "X-Studio": "1", "Content-Type": "application/octet-stream" }, body: source.file });
@@ -505,6 +505,14 @@ async function download(key: string, name: string, sound = false, signal?: Abort
 }
 
 const importingResults = new Map<string, Promise<MediaAsset>>();
+const resultKey = (projectId: string, key: string, scope: NonNullable<NeuralAssetInfo["scope"]>) => JSON.stringify([projectId, key, scope]);
+
+async function cachedResult(editor: EditorCore, projectId: string, key: string, scope: NonNullable<NeuralAssetInfo["scope"]> = "clip"): Promise<MediaAsset | undefined> {
+	const pending = importingResults.get(resultKey(projectId, key, scope));
+	if (pending) return pending;
+	if (editor.project.getActiveOrNull()?.metadata.id !== projectId) return undefined;
+	return editor.media.getAssets().find((asset) => asset.neural?.key === key && (asset.neural.scope ?? "clip") === scope && asset.file.size > 0);
+}
 
 /** Reuse the project's stored render, including when another clip is still importing it. */
 export async function addResult(
@@ -515,7 +523,7 @@ export async function addResult(
 	ephemeral = false,
 ): Promise<MediaAsset> {
 	const scope = neural.scope ?? "clip";
-	const key = JSON.stringify([projectId, neural.key, scope]);
+	const key = resultKey(projectId, neural.key, scope);
 	const pending = importingResults.get(key);
 	if (pending) return pending;
 	if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
@@ -688,7 +696,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			...(twoPass ? { quality: "balanced" as const } : {}),
 		};
 		// The same clip and settings were processed before in this project: reuse that media.
-		let result = assets.find((a) => a.neural?.key === key && a.file);
+		let result = await cachedResult(editor, projectId, key);
 		let stats: ServerResult | null = null;
 		if (!result) {
 			stats = await processOnServer({
@@ -711,7 +719,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		}
 		// Separate: the music as media of its own (made in the same run, under its own key).
 		if (musicKey) {
-			music = assets.find((a) => a.neural?.key === musicKey && a.file) ?? null;
+			music = (await cachedResult(editor, projectId, musicKey)) ?? null;
 			if (!music) {
 				const file = await download(musicKey, names ? names.musicFile : `${baseName(source.name)} · Music.m4a`, true);
 				if (controller.signal.aborted) throw new Cancelled();
@@ -843,7 +851,7 @@ function refineForExport({
 		});
 		noteJob(elementId, jobId);
 		try {
-			let twin = editor.media.getAssets().find((a) => a.neural?.key === key && a.file);
+			let twin = await cachedResult(editor, projectId, key);
 			if (!twin) {
 				await processOnServer({
 					source,
@@ -1304,9 +1312,8 @@ export async function processMediaFiles(projectId: string, files: readonly Media
 				const key = await keyFor("");
 				const musicKey = family.id === "separate" ? await keyFor("music") : null;
 				if (musicKey) params.musicKey = musicKey;
-				const cached = (id: string) => editor.media.getAssets().some((a) => a.neural?.key === id && a.file);
-				const missingVoice = !cached(key);
-				const missingMusic = Boolean(musicKey && !cached(musicKey));
+				const missingVoice = !await cachedResult(editor, projectId, key, "media");
+				const missingMusic = Boolean(musicKey && !await cachedResult(editor, projectId, musicKey, "media"));
 				if (missingVoice || missingMusic) {
 					await processOnServer({
 						source: asset, effect: { op: family.op, name: label }, params, key, start: 0, length, signal,

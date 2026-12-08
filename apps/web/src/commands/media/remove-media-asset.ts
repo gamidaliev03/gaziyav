@@ -1,5 +1,5 @@
 import { Command, type CommandResult } from "@/commands/base-command";
-import { DeleteElementsCommand } from "@/commands/timeline";
+import { DeleteElementsCommand } from "@/commands/timeline/element/delete-elements";
 import { EditorCore } from "@/core";
 import { t } from "@/i18n";
 import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media/references";
@@ -74,9 +74,14 @@ export async function purgeRemovedMedia(projectId: string): Promise<void> {
 		originalOf: (await storageService.loadMediaMetadata({ projectId, id }))?.editingOriginalOf,
 	})));
 	if (removedMedia.get(projectId) !== ids) return;
-	removedMedia.delete(projectId);
+	const deleting: string[] = [];
+	for (const { id, originalOf } of candidates) {
+		if (!ids.delete(id)) continue;
+		if (!used.has(id) && !(originalOf && used.has(originalOf))) deleting.push(id);
+	}
+	if (!ids.size) removedMedia.delete(projectId);
 	persistRemoved();
-	await deleteRemoved(projectId, candidates.filter(({ id, originalOf }) => ids.has(id) && !used.has(id) && !(originalOf && used.has(originalOf))).map(({ id }) => id));
+	await deleteRemoved(projectId, deleting);
 }
 
 /** Deletes from disk what was removed from the project's Media and not brought back (called when leaving it). */
