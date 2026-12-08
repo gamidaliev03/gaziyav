@@ -50,7 +50,7 @@ function markFocus(element: HTMLElement) {
 }
 
 function focusElement(element: HTMLElement) {
-	if (!element.hasAttribute("tabindex")) element.tabIndex = -1;
+	if (!element.hasAttribute("tabindex") && element.tabIndex < 0) element.tabIndex = -1;
 	element.focus({ preventScroll: true });
 	element.scrollIntoView({ block: "nearest", inline: "nearest" });
 	markFocus(element);
