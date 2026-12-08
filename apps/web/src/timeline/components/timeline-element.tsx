@@ -10,6 +10,7 @@ import {
 	useContext,
 	useLayoutEffect,
 	useRef,
+	useSyncExternalStore,
 } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { AudioWaveform, WAVEFORM_GAIN_SAMPLE_COUNT } from "./audio-waveform";
@@ -50,10 +51,12 @@ import type {
 	AudioElement,
 } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
+import { audioFxForPlayback, subscribeFxRendered } from "@/media/audio";
 import {
 	buildWaveformGainSamples,
 	isElementMuted,
 	resolveEffectiveAudioGain,
+	type AudioCapableElement,
 } from "@/timeline/audio-state";
 import { getTimelinePixelsPerSecond } from "@/timeline";
 import {
@@ -1331,6 +1334,10 @@ function GraphicElementContent({
 	);
 }
 
+function useRenderedAudio(element: AudioCapableElement, asset: MediaAsset | null) {
+	return useSyncExternalStore(subscribeFxRendered, () => audioFxForPlayback(element, asset), () => null);
+}
+
 function AudioElementContent({
 	element,
 	trackId,
@@ -1350,15 +1357,17 @@ function AudioElementContent({
 	}
 	const mediaAsset =
 		element.sourceType === "upload" ? resolvedMediaAsset : null;
+	const rendered = useRenderedAudio(element, mediaAsset);
 
 	const audioBuffer =
-		element.sourceType === "library" ? element.buffer : undefined;
+		!rendered && element.sourceType === "library" ? element.buffer : undefined;
 	const audioUrl =
-		element.sourceType === "library" ? element.sourceUrl : mediaAsset?.url;
+		rendered ? undefined : element.sourceType === "library" ? element.sourceUrl : mediaAsset?.url;
 	const sourceFile =
-		element.sourceType === "upload" ? mediaAsset?.file : undefined;
-	const sourceKey =
-		element.sourceType === "upload"
+		rendered?.file ?? (element.sourceType === "upload" ? mediaAsset?.file : undefined);
+	const sourceKey = rendered
+		? rendered.key
+		: element.sourceType === "upload"
 			? buildWaveformSourceKey({ kind: "media", id: element.mediaId })
 			: buildWaveformSourceKey({ kind: "library", id: element.sourceUrl });
 	const mediaLabel = mediaAsset?.name ?? element.name;
@@ -1573,6 +1582,7 @@ function VideoAudioStrip({
 	const pixelsPerSecond = useContext(PixelsPerSecondContext);
 	useTimelineStore((s) => s.trackHeight);
 	const waveformSize = useTimelineStore((s) => s.waveformSize);
+	const rendered = useRenderedAudio(element, mediaAsset);
 	const gainSamples = useMemo(
 		() =>
 			buildWaveformGainSamples({
@@ -1591,8 +1601,8 @@ function VideoAudioStrip({
 		>
 			<AudioWaveform
 				clipId={element.id}
-				sourceKey={buildWaveformSourceKey({ kind: "media", id: mediaAsset.id })}
-				sourceFile={mediaAsset.file}
+				sourceKey={rendered?.key ?? buildWaveformSourceKey({ kind: "media", id: mediaAsset.id })}
+				sourceFile={rendered?.file ?? mediaAsset.file}
 				gainSamples={gainSamples}
 				pixelsPerSecond={pixelsPerSecond}
 				clipDurationSec={element.duration / TICKS_PER_SECOND}

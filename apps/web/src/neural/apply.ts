@@ -6,19 +6,21 @@ import { toast } from "sonner";
 import { EditorCore } from "@/core";
 import { BatchCommand, Command } from "@/commands";
 import { createElementSelectionResult } from "@/commands/base-command";
-import { InsertElementCommand, UpdateElementsCommand } from "@/commands/timeline";
+import { DeleteElementsCommand, InsertElementCommand, UpdateElementsCommand } from "@/commands/timeline";
 import { jobCenter } from "@/jobs/store";
 import { t } from "@/i18n";
 import { type ModelId, requireModel, useOndeviceStore } from "@/ondevice/client";
 import { processMediaAssets } from "@/media/processing";
 import type { MediaAsset } from "@/media/types";
+import { sourceShiftedTrackers } from "@/motion/follow";
+import { isStabilizeLevel, REVERSE_EFFECT, STABILIZE_EFFECT, withBakedMotion, type StabilizeLevel } from "@/motion/stabilization";
 import type { ParamValues } from "@/params";
+import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import { storageService } from "@/services/storage/service";
 import type { NeuralAssetInfo } from "@/services/storage/types";
 import type { ImageElement, TimelineElement, UploadAudioElement, VideoElement } from "@/timeline";
 import { buildElementFromMedia } from "@/timeline/element-utils";
-import { generateUUID } from "@/utils/id";
-import { mediaTimeFromSeconds, mediaTimeToSeconds, type MediaTime } from "@/wasm";
+import { mediaTimeFromSeconds, mediaTimeToSeconds, TICKS_PER_SECOND, type MediaTime } from "@/wasm";
 import {
 	describe,
 	effectFor,
@@ -40,6 +42,8 @@ const VERSION = "neuralfx-1";
 
 const sec = (t: MediaTime | undefined) => (t == null ? 0 : mediaTimeToSeconds({ time: t }));
 const mt = (seconds: number) => mediaTimeFromSeconds({ seconds: Math.max(0, seconds) });
+const sourceSpan = (element: VideoElement | UploadAudioElement) =>
+	getSourceTimeAtClipTime({ clipTime: element.duration, retime: element.retime, duration: element.duration }) / TICKS_PER_SECOND;
 
 interface Target {
 	trackId: string;
@@ -56,22 +60,26 @@ interface AiRunOptions {
 interface AiRunOutcome {
 	result: MediaAsset;
 	patch: AiClipPatch;
+	music?: MediaAsset;
 	qualityWork?: Promise<void>;
 }
 
-type AiClip = VideoElement | ImageElement;
-type AiInput = AiClip | UploadAudioElement;
-type AiClipPatch = Pick<Partial<VideoElement>, "mediaId" | "aiOff" | "trimStart" | "trimEnd" | "sourceDuration" | "name">;
+type AiInput = VideoElement | ImageElement | UploadAudioElement;
+type AiClipPatch = Pick<Partial<VideoElement>, "mediaId" | "aiOff" | "trimStart" | "trimEnd" | "sourceDuration" | "name" | "params" | "reversed">;
 
 type AiStepRebuilder = (args: {
 	editor: EditorCore;
 	trackId: string;
-	element: AiClip;
+	element: AiInput;
 	asset: MediaAsset;
 	step: MediaAsset;
 }) => Promise<AiRunOutcome | null>;
 
 /** Clips a family can work on: the video effects and Retouch on video, the sound tools on video with sound and audio files. */
+function isEffectClip(element: TimelineElement | undefined): element is AiInput {
+	return element?.type === "video" || element?.type === "image" || (element?.type === "audio" && element.sourceType === "upload");
+}
+
 function canRun(family: NeuralFamily, element: TimelineElement | undefined): element is VideoElement | UploadAudioElement {
 	if (element?.type === "video") return true;
 	return family.tool === "audio" && element?.type === "audio" && element.sourceType === "upload";
@@ -215,7 +223,7 @@ async function runOnPhoto(editor: EditorCore, trackId: string, element: ImageEle
 		patch = { mediaId: result.id, aiOff: undefined };
 		const same = context.current() != null;
 		if (same && !options.detached) updateAiClip(editor, trackId, element.id, patch);
-		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile; the result is in Media → Results`);
+		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile`);
 	} catch (error) {
 		outcome = null;
 		jobCenter.fail(jobId, error instanceof Error ? error.message : `${label} failed`);
@@ -233,7 +241,7 @@ const runningOnClip = new Set<string>();
 function beforeQuality(assets: MediaAsset[], asset: MediaAsset): { source: MediaAsset; shift: number } {
 	let current = asset;
 	let shift = 0;
-	for (let hops = 0; current.neural && hops < 16; hops++) {
+	for (let hops = 0; current.neural && current.neural.scope !== "media" && hops < 32; hops++) {
 		const family = neuralEffect(current.neural.effect)?.family;
 		if (!family || !QUALITY_GROUP.has(family)) break;
 		const from = assets.find((a) => a.id === current.neural?.sourceId);
@@ -299,7 +307,7 @@ async function runQualityOnPhoto(editor: EditorCore, trackId: string, element: I
 		patch = { mediaId: result.id, aiOff: undefined };
 		const same = context.current() != null;
 		if (same && !options.detached) updateAiClip(editor, trackId, element.id, patch);
-		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile; the result is in Media → Results`);
+		jobCenter.finish(jobId, same || options.detached ? effect.done : `${effect.done} — the photo changed meanwhile`);
 	} catch (error) {
 		outcome = null;
 		jobCenter.fail(jobId, error instanceof Error ? error.message : `${label} failed`);
@@ -360,7 +368,7 @@ function formatSeconds(s: number): string {
 export function originalOf(assets: MediaAsset[], asset: MediaAsset): { original: MediaAsset; offset: number } | null {
 	let current = asset;
 	let offset = 0;
-	for (let hops = 0; current.neural && hops < 16; hops++) {
+	for (let hops = 0; current.neural && current.neural.scope !== "media" && !isMusicStem(current) && hops < 32; hops++) {
 		offset += current.neural.offset ?? 0;
 		const next = assets.find((a) => a.id === current.neural?.sourceId);
 		if (!next) {
@@ -496,25 +504,38 @@ async function download(key: string, name: string, sound = false, signal?: Abort
 	return new File([await res.blob()], sound ? name.replace(/\.mov$/, ".m4a") : name, { type: sound ? "audio/mp4" : "video/quicktime" });
 }
 
-/** Adds the result to the project's media (the project the job started in, even if another is open now). */
-async function addResult(
+const importingResults = new Map<string, Promise<MediaAsset>>();
+
+/** Reuse the project's stored render, including when another clip is still importing it. */
+export async function addResult(
 	editor: EditorCore,
 	projectId: string,
 	file: File,
 	neural: NeuralAssetInfo,
 	ephemeral = false,
 ): Promise<MediaAsset> {
-	const [processed] = await processMediaAssets({ files: [file] });
-	if (!processed) throw new Error("The editor couldn't read the AI effect's result");
-	const asset = { ...processed, origin: "result" as const, neural, ephemeral };
-	if (editor.project.getActiveOrNull()?.metadata.id !== projectId) {
-		const stored: MediaAsset = { ...asset, id: generateUUID() };
-		await storageService.saveMediaAsset({ projectId, mediaAsset: stored });
-		return stored;
+	const scope = neural.scope ?? "clip";
+	const key = JSON.stringify([projectId, neural.key, scope]);
+	const pending = importingResults.get(key);
+	if (pending) return pending;
+	if (editor.project.getActiveOrNull()?.metadata.id === projectId) {
+		const current = editor.media.getAssets().find((asset) => asset.neural?.key === neural.key && (asset.neural.scope ?? "clip") === scope);
+		if (current) return current;
 	}
-	const added = await editor.media.addMediaAsset({ projectId, asset });
-	if (!added) throw new Error("Not enough storage space for the result — free some disk space and retry");
-	return added;
+	const importing = (async () => {
+		const [processed] = await processMediaAssets({ files: [file] });
+		if (!processed) throw new Error("The editor couldn't read the AI effect's result");
+		const asset = { ...processed, origin: "result" as const, neural: { ...neural, scope }, ephemeral };
+		const added = await editor.media.addMediaAsset({ projectId, asset });
+		if (!added) throw new Error("Not enough storage space for the result — free some disk space and retry");
+		return added;
+	})();
+	importingResults.set(key, importing);
+	try {
+		return await importing;
+	} finally {
+		importingResults.delete(key);
+	}
 }
 
 function findElement(editor: EditorCore, trackId: string, elementId: string): TimelineElement | undefined {
@@ -523,15 +544,17 @@ function findElement(editor: EditorCore, trackId: string, elementId: string): Ti
 		.find((x) => x.element.id === elementId)?.element;
 }
 
-function clipContext<T extends AiInput>(editor: EditorCore, trackId: string, element: T) {
+export function clipContext<T extends AiInput>(editor: EditorCore, trackId: string, element: T) {
 	const projectId = editor.project.getActiveOrNull()?.metadata.id;
 	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 	if (!projectId || !sceneId) return null;
+	const file = editor.media.getAssets().find((asset) => asset.id === element.mediaId)?.file;
 
 	const current = (): T | null => {
 		if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return null;
 		const live = findElement(editor, trackId, element.id);
 		if (!live || live.type !== element.type || !("mediaId" in live) || live.mediaId !== element.mediaId) return null;
+		if (!file || !editor.media.getAssets().some((asset) => asset.id === live.mediaId && asset.file === file)) return null;
 		if (live.trimStart !== element.trimStart || live.trimEnd !== element.trimEnd || live.duration !== element.duration || live.sourceDuration !== element.sourceDuration) return null;
 		if (("aiOff" in live ? live.aiOff : undefined) !== ("aiOff" in element ? element.aiOff : undefined)) return null;
 		if (("retime" in live ? live.retime : undefined) !== ("retime" in element ? element.retime : undefined)) return null;
@@ -563,16 +586,15 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		// Picture quality replaces every quality step the clip shows (its own, or the old Enhance / Denoise / Upscale):
 		// one new step from the picture before them; one ⌘Z gives the old steps back.
 		({ source, shift } = beforeQuality(assets, target.asset));
-	} else if (!options.detached && target.asset.neural && neuralEffect(target.asset.neural.effect)?.family === effect.family) {
+	} else if (!options.detached && target.asset.neural && target.asset.neural.scope !== "media" && !isMusicStem(target.asset) && neuralEffect(target.asset.neural.effect)?.family === effect.family) {
 		const from = assets.find((a) => a.id === target.asset.neural?.sourceId);
 		if (from?.file) {
 			source = from;
 			shift = target.asset.neural.offset ?? 0;
 		}
 	}
-	const rate = element.retime?.rate ?? 1;
 	const trimStart = sec(element.trimStart) + shift;
-	const visible = sec(element.duration) * rate;
+	const visible = sourceSpan(element);
 	const sourceLength = source.duration ?? trimStart + visible + sec(element.trimEnd);
 	const onSound = family.tool === "audio";
 	// The whole file, unless the clip uses a short piece of a long one (then the piece plus 1 s handles). Sound is
@@ -614,8 +636,8 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		return null;
 	}
 	runningOnClip.add(runKey);
-	let separated: () => void = () => {};
-	if (family.id === "separate") separating.set(element.id, new Promise<void>((resolve) => (separated = resolve)));
+	const separation = family.id === "separate" ? Promise.withResolvers<void>() : undefined;
+	if (separation) separating.set(element.id, separation.promise);
 	const names = family.id === "separate" ? separationNames(source.name) : null;
 
 	const controller = new AbortController();
@@ -637,6 +659,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 	let outcome: MediaAsset | null = null;
 	let patch: AiClipPatch = {};
 	let qualityWork: Promise<void> | undefined;
+	let music: MediaAsset | null = null;
 	try {
 		// The tool's model, when it isn't on this Mac yet: downloaded now, inside this very progress («Downloading the
 		// model · 504 MB · 3 %»), Cancel stops it — no question first. Started in Settings → Services, it is the same download.
@@ -657,6 +680,7 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			effect: effect.id,
 			key,
 			label,
+			scope: "clip",
 			params: values as NeuralAssetInfo["params"],
 			sourceId: source.id,
 			originalId: source.neural?.originalId ?? source.id,
@@ -686,7 +710,6 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			result = await addResult(editor, projectId, file, info);
 		}
 		// Separate: the music as media of its own (made in the same run, under its own key).
-		let music: MediaAsset | null = null;
 		if (musicKey) {
 			music = assets.find((a) => a.neural?.key === musicKey && a.file) ?? null;
 			if (!music) {
@@ -696,37 +719,26 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 			}
 		}
 
+		if (controller.signal.aborted) throw new Cancelled();
 		outcome = result;
 		// One undo step: the clip now shows the result (and Separate's music lies under it); trims shift when only a
 		// piece was processed.
 		const now = context.current();
 		const sameClip = now != null;
 		const clipPatch: AiClipPatch = {
-			mediaId: result.id,
-			...(element.type === "video" ? { aiOff: undefined } : {}),
-			...(names ? { name: names.voice } : {}),
+			...mediaPatch(element, result, shift - start, undefined),
+			...(names && !options.detached && now?.name === element.name ? { name: names.voice } : {}),
 		};
-		if (start > 0 || shift > 0) {
-			const newTrimStart = trimStart - start;
-			const total = result.duration ?? length;
-			clipPatch.trimStart = mt(newTrimStart);
-			clipPatch.trimEnd = mt(total - newTrimStart - visible);
-			if (element.sourceDuration != null) clipPatch.sourceDuration = mt(total);
-		}
 		patch = clipPatch;
 		if (now && !options.detached) {
-			const commands: Command[] = [new UpdateElementsCommand({ updates: [{ trackId: target.trackId, elementId: element.id, patch }] })];
-			// The music goes under the clip; the clip stays selected (inserting selects the new clip).
-			const musicEl = music ? { ...musicElement(now, music), ...(names ? { name: names.music } : {}) } : null;
-			if (musicEl) commands.push(new InsertElementCommand({ element: musicEl as TimelineElement, placement: { mode: "auto" } }), new SelectClip({ trackId: target.trackId, elementId: element.id }));
-			editor.command.execute({ command: commands.length > 1 ? new BatchCommand(commands) : commands[0] });
+			commitBakedClip(editor, target.trackId, now, patch, false, music ?? undefined, Boolean(music));
 		}
 		const took = (Date.now() - began) / 1000;
 		const speed = stats && !stats.cached ? ` · ${formatSeconds(took)}${stats.fps > 0 ? `, ${Math.round(stats.fps)} fps` : ""}` : " · from cache";
 		// Separate says where each part went (Claude reads the job's line): the voice is the clip, the music lies under it.
 		const placedMusic = music && sameClip ? editor.scenes.getActiveScene().tracks.audio.flatMap((t) => t.elements as TimelineElement[]).find((e) => "mediaId" in e && (e as { mediaId?: string }).mediaId === music?.id && e.startTime === now?.startTime) : undefined;
 		const parts = names && sameClip ? `: voice → clip ${element.id.slice(0, 8)} «${names.voice}» (media ${result.id.slice(0, 8)})${music ? ` · music → ${placedMusic ? `clip ${placedMusic.id.slice(0, 8)}` : "Media"} «${names.music}» (media ${music.id.slice(0, 8)})` : ""}; both together are the song` : "";
-		jobCenter.finish(jobId, sameClip || options.detached ? `${effect.done}${parts}${speed}` : `${effect.done} — the clip changed meanwhile; the result is in Media → Results`);
+		jobCenter.finish(jobId, sameClip || options.detached ? `${effect.done}${parts}${speed}` : `${effect.done} — the clip changed meanwhile`);
 		jobCenter.update(jobId, { messageDetail: "An effect on the clip: its eye or 🗑 in the clip's Effects tab (or ⌘Z) brings the original back" });
 
 		if (twoPass && (sameClip || options.detached) && result.neural && !result.neural.exportId) {
@@ -744,12 +756,12 @@ async function runOnClip(editor: EditorCore, target: Target, effect: NeuralEffec
 		if (!options.detached) jobCenter.update(jobId, { retry: () => { if (context.current()) void runOnClip(editor, target, effect, values); } });
 	} finally {
 		runningOnClip.delete(runKey);
-		if (separating.has(element.id)) {
-			separating.delete(element.id);
-			separated();
+		if (separation) {
+			if (separating.get(element.id) === separation.promise) separating.delete(element.id);
+			separation.resolve();
 		}
 	}
-	return outcome ? { result: outcome, patch, qualityWork } : null;
+	return outcome ? { result: outcome, patch, qualityWork, ...(music ? { music } : {}) } : null;
 }
 
 /** Selects a clip as the last step of a batch (and again on redo); nothing to undo. */
@@ -779,10 +791,9 @@ async function separationEngine(): Promise<"demucs" | "apple"> {
 }
 
 /** Separate's music clip: the same piece of the same moment as the clip it came from, on an audio track. */
-function musicElement(clip: TimelineElement, music: MediaAsset) {
-	const element = buildElementFromMedia({ mediaId: music.id, mediaType: "audio", name: music.name, duration: clip.duration, startTime: clip.startTime });
-	const timing = clip as VideoElement;
-	return { ...element, trimStart: timing.trimStart, trimEnd: timing.trimEnd, duration: clip.duration, ...(timing.retime ? { retime: timing.retime } : {}) };
+function musicElement(clip: VideoElement | UploadAudioElement, music: MediaAsset, separatedMusic: NonNullable<UploadAudioElement["separatedMusic"]>): UploadAudioElement {
+	const element = buildElementFromMedia({ mediaId: music.id, mediaType: "audio", name: music.name, duration: clip.duration, startTime: clip.startTime }) as UploadAudioElement;
+	return { ...element, trimStart: clip.trimStart, trimEnd: clip.trimEnd, sourceDuration: clip.sourceDuration, retime: clip.retime, separatedMusic };
 }
 
 /** Remove Background's accurate pass, in the background; export uses it (and waits for it if needed). */
@@ -895,51 +906,169 @@ function refineForExport({
  * The AI effects on a clip as the inspector lists them, first to last: each result was made from the one before (the
  * clip shows the last; while its eye is off, the media before it — `element.aiOff` keeps the result).
  */
-export function aiStepsOf(assets: MediaAsset[], element: VideoElement | ImageElement): MediaAsset[] {
-	const steps: MediaAsset[] = [];
-	let current = assets.find((a) => a.id === (element.aiOff ?? element.mediaId));
-	for (let hops = 0; current?.neural && hops < 16; hops++) {
-		steps.unshift(current);
-		const source: string = current.neural.sourceId;
-		current = assets.find((a) => a.id === source);
-	}
-	return steps;
+function assetsForClip(assets: MediaAsset[], element: AiInput): MediaAsset[] {
+	return element.type === "video" ? withBakedMotion(assets, element) : assets;
 }
 
-/** Seconds `from` starts into `to`, walking `from`'s AI chain back to it; null when `to` isn't in it. */
-function offsetInto(assets: MediaAsset[], from: MediaAsset, to: MediaAsset): number | null {
+export function aiStepsOf(assets: MediaAsset[], element: AiInput): MediaAsset[] {
+	const byId = new Map(assetsForClip(assets, element).map((asset) => [asset.id, asset]));
+	const steps: MediaAsset[] = [];
+	const seen = new Set<string>();
+	let current = byId.get(element.aiOff ?? element.mediaId);
+	while (current?.neural && current.neural.scope !== "media" && !isMusicStem(current) && !seen.has(current.id)) {
+		seen.add(current.id);
+		steps.push(current);
+		current = byId.get(current.neural.sourceId);
+	}
+	return steps.reverse();
+}
+
+interface SourceTimeMap {
+	offset: number;
+	reversed: boolean;
+}
+
+/** Map time in a processed file back into one of its input files. */
+function timeInto(assets: MediaAsset[], from: MediaAsset, to: MediaAsset): SourceTimeMap | null {
+	const byId = new Map(assets.map((asset) => [asset.id, asset]));
+	const seen = new Set<string>();
 	let current: MediaAsset | undefined = from;
 	let offset = 0;
-	for (let hops = 0; current && current.id !== to.id && hops < 16; hops++) {
-		if (!current.neural) return null;
-		offset += current.neural.offset ?? 0;
-		const source: string = current.neural.sourceId;
-		current = assets.find((a) => a.id === source);
+	let reversed = false;
+	while (current && current.id !== to.id) {
+		if (!current.neural || seen.has(current.id)) return null;
+		seen.add(current.id);
+		if (current.motionProxy?.reverse) {
+			offset = current.motionProxy.b - offset;
+			reversed = !reversed;
+		} else {
+			offset += current.neural.offset ?? 0;
+		}
+		current = byId.get(current.neural.sourceId);
 	}
-	return current?.id === to.id ? offset : null;
+	return current?.id === to.id ? { offset, reversed } : null;
 }
 
-function mediaPatch(element: VideoElement | ImageElement, to: MediaAsset, offset: number, aiOff: string | undefined): AiClipPatch {
+export function mediaPatch(element: AiInput, to: MediaAsset, offset: number, aiOff: string | undefined, reversed = false): AiClipPatch {
 	const patch: AiClipPatch = { mediaId: to.id, aiOff };
-	if (offset !== 0 && element.type === "video") {
-		const visible = sec(element.duration) * (element.retime?.rate ?? 1);
-		const trimStart = sec(element.trimStart) + offset;
+	if (element.type !== "image" && (offset !== 0 || reversed || to.duration != null)) {
+		const visible = sourceSpan(element);
+		const start = sec(element.trimStart);
+		const trimStart = reversed ? offset - start - visible : start + offset;
 		patch.trimStart = mt(trimStart);
 		const total = to.duration ?? trimStart + visible;
 		patch.trimEnd = mt(total - trimStart - visible);
-		if (element.sourceDuration != null) patch.sourceDuration = mt(total);
+		patch.sourceDuration = mt(total);
 	}
 	return patch;
 }
 
-/** The clip shows `to` (its trims moved by `offset` seconds); one undo step. */
-function showMedia(trackId: string, element: VideoElement | ImageElement, to: MediaAsset, offset: number, aiOff: string | undefined): void {
+export function withTrackerTiming(element: AiInput, patch: AiClipPatch, reversed = false): Partial<TimelineElement> {
+	if (element.type !== "video" || patch.trimStart == null || !element.trackers?.length) return patch;
+	const old = sec(element.trimStart);
+	const next = sec(patch.trimStart);
+	if (!reversed && old === next) return patch;
+	return { ...patch, trackers: sourceShiftedTrackers(element.trackers, reversed ? next + old + sourceSpan(element) : next - old, reversed) };
+}
+
+function reversedLinkFor(assets: MediaAsset[], element: VideoElement, mediaId: string): VideoElement["reversed"] {
+	const steps = aiStepsOf(assets, { ...element, mediaId, aiOff: undefined }).filter((asset) => asset.motionProxy?.reverse);
+	const proxy = steps.at(-1)?.motionProxy;
+	if (steps.length % 2 === 0 || !proxy) return undefined;
+	const parent = assets.find((asset) => asset.id === proxy.of);
+	return { mediaId: proxy.of, a: proxy.a, b: proxy.b, sourceDuration: parent?.duration != null ? mt(parent.duration) : undefined };
+}
+
+function isMusicStem(asset: MediaAsset): boolean {
+	return asset.neural?.effect === "ai.separate" && asset.neural?.label === "Music";
+}
+
+function separatedVoice(assets: MediaAsset[], element: AiInput): MediaAsset | undefined {
+	return aiStepsOf(assets, element).findLast((asset) => asset.neural?.effect === "ai.separate");
+}
+
+function musicCompanions(editor: EditorCore, assets: MediaAsset[], clip: AiInput, voice: MediaAsset) {
+	const tracks = editor.scenes.getActiveScene().tracks;
+	const audio = tracks.audio.flatMap((track) => track.elements.flatMap((element) =>
+		element.sourceType === "upload" && element.id !== clip.id ? [{ trackId: track.id, elementId: element.id, element }] : []));
+	const linked = audio.filter(({ element }) => element.separatedMusic?.clipId === clip.id && element.separatedMusic.voiceMediaId === voice.id);
+	if (linked.length) return linked;
+	// The older Separate tool created an unmarked stem. Only recover the pairing when exactly one clip and stem match.
+	const source = voice.neural?.sourceId;
+	const params = JSON.stringify(Object.entries(voice.neural?.params ?? {}).sort());
+	const matches = audio.filter(({ element }) => {
+		if (element.separatedMusic || element.startTime !== clip.startTime || element.duration !== clip.duration) return false;
+		const info = assets.find((asset) => asset.id === element.mediaId)?.neural;
+		return info?.label === "Music" && info.effect === voice.neural?.effect && info.sourceId === source &&
+			JSON.stringify(Object.entries(info.params).sort()) === params;
+	});
+	if (matches.length !== 1) return [];
+	const anotherOwner = [tracks.main, ...tracks.overlay, ...tracks.audio].some((track) =>
+		track.elements.some((element) => element.id !== clip.id && element.startTime === clip.startTime &&
+			isEffectClip(element) && separatedVoice(assets, element)?.id === voice.id));
+	return anotherOwner ? [] : matches;
+}
+
+/** The voice and its companion music change together in the same timeline command. */
+function commitBakedClip(
+	editor: EditorCore, trackId: string, element: AiInput, patch: AiClipPatch, reversed: boolean, music?: MediaAsset, insertCompanion = false,
+): boolean {
+	const next = { ...element, ...patch } as AiInput;
+	const updates = [{ trackId, elementId: element.id, patch: withTrackerTiming(element, patch, reversed) }];
+	const commands: Command[] = [];
+	if (next.type !== "image") {
+		const assets = editor.media.getAssets();
+		const previousVoice = separatedVoice(assets, element);
+		const nextVoice = separatedVoice(assets, next);
+		const wasBypassed = Boolean(previousVoice && previousVoice.id === element.aiOff);
+		const bypassed = Boolean(nextVoice && nextVoice.id === next.aiOff);
+		if (previousVoice?.id !== nextVoice?.id || wasBypassed !== bypassed) {
+			const paired = previousVoice ? musicCompanions(editor, assets, element, previousVoice) : [];
+			if (!nextVoice) {
+				if (paired.length) commands.push(new DeleteElementsCommand({ elements: paired.map(({ trackId, elementId }) => ({ trackId, elementId })) }));
+			} else {
+				const link = { clipId: element.id, voiceMediaId: nextVoice.id, bypassed };
+				for (const companion of paired) {
+					const current = companion.element;
+					const currentAsset = assets.find((asset) => asset.id === current.mediaId);
+					// A moved or mixed stem keeps its own edits. Only replace the file of the generated stem itself.
+					const media = music && currentAsset?.neural?.label === "Music" ? mediaPatch(current, music, 0, current.aiOff) : {};
+					updates.push({ trackId: companion.trackId, elementId: companion.elementId, patch: { ...media, separatedMusic: link } });
+				}
+				if (music && insertCompanion && paired.length === 0) {
+					commands.push(new InsertElementCommand({ element: musicElement(next, music, link), placement: { mode: "auto" } }));
+				}
+			}
+		}
+	}
+	commands.unshift(new UpdateElementsCommand({ updates }));
+	if (commands.length > 1) commands.push(new SelectClip({ trackId, elementId: element.id }));
+	editor.command.execute({ command: commands.length === 1 ? commands[0] : new BatchCommand(commands) });
+	const updated = findElement(editor, trackId, element.id);
+	return isEffectClip(updated) && updated.mediaId === next.mediaId && updated.aiOff === next.aiOff;
+}
+
+function showMedia(trackId: string, element: AiInput, to: MediaAsset, offset: number, aiOff: string | undefined, reversed = false): boolean {
 	const editor = EditorCore.getInstance();
-	editor.command.execute({ command: new UpdateElementsCommand({ updates: [{ trackId, elementId: element.id, patch: mediaPatch(element, to, offset, aiOff) }] }) });
+	const patch = mediaPatch(element, to, offset, aiOff, reversed);
+	if (element.type === "video" && reversed) patch.reversed = reversedLinkFor(editor.media.getAssets(), element, to.id);
+	return commitBakedClip(editor, trackId, element, patch, reversed);
 }
 
 async function rebuildAiStep({ editor, trackId, element, asset, step }: Parameters<AiStepRebuilder>[0]): Promise<AiRunOutcome | null> {
 	const info = step.neural;
+	if (info?.effect === "ai.cleanup" && (element.type === "image" || element.type === "video")) {
+		const { rebuildCleanup } = await import("@/cleanup/run");
+		return rebuildCleanup(editor, element, asset, info);
+	}
+	if (info?.effect === STABILIZE_EFFECT && element.type === "video" && isStabilizeLevel(info.params.level)) {
+		const { renderStabilizeStage } = await import("@/motion/client");
+		return renderStabilizeStage(element, asset, info.params.level);
+	}
+	if (info?.effect === REVERSE_EFFECT && element.type === "video") {
+		const { renderReverseStage } = await import("@/motion/client");
+		return renderReverseStage(element, asset);
+	}
 	const effect = info ? neuralEffect(info.effect) : undefined;
 	if (!info || !effect) return null;
 	const values = { ...info.params };
@@ -949,23 +1078,26 @@ async function rebuildAiStep({ editor, trackId, element, asset, step }: Paramete
 		if (QUALITY_GROUP.has(effect.family)) return runQualityOnPhoto(editor, trackId, element, asset, values, options);
 		return null;
 	}
-	return runOnClip(editor, { trackId, element, asset }, effect, values, options);
+	return canRun(FAMILIES[effect.family], element)
+		? runOnClip(editor, { trackId, element, asset }, effect, values, options)
+		: null;
 }
 
 const editingAiChains = new Set<string>();
 
-type AiChainStage = (clip: AiClip, source: MediaAsset) => Promise<AiRunOutcome | null>;
+type AiChainStage = (clip: AiInput, source: MediaAsset) => Promise<AiRunOutcome | null>;
 
 async function changeAiChain({
-	editor, trackId, element, source, offset, stages, keepLastOff,
+	editor, trackId, element, source, timing, stages, keepLastOff, insertCompanion,
 }: {
 	editor: EditorCore;
 	trackId: string;
-	element: AiClip;
+	element: AiInput;
 	source: MediaAsset;
-	offset: number;
+	timing: SourceTimeMap;
 	stages: AiChainStage[];
 	keepLastOff: boolean;
+	insertCompanion: boolean;
 }): Promise<boolean> {
 	const context = clipContext(editor, trackId, element);
 	if (!context) return false;
@@ -977,22 +1109,34 @@ async function changeAiChain({
 	editingAiChains.add(key);
 	try {
 		let result = source;
-		let patch = mediaPatch(element, source, offset, undefined);
+		let reversed = timing.reversed;
+		let touchedReverse = reversed;
+		let patch = mediaPatch(element, source, timing.offset, undefined, reversed);
+		let music: MediaAsset | undefined;
 		for (const runStage of stages) {
 			if (!context.current()) return false;
-			const outcome = await runStage({ ...element, ...patch } as AiClip, result);
+			const outcome = await runStage({ ...element, ...patch } as AiInput, result);
 			if (!outcome) return false;
 			patch = { ...patch, ...outcome.patch };
 			result = outcome.result;
+			if (outcome.music) music = outcome.music;
+			if (result.motionProxy?.reverse) {
+				reversed = !reversed;
+				touchedReverse = true;
+			}
 		}
-		if (!context.current()) return false;
+		const current = context.current();
+		if (!current || !editor.media.getAssets().some((asset) => asset.id === result.id)) return false;
 		if (keepLastOff) {
-			const previous = result.neural && editor.media.getAssets().find((a) => a.id === result.neural?.sourceId);
+			const parentId = result.neural?.sourceId ?? result.motionProxy?.of;
+			const previous = editor.media.getAssets().find((asset) => asset.id === parentId);
 			if (!previous) return false;
-			patch = { ...patch, ...mediaPatch({ ...element, ...patch } as AiClip, previous, result.neural?.offset ?? 0, result.id) };
+			const invert = Boolean(result.motionProxy?.reverse);
+			patch = { ...patch, ...mediaPatch({ ...element, ...patch } as AiInput, previous, invert ? result.motionProxy!.b : result.neural?.offset ?? 0, result.id, invert) };
+			if (invert) reversed = !reversed;
 		}
-		updateAiClip(editor, trackId, element.id, patch);
-		return true;
+		if (current.type === "video" && touchedReverse) patch.reversed = reversedLinkFor(editor.media.getAssets(), current, patch.mediaId ?? current.mediaId);
+		return commitBakedClip(editor, trackId, current, patch, reversed, music, insertCompanion);
 	} catch (error) {
 		toast.error(error instanceof Error ? error.message : "Couldn't update the clip's AI effects");
 		return false;
@@ -1004,40 +1148,53 @@ async function changeAiChain({
 function replaceEarlierAiStep(
 	editor: EditorCore,
 	trackId: string,
-	element: AiClip,
+	element: AiInput,
 	effect: NeuralEffect,
 	runReplacement: AiChainStage,
 ): Promise<boolean> | null {
-	// Separation also places a companion music clip; replacing its earlier step needs that extra timeline edit.
-	if (effect.family === "separate") return null;
-	const assets = editor.media.getAssets();
-	const steps = aiStepsOf(assets, element);
 	const sameTool = (step: MediaAsset) => {
 		const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
 		return family && (effect.family === "quality" ? QUALITY_GROUP.has(family) : family === effect.family);
 	};
+	const steps = aiStepsOf(editor.media.getAssets(), element);
 	const index = steps.findIndex(sameTool);
-	if (index < 0 || index === steps.length - 1) return null;
-	const source = assets.find((asset) => asset.id === steps[index].neural?.sourceId);
+	if (index < 0 || (index === steps.length - 1 && !element.aiOff)) return null;
+	return replaceBakedStep(editor, trackId, element, steps[index].id, runReplacement, sameTool, rebuildAiStep, effect.family === "separate");
+}
+
+function replaceBakedStep(
+	editor: EditorCore,
+	trackId: string,
+	element: AiInput,
+	stepId: string | undefined,
+	replacement?: AiChainStage,
+	dropLater: (step: MediaAsset) => unknown = () => false,
+	rebuild: AiStepRebuilder = rebuildAiStep,
+	insertCompanion = false,
+): Promise<boolean> {
+	const assets = assetsForClip(editor.media.getAssets(), element);
+	const steps = aiStepsOf(assets, element);
+	const index = steps.findIndex((step) => step.id === stepId);
+	if (stepId && index < 0) return Promise.resolve(false);
 	const shown = assets.find((asset) => asset.id === element.mediaId);
-	if (!source || !shown) return null;
-	const offset = offsetInto(assets, shown, source);
-	if (offset == null) return null;
-	const later = steps.slice(index + 1).filter((step) => !sameTool(step));
+	const source = index < 0 ? shown : assets.find((asset) => asset.id === steps[index].neural?.sourceId);
+	if (!source || !shown) return Promise.resolve(false);
+	const timing = timeInto(assets, shown, source);
+	if (!timing) return Promise.resolve(false);
+	const later = index < 0 ? [] : steps.slice(index + 1).filter((step) => !dropLater(step));
 	return changeAiChain({
-		editor, trackId, element, source, offset,
-		stages: [runReplacement, ...later.map((step): AiChainStage => (clip, asset) => rebuildAiStep({ editor, trackId, element: clip, asset, step }))],
+		editor, trackId, element, source, timing,
+		stages: [...(replacement ? [replacement] : []), ...later.map((step): AiChainStage => (clip, asset) => rebuild({ editor, trackId, element: clip, asset, step }))],
 		keepLastOff: Boolean(element.aiOff && later.at(-1)?.id === element.aiOff),
+		insertCompanion,
 	});
 }
 
 function applyVideoEffect(editor: EditorCore, target: Target, effect: NeuralEffect, values: ParamValues) {
 	const { trackId, element } = target;
-	if (element.type === "video") {
-		const replacement = replaceEarlierAiStep(editor, trackId, element, effect, (clip, asset) =>
-			clip.type === "video" ? runOnClip(editor, { trackId, element: clip, asset }, effect, values, { detached: true }) : Promise.resolve(null));
-		if (replacement) return replacement;
-	}
+	const replacement = replaceEarlierAiStep(editor, trackId, element, effect, (clip, asset) =>
+		canRun(FAMILIES[effect.family], clip) ? runOnClip(editor, { trackId, element: clip, asset }, effect, values, { detached: true }) : Promise.resolve(null));
+	if (replacement) return replacement;
 	return runOnClip(editor, target, effect, values);
 }
 
@@ -1052,22 +1209,19 @@ function applyPhotoEffect(editor: EditorCore, trackId: string, element: ImageEle
 export async function removeAiStep(trackId: string, elementId: string, stepId: string, rebuild: AiStepRebuilder = rebuildAiStep): Promise<boolean> {
 	const editor = EditorCore.getInstance();
 	const element = findElement(editor, trackId, elementId);
-	if (element?.type !== "video" && element?.type !== "image") return false;
-	const assets = editor.media.getAssets();
-	const steps = aiStepsOf(assets, element);
-	const index = steps.findIndex((candidate) => candidate.id === stepId);
-	if (index < 0) return false;
-	const step = steps[index];
-	const source = step.neural && assets.find((asset) => asset.id === step.neural?.sourceId);
-	const shown = assets.find((asset) => asset.id === element.mediaId);
-	if (!source || !shown) return false;
-	const offset = offsetInto(assets, shown, source);
-	if (offset == null) return false;
-	const later = steps.slice(index + 1);
-	return changeAiChain({
-		editor, trackId, element, source, offset,
-		stages: later.map((step): AiChainStage => (clip, asset) => rebuild({ editor, trackId, element: clip, asset, step })),
-		keepLastOff: Boolean(element.aiOff && later.length > 0),
+	return isEffectClip(element) ? replaceBakedStep(editor, trackId, element, stepId, undefined, undefined, rebuild) : false;
+}
+
+export async function applyStabilizationStep(trackId: string, element: VideoElement, level: StabilizeLevel): Promise<boolean> {
+	const editor = EditorCore.getInstance();
+	const step = aiStepsOf(editor.media.getAssets(), element).find((asset) => asset.neural?.effect === STABILIZE_EFFECT);
+	if (step?.neural?.params.level === level) {
+		return element.aiOff === step.id ? toggleAiResult(trackId, element.id) : false;
+	}
+	return replaceBakedStep(editor, trackId, element, step?.id, async (clip, asset) => {
+		if (clip.type !== "video") return null;
+		const { renderStabilizeStage } = await import("@/motion/client");
+		return renderStabilizeStage(clip, asset, level);
 	});
 }
 
@@ -1075,44 +1229,34 @@ export async function removeAiStep(trackId: string, elementId: string, stepId: s
 export function toggleAiResult(trackId: string, elementId: string): boolean {
 	const editor = EditorCore.getInstance();
 	const element = findElement(editor, trackId, elementId);
-	if (element?.type !== "video" && element?.type !== "image") return false;
-	const assets = editor.media.getAssets();
+	if (!isEffectClip(element)) return false;
+	const assets = assetsForClip(editor.media.getAssets(), element);
 	const shown = assets.find((a) => a.id === element.mediaId);
 	if (!shown) return false;
 	if (element.aiOff) {
 		const result = assets.find((a) => a.id === element.aiOff);
-		const back = result ? offsetInto(assets, result, shown) : null;
-		if (!result || back == null) return false;
-		showMedia(trackId, element, result, -back, undefined);
-		return true;
+		const back = result ? timeInto(assets, result, shown) : null;
+		if (!result || !back) return false;
+		return showMedia(trackId, element, result, back.reversed ? back.offset : -back.offset, undefined, back.reversed);
 	}
-	const source = shown.neural && assets.find((a) => a.id === shown.neural?.sourceId);
+	const source = shown.neural?.scope !== "media" && !isMusicStem(shown) && shown.neural && assets.find((a) => a.id === shown.neural?.sourceId);
 	if (!source) return false;
-	showMedia(trackId, element, source, shown.neural?.offset ?? 0, shown.id);
-	return true;
+	return showMedia(trackId, element, source, shown.neural?.offset ?? 0, shown.id, Boolean(shown.motionProxy?.reverse));
 }
 
 /** Properties → "Use original": the clip goes back to the user's own media (one undo step). */
 export function restoreOriginal(trackId: string, elementId: string): boolean {
 	const editor = EditorCore.getInstance();
 	const element = findElement(editor, trackId, elementId);
-	if (element?.type !== "video" && element?.type !== "image" && !(element?.type === "audio" && element.sourceType === "upload")) return false;
-	const assets = editor.media.getAssets();
+	if (!isEffectClip(element)) return false;
+	const assets = assetsForClip(editor.media.getAssets(), element);
 	const asset = assets.find((a) => a.id === element.mediaId);
 	if (!asset) return false;
 	const root = originalOf(assets, asset);
-	if (!root) return false;
-	const patch: Partial<VideoElement> = { mediaId: root.original.id, aiOff: undefined };
-	if (root.offset > 0 && element.type !== "image") {
-		const visible = sec(element.duration) * (element.retime?.rate ?? 1);
-		const trimStart = sec(element.trimStart) + root.offset;
-		patch.trimStart = mt(trimStart);
-		const total = root.original.duration ?? trimStart + visible;
-		patch.trimEnd = mt(total - trimStart - visible);
-		if (element.type === "video" && element.sourceDuration != null) patch.sourceDuration = mt(total);
-	}
-	editor.command.execute({ command: new UpdateElementsCommand({ updates: [{ trackId, elementId, patch: patch as Partial<TimelineElement> }] }) });
-	return true;
+	if (!root && !element.aiOff) return false;
+	const map = root ? timeInto(assets, asset, root.original) : null;
+	if (root && !map) return false;
+	return showMedia(trackId, element, root?.original ?? asset, map?.offset ?? 0, undefined, map?.reversed);
 }
 
 type MediaSoundFamily = "voiceEnhance" | "separate" | "voiceChange";
@@ -1175,7 +1319,7 @@ export async function processMediaFiles(projectId: string, files: readonly Media
 					serverJob = null;
 					if (signal.aborted) break;
 					const names = family.id === "separate" ? separationNames(asset.name) : null;
-					const info: NeuralAssetInfo = { effect: family.id, key, label, params: {}, sourceId: asset.id, originalId: asset.neural?.originalId ?? asset.id, offset: 0 };
+					const info: NeuralAssetInfo = { effect: family.id, key, label, scope: "media", params: {}, sourceId: asset.id, originalId: asset.neural?.originalId ?? asset.id, offset: 0 };
 					if (missingVoice) {
 						const file = await download(key, names?.voiceFile ?? `${baseName(asset.name)} · ${label}.m4a`, true, signal);
 						if (signal.aborted) break;

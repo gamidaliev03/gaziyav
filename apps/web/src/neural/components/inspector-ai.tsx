@@ -17,7 +17,7 @@ import { useEditor } from "@/editor/use-editor";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
 import type { ParamDefinition, ParamValue } from "@/params";
 import type { TimelineElement } from "@/timeline";
-import { applyToClip, applyToPhoto, jobIdsOfClip, restoreOriginal } from "../apply";
+import { aiStepsOf, applyToClip, applyToPhoto, jobIdsOfClip, removeAiStep, restoreOriginal } from "../apply";
 import { FAMILIES, isVisible, type NeuralFamilyId, neuralEffect } from "../catalog";
 import { useNeuralSettings, valuesIn } from "../settings-store";
 import { AiStepSwitch } from "./ai-step-switch";
@@ -52,8 +52,12 @@ function Dropdown<T extends string>({ label, value, options, onChange }: { label
 
 /** The AI effects of a clip; `only`: one effect's own place (Video → Remove BG shows Remove Background alone). */
 export function NeuralInspector({ element, trackId, only }: { element: TimelineElement; trackId: string; only?: NeuralFamilyId }) {
-	const mediaId = element.type === "video" || element.type === "image" ? element.mediaId : null;
-	const asset = useEditor((e) => (mediaId ? e.media.getAssets().find((a) => a.id === mediaId) : undefined), ["media"]);
+	const assets = useEditor((editor) => editor.media.getAssets(), ["media"]);
+	const steps = element.type === "video" || element.type === "image" ? aiStepsOf(assets, element) : [];
+	const asset = steps.findLast((step) => {
+		const family = step.neural && neuralEffect(step.neural.effect)?.family;
+		return family && (only ? family === only : FAMILY_OPTIONS.some((option) => option.value === family));
+	});
 	const info = asset?.neural;
 	const chosen = useNeuralSettings((s) => s.picked);
 	const picked: NeuralFamilyId = only ?? (FAMILY_OPTIONS.some((o) => o.value === chosen) ? chosen : "enhance");
@@ -160,8 +164,11 @@ export function NeuralInspector({ element, trackId, only }: { element: TimelineE
 				}}>
 					{isRerun ? "Re-run" : "Apply to clip"}
 				</Button>
-				{info && (!only || appliedFamily === only) && (
-					<Button size="sm" variant="secondary" className="h-7 text-xs" data-ai-original onClick={() => restoreOriginal(trackId, element.id)}>
+				{asset && (
+					<Button size="sm" variant="secondary" className="h-7 text-xs" data-ai-original onClick={() => {
+						if (only) void removeAiStep(trackId, element.id, asset.id);
+						else restoreOriginal(trackId, element.id);
+					}}>
 						Use original
 					</Button>
 				)}

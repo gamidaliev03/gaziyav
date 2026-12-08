@@ -249,17 +249,18 @@ function buildElementNode({
 	{
 		{
 			if (element.type === "effect") {
-				nodes.push(
-					new EffectLayerNode({
+				if (element.effectType) {
+					nodes.push(new EffectLayerNode({
 						effectType: element.effectType,
 						effectParams: element.params,
 						timeOffset: element.startTime,
 						duration: element.duration,
-					}),
-				);
+						animation: element.animations ? { effectId: element.id, channels: element.animations } : undefined,
+					}));
+				}
 				// the layer's grade nodes (colour/grade): one scene effect each, so each node reads the one before
 				for (const node of element.effects ?? []) {
-					if (!node.enabled) continue;
+					if (node.enabled === false) continue;
 					nodes.push(
 						new EffectLayerNode({
 							effectType: node.type,

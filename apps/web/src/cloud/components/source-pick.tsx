@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // The inputs of a generation, picked the same way in every form (the fixed kie.ai forms and the forms built from a
 // WaveSpeed model's schema): the selected timeline clip (its piece), a file in Media, or a file from the Mac.
@@ -211,7 +212,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 	const clips = tracks ? timelineClips(editor, type) : [];
 	const selected = new Set(selection.map(({ elementId }) => elementId));
 	const orderedClips = [...clips].sort((a, b) => Number(selected.has(b.element.id)) - Number(selected.has(a.element.id)));
-	const library = assets.filter((asset) => fits(type, asset.type) && !asset.ephemeral);
+	const library = assets.filter((asset) => fits(type, asset.type) && isMediaPoolAsset(asset));
 	const fileInput = useRef<HTMLInputElement>(null);
 	const operation = useRef(0);
 	const [busy, setBusy] = useState(false);

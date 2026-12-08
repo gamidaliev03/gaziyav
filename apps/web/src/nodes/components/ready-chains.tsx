@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // What an empty board shows: the ready chains (recipes.ts), one press each — the chain comes wired and laid out, the
 // view frames it and the first field to fill takes the focus; then the person's own saved chains (my-chains.ts), each
@@ -18,7 +19,7 @@ import { buildSaved, removeChain, type SavedChain, useMyChains } from "./my-chai
 
 /** Builds a chain in the middle of the view, frames it, and puts the cursor in its first field. */
 export function buildChain(recipe: Recipe, at: { x: number; y: number }): string[] {
-	const assets = EditorCore.getInstance().media.getAssets().filter((a) => !a.ephemeral);
+	const assets = EditorCore.getInstance().media.getAssets().filter(isMediaPoolAsset);
 	const hasMedia = (kind: NodeKind) => assets.some((a) => mediaFits(kind, a.type) && a.type !== "audio");
 	const built = buildRecipe(recipe, at, hasMedia);
 	const ids = useNodesStore.getState().addGraph(built.nodes, built.edges);

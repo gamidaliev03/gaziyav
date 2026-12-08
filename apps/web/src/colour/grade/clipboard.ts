@@ -10,6 +10,7 @@ import { buildDefaultEffectInstance } from "@/effects";
 import { type Target, tracksNow, withParams } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
+import { isAdjustmentLayer } from "@/effects/targets";
 import type { Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import type { SceneTracks, TimelineElement } from "@/timeline";
@@ -46,7 +47,7 @@ export function gradeOf(target: Target, tracks: SceneTracks | null = tracksNow()
 	const element = findElement(tracks, target) ?? target.element;
 	const effects = ("effects" in element ? element.effects : undefined) ?? [];
 	const color =
-		target.kind === "layer" ? { ...element.params } : (effects.find((e) => e.type === COLOR_EFFECT_TYPE)?.params ?? null);
+		target.kind === "layer" ? (element.type === "effect" && element.effectType ? element.params : null) : (effects.find((e) => e.type === COLOR_EFFECT_TYPE)?.params ?? null);
 	return {
 		color: color ? { ...color } : null,
 		nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => {
@@ -68,8 +69,8 @@ export function selectedTargets(): Target[] {
 	return editor.timeline
 		.getElementsWithTracks({ elements: editor.selection.getSelectedElements() })
 		.flatMap(({ track, element }): Target[] => {
-			if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
-				return [{ kind: "layer", trackId: track.id, element: element as Extract<Target, { kind: "layer" }>["element"] }];
+			if (isAdjustmentLayer(element)) {
+				return [{ kind: "layer", trackId: track.id, element }];
 			}
 			if (!isVisualElement(element)) return [];
 			return [{ kind: "clip", trackId: track.id, element, effect: (element.effects ?? []).find((e) => e.type === COLOR_EFFECT_TYPE) ?? null }];
@@ -88,7 +89,9 @@ export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrad
 	let next = tracks;
 	const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 	if (target.kind === "layer") {
-		next = withParams(next, target, { ...(grade.color ?? neutral) });
+		if (grade.color || (element?.type === "effect" && element.effectType)) {
+			next = withParams(next, target, { ...(grade.color ?? neutral) });
+		}
 	} else if (grade.color) {
 		next = withParams(next, target, { ...grade.color });
 	} else {

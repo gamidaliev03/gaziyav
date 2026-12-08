@@ -51,7 +51,7 @@ secret = modal.Secret.from_name("studio-secrets")
 REFERENCE_PHOTO = (
     Path("/root/benchmark-photo.jpg")
     if Path(__file__).resolve() == Path("/root/image_benchmark.py")
-    else Path(__file__).resolve().parents[2] / "gaziyav-modal" / "apps" / "web" / "public" / "faces" / "hero.jpg"
+    else Path(__file__).resolve().parents[2] / "apps" / "web" / "public" / "model-checks" / "retouch.jpg"
 )
 image = (
     COMFY_IMAGE.add_local_file(str(Path(__file__).resolve()), "/root/image_benchmark.py")

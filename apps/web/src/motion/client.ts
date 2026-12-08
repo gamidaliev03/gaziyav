@@ -6,17 +6,19 @@ import { EditorCore } from "@/core";
 import { jobCenter } from "@/jobs/store";
 import { processMediaAssets } from "@/media/processing";
 import type { MediaAsset } from "@/media/types";
+import { aiStepsOf, applyStabilizationStep, clipContext, mediaPatch, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { getSourceTimeAtClipTime } from "@/retime/resolve";
 import { followJob, studioApi, uploadOnce, type JobState } from "@/studio/client/api";
-import type { MediaAssetData } from "@/services/storage/types";
-import { storageService } from "@/services/storage/service";
+import type { MediaAssetData, NeuralAssetInfo } from "@/services/storage/types";
+import { whenStored } from "@/media/store-tracker";
 import type { VideoElement } from "@/timeline";
 import { generateUUID } from "@/utils/id";
 import { TICKS_PER_SECOND, type MediaTime } from "@/wasm";
 import { frameRateToFloat } from "@/fps/utils";
-import { addTracker, applyReframe, applyReverse, locate, playsOwnReversedCopy, removeReverse, updateTracker, type AspectId } from "./commands";
+import { addTracker, applyReframe, applyReverse, locate, updateTracker, type AspectId } from "./commands";
 import { clipSourceSeconds, makeFollowResolver, trackerCanvasPoint } from "./follow";
 import { smoothFactorFor, SMOOTH_VERSION } from "./smooth";
+import { isStabilizeLevel, REVERSE_EFFECT, stabilizationInfo, STABILIZE_EFFECT, type StabilizeLevel } from "./stabilization";
 import { type MotionJobKind, useMotionStore } from "./store";
 import type { Tracker, TrackerFx, TrackerKind } from "./types";
 
@@ -106,7 +108,7 @@ async function runJob<T>({
 	title: string;
 	asset: MediaAsset;
 	start: (fileId: string) => Promise<JobState>;
-	onResult: (result: T) => Promise<string | void> | string | void;
+	onResult: (result: T, isCancelled: () => boolean) => Promise<string | void> | string | void;
 	quiet?: boolean;
 }): Promise<T | null> {
 	const store = useMotionStore.getState();
@@ -145,7 +147,8 @@ async function runJob<T>({
 		if (cancelled || final.status === "cancelled") throw new Cancelled();
 		if (final.status !== "done") throw new Error(final.error || `${title} failed`);
 		report("Finishing", 1);
-		const message = await onResult(final.result as T);
+		const message = await onResult(final.result as T, () => cancelled);
+		if (cancelled) throw new Cancelled();
 		jobCenter.finish(centerId, message || "Done");
 		useMotionStore.getState().removeJob(key);
 		return final.result as T;
@@ -203,8 +206,11 @@ export async function trackClip({
 	title?: string;
 }): Promise<Tracker | null> {
 	const { clip, asset } = clipAndAsset(elementId);
-	const projectId = activeProjectId();
-	const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
+	const atClip = locate(editor(), elementId);
+	const context = atClip && clipContext(editor(), atClip.trackId, clip);
+	if (!context) return null;
+	const replacing = replace ? clip.trackers?.find((tracker) => tracker.id === replace) : undefined;
+	if (replace && !replacing) return null;
 	const [s0, s1] = clipSourceRange(clip);
 	const clipStart = Math.max(0, s0 - 0.25);
 	const clipEnd = Math.min(asset.duration ?? s1 + 0.25, s1 + 0.25);
@@ -221,9 +227,10 @@ export async function trackClip({
 		quiet,
 		start: (fileId) => post<JobState>("jobs/track", { fileId, kind, start, end, at, rect, point }),
 		onResult: (r) => {
-			const current = locate(editor(), elementId)?.element as VideoElement | undefined;
-			if (activeProjectId() !== projectId || editor().scenes.getActiveSceneOrNull()?.id !== sceneId || !current || current.type !== "video" || current.mediaId !== asset.id || current.trimStart !== clip.trimStart || current.duration !== clip.duration || current.retime !== clip.retime) throw new Error("The clip changed while tracking — track it again");
+			const current = context.current();
+			if (!current) throw new Error("The clip changed while tracking. Track it again.");
 			const old = replace ? current.trackers?.find((t) => t.id === replace) : undefined;
+			if (replace && (!old || old.samples !== replacing?.samples)) throw new Error("The tracker changed while tracking. Track it again.");
 			if (old) {
 				// Only the re-tracked side changes: the samples on the other side of the playhead are kept.
 				const eps = 1 / 240;
@@ -262,178 +269,143 @@ function activeProjectId(): string | null {
  * Adds a rendered file to the project the job was started in. When the user has opened another project
  * meanwhile, it is saved into its own project (found there next time) and `null` is returned: nothing is applied.
  */
-async function importProxy(file: File, meta: ProxyMeta, projectId: string | null): Promise<MediaAsset | null> {
+const importingProxies = new Map<string, Promise<MediaAsset>>();
+
+async function importProxy(file: File, meta: ProxyMeta, projectId: string | null, neural?: NeuralAssetInfo): Promise<MediaAsset | null> {
 	const ed = editor();
 	if (!projectId) throw new Error("No project is open");
-	const [processed] = await processMediaAssets({ files: [file] });
-	if (!processed) throw new Error("The editor couldn't read the rendered file");
-	const asset = { ...processed, origin: "result" as const, motionProxy: meta };
-	if (activeProjectId() !== projectId) {
-		await storageService.saveMediaAsset({ projectId, mediaAsset: { ...asset, id: generateUUID() } });
-		return null;
+	const key = JSON.stringify([projectId, meta.of, meta.a, meta.b, meta.m, meta.fps, meta.reverse, meta.v, neural?.key]);
+	let storing = importingProxies.get(key);
+	if (!storing) {
+		storing = (async () => {
+			const [processed] = await processMediaAssets({ files: [file] });
+			if (!processed) throw new Error("The editor couldn't read the rendered file");
+			const asset = { ...processed, origin: "result" as const, motionProxy: meta, neural };
+			const added = await ed.media.addMediaAsset({ projectId, asset });
+			if (!added) throw new Error("Not enough editor storage space. Free some disk space and retry.");
+			return added;
+		})();
+		importingProxies.set(key, storing);
 	}
-	const added = await ed.media.addMediaAsset({ projectId, asset });
-	if (!added) throw new Error("Not enough editor storage space — free some disk space and retry");
-	return added;
+	try {
+		const added = await storing;
+		return activeProjectId() === projectId ? added : null;
+	} finally {
+		if (importingProxies.get(key) === storing) importingProxies.delete(key);
+	}
 }
 
-/**
- * Reverse on/off. Off is instant (the original media is still there); on renders a reversed copy once. When the
- * picture was replaced after Reverse (an AI effect…), off reverses that picture back instead of dropping it.
- */
+/** Render the reversed range without changing a live clip. */
+export async function renderReverseStage(clip: VideoElement, asset: MediaAsset) {
+	const ed = editor();
+	const [s0, s1] = clipSourceRange(clip);
+	const lookup = async (): Promise<MediaAsset | null> => {
+		const match = ed.media.getAssets().find((candidate) => {
+			const proxy = candidate.motionProxy;
+			return proxy?.reverse && proxy.of === asset.id && proxy.a <= s0 + 0.01 && proxy.b >= s1 - 0.01;
+		});
+		if (match) await whenStored(match.id);
+		return match && ed.media.getAssets().some((candidate) => candidate.id === match.id) ? match : null;
+	};
+	const projectId = activeProjectId();
+	let result = await lookup();
+	if (!result) {
+		const duration = asset.duration ?? s1;
+		const a = duration <= 90 ? 0 : Math.max(0, s0 - 3);
+		const b = duration <= 90 ? duration : Math.min(duration, s1 + 3);
+		const finished = await runJob<RenderResult>({
+			key: `reverse:${clip.id}`,
+			kind: "reverse",
+			elementId: clip.id,
+			title: "Reverse",
+			asset,
+			start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "reverse", start: a, end: b, name: `${baseName(asset.name)} · reversed` }),
+			onResult: async (rendered, isCancelled) => {
+				const file = await studioApi.fetchFile(rendered.fileId, rendered.name, "video/mp4");
+				if (isCancelled()) return;
+				result = activeProjectId() === projectId ? await lookup() : null;
+				if (result || isCancelled()) return;
+				result = await importProxy(file, { of: asset.id, a, b, m: 1, fps: asset.fps ?? projectFps(), reverse: true }, projectId);
+			},
+		});
+		if (!finished) return null;
+	}
+	if (!result?.motionProxy || projectId !== activeProjectId()) return null;
+	return { result, patch: mediaPatch(clip, result, result.motionProxy.b, undefined, true) };
+}
+
 export async function toggleReverse(elementId: string): Promise<boolean> {
 	const ed = editor();
 	const { clip, asset } = clipAndAsset(elementId);
-	const back = !!clip.reversed && !playsOwnReversedCopy(ed, clip);
-	if (clip.reversed && !back) return removeReverse(ed, elementId);
+	const at = locate(ed, elementId);
+	const context = at && clipContext(ed, at.trackId, clip);
+	if (!at || !context) return false;
+	const step = aiStepsOf(ed.media.getAssets(), clip).findLast((candidate) => candidate.neural?.effect === REVERSE_EFFECT);
+	if (step && clip.reversed) return removeAiStep(at.trackId, elementId, step.id);
+	if (step && clip.aiOff === step.id) return toggleAiResult(at.trackId, elementId);
+	const outcome = await renderReverseStage(clip, asset);
+	const proxy = outcome?.result.motionProxy;
+	if (!outcome || !proxy || !context.current()) return false;
+	return applyReverse(ed, elementId, outcome.result, proxy.a, proxy.b, { back: !!clip.reversed });
+}
+
+export type { StabilizeLevel } from "./stabilization";
+
+export function stabilizeOf(clip: VideoElement, assets = editor().media.getAssets()) {
+	const step = aiStepsOf(assets, clip).find((asset) => asset.neural?.effect === STABILIZE_EFFECT);
+	const level = step?.neural?.params.level;
+	return step && isStabilizeLevel(level) ? { step, level, enabled: clip.aiOff !== step.id } : null;
+}
+
+/** Render one stage. The caller commits the finished chain and its trims together. */
+export async function renderStabilizeStage(clip: VideoElement, original: MediaAsset, level: StabilizeLevel) {
 	const [s0, s1] = clipSourceRange(clip);
-	const existing = ed.media
-		.getAssets()
-		.find((m) => m.motionProxy?.reverse && m.motionProxy.of === asset.id && m.motionProxy.a <= s0 + 0.01 && m.motionProxy.b >= s1 - 0.01);
-	if (existing?.motionProxy) return applyReverse(ed, elementId, existing, existing.motionProxy.a, existing.motionProxy.b, { back });
-	const duration = asset.duration ?? s1;
-	// Short files are reversed whole (trim freely afterwards); long ones around the clip.
+	const duration = original.duration ?? s1;
 	const a = duration <= 90 ? 0 : Math.max(0, s0 - 3);
 	const b = duration <= 90 ? duration : Math.min(duration, s1 + 3);
-	let ok = false;
-	const projectId = activeProjectId();
-	await runJob<RenderResult>({
-		key: `reverse:${elementId}`,
-		kind: "reverse",
-		elementId,
-		title: back ? "Play forwards" : "Reverse",
-		asset,
-		start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "reverse", start: a, end: b, name: `${baseName(asset.name)} · reversed` }),
-		onResult: async (r) => {
-			const file = await studioApi.fetchFile(r.fileId, r.name, "video/mp4");
-			const reversed = await importProxy(file, { of: asset.id, a, b, m: 1, fps: asset.fps ?? projectFps(), reverse: true }, projectId);
-			if (!reversed) return "Reversed copy saved in its project";
-			const now = locate(ed, elementId)?.element as VideoElement | undefined;
-			if (!now || now.mediaId !== asset.id || !!now.reversed !== back) return "Reversed copy saved — the clip changed meanwhile";
-			ok = applyReverse(ed, elementId, reversed, a, b, { back });
-			return back ? "Clip plays forwards" : "Clip reversed";
-		},
-	});
-	return ok;
-}
-
-export type StabilizeLevel = "recommended" | "mincrop" | "most";
-
-/** What Stabilize keeps on the clip: the level and the original it was made from (params, so it saves with the project). */
-export function stabilizeOf(clip: VideoElement): { level: StabilizeLevel; mediaId: string; a: number; sourceDuration: number } | null {
-	const level = clip.params["stabilize.level"];
-	const mediaId = clip.params["stabilize.of"];
-	// "" = off (a params patch merges, so off clears the level instead of dropping the keys)
-	if (typeof level !== "string" || !level || typeof mediaId !== "string") return null;
-	return {
-		level: level as StabilizeLevel,
-		mediaId,
-		a: Number(clip.params["stabilize.a"] ?? 0),
-		sourceDuration: Number(clip.params["stabilize.src"] ?? clip.sourceDuration),
+	const fps = original.fps ?? projectFps();
+	const info = stabilizationInfo(original, level, a, b, fps);
+	const lookup = async (): Promise<MediaAsset | null> => {
+		const match = editor().media.getAssets().find((asset) => asset.neural?.key === info.key);
+		if (match) await whenStored(match.id);
+		return match && editor().media.getAssets().some((asset) => asset.id === match.id) ? match : null;
 	};
-}
-
-const tk = (ticks: number) => Math.round(ticks) as MediaTime;
-
-/** The clip's params with Stabilize off (element param patches merge into the old params: keys are cleared, not dropped). */
-const withoutStabilize = (params: VideoElement["params"]) => ({ ...params, "stabilize.level": "", "stabilize.of": "", "stabilize.a": 0, "stabilize.src": 0 });
-
-/** The clip on its original media again, the same piece of it (one ⌘Z). */
-function unstabilize(elementId: string): boolean {
-	const ed = editor();
-	const at = locate(ed, elementId);
-	if (!at || at.element.type !== "video") return false;
-	const clip = at.element as VideoElement;
-	const link = stabilizeOf(clip);
-	const asset = link ? ed.media.getAssets().find((m) => m.id === link.mediaId) : null;
-	if (!link || !asset) return false;
-	const sourceDuration = Number.isFinite(link.sourceDuration) ? link.sourceDuration : Math.round((asset.duration ?? 0) * TICKS_PER_SECOND);
-	const [s0, s1] = clipSourceRange(clip);
-	ed.timeline.updateElements({
-		updates: [
-			{
-				trackId: at.trackId,
-				elementId,
-				patch: {
-					mediaId: link.mediaId,
-					trimStart: tk((s0 + link.a) * TICKS_PER_SECOND),
-					trimEnd: tk(Math.max(0, sourceDuration - (s1 + link.a) * TICKS_PER_SECOND)),
-					sourceDuration: tk(sourceDuration),
-					params: withoutStabilize(clip.params),
-				} as Partial<VideoElement>,
+	let steady = await lookup();
+	if (!steady) {
+		const projectId = activeProjectId();
+		const finished = await runJob<RenderResult>({
+			key: `stabilize:${clip.id}`,
+			kind: "stabilize",
+			elementId: clip.id,
+			title: "Stabilize",
+			asset: original,
+			start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "stabilize", level, start: a, end: b, name: `${baseName(original.name)} · stabilized` }),
+			onResult: async (result, isCancelled) => {
+				const file = await studioApi.fetchFile(result.fileId, result.name, "video/mp4");
+				if (isCancelled()) return;
+				steady = activeProjectId() === projectId ? await lookup() : null;
+				if (steady || isCancelled()) return;
+				steady = await importProxy(file, { of: original.id, a, b, m: 1, fps, v: 0 }, projectId, info);
 			},
-		],
-	});
-	return true;
+		});
+		if (!finished) return null;
+	}
+	return steady ? { result: steady, patch: mediaPatch(clip, steady, -a, undefined) } : null;
 }
 
-/**
- * Basic → Stabilize (CapCut): on renders a steadied copy of the clip's piece of its media once (ffmpeg vid.stab, in
- * the background with progress and Cancel) and the clip plays it — one ⌘Z; another level is made from the original;
- * off goes back to the original at once. The original media is never changed.
- */
 export async function setStabilize(elementId: string, level: StabilizeLevel | null): Promise<boolean> {
 	const ed = editor();
 	const at = locate(ed, elementId);
 	if (!at || at.element.type !== "video") throw new Error("Select a video clip on the timeline");
-	const clip = at.element as VideoElement;
+	const clip = at.element;
+	if (level) return applyStabilizationStep(at.trackId, clip, level);
 	const link = stabilizeOf(clip);
-	if (!level) return link ? unstabilize(elementId) : false;
-	if (link?.level === level) return false;
-	// the piece of the ORIGINAL media the clip shows now
-	const original = ed.media.getAssets().find((m) => m.id === (link?.mediaId ?? clip.mediaId));
-	if (!original?.file) throw new Error("This clip's media file is missing from the project");
-	const [c0, c1] = clipSourceRange(clip);
-	const s0 = c0 + (link?.a ?? 0);
-	const s1 = c1 + (link?.a ?? 0);
-	const duration = original.duration ?? s1;
-	// short files whole (trim freely afterwards), long ones around the clip
-	const a = duration <= 90 ? 0 : Math.max(0, s0 - 3);
-	const b = duration <= 90 ? duration : Math.min(duration, s1 + 3);
-	const sourceDuration = link?.sourceDuration ?? clip.sourceDuration ?? Math.round(duration * TICKS_PER_SECOND);
-	const projectId = activeProjectId();
-	let ok = false;
-	await runJob<RenderResult>({
-		key: `stabilize:${elementId}`,
-		kind: "stabilize",
-		elementId,
-		title: "Stabilize",
-		asset: original,
-		start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "stabilize", level, start: a, end: b, name: `${baseName(original.name)} · stabilized` }),
-		onResult: async (r) => {
-			const file = await studioApi.fetchFile(r.fileId, r.name, "video/mp4");
-			// a motion copy (hidden from the media pool, never taken for a smooth-motion file: v 0, m 1)
-			const steady = await importProxy(file, { of: original.id, a, b, m: 1, fps: original.fps ?? projectFps(), v: 0 }, projectId);
-			if (!steady) return "Stabilized copy saved in its project";
-			const now = locate(ed, elementId);
-			if (!now || now.element.type !== "video" || (now.element as VideoElement).mediaId !== clip.mediaId) return "Stabilized copy saved — the clip changed meanwhile";
-			const current = now.element as VideoElement;
-			const length = steady.duration ?? b - a;
-			const [n0, n1] = clipSourceRange(current);
-			const from = n0 + (link?.a ?? 0);
-			const to = n1 + (link?.a ?? 0);
-			ed.timeline.updateElements({
-				updates: [
-					{
-						trackId: now.trackId,
-						elementId,
-						patch: {
-							mediaId: steady.id,
-							trimStart: tk(Math.max(0, from - a) * TICKS_PER_SECOND),
-							trimEnd: tk(Math.max(0, length - (to - a)) * TICKS_PER_SECOND),
-							sourceDuration: tk(length * TICKS_PER_SECOND),
-							params: { ...withoutStabilize(current.params), "stabilize.level": level, "stabilize.of": original.id, "stabilize.a": a, "stabilize.src": sourceDuration },
-						} as Partial<VideoElement>,
-					},
-				],
-			});
-			ok = true;
-			return "Clip stabilized";
-		},
-	});
-	return ok;
+	if (!link?.enabled) return false;
+	const steps = aiStepsOf(ed.media.getAssets(), clip);
+	return steps.at(-1)?.id === link.step.id
+		? toggleAiResult(at.trackId, elementId)
+		: removeAiStep(at.trackId, elementId, link.step.id);
 }
-
 
 /** The smooth-motion file this clip needs right now, if it is missing (null = nothing to render). */
 export function missingSmooth(clip: VideoElement, assets: MediaAsset[]): { factor: number; a: number; b: number } | null {
@@ -500,13 +472,21 @@ export async function renderSmooth(elementId: string): Promise<boolean> {
  */
 export async function reframeClips(elementIds: string[], aspect: AspectId | null): Promise<boolean> {
 	const ed = editor();
+	const targets = elementIds.flatMap((elementId) => {
+		const found = locate(ed, elementId);
+		if (found?.element.type !== "video") return [];
+		const clip = found.element;
+		const context = clipContext(ed, found.trackId, clip);
+		return context ? [{ clip, context }] : [];
+	});
+	const canvas = ed.project.getActiveOrNull()?.settings.canvasSize;
 	const plan: Array<{ elementId: string; tracker: Tracker | null; isNew?: boolean }> = [];
 	const centerId = jobCenter.start({ kind: "other", title: aspect ? `Make ${aspect}` : "Reframe", stage: "Finding faces" });
 	try {
-		for (const elementId of elementIds) {
-			const at = locate(ed, elementId);
-			if (!at || at.element.type !== "video") continue;
-			const clip = at.element as VideoElement;
+		if (!targets.length) throw new Error("Select a video clip");
+		for (const { clip, context } of targets) {
+			if (!context.current()) throw new Error("The clip changed while finding subjects. Run Reframe again.");
+			const elementId = clip.id;
 			const selectedId = useMotionStore.getState().selected[elementId];
 			let tracker =
 				clip.trackers?.find((t) => t.id === selectedId) ??
@@ -518,7 +498,7 @@ export async function reframeClips(elementIds: string[], aspect: AspectId | null
 			if (!tracker) {
 				jobCenter.update(centerId, { stage: `Finding the face in ${clip.name}` });
 				tracker = await trackClip({ elementId, kind: "face", quiet: true, add: false }).catch(() => null);
-				if (!tracker) {
+				if (!tracker && context.current()) {
 					jobCenter.update(centerId, { stage: `Finding the subject in ${clip.name}` });
 					tracker = await trackClip({ elementId, kind: "subject", quiet: true, add: false }).catch(() => null);
 				}
@@ -526,7 +506,10 @@ export async function reframeClips(elementIds: string[], aspect: AspectId | null
 			}
 			plan.push({ elementId, tracker, isNew });
 		}
-		if (!plan.length) throw new Error("Select a video clip");
+		if (ed.project.getActiveOrNull()?.settings.canvasSize !== canvas || targets.some(({ clip, context }) => {
+			const live = context.current();
+			return !live || live.trackers !== clip.trackers || live.params !== clip.params || live.animations !== clip.animations;
+		})) throw new Error("The clip or canvas changed while finding subjects. Run Reframe again.");
 		applyReframe(ed, plan, aspect);
 		const found = plan.filter((p) => p.tracker).length;
 		jobCenter.finish(centerId, found === plan.length ? "Reframed — the subject stays in frame" : `Reframed (${plan.length - found} clip(s) centred: nothing to follow)`);

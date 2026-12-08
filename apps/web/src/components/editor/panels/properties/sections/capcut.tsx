@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { EditorCore } from "@/core";
-import { buildDefaultEffectInstance, effectsRegistry } from "@/effects";
+import { effectsRegistry } from "@/effects";
 import { ColorControls } from "@/effects/components/adjustment-view";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import { AddVoiceDialog, useSavedVoices } from "@/generate/components/my-voices";
@@ -46,7 +46,7 @@ function CutoutSection({ element, trackId }: { element: TimelineElement; trackId
 	);
 }
 
-/** CapCut's Chroma key: on/off, then the colour to remove and how strongly, right here (not in Adjust → Effects). */
+/** Chroma key's colour, strengths, toggle and removal. */
 const CHROMA_ROWS: Array<{ key: string; label: string }> = [
 	{ key: "keyColor", label: "Color" },
 	{ key: "tolerance", label: "Strength" },
@@ -61,8 +61,9 @@ function ChromaKeySection({ element, trackId }: { element: TimelineElement; trac
 	const effect = effects.find((e) => e.type === CHROMA_KEY) ?? null;
 	const on = !!effect;
 	const toggle = () => {
-		const next = on ? effects.filter((e) => e.type !== CHROMA_KEY) : [...effects, buildDefaultEffectInstance({ effectType: CHROMA_KEY })];
-		EditorCore.getInstance().timeline.updateElements({ updates: [{ trackId, elementId: element.id, patch: { effects: next } as Partial<TimelineElement> }] });
+		const { timeline } = EditorCore.getInstance();
+		if (effect) timeline.removeClipEffect({ trackId, elementId: element.id, effectId: effect.id });
+		else timeline.addClipEffect({ trackId, elementId: element.id, effectType: CHROMA_KEY });
 	};
 	const definition = effect ? effectsRegistry.get(CHROMA_KEY) : null;
 	const live = effect ? (((renderElement as VisualElement).effects ?? []).find((e) => e.id === effect.id) ?? effect) : null;

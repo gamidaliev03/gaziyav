@@ -4,6 +4,7 @@
 // once in the background (motion/client.ts setStabilize, ffmpeg vid.stab) and the clip plays it; another level is made
 // from the original; off and ⌘Z bring the original back. The original media is never changed.
 import { toast } from "sonner";
+import { useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { setStabilize, stabilizeOf, type StabilizeLevel } from "@/motion/client";
 import { MotionJobLine } from "@/motion/components/speed-sections";
@@ -20,10 +21,19 @@ const LEVELS: Array<{ value: StabilizeLevel; label: string; title: string }> = [
 export function StabilizeSection({ element }: { element: VideoElement }) {
 	const jobs = useMotionStore((s) => s.jobs);
 	const job = jobFor(jobs, element.id, "stabilize");
-	const busy = job?.status === "running";
+	const [updating, setUpdating] = useState(false);
+	const busy = updating || job?.status === "running";
 	const link = stabilizeOf(element);
-	const run = (level: StabilizeLevel | null) =>
-		void setStabilize(element.id, level).catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
+	const run = async (level: StabilizeLevel | null) => {
+		setUpdating(true);
+		try {
+			await setStabilize(element.id, level);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : String(error));
+		} finally {
+			setUpdating(false);
+		}
+	};
 	return (
 		<InspectorGroup
 			id="stabilize"
@@ -32,26 +42,26 @@ export function StabilizeSection({ element }: { element: VideoElement }) {
 			trailing={
 				<Switch
 					aria-label="Stabilize"
-					title={link ? "On: a steadied copy plays; off brings the original back" : "Smooths a shaky camera on this Mac; the original is kept"}
-					data-stabilize={link ? link.level : "off"}
-					checked={!!link || busy}
+					title="Smooth camera movement"
+					data-stabilize={link?.enabled ? link.level : "off"}
+					checked={link?.enabled ?? busy}
 					disabled={busy}
-					onCheckedChange={(on) => run(on ? "recommended" : null)}
+					onCheckedChange={(on) => void run(on ? link?.level ?? "recommended" : null)}
 				/>
 			}
 		>
 			<div className="flex flex-col gap-2" data-stabilize-section>
-				<InspectorRow rowId="stabilize.level" label="Level" stackWhenNarrow>
+				<InspectorRow rowId="stabilize.level" label="Level" isDefault={link?.level !== "mincrop" && link?.level !== "most"} onReset={!busy ? () => void run("recommended") : undefined} stackWhenNarrow>
 					<Segmented<StabilizeLevel | "">
 						label="Stabilization level"
 						value={link?.level ?? ""}
 						options={LEVELS}
 						onChange={(level) => {
-							if (level && !busy) run(level);
+							if (level && !busy) void run(level);
 						}}
 					/>
 				</InspectorRow>
-				{(busy || job?.status === "error") && <MotionJobLine job={job} onRetry={() => run(link?.level ?? "recommended")} />}
+				{(job?.status === "running" || job?.status === "error") && <MotionJobLine job={job} onRetry={() => void run(link?.level ?? "recommended")} />}
 			</div>
 		</InspectorGroup>
 	);

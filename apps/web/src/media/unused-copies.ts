@@ -3,6 +3,8 @@
 // is only disk taken: it is not listed in Media and nothing can reach it. Such copies go when the project is next
 // they are free, and applying one again makes its copy again.
 import type { MediaAsset } from "@/media/types";
+import { includeMediaDependencies } from "@/media/references";
+import { STABILIZE_EFFECT } from "@/motion/stabilization";
 
 const REMAKEABLE: ReadonlySet<string> = new Set([
 	"ai.removeBackground",
@@ -19,6 +21,8 @@ const REMAKEABLE: ReadonlySet<string> = new Set([
 	"ai.deflicker",
 	"ai.autoColor",
 	"ai.colorMatch",
+	"ai.cleanup",
+	STABILIZE_EFFECT,
 ]);
 /** A copy this fresh stays: the session that made it may still come back (a crash's recovery, an older save). */
 const FRESH_MS = 3 * 24 * 3600 * 1000;
@@ -28,7 +32,7 @@ const FRESH_MS = 3 * 24 * 3600 * 1000;
  * switched-off tool) names — neither directly nor as what a used copy was made from or is exported from.
  */
 export function unusedToolCopies({ project, assets, now = Date.now() }: { project: unknown; assets: readonly MediaAsset[]; now?: number }): MediaAsset[] {
-	const copies = assets.filter((asset) => !!asset.neural && REMAKEABLE.has(asset.neural.effect) && now - asset.file.lastModified > FRESH_MS);
+	const copies = assets.filter((asset) => !!asset.neural && asset.neural.scope !== "media" && REMAKEABLE.has(asset.neural.effect) && now - asset.file.lastModified > FRESH_MS);
 	if (copies.length === 0) return [];
 	let text = "";
 	try {
@@ -39,16 +43,6 @@ export function unusedToolCopies({ project, assets, now = Date.now() }: { projec
 	if (!text) return [];
 	const used = new Set<string>();
 	for (const asset of assets) if (text.includes(asset.id)) used.add(asset.id);
-	for (let more = true; more; ) {
-		more = false;
-		for (const asset of assets) {
-			if (!asset.neural || !used.has(asset.id)) continue;
-			for (const link of [asset.neural.sourceId, asset.neural.originalId, asset.neural.exportId]) {
-				if (!link || used.has(link)) continue;
-				used.add(link);
-				more = true;
-			}
-		}
-	}
+	includeMediaDependencies(used, assets);
 	return copies.filter((asset) => !used.has(asset.id));
 }

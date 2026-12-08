@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { WsHint } from "@/components/ui/workspace-window";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
-import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { isAdjustmentLayer } from "@/effects/targets";
 import { useT } from "@/i18n";
 import { isVisualElement } from "@/timeline/element-utils";
 import type { SceneTracks, TimelineElement } from "@/timeline";
@@ -30,7 +30,7 @@ export function stripItems(tracks: SceneTracks | null): StripItem[] {
 	const rows = [tracks.main, ...[...tracks.overlay].reverse()];
 	rows.forEach((track) => {
 		for (const element of track.elements as TimelineElement[]) {
-			const layer = element.type === "effect" && (element as { effectType?: string }).effectType === COLOR_EFFECT_TYPE;
+			const layer = isAdjustmentLayer(element);
 			if (!layer && !isVisualElement(element)) continue;
 			if (!layer && element.type !== "video" && element.type !== "image") continue;
 			items.push({

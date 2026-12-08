@@ -10,6 +10,9 @@ export const RU_AI: Record<string, string> = {
 	"Voice only": "Только голос",
 	"Replace the original speech (off: it plays quieter under the new voice)": "Заменить оригинальную речь (выключено — она звучит тише под новым голосом)",
 	// CleanUp
+	"All 16 points are in use. Use the brush for a larger area.": "Все 16 точек расставлены. Для большей области используйте кисть.",
+	"The clip changed during CleanUp. Select the object again.": "Клип изменился во время очистки. Выберите объект заново.",
+	"CleanUp is already running on this clip.": "На этом клипе уже идёт удаление объекта.",
 	"Remove a person, a logo or a caption; the background is filled in. Free, on this Mac.":
 		"Уберите человека, логотип или надпись — фон дорисуется. Бесплатно, на этом Mac.",
 	"Remove an object…": "Убрать объект…",

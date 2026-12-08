@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // Clip, sound and a priced action. The model and timeline options stay available in More settings.
 // While a job runs, its source preview and cancellable progress replace the editing controls.
@@ -119,7 +120,7 @@ export function LipsyncView() {
 	const audioFiles = useEditor((e) =>
 		e.media
 			.getAssets()
-			.filter((a) => a.type === "audio" && !a.ephemeral)
+			.filter((a) => a.type === "audio" && isMediaPoolAsset(a))
 			.reverse()
 			.map((a) => `${a.id}\t${a.name}`),
 	);

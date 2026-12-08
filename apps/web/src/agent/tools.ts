@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 // Gaziyav AI's hands: every tool is a thin call into the same editor code the buttons use (commands with ⌘Z,
 // the job center, on-device models), so what the agent does looks and undoes exactly like a manual edit.
 // Times are seconds on the timeline; elements and media are addressed by the short ids get_project prints.
@@ -149,13 +150,13 @@ function findVideo(id: unknown): Found & { element: VideoElement } {
 function visibleMedia(): MediaAsset[] {
 	return editor()
 		.media.getAssets()
-		.filter((a) => !a.ephemeral && !a.motionProxy);
+		.filter(isMediaPoolAsset);
 }
 
 function findMedia(id: unknown): MediaAsset {
 	const key = String(id ?? "").trim();
 	return (
-		visibleMedia().find((a) => a.id === key || a.id.startsWith(key)) ?? fail(`No media "${key}". Call get_project for the media list.`)
+		visibleMedia().find((a) => a.id === key || a.id.startsWith(key)) ?? editor().media.getAssets().find((a) => a.id === key) ?? fail(`No media "${key}". Call get_project for the media list.`)
 	);
 }
 

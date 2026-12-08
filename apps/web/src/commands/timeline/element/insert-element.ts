@@ -245,8 +245,8 @@ export class InsertElementCommand extends Command {
 			return false;
 		}
 
-		if (element.type === "effect" && !element.effectType) {
-			console.error("Effect element must have effectType");
+		if (element.type === "effect" && !element.effectType && !element.effects?.length && !element.transition) {
+			console.error("Effect element must have an effect or a transition");
 			return false;
 		}
 

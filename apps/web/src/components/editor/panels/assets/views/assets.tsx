@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 import { ListHeading, materialGrid } from "@/components/editor/panels/assets/material-grid";
 import { DEMO } from "@/demo/flag";
@@ -74,7 +75,6 @@ import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
 import { cn } from "@/utils/ui";
 import { placeFirstVideoIfEmpty, useImportedSelection } from "./auto-place";
-import { isAppliedToolResult } from "./origin";
 import { WebImages } from "./web-images";
 import { MediaCompounds, useMediaCompoundItems } from "./media-compounds";
 import { insertMediaIntoRow } from "../source/source-monitor";
@@ -246,7 +246,7 @@ export function MediaView() {
 	};
 
 	const filteredMediaItems = useMemo(() => mediaFiles
-		.filter((item) => !item.ephemeral && !item.motionProxy && !isAppliedToolResult(item))
+		.filter((item) => isMediaPoolAsset(item))
 		.sort((a, b) => compareMedia(a, b, mediaSortBy, mediaSortOrder)), [mediaFiles, mediaSortBy, mediaSortOrder]);
 	const [projectQuery, setProjectQuery] = useState("");
 	const [webQuery, setWebQuery] = useState<string | null>(null);

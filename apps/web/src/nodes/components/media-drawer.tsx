@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // The project's Media beside the board (the editor's Media panel is under the canvas): a tile dragged onto the board
 // becomes a node of its kind holding that item; a click puts it in the middle of the view. The drag is the pointer's
@@ -8,7 +9,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { useAssetUrl } from "@/components/editor/panels/assets/source/tile-media";
 import { groupByKind, kindHeading } from "@/components/editor/panels/assets/views/media-groups";
-import { isAppliedToolResult } from "@/components/editor/panels/assets/views/origin";
 import { useProjectMediaSearch } from "@/components/editor/panels/assets/views/use-project-media-search";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -112,7 +112,7 @@ export function MediaDrawer({ onDrop }: { onDrop: DropAsset }) {
 	const [rank, setRank] = useState(true);
 	const searching = !!query.trim();
 	const sorted = useMemo(() => assets
-		.filter((a) => !a.ephemeral && !a.motionProxy && !isAppliedToolResult(a) && (a.type === "image" || a.type === "video" || a.type === "audio"))
+		.filter((a) => isMediaPoolAsset(a) && (a.type === "image" || a.type === "video" || a.type === "audio"))
 		.sort((a, b) => compareMedia(a, b, sortBy, order)), [assets, sortBy, order]);
 	const matches = useProjectMediaSearch(sorted, query, rank);
 	const groups = useMemo(() => groupByKind(matches, (asset) => asset.type), [matches]);

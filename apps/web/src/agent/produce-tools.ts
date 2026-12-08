@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 // Claude's production tools in the window: analyze_material, apply_plan, review, taste_profile. The heavy judgement
 // runs on the server (production/server/*); the window only hashes a few MB, streams files up, builds the tracks as
 // data and commits them as ONE ⌘Z, and renders a few small frames for the review — nothing that holds the editor.
@@ -94,7 +95,7 @@ interface KeyState {
 const sources = () =>
 	editor()
 		.media.getAssets()
-		.filter((a) => !a.ephemeral && !a.motionProxy && !a.editingOriginalOf && a.file && a.file.size > 0);
+		.filter((a) => isMediaPoolAsset(a) && a.file && a.file.size > 0);
 /** What the background brief may take now: not a file whose copy into the project is still being written. */
 const settledSources = () => sources().filter((a) => !isStoring(a.id));
 

@@ -70,6 +70,16 @@ export function clipSourceSeconds(clip: VideoElement, timelineTicks: number): nu
 	return ticks / TICKS_PER_SECOND;
 }
 
+/** Keep tracker samples on the same frames when the new media starts at a different source time. */
+export function sourceShiftedTrackers(trackers: Tracker[] | undefined, seconds: number, reversed = false): Tracker[] | undefined {
+	if ((!seconds && !reversed) || !trackers?.length) return trackers;
+	return trackers.map((tracker) => {
+		const samples = tracker.samples.map(([time, ...sample]) => [seconds + (reversed ? -time : time), ...sample]);
+		if (reversed) samples.reverse();
+		return { ...tracker, samples };
+	});
+}
+
 /** Where a tracker's centre is on the canvas (px from the centre) at a timeline time, plus its box height. */
 export function trackerCanvasPoint({
 	clip,
@@ -108,8 +118,8 @@ function carriers(tracks: SceneTracks, trackerId: string): VideoElement[] {
 
 /**
  * The clip whose tracker a link follows at a timeline time. After a split (⌘B) both halves carry the tracker:
- * the half that is on screen at that time is used, so the layer keeps following across the cut. Only pieces of
- * the same media count; when none is on screen, the nearest one (held at its end).
+ * the half that is on screen at that time is used, so the layer keeps following across the cut. The copied
+ * tracker id identifies a sibling even when a later effect changes its media id.
  */
 export function followedClip(tracks: SceneTracks, link: FollowLink, timelineTicks: number, list?: VideoElement[]): VideoElement | null {
 	const all = list ?? carriers(tracks, link.trackerId);
@@ -117,14 +127,12 @@ export function followedClip(tracks: SceneTracks, link: FollowLink, timelineTick
 	const primary = all.find((c) => c.id === link.clipId) ?? null;
 	const covers = (c: VideoElement) => timelineTicks >= c.startTime && timelineTicks < c.startTime + c.duration;
 	if (primary && covers(primary)) return primary;
-	const media = primary?.mediaId;
-	const same = media ? all.filter((c) => c.mediaId === media) : all;
-	const hit = same.find(covers);
+	const hit = all.find(covers);
 	if (hit) return hit;
 	let best = primary;
 	let bestGap = Number.POSITIVE_INFINITY;
 	if (!best) {
-		for (const c of same) {
+		for (const c of all) {
 			const gap = timelineTicks < c.startTime ? c.startTime - timelineTicks : timelineTicks - (c.startTime + c.duration);
 			if (gap < bestGap) {
 				bestGap = gap;
@@ -166,7 +174,7 @@ export function makeFollowResolver(tracks: SceneTracks, canvas: { width: number;
 
 /**
  * Every element that follows a tracker of `clipId` (for "Attached layers" lists and cleanup). A follower linked
- * to another piece of the same split clip (same media, same tracker) counts too.
+ * to another piece of the same split clip (same tracker id) counts too.
  */
 export function followersOf(tracks: SceneTracks, clipId: string, trackerId?: string): Array<{ trackId: string; element: TimelineElement }> {
 	const out: Array<{ trackId: string; element: TimelineElement }> = [];
@@ -175,7 +183,7 @@ export function followersOf(tracks: SceneTracks, clipId: string, trackerId?: str
 		if (link.clipId === clipId) return true;
 		if (!self || !self.trackers?.some((t) => t.id === link.trackerId)) return false;
 		const other = findVideo(tracks, link.clipId);
-		return !other || other.mediaId === self.mediaId;
+		return !other || other.trackers?.some((tracker) => tracker.id === link.trackerId) === true;
 	};
 	for (const track of allTracks(tracks)) {
 		for (const el of track.elements as TimelineElement[]) {

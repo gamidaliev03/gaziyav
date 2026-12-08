@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // AI image / AI video (Media → Generate): pictures and clips from WaveSpeed's models (and kie.ai's, the cheap
 // alternative) on the user's own keys, the price on the button before anything runs. Finished results stay on their
@@ -152,7 +153,7 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 
 /** A picture, clip or sound from Media chosen as a reference (sent when Generate is pressed). */
 function MediaPick({ type, value, onChange, placeholder, exclude = [], field }: { type: "image" | "video" | "audio"; value: string; onChange: (id: string) => void; placeholder: string; exclude?: string[]; field: string }) {
-	const assets = useEditor((e) => e.media.getAssets().filter((a) => a.type === type && !a.ephemeral), ["media"]);
+	const assets = useEditor((e) => e.media.getAssets().filter((a) => a.type === type && isMediaPoolAsset(a)), ["media"]);
 	const list = assets.filter((a) => a.id === value || !exclude.includes(a.id));
 	return (
 		<Select value={value || "none"} onValueChange={(v) => onChange(v === "none" ? "" : v)}>

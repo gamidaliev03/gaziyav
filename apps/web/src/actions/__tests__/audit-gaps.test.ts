@@ -39,11 +39,11 @@ describe("a title's Effects tab", () => {
 	const defaults = Object.fromEntries(colorEffect.params.map((param) => [param.key, param.default]));
 	const glitch = { id: "g", type: "pro.fx.bloom", enabled: true, params: {} };
 
-	test("shown once an effect is on it, not for a filter (Colour) or a chroma key (Cutout) alone", () => {
+	test("shown for any applied effect, including a filter or chroma key", () => {
 		expect(hasListedClipEffects(undefined)).toBe(false);
 		expect(hasListedClipEffects([])).toBe(false);
-		expect(hasListedClipEffects([{ id: "c", type: COLOR_EFFECT_TYPE, enabled: true, params: { ...defaults, look: "warm" } }])).toBe(false);
-		expect(hasListedClipEffects([{ id: "k", type: CHROMA_KEY_EFFECT_TYPE, enabled: true, params: {} }])).toBe(false);
+		expect(hasListedClipEffects([{ id: "c", type: COLOR_EFFECT_TYPE, enabled: true, params: { ...defaults, look: "warm" } }])).toBe(true);
+		expect(hasListedClipEffects([{ id: "k", type: CHROMA_KEY_EFFECT_TYPE, enabled: true, params: {} }])).toBe(true);
 		expect(hasListedClipEffects([glitch])).toBe(true);
 	});
 });

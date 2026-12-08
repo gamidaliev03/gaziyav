@@ -7,12 +7,15 @@ import { LruBytes } from "@/platform/lru-bytes";
 import { joinBudget, noteUse, type BudgetMember } from "@/platform/memory-budget";
 import { clampRetimeRate, shouldMaintainPitch } from "@/retime/rate";
 import type { AudioClipSource } from "@/media/audio";
-import { createAudioContext, collectAudioClips, fxRenderVersion, prepareSpeech, subscribeFxRendered } from "@/media/audio";
+import { audioFxPlaybackKey, createAudioContext, collectAudioClips, prepareSpeech, subscribeFxRendered, syncAudioFxPreview } from "@/media/audio";
+import type { MediaAsset } from "@/media/types";
+import type { SceneTracks } from "@/timeline/types";
 import { stereoChannel } from "@/media/audio-gather";
 import { fileSource } from "@/media/file-source";
 import {
 	buildAudioGainAutomation,
 	hasAnimatedVolume,
+	isElementMuted,
 	resolveEffectiveAudioGain,
 	type AudioCapableElement,
 } from "@/timeline/audio-state";
@@ -225,6 +228,8 @@ export class AudioManager {
 	private busOpenTimer: number | null = null;
 	private idleSuspendTimer: number | null = null;
 	private speechWarmUpTimer: number | null = null;
+	private fxTracks: SceneTracks | null = null;
+	private fxAssets: MediaAsset[] | null = null;
 
 	constructor(private editor: EditorCore) {
 		this.lastVolume = this.editor.playback.getVolume();
@@ -239,6 +244,7 @@ export class AudioManager {
 			this.editor.playback.onSeek(this.handleSeek),
 			// another timeline opened: its own master
 			this.editor.scenes.subscribe(this.syncMaster),
+			this.editor.scenes.subscribe(this.syncAudioFx),
 		);
 		// Solo is asked about the open timeline's own tracks (sound/solo.ts)
 		setSoloScope(() => ({ own: this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null, scenes: this.editor.scenes.getScenes() }));
@@ -783,6 +789,7 @@ export class AudioManager {
 	};
 
 	private handleTimelineChange = (): void => {
+		this.syncAudioFx();
 		this.warmUpSpeechSoon();
 		this.syncMaster();
 
@@ -805,10 +812,21 @@ export class AudioManager {
 		});
 	};
 
+	private syncAudioFx = (): void => {
+		if (typeof window === "undefined") return;
+		const scene = this.editor.scenes.getActiveSceneOrNull();
+		const tracks = scene ? playbackTracks(this.editor, scene.tracks) : null;
+		const assets = this.editor.media.getAssets();
+		if (tracks === this.fxTracks && assets === this.fxAssets) return;
+		this.fxTracks = tracks;
+		this.fxAssets = assets;
+		syncAudioFxPreview(tracks, assets);
+	};
+
 	/** Everything the scheduled audio depends on except gain. */
 	private layoutKey(): string {
 		const t = playbackTracks(this.editor);
-		const parts: string[] = [`fx:${fxRenderVersion()}`];
+		const parts: string[] = [];
 		// not heard: muted, or silenced by another track's Solo
 		const silenced = silencedBySolo(t);
 		for (const track of [t.main, ...t.overlay, ...t.audio]) {
@@ -816,7 +834,7 @@ export class AudioManager {
 			for (const el of track.elements as Array<Record<string, any>>) {
 				if (el.type !== "video" && el.type !== "audio") continue;
 				parts.push(
-					[el.id, el.type, el.mediaId ?? el.sourceUrl ?? "", el.startTime, el.duration, el.trimStart, el.trimEnd, el.params?.muted ? 1 : 0, el.isSourceAudioEnabled === false ? 0 : 1, el.retime ? JSON.stringify(el.retime) : ""].join(","),
+					[el.id, el.type, el.mediaId ?? el.sourceUrl ?? "", el.startTime, el.duration, el.trimStart, el.trimEnd, isElementMuted({ element: el as AudioCapableElement }) ? 1 : 0, el.isSourceAudioEnabled === false ? 0 : 1, el.retime ? JSON.stringify(el.retime) : "", audioFxPlaybackKey(el.id)].join(","),
 				);
 			}
 		}

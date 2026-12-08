@@ -51,24 +51,13 @@ import { applyMasterToBuffer } from "@/sound/master";
 import { isTrackSilent, ownTrackOf, silencedBySolo } from "@/sound/solo";
 import { hasMixState } from "@/sound/console/model";
 import { type ConsoleSource, renderConsoleMix } from "@/sound/engine/offline";
+import { DEMO } from "@/demo/flag";
+import { AudioFxPreview, type AudioFxRequest } from "@/media/audio-fx-preview";
 
 // ---- Per-clip audio effects (sounds/mix/fx.ts) ----
 // Each clip source + effect chain + settings is rendered once on this Mac (/api/audio/fx) into a WAV of exactly the
-// same length; preview and export both play that file instead of the source. A setting moved in the inspector renders
-// again ~300 ms after it stops (not on every step of a drag); until the new file is there, the clip keeps playing the
-// one made before («Applying…» in its card), never the dry source.
-
-const fxFiles = new Map<string, Promise<File>>();
-const fxDone = new Map<string, File>();
-/** The last finished render of each clip (its key and file): played while a newer setting renders. */
-const fxLast = new Map<string, { key: string; source: string; file: File }>();
-const fxTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const FX_DEBOUNCE_MS = 300;
-
-/** Bumped when a render finishes: the player swaps the clip's sound for it (core/managers/audio-manager.ts). */
-let fxVersion = 0;
+// same length. Preview, timeline waveforms, and export share each render.
 const fxListeners = new Set<() => void>();
-export const fxRenderVersion = () => fxVersion;
 export function subscribeFxRendered(listener: () => void): () => void {
 	fxListeners.add(listener);
 	return () => fxListeners.delete(listener);
@@ -76,17 +65,47 @@ export function subscribeFxRendered(listener: () => void): () => void {
 
 /** Clips whose effects are rendering now (the inspector's «Applying…»), and the last error per clip. */
 export const useAudioFxStatus = create<{ applying: Record<string, boolean>; error: Record<string, string> }>(() => ({ applying: {}, error: {} }));
-const setApplying = (elementId: string, on: boolean) =>
-	useAudioFxStatus.setState((s) => (!!s.applying[elementId] === on ? s : { applying: { ...s.applying, [elementId]: on } }));
+const fxPreview = new AudioFxPreview(
+	({ elementId, name }, applying, error) => {
+		const message = error === undefined ? "" : error instanceof Error ? error.message : String(error);
+		useAudioFxStatus.setState((state) => {
+			if (!!state.applying[elementId] === applying && (state.error[elementId] ?? "") === message) return state;
+			const running = { ...state.applying };
+			const errors = { ...state.error };
+			if (applying) running[elementId] = true;
+			else delete running[elementId];
+			if (message) errors[elementId] = message;
+			else delete errors[elementId];
+			return { applying: running, error: errors };
+		});
+		if (message) toast.error(t("Audio effects on «{name}»: {message}", { name, message }));
+	},
+	() => {
+		for (const listener of fxListeners) listener();
+	},
+);
+
+// Relinking an asset retains its media id. Its replacement file needs its own source and render cache entries.
+const fxSourceFiles = new WeakMap<File, number>();
+let nextFxSourceFile = 0;
+function fxSourceOf(asset: MediaAsset): string {
+	let fileId = fxSourceFiles.get(asset.file);
+	if (fileId === undefined) {
+		fileId = ++nextFxSourceFile;
+		fxSourceFiles.set(asset.file, fileId);
+	}
+	return `media:${asset.id}:${fileId}`;
+}
 
 function fxKey(element: AudioCapableElement, mediaAsset: MediaAsset | null): { key: string; chain: string; settings: string; source: string } | null {
+	if (DEMO) return null;
 	const chain = readFxChain(element);
 	if (chain.length === 0) return null;
 	const source =
 		element.type === "audio" && element.sourceType === "library"
 			? `library:${element.sourceUrl}`
 			: mediaAsset
-				? `media:${mediaAsset.id}`
+				? fxSourceOf(mediaAsset)
 				: null;
 	if (!source) return null;
 	const settings = fxSettingsOf(element);
@@ -151,19 +170,14 @@ async function decodeSourceForFx(element: AudioCapableElement, mediaAsset: Media
 /** The decoded source as WAV, kept for the clip's next renders (a slider moved again re-renders from it). */
 const fxSources = new Map<string, Promise<Blob>>();
 
-/** The clip's processed audio (started on first call, cached), or null when it has no effects. Export waits for it. */
-export function processedAudio(element: AudioCapableElement, mediaAsset: MediaAsset | null): Promise<File> | null {
+function fxRequest(element: AudioCapableElement, mediaAsset: MediaAsset | null): AudioFxRequest | null {
 	const id = fxKey(element, mediaAsset);
 	if (!id) return null;
-	let pending = fxFiles.get(id.key);
-	if (!pending) {
-		const timer = fxTimers.get(element.id);
-		if (timer) {
-			clearTimeout(timer);
-			fxTimers.delete(element.id);
-		}
-		setApplying(element.id, true);
-		pending = (async () => {
+	return {
+		...id,
+		elementId: element.id,
+		name: element.name,
+		render: async () => {
 			let wav = fxSources.get(id.source);
 			if (!wav) {
 				wav = decodeSourceForFx(element, mediaAsset).then(encodeWav);
@@ -181,66 +195,41 @@ export function processedAudio(element: AudioCapableElement, mediaAsset: MediaAs
 				const data = await r.json().catch(() => null);
 				throw new Error(data?.error ?? t("Audio effects failed (HTTP {status}).", { status: r.status }));
 			}
-			const file = new File([await r.blob()], `${element.name} (effects).wav`, { type: "audio/wav" });
-			fxDone.set(id.key, file);
-			fxLast.set(element.id, { key: id.key, source: id.source, file });
-			fxVersion++;
-			for (const listener of fxListeners) listener();
-			return file;
-		})();
-		pending.then(
-			() => {
-				setApplying(element.id, false);
-				useAudioFxStatus.setState((s) => ({ error: { ...s.error, [element.id]: "" } }));
-			},
-			(error) => {
-				fxFiles.delete(id.key);
-				setApplying(element.id, false);
-				const message = error instanceof Error ? error.message : String(error);
-				useAudioFxStatus.setState((s) => ({ error: { ...s.error, [element.id]: message } }));
-				toast.error(t("Audio effects on «{name}»: {message}", { name: element.name, message }));
-			},
-		);
-		fxFiles.set(id.key, pending);
-	}
-	return pending;
+			return new File([await r.blob()], `${element.name} (effects).wav`, { type: "audio/wav" });
+		},
+	};
 }
 
-/**
- * Processed audio for playback, never waiting: this exact render when it is done; else the clip's last render (the
- * settings changed and the new one is on its way — started once they have been still for 300 ms).
- */
-function processedIfReady(
-	element: AudioCapableElement,
-	mediaAsset: MediaAsset | null,
-): { file: File; key: string } | null {
+/** Export always waits for the exact render of its snapshot. */
+export function processedAudio(element: AudioCapableElement, mediaAsset: MediaAsset | null): Promise<File> | null {
+	const request = fxRequest(element, mediaAsset);
+	return request ? fxPreview.render(request).then(({ file }) => file) : null;
+}
+
+/** Playback and the timeline waveform use the same ready sound, including the previous settings while rendering. */
+export function audioFxForPlayback(element: AudioCapableElement, mediaAsset: MediaAsset | null) {
 	const id = fxKey(element, mediaAsset);
-	if (!id) return null;
-	const file = fxDone.get(id.key);
-	if (file) return { file, key: id.key };
-	scheduleRender(element, mediaAsset, id.key);
-	const last = fxLast.get(element.id);
-	return last && last.source === id.source ? { file: last.file, key: last.key } : null;
+	return id ? fxPreview.playing(element.id, id.key) : null;
 }
 
-/** A render for the clip's current settings, once they have stopped changing for a moment (a slider being dragged). */
-function scheduleRender(element: AudioCapableElement, mediaAsset: MediaAsset | null, key: string) {
-	if (fxFiles.has(key)) return;
-	// the first render of a clip starts at once; later ones wait for the settings to settle
-	if (!fxLast.has(element.id)) {
-		void processedAudio(element, mediaAsset)?.catch(() => {});
-		return;
+export const audioFxPlaybackKey = (elementId: string) => fxPreview.playing(elementId)?.key ?? "";
+
+/** Only committed edits in the active timeline may replace the clip's preview request. */
+export function syncAudioFxPreview(tracks: SceneTracks | null, mediaAssets: MediaAsset[]): void {
+	const requests: AudioFxRequest[] = [];
+	if (tracks && !DEMO) {
+		const media = new Map(mediaAssets.map((asset) => [asset.id, asset]));
+		for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
+			for (const element of track.elements) {
+				if (!canElementHaveAudio(element)) continue;
+				const asset = hasMediaId(element) ? media.get(element.mediaId) ?? null : null;
+				if (!doesElementHaveEnabledAudio({ element, mediaAsset: asset })) continue;
+				const request = fxRequest(element, asset);
+				if (request) requests.push(request);
+			}
+		}
 	}
-	const previous = fxTimers.get(element.id);
-	if (previous) clearTimeout(previous);
-	setApplying(element.id, true);
-	fxTimers.set(
-		element.id,
-		setTimeout(() => {
-			fxTimers.delete(element.id);
-			void processedAudio(element, mediaAsset)?.catch(() => {});
-		}, FX_DEBOUNCE_MS),
-	);
+	fxPreview.sync(requests);
 }
 
 /** Diagnostics (e2e): the processed audio of a clip as the export takes it. */
@@ -253,7 +242,7 @@ if (typeof window !== "undefined") {
 		key: (element: AudioCapableElement, mediaAsset: MediaAsset | null) => fxKey(element, mediaAsset)?.key ?? null,
 		ready: (element: AudioCapableElement, mediaAsset: MediaAsset | null) => {
 			const id = fxKey(element, mediaAsset);
-			return !!id && fxDone.has(id.key);
+			return !!id && fxPreview.isReady(id.key);
 		},
 		/** The export's own mix (collectAudioElements → processedAudio) of these tracks, as a 16-bit WAV. */
 		exportMix: async (tracks: SceneTracks, mediaAssets: MediaAsset[], duration: number) => {
@@ -275,12 +264,6 @@ export async function prepareSpeech({
 	for (const voice of collectVoiceElements({ tracks, mediaAssets })) {
 		const source = voiceSourceOf(voice);
 		if (source) jobs.push(analyseSpeech(source));
-	}
-	// Effects start rendering as soon as they are switched on (this runs on every timeline change); a moved setting
-	// waits for the slider to stop.
-	for (const { element, mediaAsset } of collectAudibleCandidates({ tracks, mediaAssets })) {
-		const id = fxKey(element, mediaAsset);
-		if (id && !fxDone.has(id.key)) scheduleRender(element, mediaAsset, id.key);
 	}
 	await Promise.all(jobs);
 }
@@ -769,7 +752,7 @@ export async function collectAudioClips({
 		if (!clip) return clip;
 		clip.envelope = envelopeFor(clip.timelineElement, voiceRanges, trackMuted);
 		const el = clip.timelineElement;
-		const fx = processedIfReady(el, hasMediaId(el) ? (mediaMap.get(el.mediaId) ?? null) : null);
+		const fx = audioFxForPlayback(el, hasMediaId(el) ? (mediaMap.get(el.mediaId) ?? null) : null);
 		if (fx) {
 			clip.file = fx.file;
 			clip.sourceKey = fx.key;

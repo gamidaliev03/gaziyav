@@ -1,5 +1,6 @@
 // A disk snapshot must identify the requested project and carry enough of the editor's saved schema to reopen it.
 import type { MediaAssetData, SerializedProject } from "./types";
+import { mediaIdsIn } from "@/media/references";
 
 export interface ProjectDiskCopy {
 	v: 1;
@@ -75,24 +76,5 @@ export function reconcileDiskProject(current: SerializedProject, disk: Serialize
 
 /** Media directly referenced by an already-openable project, rather than arbitrary rows from its older disk list. */
 export function referencedMedia(project: SerializedProject): Set<string> {
-	const ids = new Set<string>();
-	const include = (id: unknown) => { if (typeof id === "string" && id) ids.add(id); };
-	for (const scene of project.scenes ?? []) {
-		for (const track of [scene.tracks.main, ...scene.tracks.overlay, ...scene.tracks.audio]) {
-			for (const clip of track.elements) {
-				if ("mediaId" in clip) include(clip.mediaId);
-				if ("aiOff" in clip) include(clip.aiOff);
-			}
-		}
-	}
-	for (const board of Array.isArray(project.boards?.list) ? project.boards.list : []) {
-		for (const node of Array.isArray(board?.nodes) ? board.nodes : []) {
-			if (!node) continue;
-			if (node.source?.from === "media") include(node.source.id);
-			if (node.source?.from === "clip") include(node.source.mediaId);
-			include(node.output?.mediaId);
-			if (Array.isArray(node.takes)) for (const take of node.takes) include(take?.mediaId);
-		}
-	}
-	return ids;
+	return mediaIdsIn([project.scenes, project.boards]);
 }

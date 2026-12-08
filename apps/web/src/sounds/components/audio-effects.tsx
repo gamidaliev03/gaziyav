@@ -26,8 +26,10 @@ import {
 	type EqBand,
 	type EqBandType,
 	eqResponse,
+	fxAppliedKey,
 	fxKey,
 	hasOwnSettings,
+	isAudioFxApplied,
 	MAX_EQ_BANDS,
 	readEqBands,
 	readFxSettings,
@@ -42,9 +44,6 @@ type Params = Record<string, unknown>;
 /** The clean-up of a sound: the voice isolated, the noise reduced, the gaps gated. */
 const CLEANUP: readonly AudioFxId[] = ["isolate", "denoise", "gate"];
 const isCleanup = (def: AudioFxDef) => CLEANUP.includes(def.id);
-/** Applied: switched on, or switched off with settings of its own kept (Premiere's fx off). */
-const isApplied = (def: AudioFxDef, params: Params) => params[def.param] === true || hasOwnSettings(params, def.id);
-
 function useFxWriter(element: TimelineElement, trackId: string) {
 	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
@@ -53,7 +52,7 @@ function useFxWriter(element: TimelineElement, trackId: string) {
 	const write = (patch: Record<string, unknown>) => {
 		editor.timeline.updateElements({ updates: [{ trackId, elementId: element.id, patch: { params: patch } as Partial<TimelineElement> }] });
 	};
-	const preview = (patch: Record<string, unknown>) => previewUpdates({ params: { ...params, ...patch } } as Partial<TimelineElement>);
+	const preview = (patch: Record<string, unknown>) => previewUpdates({ params: patch } as Partial<TimelineElement>);
 	return { params, write, preview, commit };
 }
 
@@ -63,7 +62,7 @@ export function AudioEffectsSection({ element, trackId, part = "cleanup" }: { el
 	const applying = useAudioFxStatus((s) => !!s.applying[element.id]);
 	const error = useAudioFxStatus((s) => s.error[element.id] ?? "");
 	if (part === "effects") {
-		const applied = AUDIO_FX.filter((def) => !isCleanup(def) && isApplied(def, params));
+		const applied = AUDIO_FX.filter((def) => !isCleanup(def) && isAudioFxApplied(params, def));
 		if (applied.length === 0) return null;
 		return (
 			<div data-audio-effects="effects">
@@ -97,7 +96,7 @@ export function AudioEffectsSection({ element, trackId, part = "cleanup" }: { el
 export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const t = useT();
 	const { params, write } = useFxWriter(element, trackId);
-	const free = AUDIO_FX.filter((def) => !isCleanup(def) && !isApplied(def, params));
+	const free = AUDIO_FX.filter((def) => !isCleanup(def) && !isAudioFxApplied(params, def));
 	// the browser edition renders no audio effects (they are the app's job; its inspector hides audio.effects too)
 	if (DEMO) return null;
 	if (free.length === 0) return null;
@@ -116,7 +115,7 @@ export function AudioEffectsAdd({ element, trackId }: { element: TimelineElement
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end">
 				{free.map((def) => (
-					<DropdownMenuItem key={def.id} data-audio-fx-add-item={def.id} onSelect={() => write({ [def.param]: true })}>
+					<DropdownMenuItem key={def.id} data-audio-fx-add-item={def.id} onSelect={() => write({ [def.param]: true, [fxAppliedKey(def.id)]: true })}>
 						{t(def.label)}
 					</DropdownMenuItem>
 				))}
@@ -144,14 +143,14 @@ function FxSection({
 	const own = hasOwnSettings(params, def.id);
 	const ownKeys = Object.keys(params).filter((k) => k.startsWith(`fx.${def.id}.`) && params[k] !== null);
 	const reset = () => write(Object.fromEntries(ownKeys.map((k) => [k, null])));
-	const remove = () => write({ [def.param]: false, ...Object.fromEntries(ownKeys.map((k) => [k, null])) });
+	const remove = () => write({ [def.param]: false, [fxAppliedKey(def.id)]: null, ...Object.fromEntries(ownKeys.map((k) => [k, null])) });
 	const hasBody = fxHasBody(def);
 	return (
 		<InspectorGroup
 			id={`audio.fx.${def.id}`}
 			title={t(def.label)}
 			muted={!enabled}
-			leading={<Switch aria-label={t("{name} on", { name: t(def.label) })} checked={enabled} onCheckedChange={(value) => write({ [def.param]: value })} data-audio-fx-switch="" />}
+			leading={<Switch aria-label={t("{name} on", { name: t(def.label) })} checked={enabled} onCheckedChange={(value) => write({ [def.param]: value, [fxAppliedKey(def.id)]: true })} data-audio-fx-switch="" />}
 			sectionProps={{ "data-audio-fx": def.id, "data-audio-fx-on": enabled ? "on" : "off" }}
 			trailing={
 				<span className="flex items-center gap-0.5">

@@ -7,6 +7,7 @@
 //                    is refused (the cut would lose frames). The old file stays while ⌘Z can bring it back.
 import { Command, type CommandResult } from "@/commands/base-command";
 import { holdOutOfUseMedia } from "@/commands/media/remove-media-asset";
+import { mediaDependencies, mediaIdsIn } from "@/media/references";
 import type { EditorCore } from "@/core";
 import { t } from "@/i18n";
 import { processMediaAssets } from "@/media/processing";
@@ -243,9 +244,9 @@ export async function replaceMediaFile(editor: EditorCore, id: string, file: Fil
 	const previous = assetsBefore.find((asset) => asset.id === id) ?? old;
 	// Already rendered results still depend on the exact file used to make them. Keep that historical source
 	// available to their AI-effect switches and to export after the replacement.
-	const keepPrevious = assetsBefore.some((a) => a.id !== id && (
-		a.neural?.sourceId === id || a.neural?.originalId === id || a.neural?.exportId === id || a.motionProxy?.of === id
-	));
+	const keepPrevious = assetsBefore.some((asset) => asset.id !== id && mediaDependencies(asset).includes(id))
+		|| editor.scenes.getScenes().some((scene) => tracksOf(scene.tracks).some((track) =>
+			(track.elements as TimelineElement[]).some((element) => !usesMedia(element, id) && mediaIdsIn(element).has(id))));
 	const assetsAfter = assetsBefore.flatMap((a) => {
 		if (a.id !== id) return [a];
 		return keepPrevious ? [{ ...a, ephemeral: true }, added] : [added];

@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 // One Claude tool call in the window: the listed tools (surface.ts) and every older name, routed to the same editor
 // code as the buttons and Gaziyav AI. Answers are short text (ids and times first, the next step when it helps), end
 // with the project's revision, and say what the user changed by hand since Claude's last call; pictures small unless
@@ -127,7 +128,7 @@ function mediaSnap(): Map<string, string> {
 	const out = new Map<string, string>();
 	const used = new Set(allElements().map((x) => (x.element as { mediaId?: string }).mediaId).filter(Boolean));
 	for (const a of ed().media.getAssets()) {
-		if (a.ephemeral || (a as { motionProxy?: unknown }).motionProxy) continue;
+		if (!isMediaPoolAsset(a)) continue;
 		const id = a.id.slice(0, 8);
 		if (isHelperMedia({ id, name: a.name })) continue;
 		const ai = made.get(id);

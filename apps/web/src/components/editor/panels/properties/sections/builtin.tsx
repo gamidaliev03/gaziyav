@@ -6,8 +6,7 @@ import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { hasListedClipEffects } from "@/effects/clip-effect-list";
 import { ClipEffectsTab, StandaloneEffectTab } from "@/effects/components/effects-tab";
-import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
-import { isEffectTarget, type EffectTarget } from "@/effects/targets";
+import { isAdjustmentLayer, isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { isAiDefinition } from "@/montage/catalog";
@@ -41,7 +40,7 @@ const isVisual = (e: TimelineElement): e is VisualElement =>
 	["video", "image", "text", "sticker", "graphic"].includes(e.type);
 const isMaskable = (e: TimelineElement): e is MaskableElement => ["video", "image", "graphic"].includes(e.type);
 /** An adjustment layer or a filter layer: an effect element whose effect is the colour correction. */
-export const isColorLayer = (e: TimelineElement): e is EffectElement => e.type === "effect" && e.effectType === COLOR_EFFECT_TYPE;
+export const isColorLayer = isAdjustmentLayer;
 // A text gets its Effects list once an effect is on it (dropped from Effects, ⌘K, pasted): it renders, so it needs a
 // place to be edited and removed (audit 21.11); a plain title keeps its short row of tabs.
 const hasEffects = (e: TimelineElement): e is EffectTarget =>

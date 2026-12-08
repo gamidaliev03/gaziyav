@@ -33,7 +33,9 @@ export function bakeInputOf(target: GradeTarget): BakeInput {
 	const at = (e: Effect): ParamValues => (animations ? resolveEffectParamsAtTime({ effectId: e.id, params: e.params, animations, localTime }) : e.params);
 	const defaults = buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params;
 	const colourEffect = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
-	const color = target.kind === "layer" ? { ...(element as TimelineElement & { params: ParamValues }).params } : colourEffect?.enabled ? at(colourEffect) : null;
+	const color = target.kind === "layer"
+		? (element.type === "effect" && element.effectType ? at({ id: element.id, type: element.effectType, enabled: true, params: element.params }) : null)
+		: colourEffect?.enabled ? at(colourEffect) : null;
 	return { color, nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE && e.enabled).map((e) => ({ ...defaults, ...at(e) })) };
 }
 
@@ -98,7 +100,9 @@ function bakeInputOfStill(target: GradeTarget): BakeInput {
 	const element: TimelineElement = findElement(tracksNow(), target) ?? target.element;
 	const effects: Effect[] = ("effects" in element ? element.effects : undefined) ?? [];
 	const colourEffect = effects.find((e) => e.type === COLOR_EFFECT_TYPE);
-	const color = target.kind === "layer" ? { ...(element as TimelineElement & { params: ParamValues }).params } : colourEffect?.enabled ? { ...colourEffect.params } : null;
+	const color = target.kind === "layer"
+		? (element.type === "effect" && element.effectType ? { ...element.params } : null)
+		: colourEffect?.enabled ? { ...colourEffect.params } : null;
 	return { color, nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE && e.enabled).map((e) => ({ ...e.params })) };
 }
 

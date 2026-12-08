@@ -39,9 +39,9 @@ describe("studio.grade passes", () => {
 		expect(isGradeNeutral(reset)).toBe(true);
 		expect(reset.label).toBe("Skin");
 	});
-	test("grade nodes are not listed in the clip's Effects list", () => {
-		const rows = clipEffectRows([{ id: "n1", type: GRADE_EFFECT_TYPE, params: { gainM: 2 }, enabled: true }]);
-		expect(rows.length).toBe(0);
+	test("the Effects list includes each grade node by its own effect ID", () => {
+		const node = { id: "n1", type: GRADE_EFFECT_TYPE, params: { gainM: 2 }, enabled: true };
+		expect(clipEffectRows([node])).toEqual([{ kind: "effect", effect: node }]);
 	});
 });
 

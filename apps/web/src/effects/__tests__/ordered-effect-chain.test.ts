@@ -137,6 +137,96 @@ describe("ordered non-destructive effect chain", () => {
 		expect(read().effects?.map(e => e.id)).toEqual([grain.id, grade.id, sharp.id, duplicate.id]);
 		expect(read().animations).toEqual(keys);
 	});
+	test("removing a layer's primary effect preserves its later effects and keyframes in the renderer and history", async () => {
+		const { editor } = setup();
+		const layer = elements.buildEffectElement({ effectType: "studio.sharpen", startTime: S as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const track = () => editor.scenes.getActiveScene().tracks.overlay.find((row) => row.type === "effect")!;
+		const read = () => track().elements[0] as import("@/timeline").EffectElement;
+		const ref = { trackId: track().id, elementId: read().id };
+		const laterId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain" });
+		const laterPath = `effects.${laterId}.params.amount` as const;
+		const primaryPath = `effects.${ref.elementId}.params.amount` as const;
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: laterId, paramKey: "amount", time: 0 as never, value: 0.4 });
+		const laterKey = read().animations![laterPath];
+		const missing = { id: "missing", type: "previous-pack.unavailable", params: {}, enabled: true };
+		editor.timeline.updateElements({ updates: [{ ...ref, patch: {
+			effects: [missing, ...read().effects!],
+			animations: { ...read().animations, [primaryPath]: laterKey },
+		} }] });
+		const before = read();
+		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.StandaloneEffectTab, { ...ref, element: before })));
+		expect(html).toContain('aria-label="Remove Sharpen"');
+		const depth = editor.command.depth();
+
+		editor.timeline.removeClipEffect({ ...ref, effectId: ref.elementId });
+		expect(read()).toMatchObject({ id: ref.elementId, startTime: before.startTime, duration: before.duration, effectType: null, params: {} });
+		expect(read().effects).toEqual(before.effects);
+		expect(read().animations).toEqual({ [laterPath]: laterKey });
+		expect(editor.command.depth()).toBe(depth + 1);
+
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		const { CanvasRenderer } = await import("@/services/renderer/canvas-renderer");
+		const { resolveRenderTree } = await import("@/services/renderer/resolve");
+		const renderer = new CanvasRenderer({ width: 640, height: 360, fps: { numerator: 30, denominator: 1 } });
+		for (const isPreview of [true, false]) {
+			const scene = sceneBuilder.buildScene({ tracks: editor.scenes.getActiveScene().tracks, mediaAssets: [],
+				duration: editor.timeline.getTotalDuration(), canvasSize: { width: 640, height: 360 }, background: { type: "color", color: "#000000" }, isPreview });
+			await resolveRenderTree({ node: scene, renderer, time: before.startTime });
+			const nodes = scene.children.filter((node) => node instanceof EffectLayerNode);
+			expect(nodes.map((node) => node.params.effectType)).toEqual([missing.type, "studio.grain"]);
+			expect(nodes.filter((node) => node.resolved).map((node) => node.params.effectType)).toEqual(["studio.grain"]);
+			expect(nodes.at(-1)?.params.animation?.effectId).toBe(laterId);
+		}
+
+		editor.command.undo();
+		expect(read()).toEqual(before);
+		editor.command.redo();
+		expect(read().effectType).toBeNull();
+		editor.timeline.removeClipEffect({ ...ref, effectId: missing.id });
+		editor.timeline.removeClipEffect({ ...ref, effectId: laterId });
+		expect(editor.timeline.getElementsWithTracks({ elements: [ref] })).toEqual([]);
+		editor.command.undo();
+		expect(read().animations).toEqual({ [laterPath]: laterKey });
+	});
+
+	test("removing a filter, adjustment or duplicate Chroma Key preserves the other rows and their keys", () => {
+		const { editor, trackId, elementId, clip } = setup();
+		const ref = { trackId, elementId };
+		const colorId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.color", params: { exposure: 0.3, look: "custom", lutName: "LUT", lutData: "data", vignette: 15 } });
+		const firstKeyId = editor.timeline.addClipEffect({ ...ref, effectType: "kadr.effect.chromaKey", params: { tolerance: 20 } });
+		const secondKeyId = editor.timeline.addClipEffect({ ...ref, effectType: "kadr.effect.chromaKey", params: { tolerance: 45 } });
+		const gradeId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grade" });
+		const lastId = editor.timeline.addClipEffect({ ...ref, effectType: "studio.grain" });
+		for (const [effectId, paramKey] of [[colorId, "lookIntensity"], [colorId, "vignette"], [firstKeyId, "tolerance"], [secondKeyId, "tolerance"], [lastId, "amount"]]) {
+			editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId, paramKey, time: 0 as never, value: 10 });
+		}
+		const before = clip();
+		expect(Object.keys(before.animations!)).toHaveLength(5);
+		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: before, trackId })));
+		expect([...html.matchAll(/data-clip-effect-kind="([^"]+)"/g)].map((match) => match[1])).toEqual(["adjustment", "filter", "effect", "effect", "effect", "effect"]);
+		expect(html.match(/data-remove-effect=/g)).toHaveLength(6);
+
+		editor.timeline.removeClipEffect({ ...ref, effectId: colorId, scope: "adjustment" });
+		expect(clip().effects?.[0].params).toMatchObject({ look: "custom", lutData: "data", exposure: 0, vignette: 0 });
+		expect(clip().animations?.[`effects.${colorId}.params.lookIntensity`]).toBeDefined();
+		expect(clip().animations?.[`effects.${colorId}.params.vignette`]).toBeUndefined();
+		editor.command.undo();
+		expect(clip()).toEqual(before);
+
+		editor.timeline.removeClipEffect({ ...ref, effectId: colorId, scope: "filter" });
+		editor.timeline.removeClipEffect({ ...ref, effectId: firstKeyId });
+		expect(clip().effects?.map((effect) => effect.id)).toEqual([colorId, secondKeyId, gradeId, lastId]);
+		expect(clip().effects?.[0].params).toMatchObject({ look: "none", exposure: 0.3, vignette: 15 });
+		expect(clip().effects?.[0].params).not.toHaveProperty("lutData");
+		expect(Object.keys(clip().animations!)).toEqual([
+			`effects.${colorId}.params.vignette`, `effects.${secondKeyId}.params.tolerance`, `effects.${lastId}.params.amount`,
+		]);
+		editor.command.undo();
+		editor.command.undo();
+		expect(clip()).toEqual(before);
+	});
+
 	test("ordinary effects: removing the first by id preserves the second, source and undo/redo", () => {
 		const { editor, trackId, elementId, clip } = setup();
 		editor.media.setAssets({ assets: [aiAsset("source", "source")] });
@@ -361,5 +451,66 @@ describe("ordered non-destructive effect chain", () => {
 		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: clip(), trackId })));
 		expect([...html.matchAll(/data-clip-effect="([^"]+)"/g)].map((item) => item[1])).toEqual(["studio.shake", "studio.zoomBlur", "studio.handheld"]);
 		expect([...html.matchAll(/data-effect-section="([^"]+)"/g)].map((item) => item[1])).toEqual(["Camera", "Blur", "Camera"]);
+	});
+
+	test("removing a legacy stabilization rebases later effects, trims and trackers in one undo step", async () => {
+		const { editor, trackId, elementId, clip } = setup("deflicker");
+		const source = { ...aiAsset("source", "source"), duration: 30 };
+		const legacy = { ...aiAsset("legacy", "source"), duration: 10, motionProxy: { of: source.id, a: 10, b: 20, m: 1, fps: 30, v: 0 } };
+		const top = { ...aiAsset("deflicker", "ai.deflicker", legacy.id), duration: 8 };
+		top.neural = { ...top.neural!, offset: 2 };
+		const rebuilt = { ...aiAsset("rebuilt-deflicker", "ai.deflicker", source.id), duration: 30 };
+		editor.media.setAssets({ assets: [source, legacy, top, rebuilt] });
+		editor.timeline.updateElements({ updates: [{ trackId, elementId, patch: {
+			trimStart: S as never, trimEnd: 3 * S as never, sourceDuration: 8 * S as never,
+			trackers: [{ id: "tracker", name: "Face 1", kind: "face", frame: [100, 100], smoothing: 0, samples: [[2, 0.5, 0.5, 0.2, 0.2]] }],
+			params: { "stabilize.level": "most", "stabilize.of": source.id, "stabilize.a": 10, "stabilize.src": 30 * S },
+		} }] });
+		const original = clip();
+		expect(neural.aiStepsOf(editor.media.getAssets(), original).map((asset) => asset.id)).toEqual([legacy.id, top.id]);
+		const html = renderToStaticMarkup(React.createElement(TooltipProvider, null, React.createElement(effectsTab.ClipEffectsTab, { element: original, trackId })));
+		expect(html).toContain('aria-label="Remove Stabilize"');
+		expect(html).toContain('aria-label="Remove Face 1"');
+		const depth = editor.command.depth();
+		expect(await neural.removeAiStep(trackId, elementId, legacy.id, async ({ asset, element, step }) => {
+			expect(asset).toBe(source);
+			expect(step.id).toBe(top.id);
+			expect(element.trimStart).toBe(13 * S);
+			return { result: rebuilt, patch: neural.mediaPatch(element, rebuilt, 0, undefined) };
+		})).toBe(true);
+		expect(clip()).toMatchObject({ mediaId: rebuilt.id, trimStart: 13 * S, trimEnd: 13 * S, sourceDuration: 30 * S });
+		expect(clip().trackers?.[0]?.samples[0]?.[0]).toBe(14);
+		expect(neural.aiStepsOf(editor.media.getAssets(), clip()).map((asset) => asset.id)).toEqual([rebuilt.id]);
+		expect(editor.command.depth()).toBe(depth + 1);
+		editor.command.undo();
+		expect(clip()).toEqual(original);
+		editor.command.redo();
+		expect(clip().mediaId).toBe(rebuilt.id);
+		expect(editor.media.getAssets().find((asset) => asset.id === source.id)?.file).toBe(source.file);
+	});
+
+	test("removing Reverse under a later effect accounts for the flipped source range and tracker samples", async () => {
+		const { editor, trackId, elementId, clip } = setup("deflicker");
+		const source = { ...aiAsset("source", "source"), duration: 20 };
+		const reverse = { ...aiAsset("reverse", "source"), duration: 10, motionProxy: { of: source.id, a: 5, b: 15, m: 1, fps: 30, reverse: true } };
+		const top = { ...aiAsset("deflicker", "ai.deflicker", reverse.id), duration: 10 };
+		const rebuilt = { ...aiAsset("rebuilt-deflicker", "ai.deflicker", source.id), duration: 20 };
+		editor.media.setAssets({ assets: [source, reverse, top, rebuilt] });
+		editor.timeline.updateElements({ updates: [{ trackId, elementId, patch: {
+			trimStart: 2 * S as never, trimEnd: 4 * S as never, sourceDuration: 10 * S as never,
+			reversed: { mediaId: source.id, a: 5, b: 15, sourceDuration: 20 * S },
+			trackers: [{ id: "tracker", name: "Face 1", kind: "face", frame: [100, 100], smoothing: 0, samples: [[2, 0.2], [5, 0.5]] }],
+		} }] });
+		expect(await neural.removeAiStep(trackId, elementId, reverse.id, async ({ asset, element }) => {
+			expect(asset).toBe(source);
+			expect(element.trimStart).toBe(9 * S);
+			return { result: rebuilt, patch: neural.mediaPatch(element, rebuilt, 0, undefined) };
+		})).toBe(true);
+		expect(clip().mediaId).toBe(rebuilt.id);
+		expect(clip().reversed).toBeUndefined();
+		expect(clip().trackers?.[0]?.samples).toEqual([[10, 0.5], [13, 0.2]]);
+		editor.command.undo();
+		expect(clip().reversed?.mediaId).toBe(source.id);
+		expect(clip().trackers?.[0]?.samples).toEqual([[2, 0.2], [5, 0.5]]);
 	});
 });

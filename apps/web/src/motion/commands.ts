@@ -56,6 +56,7 @@ export function updateTracker(editor: EditorCore, elementId: string, trackerId: 
 	const at = locate(editor, elementId);
 	if (!at || at.element.type !== "video") return false;
 	const clip = at.element as VideoElement;
+	if (!clip.trackers?.some((tracker) => tracker.id === trackerId)) return false;
 	const trackers = (clip.trackers ?? []).map((t) => (t.id === trackerId ? { ...t, ...patch } : t));
 	run(editor, [update(at.trackId, elementId, { trackers } as Partial<TimelineElement>)]);
 	return true;
@@ -95,6 +96,7 @@ export function removeTracker(editor: EditorCore, elementId: string, trackerId: 
 	const tracks = tracksOf(editor);
 	if (!at || !tracks || at.element.type !== "video") return false;
 	const clip = at.element as VideoElement;
+	if (!clip.trackers?.some((tracker) => tracker.id === trackerId)) return false;
 	const commands: Command[] = [update(at.trackId, elementId, { trackers: (clip.trackers ?? []).filter((t) => t.id !== trackerId) } as Partial<TimelineElement>)];
 	// Another piece of a split clip still carries it: its followers keep following that piece.
 	if (!trackerCarriedElsewhere(tracks, trackerId, elementId)) {
@@ -178,6 +180,7 @@ export function applyReverse(
 			trimStart: ticks(Math.max(0, b - s1)),
 			trimEnd: ticks(Math.max(0, revLen - (b - s0))),
 			sourceDuration: ticks(revLen),
+			aiOff: undefined,
 			// `back`: the clip was reversed and then changed (AI effect…): this turns it forwards again.
 			reversed: back ? undefined : { mediaId: clip.mediaId, a, b, sourceDuration: clip.sourceDuration },
 			trackers: flipTrackers(clip.trackers, b),

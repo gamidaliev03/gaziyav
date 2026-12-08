@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 // The way in (the AI hub's «Canvas», ⌘K): opens the canvas on the open project's boards. Light on purpose — no React
 // Flow, no window code — so the hub and the tool list never pull the canvas chunk in.
 import { activePointBackend } from "@/cloud/client";
@@ -56,7 +57,7 @@ export function openCanvasWith(items: readonly PickItem[], chain?: PickChainId, 
 	const ids = runnableChains(pickChains(items), hasVideoMode);
 	const id = chain ? ids.find((id) => id === chain) : ids[0];
 	if (!id || !openCanvas()) return false;
-	const assets = EditorCore.getInstance().media.getAssets().filter((a) => !a.ephemeral);
+	const assets = EditorCore.getInstance().media.getAssets().filter(isMediaPoolAsset);
 	const built = buildPickChain(id, items, { x: 0, y: 0 }, (kind) => assets.some((a) => (kind === "picture" ? a.type === "image" : a.type === kind)), voiceText);
 	const s = useNodesStore.getState();
 	s.addBoard(built.name);

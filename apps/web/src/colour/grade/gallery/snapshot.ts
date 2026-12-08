@@ -29,7 +29,7 @@ export function withoutGrade(tracks: SceneTracks, target: Target): SceneTracks {
 	// the grade and the colour effect TAKEN OUT, not only switched off: a renderer cache keyed by the effect (not by its
 	// «enabled») gave «Original» the graded picture (1.0.75 builds after 19:00, grading-gallery)
 	let off = withEffects(tracks, t, (effects) => effects.filter((e) => e.type !== GRADE_EFFECT_TYPE && e.type !== COLOR_EFFECT_TYPE));
-	if (t.kind === "layer") {
+	if (t.kind === "layer" && t.element.type === "effect" && t.element.effectType) {
 		const neutral = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 		off = withParams(off, t, { ...neutral, lutData: t.element.params.lutData ?? "", lutName: t.element.params.lutName ?? "" });
 	}

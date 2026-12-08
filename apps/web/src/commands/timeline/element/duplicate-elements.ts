@@ -126,6 +126,7 @@ function buildDuplicateElement({
 }): TimelineElement {
 	return {
 		...element,
+		...(element.type === "audio" && element.sourceType === "upload" ? { separatedMusic: undefined } : {}),
 		id,
 		name: `${element.name} (copy)`,
 		startTime,

@@ -12,12 +12,4 @@ export function isResultAsset(asset: MediaAsset): boolean {
 	return RESULT_NAME.test(asset.name) || FRAGMENT_NAME.test(asset.name);
 }
 
-/**
- * A clip with one of the inspector's tools applied (remove background, auto colour, enhance, retouch…): the
- * tool's processed copy belongs to that CLIP — it is the clip's effect — and is not a file of its own in Media (the
- * stay in Media. The copies stay in the project while a clip may use them (switching the tool off and on again, ⌘Z).
- */
-const OWN_MEDIA: ReadonlySet<string> = new Set(["ai.separate", "ai.parts"]);
-export function isAppliedToolResult(asset: MediaAsset): boolean {
-	return !!asset.neural && !OWN_MEDIA.has(asset.neural.effect);
-}
+export { isAppliedToolResult } from "@/media/visibility";

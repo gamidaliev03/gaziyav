@@ -8,6 +8,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { registerInspectorSection } from "@/components/editor/panels/properties/slots";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { VideoCache } from "@/services/video-cache/service";
 import { Spinner } from "@/components/ui/spinner";
 import { EditorCore } from "@/core";
 import { useT } from "@/i18n";
@@ -53,46 +54,46 @@ function CleanupSection({ element }: { element: TimelineElement }) {
 type Mode = "click" | "brush";
 
 /** The frame the user marks: the clip's picture at the playhead (or the photo), drawn into a canvas. */
-async function grabFrame(elementId: string): Promise<{ canvas: HTMLCanvasElement; at: number } | null> {
+async function grabFrame(elementId: string) {
 	const editor = EditorCore.getInstance();
 	const found = locate(editor, elementId);
-	const asset = found ? editor.media.getAssets().find((a) => a.id === found.clip.mediaId) : undefined;
+	const asset = found && editor.media.getAssets().find((item) => item.id === found.clip.mediaId);
 	if (!found || !asset?.file) return null;
 	const at = markedSecond(editor, found.clip);
-	const url = URL.createObjectURL(asset.file);
-	try {
-		const source: HTMLVideoElement | HTMLImageElement = await new Promise((resolve, reject) => {
-			if (found.clip.type === "image") {
-				const img = new Image();
-				img.onload = () => resolve(img);
-				img.onerror = () => reject(new Error("Couldn't read the photo"));
-				img.src = url;
-				return;
-			}
-			const v = document.createElement("video");
-			v.muted = true;
-			v.preload = "auto";
-			v.onloadeddata = () => {
-				v.onseeked = () => resolve(v);
-				v.currentTime = Math.min(at, Math.max(0, v.duration - 0.05));
-			};
-			v.onerror = () => reject(new Error("Couldn't read the clip"));
-			v.src = url;
-		});
-		const w = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
-		const h = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
-		const canvas = document.createElement("canvas");
-		canvas.width = w;
-		canvas.height = h;
-		canvas.getContext("2d")?.drawImage(source, 0, 0, w, h);
-		return { canvas, at };
-	} finally {
-		URL.revokeObjectURL(url);
+	const canvas = document.createElement("canvas");
+	const copy = (source: CanvasImageSource, width: number, height: number) => {
+		canvas.width = width;
+		canvas.height = height;
+		const context = canvas.getContext("2d");
+		if (!context) throw new Error("Couldn't read the frame");
+		context.drawImage(source, 0, 0, width, height);
+	};
+	if (found.clip.type === "video") {
+		const decoder = new VideoCache();
+		try {
+			const time = asset.duration ? Math.min(at, Math.max(0, asset.duration - 0.001)) : at;
+			const frame = await decoder.getFrameAt({ mediaId: asset.id, file: asset.file, time });
+			if (!frame) throw new Error("Couldn't read the clip");
+			copy(frame.canvas, frame.canvas.width, frame.canvas.height);
+		} finally {
+			decoder.clearAll();
+		}
+	} else {
+		const image = new Image();
+		const url = URL.createObjectURL(asset.file);
+		try {
+			image.src = url;
+			await image.decode();
+			copy(image, image.naturalWidth, image.naturalHeight);
+		} finally {
+			URL.revokeObjectURL(url);
+		}
 	}
+	return { canvas, at, mediaId: asset.id };
 }
 
 function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () => void }) {
-	const [frame, setFrame] = useState<{ src: string; w: number; h: number; at: number } | null>(null);
+	const [frame, setFrame] = useState<{ src: string; w: number; h: number; at: number; mediaId: string } | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [mode, setMode] = useState<Mode>("click");
 	const [points, setPoints] = useState<CleanupMarks["points"]>([]);
@@ -103,6 +104,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 	const brush = useRef<HTMLCanvasElement | null>(null);
 	const view = useRef<HTMLCanvasElement>(null);
 	const drawing = useRef(false);
+	const outlineJob = useRef<AbortController | null>(null);
 	const t = useT();
 
 	useEffect(() => {
@@ -111,7 +113,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 			.then((f) => {
 				if (!live) return;
 				if (!f) return setError("This clip's file is missing from the project");
-				setFrame({ src: f.canvas.toDataURL("image/jpeg", 0.85), w: f.canvas.width, h: f.canvas.height, at: f.at });
+				setFrame({ src: f.canvas.toDataURL("image/jpeg", 0.85), w: f.canvas.width, h: f.canvas.height, at: f.at, mediaId: f.mediaId });
 				const b = document.createElement("canvas");
 				b.width = f.canvas.width;
 				b.height = f.canvas.height;
@@ -120,6 +122,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 			.catch((e: Error) => live && setError(e.message));
 		return () => {
 			live = false;
+			outlineJob.current?.abort();
 		};
 	}, [elementId]);
 
@@ -149,6 +152,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 		ctx.beginPath();
 		ctx.arc(x * b.width, y * b.height, Math.max(8, b.width * 0.025), 0, Math.PI * 2);
 		ctx.fill();
+		setOutline(null);
 		setPainted(true);
 		redraw();
 	};
@@ -165,10 +169,13 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 		setBusy(true);
 		setError(null);
 		setStage("");
+		const controller = new AbortController();
+		outlineJob.current = controller;
 		try {
-			setOutline(await previewObject(elementId, await withBrush(), setStage));
+			const result = await previewObject(elementId, await withBrush(), setStage, controller.signal, frame?.mediaId);
+			if (!controller.signal.aborted) setOutline(result);
 		} catch (e) {
-			setError((e as Error).message);
+			if (!controller.signal.aborted) setError((e as Error).message);
 		} finally {
 			setBusy(false);
 			setStage("");
@@ -178,7 +185,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 	const remove = async () => {
 		const m = await withBrush();
 		onClose();
-		void cleanupClip(elementId, m);
+		void cleanupClip(elementId, m, frame?.mediaId);
 	};
 
 	const marked = points.some((p) => p[2] === 1) || painted;
@@ -202,8 +209,9 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={!marked}
+							disabled={busy || (!points.length && !painted)}
 							onClick={() => {
+								setError(null);
 								setPoints([]);
 								setPainted(false);
 								setOutline(null);
@@ -228,6 +236,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 								className={cn("absolute inset-0 size-full", mode === "brush" ? "cursor-crosshair" : "cursor-pointer")}
 								data-cleanup-canvas
 								onPointerDown={(e) => {
+									if (busy || e.button !== 0) return;
 									if (mode === "brush") {
 										drawing.current = true;
 										e.currentTarget.setPointerCapture(e.pointerId);
@@ -235,10 +244,15 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 										return;
 									}
 									const { x, y } = pos(e);
+									if (points.length === 16) {
+										setError(t("All 16 points are in use. Use the brush for a larger area."));
+										return;
+									}
 									setPoints((p) => [...p, [x, y, e.altKey ? 0 : 1]]);
 									setOutline(null);
 								}}
 								onPointerMove={(e) => drawing.current && paint(e)}
+								onLostPointerCapture={() => { drawing.current = false; }}
 								onPointerUp={() => {
 									drawing.current = false;
 									setOutline(null);
@@ -264,7 +278,7 @@ function CleanupDialog({ elementId, onClose }: { elementId: string; onClose: () 
 					<Button size="sm" variant="outline" disabled={!marked || busy || !frame} onClick={() => void showOutline()} data-cleanup-preview>
 						{busy && <Spinner className="size-3" />}{t("Show the outline")}
 					</Button>
-					<Button size="sm" disabled={!marked || !frame} onClick={() => void remove()} data-cleanup-run>
+					<Button size="sm" disabled={!marked || busy || !frame} onClick={() => void remove()} data-cleanup-run>
 						{t("Remove")}
 					</Button>
 				</DialogFooter>

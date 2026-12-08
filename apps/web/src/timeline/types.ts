@@ -192,6 +192,10 @@ interface BaseAudioElement extends BaseTimelineElement {
 export interface UploadAudioElement extends BaseAudioElement {
 	sourceType: "upload";
 	mediaId: string;
+	/** Result of the audio tool whose preview is switched off. */
+	aiOff?: string;
+	/** The music stem placed beside a clip by Separate voice and music. */
+	separatedMusic?: { clipId: string; voiceMediaId: string; bypassed?: boolean };
 	/** Detached from this video clip (⌃⇧S): «Restore» puts it back into that clip (timeline/audio-separation). */
 	detachedFrom?: string;
 }
@@ -273,7 +277,8 @@ export interface GraphicElement extends BaseTimelineElement {
 
 export interface EffectElement extends BaseTimelineElement {
 	type: "effect";
-	effectType: string;
+	/** The layer's first effect, or null when the layer only holds attached effects or a transition. */
+	effectType: string | null;
 	/** Switched off (V / the clip menu's Hide): the layer stays on the timeline and changes nothing in the frame. */
 	hidden?: boolean;
 	/** A transition dropped on the layer: it transitions everything below the layer over the layer's span (transitions/layer.ts). */

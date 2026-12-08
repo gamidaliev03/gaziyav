@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 interface AssetFile {
 	id: string;
 	/** The stored file may be named after the asset id. */
@@ -53,7 +54,7 @@ export async function splitKnownFiles({
 		candidates.set(key, entries);
 	};
 	for (const asset of assets) {
-		if (asset.ephemeral) continue;
+		if (!isMediaPoolAsset(asset)) continue;
 		index(asset.name, asset.file, asset.id);
 		const original = originalOf?.(asset.id);
 		if (original && original !== asset.file) index(asset.name, original, asset.id);

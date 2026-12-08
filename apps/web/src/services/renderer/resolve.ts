@@ -252,7 +252,7 @@ function resolveEffectPassGroups({
 	time?: EffectTimeContext;
 }): EffectPass[][] {
 	return (effects ?? [])
-		.filter((effect) => effect.enabled)
+		.filter((effect) => effect.enabled !== false && effectsRegistry.has(effect.type))
 		.map((effect) => {
 			const resolvedParams = resolveEffectParamsAtTime({
 				effectId: effect.id,
@@ -807,6 +807,7 @@ function resolveEffectLayerNode({
 		return null;
 	}
 
+	if (!effectsRegistry.has(node.params.effectType)) return null;
 	const definition = effectsRegistry.get(node.params.effectType);
 	const localTicks = time - node.params.timeOffset;
 	const animation = node.params.animation;

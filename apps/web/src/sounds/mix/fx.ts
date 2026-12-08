@@ -362,6 +362,13 @@ export function parseFxChain(raw: string): AudioFxId[] | null {
 /** The settings keys of an effect on a clip (`fx.compressor.ratio` …, `fx.voice.bands`). */
 export const fxKey = (id: AudioFxId, key: string) => `fx.${id}.${key}`;
 
+/** Membership in the inspector stack is independent of whether the effect is switched on. */
+export const fxAppliedKey = (id: AudioFxId) => `fx.applied.${id}`;
+
+export function isAudioFxApplied(params: Record<string, unknown>, def: AudioFxDef): boolean {
+	return params[fxAppliedKey(def.id)] === true || params[def.param] === true || hasOwnSettings(params, def.id);
+}
+
 /**
  * Whether the clip has settings of its own for this effect (else the fixed graph of old projects). A setting set back
  * (↺) is stored as null — an update merges params, it can't take a key away — and counts as none.

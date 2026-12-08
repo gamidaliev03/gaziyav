@@ -83,6 +83,8 @@ export interface NeuralAssetInfo {
 	key: string;
 	/** "Remove Background · Transparent". */
 	label: string;
+	/** Whether this result belongs to a timeline effect or was made explicitly as a Media item. */
+	scope?: "clip" | "media";
 	params: Record<string, string | number | boolean>;
 	/** The media it was made from, and the user's own file at the start of the chain (never modified). */
 	sourceId: string;

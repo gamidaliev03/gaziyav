@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // A node's own controls, under its source switch: the words, the pick (a file, a Media item, the selected clip), or the
 // generator's settings — the SAME lists the left panel uses (pointModels for pictures and video, the voice model and
@@ -125,7 +126,7 @@ function UploadPick({ node }: { node: BoardNode }) {
 /** From Media: the items of the node's kind, newest last as Media lists them. */
 function MediaPick({ node }: { node: BoardNode }) {
 	const t = useT();
-	const assets = useEditor((e) => e.media.getAssets().filter((a) => !a.ephemeral && mediaFits(node.kind, a.type)), ["media"]);
+	const assets = useEditor((e) => e.media.getAssets().filter((a) => (isMediaPoolAsset(a) || (node.source?.from === "media" && a.id === node.source.id)) && mediaFits(node.kind, a.type)), ["media"]);
 	const value = node.source?.from === "media" ? node.source.id : "";
 	return (
 		<Select value={assets.some((a) => a.id === value) ? value : undefined} onValueChange={(id) => useNodesStore.getState().setSource(node.id, { from: "media", id })}>

@@ -1,5 +1,8 @@
 import { Command, type CommandResult } from "@/commands/base-command";
+import { DeleteElementsCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
+import { t } from "@/i18n";
+import { includeMediaDependencies, mediaDependencies, mediaIdsIn } from "@/media/references";
 import type { MediaAsset } from "@/media/types";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
 import { storageService } from "@/services/storage/service";
@@ -7,6 +10,7 @@ import { videoCache } from "@/services/video-cache/service";
 import { waveformCache } from "@/services/waveform-cache/service";
 import { hasMediaId } from "@/timeline/element-utils";
 import type { SceneTracks } from "@/timeline";
+import { toast } from "sonner";
 
 /**
  * Files removed from Media stay on disk until the project is left (flushRemovedMedia): ⌘Z restores the asset from that
@@ -60,28 +64,19 @@ export async function purgeRemovedMedia(projectId: string): Promise<void> {
 	// must not leave the timeline pointing at deleted media.
 	const result = await storageService.loadProject({ id: projectId }).catch(() => null);
 	if (!result || removedMedia.get(projectId) !== ids) return;
-	const used = mediaIdsIn(result.project.scenes);
+	const used = mediaIdsIn([result.project.scenes, result.project.boards]);
+	for (const id of used) {
+		const asset = await storageService.loadMediaMetadata({ projectId, id });
+		if (asset) for (const dependency of mediaDependencies(asset)) used.add(dependency);
+	}
+	const candidates = await Promise.all([...ids].map(async (id) => ({
+		id,
+		originalOf: (await storageService.loadMediaMetadata({ projectId, id }))?.editingOriginalOf,
+	})));
+	if (removedMedia.get(projectId) !== ids) return;
 	removedMedia.delete(projectId);
 	persistRemoved();
-	await deleteRemoved(projectId, [...ids].filter((id) => !used.has(id)));
-}
-
-/** Every media id a clip in these scenes uses. */
-function mediaIdsIn(scenes: unknown): Set<string> {
-	const used = new Set<string>();
-	const walk = (value: unknown) => {
-		if (!value || typeof value !== "object") return;
-		if (Array.isArray(value)) {
-			for (const item of value) walk(item);
-			return;
-		}
-		for (const [key, item] of Object.entries(value)) {
-			if (key === "mediaId" && typeof item === "string") used.add(item);
-			else walk(item);
-		}
-	};
-	walk(scenes);
-	return used;
+	await deleteRemoved(projectId, candidates.filter(({ id, originalOf }) => ids.has(id) && !used.has(id) && !(originalOf && used.has(originalOf))).map(({ id }) => id));
 }
 
 /** Deletes from disk what was removed from the project's Media and not brought back (called when leaving it). */
@@ -91,15 +86,24 @@ export async function flushRemovedMedia(projectId: string): Promise<void> {
 	removedMedia.delete(projectId);
 	persistRemoved();
 	const editor = EditorCore.getInstance();
-	const kept = new Set(editor.media.getAssets().map((a) => a.id));
-	for (const id of mediaIdsIn(editor.scenes.getScenes())) kept.add(id);
+	const assets = editor.media.getAssets();
+	const kept = mediaIdsIn([editor.scenes.getScenes(), editor.project.getActiveOrNull()?.boards]);
+	for (const asset of assets) kept.add(asset.id);
+	includeMediaDependencies(kept, assets);
+	for (const id of kept) {
+		const original = editor.media.getEditingOriginal(id);
+		if (original) kept.add(original.id);
+	}
 	await deleteRemoved(projectId, [...ids].filter((id) => !kept.has(id)));
 }
 
+let visibilityWrites: Promise<unknown> = Promise.resolve();
+
 export class RemoveMediaAssetCommand extends Command {
-	private savedAssets: MediaAsset[] | null = null;
 	private savedTracks: SceneTracks | null = null;
 	private removedAsset: MediaAsset | null = null;
+	private savedIndex = 0;
+	private hiddenSource = false;
 
 	constructor({
 		projectId,
@@ -120,15 +124,38 @@ export class RemoveMediaAssetCommand extends Command {
 		const editor = EditorCore.getInstance();
 		const assets = editor.media.getAssets();
 
-		this.savedAssets = [...assets];
-		this.savedTracks = editor.scenes.getActiveScene().tracks;
+		this.savedTracks = null;
+		this.removedAsset = null;
+		this.hiddenSource = false;
+		const asset = assets.find((media) => media.id === this.assetId);
+		const scene = editor.scenes.getActiveSceneOrNull();
+		if (!asset || !scene || editor.project.getActiveOrNull()?.metadata.id !== this.projectId) return;
+		const tracks = scene.tracks;
+		const elementsToRemove: Array<{ trackId: string; elementId: string }> = [];
+		const referenced = mediaIdsIn([editor.scenes.getScenes().filter((item) => item.id !== scene.id), editor.project.getActiveOrNull()?.boards]);
+		for (const track of [...tracks.overlay, tracks.main, ...tracks.audio]) {
+			for (const element of track.elements) {
+				if (hasMediaId(element) && element.mediaId === this.assetId) {
+					if (track.locked) {
+						toast.info(t("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
+						return;
+					}
+					elementsToRemove.push({ trackId: track.id, elementId: element.id });
+				} else {
+					for (const id of mediaIdsIn(element)) referenced.add(id);
+				}
+			}
+		}
 
-		this.removedAsset =
-			assets.find((media) => media.id === this.assetId) ?? null;
-
-		if (!this.removedAsset) {
-			console.error("Media asset not found:", this.assetId);
-			return;
+		this.removedAsset = asset;
+		this.savedIndex = assets.indexOf(asset);
+		this.savedTracks = tracks;
+		this.hiddenSource = includeMediaDependencies(referenced, assets).has(this.assetId);
+		const result = elementsToRemove.length ? new DeleteElementsCommand({ elements: elementsToRemove }).execute() : undefined;
+		if (this.hiddenSource) {
+			editor.media.setAssets({ assets: assets.map((item) => item === asset ? { ...item, ephemeral: true } : item) });
+			this.saveVisibility(true);
+			return result;
 		}
 
 		if (this.removedAsset.url) {
@@ -150,24 +177,6 @@ export class RemoveMediaAssetCommand extends Command {
 			assets: assets.filter((media) => media.id !== this.assetId),
 		});
 
-		const elementsToRemove: Array<{ trackId: string; elementId: string }> = [];
-
-		for (const track of [
-			...this.savedTracks.overlay,
-			this.savedTracks.main,
-			...this.savedTracks.audio,
-		]) {
-			for (const element of track.elements) {
-				if (hasMediaId(element) && element.mediaId === this.assetId) {
-					elementsToRemove.push({ trackId: track.id, elementId: element.id });
-				}
-			}
-		}
-
-		if (elementsToRemove.length > 0) {
-			editor.timeline.deleteElements({ elements: elementsToRemove });
-		}
-
 		let pending = removedMedia.get(this.projectId);
 		if (!pending) removedMedia.set(this.projectId, (pending = new Set()));
 		pending.add(this.assetId);
@@ -175,23 +184,22 @@ export class RemoveMediaAssetCommand extends Command {
 		const original = editor.media.getEditingOriginal(this.assetId);
 		if (original) pending.add(original.id);
 		persistRemoved();
+		return result;
 	}
 
 	undo(): void {
 		const editor = EditorCore.getInstance();
 
-		if (this.savedAssets && this.removedAsset) {
+		if (this.removedAsset) {
 			const restoredAsset: MediaAsset = {
 				...this.removedAsset,
-				url: URL.createObjectURL(this.removedAsset.file),
+				...(this.hiddenSource ? {} : { url: URL.createObjectURL(this.removedAsset.file) }),
 			};
+			const assets = editor.media.getAssets().filter((asset) => asset.id !== this.assetId);
+			assets.splice(this.savedIndex, 0, restoredAsset);
+			editor.media.setAssets({ assets });
 
-			editor.media.setAssets({
-				assets: this.savedAssets.map((a) =>
-					a.id === this.assetId ? restoredAsset : a,
-				),
-			});
-
+			if (this.hiddenSource) this.saveVisibility(restoredAsset.ephemeral);
 			// Its file is still on disk (deleted only when the project is left): nothing to write back.
 			removedMedia.get(this.projectId)?.delete(this.assetId);
 			const original = editor.media.getEditingOriginal(this.assetId);
@@ -202,5 +210,11 @@ export class RemoveMediaAssetCommand extends Command {
 		if (this.savedTracks) {
 			editor.timeline.updateTracks(this.savedTracks);
 		}
+	}
+
+	private saveVisibility(ephemeral?: boolean): void {
+		visibilityWrites = visibilityWrites
+			.then(() => storageService.setMediaEphemeral({ projectId: this.projectId, id: this.assetId, ephemeral }))
+			.catch(() => toast.error(t("Couldn't save the project")));
 	}
 }

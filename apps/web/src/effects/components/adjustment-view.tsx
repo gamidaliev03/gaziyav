@@ -38,6 +38,8 @@ import { ScopesButton } from "@/colour/components/scopes-button";
 import { GradingButton } from "@/colour/components/grading-button";
 import { withColorEffect } from "@/effects/effect-order";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
+import { hasColorAdjustment } from "@/effects/clip-effect-list";
+import { isAdjustmentLayer } from "@/effects/targets";
 
 export type Target =
 	| { kind: "clip"; trackId: string; element: TimelineElement; effect: Effect | null }
@@ -54,7 +56,7 @@ export function resolveTarget(): Target | null {
 	});
 	if (!first) return null;
 	const { track, element } = first;
-	if (element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE) {
+	if (isAdjustmentLayer(element)) {
 		return { kind: "layer", trackId: track.id, element: element as TimelineElement & { params: ParamValues } };
 	}
 	if (!isVisualElement(element)) return null;
@@ -69,7 +71,7 @@ export function targetParams(target: Target): ParamValues {
 }
 
 function colorParamPatch(element: TimelineElement, target: Target, params: ParamValues): Partial<TimelineElement> {
-	if (target.kind === "layer") return { params };
+	if (target.kind === "layer") return { effectType: COLOR_EFFECT_TYPE, params };
 	if (!isVisualElement(element)) return {};
 	const effects = element.effects ?? [];
 	const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
@@ -212,6 +214,14 @@ export function ColorControls({ target }: { target: Target }) {
 
 	const fileRef = useRef<HTMLInputElement>(null);
 	const look = String(params.look ?? "none");
+	const adjustmentId = target.kind === "layer"
+		? isAdjustmentLayer(target.element) && target.element.effectType ? target.element.id : undefined
+		: target.effect?.id;
+	const canRemoveAdjustment = adjustmentId && (look === "none" || hasColorAdjustment(params, adjustmentId, target.element.animations));
+	const removeColor = (scope: "filter" | "adjustment") => {
+		if (!adjustmentId) return;
+		EditorCore.getInstance().timeline.removeClipEffect({ trackId: target.trackId, elementId: target.element.id, effectId: adjustmentId, scope });
+	};
 	const presetRef = useRef<HTMLInputElement>(null);
 	const [savedLooks, setSavedLooks] = useState<StudioLook[]>(() => loadSavedLooks());
 	const onImportPreset = async (file: File) => {
@@ -357,6 +367,11 @@ export function ColorControls({ target }: { target: Target }) {
 				{/* the grading window (colour/grade) on this clip or layer */}
 				<GradingButton />
 				<span className="min-w-0 flex-1" />
+				{canRemoveAdjustment && (
+					<button type="button" data-color-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("adjustment")}>
+						{t("Remove adjustment")}
+					</button>
+				)}
 				{dirty && (
 					<button type="button" data-color-reset-all className="text-muted-foreground hover:text-foreground text-xs" onClick={() => applyParams(target, NEUTRAL())}>
 						{t("Reset all")}
@@ -371,7 +386,7 @@ export function ColorControls({ target }: { target: Target }) {
 						<span className="min-w-0 flex-1 truncate text-xs font-medium">
 							{t("Filter")} · {look === "custom" ? String(params.lutName ?? t("Imported")) : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
 						</span>
-						<button type="button" data-filter-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => edit.apply({ look: "none" })}>
+						<button type="button" data-filter-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("filter")}>
 							{t("Remove")}
 						</button>
 					</div>

@@ -1,3 +1,4 @@
+import { isMediaPoolAsset } from "@/media/visibility";
 // Gaziyav AI's eyes: what the user sees, as pictures for the model. Frames of the preview at chosen moments (the
 // playhead moves there as if the agent scrubbed, then comes back), a strip of frames over a stretch (pacing, motion,
 // cuts), the timeline as it looks, and the media pool with names and ids. Pictures come from the app window itself
@@ -190,14 +191,15 @@ export async function lookAtTimeline(): Promise<string | null> {
  * tile). `ids`: these files (one or two are drawn large); `count` / `offset`: a page of the newest (24 by default).
  */
 export async function lookAtMedia({ ids, count, offset }: { ids?: string[]; count?: number; offset?: number } = {}): Promise<{ image: string | null; count: number; shown: number; offset: number; missing: string[] }> {
-	const all = EditorCore.getInstance().media.getAssets().filter((a) => !a.motionProxy && !a.editingOriginalOf && !a.ephemeral);
+	const assets = EditorCore.getInstance().media.getAssets();
+	const all = assets.filter(isMediaPoolAsset);
 	const missing: string[] = [];
 	let pick: typeof all;
 	let from = 0;
 	if (ids?.length) {
 		pick = [];
 		for (const id of ids.map(String)) {
-			const hit = all.find((a) => a.id === id || a.id.startsWith(id));
+			const hit = all.find((a) => a.id === id || a.id.startsWith(id)) ?? assets.find((a) => a.id === id);
 			if (hit && !pick.includes(hit)) pick.push(hit);
 			else if (!hit) missing.push(id);
 		}

@@ -7,13 +7,13 @@
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
-import type { ImageElement, TimelineElement, VideoElement } from "@/timeline";
+import type { TimelineElement } from "@/timeline";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "../apply";
-import { type NeuralFamilyId, neuralEffect } from "../catalog";
+import { FAMILIES, type NeuralFamilyId, neuralEffect } from "../catalog";
 
 export function AiStepSwitch({ element, trackId, families }: { element: TimelineElement; trackId: string; families: readonly NeuralFamilyId[] }) {
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
-	if (element.type !== "video" && element.type !== "image") return null;
+	if (element.type !== "video" && element.type !== "image" && !(element.type === "audio" && element.sourceType === "upload")) return null;
 	const steps = aiStepsOf(assets, element);
 	// every step of these families (an old Enhance → Upscale chain shows both in «Picture quality»)
 	const mine = steps.flatMap((step, index) => {
@@ -30,21 +30,31 @@ export function AiStepSwitch({ element, trackId, families }: { element: Timeline
 	);
 }
 
-function StepSwitch({ element, trackId, steps, index }: { element: VideoElement | ImageElement; trackId: string; steps: ReturnType<typeof aiStepsOf>; index: number }) {
+function StepSwitch({ element, trackId, steps, index }: { element: Parameters<typeof aiStepsOf>[1]; trackId: string; steps: ReturnType<typeof aiStepsOf>; index: number }) {
 	const t = useT();
 	const step = steps[index];
 	const last = index === steps.length - 1;
 	const on = !(last && element.aiOff === step.id);
 	const later = steps.length - 1 - index;
+	const effect = step.neural && neuralEffect(step.neural.effect);
+	const onSound = effect && FAMILIES[effect.family].tool === "audio";
+	const remove = () => void removeAiStep(trackId, element.id, step.id);
 	const flip = () => {
 		if (last) toggleAiResult(trackId, element.id);
-		else void removeAiStep(trackId, element.id, step.id);
+		else remove();
 	};
 	return (
 		<div className="bg-accent/50 flex flex-col gap-1 rounded-md px-2.5 py-1.5" data-ai-step={step.neural?.effect} data-ai-step-on={on ? "on" : "off"}>
 			<div className="flex items-center justify-between gap-2">
 				<span className="min-w-0 truncate text-xs font-medium">{t(step.neural?.label ?? step.name)}</span>
-				<Switch aria-label={t("Show the result")} checked={on} onCheckedChange={flip} data-ai-step-switch="" />
+				<div className="flex shrink-0 items-center gap-2">
+					<Switch aria-label={t("Show the result")} checked={on} onCheckedChange={flip} data-ai-step-switch="" />
+					{onSound && (
+						<button type="button" className="text-muted-foreground hover:text-foreground text-[11px]" onClick={remove} data-ai-step-remove="">
+							{t("Remove")}
+						</button>
+					)}
+				</div>
 			</div>
 			<span className="text-muted-foreground text-[11px] leading-snug">
 				{later > 0

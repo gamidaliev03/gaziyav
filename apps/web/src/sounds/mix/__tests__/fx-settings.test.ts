@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AUDIO_FX, compressorCurve, eqResponse, EQ_PRESETS, ffmpegFilterFor, fxGraph, fxSettingsKey, fxSettingsOf, fxSteps, parseFxSettings, readFxChain } from "../fx";
+import { AUDIO_FX, compressorCurve, eqResponse, EQ_PRESETS, ffmpegFilterFor, fxAppliedKey, fxGraph, fxSettingsKey, fxSettingsOf, fxSteps, isAudioFxApplied, parseFxSettings, readFxChain } from "../fx";
 import { reverbIr } from "../reverb-ir";
 
 // The graphs every project made before the settings renders (a switch, nothing else): byte for byte the old ones.
@@ -30,6 +30,15 @@ describe("audio effects: old projects sound the same", () => {
 });
 
 describe("audio effects: adjustable", () => {
+	test("switching off keeps a default effect in the inspector until it is removed", () => {
+		const def = AUDIO_FX.find((effect) => effect.id === "compressor")!;
+		const params = { [def.param]: false, [fxAppliedKey(def.id)]: true };
+		expect(isAudioFxApplied(params, def)).toBe(true);
+		expect(readFxChain({ params })).toEqual([]);
+		expect(isAudioFxApplied({ ...params, [fxAppliedKey(def.id)]: null }, def)).toBe(false);
+		expect(isAudioFxApplied({ "fx.compressor": false, "fx.compressor.ratio": 4 }, def)).toBe(true);
+	});
+
 	test("the compressor's settings make its graph (dB to linear, makeup)", () => {
 		const element = { params: { "fx.compressor": true, "fx.compressor.threshold": -30, "fx.compressor.ratio": 6, "fx.compressor.makeup": 6 } };
 		const settings = fxSettingsOf(element);

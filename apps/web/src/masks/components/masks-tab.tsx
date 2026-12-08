@@ -1,6 +1,6 @@
 "use client";
 
-import type { MaskableElement } from "@/timeline";
+import { isMaskableElement, type MaskableElement } from "@/timeline";
 import type { Mask, MaskType, TextMask } from "@/masks/types";
 import type { NumberParamDefinition, SelectParamDefinition } from "@/params";
 import {
@@ -146,49 +146,28 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 		tracks,
 	]);
 
-	const commitMask = ({ maskType }: { maskType: MaskType }) => {
-		if (editor.timeline.isPreviewActive()) {
-			editor.timeline.commitPreview();
-		} else {
-			editor.timeline.updateElements({
-				updates: [
-					{
-						trackId,
-						elementId: element.id,
-						patch: {
-							masks: [
-								buildDefaultMaskInstance({
-									maskType,
-									elementSize: elementBounds
-										? {
-												width: elementBounds.width,
-												height: elementBounds.height,
-											}
-										: undefined,
-								}),
-							],
-						} as Partial<MaskableElement>,
-					},
-				],
-			});
-		}
+	const chooseShape = (type: MaskType | "none") => {
+		// A numeric field can still have a draft when the user clicks a shape.
+		if (editor.timeline.isPreviewActive()) editor.timeline.commitPreview();
+		const live = editor.timeline.getElementsWithTracks({ elements: [{ trackId, elementId: element.id }] })[0]?.element;
+		if (!live || !isMaskableElement(live)) return;
+		const existing = live.masks ?? [];
+		const remaining = existing.slice(1);
+		const first = type === "none" ? undefined : buildDefaultMaskInstance({
+			maskType: type,
+			elementSize: elementBounds ? { width: elementBounds.width, height: elementBounds.height } : undefined,
+		});
+		editor.timeline.updateElements({ updates: [{
+			trackId, elementId: element.id, patch: { masks: first ? [first, ...remaining] : remaining } as Partial<MaskableElement>,
+		}] });
 	};
 
-	const previewMaskParam =
-		({ index, key }: { index: number; key: string }) =>
-		(value: number | string | boolean) => {
-			if (!renderMasks[index]) {
-				return;
-			}
-
-			const updatedMasks = renderMasks.map((existingMask, maskIndex) =>
-				maskIndex !== index
-					? existingMask
-					: withPreviewedMaskParam({ mask: existingMask, key, value }),
-			);
-
-			previewUpdates({ masks: updatedMasks });
-		};
+	const previewMaskParam = (maskId: string, key: string) => (value: number | string | boolean) => {
+		const updatedMasks = renderMasks.map((mask) =>
+			mask.id === maskId ? withPreviewedMaskParam({ mask, key, value }) : mask,
+		);
+		previewUpdates({ masks: updatedMasks });
+	};
 
 	return (
 		<div className="flex flex-col" data-masks-tab>
@@ -206,11 +185,7 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 							data-mask-shape={definition.type}
 							onClick={() => {
 								if (active) return;
-								if (definition.type === "none") {
-									editor.timeline.updateElements({ updates: [{ trackId, elementId: element.id, patch: { masks: [] } as Partial<MaskableElement> }] });
-									return;
-								}
-								commitMask({ maskType: definition.type });
+								chooseShape(definition.type);
 							}}
 							className={cn(
 								"flex h-14 flex-col items-center justify-center gap-1 rounded-md border text-[10px] transition-colors",
@@ -223,13 +198,13 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 					);
 				})}
 			</div>
-			{masks.map((mask, index) => (
+			{renderMasks.map((mask) => (
 				<MaskItem
 					key={mask.id}
 					trackId={trackId}
 					elementId={element.id}
-					mask={renderMasks[index] ?? mask}
-					previewParam={(paramKey) => previewMaskParam({ index, key: paramKey })}
+					mask={mask}
+					previewParam={(paramKey) => previewMaskParam(mask.id, paramKey)}
 					onCommit={commit}
 				/>
 			))}

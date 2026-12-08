@@ -4,6 +4,7 @@ import { copyToDiskSoon, listDiskCopies, readDiskCopy, removeDiskCopy, writeDisk
 import { isProjectDiskCopy, isProjectSnapshot, projectEditTime, reconcileDiskProject, referencedMedia, type ProjectDiskCopy } from "./project-copy";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
 import type { MediaAsset } from "@/media/types";
+import { includeMediaDependencies } from "@/media/references";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
 import { OPFSAdapter } from "./opfs-adapter";
 import { forgetDamaged, markDamaged, storedFileDamaged } from "@/relink/damaged";
@@ -284,9 +285,10 @@ class StorageService {
 		if (!copy.media.length) return;
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId: copy.project.metadata.id });
 		const has = new Set(await mediaMetadataAdapter.list());
+		const needed = only ? includeMediaDependencies(new Set(only), copy.media) : undefined;
 		for (const media of copy.media) {
 			if (has.has(media.id)) continue;
-			if (only && !only.has(media.id) && !only.has(media.editingOriginalOf ?? "") && !only.has(media.motionProxy?.of ?? "")) continue;
+			if (needed && !needed.has(media.id) && !needed.has(media.editingOriginalOf ?? "") && !needed.has(media.motionProxy?.of ?? "")) continue;
 			await mediaMetadataAdapter.replaceIf(media.id, (current) => current === null ? media : null);
 			has.add(media.id);
 		}

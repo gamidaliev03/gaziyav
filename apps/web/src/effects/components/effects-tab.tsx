@@ -2,9 +2,7 @@
 
 // The clip's effects in the inspector's one list, Premiere's way: each effect a section of its own in the order they
 // apply — fx (off keeps it), its settings with ◆ keys, ↺ (back to its defaults), ⋯ (onto other clips, copy; ⌘V pastes
-// onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder. The clip's grading lives in Color,
-// so a colour effect without a look is not listed, and the chroma key is a tool (effects/clip-effect-list.ts). «+» and
-// «paste» sit on the list's heading (EffectsHeaderButtons). An effect layer shows the same settings under its own name.
+// onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder.
 import { Fragment, useState, useSyncExternalStore } from "react";
 import { useT } from "@/i18n";
 import { buildEffectParamPath } from "@/animation/effect-param-channel";
@@ -43,11 +41,16 @@ import {
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { ColorControls } from "./adjustment-view";
-import { clipEffectRows, effectCategory } from "../clip-effect-list";
+import { CHROMA_KEY_EFFECT_TYPE, clipEffectRows, effectCategory, isFilterParam } from "../clip-effect-list";
 import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
 import { neuralEffect } from "@/neural/catalog";
+import { removeTracker } from "@/motion/commands";
+import { REVERSE_EFFECT, STABILIZE_EFFECT } from "@/motion/stabilization";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
+import { useGrading } from "@/colour/grade/store";
+import { isAdjustmentLayer } from "@/effects/targets";
 
 /** The small icon buttons at the right of an item's name (eye, ⋯, ⧉, ×), each with its tooltip. A menu trigger's
  * props (⋯ under DropdownMenuTrigger asChild) arrive in `data` and land on the button itself. */
@@ -111,8 +114,10 @@ function EffectParams({
 
 /** An effect layer on the timeline: its settings under its name (a filter or adjustment layer: the Color section). */
 export function StandaloneEffectTab({ element, trackId }: { element: EffectElement; trackId: string }) {
+	const t = useT();
+	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
-	if (element.effectType === COLOR_EFFECT_TYPE) {
+	if (element.effectType === null || element.effectType === COLOR_EFFECT_TYPE) {
 		return (
 			<div className="pt-2" data-adjust-color data-color-layer>
 				<ColorControls key={element.id} target={{ kind: "layer", trackId, element }} />
@@ -120,14 +125,21 @@ export function StandaloneEffectTab({ element, trackId }: { element: EffectEleme
 		);
 	}
 	const effect: Effect = { id: element.id, type: element.effectType, params: element.params, enabled: true };
+	const definition = effectsRegistry.has(effect.type) ? effectsRegistry.get(effect.type) : undefined;
+	const name = definition?.name ?? effect.type;
 	const previewParam = (key: string) => (value: number | string | boolean) => {
 		previewUpdates({ params: { ...(renderElement as EffectElement).params, [key]: value } });
 	};
 	return (
-		<InspectorGroup id="effect" title={effectsRegistry.get(element.effectType).name}>
-			<div data-effect-layer={element.effectType} className="flex flex-col gap-2">
+		<InspectorGroup
+			id="effect"
+			title={t(name)}
+			sectionProps={{ "data-effect-layer": effect.type }}
+			trailing={<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: t(name) })} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: element.id })} />}
+		>
+			{definition && <div className="flex flex-col gap-2">
 				<EffectParams effect={effect} renderParams={(renderElement as EffectElement).params} previewParam={previewParam} onCommit={commit} />
-			</div>
+			</div>}
 		</InspectorGroup>
 	);
 }
@@ -198,14 +210,17 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
 
 	const effects: Effect[] = element.effects ?? [];
-	// The clip's filter / LUT is in its Color section (one home): the list holds the video effects only.
-	const rows = clipEffectRows(effects).filter((row) => row.kind !== "filter").map((row) => {
+	const rows = clipEffectRows(effects, element.animations).map((row) => {
 		const definition = effectsRegistry.has(row.effect.type) ? effectsRegistry.get(row.effect.type) : undefined;
-		return { ...row, definition, category: effectCategory(row.effect.type, definition?.category) };
+		const category = row.kind === "filter" ? "Filters" : row.kind === "adjustment" || row.effect.type === GRADE_EFFECT_TYPE ? "Color" : effectCategory(row.effect.type, definition?.category);
+		return { ...row, definition, category };
 	});
+	const primaryColorId = element.type !== "effect" ? effects.find((effect) => effect.type === COLOR_EFFECT_TYPE)?.id : undefined;
+	const primaryChromaId = element.type === "video" || element.type === "image" ? effects.find((effect) => effect.type === CHROMA_KEY_EFFECT_TYPE)?.id : undefined;
 	const dragIndex = effects.findIndex((effect) => effect.id === dragId);
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	const aiSteps = element.type === "video" || element.type === "image" ? aiStepsOf(assets, element) : [];
+	const trackers = element.type === "video" ? element.trackers ?? [] : [];
 
 	const renderParamsOf = (effectId: string): ParamValues =>
 		(renderElement as EffectTarget).effects?.find((ef) => ef.id === effectId)?.params ?? effects.find((ef) => ef.id === effectId)?.params ?? {};
@@ -216,7 +231,6 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 			),
 		});
 	};
-	const remove = (effectId: string) => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId });
 	/** ↺ of an effect: every setting back to its default and its keys gone — one ⌘Z. */
 	const resetEffect = (effect: Effect) => {
 		const definition = effectsRegistry.get(effect.type);
@@ -253,14 +267,39 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		setDropId(null);
 	};
 
-	if (rows.length === 0 && aiSteps.length === 0) return null;
+	if (rows.length === 0 && aiSteps.length === 0 && trackers.length === 0) return null;
 	return (
 		<div className="flex flex-col" data-effect-list="">
 			{(element.type === "video" || element.type === "image") && <AiEffectRows trackId={trackId} element={element} steps={aiSteps} />}
+			{trackers.length > 0 && (
+				<>
+					<EffectSectionLabel label={t("Tracking")} />
+					{trackers.map((tracker) => (
+						<InspectorGroup
+							key={tracker.id}
+							id={`tracker-step.${tracker.id}`}
+							title={tracker.name}
+							sectionProps={{ "data-tracker-effect": tracker.id }}
+							trailing={
+								<>
+									<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => revealInspectorSection("motion.tracker", { trackId, elementId: element.id })}>
+										{t("Open")}
+									</button>
+									<ItemButton icon={Cancel01Icon} label={`Remove ${tracker.name}`} title={t("Remove")} data-remove-effect="" onClick={() => removeTracker(editor, element.id, tracker.id)} />
+								</>
+							}
+						/>
+					))}
+				</>
+			)}
 			{rows.map((row, rowIndex) => {
 				const index = effects.indexOf(row.effect);
 				const { effect, category, definition } = row;
-				const name = definition?.name ?? effect.type;
+				const name = row.kind === "filter" ? t("Filter") + " · " + t(row.name) : t(definition?.name ?? effect.type);
+				const enabled = effect.enabled !== false;
+				const opensGrading = effect.type === GRADE_EFFECT_TYPE && (element.type !== "effect" || isAdjustmentLayer(element));
+				const settingsSection = effect.id === primaryColorId ? "adjust.color" : effect.id === primaryChromaId ? "cutout.chroma" : undefined;
+				const params = settingsSection || opensGrading ? [] : (definition?.params ?? []).filter((param) => row.kind === "effect" || (row.kind === "filter") === isFilterParam(param.key));
 				const isDropTarget = dropId === effect.id && dragIndex >= 0 && dragIndex !== index;
 				const applyToTrack = () => {
 					const changed = applyEffect(editor, { trackId, elementId: element.id, effectId: effect.id }, "track");
@@ -271,15 +310,17 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 					}
 				};
 				return (
-					<Fragment key={effect.id}>
+					<Fragment key={`${effect.id}:${row.kind}`}>
 						{category !== rows[rowIndex - 1]?.category && <EffectSectionLabel label={t(category)} />}
 						<InspectorGroup
-							id={`effect.${effect.id}`}
-							title={t(name)}
-							muted={!effect.enabled}
-							leading={<FxSwitch on={effect.enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id })} />}
+							id={row.kind === "effect" ? `effect.${effect.id}` : `effect.${effect.id}.${row.kind}`}
+							title={name}
+							muted={!enabled}
+							leading={row.kind === "effect" ? <FxSwitch on={enabled} name={name} onToggle={() => editor.timeline.toggleClipEffect({ trackId, elementId: element.id, effectId: effect.id })} /> : undefined}
 							sectionProps={{
 								"data-clip-effect": effect.type,
+								"data-clip-effect-id": effect.id,
+								"data-clip-effect-kind": row.kind,
 								"data-effect-category": category,
 								onDragOver: (event: React.DragEvent) => {
 									if (dragIndex < 0) return;
@@ -311,10 +352,20 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 							}}
 							trailing={
 								<>
-									{definition && !isDefaultEffect(effect) && (
+									{row.kind === "effect" && !settingsSection && !opensGrading && definition && !isDefaultEffect(effect) && (
 										<ItemButton icon={ArrowTurnBackwardIcon} label={`Reset ${name}`} title="Reset" data-reset-effect="" onClick={() => resetEffect(effect)} />
 									)}
-									<DropdownMenu>
+									{(settingsSection || opensGrading) && (
+										<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {
+											if (settingsSection) revealInspectorSection(settingsSection, { trackId, elementId: element.id });
+											else {
+												const grading = useGrading.getState();
+												grading.setRow(effect.id);
+												grading.setOpen(true);
+											}
+										}}>{t("Open")}</button>
+									)}
+									{row.kind === "effect" && <DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<ItemButton icon={MoreHorizontalIcon} label={`Apply ${name} to other clips`} title="More" data-effect-apply-menu="" />
 										</DropdownMenuTrigger>
@@ -331,13 +382,13 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 												{t("Copy effect")}
 											</DropdownMenuItem>
 										</DropdownMenuContent>
-									</DropdownMenu>
-									<ItemButton icon={Cancel01Icon} label={`Remove ${name}`} title="Remove" data-remove-effect="" onClick={() => remove(effect.id)} />
+									</DropdownMenu>}
+									<ItemButton icon={Cancel01Icon} label={t("Remove {effect}", { effect: name })} title={t("Remove")} data-remove-effect="" onClick={() => editor.timeline.removeClipEffect({ trackId, elementId: element.id, effectId: effect.id, scope: row.kind })} />
 								</>
 							}
 						>
-							{definition && <div className={cn("flex flex-col gap-2", !effect.enabled && "opacity-50")}>
-								{definition.params.map((param) => (
+							{params.length > 0 && <div className={cn("flex flex-col gap-2", !enabled && "opacity-50")}>
+								{params.map((param) => (
 									<EffectParamRow
 										key={param.key}
 										element={element}
@@ -457,7 +508,6 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 	const t = useT();
 	const [updating, setUpdating] = useState(false);
 	if (steps.length === 0) return null;
-	const off = element.aiOff !== undefined;
 	const remove = async (stepId: string) => {
 		setUpdating(true);
 		try { await removeAiStep(trackId, element.id, stepId); }
@@ -468,9 +518,12 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 			<EffectSectionLabel label={t("AI effects") + " · " + t("On this Mac")} />
 			{steps.map((step, index) => {
 				const last = index === steps.length - 1;
+				const off = element.aiOff === step.id;
 				const name = step.neural?.label ?? step.name;
 				const family = step.neural ? neuralEffect(step.neural.effect)?.family : undefined;
-				const home = family ? AI_STEP_HOME[family] : undefined;
+				const stabilization = step.neural?.effect === STABILIZE_EFFECT;
+				const reverse = step.neural?.effect === REVERSE_EFFECT;
+				const home = stabilization ? "stabilize" : step.neural?.effect === "ai.cleanup" ? "cleanup" : family ? AI_STEP_HOME[family] : undefined;
 				return (
 					<InspectorGroup
 						key={step.id}
@@ -478,7 +531,7 @@ function AiEffectRows({ trackId, element, steps }: { trackId: string; element: E
 						title={
 							<span className="flex min-w-0 items-center gap-1.5">
 								<span className="truncate">{name}</span>
-								<span className="bg-primary/15 text-primary shrink-0 rounded px-1 text-[10px] font-semibold">AI</span>
+								{!stabilization && !reverse && <span className="bg-primary/15 text-primary shrink-0 rounded px-1 text-[10px] font-semibold">AI</span>}
 							</span>
 						}
 						muted={last && off}

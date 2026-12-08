@@ -41,6 +41,9 @@ def test_the_benchmark_scripts_write_the_revision_the_catalogue_expects():
     from scripts import gpu_benchmark, image_benchmark, lipsync_benchmark, reference_benchmark, video_benchmark
     from studio import tts_engine
 
+    assert image_benchmark.REFERENCE_PHOTO.is_file()
+    assert lipsync_benchmark.face_photo.is_file()
+
     for model_id, spec in image_benchmark.IMAGE_MODELS.items():
         assert registry.get_model(model_id)["benchmark_revision"] == spec["revision"]
     for model_id, spec in video_benchmark.VIDEO_MODELS.items():

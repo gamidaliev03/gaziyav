@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // The AI tools in CapCut's places of the inspector: Video → Retouch → Face (GFPGAN), and in Audio (an audio clip's own
 // tab, a video's Audio tab) Enhance voice (DeepFilterNet 3), Separate voice and music (Demucs v4, or Apple's built-in
@@ -38,10 +39,10 @@ function run(trackId: string, element: TimelineElement, family: NeuralFamilyId, 
  *  whose steps get a switch here (Picture quality also shows the old Enhance / Denoise / Upscale steps). */
 export function ToolStatus({ element, trackId, tools, steps = tools }: { element: TimelineElement; trackId: string; tools: ToolId[]; steps?: readonly NeuralFamilyId[] }) {
 	const t = useT();
-	const mediaId = "mediaId" in element ? element.mediaId : null;
+	const mediaId = "mediaId" in element ? ("aiOff" in element ? element.aiOff : undefined) ?? element.mediaId : null;
 	const asset = useEditor((e) => (mediaId ? e.media.getAssets().find((a) => a.id === mediaId) : undefined), ["media"]);
 	const family = asset?.neural ? neuralEffect(asset.neural.effect)?.family : undefined;
-	const shown = family && (steps as readonly string[]).includes(family) ? asset?.neural : undefined;
+	const shown = family && asset?.neural?.label !== "Music" && (steps as readonly string[]).includes(family) ? asset?.neural : undefined;
 	const jobIds = jobIdsOfClip(element.id);
 	const jobs = useJobsStore((s) => s.jobs);
 	const running = jobs.filter((j) => j.status === "running" && jobIds.includes(j.id) && tools.some((id) => j.title.startsWith(TOOL_FAMILIES[id].name)));
@@ -298,10 +299,10 @@ export function ColorMatch({ element, trackId }: { element: TimelineElement; tra
 						</SelectTrigger>
 						<SelectContent>
 							<SelectItem value="none" className="text-xs">
-								{assets.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && !a.ephemeral).length ? t("Pick a reference") : t("Add a picture or clip to Media first")}
+								{assets.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && isMediaPoolAsset(a)).length ? t("Pick a reference") : t("Add a picture or clip to Media first")}
 							</SelectItem>
 							{assets
-								.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && !a.ephemeral)
+								.filter((a) => (a.type === "image" || a.type === "video") && a.id !== own && isMediaPoolAsset(a))
 								.map((a) => (
 									<SelectItem key={a.id} value={a.id} className="text-xs">
 										{a.name}

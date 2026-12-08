@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 
 // The face of «Assemble» (docs/design/for-assemble.md): the header button that never changes width, the one-screen
 // sheet, and one card over the inspector that shows the same StepList as the sheet — what will happen (plan), what is
@@ -39,18 +40,18 @@ import { askSheetOnOpen, takeSheetOnOpen, useAssembleStore } from "../store";
 
 const ICONS: Record<KindId, IconSvgElement> = { talking: Mic01Icon, interview: BubbleChatIcon, reel: SmartPhone01Icon, clip: ScissorIcon, tutorial: ComputerVideoIcon, story: Image02Icon, documentary: Film01Icon };
 
-const usable = (a: { ephemeral?: boolean; motionProxy?: unknown; editingOriginalOf?: unknown }) => !a.ephemeral && !a.motionProxy && !a.editingOriginalOf;
-const useHasMedia = () => useEditor((e) => e.media.getAssets().some(usable), ["media"]);
+
+const useHasMedia = () => useEditor((e) => e.media.getAssets().some(isMediaPoolAsset), ["media"]);
 const useMaterial = () =>
 	useEditor(
 		(e) => {
-			const list = e.media.getAssets().filter(usable);
+			const list = e.media.getAssets().filter(isMediaPoolAsset);
 			return `${list.length}|${list.reduce((s, a) => s + (a.duration ?? 0), 0)}`;
 		},
 		["media"],
 	);
 /** Some media that can carry speech (a video or a sound): a talking kind needs one. */
-const useHasSound = () => useEditor((e) => e.media.getAssets().some((a) => usable(a) && a.type !== "image"), ["media"]);
+const useHasSound = () => useEditor((e) => e.media.getAssets().some((a) => isMediaPoolAsset(a) && a.type !== "image"), ["media"]);
 /** A check's or a mood's name in the interface language. */
 const useName = () => {
 	const ru = useLang((s) => s.lang) === "ru";

@@ -4,6 +4,7 @@
 // scrolls to it.
 import { COLOR_EFFECT_TYPE, COLOR_GROUP_KEYS, type ColorGroup, isColorGroupNeutral } from "@/effects/definitions/studio/color";
 import { EditorCore } from "@/core";
+import { isAdjustmentLayer } from "@/effects/targets";
 import { isVisualElement } from "@/timeline/element-utils";
 import { openInspectorGroups } from "./components/inspector-ui";
 import { openInspectorTab } from "./inspector-tab";
@@ -21,7 +22,7 @@ export function revealClipColor({ trackId, elementId }: { trackId: string; eleme
 	const [found] = editor.timeline.getElementsWithTracks({ elements: [{ trackId, elementId }] });
 	if (!found) return;
 	const element = found.element as TimelineElement;
-	const layer = element.type === "effect" && element.effectType === COLOR_EFFECT_TYPE;
+	const layer = isAdjustmentLayer(element);
 	if (!layer && !isVisualElement(element)) return;
 	const selected = editor.selection.getSelectedElements();
 	if (!(selected.length === 1 && selected[0].elementId === elementId)) editor.selection.setSelectedElements({ elements: [{ trackId, elementId }] });

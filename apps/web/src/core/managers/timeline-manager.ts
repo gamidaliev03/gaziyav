@@ -62,6 +62,7 @@ import {
 	ToggleSourceAudioSeparationCommand,
 } from "@/commands/timeline";
 import type { InsertElementParams } from "@/commands/timeline/element/insert-element";
+import type { EffectRemovalScope } from "@/commands/timeline/element/effects/remove-effect";
 import type {
 	PlannedElementMove,
 	PlannedTrackCreation,
@@ -341,15 +342,18 @@ export class TimelineManager {
 		trackId,
 		elementId,
 		effectId,
+		scope,
 	}: {
 		trackId: string;
 		elementId: string;
 		effectId: string;
+		scope?: EffectRemovalScope;
 	}): void {
 		const command = new RemoveClipEffectCommand({
 			trackId,
 			elementId,
 			effectId,
+			scope,
 		});
 		this.editor.command.execute({ command });
 	}

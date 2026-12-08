@@ -1,4 +1,5 @@
 "use client";
+import { isMediaPoolAsset } from "@/media/visibility";
 // Properties of a Gaziyav AI layer with its own code: the fields its component declared (texts, colours, sizes,
 // key timings, pictures) plus every text inside its lists. Edits are instant (no new AI call), one ⌘Z each, and
 // stay when Gaziyav AI is asked for a follow-up (it gets the edited values). Pictures show their credit and can
@@ -222,7 +223,7 @@ function NumberField({ value, field, onSet }: { value: number; field: AiField; o
 export function ImageField({ element, assetKey, onDone }: { element: GraphicElement; assetKey: string; onDone?: () => void }) {
 	const assets = parse<Record<string, AssetEntry>>(element.params.assets, {});
 	const current = assets[assetKey];
-	const images = useEditor((e) => e.media.getAssets().filter((a) => a.type === "image" && !a.ephemeral), ["media"]);
+	const images = useEditor((e) => e.media.getAssets().filter((a) => a.type === "image" && isMediaPoolAsset(a)), ["media"]);
 	const [busy, setBusy] = useState("");
 	const replace = async (mediaId: string) => {
 		const editor = EditorCore.getInstance();

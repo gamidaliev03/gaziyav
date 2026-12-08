@@ -6,9 +6,12 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 import modal
-import numpy as np
 
 from studio import config, registry, tbdub_engine
 from studio.modal_app import TBDUB_IMAGE
@@ -16,17 +19,21 @@ from studio.modal_app import TBDUB_IMAGE
 app = modal.App("gaziyav-lipsync-benchmarks")
 volume = modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True)
 secret = modal.Secret.from_name("studio-secrets")
-face_photo = Path("/root/benchmark-face.jpg") if Path(__file__).resolve() == Path("/root/lipsync_benchmark.py") else Path(__file__).resolve().parents[2] / "gaziyav-modal" / "apps" / "web" / "public" / "faces" / "hero.jpg"
+face_photo = Path("/root/benchmark-face.jpg") if Path(__file__).resolve() == Path("/root/lipsync_benchmark.py") else Path(__file__).resolve().parents[2] / "apps" / "web" / "public" / "model-checks" / "retouch.jpg"
 image = TBDUB_IMAGE.add_local_file(str(face_photo), "/root/benchmark-face.jpg").add_local_file(str(Path(__file__).resolve()), "/root/lipsync_benchmark.py")
 INPUT_DIR = config.DATA_DIR / "benchmarks" / "tbdub-input"
 
 
 def pcm(path: Path) -> np.ndarray:
+    import numpy as np
+
     data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
     return np.frombuffer(data, dtype=np.float32)
 
 
 def validate(output: Path, driving: Path) -> dict:
+    import numpy as np
+
     probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(output)], text=True))
     streams = probe.get("streams") or []
     if not any(item.get("codec_type") == "video" for item in streams) or not any(item.get("codec_type") == "audio" for item in streams):

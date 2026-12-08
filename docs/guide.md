@@ -10,6 +10,12 @@ Choose a project format such as 9:16 for vertical video. Import with ⌘I or dro
 
 Most imported media stay linked to their original files. Before moving those files, choose **Collect files into the project** in the project menu. If the files have already moved, use **Relink…** on the missing media and point Gaziyav to their new folder.
 
+## Remove one effect from a stack
+
+Select the clip and open **Inspector → Effects**. Click **×** on the row you want to remove. Two instances of the same effect have separate rows and keyframes. You can also remove the main effect on an adjustment layer while keeping the effects attached to it. Use **⌘Z** to restore the edit.
+
+On Mac, Stabilize and Remove objects need processed frames. Gaziyav keeps these working files inside the project. Removing an earlier processing step can take a moment while later steps are recalculated. A CleanUp result created before 1.0.107 can remain a separate media item because those versions did not save the marked object or its source link.
+
 ## Move an edit between Mac and browser
 
 In Gaziyav 1.0.102 or later, choose **File → Save project file…** to keep an editable `.gaziyav` file with the project's media. On Mac, choose a destination folder. On the other editor, use **File → Open project file…**. Gaziyav creates a separate project in that editor's library. Keep the `.gaziyav` file for another copy or use **Export** to render a video for sharing.

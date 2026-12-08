@@ -35,7 +35,8 @@ export function isElementMuted({
 }: {
 	element: AudioCapableElement;
 }): boolean {
-	return element.params.muted === true;
+	return element.params.muted === true ||
+		(element.type === "audio" && element.sourceType === "upload" && element.separatedMusic?.bypassed === true);
 }
 
 export function hasAnimatedVolume({
