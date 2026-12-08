@@ -1,7 +1,9 @@
 import {
+	disposeExportCompositor,
 	getCompositorCanvas,
 	getLastFrameProfile,
 	initCompositor,
+	prepareExportCompositor,
 	releaseAlphaFrameBuffer,
 	releaseTexture,
 	renderAlphaFrame,
@@ -49,10 +51,23 @@ class WasmCompositor {
 	private initializedSize: { width: number; height: number } | null = null;
 	private cache = new Map<string, RenderedCacheEntry | ExternalCacheEntry>();
 
+	constructor(private readonly background = false) {}
+
+	prepareForExport() {
+		return prepareExportCompositor();
+	}
+
+	disposeExport() {
+		disposeExportCompositor();
+		this.cache.clear();
+		this.canvas = null;
+		this.initializedSize = null;
+	}
+
 	ensureInitialized({ width, height }: { width: number; height: number }) {
 		if (!this.canvas) {
-			initCompositor(width, height);
-			this.canvas = getCompositorCanvas();
+			initCompositor(width, height, this.background);
+			this.canvas = getCompositorCanvas(this.background);
 			this.initializedSize = { width, height };
 			return;
 		}
@@ -62,7 +77,7 @@ class WasmCompositor {
 			this.initializedSize.width !== width ||
 			this.initializedSize.height !== height
 		) {
-			resizeCompositor(width, height);
+			resizeCompositor(width, height, this.background);
 			this.initializedSize = { width, height };
 		}
 	}
@@ -78,7 +93,7 @@ class WasmCompositor {
 		const nextIds = new Set(textures.map((texture) => texture.id));
 		for (const previousId of this.cache.keys()) {
 			if (!nextIds.has(previousId)) {
-				releaseTexture(previousId);
+				releaseTexture(previousId, this.background);
 				this.cache.delete(previousId);
 			}
 		}
@@ -101,7 +116,7 @@ class WasmCompositor {
 		this.lastFrameIncomplete = gated.incomplete;
 		const frame = gated.frame;
 		registerItemShaders(frame.items);
-		renderFrame(frame);
+		renderFrame(frame, this.background);
 		renderStats.frames += 1;
 		if (isRenderPerfEnabled()) {
 			recordWasmFrameProfile(
@@ -112,11 +127,11 @@ class WasmCompositor {
 
 	renderWithAlpha(frame: FrameDescriptor, width: number, height: number) {
 		registerItemShaders(frame.items);
-		return renderAlphaFrame(frame, width, height);
+		return renderAlphaFrame(frame, width, height, this.background);
 	}
 
 	releaseAlphaFrames() {
-		releaseAlphaFrameBuffer();
+		releaseAlphaFrameBuffer(this.background);
 	}
 
 	private syncExternalTexture(texture: ExternalTextureDescriptor) {
@@ -137,7 +152,7 @@ class WasmCompositor {
 			name: "textureUploadPixels",
 			by: texture.width * texture.height,
 		});
-		uploadExternalTexture(texture);
+		uploadExternalTexture(texture, this.background);
 		this.cache.set(texture.id, {
 			kind: "external",
 			source: texture.source,
@@ -186,7 +201,7 @@ class WasmCompositor {
 			source: canvas,
 			width: texture.width,
 			height: texture.height,
-		});
+		}, this.background);
 		this.cache.set(texture.id, {
 			kind: "rendered",
 			canvas,
@@ -213,6 +228,7 @@ function registerItemShaders(items: FrameDescriptor["items"]) {
 }
 
 export const wasmCompositor = new WasmCompositor();
+export const exportCompositor = new WasmCompositor(true);
 
 /** Frames composited so far (read by the app's self-tests to measure fps). */
 const renderStats = { frames: 0 };
@@ -227,7 +243,7 @@ if (typeof window !== "undefined") {
  */
 let directCanvasUploadUnsupported = false;
 
-function uploadExternalTexture(texture: ExternalTextureDescriptor) {
+function uploadExternalTexture(texture: ExternalTextureDescriptor, background: boolean) {
 	const isCanvas =
 		(typeof HTMLCanvasElement !== "undefined" &&
 			texture.source instanceof HTMLCanvasElement) ||
@@ -240,7 +256,7 @@ function uploadExternalTexture(texture: ExternalTextureDescriptor) {
 				source: texture.source,
 				width: texture.width,
 				height: texture.height,
-			});
+			}, background);
 			return;
 		} catch (error) {
 			if (texture.source instanceof OffscreenCanvas) throw error;
@@ -257,7 +273,7 @@ function uploadExternalTexture(texture: ExternalTextureDescriptor) {
 		}),
 		width: texture.width,
 		height: texture.height,
-	});
+	}, background);
 }
 
 function createBackingCanvas({

@@ -30,6 +30,10 @@ export function applyMaskFeather(options) {
     return takeFromExternrefTable0(ret[0]);
 }
 
+export function disposeExportCompositor() {
+    wasm.disposeExportCompositor();
+}
+
 /**
  * @param {FloorToFrameOptions} arg0
  * @returns {MediaTime | undefined}
@@ -54,10 +58,11 @@ export function formatTimecode(arg0) {
 }
 
 /**
+ * @param {boolean | null} [background]
  * @returns {HTMLCanvasElement}
  */
-export function getCompositorCanvas() {
-    const ret = wasm.getCompositorCanvas();
+export function getCompositorCanvas(background) {
+    const ret = wasm.getCompositorCanvas(isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -95,9 +100,10 @@ export function hasEffectShader(id) {
 /**
  * @param {number} width
  * @param {number} height
+ * @param {boolean | null} [background]
  */
-export function initCompositor(width, height) {
-    const ret = wasm.initCompositor(width, height);
+export function initCompositor(width, height, background) {
+    const ret = wasm.initCompositor(width, height, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -220,6 +226,15 @@ export function parseTimecode(arg0) {
 }
 
 /**
+ * WebGPU can use the same device for separate surfaces. WebGL devices are bound to their canvas.
+ * @returns {Promise<void>}
+ */
+export function prepareExportCompositor() {
+    const ret = wasm.prepareExportCompositor();
+    return ret;
+}
+
+/**
  * Registers (or replaces) a runtime effect/transition shader. `wgsl` is the
  * body implementing `fn effect(uv: vec2f) -> vec4f`; the engine prelude is
  * prepended. The source is validated with naga; errors are returned to JS.
@@ -237,17 +252,21 @@ export function registerEffectShader(id, wgsl) {
     }
 }
 
-export function releaseAlphaFrameBuffer() {
-    wasm.releaseAlphaFrameBuffer();
+/**
+ * @param {boolean | null} [background]
+ */
+export function releaseAlphaFrameBuffer(background) {
+    wasm.releaseAlphaFrameBuffer(isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
 }
 
 /**
  * @param {string} id
+ * @param {boolean | null} [background]
  */
-export function releaseTexture(id) {
+export function releaseTexture(id, background) {
     const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.releaseTexture(ptr0, len0);
+    const ret = wasm.releaseTexture(ptr0, len0, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -257,18 +276,20 @@ export function releaseTexture(id) {
  * @param {any} options
  * @param {number} width
  * @param {number} height
+ * @param {boolean | null} [background]
  * @returns {Promise<Uint8Array>}
  */
-export function renderAlphaFrame(options, width, height) {
-    const ret = wasm.renderAlphaFrame(options, width, height);
+export function renderAlphaFrame(options, width, height, background) {
+    const ret = wasm.renderAlphaFrame(options, width, height, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     return ret;
 }
 
 /**
  * @param {any} options
+ * @param {boolean | null} [background]
  */
-export function renderFrame(options) {
-    const ret = wasm.renderFrame(options);
+export function renderFrame(options, background) {
+    const ret = wasm.renderFrame(options, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -277,9 +298,10 @@ export function renderFrame(options) {
 /**
  * @param {number} width
  * @param {number} height
+ * @param {boolean | null} [background]
  */
-export function resizeCompositor(width, height) {
-    const ret = wasm.resizeCompositor(width, height);
+export function resizeCompositor(width, height, background) {
+    const ret = wasm.resizeCompositor(width, height, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -305,9 +327,10 @@ export function snappedSeekTime(arg0) {
 
 /**
  * @param {any} options
+ * @param {boolean | null} [background]
  */
-export function uploadTexture(options) {
-    const ret = wasm.uploadTexture(options);
+export function uploadTexture(options, background) {
+    const ret = wasm.uploadTexture(options, isLikeNone(background) ? 0xFFFFFF : background ? 1 : 0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -2458,17 +2481,17 @@ export function __wbg_writeTexture_d42ce6ec94b2c6ca() { return handleError(funct
     arg0.writeTexture(arg1, getArrayU8FromWasm0(arg2, arg3), arg4, arg5);
 }, arguments); }
 export function __wbindgen_cast_0000000000000001(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 2602, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 2608, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e910fd78b19bbd9e___convert__closures_____invoke___wasm_bindgen_e910fd78b19bbd9e___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_e910fd78b19bbd9e___JsError___true_);
     return ret;
 }
 export function __wbindgen_cast_0000000000000002(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 586, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 592, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e910fd78b19bbd9e___convert__closures_____invoke___wasm_bindgen_e910fd78b19bbd9e___JsValue______true_);
     return ret;
 }
 export function __wbindgen_cast_0000000000000003(arg0, arg1) {
-    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 120, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 79, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
     const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e910fd78b19bbd9e___convert__closures_____invoke_______true_);
     return ret;
 }

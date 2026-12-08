@@ -125,9 +125,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	}: {
 		rootNode: RootNode;
 	}): Promise<ArrayBuffer | { bytes: number } | null> {
-		// The compositor is a global: hold it for the whole export so the live
-		// preview can't render into it (and swap textures) between our frames.
-		await this.renderer.acquireExclusive();
+		await this.renderer.acquireExclusive({ background: true });
 		try {
 			if (this.isCancelled) return null;
 			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));

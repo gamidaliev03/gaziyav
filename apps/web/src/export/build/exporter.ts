@@ -139,8 +139,7 @@ export class BuildExporter extends EventEmitter<BuildEvents> {
 	}
 
 	async export({ rootNode }: { rootNode: RootNode }): Promise<ArrayBuffer | { bytes: number } | null> {
-		// The compositor is a global: hold it for the whole export so the live preview can't render into it.
-		await this.renderer.acquireExclusive();
+		await this.renderer.acquireExclusive({ background: true });
 		try {
 			if (this.isCancelled) return null;
 			try {

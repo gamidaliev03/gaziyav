@@ -102,11 +102,13 @@ export function applyEffectPasses(options: any): OffscreenCanvas;
 
 export function applyMaskFeather(options: any): OffscreenCanvas;
 
+export function disposeExportCompositor(): void;
+
 export function floorToFrame(arg0: FloorToFrameOptions): MediaTime | undefined;
 
 export function formatTimecode(arg0: FormatTimecodeOptions): string | undefined;
 
-export function getCompositorCanvas(): HTMLCanvasElement;
+export function getCompositorCanvas(background?: boolean | null): HTMLCanvasElement;
 
 export function getLastFrameProfile(): Array<any>;
 
@@ -114,7 +116,7 @@ export function guessTimecodeFormat(arg0: GuessTimecodeFormatOptions): TimeCodeF
 
 export function hasEffectShader(id: string): boolean;
 
-export function initCompositor(width: number, height: number): void;
+export function initCompositor(width: number, height: number, background?: boolean | null): void;
 
 export function initializeGpu(): Promise<void>;
 
@@ -143,24 +145,29 @@ export function mediaTimeToSeconds(arg0: MediaTimeToSecondsOptions): number;
 export function parseTimecode(arg0: ParseTimecodeOptions): MediaTime | undefined;
 
 /**
+ * WebGPU can use the same device for separate surfaces. WebGL devices are bound to their canvas.
+ */
+export function prepareExportCompositor(): Promise<void>;
+
+/**
  * Registers (or replaces) a runtime effect/transition shader. `wgsl` is the
  * body implementing `fn effect(uv: vec2f) -> vec4f`; the engine prelude is
  * prepended. The source is validated with naga; errors are returned to JS.
  */
 export function registerEffectShader(id: string, wgsl: string): void;
 
-export function releaseAlphaFrameBuffer(): void;
+export function releaseAlphaFrameBuffer(background?: boolean | null): void;
 
-export function releaseTexture(id: string): void;
+export function releaseTexture(id: string, background?: boolean | null): void;
 
-export function renderAlphaFrame(options: any, width: number, height: number): Promise<Uint8Array>;
+export function renderAlphaFrame(options: any, width: number, height: number, background?: boolean | null): Promise<Uint8Array>;
 
-export function renderFrame(options: any): void;
+export function renderFrame(options: any, background?: boolean | null): void;
 
-export function resizeCompositor(width: number, height: number): void;
+export function resizeCompositor(width: number, height: number, background?: boolean | null): void;
 
 export function roundToFrame(arg0: RoundToFrameOptions): MediaTime | undefined;
 
 export function snappedSeekTime(arg0: SnappedSeekTimeOptions): MediaTime | undefined;
 
-export function uploadTexture(options: any): void;
+export function uploadTexture(options: any, background?: boolean | null): void;

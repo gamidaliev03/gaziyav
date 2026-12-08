@@ -1,7 +1,7 @@
 import type { FrameRate } from "opencut-wasm";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { buildFrameDescriptor } from "./compositor/frame-descriptor";
-import { wasmCompositor } from "./compositor/wasm-compositor";
+import { exportCompositor, wasmCompositor } from "./compositor/wasm-compositor";
 import { VideoCache, videoCache as sharedVideoCache } from "@/services/video-cache/service";
 import { type FrameBudget, resolveRenderTree } from "./resolve";
 import {
@@ -20,11 +20,7 @@ export type CanvasRendererParams = {
 	capDecodeSize?: boolean;
 };
 
-/**
- * The wasm compositor (and its texture cache) is a single global. While a
- * renderer holds it exclusively (export), other renderers (the live preview)
- * skip their frames instead of overwriting textures mid-export.
- */
+/** Exclusive callers serialize. An export with its own compositor leaves the player surface free. */
 let exclusiveRenderer: CanvasRenderer | null = null;
 const exclusiveWaiters: Array<() => void> = [];
 /** The renderer whose frame the shared compositor canvas shows right now. */
@@ -89,6 +85,7 @@ export class CanvasRenderer {
 	fps: FrameRate;
 	videoCache: VideoCache;
 	private capDecodeSize: boolean;
+	private background = false;
 
 	constructor({
 		width,
@@ -125,36 +122,51 @@ export class CanvasRenderer {
 			// Never resize the compositor under a running export.
 			return wasmCompositor.getCanvas();
 		}
-		wasmCompositor.ensureInitialized({
+		const compositor = this.compositor();
+		compositor.ensureInitialized({
 			width: this.width,
 			height: this.height,
 		});
-		return wasmCompositor.getCanvas();
+		return compositor.getCanvas();
 	}
 
 	/** The seeks the last frame didn't wait for (layers shown with their last frame): it is drawn again when they end. */
 	lastFrameLate: Promise<void> | null = null;
 
 	/** Take the compositor for this renderer only (until releaseExclusive). */
-	async acquireExclusive() {
-		while (this.isBlocked()) await new Promise<void>((resolve) => exclusiveWaiters.push(resolve));
+	async acquireExclusive({ background = false }: { background?: boolean } = {}) {
+		while (exclusiveRenderer && exclusiveRenderer !== this) await new Promise<void>((resolve) => exclusiveWaiters.push(resolve));
 		exclusiveRenderer = this;
+		if (!background || this.background) return;
+		this.background = true;
+		try {
+			await exportCompositor.prepareForExport();
+		} catch (error) {
+			this.background = false;
+			console.warn("[export] could not open separate compositor", error);
+		}
 	}
 
 	tryAcquireExclusive() {
-		if (this.isBlocked()) return false;
+		if (exclusiveRenderer && exclusiveRenderer !== this) return false;
 		exclusiveRenderer = this;
 		return true;
 	}
 
 	releaseExclusive() {
 		if (exclusiveRenderer !== this) return;
+		if (this.background) exportCompositor.disposeExport();
+		this.background = false;
 		exclusiveRenderer = null;
 		for (const ready of exclusiveWaiters.splice(0)) ready();
 	}
 
 	private isBlocked() {
-		return exclusiveRenderer !== null && exclusiveRenderer !== this;
+		return exclusiveRenderer !== null && exclusiveRenderer !== this && !exclusiveRenderer.background;
+	}
+
+	private compositor() {
+		return this.background ? exportCompositor : wasmCompositor;
 	}
 
 	/**
@@ -185,27 +197,29 @@ export class CanvasRenderer {
 		const { frame, textures } = await this.prepareFrame(node, time, budget);
 		// An export may have started while this frame was being resolved.
 		if (this.isBlocked()) return false;
-		wasmCompositor.ensureInitialized({
+		const compositor = this.compositor();
+		compositor.ensureInitialized({
 			width: this.width,
 			height: this.height,
 		});
 		measureSpanSync({
 			name: "syncTextures",
-			fn: () => wasmCompositor.syncTextures(textures),
+			fn: () => compositor.syncTextures(textures),
 		});
 		measureSpanSync({
 			name: "renderFrame",
-			// The export holds the compositor alone and never leaves a pass out; the player's frames don't wait for a compile.
-			fn: () => wasmCompositor.render(frame, { complete: complete || exclusiveRenderer === this }),
+			// The export draws every pass; the player's frames don't wait for a compile.
+			fn: () => compositor.render(frame, { complete: complete || exclusiveRenderer === this }),
 		});
 		if (frameTaps.size > 0) {
-			const drawn: CompositorFrame = { canvas: wasmCompositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
+			const drawn: CompositorFrame = { canvas: compositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
 			for (const tap of frameTaps) {
 				try {
 					tap(drawn);
 				} catch {}
 			}
 		}
+		if (this.background) return true;
 		const previousRenderer = lastRenderer;
 		lastRenderer = this;
 		if (previousRenderer !== this) {
@@ -218,13 +232,14 @@ export class CanvasRenderer {
 	async renderWithAlpha(node: AnyBaseNode, time: number, width: number, height: number) {
 		if (exclusiveRenderer !== this) throw new Error("Transparent export needs the compositor.");
 		const { frame, textures } = await this.prepareFrame(node, time);
-		wasmCompositor.ensureInitialized({ width: this.width, height: this.height });
-		wasmCompositor.syncTextures(textures);
-		return wasmCompositor.renderWithAlpha(frame, width, height);
+		const compositor = this.compositor();
+		compositor.ensureInitialized({ width: this.width, height: this.height });
+		compositor.syncTextures(textures);
+		return compositor.renderWithAlpha(frame, width, height);
 	}
 
 	releaseAlphaFrames() {
-		wasmCompositor.releaseAlphaFrames();
+		this.compositor().releaseAlphaFrames();
 	}
 
 	private async prepareFrame(node: AnyBaseNode, time: number, budget?: FrameBudget) {
@@ -249,7 +264,7 @@ export class CanvasRenderer {
 		time: number;
 		targetCanvas: HTMLCanvasElement;
 	}) {
-		// Skipped while an export holds the compositor (its canvas has export frames).
+		// Skipped if the foreground surface is busy.
 		if (!(await this.render({ node, time, complete: true }))) return;
 
 		const ctx = targetCanvas.getContext("2d");
@@ -261,7 +276,7 @@ export class CanvasRenderer {
 			name: "drawImage",
 			fn: () =>
 				ctx.drawImage(
-					wasmCompositor.getCanvas(),
+					this.compositor().getCanvas(),
 					0,
 					0,
 					targetCanvas.width,

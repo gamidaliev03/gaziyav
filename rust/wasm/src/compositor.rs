@@ -1,9 +1,9 @@
 #![cfg(target_arch = "wasm32")]
 
-use std::cell::RefCell;
+use std::{cell::RefCell, thread::LocalKey};
 
 use compositor::{Compositor, FrameDescriptor, RenderFrameOptions};
-use gpu::wgpu;
+use gpu::{GpuContext, wgpu};
 use js_sys::{Object, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 
@@ -24,16 +24,54 @@ struct CompositorRuntime {
 
 thread_local! {
     static COMPOSITOR_RUNTIME: RefCell<Option<CompositorRuntime>> = const { RefCell::new(None) };
+    static EXPORT_RUNTIME: RefCell<Option<CompositorRuntime>> = const { RefCell::new(None) };
+    static EXPORT_GL_CONTEXT: RefCell<Option<GpuContext>> = const { RefCell::new(None) };
+}
+
+fn slot(background: Option<bool>) -> &'static LocalKey<RefCell<Option<CompositorRuntime>>> {
+    if background == Some(true) { &EXPORT_RUNTIME } else { &COMPOSITOR_RUNTIME }
+}
+
+fn with_context<T>(background: Option<bool>, action: impl FnOnce(&GpuContext) -> Result<T, JsValue>) -> Result<T, JsValue> {
+    if background == Some(true) && EXPORT_GL_CONTEXT.with(|context| context.borrow().is_some()) {
+        return EXPORT_GL_CONTEXT.with(|context| {
+            let context = context.borrow();
+            action(context.as_ref().expect("checked above"))
+        });
+    }
+    with_gpu_runtime(|runtime| {
+        if background == Some(true) && !runtime.context.supports_surface_rendering() {
+            return Err(JsValue::from_str("The export graphics context was not prepared."));
+        }
+        action(&runtime.context)
+    })
+}
+
+/// WebGPU can use the same device for separate surfaces. WebGL devices are bound to their canvas.
+#[wasm_bindgen(js_name = prepareExportCompositor)]
+pub async fn prepare_export_compositor() -> Result<(), JsValue> {
+    let needs_context = with_gpu_runtime(|runtime| Ok(!runtime.context.supports_surface_rendering()))?;
+    if needs_context && !EXPORT_GL_CONTEXT.with(|context| context.borrow().is_some()) {
+        let context = GpuContext::new().await.map_err(|error| JsValue::from_str(&error.to_string()))?;
+        EXPORT_GL_CONTEXT.with(|export| export.replace(Some(context)));
+    }
+    Ok(())
+}
+
+#[wasm_bindgen(js_name = disposeExportCompositor)]
+pub fn dispose_export_compositor() {
+    EXPORT_RUNTIME.with(|runtime| runtime.replace(None));
+    EXPORT_GL_CONTEXT.with(|context| context.replace(None));
 }
 
 #[wasm_bindgen(js_name = initCompositor)]
-pub fn init_compositor(width: u32, height: u32) -> Result<(), JsValue> {
-    with_gpu_runtime(|gpu_runtime| {
+pub fn init_compositor(width: u32, height: u32, background: Option<bool>) -> Result<(), JsValue> {
+    with_context(background, |context| {
         // On WebGL, wgpu is bound to a specific canvas; reuse it so the UI
         // can mount the output directly instead of copying pixels through
         // an intermediate 2D canvas every frame. On WebGPU, surface rendering
         // works against any canvas so we create a fresh one.
-        let canvas = if let Some(gl_canvas) = gpu_runtime.context.gl_canvas() {
+        let canvas = if let Some(gl_canvas) = context.gl_canvas() {
             gl_canvas.clone()
         } else {
             let document = web_sys::window()
@@ -47,18 +85,16 @@ pub fn init_compositor(width: u32, height: u32) -> Result<(), JsValue> {
         canvas.set_width(width);
         canvas.set_height(height);
 
-        let compositor = Compositor::new(&gpu_runtime.context);
-        let surface = gpu_runtime
-            .context
+        let compositor = Compositor::new(context);
+        let surface = context
             .instance()
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        gpu_runtime
-            .context
+        context
             .configure_surface(&surface, width, height)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
-        COMPOSITOR_RUNTIME.with(|runtime| {
+        slot(background).with(|runtime| {
             runtime.replace(Some(CompositorRuntime {
                 canvas,
                 compositor,
@@ -73,9 +109,9 @@ pub fn init_compositor(width: u32, height: u32) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen(js_name = resizeCompositor)]
-pub fn resize_compositor(width: u32, height: u32) -> Result<(), JsValue> {
-    with_gpu_runtime(|gpu_runtime| {
-        COMPOSITOR_RUNTIME.with(|runtime| {
+pub fn resize_compositor(width: u32, height: u32, background: Option<bool>) -> Result<(), JsValue> {
+    with_context(background, |context| {
+        slot(background).with(|runtime| {
             let mut borrow = runtime.borrow_mut();
             let Some(runtime) = borrow.as_mut() else {
                 return Err(JsValue::from_str(
@@ -85,8 +121,7 @@ pub fn resize_compositor(width: u32, height: u32) -> Result<(), JsValue> {
             runtime.canvas.set_width(width);
             runtime.canvas.set_height(height);
             if runtime.surface_size != (width, height) {
-                gpu_runtime
-                    .context
+                context
                     .configure_surface(&runtime.surface, width, height)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 runtime.surface_size = (width, height);
@@ -97,8 +132,8 @@ pub fn resize_compositor(width: u32, height: u32) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen(js_name = getCompositorCanvas)]
-pub fn get_compositor_canvas() -> Result<web_sys::HtmlCanvasElement, JsValue> {
-    COMPOSITOR_RUNTIME.with(|runtime| {
+pub fn get_compositor_canvas(background: Option<bool>) -> Result<web_sys::HtmlCanvasElement, JsValue> {
+    slot(background).with(|runtime| {
         let borrow = runtime.borrow();
         let Some(runtime) = borrow.as_ref() else {
             return Err(JsValue::from_str(
@@ -110,7 +145,7 @@ pub fn get_compositor_canvas() -> Result<web_sys::HtmlCanvasElement, JsValue> {
 }
 
 #[wasm_bindgen(js_name = uploadTexture)]
-pub fn upload_texture(options: JsValue) -> Result<(), JsValue> {
+pub fn upload_texture(options: JsValue, background: Option<bool>) -> Result<(), JsValue> {
     let UploadTextureOptions {
         id,
         source,
@@ -118,8 +153,8 @@ pub fn upload_texture(options: JsValue) -> Result<(), JsValue> {
         height,
     } = parse_upload_texture_options(options)?;
 
-    with_gpu_runtime(|gpu_runtime| {
-        COMPOSITOR_RUNTIME.with(|runtime| {
+    with_context(background, |context| {
+        slot(background).with(|runtime| {
             let mut borrow = runtime.borrow_mut();
             let Some(runtime) = borrow.as_mut() else {
                 return Err(JsValue::from_str(
@@ -127,7 +162,6 @@ pub fn upload_texture(options: JsValue) -> Result<(), JsValue> {
                 ));
             };
 
-            let context = &gpu_runtime.context;
             if context.supports_surface_rendering() {
                 // WebGPU: copy straight from the source and reuse the texture when the
                 // size is unchanged (was: a new GPU texture for every video frame).
@@ -165,8 +199,8 @@ pub fn upload_texture(options: JsValue) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen(js_name = releaseTexture)]
-pub fn release_texture(id: String) -> Result<(), JsValue> {
-    COMPOSITOR_RUNTIME.with(|runtime| {
+pub fn release_texture(id: String, background: Option<bool>) -> Result<(), JsValue> {
+    slot(background).with(|runtime| {
         let mut borrow = runtime.borrow_mut();
         let Some(runtime) = borrow.as_mut() else {
             return Err(JsValue::from_str(
@@ -179,7 +213,7 @@ pub fn release_texture(id: String) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen(js_name = renderFrame)]
-pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
+pub fn render_frame(options: JsValue, background: Option<bool>) -> Result<(), JsValue> {
     perf::reset();
 
     let t_deserialize = perf::now_ms();
@@ -187,8 +221,8 @@ pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
         .map_err(|error| JsValue::from_str(&format!("Invalid frame descriptor: {error}")))?;
     perf::record("wasm.deserialize", perf::now_ms() - t_deserialize);
 
-    with_gpu_runtime(|gpu_runtime| {
-        COMPOSITOR_RUNTIME.with(|runtime| {
+    with_context(background, |context| {
+        slot(background).with(|runtime| {
             let mut borrow = runtime.borrow_mut();
             let Some(runtime) = borrow.as_mut() else {
                 return Err(JsValue::from_str(
@@ -200,20 +234,19 @@ pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
                 runtime.canvas.set_width(frame.width);
                 runtime.canvas.set_height(frame.height);
                 let t_surface = perf::now_ms();
-                gpu_runtime
-                    .context
+                context
                     .configure_surface(&runtime.surface, frame.width, frame.height)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 perf::record("wasm.surfaceConfigure", perf::now_ms() - t_surface);
                 runtime.surface_size = (frame.width, frame.height);
             }
 
-            if gpu_runtime.context.supports_surface_rendering() {
+            if context.supports_surface_rendering() {
                 let t_render = perf::now_ms();
                 let result = runtime
                     .compositor
                     .render_frame(
-                        &gpu_runtime.context,
+                        context,
                         RenderFrameOptions {
                             frame: &frame,
                             surface: &runtime.surface,
@@ -228,13 +261,12 @@ pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
                 let t_composite = perf::now_ms();
                 let texture = runtime
                     .compositor
-                    .render_frame_to_texture(&gpu_runtime.context, &frame)
+                    .render_frame_to_texture(context, &frame)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 perf::record("wasm.compositeToTexture", perf::now_ms() - t_composite);
 
                 let t_present = perf::now_ms();
-                gpu_runtime
-                    .context
+                context
                     .present_texture_to_surface(&texture, &runtime.surface)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 perf::record("wasm.presentToSurface", perf::now_ms() - t_present);
@@ -246,16 +278,15 @@ pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen(js_name = renderAlphaFrame)]
-pub async fn render_alpha_frame(options: JsValue, width: u32, height: u32) -> Result<Uint8Array, JsValue> {
+pub async fn render_alpha_frame(options: JsValue, width: u32, height: u32, background: Option<bool>) -> Result<Uint8Array, JsValue> {
     let mut frame: FrameDescriptor = serde_wasm_bindgen::from_value(options)
         .map_err(|error| JsValue::from_str(&format!("Invalid frame descriptor: {error}")))?;
     frame.clear.color = [0.0; 4];
 
-    let pending = with_gpu_runtime(|gpu_runtime| {
-        COMPOSITOR_RUNTIME.with(|runtime| {
+    let pending = with_context(background, |context| {
+        slot(background).with(|runtime| {
             let mut runtime = runtime.borrow_mut();
             let runtime = runtime.as_mut().ok_or_else(|| JsValue::from_str("Compositor is not initialized."))?;
-            let context = &gpu_runtime.context;
             if !matches!(&runtime.alpha_readback, Some(readback) if readback.size == (width, height)) {
                 runtime.alpha_readback = Some(AlphaReadback::new(context, width, height)?);
             }
@@ -268,8 +299,8 @@ pub async fn render_alpha_frame(options: JsValue, width: u32, height: u32) -> Re
 }
 
 #[wasm_bindgen(js_name = releaseAlphaFrameBuffer)]
-pub fn release_alpha_frame_buffer() {
-    COMPOSITOR_RUNTIME.with(|runtime| {
+pub fn release_alpha_frame_buffer(background: Option<bool>) {
+    slot(background).with(|runtime| {
         if let Some(runtime) = runtime.borrow_mut().as_mut() {
             runtime.alpha_readback = None;
         }

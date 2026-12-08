@@ -300,8 +300,7 @@ function PreviewCanvas({
 		if (
 			frame === lastFrameRef.current &&
 			renderTree === lastSceneRef.current &&
-			// An export draws into the same compositor canvas: once it is done,
-			// show the playhead frame again instead of the export's last frame.
+			// A snapshot or a rendering fallback can temporarily use the player's surface.
 			renderer.showsOwnFrame()
 		) {
 			return;
