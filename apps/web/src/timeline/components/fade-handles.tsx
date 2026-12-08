@@ -107,7 +107,9 @@ export function FadeHandles({ element, trackId }: { element: TimelineElement; tr
 			const dx = (event.clientX - d.startX) * (d.side === "in" ? 1 : -1);
 			// In steps, then held to the limit: rounded after the limit, a fade-in took 3.55 s of the 3.53 s a 1.5 s
 			// fade-out leaves on a 151-frame clip, and the two crossed (pro-core, 09.11).
-			const seconds = Math.max(0, Math.min(fadeLimit(duration, d.other, MAX_FADE_S), Math.round((d.start + dx / d.pps) / STEP_S) * STEP_S));
+			const movement = dx / d.pps;
+			const stepped = Math.abs(movement) < STEP_S / 2 ? d.start : Math.round((d.start + movement) / STEP_S) * STEP_S;
+			const seconds = Math.max(0, Math.min(fadeLimit(duration, d.other, MAX_FADE_S), stepped));
 			d.changed = Math.abs(seconds - d.start) > 1e-6;
 			editor.timeline.previewElements({
 				updates: [{ trackId, elementId: element.id, updates: { params: fadeParams(element, d.side, seconds) } as Partial<TimelineElement> }],
