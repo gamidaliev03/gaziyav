@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import { jobCenter, useJobsStore } from "@/jobs/store";
 import type { TProject } from "@/project/types";
 
 let tools: typeof import("@/agent/tools");
@@ -31,6 +32,12 @@ const stockStatus = (url: string, online = true) => url === localStatus
 	: url === probeStatus
 		? Response.json({ ...modal, connected: online })
 		: undefined;
+
+test("the shared sound tool identifies the local CLAP model", () => {
+	const description = tools.TOOL_SPECS.find((tool) => tool.function.name === "sounds_like")?.function.description;
+	expect(description).toContain("local CLAP audio model");
+	expect(description).not.toContain("Claude");
+});
 
 describe("the agent's generation surface", () => {
 	test("ai_models and ai_generate describe the selected providers and supported video modes", () => {
@@ -107,6 +114,35 @@ async function setProject() {
 	} as TProject });
 	editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
 }
+
+test("an in-flight MCP call does not assign ownership to a manual or mirrored job", async () => {
+	await setProject();
+	const notes = "A synthetic note";
+	const submitted = Promise.withResolvers<void>();
+	const saved = Promise.withResolvers<Response>();
+	globalThis.fetch = ((input: string | URL | Request) => {
+		if (requestUrl(input) !== "/api/mcp/notes") throw new Error(`unexpected request: ${requestUrl(input)}`);
+		submitted.resolve();
+		return saved.promise;
+	}) as typeof fetch;
+	const call = runMcp("project", { action: "notes", notes }, { page: "editor", agent: tools, signal: new AbortController().signal });
+	const manual = "fixture-manual-job";
+	const mirrored = "fixture-mirrored-job";
+	const known = "fixture-known-job";
+	try {
+		await Promise.race([submitted.promise, call.then((answer) => { throw new Error(answer.content); })]);
+		jobCenter.start({ id: manual, kind: "export", title: "Manual export" });
+		jobCenter.upsert(mirrored, { kind: "other", title: "Existing generation" });
+		jobCenter.start({ id: known, kind: "voice", title: "Explicit owner", by: "claude" });
+		const owner = (id: string) => useJobsStore.getState().jobs.find((job) => job.id === id)?.by;
+		expect([owner(manual), owner(mirrored), owner(known)]).toEqual([undefined, undefined, "claude"]);
+	} finally {
+		saved.resolve(Response.json({ notes, castMedia: {} }));
+		for (const id of [manual, mirrored, known]) jobCenter.remove(id);
+		await call;
+	}
+	expect((await call).content).toContain("Brief kept");
+});
 
 const approval = { maxUsd: 0.08, forecast: 0.012, account: "a".repeat(64) };
 const generated = { jobId: "fixture-job", backend: "modal", cost: approval.forecast };

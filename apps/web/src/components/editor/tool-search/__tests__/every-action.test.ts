@@ -37,6 +37,12 @@ describe("⌘K: every action", () => {
 		const want: Array<[string, string]> = [["разделить", "split"], ["удалить", "delete-selected"], ["экспорт", "export-project"], ["отменить", "undo"], ["магнит", "toggle-ripple-editing"], ["маркер", "toggle-bookmark"], ["дублировать", "duplicate-selected"], ["обрезка", "trim-end-earlier"], ["заморозить", "freeze-frame"], ["сочетания", "show-shortcuts"]];
 		expect(want.filter(([q, a]) => !hits(q, a))).toEqual([]);
 	});
+	test("the shared assistant commands have neutral labels and can still be found by Claude", () => {
+		const stop = ALL.find((tool) => tool.id === "agent-stop");
+		expect(stop).toMatchObject({ title: "Stop assistant", where: "Header · Editing assistant" });
+		expect(ru(stop!.title)).toBe("Остановить помощника");
+		expect(hits("stop claude", "agent-stop")).toBe(true);
+	});
 	// share, and the second names they once had, which no row may carry again
 	test("one name for one thing: no second name in ⌘K", () => {
 		const SECOND: Record<string, string> = { Blend: "Opacity", "Auto color": "AI color correction", Level: "Volume" };

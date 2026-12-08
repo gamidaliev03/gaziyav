@@ -1,5 +1,7 @@
 // Russian text of this area, keyed by the English source text like ru.ts.
 export const RU_HEAR: Record<string, string> = {
+	"(Analyzed on this Mac by CLAP. It compares English phrases against 527 everyday sounds. Scores of 70+ indicate a clear match, 40–70 a partial match, and below 40 no match. Silence, speech and hum are measured from the signal.)":
+		"(Звук проанализировала модель CLAP на этом Mac. Она сопоставляет английские фразы с 527 повседневными звуками. Оценка от 70 означает явное сходство, от 40 до 70 — частичное, ниже 40 — сходства нет. Тишина, речь и гул определяются по самому сигналу.)",
 	"Split into parts": "Разложить по партиям",
 	"Split into parts failed": "Не удалось разложить по партиям",
 	"Split into parts: four tracks under the song": "Разложено по партиям: четыре дорожки под песней",

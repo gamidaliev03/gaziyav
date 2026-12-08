@@ -137,10 +137,10 @@ export const PLACES: Tool[] = [
 const HAND_COMMANDS: Tool[] = [
 	// (the timeline «⋯» Auto color is the Color tab's «AI color correction» — one function, one row: the section above)
 	// «Claude at work» (src/agentview)
-	{ id: "agent-card", title: "Claude: what was done", where: "Header · Claude", words: ["claude", "agent", "steps", "what was done", "history", "клод", "агент", "шаги", "что сделано", "что сделал"], target: { kind: "action", action: "agent-card" } },
-	{ id: "agent-stop", title: "Claude: stop", where: "Header · Claude", words: ["claude", "stop claude", "cancel", "клод", "стоп", "остановить", "прервать"], target: { kind: "action", action: "agent-stop" } },
-	{ id: "agent-pause", title: "Claude: pause", where: "Header · Claude", words: ["claude", "pause claude", "wait", "клод", "пауза", "подождать", "приостановить"], target: { kind: "action", action: "agent-pause" } },
-	{ id: "agent-resume", title: "Claude: continue", where: "Header · Claude", words: ["claude", "resume", "continue", "клод", "продолжить", "возобновить"], target: { kind: "action", action: "agent-resume" } },
+	{ id: "agent-card", title: "Assistant edit history", where: "Header · Editing assistant", words: ["claude", "agent", "steps", "what was done", "history", "клод", "агент", "шаги", "что сделано", "что сделал"], target: { kind: "action", action: "agent-card" } },
+	{ id: "agent-stop", title: "Stop assistant", where: "Header · Editing assistant", words: ["claude", "stop claude", "cancel", "клод", "стоп", "остановить", "прервать"], target: { kind: "action", action: "agent-stop" } },
+	{ id: "agent-pause", title: "Pause assistant", where: "Header · Editing assistant", words: ["claude", "pause claude", "wait", "клод", "пауза", "подождать", "приостановить"], target: { kind: "action", action: "agent-pause" } },
+	{ id: "agent-resume", title: "Resume assistant", where: "Header · Editing assistant", words: ["claude", "resume", "continue", "клод", "продолжить", "возобновить"], target: { kind: "action", action: "agent-resume" } },
 	// Colour (src/colour): the scopes strip under the player.
 	...COLOUR_TOOLS,
 	...THEME_TOOLS,

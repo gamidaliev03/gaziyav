@@ -57,7 +57,7 @@ import { buildElementFromMedia, buildTextElement } from "@/timeline/element-util
 import { generateLocalCaptions } from "@/transcribe/captions";
 import { selectedSpeechClip } from "@/transcribe/timeline";
 import { transcribeTimeline } from "@/transcribe/timeline";
-import { applyCuts } from "@/silence/remove";
+import { captureCutTimeline, requireCutTimeline } from "@/silence/remove";
 import { applyTransition, findNearestCut } from "@/transitions/commands";
 import { mainIndexAt, overlapsOnMain, reorderMainTrack } from "@/timeline/main-order";
 import { ALL_TRANSITIONS } from "@/transitions/definitions";
@@ -495,8 +495,11 @@ function moveElement(args: Args) {
 }
 
 async function splitAt(args: Args, signal: AbortSignal) {
+	const ed = editor();
+	const target = captureCutTimeline(ed);
 	// Seamless (hear-tools.ts): a time inside a word or breath of a clip already heard moves into the nearest pause; frame-exact.
 	const snapped = await seamlessTime(Number(args.time), args.exact === true, signal);
+	requireCutTimeline(ed, target, signal);
 	const time = at(snapped.at);
 	const list = ids(args.ids);
 	const targets = list.length
@@ -506,19 +509,22 @@ async function splitAt(args: Args, signal: AbortSignal) {
 			);
 	const inside = targets.filter((f) => f.element.startTime < time && f.element.startTime + f.element.duration > time);
 	if (!inside.length) fail(`Nothing to split at ${sec(time)} s.`);
-	const right = editor().timeline.splitElements({ elements: inside.map((f) => ({ trackId: f.track.id, elementId: f.element.id })), splitTime: time });
+	const right = ed.timeline.splitElements({ elements: inside.map((f) => ({ trackId: f.track.id, elementId: f.element.id })), splitTime: time });
 	return { split: inside.map((f) => short(f.element.id)), newRightParts: right.map((r) => short(r.elementId)), at: Number(snapped.at.toFixed(3)), ...(snapped.note ? { moved: snapped.note } : {}) };
 }
 
 async function trimElement(args: Args, signal: AbortSignal) {
 	let found = find(args.id);
 	const ed = editor();
+	const target = captureCutTimeline(ed);
 	const s0 = found.element.startTime;
 	const s1 = s0 + found.element.duration;
 	// Seamless (hear-tools.ts): new edges in pauses of a clip already heard, frame-exact, 30 ms sound fades on them.
 	const exact = args.exact === true;
 	const startSnap = args.start !== undefined ? await seamlessTime(Number(args.start), exact, signal, found.element.id) : null;
+	requireCutTimeline(ed, target, signal);
 	const endSnap = args.end !== undefined ? await seamlessTime(Number(args.end), exact, signal, found.element.id) : null;
+	requireCutTimeline(ed, target, signal);
 	// An edge the snapping moved out of the clip (or onto its own edge) is cut where asked instead, and the answer says so;
 	// an asked time outside the clip trims nothing on that side.
 	const why: string[] = [];

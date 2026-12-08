@@ -17,6 +17,55 @@ export interface TickRange {
 	end: number;
 }
 
+interface CutTimeline {
+	projectId: string;
+	sceneId: string;
+	tracks: SceneTracks;
+	fpsNumerator: number;
+	fpsDenominator: number;
+}
+
+export function captureCutTimeline(editor: EditorCore): CutTimeline | null {
+	const project = editor.project.getActiveOrNull();
+	const scene = editor.scenes.getActiveSceneOrNull();
+	if (!project || !scene) return null;
+	const fps = project.settings.fps;
+	return { projectId: project.metadata.id, sceneId: scene.id, tracks: scene.tracks, fpsNumerator: fps.numerator, fpsDenominator: fps.denominator };
+}
+
+export function isCutTimelineCurrent(editor: EditorCore, expected: CutTimeline | null): boolean {
+	const current = captureCutTimeline(editor);
+	return !!expected && !!current && current.projectId === expected.projectId && current.sceneId === expected.sceneId
+		&& current.tracks === expected.tracks && current.fpsNumerator === expected.fpsNumerator && current.fpsDenominator === expected.fpsDenominator;
+}
+
+export function requireCutTimeline(editor: EditorCore, target: CutTimeline | null, signal?: AbortSignal): void {
+	signal?.throwIfAborted();
+	if (!isCutTimelineCurrent(editor, target)) throw new Error("The timeline changed while preparing the edit. Try again.");
+}
+
+export interface CutReview {
+	timeline: CutTimeline;
+	head: Command | null;
+	applied: boolean;
+}
+
+export function isCutReviewCurrent(editor: EditorCore, review: CutReview): boolean {
+	return editor.command.latestCommand() === review.head && isCutTimelineCurrent(editor, review.timeline);
+}
+
+export function undoReviewedCuts(editor: EditorCore, review: CutReview): void {
+	if (review.applied && isCutReviewCurrent(editor, review)) editor.command.undo();
+}
+
+export function reviseCuts(editor: EditorCore, review: CutReview, cuts: Array<{ start: number; end: number }>, ticksPerSecond: number): CutReview | null {
+	if (!isCutReviewCurrent(editor, review)) return null;
+	if (review.applied) editor.command.undo();
+	if (cuts.length > 0) return applyCuts(editor, cuts, ticksPerSecond);
+	const timeline = captureCutTimeline(editor);
+	return timeline && { timeline, head: editor.command.latestCommand(), applied: false };
+}
+
 /** Pieces shorter than this (ticks) are dropped rather than left as slivers. */
 const MIN_PIECE_FRACTION_OF_SECOND = 1 / 30;
 
@@ -176,21 +225,20 @@ class RemoveRangesCommand extends Command {
 	}
 }
 
-/**
- * Cuts the given seconds ranges out of the timeline as one ⌘Z and returns the resulting tracks (to check
- * later that nothing else changed before undoing or re-applying).
- */
-export function applyCuts(editor: EditorCore, cuts: { start: number; end: number }[], ticksPerSecond: number, seamFade = 0): SceneTracks {
+/** Cut ranges in seconds as one undoable edit, retaining its command identity for the review. */
+export function applyCuts(editor: EditorCore, cuts: Array<{ start: number; end: number }>, ticksPerSecond: number, seamFade = 0): CutReview | null {
 	const ranges = cuts.map((c) => ({ start: c.start * ticksPerSecond, end: c.end * ticksPerSecond }));
+	const command = removeRangesCommand(ranges, ticksPerSecond, seamFade);
 	const ripple = editor.command.isRippleEnabled;
 	// The command closes the gaps itself; ripple mode must not shift things a second time.
 	editor.command.isRippleEnabled = false;
 	try {
-		editor.command.execute({ command: removeRangesCommand(ranges, ticksPerSecond, seamFade) });
+		editor.command.execute({ command });
 	} finally {
 		editor.command.isRippleEnabled = ripple;
 	}
-	return editor.scenes.getActiveScene().tracks;
+	const timeline = captureCutTimeline(editor);
+	return timeline && editor.command.latestCommand() === command ? { timeline, head: command, applied: true } : null;
 }
 
 /** The whole edit as one BatchCommand (one ⌘Z). Ranges in ticks. */

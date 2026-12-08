@@ -39,7 +39,7 @@ export interface Job {
 	messageTitle?: string;
 	startedAt: number;
 	endedAt?: number;
-	/** Who started it when it was not the user's own press: Claude through the connector. */
+	/** A caller may identify the source when it knows who started this particular job. */
 	by?: "claude";
 	/** Left panel tab where this task lives (gets a status dot). */
 	tab?: Tab;
@@ -158,9 +158,7 @@ export function nextProgress(job: Job, patch: Partial<Job>): Partial<Job> {
 export const jobCenter = {
 	start(input: JobInput): string {
 		const id = input.id ?? `job-${Date.now().toString(36)}-${++counter}`;
-		// started while Claude's connector call runs: labelled «by Claude» in the windows
-		const by = input.by ?? ((globalThis as { __gzClaudeCalls?: number }).__gzClaudeCalls ? "claude" : undefined);
-		const job: Job = { status: "running", startedAt: Date.now(), ...input, id, ...(by ? { by } : {}) };
+		const job: Job = { status: "running", startedAt: Date.now(), ...input, id };
 		setJobs((jobs) => [job, ...jobs.filter((j) => j.id !== id)]);
 		return id;
 	},

@@ -6,6 +6,7 @@ import { saveToFolder } from "@/export/deliver";
 import type { ExportFormat, ExportOptions, ExportQuality } from "@/export";
 import { outputSize } from "@/export/target";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
+import { t } from "@/i18n";
 import { appPrefs } from "@/settings/app-prefs";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { aspectOf, platformOf } from "./platforms";
@@ -96,7 +97,7 @@ export async function runProjectTool(name: string, args: Args, page: "editor" | 
 		}
 		case "create_project": {
 			const aspect = ASPECTS[String(args.aspect ?? "9:16")] ?? ASPECTS["9:16"];
-			const id = await project.createNewProject({ name: String(args.name || "Claude edit").slice(0, 80), canvasSize: aspect });
+			const id = await project.createNewProject({ name: String(args.name || t("Assistant edit")).slice(0, 80), canvasSize: aspect });
 			return { content: `Created project ${id} (${aspect.width}×${aspect.height}); it is opening now. Call get_project next.`, navigate: `/editor/${id}` };
 		}
 		case "open_project": {

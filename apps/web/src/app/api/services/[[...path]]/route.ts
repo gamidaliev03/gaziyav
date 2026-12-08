@@ -389,8 +389,8 @@ export async function POST(req: Request, ctx: Ctx) {
 			if (option.id === "gaziyav" && row === "translate")
 				return json({
 					ok: true,
-					ru: "Работает через Gaziyav AI — Claude из чата.",
-					en: "Works through Gaziyav AI — the chat's Claude.",
+				ru: "Работает через Gaziyav AI с помощником, подключённым в правой панели.",
+				en: "Works through Gaziyav AI using the assistant connected in the right sidebar.",
 				});
 			if (
 				option.id === "gaziyav" &&

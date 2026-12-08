@@ -38,8 +38,9 @@ import { scoreText } from "@/hear/score-text";
 import { isSong, notesFor, type SongView } from "@/hear/song";
 import { CONCEPTS } from "@/hear/ask";
 import { type PicturePart, paintSound, reviewOf, sheetOf } from "@/hear/picture";
+import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
-import { applyCuts, removeRangesFromTracks } from "@/silence/remove";
+import { applyCuts, captureCutTimeline, removeRangesFromTracks, requireCutTimeline } from "@/silence/remove";
 import type { SceneTracks, TimelineElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
 
@@ -727,6 +728,8 @@ export async function hearTranscript(args: Args, signal: AbortSignal): Promise<s
 
 /** cut_out: the ranges made seamless (words whole, natural pause at the join, frame-exact, 10 ms fades), then cut. */
 export async function cutOutSeamless(args: Args, signal: AbortSignal): Promise<string> {
+	const ed = editor();
+	const target = captureCutTimeline(ed);
 	const raw = Array.isArray(args.ranges) ? (args.ranges as Array<{ from?: unknown; to?: unknown }>) : [];
 	const end = totalSeconds();
 	const fps = projectFps();
@@ -736,6 +739,7 @@ export async function cutOutSeamless(args: Args, signal: AbortSignal): Promise<s
 		.sort((a, b) => a.from - b.from);
 	if (!ranges.length) fail("Give the ranges to cut out: [{from, to}] in timeline seconds.");
 	const snapped = args.exact ? ranges.map((r) => ({ from: Math.round(r.from * fps) / fps, to: Math.round(r.to * fps) / fps, notes: [] as string[] })) : await snapRanges(ranges, signal);
+	requireCutTimeline(ed, target, signal);
 	const merged: Array<{ start: number; end: number }> = [];
 	for (const r of [...snapped].sort((a, b) => a.from - b.from)) {
 		const last = merged[merged.length - 1];
@@ -743,7 +747,7 @@ export async function cutOutSeamless(args: Args, signal: AbortSignal): Promise<s
 		else if (r.to - r.from >= 1 / fps - 1e-6) merged.push({ start: r.from, end: r.to });
 	}
 	if (!merged.length) fail("Nothing left to cut after keeping the words whole: the ranges were inside words.");
-	applyCuts(editor(), merged, TICKS_PER_SECOND, args.exact ? 0 : SEAM_FADE);
+	if (!applyCuts(ed, merged, TICKS_PER_SECOND, args.exact ? 0 : SEAM_FADE)) fail("No cuts were applied. Check for locked tracks.");
 	const total = merged.reduce((s, r) => s + r.end - r.start, 0);
 	const notes = snapped.flatMap((s) => s.notes);
 	// The new joins, listened to at once.
@@ -910,7 +914,7 @@ export async function soundsLike(args: Args, signal: AbortSignal): Promise<strin
 		}
 	}
 	wantHearingModel(state);
-	if (state === "ready" && !note) lines.push("(Heard by Claude's hearing model on this Mac — CLAP, any English words — scored against 527 everyday sounds: 70+ clearly, 40–70 somewhat, under 40 not; silence, speech and hum are measured from the signal.)");
+	if (state === "ready" && !note) lines.push(t("(Analyzed on this Mac by CLAP. It compares English phrases against 527 everyday sounds. Scores of 70+ indicate a clear match, 40–70 a partial match, and below 40 no match. Silence, speech and hum are measured from the signal.)"));
 	else lines.push(`(Measured, not heard: ${note ?? "the hearing model isn't here"}. The measured concepts: ${CONCEPTS.map((c) => c.id).join(", ")}; a phrase outside them answers «?».)`);
 	return lines.join("\n");
 }
@@ -1112,7 +1116,7 @@ export const HEAR_TOOLS: Array<{ name: string; description: string; parameters: 
 	{
 		name: "sounds_like",
 		description:
-			"Ask the sound your own questions in plain English: how much a clip (or from..to of the timeline) sounds like each phrase in `like` — any words, e.g. [\"crowd cheering\", \"rain\", \"tense build-up\", \"sad piano\", \"echoey room\", \"a door slam\", \"upbeat pop\"] — 0–100 each with the closest everyday sounds it hears (Claude's hearing model, CLAP, on this Mac; silence, speech and hum are measured); find:true says where in the range it sounds most like each. Use it to pick music for a mood, find the applause, the build-up or the drop, the calm part, a sound effect.",
+			"Ask the sound your own questions in plain English: how much a clip (or from..to of the timeline) sounds like each phrase in `like` — any words, e.g. [\"crowd cheering\", \"rain\", \"tense build-up\", \"sad piano\", \"echoey room\", \"a door slam\", \"upbeat pop\"] — 0–100 each with the closest everyday sounds it hears (the local CLAP audio model runs on this Mac; silence, speech and hum are measured); find:true says where in the range it sounds most like each. Use it to pick music for a mood, find the applause, the build-up or the drop, the calm part, a sound effect.",
 		parameters: obj({ like: { type: "array", items: { type: "string" }, description: "Phrases to compare with" }, id: S("Clip id (optional)"), from: N("Timeline seconds"), to: N("Timeline seconds"), find: B("Where does it sound like each?"), window: N("Seconds per window for find (default 3)") }, ["like"]),
 		run: (a, s) => soundsLike(a, s),
 	},

@@ -1059,20 +1059,8 @@ function unknownArgs(tool: string, args: Args, ctx: McpCtx): string | null {
 	return bad.length ? `Unknown argument${bad.length > 1 ? "s" : ""} ${bad.join(", ")} for ${tool}: nothing was done. It takes: ${[...known].join(", ")}.` : null;
 }
 
-/** The call as Claude made it → the answer (and the bookkeeping for its undo, the revision, the user's changes). */
-
-/** Jobs started while a connector call runs are Claude's: the windows label them «by Claude» (jobs/store.ts). */
+/** Run an assistant call and track its undo, revision, and the user's intervening changes. */
 export async function runMcp(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> {
-	const g = globalThis as { __gzClaudeCalls?: number };
-	g.__gzClaudeCalls = (g.__gzClaudeCalls ?? 0) + 1;
-	try {
-		return await runMcpCall(tool, args, ctx);
-	} finally {
-		g.__gzClaudeCalls = Math.max(0, (g.__gzClaudeCalls ?? 1) - 1);
-	}
-}
-
-async function runMcpCall(tool: string, args: Args, ctx: McpCtx): Promise<McpAnswer> {
 	const readOnly = readOnlyCall(tool, args ?? {});
 	const inEditor = () => ctx.page === "editor" && !!ed().project.getActiveOrNull();
 	const unknown = unknownArgs(tool, args ?? {}, ctx);

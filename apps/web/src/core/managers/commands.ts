@@ -390,6 +390,10 @@ export class CommandManager {
 		return this.history.length;
 	}
 
+	latestCommand(): Command | null {
+		return this.history.at(-1)?.command ?? null;
+	}
+
 	canUndo(): boolean {
 		return this.history.length > 0;
 	}
