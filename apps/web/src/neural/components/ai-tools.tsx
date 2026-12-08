@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEditor } from "@/editor/use-editor";
 import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
-import { AddVoiceDialog, useSavedVoices } from "@/generate/components/my-voices";
+import { AddVoiceDialog, useAllSavedVoices } from "@/generate/components/my-voices";
 import { useCanAddVoice } from "@/generate/service-voices";
 import { useT } from "@/i18n";
 import { etaSeconds, formatDuration, jobCenter, useJobsStore } from "@/jobs/store";
@@ -364,13 +364,13 @@ export function SeparateVoice({ element, trackId }: { element: TimelineElement; 
 }
 
 /** Audio → Voice changer: the voice effects — phone, megaphone, deep and the rest (no download; the words and timing
- * stay) — and the voices he added himself for the picked voice model's platform («＋ Add voice», the same list as every
+ * stay) — and the recordings saved on this Mac («＋ Add voice», the same list as every
  * voice picker): the clip's speech in that voice, on this Mac. Other ready voices belong to text to speech (the owner, 16.11). */
 export function VoiceChanger({ element, trackId }: { element: TimelineElement; trackId: string }) {
 	const t = useT();
 	const [picked, setVoice] = useState("deep");
 	const [adding, setAdding] = useState(false);
-	const saved = useSavedVoices();
+	const saved = useAllSavedVoices();
 	const canAdd = useCanAddVoice();
 	const cards = useMemo<VoiceCard[]>(
 		() => [
@@ -380,7 +380,7 @@ export function VoiceChanger({ element, trackId }: { element: TimelineElement; t
 		],
 		[t, saved],
 	);
-	// a voice of another platform (the voice model was changed) or one that was removed: back to the first effect
+	// If the selected recording was removed, use the default effect.
 	const voice = cards.some((c) => c.id === picked) ? picked : "deep";
 	return (
 		<div className="flex flex-col gap-2 px-4 pb-3" data-ai-tool="voiceChange">
