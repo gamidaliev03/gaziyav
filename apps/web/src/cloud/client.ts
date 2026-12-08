@@ -32,6 +32,7 @@ export interface PointStatus {
 	configured?: boolean;
 	problem?: "missing" | "deploy" | "offline" | "auth";
 	backend?: GenerationBackend;
+	account?: string | null;
 	name?: string;
 	/** What each API with a key has left, in US dollars (null: no key, or it didn't say). */
 	balances?: { wavespeed: number | null; kie: number | null; own?: number | null };
@@ -255,6 +256,7 @@ type SameGeneration = { state: "running" | "succeeded" | "failed"; at?: number }
 
 interface State {
 	status: PointStatus | null;
+	checkingConnection: boolean;
 	jobs: PointJob[];
 	draft: PointDraft | null;
 	video: VideoPrefs;
@@ -272,40 +274,68 @@ interface State {
 
 export const activePointBackend = (): GenerationBackend => usePoint.getState().status?.backend ?? "modal";
 
-let statusRevision = 0;
-const pollingJobs = new WeakMap<PointJob, Promise<void>>();
+const connectionCheckError = "Could not check the connection. Try again.";
+
+async function readPointStatus(path: string, signal: AbortSignal): Promise<PointStatus> {
+	const status = await api<PointStatus>(path, { signal });
+	if (typeof status.connected !== "boolean") throw new Error(connectionCheckError);
+	return status;
+}
+
+let statusRead: Promise<{ visible: PointStatus; checked?: Promise<PointStatus> }> | undefined;
+let connectionProbe: { backend: GenerationBackend; account?: string | null; abort: AbortController; result: Promise<PointStatus> } | undefined;
+const pollingJobs = new Map<string, { job: PointJob; abort: AbortController; read: Promise<void> }>();
 
 export const usePoint = create<State>()(
 	persist(
 		(set, get) => ({
 			status: null,
+			checkingConnection: false,
 			jobs: [],
 			draft: null,
 			video: {},
 			setDraft: (draft) => set({ draft }),
 			setVideo: (prefs) => set({ video: { ...get().video, ...prefs, models: { ...get().video.models, ...prefs.models } } }),
 			refresh: async (waitForCheck = false) => {
-				const revision = ++statusRevision;
-				const local = await api<PointStatus>("status?check=0", { signal: AbortSignal.timeout(5_000) }).catch(() => null);
-				const previous = get().status;
-				const unavailable: PointStatus = { ...previous, connected: false, problem: "offline", error: "Could not check the connection. Try again." };
-				if (revision !== statusRevision) return previous ?? local ?? unavailable;
-				if (!local) {
-					set({ status: unavailable });
-					return unavailable;
+				if (!statusRead) {
+					statusRead = readPointStatus("status?check=0", AbortSignal.timeout(5_000)).catch(() => null).then((local) => {
+						const previous = get().status;
+						if (!local) {
+							if (previous && connectionProbe) return { visible: previous, checked: connectionProbe.result };
+							const visible: PointStatus = { ...previous, connected: false, problem: "offline", error: connectionCheckError };
+							set({ status: visible, checkingConnection: false });
+							return { visible };
+						}
+						if (local.own) setOwnOnOffer(local.own.key === true);
+						if (local.problem || local.configured !== true || !local.backend) {
+							connectionProbe?.abort.abort();
+							connectionProbe = undefined;
+							set({ status: local, checkingConnection: false });
+							return { visible: local };
+						}
+						// Keep the last balance and connection result while rechecking the same configured account.
+						const visible = previous?.backend === local.backend && previous?.account === local.account && previous?.configured === true ? previous : local;
+						if (connectionProbe?.backend === local.backend && connectionProbe.account === local.account) {
+							return { visible, checked: connectionProbe.result };
+						}
+						connectionProbe?.abort.abort();
+						const abort = new AbortController();
+						const checked = readPointStatus(`status?service=${local.backend}`, AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]))
+							.catch((): PointStatus => ({ ...local, connected: false, problem: "offline", error: connectionCheckError }))
+							.then((result) => {
+								if (connectionProbe?.result !== checked) return get().status ?? result;
+								connectionProbe = undefined;
+								set({ status: result, checkingConnection: false });
+								return result;
+							});
+						connectionProbe = { backend: local.backend, account: local.account, abort, result: checked };
+						set({ status: visible, checkingConnection: true });
+						return { visible, checked };
+					}).finally(() => { statusRead = undefined; });
+					if (!get().checkingConnection) set({ checkingConnection: true });
 				}
-				if (local.own) setOwnOnOffer(local.own.key === true);
-				// A new check keeps the last catalog and balance visible for the same configured service.
-				const visible = !local.problem && previous?.backend === local.backend && previous?.configured === true ? previous : local;
-				set({ status: visible });
-				if (local.problem || local.configured !== true) return visible;
-				const probe = api<PointStatus>(`status?service=${local.backend}`, { signal: AbortSignal.timeout(60_000) })
-					.catch((): PointStatus => ({ ...local, connected: false, problem: "offline", error: "Could not check the connection. Try again." }))
-					.then((checked) => {
-						if (revision === statusRevision) set({ status: checked });
-						return checked;
-					});
-				return waitForCheck === true || (waitForCheck === "unless-modal" && local.backend !== "modal") ? probe : visible;
+				const { visible, checked } = await statusRead;
+				return checked && (waitForCheck === true || (waitForCheck === "unless-modal" && visible.backend !== "modal")) ? checked : visible;
 			},
 			start: async (input, options) => {
 				const editor = EditorCore.getInstance();
@@ -383,11 +413,14 @@ export const usePoint = create<State>()(
 			poll: async (id) => {
 				const active = get().jobs.filter((job) => isActive(job) && (!id || job.id === id));
 				await Promise.all(active.map((j) => {
-					const existing = pollingJobs.get(j);
-					if (existing) return existing;
+					const existing = pollingJobs.get(j.id);
+					if (existing?.job === j) return existing.read;
+					// A newly accepted receipt can replace an older read without waiting for its response.
+					existing?.abort.abort();
+					const abort = new AbortController();
 					const read = (async () => {
 						try {
-							const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.timeout(12_000) });
+							const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]) });
 							if (!get().jobs.includes(j)) return;
 							set({ jobs: get().jobs.map((x) => (x === j ? { ...x, state: v.state, progress: v.progress, error: v.error, canResume: v.canResume, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
 							if (v.state === "succeeded") void get().refresh();
@@ -396,16 +429,23 @@ export const usePoint = create<State>()(
 								if (String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 							}
 						} catch (e) {
-							set({ jobs: get().jobs.map((x) => (x === j ? { ...x, error: (e as Error).message } : x)) });
+							if (get().jobs.includes(j)) set({ jobs: get().jobs.map((x) => (x === j ? { ...x, error: (e as Error).message } : x)) });
 						}
-					})().finally(() => pollingJobs.delete(j));
-					pollingJobs.set(j, read);
+					})().finally(() => {
+						if (pollingJobs.get(j.id)?.read === read) pollingJobs.delete(j.id);
+					});
+					pollingJobs.set(j.id, { job: j, abort, read });
 					return read;
 				}));
 			},
 			forget: (id) => set({ jobs: get().jobs.filter((j) => j.id !== id || isActive(j)) }),
 			cancel: async (id) => {
 				await api(`cancel/${id}`, { method: "POST" });
+				// A read that started before Stop can still report the earlier state.
+				const pending = pollingJobs.get(id);
+				if (pending && get().jobs.includes(pending.job)) {
+					set({ jobs: get().jobs.map((job) => job === pending.job ? { ...job } : job) });
+				}
 				await get().poll(id);
 			},
 			retry: async (id, resumeOnly = false) => {

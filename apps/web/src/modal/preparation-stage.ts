@@ -1,4 +1,5 @@
 const labels: Readonly<Record<string, string>> = {
+	"Queued on Modal": "Queued on Modal",
 	"Checking the model": "Checking the model",
 	"Preparing model weights on CPU": "Checking the model",
 	"Saving the model": "Saving the model",

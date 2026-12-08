@@ -25,7 +25,7 @@ import { ToolLayout } from "@/generate/components/tool-layout";
 import { useDraft } from "@/generate/run";
 import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
-import { ActiveJobLine, preparationStatus } from "./active-job";
+import { ActiveJobLine, pointJobActivity } from "./active-job";
 import { useSchemaRun } from "./schema-form";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { VideoComposer } from "./video-composer";
@@ -48,9 +48,8 @@ const bolt = (n: number | null | undefined) => (n == null ? "" : usd(n));
 /** The generator. Placed where CapCut has its cloud AI (Media → Generate → AI image / AI video): `kind` fixes the
  * mode there and `title` names the place; without a fal key it says where the key goes. */
 export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string } = {}) {
-	const { status, jobs: allJobs, refresh, start, poll } = usePoint();
+	const { status, checkingConnection, jobs: allJobs, refresh, start } = usePoint();
 	const t = useT();
-	const [checking, setChecking] = useState(false);
 	// Each project sees only the generations made in it (the owner, 16.11: no list of other projects' results).
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
 	const jobs = useMemo(() => allJobs.filter((j) => j.projectId === projectId && (!kind || j.kind === kind)), [allJobs, kind, projectId]);
@@ -86,17 +85,10 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	}, [refresh]);
 
 	useEffect(() => {
-		if (status?.problem !== "offline" || checking) return;
+		if (status?.problem !== "offline" || checkingConnection) return;
 		const timer = window.setTimeout(() => void refresh(), 20_000);
 		return () => window.clearTimeout(timer);
-	}, [checking, refresh, status]);
-
-	// Active generations are followed every few seconds while the tab is open.
-	useEffect(() => {
-		if (!jobs.some((j) => j.state === "queued" || j.state === "running")) return;
-		const t = window.setInterval(() => void poll(), 4000);
-		return () => window.clearInterval(t);
-	}, [jobs, poll]);
+	}, [checkingConnection, refresh, status]);
 
 	if (!status) {
 		return (
@@ -129,6 +121,7 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 		revealGeneration(result.id);
 		return result;
 	};
+	const checking = status.problem === "offline" && checkingConnection;
 	return (
 		<PanelView
 			title={title}
@@ -139,14 +132,13 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			hideHeader
 		>
 			{(status.problem === "offline" || status.problem === "auth") && (
-				<div className="mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2" role="status" data-ai-connection-problem={status.problem}>
-					<span className="text-xs text-muted-foreground">{t(status.error ?? "Could not check the connection. Try again.")}</span>
+				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border px-3 py-2", checking ? "border-border bg-muted/30" : "border-amber-500/25 bg-amber-500/8")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
+					<span className="text-xs text-muted-foreground">{t(checking ? "Checking the server connection…" : status.error ?? "Could not check the connection. Try again.")}</span>
 					<Button size="sm" variant="ghost" className="shrink-0" disabled={checking} onClick={() => {
 						if (status.problem === "auth") return openFalSettings();
-						setChecking(true);
-						void refresh(true).finally(() => setChecking(false));
+						void refresh(true);
 					}} data-ai-check-connection>
-						{t(status.problem === "auth" ? "Open Settings" : checking ? "Checking…" : "Retry")}
+						{t(status.problem === "auth" ? "Open Settings" : "Retry")}
 					</Button>
 				</div>
 			)}
@@ -557,8 +549,8 @@ function ResultCard({ job }: { job: PointJob }) {
 			setAdding(false);
 		}
 	};
-	const preparation = preparationStatus(job.stage, t);
-	const state = job.state === "succeeded" ? "done" : job.state === "running" && preparation ? "queued" : job.state;
+	const activity = active ? pointJobActivity(job, t) : null;
+	const state = job.state === "succeeded" ? "done" : activity?.queued ? "queued" : job.state;
 	const error = job.state === "failed" ? t((job.error ?? "Failed").split("\n\nDetails:")[0].split("\n")[0]).replace(/,? then press Retry\./, ".") : undefined;
 	return (
 		<GenCard
@@ -576,7 +568,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			]}
 			url={src}
 			progress={job.progress}
-			stage={preparation ? [preparation.label, preparation.detail].filter(Boolean).join(" · ") : job.stage ? t(job.stage) : undefined}
+			stage={activity ? [activity.label, activity.detail && activity.queued ? activity.detail : ""].filter(Boolean).join(" · ") : undefined}
 			error={error}
 			busy={adding || submitting}
 			extra={

@@ -29,6 +29,16 @@ type ModalJob = {
 	status?: string;
 	stage?: string;
 	progress?: number;
+	started_at?: number | null;
+	created_at?: number;
+	timeout_seconds?: number;
+	gpu_started_at?: number;
+	weight_prep_started_at?: number;
+	weight_prep_seconds?: number;
+	weight_prep_budget_seconds?: number;
+	tbdub_cpu_started_at?: number;
+	tbdub_cpu_seconds?: number;
+	tbdub_cpu_budget_seconds?: number;
 	finished_at?: number | null;
 	result_retention_policy?: number;
 	outputs?: Asset[];
@@ -69,7 +79,15 @@ type Submission = {
 	cancelled?: boolean;
 	at: number;
 };
-const modalRuntime = globalThis as typeof globalThis & { gaziyavModalSubmissions?: Map<string, Submission> };
+const modalRuntime = globalThis as typeof globalThis & {
+	gaziyavModalSubmissions?: Map<string, Submission>;
+	gaziyavModalJobContact?: { connection: ModalConnection; at: number };
+};
+
+function recentlyReachedModal(connection: ModalConnection) {
+	const proof = modalRuntime.gaziyavModalJobContact;
+	return !!proof && proof.connection.baseUrl === connection.baseUrl && proof.connection.studioKey === connection.studioKey && Date.now() - proof.at < 8_000;
+}
 const submissions = modalRuntime.gaziyavModalSubmissions ??= new Map<string, Submission>();
 /** An entry nobody follows any more is forgotten after this long (the paid jobs themselves are kept three hours). */
 const SUBMISSION_TTL = 3 * 3600 * 1000;
@@ -101,7 +119,31 @@ class ModalHttpError extends StudioError {
 	}
 }
 
-async function request<T>(c: ModalConnection, route: string, init: RequestInit = {}, timeout = 60): Promise<T> {
+class ModalControllerBusy extends StudioError {
+	constructor(readonly retryAfterMs: number) {
+		super("The Modal controller is busy. Try again shortly.");
+	}
+}
+
+async function request<T>(c: ModalConnection, route: string, init: RequestInit = {}, timeout = 60, keepWaiting?: () => boolean): Promise<T> {
+	const deadline = Date.now() + Math.min(timeout * 1000, 20_000);
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await requestOnce<T>(c, route, init, timeout);
+		} catch (error) {
+			if (!(error instanceof ModalControllerBusy) || attempt >= 5) throw error;
+			// This controller response guarantees the endpoint was never entered. Budget refusals
+			// and ambiguous transport errors must not use the admission retry path.
+			const floor = process.env.STUDIO_TEST === "1" ? 10 : 250;
+			const delay = Math.max(error.retryAfterMs, floor * 2 ** attempt) + Math.floor(Math.random() * floor);
+			if (Date.now() + delay >= deadline || keepWaiting?.() === false) throw error;
+			await sleep(delay, init.signal ?? undefined);
+			if (keepWaiting?.() === false) throw new CancelledError();
+		}
+	}
+}
+
+async function requestOnce<T>(c: ModalConnection, route: string, init: RequestInit, timeout: number): Promise<T> {
 	const headers = new Headers(init.headers);
 	headers.set("x-studio-key", c.studioKey);
 	const timeoutSignal = AbortSignal.timeout(timeout * 1000);
@@ -112,6 +154,11 @@ async function request<T>(c: ModalConnection, route: string, init: RequestInit =
 		let body: unknown = null;
 		try { body = text ? JSON.parse(text) : null; } catch { body = text; }
 		if (!response.ok) {
+			if ((response.status === 401 || response.status === 403) && recentlyReachedModal(c)) delete modalRuntime.gaziyavModalJobContact;
+			if (response.status === 429 && response.headers.get("X-Gaziyav-Controller") === "busy") {
+				const seconds = Number(response.headers.get("Retry-After") ?? 1);
+				throw new ModalControllerBusy(Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 1000);
+			}
 			const refusal = (body as { detail?: { code?: string; cost_limit_usd?: number } } | null)?.detail;
 			if (refusal?.code === "approved_max_usd_exceeded" && typeof refusal.cost_limit_usd === "number") {
 				throw new StudioError("Modal pricing has changed. Review the new price and try again.", {
@@ -119,6 +166,11 @@ async function request<T>(c: ModalConnection, route: string, init: RequestInit =
 				});
 			}
 			throw new ModalHttpError(`Modal: ${detail(body, `HTTP ${response.status}`)}`, response.status);
+		}
+		// A confirmed read of an actual job proves the same credential still reaches the controller.
+		// A local receipt, a quote or an unauthenticated health check cannot provide that evidence.
+		if (/^\/api\/jobs\/[^/]+$/.test(route) && (!init.method || init.method === "GET") && typeof (body as ModalJob | null)?.status === "string") {
+			modalRuntime.gaziyavModalJobContact = { connection: c, at: Date.now() };
 		}
 		return body as T;
 	} catch (error) {
@@ -474,7 +526,7 @@ async function continueFromLastFrame(input: Record<string, unknown>, signal?: Ab
  * The POST that buys the job. It belongs to no caller: the job outlives the caller that started it, and a lost answer
  * is not a lost job — the same idempotency key buys the same job, so the request is made once more.
  */
-async function postJob(c: ModalConnection, endpoint: string, input: Record<string, unknown>, output: Output, key: string, o: RunOptions): Promise<ModalJob> {
+async function postJob(c: ModalConnection, endpoint: string, input: Record<string, unknown>, output: Output, key: string, o: RunOptions, keepWaiting: () => boolean): Promise<ModalJob> {
 	let prepared = input;
 	// A model that takes the clip itself gets the clip (its adapter takes the last frame); the others get the frame
 	// this Mac takes.
@@ -489,13 +541,13 @@ async function postJob(c: ModalConnection, endpoint: string, input: Record<strin
 	};
 	for (let attempt = 1; ; attempt++) {
 		try {
-			const created = await request<ModalJob>(c, "/api/jobs", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }, 90);
+			const created = await request<ModalJob>(c, "/api/jobs", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }, 90, keepWaiting);
 			if (!created.id) throw new StudioError("Modal did not accept the job.");
 			return created;
 		} catch (error) {
 			// The answer was lost on the way: the job may already have been bought. The same idempotency key buys the
 			// same job (the backend knows it), so the request is made once more — never with a new key.
-			if (attempt >= 2 || !(error instanceof StudioError) || !error.transient) throw error;
+			if (attempt >= 2 || (error instanceof ModalHttpError && error.status === 429) || !(error instanceof StudioError) || !error.transient) throw error;
 			await sleep(1500);
 		}
 	}
@@ -605,7 +657,7 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 			o.onStatus?.("The same generation is already being sent — following it");
 			job = await withAbort(sub.posted, o.signal);
 		} else {
-			sub = { connection: c, posted: postJob(c, endpoint, input, output, baseKey, o), job: null, watchers: 1, at: Date.now() };
+			sub = { connection: c, posted: postJob(c, endpoint, input, output, baseKey, o, () => !o.signal?.aborted || (sub?.watchers ?? 0) > 1), job: null, watchers: 1, at: Date.now() };
 			submissions.set(identity, sub);
 			// The job id is kept the moment it is known: a retry (or another caller) follows it instead of buying a second one.
 			void sub.posted.then(
@@ -635,11 +687,42 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 		const hardSeconds = Number.isFinite(configured) && configured > 0 ? Math.min(fallback, configured) : fallback;
 		const minimum = process.env.STUDIO_TEST === "1" ? 0.05 : 30;
 		const allowedSeconds = Math.min(hardSeconds, Math.max(minimum, o.timeoutSeconds ?? hardSeconds));
-		const started = Date.now();
+		const accepted = Date.now();
+		// Bound both phases. Waiting for a worker consumes none of the user’s execution allowance.
+		let queueStart = accepted;
+		let queueSeconds = hardSeconds;
+		let executionStart: number | undefined;
 		let pollFailures = 0;
 		for (;;) {
 			throwIfAborted(o.signal);
-			if (Date.now() - started > allowedSeconds * 1000) {
+			if (job.status === "done" && (job.finished_at || !("finished_at" in job))) { closeSubmission(identity, sub!, "done"); break; }
+			const now = Date.now();
+			if (job.created_at && job.created_at > 0 && Number.isFinite(job.created_at)) queueStart = Math.min(queueStart, job.created_at * 1000);
+			// Match the controller’s bounded capacity wait when it advertises the worker timeout.
+			if (job.timeout_seconds && Number.isFinite(job.timeout_seconds) && job.timeout_seconds > 0) {
+				queueSeconds = 2 * Math.min(3600, job.timeout_seconds);
+			}
+			// Weight preparation and lip-sync preprocessing start on CPU. The GPU can then wait
+			// for capacity again, while the worker record still says "running".
+			const cpuStart = job.weight_prep_started_at || job.tbdub_cpu_started_at;
+			const cpuSeconds = job.weight_prep_seconds ?? job.tbdub_cpu_seconds;
+			const cpuBudget = job.weight_prep_budget_seconds || job.tbdub_cpu_budget_seconds || hardSeconds;
+			const cpuOnly = !!cpuStart && !job.gpu_started_at;
+			const queued = cpuOnly
+				? cpuSeconds != null
+				: executionStart === undefined && (!job.status || job.status === "queued") && !job.started_at;
+			if (cpuOnly && cpuSeconds != null) {
+				queueStart = Math.min(now, (cpuStart + cpuSeconds) * 1000);
+			}
+			if (!cpuOnly && !queued && executionStart === undefined) {
+				const started = job.gpu_started_at || job.started_at;
+				executionStart = started && started > 0 ? Math.min(now, started * 1000) : now;
+			}
+			let phaseOverdue = now - queueStart > queueSeconds * 1000;
+			if (cpuOnly && !queued) phaseOverdue = now - cpuStart * 1000 > cpuBudget * 1000;
+			else if (executionStart !== undefined) phaseOverdue = now - executionStart > allowedSeconds * 1000;
+			const overallCap = Number.isFinite(configured) && configured > 0 && now - accepted > configured * 1000;
+			if ((phaseOverdue || overallCap) && !["failed", "error", "canceled", "cancelled"].includes(job.status ?? "")) {
 				const state = await cancelModalJob(job.id, c);
 				if (state && state !== "missing" && state.status === "done") {
 					// It finished while the deadline passed: keep the paid result instead of buying it again.
@@ -654,9 +737,9 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 					closeSubmission(identity, sub!, "canceled");
 				}
 				if (!isFinalState(state)) throw new StudioError("Modal did not confirm the stop after the time limit. Retry follows the same job.");
+				if (queued) throw new StudioError("The Modal job reached its queue time limit before generation started.");
 				throw new StudioError("The Modal job reached its time limit and ended.", { key: "modal.timeout", vars: { seconds: Math.round(allowedSeconds) } });
 			}
-			if (job.status === "done" && (job.finished_at || !("finished_at" in job))) { closeSubmission(identity, sub!, "done"); break; }
 			if (job.status === "done") o.onStatus?.("Finalizing the job and its actual cost");
 			if (job.status === "error" || job.status === "failed") {
 				paidJobs.delete(storageKey);
@@ -669,9 +752,10 @@ export async function runModal(endpoint: string, input: Record<string, unknown>,
 				closeSubmission(identity, sub!, "canceled");
 				throw new CancelledError();
 			}
-			if (job.stage) o.onStatus?.(job.stage);
-			if (typeof job.progress === "number" && !modelPreparationStage(job.stage)) o.onProgress?.(Math.max(0, Math.min(0.99, job.progress)));
-			await sleep(process.env.STUDIO_TEST === "1" ? 30 : 1200, o.signal);
+			const stage = queued ? "Queued on Modal" : job.stage;
+			if (stage) o.onStatus?.(stage);
+			if (!queued && typeof job.progress === "number" && !modelPreparationStage(stage)) o.onProgress?.(Math.max(0, Math.min(0.99, job.progress)));
+			await sleep(process.env.STUDIO_TEST === "1" ? 30 : queued ? 4000 : 1200, o.signal);
 			try {
 				const polled = await request<ModalJob>(c, `/api/jobs/${encodeURIComponent(job.id)}`, { signal: o.signal }, 45);
 				job = { ...polled, id: job.id };
@@ -927,6 +1011,7 @@ export async function checkModalConnection(options: Parameters<typeof ensureModa
 
 /** Read-only check. A network error must never change the saved deployment or credentials. */
 export async function probeModalConnection(connection: ModalConnection) {
+	if (recentlyReachedModal(connection)) return null;
 	try {
 		try {
 			const health = await request<{ ok?: boolean }>(connection, "/api/connection", {}, 45);
@@ -938,7 +1023,8 @@ export async function probeModalConnection(connection: ModalConnection) {
 		}
 		return null;
 	} catch (error) {
-		return error instanceof ModalHttpError && (error.status === 401 || error.status === 403) ? "auth" as const : "offline" as const;
+		if (error instanceof ModalHttpError && (error.status === 401 || error.status === 403)) return "auth" as const;
+		return recentlyReachedModal(connection) ? null : "offline" as const;
 	}
 }
 

@@ -5,9 +5,10 @@
 // below the panel's edge (check-ai D6, 06.11: after Generate nothing seemed to happen).
 import { toast } from "sonner";
 import { Spinner } from "@/components/ui/spinner";
+import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { modelPreparationStage } from "@/modal/preparation-stage";
-import { jobModelId, modelName, usePoint } from "../client";
+import { jobModelId, type Kind, modelName, type PointJob, usePoint } from "../client";
 
 export function preparationStatus(stage: string | undefined, t: ReturnType<typeof useT>) {
 	const info = modelPreparationStage(stage);
@@ -16,17 +17,36 @@ export function preparationStatus(stage: string | undefined, t: ReturnType<typeo
 	return { label: t(info.label), detail };
 }
 
-export function ActiveJobLine({ kind }: { kind?: "video" | "image" | "audio" }) {
-	const t = useT();
-	const job = usePoint((s) => s.jobs.find((j) => (j.state === "queued" || j.state === "running") && (!kind || j.kind === kind)));
-	if (!job) return null;
-	const stop = () => void usePoint.getState().cancel(job.id).catch((e) => toast.error((e as Error).message));
+export function pointJobActivity(job: PointJob, t: ReturnType<typeof useT>) {
 	const preparation = preparationStatus(job.stage, t);
-	const label = preparation?.label ?? (job.stage ? t(job.stage) : t(job.state === "queued" ? "Queued" : "Generating"));
-	const percent = job.state === "queued" ? job.startPct : job.progress;
+	const queued = job.state === "queued" || !!preparation;
+	const label = preparation?.label ?? (job.stage ? t(job.stage) : t(queued ? "Queued" : "Generating"));
+	const percent = queued ? (jobModelId(job).startsWith("own/") ? job.startPct : undefined) : job.progress;
 	const detail = preparation
 		? preparation.detail
 		: typeof percent === "number" && percent > 0 && !label.includes("%") ? `${percent}%` : undefined;
+	return { queued, label, detail };
+}
+
+export function pointProjectActivity(jobs: PointJob[], projectId: string, kind: Kind | undefined, t: ReturnType<typeof useT>) {
+	const active = jobs
+		.filter((j) => j.projectId === projectId && (!kind || j.kind === kind) && (j.state === "queued" || j.state === "running"))
+		.map((job) => ({ job, ...pointJobActivity(job, t) }));
+	const running = active.filter((job) => !job.queued);
+	return { lead: running[0] ?? active[0], running: running.length, queued: active.length - running.length };
+}
+
+export function ActiveJobLine({ kind }: { kind?: Kind }) {
+	const t = useT();
+	const projectId = useEditor((editor) => editor.project.getActiveOrNull()?.metadata.id ?? "", ["project"]);
+	const jobs = usePoint((s) => s.jobs);
+	const { lead, running, queued } = pointProjectActivity(jobs, projectId, kind, t);
+	if (!lead) return null;
+	const { job, label, detail } = lead;
+	const stop = () => void usePoint.getState().cancel(job.id).catch((e) => toast.error((e as Error).message));
+	const counts = running + queued > 1
+		? [running ? t("{count} generating", { count: running }) : "", queued ? t("{count} queued", { count: queued }) : ""].filter(Boolean).join(" · ")
+		: "";
 	const model = modelName(jobModelId(job));
 	return (
 		<div className="flex items-start gap-2 text-[11px]" data-point-active={job.id}>
@@ -37,6 +57,7 @@ export function ActiveJobLine({ kind }: { kind?: "video" | "image" | "audio" }) 
 					{detail && <span className="text-muted-foreground whitespace-nowrap tabular-nums">{detail}</span>}
 				</div>
 				<div className="text-muted-foreground truncate" title={model}>{model}</div>
+				{counts && <div className="text-muted-foreground" data-point-active-counts>{counts}</div>}
 			</div>
 			<button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2" onClick={stop} data-point-active-stop>
 				{t("Stop")}

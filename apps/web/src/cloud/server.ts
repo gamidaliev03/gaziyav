@@ -59,7 +59,7 @@ const EMPTY_BALANCES: Balances = { wavespeed: null, kie: null };
 export async function status(backend = generationBackend(), checkConnection = true) {
 	await keysReady();
 	if (backend === "wavespeed") {
-		const view = { configured: hasWavespeedKey(), name: "WaveSpeed", backend, balances: EMPTY_BALANCES };
+		const view = { configured: hasWavespeedKey(), name: "WaveSpeed", backend, account: wavespeedAccountMark(), balances: EMPTY_BALANCES };
 		if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect WaveSpeed first: Settings → Services." };
 		if (!checkConnection) return { ...view, connected: false };
 		const account = await checkWavespeedKey(undefined, AbortSignal.timeout(10_000));
@@ -68,7 +68,9 @@ export async function status(backend = generationBackend(), checkConnection = tr
 		return { ...view, connected: false, problem: rejected ? "auth" : "offline", error: rejected ? "WaveSpeed rejected the saved key. Check it in Settings." : "WaveSpeed is temporarily unavailable. Your key is saved." };
 	}
 	const connection = modalConnection();
-	const view = { configured: !!connection || hasModalConnection(), name: "Modal", backend, balances: EMPTY_BALANCES };
+	// The same workspace can rotate its editor key. A probe from the old pairing must not update the new one.
+	const account = connection ? crypto.createHash("sha256").update(`modal-status\n${connection.baseUrl}\n${connection.studioKey}`).digest("hex") : null;
+	const view = { configured: !!connection || hasModalConnection(), name: "Modal", backend, account, balances: EMPTY_BALANCES };
 	if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect Modal first: Settings → Services." };
 	if (!connection) return { ...view, connected: false, problem: "deploy", error: "Your Modal tokens are saved. Finish setup in Settings." };
 	if (!checkConnection) return { ...view, connected: false };
@@ -416,7 +418,7 @@ export function resultName(prompt: string, title: string, jobId: string, index: 
 	return `AI ${words ? `${words} · ${title}` : `${title} · ${when}`}${index ? ` ${index + 1}` : ""}.${ext}`;
 }
 
-/** How long a Modal job may take in all, queue included. */
+/** Execution limit for a generation. Modal accounts for queue wait separately. */
 export function limitSeconds(task: "image" | "video", mode?: VideoMode): number {
 	if (task === "image") return 240;
 	return mode === "avatar" || mode === "motion" ? 1200 : 900;

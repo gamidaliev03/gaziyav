@@ -230,8 +230,15 @@ describe("local prices and validation", () => {
 	});
 
 	test("status checks the Modal deployment, not legacy keys or balances", async () => {
-		expect(await S.status()).toMatchObject({ connected: true, name: "Modal", balances: { wavespeed: null, kie: null } });
-		expect(log.map((line) => line.path)).toEqual(["/api/connection"]);
+		const savedKey = process.env.MODAL_TEST_KEY;
+		try {
+			process.env.MODAL_TEST_KEY = "fresh-status-credential";
+			expect(await S.status()).toMatchObject({ connected: true, name: "Modal", balances: { wavespeed: null, kie: null } });
+			expect(log.map((line) => line.path)).toEqual(["/api/connection"]);
+		} finally {
+			if (savedKey === undefined) delete process.env.MODAL_TEST_KEY;
+			else process.env.MODAL_TEST_KEY = savedKey;
+		}
 	});
 });
 

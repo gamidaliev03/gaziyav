@@ -351,6 +351,91 @@ describe("money safety: one paid job for one request", () => {
 		expect(posts).toBe(2);
 	});
 
+	test("an accepted image can wait in the queue longer than its execution limit", async () => {
+		const stages: string[] = [];
+		polls = [
+			...Array.from({ length: 6 }, () => ({ status: "queued", stage: "Поднимаю GPU", progress: 0.01 })),
+			{ status: "running", stage: "Generating", progress: 0.6 },
+			{ status: "done", outputs: [{ rel: "out/result.png" }] },
+		];
+		const progress: number[] = [];
+		const result = await provider.runModal("modal/h3-image-quick", { prompt: "queued batch" }, "image", {
+			resumeKey: "queued-batch", timeoutSeconds: 0.12, onStatus: (s) => stages.push(s), onProgress: (v) => progress.push(v),
+		});
+		expect(result.images).toHaveLength(1);
+		expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+		expect(stages).toContain("Queued on Modal");
+		expect(progress).not.toContain(0.01);
+	});
+
+	test("the wait after CPU preparation does not consume the GPU execution allowance", async () => {
+		const started = Date.now() / 1000 - 650;
+		const timings = { weight_prep_started_at: started, weight_prep_seconds: 12, timeout_seconds: 900 };
+		polls = [
+			{ status: "running", ...timings, started_at: started, stage: "Model ready · starting GPU" },
+			{ status: "running", ...timings, gpu_started_at: Date.now() / 1000, progress: 0.7, stage: "Generating" },
+			{ status: "done", outputs: [{ rel: "out/result.png" }] },
+		];
+		const stages: string[] = [];
+		const result = await provider.runModal("modal/h3-image-quick", { prompt: "cpu then gpu" }, "image", {
+			resumeKey: "cpu-handoff-wait", timeoutSeconds: 10, onStatus: (s) => stages.push(s),
+		});
+		expect(result.images).toHaveLength(1);
+		expect(stages).toContain("Generating");
+		expect(requests.some((r) => r.path.endsWith("/cancel"))).toBe(false);
+	});
+
+	test("a busy controller retries one unchanged request and a real spend refusal stops immediately", async () => {
+		const bodies: Array<BodyInit | null | undefined> = [];
+		let busy = true;
+		setFetch(async (input, init) => {
+			const route = new URL(String(input)).pathname;
+			if (route === "/api/jobs" && init?.method === "POST") {
+				bodies.push(init.body);
+				if (!busy) return Response.json({ detail: "Daily budget reached" }, { status: 429 });
+				if (bodies.length < 3) return Response.json({ detail: "Busy" }, { status: 429, headers: { "Retry-After": "0", "X-Gaziyav-Controller": "busy" } });
+				return Response.json({ id: "burst-job", status: "queued" });
+			}
+			return Response.json({ status: "done", outputs: [{ rel: "out/result.png" }] });
+		});
+		const options = { resumeKey: "busy-controller" };
+		const result = await provider.runModal("modal/h3-image-quick", { prompt: "burst" }, "image", options);
+		expect(result.images).toHaveLength(1);
+		expect(bodies).toHaveLength(3);
+		expect(new Set(bodies).size).toBe(1);
+		busy = false;
+		await expect(provider.runModal("modal/h3-image-quick", { prompt: "blocked" }, "image", { resumeKey: "budget-refusal" })).rejects.toThrow("Daily budget reached");
+		expect(bodies).toHaveLength(4);
+	});
+
+	test("a long queue follows the advertised worker deadline and an expired queue is stopped once", async () => {
+		const created_at = Date.now() / 1000 - 800;
+		polls = [
+			{ status: "queued", created_at, timeout_seconds: 900 },
+			{ status: "done", outputs: [{ rel: "out/result.png" }] },
+		];
+		const ok = await provider.runModal("modal/h3-image-quick", { prompt: "old queued" }, "image", { resumeKey: "worker-deadline" });
+		expect(ok.images).toHaveLength(1);
+		polls = [{ status: "queued", created_at, timeout_seconds: 300 }];
+		await expect(provider.runModal("modal/h3-image-quick", { prompt: "expired queue" }, "image", { resumeKey: "expired-queue" })).rejects.toThrow("queue time limit");
+		expect(requests.filter((r) => r.path.endsWith("/cancel"))).toHaveLength(1);
+	});
+
+	test("only a recent authenticated job read for the same deployment and key substitutes for a probe", async () => {
+		const connection = { baseUrl: "https://modal.test", studioKey: "test", source: "test" as const };
+		await provider.runModal("modal/h3-image-quick", { prompt: "connection proof" }, "image", { resumeKey: "authenticated-proof" });
+		let probes = 0;
+		setFetch(async () => {
+			probes++;
+			return Response.json({ detail: "unauthorized" }, { status: 401 });
+		});
+		expect(await provider.probeModalConnection(connection)).toBeNull();
+		expect(probes).toBe(0);
+		expect(await provider.probeModalConnection({ ...connection, studioKey: "new-key" })).toBe("auth");
+		expect(await provider.probeModalConnection({ ...connection, baseUrl: "https://second.modal.test" })).toBe("auth");
+		expect(probes).toBe(2);
+	});
+
 	test("the hard timeout cancels the remote job instead of leaving it running", async () => {
 		polls = [{ status: "running", progress: 0.1 }];
 		let cancelled = false;

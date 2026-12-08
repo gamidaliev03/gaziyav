@@ -35,10 +35,11 @@ from .job_limits import JobCanceled, JobCostLimit, JobTimeout, SpawnRejected, ch
 from .result_retention import write_marker
 
 APP_NAME = config.APP_NAME
-RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.97")
+RELEASE_VERSION = os.environ.get("STUDIO_VERSION", "1.0.103")
 IDLE_SECONDS = max(2, int(os.environ.get("STUDIO_IDLE_SECONDS", "2")))
 JOB_TIMEOUT = config.MAX_JOB_SECONDS
 MAX_CONCURRENT = int(os.environ.get("STUDIO_MAX_CONCURRENCY", "1"))
+WEB_MAX_INPUTS = 16
 
 app = modal.App(APP_NAME)
 data_vol = modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True)
@@ -54,7 +55,7 @@ _BASE_ENV = {
     "PYTHONUNBUFFERED": "1",
     "TOKENIZERS_PARALLELISM": "false",
     "PYTHONPATH": "/root",
-    "STUDIO_BUILD": f"2026-12-07-{RELEASE_VERSION}-backend",
+    "STUDIO_BUILD": f"2026-12-08-{RELEASE_VERSION}-backend",
     "STUDIO_VERSION": RELEASE_VERSION,
     "STUDIO_DAILY_CAP_USD": os.environ.get("STUDIO_DAILY_CAP_USD", "0.8"),
     # Overridable at deploy time; the app's deploy passes none of these, so the
@@ -402,6 +403,7 @@ def pair_editor():
     buffer_containers=0,
     max_containers=1,
 )
+@modal.concurrent(max_inputs=WEB_MAX_INPUTS)
 @modal.asgi_app()
 def web():
     from .api import Runtime, create_app
@@ -419,7 +421,7 @@ def web():
         cancel=_cancel_function_call,
         missing_weights_gb=_missing_weights_for_workflow,
     )
-    return create_app(runtime)
+    return create_app(runtime, controller_inputs=WEB_MAX_INPUTS)
 
 
 COMFY_TASKS = {"h3_image", "h3_video", "h3_extend", "h3_reference", "qwen_image", "wan22"}

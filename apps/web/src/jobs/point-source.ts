@@ -127,16 +127,11 @@ export function startPointJobSource() {
 	usePoint.subscribe((s, prev) => {
 		if (s.jobs !== prev.jobs) sync(s.jobs);
 	});
-	// The percent keeps moving wherever the user is (the Generate tab polls only while it is open).
-	let polling = false;
-	window.setInterval(() => {
-		if (polling || !usePoint.getState().jobs.some(active)) return;
-		polling = true;
-		void usePoint
-			.getState()
-			.poll()
-			.finally(() => {
-				polling = false;
-			});
-	}, 2000);
+	// One editor-wide schedule. A slow read is shared for its own ID while other generations keep advancing.
+	const refresh = () => {
+		const state = usePoint.getState();
+		if (state.jobs.some(active)) void state.poll();
+	};
+	refresh();
+	window.setInterval(refresh, 2000);
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import mimetypes
 import shutil
@@ -10,12 +11,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .editor_access import accepts_editor_key
 from . import config, registry, voice_presets
@@ -29,12 +31,6 @@ TERMINAL_STATUSES = ("done", "error", "canceled")
 # Non-terminal states that still own a budget reservation. A retry with the
 # same idempotency key returns such a job instead of buying a second run.
 ACTIVE_STATUSES = ("queued", "running", "cancel_requested", "submit_unknown")
-# The first stage a client sees. TBDub starts a CPU container first, so
-# promising a GPU right away would be a lie.
-INITIAL_STAGE = {
-    "tbdub": "TBDub CPU: поднимаю препроцессинг",
-}
-
 MEDIA_INPUT_KINDS = {
     "images": "image", "image": "image", "first_frame": "image", "last_frame": "image",
     "audio": "audio", "video": "video",
@@ -335,8 +331,118 @@ def _commit(runtime: "Runtime") -> None:
 
 
 
-def create_app(runtime: Runtime) -> FastAPI:
+class _DisconnectedRequest(OSError):
+    pass
+
+
+class _RequestTransport:
+    """Disconnect ASGI I/O without cancelling a file commit already running in a worker thread."""
+
+    def __init__(self, receive: Receive, send: Send) -> None:
+        self._receive = receive
+        self._send = send
+        self._disconnected = False
+        self._waiting: set[asyncio.Future[Any]] = set()
+
+    async def _forward(self, operation: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+        if self._disconnected:
+            raise _DisconnectedRequest()
+        task = asyncio.ensure_future(operation(*args))
+        self._waiting.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if self._disconnected:
+                raise _DisconnectedRequest() from None
+            raise
+        finally:
+            self._waiting.discard(task)
+
+    async def receive(self) -> Message:
+        try:
+            return await self._forward(self._receive)
+        except _DisconnectedRequest:
+            return {"type": "http.disconnect"}
+
+    async def send(self, message: Message) -> None:
+        await self._forward(self._send, message)
+
+    def disconnect(self) -> None:
+        self._disconnected = True
+        for task in self._waiting:
+            task.cancel()
+
+
+class _ModalRequestAdmission:
+    """Keep durable requests serialized without blocking health and status reads."""
+
+    def __init__(self, app: ASGIApp, max_pending: int) -> None:
+        self.app = app
+        self.durable = asyncio.Lock()
+        self.pending = 0
+        self.max_pending = max_pending
+        self.running: set[asyncio.Task[None]] = set()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        if scope["method"] == "GET":
+            path = scope["path"]
+            if path in ("/api/health", "/api/connection", "/api/spend-summary"):
+                await self.app(scope, receive, send)
+                return
+            job_id = path.removeprefix("/api/jobs/")
+            is_job_read = path == "/api/jobs" or (job_id != path and job_id and "/" not in job_id)
+            if self.pending and is_job_read:
+                # GET normally also settles stale reservations. While another input owns
+                # the write lane, serve the stored status without reconciling it.
+                snapshot_scope = {**scope, "state": {**scope.get("state", {}), "read_only_job_status": True}}
+                await self.app(snapshot_scope, receive, send)
+                return
+
+        if self.pending >= self.max_pending:
+            # Leave Modal input slots free. This request never reaches an endpoint or reserves money.
+            response = JSONResponse(
+                {"detail": "The Modal controller is busy. Retry this request."}, status_code=429, headers={"Retry-After": "1", "X-Gaziyav-Controller": "busy"},
+            )
+            await response(scope, receive, send)
+            return
+
+        self.pending += 1
+        try:
+            await self.durable.acquire()
+        except BaseException:
+            self.pending -= 1
+            raise
+        transport = _RequestTransport(receive, send)
+        task = asyncio.create_task(self._complete_request(scope, transport))
+        self.running.add(task)
+        task.add_done_callback(self.running.discard)
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Modal may cancel the outer ASGI input rather than deliver an HTTP disconnect.
+            # The durable lane stays held until its thread-owned work has really returned.
+            transport.disconnect()
+            raise
+
+    async def _complete_request(self, scope: Scope, transport: _RequestTransport) -> None:
+        try:
+            # ASGI returns after file streaming and FastAPI background tasks, including volume commits.
+            await self.app(scope, transport.receive, transport.send)
+        except _DisconnectedRequest:
+            pass
+        finally:
+            self.durable.release()
+            self.pending -= 1
+
+
+def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
     app = FastAPI(title="Modal Studio", docs_url=None, redoc_url=None)
+    if controller_inputs > 1:
+        app.add_middleware(_ModalRequestAdmission, max_pending=controller_inputs // 2)
     app.state.runtime = runtime
     retention = ResultRetention(runtime.store, runtime.commit)
 
@@ -347,7 +453,7 @@ def create_app(runtime: Runtime) -> FastAPI:
             # Disk or volume control-plane failures must not hide paid results.
             pass
 
-    def check_key(request: Request) -> None:
+    async def check_key(request: Request) -> None:
         if not runtime.auth_key:
             if runtime.mode == "modal":
                 raise HTTPException(status_code=503, detail="STUDIO_KEY не настроен; API закрыт")
@@ -358,7 +464,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     # ------------------------------------------------------------- meta
     @app.get("/api/health")
-    def health() -> Dict[str, Any]:
+    async def health() -> Dict[str, Any]:
         return {
             "ok": True,
             "mode": runtime.mode,
@@ -369,7 +475,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         }
 
     @app.get("/api/connection", dependencies=[Depends(check_key)])
-    def connection() -> Dict[str, Any]:
+    async def connection() -> Dict[str, Any]:
         return {"ok": True, "version": runtime.version, "capabilities": JOB_CAPABILITIES}
 
     @app.get("/api/catalog", dependencies=[Depends(check_key)])
@@ -434,7 +540,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     # ----------------------------------------------------------- uploads
     @app.post("/api/upload", dependencies=[Depends(check_key)])
-    async def upload(file: UploadFile = File(...)) -> Dict[str, Any]:
+    def upload(file: UploadFile = File(...)) -> Dict[str, Any]:
         config.ensure_dirs()
         suffix = Path(file.filename or "upload.bin").suffix.lower()
         if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".webm", ".wav", ".mp3", ".m4a", ".ogg"}:
@@ -444,7 +550,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         size = 0
         with open(target, "wb") as out:
             while True:
-                chunk = await file.read(1024 * 1024)
+                chunk = file.file.read(1024 * 1024)
                 if not chunk:
                     break
                 size += len(chunk)
@@ -738,8 +844,8 @@ def create_app(runtime: Runtime) -> FastAPI:
             "params": params,
             "inputs": inputs,
             "status": "queued",
-            "stage": "Preparing model weights on CPU" if prep_seconds and model.get("task") != "tbdub" else INITIAL_STAGE.get(str(model.get("task") or ""), "Поднимаю GPU"),
-            "progress": 0.01,
+            "stage": "TBDub CPU · queued" if model.get("task") == "tbdub" else "Queued on Modal",
+            "progress": 0.0,
             "created_at": now(),
             "started_at": None,
             "finished_at": None,
@@ -854,12 +960,15 @@ def create_app(runtime: Runtime) -> FastAPI:
         return job
 
     @app.get("/api/jobs", dependencies=[Depends(check_key)])
-    def list_jobs(limit: int = Query(default=20, ge=1, le=100)) -> Dict[str, Any]:
-        return {"jobs": _sweep_jobs(runtime, runtime.store.list(limit))}
+    def list_jobs(request: Request, limit: int = Query(default=20, ge=1, le=100)) -> Dict[str, Any]:
+        jobs = runtime.store.list(limit)
+        return {"jobs": jobs if getattr(request.state, "read_only_job_status", False) else _sweep_jobs(runtime, jobs)}
 
     @app.get("/api/jobs/{job_id}", dependencies=[Depends(check_key)])
-    def get_job(job_id: str) -> Dict[str, Any]:
-        job = _sweep_job(runtime, runtime.store.get(job_id))
+    def get_job(job_id: str, request: Request) -> Dict[str, Any]:
+        job = runtime.store.get(job_id)
+        if not getattr(request.state, "read_only_job_status", False):
+            job = _sweep_job(runtime, job)
         if not job:
             raise HTTPException(status_code=404, detail="Задача не найдена")
         return job
