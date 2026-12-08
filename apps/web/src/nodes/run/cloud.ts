@@ -215,7 +215,11 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 				const modalApproval = !resuming && input.backend === "modal";
 				return usePoint.getState().start(input, {
 					projectId: ctl.projectId, sceneId, once: true, allowed, take, signal: ctl.signal,
-					...(resuming ? { retry: true, resumeOnly: true } : { again: !!take }),
+					onStoppedBeforeReceipt: (jobId, prevented) => {
+						if (jobId) ctl.onJob?.({ api: "cloud", id: jobId, startedAt: Date.now(), sig: ctl.sig });
+						else if (prevented && take && !resuming) forgetFinishedCanvasVariant(source, take);
+					},
+					...(resuming ? { retry: true, resumeOnly: true } : { again: !!take, retryStopped: !take }),
 					...(modalApproval && {
 						confirmModal: true,
 						approvalAccount: budgetAccount,

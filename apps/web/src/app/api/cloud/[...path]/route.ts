@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { cancelGeneration, estimate, estimateVariant, generate, GenerationApprovalRequired, job, models, resolveVideoModel, resultFile, status, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
+import { cancelGeneration, estimate, estimateVariant, generate, GenerationApprovalRequired, job, models, resolveVideoModel, resultFile, status, stopGenerationDispatch, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
@@ -38,6 +38,7 @@ function forbidden(req: Request): Response | null {
 
 const fail = (error: unknown) => json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
 const kindOf = (k: string | undefined): Kind => (k === "image" || k === "audio" ? k : "video");
+const isDispatchId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
 export async function GET(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);
@@ -83,6 +84,9 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "cancel":
 				cancelGeneration(String(id ?? ""));
 				return json({ ok: true });
+			case "stop-dispatch":
+				if (!isDispatchId(id)) throw new StudioError("Invalid generation request.");
+				return json(stopGenerationDispatch(id));
 			case "cancel-on-close":
 				await stopModalJobsOnClose();
 				return json({ ok: true });
@@ -98,7 +102,8 @@ export async function POST(req: Request, ctx: Ctx) {
 				}
 			}
 			case "generate": {
-				const { allowed, once, again, retry, resumeOnly, scope, take, variantAccount, confirmModal, approvalAccount, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string };
+				const { allowed, once, again, retry, resumeOnly, retryStopped, scope, take, variantAccount, confirmModal, approvalAccount, dispatchId, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; retryStopped?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string; dispatchId?: string };
+				if (dispatchId !== undefined && !isDispatchId(dispatchId)) throw new StudioError("Invalid generation request.");
 				if (variantAccount !== undefined && (again !== true || typeof variantAccount !== "string" ||
 					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {
 					throw new StudioError("Cannot verify the previous variant purchase.");
@@ -109,6 +114,7 @@ export async function POST(req: Request, ctx: Ctx) {
 				}
 				try {
 					return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
+						dispatchId,
 						once: once === true,
 						variantAccount,
 						confirmModal: confirmModal === true,
@@ -116,6 +122,7 @@ export async function POST(req: Request, ctx: Ctx) {
 						again: again === true,
 						retry: retry === true,
 						resumeOnly: resumeOnly === true,
+						retryStopped: retryStopped === true,
 						scope: typeof scope === "string" ? scope.slice(0, 200) : undefined,
 						take: typeof take === "string" && /^[a-f0-9-]{36}$/.test(take) ? take : undefined,
 					}));

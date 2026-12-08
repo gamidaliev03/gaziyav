@@ -377,20 +377,22 @@ type JobMeta = {
 };
 const metaFile = (jobId: string) => path.join(resultsDir(), `${jobId}.json`);
 const scopedJob = /^gen-v2-[a-f0-9]{32}$/;
-function writeMeta(jobId: string, meta: JobMeta) {
-	const folder = resultsDir();
+function writeGenerationJson(dest: string, data: object) {
+	const folder = path.dirname(dest);
 	fs.mkdirSync(folder, { recursive: true });
-	const dest = metaFile(jobId);
 	const temp = `${dest}.${crypto.randomUUID()}.part`;
 	try {
 		const fd = fs.openSync(temp, "wx", 0o600);
-		try { fs.writeFileSync(fd, JSON.stringify(meta)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+		try { fs.writeFileSync(fd, JSON.stringify(data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 		fs.renameSync(temp, dest);
 		const dir = fs.openSync(folder, "r");
 		try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
 	} finally {
 		fs.rmSync(temp, { force: true });
 	}
+}
+function writeMeta(jobId: string, meta: JobMeta) {
+	writeGenerationJson(metaFile(jobId), meta);
 }
 function readMeta(jobId: string, strict = false): JobMeta | null {
 	try {
@@ -547,6 +549,7 @@ async function modalGenerationApproval(g: GenerateInput, launch: JobRequest, acc
 }
 
 export interface GenerateOptions {
+	dispatchId?: string;
 	variantAccount?: string;
 	/** The Media form requests confirmation only when a new paid job is necessary. */
 	confirmModal?: boolean;
@@ -555,6 +558,8 @@ export interface GenerateOptions {
 	again?: boolean;
 	retry?: boolean;
 	resumeOnly?: boolean;
+	/** An explicit Canvas Make may start again after Modal confirmed a stop. */
+	retryStopped?: boolean;
 	scope?: string;
 	take?: string;
 }
@@ -570,8 +575,74 @@ export interface Started {
 	note?: string;
 }
 
+interface GenerationDispatch {
+	id: string;
+	stop: AbortController;
+	receipt?: Started;
+	ownedJob?: { id: string; abort: AbortController };
+	active: number;
+	at: number;
+}
+
+// An editor can stop its dispatch before receiving a job number, including when Stop arrives first.
+const dispatches = new Map<string, GenerationDispatch>();
+const dispatchFile = (id: string) => path.join(resultsDir(), `dispatch-${id}.json`);
+function savedDispatch(id: string): Started | "stopped" | undefined {
+	try {
+		const saved = JSON.parse(fs.readFileSync(dispatchFile(id), "utf8")) as Started | { stopped: true };
+		if (saved && "stopped" in saved && saved.stopped === true) return "stopped";
+		if (saved && "jobId" in saved && scopedJob.test(saved.jobId)) return saved;
+		throw new Error("Invalid dispatch record");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw new StudioError("The previous generation could not be verified. Check the provider's history.");
+	}
+}
+
+function dispatchFor(id: string): GenerationDispatch {
+	const now = Date.now();
+	for (const [key, entry] of dispatches) if (!entry.active && now - entry.at > 5 * 60_000) dispatches.delete(key);
+	let entry = dispatches.get(id);
+	if (!entry) {
+		const saved = savedDispatch(id);
+		entry = { id, stop: new AbortController(), active: 0, at: now };
+		if (saved === "stopped") entry.stop.abort(new CancelledError());
+		else entry.receipt = saved;
+		dispatches.set(id, entry);
+	}
+	entry.at = now;
+	return entry;
+}
+
+export function stopGenerationDispatch(id: string): { receipt?: Started; prevented: boolean } {
+	const dispatch = dispatchFor(id);
+	dispatch.stop.abort(new CancelledError());
+	const owned = dispatch.ownedJob;
+	if (owned && jobs.get(owned.id)?.abort === owned.abort) cancelGeneration(owned.id);
+	if (dispatch.receipt) return { receipt: dispatch.receipt, prevented: false };
+	writeGenerationJson(dispatchFile(id), { stopped: true });
+	return { prevented: true };
+}
+
 /** Starts or reopens this generation in its project and provider account. Only `again` creates another take. */
 export async function generate(asked: GenerateInput, allowed?: number, o: GenerateOptions = {}): Promise<Started> {
+	if (!o.dispatchId) return generateRequest(asked, allowed, o);
+	const dispatch = dispatchFor(o.dispatchId);
+	dispatch.stop.signal.throwIfAborted();
+	if (dispatch.receipt) return dispatch.receipt;
+	dispatch.active++;
+	try {
+		const receipt = await generateRequest(asked, allowed, o, dispatch);
+		dispatch.receipt = receipt;
+		return receipt;
+	} finally {
+		dispatch.active--;
+		dispatch.at = Date.now();
+	}
+}
+
+async function generateRequest(asked: GenerateInput, allowed: number | undefined, o: GenerateOptions, dispatch?: GenerationDispatch): Promise<Started> {
+	dispatch?.stop.signal.throwIfAborted();
 	refuse(asked);
 	const backend = inputBackend(asked);
 	if (backend !== "modal" && backend !== "wavespeed") throw new StudioError("Unknown generation service.");
@@ -586,6 +657,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	if (allowed !== undefined && (!Number.isFinite(allowed) || allowed < 0)) throw new StudioError("The approved generation price is invalid.");
 	await check(g);
 	const launch = await buildRequest(g, hashLink);
+	dispatch?.stop.signal.throwIfAborted();
 	const requestKey = jobKey(launch.endpoint, launch.input, new Map());
 	const scope = projectScope(o.scope);
 	const identity = identityHash([backend, account, scope, requestKey]);
@@ -594,13 +666,23 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 	if (variant && (variantState === "queued" || variantState === "running")) {
 		return { ...variant, same: { state: "running", at: Date.now() } };
 	}
-	const key = o.again && !o.take ? `variant:${identity}` : identityHash([identity, o.take ?? null]);
+	let take = o.take ?? (o.again ? crypto.randomUUID() : undefined);
+	let attempt = identityHash([identity, take ?? null]);
+	let id = `gen-v2-${attempt.slice(0, 32)}`;
+	let prior = readMeta(id, true);
+	if (backend === "modal" && o.retryStopped && !o.retry && !o.resumeOnly && !take) {
+		// Keep the replacement's identity stable if the editor loses its receipt or two presses overlap.
+		while (prior?.state === "failed" && prior.error === "Cancelled" && !prior.canResume) {
+			const next = identityHash(["after-stop", attempt]);
+			take = `${next.slice(0, 8)}-${next.slice(8, 12)}-${next.slice(12, 16)}-${next.slice(16, 20)}-${next.slice(20, 32)}`;
+			attempt = identityHash([identity, take]);
+			id = `gen-v2-${attempt.slice(0, 32)}`;
+			prior = readMeta(id, true);
+		}
+	}
+	const key = o.again && !o.take ? `variant:${identity}` : attempt;
 	const starting = starting_.get(key);
 	if (starting) return { ...(await starting), same: { state: "running", at: Date.now() } };
-	const take = o.take ?? (o.again ? crypto.randomUUID() : undefined);
-	const attempt = identityHash([identity, take ?? null]);
-	const id = `gen-v2-${attempt.slice(0, 32)}`;
-	const prior = readMeta(id, true);
 	const live = jobs.get(id)?.view;
 	const view = live ?? (prior ? job(id) : undefined);
 	const reusable = view?.state === "succeeded" && view.files.length > 0 && view.files.every((file) => fs.existsSync(file.path));
@@ -637,7 +719,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 		if (at !== undefined && Date.now() - at < REFUSED_HOLD_MS) throw new StudioError(`${api.label}'s content filter refused this picture on ${launch.title} at ${clock(at)}: it isn't sent again (nothing was spent). Use another picture, or another model.`);
 	}
 	const started = start(variantInput(g, launch, identity, take), {
-		id, allowed, take, launch, resuming, attempt, prior, account, confirmModal,
+		id, allowed, take, launch, resuming, attempt, prior, account, confirmModal, dispatch,
 		approvedMaxUsd: confirmModal || (backend === "modal" && o.variantAccount) ? allowed : undefined, resumeOnly: o.resumeOnly,
 	});
 	starting_.set(key, started);
@@ -650,7 +732,7 @@ export async function generate(asked: GenerateInput, allowed?: number, o: Genera
 const starting_ = new Map<string, Promise<Started>>();
 const activeVariants = new Map<string, Started>();
 
-type StartOptions = { id: string; allowed?: number; approvedMaxUsd?: number; confirmModal: boolean; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string; resumeOnly?: boolean };
+type StartOptions = { id: string; allowed?: number; approvedMaxUsd?: number; confirmModal: boolean; take?: string; launch: JobRequest; resuming: boolean; attempt: string; prior: JobMeta | null; account: string; resumeOnly?: boolean; dispatch?: GenerationDispatch };
 
 async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	const backend = inputBackend(g);
@@ -667,6 +749,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			if (o.approvedMaxUsd === undefined && o.allowed !== undefined && cost > o.allowed + 1e-9) throw new StudioError(`This now costs $${cost.toFixed(3)} (you allowed $${o.allowed.toFixed(3)}). Nothing was spent — ask again.`);
 		}
 	}
+	o.dispatch?.stop.signal.throwIfAborted();
 	const job = o.resuming ? o.launch : await buildRequest(g, (id) => refUrl(id, api, expectedAccount));
 	if (g.backend === "wavespeed" && !o.resuming) {
 		if (!expectedAccount || wavespeedAccountMark() !== expectedAccount) throw new StudioError("The WaveSpeed key changed. Check the price before submitting.");
@@ -677,13 +760,21 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 		cost = quoted;
 	}
 	if (accountOf(backend) !== expectedAccount) throw new StudioError(`The ${api.label} account changed. Check the price before submitting.`);
+	o.dispatch?.stop.signal.throwIfAborted();
 	const deliveryConnection = backend === "modal" ? modalConnection() : null;
 	const { id } = o;
 	const view: JobView = { id, backend, kind: g.kind, model: job.title, state: "queued", progress: 0, cost, error: null, files: [] };
 	const abort = new AbortController();
 	const record: JobMeta = { kind: g.kind, model: job.title, api: api.id, task: job.task, cost, spent: false, job: o.prior?.job, at: o.prior?.at ?? Date.now(), state: "pending", take: o.take };
+	const receipt = { jobId: id, backend, cost, take: o.take };
+	// Keep the association before contacting the provider. After a server restart a Stop can still return the receipt.
+	if (o.dispatch) writeGenerationJson(dispatchFile(o.dispatch.id), receipt);
 	writeMeta(id, record);
 	jobs.set(id, { view, abort });
+	if (o.dispatch) {
+		o.dispatch.receipt = receipt;
+		o.dispatch.ownedJob = { id, abort };
+	}
 	const runOnce = (input: Record<string, unknown>) =>
 		api.run(job.endpoint, input, job.task === "video" ? "video" : "image", {
 			signal: abort.signal,
@@ -762,7 +853,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			if (typeof field === "string" && /image|frame|photo|picture/i.test(field)) for (const pic of pictureIds(g)) refused_.set(`${g.model}|${pic}`, Date.now());
 		}
 	})();
-	return { jobId: id, backend, cost, take: o.take };
+	return receipt;
 }
 
 function savedFiles(id: string, files: SavedFile[]): JobView["files"] {

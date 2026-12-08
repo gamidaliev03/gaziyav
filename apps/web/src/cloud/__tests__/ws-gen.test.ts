@@ -459,6 +459,82 @@ async function mediaGenerate(input: Parameters<Server["generate"]>[0], scope: st
 	return { status: response.status, body: await response.json() };
 }
 
+async function stopDispatch(id: string) {
+	const { POST } = await import("@/app/api/cloud/[...path]/route");
+	const url = `http://localhost/api/cloud/stop-dispatch/${id}`;
+	const response = await POST(new Request(url, { method: "POST", headers: { Host: "localhost", "X-Studio": "1" } }), { params: Promise.resolve({ path: ["stop-dispatch", id] }) });
+	expect(response.status).toBe(200);
+	return response.json();
+}
+
+test("Stop fences a late generation and wins while the server is still quoting", async () => {
+	const id = crypto.randomUUID();
+	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "No purchase after an early stop" };
+	expect(await stopDispatch(id)).toEqual({ prevented: true });
+	expect(JSON.parse(fs.readFileSync(path.join(dir, "ai-results", `dispatch-${id}.json`), "utf8"))).toEqual({ stopped: true });
+	await expect(S.generate(input, undefined, { dispatchId: id })).rejects.toThrow("Cancelled");
+	const diskOnly = crypto.randomUUID();
+	fs.copyFileSync(path.join(dir, "ai-results", `dispatch-${id}.json`), path.join(dir, "ai-results", `dispatch-${diskOnly}.json`));
+	await expect(S.generate(input, undefined, { dispatchId: diskOnly })).rejects.toThrow("Cancelled");
+	expect(log).toHaveLength(0);
+
+	const pending = crypto.randomUUID();
+	let startedQuote!: () => void;
+	let releaseQuote!: () => void;
+	const seen = new Promise<void>((resolve) => { startedQuote = resolve; });
+	const held = new Promise<void>((resolve) => { releaseQuote = resolve; });
+	net.quote = 0.04;
+	globalThis.fetch = (async (resource: string | Request | URL, init?: RequestInit) => {
+		if (String(resource).includes("/api/quote")) {
+			startedQuote();
+			await held;
+		}
+		return fake(resource, init);
+	}) as unknown as typeof fetch;
+	const purchase = S.generate(input, undefined, { dispatchId: pending });
+	try {
+		await seen;
+		expect(await stopDispatch(pending)).toEqual({ prevented: true });
+	} finally {
+		releaseQuote();
+	}
+	await expect(purchase).rejects.toThrow("Cancelled");
+	expect(posts()).toHaveLength(0);
+});
+
+test("stopping before the reply preserves the receipt and cancels only a dispatch it started", async () => {
+	const input = { kind: "image" as const, model: TEXT_IMAGE, prompt: "Stop an accepted order before its reply" };
+	net.hold = true;
+	const owner = crypto.randomUUID();
+	const original = await S.generate(input, undefined, { scope: "dispatch-ownership", dispatchId: owner });
+	await waitFor(() => posts().length === 1 && S.job(original.jobId).state === "running");
+	const joined = crypto.randomUUID();
+	const same = await S.generate(input, undefined, { scope: "dispatch-ownership", dispatchId: joined });
+	expect(same).toMatchObject({ jobId: original.jobId, same: { state: "running" } });
+	expect(await stopDispatch(joined)).toMatchObject({ receipt: { jobId: original.jobId }, prevented: false });
+	expect(cancels()).toHaveLength(0);
+	expect(await stopDispatch(owner)).toMatchObject({ receipt: { jobId: original.jobId }, prevented: false });
+	expect((await settled(original.jobId)).error).toBe("Cancelled");
+	expect(cancels()).toHaveLength(1);
+	expect(posts()).toHaveLength(1);
+	const file = path.join(dir, "ai-results", `dispatch-${owner}.json`);
+	expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ jobId: original.jobId });
+	const diskOnly = crypto.randomUUID();
+	fs.copyFileSync(file, path.join(dir, "ai-results", `dispatch-${diskOnly}.json`));
+	expect(await stopDispatch(diskOnly)).toMatchObject({ receipt: { jobId: original.jobId }, prevented: false });
+	const beforeRetry = await S.generate(input, undefined, { scope: "dispatch-ownership", retryStopped: true, resumeOnly: true });
+	expect(beforeRetry.jobId).toBe(original.jobId);
+	expect(posts()).toHaveLength(1);
+
+	net.hold = false;
+	const replacement = await S.generate(input, undefined, { scope: "dispatch-ownership", retryStopped: true });
+	expect(replacement.jobId).not.toBe(original.jobId);
+	expect((await settled(replacement.jobId)).state).toBe("succeeded");
+	const afterLostReply = await S.generate(input, undefined, { scope: "dispatch-ownership", retryStopped: true });
+	expect(afterLostReply).toMatchObject({ jobId: replacement.jobId, same: { state: "succeeded" } });
+	expect(posts()).toHaveLength(2);
+});
+
 test("ordinary Media image asks for the reservation, submits its approved cap, and reopens without a price check", async () => {
 	const input = { kind: "image" as const, backend: "modal" as const, model: TEXT_IMAGE, prompt: "ordinary Media image spend cap" };
 	const scope = "approval-image-cache";

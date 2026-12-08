@@ -12,12 +12,13 @@ import { t } from "@/i18n";
 import { uploadOnce } from "@/studio/client/api";
 import { placeOnTimeline } from "@/studio/client/editor-bridge";
 import { storageService } from "@/services/storage/service";
+import { generateUUID } from "@/utils/id";
 
 /** A file bigger than this goes up by the streaming upload, not as the body of the request. */
 const BODY_LIMIT = 64e6;
 import { TICKS_PER_SECOND } from "@/wasm";
 import { approveSpend } from "./spend";
-import type { ModalGenerationApproval } from "./server";
+import type { ModalGenerationApproval, Started } from "./server";
 import { falModel, usd } from "@/fal/models";
 import { type VideoMode, videoModelTitle } from "@/fal/video";
 import type { WsField } from "@/wavespeed/schema";
@@ -137,6 +138,39 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 	return data;
 }
 
+type StoppedDispatch = { receipt?: Started; prevented: boolean };
+
+/** A Stop has a separate route, so it can overtake a request or its acknowledgement. */
+async function submitWithStop<T>(
+	signal: AbortSignal,
+	submit: (dispatchId: string, requestSignal: AbortSignal) => Promise<T>,
+	onStopped: (ack: StoppedDispatch) => void,
+): Promise<T> {
+	signal.throwIfAborted();
+	const dispatchId = generateUUID();
+	let stop!: () => void;
+	const interrupted = new Promise<never>((_, reject) => {
+		stop = () => {
+			void api<StoppedDispatch>(`stop-dispatch/${dispatchId}`, {
+				method: "POST", keepalive: true, signal: AbortSignal.timeout(1_500),
+			}).then(onStopped).catch(() => {}).finally(() => reject(signal.reason));
+		};
+	});
+	signal.addEventListener("abort", stop, { once: true });
+	try {
+		const response = submit(dispatchId, AbortSignal.any([signal, AbortSignal.timeout(120_000)])).then(
+			(value) => signal.aborted ? interrupted : value,
+			(error) => {
+				if (signal.aborted) return interrupted;
+				throw error;
+			},
+		);
+		return await Promise.race([response, interrupted]);
+	} finally {
+		signal.removeEventListener("abort", stop);
+	}
+}
+
 /**
  * One generation. References are ids from pointReference(): a video starts from the first picture (image → video),
  * image models follow the pictures.
@@ -203,12 +237,14 @@ interface PointStartOptions {
 	approvalAccount?: string;
 	checkModalApproval?: (approval: ModalGenerationApproval) => Promise<void>;
 	signal?: AbortSignal;
+	onStoppedBeforeReceipt?: (jobId: string | undefined, prevented: boolean) => void;
 	allowed?: number;
 	replaces?: { trackId: string; elementId: string };
 	once?: boolean;
 	again?: boolean;
 	retry?: boolean;
 	resumeOnly?: boolean;
+	retryStopped?: boolean;
 	variantAccount?: string;
 	projectId?: string;
 	sceneId?: string;
@@ -285,13 +321,24 @@ export const usePoint = create<State>()(
 					allowed = ok.usd ?? price;
 				}
 				const { name: _name, ...sent } = input;
-				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
-				type Accepted = { jobId: string; cost: number; note?: string; take?: string; backend?: GenerationBackend; same?: SameGeneration };
+				const body = { ...sent, backend, once: options?.once ?? true, again: options?.again === true, retry: options?.retry === true, resumeOnly: options?.resumeOnly === true, retryStopped: options?.retryStopped === true, take: options?.take, variantAccount: options?.variantAccount, confirmModal, scope: projectId };
+				const rememberNew = ({ jobId, cost, note, take, backend: acceptedBackend }: Started) => {
+					const pinned = acceptedBackend ?? backend;
+					const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
+					const jobs = get().jobs;
+					const completed = jobs.filter((item) => !isActive(item)).slice(0, 39);
+					set({ jobs: [job, ...jobs.filter((item) => isActive(item) || completed.includes(item))] });
+					return job;
+				};
 				let approvalAccount = options?.approvalAccount;
 				const submit = () => {
-					options?.signal?.throwIfAborted();
-					return api<Accepted | { approval: ModalGenerationApproval }>("generate", {
-						method: "POST", body: JSON.stringify({ ...body, allowed, approvalAccount }),
+					const send = (dispatchId?: string, signal?: AbortSignal) => api<Started | { approval: ModalGenerationApproval }>("generate", {
+						method: "POST", signal, body: JSON.stringify({ ...body, allowed, approvalAccount, dispatchId }),
+					});
+					if (!options?.signal) return send();
+					return submitWithStop(options.signal, send, ({ receipt, prevented }) => {
+						if (receipt && !get().jobs.some((job) => job.id === receipt.jobId)) rememberNew(receipt);
+						options.onStoppedBeforeReceipt?.(receipt?.jobId, prevented);
 					});
 				};
 				let result = await submit();
@@ -312,7 +359,8 @@ export const usePoint = create<State>()(
 					approvalAccount = account;
 					result = await submit();
 				}
-				const { jobId, cost, note, take, backend: acceptedBackend, same } = result;
+				const { jobId, same } = result;
+				if (typeof jobId !== "string" || !jobId) throw new Error("The generator didn't answer. Check the internet connection.");
 				const existing = get().jobs.find((item) => item.id === jobId);
 				if (existing) {
 					if (existing.state === "succeeded" && same?.state === "succeeded") return { ...existing, same };
@@ -320,15 +368,12 @@ export const usePoint = create<State>()(
 					// status read marked the local card interrupted during startup.
 					const resumed: PointJob = isActive(existing) ? { ...existing } : { ...existing, state: "queued", error: null, progress: 0, files: [] };
 					set({ jobs: get().jobs.map((job) => job.id === jobId ? resumed : job) });
-					await get().poll(jobId);
+					const poll = get().poll(jobId);
+					if (!options?.signal) await poll;
 					const current = get().jobs.find((job) => job.id === jobId) ?? resumed;
 					return same ? { ...current, same } : current;
 				}
-				const pinned = acceptedBackend ?? backend;
-				const job: PointJob = { id: jobId, backend: pinned, kind: input.kind, model: input.model, prompt: input.prompt, cost, state: "queued", progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend: pinned }, projectId, sceneId, take, ...(note ? { note } : {}), ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), ...(options?.quiet ? { quiet: true } : {}), ...(options?.replaces ? { replaces: options.replaces } : {}) };
-				const jobs = get().jobs;
-				const completed = jobs.filter((item) => !isActive(item)).slice(0, 39);
-				set({ jobs: [job, ...jobs.filter((item) => isActive(item) || completed.includes(item))] });
+				const job = rememberNew(result);
 				void get().refresh();
 				// an own-card job starts the card: the machine line reads the state now (it polls every 15 s while the card
 				// is off, so it said «Card off» through the whole start) — 1.0.74
