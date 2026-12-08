@@ -215,19 +215,20 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 			await engine.reattach(current, node.id);
 			return;
 		}
+		if (!price) return;
 		const plan = engine.plan(current, node.id, "node");
 		if (plan.blocked.length) {
 			toast.error(t(BLOCK_TEXT[plan.blocked[0].reason]));
 			return;
 		}
-		const report = await engine.run(plan);
+		const report = await engine.run(plan, price);
 		if (report.failed && !useNodesStore.getState().runs[report.failed.nodeId]) toast.error(t(report.failed.error));
 	};
 	return (
 		<div className="flex flex-col gap-1">
 			<button
 				type="button"
-				disabled={!!blocking}
+				disabled={!canRetry && (!price || !!blocking)}
 				onClick={() => void press()}
 				className={cn(FIELD, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-8 rounded-md px-3 text-xs font-medium transition-colors")}
 				data-node-make={!canRetry && !recoveringTake ? "" : undefined}
@@ -235,7 +236,7 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 				data-node-price={canRetry ? "" : price?.usd ?? ""}
 				data-node-steps={canRetry ? "" : price?.steps ?? ""}
 			>
-				{canRetry ? t("Retry") : recoveringTake ? t("Recover take") : makeLabel(t, price, fresh)}
+				{canRetry ? t("Retry") : recoveringTake ? t("Recover take") : price ? makeLabel(t, price, fresh) : t("Checking the price…")}
 			</button>
 			{blocking && !saidAbove && (
 				<p className="text-muted-foreground text-[11px] leading-snug" data-node-blocked>

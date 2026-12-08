@@ -363,11 +363,12 @@ function RunButton() {
 			type="button"
 			disabled={!steps}
 			title={why || undefined}
-			onClick={() =>
-				void runBoard().then((r) => {
+			onClick={() => {
+				if (!preview) return;
+				void runBoard(preview).then((r) => {
 					if (r?.failed && !useNodesStore.getState().runs[r.failed.nodeId]) toast.error(t(r.failed.error));
-				})
-			}
+				});
+			}}
 			className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground ml-1 flex h-7 items-center gap-1 rounded-md pr-2.5 pl-2 text-[12px] font-medium tabular-nums transition-colors"
 			data-canvas-run={steps ? "ready" : "off"}
 			data-canvas-run-price={price?.usd ?? ""}

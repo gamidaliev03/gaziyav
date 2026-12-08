@@ -56,18 +56,21 @@ test("canvas previews share pending quotes and a purchase checks the current pri
 	const cache: PreviewQuoteCache = new WeakMap();
 	const prices: Array<boolean | undefined> = [];
 	let actualPrice = 0.01;
+	let account = "a".repeat(64);
+	let orders = 0;
 	const engine = createEngine({
 		voice: {
 			price: (_node, _inputs, { again } = {}) => {
 				prices.push(again);
-				return { usd: actualPrice, steps: 1 };
+				return { usd: actualPrice, steps: 1, account };
 			},
 			run: async (_node, _inputs, ctl) => {
-				expect((ctl as StepCtl).quotedUsd).toBe(0.02);
+				orders++;
+				expect(ctl).toMatchObject({ budgetUsd: 0.02, quotedUsd: 0.02, budgetAccount: account });
 				return out("audio");
 			},
 		},
-	}, b.hooks);
+	}, b.hooks, { limitUsd: () => 0.1 });
 	const plan = engine.plan(b.board, b.ids.voice);
 	const [boardQuote, cardQuote] = await Promise.all([
 		engine.priceOf(plan, b.board, cache),
@@ -79,8 +82,16 @@ test("canvas previews share pending quotes and a purchase checks the current pri
 	const take = { ...plan, steps: plan.steps.map((step) => ({ ...step, again: true })) };
 	expect((await engine.priceOf(take, b.board, cache)).usd).toBe(0.01);
 	actualPrice = 0.02;
-	expect((await engine.run(plan)).done).toContain(b.ids.voice);
+	expect((await engine.run(plan, cardQuote)).failed?.error).toContain("The price has changed.");
 	expect(prices).toEqual([false, true, false]);
+	expect(orders).toBe(0);
+	const refreshed = await engine.priceOf(plan, b.board);
+	account = "b".repeat(64);
+	expect((await engine.run(plan, refreshed)).failed?.error).toContain("The generation account changed.");
+	expect(orders).toBe(0);
+	const current = await engine.priceOf(plan, b.board);
+	expect((await engine.run(plan, current)).done).toContain(b.ids.voice);
+	expect(orders).toBe(1);
 });
 
 test("canvas voice waits for consent to the reservation and carries its ceiling and account together", async () => {

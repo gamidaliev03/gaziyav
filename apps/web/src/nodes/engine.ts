@@ -239,13 +239,13 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 
 		priceOf: (plan, board, previewQuotes) => priceSteps(table, plan, board, previewQuotes),
 
-		async run(plan) {
+		async run(plan, displayedPrice) {
 			const report: RunReport = { done: [], cancelled: false, usd: 0 };
 			const projectId = plan.projectId ?? hooks.projectId();
 			if (!isActive(projectId)) return { ...report, cancelled: true };
 			const flightKey = (nodeId: string) => key(projectId, plan.boardId, nodeId);
 			const fail = (nodeId: string, error: string): RunReport => {
-				setRun(projectId, nodeId, { status: "error", error, stage: undefined, progress: undefined });
+				if (!flights.has(flightKey(nodeId))) setRun(projectId, nodeId, { status: "error", error, stage: undefined, progress: undefined });
 				return { ...report, failed: { nodeId, error } };
 			};
 			if (plan.blocked.length) return fail(plan.blocked[0].nodeId, BLOCK_TEXT[plan.blocked[0].reason]);
@@ -258,11 +258,27 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				const at = plan.steps.find((s) => price.perNode[s.nodeId]?.blocking === price.blocking || !price.perNode[s.nodeId])?.nodeId ?? plan.target;
 				return fail(at, price.blocking);
 			}
+			if (displayedPrice) {
+				const changedAccount = plan.steps.find(({ nodeId }) => {
+					const account = displayedPrice.perNode[nodeId]?.account;
+					const current = price.perNode[nodeId];
+					return account && !current?.cached && account !== current?.account;
+				});
+				if (changedAccount) return fail(changedAccount.nodeId, "The generation account changed. Check the price and run again.");
+				if (price.usd > displayedPrice.usd + 1e-9) {
+					const changed = plan.steps.find(({ nodeId }) => {
+						const current = price.perNode[nodeId];
+						const shown = displayedPrice.perNode[nodeId];
+						return !!current && !current.cached && current.usd > (shown?.cached ? 0 : shown?.usd ?? 0);
+					});
+					return fail(plan.target || changed?.nodeId || plan.steps[0].nodeId, "The price has changed. Check the new price and run again.");
+				}
+			}
 			const limit = options.limitUsd?.() ?? Number.POSITIVE_INFINITY;
 			if (price.usd > limit + 1e-9 && options.confirm && !(await options.confirm(price, plan))) return { ...report, cancelled: true };
 			if (!isActive(projectId)) return { ...report, cancelled: true };
-			// what the press agreed to: the sum shown, or the limit under which no question is asked
-			const agreed = Math.max(price.usd, Number.isFinite(limit) ? limit : price.usd);
+			// A priced button authorizes its displayed ceiling. Programmatic plans still use the configured limit.
+			const agreed = displayedPrice?.usd ?? Math.max(price.usd, Number.isFinite(limit) ? limit : price.usd);
 			const chain = { ac: new AbortController(), nodes: new Set(plan.steps.map((s) => s.nodeId)), projectId };
 			chains.add(chain);
 			for (const s of plan.steps) if (!flights.has(flightKey(s.nodeId))) setRun(projectId, s.nodeId, { status: "waiting", stage: undefined, progress: undefined, error: undefined, price: price.perNode[s.nodeId] });
@@ -350,7 +366,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 								continue;
 							}
 							const available = Math.max(0, round(agreed - report.usd - reserved));
-							const budget = price.estimated ? (uncertain ? available : Math.min(available, quote?.usd ?? 0)) : undefined;
+							const stepPrice = quote?.cached ? 0 : quote?.usd ?? 0;
+							const budget = displayedPrice || price.estimated ? (uncertain ? available : Math.min(available, stepPrice)) : undefined;
 							reserved += budget ?? 0;
 							estimating = uncertain;
 							pending.splice(i, 1);

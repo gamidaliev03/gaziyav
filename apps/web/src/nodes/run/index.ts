@@ -122,10 +122,11 @@ export async function previewBoard(board = shownBoard(S()), previewQuotes?: Prev
 }
 
 /** «Run»: the whole board, once (what is made stays made); what waits for the person is left for later. */
-export async function runBoard(): Promise<RunReport | null> {
-	const preview = await previewBoard();
+export async function runBoard(displayed?: BoardPreview): Promise<RunReport | null> {
+	if (displayed && shownBoard(S())?.id !== displayed.plan.boardId) return null;
+	const preview = displayed ?? await previewBoard();
 	if (!preview?.plan.steps.length) return null;
-	return nodeEngine.run(preview.plan);
+	return nodeEngine.run(preview.plan, displayed?.price);
 }
 
 /**

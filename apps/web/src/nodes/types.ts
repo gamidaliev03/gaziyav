@@ -129,7 +129,7 @@ export interface NodeEngine {
 	plan(board: Board, nodeId: string, scope?: RunScope): ChainPlan;
 	priceOf(plan: ChainPlan, board: Board, previewQuotes?: PreviewQuoteCache): Promise<ChainPrice>;
 	/** Runs the plan after the press (the press is the consent under the spend limit; above it the engine asks once). */
-	run(plan: ChainPlan): Promise<RunReport>;
+	run(plan: ChainPlan, displayedPrice?: ChainPrice): Promise<RunReport>;
 	/** One node, or everything running when no id. */
 	cancel(nodeId?: string): void;
 	/** On opening a board: every node with a saved job is followed again. */

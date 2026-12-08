@@ -16,6 +16,7 @@ export const RU_1127_CANVAS: Record<string, string> = {
 	"Show all": "Показать всё",
 	"Checking the price…": "Проверяем цену…",
 	"Check the price again": "Проверить цену ещё раз",
+	"The price has changed. Check the new price and run again.": "Цена изменилась. Проверьте новую сумму и запустите снова.",
 	Node: "Нода",
 	"Node actions": "Действия с нодой",
 	"Nothing takes this": "Сюда ничего не подключается",
