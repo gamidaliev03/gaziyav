@@ -518,7 +518,11 @@ export function NumberParamField({
 			// clip's value (it used to set every clip to the distance dragged).
 			onScrub={mixed ? (pixels) => previewFromDisplay(mixedScrubValue({ first: displayValue, pixels, perPixel })) : previewFromDisplay}
 			onScrubEnd={onCommit}
-			onDoubleClick={onReset}
+			onDoubleClick={onReset ? (event) => {
+				// Finish the focused draft so the field displays the reset value immediately.
+				event.currentTarget.blur();
+				onReset();
+			} : undefined}
 		/>
 	);
 }

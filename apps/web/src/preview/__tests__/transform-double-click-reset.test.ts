@@ -113,14 +113,14 @@ function resetHandlers(root: React.ReactElement): Record<string, unknown> {
 }
 
 describe("Transform number double-click reset", () => {
-	test("NumberParamField forwards double-click to the reset callback", () => {
-		let reset = 0;
+	test("NumberParamField ends the focused edit before resetting on double-click", () => {
+		const calls: string[] = [];
 		const Field = property.NumberParamField as unknown as (props: Record<string, unknown>) => React.ReactElement<Record<string, unknown>>;
-		const rendered = capture(() => Field({ param: numberParam, value: 45, onPreview: () => {}, onCommit: () => {}, onReset: () => reset++ }));
+		const rendered = capture(() => Field({ param: numberParam, value: 45, onPreview: () => {}, onCommit: () => {}, onReset: () => calls.push("reset") }));
 		const handler = (rendered.props as { onDoubleClick?: unknown }).onDoubleClick;
 		expect(typeof handler).toBe("function");
-		if (typeof handler === "function") handler();
-		expect(reset).toBe(1);
+		if (typeof handler === "function") handler({ currentTarget: { blur: () => calls.push("blur") } });
+		expect(calls).toEqual(["blur", "reset"]);
 	});
 
 	test("Scale and Rotate fields reset their own values and undo independently", () => {
