@@ -57,7 +57,7 @@ export async function quoteVoiceoverJob(o: { voiceId?: string; text: string; lan
 	return quoteVoiceOver({ model: model.id, text, voiceId: voice.voice, cloned: !!mine, language: lang, style, signal: o.signal });
 }
 
-export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number }) {
+export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd, expectedAccount }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number; expectedAccount?: string }) {
 	const model = speechModel(modelId);
 	const api = provider(model.api);
 	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
@@ -91,7 +91,7 @@ export function startVoiceoverJob({ source, voiceId, text, language, model: mode
 				await job.step("speech", async (signal) => {
 					const { cost, note } = await speak(
 						{ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang, style: voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang }), speed: settings.speechSpeed, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text } } : {}) },
-						{ signal, approvedMaxUsd, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
+						{ signal, approvedMaxUsd, expectedAccount, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
 					);
 					job.charge(cost);
 					if (note) job.detail("speech", note);

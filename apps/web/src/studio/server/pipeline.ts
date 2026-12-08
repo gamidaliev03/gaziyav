@@ -100,6 +100,7 @@ export function startVoiceover({
 	language,
 	model,
 	maxUsd,
+	expectedAccount,
 }: {
 	source?: Segment;
 	voiceId?: string;
@@ -110,6 +111,7 @@ export function startVoiceover({
 	 *  it was dropped here, so the window's pick never reached the voice. */
 	model?: string;
 	maxUsd?: number;
+	expectedAccount?: string;
 }) {
 	if (maxUsd !== undefined && (typeof maxUsd !== "number" || !Number.isFinite(maxUsd) || maxUsd < 0)) {
 		throw new StudioError("Invalid approved voice budget.");
@@ -117,7 +119,7 @@ export function startVoiceover({
 	const dub = dubLanguage(language);
 	const words = text.trim();
 	if (!words) throw new StudioError("Type the voice-over text (or use AI script)");
-	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, approvedMaxUsd: maxUsd, ...(typeof model === "string" && model ? { model } : {}) });
+	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, approvedMaxUsd: maxUsd, expectedAccount, ...(typeof model === "string" && model ? { model } : {}) });
 }
 
 // MARK: Pre-flight check before the lipsync
@@ -149,6 +151,7 @@ export interface Preflight {
 	sent?: Awaited<ReturnType<typeof preflightExtras>>["sent"];
 	/** The plan's price in dollars (null: not known, e.g. kie.ai) — the number the button shows. */
 	usd?: number;
+	lipsyncAccount?: string;
 	/** Price of the speech still to make. Modal reports actual GPU cost after the job. */
 	voiceUsd?: number;
 	voiceEstimated?: boolean;
@@ -271,7 +274,9 @@ export async function preflight({
 			out.checks.push({ level: "fail", text: out.blocking });
 		}
 		if (fal.api === "wavespeed" && !out.cached) {
-			fal = (await quoteWavespeedLipsyncRate(fal, signal)).model;
+			const quote = await quoteWavespeedLipsyncRate(fal, signal);
+			fal = quote.model;
+			out.lipsyncAccount = quote.account;
 			out.estimated = true;
 		}
 		const bill = Math.max(speech, fal.id.includes("kling") ? length : speech);
@@ -309,12 +314,15 @@ export async function preflight({
 					sample ? quoteModalLipsync(lipsyncModel(sample.model), sample.seconds, signal).catch(() => null) : null,
 				]);
 				total = quoted.usd;
+				out.lipsyncAccount = quoted.pieces.find(Boolean)?.account;
 				out.plan = { ...out.plan, usd: total, freshUsd: newTake.usd };
 				out.sample = sample && sampleQuote ? { ...sample, usd: sampleQuote.usd } : null;
 			} else {
 				const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" || fit === "cut" ? Math.min(speech, length) : speech;
 				const seconds = Math.min(fal.maxSeconds ?? Infinity, Math.max(wanted, fal.minSeconds ?? 0) + TAIL_SECONDS);
-				total = (await quoteModalLipsync(fal, seconds, signal)).usd;
+				const quote = await quoteModalLipsync(fal, seconds, signal);
+				total = quote.usd;
+				out.lipsyncAccount = quote.account;
 			}
 		}
 		out.usd = total;
@@ -383,6 +391,7 @@ export function startLipsync({
 	sampleModel,
 	cuts,
 	maxUsd,
+	expectedAccount,
 	recoverOnly,
 	...rest
 }: {
@@ -391,6 +400,7 @@ export function startLipsync({
 	model: LipsyncModelId;
 	/** The most this run may charge (the press agreed to an estimate): a plan above it stops before anything is sent. */
 	maxUsd?: unknown;
+	expectedAccount?: string;
 	recoverOnly?: unknown;
 	fit?: LengthFit;
 	/** A new take: the ordinary cache is skipped. Retry supplies the same ID. */
@@ -455,7 +465,7 @@ export function startLipsync({
 							return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 						}
 					}
-					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, recoverOnly: recovery });
+					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, expectedAccount, recoverOnly: recovery });
 					if (!sample) {
 						const result = getFile(r.fileId).path;
 						if (takeId) putCached(attemptKey, result);
@@ -565,6 +575,7 @@ export function startLipsync({
 							resumeKey: attemptKey,
 							separateAttempt: !!takeId,
 							approvedMaxUsd,
+							expectedAccount,
 							recoverOnly: recovery,
 							kie,
 							options,

@@ -16,7 +16,8 @@ import { EditorCore } from "@/core";
 import { compoundLength, mediaCompounds, placeMediaCompound } from "@/timeline/media-compounds";
 import { effectsRegistry } from "@/effects";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
-import { generate, useGenerateStore } from "@/generate/run";
+import { findVoiceResult, generate, useGenerateStore } from "@/generate/run";
+import { approveSpend } from "@/cloud/spend";
 import { chooseVoice, ensureSavedVoices, findVoice, langOf, line, speaks, type VoiceChoice, voiceChoices } from "./voice-choice";
 import { languagesOf } from "@/fal/model-voices";
 import { platformOf, platformOfVoice, speechUsd } from "@/wavespeed/voice-platforms";
@@ -43,7 +44,7 @@ import type { NeuralFamilyId } from "@/neural/catalog";
 import type { ParamValue } from "@/params";
 import { getElementParam, getElementParams, readElementParamValue, writeElementParamValue } from "@/params/registry";
 import { removePausesInClip } from "@/silence/clip";
-import { chosenModel as studioLipsyncModel, lipsync, voiceover, voiceOnly } from "@/studio/client/actions";
+import { chosenModel as studioLipsyncModel, lipsync, preflight as studioPreflight, voiceover, voiceOnly } from "@/studio/client/actions";
 import { studioApi, uploadOnce } from "@/studio/client/api";
 import { audioUnder, setVoiceFromAsset, setVoiceFromTimeline } from "@/studio/client/voice-timeline";
 import { currentClip, placeGenerated } from "@/studio/client/editor-bridge";
@@ -1295,7 +1296,7 @@ async function voiceFor(said: unknown, model: FalModel, unspent: string): Promis
 	return picked.choice;
 }
 
-async function generateThing(kind: "voice", args: Args) {
+async function generateThing(kind: "voice", args: Args, signal: AbortSignal) {
 	if (!useFal.getState().status) await useFal.getState().refresh();
 	const missing = await generatorReady(kind);
 	if (missing) fail(missing);
@@ -1329,8 +1330,6 @@ async function generateThing(kind: "voice", args: Args) {
 	}
 	const tts = ttsPrice(text.length, chosen);
 	const what = `a voice of ${text.length} characters`;
-	const quoted = await paidStep(`${what} (${tts.model.title})`, tts.cost, tts.api, args.quote);
-	if (quoted) return quoted;
 	// Where it goes is settled now: several voices asked at once are made one after another, and the playhead at the
 	// moment each one is ready says nothing (seven lines all landed at 0).
 	const start = args.start !== undefined ? Number(args.start) : sec(ed.playback.getCurrentTime());
@@ -1339,7 +1338,7 @@ async function generateThing(kind: "voice", args: Args) {
 	const key = `${projectId()}|${chosen.id}|${String(args.speaker ?? args.trend ?? "")}|${String(args.lang ?? "")}|${String(args.style ?? "")}|${text}`;
 	const known = voicesMade.get(key);
 	const kept = known && Date.now() - known.at < 30 * 60_000 && args.again !== true ? ed.media.getAssets().find((a) => a.id === known.media) : undefined;
-	if (kept) {
+	if (kept && !args.quote) {
 		const same: Record<string, unknown> = { media: kept.id, name: kept.name, ...(kept.duration ? { seconds: Math.round(kept.duration * 100) / 100 } : {}), spent: "nothing new charged: this voice was made a moment ago by the same request (again:true makes a new take)" };
 		if (args.place === false) return { ...same, note: "In Media, not placed." };
 		const tracks = ed.scenes.getActiveScene().tracks;
@@ -1347,16 +1346,22 @@ async function generateThing(kind: "voice", args: Args) {
 		return { ...same, placed: there ? describe(there.t, there.e) : addMedia({ media: kept.id, start }) };
 	}
 	const { quote: _quote, place: _place, start: _start, again: _again, ...body } = args;
+	const title = `${what} (${tts.model.title})`;
+	const local = args.again !== true && findVoiceResult(useGenerateStore.getState().results, projectId(), body);
+	const price = local ? { usd: 0, cached: true } : await studioApi.quoteGenerateVoice({ ...body, newTake: args.again === true }, signal);
+	if (args.quote) return `${title} on ${API_LABEL[tts.api]}: up to ${usd(price.usd)} (nothing spent) · ${budgetLine(await readBudget())}.`;
+	const approval = price.cached ? {} : await approveStudioStep(title, price, tts.api, text);
+	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
 	let made: MediaAsset | null = null;
 	let serverJobId = "";
 	// What went wrong, in the generator's own words (the toast is for the person at the screen; Claude reads this).
 	let why = "";
-	const ok = await generate(kind, body, { queue: true, toMedia: (a) => { made = a; serverJobId = useGenerateStore.getState().running.voice?.jobId ?? ""; }, onFail: (reason) => (why = reason) });
+	const ok = await generate(kind, { ...body, ...approval, ...("account" in price && price.cached ? { maxUsd: 0, expectedAccount: price.account } : {}) }, { queue: true, again: args.again === true, toMedia: (a) => { made = a; serverJobId = useGenerateStore.getState().running.voice?.jobId ?? ""; }, onFail: (reason) => (why = reason) });
 	const asset = made as MediaAsset | null;
 	if (!ok || !asset) fail(`The ${kind} wasn't made${why ? `: ${why}` : " (see the message in the app)"}. Nothing was charged.`);
 	const voice = asset as MediaAsset;
 	const measured = serverJobId ? await studioApi.job(serverJobId).then((j) => j.cost).catch(() => undefined) : undefined;
-	const actual = typeof measured === "number" && measured >= 0 ? measured : tts.cost;
+	const actual = typeof measured === "number" && measured >= 0 ? measured : price.cached ? 0 : price.usd;
 	const out: Record<string, unknown> = { media: voice.id, name: voice.name, ...(voice.duration ? { seconds: Math.round(voice.duration * 100) / 100 } : {}), model: `${chosen.title} on ${API_LABEL[tts.api]}`, voice: line(voiceChoice), language: lang ? `${lang.en} (${lang.code})` : codes ? "auto (from the text)" : "read from the text", costUsd: Math.round(actual * 1e4) / 1e4 };
 	// (principle 4) heard before it is trusted: Whisper reads the words back; for a language it reads less surely, say so
 	if (lang && lang.code !== "ru" && lang.code !== "en") out.check = `Check the words before keeping it: analyze {what:"words", id:<this clip>} (Whisper reads ${lang.en}${/^(vi|th|yue|zh|hi|ar|he)$/.test(lang.code) ? " less surely than English: tones and spelling may differ even when the voice is right — say so" : ""}).`;
@@ -1425,11 +1430,33 @@ async function aiEffect(args: Args, signal: AbortSignal) {
 	return r.jobs.join("; ") || "Done.";
 }
 
-/** Claude's paid step that runs in the studio pipeline: its price from the same tables, within the budget. */
-async function paidStep(what: string, cost: number, api: AiApi, quote: unknown): Promise<string | null> {
-	if (quote) return `${what} on ${API_LABEL[api]}: ≈ ${usd(cost)} (nothing spent) · ${budgetLine(await readBudget())}.`;
-	if (underBudget()) await gate(what, cost, api);
-	return null;
+async function studioEstimate(what: string, cost: number, api: AiApi) {
+	return `${what} on ${API_LABEL[api]}: ≈ ${usd(cost)} (nothing spent) · ${budgetLine(await readBudget())}.`;
+}
+
+async function approveStudioStep(what: string, quote: { usd: number; account?: string; forecast?: number | null }, api: AiApi, text?: string) {
+	if (!quote.account) fail(`Could not verify the ${API_LABEL[api]} account for this price. Nothing was spent.`);
+	if (underBudget()) await gate(what, quote.usd, api);
+	const approval = await approveSpend(`${API_LABEL[api]} · ${what}`, quote.usd, text, false, quote.forecast != null ? { forecast: quote.forecast } : undefined);
+	if (approval?.usd == null) return fail("Generation was not started. Nothing was spent.");
+	return { maxUsd: approval.usd, expectedAccount: quote.account };
+}
+
+async function approveAgentVoice(text: string, speaker: string, model: FalModel, signal: AbortSignal, lang?: string) {
+	const quote = await studioApi.quoteGenerateVoice({ text, speaker, model: model.id, lang }, signal);
+	if (quote.cached) return { maxUsd: 0, expectedAccount: quote.account };
+	return approveStudioStep(`a voice of ${text.length} characters`, quote, apiOf(model), text);
+}
+
+async function approveAgentLipsync(ed: EditorCore, pid: string, clipId: string, model: FalModel, signal: AbortSignal) {
+	const quote = await studioPreflight(ed, pid, signal, clipId, { modelId: model.id }).catch((error) => {
+		if (signal.aborted) throw error;
+		return null;
+	});
+	// An unavailable quote still lets the server follow the original receipt or use a completed local result.
+	if (!quote || quote.cached) return { maxUsd: 0, recoverOnly: true };
+	if (quote.blocking || quote.usd == null) return fail(quote.blocking || "Could not verify the lipsync price. Nothing was spent.");
+	return approveStudioStep(model.title, { usd: quote.usd, account: quote.lipsyncAccount }, apiOf(model));
 }
 
 const clipSeconds = (element: TimelineElement) => element.duration / TICKS_PER_SECOND;
@@ -1668,10 +1695,8 @@ async function lipsyncTo(args: Args, found: Found & { element: VideoElement }, s
 	const voiceUsd = studioVoice ? voiceCost(text.length) : 0;
 	// (a ready voice is spoken first by generate voice, which prices and charges itself: in the quote, not charged twice)
 	const readyUsd = ready && text ? ttsPrice(text.length).cost : 0;
-	let spokenCost: number | undefined;
 	const what = `lipsync of ${seconds.toFixed(1)} s to ${how} (${lipModel.title} [${lipModel.id}])`;
-	const quoted = await paidStep(what, lip.cost + voiceUsd + readyUsd, lip.api, args.quote);
-	if (quoted) return quoted;
+	if (args.quote) return studioEstimate(what, lip.cost + voiceUsd + readyUsd, lip.api);
 	const store = useStudioStore.getState();
 	select([found]);
 	store.pin(pid, found.element.id);
@@ -1694,18 +1719,21 @@ async function lipsyncTo(args: Args, found: Found & { element: VideoElement }, s
 	} else if (piece) await setVoiceFromAsset(pid, piece.asset);
 	else if (ready) {
 		// a ready voice: spoken first (generate voice prices and charges it), kept in Media, then the lips follow it
-		const made = (await generateThing("voice", { text, speaker: ready.id, model: speechModel.id, place: false })) as { media?: string };
+		const made = (await generateThing("voice", { text, speaker: ready.id, model: speechModel.id, place: false }, signal)) as { media?: string };
 		if (!made?.media) fail(`The voice wasn't made. Nothing was spent.`);
 		await setVoiceFromAsset(pid, findMedia(made.media));
 	} else if (studioVoice) {
 		store.patch(pid, { voice: studioVoice.id, voiceName: studioVoice.name });
-		await voiceover(ed, pid, undefined, { modelId: speechModel.id });
+		const approval = await approveAgentVoice(text, studioVoice.id, speechModel, signal);
+		await voiceover(ed, pid, undefined, { modelId: speechModel.id, ...approval });
 		const v = useStudioStore.getState().runs.voiceover;
 		if (v?.error) fail(forClaude(v.error));
-		spokenCost = v?.job?.cost;
+		if (underBudget()) await charged("voice for lipsync", v?.job?.cost ?? voiceUsd, apiOf(speechModel), v?.job?.id);
 	}
 	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
-	await lipsync(ed, pid, undefined, { modelId: lipModel.id });
+	const approval = await approveAgentLipsync(ed, pid, found.element.id, lipModel, signal);
+	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+	await lipsync(ed, pid, undefined, { modelId: lipModel.id, ...approval });
 	const l = useStudioStore.getState().runs.lipsync;
 	if (l?.error) fail(forClaude(l.error));
 	// the result's second 0 belongs at the clip's start; its sound: the song under it, the piece, the file or the made voice
@@ -1731,7 +1759,7 @@ async function lipsyncTo(args: Args, found: Found & { element: VideoElement }, s
 	const done = `${l?.done ?? "Lipsync done; the result replaced the clip."}${moved}`;
 	if (!underBudget()) return `${done} (${how}; ${lipModel.title})`;
 	const newest = Object.entries(useStudioStore.getState().versions).filter(([k]) => k.startsWith(`${pid}|`)).flatMap(([, v]) => v).sort((a, b) => b.createdAt - a.createdAt)[0];
-	return `${done} (${how}; ${lipModel.title} [${lipModel.id}] on ${API_LABEL[lip.api]}) ${await charged(what, (spokenCost ?? voiceUsd) + (l?.job?.cost ?? newest?.cost ?? lip.cost), lip.api, l?.job?.id)}.`;
+	return `${done} (${how}; ${lipModel.title} [${lipModel.id}] on ${API_LABEL[lip.api]}) ${await charged(what, l?.job?.cost ?? newest?.cost ?? lip.cost, lip.api, l?.job?.id)}.`;
 	}
 }
 
@@ -1753,22 +1781,26 @@ async function speak(args: Args, mode: "lipsync" | "under", signal: AbortSignal)
 	const lipModel = falChoice("lipsync");
 	const lip = mode === "lipsync" ? lipCost(speechSeconds(text), lipModel) : { cost: 0, api: tts.api };
 	const what = mode === "lipsync" ? `lipsync of ~${Math.round(speechSeconds(text))} s` : `a voice of ${text.length} characters`;
-	const quoted = await paidStep(what, voiceUsd + lip.cost, lip.cost ? lip.api : tts.api, args.quote);
-	if (quoted) return quoted;
+	if (args.quote) return studioEstimate(what, voiceUsd + lip.cost, lip.cost ? lip.api : tts.api);
 	// this call's own defaults, never the panel's draft of the clip (its place, length choice, captions: audit bug 8)
 	store.patch(pid, { text, voice: voice.id, voiceName: voice.name, source: "clip", audioOnly: mode === "under", dub: undefined, place: "replace", fit: undefined, offset: 0, captions: false });
 	if (!currentClip(ed)) fail("Select the clip first.");
 	const span = { at: found.element.startTime / TICKS_PER_SECOND, end: (found.element.startTime + found.element.duration) / TICKS_PER_SECOND };
-	await voiceover(ed, pid, undefined, { modelId: tts.model.id });
+	const voiceApproval = await approveAgentVoice(text, voice.id, tts.model, signal);
+	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+	await voiceover(ed, pid, undefined, { modelId: tts.model.id, ...voiceApproval });
 	const v = useStudioStore.getState().runs.voiceover;
 	if (v?.error) fail(forClaude(v.error));
 	const voiceActual = v?.job?.cost ?? voiceUsd;
+	const voiceSpent = underBudget() ? await charged("voice-over", voiceActual, tts.api, v?.job?.id) : "";
 	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
 	if (mode === "under") {
 		voiceOnly(ed, pid);
-		return `The new voice is under the clip (${voice.name}, ${tts.model.title} on ${API_LABEL[tts.api]}).${underBudget() ? ` ${await charged(what, voiceActual, tts.api, v?.job?.id)}.` : ""}`;
+		return `The new voice is under the clip (${voice.name}, ${tts.model.title} on ${API_LABEL[tts.api]}).${voiceSpent ? ` ${voiceSpent}.` : ""}`;
 	}
-	await lipsync(ed, pid, undefined, { modelId: lipModel.id });
+	const lipApproval = await approveAgentLipsync(ed, pid, found.element.id, lipModel, signal);
+	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+	await lipsync(ed, pid, undefined, { modelId: lipModel.id, ...lipApproval });
 	const l = useStudioStore.getState().runs.lipsync;
 	if (l?.error) fail(forClaude(l.error));
 	// a longer result is cut back to the clip, as lipsyncTo does (on the magnetic main track it pushed the rest of the cut)
@@ -1778,7 +1810,7 @@ async function speak(args: Args, mode: "lipsync" | "under", signal: AbortSignal)
 		// What the lipsync really cost when the run says (its version keeps fal's list price), the voice on top.
 		const newest = Object.entries(useStudioStore.getState().versions).filter(([k]) => k.startsWith(`${pid}|`)).flatMap(([, v]) => v).sort((a, b) => b.createdAt - a.createdAt)[0];
 		const lipUsd = l?.job?.cost ?? newest?.cost ?? lip.cost;
-		return `${l?.done ?? "Lipsync done; the result replaced the clip."} ${await charged(what, voiceActual + lipUsd, lip.api, l?.job?.id ?? v?.job?.id)}.`;
+		return `${l?.done ?? "Lipsync done; the result replaced the clip."} ${await charged(what, lipUsd, lip.api, l?.job?.id)}.`;
 	}
 	return l?.done ?? "Lipsync done; the result replaced the clip.";
 }
@@ -1803,24 +1835,29 @@ async function dub(args: Args, signal: AbortSignal) {
 	const lipModel = falChoice("lipsync");
 	const dubLip = args.lipsync ? lipCost(dubSeconds, lipModel) : { cost: 0, api: dubTts.api };
 	const dubWhat = `a dub of ${Math.round(dubSeconds)} s into ${language!.name}${args.lipsync ? " with lipsync" : ""}`;
-	const dubQuote = await paidStep(dubWhat, dubVoice + dubLip.cost, dubLip.cost ? dubLip.api : dubTts.api, args.quote);
-	if (dubQuote) return dubQuote;
+	if (args.quote) return studioEstimate(dubWhat, dubVoice + dubLip.cost, dubLip.cost ? dubLip.api : dubTts.api);
 	const r = await translateClipSpeech({ editor: editor(), clip, language: language.code, signal, onStage: () => {} });
 	applyDubText(pid, r);
 	useStudioStore.getState().patch(pid, { voice: dubSpeaker.id, voiceName: dubSpeaker.name, source: "clip", audioOnly: !args.lipsync });
-	await voiceover(editor(), pid, undefined, { modelId: dubTts.model.id });
+	const voiceApproval = await approveAgentVoice(r.text, dubSpeaker.id, dubTts.model, signal, language.code);
+	if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+	await voiceover(editor(), pid, undefined, { modelId: dubTts.model.id, ...voiceApproval });
 	const v = useStudioStore.getState().runs.voiceover;
 	if (v?.error) fail(v.error);
+	const voiceSpent = underBudget() ? await charged(dubWhat, v?.job?.cost ?? dubVoice, dubTts.api, v?.job?.id) : undefined;
 	let lipActual: number | undefined;
 	let lipJobId: string | undefined;
 	if (args.lipsync) {
-		await lipsync(editor(), pid, undefined, { modelId: lipModel.id });
+		const lipApproval = await approveAgentLipsync(editor(), pid, found.element.id, lipModel, signal);
+		if (signal.aborted) throw new DOMException("Stopped", "AbortError");
+		await lipsync(editor(), pid, undefined, { modelId: lipModel.id, ...lipApproval });
 		const l = useStudioStore.getState().runs.lipsync;
 		if (l?.error) fail(l.error);
 		lipActual = l?.job?.cost;
 		lipJobId = l?.job?.id;
 	} else voiceOnly(editor(), pid);
-	return { translated: r.text.slice(0, 400), language: language!.name, voice: line(dubSpeaker), model: dubTts.model.title, ...(underBudget() ? { spent: await charged(dubWhat, (v?.job?.cost ?? dubVoice) + (lipActual ?? dubLip.cost), dubLip.api, lipJobId ?? v?.job?.id) } : {}) };
+	const spent = underBudget() && args.lipsync ? await charged(dubWhat, lipActual ?? dubLip.cost, dubLip.api, lipJobId) : voiceSpent;
+	return { translated: r.text.slice(0, 400), language: language!.name, voice: line(dubSpeaker), model: dubTts.model.title, ...(spent && { spent }) };
 }
 
 /** What is said, as numbered phrases with timeline times, per clip (hear-tools.ts: cached per file, instant after edits). */
@@ -2185,7 +2222,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 		name: "generate_voice",
 		description: "Voice-over from text on Modal. speaker = a voice id the voice listing gives (find_content {kind:\"voice\"}): Qwen3 TTS ready voices (ryan, vivian…), its looks (trend:…) and saved sample-based voices (local:…). Only voices of the model's own platform speak on it. No speaker: the model's first ready voice. An unknown or incompatible voice is refused with what to pass instead; nothing is cloned silently. language (ru, en, de… or a name) goes to the model where it has a language field. style: excited, calm, whisper… (Qwen3 TTS).",
 		parameters: obj({ text: S("Text"), speaker: S("Voice id from the voice listing"), model: S("A speech model id for this call only (price_plan {kind:'voice'}) or 'cheapest'; default: the one in use"), language: S("ISO code or name: the language spoken (default: auto from the text)"), style: S("Optional"), start: N("Seconds") }, ["text"]),
-		run: (a) => generateThing("voice", a),
+		run: (a, signal) => generateThing("voice", a, signal),
 	},
 	{
 		name: "find_sound",

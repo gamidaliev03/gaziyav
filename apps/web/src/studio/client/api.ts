@@ -49,10 +49,12 @@ export const studioApi = {
 		signal?: AbortSignal,
 	) => post<{ text: string }>("ai/script", body, signal),
 	startFragment: (body: { url: string; start: number; end: number; title?: string; full?: boolean }) => post<JobState>("jobs/fragment", body),
-	startVoiceover: (body: { source?: Segment; voiceId?: string; voiceName?: string; text: string; language?: string; model?: string; maxUsd?: number }) =>
+	quoteGenerateVoice: (body: Record<string, unknown>, signal?: AbortSignal) =>
+		post<{ usd: number; estimated: boolean; account?: string; cached?: boolean; forecast?: number | null }>("quote/generate-voice", body, signal),
+	startVoiceover: (body: { source?: Segment; voiceId?: string; voiceName?: string; text: string; language?: string; model?: string; maxUsd?: number; expectedAccount?: string }) =>
 		post<JobState>("jobs/voiceover", body),
 	/** `fresh`: a new take even when this lipsync was made before (else the earlier result comes back free). */
-	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; takeId?: string; maxUsd?: number; recoverOnly?: boolean; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
+	startLipsync: (body: { video: Segment; audioFileId: string; model: string; fit?: "loop" | "speed" | "pad" | "pingpong" | "freeze" | "cut"; fresh?: boolean; takeId?: string; maxUsd?: number; expectedAccount?: string; recoverOnly?: boolean; kie?: { mode?: "lite" | "basic"; vocals?: boolean }; mode?: "sample"; sampleModel?: string; seed?: number; guidance?: number }) =>
 		post<JobState>("jobs/lipsync", body),
 	/**
 	 * «＋ Add voice»: 10–30 s of someone's speech (an uploaded file, or `length` seconds of it from `start`) becomes one of

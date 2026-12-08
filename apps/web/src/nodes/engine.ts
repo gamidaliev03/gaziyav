@@ -46,6 +46,7 @@ import {
 /** What a runner gets beyond RunCtl: the dollars still agreed for this press (a step priced by estimate stays under it). */
 export interface StepCtl extends RunCtl {
 	budgetUsd?: number;
+	budgetAccount?: string;
 	/** On a pick-up after a reload: what is wired into the node now (a job of several calls goes on from it). */
 	inputs?: NodeInputs;
 }
@@ -102,7 +103,7 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 		}
 		let q: PriceQuote;
 		try {
-			q = await runner.price(node, wiredInputs(board, node.id));
+			q = await runner.price(node, wiredInputs(board, node.id), step);
 		} catch (e) {
 			q = { usd: 0, steps: 0, estimated: true, blocking: message(e) };
 		}
@@ -299,7 +300,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 						return;
 					}
 					const inputs = readyInputs(board, node);
-					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd }, chain.ac.signal);
+				const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: price.perNode[id]?.account }, chain.ac.signal);
 					const out = await flight.done;
 					if (out) {
 						finished.add(id);

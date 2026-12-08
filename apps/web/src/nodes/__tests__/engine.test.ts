@@ -51,6 +51,31 @@ function lipsyncBoard() {
 
 const out = (type: NodeOutput["type"], extra: Partial<NodeOutput> = {}): NodeOutput => ({ type, mediaId: `m-${Math.random().toString(36).slice(2, 8)}`, madeAt: Date.now(), sig: "", ...extra });
 
+test("canvas voice waits for consent to the reservation and carries its ceiling and account together", async () => {
+	const board = lipsyncBoard();
+	const account = "a".repeat(64);
+	let allow = false;
+	let started = 0;
+	const engine = createEngine({
+		voice: {
+			price: () => ({ usd: 0.019, steps: 1, estimated: true, account }),
+			run: async (_node, _inputs, ctl) => {
+				started++;
+				expect(ctl).toMatchObject({ budgetUsd: 0.019, budgetAccount: account });
+				return out("audio", { costUsd: 0.008 });
+			},
+		},
+	}, board.hooks, { limitUsd: () => 0.01, confirm: async (price) => {
+		expect(price.usd).toBe(0.019);
+		return allow;
+	} });
+	expect((await engine.run(engine.plan(board.board, board.ids.voice))).cancelled).toBe(true);
+	expect(started).toBe(0);
+	allow = true;
+	expect((await engine.run(engine.plan(board.board, board.ids.voice))).usd).toBe(0.008);
+	expect(started).toBe(1);
+});
+
 test("a result is never written into another project's board (a duplicated project keeps the board and node ids)", async () => {
 	const harness = lipsyncBoard();
 	const written: string[] = [];

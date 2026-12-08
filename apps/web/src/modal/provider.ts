@@ -76,6 +76,17 @@ const SUBMISSION_TTL = 3 * 3600 * 1000;
 const contentKey = (endpoint: string, input: Record<string, unknown>) =>
 	crypto.createHash("sha256").update(`${endpoint}\n${JSON.stringify(input)}`).digest("hex");
 
+/** Look up a paid receipt before requesting a fresh reservation. runModal still verifies the receipt's owner. */
+export function acceptedModalVoice(endpoint: string, input: Record<string, unknown>, resumeKey?: string) {
+	const connection = modalConnection();
+	if (!connection) return;
+	const scope = modalResultScope(connection.baseUrl);
+	const key = resumeKey ?? contentKey(endpoint, input);
+	const row = paidJobs.get(`${scope}:${key}`) ?? paidJobs.get(key);
+	const account = modalAccountMark(connection);
+	if (row?.id && account && (!row.scope || row.scope === scope)) return { id: row.id, account };
+}
+
 function detail(body: unknown, fallback: string): string {
 	if (typeof body === "string") return body.slice(0, 500);
 	const d = (body as { detail?: unknown; error?: unknown })?.detail ?? (body as { error?: unknown })?.error;

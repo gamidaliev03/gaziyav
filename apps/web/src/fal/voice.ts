@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { provider } from "@/ai/provider";
 import { MODAL_TTS } from "@/modal/models";
-import { quoteModalReservation } from "@/modal/provider";
+import { acceptedModalVoice, quoteModalReservation } from "@/modal/provider";
 import { StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
 import { findTool, reason, run } from "@/studio/server/tools";
@@ -134,6 +134,7 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 	let expectedAccount = o.expectedAccount;
 	let liveUsd: number | undefined;
 	let resumeOnly = o.resumeOnly;
+	let resumeJobId = o.resumeJobId;
 	if (model.api === "wavespeed") {
 		expectedAccount ??= wavespeedAccountMark() ?? undefined;
 		if (!expectedAccount) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
@@ -143,9 +144,17 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 			liveUsd = await requireWavespeedPrice(req.endpoint, req.input, o.signal, expectedAccount);
 		}
 	} else if (model.api === "modal" && approvedMaxUsd != null) {
-		const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
-		liveUsd = quote.usd;
-		expectedAccount = quote.account;
+		const accepted = acceptedModalVoice(req.endpoint, req.input, resumeKey);
+		if (accepted) {
+			resumeJobId = accepted.id;
+			resumeOnly = true;
+			expectedAccount ??= accepted.account;
+		} else {
+			const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
+			if (expectedAccount && expectedAccount !== quote.account) throw new StudioError("The Modal workspace changed. Check the price before submitting.", { plain: true });
+			liveUsd = quote.usd;
+			expectedAccount = quote.account;
+		}
 	}
 	if (approvedMaxUsd != null && !resumeOnly) {
 		const usd = liveUsd ?? speechUsd(model, Array.from(text).length);
@@ -155,7 +164,7 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 		approvedMaxUsd = usd;
 	}
 	const r = await api.run(req.endpoint, req.input, "audio", {
-		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, resumeOnly, ...(resumeKey ? { resumeKey } : {}),
+		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, resumeOnly, resumeJobId, ...(resumeKey ? { resumeKey } : {}),
 	});
 	const cost = r.usd ?? liveUsd ?? speechUsd(model, Array.from(text).length);
 	api.spend("tts", cost, r.job);
@@ -177,20 +186,26 @@ export function voiceQuote(chars: number, model?: string): { usd: number; estima
 	return { usd: speechUsd(speech, chars), estimated: speech.unit === "speech" };
 }
 
-export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; language?: string; style?: string; signal?: AbortSignal }) {
+export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; language?: string; style?: string; sample?: string; newTake?: boolean; signal?: AbortSignal }): Promise<{ usd: number; estimated: boolean; account?: string; cached?: boolean; forecast?: number | null }> {
 	const model = speechModel(o.model);
 	const req = wsSpeechRequest(model, { text: o.text, voice: o.voiceId || "default", cloned: o.cloned, iso: o.language, style: o.style });
+	const resumeKey = speechKey(model, o.text, o.sample);
 	if (model.api === "wavespeed") {
 		const account = wavespeedAccountMark();
 		if (!account) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+		if (!o.newTake && (resumeKey ? wavespeedHasAttempt(req.endpoint, resumeKey) : wavespeedHasInputAttempt(req.endpoint, req.input))) {
+			return { usd: 0, estimated: false, account, cached: true };
+		}
 		// Qwen clone prices the synthesized text; the saved donor recording stays local during preview.
 		// At generation we quote again with the actual, pinned upload alongside the text.
 		if (o.cloned) delete req.input.audio;
-		return { usd: await requireWavespeedPrice(req.endpoint, req.input, o.signal, account), estimated: false };
+		return { usd: await requireWavespeedPrice(req.endpoint, req.input, o.signal, account), estimated: false, account };
 	}
 	if (model.api !== "modal") return voiceQuote(Array.from(o.text).length, model.id);
+	const accepted = !o.newTake ? acceptedModalVoice(req.endpoint, req.input, resumeKey) : undefined;
+	if (accepted) return { usd: 0, estimated: false, account: accepted.account, cached: true };
 	const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
-	return { usd: quote.usd, estimated: false };
+	return { ...quote, estimated: false };
 }
 
 /** Sample-based clones use the same speech quote without a separate training charge. */

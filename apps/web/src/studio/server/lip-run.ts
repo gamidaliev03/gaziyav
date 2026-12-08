@@ -330,6 +330,7 @@ export async function runPieces(job: Job, o: {
 	dir: string;
 	/** The most the run may charge: a plan above it stops here, before anything is sent. */
 	maxUsd?: number;
+	expectedAccount?: string;
 	recoverOnly?: boolean;
 }): Promise<PiecesResult> {
 	const s = lipSettings();
@@ -383,6 +384,9 @@ export async function runPieces(job: Job, o: {
 		const budget = !recovery && o.maxUsd != null
 			? model.api === "modal" ? await quoteModalLipsyncPlan(plan, model, signal, reusable) : await quoteWavespeedLipsyncPlan(plan, model, signal, reusable)
 			: undefined;
+		if (o.expectedAccount && budget?.pieces.some((piece) => piece && piece.account !== o.expectedAccount)) {
+			throw new StudioError("The generation account changed. Check the price before submitting.", { plain: true });
+		}
 		const cost = budget?.usd ?? plan.usd;
 		if (!recovery && o.maxUsd != null && cost > o.maxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${cost.toFixed(4)}.`, {
 			key: "lipsync.over_limit", vars: { usd: cost, max: o.maxUsd },
@@ -436,7 +440,7 @@ export async function runPieces(job: Job, o: {
 						options: o.options,
 						billSeconds: r.seconds,
 						approvedMaxUsd: budget?.pieces[ri]?.usd ?? (o.maxUsd == null ? undefined : r.usd),
-						expectedAccount: budget?.pieces[ri]?.account,
+						expectedAccount: o.expectedAccount ?? budget?.pieces[ri]?.account,
 						resumeKey: rk,
 						accepted,
 						recoverOnly: recovery || waveAttempt,

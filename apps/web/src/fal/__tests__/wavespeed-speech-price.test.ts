@@ -87,7 +87,7 @@ test("WaveSpeed voice preview uses the pricing API result and fresh execution ch
 	price = 0.006;
 	const text = "The camera follows the light.";
 	const request = { model: PAID_QWEN_TTS, text, voiceId: "Ryan", cloned: false, language: "en", style: "Calm" };
-	expect(await quoteVoiceOver(request)).toEqual({ usd: 0.006, estimated: false });
+	expect(await quoteVoiceOver(request)).toMatchObject({ usd: 0.006, estimated: false });
 	price = 0.014;
 	await expect(speak({ ...request, model: voiceModel, out: path.join(home, "out.wav") }, { approvedMaxUsd: 0.006 })).rejects.toThrow("$0.0140");
 	const body = { model_id: PAID_QWEN_TTS, input: { text, voice: "Ryan", language: "English", style_instruction: "Calm" } };
@@ -99,7 +99,7 @@ test("WaveSpeed clone preview keeps the donor local, then quotes the actual uplo
 	price = 0.012;
 	const text = "The camera follows the light.";
 	const request = { model: PAID_QWEN_TTS, text, voiceId: "", cloned: true, language: "en" };
-	expect(await quoteVoiceOver(request)).toEqual({ usd: 0.012, estimated: false });
+	expect(await quoteVoiceOver(request)).toMatchObject({ usd: 0.012, estimated: false });
 	expect(calls).toEqual([`POST ${quoteEndpoint}`]);
 	price = 0.04;
 	await expect(speak({ ...request, model: voiceModel, sample: { path: audio, text: "Mock sample" }, out: path.join(home, "out.wav") }, { approvedMaxUsd: 0.012 })).rejects.toThrow("$0.0400");

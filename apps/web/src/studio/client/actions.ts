@@ -337,7 +337,7 @@ export async function voiceover(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: { name: string; key?: string; clipId?: string; chain?: boolean } },
-	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string; maxUsd?: number; chainApproval?: VoiceChainApproval } = {},
+	opts: { resumed?: boolean; clipId?: string | null; chain?: boolean; modelId?: string; maxUsd?: number; expectedAccount?: string; chainApproval?: VoiceChainApproval } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clipId ?? (resume?.meta.key?.split("|")[1] || undefined);
 	const clip = clipFor(editor, clipId);
@@ -380,6 +380,7 @@ export async function voiceover(
 					text,
 					language: draft.dub?.text === text ? draft.dub.language : undefined, // Translate & dub (assist6)
 					maxUsd: opts.maxUsd,
+					expectedAccount: opts.expectedAccount,
 				}),
 			{ name, key, clipId: clip?.elementId, chain, chainApproval: opts.chainApproval, modelId: voiceModel.id, voiceMaxUsd: opts.maxUsd },
 		);
@@ -455,7 +456,7 @@ export async function preflight(
 	projectId: string,
 	signal: AbortSignal,
 	clipId?: string | null,
-	o: { voice?: { chars: number; clone?: boolean }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice } = {},
+	o: { voice?: { chars: number; clone?: boolean }; estimateSeconds?: number; voiceOnly?: boolean; fit?: FitChoice; modelId?: string } = {},
 ) {
 	const clip = clipFor(editor, clipId);
 	const key = keyFor(editor, projectId, clip?.elementId ?? clipId);
@@ -470,7 +471,7 @@ export async function preflight(
 	if (o.estimateSeconds != null || o.voiceOnly) {
 		if (!clip) return null;
 		// nothing is sent for an estimate: the server needs only the piece's length and the picture's smaller side
-		const model0 = chosenModel(key, o.estimateSeconds);
+		const model0 = o.modelId ? getModel(o.modelId) : chosenModel(key, o.estimateSeconds);
 		const piece = clipPiece(editor, clip);
 		const a = clip.asset;
 		const side = a.width && a.height ? Math.min(a.width, a.height) : 0;
@@ -498,7 +499,7 @@ export async function preflight(
 	const span =
 		draft.source === "timeline" ? (inOutSeconds(editor) ?? wholeEdit(editor)) : clip ? (lipsyncPlan(editor, projectId, clip.elementId).sent ?? { start: clip.at, end: clip.at + clip.length }) : null;
 	const audioFileId = await voiceFileFor(editor, key, ctl, span);
-	const model = chosenModel(key, draft.speech.seconds);
+	const model = o.modelId ? getModel(o.modelId) : chosenModel(key, draft.speech.seconds);
 	const { fit } = lipsyncPlan(editor, projectId, clip?.elementId);
 	return studioApi.preflight({ video, audioFileId, voice, model: model.id, fit: serverFit(fit) }, signal);
 }
@@ -585,7 +586,7 @@ export async function lipsync(
 	editor: EditorCore,
 	projectId: string,
 	resume?: { jobId: string; startedAt: number; meta: LipsyncMeta },
-	opts: { fresh?: boolean; takeId?: string; resumed?: boolean; recoverOnly?: boolean; clipId?: string | null; maxUsd?: number; seed?: number; guidance?: number; modelId?: string } = {},
+	opts: { fresh?: boolean; takeId?: string; resumed?: boolean; recoverOnly?: boolean; clipId?: string | null; maxUsd?: number; expectedAccount?: string; seed?: number; guidance?: number; modelId?: string } = {},
 ): Promise<Run | undefined> {
 	const clipId = opts.clipId ?? resume?.meta.clip?.elementId;
 	const plan = lipsyncPlan(editor, projectId, clipId);
@@ -659,6 +660,7 @@ export async function lipsync(
 				video, audioFileId, model: model.id, fit: serverFit(fit),
 				...(takeId && { fresh: true, takeId }),
 				...(opts.maxUsd != null && { maxUsd: opts.maxUsd }),
+				...(opts.expectedAccount && { expectedAccount: opts.expectedAccount }),
 				...(opts.recoverOnly && { recoverOnly: true }),
 				...(opts.seed != null && { seed: opts.seed }),
 				...(opts.guidance != null && { guidance: opts.guidance }),

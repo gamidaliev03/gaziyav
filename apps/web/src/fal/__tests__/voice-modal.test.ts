@@ -18,6 +18,10 @@ const state = {
 	run: undefined as { model: string; params: Record<string, unknown>; inputs?: Record<string, unknown> } | undefined,
 	uploads: [] as string[],
 	spend: undefined as { task: string; usd: number } | undefined,
+	quoteUsd: undefined as number | undefined,
+	submittedCaps: [] as Array<number | undefined>,
+	quotes: 0,
+	fileAvailable: true,
 };
 
 const resetRun = () => {
@@ -32,6 +36,8 @@ const tools = await import("@/studio/server/tools");
 
 const { myVoiceFor, speak, voiceQuote } = await import("../voice");
 const { preflight } = await import("@/studio/server/pipeline");
+const { quoteGenerateVoice, startGenerateVoice } = await import("@/studio/server/generate");
+const { getJob } = await import("@/studio/server/jobs");
 const { modalProvider } = await import("@/modal/provider");
 const qwen = falModel(MODAL_TTS)!;
 let fetchMock: ReturnType<typeof spyOn>;
@@ -48,21 +54,31 @@ beforeEach(() => {
 	state.run = undefined;
 	state.uploads = [];
 	state.spend = undefined;
+	state.quoteUsd = undefined;
+	state.submittedCaps = [];
+	state.quotes = 0;
+	state.fileAvailable = true;
 	spendMock = spyOn(modalProvider, "spend").mockImplementation((task, usd) => { state.spend = { task, usd }; });
 	fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
 		const method = init?.method ?? "GET";
+		if (url.pathname === "/api/quote" && method === "POST") {
+			state.quotes++;
+			if (state.quoteUsd == null) return Response.json({ detail: "Quote temporarily offline" }, { status: 503 });
+			return Response.json({ cost_usd: 0.008, cost_limit_usd: state.quoteUsd, capabilities: { approved_max_usd: true } });
+		}
 		if (url.pathname === "/api/upload" && method === "POST") {
 			state.uploads.push("upload");
 			return Response.json({ rel: "voices/sample.wav", kind: "audio", name: "sample.wav" });
 		}
 		if (url.pathname === "/api/jobs" && method === "POST") {
-			const payload = JSON.parse(String(init?.body)) as { model_id: string; params: Record<string, unknown>; inputs?: Record<string, unknown> };
+			const payload = JSON.parse(String(init?.body)) as { model_id: string; params: Record<string, unknown>; inputs?: Record<string, unknown>; approved_max_usd?: number };
+			state.submittedCaps.push(payload.approved_max_usd);
 			state.run = { model: payload.model_id, params: payload.params, inputs: payload.inputs };
 			return Response.json({ id: "voice-job", status: "queued" });
 		}
 		if (url.pathname === "/api/jobs/voice-job") return Response.json({ id: "voice-job", status: "done", outputs: [{ rel: "out/speech.wav", kind: "audio" }], ...(state.usd !== undefined ? { cost_usd: state.usd } : {}) });
-		if (url.pathname === "/api/files/out/speech.wav") return new Response(new Uint8Array([1, 2, 3]));
+		if (url.pathname === "/api/files/out/speech.wav" && state.fileAvailable) return new Response(new Uint8Array([1, 2, 3]));
 		return Response.json({ detail: `${method} ${url.pathname}` }, { status: 404 });
 	}) as unknown as typeof fetch);
 });
@@ -79,6 +95,31 @@ afterAll(() => {
 });
 
 describe("Modal voice execution", () => {
+	test("the standalone voice job uses the real reservation instead of a one-cent guess and reuses it when pricing goes offline", async () => {
+		const body = { text: "The Modal safe ceiling has been confirmed.", speaker: "own:ryan", model: qwen.id };
+		const waitFor = async (id: string) => {
+			for (let i = 0; i < 150 && getJob(id)?.status === "running"; i++) await Bun.sleep(10);
+			return getJob(id);
+		};
+		state.quoteUsd = 0.019;
+		const approval = await quoteGenerateVoice(body);
+		expect(approval.account).toMatch(/^[0-9a-f]{64}$/);
+		expect(approval).toMatchObject({ usd: 0.019, forecast: 0.008 });
+		expect((await waitFor(startGenerateVoice({ ...body, maxUsd: 0.01, expectedAccount: approval.account }).id))?.status).toBe("failed");
+		expect(state.submittedCaps).toEqual([]);
+		state.fileAvailable = false;
+		expect((await waitFor(startGenerateVoice({ ...body, maxUsd: approval.usd, expectedAccount: approval.account }).id))?.status).toBe("failed");
+		expect(state.submittedCaps).toEqual([0.019]);
+		state.quoteUsd = undefined;
+		state.fileAvailable = true;
+		const previousQuotes = state.quotes;
+		const cached = await quoteGenerateVoice(body);
+		expect(cached).toMatchObject({ usd: 0, cached: true, account: approval.account });
+		expect((await waitFor(startGenerateVoice({ ...body, maxUsd: 0, expectedAccount: cached.account }).id))?.status).toBe("done");
+		expect(state.quotes).toBe(previousQuotes);
+		expect(state.submittedCaps).toEqual([0.019]);
+	});
+
 	test("a completed run spends its real usd, not the GPU estimate", async () => {
 		state.usd = 0.087;
 		const result = await speak({ text: "Hi one", voiceId: "Ryan", out: path.join(directory, "one.m4a"), model: qwen });

@@ -1,6 +1,6 @@
 // Local API of the lipsync pipeline (the app's own server; nothing here is reachable from outside the Mac).
 import { agentStep } from "@/studio/server/agent-chat";
-import { startGenerateVoice } from "@/studio/server/generate";
+import { quoteGenerateVoice, startGenerateVoice } from "@/studio/server/generate";
 import { startCleanup, startCleanupPreview } from "@/studio/server/cleanup";
 import fs from "node:fs";
 import path from "node:path";
@@ -334,6 +334,8 @@ export async function POST(req: Request, ctx: Ctx) {
 				return json(startCleanupPreview(body));
 			case "jobs/cleanup":
 				return json(startCleanup(body));
+			case "quote/generate-voice":
+				return json(await quoteGenerateVoice(body, req.signal));
 			case "jobs/generate-voice":
 				return json(startJobOnce(`jobs/generate-voice|${JSON.stringify(body ?? {})}`, () => startGenerateVoice(body)));
 			case "prewarm/voice":

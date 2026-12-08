@@ -5,12 +5,15 @@
 import { falChoice, falTts, isCloneVoice, unitPrice } from "@/fal/client";
 import { type FalModel, falModel } from "@/fal/models";
 import { modalParam } from "@/modal/models";
+import { studioApi } from "@/studio/client/api";
+import { generateUUID } from "@/utils/id";
 import { WS_SPEECH_MAX_CHARS } from "@/wavespeed/catalog";
 import { platformOf, speechUsd } from "@/wavespeed/voice-platforms";
 import type { BoardNode, NodeInputs, NodeJob, NodeOutput } from "../model";
 import { nodeVoiceId, nodeVoiceModel, unsupportedNodeModel } from "../params";
 import type { NodeRunner, PriceQuote, RunCtl } from "../types";
-import { aborted, followStudio, keyProblem, mimeOfAudio, outputOf, startStudioJob, str, studioJobOrNull, studioResultToMedia } from "./common";
+import type { StepCtl } from "../engine";
+import { aborted, budgetOf, followStudio, keyProblem, mimeOfAudio, outputOf, startStudioJob, str, studioJobOrNull, studioResultToMedia, verifyRun } from "./common";
 
 /** The selected Modal model is always explicit, so a later Settings change cannot reroute this node. */
 const nodeModelId = (node: BoardNode): string => nodeVoiceModel(node.params, falChoice("tts")).id;
@@ -65,14 +68,22 @@ export function voiceBody(ask: VoiceAsk): Record<string, unknown> {
 }
 
 /** One voice made and put into Media: the Voice generator's job, followed with the node's Stop. */
-export async function speak(ask: VoiceAsk, ctl: Pick<RunCtl, "signal" | "onStage" | "onJob" | "projectId" | "sig">, nextLipsyncModelId?: string): Promise<NodeOutput> {
+export async function speak(ask: VoiceAsk, ctl: RunCtl, nextLipsyncModelId?: string): Promise<NodeOutput> {
 	const text = ask.text.trim();
 	const problem = voiceTextProblem(Array.from(text).length);
 	if (problem) throw new Error(problem);
 	aborted(ctl.signal);
 	ctl.onStage("Preparing", 0);
 	const modelId = speechModel(ask.voice, ask.model).id;
-	const job = await startStudioJob("jobs/generate-voice", voiceBody({ ...ask, text, model: modelId }));
+	const maxUsd = budgetOf(ctl);
+	const expectedAccount = (ctl as StepCtl).budgetAccount;
+	verifyRun(ctl);
+	const job = await startStudioJob("jobs/generate-voice", {
+		...voiceBody({ ...ask, text, model: modelId }),
+		...(maxUsd !== undefined && { maxUsd }),
+		...(expectedAccount && { expectedAccount }),
+		...(ctl.again && { takeId: generateUUID() }),
+	});
 	ctl.onJob?.({ api: "voice", id: job.id, startedAt: Date.now(), sig: ctl.sig, modelId, ...(nextLipsyncModelId && { nextLipsyncModelId }) });
 	const done = await followStudio(job, ctl, { title: "Voice-over", kind: "voice", typical: 12 });
 	return voiceResult(done.result, done.cost, ctl.projectId);
@@ -87,7 +98,7 @@ export async function voiceResult(result: unknown, cost: number | undefined, pro
 }
 
 export const voiceRunner: NodeRunner = {
-	price(node, inputs): PriceQuote {
+	async price(node, inputs, options): Promise<PriceQuote> {
 		const voice = str(node.params.voice);
 		let model: string;
 		try {
@@ -100,6 +111,11 @@ export const voiceRunner: NodeRunner = {
 		const chars = Array.from((words ?? "").trim()).length;
 		const speech = speechModel(voice, model);
 		const blocking = keyProblem(speech) ?? (known ? voiceTextProblem(chars) : undefined);
+		if (known && !blocking && (speech.api === "modal" || speech.api === "wavespeed")) {
+			const body = voiceBody({ text: words, model, voice, style: str(node.params.style), lang: str(node.params.lang, "auto") });
+			const quote = await studioApi.quoteGenerateVoice({ ...body, newTake: options?.again === true });
+			return { usd: Math.ceil(quote.usd * 1e4 - 1e-9) / 1e4, account: quote.account, steps: 1, estimated: !quote.cached, cached: quote.cached };
+		}
 		return { usd: voiceUsd(voice, known ? chars : GUESS_CHARS, model), steps: 1, estimated: !known || speech.unit === "speech", ...(blocking && { blocking }) };
 	},
 	run(node, inputs, ctl) {

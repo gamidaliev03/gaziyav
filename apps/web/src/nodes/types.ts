@@ -23,6 +23,8 @@ import {
 /** What one node costs. steps: the paid calls it makes (a dub is a voice and a lipsync = 2; free steps 0). */
 export interface PriceQuote {
 	usd: number;
+	/** Account that supplied a reservation used in the spend confirmation. */
+	account?: string;
 	/** Priced before its inputs exist (lengths guessed): the real price may differ. */
 	estimated?: boolean;
 	/** The service already has this result (a cached lipsync): usd is 0. */
@@ -49,7 +51,7 @@ export interface RunCtl {
 }
 
 export interface NodeRunner {
-	price(node: BoardNode, inputs: NodeInputs): PriceQuote | Promise<PriceQuote>;
+	price(node: BoardNode, inputs: NodeInputs, options?: { again?: boolean }): PriceQuote | Promise<PriceQuote>;
 	/** Makes the node's output; any Media result is already in Media when this resolves. Rejects on abort. */
 	run(node: BoardNode, inputs: NodeInputs, ctl: RunCtl): Promise<NodeOutput>;
 	/** A job saved on the node (decision 7): its output when it finished, null when it is gone. */

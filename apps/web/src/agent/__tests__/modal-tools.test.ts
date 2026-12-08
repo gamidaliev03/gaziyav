@@ -184,3 +184,35 @@ test("an accepted job can reattach without a new quote or spend prompt", async (
 	expect(requests).toHaveLength(1);
 	expect(requests[0]).not.toHaveProperty("allowed");
 });
+
+test.each(["no", "once"] as const)("agent voice sends the quoted ceiling and account only after consent: %s", async (answer) => {
+	await setProject();
+	const quote = { usd: 0.019, forecast: 0.008, account: approval.account };
+	const submissions: Record<string, unknown>[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = requestUrl(input);
+		if (url === "/api/fal/status") return Response.json({ modal: true, backend: "modal", choices: {}, models: [], kie: { key: false }, argo: { key: false } });
+		if (url === "/api/ondevice/status") return Response.json({ models: [] });
+		if (url === "/api/studio/settings") return Response.json({ settings: {}, voices: [], tools: {} });
+		if (url === "/api/studio/quote/generate-voice") return Response.json(quote);
+		if (url === "/api/studio/jobs/generate-voice") {
+			submissions.push(JSON.parse(String(init?.body)));
+			return Response.json({ id: "speech-job", status: "failed", error: "Fixture job ended", stages: [] });
+		}
+		if (url === "/api/studio/jobs/speech-job") return Response.json({ id: "speech-job", status: "failed", error: "Fixture job ended", stages: [] });
+		throw new Error(`unexpected voice request: ${url}`);
+	}) as typeof fetch;
+	const action = tools.runTool("generate_voice", JSON.stringify({ text: "The test voice asks before sending.", speaker: "own:ryan", place: false }), new AbortController().signal);
+	for (let i = 0; i < 80 && !spend.useSpend.getState().ask; i++) await Bun.sleep(10);
+	if (!spend.useSpend.getState().ask) throw new Error((await action).content);
+	expect(spend.useSpend.getState().ask).toMatchObject({ cost: quote.usd, forecast: quote.forecast });
+	expect(submissions).toHaveLength(0);
+	spend.answerSpend(answer);
+	const result = await action;
+	if (answer === "no") {
+		expect(result.content).toContain("Nothing was spent");
+		expect(submissions).toHaveLength(0);
+	} else {
+		expect(submissions).toEqual([expect.objectContaining({ maxUsd: quote.usd, expectedAccount: quote.account })]);
+	}
+});
