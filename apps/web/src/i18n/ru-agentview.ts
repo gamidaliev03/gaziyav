@@ -96,6 +96,8 @@ export const RU_AGENT_WORDS: Record<string, string> = {
 	"removing pauses": "убирает паузы",
 	"cutting and moving": "режет и двигает",
 	"making captions": "делает субтитры",
+	"adjusting the audio mixer": "настраивает микшер",
+	"Adjusted the audio mixer": "Настроил микшер",
 	"adjusting clips": "настраивает клипы",
 	"moving the camera": "двигает камеру",
 	"changing the speed": "меняет скорость",

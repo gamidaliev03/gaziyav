@@ -108,7 +108,7 @@ const PLACE_NOW: Record<Placed, Phrase> = {
 
 // ───────────────────────── the steps of `edit` ─────────────────────────
 
-type Group = "cut_words" | "pauses" | "cut" | "captions" | "title" | "music" | "clips" | "adjust" | "camera" | "speed" | "transition" | "effect" | "colour" | "beats" | "scenes" | "parts" | "vertical" | "track" | "picture" | "voice" | "background" | "graphics" | "tidy" | "sync" | "none";
+type Group = "cut_words" | "pauses" | "cut" | "captions" | "title" | "music" | "clips" | "adjust" | "mixer" | "camera" | "speed" | "transition" | "effect" | "colour" | "beats" | "scenes" | "parts" | "vertical" | "track" | "picture" | "voice" | "background" | "graphics" | "tidy" | "sync" | "none";
 
 /** One editing step (an op of `edit`, or the same operation called by its own older name) → its group. */
 function groupOf(op: string, a: Args): Group {
@@ -143,6 +143,8 @@ function groupOf(op: string, a: Args): Group {
 			return "graphics";
 		case "stabilize":
 			return "picture";
+		case "mix_track":
+			return "mixer";
 		case "sync_waveform":
 			return "sync";
 		case "set":
@@ -195,6 +197,7 @@ const GROUP_NOW: Record<Group, Phrase> = {
 	title: P("adding a title"),
 	music: P("adding music"),
 	clips: P("placing clips"),
+	mixer: P("adjusting the audio mixer"),
 	adjust: P("adjusting clips"),
 	camera: P("moving the camera"),
 	speed: P("changing the speed"),
@@ -282,6 +285,8 @@ function groupDone(g: Group, n: number, ops: Args[]): Phrase {
 			return soundsDone(ops);
 		case "clips":
 			return one(k, P("Placed a clip"), P("Placed {n} {n|clip|clips}", { n: k }));
+		case "mixer":
+			return P("Adjusted the audio mixer");
 		case "adjust":
 			return one(n, P("Adjusted a clip"), P("Adjusted {n} {n|clip|clips}", { n }));
 		case "camera":
