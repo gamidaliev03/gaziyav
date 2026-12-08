@@ -29,7 +29,11 @@ const server = http.createServer((req, res) => {
 		if (res.destroyed) return;
 		if (at >= DATA.length) return void res.end();
 		if (mode === "hang") return; // the bytes stop, the connection stays open
-		
+		if (mode === "drop" && entry.bytes >= 384_000) {
+			mode = "hang";
+			return;
+		}
+
 		const piece = DATA.subarray(at, at + 64_000);
 		at += piece.length;
 		entry.bytes += piece.length;
@@ -99,9 +103,7 @@ test("the bytes stop for good after some came: said as a lost connection, the by
 	mode = "drop";
 	const dest = path.join(dir, "e.bin");
 	const t0 = Date.now();
-	const err = await downloadFile([URL1], dest, DATA.length, SHA, new AbortController().signal, () => {
-		if (mode === "drop" && fs.existsSync(`${dest}.part`) && fs.statSync(`${dest}.part`).size > 300_000) mode = "hang";
-	}, quick).catch((e) => e);
+	const err = await downloadFile([URL1], dest, DATA.length, SHA, new AbortController().signal, () => {}, quick).catch((e) => e);
 	expect(err?.message).toBe(CONNECTION_LOST);
 	expect(Date.now() - t0).toBeLessThan(25_000);
 	expect(fs.statSync(`${dest}.part`).size).toBeGreaterThan(300_000);
