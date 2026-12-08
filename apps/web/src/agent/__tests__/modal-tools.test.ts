@@ -239,7 +239,7 @@ test.each([
 		const { EditorCore } = await import("@/core");
 		const { buildDefaultScene } = await import("@/timeline/scenes");
 		const { scenes } = EditorCore.getInstance();
-		const next = buildDefaultScene({ name: "Second timeline" });
+		const next = buildDefaultScene({ name: "Second timeline", isMain: false });
 		scenes.setScenes({ scenes: [...scenes.getScenes(), next], activeSceneId: next.id });
 		expect(scenes.getActiveScene().id).toBe(next.id);
 	}
