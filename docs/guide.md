@@ -40,6 +40,7 @@ When a model runs for the first time, Modal prepares its files on CPU. The job c
 | --- | --- |
 | Spend less on a five-second MiniMax H3 video at 480p | With weights already downloaded, Modal delivered the file in 159 s and the job meter recorded $0.0463. WaveSpeed charged $0.10 and delivered its file in 41 s. |
 | Get a short voice-over quickly | For the same 48-character English line read by Ryan, WaveSpeed charged $0.005 and delivered an MP3 in 15 s. With the weights already available, Gaziyav’s updated 1.0.97 Modal service recorded $0.0083 and delivered a fully validated WAV in 51 s. The generated performances were different. Both spoke the nine words of the input. |
+| Compare lip-sync on the same 4.48-second clip and soundtrack | The first Modal TBDub Student run recorded $0.052 and confirmed delivery in 225 s. The WaveSpeed Sync Lipsync 2 API charged $0.25 and saved a fully decoded 720 × 1280 MP4 in 55 s after submission. The two services used different models. [WaveSpeed pricing](https://wavespeed.ai/docs/docs-api/sync/lipsync-2#pricing) |
 
 Choose the provider before starting the job. These figures cover the example inputs. The Modal job meter accounts for the compute assigned to the job. Check workspace billing for additional charges.
 
