@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { MODAL_TTS } from "@/modal/models";
 import { falModel } from "@/fal/models";
 import { useStudioStore } from "@/studio/client/studio-store";
-import { chooseVoice, findVoice, speaks, voiceChoices, voiceListing, langOf } from "../voice-choice";
+import { chooseVoice, findVoice, speaks, voiceChoices, voiceListing, speechToSpeechVoices, langOf } from "../voice-choice";
 
 const QWEN = falModel(MODAL_TTS)!;
 
@@ -18,6 +18,17 @@ beforeAll(() => {
 });
 
 describe("the connector's voices on Modal", () => {
+	test("speech-to-speech lists saved reference IDs from every provider and filters by name", async () => {
+		const both = await speechToSpeechVoices("");
+		expect(both).toContain("my:local:q1");
+		expect(both).toContain("my:local:m1");
+		expect(both).not.toContain("own:ryan");
+		const match = await speechToSpeechVoices("диктор");
+		expect(match).toContain("my:local:m1");
+		expect(match).not.toContain("my:local:q1");
+		expect(await speechToSpeechVoices("missing voice")).toContain("No saved voice matches");
+	});
+
 	test("the list contains only Qwen voices and compatible saved samples", () => {
 		const ids = voiceChoices(QWEN).map((voice) => voice.id);
 		expect(ids).toContain("own:ryan");

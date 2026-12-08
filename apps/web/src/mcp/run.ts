@@ -7,7 +7,7 @@ import { fingerprint, masterMixLine, trackMixLine } from "@/complete/mix-line";
 import { EditorCore } from "@/core";
 import { CAPTION_STYLES } from "@/subtitles/styles";
 import { isCaptionElement } from "@/subtitles/apply-style";
-import { voiceListing } from "@/agent/voice-choice";
+import { speechToSpeechVoices, voiceListing } from "@/agent/voice-choice";
 import { falChoice, serviceModelsNow, useFal } from "@/fal/client";
 import { TEMPLATES } from "@/templates/catalog";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
@@ -587,6 +587,7 @@ async function findContent(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 		return { ok: true, content: `${head}edit op captions {style}: ${list.map((s) => `${s.id} (${s.name})`).join(" · ")}${more}` };
 	}
 	if (kind === "voice") {
+		if (args.purpose === "speech_to_speech") return { ok: true, content: await speechToSpeechVoices(query) };
 		// the picker's own voices for the chosen speech model, by language (agent/voice-choice.ts)
 		const saved = (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices;
 		return { ok: true, content: await voiceListing(query, await ttsModel(), saved, speechModelsByPrice()) };

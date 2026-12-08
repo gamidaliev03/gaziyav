@@ -43,7 +43,7 @@ Steps ({op, …}):
 - keyframes {id, key, points:[{time,value}], interpolation?} · camera {id, move push_in|pull_out|pan_left|pan_right|tilt_up|tilt_down|ken_burns|shake|punch_in, amount?, from?, to?}
 - speed {id, rate?, keepPitch?, opticalFlow?} · freeze_frame {id, at?} · reverse {id}
 - set_effect {id, effect, params?, remove?} · add_effect {id, type, params} (chroma key, colour) · auto_color {id} · beat_markers {id} · split_scenes {id} · make_vertical {ids?, aspect?} · track {id, kind?, effect?} · follow {id, clip}
-- ai_effect {id, kind, params?} free, on this Mac: remove_background, blur_background, color_background, quality, retouch, deflicker, enhance_voice, separate_voice, voice_changer, color_match
+- ai_effect {id, kind, params?} free, on this Mac: remove_background, blur_background, color_background, quality, retouch, deflicker, enhance_voice, separate_voice, voice_changer (find_content {kind:"voice", purpose:"speech_to_speech"} gives saved params.voice ids), color_match
 - stabilize {id, level?, off?} · sync_waveform {ids?} · add_generator {name, start?} · split_parts {id, solo?} a song's four parts as muted tracks
 - action {name, ids?} create-compound, dismiss-compound, group-selected, mirror-selected, reset-transform, toggle-source-audio, split-left, split-right, extract-in-out, lift-in-out`;
 
@@ -82,8 +82,8 @@ export const SURFACE = [
 	},
 	{
 		name: "find_content",
-		description: noStickers(`Find anything to use, by kind and words. Library: transition, effect, filter (colour looks), text (title designs), caption (caption styles), motion (animated templates: lower thirds, CTAs, counters…), template (multi-layer packs), sticker, music, sound (whoosh, pop, riser…), voice (the voices of the speech model in use). Sources: local (the user's files on this Mac), stock (free stock video for B-roll), youtube, image (free web pictures), facts (Wikipedia, for true facts on screen). Each hit is an item id for place.`),
-		parameters: obj({ kind: E(FIND_KINDS_SHOWN, "What to look for"), query: S("English words, e.g. 'whip', 'warm film', 'lower third', 'upbeat pop', 'whoosh'; empty = the first ones") }, ["kind"]),
+		description: noStickers(`Find anything to use, by kind and words. Library: transition, effect, filter (colour looks), text (title designs), caption (caption styles), motion (animated templates: lower thirds, CTAs, counters…), template (multi-layer packs), sticker, music, sound (whoosh, pop, riser…), voice (text-to-speech voices, or saved local voices for Voice Changer with purpose=speech_to_speech). Sources: local (the user's files on this Mac), stock (free stock video for B-roll), youtube, image (free web pictures), facts (Wikipedia, for true facts on screen). Each hit is an item id for place.`),
+		parameters: obj({ kind: E(FIND_KINDS_SHOWN, "What to look for"), purpose: E(["text_to_speech", "speech_to_speech"], "For kind=voice, list TTS speakers (default) or local Voice Changer references"), query: S("English words, e.g. 'whip', 'warm film', 'lower third', 'upbeat pop', 'whoosh'; empty = the first ones") }, ["kind"]),
 		annotations: { title: "Find content", readOnlyHint: true },
 		examples: [{ kind: "music", query: "upbeat pop" }, { kind: "stock", query: "city night" }, { kind: "local", query: "interview" }],
 	},

@@ -2155,7 +2155,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_effect",
-		description: "On-device AI on a clip (free): remove_background, blur_background, color_background, quality (picture quality: params.clean off|light|strong, params.detail off|on, params.size same|2|4 — one new file; enhance, denoise, upscale_2x, upscale_4x are its presets), retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo).",
+		description: "On-device AI on a clip (free): remove_background, blur_background, color_background, quality (picture quality: params.clean off|light|strong, params.detail off|on, params.size same|2|4 — one new file; enhance, denoise, upscale_2x, upscale_4x are its presets), retouch, deflicker; on its sound (video or audio clip): enhance_voice, separate_voice, voice_changer (params.voice: chipmunk, deep, monster, robot, whisper, telephone, megaphone, echo, or the saved voice id from find_content {kind:\"voice\", purpose:\"speech_to_speech\"}).",
 		parameters: obj({ id: S("Video id"), kind: S("Effect"), params: { type: "object" } }, ["id", "kind"]),
 		run: (a, s) => aiEffect(a, s),
 	},

@@ -41,6 +41,21 @@ export async function ensureSavedVoices(): Promise<void> {
 		.catch(() => {});
 }
 
+/** Voice Changer uses local reference audio, regardless of the cloud model selected for text-to-speech. */
+export async function speechToSpeechVoices(query: string): Promise<string> {
+	await ensureSavedVoices();
+	const server = useStudioStore.getState().server;
+	if (!server) throw new Error("The local voice library is unavailable. Open the desktop editor and retry.");
+	const search = query.trim().toLowerCase();
+	const voices = server.voices.map((v) => ({ id: `my:${v.id}`, name: v.name }));
+	const hits = voices.filter((v) => `${v.name} ${v.id}`.toLowerCase().includes(search));
+	if (!voices.length) return "No saved voices yet. In Audio → Voice changer choose Add voice and save a reference recording.";
+	if (!hits.length) return "No saved voice matches that name. Leave query empty to list saved voices.";
+	const limit = 60;
+	const more = hits.length > limit ? " More matches are available. Narrow the query by name." : "";
+	return `Saved voices for speech-to-speech on this Mac: ${JSON.stringify(hits.slice(0, limit))}.${more} Use edit {ops:[{op:"ai_effect", id:"<clip id>", kind:"voice_changer", params:{voice:"<listed id>"}}]}.`;
+}
+
 const readyOf = (platform: VoicePlatform): VoiceChoice[] => platform.voices.map((v) => ({ id: v.id, name: v.name, kind: "ready", ...(v.tone ? { note: v.tone } : {}) }));
 
 /** Every voice the picker offers under this speech model: the voices added for its platform, its looks, its ready voices. */
