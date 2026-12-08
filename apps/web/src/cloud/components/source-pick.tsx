@@ -279,7 +279,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 							<p className="text-caution text-[11px]">{t(MISSING_REFERENCE)}</p>
 						)}
 					</div>
-					<Button variant="ghost" size="icon" className="size-6 shrink-0" aria-label={t("Remove reference")} onClick={() => selectSource(null)}>
+					<Button variant="ghost" size="icon" className="size-6 shrink-0" aria-label={t("Remove reference")} data-remove-reference onClick={() => selectSource(null)}>
 						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 					</Button>
 				</div>

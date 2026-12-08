@@ -30,7 +30,7 @@ import { useSchemaRun } from "./schema-form";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { VideoComposer } from "./video-composer";
 import { chooseHere } from "@/settings/project-defaults";
-import { GenerationActions, revealGeneration } from "./generation-actions";
+import { GenerationActions, GenerationProblem, revealGeneration } from "./generation-actions";
 
 /** A refusal for an empty balance (WaveSpeed, kie.ai, a service): the card offers the same words free. */
 const EMPTY_BALANCE = /balance|баланс|exhausted|top (it )?up|пополн|no money|нет денег/i;
@@ -432,8 +432,8 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			results={results}
 			foot={
 				<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-point-footer>
-					{run?.problem && prompt.trim() && <p className="text-caution text-[11px] leading-4" data-video-problem>{run.problem}</p>}
-					<GenerationActions onReset={reset} busy={busy || !!run?.busy}>
+					{run?.problem && (run.missingReference || prompt.trim()) && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
+					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 					{run ? (
 						<Button className="h-9 w-full" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
 							{run.busy && <Spinner className="mr-2 size-3.5" />}

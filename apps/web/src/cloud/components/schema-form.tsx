@@ -34,6 +34,7 @@ export interface SchemaRun {
 	body: ReactNode;
 	/** What is missing, already in the app's language; null when the run can start. */
 	problem: string | null;
+	missingReference: boolean;
 	/** The price of this run in US dollars; `exact`: it is what will be charged. */
 	price: number | null;
 	exact: boolean;
@@ -394,7 +395,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		setQuote(null);
 		setQuoteError(null);
 	};
-	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : failure ? t(failure) : null, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
+	return { inputs, body, problem: problem ? t(problem.text, problem.vars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown), generate: () => void generate(), reset };
 }
 
 /** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */

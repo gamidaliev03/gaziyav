@@ -31,7 +31,7 @@ import { asModel, useSchemaRun } from "./schema-form";
 import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
 import { chooseHere } from "@/settings/project-defaults";
-import { GenerationActions } from "./generation-actions";
+import { GenerationActions, GenerationProblem } from "./generation-actions";
 
 const PLACEHOLDERS: Record<VideoMode, string> = {
 	text: "What happens in the shot: subject, action, camera, light, style…",
@@ -554,19 +554,15 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			foot={
 			// The problem and Generate stay under the form: the button is always in reach.
 			<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-video-footer>
-			<GenerationActions onReset={reset} busy={busy || !!run?.busy}>
+			{run?.problem && (run.missingReference || prompt.trim() || mode !== "text") && (
+				<GenerationProblem message={run.problem} missingReference={run.missingReference} />
+			)}
+			<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 			{run ? (
-				<>
-					{run.problem && (prompt.trim() || mode !== "text") && (
-						<p className="text-[11px] text-caution" data-video-problem>
-							{run.problem}
-						</p>
-					)}
-					<Button className="h-auto min-h-9 w-full whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
-						{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
-						{run.label}
-					</Button>
-				</>
+				<Button className="h-auto min-h-9 w-full whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+					{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
+					{run.label}
+				</Button>
 			) : (
 				<>
 			{problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
