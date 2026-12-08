@@ -1,13 +1,12 @@
 import { buildEffectParamPath, parseEffectParamPath } from "@/animation/param-paths";
+import { cloneAnimations } from "@/animation/keyframes";
 import type { ElementAnimations } from "@/animation/types";
 import { UpdateElementsCommand } from "@/commands/timeline";
 import type { Effect } from "@/effects/types";
+import { isEffectTarget } from "@/effects/targets";
 import type { TimelineElement } from "@/timeline";
 import { generateUUID } from "@/utils/id";
 import type { ClipboardHandler, EffectClipboardEntry } from "../types";
-
-/** Clips that carry an effect stack (a clip that never had one has no `effects` field yet). */
-const EFFECT_CLIP_TYPES: ReadonlySet<string> = new Set(["video", "image", "text", "sticker", "graphic"]);
 
 /** The effect copied from the Adjust tab (its ⧉ button), with its keyframes. */
 export function buildEffectEntry({ element, effectId }: { element: TimelineElement; effectId: string }): EffectClipboardEntry | null {
@@ -26,16 +25,17 @@ export function effectPastePatches(
 	clips: ReadonlyArray<{ track: { id: string }; element: TimelineElement }>,
 ): Array<{ trackId: string; elementId: string; patch: Partial<TimelineElement> }> {
 	return clips.flatMap(({ track, element }) => {
-		if (!EFFECT_CLIP_TYPES.has(element.type)) return [];
+		if (!isEffectTarget(element)) return [];
 		const id = generateUUID();
 		const effect: Effect = { ...structuredClone(entry.effect), id };
 		const animations: ElementAnimations = { ...(element.animations ?? {}) };
-		for (const [path, channel] of Object.entries(entry.animations)) {
+		const copiedAnimations = cloneAnimations({ animations: entry.animations, shouldRegenerateKeyframeIds: true });
+		for (const [path, channel] of Object.entries(copiedAnimations ?? {})) {
 			const parsed = parseEffectParamPath({ propertyPath: path });
-			if (parsed && channel) animations[buildEffectParamPath({ effectId: id, paramKey: parsed.paramKey })] = structuredClone(channel);
+			if (parsed && channel) animations[buildEffectParamPath({ effectId: id, paramKey: parsed.paramKey })] = channel;
 		}
 		const patch = {
-			effects: [...(("effects" in element ? element.effects : undefined) ?? []), effect],
+			effects: [...(element.effects ?? []), effect],
 			...(Object.keys(entry.animations).length > 0 ? { animations } : {}),
 		} as Partial<TimelineElement>;
 		return [{ trackId: track.id, elementId: element.id, patch }];

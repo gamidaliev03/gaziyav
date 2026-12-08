@@ -7,9 +7,9 @@ import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
 import {
 	effectsRegistry,
-	EFFECT_TARGET_ELEMENT_TYPES,
 	resolveEffectPasses,
 } from "@/effects";
+import { EFFECT_STACK_TARGET_TYPES } from "@/effects/targets";
 import { buildDefaultParamValues } from "@/params/registry";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -203,7 +203,7 @@ function EffectItem({ effect, photo }: { effect: EffectDefinition; photo: string
 				name: effect.name,
 				type: "effect",
 				effectType: effect.type,
-				targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES,
+				targetElementTypes: EFFECT_STACK_TARGET_TYPES,
 			}}
 			onAddToTimeline={apply}
 			aspectRatio={1}

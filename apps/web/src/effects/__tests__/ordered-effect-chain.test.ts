@@ -99,6 +99,44 @@ function renderedVideoIds(editor: import("@/core").EditorCore): string[] {
 }
 
 describe("ordered non-destructive effect chain", () => {
+	test("a selected adjustment layer keeps its ordered stack, keyframes and grade nodes through removal and undo", async () => {
+		const { editor, clip } = setup();
+		const layer = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: layer, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const readTrack = () => editor.scenes.getActiveScene().tracks.overlay.find((track) => track.type === "effect")!;
+		const read = () => readTrack().elements[0] as import("@/timeline").EffectElement;
+		const ref = { trackId: readTrack().id, elementId: read().id };
+		editor.selection.setSelectedElements({ elements: [ref] });
+		for (const effectType of ["studio.grain", "studio.grade", "studio.sharpen", "studio.grain"]) {
+			expect(applyOrdinary.applyEffectToSelection({ effectType })).toBe(1);
+		}
+		const [grain, grade, sharp, duplicate] = read().effects!;
+		expect(grain.id).not.toBe(duplicate.id);
+		const { laneLabel, addableLanes } = await import("@/timeline/keyframes/labels");
+		const path = `effects.${duplicate.id}.params.amount` as const;
+		expect(laneLabel(read(), path)).toBe("Amount");
+		expect(addableLanes(read(), new Set()).some((group) => group.items.some((item) => item.path === path))).toBe(true);
+		editor.timeline.upsertEffectParamKeyframe({ ...ref, effectId: duplicate.id, paramKey: "amount", time: 0 as never, value: 0.4 });
+		const keys = read().animations;
+		expect(keys?.[path]).toBeDefined();
+		editor.timeline.removeClipEffect({ ...ref, effectId: sharp.id });
+		expect(read().effects?.map(e => e.id)).toEqual([grain.id, grade.id, duplicate.id]);
+		expect(read().animations).toEqual(keys);
+		expect(clip().effects ?? []).toEqual([]);
+
+		const { EffectLayerNode } = await import("@/services/renderer/nodes/effect-layer-node");
+		const { buildScene } = sceneBuilder;
+		for (const isPreview of [true, false]) {
+			const scene = buildScene({ tracks: editor.scenes.getActiveScene().tracks, mediaAssets: [], duration: editor.timeline.getTotalDuration(),
+				canvasSize: { width: 640, height: 360 }, background: { type: "color", color: "#000" }, isPreview });
+			const nodes = scene.children.filter(node => node instanceof EffectLayerNode);
+			expect(nodes.map(node => node.params.effectType)).toEqual(["studio.color", "studio.grain", "studio.grade", "studio.grain"]);
+			expect(nodes.at(-1)?.params.animation?.effectId).toBe(duplicate.id);
+		}
+		editor.command.undo();
+		expect(read().effects?.map(e => e.id)).toEqual([grain.id, grade.id, sharp.id, duplicate.id]);
+		expect(read().animations).toEqual(keys);
+	});
 	test("ordinary effects: removing the first by id preserves the second, source and undo/redo", () => {
 		const { editor, trackId, elementId, clip } = setup();
 		editor.media.setAssets({ assets: [aiAsset("source", "source")] });

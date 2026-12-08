@@ -3,7 +3,6 @@
 // and putting a saved look back as a grade. The maths is exchange.ts; the grade's shape is clipboard.ts's.
 import { toast } from "sonner";
 import { resolveEffectParamsAtTime } from "@/animation";
-import type { ElementAnimations } from "@/animation/types";
 import { getElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
@@ -29,7 +28,7 @@ const fileName = (name: string) => name.replace(/[<>:"/\\|?*\n\r\t]/g, "-").trim
 export function bakeInputOf(target: GradeTarget): BakeInput {
 	const element: TimelineElement = findElement(tracksNow(), target) ?? target.element;
 	const effects: Effect[] = ("effects" in element ? element.effects : undefined) ?? [];
-	const animations = target.kind === "clip" && "animations" in element ? (element.animations as ElementAnimations | undefined) : undefined;
+	const animations = element.animations;
 	const localTime = getElementPlayhead({ playheadTime: EditorCore.getInstance().playback.getCurrentTime(), startTime: element.startTime, duration: element.duration }).localTime;
 	const at = (e: Effect): ParamValues => (animations ? resolveEffectParamsAtTime({ effectId: e.id, params: e.params, animations, localTime }) : e.params);
 	const defaults = buildDefaultEffectInstance({ effectType: GRADE_EFFECT_TYPE }).params;

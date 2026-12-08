@@ -3,7 +3,8 @@
 // the same TracksSnapshotCommand the Color section uses.
 import { EFFECT_PARAM_PATH_PREFIX, EFFECT_PARAM_PATH_SUFFIX } from "@/animation/param-paths";
 import type { ElementAnimations } from "@/animation/types";
-import { TracksSnapshotCommand } from "@/commands/timeline";
+import { TracksSnapshotCommand, UpdateElementsCommand } from "@/commands/timeline";
+import { buildEffectEntry, effectPastePatches } from "@/clipboard/handlers/effect";
 import { EditorCore } from "@/core";
 import { buildDefaultEffectInstance } from "@/effects";
 import type { ColorEdit } from "@/effects/components/color-controls";
@@ -84,7 +85,15 @@ function execute(before: SceneTracks, after: SceneTracks) {
 export function applyNodes(target: Target, fn: (nodes: Effect[]) => Effect[]) {
 	const before = tracksNow();
 	if (!before) return;
-	execute(before, withEffects(before, target, (effects) => replaceNodes(effects, fn(effects.filter(isNode)))));
+	const previous = gradeNodes(target, before);
+	const next = fn(previous);
+	if (next.length === previous.length && next.every((node, i) => node === previous[i])) return;
+	let after = withEffects(before, target, (effects) => replaceNodes(effects, next));
+	const remaining = new Set(next.map((node) => node.id));
+	for (const node of previous) {
+		if (!remaining.has(node.id)) after = withoutEffectParamKeys(after, target, node.id);
+	}
+	execute(before, after);
 }
 
 export function newNode(params: ParamValues = {}): Effect {
@@ -104,17 +113,26 @@ export function addNode(target: Target, afterId?: string | null): string | null 
 }
 
 export function removeNode(target: Target, id: string) {
-	applyNodes(target, (nodes) => nodes.filter((n) => n.id !== id));
+	const before = tracksNow();
+	if (!before || !gradeNodes(target, before).some((node) => node.id === id)) return;
+	const after = withEffects(before, target, (effects) => effects.filter((effect) => effect.id !== id));
+	execute(before, withoutEffectParamKeys(after, target, id));
 }
 
 export function duplicateNode(target: Target, id: string): string | null {
-	const source = gradeNodes(target).find((n) => n.id === id);
-	if (!source || gradeNodes(target).length >= MAX_NODES) return null;
-	const copy: Effect = { ...source, id: generateUUID(), params: { ...source.params } };
-	applyNodes(target, (nodes) => {
-		const at = nodes.findIndex((n) => n.id === id);
-		return [...nodes.slice(0, at + 1), copy, ...nodes.slice(at + 1)];
-	});
+	const tracks = tracksNow();
+	const element = findElement(tracks, target);
+	if (!element || !("effects" in element) || !element.effects || gradeNodes(target, tracks).length >= MAX_NODES) return null;
+	const source = element.effects.find((effect) => effect.id === id && isNode(effect));
+	const entry = source && buildEffectEntry({ element, effectId: id });
+	if (!entry) return null;
+	const [update] = effectPastePatches(entry, [{ element, track: { id: target.trackId } }]);
+	const copy = update && "effects" in update.patch ? update.patch.effects?.at(-1) : null;
+	if (!copy) return null;
+	const ordered = [...element.effects];
+	ordered.splice(ordered.indexOf(source) + 1, 0, copy);
+	update.patch = { ...update.patch, effects: ordered } as Partial<TimelineElement>;
+	EditorCore.getInstance().command.execute({ command: new UpdateElementsCommand({ updates: [update] }) });
 	return copy.id;
 }
 
@@ -146,7 +164,7 @@ function withoutEffectParamKeys(tracks: SceneTracks, target: Target, effectId: s
 	const prefix = `${EFFECT_PARAM_PATH_PREFIX}${effectId}${EFFECT_PARAM_PATH_SUFFIX}`;
 	const kept = Object.fromEntries(Object.entries(animations).filter(([path]) => !path.startsWith(prefix)));
 	const next = Object.keys(kept).length > 0 ? kept : undefined;
-	if (next === animations) return tracks;
+	if (Object.keys(kept).length === Object.keys(animations).length) return tracks;
 	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
 		track.id === target.trackId
 			? ({

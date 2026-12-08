@@ -1,7 +1,7 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
-import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
-import type { SceneTracks, VisualElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks } from "@/timeline";
+import { isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { buildDefaultEffectInstance } from "@/effects";
 import { isColorEffect, withColorEffect } from "@/effects/effect-order";
 import type { ParamValues } from "@/params";
@@ -11,10 +11,10 @@ function addEffectToElement({
 	effectType,
 	params,
 }: {
-	element: VisualElement;
+	element: EffectTarget;
 	effectType: string;
 	params?: ParamValues;
-}): { element: VisualElement; effectId: string } {
+}): { element: EffectTarget; effectId: string } {
 	const currentEffects = element.effects ?? [];
 	// A filter dropped on a clip that is already graded changes that grade's look: no second grade stacked on top. Only
 	// the colour correction merges: every other effect is its own link, so a second one of the same kind is a second
@@ -68,10 +68,10 @@ export class AddClipEffectCommand extends Command {
 			tracks: this.savedState,
 			trackId: this.trackId,
 			elementId: this.elementId,
-			elementPredicate: isVisualElement,
+			elementPredicate: isEffectTarget,
 		update: (element) => {
 			const updated = addEffectToElement({
-				element: element as VisualElement,
+				element: element as EffectTarget,
 				effectType: this.effectType,
 				params: this.params,
 			});

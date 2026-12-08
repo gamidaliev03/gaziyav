@@ -1,17 +1,17 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
-import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
-import type { SceneTracks, VisualElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks } from "@/timeline";
+import { isEffectTarget, type EffectTarget } from "@/effects/targets";
 
 function reorderEffectsOnElement({
 	element,
 	fromIndex,
 	toIndex,
 }: {
-	element: VisualElement;
+	element: EffectTarget;
 	fromIndex: number;
 	toIndex: number;
-}): VisualElement {
+}): EffectTarget {
 	const effects = [...(element.effects ?? [])];
 	if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex) || fromIndex < 0 || toIndex < 0 || fromIndex >= effects.length || toIndex >= effects.length || fromIndex === toIndex) return element;
 	const [moved] = effects.splice(fromIndex, 1);
@@ -52,10 +52,10 @@ export class ReorderClipEffectsCommand extends Command {
 			tracks: this.savedState,
 			trackId: this.trackId,
 			elementId: this.elementId,
-			elementPredicate: isVisualElement,
+			elementPredicate: isEffectTarget,
 		update: (element) => {
 			return reorderEffectsOnElement({
-				element: element as VisualElement,
+				element: element as EffectTarget,
 				fromIndex: this.fromIndex,
 				toIndex: this.toIndex,
 			});

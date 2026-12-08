@@ -1,4 +1,5 @@
-import type { MaskableElement, VisualElement } from "./types";
+import type { MaskableElement } from "./types";
+import type { EffectTarget } from "@/effects/targets";
 import type { ParamValues } from "@/params";
 import type { MediaAsset } from "@/media/types";
 
@@ -34,7 +35,7 @@ export interface GraphicDragData extends BaseDragData {
 export interface EffectDragData extends BaseDragData {
 	type: "effect";
 	effectType: string;
-	targetElementTypes: VisualElement["type"][];
+	targetElementTypes: EffectTarget["type"][];
 	/** A filter's look: dropped on a clip it changes that clip's grade, on empty space the new layer carries it. */
 	params?: ParamValues;
 	/** An effect set (shaders and graphics): dropped on a clip, it puts all of itself there; it needs a clip. */

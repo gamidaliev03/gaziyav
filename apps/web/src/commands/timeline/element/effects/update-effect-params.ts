@@ -1,18 +1,18 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { EditorCore } from "@/core";
-import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks } from "@/timeline";
+import { isEffectTarget, type EffectTarget } from "@/effects/targets";
 import type { ParamValues } from "@/params";
-import type { SceneTracks, VisualElement } from "@/timeline";
 
 function updateEffectParamsOnElement({
 	element,
 	effectId,
 	params,
 }: {
-	element: VisualElement;
+	element: EffectTarget;
 	effectId: string;
 	params: Partial<ParamValues>;
-}): VisualElement {
+}): EffectTarget {
 	const currentEffects = element.effects ?? [];
 	const updated = currentEffects.map((effect) => {
 		if (effect.id !== effectId) {
@@ -64,10 +64,10 @@ export class UpdateClipEffectParamsCommand extends Command {
 			tracks: this.savedState,
 			trackId: this.trackId,
 			elementId: this.elementId,
-			elementPredicate: isVisualElement,
+			elementPredicate: isEffectTarget,
 			update: (element) => {
 				return updateEffectParamsOnElement({
-					element: element as VisualElement,
+					element: element as EffectTarget,
 					effectId: this.effectId,
 					params: this.params,
 				});

@@ -1,7 +1,8 @@
 // «Copy grade» / «Paste grade»: the whole grade of a clip or an adjustment layer — its Color effect's settings and its
 // grade nodes in order — onto every selected clip and layer, replacing their grade, as one ⌘Z step.
-// A node's keyframes on a clip go with it (to clips; an adjustment layer's nodes are not animated by the renderer).
+// Each node carries its keyframes to the destination clip or adjustment layer.
 import { buildEffectParamPath, parseEffectParamPath } from "@/animation/effect-param-channel";
+import { cloneAnimations } from "@/animation/keyframes";
 import type { ElementAnimations } from "@/animation/types";
 import { TracksSnapshotCommand } from "@/commands/timeline";
 import { EditorCore } from "@/core";
@@ -49,7 +50,7 @@ export function gradeOf(target: Target, tracks: SceneTracks | null = tracksNow()
 	return {
 		color: color ? { ...color } : null,
 		nodes: effects.filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => {
-			const keys = target.kind === "clip" ? nodeKeys(animationsOf(element), e.id) : undefined;
+			const keys = nodeKeys(animationsOf(element), e.id);
 			return { params: { ...e.params }, enabled: e.enabled, ...(keys ? { keys: structuredClone(keys) } : {}) };
 		}),
 	};
@@ -96,7 +97,7 @@ export function withGrade(tracks: SceneTracks, target: Target, grade: CopiedGrad
 	}
 	const oldIds = new Set(((findElement(tracks, target) as { effects?: Effect[] } | null)?.effects ?? []).filter((e) => e.type === GRADE_EFFECT_TYPE).map((e) => e.id));
 	next = withEffects(next, target, (effects) => replaceNodes(effects, nodes));
-	return target.kind === "clip" ? withNodeKeys(next, target, oldIds, grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys }))) : next;
+	return withNodeKeys(next, target, oldIds, grade.nodes.map((n, i) => ({ id: nodes[i].id, keys: n.keys })));
 }
 
 /** The clip's animations without its old nodes' keys and with the pasted nodes' keys under their new ids. */
@@ -109,7 +110,10 @@ function withNodeKeys(tracks: SceneTracks, target: Target, oldIds: Set<string>, 
 		const parsed = parseEffectParamPath({ propertyPath: path });
 		if (!parsed || !oldIds.has(parsed.effectId)) animations[path] = data;
 	}
-	for (const { id, keys } of added) for (const [paramKey, data] of Object.entries(keys ?? {})) animations[buildEffectParamPath({ effectId: id, paramKey })] = structuredClone(data);
+	const pasted = Object.fromEntries(added.flatMap(({ id, keys }) =>
+		Object.entries(keys ?? {}).map(([paramKey, data]) => [buildEffectParamPath({ effectId: id, paramKey }), data]),
+	)) as ElementAnimations;
+	Object.assign(animations, cloneAnimations({ animations: pasted, shouldRegenerateKeyframeIds: true }));
 	const patched = { ...element, animations: (Object.keys(animations).length > 0 ? animations : undefined) as ElementAnimations | undefined } as TimelineElement;
 	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
 		track.id === target.trackId ? ({ ...track, elements: track.elements.map((e) => (e.id === element.id ? patched : e)) } as T) : track;

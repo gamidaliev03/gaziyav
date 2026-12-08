@@ -7,6 +7,7 @@ import { useEditor } from "@/editor/use-editor";
 import { hasListedClipEffects } from "@/effects/clip-effect-list";
 import { ClipEffectsTab, StandaloneEffectTab } from "@/effects/components/effects-tab";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { isAiDefinition } from "@/montage/catalog";
@@ -43,8 +44,8 @@ const isMaskable = (e: TimelineElement): e is MaskableElement => ["video", "imag
 export const isColorLayer = (e: TimelineElement): e is EffectElement => e.type === "effect" && e.effectType === COLOR_EFFECT_TYPE;
 // A text gets its Effects list once an effect is on it (dropped from Effects, ⌘K, pasted): it renders, so it needs a
 // place to be edited and removed (audit 21.11); a plain title keeps its short row of tabs.
-const hasEffects = (e: TimelineElement): e is VisualElement =>
-	["video", "image", "sticker", "graphic"].includes(e.type) || (e.type === "text" && hasListedClipEffects(e.effects));
+const hasEffects = (e: TimelineElement): e is EffectTarget =>
+	isEffectTarget(e) && (e.type !== "text" || hasListedClipEffects(e.effects));
 const videoHasAudio = (e: TimelineElement): e is VideoElement => {
 	if (e.type !== "video") return false;
 	// after «Extract audio» the sound plays from its own audio clip, which has these controls (audit 21.11)
@@ -424,7 +425,7 @@ export function registerBuiltInSections() {
 		order: 100,
 		bare: true,
 		appliesTo: hasEffects,
-		render: ({ element, trackId }) => <ClipEffectsTab element={element as VisualElement} trackId={trackId} />,
+		render: ({ element, trackId }) => <ClipEffectsTab element={element as EffectTarget} trackId={trackId} />,
 	});
 	registerInspectorSection({
 		id: "text.animation",

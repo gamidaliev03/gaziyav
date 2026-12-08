@@ -1,4 +1,5 @@
 import type { EffectPass } from "@/effects/types";
+import type { ElementAnimations } from "@/animation/types";
 import type { ParamValues } from "@/params";
 import { BaseNode } from "./base-node";
 
@@ -7,6 +8,7 @@ export type EffectLayerNodeParams = {
 	effectParams: ParamValues;
 	timeOffset: number;
 	duration: number;
+	animation?: { effectId: string; channels: ElementAnimations };
 };
 
 export type ResolvedEffectLayerNodeState = {

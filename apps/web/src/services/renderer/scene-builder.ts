@@ -266,6 +266,7 @@ function buildElementNode({
 							effectParams: node.params,
 							timeOffset: element.startTime,
 							duration: element.duration,
+							animation: element.animations ? { effectId: node.id, channels: element.animations } : undefined,
 						}),
 					);
 				}

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { ParamValues } from "@/params";
 import type { Effect } from "@/effects/types";
+import type { EffectTarget } from "@/effects/targets";
 import type { EffectElement, ElementRef, VisualElement } from "@/timeline";
 import { effectsRegistry } from "@/effects";
 import { useEditor } from "@/editor/use-editor";
@@ -189,7 +190,7 @@ function FxSwitch({ on, name, onToggle }: { on: boolean; name: string; onToggle:
 	);
 }
 
-export function ClipEffectsTab({ element, trackId }: { element: VisualElement; trackId: string }) {
+export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; trackId: string }) {
 	const t = useT();
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [dropId, setDropId] = useState<string | null>(null);
@@ -207,10 +208,10 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 	const aiSteps = element.type === "video" || element.type === "image" ? aiStepsOf(assets, element) : [];
 
 	const renderParamsOf = (effectId: string): ParamValues =>
-		(renderElement as VisualElement).effects?.find((ef) => ef.id === effectId)?.params ?? effects.find((ef) => ef.id === effectId)?.params ?? {};
+		(renderElement as EffectTarget).effects?.find((ef) => ef.id === effectId)?.params ?? effects.find((ef) => ef.id === effectId)?.params ?? {};
 	const previewParamOf = (effectId: string) => (key: string) => (value: number | string | boolean) => {
 		previewUpdates({
-			effects: ((renderElement as VisualElement).effects ?? []).map((existing) =>
+			effects: ((renderElement as EffectTarget).effects ?? []).map((existing) =>
 				existing.id !== effectId ? existing : { ...existing, params: { ...existing.params, [key]: value } },
 			),
 		});
@@ -229,7 +230,7 @@ export function ClipEffectsTab({ element, trackId }: { element: VisualElement; t
 					patch: {
 						effects: effects.map((existing) => (existing.id === effect.id ? { ...existing, params: { ...existing.params, ...defaults } } : existing)),
 						animations: removeAnimationPaths({ animations: element.animations, paths }),
-					} as Partial<VisualElement>,
+					},
 				},
 			],
 		});
@@ -375,7 +376,7 @@ function EffectParamRow({
 	onPreviewBase,
 	onCommit,
 }: {
-	element: VisualElement;
+	element: EffectTarget;
 	trackId: string;
 	effectId: string;
 	param: ParamDefinition;
@@ -402,7 +403,7 @@ function EffectParamRow({
 		buildBaseUpdates: ({ value }) =>
 			({
 				effects: (element.effects ?? []).map((existing) => (existing.id === effectId ? { ...existing, params: { ...existing.params, [param.key]: value } } : existing)),
-			}) as Partial<VisualElement>,
+			}),
 	});
 	const animated = numeric && keyed.hasAnimatedKeyframes;
 	const editor = EditorCore.getInstance();

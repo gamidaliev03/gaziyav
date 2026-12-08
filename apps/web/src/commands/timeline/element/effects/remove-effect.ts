@@ -1,16 +1,16 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { parseEffectParamPath } from "@/animation/effect-param-channel";
 import { EditorCore } from "@/core";
-import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
-import type { SceneTracks, VisualElement } from "@/timeline";
+import { updateElementInSceneTracks, type SceneTracks } from "@/timeline";
+import { isEffectTarget, type EffectTarget } from "@/effects/targets";
 
 function removeEffectFromElement({
 	element,
 	effectId,
 }: {
-	element: VisualElement;
+	element: EffectTarget;
 	effectId: string;
-}): VisualElement {
+}): EffectTarget {
 	const currentEffects = element.effects ?? [];
 	const filtered = currentEffects.filter((effect) => effect.id !== effectId);
 	if (filtered.length === currentEffects.length) return element;
@@ -47,9 +47,9 @@ export class RemoveClipEffectCommand extends Command {
 			tracks: this.savedState,
 			trackId: this.trackId,
 			elementId: this.elementId,
-			elementPredicate: isVisualElement,
+			elementPredicate: isEffectTarget,
 			update: (element) => removeEffectFromElement({
-				element: element as VisualElement,
+				element: element as EffectTarget,
 				effectId: this.effectId,
 			}),
 		});

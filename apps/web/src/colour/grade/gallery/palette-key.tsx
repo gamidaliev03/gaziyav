@@ -1,7 +1,7 @@
 "use client";
 
 // The ◆ of a palette in the grading window (the inspector's own KeyframeToggle): keys the palette's numbers at the
-// playhead, or takes those keys away. Clips only; on an adjustment layer it is not drawn.
+// playhead, or takes those keys away. The same control writes keys on a clip or an adjustment layer.
 import { KeyframeToggle } from "@/components/editor/panels/properties/components/keyframe-toggle";
 import { useEditor } from "@/editor/use-editor";
 import { GRADE_GROUP_KEYS } from "@/effects/definitions/studio/grade";
@@ -24,7 +24,6 @@ export function PaletteKey({ target, nodeId, palette }: { target: GradeTarget; n
 		},
 		["playback", "timeline", "scenes"],
 	);
-	if (target.kind !== "clip") return null;
 	return (
 		<span className="inline-flex" data-grade-key={palette} data-grade-key-state={state}>
 			<KeyframeToggle

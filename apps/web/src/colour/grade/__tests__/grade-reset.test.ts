@@ -55,6 +55,56 @@ describe("a grade node's reset", () => {
 	const animations = (element: unknown): Record<string, unknown> =>
 		((element as { animations?: Record<string, unknown> }).animations ?? {}) as Record<string, unknown>;
 
+	test("an adjustment layer keys its first corrector in one edit and keeps animation through duplicate, remove, undo and copy/paste", async () => {
+		const { editor, clip, trackId } = setup();
+		const { gradeOf, pasteGrade } = await import("../clipboard");
+		const { bakeInputOf } = await import("../gallery/actions");
+		const built = elements.buildEffectElement({ effectType: "studio.color", startTime: 0 as never });
+		editor.timeline.insertElement({ element: built, placement: { mode: "auto", trackType: "effect", newTrack: true } });
+		const track = editor.scenes.getActiveScene().tracks.overlay.find((t) => t.type === "effect")!;
+		const target = { kind: "layer" as const, trackId: track.id, element: track.elements[0] };
+		const id = gradeEdit.firstNodeId(target);
+		const depth = editor.command.depth();
+		keys.togglePaletteKey(target, id, ["gainM"]);
+		expect(editor.command.depth()).toBe(depth + 1);
+		expect(keys.paletteKeyState(target, id, ["gainM"])).toEqual({ enabled: true, animated: true, keyed: true });
+		editor.command.undo();
+		expect(gradeEdit.gradeNodes(target)).toEqual([]);
+		editor.command.redo();
+		keys.keyedNodeEdit(target, id, { current: null }).apply({ gainM: 2 });
+		expect(bakeInputOf(target).nodes[0].gainM).toBe(2);
+		editor.timeline.addClipEffect({ trackId: track.id, elementId: target.element.id, effectType: "studio.sharpen" });
+		const other = gradeEdit.addNode(target)!;
+		const stack = () => gradeEdit.findElement(editor.scenes.getActiveScene().tracks, target) as import("@/timeline").EffectElement;
+		const withSharpenBetween = stack().effects!;
+		const sharpen = withSharpenBetween.find((effect) => effect.type === "studio.sharpen")!;
+		editor.timeline.reorderClipEffects({ trackId: track.id, elementId: target.element.id, fromIndex: withSharpenBetween.indexOf(sharpen), toIndex: 1 });
+		expect(stack().effects?.map((e) => e.id)).toEqual([id, sharpen.id, other]);
+		const copyId = gradeEdit.duplicateNode(target, id)!;
+		expect(stack().effects?.map((e) => e.id)).toEqual([id, copyId, sharpen.id, other]);
+		expect(copyId).not.toBe(id);
+		expect(keys.keyedNodeParams(target, copyId)?.gainM).toBe(2);
+		gradeEdit.removeNode(target, id);
+		expect(stack().effects?.map((e) => e.id)).toEqual([copyId, sharpen.id, other]);
+		expect(keys.isNodeAnimated(target, id)).toBe(false);
+		expect(keys.isNodeAnimated(target, copyId)).toBe(true);
+		editor.command.undo();
+		expect(keys.isNodeAnimated(target, id)).toBe(true);
+		const clipTarget = { kind: "clip" as const, trackId, element: clip, effect: null };
+		gradeEdit.removeNode(target, other);
+		const copied = gradeOf(target);
+		expect(copied.nodes.every((node) => !!node.keys?.gainM)).toBe(true);
+		expect(pasteGrade([clipTarget], copied)).toBe(1);
+		const clipGrade = gradeOf(clipTarget);
+		expect(clipGrade.nodes.map((n) => n.params)).toEqual(copied.nodes.map((n) => n.params));
+		const idsInGrade = (g: typeof clipGrade) => g.nodes.flatMap((n) => (n.keys?.gainM as { keys: Array<{ id: string }> }).keys.map((key) => key.id));
+		const keyIds = [...idsInGrade(copied), ...idsInGrade(clipGrade)];
+		expect(new Set(keyIds).size).toBe(keyIds.length);
+		expect(pasteGrade([target], clipGrade)).toBe(1);
+		for (const node of gradeEdit.gradeNodes(target)) expect(keys.keyedNodeParams(target, node.id)?.gainM).toBe(2);
+		expect(keys.isNodeAnimated(target, id)).toBe(false);
+	});
+
 	test("the reset gives the defaults back and takes the node's own keys with it", () => {
 		const { editor, trackId, main, clip } = setup();
 		editor.timeline.upsertKeyframes({

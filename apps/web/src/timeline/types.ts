@@ -278,7 +278,7 @@ export interface EffectElement extends BaseTimelineElement {
 	hidden?: boolean;
 	/** A transition dropped on the layer: it transitions everything below the layer over the layer's span (transitions/layer.ts). */
 	transition?: LayerTransition;
-	/** Grade nodes of the grading window (`studio.grade`, colour/grade), applied after the layer's own effect, in order. */
+	/** The effect stack, including grade nodes, applied in order after the layer's own effect. */
 	effects?: Effect[];
 }
 

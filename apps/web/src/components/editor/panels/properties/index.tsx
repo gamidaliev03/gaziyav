@@ -26,7 +26,7 @@ import type { TimelineElement, TimelineTrack } from "@/timeline";
 import type { ElementRef } from "@/timeline/types";
 import { EditorCore } from "@/core";
 import { findTrackInSceneTracks } from "@/timeline/track-element-update";
-import { isVisualElement } from "@/timeline/element-utils";
+import { isEffectTarget } from "@/effects/targets";
 import { onlyPlacementChanged, onlyTypedTextChanged, typingInInspector } from "./hooks/placement";
 import { currentTabId, elementKind, kindLabel } from "./registry";
 import { usePropertiesStore } from "./stores/properties-store";
@@ -290,8 +290,6 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 	);
 });
 
-const hasEffectList = (element: TimelineElement) => ["video", "image", "sticker", "graphic"].includes(element.type);
-
 const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 	const blocks = inspectorBlocks(element);
 	// the open tab, or the clip's own first tab when it has no such one (a text has no «Audio»)
@@ -385,7 +383,7 @@ function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; ele
 function GroupCaption({ group, element, trackId }: { group: GroupId; element: TimelineElement; trackId: string }) {
 	const t = useT();
 	const add =
-		group === "applied" && hasEffectList(element) ? (
+		group === "applied" ? (
 			<EffectsHeaderButtons element={element} trackId={trackId} />
 		) : group === "audiofx" ? (
 			<AudioEffectsAdd element={element} trackId={trackId} />
@@ -453,7 +451,7 @@ function MultiPanel({ pairs }: { pairs: Pair[] }) {
 			{/* what is selected, by kind, on hover: the panel itself shows only what they share */}
 			<PanelHeader
 				data-inspector-header
-				actions={pairs.some(({ element }) => isVisualElement(element)) ? <PasteEffectButton /> : undefined}
+				actions={pairs.some(({ element }) => isEffectTarget(element)) ? <PasteEffectButton /> : undefined}
 				title={
 					<span data-testid="multi-properties" title={summary}>
 						{pairs.length} clips selected

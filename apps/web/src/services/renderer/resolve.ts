@@ -808,14 +808,18 @@ function resolveEffectLayerNode({
 	}
 
 	const definition = effectsRegistry.get(node.params.effectType);
+	const localTicks = time - node.params.timeOffset;
+	const animation = node.params.animation;
 	const passes = resolveEffectPasses({
 		definition,
-		effectParams: node.params.effectParams,
+		effectParams: animation
+			? resolveEffectParamsAtTime({ effectId: animation.effectId, params: node.params.effectParams, animations: animation.channels, localTime: localTicks })
+			: node.params.effectParams,
 		width: context.renderer.width,
 		height: context.renderer.height,
 		time: effectTimeFor({
 			renderer: context.renderer,
-			localTicks: time - node.params.timeOffset,
+			localTicks,
 			durationTicks: node.params.duration,
 		}),
 	});

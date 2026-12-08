@@ -1,12 +1,12 @@
-// Keyframes on a clip's grade node, by palette (stage 7 of the plan, clips only: an adjustment layer's nodes are not
-// animated by the renderer yet). The ◆ of a palette keys all of its numbers at the playhead as one ⌘Z, or takes those
+// Keyframes on a clip or adjustment layer's grade node. The ◆ of a palette keys its numbers as one ⌘Z, or takes those
 // keys away when they are all there. Once a number is animated, a wheel or a slider edits its key at the playhead
 // (as the inspector does), not the still value under the animation — otherwise the drag would show nothing.
 // The keys live where every effect's keys live: the clip's `animations`, path "effects.<node>.params.<key>".
 import { getKeyframeAtTime, hasKeyframesForPath, resolveEffectParamsAtTime, upsertPathKeyframe } from "@/animation";
 import { buildEffectParamPath } from "@/animation/effect-param-channel";
 import type { ElementAnimations } from "@/animation/types";
-import { TracksSnapshotCommand } from "@/commands/timeline";
+import { BatchCommand } from "@/commands";
+import { TracksSnapshotCommand, UpsertKeyframeCommand } from "@/commands/timeline";
 import { getElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
@@ -33,9 +33,8 @@ function playhead(element: TimelineElement): { localTime: MediaTime; inside: boo
 
 const pathOf = (nodeId: string, key: string) => buildEffectParamPath({ effectId: nodeId, paramKey: key });
 
-/** True when any of the node's settings has keys (only clips can have them). */
+/** True when any of the node's settings has keys. */
 export function isNodeAnimated(target: GradeTarget, nodeId: string, tracks: SceneTracks | null = tracksNow()): boolean {
-	if (target.kind !== "clip") return false;
 	const animations = animationsOf(findElement(tracks, target));
 	if (!animations) return false;
 	const prefix = pathOf(nodeId, "");
@@ -45,7 +44,7 @@ export function isNodeAnimated(target: GradeTarget, nodeId: string, tracks: Scen
 /** The node's settings as the picture has them at the playhead (keys resolved). */
 export function keyedNodeParams(target: GradeTarget, nodeId: string): ParamValues | null {
 	const params = nodeParams(target, nodeId);
-	if (!params || target.kind !== "clip") return params;
+	if (!params) return null;
 	const element = findElement(tracksNow(), target);
 	const animations = animationsOf(element);
 	if (!element || !animations) return params;
@@ -110,7 +109,7 @@ export interface PaletteKeyState {
 }
 
 export function paletteKeyState(target: GradeTarget, nodeId: string, keys: readonly string[]): PaletteKeyState {
-	const element = target.kind === "clip" ? findElement(tracksNow(), target) : null;
+	const element = findElement(tracksNow(), target);
 	if (!element) return { enabled: false, animated: false, keyed: false };
 	const animations = animationsOf(element);
 	const { localTime, inside } = playhead(element);
@@ -122,7 +121,7 @@ export function paletteKeyState(target: GradeTarget, nodeId: string, keys: reado
 /** ◆ of a palette: keys every number of it at the playhead with its value there, or removes them all (one ⌘Z). */
 export function togglePaletteKey(target: GradeTarget, nodeId: string, keys: readonly string[]) {
 	const editor = EditorCore.getInstance();
-	const element = target.kind === "clip" ? findElement(tracksNow(), target) : null;
+	const element = findElement(tracksNow(), target);
 	if (!element) return;
 	const { localTime, inside } = playhead(element);
 	if (!inside) return;
@@ -137,10 +136,18 @@ export function togglePaletteKey(target: GradeTarget, nodeId: string, keys: read
 		editor.timeline.removeKeyframes({ keyframes });
 		return;
 	}
-	const values = keyedNodeParams(target, nodeId) ?? {};
-	editor.timeline.upsertKeyframes({
-		keyframes: keys.map((key) => ({ trackId: target.trackId, elementId: element.id, propertyPath: pathOf(nodeId, key), time: localTime, value: values[key] ?? 0 })),
-	});
+	const values = keyedNodeParams(target, nodeId);
+	if (!values) return;
+	const keyframes = keys.map((key) => ({ trackId: target.trackId, elementId: element.id, propertyPath: pathOf(nodeId, key), time: localTime, value: values[key] ?? 0 }));
+	if ("effects" in element && element.effects?.some((effect) => effect.id === nodeId)) {
+		editor.timeline.upsertKeyframes({ keyframes });
+		return;
+	}
+	// The first corrector exists on screen before it has settings in the project. Its first key creates both in one edit.
+	const before = tracksNow();
+	if (!before) return;
+	const after = withNodeParams(before, target, nodeId, values);
+	editor.command.execute({ command: new BatchCommand([new TracksSnapshotCommand({ before, after }), ...keyframes.map((key) => new UpsertKeyframeCommand(key))]) });
 }
 
 /**
