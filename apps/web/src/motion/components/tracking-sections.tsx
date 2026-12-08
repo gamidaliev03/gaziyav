@@ -19,7 +19,7 @@ import { reframeClips, trackClip } from "../client";
 import { ASPECTS, attachFollower, detachFollower, previewTracker, removeTracker, updateTracker, type AspectId } from "../commands";
 import { clipSourceSeconds, followersOf } from "../follow";
 import { jobFor, useMotionStore } from "../store";
-import { DEFAULT_FX, trackBoxAt } from "../tracker";
+import { DEFAULT_FX, defaultTrackerSmoothing, trackBoxAt } from "../tracker";
 import type { Tracker, TrackerFx, TrackerFxKind, TrackerKind, TrackerLook } from "../types";
 import { MotionJobLine } from "./speed-sections";
 
@@ -68,6 +68,7 @@ function TrackerSlider({
 	max,
 	step,
 	format,
+	resetValue,
 	onPreview,
 	onCommit,
 }: {
@@ -77,6 +78,7 @@ function TrackerSlider({
 	max: number;
 	step: number;
 	format: (v: number) => string;
+	resetValue: number;
 	onPreview: (v: number) => void;
 	onCommit: (v: number) => void;
 }) {
@@ -92,6 +94,7 @@ function TrackerSlider({
 					min={min}
 					max={max}
 					step={step}
+					resetValue={resetValue}
 					onChange={(v) => {
 						last.current = v;
 						setDraft(v);
@@ -113,6 +116,7 @@ function TrackerDetails({ clip, tracker, busy }: { clip: VideoElement; tracker: 
 	const tracks = useEditor((e) => e.scenes.getActiveSceneOrNull()?.tracks ?? null, ["scenes", "timeline"]);
 	const draw = useMotionStore((s) => s.draw);
 	const fx: TrackerFx = tracker.fx ?? { ...DEFAULT_FX.blur, kind: "none" };
+	const defaults = fx.kind === "none" ? DEFAULT_FX.blur : DEFAULT_FX[fx.kind];
 	const followers = useMemo(() => (tracks ? followersOf(tracks, clip.id, tracker.id) : []), [tracks, clip.id, tracker.id]);
 	const editing = draw?.mode === "edit" && draw.trackerId === tracker.id;
 
@@ -168,6 +172,7 @@ function TrackerDetails({ clip, tracker, busy }: { clip: VideoElement; tracker: 
 					<TrackerSlider
 						label="Strength"
 						value={fx.amount}
+						resetValue={defaults.amount}
 						min={0}
 						max={1}
 						step={0.01}
@@ -178,6 +183,7 @@ function TrackerDetails({ clip, tracker, busy }: { clip: VideoElement; tracker: 
 					<TrackerSlider
 						label="Size"
 						value={fx.expand}
+						resetValue={defaults.expand}
 						min={0.6}
 						max={3}
 						step={0.05}
@@ -188,6 +194,7 @@ function TrackerDetails({ clip, tracker, busy }: { clip: VideoElement; tracker: 
 					<TrackerSlider
 						label="Softness"
 						value={fx.feather}
+						resetValue={defaults.feather}
 						min={0}
 						max={1}
 						step={0.01}
@@ -211,6 +218,7 @@ function TrackerDetails({ clip, tracker, busy }: { clip: VideoElement; tracker: 
 			<TrackerSlider
 				label="Smoothing"
 				value={tracker.smoothing}
+				resetValue={defaultTrackerSmoothing(tracker.kind)}
 				min={0}
 				max={1}
 				step={0.01}
@@ -510,6 +518,7 @@ export function FollowSection({ element }: { element: TimelineElement; trackId: 
 									<TrackerSlider
 										label="Smoothing"
 										value={tracker.smoothing}
+										resetValue={defaultTrackerSmoothing(tracker.kind)}
 										min={0}
 										max={1}
 										step={0.01}

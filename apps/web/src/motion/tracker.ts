@@ -1,7 +1,9 @@
 // Tracker math: One-Euro smoothing (Casiez et al. — steady when still, responsive when moving), sampling at a
 // source time, hand corrections, and the mapping from the clip's picture to canvas pixels.
 import type { Transform } from "@/rendering";
-import type { Tracker, TrackerFx } from "./types";
+import type { Tracker, TrackerFx, TrackerKind } from "./types";
+
+export const defaultTrackerSmoothing = (kind: TrackerKind) => kind === "face" ? 0.55 : 0.45;
 
 /** One smoothed sample: centre and size normalized (top-left origin), angle in degrees. */
 export interface TrackBox {

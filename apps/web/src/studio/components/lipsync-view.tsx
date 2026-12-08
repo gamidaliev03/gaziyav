@@ -1116,7 +1116,7 @@ function LengthBars({
 			{maxOffset > 0 && (
 				<div className="flex items-center gap-2" data-testid="offset">
 					<span className="text-muted-foreground shrink-0 text-[11px]">{t("Start")}</span>
-					<Slider min={0} max={maxOffset} step={step} value={[sentFrom]} onValueChange={([v]) => onOffset(v)} aria-label={t("Start of the piece")} className="flex-1" />
+					<Slider min={0} max={maxOffset} step={step} resetValue={0} value={[sentFrom]} onValueChange={([v]) => onOffset(v)} aria-label={t("Start of the piece")} className="flex-1" />
 				</div>
 			)}
 		</div>

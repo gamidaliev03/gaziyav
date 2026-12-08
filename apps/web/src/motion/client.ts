@@ -1,6 +1,7 @@
 // Motion jobs from the editor: the clip's media is sent to the local server once, the native helper tracks /
 // reverses / interpolates (progress in the job center, the header chip and the Dock; Cancel stops it), and the
 // result lands in the project as one ⌘Z. The clip's original media is only read — never changed or removed.
+import { defaultTrackerSmoothing } from "./tracker";
 import { EditorCore } from "@/core";
 import { jobCenter } from "@/jobs/store";
 import { processMediaAssets } from "@/media/processing";
@@ -239,7 +240,7 @@ export async function trackClip({
 				kind,
 				samples: r.samples,
 				frame: r.frame,
-				smoothing: kind === "face" ? 0.55 : 0.45,
+				smoothing: defaultTrackerSmoothing(kind),
 				...(fx ? { fx } : {}),
 			};
 			if (add) {

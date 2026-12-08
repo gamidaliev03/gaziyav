@@ -283,6 +283,7 @@ function CropWindow({ target, onClose }: { target: ElementRef; onClose: () => vo
 						max={MAX_CROP_ROTATION}
 						step={1}
 						origin={0}
+						resetValue={0}
 						value={[rotation]}
 						onValueChange={([value]) => setRotation(value ?? 0)}
 					/>

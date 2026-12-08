@@ -119,6 +119,7 @@ export function TextAnimationTab({ element, trackId }: { element: TimelineElemen
 							options={COMBOS}
 							value={combo}
 							duration={readNumber(element, "anim.inDuration", comboHalf) * 2}
+							defaultDuration={comboHalf * 2}
 							maxDuration={Math.min(MAX_DURATION * 2, Math.max(0.2, clipSeconds))}
 							onPick={(value) => {
 								const pair = COMBOS.find((c) => c.value === value) ?? COMBOS[0];
@@ -140,6 +141,7 @@ export function TextAnimationTab({ element, trackId }: { element: TimelineElemen
 							value={combo !== "none" && page !== "loop" ? "none" : readString(element, `anim.${page}`)}
 							duration={readNumber(element, `anim.${page}Duration`, page === "out" ? DEFAULT_ANIM_OUT_DURATION : DEFAULT_ANIM_IN_DURATION)}
 							maxDuration={MAX_DURATION}
+							defaultDuration={page === "out" ? DEFAULT_ANIM_OUT_DURATION : DEFAULT_ANIM_IN_DURATION}
 							onPick={(value) => {
 								// a combo is both halves: picking one side ends it (the other side stays as it was)
 								const changes: Record<string, string | number> = { [`anim.${page}`]: value };
@@ -162,6 +164,7 @@ function AnimationGrid({
 	options,
 	value,
 	duration,
+	defaultDuration,
 	maxDuration,
 	onPick,
 	onDuration,
@@ -170,6 +173,7 @@ function AnimationGrid({
 	options: ReadonlyArray<{ value: string; label: string; in?: string }>;
 	value: string;
 	duration: number;
+	defaultDuration: number;
 	maxDuration: number;
 	onPick: (value: string) => void;
 	onDuration: (seconds: number) => void;
@@ -212,6 +216,8 @@ function AnimationGrid({
 				<div className="flex items-center gap-3" data-anim-duration>
 					<span className="text-muted-foreground w-14 shrink-0 text-xs">Duration</span>
 					<Slider
+						aria-label="Duration"
+						resetValue={Math.min(maxDuration, defaultDuration)}
 						min={page === "combo" ? 0.2 : 0.1}
 						max={maxDuration}
 						step={0.05}
