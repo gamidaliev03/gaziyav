@@ -2,6 +2,12 @@
 // (neural catalog, models dialogs), video translator, YouTube import. Keyed by the English source text
 // like ru.ts; `bun scripts/i18n-missing.mjs` lists what is missing.
 export const RU_STUDIO: Record<string, string> = {
+	"Matching lip movements to the recording": "Синхронизируем губы с записью",
+	"Loading the lip sync model": "Загружаем модель липсинка",
+	"Tracking the face in the clip": "Отслеживаем лицо в кадре",
+	"Preparing the clip and recording": "Подготавливаем клип и запись",
+	"Reusing the prepared clip": "Используем уже подготовленный клип",
+	"Starting the GPU": "Запускаем видеокарту",
 	// ── Lipsync
 	"Lipsync…": "Липсинк…",
 	"Lipsync done": "Липсинк готов",

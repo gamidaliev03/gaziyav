@@ -17,6 +17,20 @@ const sec = (s: number) => tr("{s} s", { s: formatNumber(s, 1) });
 
 // The server's stage titles, details, checks and errors come in English (studio/server, fal/): they are put into the
 // interface language here, at the edge, by key (ru-studio.ts) or by these patterns for the ones with numbers in them.
+const TBDUB_STAGES = [
+	[/^TBDub (?:Student|Teacher): синхронизирую губы/, "Matching lip movements to the recording"],
+	[/^TBDub (?:Student|Teacher): загружаю BF16 pipeline/, "Loading the lip sync model"],
+	[/^TBDub CPU: (?:поиск лица|препроцессинг лица)/, "Tracking the face in the clip"],
+	[/^TBDub CPU: подготавливаю входы/, "Preparing the clip and recording"],
+	[/^TBDub CPU: использую готовый preprocessing/, "Reusing the prepared clip"],
+	[/^TBDub CPU: preprocessing готов, запускаю GPU/, "Starting the GPU"],
+] as const;
+
+function tbdubPhase(detail: string | undefined): string | undefined {
+	const message = (detail ?? "").replace(/^piece \d+ of \d+ · /i, "");
+	return TBDUB_STAGES.find(([pattern]) => pattern.test(message))?.[1];
+}
+
 const PATTERNS: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
 	// the provider is never named in the window: «Lipsync · LatentSync», «Voicing»
 	[/^Lipsync on (.+?) · (.+)$/, (m) => tr("Lipsync · {model}", { model: m[2] })],
@@ -36,6 +50,8 @@ const PATTERNS: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
 /** A text from the pipeline in the interface language (English stays where nothing covers it). */
 export function sayStudio(text: string | undefined): string {
 	if (!text) return "";
+	const phase = tbdubPhase(text);
+	if (phase) return tr(phase);
 	const direct = tr(text);
 	if (direct !== text) return direct;
 	for (const [re, out] of PATTERNS) {
@@ -295,7 +311,9 @@ export function RunProgress({
 	// it gets ready, then the steps done plus the running step's share.
 	const whole = stages.length ? 0.05 + 0.95 * Math.min(1, (done + (active?.progress ?? 0)) / stages.length) : 0.05 * (run.local?.progress ?? 0);
 	const value = part ? part.from + whole * part.span : whole;
-	const progressKnown = done > 0 || active?.progress != null || run.local?.progress != null || (part?.from ?? 0) > 0;
+	// These provider events mark a phase boundary. They carry no per-frame progress or ETA.
+	const phaseOnly = !!tbdubPhase(active?.detail);
+	const progressKnown = !phaseOnly && (done > 0 || active?.progress != null || run.local?.progress != null || (part?.from ?? 0) > 0);
 	const [now, setNow] = useState(Date.now());
 	useEffect(() => {
 		const t = setInterval(() => setNow(Date.now()), 1000);
@@ -304,7 +322,7 @@ export function RunProgress({
 	// Remaining time of the long stage: elapsed × (1 − p) / p, smoothed; shown once there is enough to go on.
 	const smooth = useRef<{ stage?: string; value?: number }>({});
 	let remaining: number | null = null;
-	if (active?.startedAt && active.progress != null && active.progress >= 0.05 && now - active.startedAt > 4000) {
+	if (!phaseOnly && active?.startedAt && active.progress != null && active.progress >= 0.05 && now - active.startedAt > 4000) {
 		const raw = ((now - active.startedAt) / 1000) * ((1 - active.progress) / active.progress);
 		const prev = smooth.current.stage === active.id ? smooth.current.value : undefined;
 		remaining = prev == null ? raw : prev * 0.7 + raw * 0.3;
@@ -328,8 +346,7 @@ export function RunProgress({
 			<Progress aria-label={title} value={progressKnown ? value * 100 : null} />
 			<div className="flex items-center justify-between gap-2 text-xs">
 				<span className="text-muted-foreground min-w-0 [overflow-wrap:anywhere]" data-testid="run-stage">
-					{where}
-					{said?.detail ? ` · ${said.detail}` : ""}
+					{phaseOnly && said?.detail ? said.detail : [where, said?.detail].filter(Boolean).join(" · ")}
 				</span>
 				{run.cancel && (
 					<Button type="button" size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={run.cancel} data-run-stop>
