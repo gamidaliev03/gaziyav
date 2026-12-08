@@ -139,6 +139,13 @@ export function SettingsDialog() {
 		}
 		close();
 	};
+	const closeForChat = () => {
+		const active = useSettingsStore.getState();
+		if (!active.open || (active.section !== "claude" && active.section !== "pointagent")) return false;
+		if (originalAppearance.current || Object.keys(useDraft.getState().draft).length > 0) return false;
+		close();
+		return true;
+	};
 
 	return (
 		<>
@@ -179,7 +186,7 @@ export function SettingsDialog() {
 					{current === "general" && <GeneralSection />}
 					{current === "appearance" && <AppearanceSection onPreview={previewAppearance} />}
 					{current === "ai" && <AiSection />}
-					{current === "claude" && <section className="flex flex-col gap-5" data-settings-group="claude"><ClaudeSection /><CodexSection /></section>}
+					{current === "claude" && <section className="flex flex-col gap-5" data-settings-group="claude"><ClaudeSection /><CodexSection onOpenChat={closeForChat} /></section>}
 					{current === "share" && <ShareSettings />}
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
 				</DialogBody>

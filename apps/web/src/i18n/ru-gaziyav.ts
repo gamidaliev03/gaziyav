@@ -70,7 +70,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"Match a video to the speech": "Синхронизирует губы в видео с речью",
 	"Could not check the WaveSpeed balance.": "Не удалось проверить баланс WaveSpeed.",
 	"Editing assistant": "Помощник по монтажу",
-	"Connect ChatGPT or Claude in Settings → General.": "Подключите ChatGPT или Claude в разделе «Настройки → Основные».",
+	"Connect ChatGPT or Claude in Settings → Claude / Codex.": "Подключите ChatGPT или Claude в разделе «Настройки → Claude / Codex».",
 	"Select model": "Выбрать модель",
 	"Search models": "Поиск по моделям",
 	"Recommended": "Подходит для задачи",

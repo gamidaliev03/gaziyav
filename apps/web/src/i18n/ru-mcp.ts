@@ -84,6 +84,7 @@ export const RU_MCP: Record<string, string> = {
 	"Could not check the ChatGPT connection.": "Не удалось проверить подключение ChatGPT.",
 	"Could not connect Codex.": "Не удалось подключить Codex.",
 	"Open a project to use the right sidebar.": "Откройте проект, чтобы пользоваться правой панелью.",
+	"The sidebar is open. Close Settings to use it.": "Правая панель открыта. Закройте настройки, чтобы перейти к чату.",
 	"Show the skill file": "Показать файл навыка",
 	"In Claude's window press Install (once).": "В окне Claude нажмите «Установить» (один раз).",
 	"For claude.ai: Settings → Capabilities → Skills → Upload skill → gaziyav-editing.zip (once).": "Для claude.ai: Settings → Capabilities → Skills → Upload skill → gaziyav-editing.zip (один раз).",

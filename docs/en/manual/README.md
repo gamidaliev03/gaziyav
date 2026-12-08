@@ -10,7 +10,7 @@ One page per area of the editor: what it does, the fastest way to use it with th
 | **Edit** | [The timeline](timeline.md) · [Trimming](trimming.md) · [Compound clips](compound.md) · [Markers](markers.md) · [Speed](speed.md) · [Keyframes](keyframes.md) |
 | **Text, sound, look** | [The inspector](inspector.md) · [Titles and text](text.md) · [Captions](captions.md) · [Sound](sound.md) · [Effects, transitions, filters](effects.md) · [Generators](generators.md) · [Colour](colour.md) |
 | **Play and export** | [The player and its guides](player.md) · [Export](export.md) · [Post from the editor](post.md) |
-| **AI** | [Claude inside Gaziyav](claude.md) · [AI on your own card](own-card.md) · [Free on-device AI](ondevice-ai.md) · [Paid AI on your own key](extras.md) |
+| **AI** | [ChatGPT and Claude in Gaziyav](claude.md) · [AI on your own card](own-card.md) · [Free on-device AI](ondevice-ai.md) · [Paid AI on your own key](extras.md) |
 | **Customise** | [Looks](looks.md) · [Keys](keys.md) · [Settings](settings.md) |
 | **Other** | [The browser edition](browser.md) · [Troubleshooting](troubleshooting.md) |
 

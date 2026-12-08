@@ -8,13 +8,14 @@ type CodexStatus = { status: "checking" | "missing" | "sign-in" | "ready" };
 type ChatBridge = {
 	codexStatus?(): Promise<CodexStatus | null>;
 	connectCodex?(): Promise<{ ok: boolean; status?: CodexStatus["status"]; error?: string }>;
+	state?(): Promise<{ open: boolean } | null>;
 };
 
 function sidebar(): ChatBridge | undefined {
 	return (window as unknown as { studioApp?: { chat?: ChatBridge } }).studioApp?.chat;
 }
 
-export function CodexSection() {
+export function CodexSection({ onOpenChat }: { onOpenChat: () => boolean }) {
 	const t = useT();
 	const [available, setAvailable] = useState(false);
 	const [status, setStatus] = useState<CodexStatus | null>(null);
@@ -26,13 +27,16 @@ export function CodexSection() {
 		if (!bridge?.codexStatus || !bridge.connectCodex) return;
 		setAvailable(true);
 		let active = true;
+		let revision = 0;
 		const refresh = () => {
+			const latest = ++revision;
+			const current = () => active && latest === revision;
 			void bridge.codexStatus?.().then((result) => {
-				if (active) setStatus(result);
+				if (current()) setStatus(result);
 			}).catch(() => {
-				if (active) setStatus(null);
+				if (current()) setStatus(null);
 			}).finally(() => {
-				if (active) setChecking(false);
+				if (current()) setChecking(false);
 			});
 		};
 		refresh();
@@ -45,9 +49,15 @@ export function CodexSection() {
 		setNotice("");
 		setBusy(true);
 		try {
-			const result = await sidebar()?.connectCodex?.();
+			const bridge = sidebar();
+			const result = await bridge?.connectCodex?.();
 			if (!result?.ok) setNotice(result?.error ?? t("Could not connect Codex."));
-			else if (result.status === "ready") setNotice(t("Open a project to use the right sidebar."));
+			else if (result.status === "ready") {
+				const chat = await bridge?.state?.();
+				if (chat?.open) {
+					if (!onOpenChat()) setNotice(t("The sidebar is open. Close Settings to use it."));
+				} else setNotice(t("Open a project to use the right sidebar."));
+			}
 		} catch {
 			setNotice(t("Could not connect Codex."));
 		} finally {

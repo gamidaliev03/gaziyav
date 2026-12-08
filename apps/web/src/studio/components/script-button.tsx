@@ -71,8 +71,8 @@ export function ScriptButton({ projectId, seconds, context, className }: { proje
 			<PopoverContent className="flex w-80 flex-col gap-2.5" align="end">
 				{connected === false && !busy ? (
 					<div className="flex flex-col gap-2" data-script-no-key>
-						<p className="text-sm">{t("Connect ChatGPT or Claude in Settings → General.")}</p>
-						<Button size="sm" variant="outline" className="self-start" onClick={() => { setOpen(false); openSettings("general"); }}>
+						<p className="text-sm">{t("Connect ChatGPT or Claude in Settings → Claude / Codex.")}</p>
+						<Button size="sm" variant="outline" className="self-start" onClick={() => { setOpen(false); openSettings("claude"); }}>
 							{t("Open Settings")}
 						</Button>
 					</div>
