@@ -158,27 +158,32 @@ describe("Transform number double-click reset", () => {
 		expect(clip().params?.["transform.scaleX"] ?? 1).toBe(2);
 		expect(clip().params?.["transform.scaleY"] ?? 1).toBe(2);
 
-		const axes = setupTransform(2, 1.5);
-		let axesRendered: React.ReactElement | null = null;
-		function CaptureAxes() {
-			axesRendered = transform.TransformSection({ element: axes.element, trackId: axes.trackId });
-			return null;
-		}
-		renderToStaticMarkup(React.createElement(CaptureAxes));
-		if (!axesRendered) throw new Error("non-uniform Transform did not render");
-		const axisHandlers = Object.fromEntries(
-			numberFields(axesRendered).flatMap((field) => {
+		const axes = setupTransform(-2, 1.5);
+		const axesDepth = axes.editor.command.depth();
+		const axisHandlers = () => Object.fromEntries(
+			numberFields(capture(() => transform.TransformSection({ element: axes.clip(), trackId: axes.trackId }))).flatMap((field) => {
 				const param = field.props.param as NumberParamDefinition;
 				return param.label === "Scale X" || param.label === "Scale Y" ? [[param.label, field.props.onReset]] : [];
 			}),
 		);
-		expect(typeof axisHandlers["Scale X"]).toBe("function");
-		expect(typeof axisHandlers["Scale Y"]).toBe("function");
-		if (typeof axisHandlers["Scale X"] === "function") axisHandlers["Scale X"]();
-		expect(axes.clip().params?.["transform.scaleX"] ?? 1).toBe(1);
+		const resetX = axisHandlers()["Scale X"];
+		expect(typeof resetX).toBe("function");
+		if (typeof resetX === "function") resetX();
+		expect(axes.clip().params?.["transform.scaleX"] ?? 1).toBe(-1);
 		expect(axes.clip().params?.["transform.scaleY"] ?? 1).toBe(1.5);
-		if (typeof axisHandlers["Scale Y"] === "function") axisHandlers["Scale Y"]();
+		expect(axes.editor.command.depth()).toBe(axesDepth + 1);
+		const resetY = axisHandlers()["Scale Y"];
+		expect(typeof resetY).toBe("function");
+		if (typeof resetY === "function") resetY();
+		expect(axes.clip().params?.["transform.scaleX"] ?? 1).toBe(-1);
 		expect(axes.clip().params?.["transform.scaleY"] ?? 1).toBe(1);
+		expect(axes.editor.command.depth()).toBe(axesDepth + 2);
+		axes.editor.command.undo();
+		expect(axes.clip().params?.["transform.scaleX"] ?? 1).toBe(-1);
+		expect(axes.clip().params?.["transform.scaleY"] ?? 1).toBe(1.5);
+		axes.editor.command.undo();
+		expect(axes.clip().params?.["transform.scaleX"] ?? 1).toBe(-2);
+		expect(axes.clip().params?.["transform.scaleY"] ?? 1).toBe(1.5);
 	});
 
 	test("the Scale slider itself resets on double-click", () => {

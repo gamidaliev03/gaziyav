@@ -229,6 +229,7 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									unit="%"
 									onPreview={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
+									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 							</Split>
 						</InspectorRow>
