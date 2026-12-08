@@ -32,6 +32,7 @@ export const RU_1127_LIPSYNC: Record<string, string> = {
 	"The step didn't finish within {time}. Nothing was lost.": "Шаг не закончился за {time}. Ничего не потеряно.",
 	"Lipsync produced no video.": "Липсинк не вернул видео.",
 	"The lipsync costs {sum} — more than agreed. Nothing was sent.": "Липсинк стоит {sum} — больше согласованного. Ничего не отправлено.",
+	"The lipsync needs a budget of {sum}. Check the new price or shorten the clip.": "Для липсинка нужен лимит {sum}. Проверьте новую цену или сократите клип.",
 	"Done: {name} is in Media.": "Готово: {name} в Медиа.",
 	// the lipsync models of the WaveSpeed catalog (wavespeed/catalog.ts)
 	"Good lips for cents": "Хорошие губы за центы",

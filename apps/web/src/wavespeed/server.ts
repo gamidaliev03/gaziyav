@@ -164,6 +164,17 @@ export async function wavespeedPrice(
 	}
 }
 
+export async function requireWavespeedPrice(
+	model: string,
+	input: Record<string, unknown>,
+	signal: AbortSignal | undefined,
+	account: string,
+): Promise<number> {
+	const quote = await wavespeedPrice(model, input, signal, account);
+	if (!quote) throw message("WaveSpeed could not verify the price for these inputs. Try again before generating.");
+	return quote.payable;
+}
+
 type Upload = { download_url?: string; upload?: { url?: string; method?: string; headers?: Record<string, string> } };
 function httpsUrl(url: unknown): url is string {
 	if (typeof url !== "string") return false;
@@ -223,6 +234,12 @@ function readAttempt(file: string): Attempt | undefined {
 
 export function wavespeedHasAttempt(model: string, resumeKey: string): boolean {
 	return !!readAttempt(attemptPath(modelPath(model), resumeKey));
+}
+
+/** The adapter's normal content key for call sites without their own durable receipt. */
+export function wavespeedHasInputAttempt(model: string, input: Record<string, unknown>): boolean {
+	const key = serviceKey("wavespeed").trim();
+	return !!key && wavespeedHasAttempt(model, inputAttemptKey(key, input));
 }
 
 function writeAttempt(file: string, record: Attempt): void {
@@ -313,12 +330,14 @@ function contentIdentity(input: Record<string, unknown>): string {
 		? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))) : value);
 }
 
+const inputAttemptKey = (key: string, input: Record<string, unknown>) => `${hash(key)}\n${contentIdentity(input)}`;
+
 export async function runWavespeed(modelId: string, input: Record<string, unknown>, options: RunOptions = {}): Promise<WsResult> {
 	throwIfAborted(options.signal);
 	const model = modelPath(modelId);
 	const key = await accountKey();
 	throwIfAborted(options.signal);
-	const file = attemptPath(model, options.resumeKey ?? `${hash(key)}\n${contentIdentity(input)}`);
+	const file = attemptPath(model, options.resumeKey ?? inputAttemptKey(key, input));
 	const attempt = readAttempt(file);
 	// The project receipt also survives loss of the adapter journal. Resume by GET even
 	// when the journal holds a completed response whose download URLs may have expired.

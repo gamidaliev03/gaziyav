@@ -11,6 +11,7 @@ import { modelFor, type RunOptions } from "./server";
 import type { LipOptions } from "./wire";
 import { wsLipsyncInput } from "@/wavespeed/catalog";
 import { PAID_SYNC_2, paidSyncSeconds } from "@/wavespeed/paid-speech";
+import { requireWavespeedPrice, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, wavespeedPrice } from "@/wavespeed/server";
 
 export function lipsyncModel(id?: string): FalModel {
 	const model = id ? falModel(id) : modelFor("lipsync");
@@ -24,6 +25,15 @@ export function lipsyncModel(id?: string): FalModel {
 export function quoteModalLipsync(model: FalModel, seconds: number, signal?: AbortSignal) {
 	const paddedSeconds = Math.ceil((seconds + 0.1) * 10) / 10;
 	return quoteModalReservation(model.id, "video", {}, paddedSeconds, signal);
+}
+
+/** Sync 2 and 3 publish a whole-second billing unit. The final quote uses both actual files. */
+export async function quoteWavespeedLipsyncRate(model: FalModel, signal?: AbortSignal) {
+	const account = wavespeedAccountMark();
+	if (!account) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+	const quote = await wavespeedPrice(model.id, undefined, signal, account);
+	if (!quote) throw new StudioError("WaveSpeed could not verify the lipsync price. Try again before generating.", { plain: true });
+	return { account, model: { ...model, usd: quote.payable } };
 }
 
 export async function falLipsync(
@@ -44,8 +54,8 @@ export async function falLipsync(
 ): Promise<{ cost: number; model: FalModel }> {
 	const model = lipsyncModel(o.model);
 	const api = provider(model.api);
-	const save = async (result: Answer, billed: number) => {
-		const cost = result.usd ?? price(model, billed);
+	const save = async (result: Answer, billed: number, quoted?: number) => {
+		const cost = result.usd ?? quoted ?? price(model, billed);
 		api.spend("lipsync", cost, result.job);
 		await api.save(result.video?.url, o.out, o.signal);
 		return { cost, model };
@@ -57,6 +67,10 @@ export async function falLipsync(
 			...o, resumeJobId: accepted.id, expectedAccount: accepted.account, separateAttempt: true, approvedMaxUsd: undefined,
 		});
 		return save(result, o.billSeconds ?? 1);
+	}
+	if (model.api === "wavespeed" && (o.resumeJobId || (o.resumeKey && wavespeedHasAttempt(model.id, o.resumeKey)))) {
+		o.onStatus?.("Recovering the accepted WaveSpeed lipsync");
+		return save(await api.run(model.id, {}, "video", { ...o, resumeOnly: true }), o.billSeconds ?? 1);
 	}
 	if (o.recoverOnly) throw new StudioError("No accepted lipsync could be recovered. Check the price before starting the remaining work.");
 	const raw = model.api === "modal" ? modalRawModel(modalBaseId(model.id)) : undefined;
@@ -74,26 +88,33 @@ export async function falLipsync(
 	const billed = model.api === "wavespeed" ? paidSyncSeconds(model.id, info.duration, audioSeconds, o.options?.syncMode) : o.billSeconds ?? seconds;
 	let approvedMaxUsd = o.approvedMaxUsd;
 	let expectedAccount = o.expectedAccount;
-	if (approvedMaxUsd != null && (model.api === "wavespeed" || !expectedAccount)) {
-		const quote = model.api === "modal" ? await quoteModalLipsync(model, seconds, o.signal) : undefined;
-		const usd = quote?.usd ?? price(model, billed);
-		if (usd > approvedMaxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${usd.toFixed(4)}.`, {
-			key: "lipsync.over_limit", vars: { usd, max: approvedMaxUsd },
-		});
-		if (quote) {
-			approvedMaxUsd = quote.usd;
-			expectedAccount = quote.account;
-		}
+	if (model.api === "wavespeed") {
+		expectedAccount ??= wavespeedAccountMark() ?? undefined;
+		if (!expectedAccount) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+	} else if (approvedMaxUsd != null && !expectedAccount) {
+		const quote = await quoteModalLipsync(model, seconds, o.signal);
+		checkBudget(quote.usd, approvedMaxUsd);
+		approvedMaxUsd = quote.usd;
+		expectedAccount = quote.account;
 	}
 	o.onStatus?.(`sending the piece to ${api.label}`);
-	const [video, audio] = [await api.upload(o.video, o.signal), await api.upload(o.audio, o.signal)];
+	const upload = (file: string) => model.api === "wavespeed" ? uploadToWavespeed(file, o.signal, expectedAccount) : api.upload(file, o.signal);
+	const [video, audio] = [await upload(o.video), await upload(o.audio)];
 	const input: Record<string, unknown> = model.api === "wavespeed" ? wsLipsyncInput(model.id, video, audio, o.options) : { video, audio };
 	if (o.options?.seed != null) input.seed = o.options.seed;
 	if (o.options?.guidance != null) input.lipsync_guidance = o.options.guidance;
+	const quoted = model.api === "wavespeed" && expectedAccount ? await requireWavespeedPrice(model.id, input, o.signal, expectedAccount) : undefined;
+	if (quoted != null && approvedMaxUsd != null) checkBudget(quoted, approvedMaxUsd);
 	const expectSeconds = 20 + 6 * seconds;
 	const r = await api.run(model.id, input, "video", {
 		...o, approvedMaxUsd, expectedAccount, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)),
 	});
 	// The job's id comes with the answer: a result handed back again (a retry, a joined call) is the same generation.
-	return save(r, billed);
+	return save(r, billed, quoted);
+}
+
+function checkBudget(usd: number, max: number) {
+	if (usd > max + 1e-9) throw new StudioError(`Lipsync needs a budget of $${usd.toFixed(4)}.`, {
+		key: "lipsync.over_limit", vars: { usd, max },
+	});
 }

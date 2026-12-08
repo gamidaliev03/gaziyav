@@ -6,7 +6,7 @@ import { fitNote, getModel, LIPSYNC_TAIL_SECONDS as TAIL_SECONDS, type LipsyncMo
 import { hasCached, lipsyncKey, lipsyncTakeKey, putCached, takeCached } from "./cache";
 import { StudioError } from "./errors";
 import type { KeptOriginal } from "./local-provider";
-import { falLipsync, lipsyncModel, quoteModalLipsync } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel, quoteModalLipsync, quoteWavespeedLipsyncRate } from "@/fal/lipsync";
 import { provider } from "@/ai/provider";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { falModel, price, usd } from "@/fal/models";
@@ -18,7 +18,7 @@ import { checkVideoLink, downloadSection, ensureCheckedLink } from "./youtube";
 import { dubLanguage } from "@/assist/languages";
 import { lipOptions, lipOptionsKey } from "@/fal/wire";
 import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, runPieces } from "./lip-run";
-import { PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
+import { lipsyncPlanPrice, PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { ladder } from "./lip-ladder";
 import { voiceQuote } from "@/fal/voice";
 
@@ -195,7 +195,7 @@ export async function preflight({
 	guidance?: unknown;
 	syncMode?: unknown;
 }): Promise<Preflight> {
-	const fal = lipsyncModel(modelId);
+	let fal = lipsyncModel(modelId);
 	const model = getModel(fal.id);
 	const out: Preflight = { checks: [], seconds: 0, typical: model.typical };
 	const count = Number(voice?.chars);
@@ -270,6 +270,10 @@ export async function preflight({
 			out.blocking = `${fal.title} takes pieces up to ${fal.maxSeconds} s — mark a shorter piece with In/Out or pick another model`;
 			out.checks.push({ level: "fail", text: out.blocking });
 		}
+		if (fal.api === "wavespeed" && !out.cached) {
+			fal = (await quoteWavespeedLipsyncRate(fal, signal)).model;
+			out.estimated = true;
+		}
 		const bill = Math.max(speech, fal.id.includes("kling") ? length : speech);
 		let total = price(fal, bill);
 		let pricingPlans: Awaited<ReturnType<typeof preflightExtras>>["pricingPlans"] | undefined;
@@ -289,6 +293,11 @@ export async function preflight({
 			} finally {
 				work.dispose();
 			}
+		}
+		if (fal.api === "wavespeed" && !pricingPlans) {
+			const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" ? length : fit === "cut" ? Math.min(speech, length) : speech;
+			const seconds = wanted + Math.max(0, Math.min(TAIL_SECONDS, (fal.maxSeconds ?? Infinity) - wanted - 0.05));
+			total = lipsyncPlanPrice(fal, seconds);
 		}
 		if (fal.api === "modal") {
 			if (pricingPlans && out.plan) {
@@ -321,7 +330,7 @@ export async function preflight({
  */
 async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number; signal?: AbortSignal }): Promise<Preflight> {
 	out.estimated = true;
-	const fal = lipsyncModel(o.model);
+	let fal = lipsyncModel(o.model);
 	const api = provider(fal.api);
 	const length = Math.max(0, o.length);
 	const voiced = Math.max(0.5, o.seconds);
@@ -334,6 +343,7 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 		out.total = o.voiceUsd;
 		return out;
 	}
+	if (fal.api === "wavespeed") fal = (await quoteWavespeedLipsyncRate(fal, o.signal)).model;
 	const s = lipSettings();
 	const input = { duration: wanted, fps: Math.min(120, Math.max(1, o.fps)), speech: [{ start: 0, end: voiced }], cuts: [], model: fal, rules: { pack: s.pack, tail: TAIL_SECONDS } };
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
@@ -399,7 +409,7 @@ export function startLipsync({
 	syncMode?: unknown;
 }) {
 	const selected = lipsyncModel(modelId);
-	const recoverModal = selected.api === "modal" && recoverOnly === true;
+	const recovery = recoverOnly === true;
 	const approvedMaxUsd = maxUsd == null ? undefined : maxUsd;
 	if (approvedMaxUsd !== undefined && (typeof approvedMaxUsd !== "number" || !Number.isFinite(approvedMaxUsd) || approvedMaxUsd < 0)) {
 		throw new StudioError("Invalid approved Lipsync budget.");
@@ -445,7 +455,7 @@ export function startLipsync({
 							return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 						}
 					}
-					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, recoverOnly: recoverModal });
+					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, recoverOnly: recovery });
 					if (!sample) {
 						const result = getFile(r.fileId).path;
 						if (takeId) putCached(attemptKey, result);
@@ -555,7 +565,7 @@ export function startLipsync({
 							resumeKey: attemptKey,
 							separateAttempt: !!takeId,
 							approvedMaxUsd,
-							recoverOnly: recoverModal,
+							recoverOnly: recovery,
 							kie,
 							options,
 							onStatus: (t) => job.detail("lipsync", t),

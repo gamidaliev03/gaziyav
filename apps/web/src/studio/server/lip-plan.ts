@@ -13,7 +13,7 @@ export interface Span {
 }
 
 /** How a model charges, as models.ts states it (only what the plan needs). */
-export type PriceShape = Pick<FalModel, "unit" | "usd" | "included" | "extra" | "minSeconds" | "maxSeconds" | "task" | "wholeSeconds">;
+export type PriceShape = Pick<FalModel, "api" | "unit" | "usd" | "included" | "extra" | "minSeconds" | "maxSeconds" | "task" | "wholeSeconds">;
 
 export interface PlanRules {
 	/** Seconds of picture kept around every voiced stretch (the lips start before the first sound). */
@@ -103,7 +103,11 @@ export function billedSeconds(frames: number, fps: number, model: PriceShape, ru
 	return round4(Math.max(s, model.minSeconds ?? 0));
 }
 
-const priceOf = (model: PriceShape, seconds: number) => price(model as FalModel, seconds);
+export function lipsyncPlanPrice(model: PriceShape, seconds: number): number {
+	// The frame grid and AAC timestamps can carry an otherwise integral duration into the next billable second.
+	return price(model as FalModel, seconds + (model.api === "wavespeed" ? 0.05 : 0));
+}
+const priceOf = lipsyncPlanPrice;
 
 /** Sorted, padded by `pad`, joined when the gap is under `join`. */
 export function spansOf(speech: Span[], pad: number, join: number, duration: number): Span[] {

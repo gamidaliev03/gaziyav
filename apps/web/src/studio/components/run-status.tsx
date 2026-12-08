@@ -77,7 +77,7 @@ export function keyedError(key: string | undefined, vars: Record<string, string 
 		case "voice.over_limit":
 			return tr("The voice needs a budget of {sum}. Check the new price.", { sum: usd(n(vars.usd)) });
 		case "lipsync.over_limit":
-			return tr("The lipsync costs {sum} — more than agreed. Nothing was sent.", { sum: usd(n(vars.usd)) });
+			return tr("The lipsync needs a budget of {sum}. Check the new price or shorten the clip.", { sum: usd(n(vars.usd)) });
 		case "cancelled":
 			return tr("Cancelled · nothing changed");
 		default:

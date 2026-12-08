@@ -66,7 +66,7 @@ export function startGenerateVoice(body: { text?: string; speaker?: string; styl
 				const out = newFile(trend ? "Voice-over.wav" : "Voice-over.m4a");
 				const spoken = trend ? path.join(work.dir, "speech.wav") : out.path;
 				let sent = voice.voice ?? "";
-				if (mine) {
+				if (mine && model.api !== "wavespeed") {
 					try {
 						sent = await myVoiceFor(mine, model, { signal });
 					} catch (error) {

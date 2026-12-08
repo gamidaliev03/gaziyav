@@ -6,11 +6,12 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { falModel, type FalModel, price } from "@/fal/models";
-import { falLipsync, lipsyncModel, quoteModalLipsync } from "@/fal/lipsync";
+import { falLipsync, lipsyncModel, quoteModalLipsync, quoteWavespeedLipsyncRate } from "@/fal/lipsync";
 import { acceptedModalLipsync } from "@/modal/lipsync-recovery";
 import { type LipOptions, lipOptionsKey } from "@/fal/wire";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
+import { wavespeedHasAttempt } from "@/wavespeed/server";
 import { cachedJson, cachedPath, fileHash, lipsyncTakeKey, putCached, putCachedJson } from "./cache";
 import { CancelledError, StudioError } from "./errors";
 import { newFile, removeFile } from "./files";
@@ -18,7 +19,7 @@ import type { Job } from "./jobs";
 import type { FaceMark } from "./lip-compose";
 import { judgeFaces, ladder, recommendedModel, sampleModel } from "./lip-ladder";
 import { cutRequest, faceMarks, partsOf, type Picture, pictureOf, sceneCuts, soundSpans, type StitchPart, type StitchStats, stitch, videoInfo, type VideoInfo } from "./lip-media";
-import { type Plan, PLAN_RULES, planLipsync, type PlanRules, sampleWindow, wholePlan } from "./lip-plan";
+import { lipsyncPlanPrice, type Plan, PLAN_RULES, planLipsync, type PlanRules, sampleWindow, wholePlan } from "./lip-plan";
 import { colourTags, faceCheck, freezeVideo, loopVideo, pingpongVideo, probe, trimVideo } from "./media";
 import { loadSettings } from "./settings";
 import { findTool, run } from "./tools";
@@ -199,6 +200,15 @@ export async function quoteModalLipsyncPlan(plan: Plan, model: FalModel, signal?
 	return { usd, pieces };
 }
 
+async function quoteWavespeedLipsyncPlan(plan: Plan, model: FalModel, signal: AbortSignal, reusable: ReadonlySet<number>) {
+	if (reusable.size === plan.requests.length) return { usd: 0, pieces: [] };
+	const quoted = await quoteWavespeedLipsyncRate(model, signal);
+	const pieces = plan.requests.map(({ seconds }, index) => reusable.has(index) ? undefined : {
+		account: quoted.account, usd: lipsyncPlanPrice(quoted.model, seconds),
+	});
+	return { usd: pieces.reduce((total, piece) => total + (piece?.usd ?? 0), 0), pieces };
+}
+
 /** The plan as the page reads it (seconds, not frames). */
 export function planData(p: Plan, model: FalModel) {
 	return {
@@ -241,6 +251,10 @@ export async function preflightExtras(o: {
 	const rec = recommendedModel(faces, o.model);
 	const window = sampleWindow({ duration: a.lengths.wanted, fps: a.info.fps, speech: a.speech, cuts: a.cuts, levels: a.levels, levelStep: 0.01, at: o.sampleAt });
 	const sample = window ? sampleOffer(window, a.info.fps, o.model) : null;
+	if (sample && o.model.api === "wavespeed") {
+		const sampleModel = sample.model === o.model.id ? o.model : (await quoteWavespeedLipsyncRate(lipsyncModel(sample.model), o.signal)).model;
+		sample.usd = lipsyncPlanPrice(sampleModel, sample.seconds);
+	}
 	const freshPlan = made.length ? planFor(a, o.model, s) : plan;
 	return {
 		plan: { ...planData(plan, o.model), freshUsd: freshPlan.usd, cutsKnown: a.cutsKnown, cuts: a.cuts },
@@ -358,11 +372,17 @@ export async function runPieces(job: Job, o: {
 		const requests = plan.requests.map((request) => {
 			const resumeKey = sha(key, JSON.stringify(request.segments.map((g) => [g.from, g.to])), LIPSYNC_TAIL_SECONDS, a.picture.how, a.picture.pixFmt, String(plan.fps));
 			const cached = o.fresh && !o.takeId ? null : cachedPath(resumeKey);
-			return { resumeKey, cached, accepted: cached || model.api !== "modal" ? undefined : acceptedModalLipsync(resumeKey) };
+			return {
+				resumeKey, cached,
+				accepted: cached || model.api !== "modal" ? undefined : acceptedModalLipsync(resumeKey),
+				waveAttempt: !cached && model.api === "wavespeed" && wavespeedHasAttempt(model.id, resumeKey),
+			};
 		});
 		const recovery = !!o.recoverOnly || requests.some((request) => !!request.accepted);
-		const reusable = new Set(requests.flatMap((request, index) => request.cached ? [index] : []));
-		const budget = !recovery && model.api === "modal" && o.maxUsd != null ? await quoteModalLipsyncPlan(plan, model, signal, reusable) : undefined;
+		const reusable = new Set(requests.flatMap((request, index) => request.cached || request.waveAttempt ? [index] : []));
+		const budget = !recovery && o.maxUsd != null
+			? model.api === "modal" ? await quoteModalLipsyncPlan(plan, model, signal, reusable) : await quoteWavespeedLipsyncPlan(plan, model, signal, reusable)
+			: undefined;
 		const cost = budget?.usd ?? plan.usd;
 		if (!recovery && o.maxUsd != null && cost > o.maxUsd + 1e-9) throw new StudioError(`Lipsync needs a budget of $${cost.toFixed(4)}.`, {
 			key: "lipsync.over_limit", vars: { usd: cost, max: o.maxUsd },
@@ -384,7 +404,7 @@ export async function runPieces(job: Job, o: {
 		const answers = new Map<number, { file: string; marks?: Array<FaceMark | null> | null }>();
 		const one = async (ri: number) => {
 			const r = plan.requests[ri];
-			const { resumeKey: rk, cached: hit, accepted } = requests[ri];
+			const { resumeKey: rk, cached: hit, accepted, waveAttempt } = requests[ri];
 			if (hit) {
 				state[ri].state = "cached";
 				counters.fromCache++;
@@ -406,7 +426,7 @@ export async function runPieces(job: Job, o: {
 					state[ri].tries = attempt;
 					state[ri].state = "working";
 					publish();
-					if (!accepted) counters.submitted++;
+					if (!accepted && !waveAttempt) counters.submitted++;
 					const { cost } = await falLipsync({
 						video,
 						audio: sound,
@@ -419,7 +439,7 @@ export async function runPieces(job: Job, o: {
 						expectedAccount: budget?.pieces[ri]?.account,
 						resumeKey: rk,
 						accepted,
-						recoverOnly: recovery,
+						recoverOnly: recovery || waveAttempt,
 						separateAttempt: !!o.takeId,
 						onStatus: (t) => job.detail("lipsync", `piece ${ri + 1} of ${plan.requests.length} · ${t}`),
 						signal,

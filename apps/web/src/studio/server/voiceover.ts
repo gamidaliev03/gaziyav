@@ -49,7 +49,12 @@ export async function quoteVoiceoverJob(o: { voiceId?: string; text: string; lan
 	const model = speechModel(o.model);
 	const lang = speechLanguage(model, o.language) ?? detectSpeechLanguage(o.text);
 	const text = speechText(o.text, SPEECH_LANGUAGE_NAMES[lang ?? "en"] ?? "english");
-	return quoteVoiceOver({ model: model.id, text, voiceId: o.voiceId, cloned: !!myVoice(o.voiceId), signal: o.signal });
+	const mine = myVoice(o.voiceId);
+	if (model.api !== "wavespeed") return quoteVoiceOver({ model: model.id, text, voiceId: o.voiceId, cloned: !!mine, signal: o.signal });
+	const trend = o.voiceId?.startsWith("trend:") ? trendVoice(o.voiceId.slice(6)) : null;
+	const voice = pickVoice(o.voiceId, model, { mine, look: trend ? { speaker: trend.speaker, name: trend.name } : null });
+	const style = voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang });
+	return quoteVoiceOver({ model: model.id, text, voiceId: voice.voice, cloned: !!mine, language: lang, style, signal: o.signal });
 }
 
 export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number }) {
@@ -75,7 +80,7 @@ export function startVoiceoverJob({ source, voiceId, text, language, model: mode
 			const work = workDir();
 			try {
 				// What the model's voice field gets: a ready voice as its platform names it, or the added voice (made once by «Add voice»).
-				const sent = await job.step("sample", async (signal) => (mine ? myVoiceFor(mine, model, { signal }) : (voice.voice as string)));
+				const sent = await job.step("sample", async (signal) => (mine && model.api !== "wavespeed" ? myVoiceFor(mine, model, { signal }) : (voice.voice ?? "")));
 				// the language asked for (the dub), else Russian for Cyrillic words, else the model's own detection
 				const lang = asked ?? detectSpeechLanguage(text);
 				// The text as a person says it (no emoji or link mumble; «3,5 млн» as words).

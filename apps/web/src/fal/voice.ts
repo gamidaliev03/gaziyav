@@ -8,6 +8,7 @@ import { StudioError } from "@/studio/server/errors";
 import { probe } from "@/studio/server/media";
 import { findTool, reason, run } from "@/studio/server/tools";
 import { WS_SPEECH_MAX_CHARS, wsSpeechRequest } from "../wavespeed/catalog";
+import { requireWavespeedPrice, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, wavespeedHasInputAttempt } from "../wavespeed/server";
 import { OWN_TTS, platformOf, sharesVoices, speechUsd, type VoicePlatform, type VoicePlatformId } from "../wavespeed/voice-platforms";
 import { judgeVoice, VOICE_REFUSALS } from "../wavespeed/voice-rules";
 import { langByWord, languagesOf, takesLanguage } from "./model-voices";
@@ -122,7 +123,8 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 	if (Array.from(text).length > WS_SPEECH_MAX_CHARS) throw new StudioError("The text is too long for one voice. Split it into shorter parts.");
 	const api = provider(apiOf(model));
 	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
-	if (!s.voiceId) throw new StudioError("Choose a voice first.");
+	const localSample = model.api === "wavespeed" && s.cloned && !s.voiceId ? s.sample?.path : undefined;
+	if (!s.voiceId && !localSample) throw new StudioError("Choose a voice first.");
 	o.onStatus?.(`voicing on ${api.label}`);
 	const iso = langByWord(s.language)?.code ?? (/[а-яё]/i.test(text) ? "ru" : undefined);
 	const req = wsSpeechRequest(model, { text, voice: s.voiceId, cloned: s.cloned, referenceText: s.referenceText, iso, style: s.style, speed: s.speed });
@@ -130,21 +132,32 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 	const resumeKey = o.resumeKey ?? speechKey(model, text, s.sample?.path);
 	let approvedMaxUsd = o.approvedMaxUsd;
 	let expectedAccount = o.expectedAccount;
-	if (approvedMaxUsd != null) {
-		const quote = model.api === "modal" ? await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal) : null;
-		const usd = quote?.usd ?? speechUsd(model, Array.from(text).length);
+	let liveUsd: number | undefined;
+	let resumeOnly = o.resumeOnly;
+	if (model.api === "wavespeed") {
+		expectedAccount ??= wavespeedAccountMark() ?? undefined;
+		if (!expectedAccount) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+		resumeOnly ||= !!o.resumeJobId || (resumeKey ? wavespeedHasAttempt(req.endpoint, resumeKey) : wavespeedHasInputAttempt(req.endpoint, req.input));
+		if (!resumeOnly) {
+			if (localSample) req.input.audio = await uploadToWavespeed(localSample, o.signal, expectedAccount);
+			liveUsd = await requireWavespeedPrice(req.endpoint, req.input, o.signal, expectedAccount);
+		}
+	} else if (model.api === "modal" && approvedMaxUsd != null) {
+		const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
+		liveUsd = quote.usd;
+		expectedAccount = quote.account;
+	}
+	if (approvedMaxUsd != null && !resumeOnly) {
+		const usd = liveUsd ?? speechUsd(model, Array.from(text).length);
 		if (usd > approvedMaxUsd + 1e-9) throw new StudioError(`Voice needs a budget of $${usd.toFixed(4)}.`, {
 			key: "voice.over_limit", vars: { usd, max: approvedMaxUsd },
 		});
-		if (quote) {
-			approvedMaxUsd = quote.usd;
-			expectedAccount = quote.account;
-		}
+		approvedMaxUsd = usd;
 	}
 	const r = await api.run(req.endpoint, req.input, "audio", {
-		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, ...(resumeKey ? { resumeKey } : {}),
+		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, resumeOnly, ...(resumeKey ? { resumeKey } : {}),
 	});
-	const cost = r.usd ?? speechUsd(model, Array.from(text).length);
+	const cost = r.usd ?? liveUsd ?? speechUsd(model, Array.from(text).length);
 	api.spend("tts", cost, r.job);
 	const raw = `${s.out}.download`;
 	try {
@@ -164,10 +177,18 @@ export function voiceQuote(chars: number, model?: string): { usd: number; estima
 	return { usd: speechUsd(speech, chars), estimated: speech.unit === "speech" };
 }
 
-export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; signal?: AbortSignal }) {
+export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; language?: string; style?: string; signal?: AbortSignal }) {
 	const model = speechModel(o.model);
+	const req = wsSpeechRequest(model, { text: o.text, voice: o.voiceId || "default", cloned: o.cloned, iso: o.language, style: o.style });
+	if (model.api === "wavespeed") {
+		const account = wavespeedAccountMark();
+		if (!account) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+		// Qwen clone prices the synthesized text; the saved donor recording stays local during preview.
+		// At generation we quote again with the actual, pinned upload alongside the text.
+		if (o.cloned) delete req.input.audio;
+		return { usd: await requireWavespeedPrice(req.endpoint, req.input, o.signal, account), estimated: false };
+	}
 	if (model.api !== "modal") return voiceQuote(Array.from(o.text).length, model.id);
-	const req = wsSpeechRequest(model, { text: o.text, voice: o.voiceId || "default", cloned: o.cloned });
 	const quote = await quoteModalReservation(req.endpoint, "audio", req.input, undefined, o.signal);
 	return { usd: quote.usd, estimated: false };
 }
