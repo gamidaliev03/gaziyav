@@ -19,11 +19,11 @@ import { usd, usdCents } from "@/fal/models";
 import type { VideoMode } from "@/fal/video";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
-import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsLabel, wsProblem, wsSizeFor, type WsValues } from "@/wavespeed/schema";
+import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsFromGeneric, wsLabel, wsProblem, wsSizeFor, type WsValues } from "@/wavespeed/schema";
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
-import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, type SourceType, sourceKey, SourcePick, sourceSig } from "./source-pick";
 
 type Start = ReturnType<typeof usePoint.getState>["start"];
 
@@ -81,7 +81,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const editor = useEditor();
 	// What the user set, by the schema's names: kept when another model has the same input (the same photo, the same length).
 	const [set, setSet] = useDraft<WsValues>(`ws.${o.kind}.set`, {});
-	const [files, setFiles] = useDraft<Record<string, Source[]>>(`ws.${o.kind}.files`, {});
+	type PickedSource = Source & { referenceKind?: "image" | "video" };
+	const [files, setFiles] = useDraft<Record<string, PickedSource[]>>(`ws.${o.kind}.files`, {});
 	const [more, setMore] = useDraft(`ws.${o.kind}.more`, false);
 	const roomy = useToolMode() !== "narrow";
 	const [busy, setBusy] = useState(false);
@@ -95,6 +96,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	useEditor((e) => e.media.getAssets(), ["media"]);
 
 	const ws = useMemo(() => (model?.fields?.length ? asModel(model, o.kind, o.mode) : null), [model, o.kind, o.mode]);
+	const showField = (f: WsField) => ws?.api === "wavespeed" || inModeTab(f, o.kind, o.mode);
 	// a hand-over (generate/handover.ts) puts its pictures and clips into this model's own inputs of the tab, by role
 	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
 	const handed = useHandover((h) => h.schema?.projectId === activeProject ? h.schema : null);
@@ -102,24 +104,25 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	useEffect(() => {
 		if (!handed || !ws || o.kind !== "video" || o.mode !== handed.mode) return;
 		useHandover.setState({ schema: null });
-		const media = (id: string): Source => {
+		const media = (id: string): PickedSource => {
 			const range = handed.clipRanges?.[id];
 			return { from: "media", id, ...(range && { trim: { from: range.from, length: range.to - range.from } }) };
 		};
-		const next: Record<string, Source[]> = {};
+		const lastFrame = handed.mode === "frames" ? handed.pictures[1] : undefined;
+		const { media: fields } = wsFromGeneric(ws, {
+			image_asset_ids: lastFrame ? handed.pictures.slice(0, 1) : handed.pictures,
+			end_image_asset_ids: lastFrame ? [lastFrame] : [],
+			video_asset_ids: handed.clips,
+			audio_asset_ids: handed.sounds,
+		});
+		const next: Record<string, PickedSource[]> = {};
 		for (const f of ws.fields) {
-			if (!f.media || !inModeTab(f, o.kind, o.mode)) continue;
-			if (f.role === "image" && handed.pictures[0]) next[f.name] = [media(handed.pictures[0])];
-			else if (f.role === "lastImage" && handed.pictures[1]) next[f.name] = [media(handed.pictures[1])];
-			else if (f.role === "images" && handed.pictures.length) {
-				const most = f.maxItems ?? 16;
-				next[f.name] = handed.pictures.slice(0, most).map(media);
-				// more than the model takes: one plain line why some are left out
-				if (handed.pictures.length > most) toast(t("This model takes {n} reference pictures: the first {n} are set", { n: most }));
-			}
-			else if ((f.role === "video" || f.role === "videos") && handed.clips.length) next[f.name] = handed.clips.slice(0, f.many ? (f.maxItems ?? 16) : 1).map(media);
-			else if ((f.role === "audio" || f.role === "audios") && handed.sounds?.length) next[f.name] = handed.sounds.slice(0, 1).map(media);
+			if (!f.media || !showField(f) || !fields[f.name]?.length) continue;
+			next[f.name] = fields[f.name].map(media);
 		}
+		const used = new Set(Object.values(fields).flat());
+		const omitted = [...handed.pictures, ...handed.clips, ...(handed.sounds ?? [])].filter(id => !used.has(id));
+		if (omitted.length) toast(t("{n} selected files do not fit this model.", { n: omitted.length }));
 		setFiles(next);
 	}, [handed?.at, ws?.id, o.mode]);
 	const promptField = ws?.fields.find((f) => f.role === "prompt");
@@ -129,22 +132,34 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const have: Record<string, number> = {};
 	let seconds: { video?: number; audio?: number } = {};
 	let missingReference = false;
-	const sources = (f: WsField): Source[] => {
-		if (!inModeTab(f, o.kind, o.mode)) return [];
+	const sourceType = (f: WsField, source: PickedSource): SourceType => {
+		if (!f.imageOrVideo) return f.media ?? "image";
+		if (source.referenceKind) return source.referenceKind;
+		if (source.from === "frame") return "image";
+		if (source.from === "media") return editor.media.getAssets().find(a => a.id === source.id)?.type === "image" ? "image" : "video";
+		if (source.from === "clip") return source.type === "image" ? "image" : "video";
+		return source.file?.type?.startsWith("image/") ? "image" : "video";
+	};
+	const sources = (f: WsField): PickedSource[] => {
+		if (!showField(f)) return [];
 		const picked = files[f.name] ?? [];
-		return f.many ? picked : picked.slice(0, 1);
+		return picked.slice(0, f.many ? f.maxItems ?? 16 : 1);
 	};
 	if (ws) {
 		Object.assign(values, wsDefaults(ws, o.portrait));
 		for (const f of ws.fields) {
 			if (f.media) {
 				const list = sources(f);
-				const available = list.flatMap((source) => describe(editor, source, f.media ?? "image") ?? []);
+				const available = list.flatMap(source => {
+					const type = sourceType(f, source);
+					const details = describe(editor, source, type);
+					return details ? [{ ...details, type }] : [];
+				});
 				have[f.name] = available.length;
 				missingReference ||= available.length !== list.length;
-				const length = available.find((source) => source.seconds !== undefined)?.seconds;
-				if (f.media === "video" && length !== undefined && seconds.video === undefined) seconds = { ...seconds, video: length };
-				if (f.media === "audio" && length !== undefined && seconds.audio === undefined) seconds = { ...seconds, audio: length };
+				for (const item of available) {
+					if (item.type !== "image" && item.seconds !== undefined && seconds[item.type] === undefined) seconds[item.type] = item.seconds;
+				}
 				continue;
 			}
 			const v = set[f.name];
@@ -190,7 +205,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	if (!ws) return null;
 
 	const change = (name: string, v: unknown) => setSet((cur) => ({ ...cur, [name]: v }));
-	const setFile = (name: string, i: number, v: Source | null) => setFiles((cur) => ({ ...cur, [name]: v ? [...(cur[name] ?? []).slice(0, i), v, ...(cur[name] ?? []).slice(i + 1)] : (cur[name] ?? []).filter((_, j) => j !== i) }));
+	const setFile = (name: string, i: number, v: PickedSource | null) => setFiles((cur) => ({ ...cur, [name]: v ? [...(cur[name] ?? []).slice(0, i), v, ...(cur[name] ?? []).slice(i + 1)] : (cur[name] ?? []).filter((_, j) => j !== i) }));
 
 	const send = async (s: Source, type: "image" | "video" | "audio") => {
 		const cacheKey = `${type}|${sourceKey(s)}`;
@@ -220,9 +235,10 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				if (!list.length) continue;
 				media[f.name] = [];
 				for (const s of list) {
-					const sent = await send(s, f.media);
+					const type = sourceType(f, s);
+					const sent = await send(s, type);
 					media[f.name].push(sent.id);
-					if (sent.seconds !== undefined && f.media !== "image") seconds = { ...seconds, [f.media]: seconds[f.media] ?? sent.seconds };
+					if (sent.seconds !== undefined && type !== "image") seconds = { ...seconds, [type]: seconds[type] ?? sent.seconds };
 				}
 				// A clip made from a still of the timeline remembers it: «↓» on the result puts the clip in the still's place.
 				const first = list[0];
@@ -253,7 +269,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	// ── the controls, by what each input is for ──
 	const name = (f: WsField) => t(wsLabel(f, ws));
-	const mediaFields = ws.fields.filter((f) => f.media && inModeTab(f, o.kind, o.mode));
+	const mediaFields = ws.fields.filter((f) => f.media && showField(f));
 	const main = ws.fields.filter((f) => !f.media && (f.role === "aspect" || f.role === "size" || f.role === "duration" || f.role === "resolution"));
 	const sound = ws.fields.filter((f) => f.role === "sound");
 	const rest = ws.fields.filter((f) => !f.media && !main.includes(f) && !sound.includes(f) && f.role !== "prompt");
@@ -337,22 +353,35 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		);
 	};
 
-	const inputs = (
-		<>
-			{mediaFields.map((f) => {
-				const picked = files[f.name] ?? [];
-				const slots: Array<Source | null> = f.many ? [...picked, ...(picked.length < (f.maxItems ?? 4) ? [null] : [])] : [picked[0] ?? null];
-				const another = f.media === "image" ? "Another reference picture" : f.media === "video" ? "Another reference clip" : "Another reference sound";
-				return (
-					<div key={f.name} className="flex flex-col gap-1.5" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
-						{slots.map((s, i) => (
-							<SourcePick key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} field={f.many ? `${f.name}-${i}` : f.name} type={f.media ?? "image"} value={s} optional={!f.required || i > 0} placeholder={t(i === 0 ? wsLabel(f, ws) : another)} onChange={(v) => setFile(f.name, i, v)} />
-						))}
-					</div>
-				);
-			})}
-		</>
-	);
+	const renderMedia = (f: WsField) => {
+		const picked = sources(f);
+		const slots: Array<PickedSource | null> = f.many ? [...picked, ...(picked.length < (f.maxItems ?? 16) ? [null] : [])] : [picked[0] ?? null];
+		const another = f.media === "image" ? "Another reference picture" : f.media === "video" ? "Another reference clip" : "Another reference sound";
+		return (
+			<div key={f.name} className="flex flex-col gap-1.5" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
+				{slots.map((s, i) => {
+					const types: SourceType[] = s ? [sourceType(f, s)] : f.imageOrVideo
+						? ["image", ...(picked.filter(item => sourceType(f, item) === "video").length < (f.maxVideoItems ?? Infinity) ? ["video" as const] : [])]
+						: [f.media ?? "image"];
+					return <div key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} className="grid gap-1.5">
+						{types.map(type => <SourcePick key={type} field={f.many ? `${f.name}-${i}${f.imageOrVideo ? "-" + type : ""}` : f.name}
+							type={type} value={s} optional={!f.required || i > 0}
+							placeholder={t(f.imageOrVideo ? (type === "video" ? "Reference clip" : "Reference picture") : i === 0 ? wsLabel(f, ws) : another)}
+							onChange={v => setFile(f.name, i, v && f.imageOrVideo && type !== "audio" ? { ...v, referenceKind: type } : v)} />)}
+					</div>;
+				})}
+			</div>
+		);
+	};
+	const optionalMedia = mediaFields.filter(f => !f.required && !sources(f).length);
+	const compact = mediaFields.length > 3 && optionalMedia.length > 1;
+	const inputs = <>
+		{mediaFields.filter(f => !compact || !optionalMedia.includes(f)).map(renderMedia)}
+		{compact && <details className="rounded-md border px-2.5 py-1.5" data-optional-references>
+			<summary className="cursor-pointer text-xs font-medium">{t("Optional references ({count})", { count: optionalMedia.length })}</summary>
+			<div className="mt-2 grid gap-2">{optionalMedia.map(renderMedia)}</div>
+		</details>}
+	</>;
 	const body = (
 		<>
 			{promptField && (

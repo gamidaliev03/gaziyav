@@ -165,3 +165,40 @@ describe("WaveSpeed's own list and the snapshot", () => {
 		expect(fresh[0]).toMatchObject({ id: "new-lab/dream-9/text-to-video", title: "Dream 9", mode: "text", unit: "second", usd: 0.07 });
 	});
 });
+
+describe("model-specific references", () => {
+	test("every bundled model has distinct labels for each of its media roles", () => {
+		for (const m of all) {
+			const labels = m.fields.filter(f => f.media).map(f => wsLabel(f, m));
+			expect(new Set(labels).size).toBe(labels.length);
+		}
+	});
+	test("a portrait is never copied to the avatar background or an editing mask", () => {
+		const avatar = of("heygen/avatar-iv");
+		expect(wsFromGeneric(avatar, { image_asset_ids: ["portrait"], audio_asset_ids: ["speech"] }).media).toEqual({ image: ["portrait"], audio: ["speech"] });
+		const edit = of("ideogram-ai/ideogram-v3-quality");
+		expect(wsFromGeneric(edit, { image_asset_ids: ["original"] }).media).toEqual({ image: ["original"] });
+	});
+	test("two speakers receive separate soundtracks; one recording cannot impersonate both roles", () => {
+		const dual = of("wavespeed-ai/infinitetalk/multi");
+		expect(wsFromGeneric(dual, { audio_asset_ids: ["a", "b"] }).media).toEqual({ left_audio: ["a"], right_audio: ["b"] });
+		const one = wsFromGeneric(dual, { audio_asset_ids: ["a"], image_asset_ids: ["portrait"] }).media;
+		expect(one).not.toHaveProperty("right_audio");
+		expect(wsProblem(dual, wsDefaults(dual), { image: 1, left_audio: 1 })?.vars?.name).toBe("Right speaker audio");
+	});
+	test("the interview API receives each explicitly chosen file in the named field", () => {
+		const m = of("wavespeed-ai/copycat/interview");
+		const fields = { presenter_image:["host.png"], guest_image:["guest.png"], presenter_audio:["host.wav"], guest_audio:["guest.wav"], background_music:["music.mp3"] };
+		const body = wsInput(m, { prompt:"Interview" }, fields);
+		for (const [k, value] of Object.entries(fields)) expect(body[k]).toBe(value[0]);
+		expect(wsFromGeneric(m, { image_asset_ids:["product"], audio_asset_ids:["clip"] }).media).toEqual({ reference_images:["product"] });
+	});
+	test("Wan mixed references keep distinct image and video handles and apply its count limits", () => {
+		for (const id of ["alibaba/wan-2.6/reference-to-video", "alibaba/wan-2.6/reference-to-video-flash"]) {
+			const m = of(id);
+			expect(m.fields.find(f => f.name === "reference_files")).toMatchObject({ imageOrVideo: true, maxItems: 5, maxVideoItems: 3 });
+			const refs = wsFromGeneric(m, { reference_asset_ids:["im1", "im2"], video_asset_ids:["v1","v2","v3","v4"] }).media;
+			expect(wsInput(m, {prompt:"A short sequence"}, refs).reference_files).toEqual(["im1","im2","v1","v2","v3"]);
+		}
+	});
+});

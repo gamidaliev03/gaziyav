@@ -36,6 +36,8 @@ export type WsRole = "prompt" | "negative" | "image" | "lastImage" | "images" | 
 export type WsMedia = "image" | "video" | "audio";
 
 export interface WsField {
+	imageOrVideo?: boolean;
+	maxVideoItems?: number;
 	/** The schema's own name: the request carries exactly this. */
 	name: string;
 	role: WsRole;
@@ -177,8 +179,10 @@ export function wsNormalize(raw: WsRaw, known?: Pick<WsRaw, "name" | "unit" | "t
 		if (p["x-hidden"] && !required.has(name)) continue;
 		const kind = p.type === "integer" || p.type === "number" || p.type === "boolean" || p.type === "array" ? p.type : "string";
 		const options = Array.isArray(p.enum) ? p.enum.filter((v): v is string | number => typeof v === "string" || typeof v === "number") : undefined;
+		const mixedWan = name === "reference_files" && /^alibaba\/wan-2\.6\/reference-to-video(?:-flash)?$/.test(raw.model_id);
 		fields.push({
 			name,
+			...(mixedWan ? { imageOrVideo: true, maxVideoItems: 3, maxItems: 5 } : {}),
 			...roleOf(name, p),
 			type: kind,
 			required: required.has(name),
@@ -306,6 +310,8 @@ export function wsProblem(m: WsGenModel, values: WsValues, have: Record<string, 
 		if (!f.required) continue;
 		if (f.media) {
 			if (n > 0) continue;
+			if (f.imageOrVideo) return { text: "Pick a reference picture or clip." };
+			if (Object.hasOwn(MEDIA_LABELS, f.name)) return { text: "Choose a file for {name}.", vars: { name: wsLabel(f, m) } };
 			if (f.role === "lastImage") return { text: "Pick the last frame." };
 			if (f.media === "image") return { text: f.many ? "Pick at least one reference picture." : m.kind === "image" ? "Pick the picture to change." : m.mode === "avatar" ? "Pick the photo of the person." : m.mode === "motion" ? "Pick the photo of the character." : "Pick the start frame." };
 			if (f.media === "video") return { text: m.mode === "edit" ? "Pick the clip to change." : m.mode === "extend" ? "Pick the clip to continue." : m.mode === "motion" ? "Pick the clip with the motion." : "Pick the clip." };
@@ -390,18 +396,24 @@ export function wsFromGeneric(m: WsGenModel, g: WsGeneric): { values: WsValues; 
 		if (named("keep_original_sound")) values.keep_original_sound = g.keep_sound;
 		else if (named("audio_setting")) values.audio_setting = g.keep_sound ? "origin" : "auto";
 	}
+	const candidates = (roles: WsRole[]) => m.fields.filter(f => !f.imageOrVideo && roles.includes(f.role) && (!MEDIA_LABELS[f.name] || f.required || f.name === "start_image" || f.name === "keyframe_images"));
+	const fill = (fields: WsField[], source: string[]) => {
+		for (const f of fields) {
+			if (!source.length) break;
+			media[f.name] = source.splice(0, f.many ? f.maxItems ?? source.length : 1);
+		}
+	};
 	const pictures = [...(g.image_asset_ids ?? [])];
 	const refs = [...(g.reference_asset_ids ?? [])];
-	const one = field(m, "image");
-	const many = field(m, "images");
-	if (one && (pictures.length || (!many && refs.length))) media[one.name] = [pictures.length ? (pictures.shift() as string) : (refs.shift() as string)];
-	if (many && (refs.length || pictures.length)) media[many.name] = [...refs, ...pictures];
-	const last = field(m, "lastImage");
-	if (last && g.end_image_asset_ids?.length) media[last.name] = [g.end_image_asset_ids[0]];
-	const clip = field(m, "video") ?? field(m, "videos");
-	if (clip && g.video_asset_ids?.length) media[clip.name] = clip.many ? g.video_asset_ids : [g.video_asset_ids[0]];
-	const sound = field(m, "audio") ?? field(m, "audios");
-	if (sound && g.audio_asset_ids?.length) media[sound.name] = sound.many ? g.audio_asset_ids : [g.audio_asset_ids[0]];
+	const singles = candidates(["image"]);
+	const lists = candidates(["images"]);
+	fill(singles, pictures.length || lists.length ? pictures : refs);
+	fill(lists, [...refs, ...pictures]);
+	fill(candidates(["lastImage"]), [...(g.end_image_asset_ids ?? [])]);
+	fill(candidates(["video", "videos"]), [...(g.video_asset_ids ?? [])]);
+	fill(candidates(["audio", "audios"]), [...(g.audio_asset_ids ?? [])]);
+	const mixed = m.fields.find(f => f.imageOrVideo);
+	if (mixed) fill([mixed], [...refs, ...pictures, ...(g.video_asset_ids ?? []).slice(0, mixed.maxVideoItems)]);
 	return { values, media };
 }
 
@@ -453,6 +465,27 @@ export function wsLimits(m: WsGenModel) {
 
 // ───────────────────────── words ─────────────────────────
 
+// A media kind selects a picker. The field name identifies what the provider actually does with that file.
+const MEDIA_LABELS: Record<string, string> = {
+	product_image: "Product photo",
+	clothes_images: "Clothing references",
+	mask_url: "Image mask",
+	mask_image: "Image mask",
+	mask_video: "Video mask",
+	markup_image: "Marked-up image",
+	control_image: "Control image",
+	presenter_image: "Presenter photo",
+	presenter_audio: "Presenter voice",
+	guest_image: "Guest photo",
+	guest_audio: "Guest voice",
+	background_music: "Background music",
+	background: "Background image",
+	left_audio: "Left speaker audio",
+	right_audio: "Right speaker audio",
+	keyframe_images: "Keyframe images",
+	start_image: "First frame",
+};
+
 const OPTION_LABELS: Record<string, string> = {
 	shot_type: "Several shots",
 	enable_prompt_expansion: "Expand the prompt",
@@ -476,6 +509,8 @@ const OPTION_LABELS: Record<string, string> = {
 
 /** The English name of an input on the form (t() translates the known ones; a name never seen stays as WaveSpeed has it). */
 export function wsLabel(f: WsField, m: Pick<WsGenModel, "kind" | "mode">): string {
+	if (f.imageOrVideo) return "Reference pictures or clips";
+	if (f.media && Object.hasOwn(MEDIA_LABELS, f.name)) return MEDIA_LABELS[f.name];
 	switch (f.role) {
 		case "prompt":
 			return "Description";
