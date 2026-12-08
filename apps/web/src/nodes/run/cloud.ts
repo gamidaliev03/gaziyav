@@ -144,7 +144,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 	return {
 		async price(node, inputs, options): Promise<PriceQuote> {
 			const projectId = editor().project.getActiveOrNull()?.metadata.id;
-			if (options?.again && projectId && pendingCanvasVariant(variantSource(node, projectId))) return { usd: 0, steps: 1, cached: true };
+			if (options?.again && projectId && pendingCanvasVariant(variantSource(node, projectId))) return { usd: 0, steps: 1, cached: true, recovering: true };
 			const prompt = promptOf(node, inputs);
 			const portrait = portraitCanvas();
 			const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;

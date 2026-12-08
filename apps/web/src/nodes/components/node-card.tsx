@@ -181,6 +181,7 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 	const busy = run?.status === "running" || run?.status === "waiting";
 	const canRetry = !!node.job?.id;
 	const price = useChainPrice(board, node.id, !busy && !canRetry);
+	const recoveringTake = price?.perNode[node.id]?.recovering === true;
 	const fresh = freshness(board, node.id);
 	// every hook before the busy branch (React error #300: «Создать» made the card render one hook fewer while it ran)
 	const held = useBoardRun((s) => s.preview?.held[node.id]);
@@ -225,12 +226,12 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 				disabled={!!blocking}
 				onClick={() => void press()}
 				className={cn(FIELD, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-8 rounded-md px-3 text-xs font-medium transition-colors")}
-				data-node-make={!canRetry ? "" : undefined}
-				data-node-retry={canRetry ? "" : undefined}
+				data-node-make={!canRetry && !recoveringTake ? "" : undefined}
+				data-node-retry={canRetry || recoveringTake ? "" : undefined}
 				data-node-price={canRetry ? "" : price?.usd ?? ""}
 				data-node-steps={canRetry ? "" : price?.steps ?? ""}
 			>
-				{canRetry ? t("Retry") : makeLabel(t, price, fresh)}
+				{canRetry ? t("Retry") : recoveringTake ? t("Recover take") : makeLabel(t, price, fresh)}
 			</button>
 			{blocking && !saidAbove && (
 				<p className="text-muted-foreground text-[11px] leading-snug" data-node-blocked>

@@ -29,6 +29,8 @@ export interface PriceQuote {
 	estimated?: boolean;
 	/** The service already has this result (a cached lipsync): usd is 0. */
 	cached?: boolean;
+	/** An explicit take was sent but the editor is missing its receipt. */
+	recovering?: boolean;
 	/** Why it cannot run now (no key for the chosen service, a check failed): English, shown through t(). */
 	blocking?: string;
 	steps: number;
