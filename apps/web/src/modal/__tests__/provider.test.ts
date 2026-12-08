@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "modal-provider-"));
+const envKeys = ["STUDIO_TEST", "LIPSYNC_HOME", "MODAL_TEST_URL", "MODAL_TEST_KEY", "STUDIO_VOICE_DESIGN_DIR"] as const;
+const previousEnv = new Map(envKeys.map((key) => [key, process.env[key]]));
 process.env.STUDIO_TEST = "1";
 process.env.LIPSYNC_HOME = directory;
 process.env.MODAL_TEST_URL = "https://modal.test";
@@ -59,7 +61,13 @@ beforeEach(() => {
 });
 
 afterEach(() => fetchMock.mockRestore());
-afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
+afterAll(() => {
+	for (const [key, value] of previousEnv) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	fs.rmSync(directory, { recursive: true, force: true });
+});
 
 describe("Modal provider", () => {
 	test("keeps 480p, reports real cost and saves the result", async () => {
