@@ -14,6 +14,7 @@ const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { isBillingRejection, billingMessage } = require("./assistant-billing");
 
 const SCHEME = "gaziyav-chat";
 const PAGE_DIR = path.join(__dirname, "agent", "page");
@@ -707,6 +708,7 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 		}
 	} catch (e) {
 		log(`oneshot ${task} failed: ${String(e?.message ?? e).slice(0, 300)}`);
+		if (isBillingRejection(e)) return { ok: false, error: billingMessage(agent, language() === "ru"), code: "billing" };
 		const m = String(e?.message ?? e);
 		const code = e?.code === "not-installed" ? "not-installed" : e?.code === "sign-in" || /sign.?in|log.?in|authenticat|unauthori/i.test(m) ? "sign-in" : /ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|fetch failed|network|offline/i.test(m) ? "offline" : /usage limit|rate.?limit|limit (reached|exceeded)|quota|out of usage|usage credits/i.test(m) ? "limit" : "failed";
 		return { ok: false, error: code === "failed" ? words().failed : code === "not-installed" ? words(agent).install : words(agent).connect, code };
@@ -774,16 +776,18 @@ async function oneShotStatus(agent = layout.agent) {
 	return { ready: a.status === "ready", state: a.status, line: a.status === "ready" ? "" : a.status === "missing" ? words(a.id).install : words(a.id).connect };
 }
 /** An agent's failure as the person reads it: one plain line in the UI's language (the raw one goes to the log). */
-function plainError(e) {
+function plainError(e, agent = "claude") {
 	const raw = String(e?.message ?? e ?? "");
 	const code = String(e?.code ?? "");
 	log("agent failed:", code, raw.replace(/\s+/g, " ").slice(0, 400));
 	const ru = language() === "ru";
-	if (code === "not-installed" || /not installed/i.test(raw)) return ru ? "Claude не установлен на этом Mac. Установите приложение Claude (claude.com/download), войдите в нём — и чат заработает." : "Claude isn't installed on this Mac. Install the Claude app (claude.com/download), sign in there, and the chat will work.";
-	if (code === "sign-in" || /sign ?in|log ?in|auth|401|unauthori[sz]ed/i.test(raw)) return ru ? "Claude не вошёл в аккаунт. Нажмите «Подключить» под полем ввода и войдите." : "Claude isn't signed in. Press Connect under the message box and sign in.";
-	if (/usage limit|rate limit|limit reached|quota|429|overloaded|529/i.test(raw)) return ru ? "Лимит Claude на сейчас исчерпан. Попробуйте чуть позже." : "Claude's limit is used up for now. Try again a bit later.";
-	if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network|fetch failed|offline|socket/i.test(raw)) return ru ? "Нет связи с Claude. Проверьте интернет и отправьте сообщение ещё раз." : "Can't reach Claude. Check the internet and send the message again.";
-	return ru ? "Claude сейчас не ответил. Отправьте сообщение ещё раз." : "Claude didn't answer this time. Send the message again.";
+	const name = agent === "codex" ? "ChatGPT" : "Claude";
+	if (isBillingRejection(e)) return billingMessage(agent, ru);
+	if (code === "not-installed" || /not installed/i.test(raw)) return words(agent).install;
+	if (code === "sign-in" || /sign ?in|log ?in|auth|401|unauthori[sz]ed/i.test(raw)) return words(agent).connect;
+	if (/usage limit|rate limit|limit reached|quota|429|overloaded|529/i.test(raw)) return ru ? `Лимит ${name} исчерпан. Попробуйте чуть позже.` : `${name} has reached its usage limit. Try again later.`;
+	if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network|fetch failed|offline|socket/i.test(raw)) return ru ? `Нет связи с ${name}. Проверьте интернет и отправьте сообщение ещё раз.` : `Can't reach ${name}. Check the internet and send the message again.`;
+	return ru ? `${name} сейчас не ответил. Отправьте сообщение ещё раз.` : `${name} didn't answer this time. Send the message again.`;
 }
 
 function words(agent = "claude") {

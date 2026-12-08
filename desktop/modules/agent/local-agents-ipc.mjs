@@ -318,7 +318,7 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
       return { ok: true, key, info: { ...info, authMethods: [] } };
     } catch (e) {
       /* Gaziyav: what the person reads is one plain line in the UI's language (`explain`); the raw error goes to the log */
-      const result = { ok: false, error: explain(e), ...(e?.code ? { code: String(e.code) } : {}) };
+      const result = { ok: false, error: explain(e, agent), ...(e?.code ? { code: String(e.code) } : {}) };
       onConnectionResult(agent, e);
       if (meta?.turnId) {
         const raw = sentError(e);
@@ -361,7 +361,7 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
     } catch (e) {
       connectionError = e;
       /* `balance`: the service the app's own agent runs on has no balance left (agents.mjs), and where to top it up */
-      result = { ok: false, error: explain(e), ...(e?.balance ? { balance: e.balance } : {}) };
+      result = { ok: false, error: explain(e, entry.agent), ...(e?.balance ? { balance: e.balance } : {}) };
       raw = sentError(e);
       if (!e?.balance) noteProblem(entry, 'prompt', e, meta?.turnId ?? null);
     } finally {
@@ -457,7 +457,7 @@ export function registerLocalAgentIpc(ipcMain, { trusted, binDir = null, fallbac
     try {
       return { ok: true, result: await entry.session.setConfigOption(String(opts.configId), opts.value) };
     } catch (e) {
-      return { ok: false, error: explain(e) };
+      return { ok: false, error: explain(e, entry.agent) };
     }
   });
 

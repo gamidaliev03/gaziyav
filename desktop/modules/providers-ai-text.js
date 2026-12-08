@@ -25,7 +25,7 @@ function why(code, text) {
 	if (c === "sign-in" || /sign.?in|log.?in|logged out|authenticat|unauthori[sz]ed|войдите|не вошли/i.test(t)) return SIGN_IN;
 	if (c === "offline" || /ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|getaddrinfo|fetch failed|network|offline|socket hang up|нет (связи|сети|интернета)/i.test(t)) return OFFLINE;
 	if (c === "limit" || /usage limit|rate.?limit|limit (reached|exceeded|hit)|quota|out of (usage|credits)|лимит/i.test(t)) return LIMIT;
-	if (c === "not-ready" && t && t.length < 200) return t;
+	if ((c === "not-ready" || c === "billing") && t && t.length < 200) return t;
 	return MISS;
 }
 
