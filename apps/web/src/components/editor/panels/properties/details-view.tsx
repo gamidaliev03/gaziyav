@@ -16,6 +16,7 @@ import { ProjectTab } from "./project-tab";
 import { frameRateToFloat } from "@/fps/utils";
 import { useT } from "@/i18n";
 import { formatOf } from "@/preview/canvas-format";
+import { canLinkOriginals } from "@/media/originals";
 
 type Row = { label: string; value: string; hint?: string };
 
@@ -37,11 +38,18 @@ export function DetailsView() {
 	const setTab = useDetailsTab((s) => s.setTab);
 	if (!project) return null;
 	const { canvasSize, fps } = project.settings;
+	const linksOriginals = canLinkOriginals();
 	const projectRows: Row[] = [
 		{ label: t("Name"), value: project.metadata.name },
 		{ label: t("Path"), value: t("Gaziyav library") },
 		{ label: t("Floating-point"), value: t("Turned off"), hint: t("Colours are processed in 8 bits per channel.") },
-		{ label: t("Imported media"), value: t("Copied to project"), hint: t("Imported files are copied into the project: moving or renaming the originals doesn't break it.") },
+		{
+			label: t("Imported media"),
+			value: t(linksOriginals ? "Linked or copied" : "Copied to project"),
+			hint: t(linksOriginals
+				? "Ordinary files stay linked to their original locations. Gaziyav copies files from temporary folders and removable drives. Use Collect files into the project before moving linked originals."
+				: "Imported files are stored with this project. Moving the originals doesn’t affect the project."),
+		},
 	];
 	const timelineRows: Row[] = [
 		{ label: t("Aspect ratio"), value: formatOf(canvasSize) ?? t("Custom") },

@@ -35,6 +35,11 @@ const shell = (): ShellOriginals | null =>
 		? null
 		: ((window as unknown as { studioApp?: ShellOriginals }).studioApp ?? null);
 
+export function canLinkOriginals(): boolean {
+	const app = shell();
+	return Boolean(app?.pathForFile && app.originalsPlace);
+}
+
 /**
  * Where a picked or dropped file is on this Mac and what the import does with it: `inPlace` = used where it is, else
  * copied into the project. Null for a file with no place of the user's (made in the window) or outside the Mac app.
