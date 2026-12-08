@@ -3,7 +3,8 @@
 // The Mixer window's small controls: a rotary knob (value on it, drag up / down, ⇧ finer, double-click or ⌥-click
 // resets, arrows nudge, Tab reaches it), a toggle key and a choice. Every knob reports `onLive` while it moves (heard
 // at once) and `onCommit` once on release (one undo step).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { haptic, nearSliderDefault } from "@/haptics";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { formatParam } from "./format";
@@ -25,9 +26,10 @@ export interface KnobProps {
 	min: number;
 	max: number;
 	label: string;
-	text: string;
+	formatValue: (value: number) => string;
 	onLive: (value: number) => void;
 	onCommit: (value: number) => void;
+	onCancel: (original: number) => void;
 	/** The arc starts from the middle (balance, gains that cut and boost). */
 	bipolar?: boolean;
 	disabled?: boolean;
@@ -37,16 +39,34 @@ export interface KnobProps {
 }
 
 /** A rotary control. */
-export function Knob({ value, toPosition, fromPosition, resetTo, step, min, max, label, text, onLive, onCommit, bipolar, disabled, size = 26, dataId, className }: KnobProps) {
+export function Knob({ value, toPosition, fromPosition, resetTo, step, min, max, label, formatValue, onLive, onCommit, onCancel, bipolar, disabled, size = 26, dataId, className }: KnobProps) {
 	const t = useT();
 	const [live, setLive] = useState<number | null>(null);
-	const drag = useRef<{ y: number; position: number; last: number; moved: boolean } | null>(null);
+	const drag = useRef<{ pointer: number; y: number; position: number; start: number; last: number; moved: boolean; atDefault: boolean } | null>(null);
+	const cancelRef = useRef(onCancel);
+	cancelRef.current = onCancel;
+	useEffect(() => () => {
+		const active = drag.current;
+		drag.current = null;
+		if (active?.moved) cancelRef.current(active.start);
+	}, []);
 	const shown = live ?? value;
+	const text = t(formatValue(shown));
 	const position = clamp(toPosition(shown), 0, 1);
 	const set = (next: number) => {
 		const v = clamp(next, min, max);
+		if (v === value) return;
 		onLive(v);
 		onCommit(v);
+	};
+	const finish = (pointer: number, save: boolean) => {
+		const active = drag.current;
+		if (!active || active.pointer !== pointer) return;
+		drag.current = null;
+		setLive(null);
+		if (!active.moved) return;
+		if (save && active.last !== active.start) onCommit(active.last);
+		else onCancel(active.start);
 	};
 	// the arc: 270° from bottom-left to bottom-right
 	const r = size / 2 - 2.5;
@@ -76,7 +96,7 @@ export function Knob({ value, toPosition, fromPosition, resetTo, step, min, max,
 				className={cn("focus-visible:ring-ring relative touch-none rounded-full outline-hidden focus-visible:ring-1", disabled ? "opacity-40" : "cursor-ns-resize")}
 				style={{ width: size, height: size }}
 				onPointerDown={(event) => {
-					if (disabled || event.button !== 0) return;
+					if (disabled || event.button !== 0 || drag.current) return;
 					event.preventDefault();
 					event.stopPropagation();
 					event.currentTarget.focus({ preventScroll: true });
@@ -85,35 +105,29 @@ export function Knob({ value, toPosition, fromPosition, resetTo, step, min, max,
 						return;
 					}
 					event.currentTarget.setPointerCapture(event.pointerId);
-					drag.current = { y: event.clientY, position: toPosition(value), last: value, moved: false };
+					drag.current = { pointer: event.pointerId, y: event.clientY, position, start: value, last: value, moved: false, atDefault: value === resetTo };
 				}}
 				onPointerMove={(event) => {
 					const d = drag.current;
-					if (!d || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+					if (!d || d.pointer !== event.pointerId || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
 					d.position = clamp(d.position - ((event.clientY - d.y) * (event.shiftKey ? 0.2 : 1)) / TRAVEL_PX, 0, 1);
 					d.y = event.clientY;
-					const next = fromPosition(d.position);
+					const wasAtDefault = d.atDefault;
+					d.atDefault = nearSliderDefault({ raw: d.position, target: toPosition(resetTo), min: 0, max: 1, width: TRAVEL_PX, engaged: wasAtDefault });
+					const next = d.atDefault ? resetTo : fromPosition(d.position);
 					if (next === d.last) return;
+					if (d.atDefault && !wasAtDefault) haptic("limit");
 					d.last = next;
 					d.moved = true;
 					setLive(next);
 					onLive(next);
 				}}
 				onPointerUp={(event) => {
-					const d = drag.current;
-					if (!d) return;
-					drag.current = null;
+					finish(event.pointerId, true);
 					if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-					setLive(null);
-					if (d.moved) onCommit(d.last);
 				}}
-				onLostPointerCapture={() => {
-					const d = drag.current;
-					if (!d) return;
-					drag.current = null;
-					setLive(null);
-					if (d.moved) onCommit(d.last);
-				}}
+				onPointerCancel={(event) => finish(event.pointerId, false)}
+				onLostPointerCapture={(event) => finish(event.pointerId, false)}
 				onDoubleClick={() => {
 					if (!disabled) set(resetTo);
 				}}
@@ -135,7 +149,7 @@ export function Knob({ value, toPosition, fromPosition, resetTo, step, min, max,
 				</svg>
 			</div>
 			<span className="text-foreground/85 mt-px max-w-full truncate text-[9px] leading-[11px] tabular-nums" data-console-knob-value={dataId}>
-				{t(text)}
+				{text}
 			</span>
 		</div>
 	);
@@ -157,9 +171,10 @@ export function ParamKnob({ spec, value, onLive, onCommit, dataId, size, showLab
 				min={spec.min}
 				max={spec.max}
 				label={t(spec.label)}
-				text={formatParam(spec, value)}
+				formatValue={(v) => formatParam(spec, v)}
 				onLive={onLive}
 				onCommit={onCommit}
+				onCancel={onLive}
 				bipolar={bipolar}
 				dataId={dataId}
 				size={size}

@@ -145,13 +145,14 @@ function Sends({ trackId, mix, buses }: { trackId: string; mix: TrackMix; buses:
 								min={SEND_DB_MIN}
 								max={12}
 								label={t("Send to {bus}", { bus: t(bus.name) })}
-								text={db <= SEND_DB_MIN ? t(bus.kind === "reverb" ? "Rev" : "Delay") : formatDb(db)}
+								formatValue={(v) => v <= SEND_DB_MIN ? (bus.kind === "reverb" ? "Rev" : "Delay") : formatDb(v)}
 								dataId={`send-${trackId}-${bus.id}`}
 								onLive={(v) => editor.audio.previewSend(trackId, bus.id, v)}
 								onCommit={(v) => {
 									commitSend(editor, trackId, bus.id, v <= SEND_DB_MIN ? null : { db: v });
 									editor.audio.previewSend(trackId, bus.id, null);
 								}}
+								onCancel={() => editor.audio.previewSend(trackId, bus.id, null)}
 							/>
 							{send && (
 								<button
@@ -249,13 +250,14 @@ export const TrackStrip = memo(function TrackStrip({ strip, mix, buses, silenced
 					min={-100}
 					max={100}
 					label={`${t("Balance")}: ${name}`}
-					text={formatPan(pan)}
+					formatValue={formatPan}
 					dataId={`pan-${strip.trackId}`}
 					onLive={(v) => editor.audio.previewStrip(strip.trackId, { gainDb, pan: v })}
 					onCommit={(v) => {
 						commitStripPan(editor, strip.trackId, v);
 						editor.audio.previewStrip(strip.trackId, null);
 					}}
+					onCancel={() => editor.audio.previewStrip(strip.trackId, null)}
 				/>
 				<Knob
 					size={26}
@@ -267,7 +269,7 @@ export const TrackStrip = memo(function TrackStrip({ strip, mix, buses, silenced
 					min={TRIM_MIN}
 					max={TRIM_MAX}
 					label={`${t("Trim: the level of every clip on the track")}`}
-					text={formatDb(trimDb)}
+					formatValue={formatDb}
 					disabled={readDb === null}
 					dataId={`trim-${strip.trackId}`}
 					onLive={trimPreview}
@@ -276,6 +278,11 @@ export const TrackStrip = memo(function TrackStrip({ strip, mix, buses, silenced
 						trimDrag.current = null;
 						setTrimLive(null);
 						editor.timeline.commitPreview();
+					}}
+					onCancel={() => {
+						trimDrag.current = null;
+						setTrimLive(null);
+						editor.timeline.discardPreview();
 					}}
 				/>
 			</div>
@@ -330,13 +337,14 @@ export const BusStrip = memo(function BusStrip({ bus, registerMeter }: { bus: Mi
 					min={-100}
 					max={100}
 					label={`${t("Balance")}: ${t(bus.name)}`}
-					text={formatPan(pan)}
+					formatValue={formatPan}
 					dataId={`pan-${bus.id}`}
 					onLive={(v) => editor.audio.previewStrip(bus.id, { gainDb: bus.gainDb, pan: v })}
 					onCommit={(v) => {
 						commitStripPan(editor, bus.id, v);
 						editor.audio.previewStrip(bus.id, null);
 					}}
+					onCancel={() => editor.audio.previewStrip(bus.id, null)}
 				/>
 			</div>
 			<div className="flex h-6 shrink-0 items-center gap-2">
