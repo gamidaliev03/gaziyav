@@ -10,6 +10,7 @@ import type {
 import type { ExportOptions, ExportResult, ExportState } from "@/export";
 import { sliceActiveSceneToRange } from "@/in-out/slice";
 import { storageService } from "@/services/storage/service";
+import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
@@ -184,7 +185,7 @@ export class ProjectManager {
 		try {
 			await this.ensureStorageMigrations();
 			if (!current()) return;
-			// a project file that can't be read opens its newest whole backup instead, with one line that says so
+			// Open the most recent valid saved state and disclose when it came from a backup.
 			const result = await storageService.loadProjectOrBackup({ id });
 			if (!current()) return;
 			if (!result) {
@@ -193,7 +194,7 @@ export class ProjectManager {
 			if (result.fromBackup) {
 				// the date in the interface's language (the window's locale is the Mac's)
 				const when = new Date(result.fromBackup).toLocaleString(uiLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-				toast.info(t("The project file was damaged — opened the copy from {date}", { date: when }), { duration: 8000 });
+				toast.info(t("Opened the project from the backup made on {date}", { date: when }), { duration: 8000 });
 			}
 
 			// an older project's several timelines become one + compound clips in Media, once (project/join-on-open.ts)
@@ -217,6 +218,7 @@ export class ProjectManager {
 				});
 			}
 			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), project.settings);
+			this.savedBoards = project.boards;
 
 			await this.editor.media.loadProjectMedia({ projectId: id, opening: true });
 			if (!current()) return;
@@ -262,6 +264,7 @@ export class ProjectManager {
 	 * to the top of «Last modified» as «Edited just now» (targeted test 05.11).
 	 */
 	private contentSignature: string | null = null;
+	private savedBoards: TProject["boards"];
 	private signatureOf(scenes: unknown, settings: unknown): string {
 		try {
 			return JSON.stringify([scenes, settings]);
@@ -290,7 +293,9 @@ export class ProjectManager {
 		if (!this.active) return null;
 		const scenes = this.scenesForSave();
 		const signature = this.signatureOf(scenes, this.active.settings);
-		const changed = signature !== this.contentSignature;
+		const changed = signature !== this.contentSignature || this.active.boards !== this.savedBoards;
+		const previousTime = this.active.metadata.updatedAt.getTime();
+		const editTime = Number.isFinite(previousTime) ? Math.max(Date.now(), previousTime + 1) : Date.now();
 		return {
 			signature,
 			project: {
@@ -299,7 +304,7 @@ export class ProjectManager {
 				metadata: {
 					...this.active.metadata,
 					duration: getProjectDurationFromScenes({ scenes }),
-					updatedAt: changed ? new Date() : this.active.metadata.updatedAt,
+					updatedAt: changed ? new Date(editTime) : this.active.metadata.updatedAt,
 				},
 			},
 		};
@@ -360,6 +365,7 @@ export class ProjectManager {
 		// flight: never resurrect it, and keep edits made meanwhile.
 		if (this.active?.metadata.id === projectId) {
 			this.contentSignature = signature;
+			this.savedBoards = updatedProject.boards;
 			this.active = {
 				...this.active,
 				metadata: {
@@ -758,6 +764,7 @@ export class ProjectManager {
 	closeProject(): void {
 		this.loadRevision++;
 		this.active = null;
+		this.savedBoards = undefined;
 		this.editor.command.clear();
 		this.notify();
 
@@ -1009,23 +1016,22 @@ export class ProjectManager {
 		return true;
 	}
 
-	async prepareExit(): Promise<void> {
-		if (!this.active) return;
-		const id = this.active.metadata.id;
-		if ((await this.isActiveEmptyForSure()) && this.active?.metadata.id === id) {
-			this.discarded.add(id);
-			await this.deleteProjects({ ids: [id] }).catch(() => {});
-			return;
-		}
+	async prepareExit(): Promise<boolean> {
+		const id = this.active?.metadata.id;
+		if (!id || await this.discardIfEmpty()) return true;
+		if (this.active?.metadata.id !== id) return false;
 
-		try {
-			await this.updateThumbnailFromTimeline();
-		} catch (error) {
-			console.error("Failed to generate project thumbnail on exit:", error);
-		}
-		// Always: a sound-only project has no thumbnail, and its last edit was lost when only the thumbnail flushed.
-		await this.editor.save.flush().catch(() => false);
-		await flushRemovedMedia(this.active?.metadata.id ?? "").catch(() => {});
+		const save = this.editor.save;
+		if (!(await save.flush())) return false;
+		await flushPendingDiskCopy(id);
+
+		if (this.active?.metadata.id !== id) return false;
+		await this.refreshCard({ within: 600 });
+		if (this.active?.metadata.id !== id) return false;
+		if ((save.getIsDirty() || save.hasViewPending()) && !(await save.flush())) return false;
+		await flushRemovedMedia(id).catch(() => {});
+		await flushPendingDiskCopy(id);
+		return this.active?.metadata.id === id;
 	}
 
 	getFilteredAndSortedProjects({
@@ -1214,8 +1220,10 @@ export class ProjectManager {
 
 	private async updateThumbnailFromTimeline(): Promise<boolean> {
 		if (!this.active) return false;
+		const projectId = this.active.metadata.id;
+		const activeScene = this.editor.scenes.getActiveScene();
 
-		const tracks = this.editor.scenes.getActiveScene().tracks;
+		const tracks = activeScene.tracks;
 		const mediaAssets = this.editor.media.getAssets();
 		const duration = this.editor.timeline.getTotalDuration();
 		const { canvasSize, background } = this.active.settings;
@@ -1265,7 +1273,7 @@ export class ProjectManager {
 				mediaAssets.find((a) => (a.type === "video" || a.type === "image") && a.thumbnailUrl)?.thumbnailUrl ??
 				"";
 		}
-		if (!thumbnailDataUrl) return false;
+		if (!thumbnailDataUrl || this.active?.metadata.id !== projectId || this.editor.scenes.getActiveSceneOrNull()?.id !== activeScene.id) return false;
 
 		await this.updateThumbnail({ thumbnail: thumbnailDataUrl });
 		return true;

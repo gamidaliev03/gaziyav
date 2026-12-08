@@ -181,18 +181,23 @@ function SaveStatus() {
 
 function useExitProject() {
 	const [isExiting, setIsExiting] = useState(false);
+	const exiting = useRef(false);
 	const router = useRouter();
 	const editor = useEditor();
 	const exit = async () => {
-		if (isExiting) return;
+		if (exiting.current) return;
+		exiting.current = true;
 		setIsExiting(true);
 		try {
-			await editor.project.prepareExit();
-		} catch (error) {
-			console.error("Failed to prepare project exit:", error);
-		} finally {
+			if (!(await editor.project.prepareExit())) return;
 			editor.project.closeProject();
 			router.push("/projects");
+		} catch (error) {
+			console.error("Failed to prepare project exit:", error);
+			toast.error(t("Couldn't save the project"));
+		} finally {
+			exiting.current = false;
+			setIsExiting(false);
 		}
 	};
 	return { exit, isExiting };

@@ -38,7 +38,12 @@ test("rejecting an oversized project upload preserves the previous disk copy", a
 		method: "POST", headers: { host: "localhost", "x-studio": "1", ...extra }, body,
 	}), ctx);
 	try {
-		const good = '{"title":"猫😀"}';
+		const time = new Date().toISOString();
+		const good = JSON.stringify({
+			v: 1, savedAt: Date.now(), media: [],
+			project: { metadata: { id, name: "猫😀", createdAt: time, updatedAt: time },
+				settings: { canvasSize: { width: 1920, height: 1080 }, fps: { numerator: 30, denominator: 1 } }, scenes: [] },
+		});
 		expect((await save(good)).status).toBe(200);
 		expect((await save("small fixture", { "content-length": String(3 * MAX_PROJECT_CODE_UNITS + 4) })).status).toBe(413);
 		expect(readProjectFile(id)).toBe(good);

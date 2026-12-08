@@ -124,6 +124,7 @@ if (TEST) {
 			return out;
 		}
 		if (op === "click") return (menu?.getMenuItemById(id)?.click(), true);
+		if (op === "close-window-now") return (mainWindow?.close(), true);
 		// perfb: the memory signal through its real channel (main → studio:memory-pressure → the page), never the system's
 		if (op === "memory-pressure") return (memoryPressure(id), true);
 		// (Electron's main-process clipboard here has fewer readers than documented: each one is asked for only if it is
@@ -725,20 +726,24 @@ function createWindow() {
 	win.on("leave-full-screen", markFullscreen);
 
 	// Closing saves the open project first (and refreshes its thumbnail), then closes for real.
-	let closeReady = false;
+	let closeState = "open";
 	win.on("close", (event) => {
 		rememberBounds();
-		if (closeReady || !serverReady || wc.isCrashed()) return;
+		if (closeState === "ready" || !serverReady || wc.isCrashed()) return;
 		event.preventDefault();
-		closeReady = true;
+		if (closeState === "saving") return;
+		closeState = "saving";
 		// The page writes a recovery journal first, so a short wait is safe even if the save is slow.
-		const timeout = new Promise((r) => setTimeout(r, 2500));
+		let timer;
+		const timeout = new Promise((r) => { timer = setTimeout(r, 2500); });
 		Promise.race([Promise.allSettled([
 			wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"),
 			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" } }),
 		]), timeout])
 			.catch(() => {})
 			.finally(() => {
+				clearTimeout(timer);
+				closeState = "ready";
 				if (!win.isDestroyed()) win.close();
 			});
 	});

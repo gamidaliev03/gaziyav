@@ -1,4 +1,5 @@
 import type { EditorCore } from "@/core";
+import { useNodesStore } from "@/nodes/store";
 
 type SaveManagerOptions = {
 	debounceMs?: number;
@@ -162,6 +163,7 @@ export class SaveManager {
 	 * then in the recovery journal, see ProjectManager.saveCurrentProject).
 	 */
 	async flush(): Promise<boolean> {
+		this.includePendingBoards();
 		this.hasPendingSave = true;
 		if (this.currentSave) {
 			await this.currentSave;
@@ -191,8 +193,14 @@ export class SaveManager {
 	 * renderer about to go away). Cheap no-op when everything is saved.
 	 */
 	writeEmergencyJournal(): boolean {
+		this.includePendingBoards();
 		if (!this.getIsDirty()) return false;
 		return this.editor.project.writeRecoveryJournalNow({ reason: "unload" });
+	}
+
+	private includePendingBoards(): void {
+		const nodes = useNodesStore.getState();
+		if (nodes.projectId && nodes.projectId === this.editor.project.getActiveOrNull()?.metadata.id) nodes.flushSave();
 	}
 
 	private queueSave({ delayMs }: { delayMs?: number } = {}): void {

@@ -18,6 +18,7 @@ import { openSettings } from "@/settings/settings-store";
 import { invokeAction } from "@/actions";
 import { isKeyboardOverlayOpen } from "@/keyboard/navigation";
 import { saveProjectFile, useOpenProjectFile } from "@/project/file-commands";
+import { flushPendingDiskCopies, flushPendingDiskCopy } from "@/services/storage/disk-copies";
 
 type MenuHandler = (command: string) => boolean;
 
@@ -35,9 +36,12 @@ export function useNativeMenu(context: "editor" | "projects", handler: MenuHandl
 	useEffect(() => {
 		const w = window as unknown as Record<string, unknown> & { studioApp?: StudioApp };
 		w.studioApp?.setContext?.(context);
-		w.__studioMenu = (cmd: string) => ref.current(cmd);
+		const onMenu = (cmd: string) => ref.current(cmd);
+		w.__studioMenu = onMenu;
+		if (context === "projects") w.__studioBeforeClose = flushPendingDiskCopies;
 		return () => {
-			delete w.__studioMenu;
+			if (w.__studioMenu === onMenu) delete w.__studioMenu;
+			if (context === "projects" && w.__studioBeforeClose === flushPendingDiskCopies) delete w.__studioBeforeClose;
 			w.studioApp?.setContext?.("projects");
 		};
 	}, [context]);
@@ -45,6 +49,7 @@ export function useNativeMenu(context: "editor" | "projects", handler: MenuHandl
 
 /** Lets the Mac menu (Edit → Undo/Redo, File → Import/Export, …) and window closing talk to the editor. */
 export function NativeBridge() {
+	const exiting = useRef(false);
 	// One clean drag picture for every panel tile (drag-ghost.ts).
 	useEffect(() => installDragGhost(), []);
 	const editor = useEditor();
@@ -103,7 +108,10 @@ export function NativeBridge() {
 				return true;
 			case "new-project":
 				void (async () => {
-					await editor.save.flush();
+					const previous = editor.project.getActiveOrNull()?.metadata.id;
+					if (!(await editor.save.flush())) throw new Error(t("Couldn't save the project"));
+					if (previous) await flushPendingDiskCopy(previous);
+					if (editor.project.getActiveOrNull()?.metadata.id !== previous) return;
 					const id = await createProject(editor);
 					router.push(`/editor/${id}`);
 				})().catch((error) =>
@@ -117,12 +125,18 @@ export function NativeBridge() {
 				invokeAction("close-project");
 				return true;
 			case "projects":
+				if (exiting.current) return true;
+				exiting.current = true;
 				void (async () => {
 					try {
-						await editor.project.prepareExit();
-					} finally {
+						if (!(await editor.project.prepareExit())) return;
 						editor.project.closeProject();
 						router.push("/projects");
+					} catch (error) {
+						console.error("Failed to prepare project exit:", error);
+						toast.error(t("Couldn't save the project"));
+					} finally {
+						exiting.current = false;
 					}
 				})();
 				return true;
@@ -136,24 +150,26 @@ export function NativeBridge() {
 		// Called before the window closes (main.js waits ≤ 2.5 s): copy pending edits to the recovery
 		// journal synchronously, then save for real. If the save can't finish, the next open offers
 		// "Restore unsaved changes?".
-		w.__studioBeforeClose = async () => {
-			// An untouched new project is not kept, even when the app is quit from it.
-			if (await editor.project.discardIfEmpty().catch(() => false)) return true;
-			if (editor.save.getIsDirty()) {
-				try {
-					editor.save.writeEmergencyJournal();
-				} catch {}
-				await editor.save.flush().catch(() => false);
-			}
-			// Quitting from here has no exit step: the home page's card still shows the timeline as it is now.
-			await editor.project.refreshCard({ within: 1000 });
-			// Nothing unsaved: close right away (quitting must never wait on a full re-save). The view (zoom, scroll,
-			// playhead) moved since the last save rides with no save of its own (perf, 13.11): it is written now.
-			if (!editor.save.getIsDirty() && !editor.save.hasViewPending()) return true;
-			return editor.save.flush();
+		const beforeClose = async () => {
+			const started = Date.now();
+			const id = editor.project.getActiveOrNull()?.metadata.id;
+			try { editor.save.writeEmergencyJournal(); } catch {}
+			if (await editor.project.discardIfEmpty().catch(() => false)) return flushPendingDiskCopies();
+			const needsSave = editor.save.getIsDirty() || editor.save.hasViewPending();
+			const saved = !needsSave || await editor.save.flush().catch(() => false);
+			const backedUp = await flushPendingDiskCopies(id);
+			// Keep thumbnail rendering out of the time reserved for the project and its disk backup.
+			const spare = 1500 - (Date.now() - started);
+			if (!saved || !backedUp || spare <= 0 || editor.project.getActiveOrNull()?.metadata.id !== id) return saved && backedUp;
+			await editor.project.refreshCard({ within: Math.min(spare, 600) });
+			if (!editor.save.getIsDirty() || editor.project.getActiveOrNull()?.metadata.id !== id) return true;
+			if (!(await editor.save.flush().catch(() => false))) return false;
+			const left = 2200 - (Date.now() - started);
+			return id && left > 0 ? flushPendingDiskCopy(id, left) : true;
 		};
+		w.__studioBeforeClose = beforeClose;
 		return () => {
-			delete w.__studioBeforeClose;
+			if (w.__studioBeforeClose === beforeClose) delete w.__studioBeforeClose;
 		};
 	}, [editor]);
 

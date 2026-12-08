@@ -1,6 +1,7 @@
 import type { TProject, TProjectMetadata } from "@/project/types";
 import { isOpenableProject, projectBackups } from "./recovery";
-import { copyToDiskSoon, listDiskCopies, type ProjectDiskCopy, readDiskCopy, removeDiskCopy, writeDiskCopyNow } from "./disk-copies";
+import { copyToDiskSoon, listDiskCopies, readDiskCopy, removeDiskCopy, writeDiskCopyNow } from "./disk-copies";
+import { isProjectDiskCopy, isProjectSnapshot, projectEditTime, reconcileDiskProject, referencedMedia, type ProjectDiskCopy } from "./project-copy";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
 import type { MediaAsset } from "@/media/types";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
@@ -227,18 +228,21 @@ class StorageService {
 		const project = await this.projectsAdapter.get(projectId);
 		if (!project) return null;
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
-		const media = await mediaMetadataAdapter.getAll().catch(() => []);
+		const media = await mediaMetadataAdapter.getAll();
 		return { v: 1, savedAt: Date.now(), project, media };
 	}
 
-	/** Writes a disk copy back into the browser storage: the media list first, then the project. */
-	private async restoreDiskCopy(copy: ProjectDiskCopy): Promise<void> {
-		const projectId = copy.project.metadata.id;
-		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
-		for (const media of copy.media ?? []) {
-			if (media?.id) await mediaMetadataAdapter.set({ key: media.id, value: media });
+	/** Restore missing metadata before publishing a recovered project. An imported, relinked or collected row wins. */
+	private async restoreDiskMedia(copy: ProjectDiskCopy, only?: Set<string>): Promise<void> {
+		if (!copy.media.length) return;
+		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId: copy.project.metadata.id });
+		const has = new Set(await mediaMetadataAdapter.list());
+		for (const media of copy.media) {
+			if (has.has(media.id)) continue;
+			if (only && !only.has(media.id) && !only.has(media.editingOriginalOf ?? "") && !only.has(media.motionProxy?.of ?? "")) continue;
+			await mediaMetadataAdapter.replaceIf(media.id, (current) => current === null ? media : null);
+			has.add(media.id);
 		}
-		await this.projectsAdapter.set({ key: projectId, value: copy.project });
 	}
 
 	/**
@@ -252,11 +256,13 @@ class StorageService {
 		const restored: string[] = [];
 		for (const id of copied) {
 			if (have.has(id)) continue;
-			const copy = await readDiskCopy(id);
-			if (!copy || !isOpenableProject(copy.project)) continue;
+			const copy = await readDiskCopy(id, AbortSignal.timeout(10_000));
+			if (!isProjectDiskCopy(copy, id)) continue;
 			try {
-				await this.restoreDiskCopy(copy);
-				restored.push(copy.project.metadata.name);
+				this.deserializeProject({ serializedProject: copy.project });
+				await this.restoreDiskMedia(copy);
+				const { replaced } = await this.projectsAdapter.replaceIf(id, (current) => current === null ? copy.project : null);
+				if (replaced) restored.push(copy.project.metadata.name);
 			} catch (error) {
 				console.error("[storage] a project's disk copy couldn't be restored", id, error);
 			}
@@ -356,44 +362,67 @@ class StorageService {
 		return this.projectsAdapter.get(id);
 	}
 
-	/**
-	 * The project as saved, or — when the save can't be read (a damaged file) — its newest backup that can, written back
-	 * as the project; `fromBackup` says when that copy was made. Null when there is neither.
-	 */
+	/** Open the latest saved state. A mirror written later is only newer if its project was actually edited later. */
 	async loadProjectOrBackup({ id }: { id: string }): Promise<{ project: TProject; fromBackup?: number } | null> {
 		await this.ensureMigrations();
-		let raw: unknown = null;
-		try {
-			raw = await this.projectsAdapter.get(id);
-		} catch (error) {
+		const raw = await this.projectsAdapter.get(id).catch((error) => {
 			console.warn("[storage] the project couldn't be read", { id, error });
-		}
-		if (raw && isOpenableProject(raw)) {
+			return null;
+		});
+		const open = (value: unknown): TProject | null => {
+			if (!isProjectSnapshot(value, id)) return null;
 			try {
-				return { project: this.deserializeProject({ serializedProject: raw }) };
+				return this.deserializeProject({ serializedProject: value });
+			} catch {
+				return null;
+			}
+		};
+		const local = isProjectSnapshot(raw, id) ? raw : null;
+		const localProject = open(local);
+		// Give a project with an available local copy a short, bounded wait for disk reconciliation.
+		const disk = await readDiskCopy(id, AbortSignal.timeout(localProject ? 2_500 : 10_000));
+		const copy = isProjectDiskCopy(disk, id) ? disk : null;
+		if (local && localProject) {
+			try {
+				const newer = copy && reconcileDiskProject(local, copy.project);
+				if (!newer || !open(newer)) return { project: localProject };
+				await this.restoreDiskMedia(copy, referencedMedia(newer));
+				// The check and replacement share one transaction. A save that landed during the disk read wins.
+				const result = await this.projectsAdapter.replaceIf(id, (current) => {
+					const next = isProjectSnapshot(current, id) ? reconcileDiskProject(current, copy.project) : null;
+					return next && open(next) ? next : null;
+				});
+				if (!result.value) return null; // A concurrent deletion must not restore the project.
+				const project = open(result.value);
+				if (project) {
+					if (result.replaced && result.value !== copy.project) this.copyToDisk(id);
+					return { project, ...(result.replaced && { fromBackup: copy.savedAt }) };
+				}
 			} catch (error) {
-				console.warn("[storage] the project couldn't be read", { id, error });
+				console.warn("[storage] the newer project copy couldn't be reconciled", { id, error });
+				const project = open(await this.projectsAdapter.get(id).catch(() => local));
+				if (project) return { project };
 			}
 		}
 		const backups = await projectBackups.list({ projectId: id }).catch(() => []);
-		for (const backup of backups) {
-			if (!isOpenableProject(backup.project)) continue;
+		const candidates: Array<{ project: SerializedProject; time: number; copy: ProjectDiskCopy | null }> = backups
+			.filter((item) => isProjectSnapshot(item.project, id))
+			.map((item) => ({ project: item.project, time: item.createdAt, copy: null }));
+		if (copy) candidates.push({ project: copy.project, time: copy.savedAt, copy });
+		candidates.sort((a, b) => projectEditTime(b.project) - projectEditTime(a.project));
+		for (const candidate of candidates) {
+			const restored = open(candidate.project);
+			if (!restored) continue;
 			try {
-				const project = this.deserializeProject({ serializedProject: backup.project });
-				await this.saveSerializedProject({ serialized: backup.project });
-				return { project, fromBackup: backup.createdAt };
+				if (candidate.copy) await this.restoreDiskMedia(candidate.copy);
+				const result = await this.projectsAdapter.replaceIf(id, (current) => open(current) ? null : candidate.project);
+				const project = result.replaced ? restored : open(result.value);
+				if (!project) continue;
+				if (result.replaced && !candidate.copy) this.copyToDisk(id);
+				return { project, ...(result.replaced && { fromBackup: candidate.time }) };
 			} catch {
-				// this copy is damaged too: the one before it
+				// Try the next whole backup.
 			}
-		}
-		// no whole version in the browser storage either: the project's copy on the Mac's disk
-		const copy = await readDiskCopy(id);
-		if (copy && isOpenableProject(copy.project)) {
-			try {
-				const project = this.deserializeProject({ serializedProject: copy.project });
-				await this.restoreDiskCopy(copy);
-				return { project, fromBackup: copy.savedAt };
-			} catch {}
 		}
 		return null;
 	}

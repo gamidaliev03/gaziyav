@@ -37,7 +37,7 @@ export const RU_SERVICES: Record<string, string> = {
 	"Background {n}": "Фон {n}",
 	"Expand section": "Развернуть раздел",
 	"This clip": "Этот клип",
-	"The project file was damaged — opened the copy from {date}": "Файл проекта был повреждён — открыта копия от {date}",
+	"Opened the project from the backup made on {date}": "Открыта резервная копия проекта от {date}",
 	"Sign in to Claude in the chat on the right.": "Войдите в Claude в чате справа.",
 	"No connection to Claude — check the internet. Nothing was changed.": "Нет связи с Claude — проверьте интернет. Ничего не изменено.",
 	"Claude's limit is used up for now — nothing was changed.": "Лимит Claude на сейчас исчерпан — ничего не изменено.",

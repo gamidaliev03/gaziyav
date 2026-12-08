@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
+import { isProjectDiskCopy } from "../project-copy";
 
 export const MAX_PROJECT_CODE_UNITS = 300 * 1024 * 1024;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -85,17 +86,27 @@ export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 	return Array.from(copies, ([id, savedAt]) => ({ id, savedAt }));
 }
 
+function readWholeCopy(file: string, id: string): string | null {
+	try {
+		const info = fs.statSync(file);
+		if (!info.isFile() || info.size > 3 * MAX_PROJECT_CODE_UNITS) return null;
+		const raw = fs.readFileSync(file, "utf8");
+		return raw.length <= MAX_PROJECT_CODE_UNITS && isProjectDiskCopy(JSON.parse(raw), id) ? raw : null;
+	} catch {
+		return null;
+	}
+}
+
 /** The project's copy; a damaged one is passed over for the previous copy, then the newest version that reads. */
 export function readProjectFile(id: string): string | null {
 	const file = fileOf(id);
-	const candidates = [file, `${file}.prev`, ...versionsOf(id)];
-	for (const c of candidates) {
-		try {
-			if (!fs.existsSync(c)) continue;
-			const raw = fs.readFileSync(c, "utf8");
-			JSON.parse(raw);
-			return raw;
-		} catch {}
+	for (const candidate of [file, `${file}.prev`]) {
+		const raw = readWholeCopy(candidate, id);
+		if (raw !== null) return raw;
+	}
+	for (const candidate of versionsOf(id)) {
+		const raw = readWholeCopy(candidate, id);
+		if (raw !== null) return raw;
 	}
 	return null;
 }
@@ -136,7 +147,7 @@ function versionsOf(id: string): string[] {
 export function readProjectVersion(id: string, file: string): string | null {
 	if (!ID.test(id) || !/^[0-9TZ-]+\.json$/.test(file)) return null;
 	const full = path.join(versionDir(id), file);
-	return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+	return readWholeCopy(full, id);
 }
 export function listProjectVersions(id: string): Array<{ file: string; savedAt: number; bytes: number }> {
 	return versionsOf(id).map((f) => {

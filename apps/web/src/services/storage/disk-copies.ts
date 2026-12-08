@@ -12,6 +12,7 @@ const GAP_MS = 2000;
 /** A big project (hundreds of clips, many media thumbnails) is copied at most every 10 s. */
 const BIG_GAP_MS = 10_000;
 const BIG_BYTES = 1_000_000;
+const CHECKPOINT_WAIT_MS = 1800;
 
 export interface ProjectDiskCopy {
 	v: 1;
@@ -29,7 +30,7 @@ const lastAt = new Map<string, number>();
 const lastBytes = new Map<string, number>();
 const gone = new Set<string>();
 const pending = new Map<string, ReadCopy>();
-const writing = new Map<string, Promise<void>>();
+const writing = new Map<string, Promise<boolean>>();
 const failures = new Map<string, number>();
 const RETRY_DELAYS = [4_000, 10_000, 20_000, 40_000];
 type ReadCopy = () => Promise<ProjectDiskCopy | null>;
@@ -58,17 +59,18 @@ function schedule(projectId: string, wait?: number): void {
 	}, wait ?? Math.max(0, (lastAt.get(projectId) ?? 0) + gap - Date.now())));
 }
 
-function flush(projectId: string): Promise<void> {
+function flush(projectId: string): Promise<boolean> {
 	const current = writing.get(projectId);
 	if (current) return current;
 	const read = pending.get(projectId);
-	if (!read || gone.has(projectId)) return Promise.resolve();
+	if (!read || gone.has(projectId)) return Promise.resolve(true);
 	pending.delete(projectId);
 	let retryAfter: number | undefined;
 	const saving = write(projectId, read).then(() => {
 		if (failures.delete(projectId)) toast.dismiss(backupNotice(projectId));
+		return true;
 	}).catch(() => {
-		if (gone.has(projectId)) return;
+		if (gone.has(projectId)) return true;
 		if (!pending.has(projectId)) pending.set(projectId, read);
 		const tries = failures.get(projectId) ?? 0;
 		retryAfter = RETRY_DELAYS[tries];
@@ -84,12 +86,49 @@ function flush(projectId: string): Promise<void> {
 				schedule(projectId, 0);
 			} },
 		});
+		return false;
 	}).finally(() => {
 		writing.delete(projectId);
 		if (retryAfter !== undefined || !failures.has(projectId)) schedule(projectId, retryAfter);
 	});
 	writing.set(projectId, saving);
 	return saving;
+}
+
+function clearScheduled(projectId: string): void {
+	const timer = timers.get(projectId);
+	if (timer) clearTimeout(timer);
+	timers.delete(projectId);
+}
+
+/** Finish an older write first, then bring forward the latest pending copy. A timeout leaves the writer serialized. */
+export async function flushPendingDiskCopy(projectId: string, waitMs = CHECKPOINT_WAIT_MS): Promise<boolean> {
+	if (!enabled() || gone.has(projectId) || (!pending.has(projectId) && !writing.has(projectId))) return true;
+	const drain = (async () => {
+		const current = writing.get(projectId);
+		if (current && !(await current)) return false;
+		clearScheduled(projectId);
+		return flush(projectId);
+	})();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([drain, new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); })]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/** A close from Home can still have pending writes from the editor or an imported project. */
+export async function flushPendingDiskCopies(preferred?: string): Promise<boolean> {
+	const ids = new Set(preferred ? [preferred, ...writing.keys(), ...pending.keys()] : [...writing.keys(), ...pending.keys()]);
+	const deadline = Date.now() + CHECKPOINT_WAIT_MS;
+	let ok = true;
+	for (const id of ids) {
+		const left = deadline - Date.now();
+		if (left <= 0) return false;
+		if (!(await flushPendingDiskCopy(id, left))) ok = false;
+	}
+	return ok;
 }
 
 /** After a save, coalesce disk writes while keeping the most recent snapshot. */
@@ -105,9 +144,7 @@ export function copyToDiskSoon(projectId: string, read: ReadCopy): void {
 export function removeDiskCopy(projectId: string): void {
 	if (!enabled()) return;
 	gone.add(projectId);
-	const timer = timers.get(projectId);
-	if (timer) clearTimeout(timer);
-	timers.delete(projectId);
+	clearScheduled(projectId);
 	pending.delete(projectId);
 	failures.delete(projectId);
 	toast.dismiss(backupNotice(projectId));
@@ -126,9 +163,9 @@ function parse(raw: string): ProjectDiskCopy | null {
 }
 
 /** One project's copy, or null. */
-export async function readDiskCopy(projectId: string): Promise<ProjectDiskCopy | null> {
+export async function readDiskCopy(projectId: string, signal?: AbortSignal): Promise<ProjectDiskCopy | null> {
 	if (!enabled()) return null;
-	const raw = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, { cache: "no-store" })
+	const raw = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, { cache: "no-store", signal })
 		.then((res) => (res.ok ? res.text() : "null"))
 		.catch(() => "null");
 	return parse(raw);

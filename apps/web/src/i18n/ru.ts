@@ -854,6 +854,7 @@ export const RU: Record<string, string> = {
 	"Open one project file at a time.": "Открывайте по одному файлу проекта.",
 	"The open project changed. Try again.": "Открытый проект сменился. Попробуйте снова.",
 	"Couldn't save the project": "Не удалось сохранить проект",
+	"Saved. The disk backup is still updating.": "Проект сохранён. Резервная копия на диске ещё обновляется.",
 	"Couldn't save the project file": "Не удалось сохранить файл проекта",
 	"This file couldn't be opened": "Не удалось открыть этот файл",
 	"Project file saved.": "Файл проекта сохранён.",

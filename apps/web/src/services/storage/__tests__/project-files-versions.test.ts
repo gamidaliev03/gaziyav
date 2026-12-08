@@ -1,5 +1,4 @@
-// The project's disk copy (server/project-files.ts): a previous copy is kept, versions live outside the copy, and a
-// damaged copy is passed over for the last one that reads (IDEAL reliable §4).
+// Disk snapshots keep the previous copy and versions outside their main file.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +6,6 @@ import path from "node:path";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-versions-"));
 const pf = await import("../server/project-files");
-// (only while these tests run: other suites in the same process have their own data folder)
 const before = process.env.STUDIO_DATA_DIR;
 beforeEach(() => {
 	process.env.STUDIO_DATA_DIR = dir;
@@ -18,39 +16,64 @@ afterEach(() => {
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+const now = new Date();
+const date = now.toISOString();
+const snapshot = (id: string, n: number) => ({
+	v: 1,
+	savedAt: now.getTime(),
+	project: {
+		metadata: { id, name: String(n), createdAt: date, updatedAt: date },
+		settings: { canvasSize: { width: 1920, height: 1080 }, fps: { numerator: 30, denominator: 1 } },
+		scenes: [{ tracks: { main: { elements: [] }, overlay: [], audio: [] } }],
+	},
+	media: [],
+});
+const write = (id: string, n: number) => pf.writeProjectFile(id, JSON.stringify(snapshot(id, n)));
+const displayName = (raw: string | null) => raw === null ? null : JSON.parse(raw).project.metadata.name;
+
 test("a save keeps the copy before, and a first version outside it", () => {
-	pf.writeProjectFile("p1", JSON.stringify({ n: 1 }));
-	pf.writeProjectFile("p1", JSON.stringify({ n: 2 }));
-	const base = path.join(dir, "projects", "p1.json");
-	expect(JSON.parse(fs.readFileSync(base, "utf8")).n).toBe(2);
-	expect(JSON.parse(fs.readFileSync(`${base}.prev`, "utf8")).n).toBe(1);
-	const versions = pf.listProjectVersions("p1");
-	expect(versions.length).toBe(1);
-	expect(pf.listProjectFiles().map((x) => x.id)).toEqual(["p1"]);
+	write("first", 1);
+	write("first", 2);
+	const base = path.join(dir, "projects", "first.json");
+	expect(displayName(fs.readFileSync(base, "utf8"))).toBe("2");
+	expect(displayName(fs.readFileSync(`${base}.prev`, "utf8"))).toBe("1");
+	expect(pf.listProjectVersions("first")).toHaveLength(1);
+	expect(pf.listProjectFiles().some((item) => item.id === "first")).toBe(true);
 });
 
-test("a damaged copy is passed over: the previous one, then the newest version", () => {
-	const base = path.join(dir, "projects", "p1.json");
+test("bad JSON, wrong IDs and damaged track schemas fall through to complete copies", () => {
+	write("damaged", 1);
+	write("damaged", 2);
+	const base = path.join(dir, "projects", "damaged.json");
 	fs.writeFileSync(base, '{"n": 3, broken');
-	// the copy before (n 1: the first save)
-	expect(JSON.parse(pf.readProjectFile("p1") ?? "null").n).toBe(1);
-	fs.writeFileSync(`${base}.prev`, "also broken");
-	// the version, kept outside both
-	expect(JSON.parse(pf.readProjectFile("p1") ?? "null").n).toBe(1);
-	fs.rmSync(path.join(dir, "projects", "versions"), { recursive: true });
-	expect(pf.readProjectFile("p1")).toBeNull();
+	expect(displayName(pf.readProjectFile("damaged"))).toBe("1");
+	fs.writeFileSync(base, JSON.stringify(snapshot("another-project", 3)));
+	expect(displayName(pf.readProjectFile("damaged"))).toBe("1");
+	const malformed = snapshot("damaged", 4);
+	Reflect.deleteProperty(malformed.project.scenes[0].tracks, "audio");
+	fs.writeFileSync(`${base}.prev`, JSON.stringify(malformed));
+	// Both current and previous parse; the newest whole candidate is the retained version.
+	expect(displayName(pf.readProjectFile("damaged"))).toBe("1");
+	const version = pf.listProjectVersions("damaged")[0].file;
+	fs.writeFileSync(path.join(dir, "projects", "versions", "damaged", version), '{"v":1,"project":{"metadata":{"id":"damaged"}}}');
+	expect(pf.readProjectFile("damaged")).toBeNull();
+	expect(pf.readProjectVersion("damaged", version)).toBeNull();
 });
 
 test("removing a project removes its copies and versions", () => {
-	pf.removeProjectFile("p1");
-	expect(pf.readProjectFile("p1")).toBeNull();
-	expect(fs.existsSync(path.join(dir, "projects", "versions", "p1"))).toBe(false);
+	write("removed", 1);
+	pf.removeProjectFile("removed");
+	expect(pf.readProjectFile("removed")).toBeNull();
+	expect(fs.existsSync(path.join(dir, "projects", "versions", "removed"))).toBe(false);
 });
 
-test("the project is recoverable from a previous-only snapshot left by an interrupted old save", () => {
-	pf.writeProjectFile("older", JSON.stringify({ n: 4 }));
+test("an older project with no scenes or media can still recover from its previous-only copy", () => {
+	const legacy = snapshot("older", 4);
+	Reflect.deleteProperty(legacy.project, "scenes");
+	Reflect.deleteProperty(legacy.project.settings, "fps");
+	pf.writeProjectFile("older", JSON.stringify(legacy));
 	const main = path.join(dir, "projects", "older.json");
 	fs.renameSync(main, `${main}.prev`);
 	expect(pf.listProjectFiles().filter(({ id }) => id === "older")).toHaveLength(1);
-	expect(JSON.parse(pf.readProjectFile("older") ?? "null").n).toBe(4);
+	expect(displayName(pf.readProjectFile("older"))).toBe("4");
 });

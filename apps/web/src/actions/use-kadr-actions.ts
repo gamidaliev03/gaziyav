@@ -13,6 +13,7 @@ import { getEditorPanels } from "@/keyboard/navigation";
 import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
 import { closeComposition, isComposition, openComposition } from "@/montage/compositions";
 import { useStudioStore } from "@/studio/client/studio-store";
+import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { DEFAULTS } from "@/timeline/defaults";
 import { buildTextElement } from "@/timeline/element-utils";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
@@ -306,11 +307,17 @@ export function useKadrActions() {
 	useActionHandler(
 		"save-project",
 		() => {
-			void editor.save.flush().then((ok) => {
-				// ⌘S also keeps this moment as a version (home → project menu → Restore previous version)
-				if (ok) editor.project.backupNow();
-				if (ok) toast.success("Saved", { duration: 1200 });
-				else toast.error("Couldn't save the project", { description: "Please try again" });
+			const projectId = editor.project.getActiveOrNull()?.metadata.id;
+			void editor.save.flush().then(async (ok) => {
+				if (!ok) {
+					toast.error(translate("Couldn't save the project"), { description: translate("Please try again") });
+					return;
+				}
+				// ⌘S also keeps a version for Restore previous version.
+				if (projectId === editor.project.getActiveOrNull()?.metadata.id) editor.project.backupNow();
+				const mirrored = !projectId || await flushPendingDiskCopy(projectId);
+				if (mirrored) toast.success(translate("Saved"), { duration: 1200 });
+				else toast.info(translate("Saved. The disk backup is still updating."));
 			});
 		},
 		undefined,

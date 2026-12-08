@@ -149,6 +149,33 @@ export class IndexedDBAdapter<T> implements StorageAdapter<T> {
 		});
 	}
 
+	/** Read and optionally replace a row in one strict transaction. Returning null keeps the current value. */
+	async replaceIf(key: string, choose: (current: T | null) => T | null): Promise<{ value: T | null; replaced: boolean }> {
+		const transaction = await this.transaction("readwrite");
+		const store = transaction.objectStore(this.storeName);
+		return new Promise((resolve, reject) => {
+			let value: T | null = null;
+			let replaced = false;
+			transaction.oncomplete = () => resolve({ value, replaced });
+			transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
+			const request = store.get(key);
+			request.onsuccess = () => {
+				try {
+					value = request.result ?? null;
+					const next = choose(value);
+					if (next !== null) {
+						store.put({ ...next, id: key });
+						value = next;
+						replaced = true;
+					}
+				} catch (error) {
+					reject(error);
+					transaction.abort();
+				}
+			};
+		});
+	}
+
 	async remove(key: string): Promise<void> {
 		const transaction = await this.transaction("readwrite");
 		const store = transaction.objectStore(this.storeName);

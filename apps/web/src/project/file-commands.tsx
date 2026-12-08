@@ -8,6 +8,7 @@ import { EXTENSION, importProjectFile, projectArchiveName, projectFileBlob } fro
 import { useEditor } from "@/editor/use-editor";
 import { saveToFolder } from "@/export/deliver";
 import { t } from "@/i18n";
+import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { downloadBlob } from "@/utils/browser";
 
 export const isProjectFile = (file: File): boolean => file.name.toLowerCase().endsWith(EXTENSION);
@@ -21,6 +22,7 @@ async function saveBeforeProjectFile(editor: EditorCore, id: string): Promise<vo
 		if (currentId(editor) !== id) throw new Error(t("The open project changed. Try again."));
 		if (!(await editor.save.flush())) throw new Error(t("Couldn't save the project"));
 	} while (editor.save.getIsDirty());
+	await flushPendingDiskCopy(id);
 	if (currentId(editor) !== id) throw new Error(t("The open project changed. Try again."));
 }
 
