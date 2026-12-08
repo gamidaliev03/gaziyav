@@ -24,7 +24,7 @@ import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsLabel, wsProb
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
-import { Choice, describe, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, type Source, sourceKey, SourcePick, sourceSig } from "./source-pick";
 
 type Start = ReturnType<typeof usePoint.getState>["start"];
 
@@ -91,8 +91,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const lastStart = useRef(0);
 	const lastSig = useRef("");
 	const uploaded = useRef(new Map<string, { id: string; seconds?: number }>());
-	// Re-render when Media or the selection changes (names, lengths of the inputs).
-	useEditor((e) => `${e.media.getAssets().length}|${e.selection.getSelectedElements().map((s) => s.elementId).join(",")}`);
+	// A replacement can change the active references while leaving the number of assets the same.
+	useEditor((e) => e.media.getAssets(), ["media"]);
 
 	const ws = useMemo(() => (model?.fields?.length ? asModel(model, o.kind, o.mode) : null), [model, o.kind, o.mode]);
 	// a hand-over (generate/handover.ts) puts its pictures and clips into this model's own inputs of the tab, by role
@@ -127,14 +127,21 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const values: WsValues = {};
 	const have: Record<string, number> = {};
 	let seconds: { video?: number; audio?: number } = {};
-	const sources = (f: WsField): Source[] => (inModeTab(f, o.kind, o.mode) ? (files[f.name] ?? []) : []).filter((s) => !!describe(editor, s, f.media ?? "image"));
+	let missingReference = false;
+	const sources = (f: WsField): Source[] => {
+		if (!inModeTab(f, o.kind, o.mode)) return [];
+		const picked = files[f.name] ?? [];
+		return f.many ? picked : picked.slice(0, 1);
+	};
 	if (ws) {
 		Object.assign(values, wsDefaults(ws, o.portrait));
 		for (const f of ws.fields) {
 			if (f.media) {
 				const list = sources(f);
-				have[f.name] = list.length;
-				const length = list.map((s) => describe(editor, s, f.media ?? "image")?.seconds).find((s) => typeof s === "number");
+				const available = list.flatMap((source) => describe(editor, source, f.media ?? "image") ?? []);
+				have[f.name] = available.length;
+				missingReference ||= available.length !== list.length;
+				const length = available.find((source) => source.seconds !== undefined)?.seconds;
 				if (f.media === "video" && length !== undefined && seconds.video === undefined) seconds = { ...seconds, video: length };
 				if (f.media === "audio" && length !== undefined && seconds.audio === undefined) seconds = { ...seconds, audio: length };
 				continue;
@@ -146,7 +153,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		}
 		if (promptField) values[promptField.name] = o.prompt.trim();
 	}
-	const problem = ws ? wsProblem(ws, values, have) : null;
+	const problem = ws ? (missingReference ? { text: MISSING_REFERENCE, vars: undefined } : wsProblem(ws, values, have)) : null;
 
 	const request = (media?: Record<string, string[]>): PointInput => {
 		const { [promptField?.name ?? ""]: _prompt, ...fields } = values;
@@ -186,8 +193,6 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 
 	const send = async (s: Source, type: "image" | "video" | "audio") => {
 		const cacheKey = `${type}|${sourceKey(s)}`;
-		const hit = uploaded.current.get(cacheKey);
-		if (hit) return hit;
 		let file: Blob;
 		let trim: { from: number; length: number } | undefined;
 		if (s.from === "file") file = s.file;
@@ -197,6 +202,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			file = asset.file;
 			trim = s.trim;
 		}
+		const hit = uploaded.current.get(cacheKey);
+		if (hit) return hit;
 		const sent = await pointUpload(file, type, trim);
 		uploaded.current.set(cacheKey, sent);
 		return sent;

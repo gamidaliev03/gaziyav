@@ -31,6 +31,8 @@ export type Source =
 export const sourceSig = (x: Source | null | undefined): string =>
 	!x ? "" : x.from === "media" ? `m:${x.id}:${x.trim?.from ?? ""}:${x.trim?.length ?? ""}` : x.from === "clip" ? `c:${x.elementId}:${x.trim?.from ?? ""}:${x.trim?.length ?? ""}` : `f:${x.file.name}:${x.file.size}:${x.file.lastModified}`;
 
+export const MISSING_REFERENCE = "Reference unavailable. Replace or remove it.";
+
 type TimelineClip = {
 	element: TimelineElement & { mediaId: string };
 	trackId: string;
@@ -262,14 +264,20 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 				<span className="text-foreground/85 min-w-0 truncate text-xs font-medium" title={placeholder}>{placeholder}</span>
 				{optional && <span className="text-muted-foreground text-[10px]">{t("Optional")}</span>}
 			</div>
-			{chosen && value && (
-				<div className="border-border/70 bg-accent/45 flex min-w-0 items-center gap-2 rounded-lg border p-1.5" data-reference-preview>
-					<SourceThumbnail type={type} asset={asset} file={value.from === "file" ? value.file : undefined} />
+			{value && (
+				<div className="border-border/70 bg-accent/45 flex min-w-0 items-center gap-2 rounded-lg border p-1.5" data-reference-preview={chosen ? "" : undefined} data-reference-missing={!chosen ? "" : undefined}>
+					<SourceThumbnail type={type} asset={chosen ? asset : undefined} file={value.from === "file" ? value.file : undefined} />
 					<div className="min-w-0 grow">
-						<div className="truncate text-xs font-medium" title={chosen.name}>{chosen.name}</div>
-						<div className="text-muted-foreground truncate text-[11px]">
-							{sourceLabel}{chosen.seconds != null ? ` · ${t("{s} s", { s: chosen.seconds.toFixed(1) })}` : ""}
-						</div>
+						{chosen ? (
+							<>
+								<div className="truncate text-xs font-medium" title={chosen.name}>{chosen.name}</div>
+								<div className="text-muted-foreground truncate text-[11px]">
+									{sourceLabel}{chosen.seconds != null ? ` · ${t("{s} s", { s: chosen.seconds.toFixed(1) })}` : ""}
+								</div>
+							</>
+						) : (
+							<p className="text-caution text-[11px]">{t(MISSING_REFERENCE)}</p>
+						)}
 					</div>
 					<Button variant="ghost" size="icon" className="size-6 shrink-0" aria-label={t("Remove reference")} onClick={() => selectSource(null)}>
 						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
@@ -344,4 +352,12 @@ export function Choice({ value, options, onChange, label, field, title }: { valu
 	);
 }
 
-export const sourceKey = (s: Source | null) => (!s ? "" : s.from === "media" ? `m:${s.id}` : s.from === "clip" ? `c:${s.mediaId}:${s.trim ? `${s.trim.from.toFixed(2)}+${s.trim.length.toFixed(2)}` : ""}` : `f:${s.file.name}:${s.file.size}:${s.file.lastModified}`);
+/** Upload identity: both Media handovers and picked clips can carry a range of the same file. */
+export function sourceKey(source: Source | null): string {
+	if (!source) return "";
+	if (source.from === "file") return `f:${source.file.name}:${source.file.size}:${source.file.lastModified}`;
+	const id = source.from === "media" ? source.id : source.mediaId;
+	const trim = source.trim;
+	// Match the millisecond precision used by pointUpload.
+	return JSON.stringify([id, trim?.from.toFixed(3), trim?.length.toFixed(3)]);
+}

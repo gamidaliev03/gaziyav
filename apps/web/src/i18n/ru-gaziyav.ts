@@ -96,6 +96,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"Optional": "Необязательно",
 	"Timeline frame": "Кадр с таймлайна",
 	"Remove reference": "Убрать референс",
+	"Reference unavailable. Replace or remove it.": "Референс недоступен. Замените или уберите его.",
 	"No compatible media": "В медиапуле нет подходящих файлов",
 	"Choose a file that matches this input.": "Выберите файл подходящего типа.",
 	"Reset form": "Очистить форму",
