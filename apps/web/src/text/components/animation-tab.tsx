@@ -216,7 +216,6 @@ function AnimationGrid({
 				<div className="flex items-center gap-3" data-anim-duration>
 					<span className="text-muted-foreground w-14 shrink-0 text-xs">Duration</span>
 					<Slider
-						aria-label="Duration"
 						resetValue={Math.min(maxDuration, defaultDuration)}
 						min={page === "combo" ? 0.2 : 0.1}
 						max={maxDuration}
