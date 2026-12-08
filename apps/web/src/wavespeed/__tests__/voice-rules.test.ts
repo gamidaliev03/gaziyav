@@ -24,7 +24,8 @@ describe("which voice Modal Qwen may speak with", () => {
 	});
 
 	test("retired service ids and unknown names are never mistaken for a Qwen speaker", () => {
-		for (const id of ["mm:Calm_Woman", "el:Roger", "ryan", "nonsense"]) expect(message(judgeVoice(id, QWEN))).toContain("Qwen3 TTS has no voice");
+		for (const id of ["mm:Calm_Woman", "el:Roger", "nonsense"]) expect(message(judgeVoice(id, QWEN))).toContain("Qwen3 TTS has no voice");
+		expect(judgeVoice("ryan", QWEN)).toMatchObject({ ok: true, id: "own:ryan", voice: "Ryan", migrated: true });
 		expect(message(judgeVoice("trend:not-a-look", QWEN))).toContain("has no voice");
 	});
 

@@ -108,6 +108,12 @@ export const readyVoicesOf = (modelId: string | undefined): PlatformVoice[] => p
 export const firstVoiceOf = (modelId: string | undefined): string => (platformOf(modelId) ?? VOICE_PLATFORMS[0]).voices[0].id;
 export const clonePriceOf = (modelId: string | undefined): number | null => platformOf(modelId)?.clone?.usd ?? null;
 
+/** Older projects saved the Qwen speaker tag or bare slug instead of its picker id. */
+export function readyVoiceOn(platform: VoicePlatform, id: string): PlatformVoice | undefined {
+	const legacyId = `${OWN_VOICE_PREFIX}${id.toLowerCase()}`;
+	return platform.voices.find((voice) => voice.id === id || voice.voice === id || voice.id === legacyId);
+}
+
 /** Estimate only. A completed Modal run's real `usd` replaces it in the ledger. */
 export function speechUsd(model: Pick<FalModel, "id" | "usd">, chars: number, unitUsd = model.usd): number {
 	if (model.id === MODAL_TTS || model.id === OWN_TTS) return modalSpeechEstimateUsd(chars);

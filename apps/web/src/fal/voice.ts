@@ -51,10 +51,6 @@ export interface PickedVoice {
 }
 
 export function pickVoice(voiceId: string | undefined, model: FalModel, o: { mine?: MineVoice | null; look?: { speaker: string; name: string } | null } = {}): PickedVoice {
-	const platform = platformOf(model.id);
-	// The retired hosted picker saved the same nine Qwen speakers without the established `own:` prefix.
-	const legacy = platform && voiceId && !voiceId.includes(":") ? platform.voices.find((v) => v.id === `own:${voiceId}`) : undefined;
-	if (legacy && platform) return { id: legacy.id, name: legacy.name, platform, voice: legacy.voice };
 	const verdict = judgeVoice(voiceId, model, { own: o.mine ? { name: o.mine.name, platform: o.mine.platform } : null, look: !!o.look });
 	if (!verdict.ok) throw new StudioError(verdict.message);
 	if (verdict.kind === "mine") {
@@ -188,11 +184,13 @@ export function voiceQuote(chars: number, model?: string): { usd: number; estima
 
 export async function quoteVoiceOver(o: { model?: string; text: string; voiceId?: string; cloned: boolean; language?: string; style?: string; sample?: string; newTake?: boolean; signal?: AbortSignal }): Promise<{ usd: number; estimated: boolean; account?: string; cached?: boolean; forecast?: number | null }> {
 	const model = speechModel(o.model);
-	const req = wsSpeechRequest(model, { text: o.text, voice: o.voiceId || "default", cloned: o.cloned, iso: o.language, style: o.style });
+	const account = model.api === "wavespeed" ? wavespeedAccountMark() : null;
+	if (model.api === "wavespeed" && !account) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+	let voice = o.voiceId || "default";
+	if (account) voice = o.cloned ? "" : o.voiceId || pickVoice(undefined, model).voice || "";
+	const req = wsSpeechRequest(model, { text: o.text, voice, cloned: o.cloned, iso: o.language, style: o.style });
 	const resumeKey = speechKey(model, o.text, o.sample);
-	if (model.api === "wavespeed") {
-		const account = wavespeedAccountMark();
-		if (!account) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
+	if (account) {
 		if (!o.newTake && (resumeKey ? wavespeedHasAttempt(req.endpoint, resumeKey) : wavespeedHasInputAttempt(req.endpoint, req.input))) {
 			return { usd: 0, estimated: false, account, cached: true };
 		}

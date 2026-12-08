@@ -54,7 +54,7 @@ export async function quoteVoiceoverJob(o: { voiceId?: string; text: string; lan
 	const trend = o.voiceId?.startsWith("trend:") ? trendVoice(o.voiceId.slice(6)) : null;
 	const voice = pickVoice(o.voiceId, model, { mine, look: trend ? { speaker: trend.speaker, name: trend.name } : null });
 	const style = voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang });
-	return quoteVoiceOver({ model: model.id, text, voiceId: voice.voice, cloned: !!mine, language: lang, style, signal: o.signal });
+	return quoteVoiceOver({ model: model.id, text, voiceId: voice.voice, cloned: !!mine, sample: mine?.path, language: lang, style, signal: o.signal });
 }
 
 export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd, expectedAccount }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number; expectedAccount?: string }) {

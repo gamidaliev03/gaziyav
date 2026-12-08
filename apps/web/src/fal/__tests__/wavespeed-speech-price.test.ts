@@ -15,8 +15,22 @@ const modelEndpoint = (id: string) => `/api.wavespeed.ai/api/v3/${id}`;
 const uploadEndpoint = modelEndpoint("media/uploads");
 const firstKey = "local-test-wave-key";
 const output = "https://assets.test/speech-output.mp4";
+const voiceOutput = "https://assets.test/speech-output.wav";
 const voiceModel = falModel(PAID_QWEN_TTS)!;
 const reply = (data: unknown) => Response.json({ code: 200, data });
+const voiceBytes = Buffer.alloc(44 + 1600);
+voiceBytes.write("RIFF", 0);
+voiceBytes.writeUInt32LE(voiceBytes.length - 8, 4);
+voiceBytes.write("WAVEfmt ", 8);
+voiceBytes.writeUInt32LE(16, 16);
+voiceBytes.writeUInt16LE(1, 20);
+voiceBytes.writeUInt16LE(1, 22);
+voiceBytes.writeUInt32LE(8000, 24);
+voiceBytes.writeUInt32LE(16000, 28);
+voiceBytes.writeUInt16LE(2, 32);
+voiceBytes.writeUInt16LE(16, 34);
+voiceBytes.write("data", 36);
+voiceBytes.writeUInt32LE(1600, 40);
 
 let fixture: ReturnType<typeof Bun.serve>;
 let home: string;
@@ -50,7 +64,8 @@ beforeEach(() => {
 	fixture = Bun.serve({ port: 0, async fetch(request) {
 		const pathname = new URL(request.url).pathname;
 		calls.push(`${request.method} ${pathname}`);
-		if (pathname === quoteEndpoint || pathname === uploadEndpoint || pathname === modelEndpoint(PAID_SYNC_2)) {
+		const voiceRequest = [modelEndpoint(PAID_QWEN_TTS), modelEndpoint(PAID_QWEN_CLONE)].includes(pathname);
+		if (pathname === quoteEndpoint || pathname === uploadEndpoint || pathname === modelEndpoint(PAID_SYNC_2) || voiceRequest) {
 			expect(request.headers.get("authorization")).toBe(`Bearer ${firstKey}`);
 			const body = await request.json() as Record<string, unknown>;
 			if (pathname === quoteEndpoint) {
@@ -62,11 +77,13 @@ beforeEach(() => {
 				return reply({ download_url: `https://assets.test/${body.filename}`, upload: { url: `https://assets.test/put-${body.filename}`, method: "PUT" } });
 			}
 			bodies.push(body);
-			return reply({ id: "job-1", status: "queued" });
+			return reply({ id: voiceRequest ? "voice-job-1" : "job-1", status: "queued" });
 		}
 		if (pathname === modelEndpoint("predictions/job-1/result")) return reply({ id: "job-1", status: "completed", outputs: [output] });
+		if (pathname === modelEndpoint("predictions/voice-job-1/result")) return reply({ id: "voice-job-1", status: "completed", outputs: [voiceOutput] });
 		if (pathname.startsWith("/assets.test/put-")) return new Response(null, { status: 200 });
 		if (pathname === "/assets.test/speech-output.mp4") return new Response("first result");
+		if (pathname === "/assets.test/speech-output.wav") return new Response(new Uint8Array(voiceBytes), { headers: { "Content-Type": "audio/wav" } });
 		return new Response(null, { status: 500 });
 	} });
 	process.env.STUDIO_FAKE_NET = fixture.url.href;
@@ -95,6 +112,28 @@ test("WaveSpeed voice preview uses the pricing API result and fresh execution ch
 	expect(calls).toEqual([`POST ${quoteEndpoint}`, `POST ${quoteEndpoint}`]);
 });
 
+test("WaveSpeed speech asks for its key before quoting, uploading, or submitting", async () => {
+	setServiceKeysForTests({});
+	const request = { text: "Only on this provider", voiceId: "Eric", cloned: false };
+	await expect(quoteVoiceOver({ ...request, model: PAID_QWEN_TTS })).rejects.toThrow("Connect WaveSpeed first");
+	await expect(speak({ ...request, model: voiceModel, out: path.join(home, "missing-key.wav") }, { approvedMaxUsd: 0.02 })).rejects.toThrow("Connect WaveSpeed first");
+	expect(calls).toEqual([]);
+});
+
+test("the selected Qwen speaker is quoted, submitted once, and saved using the owning key", async () => {
+	price = 0.006;
+	const out = path.join(home, "eric.wav");
+	const text = "The camera follows the light.";
+	const request = { text, voiceId: "own:eric", language: "en", style: "Calm", cloned: false };
+	const quoted = await quoteVoiceOver({ ...request, model: PAID_QWEN_TTS });
+	expect(quoted.usd).toBe(0.006);
+	await expect(speak({ ...request, out, model: voiceModel }, { approvedMaxUsd: quoted.usd, expectedAccount: quoted.account })).resolves.toMatchObject({ cost: 0.006 });
+	const input = { text, voice: "Eric", language: "English", style_instruction: "Calm" };
+	expect(bodies).toEqual([{ model_id: PAID_QWEN_TTS, input }, { model_id: PAID_QWEN_TTS, input }, input]);
+	expect(calls.filter((call) => call === `POST ${modelEndpoint(PAID_QWEN_TTS)}`)).toHaveLength(1);
+	expect(fs.readFileSync(out).toString("ascii", 0, 4)).toBe("RIFF");
+});
+
 test("WaveSpeed clone preview keeps the donor local, then quotes the actual uploaded donor before purchase", async () => {
 	price = 0.012;
 	const text = "The camera follows the light.";
@@ -108,6 +147,23 @@ test("WaveSpeed clone preview keeps the donor local, then quotes the actual uplo
 		{ model_id: PAID_QWEN_CLONE, input: { text, language: "English", audio: "https://assets.test/gaziyav.wav" } },
 	]);
 	expect(calls).toEqual([`POST ${quoteEndpoint}`, `POST ${uploadEndpoint}`, "PUT /assets.test/put-gaziyav.wav", `POST ${quoteEndpoint}`]);
+});
+
+test("a WaveSpeed Qwen sample is sent to the clone endpoint with its uploaded audio and reference text", async () => {
+	price = 0.012;
+	const out = path.join(home, "clone.wav");
+	const text = "Говорит выбранный голос.";
+	const referenceText = "Слова из сохранённого образца.";
+	const quoted = await quoteVoiceOver({ model: PAID_QWEN_TTS, text, cloned: true, sample: audio, language: "ru" });
+	expect(calls).toEqual([`POST ${quoteEndpoint}`]);
+	await expect(speak({ text, referenceText, voiceId: "", cloned: true, language: "ru", sample: { path: audio, text: referenceText }, out, model: voiceModel }, {
+		approvedMaxUsd: quoted.usd, expectedAccount: quoted.account,
+	})).resolves.toMatchObject({ cost: 0.012 });
+	const input = { text, language: "Russian", audio: "https://assets.test/gaziyav.wav", reference_text: referenceText };
+	expect(bodies).toEqual([{ model_id: PAID_QWEN_CLONE, input: { text, language: "Russian" } }, { model_id: PAID_QWEN_CLONE, input }, input]);
+	expect(calls.filter((call) => call === `POST ${modelEndpoint(PAID_QWEN_CLONE)}`)).toHaveLength(1);
+	expect(calls).not.toContain(`POST ${modelEndpoint(PAID_QWEN_TTS)}`);
+	expect(fs.readFileSync(out).toString("ascii", 0, 4)).toBe("RIFF");
 });
 
 test("WaveSpeed lip sync refuses when its final input costs more than the locally approved duration", async () => {

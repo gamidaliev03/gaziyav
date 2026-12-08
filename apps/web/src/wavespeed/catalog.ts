@@ -2,8 +2,9 @@
 // only the separate OpenAI-compatible text models remain WaveSpeed API entries. Shared by page and server: no Node imports.
 import type { FalModel } from "../fal/models";
 import { modalTableModels } from "../modal/models";
-import { platformOf, WS_QWEN_CLONE, WS_SPEECH_MODELS } from "./voice-platforms";
+import { platformOf, readyVoiceOn, WS_QWEN_CLONE, WS_SPEECH_MODELS } from "./voice-platforms";
 import { voiceDesignInfo } from "./voice-design";
+import { VOICE_REFUSALS } from "./voice-rules";
 import { PAID_QWEN_DESIGN, PAID_SYNC_2, PAID_SYNC_3 } from "./paid-speech";
 
 export { WS_QWEN_CLONE, WS_QWEN_TTS } from "./voice-platforms";
@@ -56,6 +57,7 @@ export function wsSpeechRequest(model: Pick<FalModel, "id">, s: WsSpeech): { end
 		const style = s.style?.trim();
 		const expectSeconds = 8 + text.length / 25;
 		if (s.cloned) {
+			if (s.voice && !/^https:\/\//i.test(s.voice)) throw new Error("Use a WaveSpeed audio upload for this saved voice.");
 			return {
 				endpoint: platform.clone!.endpoint,
 				input: { audio: s.voice, text, language, ...(s.referenceText?.trim() ? { reference_text: s.referenceText.trim() } : {}) },
@@ -70,7 +72,9 @@ export function wsSpeechRequest(model: Pick<FalModel, "id">, s: WsSpeech): { end
 				expectSeconds,
 			};
 		}
-		return { endpoint: model.id, input: { text, language, voice: s.voice, ...(style && style !== "neutral" ? { style_instruction: style } : {}) }, expectSeconds };
+		const speaker = readyVoiceOn(platform, s.voice);
+		if (!speaker) throw new Error(VOICE_REFUSALS.unknown(s.voice, platform.title));
+		return { endpoint: model.id, input: { text, language, voice: speaker.voice, ...(style && style !== "neutral" ? { style_instruction: style } : {}) }, expectSeconds };
 	}
 	if ((platform.id === "qwen" || platform.id === "own") && platform.clone?.kind === "sample") {
 		const language = word ?? platform.language?.auto ?? "auto";

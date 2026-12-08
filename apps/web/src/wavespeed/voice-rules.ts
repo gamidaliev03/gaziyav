@@ -6,7 +6,7 @@
 //     is the model's first ready voice.
 // Pure: no Node imports, no stores.
 import type { FalModel } from "../fal/models";
-import { firstVoiceOf, platformById, platformOf, platformOfVoice, sharesVoices, type VoicePlatform, type VoicePlatformId, VOICE_PLATFORMS } from "./voice-platforms";
+import { firstVoiceOf, platformById, platformOf, platformOfVoice, readyVoiceOn, sharesVoices, type VoicePlatform, type VoicePlatformId, VOICE_PLATFORMS } from "./voice-platforms";
 import { voiceDesignInfo } from "./voice-design";
 
 /** One of «My voices» as the rule needs it: whose platform it was made for. */
@@ -56,9 +56,12 @@ export function judgeVoice(voiceId: string | undefined | null, model: Pick<FalMo
 	const platform = platformOf(model.id);
 	if (!platform) return { ok: false, why: "no-platform", message: VOICE_REFUSALS.noPlatform(model.title) };
 	const first = platform.voices[0];
-	if (isLegacyVoice(voiceId)) return { ok: true, kind: "ready", id: first.id, voice: first.voice, name: first.name, platform, migrated: true };
+	const migrateRetired = platform.id !== "wavespeed-qwen";
+	if (!voiceId || (migrateRetired && isLegacyVoice(voiceId))) return { ok: true, kind: "ready", id: first.id, voice: first.voice, name: first.name, platform, migrated: true };
 	const id = String(voiceId);
-	if (RETIRED_PRESET_NAMES.has(id)) return { ok: true, kind: "ready", id: first.id, voice: first.voice, name: first.name, platform, migrated: true };
+	const ready = readyVoiceOn(platform, id);
+	if (ready) return { ok: true, kind: "ready", id: ready.id, voice: ready.voice, name: ready.name, platform, migrated: ready.id !== id };
+	if (migrateRetired && RETIRED_PRESET_NAMES.has(id)) return { ok: true, kind: "ready", id: first.id, voice: first.voice, name: first.name, platform, migrated: true };
 	if (id.startsWith("local:")) {
 		if (!o.own) return { ok: false, why: "gone", message: VOICE_REFUSALS.gone() };
 		if (!sharesVoices(o.own.platform, platform.id)) {
@@ -75,8 +78,6 @@ export function judgeVoice(voiceId: string | undefined | null, model: Pick<FalMo
 		}
 		return { ok: true, kind: "look", id, platform, migrated: false };
 	}
-	const ready = platform.voices.find((v) => v.id === id);
-	if (ready) return { ok: true, kind: "ready", id: ready.id, voice: ready.voice, name: ready.name, platform, migrated: false };
 	const designed = voiceDesignInfo(id);
 	if (designed) return { ok: true, kind: "ready", id, voice: id, name: designed.name, platform, migrated: false };
 	const theirs = platformOfVoice(id);
@@ -102,5 +103,5 @@ export function voiceForModel(voiceId: string | undefined | null, modelId: strin
 	}
 	if (id.startsWith("trend:")) return platform.looks ? id : first;
 	if (voiceDesignInfo(id)) return id;
-	return platform.voices.some((v) => v.id === id) ? id : first;
+	return readyVoiceOn(platform, id)?.id ?? first;
 }
