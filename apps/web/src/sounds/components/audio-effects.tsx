@@ -10,12 +10,16 @@ import { DEMO } from "@/demo/flag";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useRef, useState } from "react";
 import { InspectorGroup, InspectorRow, InspectorSlider, Split } from "@/components/editor/panels/properties/components/inspector-ui";
+import { revealInspectorSection } from "@/components/editor/panels/properties/reveal";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { useAudioFxStatus } from "@/media/audio";
+import { aiStepsOf, removeAiStep, toggleAiResult } from "@/neural/apply";
+import { familyOf } from "@/neural/catalog";
+import { soundStepHome, soundStepPreset } from "@/neural/sound-steps";
 import {
 	AUDIO_FX,
 	type AudioFxDef,
@@ -44,6 +48,17 @@ type Params = Record<string, unknown>;
 /** The clean-up of a sound: the voice isolated, the noise reduced, the gaps gated. */
 const CLEANUP: readonly AudioFxId[] = ["isolate", "denoise", "gate"];
 const isCleanup = (def: AudioFxDef) => CLEANUP.includes(def.id);
+
+function resetFxSettings(def: AudioFxDef, params: Params): Params {
+	return Object.fromEntries(Object.keys(params)
+		.filter((key) => key.startsWith(`fx.${def.id}.`) && params[key] !== null)
+		.map((key) => [key, null]));
+}
+
+function removeFxPatch(def: AudioFxDef, params: Params): Params {
+	return { [def.param]: false, [fxAppliedKey(def.id)]: null, ...resetFxSettings(def, params) };
+}
+
 function useFxWriter(element: TimelineElement, trackId: string) {
 	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({ trackId, elementId: element.id, fallback: element });
@@ -63,13 +78,17 @@ export function AudioEffectsSection({ element, trackId, part = "cleanup" }: { el
 	const error = useAudioFxStatus((s) => s.error[element.id] ?? "");
 	if (part === "effects") {
 		const applied = AUDIO_FX.filter((def) => !isCleanup(def) && isAudioFxApplied(params, def));
-		if (applied.length === 0) return null;
 		return (
-			<div data-audio-effects="effects">
-				{applied.map((def) => (
-					<FxSection key={def.id} def={def} params={params} write={write} preview={preview} commit={commit} />
-				))}
-			</div>
+			<>
+				<AppliedSoundRows element={element} trackId={trackId} params={params} write={write} />
+				{applied.length > 0 && (
+					<div data-audio-effects="effects">
+						{applied.map((def) => (
+							<FxSection key={def.id} def={def} params={params} write={write} preview={preview} commit={commit} />
+						))}
+					</div>
+				)}
+			</>
 		);
 	}
 	return (
@@ -89,6 +108,82 @@ export function AudioEffectsSection({ element, trackId, part = "cleanup" }: { el
 				))}
 			</div>
 		</InspectorGroup>
+	);
+}
+
+/** Rendered steps precede the live inserts in the clip's playback signal. */
+function AppliedSoundRows({ element, trackId, params, write }: {
+	element: TimelineElement;
+	trackId: string;
+	params: Params;
+	write: (patch: Params) => void;
+}) {
+	const t = useT();
+	const assets = useEditor((editor) => editor.media.getAssets(), ["media"]);
+	const [updating, setUpdating] = useState(false);
+	const audioKey = element.type === "video" ? "audio" : "basic";
+	const steps = element.type === "video" || (element.type === "audio" && element.sourceType === "upload") ? aiStepsOf(assets, element) : [];
+	const open = (id: string) => revealInspectorSection(id, { trackId, elementId: element.id });
+	const remove = async (id: string) => {
+		setUpdating(true);
+		try { await removeAiStep(trackId, element.id, id); }
+		finally { setUpdating(false); }
+	};
+	const cleanup = AUDIO_FX.filter((def) => isCleanup(def) && isAudioFxApplied(params, def));
+	const baked = steps.flatMap((step) => {
+		const home = soundStepHome(step.neural?.effect, element.type);
+		if (!home) return [];
+		const family = step.neural && familyOf(step.neural.effect);
+		const preset = soundStepPreset(step.neural?.effect, step.neural?.params);
+		const title = [t(family?.name ?? step.name), preset ? t(preset) : ""].filter(Boolean).join(" · ");
+		const off = "aiOff" in element && element.aiOff === step.id;
+		const last = steps.at(-1)?.id === step.id;
+		return (
+			<InspectorGroup
+				key={step.id}
+				id={`audio.baked.${step.id}`}
+				title={title}
+				muted={off}
+				sectionProps={{ "data-audio-baked-effect": step.neural?.effect, "data-audio-baked-on": off ? "off" : "on" }}
+				leading={last ? <Switch aria-label={t("{name} on", { name: title })} checked={!off} disabled={updating} onCheckedChange={() => toggleAiResult(trackId, element.id)} /> : undefined}
+				trailing={
+					<span className="flex items-center gap-1">
+						<button type="button" className="text-primary px-1 text-[11px] hover:underline" data-audio-baked-open={home} onClick={() => open(home)}>{t("Open")}</button>
+						<button type="button" aria-label={t("Remove {name}", { name: title })} disabled={updating} onClick={() => void remove(step.id)} className="text-muted-foreground hover:text-foreground flex size-6 items-center justify-center disabled:opacity-40">
+							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+						</button>
+					</span>
+				}
+			/>
+		);
+	});
+	if (baked.length === 0 && cleanup.length === 0) return null;
+	return (
+		<div data-audio-effects="applied">
+			{baked}
+			{cleanup.map((def) => {
+				const name = t(def.label);
+				const enabled = params[def.param] === true;
+				return (
+					<InspectorGroup
+						key={def.id}
+						id={`audio.applied.${def.id}`}
+						title={name}
+						muted={!enabled}
+						sectionProps={{ "data-audio-cleanup-effect": def.id, "data-audio-cleanup-on": enabled ? "on" : "off" }}
+						leading={<Switch aria-label={t("{name} on", { name })} checked={enabled} onCheckedChange={(value) => write({ [def.param]: value, [fxAppliedKey(def.id)]: true })} />}
+						trailing={
+							<span className="flex items-center gap-1">
+								<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => open(`audio.cleanup@${audioKey}`)}>{t("Open")}</button>
+								<button type="button" aria-label={t("Remove {name}", { name })} onClick={() => write(removeFxPatch(def, params))} className="text-muted-foreground hover:text-foreground flex size-6 items-center justify-center">
+									<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+								</button>
+							</span>
+						}
+					/>
+				);
+			})}
+		</div>
 	);
 }
 
@@ -141,9 +236,8 @@ function FxSection({
 	const t = useT();
 	const enabled = params[def.param] === true;
 	const own = hasOwnSettings(params, def.id);
-	const ownKeys = Object.keys(params).filter((k) => k.startsWith(`fx.${def.id}.`) && params[k] !== null);
-	const reset = () => write(Object.fromEntries(ownKeys.map((k) => [k, null])));
-	const remove = () => write({ [def.param]: false, [fxAppliedKey(def.id)]: null, ...Object.fromEntries(ownKeys.map((k) => [k, null])) });
+	const reset = () => write(resetFxSettings(def, params));
+	const remove = () => write(removeFxPatch(def, params));
 	const hasBody = fxHasBody(def);
 	return (
 		<InspectorGroup
@@ -273,8 +367,7 @@ export function FxCard({
 	const own = hasOwnSettings(params, def.id);
 	const [open, setOpen] = useState(enabled);
 	const values = readFxSettings(params, def.id);
-	const ownKeys = Object.keys(params).filter((k) => k.startsWith(`fx.${def.id}.`) && params[k] !== null);
-	const reset = () => write(Object.fromEntries(ownKeys.map((k) => [k, null])));
+	const reset = () => write(resetFxSettings(def, params));
 	const presets = def.id === "voice" ? EQ_PRESETS.map((p) => ({ id: p.id, label: p.label })) : (def.presets ?? []);
 	const applyPreset = (id: string) => {
 		if (def.id === "voice") {
@@ -293,7 +386,7 @@ export function FxCard({
 					aria-label={t("{name} on", { name: t(def.label) })}
 					checked={enabled}
 					onCheckedChange={(value) => {
-						write({ [def.param]: value });
+						write({ [def.param]: value, [fxAppliedKey(def.id)]: true });
 						if (value) setOpen(true);
 					}}
 					data-audio-fx-switch=""

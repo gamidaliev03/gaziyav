@@ -201,12 +201,12 @@ export function placeOf(sectionId: string, kind: ElementKind): Place {
 			return { block: sound, rank: 200 };
 		case "audio.pan":
 			return { block: sound, rank: 210, folded: true };
+		case "audio.effects":
+			return { block: sound, rank: 215, group: "audiofx" };
 		case "audio.cleanup":
 			return { block: sound, rank: 220, folded: true, group: "audiofx" };
 		case "audio.enhanceVoice":
 			return { block: sound, rank: 225, folded: true, group: "audiofx" };
-		case "audio.effects":
-			return { block: sound, rank: 230, group: "audiofx" };
 		case "audio.voiceChanger":
 			return { block: sound, rank: 300, folded: true, group: "voice" };
 		case "audio.separate":

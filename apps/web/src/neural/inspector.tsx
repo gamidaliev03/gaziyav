@@ -5,8 +5,10 @@ import { registerInspectorSection } from "@/components/editor/panels/properties/
 import { EditorCore } from "@/core";
 import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
 import type { TimelineElement } from "@/timeline";
+import { aiStepsOf } from "./apply";
 import { AutoColor, ColorMatch, EnhanceVoice, RemoveFlickers, RetouchFace, SeparateVoice, VoiceChanger } from "./components/ai-tools";
 import { PictureQuality } from "./components/quality";
+import { soundStepHome } from "./sound-steps";
 
 // Each tool in its one home (docs/EDITOR-MAP.md; the tab and the group are layout-places.ts placeOf(id)): Effects →
 // Quality (Picture quality — one tool for noise, detail and size since WISHES 98 — then Remove flickers), Effects → Face (Retouch), Color (AI color
@@ -56,5 +58,7 @@ const SOUND_TOOLS = [
 for (const tool of SOUND_TOOLS) {
 	// An audio clip's own tab is "basic" (shown as Audio); a video's sound has the Audio tab.
 	registerInspectorSection({ id: `${tool.id}@basic`, tab: "basic", title: tool.title, order: tool.order, defaultOpen: tool.defaultOpen, appliesTo: isUploadAudio, render: (props) => <tool.render {...props} /> });
-	registerInspectorSection({ id: `${tool.id}@audio`, tab: "audio", title: tool.title, order: tool.order, defaultOpen: tool.defaultOpen, appliesTo: videoWithSound, render: (props) => <tool.render {...props} /> });
+	registerInspectorSection({ id: `${tool.id}@audio`, tab: "audio", title: tool.title, order: tool.order, defaultOpen: tool.defaultOpen, appliesTo: (element) =>
+		videoWithSound(element) || (element.type === "video" && aiStepsOf(EditorCore.getInstance().media.getAssets(), element)
+			.some((step) => soundStepHome(step.neural?.effect, "video") === `${tool.id}@audio`)), render: (props) => <tool.render {...props} /> });
 }
