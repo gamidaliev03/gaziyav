@@ -86,6 +86,7 @@ export function DemoBar() {
 	const code = useLang((s) => s.code);
 	const ru = code !== "en";
 	const mediaInput = useRef<HTMLInputElement>(null);
+	const switchingProject = useRef(false);
 	const [projects, setProjects] = useState<TProjectMetadata[]>([]);
 	const activeId = editor.project.getActiveOrNull()?.metadata.id;
 	// In the desktop app the YouTube dialog (absent here) re-attaches to paid jobs after a reload; here the bar does it,
@@ -94,6 +95,21 @@ export function DemoBar() {
 		if (activeId && browserAi()) resumePendingJobs(editor);
 	}, [activeId, editor]);
 
+	const openSavedProject = async (id: string) => {
+		if (id === activeId || switchingProject.current) return;
+		switchingProject.current = true;
+		try {
+			do {
+				if (!(await editor.save.flush())) {
+					toast.error(tr("Couldn't save the project"));
+					return;
+				}
+			} while (editor.save.getIsDirty());
+			openProject(id);
+		} finally {
+			switchingProject.current = false;
+		}
+	};
 	const newProject = async () => {
 		await editor.project.saveCurrentProject().catch(() => {});
 		const id = await editor.project.createNewProject({ name: tr("Untitled Project") });
@@ -156,7 +172,7 @@ export function DemoBar() {
 								.filter((p) => !p.trashedAt)
 								.slice(0, 12)
 								.map((p) => (
-									<DropdownMenuItem key={p.id} onClick={() => p.id !== activeId && openProject(p.id)} data-demo-project={p.id}>
+									<DropdownMenuItem key={p.id} onSelect={() => void openSavedProject(p.id)} data-demo-project={p.id}>
 										<span className="truncate" data-no-translate>
 											{p.name}
 										</span>
