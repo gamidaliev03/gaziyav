@@ -183,7 +183,7 @@ export function ModalConnection() {
 		const secret = serviceCredential(tokenSecret);
 		if (!id || !secret) return setError(t("That doesn't look like a whole key. Copy it again."));
 		if (dailyLimit === null)
-			return setError(t("Enter a daily limit of 0 or more."));
+			return setError(t("Enter 0 or a daily limit of at least $0.01."));
 		const bridge = gz();
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
@@ -205,7 +205,7 @@ export function ModalConnection() {
 	};
 
 	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit)) => {
-		if (dailyLimit === null) return setError(t("Enter a daily limit of 0 or more."));
+		if (dailyLimit === null) return setError(t("Enter 0 or a daily limit of at least $0.01."));
 		setPhase("deploying");
 		setSetupStage("runtime");
 		setError("");
@@ -258,7 +258,7 @@ export function ModalConnection() {
 		if (!view?.deployed || busy || savingLimit.current || tokenId.trim() || tokenSecret.trim() || view.pendingPairing) return;
 		const dailyLimit = parseModalDailyLimit(limit);
 		if (dailyLimit === null)
-			return setError(t("Enter a daily limit of 0 or more."));
+			return setError(t("Enter 0 or a daily limit of at least $0.01."));
 		if (dailyLimit === view.limit) {
 			setError("");
 			return setLimit(String(view.limit));
@@ -293,6 +293,7 @@ export function ModalConnection() {
 					: phase === "error"
 						? view?.configured ? "Connection check failed · keys saved" : "Connection error"
 						: view?.credentials ? "Setup pending · keys saved" : "Not connected";
+	const dailyLimit = view?.limit ?? DEFAULT_MODAL_DAILY_LIMIT;
 	const tone =
 		phase === "ready"
 			? "bg-emerald-500"
@@ -324,7 +325,7 @@ export function ModalConnection() {
 					>
 						{t("Spent today: {spent} / {limit}", {
 							spent: money(view?.spent ?? null),
-							limit: money(view?.limit ?? DEFAULT_MODAL_DAILY_LIMIT),
+						limit: dailyLimit === 0 ? t("No daily limit") : money(dailyLimit),
 						})}
 					</span>
 				</div>
@@ -422,7 +423,7 @@ export function ModalConnection() {
 								id="modal-daily-limit"
 								type="number"
 								min={0}
-								step={0.1}
+								step={0.01}
 								value={limit}
 								onChange={(event) => setLimit(event.target.value)}
 								onBlur={() => void saveLimit()}
@@ -436,9 +437,11 @@ export function ModalConnection() {
 								className="h-8 w-24 text-right tabular-nums"
 								data-modal-limit
 								data-keep-enter=""
+								aria-describedby="modal-daily-limit-help"
 							/>
 							<span className="text-muted-foreground">$</span>
 						</span>
+						<span id="modal-daily-limit-help" className="text-muted-foreground">{t("0 means no daily limit.")}</span>
 					</label>
 					<div className="flex items-center gap-1">
 						<Button

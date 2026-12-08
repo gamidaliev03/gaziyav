@@ -53,7 +53,7 @@ describe("Modal connection", () => {
 		}
 	});
 
-	test("staged pairing preserves the active account across failed deploy, probe and disk commit", async () => {
+	test("staged pairing preserves the active account until the reused deployment enforces the selected cap", async () => {
 		delete process.env.MODAL_TEST_URL;
 		const pending = "e14be614-cf14-4ef1-98ce-febad23916ae";
 		const old = { id: "old-id", secret: "old-secret" };
@@ -71,29 +71,48 @@ describe("Modal connection", () => {
 		mock.module("@/modal/manager", () => ({ deployModalStudio: deploy }));
 		let healthy = false;
 		let catalogReady = false;
+		const chosenCap = 0.25;
+		let cap = 5;
+		let capError: "offline" | "wrong-cap" | undefined;
+		let capWrites = 0;
 		const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
 			const target = new URL(String(url));
 			expect(target.origin).toBe("https://candidate.modal.run");
-			expect(init?.method ?? "GET").toBe("GET");
 			expect(connection.modalSetupStage()).toBe("verify");
+			if (target.pathname === "/api/daily-cap") {
+				expect(init?.method).toBe("POST");
+				expect(JSON.parse(String(init?.body))).toEqual({ daily_cap_usd: chosenCap });
+				capWrites++;
+				if (capError === "offline") return Response.json({ detail: "Offline" }, { status: 503 });
+				if (!capError) cap = chosenCap;
+				return Response.json({ daily_cap_usd: cap });
+			}
+			expect(init?.method ?? "GET").toBe("GET");
 			if (target.pathname === "/api/health") return Response.json({ ok: healthy });
+			if (target.pathname === "/api/spend-summary") return Response.json({ daily_cap_usd: cap });
 			expect(target.pathname).toBe("/api/catalog");
 			return Response.json({ models: catalogReady ? [{ id: "qwen", weight_cache: "first-run" }] : [] });
 		}) as typeof fetch);
 		try {
-			for (const failure of ["deploy", "health", "catalog", "disk"]) {
+			for (const failure of ["deploy", "health", "catalog", "offline", "wrong-cap", "disk"] as const) {
 				deployFails = failure === "deploy";
 				healthy = failure !== "health";
 				catalogReady = failure !== "catalog";
+				capError = failure === "offline" || failure === "wrong-cap" ? failure : undefined;
 				const rename = failure === "disk" ? spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("disk full"); }) : null;
-				try { await expect(connection.promoteModalPairing(pending, 0.8)).rejects.toThrow(); }
+				try { await expect(connection.promoteModalPairing(pending, chosenCap)).rejects.toThrow(); }
 				finally { rename?.mockRestore(); }
 				expect(fs.readFileSync(file, "utf8")).toBe(original);
 				expect(connection.modalTokenPair()).toEqual(old);
 				expect(connection.pendingModalPairing()).toBe(pending);
 				expect(connection.modalSetupStage()).toBeUndefined();
 			}
-			const ready = await connection.promoteModalPairing(pending, 0.8);
+			expect(capWrites).toBe(3);
+			expect(cap).toBe(chosenCap);
+			const ready = await connection.promoteModalPairing(pending, chosenCap);
+			expect(capWrites).toBe(3);
+			expect(ready.stats.daily_cap_usd).toBe(chosenCap);
+			expect(connection.managedModalDailyLimit()).toBe(chosenCap);
 			expect(ready.modelReadiness).toMatchObject([{ id: "qwen", weights: "first-run" }]);
 			expect(connection.modalTokenPair()).toEqual(next);
 			expect(connection.modalConnection()?.baseUrl).toBe("https://candidate.modal.run");

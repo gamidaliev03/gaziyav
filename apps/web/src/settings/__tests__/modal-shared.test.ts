@@ -12,7 +12,7 @@ test("the daily cap is finite, non-negative and rounded to cents", () => {
 	expect(parseModalDailyLimit(0)).toBe(0);
 	expect(parseModalDailyLimit("0.805")).toBe(0.81);
 	expect(parseModalDailyLimit("1.239")).toBe(1.24);
-	for (const value of ["", "abc", "-1", -0.01, Number.POSITIVE_INFINITY, Number.NaN, null, undefined]) {
+	for (const value of ["", "abc", "-1", -0.01, "0.004", Number.POSITIVE_INFINITY, Number.NaN, null, undefined]) {
 		expect(parseModalDailyLimit(value)).toBeNull();
 	}
 });

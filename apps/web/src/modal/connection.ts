@@ -4,7 +4,7 @@ import path from "node:path";
 import { serviceKey } from "@/studio/server/providers/services";
 import { studioHome } from "@/studio/server/settings";
 import { StudioError } from "@/studio/server/errors";
-import type { ModalSetupStage } from "@/settings/modal-shared";
+import { parseModalDailyLimit, type ModalSetupStage } from "@/settings/modal-shared";
 
 export interface ModalConnection {
 	baseUrl: string;
@@ -65,15 +65,25 @@ export async function promoteModalPairing(pending: string, dayCapUsd: number) {
 		const made = await deployModalStudio(pair, { dayCapUsd, onStatus });
 		onStatus("verify");
 		if (!/^https:\/\/[\w.-]+\.modal\.run$/.test(made.baseUrl) || !made.studioKey) throw new StudioError("Modal connected, but its health check failed.");
-		const { verifyModalConnection } = await import("./provider");
-		const checked = await verifyModalConnection({ ...made, source: "managed" });
-		if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
-		saveModalConnection(made, pending);
+		const candidate: ModalConnection = { ...made, source: "managed" };
+		const { modalStats, setModalDailyLimit, verifyModalConnection } = await import("./provider");
+		const assertCurrentPairing = () => {
+			if (generation !== connectionGeneration || pairingStore().pending !== pending) throw new StudioError("Modal credentials changed. Retry.");
+		};
+		const checked = await verifyModalConnection(candidate);
+		let stats = await modalStats(candidate);
+		assertCurrentPairing();
+		// Reusing an existing deployment leaves its previous configuration intact.
+		if (stats.daily_cap_usd !== dayCapUsd) {
+			stats = await setModalDailyLimit(dayCapUsd, candidate);
+			assertCurrentPairing();
+		}
+		saveModalConnection(made, pending, dayCapUsd);
 		connectionGeneration++;
 		// A crash before cleanup leaves the selected pair readable on the next launch.
 		const port = (process as unknown as { parentPort?: { postMessage: (message: unknown) => void } }).parentPort;
 		try { port?.postMessage({ type: "modal-pair-promoted", pending }); } catch {}
-		return checked;
+		return { ...checked, stats };
 	});
 }
 
@@ -102,17 +112,25 @@ export function modalTokenPair(value?: string): ModalTokenPair | null {
 	return null;
 }
 
-function readManaged(): (ModalConnection & { pairingId?: string }) | null {
+function readManaged(): (ModalConnection & { pairingId?: string; dailyLimit?: number }) | null {
 	try {
-		const data = JSON.parse(fs.readFileSync(file(), "utf8")) as { baseUrl?: unknown; studioKey?: unknown; pairingId?: unknown };
+		const data = JSON.parse(fs.readFileSync(file(), "utf8")) as { baseUrl?: unknown; studioKey?: unknown; pairingId?: unknown; dailyLimit?: unknown };
 		const baseUrl = String(data.baseUrl ?? "").replace(/\/$/, "");
 		const studioKey = String(data.studioKey ?? "");
-		if (/^https:\/\/[\w.-]+\.modal\.run$/.test(baseUrl) && studioKey) return { baseUrl, studioKey, source: "managed", ...(typeof data.pairingId === "string" ? { pairingId: data.pairingId } : {}) };
+		if (/^https:\/\/[\w.-]+\.modal\.run$/.test(baseUrl) && studioKey) {
+			return {
+				baseUrl,
+				studioKey,
+				source: "managed",
+				pairingId: typeof data.pairingId === "string" ? data.pairingId : undefined,
+				dailyLimit: parseModalDailyLimit(data.dailyLimit) ?? undefined,
+			};
+		}
 	} catch {}
 	return null;
 }
 
-export function modalConnection(): ModalConnection | null {
+export function modalConnection(): (ModalConnection & { dailyLimit?: number }) | null {
 	if (process.env.STUDIO_TEST === "1" && process.env.MODAL_TEST_URL) {
 		return { baseUrl: process.env.MODAL_TEST_URL.replace(/\/$/, ""), studioKey: process.env.MODAL_TEST_KEY ?? "test", source: "test" };
 	}
@@ -132,19 +150,36 @@ export function modalAccountMark(connection = modalConnection()): string | null 
 	return createHash("sha256").update(`modal-workspace\n${origin}${pathname}`).digest("hex");
 }
 
-export function saveModalConnection(connection: { baseUrl: string; studioKey: string }, pairingId = readManaged()?.pairingId): ModalConnection {
+export function managedModalDailyLimit(): number | undefined {
+	const current = modalConnection();
+	return current?.source === "managed" ? current.dailyLimit : undefined;
+}
+
+export function saveManagedModalDailyLimit(dailyLimit: number): boolean {
+	if (modalConnection()?.source !== "managed") return false;
+	const current = readManaged();
+	if (!current) return false;
+	saveModalConnection(current, current.pairingId, dailyLimit);
+	return true;
+}
+
+export function saveModalConnection(
+	{ baseUrl, studioKey }: { baseUrl: string; studioKey: string },
+	pairingId = readManaged()?.pairingId,
+	dailyLimit = readManaged()?.dailyLimit,
+): ModalConnection {
 	fs.mkdirSync(studioHome(), { recursive: true });
 	const target = file();
 	const temp = `${target}.${randomUUID()}.tmp`;
 	try {
 		const fd = fs.openSync(temp, "wx", 0o600);
 		try {
-			fs.writeFileSync(fd, JSON.stringify({ ...connection, pairingId, updatedAt: Date.now() }));
+			fs.writeFileSync(fd, JSON.stringify({ baseUrl, studioKey, pairingId, dailyLimit, updatedAt: Date.now() }));
 			fs.fsyncSync(fd);
 		} finally { fs.closeSync(fd); }
 		fs.renameSync(temp, target);
 	} finally { fs.rmSync(temp, { force: true }); }
-	return { ...connection, source: "managed" };
+	return { baseUrl, studioKey, source: "managed" };
 }
 
 export function clearModalConnection() {

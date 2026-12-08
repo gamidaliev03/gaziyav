@@ -288,16 +288,34 @@ test("a rejected backend cap does not overwrite the saved local cap", async () =
 	process.env.MODAL_TEST_URL = "https://fake.modal.run";
 	process.env.MODAL_TEST_KEY = "fake-test-key";
 	const realFetch = globalThis.fetch;
-	globalThis.fetch = (async () => Response.json({ detail: "temporary" }, { status: 500 })) as unknown as typeof fetch;
 	try {
-		const response = await modalRequest("POST", { action: "limit", dailyLimit: 9.99 });
-		expect(response.status).toBe(400);
-		const stored = JSON.parse(fs.readFileSync(path.join(home, "modal-preferences.json"), "utf8")) as { dailyLimit: number };
-		expect(stored.dailyLimit).toBe(2.35);
+		for (const backendResponse of [
+			Response.json({ detail: "temporary" }, { status: 500 }),
+			Response.json({ daily_cap_usd: 2.35 }),
+		]) {
+			globalThis.fetch = (async () => backendResponse) as typeof fetch;
+			const response = await modalRequest("POST", { action: "limit", dailyLimit: 9.99 });
+			expect(response.status).toBe(400);
+			const stored = JSON.parse(fs.readFileSync(path.join(home, "modal-preferences.json"), "utf8")) as { dailyLimit: number };
+			expect(stored.dailyLimit).toBe(2.35);
+		}
 	} finally {
 		globalThis.fetch = realFetch;
 		delete process.env.MODAL_TEST_URL;
 		delete process.env.MODAL_TEST_KEY;
+	}
+});
+
+test("Settings shows the confirmed managed cap before a network check", async () => {
+	const { saveModalConnection, clearModalConnection } = await import("@/modal/connection");
+	saveModalConnection({ baseUrl: "https://fake.modal.run", studioKey: "fake-studio-key" }, undefined, 0.25);
+	try {
+		const view = await (await modalRequest("GET")).json();
+		expect(view.configured).toBe(true);
+		expect(view.limit).toBe(0.25);
+		expect(view.spent).toBeNull();
+	} finally {
+		clearModalConnection();
 	}
 });
 
@@ -319,7 +337,7 @@ test("every new Modal UI string has Russian", async () => {
 		"Retry",
 		"Disconnect",
 		"Both Modal tokens are required.",
-		"Enter a daily limit of 0 or more.",
+		"Enter 0 or a daily limit of at least $0.01.",
 		"Modal could not be disconnected. Try again.",
 		"The tokens were saved, but the Mac app has not shared them yet. Retry.",
 		"Modal connected, but its health check failed.",

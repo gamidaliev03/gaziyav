@@ -883,13 +883,15 @@ export function addModalSpend(task: FalTask, usd: number, job?: string) {
 	fs.renameSync(`${spendFile()}.tmp`, spendFile());
 }
 
-export async function setModalDailyLimit(value: number) {
-	const c = await ensureModalConnection();
-	return request<Record<string, unknown>>(c, "/api/daily-cap", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ daily_cap_usd: value }) }, 15);
+export async function setModalDailyLimit(value: number, connection?: ModalConnection) {
+	const c = connection ?? await ensureModalConnection();
+	const stats = await request<Record<string, unknown>>(c, "/api/daily-cap", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ daily_cap_usd: value }) }, 15);
+	if (stats.daily_cap_usd !== value) throw new StudioError("Modal did not confirm the daily spend limit. Try again.");
+	return stats;
 }
 
-export async function modalStats() {
-	const c = await ensureModalConnection();
+export async function modalStats(connection?: ModalConnection) {
+	const c = connection ?? await ensureModalConnection();
 	try {
 		return await request<Record<string, unknown>>(c, "/api/spend-summary", {}, 12);
 	} catch (error) {

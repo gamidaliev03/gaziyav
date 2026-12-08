@@ -40,7 +40,7 @@ export interface ModalView {
 	setupStage?: ModalSetupStage;
 }
 
-/** A non-negative dollar amount, kept to cents; null is invalid input rather than a silent unlimited cap. */
+/** A non-negative dollar amount kept to cents. Only explicit zero disables the cap. */
 export function parseModalDailyLimit(value: unknown): number | null {
 	const number =
 		typeof value === "number"
@@ -48,8 +48,9 @@ export function parseModalDailyLimit(value: unknown): number | null {
 			: typeof value === "string" && value.trim()
 				? Number(value)
 				: Number.NaN;
-	return Number.isFinite(number * 100) && number >= 0
-		? Math.round(number * 100) / 100
+	const cents = Math.round(number * 100);
+	return Number.isFinite(cents) && (number === 0 || number >= 0.01)
+		? cents / 100
 		: null;
 }
 
