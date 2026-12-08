@@ -3,10 +3,12 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { saveGenerationBackend } from "@/ai/backend-settings";
+import { modalAccountMark, modalPairingMark } from "@/modal/connection";
 import { MODAL_TBDUB } from "@/wavespeed/catalog";
 import { PAID_SYNC_2 } from "@/wavespeed/paid-speech";
 import { newFile, type StoredFile } from "../files";
-import { preflight } from "../pipeline";
+import { preflight, startLipsync, startVoiceover } from "../pipeline";
 import { setServiceKeysForTests } from "../providers/services";
 
 const ffmpeg = Bun.which("ffmpeg");
@@ -102,6 +104,8 @@ const checksFace = (check: { text: string }) => /face found|face is small/i.test
 for (const fixture of cases) {
 	exercised(`${fixture.model}: one scan of the kept range, the same plan and quote even if Vision times out`, async () => {
 		const request = { model: fixture.model, video: { fileId: video.id, start: 1, length: 5 }, audioFileId: audio.id };
+		const backend = fixture.model === PAID_SYNC_2 ? "wavespeed" : "modal";
+		saveGenerationBackend(backend);
 		reset("fast", true);
 		const fast = await preflight(request);
 		expect(calls()).toEqual(["1.000 3.000"]);
@@ -109,6 +113,9 @@ for (const fixture of cases) {
 		expect(fast.plan?.requests).toBe(1);
 		expect(fast.plan?.secondsSent).toBeCloseTo(3.8);
 		expect(fast.usd).toBeCloseTo(fixture.usd);
+		expect(fast.connection).toEqual({ backend, account: expect.stringMatching(/^[0-9a-f]{64}$/) });
+		expect(fast.spend?.current).toEqual({ account: fast.lipsyncAccount, usd: fast.usd });
+		expect(fast.spend?.fresh).toEqual({ account: fast.lipsyncAccount, usd: fast.plan?.freshUsd });
 		expect(fast.checks.find(checksFace)?.level).toBe("ok");
 		expect(fast.faces?.[0].main).toBe(true);
 		expect(fast.recommended?.reason).not.toBe("no_face");
@@ -126,6 +133,7 @@ for (const fixture of cases) {
 		expect(slow.usd).toBe(fast.usd);
 		expect(slow.total).toBe(fast.total);
 		expect(slow.lipsyncAccount).toBe(fast.lipsyncAccount);
+		expect(slow.spend).toEqual(fast.spend);
 		expect(slow.checks.some(checksFace)).toBe(false);
 		expect(slow.faces).toBeUndefined();
 		expect(slow.recommended).toBeUndefined();
@@ -142,11 +150,55 @@ exercised("whole clips scan only their kept source range, and incomplete scans l
 	const trimmed = await preflight(request);
 	expect(calls()).toEqual(["1.000 3.000"]);
 	expect(trimmed.checks.some((check) => check.text.startsWith("No face found"))).toBe(true);
+	expect(trimmed.spend).toBeUndefined();
 	reset("unreadable", false);
 	const padded = await preflight({ ...request, fit: "pad" });
 	expect(calls()).toEqual(["1.000 5.000"]);
 	expect(padded.checks.some(checksFace)).toBe(false);
 	expect(padded.blocking).toBeUndefined();
+	expect(rejected).toEqual([]);
+});
+
+exercised("request admission refuses a rotated WaveSpeed key or changed service before any paid stage", async () => {
+	saveGenerationBackend("wavespeed");
+	reset("fast", true);
+	const request = { model: PAID_SYNC_2, video: { fileId: video.id, start: 1, length: 5 }, audioFileId: audio.id };
+	const quoted = await preflight(request);
+	const approval = { expectedConnection: quoted.connection, expectedAccount: quoted.lipsyncAccount, maxUsd: quoted.usd };
+	const check = () => {
+		expect(() => startLipsync({ ...request, ...approval })).toThrow(/generation account changed/i);
+		expect(() => startVoiceover({ text: "Local test", ...approval })).toThrow(/generation account changed/i);
+	};
+	reset("fast", true);
+	setServiceKeysForTests({ wavespeed: "fixture-wave-rotated" });
+	try {
+		check();
+	} finally {
+		setServiceKeysForTests({ wavespeed: "fixture-wave" });
+	}
+	saveGenerationBackend("modal");
+	check();
+	expect(quotes).toEqual([]);
+	expect(rejected).toEqual([]);
+});
+
+exercised("a new Modal key invalidates consent even when its billing workspace is unchanged", () => {
+	reset("fast", true);
+	saveGenerationBackend("modal");
+	const billing = modalAccountMark();
+	const expectedConnection = { backend: "modal", account: modalPairingMark() } as const;
+	const previousKey = process.env.MODAL_TEST_KEY;
+	process.env.MODAL_TEST_KEY = "different-fixture-modal-key";
+	try {
+		expect(modalAccountMark()).toBe(billing);
+		expect(modalPairingMark()).not.toBe(expectedConnection.account);
+		expect(() => startVoiceover({ text: "Local fixture", maxUsd: 0.4, expectedConnection, expectedAccount: billing ?? undefined })).toThrow(/generation account changed/i);
+		expect(() => startLipsync({ model: MODAL_TBDUB, video: { fileId: video.id, start: 1, length: 5 }, audioFileId: audio.id, maxUsd: 1, expectedConnection, expectedAccount: billing ?? undefined })).toThrow(/generation account changed/i);
+	} finally {
+		if (previousKey === undefined) delete process.env.MODAL_TEST_KEY;
+		else process.env.MODAL_TEST_KEY = previousKey;
+	}
+	expect(quotes).toEqual([]);
 	expect(rejected).toEqual([]);
 });
 

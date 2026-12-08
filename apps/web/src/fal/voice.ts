@@ -110,7 +110,7 @@ function speechKey(model: FalModel, text: string, sample: string | undefined): s
 	return `voice:${model.id}:${content.slice(0, 32)}:${said}`;
 }
 
-export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ seconds: number; cost: number; note?: string }> {
+export async function speak(s: SpeakInput, o: RunOptions & { assertConnection?: () => void } = {}): Promise<{ seconds: number; cost: number; note?: string }> {
 	const model = s.model ?? speechModel();
 	const platform = platformOf(model.id);
 	if (!platform) throw new StudioError(VOICE_REFUSALS.noPlatform(model.title, modelFor("tts").id));
@@ -136,6 +136,7 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 		if (!expectedAccount) throw new StudioError("Connect WaveSpeed first: Settings → Services.");
 		resumeOnly ||= !!o.resumeJobId || (resumeKey ? wavespeedHasAttempt(req.endpoint, resumeKey) : wavespeedHasInputAttempt(req.endpoint, req.input));
 		if (!resumeOnly) {
+			o.assertConnection?.();
 			if (localSample) req.input.audio = await uploadToWavespeed(localSample, o.signal, expectedAccount);
 			liveUsd = await requireWavespeedPrice(req.endpoint, req.input, o.signal, expectedAccount);
 		}
@@ -159,6 +160,7 @@ export async function speak(s: SpeakInput, o: RunOptions = {}): Promise<{ second
 		});
 		approvedMaxUsd = usd;
 	}
+	if (!resumeOnly) o.assertConnection?.();
 	const r = await api.run(req.endpoint, req.input, "audio", {
 		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, resumeOnly, resumeJobId, ...(resumeKey ? { resumeKey } : {}),
 	});

@@ -57,7 +57,7 @@ export async function quoteVoiceoverJob(o: { voiceId?: string; text: string; lan
 	return quoteVoiceOver({ model: model.id, text, voiceId: voice.voice, cloned: !!mine, sample: mine?.path, language: lang, style, signal: o.signal });
 }
 
-export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd, expectedAccount }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number; expectedAccount?: string }) {
+export function startVoiceoverJob({ source, voiceId, text, language, model: modelId, approvedMaxUsd, expectedAccount, assertConnection }: { source?: Segment; voiceId?: string; text: string; language?: string; model?: string; approvedMaxUsd?: number; expectedAccount?: string; assertConnection?: () => void }) {
 	const model = speechModel(modelId);
 	const api = provider(model.api);
 	if (!api.hasKey()) throw new StudioError(`Connect ${api.label} first: Settings → Services.`);
@@ -80,7 +80,10 @@ export function startVoiceoverJob({ source, voiceId, text, language, model: mode
 			const work = workDir();
 			try {
 				// What the model's voice field gets: a ready voice as its platform names it, or the added voice (made once by «Add voice»).
-				const sent = await job.step("sample", async (signal) => (mine && model.api !== "wavespeed" ? myVoiceFor(mine, model, { signal }) : (voice.voice ?? "")));
+				const sent = await job.step("sample", async (signal) => {
+					assertConnection?.();
+					return mine && model.api !== "wavespeed" ? myVoiceFor(mine, model, { signal }) : (voice.voice ?? "");
+				});
 				// the language asked for (the dub), else Russian for Cyrillic words, else the model's own detection
 				const lang = asked ?? detectSpeechLanguage(text);
 				// The text as a person says it (no emoji or link mumble; «3,5 млн» as words).
@@ -91,7 +94,7 @@ export function startVoiceoverJob({ source, voiceId, text, language, model: mode
 				await job.step("speech", async (signal) => {
 					const { cost, note } = await speak(
 						{ text: say, voiceId: sent, cloned: !!mine, referenceText: mine?.text, language: lang, style: voiceInstruction({ voiceId: voice.id, trendStyle: trend?.style, language: lang }), speed: settings.speechSpeed, out: spoken, model, ...(mine ? { sample: { path: mine.path, text: mine.text } } : {}) },
-						{ signal, approvedMaxUsd, expectedAccount, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
+						{ signal, approvedMaxUsd, expectedAccount, assertConnection, onStatus: (t) => job.detail("speech", t), onProgress: (p) => job.progress("speech", p) },
 					);
 					job.charge(cost);
 					if (note) job.detail("speech", note);

@@ -50,6 +50,7 @@ export async function falLipsync(
 		/** A snapshot taken before planning the pieces, so an expired local cache row cannot trigger a purchase. */
 		accepted?: AcceptedModalLipsync;
 		recoverOnly?: boolean;
+		assertConnection?: () => void;
 	} & RunOptions,
 ): Promise<{ cost: number; model: FalModel }> {
 	const model = lipsyncModel(o.model);
@@ -98,6 +99,7 @@ export async function falLipsync(
 		expectedAccount = quote.account;
 	}
 	o.onStatus?.(`sending the piece to ${api.label}`);
+	o.assertConnection?.();
 	const upload = (file: string) => model.api === "wavespeed" ? uploadToWavespeed(file, o.signal, expectedAccount) : api.upload(file, o.signal);
 	const [video, audio] = [await upload(o.video), await upload(o.audio)];
 	const input: Record<string, unknown> = model.api === "wavespeed" ? wsLipsyncInput(model.id, video, audio, o.options) : { video, audio };
@@ -106,6 +108,7 @@ export async function falLipsync(
 	const quoted = model.api === "wavespeed" && expectedAccount ? await requireWavespeedPrice(model.id, input, o.signal, expectedAccount) : undefined;
 	if (quoted != null && approvedMaxUsd != null) checkBudget(quoted, approvedMaxUsd);
 	const expectSeconds = 20 + 6 * seconds;
+	o.assertConnection?.();
 	const r = await api.run(model.id, input, "video", {
 		...o, approvedMaxUsd, expectedAccount, expectSeconds, timeoutSeconds: Math.max(1200, Math.round(2 * expectSeconds)),
 	});

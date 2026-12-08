@@ -57,7 +57,7 @@ export async function revokeAllowance(grant: SpendAllowance) {
 
 // A renewal replaces exactly the allowance shown in the dialog. A second window
 // cannot overwrite a newly granted allowance using an outdated confirmation.
-export async function reserveAllowance(scope: SpendAccount, cost: number, renewal?: { total: number; previous: string | null }): Promise<{ approved: boolean; grant?: SpendAllowance }> {
+export async function reserveAllowance(scope: SpendAccount, cost: number, renewal?: { total: number; previous: string | null }): Promise<{ approved: boolean; grant?: SpendAllowance; release?: () => Promise<void> }> {
 	if (!pricedAccount(scope, cost)) return Promise.resolve({ approved: false });
 	const units = Math.ceil(cost * scale);
 	const result = await transact<{ approved: boolean; grant?: SpendAllowance }>("readwrite", (store, finish) => {
@@ -82,6 +82,24 @@ export async function reserveAllowance(scope: SpendAccount, cost: number, renewa
 			finish({ approved: true, grant: updated });
 		};
 	});
-	if (result.approved && typeof window !== "undefined") window.dispatchEvent(new Event("gaziyav:allowance"));
-	return result;
+	const grant = result.grant;
+	if (!result.approved || !grant) return result;
+	if (typeof window !== "undefined") window.dispatchEvent(new Event("gaziyav:allowance"));
+	let released = false;
+	return { ...result, release: async () => {
+		if (released) return;
+		released = true;
+		await transact<void>("readwrite", (store, finish) => {
+			const req = store.get(key(grant));
+			req.onsuccess = () => {
+				const current = req.result as SpendAllowance | undefined;
+				if (current?.id === grant.id) {
+					const remaining = Math.min(current.total, (Math.round(current.left * scale) + units) / scale);
+					store.put({ ...current, left: remaining }, key(grant));
+				}
+				finish();
+			};
+		});
+		if (typeof window !== "undefined") window.dispatchEvent(new Event("gaziyav:allowance"));
+	} };
 }

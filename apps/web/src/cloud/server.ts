@@ -7,7 +7,7 @@ import path from "node:path";
 import { generationBackend } from "@/ai/backend-settings";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
-import { hasModalConnection, modalAccountMark, modalConnection } from "@/modal/connection";
+import { hasModalConnection, modalAccountMark, modalConnection, modalPairingMark } from "@/modal/connection";
 import { modelPreparationStage } from "@/modal/preparation-stage";
 import { fetchModalResult, modalSpendReceiptsAvailable, probeModalConnection, quoteModal, quoteModalReservation, readModalJobSpend, uploadToModal } from "@/modal/provider";
 import { scheduleModalSpendRecovery } from "@/modal/reconcile-spend";
@@ -71,8 +71,7 @@ export async function status(backend = generationBackend(), checkConnection = tr
 		return { ...view, connected: false, problem: rejected ? "auth" : "offline", error: rejected ? "WaveSpeed rejected the saved key. Check it in Settings." : "WaveSpeed is temporarily unavailable. Your key is saved." };
 	}
 	const connection = modalConnection();
-	// The same workspace can rotate its editor key. A probe from the old pairing must not update the new one.
-	const account = connection ? crypto.createHash("sha256").update(`modal-status\n${connection.baseUrl}\n${connection.studioKey}`).digest("hex") : null;
+	const account = modalPairingMark(connection);
 	const view = { configured: !!connection || hasModalConnection(), name: "Modal", backend, account, balances: EMPTY_BALANCES };
 	if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect Modal first: Settings → Services." };
 	if (!connection) return { ...view, connected: false, problem: "deploy", error: "Your Modal tokens are saved. Finish setup in Settings." };

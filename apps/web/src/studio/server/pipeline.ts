@@ -8,6 +8,8 @@ import { StudioError } from "./errors";
 import type { KeptOriginal } from "./local-provider";
 import { falLipsync, lipsyncModel, quoteModalLipsync, quoteWavespeedLipsyncRate } from "@/fal/lipsync";
 import { provider } from "@/ai/provider";
+import { generationBackend } from "@/ai/backend-settings";
+import type { GenerationConnection } from "@/ai/generation-backend";
 import type { VolcengineOptions } from "@/kie/catalog";
 import { falModel, price, usd } from "@/fal/models";
 import { getFile, newFile, removeFile, workDir } from "./files";
@@ -21,6 +23,8 @@ import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, run
 import { lipsyncPlanPrice, PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { judgeFaces, ladder, recommendedModel } from "./lip-ladder";
 import { voiceQuote } from "@/fal/voice";
+import { modalPairingMark } from "@/modal/connection";
+import { wavespeedAccountMark } from "@/wavespeed/server";
 
 /** A piece of an uploaded file: the clip as it sits on the timeline. `length` null = to the end. */
 export interface Segment {
@@ -93,6 +97,19 @@ function fmt(s: number) {
 
 // MARK: Voice on fal.ai (a voice cloned from the clip, one of «My voices», or a ready / trending voice)
 
+function generationConnection(): GenerationConnection {
+	const backend = generationBackend();
+	return { backend, account: backend === "modal" ? modalPairingMark() : wavespeedAccountMark() };
+}
+
+function assertGenerationConnection(expected?: GenerationConnection) {
+	if (!expected) return;
+	const current = generationConnection();
+	if (current.backend !== expected.backend || current.account !== expected.account) {
+		throw new StudioError("The generation account changed. Check the price and run again.", { plain: true });
+	}
+}
+
 export function startVoiceover({
 	source,
 	voiceId,
@@ -101,6 +118,7 @@ export function startVoiceover({
 	model,
 	maxUsd,
 	expectedAccount,
+	expectedConnection,
 }: {
 	source?: Segment;
 	voiceId?: string;
@@ -112,14 +130,16 @@ export function startVoiceover({
 	model?: string;
 	maxUsd?: number;
 	expectedAccount?: string;
+	expectedConnection?: GenerationConnection;
 }) {
+	assertGenerationConnection(expectedConnection);
 	if (maxUsd !== undefined && (typeof maxUsd !== "number" || !Number.isFinite(maxUsd) || maxUsd < 0)) {
 		throw new StudioError("Invalid approved voice budget.");
 	}
 	const dub = dubLanguage(language);
 	const words = text.trim();
 	if (!words) throw new StudioError("Type the voice-over text (or use AI script)");
-	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, approvedMaxUsd: maxUsd, expectedAccount, ...(typeof model === "string" && model ? { model } : {}) });
+	return startVoiceoverJob({ source, voiceId, text: words, language: dub?.code, approvedMaxUsd: maxUsd, expectedAccount, assertConnection: expectedConnection ? () => assertGenerationConnection(expectedConnection) : undefined, ...(typeof model === "string" && model ? { model } : {}) });
 }
 
 // MARK: Pre-flight check before the lipsync
@@ -152,6 +172,10 @@ export interface Preflight {
 	/** The plan's price in dollars (null: not known, e.g. kie.ai) — the number the button shows. */
 	usd?: number;
 	lipsyncAccount?: string;
+	/** The active connection when quoted. Its pairing is distinct from a Modal billing account. */
+	connection?: GenerationConnection;
+	/** Account-specific ceilings for a recording whose work has already been planned. */
+	spend?: Partial<Record<"current" | "fresh" | "sample", { account: string; usd: number }>>;
 	/** Price of the speech still to make. Modal reports actual GPU cost after the job. */
 	voiceUsd?: number;
 	voiceAccount?: string;
@@ -208,7 +232,7 @@ export async function preflight({
 }): Promise<Preflight> {
 	let fal = lipsyncModel(modelId);
 	const model = getModel(fal.id);
-	const out: Preflight = { checks: [], seconds: 0, typical: model.typical };
+	const out: Preflight = { checks: [], seconds: 0, typical: model.typical, connection: generationConnection() };
 	const count = Number(voice?.chars);
 	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
 	const voiceModel = typeof voice?.model === "string" ? voice.model : undefined;
@@ -297,6 +321,14 @@ export async function preflight({
 		const seconds = wanted + Math.max(0, Math.min(TAIL_SECONDS, (fal.maxSeconds ?? Infinity) - wanted - 0.05));
 		total = lipsyncPlanPrice(fal, seconds);
 	}
+	if (fal.api === "wavespeed" && pricingPlans && out.plan?.cutsKnown && out.lipsyncAccount) {
+		const account = out.lipsyncAccount;
+		out.spend = {
+			current: { account, usd: total },
+			fresh: { account, usd: pricingPlans.fresh.usd },
+			...(out.sample?.model === fal.id && { sample: { account, usd: out.sample.usd } }),
+		};
+	}
 	if (fal.api === "modal") {
 		if (pricingPlans && out.plan) {
 			const current = quoteModalLipsyncPlan(pricingPlans.current, fal, signal);
@@ -310,6 +342,13 @@ export async function preflight({
 			out.lipsyncAccount = quoted.pieces.find(Boolean)?.account;
 			out.plan = { ...out.plan, usd: total, freshUsd: newTake.usd };
 			out.sample = sample && sampleQuote ? { ...sample, usd: sampleQuote.usd } : null;
+			out.spend = {};
+			for (const [kind, quote] of [["current", quoted], ["fresh", newTake]] as const) {
+				const accounts = new Set(quote.pieces.flatMap((piece) => piece ? [piece.account] : []));
+				const [account] = accounts;
+				if (account && accounts.size === 1 && out.plan.cutsKnown) out.spend[kind] = { account, usd: quote.usd };
+			}
+			if (sampleQuote && out.plan.cutsKnown) out.spend.sample = { account: sampleQuote.account, usd: sampleQuote.usd };
 		} else {
 			const wanted = fit === "pad" ? Math.max(speech, length) : fit === "speed" || fit === "cut" ? Math.min(speech, length) : speech;
 			const seconds = Math.min(fal.maxSeconds ?? Infinity, Math.max(wanted, fal.minSeconds ?? 0) + TAIL_SECONDS);
@@ -403,6 +442,7 @@ export function startLipsync({
 	cuts,
 	maxUsd,
 	expectedAccount,
+	expectedConnection,
 	recoverOnly,
 	...rest
 }: {
@@ -412,6 +452,7 @@ export function startLipsync({
 	/** The most this run may charge (the press agreed to an estimate): a plan above it stops before anything is sent. */
 	maxUsd?: unknown;
 	expectedAccount?: string;
+	expectedConnection?: GenerationConnection;
 	recoverOnly?: unknown;
 	fit?: LengthFit;
 	/** A new take: the ordinary cache is skipped. Retry supplies the same ID. */
@@ -431,6 +472,7 @@ export function startLipsync({
 }) {
 	const selected = lipsyncModel(modelId);
 	const recovery = recoverOnly === true;
+	if (!recovery) assertGenerationConnection(expectedConnection);
 	const approvedMaxUsd = maxUsd == null ? undefined : maxUsd;
 	if (approvedMaxUsd !== undefined && (typeof approvedMaxUsd !== "number" || !Number.isFinite(approvedMaxUsd) || approvedMaxUsd < 0)) {
 		throw new StudioError("Invalid approved Lipsync budget.");
@@ -476,7 +518,7 @@ export function startLipsync({
 							return { fileId: hit.id, name: hit.name, duration: info.duration, cached: true } satisfies FileResult;
 						}
 					}
-					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, expectedAccount, recoverOnly: recovery });
+					const r = await runPieces(job, { source, start: video.start, pieceSeconds: fullLength, audio, fit, modelId: model.id, variant, options, kie, cuts: numbers(cuts), mode: sample ? "sample" : "full", sampleAt: Number.isFinite(Number(sampleAt)) ? Number(sampleAt) : undefined, sampleModel: typeof sampleModel === "string" ? sampleModel : undefined, fresh, takeId, dir: work.dir, maxUsd: approvedMaxUsd, expectedAccount, recoverOnly: recovery, assertConnection: recovery || !expectedConnection ? undefined : () => assertGenerationConnection(expectedConnection) });
 					if (!sample) {
 						const result = getFile(r.fileId).path;
 						if (takeId) putCached(attemptKey, result);
@@ -580,6 +622,7 @@ export function startLipsync({
 				return await job.step("lipsync", async (signal) => {
 					const slot = newFile("Lipsync.mp4");
 					try {
+						if (!recovery) assertGenerationConnection(expectedConnection);
 						const { cost } = await falLipsync({
 							video: inputVideo,
 							audio: inputAudio,
@@ -589,6 +632,7 @@ export function startLipsync({
 							separateAttempt: !!takeId,
 							approvedMaxUsd,
 							expectedAccount,
+							assertConnection: recovery || !expectedConnection ? undefined : () => assertGenerationConnection(expectedConnection),
 							recoverOnly: recovery,
 							kie,
 							options,

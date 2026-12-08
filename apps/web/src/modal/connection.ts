@@ -174,6 +174,11 @@ export function modalAccountMark(connection = modalConnection()): string | null 
 	return createHash("sha256").update(`modal-workspace\n${origin}${pathname}`).digest("hex");
 }
 
+/** A workspace can rotate its editor key without changing its billing account. */
+export function modalPairingMark(connection = modalConnection()): string | null {
+	return connection ? createHash("sha256").update(`modal-status\n${connection.baseUrl}\n${connection.studioKey}`).digest("hex") : null;
+}
+
 /** Ignore responses for an account that was disconnected or replaced while the request was in flight. */
 export function assertModalConnection(expected: ModalConnection): void {
 	const current = modalConnection();

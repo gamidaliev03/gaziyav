@@ -3,7 +3,7 @@
 // Clip, sound and a priced action. The model and timeline options stay available in More settings.
 // While a job runs, its source preview and cancellable progress replace the editing controls.
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowDown01Icon, ArrowUp01Icon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -18,6 +18,7 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,6 +56,11 @@ import { VoiceModelSelect } from "@/fal/components/voice-model-select";
 import { t as tr, useLang, useT } from "@/i18n";
 import { keysOf, useChoice, useFal } from "@/fal/client";
 import { falModel, modelsFor, usd } from "@/fal/models";
+import type { GenerationConnection } from "@/ai/generation-backend";
+import type { SpendAccount, SpendAllowance } from "@/cloud/allowance";
+import { usePoint } from "@/cloud/client";
+import { suggestedBudget } from "@/cloud/spend";
+import { lipsyncAllowanceScope, reserveLipsyncAllowance, sameGenerationConnection } from "@/studio/client/lipsync-consent";
 
 /** 0:01.2 */
 const tc = (s: number) => {
@@ -134,6 +140,8 @@ export function LipsyncView() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: drafts/server feed the getter
 	const draft = useMemo(() => getDraft(key), [drafts, key, server, getDraft]);
 	const fal = useFal((s) => s.status);
+	const generationService = usePoint((s) => s.status?.backend);
+	const generationPairing = usePoint((s) => s.status?.account);
 
 	useEffect(() => {
 		void refreshServer();
@@ -321,7 +329,7 @@ export function LipsyncView() {
 	const estimateFit = needVoice && lastFit === "pad" ? "pad" : "trim";
 	// A finished lipsync is checked again: the same one now comes from the cache (free), and the price must say so.
 	const [quoteRevision, setQuoteRevision] = useState(0);
-	const checkKey = [quoteRevision, key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${text}:${voiceNow}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}:${draft.dub?.language ?? ""}` : "", ...clipKey].join("|");
+	const checkKey = [quoteRevision, generationService, generationPairing, key, checkMode, speech?.fileId, current, model.id, fit, audioOnly, plan?.sent?.start, plan?.sent?.end, cardRun?.result?.assetId ?? "", sampleRun?.sample?.fileId ?? "", needVoice ? `${text}:${voiceNow}:${askSeconds.toFixed(2)}:${estimateFit}:${tts.id}:${draft.dub?.language ?? ""}` : "", ...clipKey].join("|");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: checkKey lists everything the pre-flight depends on
 	useEffect(() => {
 		if (!checkMode) {
@@ -358,10 +366,17 @@ export function LipsyncView() {
 
 	type Press = { fresh?: boolean; voiceOnly?: boolean; sample?: boolean };
 	type PendingPress = { key: string; press: Press };
-	const [confirm, setConfirm] = useState<(PendingPress & { usd: number }) | null>(null);
+	type Approval = PendingPress & { usd: number; connection?: GenerationConnection; scope?: SpendAccount; grant?: SpendAllowance; voiceAccount?: string; lipsyncAccount?: string };
+	const [confirm, setConfirm] = useState<Approval | null>(null);
+	const [allowanceAmount, setAllowanceAmount] = useState("");
+	const [reserving, setReserving] = useState(false);
+	const checking = useRef(new Set<string>());
 	const submitting = useRef(new Set<string>());
 	const [queued, setQueued] = useState<PendingPress | null>(null);
-	const pressKey = JSON.stringify([checkKey, text, source, place, draft.muteOriginal, draft.captions, limit]);
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+	const pressKey = JSON.stringify([sceneId, checkKey, text, source, place, draft.muteOriginal, draft.captions, limit]);
+	const latestPress = useRef(pressKey);
+	useLayoutEffect(() => { latestPress.current = pressKey; }, [pressKey]);
 	const confirmation = confirm?.key === pressKey ? confirm : null;
 	const [ladderOpen, setLadderOpen] = useState(false);
 	const [fitting, setFitting] = useState(false);
@@ -461,24 +476,25 @@ export function LipsyncView() {
 
 	/** The press: the run (voice → lipsync, or the voice under the clip). `agreed`:
 	 * the total the press consented to (the lipsync after a new voice may not cost more than that or the limit). */
-	const run = (o: Press, agreed: number) => {
+	const run = (approval: Approval) => {
 		if (!clip || submitting.current.has(key)) return;
+		const { press: o, usd: agreed, connection: expectedConnection, voiceAccount, lipsyncAccount } = approval;
 		const id = clip.elementId;
 		submitting.current.add(key);
 		void (async () => {
 			try {
 				if (o.sample) {
-					await lipsyncSample(editor, projectId, id, undefined, { sampleModel: sampleOffer?.model, maxUsd: agreed });
+					await lipsyncSample(editor, projectId, id, undefined, { sampleModel: sampleOffer?.model, maxUsd: agreed, expectedAccount: lipsyncAccount, expectedConnection });
 				} else if (o.voiceOnly) {
-					await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed });
+					await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed, expectedAccount: voiceAccount, expectedConnection });
 				} else if (audioOnly) {
 					if (needVoice) {
-						const v = await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed });
+						const v = await voiceover(editor, projectId, undefined, { ...selectedVoice, clipId: id, maxUsd: agreed, expectedAccount: voiceAccount, expectedConnection });
 						if (!v?.done) return;
 					}
 					voiceOnly(editor, projectId, id);
 				} else {
-					await speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: agreed, voiceBudget: needVoice ? voiceUsd : undefined, voice: selectedVoice, lipsyncModelId: model.id });
+					await speakAndLipsync(editor, projectId, id, { fresh: o.fresh, agreedUsd: agreed, voiceBudget: needVoice ? voiceUsd : undefined, voiceAccount, lipsyncAccount, connection: expectedConnection, voice: selectedVoice, lipsyncModelId: model.id });
 				}
 			} catch (error) {
 				toast.error(sayStudio(error instanceof Error ? error.message : String(error)));
@@ -487,10 +503,40 @@ export function LipsyncView() {
 			}
 		})();
 	};
-	/** The button: no question under the limit of Settings → Services; above it, one dialog with the total. A press while the
-	 * pre-flight is still answering waits for its price (⌘↵ right after the typing is never lost, never unpriced). */
+	const stillCurrent = (approval: Approval) => !!root.current?.isConnected && latestPress.current === approval.key &&
+		editor.project.getActiveOrNull()?.metadata.id === projectId && editor.scenes.getActiveSceneOrNull()?.id === sceneId;
+	const staleApproval = (approval: Approval) => {
+		if (!stillCurrent(approval)) return;
+		setConfirm(null);
+		setQuoteRevision((revision) => revision + 1);
+		toast.error(t("The generation account changed. Check the price and run again."));
+	};
+	const confirmPress = async (approval: Approval, total?: number) => {
+		if (!stillCurrent(approval) || !allows(approval.press) || checking.current.has(key)) return;
+		const { scope, connection, usd, grant } = approval;
+		if (total != null && (!scope || !connection)) return;
+		checking.current.add(key);
+		setReserving(true);
+		try {
+			if (total != null && scope && connection) {
+				const result = await reserveLipsyncAllowance({ scope, usd, connection }, () => stillCurrent(approval), { total, previous: grant?.id ?? null });
+				if (result.stale) return staleApproval(approval);
+				if (!result.approved) throw new Error();
+				if (!stillCurrent(approval)) return await result.release?.();
+			} else if (connection && !await sameGenerationConnection(connection)) return staleApproval(approval);
+			if (!stillCurrent(approval)) return;
+			setConfirm(null);
+			run(approval);
+		} catch {
+			if (stillCurrent(approval)) toast.error(t(total != null ? "Could not save spending permission. Review the amount and try again." : "Could not check the connection. Try again."));
+		} finally {
+			checking.current.delete(key);
+			setReserving(false);
+		}
+	};
+	/** A press while pre-flight is calculating waits for its priced variant before approval. */
 	const go = (o: Press = {}) => {
-		if (busy || submitting.current.has(key)) return;
+		if (busy || submitting.current.has(key) || checking.current.has(key)) return;
 		if (heldLip && pendingLip) {
 			if (!o.fresh && !o.sample && !o.voiceOnly) void resumePaid(editor, pendingLip);
 			return;
@@ -502,11 +548,35 @@ export function LipsyncView() {
 		if (!allows(o)) return;
 		if (o.sample && !sampleOffer) return;
 		const sum = pressSum(o);
-		if (o.fresh || sum > limit + 1e-9) {
-			setConfirm({ key: pressKey, press: o, usd: sum });
-			return;
-		}
-		run(o, sum);
+		const variant = o.sample ? "sample" : o.fresh ? "fresh" : "current";
+		const api = falModel(o.sample ? sampleOffer?.model ?? model.id : model.id)?.api;
+		const scope = lipsyncAllowanceScope(pf, api === "modal" || api === "wavespeed" ? api : undefined, variant, sum, !needVoice && !audioOnly && !o.voiceOnly);
+		const approval: Approval = { key: pressKey, press: o, usd: sum, connection: sum > 0 ? pf?.connection : undefined, scope, voiceAccount: pf?.voiceAccount, lipsyncAccount: pf?.spend?.[variant]?.account ?? pf?.lipsyncAccount };
+		if (sum <= 0 && !o.fresh) return run(approval);
+		const ask = (option: Approval) => {
+			if (!stillCurrent(option)) return;
+			setAllowanceAmount(String(suggestedBudget(option.usd)));
+			setConfirm(option);
+		};
+		if (!approval.scope || !approval.connection || typeof indexedDB === "undefined") return ask(approval);
+		const reservable = { scope: approval.scope, usd: approval.usd, connection: approval.connection };
+		checking.current.add(key);
+		void (async () => {
+			try {
+				const result = await reserveLipsyncAllowance(reservable, () => stillCurrent(approval));
+				if (result.stale) return staleApproval(approval);
+				if (!stillCurrent(approval)) return await result.release?.();
+				if (result.approved) {
+					toast(t("{cost} for {what}", { cost: money(approval.usd), what: t(o.sample ? "Sample" : "Lipsync") }), { description: t("Permission remaining: {left}", { left: money(result.grant?.left ?? 0) }) });
+					run(approval);
+				} else if (!result.grant && !o.fresh && sum <= limit + 1e-9) run(approval);
+				else ask({ ...approval, grant: result.grant });
+			} catch {
+				ask({ ...approval, scope: undefined });
+			} finally {
+				checking.current.delete(key);
+			}
+		})();
 	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: go reads the answered pre-flight
 	useEffect(() => {
@@ -939,7 +1009,7 @@ export function LipsyncView() {
 				)}
 			</div>
 
-			<AlertDialog open={confirmation !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+			<AlertDialog open={confirmation !== null} onOpenChange={(o) => !o && !checking.current.has(key) && setConfirm(null)}>
 				<AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
 					<AlertDialogHeader>
 						<AlertDialogTitle>{t("Approve up to {sum}?", { sum: money(confirmation?.usd ?? 0) })}</AlertDialogTitle>
@@ -963,13 +1033,32 @@ export function LipsyncView() {
 							</div>
 						</AlertDialogDescription>
 					</AlertDialogHeader>
+					{confirmation?.scope && (
+						<div className="grid gap-1.5 rounded-md bg-muted/50 p-2.5">
+							<label className="flex items-center justify-between gap-2 text-sm">
+								{t("Allow future steps on {service} up to", { service: confirmation.scope.backend === "modal" ? "Modal" : "WaveSpeed" })}
+								<span className="flex items-center gap-1">$<Input type="number" min={confirmation.usd} step="any" value={allowanceAmount} onChange={(event) => setAllowanceAmount(event.target.value)} className="h-8 w-24" data-lipsync-allowance-input /></span>
+							</label>
+							<p className="text-muted-foreground text-xs">{t("Includes this step. Each approval uses its quoted maximum. Revoke in Settings → Services.")}</p>
+							{confirmation.grant && <p className="text-xs">{t("Permission remaining: {left}", { left: money(confirmation.grant.left) })}</p>}
+							<Button
+								variant="secondary"
+								disabled={reserving || !Number.isFinite(Number(allowanceAmount)) || Number(allowanceAmount) < confirmation.usd}
+								onClick={() => void confirmPress(confirmation, Number(allowanceAmount))}
+								data-lipsync-allowance-confirm
+							>
+								{t("Allow up to {cost} in total", { cost: Number(allowanceAmount) > 0 && Number.isFinite(Number(allowanceAmount)) ? money(Number(allowanceAmount)) : "…" })}
+							</Button>
+						</div>
+					)}
 					<AlertDialogFooter>
-						<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+						<AlertDialogCancel disabled={reserving}>{t("Cancel")}</AlertDialogCancel>
 						<AlertDialogAction
 							data-confirm-go
-							onClick={() => {
-								setConfirm(null);
-								if (confirmation && allows(confirmation.press)) run(confirmation.press, confirmation.usd);
+							disabled={reserving}
+							onClick={(event) => {
+								event.preventDefault();
+								if (confirmation) void confirmPress(confirmation);
 							}}
 						>
 							{t(confirmation?.press.voiceOnly ? "Voice only" : confirmation?.press.sample ? "Sample" : confirmation?.press.fresh ? "Another take" : label)}

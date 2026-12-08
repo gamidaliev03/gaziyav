@@ -1,5 +1,8 @@
 export type GenerationBackend = "modal" | "wavespeed";
 
+/** The selected service and its current connection, without credentials. */
+export type GenerationConnection = { backend: GenerationBackend; account: string | null };
+
 export interface GenerationBackendView {
 	backend: GenerationBackend;
 	waveSpeedKeyHint: string | null;

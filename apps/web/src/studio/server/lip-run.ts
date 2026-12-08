@@ -332,6 +332,7 @@ export async function runPieces(job: Job, o: {
 	/** The most the run may charge: a plan above it stops here, before anything is sent. */
 	maxUsd?: number;
 	expectedAccount?: string;
+	assertConnection?: () => void;
 	recoverOnly?: boolean;
 }): Promise<PiecesResult> {
 	const s = lipSettings();
@@ -382,6 +383,7 @@ export async function runPieces(job: Job, o: {
 		});
 		const recovery = !!o.recoverOnly || requests.some((request) => !!request.accepted);
 		const reusable = new Set(requests.flatMap((request, index) => request.cached || request.waveAttempt ? [index] : []));
+		if (!recovery) o.assertConnection?.();
 		const budget = !recovery && o.maxUsd != null
 			? model.api === "modal" ? await quoteModalLipsyncPlan(plan, model, signal, reusable) : await quoteWavespeedLipsyncPlan(plan, model, signal, reusable)
 			: undefined;
@@ -442,6 +444,7 @@ export async function runPieces(job: Job, o: {
 						billSeconds: r.seconds,
 						approvedMaxUsd: budget?.pieces[ri]?.usd ?? (o.maxUsd == null ? undefined : r.usd),
 						expectedAccount: o.expectedAccount ?? budget?.pieces[ri]?.account,
+						assertConnection: o.assertConnection,
 						resumeKey: rk,
 						accepted,
 						recoverOnly: recovery || waveAttempt,
