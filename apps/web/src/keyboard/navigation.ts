@@ -393,5 +393,12 @@ export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(
 		(control) => control.tabIndex >= 0 && !control.hasAttribute("disabled") && isVisible(control),
 	);
-	return tabStaysInList({ index: controls.indexOf(active), count: controls.length, backwards: ev.shiftKey });
+	const index = controls.indexOf(active);
+	if (!tabStaysInList({ index, count: controls.length, backwards: ev.shiftKey })) return false;
+	if (tracks) {
+		// Clip handles sit between tracks in the DOM. Walk only the track controls, then let Tab reach the next panel.
+		ev.preventDefault();
+		focusElement(controls[index + (ev.shiftKey ? -1 : 1)]);
+	}
+	return true;
 }
