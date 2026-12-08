@@ -16,6 +16,8 @@ Cut your footage, pick a frame from the timeline and turn it into the next shot.
 
 See a [timeline edit](assets/loops/edit-en.gif), [lip-sync](assets/loops/lipsync-en.gif) or [an assistant edit](assets/loops/claude-en.gif). [Explore the editor tour](https://gamidaliev03.github.io/gaziyav/tour/en.html).
 
+Start a rough cut in the browser and pick it up on Mac. In 1.0.102 and later, **Save project file…** carries the editable timeline and its media in a `.gaziyav` file. [Move an edit between Mac and browser](docs/guide.md#move-an-edit-between-mac-and-browser)
+
 ## Editing through chat
 
 On Mac, open **Editing assistant** in the top right. In **Settings → Claude / Codex**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.

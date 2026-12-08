@@ -34,6 +34,7 @@ import {
 	SlidersHorizontalIcon,
 	Clock01Icon,
 	FolderAddIcon,
+	FolderDownloadIcon,
 } from "@hugeicons/core-free-icons";
 import { EditorVersionsDialog } from "@/project/components/editor-versions-dialog";
 import { HugeiconsIcon } from "@/components/ui/icon";
@@ -51,6 +52,8 @@ import { ShareButton } from "./share-button";
 import { SectionSwitch } from "@/platform/desktop-sections";
 import { ToolSearch, ToolSearchButton } from "./tool-search/tool-search";
 import { AgentPill } from "@/agentview/components/agent-view";
+import { DEMO } from "@/demo/flag";
+import { saveProjectFile } from "@/project/file-commands";
 
 // of each build (src/family/edition.ts): the owner's build carries neither module.
 
@@ -290,6 +293,11 @@ function ProjectMenu() {
 				>
 					{t("Collect files into the project")}
 				</DropdownMenuItem>
+				{!DEMO && (
+					<DropdownMenuItem onSelect={() => void saveProjectFile(editor)} icon={<HugeiconsIcon icon={FolderDownloadIcon} />} data-testid="save-project-file">
+						{t("Save project file…")}
+					</DropdownMenuItem>
+				)}
 				<LayoutSubmenu />
 				<DropdownMenuSeparator />
 				<DropdownMenuLabel className="px-2.5 pt-1">{t("App")}</DropdownMenuLabel>

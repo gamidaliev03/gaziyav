@@ -21,13 +21,14 @@ import { EditorCore } from "@/core";
 import { importThroughPaste } from "@/mobile/shell/photos-button";
 import { setLanguage, useLang, useT } from "@/i18n";
 import { downloadBuffer, type ExportFileWriter } from "@/export";
+import { downloadBlob } from "@/utils/browser";
 import { mediaTimeToSeconds } from "@/wasm";
 import { openSettings } from "@/settings/settings-store";
 import { invokeAction } from "@/actions";
 import { storageService } from "@/services/storage/service";
 import type { TProjectMetadata } from "@/project/types";
 import { forgetSample, rememberProject, storedSampleId } from "./sample";
-import { EXTENSION, importProjectFile, projectFileBlob } from "./project-file";
+import { EXTENSION, importProjectFile, projectArchiveName, projectFileBlob } from "./project-file";
 import { browserAi, onBrowserAi } from "./ai-adapter";
 import { reopenTryCard } from "./try-card";
 import { LipsyncView } from "@/studio/components/lipsync-view";
@@ -61,7 +62,7 @@ async function saveBlob(blob: Blob, name: string, description: string, ext: stri
 			if ((error as Error)?.name === "AbortError") return false;
 		}
 	}
-	downloadBuffer({ buffer: await blob.arrayBuffer(), filename: name, mimeType: mime });
+	downloadBlob({ blob, filename: name });
 	return true;
 }
 
@@ -71,6 +72,7 @@ function pickFile(accept: string): Promise<File | null> {
 		input.type = "file";
 		input.accept = accept;
 		input.onchange = () => resolve(input.files?.[0] ?? null);
+		input.oncancel = () => resolve(null);
 		input.click();
 	});
 }
@@ -87,6 +89,7 @@ export function DemoBar() {
 	const ru = code !== "en";
 	const mediaInput = useRef<HTMLInputElement>(null);
 	const switchingProject = useRef(false);
+	const projectFileBusy = useRef(false);
 	const [projects, setProjects] = useState<TProjectMetadata[]>([]);
 	const activeId = editor.project.getActiveOrNull()?.metadata.id;
 	// In the desktop app the YouTube dialog (absent here) re-attaches to paid jobs after a reload; here the bar does it,
@@ -117,20 +120,41 @@ export function DemoBar() {
 	};
 	const saveFile = async () => {
 		const project = editor.project.getActiveOrNull();
-		if (!project) return;
-		await editor.project.saveCurrentProject();
-		const blob = await projectFileBlob(project.metadata.id);
-		if (await saveBlob(blob, `${project.metadata.name || "Gaziyav"}${EXTENSION}`, "Gaziyav project", EXTENSION, "application/octet-stream"))
-			toast.success(tr("The project is saved to a file."));
+		if (!project || projectFileBusy.current) return;
+		projectFileBusy.current = true;
+		try {
+			if (!(await editor.save.flush())) throw new Error(tr("Couldn't save the project"));
+			const blob = await projectFileBlob(project.metadata.id);
+			if (await saveBlob(blob, projectArchiveName(project.metadata.name), "Gaziyav project", EXTENSION, "application/octet-stream"))
+				toast.success(tr("The project is saved to a file."));
+		} catch (error) {
+			toast.error(tr("Couldn't save the project file"), { description: error instanceof Error ? error.message : undefined });
+		} finally {
+			projectFileBusy.current = false;
+		}
 	};
 	const openFile = async () => {
-		const file = await pickFile(`${EXTENSION},application/octet-stream`);
-		if (!file) return;
+		if (projectFileBusy.current) return;
+		projectFileBusy.current = true;
 		try {
-			await editor.project.saveCurrentProject().catch(() => {});
-			await openProject(await importProjectFile(file));
+			const file = await pickFile(EXTENSION);
+			if (!file) return;
+			const project = editor.project.getActiveOrNull();
+			if (project && !(await editor.save.flush())) throw new Error(tr("Couldn't save the project"));
+			const id = await importProjectFile(file);
+			if (project?.metadata.id !== editor.project.getActiveOrNull()?.metadata.id) {
+				toast.success(tr("Project file added to your library."));
+				return;
+			}
+			if (editor.save.getIsDirty() && !(await editor.save.flush())) {
+				toast.error(tr("The project file is in your library. Save the current project before switching."));
+				return;
+			}
+			await openProject(id);
 		} catch (error) {
 			toast.error(tr("This file couldn't be opened"), { description: error instanceof Error ? error.message : undefined });
+		} finally {
+			projectFileBusy.current = false;
 		}
 	};
 

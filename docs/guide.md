@@ -10,6 +10,12 @@ Choose a project format such as 9:16 for vertical video. Import with ⌘I or dro
 
 Most imported media stay linked to their original files. Before moving those files, choose **Collect files into the project** in the project menu. If the files have already moved, use **Relink…** on the missing media and point Gaziyav to their new folder.
 
+## Move an edit between Mac and browser
+
+In Gaziyav 1.0.102 or later, choose **File → Save project file…** to keep an editable `.gaziyav` file with the project's media. On Mac, choose a destination folder. On the other editor, use **File → Open project file…**. Gaziyav creates a separate project in that editor's library. Keep the `.gaziyav` file for another copy or use **Export** to render a video for sharing.
+
+To save a project with linked originals, keep those files accessible until saving finishes. The browser's media and codec support still applies when opening a project there.
+
 ## Connect the editing assistant
 
 Open **Settings → Claude / Codex** and connect **Codex · ChatGPT** or **Claude**. The Codex connection uses sign-in through the ChatGPT Mac app. Select an assistant in Gaziyav's right panel to use it for editing, scripts, titles, caption translation and the other text tools. Enabled editing, motion and SMM skills are available in the same panel.

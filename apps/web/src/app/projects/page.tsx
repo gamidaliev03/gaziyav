@@ -34,6 +34,7 @@ import {
 	Edit03Icon,
 	GridViewIcon,
 	Clock01Icon,
+	FolderOpenIcon,
 	InformationCircleIcon,
 	LeftToRightListDashIcon,
 	Message01Icon,
@@ -71,6 +72,7 @@ import { TrashView } from "./trash-view";
 import { McpBridge } from "@/mcp/bridge";
 import { t, useT } from "@/i18n";
 import { SectionSwitch } from "@/platform/desktop-sections";
+import { isProjectFile, useOpenProjectFile } from "@/project/file-commands";
 // a duplicated project keeps its grading stills (listens for «gz:project-duplicated»)
 import "@/colour/grade/gallery/stills-duplicate";
 
@@ -182,6 +184,10 @@ export default function ProjectsPage() {
 	const editor = useEditor();
 	const sortOption: TProjectSortOption = `${sortKey}-${sortOrder}`;
 	const { start, starting } = useStartProject();
+	const projectFile = useOpenProjectFile(async () => {
+		await whenProjectsRead(editor);
+		if (!editor.project.getIsInitialized() || editor.project.getIsLoading()) throw new Error(t("Couldn't read the project list."));
+	});
 	const [dragging, setDragging] = useState(false);
 	const dragDepth = useRef(0);
 	// ⌘N makes a new project here too, as in the editor (final check 04.11 №10).
@@ -213,6 +219,10 @@ export default function ProjectsPage() {
 	useNativeMenu("projects", (cmd) => {
 		if (cmd === "keys") {
 			openSettings();
+			return true;
+		}
+		if (cmd === "open-project-file") {
+			if (!starting) projectFile.pickProjectFile();
 			return true;
 		}
 		if (cmd !== "new-project") return false;
@@ -253,8 +263,15 @@ export default function ProjectsPage() {
 			e.preventDefault();
 			dragDepth.current = 0;
 			setDragging(false);
-			const files = Array.from(e.dataTransfer.files).filter((f) => /^(video|audio|image)\//.test(f.type) || /\.(mov|mp4|m4v|webm|mkv|mp3|wav|m4a|aac|png|jpe?g|heic|gif|webp)$/i.test(f.name));
-			if (files.length) void start({ files });
+			const files = Array.from(e.dataTransfer.files);
+			const archives = files.filter(isProjectFile);
+			if (archives.length) {
+				if (files.length === 1 && !starting) void projectFile.openProjectFile(archives[0]);
+				else if (files.length > 1) toast.error(t("Open one project file at a time."));
+				return;
+			}
+			const media = files.filter((f) => /^(video|audio|image)\//.test(f.type) || /\.(mov|mp4|m4v|webm|mkv|mp3|wav|m4a|aac|png|jpe?g|heic|gif|webp)$/i.test(f.name));
+			if (media.length) void start({ files: media });
 			else toast.error("Those files can't go into a video", { description: "Drop video, audio or image files." });
 		},
 	};
@@ -264,6 +281,7 @@ export default function ProjectsPage() {
 	return (
 		<div className="pc-canvas text-foreground relative flex h-screen overflow-hidden" {...dropProps}>
 			<MigrationDialog />
+			{projectFile.picker}
 			<McpBridge page="projects" />
 			<div className="flex min-w-0 flex-1 flex-col">
 				<TitleBar />
@@ -276,7 +294,7 @@ export default function ProjectsPage() {
 								{/* The page is "Projects" (window title, VoiceOver, tests). */}
 								<h1 className="sr-only">Projects</h1>
 								<section aria-label="Your projects" className="flex flex-col gap-4">
-									<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} />
+									<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} onOpenFile={projectFile.pickProjectFile} />
 									{projectListFailed && (
 										<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-foreground/5 px-3 py-2">
 											<p className="text-muted-foreground text-sm">{t("Couldn't read the project list.")}</p>
@@ -398,7 +416,7 @@ function ProjectSearch() {
 }
 
 /** CapCut's Projects header: search · view ▾ · Trash · Project sync; while choosing, the actions for the chosen. */
-function ProjectsToolbar({ projectIds, onStart, starting }: { projectIds: string[]; onStart: StartProject; starting: boolean }) {
+function ProjectsToolbar({ projectIds, onStart, starting, onOpenFile }: { projectIds: string[]; onStart: StartProject; starting: boolean; onOpenFile: () => void }) {
 	const t = useT();
 	const { selectedProjectIds, setSelectedProjects, clearSelectedProjects, setPage } = useProjectsStore();
 	const selected = selectedProjectIds.length;
@@ -430,6 +448,9 @@ function ProjectsToolbar({ projectIds, onStart, starting }: { projectIds: string
 				<button type="button" data-testid="open-trash" onClick={() => setPage("trash")} className={TOOLBAR_BUTTON}>
 					<HugeiconsIcon icon={Delete02Icon} className="size-4" />
 					Trash
+				</button>
+				<button type="button" data-testid="open-project-file" aria-label={t("Open project file…")} title={t("Open project file…")} disabled={starting} onClick={onOpenFile} className={TOOLBAR_BUTTON}>
+					<HugeiconsIcon icon={FolderOpenIcon} className="size-4" />
 				</button>
 				<NewProjectButton onStart={onStart} starting={starting} />
 			</div>

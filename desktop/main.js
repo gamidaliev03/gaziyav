@@ -944,6 +944,7 @@ const WATCH_MENU_KEYS = `(() => {
 const MENU_RU = {
 	"About Gaziyav": "О программе Gaziyav", "Settings…": "Настройки…", "Hide Gaziyav": "Скрыть Gaziyav", "Hide Others": "Скрыть остальные",
 	"Show All": "Показать все", "Quit Gaziyav": "Завершить Gaziyav", File: "Файл", "New Project": "Новый проект", "Import Media…": "Импортировать медиа…",
+	"Open project file…": "Открыть файл проекта…", "Save project file…": "Сохранить файл проекта…",
 	"Add from YouTube…": "Добавить с YouTube…", "Import from Link (YouTube)…": "Импорт по ссылке (YouTube)…", "Close Project": "Закрыть проект", "Export…": "Экспортировать…", "All Projects": "Все проекты", "Close Window": "Закрыть окно", Edit: "Правка",
 	Undo: "Отменить", Redo: "Повторить", Cut: "Вырезать", Copy: "Копировать", Paste: "Вставить", "Select All": "Выделить всё", View: "Вид",
 	Appearance: "Оформление", Dark: "Тёмное", Light: "Светлое", System: "Как в системе", "Enter Full Screen": "Перейти в полноэкранный режим", Window: "Окно",
@@ -1001,6 +1002,8 @@ function buildMenu() {
 			label: L("File"),
 			submenu: [
 				item("new-project", L("New Project"), "CmdOrCtrl+N"),
+				item("open-project-file", L("Open project file…")),
+				item("save-project-file", L("Save project file…")),
 				item("import", L("Import Media…"), "CmdOrCtrl+I"),
 				item("youtube", L("Import from Link (YouTube)…"), "CmdOrCtrl+Shift+Y"),
 				item("export", L("Export…"), "CmdOrCtrl+E"),
@@ -1091,7 +1094,7 @@ function setMenuContext(context) {
 	// (YouTube adds to a project's Media; the shortcut table and the Claude chat column belong to the editor; All
 	// Projects is Home itself. The chat toggle did nothing at Home — the column only exists beside an open project
 	// (modules/agent-host.js place(): want = layout.open && project) — so it is honestly disabled there, not a dead item.)
-	for (const id of ["import", "export", "youtube", "shortcuts", "projects", "chat"]) {
+	for (const id of ["import", "export", "youtube", "shortcuts", "projects", "chat", "save-project-file"]) {
 		const entry = menu.getMenuItemById(id);
 		if (entry) entry.enabled = menuContext === "editor";
 	}
@@ -1714,6 +1717,8 @@ ipcMain.handle("studio:share", (event, file) => {
 // A folder picker for settings (On-device AI → My library folder).
 ipcMain.handle("studio:pick-folder", async (event, title) => {
 	if (!fromApp(event)) return null;
+	const testFolder = TEST ? process.env.STUDIO_TEST_PICK_FOLDER : undefined;
+	if (testFolder && path.isAbsolute(testFolder)) return testFolder;
 	const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
 	const result = await dialog.showOpenDialog(win, { title: String(title || "Choose a folder"), properties: ["openDirectory"] });
 	return result.canceled ? null : (result.filePaths[0] ?? null);

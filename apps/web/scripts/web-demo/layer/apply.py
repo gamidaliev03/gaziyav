@@ -124,7 +124,7 @@ edit(
 
 # 3. the header: the site / File / Themes / Help / language strip instead of the sections; Export of the browser
 H = "src/components/editor/editor-header.tsx"
-edit(H, 'import { AgentPill } from "@/agentview/components/agent-view";', 'import { AgentPill } from "@/agentview/components/agent-view";\nimport { DEMO } from "@/demo/flag";\nimport { DemoBar, DemoExportButton } from "@/demo/ui";', "@/demo/ui")
+edit(H, 'import { AgentPill } from "@/agentview/components/agent-view";', 'import { AgentPill } from "@/agentview/components/agent-view";\nimport { DemoBar, DemoExportButton } from "@/demo/ui";', "@/demo/ui")
 edit(
     H,
     r'<div className="flex min-w-0 items-center gap-3 pl-\[73px\]">\n(\t+)<SectionSwitch />',

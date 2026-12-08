@@ -17,6 +17,7 @@ import { splitKnownFiles } from "./panels/assets/views/known-files";
 import { openSettings } from "@/settings/settings-store";
 import { invokeAction } from "@/actions";
 import { isKeyboardOverlayOpen } from "@/keyboard/navigation";
+import { saveProjectFile, useOpenProjectFile } from "@/project/file-commands";
 
 type MenuHandler = (command: string) => boolean;
 
@@ -49,6 +50,7 @@ export function NativeBridge() {
 	const editor = useEditor();
 	const router = useRouter();
 	const fileInput = useRef<HTMLInputElement>(null);
+	const projectFile = useOpenProjectFile();
 
 	useNativeMenu("editor", (cmd) => {
 		const el = document.activeElement;
@@ -88,6 +90,12 @@ export function NativeBridge() {
 			case "import":
 				useAssetsPanelStore.getState().setActiveTab("media");
 				fileInput.current?.click();
+				return true;
+			case "open-project-file":
+				projectFile.pickProjectFile();
+				return true;
+			case "save-project-file":
+				void saveProjectFile(editor);
 				return true;
 			case "youtube":
 				useAssetsPanelStore.getState().setActiveTab("media");
@@ -200,17 +208,20 @@ export function NativeBridge() {
 	};
 
 	return (
-		<input
-			ref={fileInput}
-			type="file"
-			accept="image/*,video/*,audio/*"
-			multiple
-			hidden
-			onChange={(e) => {
-				const files = Array.from(e.currentTarget.files ?? []);
-				e.currentTarget.value = "";
-				void importFiles(files);
-			}}
-		/>
+		<>
+			{projectFile.picker}
+			<input
+				ref={fileInput}
+				type="file"
+				accept="image/*,video/*,audio/*"
+				multiple
+				hidden
+				onChange={(e) => {
+					const files = Array.from(e.currentTarget.files ?? []);
+					e.currentTarget.value = "";
+					void importFiles(files);
+				}}
+			/>
+		</>
 	);
 }
