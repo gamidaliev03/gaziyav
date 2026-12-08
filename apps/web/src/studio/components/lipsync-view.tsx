@@ -1005,8 +1005,8 @@ function ClipLine({ clip, piece, empty }: { clip: ClipRef | null; piece: string;
 		);
 	}
 	return (
-		<div className="bg-card flex min-w-0 items-center gap-2.5 rounded-lg border p-2" data-testid="clip-card">
-			<div className="w-24 shrink-0">
+		<div className="bg-card flex min-w-0 items-center gap-2.5 rounded-lg border p-2 [[data-tool-short]_&]:gap-2 [[data-tool-short]_&]:p-1" data-testid="clip-card">
+			<div className="w-24 shrink-0 [[data-tool-short]_&]:w-12">
 				<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">
@@ -1014,7 +1014,7 @@ function ClipLine({ clip, piece, empty }: { clip: ClipRef | null; piece: string;
 					{clip.asset.name}
 				</span>
 				<span className="text-muted-foreground text-[11px] tabular-nums [overflow-wrap:anywhere]">
-					{tc(clip.at)}–{tc(clip.at + clip.length)} · {piece}
+					<span className="[[data-tool-short]_&]:hidden">{tc(clip.at)}–{tc(clip.at + clip.length)} · </span>{piece}
 				</span>
 			</div>
 		</div>
