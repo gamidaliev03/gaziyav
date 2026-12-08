@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const save = require("./export-save");
+const { startAlphaEncoder } = require("./export-alpha");
 
 /**
  * deps: { test, fromApp(event), ensureWindow(), window(), insideSpace(file), exportDir(), lang(), log(…) }
@@ -66,6 +67,7 @@ function register(deps) {
 		if (!entry) return;
 		files.delete(id);
 		lastTarget.delete(id);
+		await entry.encoder?.cancel();
 		await entry.handle?.close().catch(() => {});
 		if (entry.dir) await fs.promises.rm(entry.dir, { recursive: true, force: true }).catch(() => {});
 		else if (!entry.external) await fs.promises.rm(entry.file, { force: true }).catch(() => {});
@@ -157,7 +159,7 @@ function register(deps) {
 					theJournal().rememberFolder(folder);
 					const file = save.partPath(path.join(folder, save.cleanName(where.filename)));
 					const handle = await fs.promises.open(file, "wx+");
-					files.set(id, { dir: null, file, handle, beside: folder });
+					files.set(id, { owner: event.sender.id, dir: null, file, handle, beside: folder });
 					return id;
 				}
 			} catch {
@@ -167,39 +169,88 @@ function register(deps) {
 		const dir = await fs.promises.mkdtemp(path.join(app.getPath("temp"), `Gaziyav-export-${process.pid}-`));
 		const file = path.join(dir, "export");
 		const handle = await fs.promises.open(file, "w+");
-		files.set(id, { dir, file, handle });
+		files.set(id, { owner: event.sender.id, dir, file, handle });
 		return id;
 	});
+	const owned = (event, id) => {
+		const entry = fromApp(event) && files.get(id);
+		if (!entry || entry.owner !== event.sender.id) throw new Error("This export is unavailable.");
+		return entry;
+	};
+	ipcMain.handle("studio:export-alpha-start", async (event, id, options) => {
+		const entry = owned(event, id);
+		const audio = options?.audioId === undefined ? null : owned(event, options.audioId);
+		if (entry.alpha || !entry.handle || entry.writing || audio === entry || audio?.alpha || audio?.writing) throw new Error("Invalid alpha export files.");
+		entry.alpha = "starting";
+		try {
+			if ((await entry.handle.stat()).size !== 0) throw new Error("Alpha export needs an empty output.");
+			await closeWhole(entry);
+			if (audio) await closeWhole(audio);
+			if (files.get(id) !== entry) throw new Error("Alpha export cancelled.");
+			const binary = path.join(process.resourcesPath, "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+			entry.encoder = startAlphaEncoder(binary, entry.file, options, audio?.file);
+			entry.alpha = "writing";
+		} catch (error) {
+			await remove(id);
+			throw error;
+		}
+	});
+	ipcMain.handle("studio:export-alpha-write", async (event, id, frame) => {
+		const entry = owned(event, id);
+		if (entry.alpha !== "writing") throw new Error("Alpha export is not accepting frames.");
+		try { await entry.encoder.write(frame); }
+		catch (error) { await remove(id); throw error; }
+	});
+	ipcMain.handle("studio:export-alpha-finish", async (event, id) => {
+		const entry = owned(event, id);
+		if (entry.alpha !== "writing") throw new Error("Alpha export is not accepting frames.");
+		entry.alpha = "finishing";
+		try {
+			await entry.encoder.finish();
+			const handle = await fs.promises.open(entry.file, "r+");
+			let size;
+			try {
+				await handle.sync();
+				size = (await handle.stat()).size;
+			} finally { await handle.close(); }
+			if (!size || files.get(id) !== entry) throw new Error("Alpha export did not finish.");
+			entry.alpha = "ready";
+			delete entry.encoder;
+			return size;
+		} catch (error) { await remove(id); throw error; }
+	});
 	ipcMain.handle("studio:export-file-write", async (event, id, position, data) => {
-		const entry = fromApp(event) ? files.get(id) : null;
-		if (!entry?.handle || !(data instanceof Uint8Array) || !Number.isSafeInteger(position) || position < 0) throw new Error("bad export write");
+		const entry = owned(event, id);
+		if (entry?.alpha || !entry?.handle || !(data instanceof Uint8Array) || !Number.isSafeInteger(position) || position < 0) throw new Error("bad export write");
 		// Test mode: <user data>/test-disk-full.txt makes every write fail as a full disk does, while it is there.
 		if (test && testFile("test-disk-full.txt") !== null) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-		await save.writeChunk(entry.handle, data, position);
+		entry.writing = (entry.writing ?? 0) + 1;
+		try { await save.writeChunk(entry.handle, data, position); }
+		finally { entry.writing--; }
 	});
 	// The file starts again from nothing (the renderer fell back to its other way of writing the same export).
 	ipcMain.handle("studio:export-file-reset", async (event, id) => {
-		const entry = fromApp(event) ? files.get(id) : null;
-		if (!entry?.handle) throw new Error("bad export reset");
+		const entry = owned(event, id);
+		if (entry?.alpha || !entry?.handle) throw new Error("bad export reset");
 		await entry.handle.truncate(0);
 	});
 	// Free bytes where an export's file grows (said when the disk fills up in the middle of it).
 	ipcMain.handle("studio:export-file-space", async (event, id) => {
-		const entry = fromApp(event) ? files.get(id) : null;
+		const entry = owned(event, id);
 		if (!entry) return { freeBytes: null };
 		return { freeBytes: fakeFree() ?? (await save.freeBytes(path.dirname(entry.file))) };
 	});
 	// The finished file for the ffmpeg pass: the server reads it from disk.
 	ipcMain.handle("studio:export-file-path", async (event, id) => {
-		const entry = fromApp(event) ? files.get(id) : null;
-		if (!entry) throw new Error("This export is gone: export it again");
+		const entry = owned(event, id);
+		if (!entry || (entry.alpha && entry.alpha !== "ready")) throw new Error("The export is unavailable or unfinished.");
 		await closeWhole(entry, { durable: false });
 		return entry.file;
 	});
 	// Export → «Export to» folder: the file gets its name there (never over an existing one) by one rename.
 	ipcMain.handle("studio:export-file-move", async (event, id, folder, filename) => {
-		const entry = fromApp(event) ? files.get(id) : null;
-		if (!entry) throw new Error("This export is gone: export it again");
+		const entry = owned(event, id);
+		if (!entry || (entry.alpha && entry.alpha !== "ready")) throw new Error("The export is unavailable or unfinished.");
 		await closeWhole(entry);
 		// (a folder that went away, an unplugged disk, is said, never made again on this Mac)
 		if (!path.isAbsolute(folder)) throw new Error("Choose the export folder again.");
@@ -215,8 +266,8 @@ function register(deps) {
 	});
 	// No folder chosen: the Save dialog, then the same one step. A closed dialog keeps the file for «Save again».
 	ipcMain.handle("studio:export-file-save", async (event, id, filename, again, saveId) => {
-		const entry = fromApp(event) ? files.get(id) : null;
-		if (!entry) throw new Error("This export is gone: export it again");
+		const entry = owned(event, id);
+		if (!entry || (entry.alpha && entry.alpha !== "ready")) throw new Error("The export is unavailable or unfinished.");
 		await closeWhole(entry);
 		await saveThroughDialog({ key: id, source: entry.file, name: save.cleanName(filename), saveId, again: again === true, onPlaced: () => remove(id) });
 	});
@@ -250,7 +301,7 @@ function register(deps) {
 		}
 	});
 	ipcMain.handle("studio:export-file-discard", async (event, id) => {
-		if (fromApp(event)) await remove(id);
+		if (fromApp(event) && files.get(id)?.owner === event.sender.id) await remove(id);
 	});
 	// The journal of exports in flight: begin(entry) → id, update(id, patch), end(id), interrupted(session) → entries.
 	ipcMain.handle("studio:export-journal", (event, op, a, b) => {
@@ -310,6 +361,7 @@ function register(deps) {
 		quit() {
 			for (const entry of files.values()) {
 				try {
+					entry.encoder?.cancel();
 					if (entry.dir) fs.rmSync(entry.dir, { recursive: true, force: true });
 					else if (!entry.external) fs.rmSync(entry.file, { force: true });
 				} catch {}

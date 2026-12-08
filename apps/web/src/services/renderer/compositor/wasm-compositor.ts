@@ -2,7 +2,9 @@ import {
 	getCompositorCanvas,
 	getLastFrameProfile,
 	initCompositor,
+	releaseAlphaFrameBuffer,
 	releaseTexture,
+	renderAlphaFrame,
 	renderFrame,
 	resizeCompositor,
 	uploadTexture,
@@ -106,6 +108,15 @@ class WasmCompositor {
 				getLastFrameProfile() as Array<{ name: string; durationMs: number }>,
 			);
 		}
+	}
+
+	renderWithAlpha(frame: FrameDescriptor, width: number, height: number) {
+		registerItemShaders(frame.items);
+		return renderAlphaFrame(frame, width, height);
+	}
+
+	releaseAlphaFrames() {
+		releaseAlphaFrameBuffer();
 	}
 
 	private syncExternalTexture(texture: ExternalTextureDescriptor) {

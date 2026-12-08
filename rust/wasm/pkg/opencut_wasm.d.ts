@@ -149,7 +149,11 @@ export function parseTimecode(arg0: ParseTimecodeOptions): MediaTime | undefined
  */
 export function registerEffectShader(id: string, wgsl: string): void;
 
+export function releaseAlphaFrameBuffer(): void;
+
 export function releaseTexture(id: string): void;
+
+export function renderAlphaFrame(options: any, width: number, height: number): Promise<Uint8Array>;
 
 export function renderFrame(options: any): void;
 

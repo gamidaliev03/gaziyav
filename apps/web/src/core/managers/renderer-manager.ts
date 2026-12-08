@@ -144,6 +144,8 @@ export class RendererManager {
 		try {
 			const stopped: ExportResult = { success: false, cancelled: true };
 			if (onCancel?.()) return stopped;
+			const alpha = options.alphaToFile;
+			if (options.alphaCodec && !alpha) return { success: false, error: "The transparent export encoder is unavailable." };
 			// The project manager has already cut the requested range on its captured timeline.
 			const sceneTracks = playbackTracks(this.editor, base, snapshot);
 			const tracks = options.elements
@@ -189,7 +191,7 @@ export class RendererManager {
 
 			// Export as a build (export/build): the film's stretches, each with a key of everything that can change its
 			// pixels, and what the app's work folder already holds of them. Null: this export is made the old way.
-			const plan = await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps }).catch(() => null);
+			const plan = alpha ? null : await planBuild({ options, tracks, mediaAssets, duration, canvasSize, background: settings.background, fps: exportFps }).catch(() => null);
 
 			// (held in an object: it is set from inside mixSound and let go of by the build exporter)
 			if (onCancel?.()) return stopped;
@@ -244,7 +246,7 @@ export class RendererManager {
 				mediaAssets,
 				duration,
 				canvasSize,
-				background: settings.background,
+				background: alpha ? { type: "color", color: "transparent" } : settings.background,
 			});
 
 			/** Runs one exporter to its end, with the bar, the time left and Cancel. */
@@ -268,6 +270,9 @@ export class RendererManager {
 					if (cancelled || onCancel?.()) return stopped;
 					if (!made) return { success: false, error: "Export failed to produce buffer" };
 					return made instanceof ArrayBuffer ? { success: true, buffer: made, expectedAudio } : { success: true, bytes: made.bytes, expectedAudio };
+				} catch (error) {
+					if (cancelled || onCancel?.()) return stopped;
+					throw error;
 				} finally {
 					clearInterval(cancelInterval);
 				}
@@ -310,23 +315,24 @@ export class RendererManager {
 				}
 			}
 
-			return await run(
-				new SceneExporter({
-					width: canvasSize.width,
-					height: canvasSize.height,
-					outputSize: options.size,
-					cover: options.cover,
-					master: options.master,
-					bitrate: options.bitrate,
-					toFile: options.toFile,
-					hardwareEncoding: options.hardwareEncoding,
-					fps: exportFps,
-					format,
-					quality,
-					shouldIncludeAudio: !!includeAudio,
-					audioBuffer: mix.buffer || undefined,
-				}),
-			);
+			const exporter = new SceneExporter({
+				width: canvasSize.width,
+				height: canvasSize.height,
+				outputSize: options.size,
+				cover: options.cover,
+				master: options.master,
+				bitrate: options.bitrate,
+				toFile: options.toFile,
+				alpha,
+				hardwareEncoding: options.hardwareEncoding,
+				fps: exportFps,
+				format,
+				quality,
+				shouldIncludeAudio: !!includeAudio,
+				audioBuffer: mix.buffer || undefined,
+			});
+			mix.buffer = null;
+			return await run(exporter);
 		} catch (error) {
 			console.error("Export failed:", error);
 			return {

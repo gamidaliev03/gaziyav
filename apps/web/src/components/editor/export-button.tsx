@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { EXPORT_PLATFORMS, type ExportPlatform, type ExportPlatformId, platformsFor } from "@/export/defaults";
 import { SmmExportButton } from "@/share/components/smm-panel";
 import { type ExportFallbackNote, downloadFromServer, keptFileOf, placeOnServer, playExportChime, saveToFolder, type TranscodeJob, transcodeOnServer } from "@/export/deliver";
+import { makeAlphaExportSink, type AlphaCodec } from "@/export/alpha";
 import { coverFrames, coverSeconds, exactRate, framesAt } from "@/export/frame-count";
 import { type AppExportFile, type DiskWaiting, diskWriter } from "@/export/disk";
 import { forgetInterrupted, journalBegin, journalEnd, type JournalId, journalUpdate } from "@/export/journal";
@@ -73,7 +74,7 @@ import { exportSaveName, matchesDownload } from "./export/file-name";
 import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
-import { lookAtWrittenExport } from "./export/check-written";
+import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
@@ -121,6 +122,18 @@ type StudioApp = {
 type DiskRender = { disk: string; bytes: number };
 const studioApp = () => (typeof window === "undefined" ? undefined : (window as unknown as { studioApp?: StudioApp }).studioApp);
 
+function isAlphaCodec(codec: ExportCodec): codec is AlphaCodec {
+	return codec === "prores_4444" || codec === "prores_4444xq" || codec === "rle";
+}
+
+function alphaCodecOf(target: ExportTarget): AlphaCodec | undefined {
+	return target.container === "mov" && target.color === "sdr" && isAlphaCodec(target.codec) ? target.codec : undefined;
+}
+
+function hasAlphaBridge(file: Partial<AppExportFile> | undefined): boolean {
+	return typeof file?.startAlpha === "function" && typeof file.writeAlpha === "function" && typeof file.finishAlpha === "function";
+}
+
 /** The journal entry (export/journal.ts) of the export a line belongs to: ended when the export ends, whatever the end. */
 type Journal = JournalId;
 
@@ -158,12 +171,12 @@ const forcedFallbacks = (): Array<"smooth" | "upscale" | "hardware"> => {
 };
 
 /** The file is on disk: the job says where, with Show in Finder; Share learns of it; the chime and the Mac notification (Settings). */
-function exportSaved(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal) {
+function exportSaved(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, expect?: WrittenExportExpectation) {
 	// the written file is looked at first: «Done» only for a file that is whole (IDEAL reliable §4). The line stays as it
 	// is meanwhile — running, its bar full — and ends once, at the look's answer: finished first and set running again
 	// here, the Dock bar went full → gone → full → gone at the end of every export (exp, 14.11).
 	if (useJobsStore.getState().jobs.find((j) => j.id === jobId)?.status === "running") jobCenter.update(jobId, { stage: "Checking the file", progress: 1, eta: null, cancel: undefined });
-	void lookAtWrittenExport(filePath, manifest).then(({ problem, verified }) => {
+	void lookAtWrittenExport(filePath, expect ?? manifest).then(({ problem, verified }) => {
 		journalEnd(journal);
 		if (!problem) return exportDone(projectId, filePath, bytes, manifest, jobId, verified);
 		const app = studioApp();
@@ -235,7 +248,16 @@ const pendingSaves = new Set<{ jobId: string }>();
  * full disk is not an end: the line says how much is missing and the file is saved there by itself when there is room.
  * `again(true)` saves to the place chosen last time, with no dialog.
  */
-function watchDownload(projectId: string, filename: string, bytes: number, again: (samePlace?: boolean) => void, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, saveId?: string, waiting = false) {
+function watchDownload(
+	projectId: string,
+	filename: string,
+	bytes: number,
+	again: (samePlace?: boolean) => void,
+	manifest?: ManifestDraft,
+	jobId = EXPORT_JOB,
+	options: { journal?: Journal; saveId?: string; waiting?: boolean; expect?: WrittenExportExpectation } = {},
+) {
+	const { journal, saveId, waiting = false, expect } = options;
 	const line = { jobId };
 	// The file is made: the line is «done» while the dialog is open — also after «Save again» on a closed dialog (the
 	// line was «error», and the chip kept saying «Export failed» while the person was saving); the chip's own Retry
@@ -250,7 +272,7 @@ function watchDownload(projectId: string, filename: string, bytes: number, again
 	}
 	pendingSaves.add(line);
 	const saveAgain = () => {
-		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal, saveId);
+		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: false });
 		again();
 	};
 	const off = app.onDownload((info) => {
@@ -258,7 +280,7 @@ function watchDownload(projectId: string, filename: string, bytes: number, again
 		if (!matchesDownload(info, filename, saveId)) return;
 		off();
 		pendingSaves.delete(line);
-		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal);
+		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal, expect);
 		else if (info.state === "interrupted" && info.reason === "space") {
 			// The disk of the chosen place is full: the made file is kept, and tried again every few seconds.
 			const short = Math.max(0, (info.needBytes ?? bytes) - (info.freeBytes ?? 0));
@@ -268,7 +290,7 @@ function watchDownload(projectId: string, filename: string, bytes: number, again
 			const timer = window.setTimeout(() => {
 				pendingSaves.delete(line);
 				if (stopped) return;
-				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, journal, saveId, true);
+				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: true });
 				again(true);
 			}, SPACE_RETRY_MS);
 			jobCenter.upsert(line.jobId, {
@@ -355,7 +377,7 @@ async function bufferToDisk(file: Partial<AppExportFile>, buffer: ArrayBuffer, w
  * went: the job then offers "Show in Finder". A closed dialog keeps the file, so "Save again" does not render again.
  * The file is never written under its final name: it gets it by one rename when it is whole (export/disk.ts).
  */
-async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal } = {}) {
+async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal; expect?: WrittenExportExpectation } = {}) {
 	// as it can be saved: no characters Chromium changes, within the file-name limit, its extension kept
 	const filename = exportSaveName(asked);
 	const file = studioApp()?.exportFile;
@@ -370,26 +392,26 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 			const moveTo = file.moveTo;
 			jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
 			const saved = await throughFullDisk(() => moveTo(disk, folder, filename), { bytes, folder, signal: extra.signal, stage: "Saving the file" });
-			exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal);
+			exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal, extra.expect);
 			return;
 		}
 		jobCenter.finish(EXPORT_JOB);
 		const saveId = file?.supportsSaveId ? crypto.randomUUID() : undefined;
 		const again = (samePlace?: boolean) => void file?.save?.(disk, filename, samePlace, saveId);
-		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, extra.journal, saveId);
+		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, { ...extra, saveId });
 		again();
 		return;
 	}
 	if (folder) {
 		jobCenter.update(EXPORT_JOB, { stage: "Saving the file" });
 		const saved = await saveToFolder({ data: buffer, folder, name: filename, signal: extra.signal });
-		exportSaved(projectId, saved, buffer.byteLength, manifest, EXPORT_JOB, extra.journal);
+		exportSaved(projectId, saved, buffer.byteLength, manifest, EXPORT_JOB, extra.journal, extra.expect);
 		return;
 	}
 	jobCenter.finish(EXPORT_JOB);
 	const held = buffer;
 	const again = () => downloadBuffer({ buffer: held, filename, mimeType });
-	watchDownload(projectId, filename, buffer.byteLength, again, manifest, EXPORT_JOB, extra.journal);
+	watchDownload(projectId, filename, buffer.byteLength, again, manifest, EXPORT_JOB, extra);
 	again();
 }
 
@@ -486,7 +508,7 @@ async function transcodeAndSave(input: {
 	// (the Mac app places the server's file by one rename; a browser downloads it)
 	const saveId = file?.supportsSaveId && file.saveFrom ? crypto.randomUUID() : undefined;
 	const again = (samePlace?: boolean) => (file?.saveFrom ? void file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
-	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, input.journal, saveId);
+	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, { journal: input.journal, saveId });
 	again();
 }
 
@@ -505,9 +527,12 @@ function shortFolder(folder: string): string {
 	return `${text.slice(0, 12)}…${text.slice(-18)}`;
 }
 
-function exportErrorText(error: string | undefined): string {
+function exportErrorText(error: string | undefined, transparent = false): string {
 	const reason = error?.trim();
 	if (reason && DISK_FULL.test(reason)) return "The disk is full: free some space or choose another folder, then export again.";
+	if (transparent) {
+		return reason ? t("Couldn't export transparent video: {reason}", { reason: t(reason) }) : t("Couldn't export transparent video.");
+	}
 	if (!reason || /^unknown/i.test(reason)) {
 		return "Couldn't render the video. Check that every clip on the timeline still plays, then export again.";
 	}
@@ -546,7 +571,7 @@ let queueCount = 0;
  * kill, a crash or a power cut can be offered again at the next start exactly as it was (runExportRequest).
  */
 export type ExportRequest =
-	| { kind: "video"; options: Omit<ExportOptions, "cover" | "toFile">; cover?: { dataUrl: string; seconds: number }; delivery: Delivery; captions: boolean; manifest?: ManifestDraft }
+	| { kind: "video"; options: Omit<ExportOptions, "cover" | "toFile" | "alphaToFile">; cover?: { dataUrl: string; seconds: number }; delivery: Delivery; captions: boolean; manifest?: ManifestDraft }
 	| { kind: "audio"; input: { range?: { start: number; end: number }; normalize: boolean; targetLufs?: number }; fileBase: string; format: AudioFileFormat; folder?: string; manifest?: ManifestDraft };
 
 /** The cover's picture as text (it lives only in memory): a PNG, or a JPEG when the PNG is too large for the journal. */
@@ -567,7 +592,7 @@ function coverData(cover: NonNullable<ExportOptions["cover"]>): { dataUrl: strin
 }
 
 function videoRequest(options: ExportOptions, delivery: Delivery, captions: boolean, manifest?: ManifestDraft): ExportRequest {
-	const { cover, toFile: _toFile, ...plain } = options;
+	const { cover, toFile: _toFile, alphaToFile: _alphaToFile, ...plain } = options;
 	return { kind: "video", options: plain, ...(cover ? { cover: coverData(cover) } : {}), delivery, captions, manifest };
 }
 
@@ -792,13 +817,28 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 	// In the Mac app the file grows on disk, not in memory: a long video filled it and froze the Mac (05.11). With an
 	// «Export to» folder and no second pass it grows beside its place (a hidden part name) and gets its name by one
 	// rename at the end; else in the app's temp folder.
-	const file = studioApp()?.exportFile;
+	const app = studioApp();
+	const file = app?.exportFile;
 	const beside = share === 0 && delivery.folder ? { folder: delivery.folder, filename: exportSaveName(delivery.filename) } : null;
-	const disk = file?.open && file.write ? await file.open(beside).catch(() => null) : null;
+	let disk: string | null = null;
 	const dropDisk = () => {
-		if (disk) void file?.discard?.(disk);
+		if (disk) void file?.discard?.(disk).catch(() => {});
 	};
 	try {
+		const alphaCodec = options.alphaCodec;
+		if (alphaCodec) {
+			const canSave = delivery.folder ? !!file?.moveTo : !!file?.save && !!app?.onDownload;
+			if (!file?.open || !hasAlphaBridge(file) || !canSave) throw new Error(t("Transparent video export requires the desktop app's alpha encoder."));
+			if (delivery.job || alphaCodec !== alphaCodecOf(delivery.target)) throw new Error(t("Transparent video requires SDR MOV with ProRes 4444, ProRes 4444 XQ, or RLE."));
+			disk = await file.open(beside).catch((error) => {
+				if (isDiskFull(error)) throw error;
+				const reason = error instanceof Error ? error.message : String(error);
+				throw new Error(t("Couldn't open the transparent export file: {reason}", { reason }));
+			});
+			if (!disk) throw new Error(t("Couldn't open the transparent export file."));
+		} else if (file?.open && file.write) {
+			disk = await file.open(beside).catch(() => null);
+		}
 		if (abort.signal.aborted || editor.project.getActiveOrNull()?.metadata.id !== projectId) {
 			dropDisk();
 			journalEnd(journal);
@@ -806,8 +846,9 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			return;
 		}
 		const write = file?.write;
+		const alphaToFile = alphaCodec && disk && file ? makeAlphaExportSink({ file, id: disk, codec: alphaCodec, hardware: delivery.target.hardware, signal: abort.signal }) : undefined;
 		const toFile =
-			disk && write
+			!alphaToFile && disk && write
 				? diskWriter({
 						id: disk,
 						app: { write, space: file?.space, reset: file?.reset },
@@ -821,7 +862,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 				: undefined;
 		const renderStarted = Date.now();
 		takeEncoderFallbacks();
-		const result = await editor.project.export({ options: toFile ? { ...options, toFile } : options });
+		const result = await editor.project.export({ options: alphaToFile ? { ...options, alphaToFile } : toFile ? { ...options, toFile } : options });
 		stop();
 		if (result.cancelled || abort.signal.aborted) {
 			dropDisk();
@@ -829,6 +870,9 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			editor.project.clearExportState();
 			jobCenter.cancelled(EXPORT_JOB);
 			return;
+		}
+		if (alphaCodec && result.success && (result.buffer || !disk || !result.bytes)) {
+			throw new Error(t("The transparent export did not produce a file."));
 		}
 		if (result.success && (result.buffer || (disk && result.bytes))) {
 			editor.project.clearExportState();
@@ -859,7 +903,15 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 						journal,
 					});
 				} else {
-					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal });
+					const expect: WrittenExportExpectation | undefined = alphaCodec ? {
+						alpha: true,
+						width: delivery.target.width,
+						fps: delivery.target.fps,
+						seconds: delivery.seconds,
+						audio: result.expectedAudio,
+						format: delivery.target.container,
+					} : undefined;
+					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal, expect });
 				}
 			} catch (error) {
 				dropDisk();
@@ -875,7 +927,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 		}
 		dropDisk();
 		journalEnd(journal);
-		jobCenter.fail(EXPORT_JOB, exportErrorText(result.error));
+		jobCenter.fail(EXPORT_JOB, exportErrorText(result.error, !!options.alphaCodec));
 		jobCenter.update(EXPORT_JOB, { retry });
 	} catch (error) {
 		dropDisk();
@@ -885,7 +937,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			jobCenter.cancelled(EXPORT_JOB);
 			return;
 		}
-		jobCenter.fail(EXPORT_JOB, exportErrorText(error instanceof Error ? error.message : undefined));
+		jobCenter.fail(EXPORT_JOB, exportErrorText(error instanceof Error ? error.message : undefined, !!options.alphaCodec));
 		jobCenter.update(EXPORT_JOB, { retry });
 	} finally {
 		stop();
@@ -1359,16 +1411,41 @@ const scaledTo = (size: { width: number; height: number }, long: number) => {
 };
 
 /** No cover picked: the edit's first frame (CapCut's default cover), drawn once on a canvas. */
-function FirstFrame({ editor, size }: { editor: EditorCore; size: { width: number; height: number } }) {
+function FirstFrame({ editor, size, preserveAlpha, start }: { editor: EditorCore; size: { width: number; height: number }; preserveAlpha: boolean; start: number }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const box = scaledTo(size, 380);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: drawn again only when the canvas size changes
+	const waitingForCompositor = useEditor((state) => preserveAlpha && state.project.getExportState().isExporting);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: use scalar dimensions, not a fresh size object per render
 	useEffect(() => {
+		const target = canvas.current;
+		if (!target || waitingForCompositor) return;
+		if (preserveAlpha) {
+			delete target.dataset.alphaPreview;
+			let cancelled = false;
+			void renderStillFrame(editor, box, start, { preserveAlpha: true, includeMotionGraphics: true })
+				.then(({ blob }) => createImageBitmap(blob))
+				.then((image) => {
+					if (!cancelled) {
+						const context = target.getContext("2d");
+						context?.clearRect(0, 0, target.width, target.height);
+						context?.drawImage(image, 0, 0);
+						target.dataset.alphaPreview = "ready";
+					}
+					image.close();
+				})
+				.catch((error) => {
+					if (!cancelled) {
+						target.dataset.alphaPreview = "failed";
+						console.warn("[export] transparent preview failed", error);
+					}
+				});
+			return () => { cancelled = true; };
+		}
 		const painter = stillFramePainter(editor, box);
-		if (canvas.current) void painter.paint(canvas.current, 0).catch(() => {});
+		void painter.paint(target, start).catch(() => {});
 		return () => painter.dispose();
-	}, [editor, box.width, box.height]);
-	return <canvas ref={canvas} width={box.width} height={box.height} className="absolute inset-0 size-full object-contain" data-export-first-frame />;
+	}, [editor, box.width, box.height, preserveAlpha, start, waitingForCompositor]);
+	return <canvas key={preserveAlpha ? "alpha" : "ordinary"} ref={canvas} width={box.width} height={box.height} className="absolute inset-0 size-full object-contain" data-export-first-frame />;
 }
 
 /**
@@ -1419,7 +1496,7 @@ function CoverStrip({ painter, duration, size }: { painter: StillFramePainter; d
  * drag to the frame) or «Local» (click or drag a picture in). Save makes it the cover. CapCut's «Create new cover» and
  * its cover designer are online templates: not here.
  */
-function CoverDialog({ editor, size, onClose, onPick }: { editor: EditorCore; size: { width: number; height: number }; onClose: () => void; onPick: (picture: Blob) => void }) {
+function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor: EditorCore; size: { width: number; height: number }; onClose: () => void; onPick: (picture: Blob) => void; preserveAlpha: boolean }) {
 	const duration = editor.timeline.getTotalDuration();
 	const [from, setFrom] = useState<"video" | "local">("video");
 	const [at, setAt] = useState(() => Math.min(editor.playback.getCurrentTime(), duration));
@@ -1469,7 +1546,7 @@ function CoverDialog({ editor, size, onClose, onPick }: { editor: EditorCore; si
 		}
 		setBusy(true);
 		try {
-			onPick((await renderStillFrame(editor, size, at)).blob);
+			onPick((await renderStillFrame(editor, size, at, { preserveAlpha, includeMotionGraphics: preserveAlpha })).blob);
 			onClose();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Couldn't take the frame.");
@@ -1687,6 +1764,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const [mode, setMode] = useState<"video" | "clips">(clipsMode && clips.length > 0 ? "clips" : "video");
 	const [includeAllChanges, setIncludeAllChanges] = useState(true);
 	const projectId = activeProject.metadata.id;
+	const [transparentProject, setTransparentProject] = useState<string | null>(null);
 	const [cover, setCoverState] = useState<Cover | null>(() => covers.get(projectId) ?? null);
 	const [coverOpen, setCoverOpen] = useState(coverOpenAtStart && !clipsMode);
 	const setCover = (next: Cover | null) => {
@@ -1770,15 +1848,18 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	});
 	const codecInfo = EXPORT_CODECS.find((c) => c.value === target.codec) ?? EXPORT_CODECS[0];
 	const codecLabel = codecInfo.label;
+	const app = studioApp();
+	const alphaAvailable = hasAlphaBridge(app?.exportFile) ? alphaCodecOf(target) : undefined;
+	const alphaCodec = transparentProject === projectId ? alphaAvailable : undefined;
 	// Bigger than the project → the AI upscaler (MetalFX) instead of stretching; a higher frame rate → frame
 	// interpolation instead of repeated frames. Both run on this Mac after the frames are drawn, each can be turned off.
 	const growth = Math.max(width / canvasSize.width, height / canvasSize.height);
 	const upscaling = growth > 1.01;
-	const aiUpscale = upscaling && !compactPlan && (prefs.aiUpscale ?? true);
+	const aiUpscale = upscaling && !compactPlan && !alphaCodec && (prefs.aiUpscale ?? true);
 	const smoothing = fps > projectFps + 0.5;
-	const smoothFps = smoothing && !compactPlan && (prefs.smoothFps ?? true);
+	const smoothFps = smoothing && !compactPlan && !alphaCodec && (prefs.smoothFps ?? true);
 	const serverJob: TranscodeJob | undefined =
-		aiUpscale || smoothFps || !encodedInPage(target)
+		!alphaCodec && (aiUpscale || smoothFps || !encodedInPage(target))
 			? {
 					target,
 					...(aiUpscale ? { upscale: { scale: growth > 2.01 ? 4 : 2 } as const } : {}),
@@ -1791,15 +1872,20 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const gifResolution = GIF_SIZES.includes(prefs.gifResolution ?? 0) ? (prefs.gifResolution as number) : 240;
 	const gifSize = outputSize(canvasSize, Math.round((gifResolution * Math.min(canvasSize.width, canvasSize.height)) / Math.max(canvasSize.width, canvasSize.height)));
 	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height });
-	const chooseContainer = (value: ExportContainer) => update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
+	const chooseContainer = (value: ExportContainer) => {
+		if (value !== "mov") setTransparentProject(null);
+		update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
+	};
 	const chooseCodec = (value: ExportCodec) => {
 		if (compactOn) setCompactMbh(null);
+		if (!isAlphaCodec(value)) setTransparentProject(null);
 		const codec = EXPORT_CODECS.find((c) => c.value === value);
 		const next = codec && !codec.containers.includes(container) ? codec.containers[0] : container;
 		update({ codec: value, container: next, format: next === "mov" ? "mov" : "mp4", platform: "custom" });
 	};
 	const chooseColor = (value: ExportColor) => {
 		if (compactOn && value !== "sdr") setCompactMbh(null);
+		if (value !== "sdr") setTransparentProject(null);
 		const next = normalizeTarget({ ...target, color: value, bitDepth: value === "sdr" ? 8 : 10 });
 		update({ color: next.color, bitDepth: next.bitDepth, codec: next.codec, platform: "custom" });
 	};
@@ -1900,13 +1986,13 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		if (activeBelow) setMoreOpen(true);
 	}, [activeBelow]);
 	const folder = prefs.folder;
-	const app = studioApp();
 
 	const choosePlatform = (value: PlatformChoice) => {
 		const preset = EXPORT_PLATFORMS.find((p) => p.id === value);
 		if (preset) {
 			setSections({ video: true });
 			setCompactMbh(null);
+			setTransparentProject(null);
 			update({ platform: preset.id, format: "mp4", container: "mp4", codec: "h264", color: "sdr", bitDepth: 8, resolution: undefined, customMbps: undefined, quality: preset.quality, includeAudio: true, normalizeLoudness: true, audioOnly: false });
 		} else update({ platform: "custom" });
 	};
@@ -1928,7 +2014,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			? { format: "mp4" as const, bitrate: masterBitrate(aiUpscale ? { ...canvasSize, bitrate } : { width, height, bitrate }) }
 			: encode;
 		return {
-			format: master.format,
+			format: alphaCodec ? "mov" : master.format,
 			quality,
 			fps: fpsChoice === "project" || smoothFps ? activeProject.settings.fps : frameRateOf(fps),
 			includeAudio: shouldIncludeAudio,
@@ -1940,6 +2026,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			hardwareEncoding: target.hardware,
 			...(lead > 0 && cover ? { cover: { image: cover.image, seconds: lead } } : {}),
 			...(viaServer ? { master: true } : {}),
+			...(alphaCodec ? { alphaCodec } : {}),
 		};
 	};
 	/** Export GIF: a small H.264 master at the GIF's size, turned into the GIF (palette, ≤ 15 frames a second) on this Mac. */
@@ -2168,14 +2255,18 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						<div className="flex w-[11.5rem] shrink-0 flex-col items-center gap-2.5">
 							<div
 								className="bg-foreground/[0.04] relative flex w-full items-center justify-center overflow-hidden rounded-lg"
-								style={{ aspectRatio: `${canvasSize.width} / ${canvasSize.height}`, maxHeight: "17rem" }}
+								style={{
+									aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
+									maxHeight: "17rem",
+									...(alphaCodec && { backgroundImage: "repeating-conic-gradient(rgb(127 127 127 / 22%) 0 25%, transparent 0 50%)", backgroundSize: "16px 16px" }),
+								}}
 							>
 								{cover ? (
 									// biome-ignore lint/performance/noImgElement: a blob URL of the chosen cover (next/image can't load it)
 									<img src={cover.url} alt="Cover" className="absolute inset-0 size-full object-cover" data-export-cover />
 								) : !isEmpty ? (
 									// the edit as it is now: the project card's picture can be from an older version of it
-									<FirstFrame editor={editor} size={canvasSize} />
+									<FirstFrame editor={editor} size={canvasSize} preserveAlpha={!!alphaCodec} start={alphaCodec ? (clipMode ? clips[0]?.startTime ?? 0 : filmStart) : 0} />
 								) : (
 									<HugeiconsIcon icon={TransitionTopIcon} className="text-muted-foreground size-6" />
 								)}
@@ -2193,7 +2284,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									</button>
 								)}
 							</div>
-							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
+							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
 							{!clipMode && cover && (
 								<div className="flex w-full items-start gap-1.5">
 									<Checkbox
@@ -2324,7 +2415,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</ExportField>
 								{upscaling && (
 									<div className="flex items-start gap-2">
-										<Checkbox id="export-ai-upscale" data-testid="export-ai-upscale" checked={aiUpscale} onCheckedChange={(checked) => update({ aiUpscale: checked === true })} />
+										<Checkbox id="export-ai-upscale" data-testid="export-ai-upscale" checked={aiUpscale} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ aiUpscale: checked === true })} />
 										<Label htmlFor="export-ai-upscale" className="text-xs leading-snug font-normal">
 											AI upscale
 											<span className="text-muted-foreground block text-[11px] tabular-nums">
@@ -2336,6 +2427,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								<ExportField label="Format">
 									<ExportSelect label="Format" value={target.container} items={formatItems} onChange={(value) => chooseContainer(value as ExportContainer)} />
 								</ExportField>
+								{alphaAvailable && (
+									<div className="flex items-start gap-2">
+										<Checkbox id="export-transparent" data-testid="export-transparent" checked={!!alphaCodec} aria-describedby={alphaCodec ? "export-transparent-help" : undefined} onCheckedChange={(checked) => setTransparentProject(checked === true ? projectId : null)} />
+										<div>
+											<Label htmlFor="export-transparent" className="text-xs leading-snug font-normal">{t("Transparent background")}</Label>
+											{alphaCodec && <p id="export-transparent-help" className="text-muted-foreground text-[11px]">{t("AI upscale and Smooth frames are off for transparent exports.")}</p>}
+										</div>
+									</div>
+								)}
 								{/* The few choices first (resolution, format); bit rate, codec, frame rate and colour open with the one
 								    «More options» below (the owner, 12.11: «максимальная простота … всё сложное — за «Ещё»»; one «Ещё», not two). */}
 								{(moreOpen || clipMode) && (
@@ -2397,7 +2497,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</ExportField>
 								{smoothing && (
 									<div className="flex items-start gap-2">
-										<Checkbox id="export-smooth" data-testid="export-smooth" checked={smoothFps} onCheckedChange={(checked) => update({ smoothFps: checked === true })} />
+										<Checkbox id="export-smooth" data-testid="export-smooth" checked={smoothFps} disabled={!!alphaCodec} onCheckedChange={(checked) => update({ smoothFps: checked === true })} />
 										<Label htmlFor="export-smooth" className="text-xs leading-snug font-normal">
 											Smooth frames (optical flow)
 											<span className="text-muted-foreground block text-[11px]">

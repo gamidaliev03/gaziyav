@@ -1,4 +1,5 @@
 import type { FrameRate } from "opencut-wasm";
+import type { AlphaCodec, AlphaExportSink } from "./alpha";
 
 export const EXPORT_QUALITY_VALUES = [
 	"low",
@@ -47,6 +48,9 @@ export interface ExportOptions {
 	 * («Array buffer allocation failed») and froze the Mac (05.11). The result then has `bytes`, no `buffer`.
 	 */
 	toFile?: ExportFileWriter;
+	/** Explicit transparent MOV export. The sink is provided by the desktop delivery path. */
+	alphaCodec?: AlphaCodec;
+	alphaToFile?: AlphaExportSink;
 }
 
 /** Where a growing export goes, piece by piece (the muxer goes back to patch sizes, so positions aren't only rising). */

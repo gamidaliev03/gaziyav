@@ -5,5 +5,5 @@ import { __wbg_set_wasm } from "./opencut_wasm_bg.js";
 __wbg_set_wasm(wasm);
 wasm.__wbindgen_start();
 export {
-    TICKS_PER_SECOND, applyEffectPasses, applyMaskFeather, floorToFrame, formatTimecode, getCompositorCanvas, getLastFrameProfile, guessTimecodeFormat, hasEffectShader, initCompositor, initializeGpu, isFrameAligned, lastFrameTime, mediaTimeAdd, mediaTimeClamp, mediaTimeFromFrame, mediaTimeFromSeconds, mediaTimeMax, mediaTimeMin, mediaTimeSub, mediaTimeToFrame, mediaTimeToSeconds, parseTimecode, registerEffectShader, releaseTexture, renderFrame, resizeCompositor, roundToFrame, snappedSeekTime, uploadTexture
+    TICKS_PER_SECOND, applyEffectPasses, applyMaskFeather, floorToFrame, formatTimecode, getCompositorCanvas, getLastFrameProfile, guessTimecodeFormat, hasEffectShader, initCompositor, initializeGpu, isFrameAligned, lastFrameTime, mediaTimeAdd, mediaTimeClamp, mediaTimeFromFrame, mediaTimeFromSeconds, mediaTimeMax, mediaTimeMin, mediaTimeSub, mediaTimeToFrame, mediaTimeToSeconds, parseTimecode, registerEffectShader, releaseAlphaFrameBuffer, releaseTexture, renderAlphaFrame, renderFrame, resizeCompositor, roundToFrame, snappedSeekTime, uploadTexture
 } from "./opencut_wasm_bg.js";

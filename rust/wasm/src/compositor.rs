@@ -4,9 +4,10 @@ use std::cell::RefCell;
 
 use compositor::{Compositor, FrameDescriptor, RenderFrameOptions};
 use gpu::wgpu;
-use js_sys::Object;
+use js_sys::{Object, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 
+use crate::alpha::AlphaReadback;
 use crate::gpu::{
     UploadSource, import_canvas_texture, read_serde_property, read_u32_property,
     read_upload_source_property, with_gpu_runtime,
@@ -18,6 +19,7 @@ struct CompositorRuntime {
     compositor: Compositor,
     surface: wgpu::Surface<'static>,
     surface_size: (u32, u32),
+    alpha_readback: Option<AlphaReadback>,
 }
 
 thread_local! {
@@ -62,6 +64,7 @@ pub fn init_compositor(width: u32, height: u32) -> Result<(), JsValue> {
                 compositor,
                 surface,
                 surface_size: (width, height),
+                alpha_readback: None,
             }));
         });
 
@@ -240,6 +243,37 @@ pub fn render_frame(options: JsValue) -> Result<(), JsValue> {
             }
         })
     })
+}
+
+#[wasm_bindgen(js_name = renderAlphaFrame)]
+pub async fn render_alpha_frame(options: JsValue, width: u32, height: u32) -> Result<Uint8Array, JsValue> {
+    let mut frame: FrameDescriptor = serde_wasm_bindgen::from_value(options)
+        .map_err(|error| JsValue::from_str(&format!("Invalid frame descriptor: {error}")))?;
+    frame.clear.color = [0.0; 4];
+
+    let pending = with_gpu_runtime(|gpu_runtime| {
+        COMPOSITOR_RUNTIME.with(|runtime| {
+            let mut runtime = runtime.borrow_mut();
+            let runtime = runtime.as_mut().ok_or_else(|| JsValue::from_str("Compositor is not initialized."))?;
+            let context = &gpu_runtime.context;
+            if !matches!(&runtime.alpha_readback, Some(readback) if readback.size == (width, height)) {
+                runtime.alpha_readback = Some(AlphaReadback::new(context, width, height)?);
+            }
+            let texture = runtime.compositor.render_frame_to_texture(context, &frame)
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+            Ok(runtime.alpha_readback.as_mut().expect("configured above").copy_frame(context, &texture))
+        })
+    })?;
+    pending.read().await
+}
+
+#[wasm_bindgen(js_name = releaseAlphaFrameBuffer)]
+pub fn release_alpha_frame_buffer() {
+    COMPOSITOR_RUNTIME.with(|runtime| {
+        if let Some(runtime) = runtime.borrow_mut().as_mut() {
+            runtime.alpha_readback = None;
+        }
+    });
 }
 
 #[derive(Debug)]

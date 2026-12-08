@@ -18,6 +18,7 @@ export async function POST(request: Request) {
 		fps: Number(e.fps) || null,
 		audio: e.audio === true,
 		video: e.video !== false,
+		alpha: e.alpha === true,
 	});
 	// a file that passed may be played back by the window (/api/export/proven: the premiere of a finished film)
 	if (result.ok) noteProven(file);

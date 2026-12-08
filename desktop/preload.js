@@ -104,6 +104,9 @@ contextBridge.exposeInMainWorld("studioApp", {
 	/** Exports written to disk as they are encoded (web: src/export/disk.ts; the app's side: modules/export-ipc.js). */
 	exportFile: {
 		supportsSaveId: true,
+		startAlpha: (id, options) => ipcRenderer.invoke("studio:export-alpha-start", String(id), options),
+		writeAlpha: (id, frame) => ipcRenderer.invoke("studio:export-alpha-write", String(id), frame),
+		finishAlpha: (id) => ipcRenderer.invoke("studio:export-alpha-finish", String(id)),
 		/** `where` = { folder, filename } when the «Export to» folder is known: the file then grows beside its place. */
 		open: (where) => ipcRenderer.invoke("studio:export-file-open", where && typeof where === "object" ? { folder: String(where.folder ?? ""), filename: String(where.filename ?? "") } : null),
 		write: (id, position, data) => ipcRenderer.invoke("studio:export-file-write", String(id), Number(position), data),

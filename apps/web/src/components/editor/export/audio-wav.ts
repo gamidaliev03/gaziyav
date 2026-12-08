@@ -16,11 +16,7 @@ interface PcmSource {
 const BYTES_PER_SAMPLE = 3;
 const FULL_SCALE = 0x800000;
 
-/** A RIFF/WAVE file: interleaved 24-bit samples, clipped to ±1. */
-export function encodeWav(audio: PcmSource): ArrayBuffer {
-	const { numberOfChannels: channels, sampleRate, length } = audio;
-	const dataBytes = length * channels * BYTES_PER_SAMPLE;
-	const view = new DataView(new ArrayBuffer(44 + dataBytes));
+function writeWavHeader(view: DataView, channels: number, sampleRate: number, dataBytes: number) {
 	const text = (at: number, value: string) => {
 		for (let i = 0; i < value.length; i++) view.setUint8(at + i, value.charCodeAt(i));
 	};
@@ -37,11 +33,12 @@ export function encodeWav(audio: PcmSource): ArrayBuffer {
 	view.setUint16(34, 8 * BYTES_PER_SAMPLE, true);
 	text(36, "data");
 	view.setUint32(40, dataBytes, true);
-	const data = Array.from({ length: channels }, (_, channel) => audio.getChannelData(channel));
-	let at = 44;
-	for (let i = 0; i < length; i++) {
-		for (let channel = 0; channel < channels; channel++) {
-			const sample = Math.max(-1, Math.min(1, data[channel][i]));
+}
+
+function writeSamples(view: DataView, at: number, data: Float32Array<ArrayBufferLike>[], start: number, end: number) {
+	for (let i = start; i < end; i++) {
+		for (const channel of data) {
+			const sample = Math.max(-1, Math.min(1, channel[i]));
 			const value = Math.max(-FULL_SCALE, Math.min(FULL_SCALE - 1, Math.round(sample * FULL_SCALE)));
 			view.setUint8(at, value & 0xff);
 			view.setUint8(at + 1, (value >> 8) & 0xff);
@@ -49,7 +46,43 @@ export function encodeWav(audio: PcmSource): ArrayBuffer {
 			at += BYTES_PER_SAMPLE;
 		}
 	}
+}
+
+/** A RIFF/WAVE file: interleaved 24-bit samples, clipped to ±1. */
+export function encodeWav(audio: PcmSource): ArrayBuffer {
+	const { numberOfChannels: channels, sampleRate, length } = audio;
+	const dataBytes = length * channels * BYTES_PER_SAMPLE;
+	const view = new DataView(new ArrayBuffer(44 + dataBytes));
+	writeWavHeader(view, channels, sampleRate, dataBytes);
+	const data = Array.from({ length: channels }, (_, channel) => audio.getChannelData(channel));
+	writeSamples(view, 44, data, 0, length);
 	return view.buffer;
+}
+
+/** The normal 24-bit mix with optional cover silence, written in one-second pieces. */
+export async function writeWav(
+	audio: PcmSource,
+	lead: number,
+	write: (position: number, data: Uint8Array) => Promise<void>,
+	isCancelled: () => boolean,
+) {
+	const { numberOfChannels: channels, sampleRate, length } = audio;
+	const silence = Math.round(lead * sampleRate);
+	const stride = channels * BYTES_PER_SAMPLE;
+	const dataBytes = (silence + length) * stride;
+	if (dataBytes > 0xffff_ffff - 36) throw new Error("The transparent export's PCM mix exceeds the WAV size limit.");
+	const header = new DataView(new ArrayBuffer(44));
+	writeWavHeader(header, channels, sampleRate, dataBytes);
+	await write(0, new Uint8Array(header.buffer));
+	const data = Array.from({ length: channels }, (_, channel) => audio.getChannelData(channel));
+	for (let first = 0; first < silence + length; first += sampleRate) {
+		if (isCancelled()) throw new DOMException("Export cancelled", "AbortError");
+		const end = Math.min(first + sampleRate, silence + length);
+		const view = new DataView(new ArrayBuffer((end - first) * stride));
+		const from = Math.max(first, silence);
+		if (from < end) writeSamples(view, (from - first) * stride, data, from - silence, end - silence);
+		await write(44 + first * stride, new Uint8Array(view.buffer));
+	}
 }
 
 /** About how big the WAV gets: 48 kHz stereo, 24-bit (the export mix's rate). */

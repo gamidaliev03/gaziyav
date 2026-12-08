@@ -1,17 +1,18 @@
 // Export → «Export still frame» (CapCut): the frame under the playhead as a PNG at the export resolution, drawn by
 // its own renderer and decoders (the preview's are only as sharp as the panel).
 import type { EditorCore } from "@/core";
-import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
+import { CanvasRenderer, requestCompositorRedraw } from "@/services/renderer/canvas-renderer";
+import { buildScene } from "@/services/renderer/scene-builder";
 import { VideoCache } from "@/services/video-cache/service";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { hasCompositionsOrLayers } from "@/montage/compositions";
+import { hasCompositionsOrLayers, playbackTracks } from "@/montage/compositions";
 
 export async function renderStillFrame(
 	editor: EditorCore,
 	size?: { width: number; height: number },
 	/** Media ticks; the playhead when not given. */
 	at?: number,
-	{ includeMotionGraphics = false }: { includeMotionGraphics?: boolean } = {},
+	{ includeMotionGraphics = false, preserveAlpha = false }: { includeMotionGraphics?: boolean; preserveAlpha?: boolean } = {},
 ): Promise<{ blob: Blob; seconds: number }> {
 	const tree = editor.renderer.getRenderTree();
 	const project = editor.project.getActiveOrNull();
@@ -23,11 +24,33 @@ export async function renderStillFrame(
 	canvas.width = size?.width ?? canvasSize.width;
 	canvas.height = size?.height ?? canvasSize.height;
 	const tracks = editor.timeline.getPreviewTracks() ?? editor.scenes.getActiveSceneOrNull()?.tracks;
+	const settings = preserveAlpha ? { ...project.settings, background: { type: "color" as const, color: "transparent" } } : project.settings;
 	const motion = includeMotionGraphics && tracks && hasCompositionsOrLayers(tracks)
-		? await (await import("@/montage/snapshot")).motionSnapshotTree(editor, project.settings, time)
+		? await (await import("@/montage/snapshot")).motionSnapshotTree(editor, settings, time)
 		: null;
 	try {
-		await renderer.renderToCanvas({ node: motion?.tree ?? tree, time, targetCanvas: canvas });
+		if (preserveAlpha) {
+			if (!renderer.tryAcquireExclusive()) throw new Error("The compositor is busy exporting.");
+			try {
+				const node = motion?.tree ?? buildScene({
+					tracks: playbackTracks(editor, tracks),
+					mediaAssets: editor.media.getAssets(),
+					duration: editor.timeline.getTotalDuration(),
+					canvasSize,
+					background: settings.background,
+				});
+				const rgba = await renderer.renderWithAlpha(node, time, canvas.width, canvas.height);
+				const context = canvas.getContext("2d");
+				if (!context) throw new Error("Couldn't make the transparent picture.");
+				context.putImageData(new ImageData(new Uint8ClampedArray(rgba), canvas.width, canvas.height), 0, 0);
+			} finally {
+				renderer.releaseAlphaFrames();
+				renderer.releaseExclusive();
+				requestCompositorRedraw();
+			}
+		} else {
+			await renderer.renderToCanvas({ node: motion?.tree ?? tree, time, targetCanvas: canvas });
+		}
 	} finally {
 		motion?.release();
 		renderer.videoCache.clearAll();

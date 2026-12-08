@@ -1,4 +1,6 @@
 #[cfg(target_arch = "wasm32")]
+mod alpha;
+#[cfg(target_arch = "wasm32")]
 mod compositor;
 #[cfg(target_arch = "wasm32")]
 mod effects;

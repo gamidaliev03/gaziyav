@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { encodeWav, estimateWavBytes } from "../audio-wav";
+import { encodeWav, estimateWavBytes, writeWav } from "../audio-wav";
 
 const source = (channels: Float32Array[], sampleRate = 48_000) => ({
 	numberOfChannels: channels.length,
@@ -47,5 +47,19 @@ describe("encodeWav (24-bit, pro-heavy 09.11: it was 16-bit)", () => {
 	test("size estimate matches 48 kHz stereo 24-bit", () => {
 		expect(estimateWavBytes(10)).toBe(44 + 480_000 * 6);
 		expect(estimateWavBytes(-1)).toBe(44);
+	});
+
+	test("the transparent MOV mix writes silence before the same stereo PCM across chunks", async () => {
+		const data = source([Float32Array.from([1, 0.5, 0, -0.5]), Float32Array.from([-1, 0, 0.5, 1])], 4);
+		const wrote = new Uint8Array(44 + 6 * 6);
+		const offsets: number[] = [];
+		await writeWav(data, 0.5, async (at, chunk) => {
+			offsets.push(at);
+			wrote.set(chunk, at);
+		}, () => false);
+		expect(offsets).toEqual([0, 44, 68]);
+		expect(new DataView(wrote.buffer).getUint32(40, true)).toBe(36);
+		expect(wrote.slice(44, 56)).toEqual(new Uint8Array(12));
+		expect(wrote.slice(56)).toEqual(new Uint8Array(encodeWav(data)).slice(44));
 	});
 });

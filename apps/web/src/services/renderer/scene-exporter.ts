@@ -12,7 +12,7 @@ import {
 	AudioSampleSource,
 } from "mediabunny";
 import { audioEncodingConfig, encoderDelaySamples, videoEncodingConfig } from "@/export/encoder-config";
-import { coverDrawing, exactRate, exportedFrameCount, exportedFrameSpan } from "@/export/frame-count";
+import { coverDrawing, exactRate, exportedFrameCount, exportedFrameSpan, framesAt } from "@/export/frame-count";
 import { type PrimingEdit, PrimingEditWriter, withAudioPrimingEdit } from "@/export/mp4-edit-list";
 import type { FrameRate } from "opencut-wasm";
 import { mediaTimeToSeconds } from "opencut-wasm";
@@ -20,7 +20,8 @@ import { TICKS_PER_SECOND } from "@/wasm";
 import { frameRateToFloat } from "@/fps/utils";
 import type { RootNode } from "./nodes/root-node";
 import type { ExportFileWriter, ExportFormat, ExportQuality } from "@/export";
-import { CanvasRenderer } from "./canvas-renderer";
+import type { AlphaExportSink } from "@/export/alpha";
+import { CanvasRenderer, requestCompositorRedraw } from "./canvas-renderer";
 import { VideoCache } from "@/services/video-cache/service";
 
 type ExportParams = {
@@ -32,6 +33,7 @@ type ExportParams = {
 	bitrate?: number;
 	/** Written here as it grows instead of being held in memory. */
 	toFile?: ExportFileWriter;
+	alpha?: AlphaExportSink;
 	hardwareEncoding?: boolean;
 	/** Edit cover: a picture shown for the first frames (filling the frame), the timeline after it. */
 	cover?: { image: CanvasImageSource & { width: number; height: number }; seconds: number };
@@ -62,6 +64,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private outputSize?: { width: number; height: number };
 	private bitrate?: number;
 	private toFile?: ExportFileWriter;
+	private alpha?: AlphaExportSink;
 	private bytesWritten = 0;
 	private hardwareEncoding: boolean;
 	private cover?: ExportParams["cover"];
@@ -77,6 +80,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		outputSize,
 		bitrate,
 		toFile,
+		alpha,
 		hardwareEncoding,
 		cover,
 		master,
@@ -104,13 +108,16 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			outputSize && (outputSize.width !== width || outputSize.height !== height) ? outputSize : undefined;
 		this.bitrate = bitrate;
 		this.toFile = toFile;
+		this.alpha = alpha;
 		this.hardwareEncoding = hardwareEncoding ?? true;
 		this.cover = cover;
 		this.master = master ?? false;
 	}
 
 	cancel(): void {
+		if (this.isCancelled) return;
 		this.isCancelled = true;
+		void this.alpha?.cancel();
 	}
 
 	async export({
@@ -120,13 +127,63 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	}): Promise<ArrayBuffer | { bytes: number } | null> {
 		// The compositor is a global: hold it for the whole export so the live
 		// preview can't render into it (and swap textures) between our frames.
-		this.renderer.acquireExclusive();
+		await this.renderer.acquireExclusive();
 		try {
-			return await this.exportFrames({ rootNode });
+			if (this.isCancelled) return null;
+			return await (this.alpha ? this.exportAlpha(rootNode, this.alpha) : this.exportFrames({ rootNode }));
 		} finally {
+			await this.alpha?.cancel();
+			if (this.alpha) this.renderer.releaseAlphaFrames();
 			this.renderer.releaseExclusive();
 			this.renderer.videoCache.clearAll();
+			if (this.alpha) requestCompositorRedraw();
 		}
+	}
+
+	private async exportAlpha(rootNode: RootNode, sink: AlphaExportSink): Promise<{ bytes: number } | null> {
+		const rate = exactRate(this.renderer.fps);
+		const { width, height } = this.outputSize ?? this.renderer;
+		const timelineFrames = framesAt({ durationTicks: rootNode.duration, rate, ticksPerSecond: TICKS_PER_SECOND });
+		const cover = this.cover && coverDrawing(this.cover.seconds, rate);
+		const frames = timelineFrames + (cover?.frames ?? 0);
+		const lead = cover ? cover.frames * cover.frameSeconds : 0;
+		if (this.isCancelled) return null;
+		await sink.start({ width, height, rate, frames }, this.shouldIncludeAudio ? this.audioBuffer : undefined, lead);
+		this.audioBuffer = undefined;
+
+		if (cover && this.cover) {
+			const canvas = document.createElement("canvas");
+			canvas.width = width;
+			canvas.height = height;
+			const context = canvas.getContext("2d");
+			if (!context) throw new Error("Couldn't draw the transparent export's cover.");
+			drawCover(context, this.cover.image, width, height, true);
+			const pixels = new Uint8Array(context.getImageData(0, 0, width, height).data.buffer);
+			for (let i = 0; i < cover.frames; i++) {
+				if (this.isCancelled) return null;
+				await sink.write(pixels);
+			}
+		}
+
+		const started = performance.now();
+		let etaSaid = started;
+		for (let i = 0; i < timelineFrames; i++) {
+			if (this.isCancelled) return null;
+			const time = Math.round(i * TICKS_PER_SECOND * rate.denominator / rate.numerator);
+			const rgba = await this.renderer.renderWithAlpha(rootNode, time, width, height);
+			if (this.isCancelled) return null;
+			await sink.write(rgba);
+			this.emit("progress", ((cover?.frames ?? 0) + i + 1) / frames);
+			const now = performance.now();
+			if (now - etaSaid > 250) {
+				etaSaid = now;
+				this.emit("eta", i >= 15 ? (timelineFrames - i - 1) * (now - started) / ((i + 1) * 1_000) : null);
+			}
+		}
+		const bytes = await sink.finish();
+		this.emit("progress", 1);
+		this.emit("complete", { bytes });
+		return { bytes };
 	}
 
 	private async exportFrames({
@@ -322,15 +379,19 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	}
 }
 
-/** The cover filling the frame (cropped to it, centred), on black. */
+/** The cover filling the frame (cropped to it, centred). */
 export function drawCover(
 	context: CanvasRenderingContext2D,
 	image: CanvasImageSource & { width: number; height: number },
 	width: number,
 	height: number,
+	preserveAlpha = false,
 ) {
-	context.fillStyle = "#000";
-	context.fillRect(0, 0, width, height);
+	if (preserveAlpha) context.clearRect(0, 0, width, height);
+	else {
+		context.fillStyle = "#000";
+		context.fillRect(0, 0, width, height);
+	}
 	const scale = Math.max(width / image.width, height / image.height);
 	const w = image.width * scale;
 	const h = image.height * scale;

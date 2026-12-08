@@ -6,6 +6,7 @@
 // folder and is placed the same way once the user has chosen where. A disk that fills up in the middle does not end
 // the export: the write waits and goes on when there is room again (export/space.ts).
 import type { ExportFileWriter } from "@/export";
+import type { AlphaEncoderConfig } from "./alpha";
 import { type Room, whileDiskIsFull } from "./space";
 
 /** The Mac app's side (preload.js `studioApp.exportFile`); every method may be missing in an older shell. */
@@ -17,6 +18,9 @@ export interface AppExportFile {
 	path: (id: string) => Promise<string>;
 	moveTo: (id: string, folder: string, filename: string) => Promise<string>;
 	discard: (id: string) => Promise<void>;
+	startAlpha: (id: string, config: AlphaEncoderConfig) => Promise<void>;
+	writeAlpha: (id: string, data: Uint8Array) => Promise<void>;
+	finishAlpha: (id: string) => Promise<number>;
 	room: (bytes: number, folder: string | null, extra?: { masterBytes: number } | null) => Promise<Room>;
 	space: (id: string) => Promise<{ freeBytes: number | null }>;
 	reset: (id: string) => Promise<void>;

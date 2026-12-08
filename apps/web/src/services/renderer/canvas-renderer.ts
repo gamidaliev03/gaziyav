@@ -26,6 +26,7 @@ export type CanvasRendererParams = {
  * skip their frames instead of overwriting textures mid-export.
  */
 let exclusiveRenderer: CanvasRenderer | null = null;
+const exclusiveWaiters: Array<() => void> = [];
 /** The renderer whose frame the shared compositor canvas shows right now. */
 let lastRenderer: CanvasRenderer | null = null;
 const takeoverListeners = new Set<() => void>();
@@ -135,12 +136,21 @@ export class CanvasRenderer {
 	lastFrameLate: Promise<void> | null = null;
 
 	/** Take the compositor for this renderer only (until releaseExclusive). */
-	acquireExclusive() {
+	async acquireExclusive() {
+		while (this.isBlocked()) await new Promise<void>((resolve) => exclusiveWaiters.push(resolve));
 		exclusiveRenderer = this;
 	}
 
+	tryAcquireExclusive() {
+		if (this.isBlocked()) return false;
+		exclusiveRenderer = this;
+		return true;
+	}
+
 	releaseExclusive() {
-		if (exclusiveRenderer === this) exclusiveRenderer = null;
+		if (exclusiveRenderer !== this) return;
+		exclusiveRenderer = null;
+		for (const ready of exclusiveWaiters.splice(0)) ready();
 	}
 
 	private isBlocked() {
@@ -172,16 +182,7 @@ export class CanvasRenderer {
 	}): Promise<boolean> {
 		if (this.isBlocked()) return false;
 		const budget: FrameBudget | undefined = scrubBudgetMs && !complete ? { ms: scrubBudgetMs, late: [] } : undefined;
-		this.lastFrameLate = null;
-		await measureSpanAsync({
-			name: "resolve",
-			fn: () => resolveRenderTree({ node, renderer: this, time, budget }),
-		});
-		if (budget?.late.length) this.lastFrameLate = Promise.allSettled(budget.late).then(() => {});
-		const { frame, textures } = await measureSpanAsync({
-			name: "buildFrame",
-			fn: () => buildFrameDescriptor({ node, renderer: this }),
-		});
+		const { frame, textures } = await this.prepareFrame(node, time, budget);
 		// An export may have started while this frame was being resolved.
 		if (this.isBlocked()) return false;
 		wasmCompositor.ensureInitialized({
@@ -211,6 +212,32 @@ export class CanvasRenderer {
 			for (const listener of takeoverListeners) listener();
 		}
 		return true;
+	}
+
+	/** Reads the same compositing result before the preview's opaque surface is presented. */
+	async renderWithAlpha(node: AnyBaseNode, time: number, width: number, height: number) {
+		if (exclusiveRenderer !== this) throw new Error("Transparent export needs the compositor.");
+		const { frame, textures } = await this.prepareFrame(node, time);
+		wasmCompositor.ensureInitialized({ width: this.width, height: this.height });
+		wasmCompositor.syncTextures(textures);
+		return wasmCompositor.renderWithAlpha(frame, width, height);
+	}
+
+	releaseAlphaFrames() {
+		wasmCompositor.releaseAlphaFrames();
+	}
+
+	private async prepareFrame(node: AnyBaseNode, time: number, budget?: FrameBudget) {
+		this.lastFrameLate = null;
+		await measureSpanAsync({
+			name: "resolve",
+			fn: () => resolveRenderTree({ node, renderer: this, time, budget }),
+		});
+		if (budget?.late.length) this.lastFrameLate = Promise.allSettled(budget.late).then(() => {});
+		return measureSpanAsync({
+			name: "buildFrame",
+			fn: () => buildFrameDescriptor({ node, renderer: this }),
+		});
 	}
 
 	async renderToCanvas({

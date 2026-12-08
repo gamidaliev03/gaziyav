@@ -7,6 +7,8 @@ export const RU_RELIABLE: Record<string, string> = {
 	"the file is empty (0 bytes)": "файл пустой (0 байт)",
 	"the file can't be read as a video or sound file": "файл не читается как видео или звук",
 	"it has no picture": "в нём нет изображения",
+	"the video has no alpha channel": "у видео нет альфа-канала",
+	"the alpha channel couldn't be verified": "не удалось проверить альфа-канал видео",
 	"it has no sound, but the timeline has sound": "в нём нет звука, хотя на таймлайне звук есть",
 	"it is {diff} s shorter than the timeline ({got} s instead of {want} s)": "он на {diff} с короче таймлайна ({got} с вместо {want} с)",
 	"it is {diff} s longer than the timeline ({got} s instead of {want} s)": "он на {diff} с длиннее таймлайна ({got} с вместо {want} с)",

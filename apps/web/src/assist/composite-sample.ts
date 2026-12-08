@@ -41,17 +41,11 @@ export async function sampleComposite(editor: EditorCore, tracks: SceneTracks, t
 	const frame = SAMPLE_SIZE * SAMPLE_SIZE * 4;
 	const out = new Uint8ClampedArray(frame * times.length);
 	let n = 0;
-	let held = false;
+	// The sampler can skip a busy compositor. Keep the player from replacing a frame before its pixels are read.
+	if (!renderer.tryAcquireExclusive()) return new Uint8ClampedArray(0);
 	try {
-		// The compositor's canvas is one for the whole app. A first frame says whether an export holds it (then nothing is
-		// drawn and nothing is read); if not, it is held for these few frames, so the player cannot draw its own picture —
-		// the one WITH the layer — between a frame drawn here and its pixels being read.
-		if (!(await renderer.render({ node: scene, time: times[0], complete: true }))) return new Uint8ClampedArray(0);
-		renderer.acquireExclusive();
-		held = true;
 		for (const time of times) {
 			throwIfAborted(signal);
-			// false: an export took the renderer meanwhile and this frame was not drawn
 			if (!(await renderer.render({ node: scene, time, complete: true }))) continue;
 			ctx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
 			ctx.drawImage(renderer.getOutputCanvas(), 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
@@ -59,7 +53,7 @@ export async function sampleComposite(editor: EditorCore, tracks: SceneTracks, t
 			n++;
 		}
 	} finally {
-		if (held) renderer.releaseExclusive();
+		renderer.releaseExclusive();
 		renderer.videoCache.clearAll();
 		// the player shows the same shared canvas: it draws its own frame again
 		requestCompositorRedraw();

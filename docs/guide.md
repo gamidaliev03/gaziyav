@@ -75,6 +75,8 @@ Submit the same inputs to reopen the saved result. A different model, reference 
 
 ## Grade and export
 
+On Mac, export a title, overlay, or keyed clip with its transparency intact. In **Export → More options**, choose **Apple ProRes 4444**, **Apple ProRes 4444 XQ**, or **RLE** in SDR and enable **Transparent background**. Gaziyav saves a MOV file and includes any timeline audio as 24-bit PCM. Transparent export uses regular frame scaling and the selected frame rate.
+
 Open color grading with a clip selected. Use **Color Mask** to pick a color and limit the area, then select **Track Color Mask**. Check the mask as the subject moves. Toggle the mask off briefly to compare the grade.
 
 Open **Export**, pick a resolution and use the advanced controls for format and codec. Review the resulting file and check the sound. The browser editor depends on your browser's WebCodecs support. The cloud setup and editing assistant in this guide apply to the Mac app.
