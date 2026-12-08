@@ -3,24 +3,19 @@
 // Speed → Normal: one speed for the whole clip. The row holds the slider (0.1× … 10× on a log scale, 1× in the middle,
 // CapCut's) and the field («1,5» is 1.5×; ↑/↓ by 0.01×, Shift 0.1×; drag its handle); a drag previews and the release is
 // one ⌘Z. Under it the length the clip gets, and Keep pitch.
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { NumberField } from "@/components/ui/number-field";
 import { Switch } from "@/components/ui/switch";
 import { InspectorRow, InspectorSlider, Split } from "@/components/editor/panels/properties/components/inspector-ui";
 import { usePropertyDraft } from "@/components/editor/panels/properties/hooks/use-property-draft";
-import { buildConstantRetime } from "@/retime";
 import { DEFAULT_RETIME_RATE, MAX_RETIME_RATE, clampRetimeRate, canMaintainPitch } from "@/retime/rate";
+import { previewRetimeUpdate } from "@/timeline/retime/preview";
 import type { AudioElement, RetimeConfig, VideoElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { commitConstantSpeed, committedRetimeOf } from "../commit";
 import { formatSpeedPercent, parseSpeedPercent, speedPercent } from "../percent";
 import { constantRetimeFrom, isSpeedChange, MIN_SPEED } from "../speed-input";
-
-function buildRetime({ rate, maintainPitch }: { rate: number; maintainPitch: boolean }) {
-	if (rate === DEFAULT_RETIME_RATE && !maintainPitch) return undefined;
-	return buildConstantRetime({ rate, maintainPitch });
-}
 
 /** The slider runs 0.1× … 10× on a log scale with 1× in the middle (CapCut's speed slider). */
 const toSlider = (rate: number) => (Math.log10(rate) + 1) * 50;
@@ -34,12 +29,35 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 	const isPitchPreserveAvailable = canMaintainPitch({ rate });
 	const maintainPitch = element.retime?.maintainPitch ?? false;
 	const pendingRateRef = useRef(rate);
+	const shownClips = useRef(new Set<string>());
 	// The clip as saved, not as the inspector shows it: while typing or dragging, the inspector shows the live preview.
 	const committedRetime = (): RetimeConfig | undefined => committedRetimeOf(editor, { trackId, elementId: element.id }, element.retime);
+	const clearPreview = () => {
+		shownClips.current.clear();
+		editor.timeline.discardPreview();
+	};
+	useEffect(() => () => {
+		if (shownClips.current.size === 0) return;
+		shownClips.current.clear();
+		editor.timeline.discardPreview();
+	}, [editor, trackId, element.id]);
+	const previewRate = (next: number) => {
+		const committed = committedRetime();
+		if (!isSpeedChange({ committed, rate: next, maintainPitch })) {
+			clearPreview();
+			return;
+		}
+		shownClips.current = previewRetimeUpdate({
+			editor, trackId, elementId: element.id,
+			retime: constantRetimeFrom({ committed, rate: next, maintainPitch }),
+			previous: shownClips.current,
+		});
+	};
 
 	// A typed speed is constant (no curve); optical flow and frame-rate settings stay (read from the saved clip: the
 	// previewed one has lost them). The same step the bar on the clip makes (speed/commit.ts): one value, two places.
 	const commitRetime = ({ rate: nextRate, maintainPitch: nextMaintainPitch }: { rate: number; maintainPitch: boolean }) => {
+		clearPreview();
 		commitConstantSpeed({ editor, trackId, elementId: element.id, rate: nextRate, maintainPitch: nextMaintainPitch, fallback: element.retime, force: true });
 	};
 
@@ -52,25 +70,22 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 		nudge: { step: 1, format: (nextRate) => String(speedPercent(nextRate)) },
 		onPreview: (nextRate) => {
 			pendingRateRef.current = nextRate;
-			editor.timeline.previewElements({
-				updates: [{ trackId, elementId: element.id, updates: { retime: buildRetime({ rate: nextRate, maintainPitch }) } }],
-			});
+			previewRate(nextRate);
 		},
 		onCommit: () => {
 			// Only visited, or the same speed typed again: no undo step, and a speed ramp stays a ramp.
 			if (!isSpeedChange({ committed: committedRetime(), rate: pendingRateRef.current, maintainPitch })) {
-				editor.timeline.discardPreview();
+				clearPreview();
 				return;
 			}
 			commitRetime({ rate: pendingRateRef.current, maintainPitch });
 		},
+		onCancel: clearPreview,
 	});
 
 	// the slider: the dragged speed, previewed; the release commits once against the saved speed
 	const dragging = useRef<number | null>(null);
 	const shown = dragging.current ?? rate;
-	// the source the clip plays, over the speed: the length it will have
-	const sourceSeconds = (element.duration / TICKS_PER_SECOND) * rate;
 
 	return (
 		<>
@@ -89,15 +104,13 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 							onChange={(value) => {
 								const next = clampRetimeRate({ rate: fromSlider(value) });
 								dragging.current = next;
-								editor.timeline.previewElements({
-									updates: [{ trackId, elementId: element.id, updates: { retime: constantRetimeFrom({ committed: committedRetime(), rate: next, maintainPitch }) } }],
-								});
+								previewRate(next);
 							}}
 							onCommit={() => {
 								const next = dragging.current;
 								dragging.current = null;
 								if (next === null || next === clampRetimeRate({ rate: committedRetime()?.rate ?? DEFAULT_RETIME_RATE })) {
-									editor.timeline.discardPreview();
+									clearPreview();
 									return;
 								}
 								commitRetime({ rate: next, maintainPitch });
@@ -129,7 +142,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 			</InspectorRow>
 			<InspectorRow rowId="speed.length" label="Duration" hint="How long the clip is at this speed">
 				<span className="text-muted-foreground flex h-7 items-center text-xs tabular-nums" data-speed-length>
-					{(sourceSeconds / shown).toFixed(1)} s
+					{(element.duration / TICKS_PER_SECOND).toFixed(1)} s
 				</span>
 			</InspectorRow>
 			<InspectorRow rowId="speed.pitch" label="Keep pitch" hint="Voices keep their pitch while the speed changes" inline>

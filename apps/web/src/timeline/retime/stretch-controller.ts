@@ -13,7 +13,6 @@ import { registerCanceller } from "@/editor/cancel-interaction";
 import { hapticTrimLimit } from "@/haptics";
 import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-snap-points";
 import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
-import { findElementById } from "@/timeline/element-index";
 import { endOnFrame } from "@/timeline/frame-grid";
 import { buildResizeMembers } from "@/timeline/group-resize/members";
 import { applyLinkage } from "@/timeline/linkage";
@@ -26,6 +25,7 @@ import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/typ
 import { applyElementUpdate } from "@/timeline/update-pipeline";
 import { TICKS_PER_SECOND, mediaTime } from "@/wasm";
 import type { FrameRate } from "opencut-wasm";
+import { showRetimePreview } from "./preview";
 import { type RetimableClip, type StretchResult, isRetimableClip, stretchClip } from "./stretch";
 
 /** What the drag reads from the timeline it lives in (the resize hook's own values). */
@@ -67,19 +67,6 @@ interface Session {
 }
 
 const allTracks = (tracks: SceneTracks): TimelineTrack[] => [...tracks.overlay, tracks.main, ...tracks.audio];
-type PreviewUpdate = { trackId: string; elementId: string; updates: Partial<TimelineElement> };
-
-function previewFields(element: TimelineElement): Partial<TimelineElement> {
-	return {
-		startTime: element.startTime,
-		duration: element.duration,
-		trimStart: element.trimStart,
-		trimEnd: element.trimEnd,
-		animations: element.animations,
-		beats: element.beats,
-		...(isRetimableClip(element) ? { retime: element.retime } : {}),
-	};
-}
 
 /** The update a stretch makes: the speed, and the start when the left edge moved (the end stays where it is). */
 export function stretchPatch(side: "left" | "right", result: StretchResult): Partial<TimelineElement> {
@@ -293,33 +280,9 @@ export class RateStretchController {
 		const linked = tracks.overlay.length > 0 || tracks.audio.length > 0
 			? applyLinkage({ before: tracks, after: draft, kinds: new Set(enabled ? kinds : []) })
 			: draft;
-		this.showPreview(session, tracks, linked);
+		session.shown = showRetimePreview({ editor, before: tracks, after: linked, previous: session.shown });
 		session.previewBase = tracks;
 		session.previewLinkage = linkage;
-	}
-
-	private showPreview(session: Session, before: SceneTracks, after: SceneTracks): void {
-		const updates: PreviewUpdate[] = [];
-		const shown = new Set<string>();
-		const previousTracks = new Map(allTracks(before).map((track) => [track.id, track]));
-		for (const track of allTracks(after)) {
-			const previous = previousTracks.get(track.id);
-			if (!previous || previous === track || isTrackLocked(previous)) continue;
-			const old = new Map(previous.elements.map((element) => [element.id, element]));
-			for (const element of track.elements) {
-				const committed = old.get(element.id);
-				if (!committed || element === committed) continue;
-				shown.add(element.id);
-				updates.push({ trackId: track.id, elementId: element.id, updates: previewFields(element) });
-			}
-		}
-		for (const id of session.shown) {
-			if (shown.has(id)) continue;
-			const committed = findElementById({ tracks: before, elementId: id });
-			if (committed) updates.push({ trackId: committed.track.id, elementId: id, updates: previewFields(committed.element) });
-		}
-		session.shown = shown;
-		this.host.editor.timeline.previewElements({ updates });
 	}
 
 	private handleMouseUp(event?: MouseEvent): void {
