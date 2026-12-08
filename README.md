@@ -35,6 +35,10 @@ Try “Add the title ‘Harbour morning’ at the start for three seconds.” In
 
 Trim to the frame, keyframe adjustments and stack effects on the same clip. Track a color mask on a moving subject, check the grade on scopes and mix dialogue against music. For a new line, bring your own recording into lip sync or pick a saved voice. [See the grading workspace](assets/screens/en/grading.png) · [Watch a timeline edit](assets/loops/edit-en.gif) · [Lip-sync walkthrough](https://gamidaliev03.github.io/gaziyav/tour/en.html)
 
+Change your mind about the look of a shot? Open **Inspector → Effects**, switch off the LUT to compare, or remove Film Grain with **×**. The Sharpen you added afterward keeps its keyframes. [How to remove one effect](docs/guide.md#remove-one-effect-from-a-stack)
+
+![A sunset clip with separate Color adjustment, Teal & Orange, Film Grain and Sharpen rows in the Gaziyav inspector](assets/showcase/inspector-effects.jpg)
+
 ## What cloud generation actually cost in our tests
 
 Gaziyav is free to install and edit with. Cloud jobs use the Modal or WaveSpeed account you connect. The app shows an estimate before you submit, and supported jobs can use an allowance you set for that account. [Connect a provider and set an allowance](docs/guide.md#connect-cloud-generation)
