@@ -309,8 +309,19 @@ export function MediaView() {
 		() => (groupedByKind ? groupByKind(items, (item) => item.type).filter((g) => searching || !folded.includes(g.kind)).flatMap((g) => g.items) : items).map((item) => item.id),
 		[items, groupedByKind, folded, searching],
 	);
+	const revealed = useRef<typeof mediaReveal>(null);
+	const reveal = !webMode && mediaReveal && orderedMediaIds.includes(mediaReveal.id) ? mediaReveal : null;
 	useEffect(() => {
 		if (!mediaReveal) return;
+		if (reveal) {
+			revealed.current = reveal;
+			return;
+		}
+		// Once shown, a later filter or fold belongs to the user. Only a new request can reveal the item again.
+		if (revealed.current === mediaReveal) {
+			clearHighlight(mediaReveal);
+			return;
+		}
 		const item = filteredMediaItems.find((asset) => asset.id === mediaReveal.id);
 		if (!item) {
 			clearHighlight(mediaReveal);
@@ -325,8 +336,7 @@ export function MediaView() {
 			setRankSearch(true);
 		}
 		if (groupedByKind) useMediaGroupStore.getState().unfold(item.type);
-	}, [mediaReveal, filteredMediaItems, webMode, items, groupedByKind, clearHighlight]);
-	const reveal = !webMode && mediaReveal && orderedMediaIds.includes(mediaReveal.id) ? mediaReveal : null;
+	}, [mediaReveal, reveal, filteredMediaItems, webMode, items, groupedByKind, clearHighlight]);
 	// Items on their way (a YouTube piece, a web picture, a file being read): there already, where they will land.
 	const assetIds = useMemo(() => new Set(mediaFiles.map((a) => a.id)), [mediaFiles]);
 	const pendingJobs = usePendingMedia(activeProjectId, assetIds);
