@@ -21,7 +21,7 @@ test("both posting paths reject unknown privacy before touching the queue and pr
 		expect(scheduler).not.toHaveBeenCalled();
 		expect(local).not.toHaveBeenCalled();
 		expect(connected).not.toHaveBeenCalled();
-		for (const privacy of [undefined, "private", "unlisted", "public"]) {
+		for (const privacy of [undefined, "private", "unlisted", "public"] as const) {
 			expect((await submit({ privacy })).status).toBe(200);
 			expect(local.mock.lastCall?.[0].privacy).toBe(privacy ?? "public");
 			expect((await submit({ privacy, targets: [] })).status).toBe(200);
