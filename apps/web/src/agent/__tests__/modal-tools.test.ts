@@ -5,11 +5,13 @@ import type { TProject } from "@/project/types";
 let tools: typeof import("@/agent/tools");
 let point: typeof import("@/cloud/client");
 let spend: typeof import("@/cloud/spend");
+let runMcp: typeof import("@/mcp/run").runMcp;
 beforeAll(async () => {
 	await installOpenCutWasm();
 	tools = await import("@/agent/tools");
 	point = await import("@/cloud/client");
 	spend = await import("@/cloud/spend");
+	({ runMcp } = await import("@/mcp/run"));
 }, 60_000);
 
 const realFetch = globalThis.fetch;
@@ -30,17 +32,17 @@ const stockStatus = (url: string, online = true) => url === localStatus
 		? Response.json({ ...modal, connected: online })
 		: undefined;
 
-describe("the agent's Modal generation surface", () => {
-	test("ai_models and ai_generate advertise Modal and only implemented video modes", () => {
+describe("the agent's generation surface", () => {
+	test("ai_models and ai_generate describe the selected providers and supported video modes", () => {
 		const models = tools.TOOL_SPECS.find((tool) => tool.function.name === "ai_models");
 		const generate = tools.TOOL_SPECS.find((tool) => tool.function.name === "ai_generate");
 		const voice = tools.TOOL_SPECS.find((tool) => tool.function.name === "generate_voice");
-		expect(models?.function.description).toContain("Modal");
-		expect(generate?.function.description).toContain("Modal");
+		expect(models?.function.description).toContain("Modal or WaveSpeed");
+		expect(generate?.function.description).toContain("Modal or WaveSpeed");
 		expect(JSON.stringify(generate?.function.parameters)).toContain("text | image | frames | reference");
 		expect(JSON.stringify(generate?.function.parameters)).toContain("480p or 720p");
 		expect(JSON.stringify(generate)).toContain("extend");
-		expect(JSON.stringify(generate)).not.toMatch(/WaveSpeed|kie\.ai|Vast|1080p|motion \| edit \| avatar/);
+		expect(JSON.stringify(generate)).not.toMatch(/kie\.ai|Vast|1080p|motion \| edit \| avatar/);
 		expect(voice?.function.description).toContain("sample-based voices");
 	});
 
@@ -183,6 +185,81 @@ test("an accepted job can reattach without a new quote or spend prompt", async (
 	expect(spend.useSpend.getState().ask).toBeNull();
 	expect(requests).toHaveLength(1);
 	expect(requests[0]).not.toHaveProperty("allowed");
+});
+
+test.each([
+	["image", "refusal"],
+	["image", "approval"],
+	["video", "refusal"],
+	["video", "approval"],
+	["image", "approval after switching timelines"],
+] as const)("MCP WaveSpeed %s uses the quoted provider and account with %s", async (kind, outcome) => {
+	await setProject();
+	const wave = { configured: true, name: "WaveSpeed", backend: "wavespeed" };
+	const quote = { cost: 0.042, exact: true, account: "b".repeat(64) };
+	const model = { id: `wavespeed/${kind}`, title: "Fixture", default: true, api: "wavespeed" };
+	const catalog = kind === "video" ? "/api/cloud/models/video?mode=text&service=wavespeed" : "/api/cloud/models/image?service=wavespeed";
+	const quotes: Record<string, unknown>[] = [];
+	const submissions: Record<string, unknown>[] = [];
+	let balanceChecked = false;
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = requestUrl(input);
+		if (url === localStatus) return Response.json({ ...wave, connected: false });
+		if (url === "/api/cloud/status?service=wavespeed") {
+			balanceChecked = true;
+			return Response.json({ ...wave, connected: true, balance: 12 });
+		}
+		if (url === "/api/services" || url === "/api/services/modal") return Response.json({});
+		if (url === catalog) return Response.json({ models: [model] });
+		if (url.startsWith("/api/mcp/budget?")) return Response.json({ capped: true, left: 0.10, budget: 0.10 });
+		if (url === "/api/cloud/estimate-variant") {
+			quotes.push(JSON.parse(String(init?.body)));
+			return Response.json(quote);
+		}
+		if (url === "/api/cloud/generate") {
+			submissions.push(JSON.parse(String(init?.body)));
+			return Response.json({ jobId: "wave-fixture", backend: "wavespeed", cost: quote.cost });
+		}
+		if (url === "/api/cloud/job/wave-fixture") return Response.json({ state: "failed", files: [], error: "Fixture job ended." });
+		throw new Error(`unexpected WaveSpeed request: ${url}`);
+	}) as typeof fetch;
+
+	const prompt = "A synthetic card for the WaveSpeed consent test";
+	const action = runMcp("generate", { kind, prompt, place: false }, { page: "editor", agent: tools, signal: new AbortController().signal });
+	for (let i = 0; i < 80 && !spend.useSpend.getState().ask; i++) await Bun.sleep(10);
+	const ask = spend.useSpend.getState().ask;
+	if (!ask) throw new Error((await action).content);
+	expect(balanceChecked).toBe(true);
+	expect(ask).toMatchObject({ cost: quote.cost, prompt });
+	expect(ask.what).toContain("WaveSpeed");
+	expect(quotes).toEqual([expect.objectContaining({ kind, model: model.id, backend: "wavespeed", prompt })]);
+	expect(submissions).toHaveLength(0);
+
+	if (outcome === "approval after switching timelines") {
+		const { EditorCore } = await import("@/core");
+		const { buildDefaultScene } = await import("@/timeline/scenes");
+		const { scenes } = EditorCore.getInstance();
+		const next = buildDefaultScene({ name: "Second timeline" });
+		scenes.setScenes({ scenes: [...scenes.getScenes(), next], activeSceneId: next.id });
+		expect(scenes.getActiveScene().id).toBe(next.id);
+	}
+	spend.answerSpend(outcome === "refusal" ? "no" : "once");
+	const result = await action;
+	if (outcome !== "approval") {
+		expect(result.ok).toBe(false);
+		expect(result.content).toContain("Nothing was spent");
+		if (outcome === "approval after switching timelines") expect(result.content).toContain("timeline changed");
+		expect(submissions).toHaveLength(0);
+	} else {
+		expect(result.content).toContain("Fixture job ended");
+		expect(submissions).toEqual([expect.objectContaining({
+			kind,
+			model: model.id,
+			backend: "wavespeed",
+			allowed: quote.cost,
+			approvalAccount: quote.account,
+		})]);
+	}
 });
 
 test.each(["no", "once"] as const)("agent voice sends the quoted ceiling and account only after consent: %s", async (answer) => {

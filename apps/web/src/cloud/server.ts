@@ -655,6 +655,9 @@ async function generateRequest(asked: GenerateInput, allowed: number | undefined
 	if (o.variantAccount !== undefined && o.variantAccount !== account) throw new StudioError("The variant belongs to a different connection. Restore that connection to continue.");
 	if (!account) throw new StudioError(backend === "wavespeed" ? "Connect WaveSpeed first: Settings → Services." : "Connect Modal first: Settings → Services.");
 	if (allowed !== undefined && (!Number.isFinite(allowed) || allowed < 0)) throw new StudioError("The approved generation price is invalid.");
+	if (o.approvalAccount !== undefined && o.approvalAccount !== account) {
+		throw new StudioError(`The ${api.label} account changed. Check the price before submitting.`);
+	}
 	await check(g);
 	const launch = await buildRequest(g, hashLink);
 	dispatch?.stop.signal.throwIfAborted();
@@ -709,7 +712,6 @@ async function generateRequest(asked: GenerateInput, allowed: number | undefined
 	if (backend === "wavespeed" && !resuming && allowed === undefined) throw new StudioError("Confirm the WaveSpeed quote before submitting.");
 	const confirmModal = backend === "modal" && !resuming && o.confirmModal === true;
 	if (confirmModal) {
-		if (o.approvalAccount !== undefined && o.approvalAccount !== account) throw new StudioError("The Modal workspace changed. Check the price before submitting.");
 		if (allowed === undefined || o.approvalAccount !== account) {
 			throw new GenerationApprovalRequired(await modalGenerationApproval(g, launch, account));
 		}

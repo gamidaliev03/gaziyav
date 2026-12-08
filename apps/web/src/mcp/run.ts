@@ -783,7 +783,7 @@ async function generate(args: Args, ctx: McpCtx): Promise<McpAnswer> {
 		const saved = typeof a.speaker === "string" ? (await readMemory().catch(() => ({ voices: [] as Array<{ name: string; speaker: string }> }))).voices.find((v) => v.name.toLowerCase() === String(a.speaker).toLowerCase()) : undefined;
 		if (saved) a.speaker = saved.speaker;
 	}
-	// Media always uses Modal. Legacy `service` values remain accepted by the connector but cannot switch providers.
+	// Legacy `service` values remain accepted. The generation tools follow Settings → Services.
 	const r = await runAny(tool, a, ctx);
 	// Principle 1: a picture or clip that can't be made for money (empty balance, no key) — one line and the nearest free
 	// thing ready for place: web pictures for a picture, stock clips (then stills) for a clip. Never bought elsewhere.
@@ -819,12 +819,12 @@ async function nearestFree(kind: "image" | "video", prompt: string, ctx: McpCtx)
 		const c = ed().project.getActiveOrNull()?.settings.canvasSize;
 		const res = await fetch(`/api/mcp/stock?q=${encodeURIComponent(words)}&vertical=${c && c.width > c.height ? 0 : 1}&source=all`, { headers: { "X-Studio": "1" }, signal: ctx.signal });
 		const data = (await res.json().catch(() => ({}))) as { items?: Array<{ item: string; source: string; seconds?: number }> };
-		if (data.items?.length) return `Free instead (nothing was spent; connecting Modal or adjusting its limit brings the generated clip back): stock clips for «${words}» — ${data.items.slice(0, 6).map((x) => `${x.item} (${x.source}${x.seconds ? `, ${Math.round(x.seconds)} s` : ""})`).join(" · ")}; place {item, at, duration}.`;
+		if (data.items?.length) return `Free stock clips for «${words}» — ${data.items.slice(0, 6).map((x) => `${x.item} (${x.source}${x.seconds ? `, ${Math.round(x.seconds)} s` : ""})`).join(" · ")}; place {item, at, duration}.`;
 	}
 	const res = await fetch(`/api/images/search?q=${encodeURIComponent(words)}&page=1&source=all`, { signal: ctx.signal });
 	const data = (await res.json().catch(() => ({}))) as { items?: Array<{ title: string; provider?: string }> };
 	if (!data.items?.length) return "";
-	return `Free instead (nothing was spent; connecting Modal or adjusting its limit brings the generated ${kind === "video" ? "clip" : "picture"} back): web pictures for «${words}» — ${data.items.slice(0, 6).map((x, i) => `image:${words}#${i} «${x.title.slice(0, 40)}» ${x.provider ?? ""}`).join(" · ")}; place {item, at, duration}.`;
+	return `Free web pictures for «${words}» — ${data.items.slice(0, 6).map((x, i) => `image:${words}#${i} «${x.title.slice(0, 40)}» ${x.provider ?? ""}`).join(" · ")}; place {item, at, duration}.`;
 }
 
 /** Pictures for Claude: small unless it asked for large (a frame ~300 px wide is enough to judge a cut). */

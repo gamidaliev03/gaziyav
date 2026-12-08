@@ -430,6 +430,36 @@ test("editor prices actual reference media and blocks added charges before submi
 	expect(submitted).toBe(1);
 });
 
+test("a WaveSpeed approval expires if the account changes before submitting", async () => {
+	const input = { backend: "wavespeed", model, kind: "image", prompt: "awaiting user approval" };
+	const request = (action: string, body: object) => cloudPost(new Request(`http://127.0.0.1/api/cloud/${action}`, {
+		method: "POST",
+		headers: { host: "127.0.0.1", "x-studio": "1", "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	}), { params: Promise.resolve({ path: [action] }) });
+	let submissions = 0;
+	handle = (req) => {
+		const pathname = new URL(req.url).pathname;
+		if (pathname.endsWith("/models")) return response([{
+			model_id: model, name: "QA account-bound image", type: "text-to-image", base_price: 0.05, unit: "image",
+			api_schema: { api_schemas: [{ request_schema: { properties: { prompt: { type: "string" } }, required: ["prompt"] } }] },
+		}]);
+		if (pathname.endsWith("/model/price")) return response({ price: 0.05 });
+		if (req.method === "POST" && pathname.endsWith(`/${model}`)) submissions++;
+		return new Response(null, { status: 500 });
+	};
+	await models("image", undefined, undefined, "wavespeed", true);
+	const price = await request("estimate-variant", input);
+	expect(price.ok).toBe(true);
+	const quote = await price.json() as { account: string; cost: number };
+	expect(quote).toMatchObject({ cost: 0.05, exact: true, account: wavespeedAccountMark() });
+	setServiceKeysForTests({ wavespeed: "different-test-account" });
+	const submitted = await request("generate", { ...input, allowed: quote.cost, approvalAccount: quote.account });
+	expect(submitted.status).toBe(400);
+	expect(await submitted.json()).toMatchObject({ error: "The WaveSpeed account changed. Check the price before submitting." });
+	expect(submissions).toBe(0);
+});
+
 test("Canvas can resume an interrupted explicit WaveSpeed take across a restart with no quote or new inference", async () => {
 	const input = { backend: "wavespeed" as const, model, kind: "image" as const, prompt: "interrupted explicit take" };
 	const scope = "canvas-recovery";

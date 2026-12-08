@@ -68,7 +68,7 @@ import { canSee, lookAt, lookAtMedia, lookAtTimeline, watch } from "./vision";
 import { cutOutSeamless, HEAR_TOOLS, hearTranscript, seamlessTime } from "./hear-tools";
 import { PRODUCE_STEP_LABELS, PRODUCE_TOOLS, rememberSync } from "./produce-tools";
 import { SEAM_FADE } from "@/hear/cuts";
-import { type PointInput, pointModels, pointReference, pointUpload, resultToMedia, usePoint } from "@/cloud/client";
+import { type PointInput, pointModels, pointReference, pointUpload, quotePoint, resultToMedia, usePoint } from "@/cloud/client";
 import { useGraphicsLibrary } from "@/graphics/lottie/library";
 import { insertGraphic } from "@/stickers/insert-graphic";
 import { TEXT_PRESETS } from "@/text/presets";
@@ -937,19 +937,6 @@ function soundOf(args: Args): { asset: MediaAsset; trim?: { from: number; length
 	return { asset, trim: { from, length: to - from }, seconds: to - from, label: `${from.toFixed(2)}–${to.toFixed(2)} s of «${asset.name}»` };
 }
 
-/** A generation at exactly `cost` (the server refuses a dearer one), without the app's own price question: Claude's step. */
-async function startLocked(input: PointInput, cost: number, scope: { projectId?: string; sceneId?: string }, again = false) {
-	// `once`: the same request again (a call re-sent after a timeout, another start or place) is this job — joined while
-	// it runs, returned when done (30 min), nothing charged twice (C2); `again`: a new take.
-	const res = await fetch("/api/cloud/generate", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" }, body: JSON.stringify({ ...input, allowed: cost, once: true, scope: JSON.stringify([scope.projectId, scope.sceneId]), ...(again ? { again: true } : {}) }) });
-	const data = (await res.json().catch(() => ({}))) as { jobId?: string; cost?: number; take?: string; backend?: PointInput["backend"]; error?: string; same?: { state: "running" | "succeeded"; at: number } };
-	if (!res.ok || !data.jobId) fail(forClaude(data.error || "The generator didn't answer. Check the internet connection."));
-	const backend = data.backend ?? input.backend ?? "modal";
-	const job = { id: data.jobId!, ...scope, backend, take: data.take, kind: input.kind, model: input.model, prompt: input.prompt, cost: data.cost ?? cost, state: "queued" as const, progress: 0, error: null, files: [], at: Date.now(), input: { ...input, backend }, ...(input.duration_seconds ? { duration: input.duration_seconds } : {}), quiet: true };
-	usePoint.setState({ jobs: [job, ...usePoint.getState().jobs.filter((j) => j.id !== job.id)].slice(0, 40) });
-	return { job, same: data.same };
-}
-
 /** «3 min ago», «40 s ago». */
 const ago = (at: number) => {
 	const s = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -1086,7 +1073,7 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 	// model:"cheapest" = the cheapest model that takes these inputs, priced as price_plan prices it; else the one named, else the default.
 	const fit =
 		args.model === "cheapest"
-			? await cheapestOf(kind, list, { duration: kind === "video" ? duration : undefined, quality: args.quality ? String(args.quality) : undefined, aspect: want }, inputFor).catch((error: Error) => fail(`Not run: ${error.message}. Nothing was spent.`))
+			? await cheapestOf(kind, list, { duration: kind === "video" ? duration : undefined, quality: args.quality ? String(args.quality) : undefined, aspect: want }, inputFor, api).catch((error: Error) => fail(`Not run: ${error.message}. Nothing was spent.`))
 			: null;
 	const chosen = named ? models.find((m) => m.id === (resolved as { id: string }).id) : undefined;
 	if (named && !chosen) fail(`Not run: ${named} isn't one of the ${listMode ?? "picture"} models with a key here (price_plan {kind:"${kind}"${listMode ? `, mode:"${listMode}"` : ""}} lists them). Nothing was spent.`);
@@ -1117,16 +1104,18 @@ async function pointGenerate(args: Args, signal: AbortSignal) {
 		}
 		same = job.same;
 		if (budgeted) paid = what;
-	} else if (budgeted) {
-		const cost = fit?.cost ?? (await estimatePoint(input).catch((error: Error) => fail(`Not run: ${forClaude(error.message)} Nothing was spent.`)));
-		await gate(what, cost, api, otherThan(model), args.again === true, scope.projectId);
-		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
-		({ job, same } = await startLocked(input, cost, scope, args.again === true));
-		paid = what;
 	} else {
 		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
-		job = await usePoint.getState().start(input, { ...scope, quiet: true, signal, again: args.again === true });
+		const { cost, exact, account } = await quotePoint(input, true).catch((error: Error) => fail(`Not run: ${forClaude(error.message)} Nothing was spent.`));
+		if (!exact || !account) return fail("Could not confirm the WaveSpeed price and account. Nothing was spent.");
+		if (budgeted) await gate(what, cost, api, otherThan(model), args.again === true, scope.projectId);
+		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
+		const approval = await approveSpend(`${providerLabel} · ${what}`, cost, prompt);
+		if (approval?.usd == null) return fail("Generation was not started. Nothing was spent.");
+		if (!activeScope() || signal.aborted) fail("The timeline changed before generation. Nothing was spent.");
+		job = await usePoint.getState().start(input, { ...scope, quiet: true, signal, again: args.again === true, allowed: Math.min(cost, approval.usd), approvalAccount: account });
 		same = job.same;
+		if (budgeted) paid = what;
 	}
 	// Followed every second (C2d: every 4 s made answers miss Claude's 45 s by a few seconds), as long as the job may run.
 	const limit = (kind === "image" ? 240 : 900) + 120;
@@ -2214,7 +2203,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "lipsync",
-		description: `Move the lips of the person in a video clip on Modal (estimated before the run; measured cost reported after it) to: new words spoken by a voice of the voice model in use (text; speaker: a voice id from find_content {kind:"voice"} or a saved voice's name, default the model's first ready voice — nothing is cloned from the clip), a sound (sound: a Media audio id — soundFrom/soundTo for its piece — or a timeline audio clip id: only its trimmed piece), or the audio under the clip on the timeline (sound:"timeline": a song placed there is sung; the result plays silent over it).`,
+		description: `Move the lips of the person in a video clip using the lipsync service and model selected in Settings to: new words spoken by a voice of the voice model in use (text; speaker: a voice id from find_content {kind:"voice"} or a saved voice's name, default the model's first ready voice — nothing is cloned from the clip), a sound (sound: a Media audio id — soundFrom/soundTo for its piece — or a timeline audio clip id: only its trimmed piece), or the audio under the clip on the timeline (sound:"timeline": a song placed there is sung; the result plays silent over it).`,
 		parameters: obj({ id: S("Video id"), text: S("What they should say (in the speaker's voice; no speaker: the voice model's first ready voice)"), sound: S("'timeline' (the audio under the clip), a Media audio id, or a timeline audio clip id"), soundFrom: N("Seconds into the Media sound: the piece's start"), soundTo: N("Seconds into the Media sound: the piece's end"), speaker: S("A voice of the voice model in use (find_content {kind:'voice'}) or a saved voice's name, saying text"), cast: S("A cast name: its voice says text"), model: S("A lipsync model id (price_plan {kind:'lipsync'}) or 'cheapest'; default: the one picked in Settings → Services"), quote: B("Only the price") }, ["id"]),
 		run: (a, s) => oneAtATime(() => speak(a, "lipsync", s)),
 	},
@@ -2232,7 +2221,7 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "generate_voice",
-		description: "Voice-over from text on Modal. speaker = a voice id the voice listing gives (find_content {kind:\"voice\"}): Qwen3 TTS ready voices (ryan, vivian…), its looks (trend:…) and saved sample-based voices (local:…). Only voices of the model's own platform speak on it. No speaker: the model's first ready voice. An unknown or incompatible voice is refused with what to pass instead; nothing is cloned silently. language (ru, en, de… or a name) goes to the model where it has a language field. style: excited, calm, whisper… (Qwen3 TTS).",
+		description: "Voice-over from text using the selected speech service. speaker = a voice id the voice listing gives (find_content {kind:\"voice\"}): Qwen3 TTS ready voices (ryan, vivian…), its looks (trend:…) and saved sample-based voices (local:…). Only voices of the model's own platform speak on it. No speaker: the model's first ready voice. An unknown or incompatible voice is refused with what to pass instead; nothing is cloned silently. language (ru, en, de… or a name) goes to the model where it has a language field. style: excited, calm, whisper… (Qwen3 TTS).",
 		parameters: obj({ text: S("Text"), speaker: S("Voice id from the voice listing"), model: S("A speech model id for this call only (price_plan {kind:'voice'}) or 'cheapest'; default: the one in use"), language: S("ISO code or name: the language spoken (default: auto from the text)"), style: S("Optional"), start: N("Seconds") }, ["text"]),
 		run: (a, signal) => generateThing("voice", a, signal),
 	},
@@ -2274,13 +2263,13 @@ const TOOLS: Array<ToolSpec & { run: Run }> = [
 	},
 	{
 		name: "ai_models",
-		description: "Modal picture and video generation models with local price estimates, durations, aspects and qualities.",
+		description: "Picture and video models on the selected service (Modal or WaveSpeed), with local estimates, durations, aspects and resolutions.",
 		parameters: obj({ kind: S("video | image") }, ["kind"]),
 		run: async (a) => pointList(a),
 	},
 	{
 		name: "ai_generate",
-		description: "Generate a video or a picture on Modal (the app asks the user to OK the estimated price); waits until it is ready, puts it in Media and on the timeline at `start` (place:false = only Media). Only when the user asks for it; the cheapest fitting option unless they ask for quality. The answer reports Modal's measured cost.",
+		description: "Generate a video or picture on the service selected in Settings (Modal or WaveSpeed). The result goes in Media and on the timeline at `start` (place:false = only Media). Generate only at the user's request. Use quote:true to estimate first and model:'cheapest' to find a compatible lower-cost option.",
 		parameters: obj({ kind: S("video | image"), prompt: S("What to generate, detailed"), name: S("Its name in Media in the user's interface language: 2–5 words of what it is, or the user's own words"), model: S("Model id from ai_models (optional)"), mode: S("video: text | image | frames | reference | extend"), duration: N("Seconds (video)"), aspect: S("9:16, 16:9, 1:1…"), quality: S("480p or 720p (video)"), from: S("Media id(s) of pictures to start from, comma-separated: the video's first frame (image → video) or a reference for an image"), end: S("Media picture id: the last frame (mode frames)"), refs: S("Media picture ids: references (mode reference; an image's references)"), cast: S("Cast names whose pictures are the references"), clip: S("Reference video: Media or timeline clip id"), sound: S("reference: a Media sound id, or a timeline audio clip id (only its trimmed piece is sent and billed)"), soundFrom: N("reference: seconds into the Media sound, the piece's start"), soundTo: N("reference: seconds into the Media sound, the piece's end"), seed: N("Seed"), negative: S("What to avoid"), audio: B("Video with sound"), start: N("Timeline seconds"), track: S("'new' (a new track under the titles) or a video track id"), place: B("Put it on the timeline (default true)"), again: B("A new take of a request already made (otherwise the same request returns that result, nothing charged)"), quote: B("Only the price (nothing is uploaded)") }, ["kind"]),
 		run: (a, s) => pointGenerate(a, s),
 	},

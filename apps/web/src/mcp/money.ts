@@ -4,8 +4,8 @@
 import type { GenerationBackend } from "@/ai/generation-backend";
 import { activePointBackend } from "@/cloud/client";
 import { EditorCore } from "@/core";
-import { serviceModelsNow } from "@/fal/client";
-import { type FalModel, type FalTask, chosenModel, falModel, price, usd } from "@/fal/models";
+import { falChoice, serviceModelsNow, useFal } from "@/fal/client";
+import { apiOf, type FalModel, falModel, price, usd } from "@/fal/models";
 import type { AiApi } from "@/fal/video";
 import type { ModalView } from "@/settings/modal-shared";
 import { useServices } from "@/settings/services-store";
@@ -92,32 +92,38 @@ async function cloud<T>(path: string, body?: unknown): Promise<T> {
 type ModelStatus = { connected?: boolean; configured?: boolean; backend?: GenerationBackend; balance?: number | null; error?: string | null };
 type ServicesWithEmpty = { empty?: Record<string, { since?: number; held?: boolean }> };
 
+/** The server's saved selection is available before either editor status store has loaded. */
+async function pricingBackend(): Promise<GenerationBackend> {
+	const local = await cloud<ModelStatus>("status?check=0").catch(() => null);
+	return local?.backend ?? activePointBackend();
+}
+
 async function modalView(): Promise<ModalView | null> {
 	const res = await fetch("/api/services/modal", { headers: HEADERS }).catch(() => null);
 	if (!res?.ok) return null;
 	return (await res.json().catch(() => null)) as ModalView | null;
 }
 
-/** Modal's verified connection and usage status. No legacy media keys or balances are read. */
+/** The chosen service's connection and account status. */
 export async function balances(backend = activePointBackend()): Promise<Balances> {
 	const [status, view] = await Promise.all([
-		cloud<ModelStatus>(backend === "modal" ? "status" : "status?service=wavespeed").catch((error): ModelStatus => ({ connected: false, error: (error as Error).message })),
+		cloud<ModelStatus>(`status?service=${backend}`).catch((error): ModelStatus => ({ connected: false, error: (error as Error).message })),
 		modalView(),
 	]);
 	const services = (await useServices.getState().load().catch(() => null)) as ServicesWithEmpty | null;
 	const held = services?.empty?.modal;
 	const out: Balances = {
 		modal: {
-			key: backend === "modal" && status.backend === "modal" ? status.configured ?? status.connected === true : view?.configured === true,
-			...(status.backend === "modal" && { reachable: status.connected }),
+			key: backend === "modal" ? status.configured ?? (status.connected === true || view?.configured === true) : view?.configured === true,
+			...(backend === "modal" && { reachable: status.connected }),
 			usd: null,
 			spent: view?.spent ?? null,
 			...(typeof view?.limit === "number" ? { limit: view.limit } : {}),
-			note: status.connected === true ? "pay as you go; each job reports its measured cost" : status.error || "Connect Modal in Settings → Services",
+			note: backend === "modal" ? status.error ?? undefined : undefined,
 		},
 	};
 	if (held?.held && typeof held.since === "number") out.modal.empty = held.since;
-	if (backend === "wavespeed" || status.backend === "wavespeed") {
+	if (backend === "wavespeed") {
 		const wave = services?.empty?.wavespeed;
 		out.wavespeed = { key: status.configured ?? status.connected === true, reachable: status.connected, usd: status.balance ?? null, note: status.error ?? undefined, ...(wave?.held && typeof wave.since === "number" && { empty: wave.since }) };
 	}
@@ -223,9 +229,12 @@ const canvasAspect = () => {
 	return c && c.width > c.height ? "16:9" : "9:16";
 };
 
-async function cloudModels(kind: "image" | "video", mode?: string, query?: string): Promise<CloudModel[]> {
-	const q = [mode ? `mode=${encodeURIComponent(mode)}` : "", query ? `q=${encodeURIComponent(query)}` : ""].filter(Boolean).join("&");
-	return (await cloud<{ models?: CloudModel[] }>(`models/${kind}${q ? `?${q}` : ""}`)).models ?? [];
+async function cloudModels(backend: GenerationBackend, kind: "image" | "video", mode?: string, query?: string): Promise<CloudModel[]> {
+	const q = new URLSearchParams();
+	if (mode) q.set("mode", mode);
+	if (query) q.set("q", query);
+	q.set("service", backend);
+	return (await cloud<{ models?: CloudModel[] }>(`models/${kind}?${q}`)).models ?? [];
 }
 
 /** What the server's one resolver says a named id means for a mode. */
@@ -264,10 +273,10 @@ export interface Fit<M, I> {
 }
 
 /** The cheapest compatible Modal model, priced locally by the same estimator used before generation. */
-export async function cheapestOf<M extends Limited, I extends object>(kind: "image" | "video", list: M[], want: Want, build: (m: M) => I): Promise<Fit<M, I>> {
+export async function cheapestOf<M extends Limited, I extends object>(kind: "image" | "video", list: M[], want: Want, build: (m: M) => I, backend = activePointBackend()): Promise<Fit<M, I>> {
 	const listed = (m: M) => (m.usd && m.usd > 0 ? m.usd : Number.POSITIVE_INFINITY);
 	const tried = await Promise.all(
-		[...list].sort((a, b) => listed(a) - listed(b)).slice(0, activePointBackend() === "wavespeed" ? 8 : 40).map(async (m) => {
+		[...list].sort((a, b) => listed(a) - listed(b)).slice(0, backend === "wavespeed" ? 8 : 40).map(async (m) => {
 			try {
 				const input = build(m);
 				return { m, input, cost: (await cloud<{ cost: number }>("estimate", input)).cost, why: "" };
@@ -316,9 +325,9 @@ function planInput(kind: "image" | "video", m: CloudModel, it: PlanItem): Record
 	return input;
 }
 
-async function priceCloud(it: PlanItem, n: number): Promise<Priced> {
+async function priceCloud(it: PlanItem, n: number, backend: GenerationBackend): Promise<Priced> {
 	const kind = it.kind as "image" | "video";
-	const { list, resolved } = await cloudModelsFor(kind, kind === "video" ? it.mode : undefined, it.model);
+	const { list, resolved } = await cloudModelsFor(kind, kind === "video" ? it.mode : undefined, it.model, backend);
 	if (!list.length) return { line: `${kind}: no model${it.mode && it.mode !== "text" ? ` does "${it.mode}"` : ""} (connect the service in Settings → Services)`, each: 0, total: 0, api: null, error: "no model" };
 	let picks = list;
 	let note = "";
@@ -334,7 +343,7 @@ async function priceCloud(it: PlanItem, n: number): Promise<Priced> {
 	}
 	let fit: Fit<CloudModel, Record<string, unknown>>;
 	try {
-		fit = await cheapestOf(kind, picks, { duration: kind === "video" ? Number(it.duration) || 5 : undefined, quality: it.quality, aspect: it.aspect || canvasAspect() }, (m) => planInput(kind, m, it));
+		fit = await cheapestOf(kind, picks, { duration: kind === "video" ? Number(it.duration) || 5 : undefined, quality: it.quality, aspect: it.aspect || canvasAspect() }, (m) => planInput(kind, m, it), backend);
 	} catch (error) {
 		return { line: `${kind}: can't price (${(error as Error).message})`, each: 0, total: 0, api: null, error: (error as Error).message };
 	}
@@ -345,21 +354,39 @@ async function priceCloud(it: PlanItem, n: number): Promise<Priced> {
 	return { line: `${kind} ×${n} · ${fit.model.title} [${fit.model.id}] (${apiLabel(api)}) · ${what} · ≈ ${usd(fit.cost)} each${which}${note}`, each: fit.cost, total: fit.cost * n, api, model: fit.model.id };
 }
 
-/** The app-level or project-level model pick, preserved by the compatibility catalog. */
-function preferredModel(task: FalTask): FalModel {
-	const row = useServices.getState().state?.jobs?.find((r) => r.id === task);
-	return falModel(row?.project ?? row?.app) ?? chosenModel(task, undefined);
+type SpeechTask = "tts" | "lipsync";
+
+async function prepareSpeechCatalog(backend: GenerationBackend): Promise<void> {
+	if (useFal.getState().status?.backend === backend) return;
+	const status = await useFal.getState().refresh();
+	if (status?.backend !== backend) throw new Error("Could not confirm the generation service for speech pricing. Refresh Settings → Services and try again.");
 }
 
-function choose(task: FalTask, it: PlanItem, amount: number): FalModel | null {
-	if (it.model && it.model !== "cheapest") return falModel(it.model) ?? null;
-	if (!it.model && task === "lipsync") return falModel(studioLipsyncModel(projectId()).id) ?? preferredModel(task);
-	const fits = (m: FalModel) => (m.maxSeconds === undefined || amount <= m.maxSeconds) && (m.minSeconds === undefined || amount >= m.minSeconds);
-	if (it.model === "cheapest") {
-		const list = serviceModelsNow(task).filter(fits);
-		return list.sort((a, b) => price(a, amount, a.usd) - price(b, amount, b.usd))[0] ?? null;
+/** Resolve the same default (including a clip's Lipsync draft) that generation uses. */
+function speechCatalog(task: SpeechTask) {
+	const picked = task === "lipsync" ? falModel(studioLipsyncModel(projectId()).id) ?? falChoice(task) : falChoice(task);
+	const api = apiOf(picked);
+	const list = serviceModelsNow(task).filter((m) => m.task === task && apiOf(m) === api && (task !== "tts" || platformOf(m.id)));
+	return { picked, api, list };
+}
+
+function chooseSpeechModel(task: SpeechTask, catalog: ReturnType<typeof speechCatalog>, named: string | undefined, amount: number): FalModel | undefined {
+	const name = named?.trim();
+	if (!name) return catalog.picked;
+	if (task === "tts") {
+		if (name === "cheapest") return [...catalog.list].sort((a, b) => a.usd - b.usd)[0] ?? catalog.picked;
+		const model = falModel(name);
+		return model?.task === task && apiOf(model) === catalog.api && platformOf(model.id) ? model : undefined;
 	}
-	return preferredModel(task);
+	if (name === "cheapest") {
+		return catalog.list
+			.filter((m) => (m.maxSeconds === undefined || amount <= m.maxSeconds) && (m.minSeconds === undefined || amount >= m.minSeconds))
+			.sort((a, b) => price(a, amount, a.usd) - price(b, amount, b.usd))[0];
+	}
+	const low = name.toLowerCase();
+	return catalog.list.find((m) => m.id === name)
+		?? catalog.list.find((m) => m.id.toLowerCase() === low || m.title.toLowerCase() === low)
+		?? catalog.list.find((m) => m.id.toLowerCase().includes(low) || m.title.toLowerCase().includes(low));
 }
 
 /** A speech model's platform in a price row: ready voices and sample-based voice support. */
@@ -370,26 +397,37 @@ function voiceNote(m: FalModel): string {
 	return ` · ${platform.title} voices (${platform.voices.length} ready${add})`;
 }
 
-function priceTable(it: PlanItem, n: number): Priced {
-	const chars = Math.max(1, Math.round(Number(it.chars) || 300));
-	const seconds = Math.max(1, Number(it.duration) || (it.chars ? chars / 15 : 10));
-	if (it.kind === "voice") {
-		const m = choose("tts", it, chars);
-		if (!m || m.task !== "tts" || !platformOf(m.id)) return { line: `voice: no speech model "${it.model}"`, each: 0, total: 0, api: null, error: "unknown model" };
-		const each = speechUsd(m, chars, m.usd);
-		return { line: `voice ×${n} · ${m.title} (Modal) · ${chars} characters · ≈ ${usd(each)} each`, each, total: each * n, api: "modal", model: m.id };
-	}
-	if (it.kind !== "lipsync") return { line: `${String(it.kind)}: not a kind of price_plan (image, video, voice, lipsync)`, each: 0, total: 0, api: null, error: "unknown kind" };
-	const lip = choose("lipsync", it, seconds + LIPSYNC_TAIL_SECONDS);
-	if (!lip) return { line: `lipsync: no model "${it.model}"`, each: 0, total: 0, api: null, error: "unknown model" };
-	const lipUsd = price(lip, seconds + LIPSYNC_TAIL_SECONDS, lip.usd);
-	const tts = preferredModel("tts");
-	const voiceUsd = it.chars ? speechUsd(tts, chars, tts.usd) : 0;
-	const each = lipUsd + voiceUsd;
-	return { line: `lipsync ×${n} · ${lip.title} (Modal) · ${Math.round(seconds)} s${it.chars ? ` + the voice ≈ ${usd(voiceUsd)}` : ""} · ≈ ${usd(each)} each`, each, total: each * n, api: "modal", model: lip.id };
+const unknownPriceItem = (it: PlanItem): Priced => ({
+	line: `${String(it.kind)}: not a kind of price_plan (image, video, voice, lipsync)`,
+	each: 0, total: 0, api: null, error: "unknown kind",
+});
+
+async function speechPricer(backend: GenerationBackend) {
+	await prepareSpeechCatalog(backend);
+	const catalog = { tts: speechCatalog("tts"), lipsync: speechCatalog("lipsync") };
+	return (it: PlanItem, n: number) => priceTable(it, n, catalog);
 }
 
-/** price_plan: every item estimated, the total against the budget, and Modal status; `budget` saves first. */
+function priceTable(it: PlanItem, n: number, catalogs: Record<SpeechTask, ReturnType<typeof speechCatalog>>): Priced {
+	const chars = Math.max(1, Math.round(Number(it.chars) || 300));
+	const seconds = Math.max(1, Number(it.duration) || (it.chars ? chars / 15 : 10));
+	if (it.kind !== "voice" && it.kind !== "lipsync") return unknownPriceItem(it);
+	const task = it.kind === "voice" ? "tts" : "lipsync";
+	const catalog = catalogs[task];
+	const label = apiLabel(catalog.api);
+	const amount = task === "tts" ? chars : seconds + LIPSYNC_TAIL_SECONDS;
+	const model = chooseSpeechModel(task, catalog, it.model, amount);
+	if (!model) return { line: `${it.kind}: no model "${it.model ?? "default"}" on ${label}`, each: 0, total: 0, api: null, error: "unknown model" };
+	if (task === "tts") {
+		const each = speechUsd(model, chars, model.usd);
+		return { line: `voice ×${n} · ${model.title} (${label}) · ${chars} characters · ≈ ${usd(each)} each`, each, total: each * n, api: catalog.api, model: model.id };
+	}
+	const voiceUsd = it.chars ? speechUsd(catalogs.tts.picked, chars) : 0;
+	const each = price(model, amount, model.usd) + voiceUsd;
+	return { line: `lipsync ×${n} · ${model.title} (${label}) · ${Math.round(seconds)} s${it.chars ? ` + the voice ≈ ${usd(voiceUsd)}` : ""} · ≈ ${usd(each)} each`, each, total: each * n, api: catalog.api, model: model.id };
+}
+
+/** price_plan: estimate each item and check the total against the budget and selected service. */
 export async function pricePlan(args: Record<string, unknown>): Promise<string> {
 	if (args.budget !== undefined) {
 		const v = Number(args.budget);
@@ -397,17 +435,19 @@ export async function pricePlan(args: Record<string, unknown>): Promise<string> 
 		await saveBudget(v);
 	}
 	const items = (Array.isArray(args.items) ? args.items : []) as PlanItem[];
-	const [b, bal] = await Promise.all([readBudget(), balances()]);
+	const backend = await pricingBackend();
+	const [b, bal] = await Promise.all([readBudget(), balances(backend)]);
 	if (!items.length) {
 		if (!args.kind) return `Spent: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.${args.budget !== undefined ? "" : "\nGive items to price a plan, or kind (and mode) to list the models with estimates."}`;
-		return `${await modelList(String(args.kind), typeof args.mode === "string" ? args.mode : undefined, typeof args.query === "string" ? args.query : undefined, typeof args.model === "string" ? args.model : undefined)}\nBudget: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.`;
+		return `${await modelList(backend, String(args.kind), typeof args.mode === "string" ? args.mode : undefined, typeof args.query === "string" ? args.query : undefined, typeof args.model === "string" ? args.model : undefined)}\nBudget: ${budgetLine(b)}.\nBalances: ${balanceText(bal)}.`;
 	}
 	await useServices.getState().load();
+	const priceSpeech = items.some((item) => item?.kind === "voice" || item?.kind === "lipsync") ? await speechPricer(backend) : unknownPriceItem;
 	const priced: Priced[] = [];
 	for (const it of items.slice(0, 40)) {
 		const n = Math.max(1, Math.min(50, Math.round(Number(it.count) || 1)));
 		try {
-			priced.push(it.kind === "image" || it.kind === "video" ? await priceCloud(it, n) : priceTable(it, n));
+			priced.push(it.kind === "image" || it.kind === "video" ? await priceCloud(it, n, backend) : priceSpeech(it, n));
 		} catch (error) {
 			priced.push({ line: `${it.kind}: can't price (${(error as Error).message})`, each: 0, total: 0, api: null, error: (error as Error).message });
 		}
@@ -451,12 +491,12 @@ export function inputsLine(fields: NonNullable<CloudModel["fields"]>): string {
 const LIST_ROWS = 40;
 
 /** The models of a kind (a video mode's) with their estimates, cheapest first. */
-async function modelList(kind: string, mode?: string, query?: string, model?: string): Promise<string> {
+async function modelList(backend: GenerationBackend, kind: string, mode?: string, query?: string, model?: string): Promise<string> {
 	await useServices.getState().load();
 	if (kind === "image" || kind === "video") {
 		const m = kind === "video" ? mode || "text" : undefined;
-		const list = await cloudModels(kind, m, query);
-		const label = apiLabel(list[0]?.api ?? activePointBackend());
+		const list = await cloudModels(backend, kind, m, query);
+		const label = apiLabel(backend);
 		const one = model ? list.find((x) => x.id === model) : undefined;
 		if (model && !one) return `No ${kind}${m ? ` ${m}-mode` : ""} model "${model}" on ${label} (price_plan {kind:"${kind}"${m ? `, mode:"${m}"` : ""}} lists them).`;
 		if (one) return `${one.id} · ${one.title} (${label}) ≈ ${one.usd ? usd(one.usd) : "?"}${one.unit === "second" ? "/s" : ""}${one.fields?.length ? `\ntakes (* = needed; [x] = its default): ${inputsLine(one.fields)}\nSettings other than prompt, duration, aspect, quality, seed, negative and audio go in generate {options:{name: value}}.` : ""}`;
@@ -466,9 +506,14 @@ async function modelList(kind: string, mode?: string, query?: string, model?: st
 		return `${kind}${m ? ` ${m}-mode` : ""} models on ${label}${query ? ` matching "${query}"` : ""} (${list.length}, cheapest first; estimate per ${kind === "video" ? "second at the model's start settings" : "picture"}${kind === "video" ? "; other modes: price_plan {kind:\"video\", mode}" : ""}):\n${list.slice(0, LIST_ROWS).map(row).join("\n")}${more}`;
 	}
 	if (kind !== "voice" && kind !== "lipsync") return `Unknown price_plan kind "${kind}": image, video, voice or lipsync.`;
-	const task: FalTask = kind === "voice" ? "tts" : "lipsync";
-	const pick = preferredModel(task);
-	return `${kind} models on Modal (cheapest first):\n${serviceModelsNow(task)
-		.map((m) => `- ${m.id} · ${m.title} (Modal) ≈ ${usd(m.usd)}/${m.unit}${kind === "voice" ? voiceNote(m) : ""}${m.id === pick.id ? " · in use" : ""}`)
-		.join("\n")}${kind === "voice" ? "\n(generate kind:voice speaks through the one in use, or through model:\"<id>\" for one call; estimated by characters. A model speaks only its own platform's voices — find_content {kind:\"voice\"} lists those of the one in use. Sample-based voices added by the user remain available; adding one is done in the app, never by a call here.)" : "\n(generate kind:lipsync takes model: one of these ids or \"cheapest\"; without it the one in use runs.)"}`;
+	await prepareSpeechCatalog(backend);
+	const task = kind === "voice" ? "tts" : "lipsync";
+	const catalog = speechCatalog(task);
+	const label = apiLabel(catalog.api);
+	const row = (m: FalModel) => `- ${m.id} · ${m.title} (${label}) ≈ ${usd(m.usd)}/${m.unit}${kind === "voice" ? voiceNote(m) : ""}${m.id === catalog.picked.id ? " · in use" : ""}`;
+	if (model && model !== "cheapest") {
+		const selected = chooseSpeechModel(task, catalog, model, 0);
+		return selected ? row(selected) : `No ${kind} model "${model}" on ${label} (price_plan {kind:"${kind}"} lists them).`;
+	}
+	return `${kind} models on ${label} (cheapest first):\n${catalog.list.map(row).join("\n")}${kind === "voice" ? "\n(generate kind:voice speaks through the one in use, or through model:\"<id>\" for one call; estimated by characters. A model speaks only its own platform's voices — find_content {kind:\"voice\"} lists those of the one in use. Sample-based voices added by the user remain available; adding one is done in the app, never by a call here.)" : "\n(generate kind:lipsync takes model: one of these ids or \"cheapest\"; without it the one in use runs.)"}`;
 }

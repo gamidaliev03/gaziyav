@@ -141,7 +141,7 @@ const SHOWN_TOOLS: Array<[string, string]> = [
 	["edit", "Cut, trim, move, captions, music, titles, transitions, effects, keyframes — many steps in one call"],
 	["motion_layer", "Remotion motion graphics and infographics, written by Claude"],
 	["generate", "AI pictures, video, voice, lipsync and dubbing within your budget"],
-	["price_plan", "Local Modal estimates, measured spend and the budget"],
+	["price_plan", "Estimates for the selected service, project spend and budget"],
 	["look", "See preview frames and the timeline"],
 	["export", "Render a file for a platform"],
 	["post", "Publish to YouTube Shorts, Instagram Reels and TikTok after your OK"],

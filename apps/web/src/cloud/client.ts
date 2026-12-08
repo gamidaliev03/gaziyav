@@ -233,7 +233,7 @@ export interface VideoPrefs {
 interface PointStartOptions {
 	quiet?: boolean;
 	confirmModal?: boolean;
-	/** A Canvas run supplies its approved workspace and ceiling before submitting. */
+	/** The account that supplied the approved quote. */
 	approvalAccount?: string;
 	checkModalApproval?: (approval: ModalGenerationApproval) => Promise<void>;
 	signal?: AbortSignal;
@@ -314,7 +314,7 @@ export const usePoint = create<State>()(
 				const backend = input.backend ?? activePointBackend();
 				const confirmModal = options?.confirmModal ?? (options?.quiet === true && backend === "modal");
 				let allowed = options?.allowed;
-				if (options?.quiet && !confirmModal) {
+				if (options?.quiet && !confirmModal && allowed === undefined) {
 					const price = await estimatePoint(input);
 					const ok = await approveSpend(describeInput(input), price, input.prompt);
 					if (!ok) throw new Error(`The user didn't allow spending ${usd(price)} on this. Don't try again; ask what to do instead.`);

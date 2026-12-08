@@ -108,9 +108,10 @@ export async function POST(req: Request, ctx: Ctx) {
 					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {
 					throw new StudioError("Cannot verify the previous variant purchase.");
 				}
-				if (approvalAccount !== undefined && (confirmModal !== true || typeof approvalAccount !== "string" ||
-					!/^[a-f0-9]{64}$/.test(approvalAccount) || typeof allowed !== "number" || !Number.isFinite(allowed) || allowed <= 0)) {
-					throw new StudioError("The approved Modal spending limit is invalid.");
+				if (approvalAccount !== undefined && ((g.backend !== "wavespeed" && confirmModal !== true) || typeof approvalAccount !== "string" ||
+					!/^[a-f0-9]{64}$/.test(approvalAccount) || typeof allowed !== "number" || !Number.isFinite(allowed) ||
+					allowed < 0 || (g.backend !== "wavespeed" && allowed === 0))) {
+					throw new StudioError("The approved spending limit is invalid.");
 				}
 				try {
 					return json(await generate(g, allowed === undefined ? undefined : Number(allowed), {
