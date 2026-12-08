@@ -17,7 +17,7 @@
 	var T = lang === "ru"
 		? { files: "Загружаем редактор…", sample: "Кладём пример на таймлайн…", privacy: "Всё происходит в вашем браузере — файлы никуда не отправляются (кроме липсинка своим ключом, если вы его запустите).", failed: "Не удалось загрузить все файлы редактора.", reload: "Перезагрузить редактор" }
 		: { files: "Loading the editor…", sample: "Putting the sample on the timeline…", privacy: "Everything runs in your browser — your files never leave it (except lipsync with your own key, if you run it).", failed: "The editor couldn't load all its files.", reload: "Reload editor" };
-	var phase = "files", share = 0, timer = 0;
+	var phase = "files", share = 0, timer = 0, stalledTimer = 0;
 	var retryKey = "gaziyav.boot-retry:" + location.pathname;
 	var chunks = new URL("./_next/static/chunks/", location.href).href;
 	var failedScript = false;
@@ -63,8 +63,15 @@
 				return;
 			}
 		} catch (e) {}
-		clearInterval(timer);
-		set(0.7, T.failed);
+		offerReload(screen, true);
+	}
+	function offerReload(screen, failed) {
+		if (!screen) return;
+		if (failed) {
+			clearInterval(timer);
+			set(0.7, T.failed);
+		}
+		if (screen.querySelector("[data-demo-boot-reload]")) return;
 		var button = document.createElement("button");
 		button.type = "button";
 		button.setAttribute("data-demo-boot-reload", "");
@@ -74,10 +81,13 @@
 		(screen.firstElementChild || screen).appendChild(button);
 	}
 	timer = setInterval(tick, 120);
+	// A stalled transfer can prevent the load event itself. Keep a way out even in that case.
+	stalledTimer = setTimeout(function () { offerReload(document.querySelector("[data-demo-booting]"), false); }, 35000);
 	window.__demoBoot = function (what, p) {
 		if (what === "sample") { phase = "sample"; share = p || 0; set(0.7 + 0.3 * share, T.sample); }
 		if (what === "ready" || what === "message") {
 			clearInterval(timer);
+			clearTimeout(stalledTimer);
 			phase = what;
 			try { sessionStorage.removeItem(retryKey); } catch (e) {}
 		}
@@ -87,17 +97,12 @@
 	window.addEventListener("load", function () { setTimeout(recoverBoot, 1000); }, { once: true });
 	// the site's own files, kept for offline use (../sw.js); nothing else
 	if ("serviceWorker" in navigator && location.protocol !== "file:") {
-		// A new version of the site took over while this page still shows the kept one (a returning visitor): the page
-		// starts again on it by itself in its first minute, if nothing was touched yet; a visitor already at work is
-		// never interrupted — they get one small button instead (and the new version at their next open anyway).
-		var kept = !!navigator.serviceWorker.controller, touched = false, born = Date.now();
-		["pointerdown", "keydown", "touchstart"].forEach(function (name) {
-			window.addEventListener(name, function () { touched = true; }, { capture: true, passive: true });
-		});
+		// Keep the current editor open when an update arrives. Automatic reload can interrupt a newly opened project
+		// or a file picker, including before the user interacts with the new page.
+		var kept = !!navigator.serviceWorker.controller;
 		navigator.serviceWorker.addEventListener("controllerchange", function () {
 			if (!kept) return;
 			kept = false;
-			if (!touched && Date.now() - born < 60000) return location.reload();
 			var b = document.createElement("button");
 			b.type = "button";
 			b.setAttribute("data-demo-update", "");
