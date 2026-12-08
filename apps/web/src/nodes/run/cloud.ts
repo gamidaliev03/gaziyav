@@ -10,11 +10,12 @@ import { activePointBackend, type Kind, type PointInput, type PointJob, type Poi
 import { approveSpend } from "@/cloud/spend";
 import type { GenerationBackend } from "@/ai/generation-backend";
 import type { VideoMode } from "@/fal/video";
-import type { BoardNode, NodeInputs, NodeJob, NodeOutput } from "../model";
+import { outputKey, type BoardNode, type NodeInputs, type NodeJob, type NodeOutput } from "../model";
 import { generationFilePorts, generationInput, generationTextProblem, imageReferenceProblem, modelInMode } from "../generation";
 import { unsupportedNodeModel, videoModeForPorts } from "../params";
 import { onCancel, type NodeRunner, type PriceQuote, type RunCtl } from "../types";
 import { aborted, assetInProject, budgetOf, editor, outputOf, secondsOf, str, verifyRun } from "./common";
+import { forgetFinishedCanvasVariant, pendingCanvasVariant, withCanvasVariant } from "./cloud-variant";
 
 export { generationFilePorts, generationInput, modelInMode };
 
@@ -62,6 +63,7 @@ const portraitCanvas = () => {
 	const size = editor().project.getActiveOrNull()?.settings.canvasSize;
 	return !size || size.height >= size.width;
 };
+const variantSource = (node: BoardNode, projectId: string) => ({ projectId, nodeId: node.id, previousOutput: outputKey(node.output) });
 
 /** Sends each wired file up (as the panel's form does) and puts the ids where Gaziyav's words have them. */
 async function withFiles(input: PointInput, inputs: NodeInputs, ctl: Pick<RunCtl, "signal" | "onStage" | "projectId">): Promise<PointInput> {
@@ -137,7 +139,9 @@ async function followCloud(id: string, ctl: Pick<RunCtl, "signal" | "onStage">):
 function cloudRunner(type: "picture" | "video"): NodeRunner {
 	const kind: Kind = type === "picture" ? "image" : "video";
 	return {
-		async price(node, inputs): Promise<PriceQuote> {
+		async price(node, inputs, options): Promise<PriceQuote> {
+			const projectId = editor().project.getActiveOrNull()?.metadata.id;
+			if (options?.again && projectId && pendingCanvasVariant(variantSource(node, projectId))) return { usd: 0, steps: 1, cached: true };
 			const prompt = promptOf(node, inputs);
 			const portrait = portraitCanvas();
 			const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
@@ -167,38 +171,49 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 			return { usd: q.cost, steps: 1, ...((!q.exact || unmade || prompt === undefined) && { estimated: true }) };
 		},
 		async run(node, inputs, ctl) {
-			const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
-			const portrait = portraitCanvas();
-			const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
-			const backend = activePointBackend();
-			const model = await modelOf(node, kind, mode, backend);
-			const prompt = promptOf(node, inputs) ?? "";
-			const blocking = generationTextProblem(prompt, kind, model) ?? (kind === "image" ? imageReferenceProblem(model.id, count(inputs, "refs"), model) : undefined);
-			if (blocking) throw new Error(blocking);
-			const input = await withFiles(generationInput(node, kind, model.id, prompt, mode, portrait, model), inputs, ctl);
-			let allowed = budgetOf(ctl);
-			if (backend === "wavespeed") {
-				const exact = await quotePoint(input);
+			const prepare = async () => {
+				const mode = kind === "video" ? videoModeOf(node, inputs) : undefined;
+				const portrait = portraitCanvas();
+				const sceneId = editor().scenes.getActiveSceneOrNull()?.id;
+				const backend = activePointBackend();
+				const model = await modelOf(node, kind, mode, backend);
+				const prompt = promptOf(node, inputs) ?? "";
+				const blocking = generationTextProblem(prompt, kind, model) ?? (kind === "image" ? imageReferenceProblem(model.id, count(inputs, "refs"), model) : undefined);
+				if (blocking) throw new Error(blocking);
+				const input = await withFiles({ ...generationInput(node, kind, model.id, prompt, mode, portrait, model), backend }, inputs, ctl);
+				let allowed = budgetOf(ctl);
+				if (backend === "wavespeed") {
+					const exact = await quotePoint(input);
+					verifyRun(ctl);
+					if (allowed !== undefined && exact.cost > allowed + 1e-9) {
+						throw new Error("The updated price exceeds the remaining canvas budget. Check the price and run again.");
+					}
+					if (allowed === undefined) {
+						const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
+						if (!consent) throw new DOMException("Cancelled", "AbortError");
+						allowed = consent.usd ?? exact.cost;
+					}
+				}
 				verifyRun(ctl);
-				if (allowed !== undefined && exact.cost > allowed + 1e-9) {
-					throw new Error("The updated price exceeds the remaining canvas budget. Check the price and run again.");
-				}
-				if (allowed === undefined) {
-					const consent = await approveSpend(`WaveSpeed · ${model.title}`, exact.cost, prompt, true);
-					if (!consent) throw new DOMException("Cancelled", "AbortError");
-					allowed = consent.usd ?? exact.cost;
-				}
-			}
-			verifyRun(ctl);
-			ctl.onStage("Starting", 0);
-			// once: the same request pressed again joins the job that runs it (never paid twice); again: a new take on purpose
-			const job = await usePoint.getState().start(input, { projectId: ctl.projectId, sceneId, once: true, allowed, ...(ctl.again ? { again: true } : {}) });
+				return { input, sceneId, allowed };
+			};
+			const submit = (input: PointInput, sceneId?: string, allowed?: number, take?: string, resuming = false) => {
+				verifyRun(ctl);
+				ctl.onStage(resuming ? "Picking up" : "Starting", 0);
+				return usePoint.getState().start(input, {
+					projectId: ctl.projectId, sceneId, once: true, allowed, take,
+					...(resuming ? { retry: true, resumeOnly: true } : { again: !!take }),
+				});
+			};
+			const job = ctl.again
+				? await withCanvasVariant(variantSource(node, ctl.projectId), prepare, (request, resuming, allowed) => submit(request.input, request.sceneId, allowed, request.take, resuming))
+				: await prepare().then(({ input, sceneId, allowed }) => submit(input, sceneId, allowed));
 			ctl.onJob?.({ api: "cloud", id: job.id, startedAt: Date.now(), sig: ctl.sig });
 			const done = await followCloud(job.id, ctl);
 			ctl.onStage("Importing the result into Media…", 0.97);
 			return cloudResult(done, ctl.projectId, type);
 		},
-		async reattach(_node: BoardNode, job: NodeJob, ctl) {
+		async reattach(node: BoardNode, job: NodeJob, ctl) {
 			if (!job.id) return null;
 			// the panel's store keeps its generations between launches; the server restores a finished one from disk
 			let known = usePoint.getState().jobs.find((j) => j.id === job.id);
@@ -223,6 +238,7 @@ function cloudRunner(type: "picture" | "video"): NodeRunner {
 				if (!known.backend || /no longer known|interrupted|saved generation is missing/i.test(known.error ?? "")) {
 					throw new Error(known.error ?? "The previous job could not be verified. Retry follows the same job.");
 				}
+					if (known.take && known.canResume === false) forgetFinishedCanvasVariant(variantSource(node, ctl.projectId), known.take);
 				return null;
 			}
 			const done = known.state === "succeeded" ? known : await followCloud(known.id, ctl);

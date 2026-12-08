@@ -8,6 +8,7 @@ import { POST as cloudPost } from "@/app/api/cloud/[...path]/route";
 import { startCardVariant, type CardVariantPurchase } from "@/cloud/card-variant";
 import { estimate, generate, job, models, status } from "@/cloud/server";
 import { modalProvider } from "@/modal/provider";
+import { pendingCanvasVariant, withCanvasVariant } from "@/nodes/run/cloud-variant";
 import { setServiceKeysForTests } from "@/studio/server/providers/services";
 import { checkWavespeedKey, runWavespeed, uploadToWavespeed, wavespeedAccountMark, wavespeedHasAttempt, wavespeedPrice } from "../server";
 
@@ -435,6 +436,7 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 	let paid = 0;
 	let quotes = 0;
 	let reachable = false;
+	let pricingAvailable = true;
 	handle = (request) => {
 		const pathname = new URL(request.url).pathname;
 		if (pathname.endsWith("/models")) return response([{
@@ -443,7 +445,7 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 				properties: { prompt: { type: "string" } }, required: ["prompt"],
 			} }] },
 		}]);
-		if (pathname.endsWith("/model/price")) { quotes++; return response({ price: 0.05 }); }
+		if (pathname.endsWith("/model/price")) { quotes++; return pricingAvailable ? response({ price: 0.05 }) : new Response(null, { status: 503 }); }
 		if (request.method === "POST" && pathname.endsWith(`/${model}`)) {
 			paid++;
 			return response({ id: "accepted-before-restart", status: "created" });
@@ -456,14 +458,33 @@ test("Canvas can resume an interrupted explicit WaveSpeed take across a restart 
 		return new Response(null, { status: 404 });
 	};
 	await models("image", undefined, undefined, "wavespeed", true);
-	const initial = await generate(input, 0.05, { scope, again: true });
+	const values = new Map<string, string>();
+	const storage = {
+		getItem: (key: string) => values.get(key) ?? null,
+		setItem: (key: string, value: string) => { values.set(key, value); },
+		removeItem: (key: string) => { values.delete(key); },
+	};
+	const source = { projectId: scope, nodeId: "node-with-existing-image", previousOutput: "previous-output" };
+	let first: Awaited<ReturnType<typeof generate>> | undefined;
+	await expect(withCanvasVariant(source, async () => ({ input, allowed: 0.05 }), async (request, resuming, allowed) => {
+		expect(resuming).toBe(false);
+		expect(pendingCanvasVariant(source, storage)).toEqual(request);
+		first = await generate(request.input, allowed, { scope, again: true, take: request.take });
+		throw new Error("Lost the editor's generate response");
+	}, storage)).rejects.toThrow("Lost the editor's generate response");
+	const initial = first!;
 	for (let i = 0; i < 60 && job(initial.jobId).state !== "failed"; i++) await Bun.sleep(20);
 	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
 	((globalThis as Record<string, unknown>).__gaziyavGenJobs as Map<string, unknown>).delete(initial.jobId);
 	expect(job(initial.jobId)).toMatchObject({ state: "failed", canResume: true });
 	reachable = true;
+	pricingAvailable = false;
+	expect(pendingCanvasVariant({ ...source, projectId: "different-project" }, storage)).toBeUndefined();
 	await expect(generate(input, undefined, { scope: "different-project", retry: true, resumeOnly: true, take: initial.take })).rejects.toThrow("Nothing new was submitted");
-	expect(await generate(input, undefined, { scope, retry: true, resumeOnly: true, take: initial.take })).toMatchObject({ jobId: initial.jobId });
+	expect(await withCanvasVariant(source, async () => { throw new Error("Recovery must not re-upload inputs or re-quote"); }, (request, resuming) => {
+		expect(resuming).toBe(true);
+		return generate(request.input, undefined, { scope, retry: true, resumeOnly: true, take: request.take });
+	}, storage)).toMatchObject({ jobId: initial.jobId });
 	for (let i = 0; i < 60 && job(initial.jobId).state !== "succeeded"; i++) await Bun.sleep(20);
 	expect(job(initial.jobId)).toMatchObject({ state: "succeeded" });
 	expect({ paid, quotes }).toEqual({ paid: 1, quotes: 1 });
