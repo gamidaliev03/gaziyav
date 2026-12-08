@@ -9,8 +9,17 @@ Open Settings from the app menu (Gaziyav → Settings). The sections:
 - **Performance** — encoding and decoding: «Speed up hardware encoding».
 - **General** — language (English, Russian), a notification when an export finishes in the background, trackpad feedback (a light tap when a clip snaps, a guide aligns or a trim reaches its end).
 - **Themes** — the [looks](looks.md).
-- **Services** — the keys (Vast.ai for [AI on your own card](own-card.md), Hugging Face, WaveSpeed, kie.ai, Pexels, Pixabay, and optional keys of other services), the own card's **On / Off** and card list, your spending limit for [paid AI](extras.md), the [free on-device features](ondevice-ai.md), **Connect Claude** for the [Claude app](claude.md), and **What does what**: one row per ability with its service picker and a **Check** button.
+- **Services** — [cloud generation](#first-cloud-generation), the [on-device tools](ondevice-ai.md), other service keys, and the **What does what** controls.
 - **Share** — the accounts used by [Post](post.md).
+
+## First cloud generation
+
+1. Open **Settings → Services → AI generation**. Select **Modal** or **WaveSpeed**.
+2. For Modal, enter the **Token ID** and **Token Secret** for your workspace, set a daily spend limit, and select **Connect**. Settings shows the deployment stages and which models need to download weights on their first run. If setup is interrupted, reopen Settings and select **Finish setup**. Entering `0` disables the daily limit.
+3. For WaveSpeed, paste your API key and select **Save key**. Select **Refresh** to check available credit. Use the invoices link for the provider's payment records.
+4. Open a project and choose an image, video, voice or Lipsync tool. Review the provider and price before starting. Modal shows an estimate and a maximum for the job. WaveSpeed shows the quoted price for the selected options.
+
+[Connect ChatGPT or Claude for the editing assistant](claude.md)
 
 <img src="../../../assets/screens/en/t-settings-projects.jpg" width="100%" alt="Settings → Draft: Folders, and Disk space with Keep the cache under 10 GB">
 
