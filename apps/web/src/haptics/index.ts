@@ -6,7 +6,7 @@
 import { useAppPrefs } from "@/settings/app-prefs";
 import { createEngageTracker, createLimiter, createLimitTracker, guideAppeared, type HapticKind } from "./core";
 
-export { crossesDetent, sliderDetents, type HapticKind } from "./core";
+export { crossesDetent, nearSliderDefault, sliderDetents, type HapticKind } from "./core";
 
 type Bridge = (kind: HapticKind) => void;
 let bridge: Bridge | null | undefined;

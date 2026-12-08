@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import { cn } from "@/utils/ui";
-import { crossesDetent, haptic, sliderDetents } from "@/haptics";
+import { crossesDetent, haptic, nearSliderDefault, sliderDetents } from "@/haptics";
 
 // One-thumb horizontal slider without Radix. Radix's thumb measured itself (useSize: a new ResizeObserver and an
 // offsetWidth read in a layout effect) every time its effects ran, and the inspector is kept mounted in <Activity>,
@@ -29,9 +29,14 @@ type SliderProps = Omit<React.HTMLAttributes<HTMLSpanElement>, "defaultValue" | 
 	origin?: number;
 	/** Values a drag taps the trackpad at (besides the ends, the origin and 0), e.g. 1 for a speed of 1×. */
 	detents?: number[];
+	/** The authored default. Dragging near it snaps and a double-click restores it. */
+	resetValue?: number;
 	/** What the value is in words, when the slider's own number is not it (a log-scale speed: «50 %», not 34.9). */
 	valueText?: string;
 };
+
+const DOUBLE_CLICK_WAIT_MS = 500;
+const DRAG_THRESHOLD_PX = 3;
 
 const decimals = (step: number) => (String(step).split(".")[1] ?? "").length;
 
@@ -54,8 +59,10 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			thumbTabIndex = 0,
 			origin,
 			detents,
+			resetValue,
 			valueText,
 			"aria-label": ariaLabel,
+			onDoubleClick,
 			onPointerDown,
 			onPointerMove,
 			onPointerUp,
@@ -70,6 +77,15 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 		// A press on the handle grabs it where it was pressed (the value doesn't jump to the pointer); a press on the track
 		// moves the handle there.
 		const grab = React.useRef(0);
+		const atDefault = React.useRef(false);
+		const trackPress = React.useRef<number | null>(null);
+		const pendingTrackClick = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+		const cancelTrackClick = () => {
+			if (pendingTrackClick.current === null) return;
+			clearTimeout(pendingTrackClick.current);
+			pendingTrackClick.current = null;
+		};
+		React.useEffect(() => cancelTrackClick, [disabled]);
 		const latest = React.useRef(value);
 		latest.current = value;
 
@@ -77,8 +93,8 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			const stepped = Math.round((raw - min) / step) * step + min;
 			return Math.min(max, Math.max(min, Number(stepped.toFixed(decimals(step)))));
 		};
-		const set = (next: number, commit: boolean) => {
-			const v = snap(next);
+		const set = (next: number, commit: boolean, useExactValue = false) => {
+			const v = useExactValue ? next : snap(next);
 			if (v === latest.current) return false;
 			latest.current = v;
 			if (valueProp === undefined) setUncontrolled(v);
@@ -87,15 +103,21 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 			return true;
 		};
 		// A drag that reaches an end or crosses a natural value (0, the origin, a detent) taps the trackpad once (haptics).
-		const slide = (next: number) => {
+		const slide = (next: number, width: number) => {
 			const prev = latest.current;
-			if (!set(next, false)) return;
-			const at = sliderDetents(min, max, origin);
-			if (crossesDetent(prev, latest.current, detents ? at.concat(detents) : at)) haptic("limit");
+			const target = resetValue !== undefined && nearSliderDefault({
+				raw: next, target: resetValue, min, max, width, engaged: atDefault.current,
+			}) ? resetValue : undefined;
+			const stuck = target !== undefined;
+			atDefault.current = stuck;
+			if (!set(target ?? next, false, stuck)) return;
+			const at = sliderDetents(min, max, origin).filter((value) => value !== resetValue);
+			const otherDetents = detents?.filter((value) => value !== resetValue) ?? [];
+			if (stuck || crossesDetent(prev, latest.current, at.concat(otherDetents))) haptic("limit");
 		};
 		const fromPointer = (event: React.PointerEvent<HTMLSpanElement>) => {
 			const rect = event.currentTarget.getBoundingClientRect();
-			return min + ((event.clientX - rect.left) / Math.max(1, rect.width)) * (max - min);
+			return { value: min + ((event.clientX - rect.left) / Math.max(1, rect.width)) * (max - min), width: rect.width };
 		};
 
 		const toPercent = (v: number) => (max > min ? ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * 100 : 0);
@@ -113,6 +135,12 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 				aria-disabled={disabled || undefined}
 				className={cn("relative flex w-full touch-none items-center select-none", className)}
 				{...props}
+				onDoubleClick={(event) => {
+					if (disabled) return;
+					cancelTrackClick();
+					onDoubleClick?.(event);
+					if (!onDoubleClick && resetValue !== undefined && resetValue >= min && resetValue <= max) set(resetValue, true, true);
+				}}
 				onPointerDown={(event) => {
 					onPointerDown?.(event);
 					if (disabled || event.button !== 0 || event.defaultPrevented) return;
@@ -122,23 +150,49 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 					atSlideStart.current = latest.current;
 					thumb.current?.focus({ preventScroll: true });
 					const onHandle = Boolean(thumb.current?.contains(event.target as Node));
-					grab.current = onHandle ? fromPointer(event) - latest.current : 0;
-					if (!onHandle) slide(fromPointer(event));
+					const pointer = fromPointer(event);
+					const canReset = resetValue !== undefined || Boolean(onDoubleClick);
+					trackPress.current = canReset && !onHandle ? event.clientX : null;
+					atDefault.current = onHandle && latest.current === resetValue;
+					grab.current = onHandle ? pointer.value - latest.current : 0;
+					if (!onHandle && trackPress.current === null) slide(pointer.value, pointer.width);
 				}}
 				onPointerMove={(event) => {
 					onPointerMove?.(event);
 					if (atSlideStart.current === null || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-					slide(fromPointer(event) - grab.current);
+					if (trackPress.current !== null) {
+						if (Math.abs(event.clientX - trackPress.current) < DRAG_THRESHOLD_PX) return;
+						cancelTrackClick();
+						trackPress.current = null;
+					}
+					const pointer = fromPointer(event);
+					slide(pointer.value - grab.current, pointer.width);
 				}}
 				onPointerUp={(event) => {
 					onPointerUp?.(event);
 					if (atSlideStart.current === null) return;
+					const clickedTrack = trackPress.current !== null;
+					trackPress.current = null;
 					if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+					if (clickedTrack) {
+						cancelTrackClick();
+						const { value, width } = fromPointer(event);
+						// A stationary rail click waits for a possible double-click. It never writes an intermediate key.
+						pendingTrackClick.current = setTimeout(() => {
+							pendingTrackClick.current = null;
+							if (disabled) return;
+							atDefault.current = false;
+							const before = latest.current;
+							slide(value, width);
+							if (latest.current !== before) onValueCommit?.([latest.current]);
+						}, DOUBLE_CLICK_WAIT_MS);
+					}
 					const started = atSlideStart.current;
 					atSlideStart.current = null;
 					if (latest.current !== started) onValueCommit?.([latest.current]);
 				}}
 				onLostPointerCapture={() => {
+					trackPress.current = null;
 					if (atSlideStart.current === null) return;
 					const started = atSlideStart.current;
 					atSlideStart.current = null;
@@ -175,6 +229,7 @@ const Slider = React.forwardRef<HTMLSpanElement, SliderProps>(
 						tabIndex={disabled ? undefined : thumbTabIndex}
 						onKeyDown={(event) => {
 							if (disabled) return;
+							cancelTrackClick();
 							const big = step * 10;
 							const delta: Record<string, number> = {
 								ArrowRight: event.shiftKey ? big : step,

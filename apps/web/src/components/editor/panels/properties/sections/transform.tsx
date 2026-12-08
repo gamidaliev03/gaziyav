@@ -190,9 +190,10 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 							max={SCALE_PERCENT_MAX}
 							step={1}
 							value={Math.abs(sx) * 100}
+							resetValue={scaleX.default * 100}
 							onChange={(v) => setUniformScale(v)}
 							onCommit={commit}
-							onReset={resetScale}
+							onReset={() => write([{ param: scaleX, value: signX * scaleX.default }, { param: scaleY, value: signY * scaleY.default }], true)}
 						/>
 						<NumberParamField param={scalePercent} value={Math.abs(sx) * 100} unit="%" onPreview={(v) => setUniformScale(v)} onCommit={commit} onReset={resetScale} />
 					</Split>
@@ -218,9 +219,9 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									max={SCALE_PERCENT_MAX}
 									step={1}
 									value={Math.abs(v) * 100}
+									resetValue={param.default * 100}
 									onChange={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
-									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 								<NumberParamField
 									param={percentParam(param, label)}
@@ -228,7 +229,6 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 									unit="%"
 									onPreview={(p) => setAxisScale(param, sign, p)}
 									onCommit={commit}
-									onReset={() => reset([{ param, value: sign * param.default }])}
 								/>
 							</Split>
 						</InspectorRow>
@@ -254,9 +254,9 @@ export function TransformSection({ element, trackId }: { element: TimelineElemen
 						max={180}
 						step={1}
 						value={rot}
+						resetValue={rotate.default}
 						onChange={(v) => write([{ param: rotate, value: v }])}
 						onCommit={commit}
-						onReset={resetRotation}
 					/>
 					<NumberParamField param={rotate} value={rot} unit="°" onPreview={(v) => write([{ param: rotate, value: v }])} onCommit={commit} onReset={resetRotation} />
 				</Split>

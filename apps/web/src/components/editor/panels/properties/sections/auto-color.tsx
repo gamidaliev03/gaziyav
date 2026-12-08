@@ -32,7 +32,7 @@ export function AutoColorFromPicture({ element, trackId }: InspectorSectionProps
 		<div className="flex flex-col gap-2 px-4 pb-3" data-ai-tool="autoColor" data-auto-color-reads={layer ? "under" : "own"}>
 			<InspectorRow rowId="autoColor.strength" label={t("Strength")}>
 				<Split slider>
-					<InspectorSlider label={t("Strength")} min={10} max={100} step={5} value={Math.round(strength * 100)} onChange={(v) => setStrength(v / 100)} onCommit={() => {}} />
+					<InspectorSlider label={t("Strength")} min={10} max={100} step={5} resetValue={STRENGTH.default} value={Math.round(strength * 100)} onChange={(v) => setStrength(v / 100)} onCommit={() => {}} />
 					{/* a field, not a caption: in a narrow inspector the slider is hidden and this number is the control */}
 					<NumberParamField param={STRENGTH} value={Math.round(strength * 100)} unit="%" onPreview={(v) => setStrength(v / 100)} onCommit={() => {}} />
 				</Split>

@@ -64,6 +64,15 @@ export function crossesDetent(prev: number, next: number, detents: readonly numb
 	return false;
 }
 
+/** Enter within four CSS pixels and release outside seven to prevent chatter near the edge. */
+export function nearSliderDefault({
+	raw, target, min, max, width, engaged,
+}: { raw: number; target: number; min: number; max: number; width: number; engaged: boolean }): boolean {
+	if (!Number.isFinite(target) || max <= min || target < min || target > max || width <= 0) return false;
+	const distance = Math.abs(raw - target) * width / (max - min);
+	return distance <= (engaged ? 7 : 4);
+}
+
 /** The detents of a slider: its ends, its centre value and 0 when 0 lies inside. */
 export function sliderDetents(min: number, max: number, origin?: number): number[] {
 	const out = [min, max];

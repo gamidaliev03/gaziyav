@@ -530,6 +530,7 @@ export function InspectorSlider({
 	disabled,
 	detents,
 	valueText,
+	resetValue,
 	onReset,
 }: {
 	value: number;
@@ -544,6 +545,7 @@ export function InspectorSlider({
 	detents?: number[];
 	/** The value in the row's own notation when the slider runs on another scale (speed: «50 %»; the field's spelling). */
 	valueText?: string;
+	resetValue?: number;
 	onReset?: () => void;
 }) {
 	// Our own slider, not Radix's: Radix's handle measured itself (offsetWidth) in a layout effect each time the clip's
@@ -551,6 +553,8 @@ export function InspectorSlider({
 	const slider = (
 		<Slider
 			detents={detents}
+			resetValue={resetValue}
+			onDoubleClick={onReset}
 			valueText={valueText}
 			aria-label={label}
 			min={min}
@@ -571,7 +575,7 @@ export function InspectorSlider({
 			thumbClassName="size-3 border-0 cursor-grab rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.55),0_0_0_.5px_rgba(0,0,0,.3)] outline-none transition-transform duration-120 ease-[cubic-bezier(.2,0,0,1)] hover:scale-115 focus-visible:ring-2 active:scale-96 active:cursor-grabbing motion-reduce:transition-none"
 		/>
 	);
-	return onReset ? <div className="contents" data-slider-reset={label} onDoubleClick={onReset}>{slider}</div> : slider;
+	return resetValue !== undefined || onReset ? <div className="contents" data-slider-reset={label}>{slider}</div> : slider;
 }
 
 /** Two to four short options as one control (Left | Center | Right). */

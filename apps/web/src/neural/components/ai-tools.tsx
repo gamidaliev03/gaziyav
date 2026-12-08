@@ -99,7 +99,7 @@ function StrengthRow({ id, value, onChange }: { id: string; value: number; onCha
 	return (
 		<InspectorRow rowId={`${id}.strength`} label={t("Strength")}>
 			<Split slider>
-				<InspectorSlider label={t("Strength")} min={10} max={100} step={5} value={Math.round(value * 100)} onChange={(v) => onChange(v / 100)} onCommit={() => {}} />
+				<InspectorSlider label={t("Strength")} min={10} max={100} step={5} resetValue={STRENGTH_PARAM.default} value={Math.round(value * 100)} onChange={(v) => onChange(v / 100)} onCommit={() => {}} />
 				{/* a field, not a caption: in a narrow inspector the slider is hidden and this number is the control (B8) */}
 				<NumberParamField param={STRENGTH_PARAM} value={Math.round(value * 100)} unit="%" onPreview={(v) => onChange(v / 100)} onCommit={() => {}} />
 			</Split>

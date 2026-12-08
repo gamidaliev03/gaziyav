@@ -225,21 +225,14 @@ function ParamInput({
 				max={param.max as number}
 				step={param.step}
 				value={numeric * multiplier}
+				resetValue={param.default * multiplier}
 				onChange={(next) => onPreview(next / multiplier)}
 				onCommit={onCommit}
 			/>
 		);
-		// A two-sided slider (Pan: left … centre … right): a double-click on it goes back to the middle, as on a mixer.
-		const twoSided = param.min < param.default && param.default < (param.max as number);
 		return (
 			<Split slider>
-				{twoSided && onReset ? (
-					<div className="contents" data-slider-reset={param.key} onDoubleClick={onReset}>
-						{slider}
-					</div>
-				) : (
-					slider
-				)}
+				<div className="contents" data-slider-reset={param.key}>{slider}</div>
 				{field}
 			</Split>
 		);

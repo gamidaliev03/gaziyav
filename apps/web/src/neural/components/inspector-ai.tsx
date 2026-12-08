@@ -207,6 +207,7 @@ function ParamRow({ param, value, onChange }: { param: ParamDefinition; value: P
 						min={param.min}
 						max={param.max ?? param.min + 1}
 						step={param.step}
+						resetValue={param.default}
 						value={n}
 						onChange={(v) => onChange(v)}
 						onCommit={() => {}}

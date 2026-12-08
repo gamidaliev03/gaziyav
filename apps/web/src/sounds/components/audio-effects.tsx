@@ -234,6 +234,7 @@ function FxBody({
 							min={p.min}
 							max={p.max}
 							step={p.step}
+							resetValue={p.default}
 							value={values[p.key]}
 							onChange={(v) => preview({ [fxKey(def.id, p.key)]: v })}
 							onCommit={commit}
@@ -347,6 +348,7 @@ export function FxCard({
 											min={p.min}
 											max={p.max}
 											step={p.step}
+											resetValue={p.default}
 											value={values[p.key]}
 											onChange={(v) => preview({ [fxKey(def.id, p.key)]: v })}
 											onCommit={commit}

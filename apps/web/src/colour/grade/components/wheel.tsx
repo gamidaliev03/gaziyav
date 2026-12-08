@@ -139,6 +139,7 @@ export function GradeWheel({ wheel, params, edit }: { wheel: WheelId; params: Pa
 				min={MASTER_RANGE[wheel][0]}
 				max={MASTER_RANGE[wheel][1]}
 				step={MASTER_RANGE[wheel][2]}
+				resetValue={spec.neutral}
 				origin={spec.neutral}
 				value={[Math.min(MASTER_RANGE[wheel][1], Math.max(MASTER_RANGE[wheel][0], master))]}
 				onValueChange={([v]) => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createEngageTracker, createLimiter, createLimitTracker, crossesDetent, guideAppeared, MIN_GAP_MS, sliderDetents } from "../core";
+import { createEngageTracker, createLimiter, createLimitTracker, crossesDetent, guideAppeared, MIN_GAP_MS, nearSliderDefault, sliderDetents } from "../core";
 
 describe("rate limit", () => {
 	test("one tap per 80 ms at most", () => {
@@ -73,5 +73,25 @@ describe("guides", () => {
 		expect(guideAppeared([v], [v, h])).toBe(true);
 		expect(guideAppeared([v, h], [h])).toBe(false);
 		expect(guideAppeared([v], [])).toBe(false);
+	});
+});
+
+
+describe("magnetic inspector defaults", () => {
+	const contains = (raw: number, target = 50, engaged = false, width = 100) =>
+		nearSliderDefault({ raw, target, min: 0, max: 100, width, engaged });
+
+	test("approach and release have different thresholds so the mark does not chatter", () => {
+		expect(contains(45)).toBe(false);
+		expect(contains(46)).toBe(true);
+		expect(contains(43, 50, true)).toBe(true);
+		expect(contains(42, 50, true)).toBe(false);
+	});
+
+	test("both ends behave as defaults, and thresholds depend on the rendered rail width", () => {
+		expect(contains(2, 0)).toBe(true);
+		expect(contains(98, 100)).toBe(true);
+		expect(contains(3, 0, false, 200)).toBe(false);
+		expect(contains(98, 110)).toBe(false);
 	});
 });

@@ -16,7 +16,7 @@ import { TICKS_PER_SECOND } from "@/wasm";
 
 const toSlider = (rate: number) => (Math.log10(rate) + 1) * 50;
 const fromSlider = (value: number) => Math.round(10 ** (value / 50 - 1) * 100) / 100;
-const ONE_X = [toSlider(1)];
+const ONE_X = toSlider(1);
 
 const isCompound = (e: TimelineElement) => e.type === "graphic" && e.params?.compound === true;
 
@@ -40,7 +40,7 @@ function CompoundSpeed({ element, trackId }: { element: TimelineElement; trackId
 								min={0}
 								max={100}
 								step={0.5}
-								detents={ONE_X}
+								resetValue={ONE_X}
 								value={toSlider(shown)}
 							// the speed as the field and the bar on the clip write it («50 %»), not the slider's log position
 							valueText={formatSpeedPercent(shown)}

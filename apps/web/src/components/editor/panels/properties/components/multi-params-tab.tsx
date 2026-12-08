@@ -163,9 +163,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	/** One parameter back to its default, in every chosen clip. */
 	const reset = (key: string) => resetKeys([key]);
 	/** Scale back to its default in every chosen clip (a flip stays a flip), as for one clip. */
-	const resetScale = () => {
+	const resetScale = (atPlayhead = false) => {
 		if (!scaleX || !scaleY) return;
-		resetOf((element) => {
+		const entries = (element: TimelineElement) => {
 			const params = getElementParams({ element });
 			const ownX = params.find((p) => p.key === scaleX.key);
 			const ownY = params.find((p) => p.key === scaleY.key);
@@ -176,7 +176,11 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 				{ key: ownX.key, value: Math.sign(sx || 1) * Number(ownX.default) },
 				{ key: ownY.key, value: Math.sign(sy || 1) * Number(ownY.default) },
 			];
-		});
+		};
+		if (atPlayhead) {
+			preview(entries);
+			commit();
+		} else resetOf(entries);
 	};
 
 	if (!allText && !hasTransform && !hasOpacity && !hasAudio) {
@@ -204,9 +208,9 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 							</InspectorRow>
 						);
 					})()}
-					<InspectorRow rowId="scale" label="Scale" onReset={resetScale} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}>
+					<InspectorRow rowId="scale" label="Scale" onReset={() => resetScale()} onLabelPointerDown={labelScrub({ value: scaleValues[0] ?? 100, perPixel: 1, onPreview: (v) => setScale(Math.round(v)), onCommit: commit })}>
 						<Split slider>
-							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} onChange={setScale} onCommit={commit} onReset={resetScale} />
+							<InspectorSlider label="Scale" min={1} max={400} step={1} value={scaleValues[0] ?? 100} resetValue={100} onChange={setScale} onCommit={commit} onReset={() => resetScale(true)} />
 							<NumberParamField
 								param={{ ...scaleX, min: MIN_TRANSFORM_SCALE * 100, max: undefined, step: 1, displayMultiplier: 1 }}
 								value={scaleValues[0] ?? 100}
@@ -214,7 +218,7 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 								unit="%"
 								onPreview={setScale}
 								onCommit={commit}
-								onReset={resetScale}
+								onReset={() => resetScale()}
 							/>
 						</Split>
 					</InspectorRow>

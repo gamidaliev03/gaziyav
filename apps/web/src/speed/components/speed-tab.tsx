@@ -25,7 +25,7 @@ function buildRetime({ rate, maintainPitch }: { rate: number; maintainPitch: boo
 /** The slider runs 0.1× … 10× on a log scale with 1× in the middle (CapCut's speed slider). */
 const toSlider = (rate: number) => (Math.log10(rate) + 1) * 50;
 // 1× is the slider's natural stop: a drag across it taps the trackpad (haptics).
-const ONE_X = [toSlider(1)];
+const ONE_X = toSlider(1);
 const fromSlider = (value: number) => Math.round(10 ** (value / 50 - 1) * 100) / 100;
 
 export function SpeedFields({ element, trackId }: { element: AudioElement | VideoElement; trackId: string }) {
@@ -82,7 +82,7 @@ export function SpeedFields({ element, trackId }: { element: AudioElement | Vide
 							min={0}
 							max={100}
 							step={0.5}
-							detents={ONE_X}
+							resetValue={ONE_X}
 							value={toSlider(shown)}
 							// the speed as the field and the bar on the clip write it («50 %»), not the slider's log position
 							valueText={formatSpeedPercent(shown)}

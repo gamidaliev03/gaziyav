@@ -68,6 +68,7 @@ export function ColorSlider({
 				min={min}
 				max={max}
 				step={step}
+				resetValue={neutral}
 				origin={min < neutral ? neutral : undefined}
 				value={[value]}
 				onValueChange={([next]) => {
