@@ -2,6 +2,8 @@
 // Templates → My templates, Flatten. One key per line.
 export const RU_MAP: Record<string, string> = {
 	"Clip settings in use": "Настройки, применённые к клипу",
+	"Disable": "Выключить",
+	"Enable": "Включить",
 	"Live effects": "Эффекты в реальном времени",
 	"Processed on this Mac": "Обработка на этом Mac",
 	"Original file · {name}": "Исходный файл · {name}",

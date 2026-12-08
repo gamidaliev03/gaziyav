@@ -40,7 +40,7 @@ export function clipSettingEffects(element: TimelineElement): ClipSettingEffect[
 	if ("masks" in element) {
 		for (const mask of element.masks ?? []) {
 			const detail = masksRegistry.has(mask.type) ? masksRegistry.get(mask.type).name : mask.type;
-			rows.push({ id: "mask." + mask.id, label: "Mask", detail, section: "masks", group: "mask." + mask.id });
+			rows.push({ id: "mask." + mask.id, label: "Mask", detail, section: "masks", group: `mask.${mask.id}` });
 		}
 	}
 	if (element.follow) rows.push({ id: "follow", label: "Follow", section: "motion.follow" });
