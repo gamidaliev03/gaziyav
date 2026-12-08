@@ -14,7 +14,7 @@ export const RU_WAVESPEED_ROWS: Record<string, string> = {
 	"Reference strength": "Влияние примера",
 	"Products": "Товары",
 	"Product": "Товар",
-	"Add a product": "Добавить товар",
+	"Add product photo": "Добавить фото товара",
 	"Product picture": "Изображение товара",
 	"Position X": "Положение по X",
 	"Position Y": "Положение по Y",

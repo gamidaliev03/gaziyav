@@ -43,7 +43,7 @@ const krea: WsRowSpec = {
 	members: [image("image", "Reference picture"), { name: "strength", label: "Reference strength", type: "number", default: 1, min: -2, max: 2 }],
 };
 const products: WsRowSpec = {
-	title: "Products", add: "Add a product", singular: "Product", max: 20,
+	title: "Products", add: "Add product photo", singular: "Product", max: 20,
 	members: [image("image", "Product picture"), integer("x", "Position X"), integer("y", "Position Y"), integer("width", "Width", 1), integer("height", "Height", 1)],
 };
 const pixverse: WsRowSpec = {
