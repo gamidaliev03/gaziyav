@@ -7,7 +7,7 @@ import { useStudioStore } from "@/studio/client/studio-store";
 import { createEngine, type Engine, wiredInputs } from "../engine";
 import { dropMissingMedia, dropSteps, edgesInto, nodeSig, planBoard, type RunScope } from "../model";
 import { boardOf, shownBoard, useNodesStore } from "../store";
-import type { ChainPlan, ChainPrice, EngineHooks, RunnerTable, RunReport } from "../types";
+import type { ChainPlan, ChainPrice, EngineHooks, PreviewQuoteCache, RunnerTable, RunReport } from "../types";
 import { pictureGenerateRunner, videoGenerateRunner } from "./cloud";
 import { hasAsset } from "./common";
 import { dubRunner } from "./dub";
@@ -95,13 +95,13 @@ export interface BoardPreview {
 }
 
 /** What «Run» on the shown board would do now: every node not made or out of date, minus what waits for the person. */
-export async function previewBoard(board = shownBoard(S())): Promise<BoardPreview | null> {
+export async function previewBoard(board = shownBoard(S()), previewQuotes?: PreviewQuoteCache): Promise<BoardPreview | null> {
 	if (!board) return null;
 	// a result whose Media item was removed counts as not made (Run makes it again), a pick as not picked
 	board = dropMissingMedia(board, hasAsset);
 	const whole = planBoard(board);
 	const plan0: ChainPlan = { boardId: board.id, projectId: nodeHooks.projectId(), target: "", scope: "downstream", steps: whole.steps, blocked: [] };
-	const first = await nodeEngine.priceOf(plan0, board);
+	const first = await nodeEngine.priceOf(plan0, board, previewQuotes);
 	const held: Record<string, string> = {};
 	for (const s of plan0.steps) {
 		const q = first.perNode[s.nodeId];

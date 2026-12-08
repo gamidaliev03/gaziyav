@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createEngine, type StepCtl } from "../engine";
 import { type Board, type BoardNode, freshness, makeEdge, makeNode, type NodeInputs, type NodeJob, type NodeOutput, settle } from "../model";
-import type { EngineHooks, NodeRun, NodeRunner, RunnerTable } from "../types";
+import type { EngineHooks, NodeRun, NodeRunner, PreviewQuoteCache, RunnerTable } from "../types";
 
 // A board Text (typed) → Voice → Lipsync ← Video (from Media), and a hooks harness that keeps it like the store does.
 function lipsyncBoard() {
@@ -50,6 +50,38 @@ function lipsyncBoard() {
 }
 
 const out = (type: NodeOutput["type"], extra: Partial<NodeOutput> = {}): NodeOutput => ({ type, mediaId: `m-${Math.random().toString(36).slice(2, 8)}`, madeAt: Date.now(), sig: "", ...extra });
+
+test("canvas previews share pending quotes and a purchase checks the current price", async () => {
+	const b = lipsyncBoard();
+	const cache: PreviewQuoteCache = new WeakMap();
+	const prices: Array<boolean | undefined> = [];
+	let actualPrice = 0.01;
+	const engine = createEngine({
+		voice: {
+			price: (_node, _inputs, { again } = {}) => {
+				prices.push(again);
+				return { usd: actualPrice, steps: 1 };
+			},
+			run: async (_node, _inputs, ctl) => {
+				expect((ctl as StepCtl).quotedUsd).toBe(0.02);
+				return out("audio");
+			},
+		},
+	}, b.hooks);
+	const plan = engine.plan(b.board, b.ids.voice);
+	const [boardQuote, cardQuote] = await Promise.all([
+		engine.priceOf(plan, b.board, cache),
+		engine.priceOf(plan, b.board, cache),
+	]);
+	expect(boardQuote.usd).toBe(0.01);
+	expect(cardQuote.usd).toBe(0.01);
+	expect(prices).toEqual([false]);
+	const take = { ...plan, steps: plan.steps.map((step) => ({ ...step, again: true })) };
+	expect((await engine.priceOf(take, b.board, cache)).usd).toBe(0.01);
+	actualPrice = 0.02;
+	expect((await engine.run(plan)).done).toContain(b.ids.voice);
+	expect(prices).toEqual([false, true, false]);
+});
 
 test("canvas voice waits for consent to the reservation and carries its ceiling and account together", async () => {
 	const board = lipsyncBoard();

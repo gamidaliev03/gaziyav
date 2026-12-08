@@ -22,7 +22,8 @@ import { cn } from "@/utils/ui";
 import { type Board, type BoardNode, canConnect, edgesInto, freshness, isPicked, MODES, modeOf, type NodeMode, nodeById, OUT_TYPE, portsOf } from "../model";
 import { shownBoard, useNodesStore } from "../store";
 import { BLOCK_TEXT, type ChainPrice } from "../types";
-import { useBoardRun, useWireHover } from "./canvas-state";
+import { type QuoteSession, useCanvasPricing } from "./canvas-pricing";
+import { useWireHover } from "./canvas-state";
 import { chainOf, saveChain } from "./my-chains";
 import { nodeEngine } from "./engine-slot";
 import { copyInit, isRunnable, makeLabel, type Need, NODE_W, needOf, nextSteps, OUT, sayNeed, wireVerdict } from "./flow";
@@ -30,25 +31,26 @@ import { KIND_ICON, kindName, MODE_LABEL, TYPE_DOT, TYPE_LABEL } from "./kinds";
 import { FIELD, NodeBody } from "./node-body";
 import { NodeResult } from "./node-result";
 
-/** The chain's price, re-asked a moment after the board stops changing. */
-function useChainPrice(board: Board | undefined, nodeId: string, on: boolean): ChainPrice | null {
-	const [price, setPrice] = useState<ChainPrice | null>(null);
+/** The chain's price for the same graph and services as the board preview. */
+function useChainPrice(session: QuoteSession | undefined, nodeId: string, on: boolean): ChainPrice | null {
+	const [result, setResult] = useState<{ session: QuoteSession; price: ChainPrice }>();
 	useEffect(() => {
+		const board = session?.board;
 		if (!on || !board) return;
 		let off = false;
 		const timer = window.setTimeout(() => {
 			const engine = nodeEngine();
 			engine
-				.priceOf(engine.plan(board, nodeId, "node"), board)
-				.then((p) => !off && setPrice(p))
-				.catch(() => !off && setPrice(null));
+				.priceOf(engine.plan(board, nodeId, "node"), board, session.quotes)
+				.then((price) => { if (!off) setResult({ session, price }); })
+				.catch(() => { if (!off) setResult(undefined); });
 		}, 350);
 		return () => {
 			off = true;
 			window.clearTimeout(timer);
 		};
-	}, [board, nodeId, on]);
-	return price;
+	}, [session, nodeId, on]);
+	return on && result?.session === session ? result?.price ?? null : null;
 }
 
 /** A port: a 20 px target (the hand finds it) around a 10 px dot on the card's edge. */
@@ -180,11 +182,12 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 	const run = useNodesStore((s) => s.runs[node.id]);
 	const busy = run?.status === "running" || run?.status === "waiting";
 	const canRetry = !!node.job?.id;
-	const price = useChainPrice(board, node.id, !busy && !canRetry);
+	const pricing = useCanvasPricing();
+	const price = useChainPrice(pricing?.session, node.id, !busy && !canRetry);
 	const recoveringTake = price?.perNode[node.id]?.recovering === true;
 	const fresh = freshness(board, node.id);
 	// every hook before the busy branch (React error #300: «Создать» made the card render one hook fewer while it ran)
-	const held = useBoardRun((s) => s.preview?.held[node.id]);
+	const held = pricing?.preview?.held[node.id];
 	if (busy) {
 		const pct = run?.progress !== undefined ? Math.round(run.progress * 100) : 0;
 		return (
@@ -201,6 +204,7 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 		);
 	}
 	const blocking = canRetry ? undefined : price?.blocking;
+	const retryPrice = blocking && Object.values(price?.perNode ?? {}).some((quote) => quote.retryable && quote.blocking === blocking);
 	// the card's own need is said once, on its state line; here only a reason that lies elsewhere (a card before it)
 	const saidAbove = !!blocking && (blocking === held || blocking === BLOCK_TEXT.pick || blocking === BLOCK_TEXT.input);
 	const press = async () => {
@@ -237,6 +241,11 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 				<p className="text-muted-foreground text-[11px] leading-snug" data-node-blocked>
 					{t(blocking)}
 				</p>
+			)}
+			{retryPrice && (
+				<button type="button" onClick={pricing?.refresh} className={cn(FIELD, "hover:bg-muted h-7 rounded-md border px-2 text-xs")} data-node-retry-price>
+					{t("Check the price again")}
+				</button>
 			)}
 		</div>
 	);
@@ -422,7 +431,7 @@ function CardFrame({ node, selected, dim, fresh, mode, children }: { node: Board
 /** What this card adds to the board's «Run», quiet in its header (only while «Run» would make it). */
 function StepPrice({ nodeId }: { nodeId: string }) {
 	const t = useT();
-	const q = useBoardRun((s) => s.preview?.price.perNode[nodeId]);
+	const q = useCanvasPricing()?.preview?.price.perNode[nodeId];
 	const busy = useNodesStore((s) => s.runs[nodeId]?.status === "running" || s.runs[nodeId]?.status === "waiting");
 	if (!q || busy || q.cached || !(q.usd > 0)) return null;
 	return (
@@ -435,7 +444,7 @@ function StepPrice({ nodeId }: { nodeId: string }) {
 /** The state line, with the need in words: the pick or wire it lacks (flow.ts needOf), else the runner's own reason. */
 function CardState({ node, need, fresh }: { node: BoardNode; need: Need | undefined; fresh: "empty" | "fresh" | "stale" }) {
 	const t = useT();
-	const held = useBoardRun((s) => s.preview?.held[node.id]);
+	const held = useCanvasPricing()?.preview?.held[node.id];
 	// one truth with Media: a pick or a result whose Media item was removed is said on the card (undo brings it back)
 	const pickId = node.source?.from === "media" ? node.source.id : node.source?.from === "clip" ? node.source.mediaId : undefined;
 	const gone = useEditor((e) => {

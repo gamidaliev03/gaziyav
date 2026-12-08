@@ -37,8 +37,9 @@ import { BoardCanvas } from "./board";
 
 /** «Show all» never frames the board smaller than this: the cards at their own size. */
 const READABLE_ZOOM = 1;
-import { cancelNode, previewBoard, resumeBoard, runBoard } from "../run";
-import { useBoardRun, useCanvasFocus } from "./canvas-state";
+import { cancelNode, resumeBoard, runBoard } from "../run";
+import { CanvasPricingProvider, useCanvasPricing } from "./canvas-pricing";
+import { useCanvasFocus } from "./canvas-state";
 import { freeSpot, kindsTaking, NODE_W, needOf, sayNeed, wireVerdict } from "./flow";
 import { kindName } from "./kinds";
 import { MediaDrawer } from "./media-drawer";
@@ -301,20 +302,6 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
 		}, 100);
 		return () => window.clearInterval(timer);
 	}, [focusId]);
-	// the board's «Run» as it stands, asked again a moment after the board stops changing
-	useEffect(() => {
-		if (!board) return;
-		let off = false;
-		const timer = window.setTimeout(() => {
-			previewBoard(board)
-				.then((p) => !off && useBoardRun.setState({ preview: p }))
-				.catch(() => !off && useBoardRun.setState({ preview: null }));
-		}, 300);
-		return () => {
-			off = true;
-			window.clearTimeout(timer);
-		};
-	}, [board]);
 	useEffect(() => {
 		const onFit = () => fitReadable(rf, { padding: 0.2, duration: 160 });
 		window.addEventListener("gz-canvas-fit", onFit);
@@ -345,7 +332,7 @@ function CanvasBody({ drawer }: { drawer: boolean }) {
  */
 function RunButton() {
 	const t = useT();
-	const preview = useBoardRun((s) => s.preview);
+	const preview = useCanvasPricing()?.preview;
 	const board = useNodesStore(shownBoard);
 	const busy = useNodesStore((s) => Object.values(s.runs).some((r) => r.status === "running" || r.status === "waiting"));
 	if (busy)
@@ -368,7 +355,9 @@ function RunButton() {
 		return "";
 	})();
 	const label = !steps ? t("Run") : price && price.usd > 0 ? t(price.estimated ? "Run · up to {price}" : "Run · {price}", { price: usd(price.usd) }) : t("Run");
-	const why = steps ? "" : firstNeed || (board?.nodes.length ? t("Everything on the board is made") : t("Add a step first"));
+	const why = steps ? "" : firstNeed || (!board?.nodes.length
+		? t("Add a step first")
+		: preview ? t("Everything on the board is made") : t("Checking the price…"));
 	return (
 		<button
 			type="button"
@@ -390,7 +379,7 @@ function RunButton() {
 	);
 }
 
-export function CanvasWindow() {
+function CanvasContent() {
 	const t = useT();
 	const undoable = useNodesStore(canUndo);
 	const redoable = useNodesStore(canRedo);
@@ -438,4 +427,8 @@ export function CanvasWindow() {
 			</div>
 		</ReactFlowProvider>
 	);
+}
+
+export function CanvasWindow() {
+	return <CanvasPricingProvider><CanvasContent /></CanvasPricingProvider>;
 }

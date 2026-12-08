@@ -33,8 +33,13 @@ export interface PriceQuote {
 	recovering?: boolean;
 	/** Why it cannot run now (no key for the chosen service, a check failed): English, shown through t(). */
 	blocking?: string;
+	/** The price request failed and can be checked again. */
+	retryable?: boolean;
 	steps: number;
 }
+
+/** Shared by the board and card previews for one snapshot of the graph and services. */
+export type PreviewQuoteCache = WeakMap<BoardNode, Map<string, Promise<PriceQuote>>>;
 
 export interface RunCtl {
 	signal: AbortSignal;
@@ -122,7 +127,7 @@ export interface EngineHooks {
 
 export interface NodeEngine {
 	plan(board: Board, nodeId: string, scope?: RunScope): ChainPlan;
-	priceOf(plan: ChainPlan, board: Board): Promise<ChainPrice>;
+	priceOf(plan: ChainPlan, board: Board, previewQuotes?: PreviewQuoteCache): Promise<ChainPrice>;
 	/** Runs the plan after the press (the press is the consent under the spend limit; above it the engine asks once). */
 	run(plan: ChainPlan): Promise<RunReport>;
 	/** One node, or everything running when no id. */

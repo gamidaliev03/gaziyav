@@ -37,6 +37,7 @@ import {
 	type NodeRunner,
 	type NodeRun,
 	type PriceQuote,
+	type PreviewQuoteCache,
 	type RunCtl,
 	type RunnerTable,
 	type RunReport,
@@ -84,7 +85,7 @@ export function wiredInputs(board: Board, nodeId: string): NodeInputs {
 }
 
 /** The prices of a plan's steps, summed once. A step whose feeders run in the same press is an estimate. */
-export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Board): Promise<ChainPrice> {
+export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Board, previewQuotes?: PreviewQuoteCache): Promise<ChainPrice> {
 	const perNode: Record<string, PriceQuote> = {};
 	const inPlan = new Set(plan.steps.map((s) => s.nodeId));
 	let usd = 0;
@@ -104,9 +105,12 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 		}
 		let q: PriceQuote;
 		try {
-			q = await runner.price(node, wiredInputs(board, node.id), step);
+			const inputs = wiredInputs(board, node.id);
+			q = await (previewQuotes
+				? previewQuote(previewQuotes, runner, node, inputs, step.again)
+				: runner.price(node, inputs, step));
 		} catch (e) {
-			q = { usd: 0, steps: 0, estimated: true, blocking: message(e) };
+			q = { usd: 0, steps: 0, estimated: true, blocking: message(e), retryable: true };
 		}
 		if (edgesInto(board, node.id).some((e) => inPlan.has(e.from.node)) && !q.cached) q = { ...q, estimated: true };
 		perNode[node.id] = q;
@@ -116,6 +120,21 @@ export async function priceSteps(table: RunnerTable, plan: ChainPlan, board: Boa
 		blocking ??= q.blocking;
 	}
 	return { usd: round(usd), estimated, steps, perNode, ...(blocking && { blocking }) };
+}
+
+function previewQuote(cache: PreviewQuoteCache, runner: NodeRunner, node: BoardNode, inputs: NodeInputs, again: boolean): Promise<PriceQuote> {
+	let variants = cache.get(node);
+	if (!variants) {
+		variants = new Map();
+		cache.set(node, variants);
+	}
+	const key = stableJson([again, inputs]);
+	let quote = variants.get(key);
+	if (!quote) {
+		quote = Promise.resolve().then(() => runner.price(node, inputs, { again }));
+		variants.set(key, quote);
+	}
+	return quote;
 }
 
 /** The inputs a step really has now; a required port whose feeder made nothing stops it. */
@@ -218,7 +237,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			return { boardId: board.id, projectId: hooks.projectId(), target: nodeId, scope, ...planRun(board, nodeId, scope) };
 		},
 
-		priceOf: (plan, board) => priceSteps(table, plan, board),
+		priceOf: (plan, board, previewQuotes) => priceSteps(table, plan, board, previewQuotes),
 
 		async run(plan) {
 			const report: RunReport = { done: [], cancelled: false, usd: 0 };

@@ -14,6 +14,8 @@ export const RU_1127_CANVAS: Record<string, string> = {
 	"The board goes with its nodes. What they made stays in Media.": "Доска удалится вместе с нодами. Сделанное ими останется в Медиа.",
 	"Double-click to rename": "Двойной щелчок — переименовать",
 	"Show all": "Показать всё",
+	"Checking the price…": "Проверяем цену…",
+	"Check the price again": "Проверить цену ещё раз",
 	Node: "Нода",
 	"Node actions": "Действия с нодой",
 	"Nothing takes this": "Сюда ничего не подключается",
