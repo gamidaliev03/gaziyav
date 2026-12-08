@@ -1,8 +1,8 @@
 # Gaziyav
 
-**Edit the story. Make the shots you need.**
+**An open-source video editor for footage you shot and shots you still need.**
 
-A free video editor for independent creators. Cut clips, animate with keyframes, grade color, and finish the export in one workspace. On Mac, add shots and voices from your own AI account, or ask the side chat to edit the open project.
+Cut your footage, pick a frame from the timeline and turn it into the next shot. On an Apple silicon Mac, generate video and voice with your own Modal or WaveSpeed account, or ask ChatGPT or Claude to edit the open project. Try a local cut and export in the browser without signing up.
 
 [Download the Mac app](https://github.com/gamidaliev03/gaziyav/releases/latest) · [Try the browser editor](https://gamidaliev03.github.io/gaziyav/editor/) · [User guide](docs/guide.md) · [Русский](README.ru.md)
 
@@ -17,6 +17,8 @@ A free video editor for independent creators. Cut clips, animate with keyframes,
 ## Editing through chat
 
 On Mac, open **Editing assistant** in the top right. In **Settings → Claude / Codex**, choose **Codex · ChatGPT** or **Claude** and connect your account. Both use Gaziyav's local editing tools and the enabled editing, motion design and SMM skills. A chat edit appears on your timeline, where it can be reviewed and undone.
+
+Try a specific edit on a test project: “Add the title ‘Harbour morning’ at 0:00 for three seconds.” Play the opening, select the title to adjust it, or press ⌘Z to undo.
 
 ## Cloud generation
 
