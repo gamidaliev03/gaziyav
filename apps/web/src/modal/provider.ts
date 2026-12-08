@@ -11,7 +11,6 @@ import type { RunOptions } from "@/fal/server";
 import type { FalTask } from "@/fal/models";
 import { paidMap } from "@/ai/paid-jobs";
 import { CancelledError, StudioError, throwIfAborted } from "@/studio/server/errors";
-import { studioHome } from "@/studio/server/settings";
 import { ensureModalConnection, hasModalConnection, modalAccountMark, modalConnection, type ModalConnection } from "./connection";
 import { MODAL_CLONE, MODAL_PREFIX, MODAL_TTS, modalBaseId, modalRawModel } from "./models";
 import { modelPreparationStage } from "./preparation-stage";
@@ -21,6 +20,9 @@ import {
 } from "./results";
 import { voiceDesignInfo } from "@/wavespeed/voice-design";
 import { hasMadeSample, keepMadeSample } from "@/app/api/voice-sample/[id]/route";
+import { addModalSpend, modalJobSpend, modalSpendJobId, recordModalJobSpend } from "./spend";
+
+export { addModalSpend, modalSpent } from "./spend";
 
 const HANDLE = "modal-file:";
 type Asset = ModalAsset;
@@ -52,6 +54,7 @@ type ModalJob = {
 const uploads = new Map<string, Asset>();
 const localFiles = new Map<string, string>();
 const uploadCache = new Map<string, string>();
+const pendingUploads = new Map<string, { abort: AbortController; result: Promise<string>; followers: number }>();
 const results = new Map<string, Asset>();
 
 type PaidJob = { id: string; at: number; scope?: string; answer?: Answer; saved?: string[]; following?: boolean };
@@ -172,6 +175,11 @@ async function requestOnce<T>(c: ModalConnection, route: string, init: RequestIn
 		if (/^\/api\/jobs\/[^/]+$/.test(route) && (!init.method || init.method === "GET") && typeof (body as ModalJob | null)?.status === "string") {
 			modalRuntime.gaziyavModalJobContact = { connection: c, at: Date.now() };
 		}
+		const jobRead = !init.method || init.method === "GET";
+		const jobPath = jobRead ? /^\/api\/jobs\/([a-z0-9_-]+)$/i : init.method === "POST" ? /^\/api\/jobs\/([a-z0-9_-]+)\/cancel$/i : null;
+		const submittedId = route === "/api/jobs" && init.method === "POST" ? (body as ModalJob | null)?.id : undefined;
+		const jobId = jobPath?.exec(route)?.[1] ?? submittedId;
+		if (typeof jobId === "string") recordModalJobSpend(jobId, body);
 		return body as T;
 	} catch (error) {
 		if (init.signal?.aborted) throw new CancelledError();
@@ -287,11 +295,31 @@ export async function uploadToModal(file: string, signal?: AbortSignal, expected
 	const account = modalAccountMark(c);
 	if (expectedAccount && account !== expectedAccount) throw new StudioError("The Modal workspace changed. Check the price before submitting.");
 	const mark = `${account}|${file}|${stat.size}|${stat.mtimeMs}`;
+	throwIfAborted(signal);
 	const cached = uploadCache.get(mark);
 	if (cached) return cached;
+	let pending = pendingUploads.get(mark);
+	if (!pending) {
+		const abort = new AbortController();
+		pending = { abort, result: sendReference(c, file, mark, abort.signal), followers: 0 };
+		pendingUploads.set(mark, pending);
+	}
+	pending.followers++;
+	try {
+		return await withAbort(pending.result, signal);
+	} finally {
+		if (--pending.followers === 0) {
+			pendingUploads.delete(mark);
+			pending.abort.abort();
+		}
+	}
+}
+
+async function sendReference(c: ModalConnection, file: string, mark: string, signal: AbortSignal): Promise<string> {
 	const form = new FormData();
 	form.append("file", await openAsBlob(file), path.basename(file));
 	const asset = await request<Asset>(c, "/api/upload", { method: "POST", body: form, signal }, 600);
+	throwIfAborted(signal);
 	if (!asset.rel) throw new StudioError("Modal accepted the file without its handle.");
 	const handle = `${HANDLE}${asset.rel}`;
 	uploads.set(handle, asset);
@@ -925,46 +953,41 @@ export async function fetchModalResult(url: unknown, dest: string, signal?: Abor
 	return dest;
 }
 
-const spendFile = () => path.join(studioHome(), "modal-spend.json");
-type SpendFile = { total: number; byTask: Record<string, number>; jobs?: Record<string, number> };
-function readSpend(): SpendFile {
-	try {
-		const data = JSON.parse(fs.readFileSync(spendFile(), "utf8")) as Partial<SpendFile>;
-		return {
-			total: Number(data.total) || 0,
-			byTask: data.byTask && typeof data.byTask === "object" ? data.byTask : {},
-			...(data.jobs && typeof data.jobs === "object" ? { jobs: data.jobs } : {}),
-		};
-	} catch {
-		return { total: 0, byTask: {} };
-	}
+const spendReceiptUnsupported = new Map<string, number>();
+const spendReceiptRetryAt = new Map<string, number>();
+const spendReceiptReads = new Map<string, Promise<number | undefined>>();
+
+export function modalSpendReceiptsAvailable(connection: ModalConnection): boolean {
+	return (spendReceiptUnsupported.get(connection.baseUrl) ?? 0) <= Date.now();
 }
-export function modalSpent(): { total: number; byTask: Record<string, number> } {
-	const spent = readSpend();
-	return { total: spent.total, byTask: spent.byTask };
-}
-/**
- * What one remote job cost, counted once. The same generation handed back again (a retry, a joined call, a result read
- * twice) is the same job: without its id it would be counted again, and the ledger would say more than was paid.
- */
-export function addModalSpend(task: FalTask, usd: number, job?: string) {
-	if (!(usd > 0) || (process.env.STUDIO_TEST === "1" && !process.env.LIPSYNC_HOME)) return;
-	const spent = readSpend();
-	const jobs = spent.jobs ?? {};
-	const key = typeof job === "string" && job ? job.slice(0, 120) : "";
-	if (key && jobs[key] !== undefined) return;
-	spent.total += usd;
-	spent.byTask[task] = (spent.byTask[task] ?? 0) + usd;
-	if (key) {
-		jobs[key] = usd;
-		// The list of the paid jobs is a help, not a ledger: the oldest ones are dropped.
-		const ids = Object.keys(jobs);
-		for (const id of ids.slice(0, Math.max(0, ids.length - 500))) delete jobs[id];
-		spent.jobs = jobs;
-	}
-	fs.mkdirSync(studioHome(), { recursive: true });
-	fs.writeFileSync(`${spendFile()}.tmp`, JSON.stringify(spent), { mode: 0o600 });
-	fs.renameSync(`${spendFile()}.tmp`, spendFile());
+
+/** Only this receipt GET is safe for recovering a stopped or interrupted attempt. */
+export async function readModalJobSpend(id: string, connection = modalConnection()): Promise<number | undefined> {
+	if (!modalSpendJobId.test(id)) return;
+	const known = modalJobSpend(id);
+	if (known !== undefined || !connection || !modalSpendReceiptsAvailable(connection)) return known;
+	const c = connection;
+	const key = `${modalAccountMark(c)}:${id}`;
+	const pending = spendReceiptReads.get(key);
+	if (pending) return pending;
+	const now = Date.now();
+	if ((spendReceiptRetryAt.get(key) ?? 0) > now) return;
+	for (const [attempt, expires] of spendReceiptRetryAt) if (expires <= now) spendReceiptRetryAt.delete(attempt);
+	const read = (async () => {
+		try {
+			const body = await requestOnce<{ receipt?: unknown }>(c, `/api/jobs/${id}/spend`, {}, 3);
+			const current = modalConnection();
+			if (current?.baseUrl !== c.baseUrl || current.studioKey !== c.studioKey) return;
+			const cost = recordModalJobSpend(id, body?.receipt, true);
+			if (cost !== undefined) return cost;
+			spendReceiptRetryAt.set(key, Date.now() + 1_500);
+		} catch (error) {
+			if (error instanceof ModalHttpError && error.status === 404) spendReceiptUnsupported.set(c.baseUrl, Date.now() + 15 * 60_000);
+			else spendReceiptRetryAt.set(key, Date.now() + 60_000);
+		}
+	})();
+	spendReceiptReads.set(key, read);
+	try { return await read; } finally { spendReceiptReads.delete(key); }
 }
 
 export async function setModalDailyLimit(value: number, connection?: ModalConnection) {

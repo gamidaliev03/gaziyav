@@ -394,6 +394,10 @@ class _ModalRequestAdmission:
                 await self.app(scope, receive, send)
                 return
             job_id = path.removeprefix("/api/jobs/")
+            receipt_id, separator, suffix = job_id.partition("/")
+            if job_id != path and receipt_id and separator and suffix == "spend":
+                await self.app(scope, receive, send)
+                return
             is_job_read = path == "/api/jobs" or (job_id != path and job_id and "/" not in job_id)
             if self.pending and is_job_read:
                 # GET normally also settles stale reservations. While another input owns
@@ -972,6 +976,21 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
         if not job:
             raise HTTPException(status_code=404, detail="Задача не найдена")
         return job
+
+    @app.get("/api/jobs/{job_id}/spend", dependencies=[Depends(check_key)])
+    def get_job_spend(job_id: str) -> Dict[str, Any]:
+        # This endpoint can run while the write lane is busy. Never sweep an active row here.
+        job = runtime.store.get(job_id)
+        if not job or job.get("id") != job_id or job.get("status") not in TERMINAL_STATUSES or not job.get("finished_at"):
+            return {"receipt": None}
+        cost = job.get("cost_usd")
+        if cost is None or (cost == 0 and job["status"] == "error"):
+            # An early error may retain the initial zero with no settlement.
+            cost = runtime.store.recorded_cost(job_id)
+        if type(cost) not in (float, int) or not math.isfinite(cost) or cost < 0:
+            return {"receipt": None}
+        return {"receipt": {"id": job_id, "kind": job.get("kind"), "status": job["status"],
+                            "finished_at": job["finished_at"], "cost_usd": cost}}
 
     @app.post("/api/jobs/{job_id}/cancel", dependencies=[Depends(check_key)])
     def cancel_job(job_id: str) -> Dict[str, Any]:

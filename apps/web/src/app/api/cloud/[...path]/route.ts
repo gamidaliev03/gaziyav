@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { cancelGeneration, estimate, estimateVariant, generate, GenerationApprovalRequired, job, models, resolveVideoModel, resultFile, status, stopGenerationDispatch, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
+import { cancelGeneration, estimate, estimateVariant, generate, GenerationApprovalRequired, generationJobStatus, models, resolveVideoModel, resultFile, status, stopGenerationDispatch, uploadReference, type GenerateInput, type Kind } from "@/cloud/server";
 import { isVideoMode } from "@/fal/video";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
@@ -61,7 +61,7 @@ export async function GET(req: Request, ctx: Ctx) {
 				return json(list);
 			}
 			case "job":
-				return json(await job(String(id ?? "")));
+				return json(generationJobStatus(String(id ?? "")));
 			case "file": {
 				const file = resultFile(String(id ?? ""), Number(n) || 0);
 				const ext = path.extname(file).slice(1).toLowerCase();

@@ -181,6 +181,10 @@ class MemoryStore:
             self._billed.add(job_id)
             return True
 
+    def recorded_cost(self, job_id: str) -> Optional[float]:
+        with self._lock:
+            return self._data.get(job_id, {}).get("cost_usd") if job_id in self._billed else None
+
     def stats(self, jobs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         if jobs is None:
             with self._lock:
@@ -563,6 +567,10 @@ class DictStore:
         finally:
             if (self._dict.get(lock_key) or {}).get("token") == token:
                 self._dict.pop(lock_key, None)
+
+    def recorded_cost(self, job_id: str) -> Optional[float]:
+        record = self._dict.get(f"{self.BILLED_PREFIX}{job_id}")
+        return record.get("usd") if isinstance(record, dict) and record.get("job_id") == job_id else None
 
     def spent_today(self) -> float:
         stats = dict(self._dict.get(self.STATS_KEY) or {})

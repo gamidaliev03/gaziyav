@@ -103,6 +103,9 @@ export interface PointJob {
 	model: string;
 	prompt: string;
 	cost: number;
+	/** The provider's reported charge, when known. Active estimates remain in cost. */
+	chargedUsd?: number;
+	chargePending?: boolean;
 	state: "queued" | "running" | "succeeded" | "failed";
 	progress: number;
 	error: string | null;
@@ -265,6 +268,7 @@ interface State {
 	refresh: (waitForCheck?: boolean | "unless-modal") => Promise<PointStatus>;
 	start: (input: PointInput, options?: PointStartOptions) => Promise<PointJob & { same?: SameGeneration }>;
 	poll: (id?: string) => Promise<void>;
+	refreshCharge: (id: string) => Promise<void>;
 	forget: (id: string) => void;
 	/** Requests a stop. Polling reports the outcome from the server. */
 	cancel: (id: string) => Promise<void>;
@@ -285,6 +289,7 @@ async function readPointStatus(path: string, signal: AbortSignal): Promise<Point
 let statusRead: Promise<{ visible: PointStatus; checked?: Promise<PointStatus> }> | undefined;
 let connectionProbe: { backend: GenerationBackend; account?: string | null; abort: AbortController; result: Promise<PointStatus> } | undefined;
 const pollingJobs = new Map<string, { job: PointJob; abort: AbortController; read: Promise<void> }>();
+const checkingCharges = new WeakMap<PointJob, Promise<void>>();
 
 export const usePoint = create<State>()(
 	persist(
@@ -420,11 +425,30 @@ export const usePoint = create<State>()(
 					const abort = new AbortController();
 					const read = (async () => {
 						try {
-							const v = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]) });
-							if (!get().jobs.includes(j)) return;
-							set({ jobs: get().jobs.map((x) => (x === j ? { ...x, state: v.state, progress: v.progress, error: v.error, canResume: v.canResume, files: v.files, model: v.model || x.model, ...(v.model ? { title: v.model } : {}), ...(typeof v.cost === "number" && v.cost >= 0 ? { cost: v.cost } : {}), ...(v.note ? { note: v.note } : {}), stage: v.stage || undefined, startPct: typeof v.startPct === "number" ? Math.max(x.startPct ?? 0, v.startPct) : undefined } : x)) });
-							if (v.state === "succeeded") void get().refresh();
-							if (v.state === "succeeded" || v.state === "failed") {
+							const status = await api<Omit<PointJob, "prompt" | "at">>(`job/${j.id}`, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]) });
+							const jobs = get().jobs;
+							if (!jobs.includes(j)) return;
+							const chargedUsd = reportedCharge(status.chargedUsd);
+							const next: PointJob = {
+								...j,
+								backend: j.backend ?? status.backend,
+								state: status.state,
+								progress: status.progress,
+								error: status.error,
+								canResume: status.canResume,
+								files: status.files,
+								model: status.model || j.model,
+								title: status.model || j.title,
+								cost: typeof status.cost === "number" && status.cost >= 0 ? status.cost : j.cost,
+								chargedUsd,
+								chargePending: status.chargePending === true && chargedUsd === undefined,
+								note: status.note || j.note,
+								stage: status.stage || undefined,
+								startPct: typeof status.startPct === "number" ? Math.max(j.startPct ?? 0, status.startPct) : undefined,
+							};
+							set({ jobs: jobs.map((job) => job === j ? next : job) });
+							if (status.state === "succeeded") void get().refresh();
+							if (status.state === "succeeded" || status.state === "failed") {
 								void import("@/settings/services-store").then((m) => m.useServices.getState().load()).catch(() => {});
 								if (String(j.input?.model ?? j.model ?? "").startsWith("own/")) void import("@/owngpu/components/own-status").then((m) => m.useOwn.getState().load()).catch(() => {});
 							}
@@ -437,6 +461,24 @@ export const usePoint = create<State>()(
 					pollingJobs.set(j.id, { job: j, abort, read });
 					return read;
 				}));
+			},
+			refreshCharge: async (id) => {
+				const job = get().jobs.find((item) => item.id === id);
+				if (job?.state !== "failed" || !job.chargePending) return;
+				const existing = checkingCharges.get(job);
+				if (existing) return existing;
+				const refresh = api<Pick<PointJob, "state" | "chargedUsd" | "chargePending">>(`job/${id}`, { signal: AbortSignal.timeout(2_000) })
+					.then((status) => {
+						if (status.state !== "failed") return;
+						const chargedUsd = reportedCharge(status.chargedUsd);
+						if (chargedUsd === undefined && status.chargePending === true) return;
+						const jobs = get().jobs;
+						if (jobs.includes(job)) set({ jobs: jobs.map((item) => item === job ? { ...item, chargedUsd, chargePending: false } : item) });
+					})
+					.catch(() => {})
+					.finally(() => { checkingCharges.delete(job); });
+				checkingCharges.set(job, refresh);
+				return refresh;
 			},
 			forget: (id) => set({ jobs: get().jobs.filter((j) => j.id !== id || isActive(j)) }),
 			cancel: async (id) => {
@@ -473,6 +515,20 @@ export const modelName = (id: string, title?: string): string => videoModelTitle
 
 /** The model a job card names: its request's model (the server's view has its title, and nothing after a relaunch). */
 export const jobModelId = (job: Pick<PointJob, "model" | "input">): string => job.input?.model || job.model;
+
+function reportedCharge(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function pointJobPrice(job: PointJob, translate: (message: string) => string): string {
+	if (jobModelId(job).startsWith("own/")) return translate("Own card");
+	if ((job.backend ?? job.input?.backend) !== "modal") return usd(job.cost);
+	if (job.state === "failed") {
+		const charged = reportedCharge(job.chargedUsd);
+		return charged === undefined ? "—" : usd(charged);
+	}
+	return isActive(job) ? `≈ ${usd(job.cost)}` : usd(job.cost);
+}
 
 /** What a generation makes, in a line («Video · Seedance 2.0 Mini · 5 s · 9:16»). */
 function describeInput(input: PointInput): string {

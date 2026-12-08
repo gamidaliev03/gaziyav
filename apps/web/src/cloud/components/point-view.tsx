@@ -16,7 +16,7 @@ import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { Settings01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointModels, pointReference, quotePoint, resultToMedia, resultToTimeline, usePoint } from "../client";
+import { estimatePoint, jobModelId, type Kind, modelName, type PointInput, type PointJob, type PointModel, pointJobPrice, pointModels, pointReference, quotePoint, resultToMedia, resultToTimeline, usePoint } from "../client";
 import { startCardVariant } from "../card-variant";
 import { approveSpend } from "../spend";
 import { useT } from "@/i18n";
@@ -492,9 +492,24 @@ function ResultCard({ job }: { job: PointJob }) {
 			.cancel(job.id)
 			.then(() => {
 				const now = usePoint.getState().jobs.find((j) => j.id === job.id);
-				if (now?.state === "failed" && now.error === "Cancelled") forget(job.id);
+				if (now?.state !== "failed" || now.error !== "Cancelled") return;
+				const modal = (now.backend ?? now.input?.backend) === "modal";
+				if (modal && (now.chargePending || (now.chargedUsd ?? 0) > 0)) return;
+				forget(job.id);
 			})
 			.catch((e) => toast.error((e as Error).message));
+	const { id } = job;
+	const chargePending = job.state === "failed" && job.chargePending === true;
+	useEffect(() => {
+		if (!chargePending) return;
+		const recheck = () => void usePoint.getState().refreshCharge(id);
+		const soon = window.setTimeout(recheck, 2_000);
+		const later = window.setTimeout(recheck, 5_000);
+		return () => {
+			window.clearTimeout(soon);
+			window.clearTimeout(later);
+		};
+	}, [id, chargePending]);
 	const [adding, setAdding] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const action = useRef(false);
@@ -552,6 +567,8 @@ function ResultCard({ job }: { job: PointJob }) {
 	const activity = active ? pointJobActivity(job, t) : null;
 	const state = job.state === "succeeded" ? "done" : activity?.queued ? "queued" : job.state;
 	const error = job.state === "failed" ? t((job.error ?? "Failed").split("\n\nDetails:")[0].split("\n")[0]).replace(/,? then press Retry\./, ".") : undefined;
+	const price = pointJobPrice(job, t);
+	const showCharge = job.state === "failed" && (job.backend ?? job.input?.backend) === "modal" && !modelId.startsWith("own/");
 	return (
 		<GenCard
 			kind={job.kind === "audio" ? "audio" : job.kind === "video" ? "video" : "image"}
@@ -562,9 +579,7 @@ function ResultCard({ job }: { job: PointJob }) {
 					{title}
 				</span>,
 				job.duration && job.kind !== "image" ? t("{s} s", { s: job.duration }) : "",
-				// the own card is paid by its time, never priced per result (the owner, 28.11: «откуда эту цену взял»)
-				String(modelId ?? "").startsWith("own/") ? t("Own card") :
-					(job.backend ?? job.input?.backend) === "modal" && (job.state === "queued" || job.state === "running") ? `≈ ${bolt(job.cost)}` : bolt(job.cost),
+				price,
 			]}
 			url={src}
 			progress={job.progress}
@@ -573,6 +588,7 @@ function ResultCard({ job }: { job: PointJob }) {
 			busy={adding || submitting}
 			extra={
 				<>
+					{showCharge && <p className="text-muted-foreground text-[11px] leading-4" data-point-charged>{t("Charged {amount}", { amount: price })}</p>}
 					{/* made another way than asked (kie.ai instead of an empty WaveSpeed): its one line */}
 					{job.note && (
 						<p className="text-muted-foreground text-[11px] leading-4" data-point-note>

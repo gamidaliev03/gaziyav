@@ -9,7 +9,9 @@ import type { GenerationBackend } from "@/ai/generation-backend";
 import { type Provider, provider } from "@/ai/provider";
 import { hasModalConnection, modalAccountMark, modalConnection } from "@/modal/connection";
 import { modelPreparationStage } from "@/modal/preparation-stage";
-import { fetchModalResult, probeModalConnection, quoteModal, quoteModalReservation, uploadToModal } from "@/modal/provider";
+import { fetchModalResult, modalSpendReceiptsAvailable, probeModalConnection, quoteModal, quoteModalReservation, readModalJobSpend, uploadToModal } from "@/modal/provider";
+import { scheduleModalSpendRecovery } from "@/modal/reconcile-spend";
+import { modalJobSpend, modalSpendJobId } from "@/modal/spend";
 import { genDefault } from "@/studio/server/providers/defaults";
 import { keysReady } from "@/studio/server/providers/services";
 import { generationCatalog, generationCatalogInfo, generationQuote, loadGenerationCatalog } from "@/wavespeed/gen-catalog-server";
@@ -73,6 +75,7 @@ export async function status(backend = generationBackend(), checkConnection = tr
 	const view = { configured: !!connection || hasModalConnection(), name: "Modal", backend, account, balances: EMPTY_BALANCES };
 	if (!view.configured) return { ...view, connected: false, problem: "missing", error: "Connect Modal first: Settings → Services." };
 	if (!connection) return { ...view, connected: false, problem: "deploy", error: "Your Modal tokens are saved. Finish setup in Settings." };
+	void scheduleModalSpendRecovery(connection);
 	if (!checkConnection) return { ...view, connected: false };
 	const problem = await probeModalConnection(connection);
 	if (!problem) return { ...view, connected: true };
@@ -282,6 +285,8 @@ export interface JobView {
 	state: "queued" | "running" | "succeeded" | "failed";
 	progress: number;
 	cost: number;
+	chargedUsd?: number;
+	chargePending?: boolean;
 	error: string | null;
 	canResume?: boolean;
 	files: { path: string; name: string; kind: Kind }[];
@@ -847,6 +852,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			view.state = "failed";
 			view.stage = undefined;
 			view.error = error instanceof CancelledError ? "Cancelled" : (error as Error).message;
+			if (backend === "modal" && record.job) view.chargedUsd = modalJobSpend(record.job);
 			const status = (error as { status?: number }).status;
 			const rejected = !record.job && ((typeof status === "number" && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(status)) || (error instanceof StudioError && error.key === "modal.approval_exceeded"));
 			const terminal = error instanceof WaveSpeedTerminalError;
@@ -905,6 +911,19 @@ export function job(jobId: string): JobView {
 		}
 	} catch {}
 	return { id: jobId, kind: "image", model: "", state: "failed", progress: 0, cost: 0, error: "This generation is no longer known (the app was restarted while it ran).", files: [] };
+}
+
+export function generationJobStatus(jobId: string): JobView {
+	const view = job(jobId);
+	if (view.state !== "failed" || !/^[\w-]{4,100}$/.test(jobId)) return view;
+	const meta = readMeta(jobId);
+	if (!meta || meta.api !== "modal" || typeof meta.job !== "string" || !modalSpendJobId.test(meta.job)) return view;
+	const chargedUsd = modalJobSpend(meta.job);
+	if (chargedUsd !== undefined) return { ...view, chargedUsd };
+	const connection = modalConnection();
+	if (meta.spent || !connection || !modalSpendReceiptsAvailable(connection)) return view;
+	void readModalJobSpend(meta.job, connection).catch(() => {});
+	return { ...view, chargePending: true };
 }
 
 export function cancelGeneration(jobId: string) {

@@ -33,6 +33,54 @@ def job_request(key):
     return {"model_id": "h3-image-quick", "params": {"prompt": "Synthetic fixture"}, "meta": {"idempotencyKey": key}}
 
 
+def test_spend_receipts_are_read_only_during_a_blocked_write(controller, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    canceled = []
+    controller.cancel = canceled.append
+    created = time.time() - 2000
+    for job_id, status, cost in [("pending", "running", 0), ("stopped", "canceled", 0.1022),
+                                 ("known-zero", "error", 0), ("unknown-zero", "error", 0)]:
+        controller.store.put({"id": job_id, "kind": "image", "status": status, "cost_usd": cost,
+                              "created_at": created, "started_at": created, "timeout_seconds": 1,
+                              "finished_at": None if status == "running" else created + 1,
+                              "cancel_requested": status == "running", "modal_function_call_id": "fc-private",
+                              "params": {"prompt": "local synthetic prompt"}})
+    controller.store.record_cost("known-zero", 0, 0, ok=False)
+    before = dict(controller.store._dict.items())
+
+    def commit():
+        started.set()
+        assert release.wait(5)
+
+    controller.commit = commit
+    monkeypatch.setattr(api, "asset_descriptor", lambda rel, _path: {"rel": rel, "kind": "image", "width": 1, "height": 1})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(controller, controller_inputs=2)), base_url="http://test") as client:
+            upload = asyncio.create_task(client.post("/api/upload", headers=KEY, files={"file": ("clip.png", b"fixture", "image/png")}))
+            try:
+                await wait_until_started(started)
+                denied, pending, stopped, known, unknown, missing = await asyncio.wait_for(asyncio.gather(
+                    client.get("/api/jobs/stopped/spend"),
+                    *(client.get(f"/api/jobs/{job_id}/spend", headers=KEY)
+                      for job_id in ("pending", "stopped", "known-zero", "unknown-zero", "missing")),
+                ), 1)
+                assert denied.status_code == 401
+                for response in (pending, unknown, missing):
+                    assert response.status_code == 200 and response.json() == {"receipt": None}
+                assert stopped.json() == {"receipt": {"id": "stopped", "kind": "image", "status": "canceled",
+                                                       "cost_usd": 0.1022, "finished_at": created + 1}}
+                assert known.json()["receipt"]["cost_usd"] == 0
+                assert not upload.done() and canceled == []
+                assert dict(controller.store._dict.items()) == before
+            finally:
+                release.set()
+                await upload
+
+    asyncio.run(check())
+
+
 def test_upload_commit_keeps_controller_responsive_and_survives_disconnect(controller, monkeypatch):
     started = threading.Event()
     release = threading.Event()

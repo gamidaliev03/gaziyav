@@ -733,6 +733,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	Queued: "В очереди",
 	"{count} generating": "Генераций в работе: {count}",
 	"{count} queued": "В очереди: {count}",
+	"Charged {amount}": "Списано {amount}",
 	"Add to Media": "В Медиа",
 	"Put it in the picture's place": "Поставить на место картинки",
 	"Replace the picture": "Заменить картинку",

@@ -49,6 +49,7 @@ import { projectScope, setProjectScope } from "@/studio/server/project-scope";
 import { studioHome } from "@/studio/server/settings";
 import { assertModalConnection, ensureModalConnection, pendingModalPairing, promoteModalPairing, clearModalConnection, hasModalConnection, managedModalDailyLimit, modalAccountMark, modalConnection, modalSetupStage, modalTokenPair, saveManagedModalDailyLimit } from "@/modal/connection";
 import { modalStats, setModalDailyLimit, syncModalVoicePresetSamples, verifyModalConnection } from "@/modal/provider";
+import { scheduleModalSpendRecovery } from "@/modal/reconcile-spend";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	type ModalView,
@@ -207,7 +208,10 @@ export async function GET(req: Request, ctx: Ctx) {
 	try {
 		await keysReady();
 		if (!head) return json(state());
-		if (head === "modal") return json(modalView());
+		if (head === "modal") {
+			void scheduleModalSpendRecovery();
+			return json(modalView());
+		}
 		if (head === "modal-billing") {
 			const pair = modalTokenPair();
 			const connection = modalConnection();

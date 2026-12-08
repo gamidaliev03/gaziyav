@@ -453,6 +453,38 @@ describe("money safety: one paid job for one request", () => {
 	});
 });
 
+test("a batch shares its reference upload when one of the callers stops", async () => {
+	const clip = path.join(directory, "shared-reference.mp4");
+	fs.writeFileSync(clip, "reference");
+	const received = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	let uploads = 0;
+	setFetch(async (_input, init) => {
+		uploads++;
+		received.resolve();
+		const signal = init?.signal;
+		const stop = () => { throw new DOMException("Stopped", "AbortError"); };
+		if (signal) {
+			signal.throwIfAborted();
+			const interrupted = Promise.withResolvers<void>();
+			const onAbort = () => interrupted.resolve();
+			signal.addEventListener("abort", onAbort, { once: true });
+			try { await Promise.race([finish.promise, interrupted.promise.then(stop)]); }
+			finally { signal.removeEventListener("abort", onAbort); }
+		} else await finish.promise;
+		return Response.json({ rel: "clips/shared-reference.mp4", kind: "video" });
+	});
+	const stop = new AbortController();
+	const stopped = provider.uploadToModal(clip, stop.signal);
+	const second = provider.uploadToModal(clip);
+	await received.promise;
+	stop.abort();
+	await expect(stopped).rejects.toThrow("Cancelled");
+	finish.resolve();
+	expect(await second).toBe("modal-file:clips/shared-reference.mp4");
+	expect(uploads).toBe(1);
+});
+
 test("the same local file keeps one Modal handle across uploads (a retry never sends it again)", async () => {
 	const clip = path.join(directory, "stable-source.mp4");
 	fs.writeFileSync(clip, "video-bytes");

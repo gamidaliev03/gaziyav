@@ -243,6 +243,41 @@ describe("local prices and validation", () => {
 });
 
 describe("Modal jobs and results", () => {
+	test("a batch of eight long-queued Qwen images finishes every paid take once", async () => {
+		let released = false;
+		let heldReads = 0;
+		const ready = new Set<string>();
+		const fetchBatch = async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : input.toString());
+			const match = /^\/api\/jobs\/([^/]+)$/.exec(url.pathname);
+			if (match && !released && remote.has(match[1])) {
+				heldReads++;
+				ready.add(match[1]);
+				return json({ id: match[1], status: "queued", created_at: Date.now() / 1000 - 720, timeout_seconds: 900, stage: "Поднимаю GPU", progress: 0.01 });
+			}
+			return fake(input, init);
+		};
+		globalThis.fetch = fetchBatch as typeof fetch;
+		const takes = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+			S.generate({ kind: "image", model: QWEN_IMAGE, prompt: `Qwen batch image ${index}` })));
+		try {
+			await waitFor(() => ready.size === takes.length);
+			for (const take of takes) expect(S.job(take.jobId)).toMatchObject({ state: "queued", stage: "Queued on Modal" });
+		} finally {
+			released = true;
+		}
+		const completed = await Promise.all(takes.map((take) => settled(take.jobId)));
+		expect(heldReads).toBeGreaterThanOrEqual(8);
+		expect(posts()).toHaveLength(8);
+		expect(cancels()).toHaveLength(0);
+		expect(new Set(takes.map((take) => take.jobId)).size).toBe(8);
+		for (const [index, take] of takes.entries()) {
+			expect(completed[index].state).toBe("succeeded");
+			expect(completed[index].files).toHaveLength(1);
+			expect(fs.readFileSync(S.resultFile(take.jobId, 0))).toEqual(PNG_BYTES);
+		}
+	});
+
 	test("uploads a start frame to Modal, sends the schema inputs and records the measured cost", async () => {
 		const photo = await picture();
 		const model = catalog.wsGenModel(VIDEO);

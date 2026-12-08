@@ -3,12 +3,13 @@ import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { PointJob } from "../client";
 
 let point: typeof import("../client").usePoint;
+let pointJobPrice: typeof import("../client").pointJobPrice;
 let activity: typeof import("../components/active-job");
 const realFetch = globalThis.fetch;
 
 beforeAll(async () => {
 	await installOpenCutWasm();
-	point = (await import("../client")).usePoint;
+	({ usePoint: point, pointJobPrice } = await import("../client"));
 	activity = await import("../components/active-job");
 }, 60_000);
 
@@ -142,4 +143,50 @@ test("the Point summary prioritizes the project's running image and keeps queued
 	expect(activity.pointJobActivity(older, t)).toEqual({ queued: true, label: "Queued", detail: undefined });
 	expect(activity.pointJobActivity(generation("own", { model: "own/fixture", startPct: 18 }), t).detail).toBe("18%");
 	expect(activity.pointProjectActivity([foreign], "project", "image", t).lead).toBeUndefined();
+});
+
+test("each failed Modal take displays its own reported charge, including zero, without borrowing a quote", async () => {
+	const actual = generation("charged", { cost: 0.18 });
+	const free = generation("free", { cost: 0.18 });
+	const missing = generation("unreported", { cost: 0.18 });
+	const t = (text: string) => text;
+	const server = new Map([[actual.id, 0.031], [free.id, 0]]);
+	respondTo((url) => {
+		const job = [actual, free, missing].find((take) => url === `/api/cloud/job/${take.id}`);
+		if (job) return Response.json({ ...job, state: "failed", chargedUsd: server.get(job.id) });
+		throw new Error(`Unexpected request: ${url}`);
+	});
+	point.setState({ jobs: [actual, free, missing] });
+	expect(pointJobPrice(actual, t)).toMatch(/^≈ \$/);
+	await point.getState().poll();
+	const jobs = point.getState().jobs;
+	expect(jobs.map((job) => job.chargedUsd)).toEqual([0.031, 0, undefined]);
+	expect(jobs.map((job) => job.cost)).toEqual([0.18, 0.18, 0.18]);
+	expect(jobs.map((job) => pointJobPrice(job, t))).toEqual(["$0.031", "$0", "—"]);
+	expect(pointJobPrice({ ...jobs[2], backend: "wavespeed" }, t)).toBe("$0.18");
+});
+
+test("a canceled take marked for reconciliation refreshes its own charge and stops after confirmation", async () => {
+	const pending = generation("stopped-pending", { state: "failed", error: "Cancelled", cost: 0.18, chargePending: true });
+	const other = generation("other-failed", { state: "failed", chargedUsd: 0.012 });
+	const deferred = Promise.withResolvers<Response>();
+	let reads = 0;
+	respondTo((url) => {
+		expect(url).toBe(`/api/cloud/job/${pending.id}`);
+		if (++reads === 1) return deferred.promise;
+		return Response.json({ state: "failed", chargedUsd: 0.031 });
+	});
+	point.setState({ jobs: [pending, other] });
+	const refresh = point.getState().refreshCharge;
+	const first = refresh(pending.id);
+	const shared = refresh(pending.id);
+	expect(reads).toBe(1);
+	deferred.resolve(Response.json({ state: "failed", chargePending: true }));
+	await Promise.all([first, shared]);
+	expect(point.getState().jobs).toEqual([pending, other]);
+	await refresh(pending.id);
+	await refresh(pending.id);
+	await refresh(other.id);
+	expect(reads).toBe(2);
+	expect(point.getState().jobs).toEqual([{ ...pending, chargedUsd: 0.031, chargePending: false }, other]);
 });
