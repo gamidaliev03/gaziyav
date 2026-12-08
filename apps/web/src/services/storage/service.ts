@@ -199,6 +199,52 @@ class StorageService {
 		});
 	}
 
+	private async updateProjectMetadata(
+		id: string,
+		update: (metadata: SerializedProject["metadata"]) => SerializedProject["metadata"] | null,
+	): Promise<SerializedProject | null> {
+		await this.ensureMigrations();
+		const { value, replaced } = await this.projectsAdapter.replaceIf(id, (current) => {
+			if (!isProjectSnapshot(current, id)) return null;
+			const metadata = update(current.metadata);
+			return metadata ? { ...current, metadata } : null;
+		});
+		return replaced ? value : null;
+	}
+
+	/** Rename a closed project without rewriting artwork from a snapshot read before another save. */
+	async renameProject({ id, name }: { id: string; name: string }): Promise<TProject | null> {
+		const serialized = await this.updateProjectMetadata(id, (metadata) => {
+			const time = new Date(Math.max(Date.now(), Date.parse(metadata.updatedAt) + 1)).toISOString();
+			return { ...metadata, name, renamed: true, updatedAt: time };
+		});
+		if (!serialized) return null;
+		this.copyToDisk(id);
+		return this.deserializeProject({ serializedProject: serialized });
+	}
+
+	/** Update the derived card image only while the saved edit and card it was made for are still current. */
+	async repairProjectThumbnail({
+		id,
+		thumbnail,
+		thumbnailAt,
+		basedOn,
+	}: {
+		id: string;
+		thumbnail: string;
+		thumbnailAt: Date;
+		basedOn: Pick<TProjectMetadata, "updatedAt" | "thumbnailAt">;
+	}): Promise<boolean> {
+		const serialized = await this.updateProjectMetadata(id, (metadata) => {
+			const currentCard = metadata.thumbnailAt !== undefined ? Date.parse(metadata.thumbnailAt) : undefined;
+			if (Date.parse(metadata.updatedAt) !== basedOn.updatedAt.getTime()
+				|| !Object.is(currentCard, basedOn.thumbnailAt?.getTime())) return null;
+			return { ...metadata, thumbnail, thumbnailAt: thumbnailAt.toISOString() };
+		});
+		// This image can be rebuilt at any time. A card repair must not replace a newer copy of the edit on disk.
+		return serialized !== null;
+	}
+
 	/** Writes an already serialized project; throws StorageQuotaExceededError when the disk quota is full. */
 	async saveSerializedProject({
 		serialized,

@@ -11,6 +11,7 @@ import type { ExportOptions, ExportResult, ExportState } from "@/export";
 import { sliceActiveSceneToRange } from "@/in-out/slice";
 import { storageService } from "@/services/storage/service";
 import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
+import { useNodesStore } from "@/nodes/store";
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
@@ -76,6 +77,7 @@ export class ProjectManager {
 	private storageMigrationPromise: Promise<void> | null = null;
 	private projectLoads = Promise.resolve();
 	private loadRevision = 0;
+	private blankDraftId: string | null = null;
 	private listeners = new Set<() => void>();
 	private migrationState: MigrationState = {
 		isMigrating: false,
@@ -112,7 +114,15 @@ export class ProjectManager {
 	}
 
 	/** `canvasSize`: a format the user picked on the start page (kept when the first clip arrives). */
-	async createNewProject({ name, canvasSize }: { name: string; canvasSize?: { width: number; height: number } }): Promise<string> {
+	async createNewProject({
+		name,
+		canvasSize,
+		discardBlankOnClose = false,
+	}: {
+		name: string;
+		canvasSize?: { width: number; height: number };
+		discardBlankOnClose?: boolean;
+	}): Promise<string> {
 		this.loadRevision++;
 		const mainScene = buildDefaultScene({ name: "Main scene", isMain: true });
 		const newProject: TProject = {
@@ -143,6 +153,7 @@ export class ProjectManager {
 
 		// Undo/redo belong to the project they were made in: ⇧⌘Z in a new project redid the last one's edit.
 		this.editor.command.clear();
+		this.blankDraftId = null;
 		this.active = newProject;
 		this.notify();
 
@@ -154,6 +165,7 @@ export class ProjectManager {
 
 		try {
 			await storageService.saveProject({ project: newProject });
+			if (discardBlankOnClose && this.active === newProject) this.blankDraftId = newProject.metadata.id;
 			this.updateMetadata(newProject);
 
 			return newProject.metadata.id;
@@ -206,6 +218,7 @@ export class ProjectManager {
 			this.editor.command.clear();
 			this.editor.media.clearAllAssets();
 			this.editor.scenes.clearScenes();
+			if (this.blankDraftId !== id) this.blankDraftId = null;
 			this.active = project;
 			this.recoveryEntry = recovery;
 			this.notify();
@@ -317,6 +330,7 @@ export class ProjectManager {
 	 */
 	/** Projects created and left without anything in them are not kept. */
 	private discarded = new Set<string>();
+	private projectWrites = new Map<string, Promise<void>>();
 
 	private isActiveEmpty(): boolean {
 		if (!this.active) return false;
@@ -324,19 +338,25 @@ export class ProjectManager {
 		// moment took a project of files with nothing on the timeline yet for an untouched new one and deleted it.
 		if (this.isLoading || this.editor.media.isLoadingMedia()) return false;
 		if (this.editor.media.getAssets().length > 0) return false;
-		// A project the user named is kept, even with nothing in it yet (renamed «План ролика», it vanished — test 05.11).
-		if (this.active.metadata.renamed) return false;
-		// …and so is one the user gave its own services (Project settings → Services): the picks went with it (1.0.74)
-		const picks = (this.active.settings as { defaults?: Record<string, unknown> }).defaults;
-		if (picks && Object.keys(picks).length > 0) return false;
-		return this.editor.scenes.getScenes().every((scene) => {
-			const t = scene.tracks;
-			return [t.main, ...t.overlay, ...t.audio].every((track) => !track || track.elements.length === 0);
-		});
+		if (keepProjectWithoutClips(this.active)) return false;
+		return !hasTimelineItems(this.editor.scenes.getScenes());
 	}
 
-	async saveCurrentProject(): Promise<void> {
-		if (this.active && this.discarded.has(this.active.metadata.id)) return;
+	saveCurrentProject(): Promise<void> {
+		const id = this.active?.metadata.id;
+		if (!id || this.discarded.has(id)) return Promise.resolve();
+		const previous = this.projectWrites.get(id);
+		// Some callers save directly rather than through SaveManager. Take the next snapshot after the older write.
+		const write = () => this.writeCurrentProject(id);
+		const pending = previous ? previous.catch(() => {}).then(write) : write();
+		this.projectWrites.set(id, pending);
+		const forget = () => { if (this.projectWrites.get(id) === pending) this.projectWrites.delete(id); };
+		void pending.then(forget, forget);
+		return pending;
+	}
+
+	private async writeCurrentProject(id: string): Promise<void> {
+		if (this.active?.metadata.id !== id || this.discarded.has(id)) return;
 		const snapshotAt = recoverySnapshotTime();
 		const snapshot = this.buildProjectForSave();
 		if (!snapshot) return;
@@ -364,6 +384,9 @@ export class ProjectManager {
 		// The project may have been closed or switched while the write was in
 		// flight: never resurrect it, and keep edits made meanwhile.
 		if (this.active?.metadata.id === projectId) {
+			if (this.blankDraftId === projectId && (
+				keepProjectWithoutClips(updatedProject) || hasTimelineItems(updatedProject.scenes) || this.editor.media.getAssets().length > 0
+			)) this.blankDraftId = null;
 			this.contentSignature = signature;
 			this.savedBoards = updatedProject.boards;
 			this.active = {
@@ -371,7 +394,8 @@ export class ProjectManager {
 				metadata: {
 					...this.active.metadata,
 					duration: updatedProject.metadata.duration,
-					updatedAt: updatedProject.metadata.updatedAt,
+					updatedAt: this.active.metadata.updatedAt > updatedProject.metadata.updatedAt
+						? this.active.metadata.updatedAt : updatedProject.metadata.updatedAt,
 				},
 			};
 		}
@@ -764,6 +788,7 @@ export class ProjectManager {
 	closeProject(): void {
 		this.loadRevision++;
 		this.active = null;
+		this.blankDraftId = null;
 		this.savedBoards = undefined;
 		this.editor.command.clear();
 		this.notify();
@@ -783,33 +808,27 @@ export class ProjectManager {
 		// project menu and an export saved as "mp4.mp4" helped nobody).
 		const trimmedName = name.trim();
 		if (!trimmedName) return;
+		// An open project owns its unsaved settings and Canvas. SaveManager serializes the rename with full editor saves.
+		const renameOpen = async (active: TProject) => {
+			const previous = active.metadata.updatedAt.getTime();
+			const time = Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now();
+			this.active = { ...active, metadata: { ...active.metadata, name: trimmedName, renamed: true, updatedAt: new Date(time) } };
+			this.notify();
+			if (!(await this.editor.save.flush())) throw new Error(t("Couldn't save the project"));
+		};
 		try {
-			const result = await storageService.loadProject({ id });
-			if (!result) {
-				toast.error("Project not found", {
-					description: "Refresh the project list and try again.",
-				});
+			if (this.active?.metadata.id === id) {
+				await renameOpen(this.active);
 				return;
 			}
-
-			const updatedProject: TProject = {
-				...result.project,
-				metadata: {
-					...result.project.metadata,
-					name: trimmedName,
-					renamed: true,
-					updatedAt: new Date(),
-				},
-			};
-
-			await storageService.saveProject({ project: updatedProject });
-
-			if (this.active?.metadata.id === id) {
-				this.active = updatedProject;
-				this.notify();
+			const project = await storageService.renameProject({ id, name: trimmedName });
+			if (!project) {
+				toast.error("Project not found", { description: "Refresh the project list and try again." });
+				return;
 			}
-
-			this.updateMetadata(updatedProject);
+			// The project could have opened while its metadata transaction was in flight.
+			if (this.active?.metadata.id === id) await renameOpen(this.active);
+			else this.updateMetadata(project);
 		} catch (error) {
 			console.error("Failed to rename project:", error);
 			toast.error("Couldn't rename the project", {
@@ -1007,10 +1026,17 @@ export class ProjectManager {
 		return !stored && this.isActiveEmpty();
 	}
 
-	/** Quitting from an untouched new project: it is not kept. True when it was removed. */
+	/** Discard only an untouched blank draft created in this editor session. */
 	async discardIfEmpty(): Promise<boolean> {
 		const id = this.active?.metadata.id;
-		if (!id || !(await this.isActiveEmptyForSure()) || this.active?.metadata.id !== id) return false;
+		if (!id || this.blankDraftId !== id) return false;
+		const flushCanvas = () => {
+			const nodes = useNodesStore.getState();
+			return nodes.projectId !== id || nodes.flushSave();
+		};
+		// The Canvas debounce may not yet have published its document. Check again after the disk lookup.
+		if (!flushCanvas() || !(await this.isActiveEmptyForSure()) || this.active?.metadata.id !== id || this.blankDraftId !== id) return false;
+		if (!flushCanvas() || !this.isActiveEmpty()) return false;
 		this.discarded.add(id);
 		await this.deleteProjects({ ids: [id] }).catch(() => {});
 		return true;
@@ -1154,6 +1180,7 @@ export class ProjectManager {
 	}
 
 	setActiveProject({ project }: { project: TProject }): void {
+		if (this.blankDraftId !== project.metadata.id) this.blankDraftId = null;
 		this.active = project;
 		this.notify();
 	}
@@ -1170,7 +1197,6 @@ export class ProjectManager {
 		if (this.repairingThumbnails || typeof window === "undefined") return;
 		this.repairingThumbnails = true;
 		try {
-			const emptyIds: string[] = [];
 			for (const meta of [...this.savedProjects].slice(0, 60)) {
 				const needsPicture = !meta.thumbnail || (await isBlackImage(meta.thumbnail));
 				// Left by quitting from the editor or a crash: the card still shows what was there before (user, 06.11 and 07.11).
@@ -1183,18 +1209,7 @@ export class ProjectManager {
 					continue;
 				}
 				const assets = await storageService.loadAllMediaAssets({ projectId: meta.id }).catch(() => null);
-				if (!assets) continue;
-				// Created and left untouched (no media, nothing on any timeline): not kept, wherever it was left from.
-				if (needsPicture && assets.length === 0) {
-					const loaded = await storageService.loadProject({ id: meta.id }).catch(() => null);
-					// (a named one, or one given its own services, is the user's: kept as isActiveEmpty keeps it — 1.0.74)
-					const picks = (loaded?.project.settings as { defaults?: Record<string, unknown> } | undefined)?.defaults;
-					const kept = !!loaded?.project.metadata.renamed || (!!picks && Object.keys(picks).length > 0);
-					if (loaded && !kept && countElements(loaded.project) === 0) {
-						emptyIds.push(meta.id);
-						continue;
-					}
-				}
+				if (!assets?.length) continue;
 				const loaded = await storageService.loadProject({ id: meta.id }).catch(() => null);
 				if (!loaded) continue;
 				const scene = loaded.project.scenes.find((s) => s.id === loaded.project.currentSceneId) ?? loaded.project.scenes[0];
@@ -1205,12 +1220,10 @@ export class ProjectManager {
 				// Opened while this one was reading: the open project saves its own card.
 				if (meta.id === this.active?.metadata.id) continue;
 				const thumbnailAt = new Date();
-				const project = { ...loaded.project, metadata: { ...loaded.project.metadata, thumbnail: picture, thumbnailAt } };
-				await storageService.saveProject({ project });
+				if (!(await storageService.repairProjectThumbnail({ id: meta.id, thumbnail: picture, thumbnailAt, basedOn: loaded.project.metadata }))) continue;
 				this.savedProjects = this.savedProjects.map((p) => (p.id === meta.id ? { ...p, thumbnail: picture, thumbnailAt } : p));
 				this.notify();
 			}
-			if (emptyIds.length) await this.deleteProjects({ ids: emptyIds });
 		} catch (error) {
 			console.error("Thumbnail repair stopped:", error);
 		} finally {
@@ -1384,20 +1397,21 @@ export function withTypedText({ committed, preview }: { committed: SceneTracks; 
 	return changed ? tracks : null;
 }
 
-/** All timeline elements in a saved project (every scene, every track). */
-function countElements(value: unknown): number {
-	if (!value || typeof value !== "object") return 0;
-	if (Array.isArray(value)) return value.reduce((n, v) => n + countElements(v), 0);
-	let n = 0;
-	for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-		if (key === "elements" && Array.isArray(v)) n += v.length;
-		else if (key !== "metadata") n += countElements(v);
-	}
-	return n;
+function hasTimelineItems(scenes: TProject["scenes"]): boolean {
+	return scenes.some(({ tracks }) => [tracks.main, ...tracks.overlay, ...tracks.audio].some((track) => track && track.elements.length > 0));
 }
 
 const TRASH_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A named project, custom service choices, or Canvas work give an otherwise empty project something to keep. */
+function keepProjectWithoutClips(project: TProject): boolean {
+	const boards = project.boards?.list;
+	const hasBoardWork = Array.isArray(boards) && (boards.length > 1 || boards.some((board) => board && (
+		(typeof board.name === "string" && board.name !== "Board 1") || board.nodes?.length > 0 || board.edges?.length > 0
+	)));
+	return !!project.metadata.renamed || Object.keys(project.settings?.defaults ?? {}).length > 0 || hasBoardWork;
+}
 
 /** When a project went to Trash, in ms; 0 for a missing or damaged date (it sorts last). */
 function trashTime(project: Pick<TProjectMetadata, "trashedAt">): number {

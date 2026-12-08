@@ -232,7 +232,7 @@ export default function ProjectsPage() {
 
 	useEffect(() => {
 		if (!editor.project.getIsInitialized()) editor.project.loadAllProjects();
-		// Every visit: untouched empty projects go, missing pictures get filled.
+		// Fill missing card pictures on each visit.
 		else void editor.project.repairThumbnails();
 	}, [editor.project]);
 

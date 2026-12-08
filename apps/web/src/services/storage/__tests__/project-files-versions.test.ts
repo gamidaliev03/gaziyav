@@ -1,5 +1,5 @@
 // Disk snapshots keep the previous copy and versions outside their main file.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +39,52 @@ test("a save keeps the copy before, and a first version outside it", () => {
 	expect(displayName(fs.readFileSync(`${base}.prev`, "utf8"))).toBe("1");
 	expect(pf.listProjectVersions("first")).toHaveLength(1);
 	expect(pf.listProjectFiles().some((item) => item.id === "first")).toBe(true);
+});
+
+test("a failed replacement preserves the last readable previous copy", () => {
+	write("interrupted", 1);
+	write("interrupted", 2);
+	const base = path.join(dir, "projects", "interrupted.json");
+	fs.writeFileSync(base, "damaged copy");
+	const rename = fs.renameSync;
+	const failCommit = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+		if (to === base) throw new Error("Synthetic full disk");
+		return rename(from, to);
+	});
+	try {
+		expect(() => write("interrupted", 3)).toThrow("Synthetic full disk");
+	} finally {
+		failCommit.mockRestore();
+	}
+	expect(displayName(fs.readFileSync(`${base}.prev`, "utf8"))).toBe("1");
+	expect(displayName(pf.readProjectFile("interrupted"))).toBe("1");
+});
+
+test("a newly written thumbnail for an older edit cannot roll back the disk copy", () => {
+	const stale = snapshot("edit-date", 1);
+	const newer = snapshot("edit-date", 2);
+	newer.project.metadata.updatedAt = new Date(now.getTime() + 10).toISOString();
+	stale.savedAt = now.getTime() + 100;
+	pf.writeProjectFile("edit-date", JSON.stringify(newer));
+	pf.writeProjectFile("edit-date", JSON.stringify(stale));
+	expect(pf.readProjectFile("edit-date")).toBe(JSON.stringify(newer));
+});
+
+test("an older current copy left by a previous version does not hide newer edits in .prev", () => {
+	const stale = snapshot("older-current", 1);
+	const newer = snapshot("older-current", 2);
+	newer.project.metadata.updatedAt = new Date(now.getTime() + 10).toISOString();
+	const base = path.join(dir, "projects", "older-current.json");
+	pf.writeProjectFile("older-current", JSON.stringify(newer));
+	fs.renameSync(base, `${base}.prev`);
+	fs.writeFileSync(base, JSON.stringify(stale));
+	expect(pf.readProjectFile("older-current")).toBe(JSON.stringify(newer));
+	const next = structuredClone(newer);
+	next.project.metadata.name = "3";
+	next.project.metadata.updatedAt = new Date(now.getTime() + 20).toISOString();
+	pf.writeProjectFile("older-current", JSON.stringify(next));
+	expect(pf.readProjectFile("older-current")).toBe(JSON.stringify(next));
+	expect(fs.readFileSync(`${base}.prev`, "utf8")).toBe(JSON.stringify(newer));
 });
 
 test("bad JSON, wrong IDs and damaged track schemas fall through to complete copies", () => {

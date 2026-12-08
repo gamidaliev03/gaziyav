@@ -68,12 +68,11 @@ describe("renameProject refuses blank names and trims the rest", () => {
 		const pm = EditorCore.getInstance().project;
 		const saved: string[] = [];
 		const service = storage.storageService;
-		const original = { load: service.loadProject, save: service.saveProject };
-		// renameProject only reads and rewrites the metadata of the stored project.
+		const original = service.renameProject;
 		const project: Pick<TProject, "metadata"> = { metadata: meta({ name: "Bravo", index: 1 }) };
-		Reflect.set(service, "loadProject", async () => ({ project }));
-		Reflect.set(service, "saveProject", async ({ project: next }: { project: Pick<TProject, "metadata"> }) => {
-			saved.push(next.metadata.name);
+		Reflect.set(service, "renameProject", async ({ name }: { name: string }) => {
+			saved.push(name);
+			return { ...project, metadata: { ...project.metadata, name } };
 		});
 		try {
 			await pm.renameProject({ id: "p1", name: "" });
@@ -82,8 +81,7 @@ describe("renameProject refuses blank names and trims the rest", () => {
 			await pm.renameProject({ id: "p1", name: "  Clip 1  " });
 			expect(saved).toEqual(["Clip 1"]);
 		} finally {
-			Reflect.set(service, "loadProject", original.load);
-			Reflect.set(service, "saveProject", original.save);
+			Reflect.set(service, "renameProject", original);
 		}
 	});
 });

@@ -96,6 +96,7 @@ export function EditorProvider({ projectId, children }: EditorProviderProps) {
 					try {
 						const newProjectId = await editor.project.createNewProject({
 							name: "Untitled Project",
+							discardBlankOnClose: true,
 						});
 						router.replace(`/editor/${newProjectId}`);
 					} catch (_createErr) {

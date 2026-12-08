@@ -138,7 +138,9 @@ export function useKeybindingsListener() {
 				return;
 			}
 
-			if (isKeyboardOverlayOpen()) return;
+			// Canvas shares the project's Save command, even while its full-screen dialog owns editing keys.
+			const savingCanvas = sourceAction === "save-project" && document.querySelector('[data-node-canvas-root][data-state="open"]');
+			if (!savingCanvas && isKeyboardOverlayOpen()) return;
 			if (handleTileKey(ev)) {
 				handledCodes.add(ev.code);
 				return;

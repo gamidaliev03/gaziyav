@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
-import { isProjectDiskCopy } from "../project-copy";
+import { isProjectDiskCopy, projectEditTime } from "../project-copy";
 
 export const MAX_PROJECT_CODE_UNITS = 300 * 1024 * 1024;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -26,6 +26,11 @@ function fileOf(id: string): string {
 export function writeProjectFile(id: string, raw: string): void {
 	if (raw.length > MAX_PROJECT_CODE_UNITS) throw new Error("The project copy is too large");
 	const file = fileOf(id);
+	const copy: unknown = JSON.parse(raw);
+	if (!isProjectDiskCopy(copy, id)) throw new Error("Invalid project copy");
+	const last = newestProjectCopy(file, id);
+	// A thumbnail or another background write can carry a later save time for an older document.
+	if (last && last.editedAt > projectEditTime(copy.project)) return;
 	const tmp = `${file}.${randomUUID()}.tmp`;
 	const previous = `${tmp}.prev.tmp`;
 	let fd: number | null = null;
@@ -37,7 +42,8 @@ export function writeProjectFile(id: string, raw: string): void {
 		fd = null;
 		// Keep the current name readable during rotation. The hard link also avoids
 		// copying a large project a second time while space is low.
-		if (fs.existsSync(file)) {
+		let preparedPrevious = false;
+		if (last?.file === file) {
 			try {
 				try {
 					fs.linkSync(file, previous);
@@ -46,13 +52,20 @@ export function writeProjectFile(id: string, raw: string): void {
 					const copy = fs.openSync(previous, "r");
 					try { fs.fsyncSync(copy); } finally { fs.closeSync(copy); }
 				}
-				fs.renameSync(previous, `${file}.prev`);
+				preparedPrevious = true;
 			} catch {
 				try { fs.rmSync(previous, { force: true }); } catch {}
 				// A complete, flushed new snapshot can still replace the current one.
 			}
 		}
 		fs.renameSync(tmp, file);
+		if (preparedPrevious) {
+			try {
+				fs.renameSync(previous, `${file}.prev`);
+			} catch {
+				try { fs.rmSync(previous, { force: true }); } catch {}
+			}
+		}
 		syncDir(path.dirname(file));
 		keepVersion(id, file, raw.length);
 	} catch (error) {
@@ -62,7 +75,9 @@ export function writeProjectFile(id: string, raw: string): void {
 			} catch {}
 		}
 		// a full disk leaves no half file behind; the copy before stays
-		fs.rmSync(tmp, { force: true });
+		for (const leftover of [tmp, previous]) {
+			try { fs.rmSync(leftover, { force: true }); } catch {}
+		}
 		throw error;
 	}
 }
@@ -86,29 +101,36 @@ export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 	return Array.from(copies, ([id, savedAt]) => ({ id, savedAt }));
 }
 
-function readWholeCopy(file: string, id: string): string | null {
+type SavedCopy = { file: string; raw: string; editedAt: number };
+
+function readWholeCopy(file: string, id: string): SavedCopy | null {
 	try {
 		const info = fs.statSync(file);
 		if (!info.isFile() || info.size > 3 * MAX_PROJECT_CODE_UNITS) return null;
 		const raw = fs.readFileSync(file, "utf8");
-		return raw.length <= MAX_PROJECT_CODE_UNITS && isProjectDiskCopy(JSON.parse(raw), id) ? raw : null;
+		if (raw.length > MAX_PROJECT_CODE_UNITS) return null;
+		const copy: unknown = JSON.parse(raw);
+		return isProjectDiskCopy(copy, id) ? { file, raw, editedAt: projectEditTime(copy.project) } : null;
 	} catch {
 		return null;
 	}
 }
 
-/** The project's copy; a damaged one is passed over for the previous copy, then the newest version that reads. */
-export function readProjectFile(id: string): string | null {
-	const file = fileOf(id);
-	for (const candidate of [file, `${file}.prev`]) {
-		const raw = readWholeCopy(candidate, id);
-		if (raw !== null) return raw;
-	}
+function newestProjectCopy(file: string, id: string): SavedCopy | null {
+	const current = readWholeCopy(file, id);
+	const previous = readWholeCopy(`${file}.prev`, id);
+	if (previous && (!current || previous.editedAt > current.editedAt)) return previous;
+	if (current) return current;
 	for (const candidate of versionsOf(id)) {
-		const raw = readWholeCopy(candidate, id);
-		if (raw !== null) return raw;
+		const copy = readWholeCopy(candidate, id);
+		if (copy) return copy;
 	}
 	return null;
+}
+
+/** Read the freshest valid edit, even when a stale write once replaced it as the current file. */
+export function readProjectFile(id: string): string | null {
+	return newestProjectCopy(fileOf(id), id)?.raw ?? null;
 }
 
 export function removeProjectFile(id: string): void {
@@ -147,7 +169,7 @@ function versionsOf(id: string): string[] {
 export function readProjectVersion(id: string, file: string): string | null {
 	if (!ID.test(id) || !/^[0-9TZ-]+\.json$/.test(file)) return null;
 	const full = path.join(versionDir(id), file);
-	return readWholeCopy(full, id);
+	return readWholeCopy(full, id)?.raw ?? null;
 }
 export function listProjectVersions(id: string): Array<{ file: string; savedAt: number; bytes: number }> {
 	return versionsOf(id).map((f) => {

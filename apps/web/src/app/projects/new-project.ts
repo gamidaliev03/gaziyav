@@ -79,7 +79,7 @@ export async function createProject(
 	const want = format ?? lastFormat();
 	const chosen = want && want !== "16:9" ? PROJECT_FORMATS.find((f) => f.id === want)?.size : undefined;
 	const name = uniqueProjectName(defaultProjectName(), editor.project.getSavedProjects().map((project) => project.name));
-	const projectId = await editor.project.createNewProject({ name, canvasSize: chosen });
+	const projectId = await editor.project.createNewProject({ name, canvasSize: chosen, discardBlankOnClose: !files?.length });
 	if (format) rememberFormat(PROJECT_FORMATS.find((f) => f.id === format)?.size);
 	// Video format changed in the editor afterwards: remembered too (until another project is opened).
 	const off = editor.project.subscribe(() => {
