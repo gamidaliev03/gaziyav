@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PYTHON_VERSION } from "../locks";
-import { type ModelSpec, modelSpec } from "../manifest";
+import { BEATS_WEIGHTS, BEATS_WEIGHTS_BYTES, type ModelSpec, modelSpec } from "../manifest";
 import { ondevicePython, ondeviceState, ondeviceStatus, RETOUCH_TEST_PORTRAIT } from "../server";
 
 let directory: string;
@@ -122,4 +122,21 @@ test("the public distribution ships the attributed portrait used by the Retouch 
 	const portrait = path.resolve(import.meta.dir, "../../..", RETOUCH_TEST_PORTRAIT);
 	const hash = crypto.createHash("sha256").update(fs.readFileSync(portrait)).digest("hex");
 	expect(hash).toBe("50dd40711ed4c656a17910277c5e401d6469cdd23113fc2e829ad7c349b26f19");
+});
+
+test("the beat detector requires the converted, pinned weights even when the downloaded checkpoint is present", () => {
+	const spec = modelSpec("separate-beats");
+	if (!spec) return;
+	markInstalled(spec);
+	const python = ondevicePython(spec.id);
+	createSparseFile(python, 1);
+	fs.chmodSync(python, 0o755);
+	const checkpoint = spec.files[0];
+	createSparseFile(path.join(spec.root(), checkpoint.dest), checkpoint.size);
+	expect(ondeviceState(spec.id).installed).toBe(false);
+	const weights = path.join(spec.root(), BEATS_WEIGHTS);
+	createSparseFile(weights, BEATS_WEIGHTS_BYTES - 1);
+	expect(ondeviceState(spec.id).installed).toBe(false);
+	fs.truncateSync(weights, BEATS_WEIGHTS_BYTES);
+	expect(ondeviceState(spec.id).installed).toBe(false);
 });

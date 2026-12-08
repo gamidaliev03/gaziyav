@@ -20,7 +20,7 @@ import { clearQuarantine, type DownloadPace, downloadFile, sha256File, UNREACHAB
 import { MIN_NVIDIA_DRIVER, nvidiaGpu } from "./gpu";
 import { PYTHON_VERSION } from "./locks";
 import { TORCH_INDEX } from "./locks-win";
-import { BEATS_WEIGHTS, BEATS_WEIGHTS_SHA256, downloadBytes, LEGACY_VOICE_SNAPSHOT, MODELS, type ModelClass, modelClass, type ModelFile, type ModelId, type ModelSpec, modelSpec, partsOf, VOICE_REV, VOICE_SNAPSHOT } from "./manifest";
+import { BEATS_WEIGHTS, BEATS_WEIGHTS_BYTES, BEATS_WEIGHTS_SHA256, downloadBytes, LEGACY_VOICE_SNAPSHOT, MODELS, type ModelClass, modelClass, type ModelFile, type ModelId, type ModelSpec, modelSpec, partsOf, VOICE_REV, VOICE_SNAPSHOT } from "./manifest";
 import { schedulePrune } from "./prune";
 
 const WINDOWS = IS_WINDOWS;
@@ -146,10 +146,37 @@ function modelFileOnDisk(root: string, file: ModelFile): ModelFile | undefined {
 	return undefined;
 }
 
+// The installer removes the downloaded checkpoint after verifying its converted safetensors.
+let lastBeatWeights: { file: string; signature: string; valid: boolean } | undefined;
+
+function hasBeatWeights(root: string): boolean {
+	const file = path.join(root, BEATS_WEIGHTS);
+	try {
+		const stat = fs.statSync(file);
+		if (!stat.isFile() || stat.size !== BEATS_WEIGHTS_BYTES) return false;
+		const signature = [stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs].join(":");
+		if (lastBeatWeights?.file === file && lastBeatWeights.signature === signature) return lastBeatWeights.valid;
+		const fd = fs.openSync(file, "r");
+		const digest = crypto.createHash("sha256");
+		const chunk = Buffer.allocUnsafe(256 * 1024);
+		try {
+			for (let n = fs.readSync(fd, chunk); n > 0; n = fs.readSync(fd, chunk)) digest.update(chunk.subarray(0, n));
+		} finally {
+			fs.closeSync(fd);
+		}
+		const valid = digest.digest("hex") === BEATS_WEIGHTS_SHA256;
+		lastBeatWeights = { file, signature, valid };
+		return valid;
+	} catch {
+		return false;
+	}
+}
+
 function isInstalled(spec: ModelSpec): boolean {
 	if (spec.id === "whisper") return !!findModel();
 	const root = spec.root();
 	if (hasVerifiedMarker(spec)) {
+		if (spec.id === "separate-beats") return hasPython(spec, root) && hasBeatWeights(root);
 		return (!spec.python || hasPython(spec, root)) && spec.files.every((file) => file.optional || modelFileOnDisk(root, file));
 	}
 	if (!spec.python) return false;

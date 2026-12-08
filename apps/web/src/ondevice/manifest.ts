@@ -468,6 +468,7 @@ const DEMUCS_MLX_REV = "35ecb1a906ec420b1a28069db575ad070d35860e";
  * Its three small packages sit in its own folder; the helper runs on Separate's Python (PyTorch is there).
  */
 export const BEATS_WEIGHTS = "beat_this-final0.safetensors";
+export const BEATS_WEIGHTS_BYTES = 81_030_832;
 export const BEATS_WEIGHTS_SHA256 = "c56f5bec8c2acac43fc3172aa8ecf3dd2e0d68b4243c428892610bcc546816a0";
 const MAC_PARTS: ModelSpec[] = [
 	{
