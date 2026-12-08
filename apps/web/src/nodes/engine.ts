@@ -154,11 +154,34 @@ function stepSettings(board: Board, node: BoardNode): string {
 }
 
 interface Flight {
+	consumers?: Set<AbortSignal>;
+	unbilled?: boolean;
 	ac: AbortController;
 	done: Promise<NodeOutput | null>;
 	nodeId: string;
 	projectId: string;
 	sig: string;
+}
+
+/** Cancel a shared job only when its last requesting chain stops. A background recovery owns its own lifetime. */
+function followFlight(flight: Flight, signal: AbortSignal): Promise<NodeOutput | null> {
+	const consumers = flight.consumers;
+	if (!consumers) return flight.done;
+	consumers.add(signal);
+	let stop!: () => void;
+	const detached = new Promise<never>((_, reject) => {
+		stop = () => {
+			consumers.delete(signal);
+			if (consumers.size) reject(new DOMException("Cancelled", "AbortError"));
+			else flight.ac.abort(); // a paid result already being imported can still complete
+		};
+	});
+	signal.addEventListener("abort", stop, { once: true });
+	if (signal.aborted) stop();
+	return Promise.race([flight.done, detached]).finally(() => {
+		consumers.delete(signal);
+		signal.removeEventListener("abort", stop);
+	});
 }
 
 export function createEngine(table: RunnerTable, hooks: EngineHooks, options: EngineOptions = {}): Engine {
@@ -179,12 +202,9 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 	};
 
 	/** One node, made once for one signature: a second press of the same settings waits for the same flight. */
-	function fly(boardId: string, projectId: string, node: BoardNode, runner: NodeRunner, inputs: NodeInputs, ctl: Omit<StepCtl, "signal" | "onStage" | "onJob" | "sig">, outer: AbortSignal): Flight {
+	function fly(boardId: string, projectId: string, node: BoardNode, runner: NodeRunner, inputs: NodeInputs, ctl: Omit<StepCtl, "signal" | "onStage" | "onJob" | "sig">): Flight {
 		const flightKey = key(projectId, boardId, node.id);
 		const ac = new AbortController();
-		const stop = () => ac.abort();
-		if (outer.aborted) ac.abort();
-		else outer.addEventListener("abort", stop, { once: true });
 		const board = hooks.board(boardId) as Board;
 		const sig = nodeSig(board, node.id);
 		const sourceClip = videoSourceOfNode(board, node.id);
@@ -222,11 +242,10 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 				setRun(projectId, node.id, { status: "error", stage: undefined, progress: undefined, error: message(e) });
 				throw e;
 			} finally {
-				outer.removeEventListener("abort", stop);
 				if (flights.get(flightKey)?.ac === ac) flights.delete(flightKey);
 			}
 		})();
-		const flight = { ac, done, nodeId: node.id, projectId, sig };
+		const flight: Flight = { ac, done, nodeId: node.id, projectId, sig, consumers: new Set(), unbilled: true };
 		flights.set(flightKey, flight);
 		done.catch(() => {});
 		return flight;
@@ -291,6 +310,18 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 			let estimating = false;
 			let stop = false;
 
+			const consume = async (flight: Flight) => {
+				const out = await followFlight(flight, chain.ac.signal);
+				if (!out) throw new Error(NOT_HERE);
+				finished.add(flight.nodeId);
+				report.done.push(flight.nodeId);
+				if (flight.unbilled) {
+					report.usd = round(report.usd + (out.costUsd ?? 0));
+					flight.unbilled = false;
+				}
+				if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+			};
+
 			const exec = async (step: (typeof plan.steps)[number], budgetUsd?: number) => {
 				const id = step.nodeId;
 				const planned = nodeById(board0, id);
@@ -305,12 +336,7 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					if (before) {
 						if (before.sig === nodeSig(board, id)) {
 							// The same settings are already being made: join that flight instead of paying twice.
-							const out = await before.done;
-							if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-							if (!out) throw new Error(NOT_HERE);
-							finished.add(id);
-							report.done.push(id);
-							return;
+							return consume(before);
 						}
 						// Settings changed while the old flight ran. Wait for it, then look again: another press may have started the new one.
 						try {
@@ -337,15 +363,8 @@ export function createEngine(table: RunnerTable, hooks: EngineHooks, options: En
 					}
 					const inputs = readyInputs(board, node);
 					const quote = price.perNode[id];
-					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: quote?.account, quotedUsd: quote?.usd }, chain.ac.signal);
-					const out = await flight.done;
-					if (out) {
-						finished.add(id);
-						report.done.push(id);
-						report.usd = round(report.usd + (out.costUsd ?? 0));
-					}
-					if (chain.ac.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-					return;
+					const flight = fly(plan.boardId, projectId, node, runner, inputs, { projectId, again: step.again, budgetUsd, budgetAccount: quote?.account, quotedUsd: quote?.usd });
+					return consume(flight);
 				}
 			};
 

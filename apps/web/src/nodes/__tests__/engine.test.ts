@@ -397,6 +397,43 @@ describe("the node engine", () => {
 		expect(rb.done).toContain(b.ids.lip);
 	});
 
+	test("stopping one branch leaves the shared paid input running for the other branch", async () => {
+		const b = lipsyncBoard();
+		const sibling = makeNode("lipsync", { x: 700, y: 400 });
+		const wires = b.board.edges.filter((edge) => edge.to.node === b.ids.lip).map((edge) => makeEdge(edge.from, { ...edge.to, node: sibling.id }));
+		b.board = settle({ ...b.board, nodes: [...b.board.nodes, sibling], edges: [...b.board.edges, ...wires] });
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		const calls: string[] = [];
+		const engine = createEngine({
+			voice: {
+				price: () => ({ usd: 0.1, steps: 1 }),
+				run: async (node, _inputs, ctl) => {
+					calls.push(node.id);
+					await held;
+					ctl.signal.throwIfAborted();
+					return out("audio", { costUsd: 0.1 });
+				},
+			},
+			lipsync: {
+				price: () => ({ usd: 0.2, steps: 1 }),
+				run: async (node) => { calls.push(node.id); return out("video", { costUsd: 0.2 }); },
+			},
+		}, b.hooks);
+		const first = engine.run(engine.plan(b.board, b.ids.lip));
+		const other = engine.run(engine.plan(b.board, sibling.id));
+		await Bun.sleep(0);
+		expect(b.runs[sibling.id].status).toBe("waiting");
+		engine.cancel(b.ids.lip);
+		release();
+		const [stopped, completed] = await Promise.all([first, other]);
+		expect(stopped.cancelled).toBe(true);
+		expect(completed.cancelled).toBe(false);
+		expect(completed.done).toEqual([b.ids.voice, sibling.id]);
+		expect(calls).toEqual([b.ids.voice, sibling.id]);
+		expect(stopped.usd + completed.usd).toBeCloseTo(0.3);
+	});
+
 	test("a second quote returning after the first result keeps that result", async () => {
 		const b = lipsyncBoard();
 		let quotes = 0;
