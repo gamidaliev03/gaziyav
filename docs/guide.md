@@ -69,6 +69,8 @@ Each row is a completed request in Gaziyav 1.0.95. Time to file includes the GPU
 - For speech, open **Audio → Voice-over** and select a voice and language. Use Play to hear a sample. Creating speech from your own text uses the selected service.
 - To sync a face, select a clip and provide speech or text. Open the tool from the clip menu or assemble a job on the node canvas. Check which audio the job will use.
 
+**Replace a recorded voice.** Select an audio clip or a video with speech and open **Audio → Voice changer** in the Inspector. Under **My voices**, pick a saved reference, preview it and click **Change voice**. The first conversion downloads OpenVoice. The conversion runs locally with either cloud service selected. The processed clip retains its length, and ⌘Z restores the original. To use the chat, ask for the saved voice by name and specify the clip.
+
 ## Repeat a generation
 
 Submit the same inputs to reopen the saved result. A different model, reference or setting can change the task. Use **New variant** when you want to pay for a fresh result. **Reset form** clears the inputs, and **Hide result** closes its card. Files saved in the Media Pool stay available for editing.
