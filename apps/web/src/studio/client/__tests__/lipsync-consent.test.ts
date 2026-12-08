@@ -50,10 +50,11 @@ function memoryIndexedDB() {
 function server(...views: GenerationConnection[]) {
 	const fetch = spyOn(globalThis, "fetch");
 	let count = 0;
-	fetch.mockImplementation(async (uri) => {
+	const reply = async (uri: Parameters<typeof globalThis.fetch>[0]) => {
 		expect(uri).toBe("/api/cloud/status?check=0");
 		return Response.json(views[count++] ?? views.at(-1));
-	});
+	};
+	fetch.mockImplementation(Object.assign(reply, { preconnect: realFetch.preconnect }));
 	return fetch;
 }
 

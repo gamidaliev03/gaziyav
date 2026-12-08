@@ -114,8 +114,12 @@ for (const fixture of cases) {
 		expect(fast.plan?.secondsSent).toBeCloseTo(3.8);
 		expect(fast.usd).toBeCloseTo(fixture.usd);
 		expect(fast.connection).toEqual({ backend, account: expect.stringMatching(/^[0-9a-f]{64}$/) });
-		expect(fast.spend?.current).toEqual({ account: fast.lipsyncAccount, usd: fast.usd });
-		expect(fast.spend?.fresh).toEqual({ account: fast.lipsyncAccount, usd: fast.plan?.freshUsd });
+		expect(fast.spend?.current?.account).toMatch(/^[a-f0-9]{64}$/);
+		expect(fast.spend?.current?.account).toBe(fast.lipsyncAccount);
+		expect(fast.spend?.current?.usd).toBe(fast.usd);
+		expect(fast.spend?.fresh?.account).toMatch(/^[a-f0-9]{64}$/);
+		expect(fast.spend?.fresh?.account).toBe(fast.lipsyncAccount);
+		expect(fast.spend?.fresh?.usd).toBe(fast.plan?.freshUsd);
 		expect(fast.checks.find(checksFace)?.level).toBe("ok");
 		expect(fast.faces?.[0].main).toBe(true);
 		expect(fast.recommended?.reason).not.toBe("no_face");
