@@ -190,6 +190,31 @@ const need = { model: "own/z-image-turbo", cls: "fast" as const, packs: [], down
 beforeEach(make);
 
 describe("renting", () => {
+	test("the final short lease waits for an earlier renewal and suppresses later ticks", async () => {
+		await drive(c.ensureMachine(need));
+		let resume!: () => void;
+		const slow = new Promise<void>((done) => { resume = done; });
+		const send = road.json.bind(road);
+		let renewals = 0;
+		road.json = async (...args) => {
+			if (args[2] === "/v1/lease") {
+				renewals++;
+				await slow;
+			}
+			return send(...args);
+		};
+		const pending = c.leaseTick();
+		let paused = false;
+		const drained = c.pauseLeaseRenewals().then(() => { paused = true; });
+		await c.leaseTick();
+		expect(renewals).toBe(1);
+		expect(paused).toBe(false);
+		resume();
+		await Promise.all([pending, drained]);
+		await c.leaseTick();
+		expect(renewals).toBe(1);
+		expect(paused).toBe(true);
+	});
 	test("the intent is on disk before the rent; the best datacenter offer is taken; stages are said", async () => {
 		const stages: string[] = [];
 		await drive(c.ensureMachine(need, { onStage: (s) => stages.push(s) }));

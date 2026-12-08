@@ -182,8 +182,9 @@ export async function runFlight(c: Controller, o: { signal?: AbortSignal; onLine
 		// 6. the machine gives itself back when the app goes silent (the worker's own clock)
 		t0 = clock.now();
 		if (!capHit && c.link && fits(G.flightLeaseSeconds + 120)) {
-			await c.d.road.json(c.link, "POST", "/v1/lease", { seconds: G.flightLeaseSeconds, tail: G.flightLeaseSeconds }, { timeoutMs: 15_000 }).catch(() => {});
-			c.leasePaused = true;
+			await c.pauseLeaseRenewals();
+			if (c.link !== link) throw new Error("The test machine disconnected.");
+			await c.d.road.json(link, "POST", "/v1/lease", { seconds: G.flightLeaseSeconds, tail: G.flightLeaseSeconds }, { timeoutMs: 15_000 }).catch(() => {});
 			const deadline = clock.now() + (o.selfReturnWaitMs ?? (G.flightLeaseSeconds + 240) * 1000);
 			let gone = false;
 			while (clock.now() < deadline && spent() <= cap) {

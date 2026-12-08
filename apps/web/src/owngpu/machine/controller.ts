@@ -228,6 +228,7 @@ export class Controller {
 	leaseSeconds = G.leaseSeconds;
 	/** The flight stops renewing on purpose (§11). */
 	leasePaused = false;
+	private renewal?: Promise<unknown>;
 	lastContact = 0;
 	idleAt?: number;
 	capPending = false;
@@ -1423,15 +1424,21 @@ export class Controller {
 		return { token: j.token, fp: link.fp, addr: link.addr };
 	}
 
+	/** Let an in-flight renewal settle before sending the final short lease to the worker. */
+	async pauseLeaseRenewals(): Promise<void> {
+		this.leasePaused = true;
+		await this.renewal?.catch(() => {});
+	}
+
 	async leaseTick(): Promise<void> {
 		this.clearTimer("lease");
 		const link = this.link;
 		if (!link || !this.isUp()) return;
 		const { clock } = this.d;
-		if (!this.leasePaused) {
+		if (!this.leasePaused && !this.renewal) {
 			try {
 				// the card's rate rides along: a crew's members see their own share of the session (§14.3)
-				await this.d.road.json(
+				this.renewal = this.d.road.json(
 					link,
 					"POST",
 					"/v1/lease",
@@ -1442,14 +1449,19 @@ export class Controller {
 					},
 					{ timeoutMs: 15_000 },
 				);
+				await this.renewal;
+				if (this.link !== link) return;
 				this.lastContact = clock.now();
 			} catch {
+				if (this.link !== link) return;
 				const silent = clock.now() - this.lastContact;
 				if (silent > G.silentMs && this.rec?.instanceId) {
 					const live = await this.d.host.live(this.rec.instanceId).catch(() => null);
 					if (live?.state === "gone") return void (await this.lostMachine());
 					if (silent > G.deafMs && !this.jobs.size) return void (await this.release("user"));
 				}
+			} finally {
+				this.renewal = undefined;
 			}
 		}
 		// the day cap while a machine exists: a running job finishes first. While ON the cap only refuses renting a NEW
