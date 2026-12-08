@@ -16,6 +16,8 @@ Select the clip and open **Inspector → Effects**. Click **×** on the row you 
 
 On Mac, Stabilize and Remove objects need processed frames. Gaziyav keeps these working files inside the project. Removing an earlier processing step can take a moment while later steps are recalculated. A CleanUp result created before 1.0.107 can remain a separate media item because those versions did not save the marked object or its source link.
 
+Stabilize and Reverse preserve transparent areas. Stabilization shifts and crops the picture on each frame. Track the subject after choosing the stabilization level and re-track it if you change that level.
+
 ## Move an edit between Mac and browser
 
 In Gaziyav 1.0.102 or later, choose **File → Save project file…** to keep an editable `.gaziyav` file with the project's media. On Mac, choose a destination folder. On the other editor, use **File → Open project file…**. Gaziyav creates a separate project in that editor's library. Keep the `.gaziyav` file for another copy or use **Export** to render a video for sharing.

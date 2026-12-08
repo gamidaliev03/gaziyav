@@ -4,6 +4,8 @@ import type { VideoElement } from "@/timeline";
 
 export const STABILIZE_EFFECT = "motion.stabilize";
 export const REVERSE_EFFECT = "motion.reverse";
+/** Motion renders before this version may have flattened a transparent input. */
+export const MOTION_RENDER_VERSION = 2;
 export type StabilizeLevel = "recommended" | "mincrop" | "most";
 
 export function isStabilizeLevel(value: unknown): value is StabilizeLevel {
@@ -13,7 +15,7 @@ export function isStabilizeLevel(value: unknown): value is StabilizeLevel {
 export function stabilizationInfo(asset: MediaAsset, level: StabilizeLevel, a: number, b: number, fps: number): NeuralAssetInfo {
 	return {
 		effect: STABILIZE_EFFECT,
-		key: JSON.stringify([STABILIZE_EFFECT, asset.id, level, a, b, fps]),
+		key: JSON.stringify([STABILIZE_EFFECT, MOTION_RENDER_VERSION, asset.id, level, a, b, fps]),
 		label: "Stabilize",
 		scope: "clip",
 		params: { level },

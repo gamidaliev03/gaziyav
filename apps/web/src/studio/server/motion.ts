@@ -7,9 +7,9 @@ import path from "node:path";
 import { StudioError } from "./errors";
 import { getFile, newFile, removeFile, workDir } from "./files";
 import { startJob, type JobState } from "./jobs";
-import { probe } from "./media";
+import { probeMedia } from "./media";
 import { findTool, reason, run } from "./tools";
-import { IS_WINDOWS } from "@/platform/os";
+import { IS_MAC, IS_WINDOWS } from "@/platform/os";
 
 export type TrackKind = "face" | "object" | "subject";
 
@@ -51,6 +51,7 @@ export interface MotionRenderRequest {
 export interface MotionRenderResult {
 	fileId: string;
 	name: string;
+	mime?: string;
 	/** smooth: true = Apple frame interpolation, false = ffmpeg fallback. */
 	neural?: boolean;
 }
@@ -96,6 +97,61 @@ async function ffmpegProgress(args: string[], seconds: number, signal: AbortSign
 	});
 }
 
+/** ffprobe reports the HEVC base layer and the default VPx decoder omits the WebM alpha plane. */
+async function motionSource(file: string, signal: AbortSignal) {
+	const probe = await probeMedia(file, signal);
+	let alpha = probe.alpha;
+	const decode: string[] = [];
+	if (probe.codec === "hevc" && !alpha) {
+		const trace = await run(findTool("ffmpeg"), ["-hide_banner", "-i", file, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-bsf:v", "trace_headers", "-f", "null", "-"], { timeout: 30, signal });
+		if (trace.status !== 0) throw new StudioError(`Couldn't inspect the video's HEVC layers: ${reason(trace)}`);
+		alpha = /nuh_layer_id\s+\d+\s+=\s+1\b/.test(trace.stderr);
+	}
+	if (probe.codec === "vp8" || probe.codec === "vp9") {
+		const tag = await run(findTool("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream_tags=alpha_mode", "-of", "csv=p=0", file], { timeout: 30, signal });
+		if (tag.status !== 0) throw new StudioError(`Couldn't inspect the video's alpha: ${reason(tag)}`);
+		alpha ||= tag.stdout.trim() === "1";
+		if (alpha) decode.push("-c:v", probe.codec === "vp9" ? "libvpx-vp9" : "libvpx");
+	}
+	if (alpha) {
+		const check = await run(findTool("ffmpeg"), ["-hide_banner", "-v", "error", ...decode, "-i", file, "-an", "-vf", "alphaextract", "-frames:v", "1", "-f", "null", "-"], { timeout: 30, signal });
+		if (check.status !== 0) throw new StudioError("This video has an alpha channel that the local decoder couldn't read.");
+	}
+	return { alpha, decode, hasAudio: probe.hasAudio };
+}
+
+function motionFormat(alpha: boolean) {
+	if (!alpha) return {
+		ext: "mp4", mime: "video/mp4", container: ["-movflags", "+faststart"],
+		video: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"],
+		sound: ["-c:a", "aac", "-b:a", "192k"],
+	};
+	return IS_MAC ? {
+		ext: "mov", mime: "video/quicktime", container: ["-movflags", "+faststart"],
+		video: ["-c:v", "hevc_videotoolbox", "-alpha_quality", "1", "-pix_fmt", "bgra", "-q:v", "80", "-tag:v", "hvc1"],
+		sound: ["-c:a", "aac", "-b:a", "192k"],
+	} : {
+		ext: "webm", mime: "video/webm", container: [],
+		video: ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "20", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-auto-alt-ref", "0"],
+		sound: ["-c:a", "libopus", "-b:a", "192k"],
+	};
+}
+
+/** Seeking into layered HEVC can skip the alpha layer's decoder configuration. Trim decoded frames before filtering. */
+function motionSlice(alpha: boolean, start: number, span: number) {
+	const time = start.toFixed(4);
+	const length = span.toFixed(4);
+	return alpha ? {
+		seek: [],
+		picture: `trim=start=${time}:duration=${length},setpts=PTS-STARTPTS,`,
+		audio: `atrim=start=${time}:duration=${length},asetpts=PTS-STARTPTS`,
+	} : {
+		seek: ["-ss", time, "-t", length],
+		picture: "",
+		audio: "",
+	};
+}
+
 export function startTrack(body: Partial<TrackRequest>): JobState {
 	const kind: TrackKind = body.kind === "object" || body.kind === "subject" ? body.kind : "face";
 	const title = kind === "face" ? "Tracking the face" : kind === "subject" ? "Tracking the subject" : "Tracking the object";
@@ -136,7 +192,6 @@ export function startMotionRender(body: Partial<MotionRenderRequest>): JobState 
 		const level = body.level === "mincrop" || body.level === "most" ? body.level : "recommended";
 		const smoothing = { recommended: 15, mincrop: 8, most: 40 }[level];
 		const zoom = level === "mincrop" ? "optzoom=2:zoomspeed=0.2" : "optzoom=1";
-		const at = ["-ss", start.toFixed(4), "-t", span.toFixed(4)];
 		// a path inside a filter option: escape what the filter-graph parser reads as syntax
 		const esc = (file: string) => file.replace(/[\\:',;[\]]/g, (c) => `\\${c}`);
 		return startJob(
@@ -148,24 +203,29 @@ export function startMotionRender(body: Partial<MotionRenderRequest>): JobState 
 			async (job) => {
 				const work = workDir();
 				try {
-					const info = await probe(src.path);
 					const shake = path.join(work.dir, "shake.trf");
-					await job.step("analyse", async (signal) => {
+					const info = await job.step("analyse", async (signal) => {
+						const source = await motionSource(src.path, signal);
+						const range = motionSlice(source.alpha, start, span);
 						const r = await ffmpegProgress(
-							[...at, "-i", src.path, "-an", "-vf", `vidstabdetect=shakiness=6:accuracy=15:result=${esc(shake)}`, "-f", "null", "-"],
+							[...range.seek, ...source.decode, "-i", src.path, "-an", "-vf", `${range.picture}vidstabdetect=shakiness=6:accuracy=15:result=${esc(shake)}`, "-f", "null", "-"],
 							span,
 							signal,
 							(v) => job.progress("analyse", v),
 						);
 						if (r.status !== 0 || !fs.existsSync(shake)) throw new StudioError(`Couldn't measure the camera shake: ${reason(r)}`);
+						return { ...source, range };
 					});
-					const out = newFile(`${name}.mp4`);
+					const output = motionFormat(info.alpha);
+					const out = newFile(`${name}.${output.ext}`);
 					try {
 						await job.step("steady", async (signal) => {
-							const vf = `vidstabtransform=input=${esc(shake)}:smoothing=${smoothing}:${zoom}:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3`;
-							const sound = info.hasAudio ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"] : [];
+							// vid.stab supports planar alpha. Set the working pixel format before applying the same
+							// translation, rotation and zoom to the color planes and to alpha.
+							const vf = `${info.range.picture}${info.alpha ? "format=yuva420p," : ""}vidstabtransform=input=${esc(shake)}:smoothing=${smoothing}:${zoom}:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3`;
+							const sound = info.hasAudio ? ["-map", "0:a:0", ...(info.range.audio ? ["-af", info.range.audio] : []), ...output.sound] : [];
 							const r = await ffmpegProgress(
-								[...at, "-i", src.path, "-vf", vf, "-map", "0:v:0", ...sound, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out.path],
+								[...info.range.seek, ...info.decode, "-i", src.path, "-vf", vf, "-map", "0:v:0", ...sound, ...output.video, ...output.container, out.path],
 								span,
 								signal,
 								(v) => job.progress("steady", v),
@@ -176,7 +236,7 @@ export function startMotionRender(body: Partial<MotionRenderRequest>): JobState 
 						removeFile(out.id);
 						throw error;
 					}
-					return { fileId: out.id, name: out.name } satisfies MotionRenderResult;
+					return { fileId: out.id, name: out.name, mime: output.mime } satisfies MotionRenderResult;
 				} finally {
 					work.dispose();
 				}
@@ -194,34 +254,49 @@ export function startMotionRender(body: Partial<MotionRenderRequest>): JobState 
 			async (job) => {
 				const work = workDir();
 				try {
-					const info = await probe(src.path);
-					const video = path.join(work.dir, "video.mp4");
-					await job.step("picture", async (signal) => {
+					const { info, output, video, combined } = await job.step("picture", async (signal) => {
+						const info = await motionSource(src.path, signal);
+						const output = motionFormat(info.alpha);
+						const range = motionSlice(info.alpha, start, span);
+						const video = path.join(work.dir, `video.${output.ext}`);
 						const bin = helper();
-						if (bin) {
+						if (bin && !info.alpha) {
 							const r = await runHelper(
 								["reverse", src.path, video, "--start", start.toFixed(4), "--end", end.toFixed(4)],
 								signal,
 								Math.max(600, span * 20),
 								(v) => job.progress("picture", v),
 							);
-							if (r.status === 0 && fs.existsSync(video)) return;
+							if (r.status === 0 && fs.existsSync(video)) return { info, output, video, combined: null };
 						}
-						// Fallback: ffmpeg's reverse filter (keeps the clip in memory — fine for short pieces).
-						const r = await ffmpegProgress(
-							["-ss", start.toFixed(4), "-t", span.toFixed(4), "-i", src.path, "-an", "-vf", "reverse", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", video],
-							span,
-							signal,
-							(v) => job.progress("picture", v),
-						);
-						if (r.status !== 0) throw new StudioError(`Couldn't reverse the picture: ${reason(r)}`);
+						// Remuxing HEVC can lose the configuration of its second layer. Encode and mux the alpha
+						// picture and its reversed audio together. The opaque helper still gets its usual mux step.
+						const combined = info.alpha ? newFile(`${name}.${output.ext}`) : null;
+						const sound = combined && info.hasAudio ? ["-map", "0:a:0", "-af", `${range.audio},areverse`, ...output.sound] : ["-an"];
+						try {
+							const r = await ffmpegProgress(
+								[...range.seek, ...info.decode, "-i", src.path, "-map", "0:v:0", "-vf", `${range.picture}reverse`, ...sound, ...output.video, ...(combined ? output.container : []), combined?.path ?? video],
+								span,
+								signal,
+								(v) => job.progress("picture", v),
+							);
+							if (r.status !== 0) throw new StudioError(`Couldn't reverse the picture: ${reason(r)}`);
+							return { info, output, video, combined };
+						} catch (error) {
+							if (combined) removeFile(combined.id);
+							throw error;
+						}
 					});
-					const out = newFile(`${name}.mp4`);
+					if (combined) {
+						job.skip("sound");
+						return { fileId: combined.id, name: combined.name, mime: output.mime } satisfies MotionRenderResult;
+					}
+					const out = newFile(`${name}.${output.ext}`);
 					try {
 						await job.step("sound", async (signal) => {
 							const args = info.hasAudio
-								? ["-i", video, "-ss", start.toFixed(4), "-t", span.toFixed(4), "-i", src.path, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", "areverse", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out.path]
-								: ["-i", video, "-c", "copy", "-movflags", "+faststart", out.path];
+								? ["-i", video, "-ss", start.toFixed(4), "-t", span.toFixed(4), "-i", src.path, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", "areverse", ...output.sound, ...output.container, out.path]
+								: ["-i", video, "-c", "copy", ...output.container, out.path];
 							const r = await ffmpegProgress(args, span, signal, (v) => job.progress("sound", v));
 							if (r.status !== 0) throw new StudioError(`Couldn't reverse the sound: ${reason(r)}`);
 						});
@@ -229,7 +304,7 @@ export function startMotionRender(body: Partial<MotionRenderRequest>): JobState 
 						removeFile(out.id);
 						throw error;
 					}
-					return { fileId: out.id, name: out.name } satisfies MotionRenderResult;
+					return { fileId: out.id, name: out.name, mime: output.mime } satisfies MotionRenderResult;
 				} finally {
 					work.dispose();
 				}

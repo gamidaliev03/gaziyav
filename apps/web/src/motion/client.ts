@@ -18,7 +18,7 @@ import { frameRateToFloat } from "@/fps/utils";
 import { addTracker, applyReframe, applyReverse, locate, updateTracker, type AspectId } from "./commands";
 import { clipSourceSeconds, makeFollowResolver, trackerCanvasPoint } from "./follow";
 import { smoothFactorFor, SMOOTH_VERSION } from "./smooth";
-import { isStabilizeLevel, REVERSE_EFFECT, stabilizationInfo, STABILIZE_EFFECT, type StabilizeLevel } from "./stabilization";
+import { isStabilizeLevel, MOTION_RENDER_VERSION, REVERSE_EFFECT, stabilizationInfo, STABILIZE_EFFECT, type StabilizeLevel } from "./stabilization";
 import { type MotionJobKind, useMotionStore } from "./store";
 import type { Tracker, TrackerFx, TrackerKind } from "./types";
 
@@ -33,6 +33,7 @@ interface TrackResult {
 interface RenderResult {
 	fileId: string;
 	name: string;
+	mime?: string;
 	neural?: boolean;
 }
 
@@ -302,7 +303,7 @@ export async function renderReverseStage(clip: VideoElement, asset: MediaAsset) 
 	const lookup = async (): Promise<MediaAsset | null> => {
 		const match = ed.media.getAssets().find((candidate) => {
 			const proxy = candidate.motionProxy;
-			return proxy?.reverse && proxy.of === asset.id && proxy.a <= s0 + 0.01 && proxy.b >= s1 - 0.01;
+			return proxy?.reverse && proxy.v === MOTION_RENDER_VERSION && proxy.of === asset.id && proxy.a <= s0 + 0.01 && proxy.b >= s1 - 0.01;
 		});
 		if (match) await whenStored(match.id);
 		return match && ed.media.getAssets().some((candidate) => candidate.id === match.id) ? match : null;
@@ -321,11 +322,11 @@ export async function renderReverseStage(clip: VideoElement, asset: MediaAsset) 
 			asset,
 			start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "reverse", start: a, end: b, name: `${baseName(asset.name)} · reversed` }),
 			onResult: async (rendered, isCancelled) => {
-				const file = await studioApi.fetchFile(rendered.fileId, rendered.name, "video/mp4");
+				const file = await studioApi.fetchFile(rendered.fileId, rendered.name, rendered.mime ?? "video/mp4");
 				if (isCancelled()) return;
 				result = activeProjectId() === projectId ? await lookup() : null;
 				if (result || isCancelled()) return;
-				result = await importProxy(file, { of: asset.id, a, b, m: 1, fps: asset.fps ?? projectFps(), reverse: true }, projectId);
+				result = await importProxy(file, { of: asset.id, a, b, m: 1, fps: asset.fps ?? projectFps(), reverse: true, v: MOTION_RENDER_VERSION }, projectId);
 			},
 		});
 		if (!finished) return null;
@@ -381,7 +382,7 @@ export async function renderStabilizeStage(clip: VideoElement, original: MediaAs
 			asset: original,
 			start: (fileId) => post<JobState>("jobs/motion", { fileId, op: "stabilize", level, start: a, end: b, name: `${baseName(original.name)} · stabilized` }),
 			onResult: async (result, isCancelled) => {
-				const file = await studioApi.fetchFile(result.fileId, result.name, "video/mp4");
+				const file = await studioApi.fetchFile(result.fileId, result.name, result.mime ?? "video/mp4");
 				if (isCancelled()) return;
 				steady = activeProjectId() === projectId ? await lookup() : null;
 				if (steady || isCancelled()) return;
