@@ -77,6 +77,21 @@ describe("QA-01: Export dialog responsive layout at minimum width and across res
 		expect(EXPORT_TSX).toContain('className="w-full min-w-0 [&>span]:truncate"');
 	});
 
+	test("Export selected clips toggle wraps long localized labels cleanly inside the narrow cover column", () => {
+		const match = EXPORT_TSX.match(/<Button[\s\S]{0,400}data-testid="export-clips-toggle"/);
+		expect(match).not.toBeNull();
+		const buttonTag = match![0];
+		expect(buttonTag).toContain("whitespace-normal");
+		expect(buttonTag).toContain("text-center");
+		expect(buttonTag).toContain("leading-snug");
+		expect(buttonTag).toContain("h-auto");
+		expect(buttonTag).toContain("min-h-7");
+		expect(buttonTag).toContain("min-w-0");
+		expect(buttonTag).toContain("max-w-full");
+		// `truncate` on a centered inline-flex Button clips both left & right edges without an ellipsis.
+		expect(buttonTag).not.toContain("truncate");
+	});
+
 	test("every supported width (719/720/721, 799/800/801, 1024, 1280, 1440) and stress probe (680, 580) keeps dialog inside viewport with zero control overflow", () => {
 		const widths = [580, 680, 719, 720, 721, 799, 800, 801, 1024, 1280, 1440];
 		const chatStates = [0, 400];

@@ -108,6 +108,7 @@ try {
 	for (const [name, config] of [
 		["voice-wide", { kind: "voice", state: "draft", lang: "ru", width: 1902, height: 900 }],
 		["lipsync-wide", { kind: "lipsync", state: "draft", lang: "ru", width: 1902, height: 600 }],
+		["lipsync-scale150", { kind: "lipsync", state: "draft", lang: "ru", width: 1280, height: 800, fontSize: 24 }],
 		["lipsync-medium-short", { kind: "lipsync", state: "running", lang: "ru", width: 720, height: 360 }],
 		["voice-result-narrow", { kind: "voice", state: "result", lang: "ru", width: 719, height: 360 }],
 	] as const) {

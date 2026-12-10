@@ -102,7 +102,7 @@
 }
 
 .adaptive[data-tool-layout="wide"] {
-	grid-template-columns: minmax(0, 1.45fr) minmax(19rem, 1fr);
+	grid-template-columns: minmax(0, 1.45fr) minmax(min(19rem, 45%), 1fr);
 	grid-template-rows: minmax(0, 1fr);
 }
 
@@ -112,12 +112,12 @@
 }
 
 .adaptive[data-tool-mode="stage"][data-tool-results-state="populated"] {
-	grid-template-columns: minmax(0, 1.2fr) minmax(32rem, 1fr);
+	grid-template-columns: minmax(0, 1.2fr) minmax(min(32rem, 50%), 1fr);
 }
 
 .adaptive[data-tool-mode="stage"] [data-tool-results-region][data-tool-has-preview] {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.8fr);
+	grid-template-columns: minmax(0, 1fr) minmax(min(15rem, 50%), 0.8fr);
 	overflow: hidden;
 }
 
@@ -234,8 +234,8 @@
 	align-self: center;
 }
 
-/* These are the form's real available pixels, after any result pane is reserved. */
-@container (min-width: 720px) {
+/* These are the form's real available rem units, after any result pane is reserved. */
+@container (min-width: 45rem) {
 	.composer[data-tool-composer="lipsync"] {
 		grid-template-columns: minmax(14rem, 0.8fr) minmax(0, 1.2fr);
 		grid-template-areas: "status status" "source input" "controls input";
@@ -266,7 +266,7 @@
 	}
 }
 
-@container (min-width: 1120px) {
+@container (min-width: 70rem) {
 	.composer[data-tool-composer="voice"] {
 		max-width: 88rem;
 		grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
@@ -277,7 +277,7 @@
 	}
 }
 
-@container (min-width: 1180px) {
+@container (min-width: 73.75rem) {
 	.composer[data-tool-composer="lipsync"] {
 		max-width: 100rem;
 		grid-template-columns: minmax(16rem, 1fr) minmax(24rem, 1.65fr) minmax(16rem, 1fr);

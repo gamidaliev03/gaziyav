@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 
 type State = "idle" | "draft" | "running" | "result" | "error";
-type Config = { kind: "voice" | "lipsync"; state: State; lang: "en" | "ru"; width: number; height: number };
+type Config = { kind: "voice" | "lipsync"; state: State; lang: "en" | "ru"; width: number; height: number; fontSize?: number };
 const host = document.getElementById("root")!;
 const root = createRoot(host);
 const counters = { resultMounts: 0, resultUnmounts: 0 };
@@ -61,6 +61,7 @@ const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 async function settle() { await frame(); await frame(); await frame(); }
 async function render(config: Config) {
 	(window as any).fixtureLang = config.lang;
+	document.documentElement.style.fontSize = `${config.fontSize ?? 16}px`;
 	host.style.width = `${config.width}px`;
 	host.style.height = `${config.height}px`;
 	root.render(<Fixture key={config.kind} config={config} />);
@@ -156,7 +157,61 @@ const rect = (selector: string) => {
 		clip.src = "/landscape.mp4";
 	});
 	check("Lipsync source retains landscape proportions", clip.videoWidth === 128 && clip.videoHeight === 72 && getComputedStyle(clip).objectFit === "contain", { width: clip.videoWidth, height: clip.videoHeight });
-	await render({ kind: "voice", state: "idle", lang: "en", width: 1902, height: 900 });
+
+	// Scaled UI text (125% = 20px, 150% = 24px): container queries must use rem so multi-column
+	// grids never activate when rem-sized tracks + gaps + padding exceed the container width.
+	const scaledCases: Array<{ scale: "125%" | "150%"; fontSize: number; viewports: Array<[number, number]> }> = [
+		{ scale: "125%", fontSize: 20, viewports: [[899, 800], [900, 800], [1182, 800], [1200, 800], [1280, 800], [1400, 800], [1440, 900], [1474, 900], [1475, 900], [1902, 900]] },
+		{ scale: "150%", fontSize: 24, viewports: [[720, 600], [1079, 800], [1080, 800], [1200, 800], [1280, 800], [1422, 900], [1440, 900], [1679, 900], [1680, 900], [1769, 900], [1770, 900], [1902, 900]] },
+	];
+	for (const { scale, fontSize, viewports } of scaledCases) {
+		for (const kind of ["voice", "lipsync"] as const) {
+			for (const lang of ["en", "ru"] as const) {
+				for (const state of ["draft", "result"] as const) {
+					for (const [width, height] of viewports) {
+						await render({ kind, lang, state, width, height, fontSize });
+						const form = document.querySelector<HTMLElement>("[data-tool-form]")!;
+						const composer = document.querySelector<HTMLElement>("[data-tool-composer]")!;
+						const nodes = [...document.querySelectorAll<HTMLElement>("[data-tool-layout], [data-tool-form], [data-tool-composer], [data-tool-controls], [data-tool-footer], [data-tool-results-region]")];
+						const strictOverflow = [form, composer]
+							.filter((node) => node.scrollWidth > node.clientWidth)
+							.map((node) => ({ attr: node.hasAttribute("data-tool-form") ? "data-tool-form" : "data-tool-composer", scroll: node.scrollWidth, client: node.clientWidth }));
+						const anyOverflow = nodes
+							.filter((node) => node.scrollWidth > node.clientWidth + 1)
+							.map((node) => ({ tag: node.outerHTML.slice(0, 150), scroll: node.scrollWidth, client: node.clientWidth }));
+						const action = rect("[data-fixture-action]");
+						const bounds = rect("[data-tool-layout]");
+						const hit = document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2);
+						const reached = action.height >= 24 && action.bottom <= bounds.bottom + 1 && action.y >= bounds.y && !!hit?.closest("[data-fixture-action]");
+						const name = `${kind}/${lang}/${state}/${width}x${height}@${scale}`;
+						check(`${name}: form & composer scrollWidth <= clientWidth`, strictOverflow.length === 0, strictOverflow);
+						check(`${name}: no horizontal overflow`, anyOverflow.length === 0, anyOverflow);
+						check(`${name}: run/stop reachable`, reached, { action, bounds });
+						matrix.push({ kind, lang, state, width, height, fontSize, scale, mode: document.querySelector("[data-tool-mode]")?.getAttribute("data-tool-mode"), overflow: strictOverflow });
+					}
+				}
+			}
+		}
+	}
+
+	// Positive & negative layout checks at 125% and 150% scale:
+	// 1280x800 @ 150% is 53.33rem (>= 45rem, < 73.75rem): Lipsync stays 2-column (source & controls left of input).
+	await render({ kind: "lipsync", state: "draft", lang: "en", width: 1280, height: 800, fontSize: 24 });
+	const lip150Source = rect("[data-tool-source]"), lip150Script = rect("[data-tool-input]"), lip150Settings = rect("[data-tool-controls]");
+	check("Lipsync 1280x800@150%: stays 2-column instead of overflowing 3-column", lip150Source.right <= lip150Script.x + 1 && lip150Settings.right <= lip150Script.x + 1 && lip150Settings.y >= lip150Source.bottom - 1, { lip150Source, lip150Script, lip150Settings });
+	// 1902x900 @ 150% is 79.25rem (>= 73.75rem): Lipsync cleanly promotes to 3-column with no overflow.
+	await render({ kind: "lipsync", state: "draft", lang: "ru", width: 1902, height: 900, fontSize: 24 });
+	const lip150WideSource = rect("[data-tool-source]"), lip150WideScript = rect("[data-tool-input]"), lip150WideSettings = rect("[data-tool-controls]");
+	check("Lipsync 1902x900@150%: promotes to 3-column when rem budget fits", lip150WideSource.right <= lip150WideScript.x + 1 && lip150WideScript.right <= lip150WideSettings.x + 1, { lip150WideSource, lip150WideScript, lip150WideSettings });
+	// 1440x900 @ 125% is 72rem (>= 70rem): Voice promotes to 2-column; 1440x900 @ 150% is 60rem (< 70rem): Voice stays 1-column.
+	await render({ kind: "voice", state: "draft", lang: "ru", width: 1440, height: 900, fontSize: 20 });
+	const voice125Input = rect("[data-tool-input]"), voice125Controls = rect("[data-tool-controls]");
+	check("Voice 1440x900@125%: promotes to 2-column when rem budget fits", voice125Controls.x >= voice125Input.right - 1, { voice125Input, voice125Controls });
+	await render({ kind: "voice", state: "draft", lang: "ru", width: 1440, height: 900, fontSize: 24 });
+	const voice150Input = rect("[data-tool-input]"), voice150Controls = rect("[data-tool-controls]");
+	check("Voice 1440x900@150%: stays 1-column below 70rem", voice150Controls.y >= voice150Input.bottom - 1, { voice150Input, voice150Controls });
+
+	await render({ kind: "voice", state: "idle", lang: "en", width: 1902, height: 900, fontSize: 16 });
 	(window as any).adaptiveResults = { checks, matrix, pass: checks.filter((c) => c.pass).length, fail: checks.filter((c) => !c.pass).length };
 	return (window as any).adaptiveResults;
 };
