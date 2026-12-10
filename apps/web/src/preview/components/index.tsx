@@ -4,11 +4,14 @@ import { onFontReady } from "@/fonts/bundled";
 import { useSecondaries } from "@/colour/grade/secondaries/view";
 import { useLayerProxies } from "@/montage/layer-proxies";
 import { playbackTracks } from "@/montage/compositions";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { useContainerSize } from "@/hooks/use-container-size";
 import { usePlayerFullscreen } from "@/preview/hooks/use-player-fullscreen";
 import { cn } from "@/utils/ui";
+import { formatOf } from "@/preview/canvas-format";
+import { dimensionToAspectRatio } from "@/utils/geometry";
+import { frameRateToFloat } from "@/fps/utils";
 import { useActionHandler } from "@/actions/use-action-handler";
 import {
 	CanvasRenderer,
@@ -530,6 +533,14 @@ function PreviewCanvas({
 									instances={overlayInstances}
 									plane="under-interaction"
 								/>
+								{!previewFailure && (
+									<EmptyPreviewFormatPill
+										centerX={viewport.sceneLeft + viewport.sceneWidth / 2}
+										centerY={viewport.sceneTop + viewport.sceneHeight / 2}
+										canvasSize={projectSettings.canvasSize}
+										fps={projectSettings.fps}
+									/>
+								)}
 								<PreviewInteractionOverlay />
 								<PreviewOverlayLayer
 									instances={overlayInstances}
@@ -579,6 +590,54 @@ function PreviewCanvas({
 		</PreviewViewportProvider>
 	);
 }
+
+/** Calm format pill text for an empty preview canvas (e.g. "16:9 · 1920×1080 · 30 fps"). */
+export function formatEmptyPreviewLabel({
+	canvasSize,
+	fps,
+}: {
+	canvasSize: { width: number; height: number };
+	fps: Parameters<typeof frameRateToFloat>[0];
+}): string {
+	const ratio = formatOf(canvasSize) ?? dimensionToAspectRatio(canvasSize);
+	const rate = frameRateToFloat(fps);
+	const ntsc = [23.976, 29.97, 59.94].find((value) => Math.abs(value - rate) < 0.01);
+	const fpsText = `${ntsc ?? Number(rate.toFixed(2))} fps`;
+	return `${ratio} · ${canvasSize.width}×${canvasSize.height} · ${fpsText}`;
+}
+
+/** Understated format pill shown only when the timeline has zero clips; pointer-events-none with no blur/transitions. */
+const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
+	centerX,
+	centerY,
+	canvasSize,
+	fps,
+}: {
+	centerX: number;
+	centerY: number;
+	canvasSize: { width: number; height: number };
+	fps: Parameters<typeof frameRateToFloat>[0];
+}) {
+	const isEmpty = useEditor((e) => {
+		const scene = e.scenes.getActiveSceneOrNull();
+		if (!scene) return true;
+		const tracks = [scene.tracks.main, ...scene.tracks.overlay, ...scene.tracks.audio];
+		return tracks.every((track) => track.elements.length === 0);
+	}, ["timeline", "scenes"]);
+
+	if (!isEmpty) return null;
+
+	return (
+		<div
+			data-preview-empty-format=""
+			aria-hidden="true"
+			className="pointer-events-none absolute z-[1] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide whitespace-nowrap text-white/65 tabular-nums select-none"
+			style={{ left: centerX, top: centerY }}
+		>
+			{formatEmptyPreviewLabel({ canvasSize, fps })}
+		</div>
+	);
+});
 
 /** CapCut: «Player», and «Player-Timeline 02» once the project has several timelines. */
 /** «Player» (VoiceOver, full screen). One project, one timeline (14.11): no timeline's name after it, no timelines menu. */

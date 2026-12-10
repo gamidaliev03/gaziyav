@@ -31,5 +31,11 @@ export function placeRotationHandle({
 		point.y - ROTATION_HANDLE_RADIUS >= 0 && point.y + ROTATION_HANDLE_RADIUS <= viewportHeight;
 	if (onScreen(aboveTop)) return aboveTop;
 	if (onScreen(belowBottom)) return belowBottom;
+	if (viewportHeight >= ROTATION_HANDLE_RADIUS * 2) {
+		return {
+			x: insideTop.x,
+			y: Math.min(viewportHeight - ROTATION_HANDLE_RADIUS, Math.max(ROTATION_HANDLE_RADIUS, insideTop.y)),
+		};
+	}
 	return insideTop;
 }

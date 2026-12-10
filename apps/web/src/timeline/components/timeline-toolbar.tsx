@@ -153,9 +153,11 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	const canUndo = useSyncExternalStore(
 		(listener) => editor.command.subscribeHistory(listener),
 		() => editor.command.canUndo(),
+		() => editor.command.canUndo(),
 	);
 	const canRedo = useSyncExternalStore(
 		(listener) => editor.command.subscribeHistory(listener),
+		() => editor.command.canRedo(),
 		() => editor.command.canRedo(),
 	);
 	// CapCut shows a clip's own tools (Freeze, Reverse, Crop…) only while a clip is selected.
@@ -227,7 +229,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection() {
  * with Rate stretch, a clip's edge changes its speed instead of trimming it (timeline/retime).
  */
 function ToolSelector() {
-	useT();
+	const t = useT();
 	const storeTool = useTimelineStore((s) => s.tool);
 	const tool = useRateStretchTool((s) => s.on) ? "rate" : storeTool;
 	useKeybindingsStore((state) => state.keybindings);
@@ -239,16 +241,16 @@ function ToolSelector() {
 					variant="text"
 					size="sm"
 					className="h-7 gap-0.5 rounded-sm px-1.5"
-					aria-label={tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool"}
-					title={
+					aria-label={t(tool === "rate" ? "Rate stretch tool" : tool === "trim" ? "Trim tool" : tool === "split" ? "Split tool" : "Select tool")}
+					title={t(
 						tool === "rate"
 							? "Rate stretch tool: drag a clip's edge to change its speed"
 							: tool === "trim"
 								? "Trim tool: drag a cut to roll it, an edge to ripple it, a clip to slip it (⌥: slide)"
 								: tool === "split"
 									? "Split tool: click a clip to cut it"
-									: "Select tool"
-					}
+									: "Select tool",
+					)}
 					data-timeline-tool={tool}
 				>
 					{tool === "rate" ? <RateStretchIcon /> : tool === "trim" ? <TrimToolIcon /> : <HugeiconsIcon icon={tool === "split" ? ScissorIcon : Cursor01Icon} />}

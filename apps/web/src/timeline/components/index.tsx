@@ -73,7 +73,7 @@ import {
 	TIMELINE_SCROLLBAR_SIZE_PX,
 	TIMELINE_CONTENT_TOP_PADDING_PX,
 	TIMELINE_TRACK_GAP_PX,
-	TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX,
+	TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM,
 } from "./layout";
 import { useElementInteraction } from "@/timeline/hooks/element/use-element-interaction";
 import {
@@ -1137,7 +1137,10 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 		<div
 			className="flex shrink-0 flex-col border-r"
 			data-timeline-headers
-			style={{ width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX}px` }}
+			style={{
+				width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM}rem`,
+				minWidth: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM}rem`,
+			}}
 		>
 			<div
 				className="shrink-0"
@@ -1403,6 +1406,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 	}, [tracks, draggingElementIds]);
 
 	const pixelsPerSecond = getTimelinePixelsPerSecond({ zoomLevel });
+	const isTimelineEmpty = tracks.every((track) => track.elements.length === 0);
 
 	return (
 		<>
@@ -1449,6 +1453,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 						duplicateMarks={duplicateMarks}
 						renderWindow={renderWindow}
 						isMain={track.id === mainTrackId}
+						showEmptyPrompt={track.id === mainTrackId && isTimelineEmpty}
 					/>
 				</div>
 				);

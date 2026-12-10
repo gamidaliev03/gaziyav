@@ -14,8 +14,9 @@ export const KEYFRAME_DIAMOND_SIZE_PX = 14;
 export const EXPANDED_GROUP_HEADER_HEIGHT_PX = 18;
 
 export const TIMELINE_TRACK_GAP_PX = 6;
-// CapCut's header: type, lock, eye, sound, ⋯ and the main track's Cover tile.
+// CapCut's header: type, lock, eye, sound, Solo, ⋯. Scales in rem (11rem = 176px @ 100%, 264px @ 150%) so S & ⋯ never clip.
 export const TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX = 176;
+export const TIMELINE_TRACK_LABELS_COLUMN_WIDTH_REM = 11;
 export const TIMELINE_RULER_HEIGHT_PX = 22;
 export const TIMELINE_BOOKMARK_ROW_HEIGHT_PX = 16;
 export const TIMELINE_SCROLLBAR_SIZE_PX = 12;

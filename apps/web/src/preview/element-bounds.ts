@@ -252,7 +252,7 @@ function getElementBounds({
 	return null;
 }
 
-export const ROTATION_HANDLE_OFFSET = 24;
+export const ROTATION_HANDLE_OFFSET = 18;
 
 export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type Edge = "right" | "left" | "bottom";

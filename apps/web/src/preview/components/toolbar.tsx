@@ -14,7 +14,13 @@ import {
 	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuSeparator,
 	DropdownMenuShortcut,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -135,18 +141,20 @@ export function PreviewToolbar({
 				</div>
 				{/* As in CapCut: playback resolution · player zoom · Ratio · (safe zones) · full screen */}
 				<div className="flex shrink-0 items-center justify-self-end gap-1 @max-[24rem]/ptb:gap-0">
-					<QualitySelect />
+					<span className="contents @max-[20rem]/ptb:hidden">
+						<QualitySelect />
+					</span>
 					<ZoomSelect />
 					<FormatSelect />
 					<Separator orientation="vertical" className="h-4 @max-[31rem]/ptb:hidden" />
-					{/* «Разметка» (not in CapCut's bar): kept down to a 320 px bar (a 9:16 player beside an open panel is ~380 px
-					    at 1440 × 900); below that it gives way first (⛶ must stay reachable; ⇧⌘; still works). */}
-					<span className="contents @max-[20rem]/ptb:hidden">
+					{/* Fold Markup into FoldedControlsMenu at <= 24rem (e.g. 1280×800 @ 150%) so timecode never clips; ⇧⌘; still works. */}
+					<span className="contents @max-[24rem]/ptb:hidden">
 						<MarkupButton />
 					</span>
 					<FoldedControlsMenu />
 					<Button
 						variant="text"
+						size="icon"
 						className="size-7 shrink-0 justify-center rounded-md"
 						onClick={onToggleFullscreen}
 						title={fullscreenTitle}
@@ -163,12 +171,14 @@ export function PreviewToolbar({
 	);
 }
 
-/** Accessible fallback menu when narrow container widths fold Loop (< 384 px) or Markup (< 320 px). */
+/** Accessible fallback menu when narrow container widths fold Loop & Markup (< 24rem) or Playback resolution (< 20rem). */
 function FoldedControlsMenu() {
 	const t = useT();
 	const loop = useLoopStore((s) => s.loop);
 	const loopKey = useActionShortcutLabel("toggle-loop");
 	const markupKey = useActionShortcutLabel("toggle-markup");
+	const quality = usePlaybackQuality(effectiveQuality);
+	const setQuality = usePlaybackQuality((s) => s.setQuality);
 	const label = t("More controls");
 
 	return (
@@ -176,6 +186,7 @@ function FoldedControlsMenu() {
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="text"
+					size="icon"
 					className="hidden size-7 shrink-0 justify-center rounded-md @max-[24rem]/ptb:inline-flex"
 					aria-label={label}
 					title={label}
@@ -184,7 +195,7 @@ function FoldedControlsMenu() {
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-48">
+			<DropdownMenuContent align="end" className="w-52">
 				<DropdownMenuCheckboxItem
 					checked={loop}
 					onCheckedChange={() => invokeAction("toggle-loop")}
@@ -200,6 +211,24 @@ function FoldedControlsMenu() {
 					{t("Markup")}
 					{markupKey && <DropdownMenuShortcut>{markupKey}</DropdownMenuShortcut>}
 				</DropdownMenuItem>
+				<DropdownMenuSeparator />
+				<DropdownMenuSub>
+					<DropdownMenuSubTrigger data-overflow-quality="">
+						{t("Playback resolution")}
+					</DropdownMenuSubTrigger>
+					<DropdownMenuSubContent>
+						<DropdownMenuRadioGroup
+							value={quality}
+							onValueChange={(value) => setQuality(value as PlaybackQuality)}
+						>
+							{(Object.keys(QUALITY_LABEL) as PlaybackQuality[]).map((q) => (
+								<DropdownMenuRadioItem key={q} value={q} data-overflow-quality-option={q}>
+									{t(QUALITY_LABEL[q])}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuSubContent>
+				</DropdownMenuSub>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -225,7 +254,7 @@ function TimecodeDisplay() {
 	}, [editor.playback]);
 
 	return (
-		<div className="flex min-w-0 items-center overflow-hidden">
+		<div className="flex min-w-0 shrink-0 items-center" data-player-timecode="">
 			<EditableTimecode
 				time={currentTime}
 				duration={totalDuration}
@@ -236,7 +265,7 @@ function TimecodeDisplay() {
 					editor.playback.pause();
 					editor.playback.seek({ time });
 				}}
-				className="text-center"
+				className="mx-0 w-auto! shrink-0 whitespace-nowrap text-center"
 				onEditingChange={setEditingTime}
 			/>
 			{/* A narrow preview keeps the playhead time only; the total is on the timeline ruler. */}
