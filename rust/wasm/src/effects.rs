@@ -26,7 +26,7 @@ struct EffectPassInput {
     shader: String,
     uniforms: Vec<EffectUniformInput>,
     #[serde(default)]
-    textures: Vec<String>,
+    textures: Vec<Option<String>>,
 }
 
 #[derive(Deserialize)]

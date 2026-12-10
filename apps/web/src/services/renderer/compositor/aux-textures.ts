@@ -1,5 +1,5 @@
 import { getLutStrip } from "@/effects/luts/looks";
-import type { EffectPass } from "@/effects/types";
+import type { EffectPass, EffectPassTextureSlot } from "@/effects/types";
 import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, RenderedTextureDescriptor, TextureUploadDescriptor } from "./types";
 import { visitFrameItems } from "./visit-items";
 
@@ -84,10 +84,13 @@ export function collectAuxTextures({
 		const out = groups.map((group) => {
 			let groupChanged = false;
 			const passes = group.map((pass) => {
-				let ids: string[] | null = null;
+				let ids: EffectPassTextureSlot[] | null = null;
 				(pass.textures ?? []).forEach((id, index) => {
-					if (!id || textures.has(id)) return;
-					const provided = lutDescriptor(id) ?? fromProviders(id, ctx);
+					// Explicit `null` marks an intentionally unbound optional aux slot (RF-01);
+					// any non-null string (including empty or unknown placeholder ids) is required.
+					if (id === null || id === undefined) return;
+					if (id.length > 0 && textures.has(id)) return;
+					const provided = id.length > 0 ? (lutDescriptor(id) ?? fromProviders(id, ctx)) : null;
 					if (!provided) {
 						const key = `${pass.shader}\0${id}\0${ctx.owner}`;
 						if (!seenMissing.has(key)) {

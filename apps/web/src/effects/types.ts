@@ -12,11 +12,19 @@ export interface Effect {
 
 export type EffectUniformValue = number | number[];
 
+/**
+ * One auxiliary texture binding slot (`aux0` or `aux1`) on an effect pass.
+ * A non-empty string names a required texture id; `null` explicitly marks an
+ * intentionally unbound optional slot (for example neutral curves on `aux0`
+ * when a LUT is bound on `aux1`) and is never treated as a missing texture.
+ */
+export type EffectPassTextureSlot = string | null;
+
 export interface EffectPass {
 	shader: string;
 	uniforms: Record<string, EffectUniformValue>;
-	/** Compositor texture ids bound to aux0/aux1 (LUT strips, overlays). */
-	textures?: string[];
+	/** Compositor texture ids bound to aux0/aux1 (LUT strips, curves, masks); `null` = unbound optional slot. */
+	textures?: EffectPassTextureSlot[];
 }
 
 /**

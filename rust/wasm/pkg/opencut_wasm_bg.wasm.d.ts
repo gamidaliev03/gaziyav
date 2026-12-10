@@ -1,11 +1,11 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const getLastFrameProfile: () => any;
 export const applyEffectPasses: (a: any) => [number, number, number];
 export const applyMaskFeather: (a: any) => [number, number, number];
 export const hasEffectShader: (a: number, b: number) => number;
 export const registerEffectShader: (a: number, b: number, c: number, d: number) => [number, number];
-export const getLastFrameProfile: () => any;
 export const disposeExportCompositor: () => void;
 export const getCompositorCanvas: (a: number) => [number, number, number];
 export const getCompositorPoolStats: (a: number) => [number, number, number];

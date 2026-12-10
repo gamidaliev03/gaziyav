@@ -97,7 +97,7 @@ pub struct EffectPassDescriptor {
     pub shader: String,
     pub uniforms: HashMap<String, EffectUniformValueDescriptor>,
     #[serde(default)]
-    pub textures: Vec<String>,
+    pub textures: Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,5 +130,16 @@ mod tests {
         let json = r#"{"type":"sceneTransition","from":[{"type":"sceneEffect","effectPassGroups":[]}],"to":[],"effectPassGroups":[]}"#;
         let item: FrameItemDescriptor = serde_json::from_str(json).expect("scene transition item");
         assert!(matches!(item, FrameItemDescriptor::SceneTransition { ref from, .. } if from.len() == 1));
+    }
+
+    #[test]
+    fn effect_pass_textures_preserve_explicit_optional_none_slots() {
+        let json = r#"{"shader":"studio.grade","uniforms":{},"textures":[null,"lut:look:clean"]}"#;
+        let pass: EffectPassDescriptor = serde_json::from_str(json).expect("grade pass");
+        assert_eq!(pass.textures, vec![None, Some("lut:look:clean".to_string())]);
+
+        let single_json = r#"{"shader":"studio.color.look","uniforms":{},"textures":["lut:look:clean"]}"#;
+        let single: EffectPassDescriptor = serde_json::from_str(single_json).expect("color pass");
+        assert_eq!(single.textures, vec![Some("lut:look:clean".to_string())]);
     }
 }

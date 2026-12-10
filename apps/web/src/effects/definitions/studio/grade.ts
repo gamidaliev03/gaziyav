@@ -20,7 +20,7 @@ import { buildGaussianBlurPasses } from "@/effects/definitions/blur";
 import { IDENTITY_CURVE } from "@/colour/grade/spline";
 import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
-import type { EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
+import type { EffectDefinition, EffectPass, EffectPassTextureSlot, EffectRenderParams } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
 import { registerAuxTextureProvider } from "@/services/renderer/compositor/aux-textures";
 import { numberParam } from "./shader-effect";
@@ -346,8 +346,12 @@ export function resetGrade(p: ParamValues): ParamValues {
 	return { ...DEFAULTS, ...(typeof p.label === "string" ? { label: p.label } : {}) };
 }
 
-/** The id that stands in aux0 when the node has a LUT but no curves (no texture is bound; the shader does not read it). */
-const NO_TEXTURE = "grade:none";
+/**
+ * Explicit unbound optional slot for aux0 when the node has a LUT on aux1 but neutral curves
+ * (the shader skips aux0 when FLAG_CURVES is clear; `null` maps to Rust `None`, distinct from
+ * a missing required texture id).
+ */
+const UNBOUND_AUX_TEXTURE: null = null;
 
 function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	const p = ctx.effectParams;
@@ -357,7 +361,7 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	if (isGradeNeutral(p) && view === VIEW_OFF) return [];
 	const curves = curvesTextureId(p);
 	const lut = gradeLutTextureId(p);
-	const textures = lut ? [curves ?? NO_TEXTURE, lut] : curves ? [curves] : [];
+	const textures: EffectPassTextureSlot[] = lut ? [curves ?? UNBOUND_AUX_TEXTURE, lut] : curves ? [curves] : [];
 	const time = { u_time: ctx.time?.time ?? 0, u_progress: ctx.time?.progress ?? 0, u_frame: ctx.time?.frame ?? 0 };
 	const u = gradeUniforms(p, { curves: !curvesNeutral(p), lut: lut !== null, lutSize: LUT_SIZE });
 	// P5.z: the flags; P5.w: the preview view of the key
