@@ -49,6 +49,19 @@ export const RU_1127_SETTINGS: Record<string, string> = {
 		"Токены сохранены, но приложение для Mac ещё не передало их. Повторите попытку.",
 	"Modal connected, but its health check failed.":
 		"Modal подключён, но проверка его работы не прошла.",
+	// Settings immediate action badges & confirmations
+	"Applied now": "Применяется сразу",
+	"Provider selection, account connections, and API keys apply immediately — Cancel does not undo them or delete saved keys.":
+		"Выбор сервиса, подключения и ключи API применяются сразу — «Отмена» не откатывает их и не удаляет сохранённые ключи.",
+	"WaveSpeed key removed — applied now.": "Ключ WaveSpeed удалён — применено сразу.",
+	"WaveSpeed key saved — applied now.": "Ключ WaveSpeed сохранён — применено сразу.",
+	"Modal connected — applied now.": "Modal подключён — применено сразу.",
+	"Modal disconnected — applied now.": "Modal отключён — применено сразу.",
+	"Chat connection and setup apply immediately — Cancel does not undo them.":
+		"Подключение и настройка чата применяются сразу — «Отмена» не откатывает их.",
+	"Downloaded media cleared (size unavailable)": "Скачанные медиа очищены (размер не обновлён)",
+	"Export cache cleared (size unavailable)": "Кэш экспорта очищен (размер не обновлён)",
+	"Model downloads and removals apply immediately.": "Загрузка и удаление моделей применяются сразу.",
 };
 
 export const RU_1127_SETTINGS_PATTERNS: Array<[RegExp, string]> = [
