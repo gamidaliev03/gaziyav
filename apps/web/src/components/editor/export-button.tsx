@@ -45,8 +45,10 @@ import {
 	type ExportTarget,
 	contentBits,
 	encodedInPage,
+	expectedGifFrames,
 	ffmpegRate,
 	fileExtension,
+	gifFps,
 	isProRes,
 	masterBitrate,
 	normalizeTarget,
@@ -75,7 +77,7 @@ import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
 import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
-import { createExportRunRef, type ExportRunRef, onceClose, runExportRoomGuard, verifySavedExport } from "./export/lifecycle";
+import { buildDeliveryExpectation, createExportRunRef, type ExportRunRef, onceClose, runExportRoomGuard, verifySavedExport } from "./export/lifecycle";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
@@ -806,6 +808,8 @@ interface Delivery {
 	job?: TranscodeJob;
 	folder?: string;
 	seconds: number;
+	/** Exact planned frame count (passed into post-write verification, e.g. for GIF coverage). */
+	expectedFrames?: number;
 	label: string;
 	/** About how large the file the page writes will be (its own file, or the master of the server's part). */
 	bytes?: number;
@@ -982,23 +986,16 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			const renderedManifest = manifest && result.expectedAudio !== undefined
 				? { ...manifest, audio: result.expectedAudio, loudness_lufs: result.expectedAudio ? manifest.loudness_lufs : null }
 				: manifest;
-			const isGifTarget = delivery.target.container === "gif";
-			const sameRateAsOptions = options.fps && Math.abs(frameRateToFloat(options.fps) - delivery.target.fps) < 0.05;
-			const expect: WrittenExportExpectation = {
-				kind: isGifTarget ? "gif" : "video",
-				format: delivery.target.container,
-				codec: isGifTarget ? "gif" : delivery.target.codec,
-				width: delivery.target.width,
-				height: delivery.target.height,
-				fps: delivery.target.fps,
-				...(sameRateAsOptions && options.fps ? { fpsNum: options.fps.numerator, fpsDen: options.fps.denominator } : {}),
+			const expect: WrittenExportExpectation = buildDeliveryExpectation({
+				target: delivery.target,
 				seconds: delivery.seconds,
-				audio: isGifTarget ? false : (result.expectedAudio ?? !!options.includeAudio),
-				video: true,
-				...(isGifTarget ? { animated: true } : {}),
-				...(alphaCodec ? { alpha: true } : {}),
+				expectedFrames: delivery.expectedFrames,
+				optionsFps: options.fps,
+				includeAudio: options.includeAudio,
+				resultExpectedAudio: result.expectedAudio,
+				alpha: Boolean(alphaCodec),
 				artifactId: line.artifactId,
-			};
+			});
 			try {
 				if (share > 0) {
 					await transcodeAndSave({
@@ -1995,7 +1992,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	// Export GIF: its own file at 240P / 320P / 640P (the long side), drawn small and turned into a GIF on this Mac.
 	const gifResolution = GIF_SIZES.includes(prefs.gifResolution ?? 0) ? (prefs.gifResolution as number) : 240;
 	const gifSize = outputSize(canvasSize, Math.round((gifResolution * Math.min(canvasSize.width, canvasSize.height)) / Math.max(canvasSize.width, canvasSize.height)));
-	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height });
+	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height, fps: gifFps(target.fps) });
 	const chooseContainer = (value: ExportContainer) => {
 		if (value !== "mov") setTransparentProject(null);
 		update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
@@ -2286,7 +2283,21 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					});
 				}
 				if (gifOn) {
-					const gifDelivery: Delivery = { filename: `${exportFileBase(name)}.gif`, target: gifTarget, job: { target: gifTarget }, folder, seconds, label: "GIF" };
+					const gifSeconds = length / TICKS_PER_SECOND;
+					const gifExpectedFrames = expectedGifFrames({
+						durationTicks: length,
+						ticksPerSecond: TICKS_PER_SECOND,
+						fps: gifTarget.fps,
+					});
+					const gifDelivery: Delivery = {
+						filename: `${exportFileBase(name)}.gif`,
+						target: gifTarget,
+						job: { target: gifTarget },
+						folder,
+						seconds: gifSeconds,
+						expectedFrames: gifExpectedFrames,
+						label: "GIF",
+					};
 					const gifRender = gifOptions(range.range);
 					const gifManifest: ManifestDraft = {
 						project: activeProject.metadata.name,
@@ -2295,7 +2306,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						width: gifTarget.width,
 						height: gifTarget.height,
 						fps: gifTarget.fps,
-						seconds: Math.round(seconds * 100) / 100,
+						seconds: Math.round(gifSeconds * 100) / 100,
 						quality: null,
 						video_kbps: null,
 						audio: false,

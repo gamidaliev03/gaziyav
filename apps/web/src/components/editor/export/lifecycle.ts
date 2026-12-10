@@ -3,10 +3,74 @@
 // - Explicit delivery verification states (written-unchecked, verifying, verified, inconclusive, invalid) with
 //   no-reencode verification retry and single-emission proof announcement.
 // - Exception- and absence-safe room check re-entry guard for mounted browser/desktop export controls.
+import { exactRate } from "@/export/frame-count";
+import { expectedGifFrames, gifFps, type ExportTarget } from "@/export/target";
+import { frameRateToFloat } from "@/fps/utils";
 import { t } from "@/i18n";
 import { jobCenter, useJobsStore } from "@/jobs/store";
 import type { WrittenExportExpectation, WrittenExportResult } from "./check-written";
 import type { ExportManifest } from "./manifest";
+
+export function buildDeliveryExpectation({
+	target,
+	seconds,
+	expectedFrames,
+	optionsFps,
+	includeAudio,
+	resultExpectedAudio,
+	alpha,
+	artifactId,
+}: {
+	target: Pick<ExportTarget, "container" | "codec" | "width" | "height" | "fps">;
+	seconds: number;
+	expectedFrames?: number | null;
+	optionsFps?: { numerator: number; denominator: number } | null;
+	includeAudio?: boolean;
+	resultExpectedAudio?: boolean;
+	alpha?: boolean;
+	artifactId?: string;
+}): WrittenExportExpectation {
+	const isGifTarget = target.container === "gif";
+	const effectiveFps = isGifTarget ? gifFps(target.fps) : target.fps;
+	const sameRateAsOptions = Boolean(
+		optionsFps &&
+			optionsFps.numerator > 0 &&
+			optionsFps.denominator > 0 &&
+			Math.abs(frameRateToFloat(optionsFps) - effectiveFps) < 0.001,
+	);
+	const rationalRate = sameRateAsOptions && optionsFps
+		? { numerator: optionsFps.numerator, denominator: optionsFps.denominator }
+		: isGifTarget
+			? null
+			: exactRate(effectiveFps);
+	const resolvedExpectedFrames = isGifTarget
+		? (expectedFrames && expectedFrames > 0
+				? Math.round(expectedFrames)
+				: expectedGifFrames({
+						seconds,
+						fps: effectiveFps,
+						fpsNum: rationalRate?.numerator,
+						fpsDen: rationalRate?.denominator,
+					}))
+		: (expectedFrames && expectedFrames > 0 ? Math.round(expectedFrames) : undefined);
+
+	return {
+		kind: isGifTarget ? "gif" : "video",
+		format: target.container,
+		codec: isGifTarget ? "gif" : target.codec,
+		width: target.width,
+		height: target.height,
+		fps: effectiveFps,
+		...(rationalRate ? { fpsNum: rationalRate.numerator, fpsDen: rationalRate.denominator } : {}),
+		seconds,
+		audio: isGifTarget ? false : (resultExpectedAudio ?? Boolean(includeAudio)),
+		video: true,
+		...(isGifTarget ? { animated: true } : {}),
+		...(resolvedExpectedFrames && resolvedExpectedFrames > 0 ? { expectedFrames: resolvedExpectedFrames } : {}),
+		...(alpha ? { alpha: true } : {}),
+		...(artifactId ? { artifactId } : {}),
+	};
+}
 
 export interface ExportRunRef {
 	jobId: string;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EXPORT_CODECS, encodedInPage, ffmpegRate, gifFilter, normalizeTarget, outputSize, pageEncode, resolutionOf, transcodeArgs } from "../target";
+import { EXPORT_CODECS, encodedInPage, expectedGifFrames, ffmpegRate, gifFilter, gifFps, normalizeTarget, outputSize, pageEncode, resolutionOf, transcodeArgs } from "../target";
 
 const base = { container: "mp4", codec: "h264", width: 1080, height: 1920, fps: 30, bitrate: 8_000_000, color: "sdr", bitDepth: 8, hardware: true } as const;
 
@@ -65,5 +65,15 @@ describe("export target", () => {
 		expect(rle).toContain("format=rgb24");
 		expect(normalizeTarget({ ...base, codec: "rle", color: "hlg" })).toMatchObject({ codec: "rle", container: "mov", color: "sdr", bitDepth: 8 });
 		expect(encodedInPage(normalizeTarget({ ...base, codec: "rle" }))).toBe(false);
+	});
+	test("GIF export plan caps fps to 15 and computes exact expected frame counts including 1-frame and rational rates", () => {
+		expect(gifFps(30)).toBe(15);
+		expect(gifFps(10)).toBe(10);
+		expect(expectedGifFrames({ durationTicks: 12_000, ticksPerSecond: 1000, fps: 10 })).toBe(120);
+		expect(expectedGifFrames({ durationTicks: 10_000, ticksPerSecond: 1000, fps: 30 })).toBe(150);
+		expect(expectedGifFrames({ seconds: 1.1, fps: 15 })).toBe(17);
+		expect(expectedGifFrames({ seconds: 0.05, fps: 15 })).toBe(1);
+		expect(expectedGifFrames({ seconds: 10, fps: 12, fpsNum: 12000, fpsDen: 1001 })).toBe(120);
+		expect(expectedGifFrames({ seconds: 0, fps: 10 })).toBe(0);
 	});
 });

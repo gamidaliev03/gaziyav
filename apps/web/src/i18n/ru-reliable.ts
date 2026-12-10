@@ -14,6 +14,7 @@ export const RU_RELIABLE: Record<string, string> = {
 	"it is {diff} s longer than the timeline ({got} s instead of {want} s)": "он на {diff} с длиннее таймлайна ({got} с вместо {want} с)",
 	"its first second doesn't decode": "первая секунда не читается",
 	"its last second doesn't decode": "последняя секунда не читается",
+	"the GIF contains frames with zero delay": "в GIF есть кадры с нулевой задержкой",
 	"Reconnecting…": "Переподключаюсь…",
 	// Project menu → Collect files into the project (media/originals.ts: the user's files are used where they are)
 	"Collect files into the project": "Собрать проект",

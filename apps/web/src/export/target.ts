@@ -147,9 +147,53 @@ export function ffmpegRate(fps: number): string {
 	return ntsc ? `${Math.round(ntsc * 1.001) * 1000}/1001` : String(fps);
 }
 
+/** GIF exports cap playback frame rate to 15 fps for file size and centisecond-delay stability. */
+export const GIF_MAX_FPS = 15;
+
+/** Effective frame rate encoded into a GIF export. */
+export function gifFps(fps: number): number {
+	return Math.min(GIF_MAX_FPS, fps);
+}
+
+/**
+ * Expected frame count of a GIF export for a given timeline span and GIF frame rate.
+ * Matches FFmpeg's `fps=` filter (round-to-nearest EOF boundary, at least 1 frame for any positive duration).
+ */
+export function expectedGifFrames({
+	durationTicks,
+	ticksPerSecond,
+	seconds,
+	fps,
+	fpsNum,
+	fpsDen,
+}: {
+	durationTicks?: number;
+	ticksPerSecond?: number;
+	seconds?: number;
+	fps: number;
+	fpsNum?: number | null;
+	fpsDen?: number | null;
+}): number {
+	const hasRational = Boolean(fpsNum && fpsDen && fpsNum > 0 && fpsDen > 0);
+	const effectiveRate = hasRational ? Math.min(GIF_MAX_FPS, fpsNum! / fpsDen!) : gifFps(fps);
+	if (!(effectiveRate > 0)) return 0;
+	if (durationTicks !== undefined && ticksPerSecond && ticksPerSecond > 0) {
+		if (!(durationTicks > 0)) return 0;
+		const exactCount = hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
+			? (Math.round(durationTicks) * fpsNum!) / (ticksPerSecond * fpsDen!)
+			: (Math.round(durationTicks) * effectiveRate) / ticksPerSecond;
+		return Math.max(1, Math.round(exactCount));
+	}
+	if (!(seconds && seconds > 0)) return 0;
+	const exactCount = hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
+		? (seconds * fpsNum!) / fpsDen!
+		: seconds * effectiveRate;
+	return Math.max(1, Math.round(exactCount));
+}
+
 /** GIF: at most 640 px on the long side (CapCut: 320P, or 640P) and 15 frames a second, with its own palette. */
 export function gifFilter(target: Pick<ExportTarget, "width" | "height" | "fps">): string {
-	const fps = Math.min(15, target.fps);
+	const fps = gifFps(target.fps);
 	const width = Math.min(target.width, target.width >= target.height ? 640 : Math.round((640 * target.width) / target.height));
 	return `fps=${fps},scale=${Math.max(2, Math.round(width / 2) * 2)}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a`;
 }

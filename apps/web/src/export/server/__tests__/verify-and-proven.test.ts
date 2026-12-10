@@ -6,6 +6,8 @@ import path from "node:path";
 import { GET as getProven } from "@/app/api/export/proven/route";
 import { POST as postVerify } from "@/app/api/export/verify/route";
 import { lookAtWrittenExport } from "@/components/editor/export/check-written";
+import { buildDeliveryExpectation } from "@/components/editor/export/lifecycle";
+import { expectedGifFrames, gifFps, normalizeTarget, transcodeArgs } from "@/export/target";
 import { isProven, invalidateProven } from "@/export/server/proven";
 import { verifyExport } from "@/export/server/verify";
 import { findTool } from "@/studio/server/tools";
@@ -125,6 +127,189 @@ describe("FX-17: verify animated GIF contents and genuine stills", () => {
 		const res = await verifyExport(fakePng, { kind: "still", width: 32, height: 24 });
 		expect(res.ok).toBe(false);
 		expect(res.status).toBe("invalid");
+	});
+
+	test.skipIf(!ffmpeg)("FX-SVC-R02: rejects 119/120 and 121/120 GIFs, cumulative delay drift >10ms, and zero-delay frames; accepts 120/120, rational-rate, and explicit 1-frame GIFs", async () => {
+		const patchGifDelays = (src: string, dst: string, mapDelay: (index: number, delayCs: number) => number) => {
+			const buf = Buffer.from(fs.readFileSync(src));
+			let pos = 13;
+			const packed = buf[10];
+			if (packed & 0x80) pos += 3 * (1 << ((packed & 0x07) + 1));
+			const skipSubBlocks = () => {
+				while (pos < buf.length) {
+					const size = buf[pos++];
+					if (size === 0) return;
+					pos += size;
+				}
+			};
+			let frameIndex = 0;
+			while (pos < buf.length) {
+				const intro = buf[pos++];
+				if (intro === 0x3b) break;
+				if (intro === 0x21) {
+					const label = buf[pos++];
+					if (label === 0xf9) {
+						const blockSize = buf[pos++];
+						const cur = buf.readUInt16LE(pos + 1);
+						buf.writeUInt16LE(mapDelay(frameIndex, cur), pos + 1);
+						pos += blockSize + 1;
+					} else {
+						skipSubBlocks();
+					}
+				} else if (intro === 0x2c) {
+					const imgPacked = buf[pos + 8];
+					pos += 9;
+					if (imgPacked & 0x80) pos += 3 * (1 << ((imgPacked & 0x07) + 1));
+					pos++; // lzw min code size
+					skipSubBlocks();
+					frameIndex++;
+				}
+			}
+			fs.writeFileSync(dst, buf);
+		};
+
+		// 1. 119 / 120 / 121 frames at 10 fps against 12.00 s contract (with and without explicit expectedFrames)
+		const gif119 = path.join(workDir, "r02-119.gif");
+		const gif120 = path.join(workDir, "r02-120.gif");
+		const gif121 = path.join(workDir, "r02-121.gif");
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=10:duration=11.9", "-loop", "0", gif119]);
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=10:duration=12", "-loop", "0", gif120]);
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=10:duration=12.1", "-loop", "0", gif121]);
+
+		const uiPlanExpect = buildDeliveryExpectation({
+			target: normalizeTarget({ container: "gif", codec: "h264", width: 32, height: 24, fps: 10, bitrate: 1_000_000, color: "sdr", bitDepth: 8, hardware: false }),
+			seconds: 12,
+			expectedFrames: expectedGifFrames({ durationTicks: 12 * 1000, ticksPerSecond: 1000, fps: 10 }),
+			optionsFps: { numerator: 10, denominator: 1 },
+			includeAudio: false,
+		});
+		expect(uiPlanExpect.expectedFrames).toBe(120);
+		expect(uiPlanExpect.fps).toBe(10);
+
+		const r120 = await verifyExport(gif120, uiPlanExpect);
+		expect(r120.ok).toBe(true);
+		expect(r120.status).toBe("verified");
+		expect(r120.actual?.frames).toBe(120);
+		expect(r120.seconds).toBe(12);
+
+		// Missing final frame (119/120): rejected BOTH with expectedFrames and without expectedFrames
+		const r119WithPlan = await verifyExport(gif119, uiPlanExpect);
+		expect(r119WithPlan.ok).toBe(false);
+		expect(r119WithPlan.status).toBe("invalid");
+		expect(r119WithPlan.discrepancies?.some((d) => d.field === "frames")).toBe(true);
+		expect(r119WithPlan.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		const r119WithoutFrames = await verifyExport(gif119, {
+			kind: "gif", format: "gif", codec: "gif", width: 32, height: 24, fps: 10, seconds: 12, video: true, audio: false, animated: true,
+		});
+		expect(r119WithoutFrames.ok).toBe(false);
+		expect(r119WithoutFrames.status).toBe("invalid");
+		expect(r119WithoutFrames.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		// Extra frame (121/120): rejected BOTH with expectedFrames and without expectedFrames
+		const r121WithPlan = await verifyExport(gif121, uiPlanExpect);
+		expect(r121WithPlan.ok).toBe(false);
+		expect(r121WithPlan.status).toBe("invalid");
+		expect(r121WithPlan.discrepancies?.some((d) => d.field === "frames")).toBe(true);
+		expect(r121WithPlan.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		const r121WithoutFrames = await verifyExport(gif121, {
+			kind: "gif", format: "gif", codec: "gif", width: 32, height: 24, fps: 10, seconds: 12, video: true, audio: false, animated: true,
+		});
+		expect(r121WithoutFrames.ok).toBe(false);
+		expect(r121WithoutFrames.status).toBe("invalid");
+		expect(r121WithoutFrames.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		// 2. Cumulative delay boundary: +10 ms (1 centisecond tick) passes; ±20 ms fails
+		const gifPlus10ms = path.join(workDir, "r02-120-plus10ms.gif");
+		const gifMinus20ms = path.join(workDir, "r02-120-minus20ms.gif");
+		const gifPlus20ms = path.join(workDir, "r02-120-plus20ms.gif");
+		patchGifDelays(gif120, gifPlus10ms, (i, d) => (i === 0 ? d + 1 : d));
+		patchGifDelays(gif120, gifMinus20ms, (i, d) => (i < 2 ? d - 1 : d));
+		patchGifDelays(gif120, gifPlus20ms, (i, d) => (i < 2 ? d + 1 : d));
+
+		expect((await verifyExport(gifPlus10ms, uiPlanExpect)).ok).toBe(true);
+		const rMinus20 = await verifyExport(gifMinus20ms, uiPlanExpect);
+		expect(rMinus20.ok).toBe(false);
+		expect(rMinus20.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+		const rPlus20 = await verifyExport(gifPlus20ms, uiPlanExpect);
+		expect(rPlus20.ok).toBe(false);
+		expect(rPlus20.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		// 3. Zero-delay frames: all-zero-delay and compensated partial-zero-delay multi-frame GIFs fail;
+		//    explicit 1-frame static GIF with zero delay remains valid when no timed duration is requested.
+		const gifAllZero = path.join(workDir, "r02-all-zero.gif");
+		const gifOneZeroCompensated = path.join(workDir, "r02-one-zero-comp.gif");
+		patchGifDelays(gif120, gifAllZero, () => 0);
+		patchGifDelays(gif120, gifOneZeroCompensated, (i, d) => (i === 0 ? 0 : i === 1 ? d * 2 : d));
+
+		const rAllZero = await verifyExport(gifAllZero, uiPlanExpect);
+		expect(rAllZero.ok).toBe(false);
+		expect(rAllZero.status).toBe("invalid");
+		expect(rAllZero.seconds).toBe(0);
+		expect(rAllZero.discrepancies?.some((d) => d.field === "delay")).toBe(true);
+		expect(rAllZero.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+
+		const rOneZero = await verifyExport(gifOneZeroCompensated, uiPlanExpect);
+		expect(rOneZero.ok).toBe(false);
+		expect(rOneZero.status).toBe("invalid");
+		expect(rOneZero.discrepancies?.some((d) => d.field === "delay")).toBe(true);
+
+		const singleZero = path.join(workDir, "r02-single-zero.gif");
+		const singleSrc = path.join(workDir, "r02-single-src.gif");
+		runFfmpeg(["-f", "lavfi", "-i", "color=red:size=32x24:rate=10:duration=0.1", "-frames:v", "1", singleSrc]);
+		patchGifDelays(singleSrc, singleZero, () => 0);
+		const rSingleZero = await verifyExport(singleZero, { kind: "gif", animated: true, expectedFrames: 1, width: 32, height: 24, video: true, audio: false });
+		expect(rSingleZero.ok).toBe(true);
+		expect(rSingleZero.status).toBe("verified");
+
+		// 4. Rational-rate GIF (12000/1001 fps over 10s = 120 frames, 10.01s exact): 120 passes, 119 & 121 fail
+		const gifRat120 = path.join(workDir, "r02-rat-120.gif");
+		const gifRat119 = path.join(workDir, "r02-rat-119.gif");
+		const gifRat121 = path.join(workDir, "r02-rat-121.gif");
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=12000/1001", "-frames:v", "120", "-loop", "0", gifRat120]);
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=12000/1001", "-frames:v", "119", "-loop", "0", gifRat119]);
+		runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=12000/1001", "-frames:v", "121", "-loop", "0", gifRat121]);
+
+		const ratExpect = {
+			kind: "gif" as const,
+			format: "gif",
+			codec: "gif",
+			width: 32,
+			height: 24,
+			fpsNum: 12000,
+			fpsDen: 1001,
+			seconds: 10,
+			expectedFrames: 120,
+			video: true,
+			audio: false,
+			animated: true,
+		};
+		expect((await verifyExport(gifRat120, ratExpect)).ok).toBe(true);
+		expect((await verifyExport(gifRat119, ratExpect)).ok).toBe(false);
+		expect((await verifyExport(gifRat121, ratExpect)).ok).toBe(false);
+
+		// 5. Real export-plan end-to-end GIF transcode (30 fps master -> 15 fps GIF via transcodeArgs + buildDeliveryExpectation)
+		for (const [label, dur] of [["whole-2s", 2.0], ["fractional-1.1s", 1.1], ["one-frame-0.05s", 0.05]] as const) {
+			const master = path.join(workDir, `r02-master-${label}.mp4`);
+			const gifOut = path.join(workDir, `r02-out-${label}.gif`);
+			runFfmpeg(["-f", "lavfi", "-i", `testsrc=size=32x24:rate=30:duration=${dur}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", master]);
+			const target = normalizeTarget({ container: "gif", codec: "h264", width: 32, height: 24, fps: gifFps(30), bitrate: 1_000_000, color: "sdr", bitDepth: 8, hardware: false });
+			const args = transcodeArgs(target, master, gifOut);
+			const tr = spawnSync(ffmpeg!, args, { encoding: "utf8" });
+			expect(tr.status).toBe(0);
+			const exp = buildDeliveryExpectation({
+				target,
+				seconds: dur,
+				expectedFrames: expectedGifFrames({ seconds: dur, fps: target.fps }),
+				optionsFps: { numerator: 30, denominator: 1 },
+				includeAudio: false,
+			});
+			const res = await verifyExport(gifOut, exp);
+			expect(res.ok).toBe(true);
+			expect(res.status).toBe("verified");
+			expect(res.actual?.frames).toBe(exp.expectedFrames);
+		}
 	});
 });
 

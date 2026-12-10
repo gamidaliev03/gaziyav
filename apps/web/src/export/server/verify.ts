@@ -197,6 +197,8 @@ interface GifParseResult {
 	height: number;
 	frames: number;
 	delayCentiseconds: number;
+	zeroDelayFrames: number;
+	frameDelaysCentiseconds: number[];
 	hasTrailer: boolean;
 }
 
@@ -210,6 +212,8 @@ function inspectGifFile(file: string): GifParseResult {
 		height: 0,
 		frames: 0,
 		delayCentiseconds: 0,
+		zeroDelayFrames: 0,
+		frameDelaysCentiseconds: [],
 		hasTrailer: false,
 	});
 	if (data.length < 14) return fail("GIF header is truncated");
@@ -238,7 +242,10 @@ function inspectGifFile(file: string): GifParseResult {
 
 	let frames = 0;
 	let delayCentiseconds = 0;
+	let zeroDelayFrames = 0;
+	const frameDelaysCentiseconds: number[] = [];
 	let pendingDelay = 0;
+	let hasGceForNextFrame = false;
 	let hasTrailer = false;
 
 	while (pos < data.length) {
@@ -256,6 +263,7 @@ function inspectGifFile(file: string): GifParseResult {
 				const blockSize = data[pos++];
 				if (blockSize < 4 || pos + blockSize + 1 > data.length) return fail("GIF graphic control extension is malformed");
 				pendingDelay = data.readUInt16LE(pos + 1);
+				hasGceForNextFrame = true;
 				pos += blockSize;
 				if (data[pos++] !== 0) return fail("GIF graphic control extension missing terminator");
 			} else {
@@ -279,8 +287,12 @@ function inspectGifFile(file: string): GifParseResult {
 			if (lzwMinCodeSize < 2 || lzwMinCodeSize > 12) return fail("GIF LZW minimum code size is invalid");
 			if (!skipSubBlocks()) return fail("GIF image data is truncated");
 			frames++;
-			delayCentiseconds += pendingDelay;
+			const frameDelay = hasGceForNextFrame ? pendingDelay : 0;
+			delayCentiseconds += frameDelay;
+			if (frameDelay === 0) zeroDelayFrames++;
+			frameDelaysCentiseconds.push(frameDelay);
 			pendingDelay = 0;
+			hasGceForNextFrame = false;
 		} else {
 			return fail(`unexpected GIF block marker 0x${introducer.toString(16)}`);
 		}
@@ -288,7 +300,7 @@ function inspectGifFile(file: string): GifParseResult {
 
 	if (!hasTrailer) return fail("GIF is truncated (missing trailer)");
 	if (frames <= 0) return fail("GIF contains no image frames");
-	return { valid: true, width, height, frames, delayCentiseconds, hasTrailer };
+	return { valid: true, width, height, frames, delayCentiseconds, zeroDelayFrames, frameDelaysCentiseconds, hasTrailer };
 }
 
 function remainingSeconds(deadline: number, cap = 30): number {
@@ -417,7 +429,9 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 	const formatDuration = Number.parseFloat(info.format?.duration ?? "") || null;
 	const videoDuration = Number.parseFloat(video?.duration ?? "") || null;
 	const audioDuration = Number.parseFloat(audio?.duration ?? "") || null;
-	const gifSeconds = gifInfo && gifInfo.delayCentiseconds > 0 ? gifInfo.delayCentiseconds / 100 : null;
+	// For GIFs, trust parsed Graphic Control Extension centisecond delays directly (even when 0)
+	// rather than falling back to ffprobe's synthesized 10 cs default for zero-delay frames.
+	const gifSeconds = gifInfo ? gifInfo.delayCentiseconds / 100 : null;
 	const seconds = isGif ? (gifSeconds ?? formatDuration ?? videoDuration) : (videoDuration ?? formatDuration ?? audioDuration);
 
 	const dims = video ? displayDimensions(video) : null;
@@ -577,6 +591,21 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 				{ field: "frames", expected: ">= 2", actual: gifInfo.frames, message: "animated GIF has only one frame" },
 			);
 		}
+		// Zero-delay frames in multi-frame animated GIFs have ambiguous playback across decoders/browsers
+		// (browsers/ffprobe clamp 0 cs delays to 100 ms), breaking timeline duration fidelity.
+		// Explicit 1-frame static GIFs without a timed duration remain valid even with a 0 cs delay.
+		const requirePositiveDelays = gifInfo.frames > 1 || Boolean(expect.seconds && expect.seconds > 0 && expect.expectedFrames !== 1);
+		if (requirePositiveDelays && gifInfo.zeroDelayFrames > 0) {
+			addProblem(
+				{ text: "the GIF contains frames with zero delay" },
+				{
+					field: "delay",
+					expected: "positive centisecond delay per frame",
+					actual: { zeroDelayFrames: gifInfo.zeroDelayFrames, frames: gifInfo.frames, delayCentiseconds: gifInfo.delayCentiseconds },
+					message: "GIF contains zero-delay frames",
+				},
+			);
+		}
 		if (expect.seconds && expect.seconds > 0) {
 			if (seconds === null) {
 				return {
@@ -591,18 +620,30 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 					bytes,
 				};
 			}
-			// GIF delays are quantized to 10 ms centisecond ticks.
-			const gifSlack = Math.max(0.015, expectedFps ? 1 / expectedFps + 0.01 : 0.015);
-			const diff = seconds - expect.seconds;
-			if (Math.abs(diff) > gifSlack) {
+			// GIF delays are quantized to 10 ms centisecond ticks (no arbitrary full-frame slack).
+			// When expectedFrames and expectedFps are both known and agree with expect.seconds within
+			// one frame period (e.g., fractional durations or rational rates like 12000/1001), compare
+			// cumulative delays against the exact frame-quantized span within one 10 ms centisecond tick.
+			const GIF_CENTISECOND_SLACK = 0.01 + 1e-6;
+			let targetSeconds = expect.seconds;
+			if (expect.expectedFrames && expect.expectedFrames > 0 && expectedFps && expectedFps > 0) {
+				const frameSpan = expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0
+					? (expect.expectedFrames * expect.fpsDen) / expect.fpsNum
+					: expect.expectedFrames / expectedFps;
+				if (Math.abs(frameSpan - expect.seconds) < 1 / expectedFps) {
+					targetSeconds = frameSpan;
+				}
+			}
+			const diff = seconds - targetSeconds;
+			if (Math.abs(diff) > GIF_CENTISECOND_SLACK) {
 				addProblem(
 					{
 						text: diff < 0
 							? "it is {diff} s shorter than the timeline ({got} s instead of {want} s)"
 							: "it is {diff} s longer than the timeline ({got} s instead of {want} s)",
-						vars: { diff: Math.abs(diff).toFixed(2), got: seconds.toFixed(2), want: expect.seconds.toFixed(2) },
+						vars: { diff: Math.abs(diff).toFixed(2), got: seconds.toFixed(2), want: targetSeconds.toFixed(2) },
 					},
-					{ field: "duration", expected: expect.seconds, actual: seconds, message: "GIF cumulative duration mismatch" },
+					{ field: "duration", expected: targetSeconds, actual: seconds, message: "GIF cumulative duration mismatch" },
 				);
 			}
 		}
