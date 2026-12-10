@@ -61,3 +61,49 @@
   - Actual: **PASS, exit 0** (`Next.js 16.2.4 (Turbopack)`, `Compiled successfully in 18.8s`, `Finished TypeScript in 37.7s`, 8/8 static pages)
 - **Проверка i18n-покрытия (`scripts/i18n-missing.mjs --strict`):**
   - В новых/изменённых строках Пакета 01 (`restore-version-dialog.tsx`, `recovery-dialog.tsx`, `disk-copies.ts`, `save-manager.ts`, `media-manager.ts`) не добавлено ни одной непереведённой UI-строки. Существующий глобальный долг `i18n-missing.test.ts` (100 строк от базового `680cc96`) не входит в Пакет 01 и оставлен без изменений.
+
+---
+
+## 2026-12-10 — Пакет 01, Ревизия 1 (`B01-R1..R4` по `BATCH_01_REVIEW_CHANGES_REQUESTED.md`), исполнитель Gemini
+
+### 1. Воспроизведение 4 остаточных дефектов до правок (baseline RED на `a7f27c2`)
+
+- **Commit:** `a7f27c2242691be28e57c8c2573740efdb12a917` (ветка `dev/polish-107-review`)
+- **Профиль:** синтетический (`STUDIO_TEST=1`, свежие `STUDIO_DATA_DIR` / `STUDIO_SUPPORT_DIR` / `LIPSYNC_HOME` в `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-red-*`)
+- **Команда:** `bun test /Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/tests/{receipt-adversarial,recovery-candidate-deep,retry-undo-pending-repro}.test.ts` (cwd `apps/web`, Bun 1.2.18; импорты перенаправлены с frozen copy на `/Users/comp/Development/gaziyav-agy-107`, assertions не изменены)
+- **Expected:** 4 control pass, 5 adversarial failures (повторение независимого ревью)
+- **Actual:** **4 pass, 5 fail (48 expect() calls, 3 files)** — все 4 остаточных дефекта воспроизведены точно:
+  1. `B01-R1` (`receipt-adversarial`): `empty200`, `empty204`, `okOnly`, `bodyError` дали `ack=true`, `health.status="idle"`, при этом на диске осталось `BEFORE`.
+  2. `B01-R2` (`receipt-adversarial`): зависшее тело ответа (`writeTimeoutMs=20`) оставило `first=false`, `second=false`, `health.status="writing"`, `calls=1`, `disk=null`.
+  3. `B01-R3` (`recovery-candidate-deep`, оба режима `version` и `recovery`): после `controller.abort()` и `UpdateProjectSettingsCommand` `liveColor="#234567"`, `history=1`, но `during.dirty=false`, `dirty=false`, `storedColor="#000000"`, `saveWrites=0`.
+  4. `B01-R4` (`retry-undo-pending-repro`): `afterUndo` дал `live=false, disk=false, clips=0`, но после завершения отложенного `retrySave` стало `disk=true, retryResult=true`.
+- **Evidence:** `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-baseline-red.log`
+
+### 2. Проверка после исправлений ревизии (candidate GREEN на `8b49101`)
+
+- **Product commits:** `7fc8e01` (`B01-R1`, `B01-R2`), `9fccffd` (`B01-R3`), `8b49101` (`B01-R4`)
+- **Профиль:** синтетический (`STUDIO_TEST=1`, свежие `STUDIO_DATA_DIR` / `STUDIO_SUPPORT_DIR` / `LIPSYNC_HOME` в `mktemp -d /Users/comp/Development/gaziyav-agy-lab/batch01-rev-final-XXXXXX`)
+- **Все 6 независимых repro-файлов (3 ревизионных + 3 исходных Batch 01, assertions не ослаблялись):**
+  - Команда: `STUDIO_TEST=1 STUDIO_DATA_DIR="$SCRATCH/data1" STUDIO_SUPPORT_DIR="$SCRATCH/support1" LIPSYNC_HOME="$SCRATCH/lipsync1" bun test /Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/tests/{receipt-adversarial,recovery-candidate-deep,retry-undo-pending-repro}.test.ts /Users/comp/Development/gaziyav-agy-lab/batch01-repro/tests/{storage-repro,recovery-race-repro,media-rollback-repro}.test.ts` (cwd `apps/web`, Bun 1.2.18)
+  - Expected: 15 pass, 0 fail
+  - Actual: **15 pass, 0 fail (65 expect() calls, 6 files)**
+    - `B01-R1`: все 4 варианта (`empty200`, `empty204`, `okOnly`, `bodyError`) → `ack=false`, `health.status="stale"`, `disk="BEFORE"`.
+    - `B01-R2`: `first=false`, `firstHealth.status="stale"`, `second=true`, `secondHealth.status="idle"`, `calls=2`, `disk="SECOND"`.
+    - `B01-R3` (`version` & `recovery`): `ok=false`, `during.dirty=true`, `paused=false`, `dirty=true`, `liveColor="#234567"`, `history=1`; оба control-теста нормального восстановления проходят.
+    - `B01-R4`: `afterUndo: live=false, disk=false, clips=0`; `afterRetry: live=false, disk=false, clips=0, retryResult=false`.
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-repros-after.log`
+- **Все затронутые существующие и новые регрессии репозитория (42 файла):**
+  - Команда: `STUDIO_TEST=1 STUDIO_DATA_DIR="$SCRATCH/data2" STUDIO_SUPPORT_DIR="$SCRATCH/support2" LIPSYNC_HOME="$SCRATCH/lipsync2" bun test src/services/storage/__tests__/ src/commands/media/__tests__/ src/core/managers/__tests__/ src/project/__tests__/ src/commands/__tests__/ src/commands/timeline/clipboard/__tests__/ src/i18n/__tests__/toast-length.test.ts` (cwd `apps/web`, Bun 1.2.18)
+  - Expected: все 178 исходных + 6 новых регрессионных тестов (`B01-R1..R4`) проходят без ослабления assertions
+  - Actual: **184 pass, 0 fail (5,576 expect() calls, 42 files)**
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-repo-suites.log`
+- **TypeScript typecheck gate:**
+  - Команда: `NODE_OPTIONS="--max-old-space-size=6100" node ../../node_modules/typescript/bin/tsc --noEmit --incremental false --pretty false` (cwd `apps/web`)
+  - Expected: 0 errors, exit 0
+  - Actual: **PASS, 0 errors, exit 0**
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-tsc-after.log`
+- **Next.js production build gate:**
+  - Команда: `NODE_OPTIONS="--max-old-space-size=6100" node ../../node_modules/next/dist/bin/next build` (cwd `apps/web`)
+  - Expected: exit 0
+  - Actual: **PASS, exit 0** (Next.js 16.2.4 Turbopack; compile 21.2s, TS 39.3s, 8/8 static pages; сохранены 17 предсуществующих Turbopack/NFT tracing warnings в логе — не являются продуктовой регрессией DATA и не маскировались; это тайминги сборки, не бенчмарки производительности приложения)
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-next-build.log`
