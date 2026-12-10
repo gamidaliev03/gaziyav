@@ -83,6 +83,7 @@ class StorageService {
 	private savedSoundsAdapter: IndexedDBAdapter<SavedSoundsData>;
 	private config: StorageConfig;
 	private migrationsPromise: Promise<void> | null = null;
+	private mediaWrites = new Map<string, Promise<void>>();
 
 	constructor() {
 		this.config = {
@@ -115,6 +116,19 @@ class StorageService {
 			if (this.migrationsPromise === migration) this.migrationsPromise = null;
 			throw error;
 		}
+	}
+
+	/** Serialize a file/metadata operation, in invocation order, for one project/asset. */
+	private writeMedia<T>(projectId: string, id: string, write: () => Promise<T>): Promise<T> {
+		const key = JSON.stringify([projectId, id]);
+		const previous = this.mediaWrites.get(key);
+		const task = previous ? previous.then(write, write) : write();
+		const settled = task.then(() => {}, () => {});
+		this.mediaWrites.set(key, settled);
+		void settled.then(() => {
+			if (this.mediaWrites.get(key) === settled) this.mediaWrites.delete(key);
+		});
+		return task;
 	}
 
 	private getProjectMediaAdapters({ projectId }: { projectId: string }) {
@@ -637,6 +651,13 @@ class StorageService {
 		projectId: string;
 		mediaAsset: MediaAsset;
 	}): Promise<{ inPlace: boolean; source?: ImportSource }> {
+		return this.writeMedia(projectId, mediaAsset.id, () => this.saveMediaAssetNow({ projectId, mediaAsset }));
+	}
+
+	private async saveMediaAssetNow({
+		projectId,
+		mediaAsset,
+	}: { projectId: string; mediaAsset: MediaAsset }): Promise<{ inPlace: boolean; source?: ImportSource }> {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
 		// a file loaded from a project (duplicating it, a version opened as a copy) keeps how it was held there
@@ -737,6 +758,10 @@ class StorageService {
 
 	/** Media → Rename: the name in the project's media list; the file itself stays as it is. */
 	async renameMediaAsset({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<void> {
+		return this.writeMedia(projectId, id, () => this.renameMediaAssetNow({ projectId, id, name }));
+	}
+
+	private async renameMediaAssetNow({ projectId, id, name }: { projectId: string; id: string; name: string }): Promise<void> {
 		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
 		const current = await mediaMetadataAdapter.get(id);
 		if (!current || current.name === name) return;
@@ -967,6 +992,10 @@ class StorageService {
 		projectId: string;
 		id: string;
 	}): Promise<void> {
+		return this.writeMedia(projectId, id, () => this.deleteMediaAssetNow({ projectId, id }));
+	}
+
+	private async deleteMediaAssetNow({ projectId, id }: { projectId: string; id: string }): Promise<void> {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
 

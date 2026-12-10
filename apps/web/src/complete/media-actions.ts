@@ -8,6 +8,7 @@
 import { Command, type CommandResult } from "@/commands/base-command";
 import { holdOutOfUseMedia } from "@/commands/media/remove-media-asset";
 import { mediaDependencies, mediaIdsIn } from "@/media/references";
+import { whenStored } from "@/media/store-tracker";
 import type { EditorCore } from "@/core";
 import { t } from "@/i18n";
 import { processMediaAssets } from "@/media/processing";
@@ -135,7 +136,11 @@ export function renameMedia(editor: EditorCore, id: string, name: string): boole
 	// The name on disk follows the presses in their order (two renames in a row, or a rename and its ⌘Z, could land the
 	// other way round), and a write that fails says so instead of leaving the new name to vanish at the next launch.
 	const write = (to: string) => {
+		// A Redo may be visible before its queued file write starts. Keep this later user edit
+		// after that write as well as after earlier renames.
+		const stored = whenStored(id);
 		mediaMetadataWrites = mediaMetadataWrites
+			.then(() => stored)
 			.then(() => storageService.renameMediaAsset({ projectId, id, name: to }))
 			.catch((error: unknown) => {
 				console.error("[media rename]", error);

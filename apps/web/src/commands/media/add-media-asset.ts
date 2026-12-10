@@ -78,11 +78,20 @@ function getOrCreateLedger(projectId: string, assetId: string): AssetLedgerEntry
 }
 
 export async function flushPendingMediaWrites(projectId?: string): Promise<void> {
-	const entries = [...assetLedgers.values()].filter(
-		(entry) => projectId === undefined || entry.projectId === projectId,
-	);
-	if (entries.length === 0) return;
-	await Promise.allSettled(entries.map((entry) => entry.chain));
+	for (;;) {
+		const entries = [...assetLedgers.values()].filter(
+			(entry) => projectId === undefined || entry.projectId === projectId,
+		);
+		const chains = entries.map((entry) => entry.chain);
+		await Promise.allSettled(chains);
+		// Undo/Redo may append work while a Retry is settling. Drain that work too.
+		const current = [...assetLedgers.values()].filter(
+			(entry) => projectId === undefined || entry.projectId === projectId,
+		);
+		if (current.length === entries.length && entries.every(
+			(entry, index) => entry.inFlightCount === 0 && entry.chain === chains[index],
+		)) return;
+	}
 }
 
 export function getFailedMediaImports(projectId?: string): ReadonlyArray<FailedMediaImportNotice> {
@@ -418,6 +427,8 @@ export class AddMediaAssetCommand extends Command {
 
 		const activeProject = editor.project.getActiveOrNull();
 		const isOwningProjectActive = activeProject?.metadata.id === this.projectId;
+		const undoSession = editor.project.getSessionRevision();
+		const undoMediaSession = editor.media.getSessionToken();
 		let liveOriginalId: string | null = null;
 
 		if (isOwningProjectActive && activeProject) {
@@ -447,9 +458,21 @@ export class AddMediaAssetCommand extends Command {
 		if (liveOriginalId) originalIdsToDelete.add(liveOriginalId);
 
 		const runDelete = async () => {
-			await storageService.deleteMediaAsset({ projectId, id: assetId }).catch((error) => {
-				console.error("Failed to delete media item on undo:", error);
-			});
+			const currentEditor = EditorCore.getInstance();
+			const sameProject = currentEditor.project.getActiveOrNull()?.metadata.id === projectId;
+			const reopened = currentEditor.project.getSessionRevision() !== undoSession ||
+				currentEditor.media.getSessionToken() !== undoMediaSession;
+			// Undo removed its live asset synchronously. A tile present now belongs to later work
+			// (Redo or another import), so this queued delete must not remove its persisted copy.
+			const newerLiveOwner = sameProject && (
+				currentEditor.media.getAssets().some((item) => item.id === assetId) ||
+				(reopened && currentEditor.media.isLoadingMedia())
+			);
+			if (!newerLiveOwner) {
+				await storageService.deleteMediaAsset({ projectId, id: assetId }).catch((error) => {
+					console.error("Failed to delete media item on undo:", error);
+				});
+			}
 			for (const originalId of originalIdsToDelete) {
 				await storageService
 					.deleteMediaAsset({ projectId, id: originalId })
@@ -914,41 +937,24 @@ export class AddMediaAssetCommand extends Command {
 			ledger.knownOriginalIds.add(retryOriginalForSave.id);
 		}
 
-		const enqueueReconcileDelete = async (deleteOriginalId: string | null): Promise<void> => {
-			const runCleanup = async () => {
-				if (ledger.desired !== "absent") {
-					return;
-				}
-				const ed = EditorCore.getInstance();
-				const activeNow = ed.project.getActiveOrNull();
-				if (
-					activeNow?.metadata.id === projectId &&
-					owningSession !== null &&
-					!isOwningLiveSession(ed) &&
-					(ed.media.isLoadingMedia() || ed.media.getAssets().some((item) => item.id === assetId))
-				) {
-					return;
-				}
-				await storageService.deleteMediaAsset({ projectId, id: assetId }).catch(() => {});
-				if (deleteOriginalId && ledger.desired === "absent") {
-					await storageService.deleteMediaAsset({ projectId, id: deleteOriginalId }).catch(() => {});
-					if (ledger.generation === retryGen) {
-						ledger.knownOriginalIds.delete(deleteOriginalId);
-					}
-				}
-			};
-
-			const wasIdle = ledger.inFlightCount === 0;
-			ledger.inFlightCount += 1;
-			const cleanupTask = wasIdle ? runCleanup() : ledger.chain.then(runCleanup);
-			ledger.chain = cleanupTask
-				.catch(() => {})
-				.finally(() => {
-					ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
-				});
-			await cleanupTask.catch(() => {});
+		// This runs inside Retry's ledger operation. Enqueuing it behind that same operation
+		// and awaiting it would deadlock; later Undo/Redo is already queued after this cleanup.
+		const reconcileDelete = async (deleteOriginalId: string | null): Promise<void> => {
+			if (ledger.desired !== "absent") return;
+			const ed = EditorCore.getInstance();
+			const activeNow = ed.project.getActiveOrNull();
+			const live = ed.media.getAssets().find((item) => item.id === assetId);
+			if (
+				activeNow?.metadata.id === projectId &&
+				((live && live !== retryAsset) ||
+					(owningSession !== null && !isOwningLiveSession(ed) && ed.media.isLoadingMedia()))
+			) return;
+			await storageService.deleteMediaAsset({ projectId, id: assetId }).catch(() => {});
+			if (deleteOriginalId && ledger.desired === "absent") {
+				await storageService.deleteMediaAsset({ projectId, id: deleteOriginalId }).catch(() => {});
+				if (ledger.generation === retryGen) ledger.knownOriginalIds.delete(deleteOriginalId);
+			}
 		};
-
 		const rollbackOptimisticLive = () => {
 			const ed = EditorCore.getInstance();
 			if (!isOwningLiveSession(ed)) return;
@@ -964,7 +970,7 @@ export class AddMediaAssetCommand extends Command {
 
 		const retrySnapshot: MediaAsset = { ...retryAsset };
 
-		const runRetry = (async (): Promise<boolean> => {
+		const runRetry = async (): Promise<boolean> => {
 			let saved: Awaited<ReturnType<typeof storageService.saveMediaAsset>>;
 			try {
 				saved = await storageService.saveMediaAsset({
@@ -975,7 +981,7 @@ export class AddMediaAssetCommand extends Command {
 				if (ledger.generation === retryGen) {
 					ledger.desired = "absent";
 					rollbackOptimisticLive();
-					await enqueueReconcileDelete(retryOriginalForSave?.id ?? null);
+					await reconcileDelete(retryOriginalForSave?.id ?? null);
 					if (ledger.generation === retryGen) {
 						onRetryFailed(retryGen, retryError);
 					}
@@ -998,7 +1004,7 @@ export class AddMediaAssetCommand extends Command {
 				}
 				// Reconcile the late disk write through the serialized per-asset ledger without
 				// deleting a later Redo's or a new session's asset.
-				await enqueueReconcileDelete(retryOriginalForSave?.id ?? null);
+				await reconcileDelete(retryOriginalForSave?.id ?? null);
 				return false;
 			}
 
@@ -1045,17 +1051,25 @@ export class AddMediaAssetCommand extends Command {
 				if (ownsGenFinal && !ownsSessionFinal) {
 					ledger.desired = "absent";
 				}
-				await enqueueReconcileDelete(wroteOriginal ? (retryOriginalForSave?.id ?? null) : null);
+				await reconcileDelete(wroteOriginal ? (retryOriginalForSave?.id ?? null) : null);
 				return false;
 			}
 
 			clearFailedImport(projectId, assetId);
 			return true;
-		})();
+		};
 
+		const wasIdle = ledger.inFlightCount === 0;
+		ledger.inFlightCount += 1;
+		const retryTask = wasIdle ? runRetry() : ledger.chain.then(runRetry);
+		ledger.chain = retryTask
+			.then(() => {}, () => {})
+			.finally(() => {
+				ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
+			});
 		if (isLive) {
-			trackStore(assetId, runRetry.then(() => undefined), retrySnapshot.file);
+			trackStore(assetId, ledger.chain, retrySnapshot.file);
 		}
-		return runRetry;
+		return retryTask;
 	}
 }

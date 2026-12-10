@@ -1112,9 +1112,12 @@ describe("B01-R4: pending Retry respects per-asset ledger across Undo, Redo, ses
 			const pendingRetry = notices[0].retry();
 			await retryStarted.promise;
 
-			// Undo while Retry's saveMediaAsset is still in flight
+			// Undo is immediate in memory, but its flush now also waits for the pending Retry.
 			editor.command.undo();
-			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+			let undoFlushed = false;
+			const pendingUndoFlush = addMediaMod.flushPendingMediaWrites(project.metadata.id).then(() => { undoFlushed = true; });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(undoFlushed).toBe(false);
 			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(false);
 			expect(disk.has(add.getAssetId())).toBe(false);
 			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(0);
@@ -1122,6 +1125,8 @@ describe("B01-R4: pending Retry respects per-asset ledger across Undo, Redo, ses
 			// Release pending Retry save -> reconciled delete ensures zero resurrection on disk
 			retrySave.resolve();
 			const retryResult = await pendingRetry;
+			await pendingUndoFlush;
+			expect(undoFlushed).toBe(true);
 			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
 
 			expect(retryResult).toBe(false);
@@ -1206,11 +1211,16 @@ describe("B01-R4: pending Retry respects per-asset ledger across Undo, Redo, ses
 			editor.command.redo();
 			const redoOriginalId = editor.media.getEditingOriginal(add.getAssetId())?.id;
 			expect(redoOriginalId).toBeDefined();
-			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+			let redoFlushed = false;
+			const pendingRedoFlush = addMediaMod.flushPendingMediaWrites(project.metadata.id).then(() => { redoFlushed = true; });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(redoFlushed).toBe(false);
 
-			// Now stale Retry resolves -> must NOT delete Redo's asset or editingOriginal!
+			// Now stale Retry resolves -> queued Redo persists after it, retaining its asset and original.
 			retrySave.resolve();
 			const retryResult = await pendingRetry;
+			await pendingRedoFlush;
+			expect(redoFlushed).toBe(true);
 			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
 
 			expect(retryResult).toBe(false);
