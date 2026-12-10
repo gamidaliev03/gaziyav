@@ -112,6 +112,17 @@ function recordFailedImport(notice: FailedMediaImportNotice): void {
 	failedImports.set(notice.projectId, filtered);
 }
 
+function clearFailedImport(projectId: string, assetId: string): void {
+	const list = failedImports.get(projectId);
+	if (!list) return;
+	const filtered = list.filter((item) => item.assetId !== assetId);
+	if (filtered.length === 0) {
+		failedImports.delete(projectId);
+	} else {
+		failedImports.set(projectId, filtered);
+	}
+}
+
 function isCancellationError(error: unknown): boolean {
 	if (!error || typeof error !== "object") return false;
 	const candidate = error as { name?: unknown; code?: unknown; cancelled?: unknown; aborted?: unknown };
@@ -221,6 +232,9 @@ export class AddMediaAssetCommand extends Command {
 		const ledger = getOrCreateLedger(this.projectId, this.assetId);
 		const execGen = ++ledger.generation;
 		ledger.desired = "present";
+		clearFailedImport(this.projectId, this.assetId);
+		const owningSession = isOwningProjectActive ? editor.project.getSessionRevision() : null;
+		const owningMediaSession = isOwningProjectActive ? editor.media.getSessionToken() : null;
 
 		const createdAsset: MediaAsset = {
 			...this.asset,
@@ -304,6 +318,12 @@ export class AddMediaAssetCommand extends Command {
 			...(this.editingOriginal ? { editingOriginal: this.editingOriginal } : {}),
 		};
 
+		const isOwningLiveSession = (currentEditor: EditorCore): boolean =>
+			currentEditor.project.getActiveOrNull()?.metadata.id === projectId &&
+			(owningSession === null ||
+				(currentEditor.project.getSessionRevision() === owningSession &&
+					currentEditor.media.getSessionToken() === owningMediaSession));
+
 		const runSave = async () => {
 			if (ledger.generation !== execGen || ledger.desired !== "present") {
 				return;
@@ -316,7 +336,7 @@ export class AddMediaAssetCommand extends Command {
 				return;
 			}
 			const currentEditor = EditorCore.getInstance();
-			if (currentEditor.project.getActiveOrNull()?.metadata.id === projectId) {
+			if (isOwningLiveSession(currentEditor)) {
 				const live = currentEditor.media.getAssets().find((item) => item.id === assetId);
 				if (live) {
 					if (saved?.source) live.source = saved.source;
@@ -324,6 +344,9 @@ export class AddMediaAssetCommand extends Command {
 				}
 			}
 			if (originalForSave) {
+				if (ledger.generation !== execGen || ledger.desired !== "present") {
+					return;
+				}
 				try {
 					const savedOriginal = await storageService.saveMediaAsset({
 						projectId,
@@ -332,7 +355,7 @@ export class AddMediaAssetCommand extends Command {
 					if (
 						ledger.generation === execGen &&
 						ledger.desired === "present" &&
-						currentEditor.project.getActiveOrNull()?.metadata.id === projectId
+						isOwningLiveSession(currentEditor)
 					) {
 						const liveOriginal = currentEditor.media.getEditingOriginal(assetId);
 						if (liveOriginal && liveOriginal.id === originalForSave.id) {
@@ -366,12 +389,15 @@ export class AddMediaAssetCommand extends Command {
 				ledger.desired = "absent";
 				await this.rollbackFailedExecution({
 					error,
+					ledger,
 					projectId,
 					sceneId,
 					assetId,
 					assetSnapshot,
 					originalForSave,
 					execGen,
+					owningSession,
+					owningMediaSession,
 					fpsRatchet: fpsRatchetSnapshot,
 					assetSourceForRetry,
 				});
@@ -388,24 +414,17 @@ export class AddMediaAssetCommand extends Command {
 		const ledger = getOrCreateLedger(this.projectId, this.assetId);
 		const undoGen = ++ledger.generation;
 		ledger.desired = "absent";
+		clearFailedImport(this.projectId, this.assetId);
 
 		const activeProject = editor.project.getActiveOrNull();
 		const isOwningProjectActive = activeProject?.metadata.id === this.projectId;
 		let liveOriginalId: string | null = null;
 
 		if (isOwningProjectActive && activeProject) {
-			const liveOriginal = editor.media.getEditingOriginal(this.assetId);
+			const liveOriginal = editor.media.detachEditingOriginal({ assetId: this.assetId });
 			if (liveOriginal) {
 				liveOriginalId = liveOriginal.id;
 				ledger.knownOriginalIds.add(liveOriginal.id);
-				if (liveOriginal.url?.startsWith("blob:")) {
-					URL.revokeObjectURL(liveOriginal.url);
-				}
-				// Remove from in-memory originals immediately without firing an unqueued storage delete;
-				// the serialized deleteTask below removes both asset and original in order.
-				(editor.media as unknown as { originals?: Map<string, MediaAsset> }).originals?.delete(
-					this.assetId,
-				);
 			}
 			const remainingAssets = editor.media
 				.getAssets()
@@ -528,35 +547,61 @@ export class AddMediaAssetCommand extends Command {
 
 	private async rollbackFailedExecution({
 		error,
+		ledger,
 		projectId,
 		sceneId,
 		assetId,
 		assetSnapshot,
 		originalForSave,
 		execGen,
+		owningSession,
+		owningMediaSession,
 		fpsRatchet,
 		assetSourceForRetry,
 	}: {
 		error: unknown;
+		ledger: AssetLedgerEntry;
 		projectId: string;
 		sceneId: string | null;
 		assetId: string;
 		assetSnapshot: MediaAsset;
 		originalForSave: MediaAsset | null;
 		execGen: number;
+		owningSession: number | null;
+		owningMediaSession: number | null;
 		fpsRatchet: FpsRatchetSnapshot | null;
 		assetSourceForRetry: Omit<MediaAsset, "id"> & { editingOriginal?: File };
 	}): Promise<void> {
+		const stillOwned = (): boolean =>
+			ledger.generation === execGen && ledger.desired === "absent";
+		const isOwningLiveSession = (ed: EditorCore): boolean =>
+			ed.project.getActiveOrNull()?.metadata.id === projectId &&
+			(owningSession === null ||
+				(ed.project.getSessionRevision() === owningSession &&
+					ed.media.getSessionToken() === owningMediaSession));
+
+		if (!stillOwned()) {
+			return;
+		}
+
 		const cancelled = isCancellationError(error);
 		if (!cancelled) {
 			console.error("Failed to save media item:", error);
 		}
 
 		await storageService.deleteMediaAsset({ projectId, id: assetId }).catch(() => {});
+		if (!stillOwned()) {
+			return;
+		}
+
 		if (originalForSave) {
 			await storageService
 				.deleteMediaAsset({ projectId, id: originalForSave.id })
 				.catch(() => {});
+			if (!stillOwned()) {
+				return;
+			}
+			ledger.knownOriginalIds.delete(originalForSave.id);
 		}
 
 		const editor = EditorCore.getInstance();
@@ -564,16 +609,24 @@ export class AddMediaAssetCommand extends Command {
 		let affectedReferences: AffectedMediaReference[] = [];
 
 		if (activeProject && activeProject.metadata.id === projectId) {
-			if (originalForSave) {
-				await editor.media
-					.dropEditingOriginal({ projectId, assetId })
-					.catch(() => {});
+			// If the project was closed and reopened into a new session while rollback was awaiting storage,
+			// this stale rollback no longer owns the live session and must not mutate it (DATA-REVIEW-04).
+			if (!isOwningLiveSession(editor)) {
+				return;
 			}
 
-			const remainingAssets = editor.media
-				.getAssets()
-				.filter((item) => item.id !== assetId);
-			editor.media.setAssets({ assets: remainingAssets });
+			if (originalForSave) {
+				editor.media.detachEditingOriginal({
+					assetId,
+					originalId: originalForSave.id,
+				});
+			}
+
+			const currentAssets = editor.media.getAssets();
+			const remainingAssets = currentAssets.filter((item) => item.id !== assetId);
+			if (remainingAssets.length !== currentAssets.length) {
+				editor.media.setAssets({ assets: remainingAssets });
+			}
 
 			const currentScenes = editor.scenes.getScenes();
 			if (currentScenes.length > 0) {
@@ -590,7 +643,11 @@ export class AddMediaAssetCommand extends Command {
 			}
 
 			const latestActive = editor.project.getActiveOrNull();
-			if (fpsRatchet && latestActive && latestActive.metadata.id === projectId) {
+			if (
+				fpsRatchet &&
+				latestActive &&
+				isOwningLiveSession(editor)
+			) {
 				this.revertActiveProjectFpsIfOwned({
 					editor,
 					activeProject: latestActive,
@@ -602,6 +659,9 @@ export class AddMediaAssetCommand extends Command {
 			// Owning project is inactive (switched to another project or closed): resolve strictly against
 			// the owning project's stored ledger without touching the currently open project's state or history.
 			const loaded = await storageService.loadProject({ id: projectId }).catch(() => null);
+			if (!stillOwned() || editor.project.getActiveOrNull()?.metadata.id === projectId) {
+				return;
+			}
 			if (loaded?.project && loaded.project.metadata.id === projectId) {
 				let storedProject = loaded.project;
 				let projectChanged = false;
@@ -627,6 +687,9 @@ export class AddMediaAssetCommand extends Command {
 					const storedMedia = await storageService
 						.loadAllMediaAssets({ projectId })
 						.catch(() => []);
+					if (!stillOwned() || editor.project.getActiveOrNull()?.metadata.id === projectId) {
+						return;
+					}
 					const remainingStored = storedMedia.filter((item) => item.id !== assetId);
 					const highestRemaining = getHighestImportedVideoFps({
 						mediaAssets: remainingStored,
@@ -657,7 +720,11 @@ export class AddMediaAssetCommand extends Command {
 					}
 				}
 
-				if (projectChanged && editor.project.getActiveOrNull()?.metadata.id !== projectId) {
+				if (
+					projectChanged &&
+					stillOwned() &&
+					editor.project.getActiveOrNull()?.metadata.id !== projectId
+				) {
 					await storageService
 						.saveProject({
 							project: {
@@ -669,8 +736,21 @@ export class AddMediaAssetCommand extends Command {
 							},
 						})
 						.catch(() => {});
+					if (!stillOwned()) {
+						return;
+					}
 				}
 			}
+		}
+
+		if (!stillOwned()) {
+			return;
+		}
+		if (
+			editor.project.getActiveOrNull()?.metadata.id === projectId &&
+			!isOwningLiveSession(editor)
+		) {
+			return;
 		}
 
 		const kind: MediaImportFailureKind = cancelled
@@ -689,17 +769,16 @@ export class AddMediaAssetCommand extends Command {
 			error,
 			affectedReferences,
 			retry: async () => {
+				if (ledger.generation !== execGen || ledger.desired !== "absent") {
+					return false;
+				}
 				const retryEditor = EditorCore.getInstance();
 				const added = await retryEditor.media.addMediaAsset({
 					projectId,
 					asset: { ...assetSourceForRetry, id: assetId },
 				});
 				if (added) {
-					const existing = failedImports.get(projectId) ?? [];
-					failedImports.set(
-						projectId,
-						existing.filter((entry) => entry.assetId !== assetId),
-					);
+					clearFailedImport(projectId, assetId);
 					return true;
 				}
 				return false;

@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { toast } from "sonner";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import type { MediaAsset } from "@/media/types";
 import type { TProject } from "@/project/types";
@@ -685,6 +686,369 @@ describe("EDIT-18: automatic project format undoes and redoes with its initiatin
 			await addMediaMod.flushPendingMediaWrites();
 			saveSpy.mockRestore();
 			delSpy.mockRestore();
+		}
+	});
+});
+
+describe("DATA-REVIEW-04: stale async rollback never corrupts redone generation or reopened session", () => {
+	test("Redo while failed cleanup awaits deleteMediaAsset preserves live asset, clip, editingOriginal, FPS, unrelated media, and disk copy without false failure notice", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const project = buildProject({
+			id: "proj-dr04-redo",
+			fps: { numerator: 24, denominator: 1 },
+			originalCanvasSize: { width: 1920, height: 1080 },
+		});
+		activateProject(editor, project);
+
+		const unrelated: MediaAsset = {
+			...makeVideoAsset({ name: "unrelated.mp4", fps: 24 }),
+			id: "dr04-unrelated",
+		};
+		editor.media.setAssets({ assets: [unrelated] });
+
+		const firstSave = deferred<{ inPlace: boolean }>();
+		const cleanupStarted = deferred<void>();
+		const cleanupGate = deferred<void>();
+		let saves = 0;
+		let deletes = 0;
+		const disk = new Map<string, MediaAsset>();
+		disk.set(unrelated.id, unrelated);
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			async ({ mediaAsset }) => {
+				saves += 1;
+				if (saves === 1) return firstSave.promise;
+				disk.set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			},
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ id }) => {
+				deletes += 1;
+				if (deletes === 1) {
+					cleanupStarted.resolve();
+					await cleanupGate.promise;
+				}
+				disk.delete(id);
+			},
+		);
+
+		try {
+			const originalFile = new File(["hevc-4k"], "camera-raw.mov", { type: "video/quicktime" });
+			const add = new addMediaMod.AddMediaAssetCommand({
+				projectId: project.metadata.id,
+				asset: makeVideoAsset({ name: "pasted60.mp4", fps: 60, editingOriginal: originalFile }),
+			});
+			const insert = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: add.getAssetId(),
+					mediaType: "video",
+					name: "pasted60.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([add, insert]) });
+
+			// First save fails and rollback enters await deleteMediaAsset(...)
+			firstSave.reject(new Error("Injected first write failure"));
+			await cleanupStarted.promise;
+
+			// While old cleanup is suspended inside deleteMediaAsset, user Undoes then Redoes
+			editor.command.undo();
+			editor.command.redo();
+			const redoneOriginalId = editor.media.getEditingOriginal(add.getAssetId())?.id;
+			expect(redoneOriginalId).toBeDefined();
+
+			// Old cleanup's deleteMediaAsset resolves -> must NOT wipe redone live asset, clip, editingOriginal, or FPS!
+			cleanupGate.resolve();
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			expect(disk.has(add.getAssetId())).toBe(true);
+			expect(disk.has(redoneOriginalId!)).toBe(true);
+			expect(disk.has(unrelated.id)).toBe(true);
+			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(true);
+			expect(editor.media.getAssets().some((a) => a.id === unrelated.id)).toBe(true);
+			expect(editor.media.getEditingOriginal(add.getAssetId())?.id).toBe(redoneOriginalId);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(1);
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+			expect(addMediaMod.getFailedMediaImports(project.metadata.id)).toHaveLength(0);
+			expect(toastErrSpy).not.toHaveBeenCalled();
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+
+	test("Undo without Redo while cleanup awaits deleteMediaAsset leaves undone asset absent on disk/memory with no stale failure notice", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const project = buildProject({
+			id: "proj-dr04-undo-only",
+			fps: { numerator: 24, denominator: 1 },
+			originalCanvasSize: { width: 1920, height: 1080 },
+		});
+		activateProject(editor, project);
+
+		const unrelated: MediaAsset = {
+			...makeVideoAsset({ name: "keep.mp4", fps: 24 }),
+			id: "dr04-keep",
+		};
+		editor.media.setAssets({ assets: [unrelated] });
+
+		const firstSave = deferred<{ inPlace: boolean }>();
+		const cleanupStarted = deferred<void>();
+		const cleanupGate = deferred<void>();
+		let deletes = 0;
+		const disk = new Map<string, MediaAsset>([[unrelated.id, unrelated]]);
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			() => firstSave.promise,
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ id }) => {
+				deletes += 1;
+				if (deletes === 1) {
+					cleanupStarted.resolve();
+					await cleanupGate.promise;
+				}
+				disk.delete(id);
+			},
+		);
+
+		try {
+			const add = new addMediaMod.AddMediaAssetCommand({
+				projectId: project.metadata.id,
+				asset: makeVideoAsset({ name: "undo-only.mp4", fps: 60 }),
+			});
+			const insert = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: add.getAssetId(),
+					mediaType: "video",
+					name: "undo-only.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([add, insert]) });
+
+			firstSave.reject(new Error("Write failed"));
+			await cleanupStarted.promise;
+
+			// User Undoes (and does NOT Redo)
+			editor.command.undo();
+			cleanupGate.resolve();
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			expect(disk.has(add.getAssetId())).toBe(false);
+			expect(disk.has(unrelated.id)).toBe(true);
+			expect(editor.media.getAssets().map((a) => a.id)).toEqual([unrelated.id]);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(0);
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 24, denominator: 1 });
+			expect(addMediaMod.getFailedMediaImports(project.metadata.id)).toHaveLength(0);
+			expect(toastErrSpy).not.toHaveBeenCalled();
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+
+	test("same-ID project close and reopen mid-cleanup prevents stale rollback from mutating the reopened session; stale retry is ignored", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const projectId = "proj-dr04-reopen";
+		const project1 = buildProject({
+			id: projectId,
+			fps: { numerator: 24, denominator: 1 },
+			originalCanvasSize: { width: 1920, height: 1080 },
+		});
+		activateProject(editor, project1);
+
+		const firstSave = deferred<{ inPlace: boolean }>();
+		const cleanupStarted = deferred<void>();
+		const cleanupGate = deferred<void>();
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			() => firstSave.promise,
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async () => {
+				cleanupStarted.resolve();
+				await cleanupGate.promise;
+			},
+		);
+
+		try {
+			const add = new addMediaMod.AddMediaAssetCommand({
+				projectId,
+				asset: makeVideoAsset({ name: "old-session.mp4", fps: 60 }),
+			});
+			editor.command.execute({ command: add });
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+
+			firstSave.reject(new Error("Old session save failure"));
+			await cleanupStarted.promise;
+
+			// Close project and reopen the SAME projectId into a brand-new live session
+			editor.project.closeProject();
+			const reopenedProject = buildProject({
+				id: projectId,
+				fps: { numerator: 60, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, reopenedProject);
+			const reopenedAsset: MediaAsset = {
+				...makeVideoAsset({ name: "reopened-live.mp4", fps: 60 }),
+				id: add.getAssetId(),
+			};
+			editor.media.setAssets({ assets: [reopenedAsset] });
+
+			// Stale rollback from session 1 finishes awaiting deleteMediaAsset -> MUST NOT touch session 2!
+			cleanupGate.resolve();
+			await addMediaMod.flushPendingMediaWrites(projectId);
+
+			expect(editor.project.getActive().metadata.id).toBe(projectId);
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(true);
+			expect(addMediaMod.getFailedMediaImports(projectId)).toHaveLength(0);
+			expect(toastErrSpy).not.toHaveBeenCalled();
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+
+	test("project switch mid-cleanup isolates active project B; manual FPS override survives rollback; stale retry after Redo is a safe no-op", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const storedProjects = new Map<string, TProject>();
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveProjectSpy = spyOn(storageMod.storageService, "saveProject").mockImplementation(
+			async ({ project }) => {
+				storedProjects.set(project.metadata.id, structuredClone(project));
+			},
+		);
+		const loadProjectSpy = spyOn(storageMod.storageService, "loadProject").mockImplementation(
+			async ({ id }) => {
+				const found = storedProjects.get(id);
+				return found ? { project: structuredClone(found) } : null;
+			},
+		);
+		const loadMediaSpy = spyOn(storageMod.storageService, "loadAllMediaAssets").mockResolvedValue([]);
+		const firstSave = deferred<{ inPlace: boolean }>();
+		const cleanupStarted = deferred<void>();
+		const cleanupGate = deferred<void>();
+		let saveCalls = 0;
+		const saveMediaSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			async () => {
+				saveCalls += 1;
+				if (saveCalls === 1) return firstSave.promise;
+				return { inPlace: false };
+			},
+		);
+		let delCalls = 0;
+		const deleteMediaSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async () => {
+				delCalls += 1;
+				if (delCalls === 1) {
+					cleanupStarted.resolve();
+					await cleanupGate.promise;
+				}
+			},
+		);
+
+		try {
+			// 1. Project A pastes 60fps clip (24 -> 60), user overrides FPS manually to 60, save fails, cleanup enters deleteMediaAsset,
+			//    then user switches to Project B before deleteMediaAsset finishes!
+			const projectA = buildProject({
+				id: "proj-dr04-switch-A",
+				fps: { numerator: 24, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, projectA);
+
+			const addA = new addMediaMod.AddMediaAssetCommand({
+				projectId: projectA.metadata.id,
+				asset: makeVideoAsset({ name: "clipA60.mp4", fps: 60 }),
+			});
+			const insA = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: addA.getAssetId(),
+					mediaType: "video",
+					name: "clipA60.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([addA, insA]) });
+			// User manually confirms 60 fps override
+			await editor.project.updateSettings({ settings: { fps: { numerator: 60, denominator: 1 } } });
+			storedProjects.set(projectA.metadata.id, {
+				...structuredClone(editor.project.getActive()),
+				scenes: structuredClone(editor.scenes.getScenes()),
+			});
+
+			firstSave.reject(new Error("Switch-mid-cleanup IO failure"));
+			await cleanupStarted.promise;
+
+			// Switch to Project B while cleanup is suspended at deleteMediaAsset
+			const projectB = buildProject({
+				id: "proj-dr04-switch-B",
+				fps: { numerator: 30, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, projectB);
+			const bSnapshot = JSON.stringify(editor.scenes.getScenes());
+
+			cleanupGate.resolve();
+			await addMediaMod.flushPendingMediaWrites(projectA.metadata.id);
+
+			// Project B stays 100% untouched
+			expect(editor.project.getActive().metadata.id).toBe(projectB.metadata.id);
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 30, denominator: 1 });
+			expect(JSON.stringify(editor.scenes.getScenes())).toBe(bSnapshot);
+			expect(editor.save.getIsDirty()).toBe(false);
+
+			// Project A in storage had the orphaned clip removed while preserving manual 60 fps override!
+			const storedA = storedProjects.get(projectA.metadata.id)!;
+			expect(storedA.scenes[0].tracks.main.elements).toHaveLength(0);
+			expect(storedA.settings.fps).toEqual({ numerator: 60, denominator: 1 });
+
+			// 2. Stale failure notice retry() after a newer Undo/Redo generation returns false and does not call addMediaAsset
+			const noticesA = addMediaMod.getFailedMediaImports(projectA.metadata.id);
+			expect(noticesA).toHaveLength(1);
+			const staleNotice = noticesA[0];
+			// Advance generation by redoing on A
+			addA.redo();
+			await addMediaMod.flushPendingMediaWrites(projectA.metadata.id);
+			const addAssetSpy = spyOn(editor.media, "addMediaAsset");
+			try {
+				expect(await staleNotice.retry()).toBe(false);
+				expect(addAssetSpy).not.toHaveBeenCalled();
+			} finally {
+				addAssetSpy.mockRestore();
+			}
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveProjectSpy.mockRestore();
+			loadProjectSpy.mockRestore();
+			loadMediaSpy.mockRestore();
+			saveMediaSpy.mockRestore();
+			deleteMediaSpy.mockRestore();
 		}
 	});
 });

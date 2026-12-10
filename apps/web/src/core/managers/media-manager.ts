@@ -205,6 +205,25 @@ export class MediaManager {
 		await storageService.deleteMediaAsset({ projectId, id: original.id });
 	}
 
+	/**
+	 * Synchronously detaches the in-memory editing original for `assetId` without issuing an unqueued storage delete.
+	 * When `originalId` is provided, only detaches if the live entry matches that exact original (DATA-REVIEW-04).
+	 */
+	detachEditingOriginal({
+		assetId,
+		originalId,
+	}: {
+		assetId: string;
+		originalId?: string;
+	}): MediaAsset | null {
+		const original = this.originals.get(assetId);
+		if (!original) return null;
+		if (originalId !== undefined && original.id !== originalId) return null;
+		this.originals.delete(assetId);
+		if (original.url?.startsWith("blob:")) URL.revokeObjectURL(original.url);
+		return original;
+	}
+
 	/** For the export quality test: the project as one saved before originals were kept (the export uses the copies). */
 	forgetEditingOriginals(): number {
 		const count = this.originals.size;
