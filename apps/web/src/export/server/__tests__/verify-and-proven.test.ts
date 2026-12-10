@@ -308,7 +308,7 @@ describe("FX-17: verify animated GIF contents and genuine stills", () => {
 			const res = await verifyExport(gifOut, exp);
 			expect(res.ok).toBe(true);
 			expect(res.status).toBe("verified");
-			expect(res.actual?.frames).toBe(exp.expectedFrames);
+			expect(res.actual?.frames).toBe(exp.expectedFrames ?? undefined);
 		}
 	});
 });
