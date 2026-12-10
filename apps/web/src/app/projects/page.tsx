@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { IconSvgElement } from "@/components/ui/icon";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorCore } from "@/core";
 import { smartFilter } from "@/search/smart";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useEditor } from "@/editor/use-editor";
 import { useProjectsStore } from "./store";
-import { createProject } from "./new-project";
+import { createProject, formatThumbnailAspect, PROJECT_FORMATS } from "./new-project";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { useNativeMenu } from "@/components/editor/native-bridge";
 import type { TProjectMetadata, TProjectSortKey, TProjectSortOption } from "@/project/types";
@@ -27,9 +27,8 @@ import { formatDate } from "@/utils/date";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
 	ArrowDown01Icon,
-	CloudIcon,
+	ArrowUpRight01Icon,
 	Copy01Icon,
-	DashboardSquare02Icon,
 	Delete02Icon,
 	Edit03Icon,
 	GridViewIcon,
@@ -37,12 +36,10 @@ import {
 	FolderOpenIcon,
 	InformationCircleIcon,
 	LeftToRightListDashIcon,
-	Message01Icon,
 	MoreHorizontalIcon,
 	Search01Icon,
 	Settings01Icon,
-	Share08Icon,
-	UserAdd01Icon,
+	Upload04Icon,
 } from "@hugeicons/core-free-icons";
 import {
 	ContextMenu,
@@ -110,9 +107,9 @@ const VIEW_MODE_OPTIONS = [
 
 /** CapCut's toast after Move to Trash, with the way to it. */
 function announceTrashed(count: number) {
-	toast(count === 1 ? "Project moved to Trash." : "Projects moved to Trash.", {
+	toast(t(count === 1 ? "Project moved to Trash." : "Projects moved to Trash."), {
 		id: "moved-to-trash",
-		action: { label: "See Trash", onClick: () => useProjectsStore.getState().setPage("trash") },
+		action: { label: t("See Trash"), onClick: () => useProjectsStore.getState().setPage("trash") },
 	});
 }
 
@@ -150,7 +147,7 @@ function useStartProject() {
 	useEffect(() => () => {
 		if (watch.current !== null) window.clearTimeout(watch.current);
 	}, []);
-	const start = async (opts: StartOptions = {}) => {
+	const start = useCallback(async (opts: StartOptions = {}) => {
 		if (busy.current) return;
 		busy.current = true;
 		setStarting(true);
@@ -171,15 +168,16 @@ function useStartProject() {
 		} catch (error) {
 			busy.current = false;
 			setStarting(false);
-			toast.error("Couldn't create a project", {
-				description: error instanceof Error ? error.message : "Free up some disk space and try again.",
+			toast.error(t("Couldn't create a project"), {
+				description: error instanceof Error ? error.message : t("Free up some disk space and try again."),
 			});
 		}
-	};
+	}, [editor, router]);
 	return { start, starting };
 }
 
 export default function ProjectsPage() {
+	const tr = useT();
 	const { searchQuery, sortKey, sortOrder, viewMode, page } = useProjectsStore();
 	const editor = useEditor();
 	const sortOption: TProjectSortOption = `${sortKey}-${sortOrder}`;
@@ -272,7 +270,7 @@ export default function ProjectsPage() {
 			}
 			const media = files.filter((f) => /^(video|audio|image)\//.test(f.type) || /\.(mov|mp4|m4v|webm|mkv|mp3|wav|m4a|aac|png|jpe?g|heic|gif|webp)$/i.test(f.name));
 			if (media.length) void start({ files: media });
-			else toast.error("Those files can't go into a video", { description: "Drop video, audio or image files." });
+			else toast.error(t("Those files can't go into a video"), { description: t("Drop video, audio or image files.") });
 		},
 	};
 
@@ -288,49 +286,55 @@ export default function ProjectsPage() {
 				<div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
 					<div className="mx-auto flex w-full max-w-[1180px] flex-col gap-6 px-8 pt-1 pb-16 xl:px-10">
 						{page === "trash" ? (
-							<TrashView thumb={(project) => <ProjectThumb project={project} cover />} />
+							<TrashView thumb={(project) => <ProjectThumb project={project} />} />
 						) : (
-							<>
-								{/* The page is "Projects" (window title, VoiceOver, tests). */}
-								<h1 className="sr-only">Projects</h1>
-								<section aria-label="Your projects" className="flex flex-col gap-4">
-									<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} onOpenFile={projectFile.pickProjectFile} />
-									{projectListFailed && (
-										<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-foreground/5 px-3 py-2">
-											<p className="text-muted-foreground text-sm">{t("Couldn't read the project list.")}</p>
-											<Button variant="outline" size="sm" onClick={() => void editor.project.loadAllProjects()}>{t("Try again")}</Button>
+							<section aria-label={tr("Your projects")} className="flex flex-col gap-4">
+								<ProjectsToolbar projectIds={ids} onStart={start} starting={starting} onOpenFile={projectFile.pickProjectFile} />
+								{projectListFailed && (
+									<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-foreground/5 px-3 py-2">
+										<p className="text-muted-foreground text-sm">{tr("Couldn't read the project list.")}</p>
+										<Button variant="outline" size="sm" onClick={() => void editor.project.loadAllProjects()}>{tr("Try again")}</Button>
+									</div>
+								)}
+								{!ready ? (
+									<ProjectsSkeleton />
+								) : projectListFailed && totalProjects === 0 ? null : totalProjects === 0 ? (
+									<FirstProject onStart={start} starting={starting} />
+								) : projectsToDisplay.length === 0 ? (
+									<NoResults />
+								) : viewMode === "grid" ? (
+									<div className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-6">
+										{projectsToDisplay.map((project, index) => (
+											<ProjectItem key={project.id} project={project} allProjectIds={ids} index={index} />
+										))}
+									</div>
+								) : (
+									<div className="bg-foreground/[0.03] ring-foreground/[0.06] flex flex-col overflow-hidden rounded-xl ring-1">
+										<div
+											data-projects-list-header=""
+											className="text-muted-foreground border-foreground/[0.06] flex items-center gap-4 border-b px-4 py-2 text-[11px] font-medium"
+										>
+											<span className="size-5 shrink-0" aria-hidden="true" />
+											<span className="min-w-0 flex-1 pl-[3.25rem]">{tr("Name")}</span>
+											<span className="hidden w-16 shrink-0 text-right sm:block">{tr("Duration")}</span>
+											<span className="hidden w-40 shrink-0 text-right md:block">{tr("Last modified")}</span>
+											<span className="size-7 shrink-0" aria-hidden="true" />
 										</div>
-									)}
-									{!ready ? (
-										<ProjectsSkeleton />
-									) : projectListFailed && totalProjects === 0 ? null : totalProjects === 0 ? (
-										<FirstProject onStart={start} starting={starting} />
-									) : projectsToDisplay.length === 0 ? (
-										<NoResults />
-									) : viewMode === "grid" ? (
-										<div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-x-5 gap-y-6">
-											{projectsToDisplay.map((project, index) => (
-												<ProjectItem key={project.id} project={project} allProjectIds={ids} index={index} />
-											))}
-										</div>
-									) : (
-										<div className="bg-foreground/[0.03] ring-foreground/[0.06] flex flex-col overflow-hidden rounded-xl ring-1">
-											{projectsToDisplay.map((project, index) => (
-												<ProjectItem key={project.id} project={project} allProjectIds={ids} index={index} />
-											))}
-										</div>
-									)}
-								</section>
-							</>
+										{projectsToDisplay.map((project, index) => (
+											<ProjectItem key={project.id} project={project} allProjectIds={ids} index={index} />
+										))}
+									</div>
+								)}
+							</section>
 						)}
 					</div>
 				</div>
 			</div>
 			{dragging && (
-				<div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-primary/70 bg-background/90">
+				<div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-primary/70 bg-background/90 backdrop-blur-xs">
 					<div className="flex flex-col items-center gap-3 text-center">
 						<PointMark className="size-14" />
-						<p className="font-display text-xl font-semibold tracking-[-0.03em]">New project</p>
+						<p className="font-display text-xl font-semibold tracking-[-0.03em]">{tr("New project")}</p>
 					</div>
 				</div>
 			)}
@@ -340,10 +344,11 @@ export default function ProjectsPage() {
 
 /** Window title bar: settings on the right; the bar drags the window. */
 function TitleBar() {
+	const t = useT();
 	return (
 		<header className="studio-titlebar flex h-11 shrink-0 items-center justify-end gap-1 !pl-6 pr-5">
 			<SectionSwitch className="mr-auto ml-[54px]" />
-			<TitleBarButton label="Settings" icon={Settings01Icon} onClick={() => openSettings()} />
+			<TitleBarButton label={t("Settings")} icon={Settings01Icon} onClick={() => openSettings()} />
 		</header>
 	);
 }
@@ -365,10 +370,11 @@ function TitleBarButton({ label, icon, onClick }: { label: string; icon: IconSvg
 }
 
 const TOOLBAR_BUTTON =
-	"bg-foreground/[0.06] hover:bg-foreground/[0.1] text-foreground/90 focus-visible:ring-primary flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors outline-none focus-visible:ring-2";
+	"bg-foreground/[0.06] hover:bg-foreground/[0.1] text-foreground/90 focus-visible:ring-primary flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors outline-none focus-visible:ring-2";
 
 /** CapCut's search icon in the Projects header: it opens a field; ⌘F focuses it, Esc clears and closes it. */
 function ProjectSearch() {
+	const t = useT();
 	const { searchQuery, setSearchQuery } = useProjectsStore();
 	const [open, setOpen] = useState(!!searchQuery);
 	const input = useRef<HTMLInputElement>(null);
@@ -388,19 +394,19 @@ function ProjectSearch() {
 	}, []);
 	if (!open) {
 		return (
-			<button type="button" aria-label="Search projects" title="Search (⌘F)" onClick={() => setOpen(true)} className={TOOLBAR_BUTTON}>
+			<button type="button" aria-label={t("Search projects")} title={t("Search (⌘F)")} onClick={() => setOpen(true)} className={TOOLBAR_BUTTON}>
 				<HugeiconsIcon icon={Search01Icon} className="size-4" />
 			</button>
 		);
 	}
 	return (
-		<label className="bg-foreground/[0.06] focus-within:ring-primary/60 flex h-7 w-52 items-center gap-1.5 rounded-md px-2 ring-1 ring-transparent">
+		<label className="border-border bg-input/70 focus-within:border-primary/50 focus-within:ring-primary/20 flex h-8 w-52 items-center gap-1.5 rounded-lg border px-2.5 shadow-xs transition-colors focus-within:ring-2">
 			<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
 			<input
 				ref={input}
 				type="search"
-				placeholder="Search projects"
-				aria-label="Search projects"
+				placeholder={t("Search projects")}
+				aria-label={t("Search projects")}
 				value={searchQuery}
 				onChange={(e) => setSearchQuery({ query: e.target.value })}
 				onKeyDown={(e) => {
@@ -415,7 +421,7 @@ function ProjectSearch() {
 	);
 }
 
-/** CapCut's Projects header: search · view ▾ · Trash · Project sync; while choosing, the actions for the chosen. */
+/** CapCut's Projects header: brand + Projects heading on the left; search · view ▾ · Trash · open file · New project on the right. */
 function ProjectsToolbar({ projectIds, onStart, starting, onOpenFile }: { projectIds: string[]; onStart: StartProject; starting: boolean; onOpenFile: () => void }) {
 	const t = useT();
 	const { selectedProjectIds, setSelectedProjects, clearSelectedProjects, setPage } = useProjectsStore();
@@ -426,28 +432,31 @@ function ProjectsToolbar({ projectIds, onStart, starting, onOpenFile }: { projec
 		<div className="flex min-h-8 flex-wrap items-center justify-between gap-3">
 			{selected > 0 ? (
 				<div className="flex min-w-0 items-center gap-3">
+					<h1 className="sr-only">{t("Projects")}</h1>
 					<Checkbox
 						className="size-[18px]"
-						aria-label="Select all"
+						aria-label={t("Select all")}
 						checked={allSelected ? true : "indeterminate"}
 						onCheckedChange={(c) => (c === true ? setSelectedProjects({ projectIds }) : clearSelectedProjects())}
 					/>
 					<span className="text-sm font-medium tabular-nums">{t("{n} selected", { n: selected })}</span>
 					<ProjectActions />
-					<Button variant="ghost" size="sm" className="text-muted-foreground h-7 rounded-md px-2.5" onClick={clearSelectedProjects}>
-						Done
+					<Button variant="ghost" size="sm" className="text-muted-foreground h-8 rounded-lg px-2.5" onClick={clearSelectedProjects}>
+						{t("Done")}
 					</Button>
 				</div>
 			) : (
-				// no «Projects» title: the window is the projects (the owner, 13.11)
-				<span />
+				<div className="flex min-w-0 items-center gap-2.5" data-projects-brand="">
+					<PointMark className="size-6 shrink-0" />
+					<h1 className="font-display truncate text-lg font-semibold tracking-[-0.02em]">{t("Projects")}</h1>
+				</div>
 			)}
-			<div className="flex items-center gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<ProjectSearch />
 				<ViewMenu />
 				<button type="button" data-testid="open-trash" onClick={() => setPage("trash")} className={TOOLBAR_BUTTON}>
 					<HugeiconsIcon icon={Delete02Icon} className="size-4" />
-					Trash
+					{t("Trash")}
 				</button>
 				<button type="button" data-testid="open-project-file" aria-label={t("Open project file…")} title={t("Open project file…")} disabled={starting} onClick={onOpenFile} className={TOOLBAR_BUTTON}>
 					<HugeiconsIcon icon={FolderOpenIcon} className="size-4" />
@@ -460,13 +469,14 @@ function ProjectsToolbar({ projectIds, onStart, starting, onOpenFile }: { projec
 
 /** CapCut's view button ▾: Grid or List — and here the sort order too. */
 function ViewMenu() {
+	const t = useT();
 	const { viewMode, isHydrated, setViewMode, sortKey, setSortKey, sortOrder, setSortOrder } = useProjectsStore();
 	const shown = isHydrated ? viewMode : "grid";
 	const current = VIEW_MODE_OPTIONS.find((option) => option.mode === shown) ?? VIEW_MODE_OPTIONS[0];
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<button type="button" aria-label="View and sort" title="View and sort" className={TOOLBAR_BUTTON}>
+				<button type="button" aria-label={t("View and sort")} title={t("View and sort")} className={TOOLBAR_BUTTON}>
 					<HugeiconsIcon icon={current.icon} className="size-4" />
 					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
 				</button>
@@ -475,19 +485,19 @@ function ViewMenu() {
 				{VIEW_MODE_OPTIONS.map(({ mode, icon, label }) => (
 					<DropdownMenuCheckboxItem key={mode} checked={shown === mode} onCheckedChange={() => setViewMode({ viewMode: mode })}>
 						<HugeiconsIcon icon={icon} />
-						{label}
+						{t(label)}
 					</DropdownMenuCheckboxItem>
 				))}
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>Sort by</DropdownMenuLabel>
+				<DropdownMenuLabel>{t("Sort by")}</DropdownMenuLabel>
 				{(Object.keys(SORT_LABELS) as TProjectSortKey[]).map((key) => (
 					<DropdownMenuCheckboxItem key={key} checked={sortKey === key} onCheckedChange={() => setSortKey({ sortKey: key })}>
-						{SORT_LABELS[key]}
+						{t(SORT_LABELS[key])}
 					</DropdownMenuCheckboxItem>
 				))}
 				<DropdownMenuSeparator />
 				<DropdownMenuCheckboxItem checked={sortOrder === "asc"} onCheckedChange={(on) => setSortOrder({ sortOrder: on ? "asc" : "desc" })}>
-					Reverse order
+					{t("Reverse order")}
 				</DropdownMenuCheckboxItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -496,6 +506,7 @@ function ViewMenu() {
 
 /** Duplicate / Move to Trash for the chosen projects. */
 function ProjectActions() {
+	const t = useT();
 	const editor = useEditor();
 	const { selectedProjectIds, clearSelectedProjects } = useProjectsStore();
 	const [confirming, setConfirming] = useState(false);
@@ -508,16 +519,16 @@ function ProjectActions() {
 			<Button
 				variant="ghost"
 				size="sm"
-				className="h-7 gap-1.5 rounded-md px-2.5"
+				className="h-8 gap-1.5 rounded-lg px-2.5"
 				onClick={() => void editor.project.duplicateProjects({ ids: selectedProjectIds })
 					.then(() => clearSelectedProjects(), () => {})}
 			>
 				<HugeiconsIcon icon={Copy01Icon} className="size-4" />
-				Duplicate
+				{t("Duplicate")}
 			</Button>
-			<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-7 gap-1.5 rounded-md px-2.5" onClick={() => setConfirming(true)}>
+			<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-8 gap-1.5 rounded-lg px-2.5" onClick={() => setConfirming(true)}>
 				<HugeiconsIcon icon={Delete02Icon} className="size-4" />
-				Move to Trash
+				{t("Move to Trash")}
 			</Button>
 			<TrashProjectDialog
 				isOpen={confirming}
@@ -534,46 +545,66 @@ function ProjectActions() {
 	);
 }
 
-/** Old projects may carry a black first frame as their picture: those show the placeholder until reopened. */
-function useBlackThumbnail(src: string | undefined): boolean {
-	const [black, setBlack] = useState(false);
+/** Inspects a project thumbnail: flags black first frames and extracts its natural aspect ratio badge with safe cancellation. */
+function useThumbnailInfo(src: string | undefined): { black: boolean; aspect: string | null } {
+	const [info, setInfo] = useState<{ black: boolean; aspect: string | null }>({ black: false, aspect: null });
 	useEffect(() => {
-		setBlack(false);
+		setInfo({ black: false, aspect: null });
 		if (!src) return;
+		let cancelled = false;
 		const img = new window.Image();
 		img.onload = () => {
+			if (cancelled) return;
+			const aspect = formatThumbnailAspect(img.naturalWidth, img.naturalHeight);
+			let black = false;
 			const c = document.createElement("canvas");
 			c.width = 16;
 			c.height = 16;
 			const ctx = c.getContext("2d", { willReadFrequently: true });
-			if (!ctx) return;
-			ctx.drawImage(img, 0, 0, 16, 16);
-			const d = ctx.getImageData(0, 0, 16, 16).data;
-			let lit = 0;
-			for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60 && d[i + 3] > 0) lit++;
-			setBlack(lit < 16 * 16 * 0.04);
+			if (ctx) {
+				ctx.drawImage(img, 0, 0, 16, 16);
+				const d = ctx.getImageData(0, 0, 16, 16).data;
+				let lit = 0;
+				for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60 && d[i + 3] > 0) lit++;
+				black = lit < 16 * 16 * 0.04;
+			}
+			if (!cancelled) setInfo({ black, aspect });
+		};
+		img.onerror = () => {
+			if (!cancelled) setInfo({ black: false, aspect: null });
 		};
 		img.src = src;
+		return () => {
+			cancelled = true;
+			img.onload = null;
+			img.onerror = null;
+		};
 	}, [src]);
-	return black;
+	return info;
 }
 
-function ProjectThumb({ project, className, cover }: { project: TProjectMetadata; className?: string; cover?: boolean }) {
-	const black = useBlackThumbnail(project.thumbnail);
+function ProjectThumb({ project, className, showAspect }: { project: TProjectMetadata; className?: string; showAspect?: boolean }) {
+	const { black, aspect } = useThumbnailInfo(project.thumbnail);
 	if (!project.thumbnail || black) {
 		return (
-			<div className={cn("flex size-full items-center justify-center bg-[radial-gradient(120%_80%_at_50%_0%,rgb(232_163_61/0.18),transparent_70%)]", className)}>
-				<PointMark className="size-1/3 max-w-16 opacity-40 grayscale-[30%]" pointClassName="text-card" />
+			<div className={cn("bg-primary/18 flex size-full items-center justify-center", className)}>
+				<PointMark className="size-1/3 max-w-14 opacity-45 grayscale-[25%]" pointClassName="text-card" />
 			</div>
 		);
 	}
-	// CapCut's square cards show the frame cropped to fill.
-	if (cover) return <Image src={project.thumbnail} alt="" fill sizes="320px" className={cn("object-cover", className)} />;
 	return (
 		<>
-			{/* The same frame, blurred, fills the letterbox: every card reads as one picture. */}
-			<div aria-hidden="true" className="absolute inset-0 scale-125 bg-cover bg-center opacity-60 blur-2xl" style={{ backgroundImage: `url("${project.thumbnail}")` }} />
-			<Image src={project.thumbnail} alt="" fill sizes="320px" className={cn("object-contain", className)} />
+			{/* The same frame, blurred, fills any letterbox margins cleanly without cropping 16:9 or 9:16 thumbnails. */}
+			<div aria-hidden="true" className="absolute inset-0 scale-125 bg-cover bg-center opacity-45 blur-2xl" style={{ backgroundImage: `url("${project.thumbnail}")` }} />
+			<Image src={project.thumbnail} alt="" fill sizes="360px" className={cn("object-contain", className)} />
+			{showAspect && aspect && (
+				<span
+					data-project-aspect={aspect}
+					className="pointer-events-none absolute right-2 bottom-2 z-10 rounded-md border border-white/15 bg-black/65 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-white/90 tabular-nums backdrop-blur-md"
+				>
+					{aspect}
+				</span>
+			)}
 		</>
 	);
 }
@@ -657,14 +688,14 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 		viewMode === "grid" ? (
 			// pc-appear: opacity only — a tile that slid up while previews loaded took clicks meant for its neighbour (R5)
 			<div className="group pc-appear relative" style={{ "--pc-delay": `${Math.min(index, 14) * 35}ms` } as CSSProperties}>
-				<Link href={href} onClick={onCardClick} className="focus-visible:ring-primary block rounded-lg outline-none focus-visible:ring-2" data-project-card={project.id}>
+				<Link href={href} onClick={onCardClick} className="focus-visible:ring-primary block rounded-xl outline-none focus-visible:ring-2" data-project-card={project.id}>
 					<div
 						className={cn(
-							"relative aspect-square overflow-hidden rounded-lg bg-black ring-1 transition-shadow",
-							isSelected ? "ring-primary ring-2" : "ring-foreground/[0.06] group-hover:ring-foreground/30",
+							"relative aspect-video overflow-hidden rounded-xl bg-black ring-1 transition-all",
+							isSelected ? "ring-primary ring-2" : "ring-foreground/[0.08] group-hover:ring-foreground/30",
 						)}
 					>
-						<ProjectThumb project={project} cover className="transition-transform duration-500 ease-out motion-safe:group-hover:scale-[1.03]" />
+						<ProjectThumb project={project} showAspect className="transition-transform duration-500 ease-out motion-safe:group-hover:scale-[1.02]" />
 					</div>
 					<div className="px-0.5 pt-2">
 						<ProjectName name={project.name} className="truncate text-[13px] leading-snug font-medium" />
@@ -698,7 +729,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 					className="focus-visible:ring-primary flex min-w-0 flex-1 items-center gap-3.5 rounded-lg outline-none focus-visible:ring-2"
 					data-project-card={project.id}
 				>
-					<div className="bg-card relative h-12 w-9 shrink-0 overflow-hidden rounded-lg ring-1 ring-foreground/[0.08]">
+					<div className="bg-card relative aspect-video h-9 shrink-0 overflow-hidden rounded-lg ring-1 ring-foreground/[0.08]">
 						<ProjectThumb project={project} />
 					</div>
 					<ProjectName name={project.name} className="min-w-0 flex-1 truncate text-sm font-medium" />
@@ -715,23 +746,25 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 				<ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
 				{/* Closing the menu doesn't hand the focus back to the card: the Rename / Trash window it opens keeps it. */}
 				<ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
-					<ContextMenuItem onClick={actions.open}>Open</ContextMenuItem>
+					<ContextMenuItem icon={<HugeiconsIcon icon={ArrowUpRight01Icon} />} onClick={actions.open}>
+						{t("Open project")}
+					</ContextMenuItem>
 					<ContextMenuSeparator />
 					<ContextMenuItem icon={<HugeiconsIcon icon={Edit03Icon} />} onClick={actions.rename}>
-						Rename
+						{t("Rename")}
 					</ContextMenuItem>
 					<ContextMenuItem icon={<HugeiconsIcon icon={Copy01Icon} />} onClick={actions.duplicate}>
-						Duplicate
+						{t("Duplicate")}
 					</ContextMenuItem>
 					<ContextMenuItem icon={<HugeiconsIcon icon={InformationCircleIcon} />} onClick={actions.infoFromCard}>
-						Details
+						{t("Details")}
 					</ContextMenuItem>
 					<ContextMenuItem icon={<HugeiconsIcon icon={Clock01Icon} />} onClick={actions.versions}>
-						Restore previous version
+						{t("Restore previous version")}
 					</ContextMenuItem>
 					<ContextMenuSeparator />
 					<ContextMenuItem variant="destructive" icon={<HugeiconsIcon icon={Delete02Icon} />} onClick={actions.trash}>
-						Move to Trash
+						{t("Move to Trash")}
 					</ContextMenuItem>
 				</ContextMenuContent>
 			</ContextMenu>
@@ -774,6 +807,7 @@ function ProjectMenu({
 	/** On the card's picture: a dark round button that reads on any frame. */
 	overlay?: boolean;
 }) {
+	const t = useT();
 	const stop = (e: MouseEvent | KeyboardEvent) => {
 		if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
 		e.stopPropagation();
@@ -784,8 +818,8 @@ function ProjectMenu({
 				<button
 					type="button"
 					data-project-menu-trigger={projectId}
-					aria-label="Project menu"
-					title="More actions"
+					aria-label={t("Project menu")}
+					title={t("More actions")}
 					onClick={stop}
 					onKeyDown={stop}
 					onMouseDown={(e) => e.stopPropagation()}
@@ -797,28 +831,31 @@ function ProjectMenu({
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" aria-hidden="true" />
 				</button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent className="w-44" align="end" onCloseAutoFocus={(event) => event.preventDefault()}>
-				<DropdownMenuItem onClick={actions.open}>Open</DropdownMenuItem>
+			<DropdownMenuContent className="w-52" align="end" onCloseAutoFocus={(event) => event.preventDefault()}>
+				<DropdownMenuItem onClick={actions.open}>
+					<HugeiconsIcon icon={ArrowUpRight01Icon} />
+					{t("Open project")}
+				</DropdownMenuItem>
 				<DropdownMenuItem onClick={actions.rename}>
 					<HugeiconsIcon icon={Edit03Icon} />
-					Rename
+					{t("Rename")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onClick={actions.duplicate}>
 					<HugeiconsIcon icon={Copy01Icon} />
-					Duplicate
+					{t("Duplicate")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onClick={actions.info}>
 					<HugeiconsIcon icon={InformationCircleIcon} />
-					Details
+					{t("Details")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onClick={actions.versions}>
 					<HugeiconsIcon icon={Clock01Icon} />
-					Restore previous version
+					{t("Restore previous version")}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem variant="destructive" onClick={actions.trash}>
 					<HugeiconsIcon icon={Delete02Icon} />
-					Move to Trash
+					{t("Move to Trash")}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -826,13 +863,14 @@ function ProjectMenu({
 }
 
 function ProjectsSkeleton() {
+	const t = useT();
 	return (
-		<output className="flex flex-col gap-5" aria-busy="true" aria-label="Loading projects">
-			{/* the real grid's geometry (columns, gaps, the square and the two caption lines): the tiles land where these stood (R5) */}
-			<div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-x-5 gap-y-6">
+		<output className="flex flex-col gap-5" aria-busy="true" aria-label={t("Loading projects")}>
+			{/* the real grid's geometry (columns, gaps, 16:9 cards and two caption lines): the tiles land where these stood (R5) */}
+			<div className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-6">
 				{Array.from({ length: 8 }, (_, i) => `s${i}`).map((id) => (
 					<div key={id}>
-						<Skeleton className="bg-foreground/[0.06] aspect-square rounded-lg" />
+						<Skeleton className="bg-foreground/[0.06] aspect-video rounded-xl" />
 						<div className="px-0.5 pt-2">
 							<Skeleton className="bg-foreground/[0.06] my-1 h-3 w-3/4 rounded-full" />
 							<Skeleton className="bg-foreground/[0.06] mt-1.5 h-2.5 w-1/3 rounded-full" />
@@ -844,25 +882,50 @@ function ProjectsSkeleton() {
 	);
 }
 
-/** First launch: one inviting place to drop a video. */
+/** First launch: 1.0.110 Studio AI dropzone card with format hint and quick-create aspect pills. */
 function FirstProject({ onStart, starting }: { onStart: StartProject; starting: boolean }) {
+	const t = useT();
 	const fileInput = useRef<HTMLInputElement>(null);
-	// one quiet place (the owner, 12–13.11): a click chooses files, a drop anywhere on the page works too
 	return (
-		<>
+		<div
+			className="pc-rise border-foreground/15 bg-foreground/[0.025] relative flex flex-col items-center gap-5 rounded-xl border border-dashed px-6 py-12 text-center transition-colors"
+			style={{ "--pc-delay": "160ms" } as CSSProperties}
+		>
 			<button
 				type="button"
 				disabled={starting}
 				onClick={() => fileInput.current?.click()}
-				data-home-first
-				className="pc-rise border-foreground/15 bg-foreground/[0.02] hover:bg-foreground/[0.04] relative flex flex-col items-center gap-3 rounded-xl border border-dashed px-8 py-16 text-center transition-colors"
-				style={{ "--pc-delay": "160ms" } as CSSProperties}
+				data-home-first=""
+				className="group focus-visible:ring-primary flex flex-col items-center gap-3 rounded-xl px-6 py-3 outline-none transition-colors hover:bg-foreground/[0.03] focus-visible:ring-2 disabled:opacity-50"
 			>
-				<PointMark className="size-12" />
-				<span className="text-muted-foreground text-xs" data-empty-line>
-					Drop a video or click
+				<span className="border-primary/25 bg-primary/12 text-primary flex size-12 items-center justify-center rounded-xl border transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
+					<HugeiconsIcon icon={Upload04Icon} className="size-6" />
+				</span>
+				<span className="flex flex-col items-center gap-1">
+					<span className="text-foreground text-sm font-medium" data-empty-line="">
+						{t("Drop media or click to start a project")}
+					</span>
+					<span className="text-muted-foreground text-xs">
+						{t("Supports MP4, MOV, PNG, MP3…")}
+					</span>
 				</span>
 			</button>
+			<div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label={t("Start with a format")}>
+				{PROJECT_FORMATS.map((f) => (
+					<button
+						key={f.id}
+						type="button"
+						disabled={starting}
+						data-home-quick-format={f.id}
+						title={`${t(f.label)}: ${t(f.hint)}`}
+						onClick={() => onStart({ format: f.id })}
+						className="border-border/80 bg-foreground/[0.04] hover:border-primary/40 hover:bg-primary/10 text-foreground/90 focus-visible:ring-primary flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 disabled:opacity-50"
+					>
+						<span className="font-mono tabular-nums">{f.id}</span>
+						<span className="text-muted-foreground font-normal">{t(f.label)}</span>
+					</button>
+				))}
+			</div>
 			<input
 				ref={fileInput}
 				type="file"
@@ -875,7 +938,7 @@ function FirstProject({ onStart, starting }: { onStart: StartProject; starting: 
 					if (files.length) onStart({ files });
 				}}
 			/>
-		</>
+		</div>
 	);
 }
 
@@ -891,7 +954,7 @@ function NoResults() {
 				<h3 className="text-base font-medium">{t("Nothing matches “{q}”", { q: searchQuery })}</h3>
 			</div>
 			<Button variant="outline" onClick={() => setSearchQuery({ query: "" })}>
-				Clear search
+				{t("Clear search")}
 			</Button>
 		</div>
 	);
