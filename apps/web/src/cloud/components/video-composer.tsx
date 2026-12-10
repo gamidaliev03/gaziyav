@@ -8,13 +8,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { Settings01Icon } from "@hugeicons/core-free-icons";
+import {
+	ArrowDown01Icon,
+	AspectRatioIcon,
+	Clock01Icon,
+	Film01Icon,
+	Forward01Icon,
+	FullScreenIcon,
+	Image01Icon,
+	InformationCircleIcon,
+	Layers01Icon,
+	Motion01Icon,
+	PaintBrush01Icon,
+	Settings01Icon,
+	SlidersHorizontalIcon,
+	SparklesIcon,
+	TextIcon,
+	UserAiIcon,
+} from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { ToolLayout } from "@/generate/components/tool-layout";
 import { useDraft } from "@/generate/run";
 import { useHandover } from "@/generate/handover";
@@ -30,7 +46,18 @@ import { asModel, useSchemaRun } from "./schema-form";
 import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
 import { chooseHere } from "@/settings/project-defaults";
-import { GenerationActions, GenerationProblem } from "./generation-actions";
+import { EnginePill, GenerationActions, GenerationProblem, PromptComposer, StudioWelcome } from "./generation-actions";
+
+const MODE_ICON: Record<VideoMode, Parameters<typeof HugeiconsIcon>[0]["icon"]> = {
+	text: TextIcon,
+	image: Image01Icon,
+	frames: Film01Icon,
+	reference: Layers01Icon,
+	motion: Motion01Icon,
+	edit: PaintBrush01Icon,
+	avatar: UserAiIcon,
+	extend: Forward01Icon,
+};
 
 const PLACEHOLDERS: Record<VideoMode, string> = {
 	text: "What happens in the shot: subject, action, camera, light, style…",
@@ -328,6 +355,14 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	};
 	const refHint = mode === "reference" && model.refName ? t("Name them in the text as {names}.", { names: [1, 2].map((n) => model.refName?.replace("{n}", String(n))).join(", ") }) : "";
 	const fromInput = lengthFromInput(mode);
+	const activeMode = modes.find((m) => m.id === mode) ?? modes[0];
+	const activeProvider = wsRow?.api ?? backend;
+	const applyStarterPrompt = (text: string) => {
+		setPrompt(text);
+		window.requestAnimationFrame(() => {
+			form.current?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]")?.focus();
+		});
+	};
 	const reset = () => {
 		setPrompt("");
 		setSet({});
@@ -341,6 +376,15 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		setSound(null);
 		run?.reset();
 	};
+	const hasFixedMedia = mode !== "text";
+	const hasFixedSettings = Boolean(
+		model.aspects?.length ||
+		(!fromInput && (model.durations?.length ?? 0) > 1) ||
+		(model.resolutions?.length ?? 0) > 1 ||
+		model.orientation ||
+		model.sound ||
+		model.keepSound,
+	);
 
 	return (
 		// @container: in a narrow panel (a 1024 px window leaves ~150 px) the modes wrap as chips with their whole names
@@ -348,113 +392,168 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		// space it has: the form scrolls inside it and the problem + Generate sit under the form, always in view and never
 		// over a control (a sticky footer covered the fields the browser had just scrolled to).
 		<ToolLayout
-			className="@container/vc shrink-0"
+			className="shrink-0"
 			attrs={{ "data-video-composer": "", "data-video-mode-now": mode, "data-video-model-now": wsRow?.id ?? model.id, "data-video-models": String(servedRows.length || rows.length), "data-video-served": servedRows.length ? mode : "" }}
 			results={results}
+			emptyStage={
+				<StudioWelcome
+					kind="video"
+					modeLabel={activeMode ? t(activeMode.label) : undefined}
+					modeNote={activeMode ? t(activeMode.note) : undefined}
+					modelTitle={wsRow?.title ?? model.title}
+					provider={activeProvider}
+					hasPrompt={run ? run.hasPrompt : withPrompt}
+					onPickPrompt={applyStarterPrompt}
+				/>
+			}
 			form={
-			<div ref={form} className="flex min-w-0 shrink-0 grow flex-col gap-2 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
-			<div className="hidden @max-[17rem]/vc:flex">
-				<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
-					<SelectTrigger className="h-8 w-full text-xs" aria-label={t("Video mode")} data-video-mode-trigger>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						{modes.map((m) => (
-							<SelectItem key={m.id} value={m.id} className="text-xs" data-video-mode-option={m.id}>
-								{t(m.label)}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-			</div>
-			<div role="tablist" aria-label={t("Video mode")} className="bg-muted grid grid-cols-4 gap-0.5 rounded-md p-0.5 @max-[17rem]/vc:hidden">
-				{modes.map((m) => (
-					<button
-						key={m.id}
-						type="button"
-						role="tab"
-						aria-selected={mode === m.id}
-						title={t(m.note)}
-						onClick={() => setMode(m.id)}
-						data-video-mode={m.id}
-						className={cn(
-							"h-6 min-w-0 cursor-pointer truncate rounded-[5px] px-1 text-[11px] font-medium transition-colors",
-							mode === m.id ? "bg-background text-foreground shadow-sm" : "text-foreground/65 hover:text-foreground",
-						)}
-					>
-						{t(m.label)}
-					</button>
-				))}
+			<div ref={form} className="@container/vc flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
+			<div className="flex min-w-0 flex-col gap-1.5">
+				<div className="hidden @max-[17rem]/vc:flex">
+					<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
+						<SelectTrigger
+							variant="outline"
+							icon={<HugeiconsIcon icon={MODE_ICON[mode]} className="text-primary size-3.5" />}
+							className="border-border/80 bg-card/85 h-9 w-full rounded-xl text-xs font-medium"
+							aria-label={t("Video mode")}
+							data-video-mode-trigger
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{modes.map((m) => (
+								<SelectItem key={m.id} value={m.id} className="text-xs" data-video-mode-option={m.id}>
+									{t(m.label)}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+				<div role="tablist" aria-label={t("Video mode")} className="border-border/75 bg-accent/45 grid grid-cols-2 gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden @min-[23rem]/vc:grid-cols-4">
+					{modes.map((m) => {
+						const active = mode === m.id;
+						return (
+							<button
+								key={m.id}
+								type="button"
+								role="tab"
+								aria-selected={active}
+								title={t(m.note)}
+								onClick={() => setMode(m.id)}
+								data-video-mode={m.id}
+								className={cn(
+									"flex min-w-0 cursor-pointer flex-row items-center justify-start gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-all @min-[23rem]/vc:flex-col @min-[23rem]/vc:justify-center @min-[23rem]/vc:gap-0.5 @min-[23rem]/vc:px-1.5",
+									active
+										? "bg-primary/15 text-foreground ring-primary/40 shadow-2xs ring-1"
+										: "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+								)}
+							>
+								<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-primary" : "opacity-80")} />
+								<span className="max-w-full truncate leading-tight">{t(m.label)}</span>
+							</button>
+						);
+					})}
+				</div>
+				{activeMode && (
+					<div className="border-border/65 bg-card/65 text-muted-foreground flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug" data-video-mode-guide>
+						<HugeiconsIcon icon={InformationCircleIcon} className="text-primary mt-0.5 size-3.5 shrink-0" />
+						<span className="min-w-0 break-words">{t(activeMode.note)}</span>
+					</div>
+				)}
 			</div>
 
 			{/* Inputs from the Modal model's schema. */}
 			{run?.inputs}
-			{!run && (
-			<>
-			{(mode === "image" || mode === "frames") && <SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t(mode === "frames" ? "First frame" : "Start frame")} />}
-			{mode === "frames" && <SourcePick field="end" type="image" value={end} onChange={setEnd} placeholder={t("Last frame")} />}
-			{mode === "reference" && (
-				<div className="flex flex-col gap-1.5">
-					{/* One more picker while the model takes more; all chosen ones stay visible (a model that takes fewer says so). */}
-					{[...refs, ...(refs.length < (model.maxImages ?? 4) ? [null] : [])].map((r, i) => (
-						<SourcePick
-							key={r ? `${i}:${sourceKey(r)}` : "add"}
-							field={`ref-${i}`}
-							type="image"
-							value={r}
-							optional={i > 0}
-							placeholder={t(i === 0 ? "Reference picture" : "Another reference picture")}
-							onChange={(v) => setRefs((cur) => (v ? [...cur.slice(0, i), v, ...cur.slice(i + 1)] : cur.filter((_, j) => j !== i)))}
-						/>
-					))}
-				</div>
-			)}
-			{mode === "motion" && (
-				<>
-					<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the character")} />
-					<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip with the motion")} />
-				</>
-			)}
-			{mode === "edit" && (
-				<>
-					<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to change")} />
-					{model.picture && <SourcePick field="start" type="image" value={start} onChange={setStart} optional placeholder={t("Style picture")} />}
-				</>
-			)}
-			{mode === "extend" && <SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to continue")} />}
-			{mode === "avatar" && (
-				<>
-					<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the person")} />
-					<SourcePick field="sound" type="audio" value={sound} onChange={setSound} placeholder={t("Voice or song")} />
-				</>
-			)}
-			</>
+			{!run && hasFixedMedia && (
+			<div className="flex min-w-0 flex-col gap-2" data-studio-section="inputs">
+				<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
+				{(mode === "image" || mode === "frames") && <SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t(mode === "frames" ? "First frame" : "Start frame")} />}
+				{mode === "frames" && <SourcePick field="end" type="image" value={end} onChange={setEnd} placeholder={t("Last frame")} />}
+				{mode === "reference" && (
+					<div className="flex flex-col gap-2">
+						{/* One more picker while the model takes more; all chosen ones stay visible (a model that takes fewer says so). */}
+						{[...refs, ...(refs.length < (model.maxImages ?? 4) ? [null] : [])].map((r, i) => (
+							<SourcePick
+								key={r ? `${i}:${sourceKey(r)}` : "add"}
+								field={`ref-${i}`}
+								type="image"
+								value={r}
+								optional={i > 0}
+								placeholder={t(i === 0 ? "Reference picture" : "Another reference picture")}
+								onChange={(v) => setRefs((cur) => (v ? [...cur.slice(0, i), v, ...cur.slice(i + 1)] : cur.filter((_, j) => j !== i)))}
+							/>
+						))}
+					</div>
+				)}
+				{mode === "motion" && (
+					<>
+						<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the character")} />
+						<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip with the motion")} />
+					</>
+				)}
+				{mode === "edit" && (
+					<>
+						<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to change")} />
+						{model.picture && <SourcePick field="start" type="image" value={start} onChange={setStart} optional placeholder={t("Style picture")} />}
+					</>
+				)}
+				{mode === "extend" && <SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to continue")} />}
+				{mode === "avatar" && (
+					<>
+						<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the person")} />
+						<SourcePick field="sound" type="audio" value={sound} onChange={setSound} placeholder={t("Voice or song")} />
+					</>
+				)}
+			</div>
 			)}
 
-			<div className="flex flex-col gap-1" data-model-block>
+			<div className="flex flex-col gap-1.5" data-model-block>
 				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
-				<div className="flex h-6 items-center gap-1">
-					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
+				<div className="flex h-6 items-center gap-1.5">
+					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">{t("Model")}</span>
+					<EnginePill provider={activeProvider} onClick={openFalSettings} />
 					<button
-					type="button"
-					onClick={openFalSettings}
-					title={t("Models and API keys")}
-					aria-label={t("Models and API keys")}
-					data-ai-open-settings
-					className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md transition-colors"
-				>
-					<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
-				</button>
+						type="button"
+						onClick={openFalSettings}
+						title={t("Models and API keys")}
+						aria-label={t("Models and API keys")}
+						data-ai-open-settings
+						className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
+					>
+						<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+					</button>
 				</div>
-				<ModelPicker kind="video" value={wsRow?.id ?? model.id} onChange={setModel} models={servedRows.length
-					? servedRows.map((row): ModelOption => ({
-						id: row.id, title: row.title, note: row.note, provider: row.api ?? "modal", usd: row.usd,
-						detail: [row.maker, rowPrice(row)].filter(Boolean).join(" · "), recommended: row.default,
-					}))
-					: rows.map((row): ModelOption => ({
-						id: row.id, title: row.title, provider: backend,
-						detail: String(row.id).startsWith("own/") ? row.maker : `${row.maker} · ${rateText(row)}`,
-					}))}
+				<ModelPicker
+					kind="video"
+					value={wsRow?.id ?? model.id}
+					onChange={setModel}
+					models={servedRows.length
+						? servedRows.map((row): ModelOption => {
+							const priceLabel = rowPrice(row);
+							return {
+								id: row.id,
+								title: row.title,
+								note: row.note,
+								provider: row.api ?? "modal",
+								usd: row.usd,
+								maker: row.maker,
+								priceLabel,
+								detail: [row.maker, priceLabel].filter(Boolean).join(" · "),
+								recommended: row.default,
+							};
+						})
+						: rows.map((row): ModelOption => {
+							const priceLabel = String(row.id).startsWith("own/") ? "" : rateText(row);
+							return {
+								id: row.id,
+								title: row.title,
+								note: row.note,
+								provider: backend,
+								maker: row.maker,
+								priceLabel,
+								detail: priceLabel ? `${row.maker} · ${priceLabel}` : row.maker,
+							};
+						})}
 				/>
 			</div>
 			{run?.body}
@@ -462,71 +561,99 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			<>
 
 			{withPrompt && (
-				<div className="flex flex-col gap-1">
-					<Textarea
-						value={prompt}
-						onChange={(e) => setPrompt(e.target.value)}
-						placeholder={t(PLACEHOLDERS[mode])}
-						className="field-sizing-content min-h-20 max-h-48 shrink-0 resize-none text-sm"
-						maxLength={model.maxPrompt ?? 2000}
-						data-point-field="prompt"
-						data-video-field="prompt"
-					/>
-					{/* the count near the limit: its own row under the field, never over the words (WISHES 125) */}
-					{prompt.length > (model.maxPrompt ?? 2000) * 0.8 && <span className="text-muted-foreground h-4 self-end text-[11px] tabular-nums" data-field-foot>{`${prompt.length} / ${model.maxPrompt ?? 2000}`}</span>}
-				</div>
-			)}
-			{withPrompt && refHint && <p className="text-muted-foreground -mt-1 text-[11px]">{refHint}</p>}
-
-			{/* The settings this model takes */}
-			{(model.aspects?.length || (!fromInput && (model.durations?.length ?? 0) > 1) || (model.resolutions?.length ?? 0) > 1) && (
-				<div className="flex flex-wrap gap-1.5">
-					{!!model.aspects?.length && <Choice field="aspect" title={t("Frame shape")} value={options.aspect ?? ""} options={model.aspects} label={(v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v)} onChange={(v) => change({ aspect: v })} />}
-					{!fromInput && (model.durations?.length ?? 0) > 1 && <Choice field="duration" title={t("Clip length")} value={String(options.duration)} options={(model.durations ?? []).map(String)} label={(v) => t("{s} s", { s: v })} onChange={(v) => change({ duration: Number(v) })} />}
-					{(model.resolutions?.length ?? 0) > 1 && <Choice field="resolution" title={t("Resolution")} value={options.resolution ?? ""} options={model.resolutions ?? []} onChange={(v) => change({ resolution: v })} />}
-				</div>
-			)}
-			{model.orientation && (
-				<Choice
-					field="orientation"
-					title={t("Which way the character faces")}
-					value={options.orientation ?? "video"}
-					options={["video", "image"]}
-					label={(v) => t(v === "image" ? "Faces as in the photo · up to 10 s" : "Faces as in the clip · up to 30 s")}
-					onChange={(v) => change({ orientation: v === "image" ? "image" : "video" })}
+				<PromptComposer
+					kind="video"
+					value={prompt}
+					onChange={setPrompt}
+					placeholder={t(PLACEHOLDERS[mode])}
+					maxLength={model.maxPrompt ?? 2000}
+					videoField
+					hint={refHint || undefined}
 				/>
 			)}
-			{(model.sound || model.keepSound) && (
-				<div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-					{model.sound && (
-						<label htmlFor="video-gen-audio" className="flex h-7 cursor-pointer items-center gap-2">
-							<Switch id="video-gen-audio" checked={!!options.audio} onCheckedChange={(v) => change({ audio: v })} data-video-field="audio" />
-							{t("Sound")}
-						</label>
+
+			{/* The settings this model takes */}
+			{hasFixedSettings && (
+				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2.5 rounded-xl border p-2.5" data-studio-section="settings">
+					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
+						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
+						<span>{t("Output settings")}</span>
+					</span>
+					{(model.aspects?.length || (!fromInput && (model.durations?.length ?? 0) > 1) || (model.resolutions?.length ?? 0) > 1) && (
+						<div className="flex flex-wrap gap-1.5">
+							{!!model.aspects?.length && <Choice field="aspect" title={t("Frame shape")} icon={AspectRatioIcon} caption={t("Ratio")} value={options.aspect ?? ""} options={model.aspects} label={(v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v)} onChange={(v) => change({ aspect: v })} />}
+							{!fromInput && (model.durations?.length ?? 0) > 1 && <Choice field="duration" title={t("Clip length")} icon={Clock01Icon} caption={t("Length")} value={String(options.duration)} options={(model.durations ?? []).map(String)} label={(v) => t("{s} s", { s: v })} onChange={(v) => change({ duration: Number(v) })} />}
+							{(model.resolutions?.length ?? 0) > 1 && <Choice field="resolution" title={t("Resolution")} icon={FullScreenIcon} caption={t("Quality")} value={options.resolution ?? ""} options={model.resolutions ?? []} onChange={(v) => change({ resolution: v })} />}
+						</div>
 					)}
-					{model.keepSound && (
-						<label htmlFor="video-gen-keep" className="flex h-7 cursor-pointer items-center gap-2">
-							<Switch id="video-gen-keep" checked={options.keepSound ?? true} onCheckedChange={(v) => change({ keepSound: v })} data-video-field="keep-sound" />
-							{t("Keep the clip's sound")}
-						</label>
+					{model.orientation && (
+						<Choice
+							field="orientation"
+							title={t("Which way the character faces")}
+							value={options.orientation ?? "video"}
+							options={["video", "image"]}
+							label={(v) => t(v === "image" ? "Faces as in the photo · up to 10 s" : "Faces as in the clip · up to 30 s")}
+							onChange={(v) => change({ orientation: v === "image" ? "image" : "video" })}
+						/>
+					)}
+					{(model.sound || model.keepSound) && (
+						<div className="flex flex-wrap items-center gap-1.5 text-xs">
+							{model.sound && (
+								<label
+									htmlFor="video-gen-audio"
+									className={cn(
+										"flex min-w-0 flex-1 basis-36 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
+										options.audio
+											? "border-primary/35 bg-primary/8 text-foreground"
+											: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+									)}
+								>
+									<span className="truncate">{t("Sound")}</span>
+									<Switch id="video-gen-audio" checked={!!options.audio} onCheckedChange={(v) => change({ audio: v })} data-video-field="audio" />
+								</label>
+							)}
+							{model.keepSound && (
+								<label
+									htmlFor="video-gen-keep"
+									className={cn(
+										"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
+										(options.keepSound ?? true)
+											? "border-primary/35 bg-primary/8 text-foreground"
+											: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+									)}
+								>
+									<span className="truncate">{t("Keep the clip's sound")}</span>
+									<Switch id="video-gen-keep" checked={options.keepSound ?? true} onCheckedChange={(v) => change({ keepSound: v })} data-video-field="keep-sound" />
+								</label>
+							)}
+						</div>
 					)}
 				</div>
 			)}
 			{(model.seed || model.negative) && (
-				<>
-					<button type="button" className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center self-start rounded-md px-1.5 text-[11px]" onClick={() => setMore((v) => !v)} data-video-more>
-						{t(more ? "Fewer settings" : "More settings")}
+				<div className="flex min-w-0 flex-col gap-2">
+					<button
+						type="button"
+						className="border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						onClick={() => setMore((v) => !v)}
+						data-video-more
+					>
+						<span className="flex items-center gap-1.5">
+							<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3.5 shrink-0" />
+							<span>{t(more ? "Fewer settings" : "More settings")}</span>
+						</span>
+						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3.5 shrink-0 transition-transform duration-150", more && "rotate-180")} />
 					</button>
 					{more && (
-						<div className="flex flex-col gap-1.5">
-							{model.negative && <Input value={negative} onChange={(e) => setNegative(e.target.value)} placeholder={t("Avoid: blur, extra fingers, text…")} className="h-8 text-xs" data-video-field="negative" />}
-							{model.seed && <Input value={seed} onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder={t("Seed: random")} className="h-8 text-xs" data-video-field="seed" />}
+						<div className="border-border/70 bg-card/45 flex flex-col gap-2 rounded-xl border p-2.5">
+							{model.negative && <Input value={negative} onChange={(e) => setNegative(e.target.value)} placeholder={t("Avoid: blur, extra fingers, text…")} className="border-border/80 bg-background/80 h-8 rounded-lg text-xs" data-video-field="negative" />}
+							{model.seed && <Input value={seed} onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder={t("Seed: random")} className="border-border/80 bg-background/80 h-8 rounded-lg text-xs" data-video-field="seed" />}
 						</div>
 					)}
-				</>
+				</div>
 			)}
 
-			<div className="text-muted-foreground flex items-baseline justify-between gap-2 text-[11px] tabular-nums" data-video-price={cost.total.toFixed(4)}>
+			<div className="border-border/60 bg-accent/25 text-muted-foreground flex items-baseline justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums" data-video-price={cost.total.toFixed(4)}>
 				<span className="truncate">
 					{model.priceOf
 						? t("Priced per clip")
@@ -535,7 +662,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 						: t("{rate}/s × {s} s", { rate: perSecond(cost.rate), s: cost.seconds })}
 					{cost.extra > 0 ? ` + ${usd(cost.extra)}` : ""}
 				</span>
-				<span className="text-foreground font-medium">{t("from {price}", { price: usd(cost.total) })}</span>
+				<span className="text-foreground shrink-0 font-semibold">{t("from {price}", { price: usd(cost.total) })}</span>
 			</div>
 			</>
 			)}
@@ -543,28 +670,24 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			}
 			foot={
 			// The problem and Generate stay under the form: the button is always in reach.
-			<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-video-footer>
+			<div className="bg-background/95 flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-video-footer>
 			{run?.problem && (run.missingReference || prompt.trim() || mode !== "text") && (
 				<GenerationProblem message={run.problem} missingReference={run.missingReference} />
 			)}
+			{!run && problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
+				<GenerationProblem message={t(problem.text, problem.vars)} />
+			)}
 			<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 			{run ? (
-				<Button className="h-auto min-h-9 w-full whitespace-normal py-1.5 leading-tight" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
-					{run.busy ? <Spinner className="mr-2 size-3.5" /> : null}
-					{run.label}
+				<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+					{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+					<span>{run.label}</span>
 				</Button>
 			) : (
-				<>
-			{problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
-				<p className="text-[11px] text-caution" data-video-problem>
-					{t(problem.text, problem.vars)}
-				</p>
-			)}
-			<Button className="h-auto min-h-9 whitespace-normal py-1.5 leading-tight" disabled={backend === "wavespeed" || busy || !!problem} onClick={() => void generate()} data-point-generate>
-				{busy ? <Spinner className="mr-2 size-3.5" /> : null}
-				{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}
-			</Button>
-				</>
+				<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={backend === "wavespeed" || busy || !!problem} onClick={() => void generate()} data-point-generate>
+					{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+					<span>{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}</span>
+				</Button>
 			)}
 			</GenerationActions>
 			<ActiveJobLine kind="video" />

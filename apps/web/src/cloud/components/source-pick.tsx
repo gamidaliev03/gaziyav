@@ -4,7 +4,7 @@ import { isMediaPoolAsset } from "@/media/visibility";
 // The inputs of a generation, picked the same way in every form (the fixed kie.ai forms and the forms built from a
 // WaveSpeed model's schema): the selected timeline clip (its piece), a file in Media, or a file from the Mac.
 import { type DragEvent, useEffect, useRef, useState } from "react";
-import { Cancel01Icon, Image01Icon, Video01Icon, VolumeHighIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, Film01Icon, Folder01Icon, Image01Icon, Refresh01Icon, Upload04Icon, Video01Icon, VolumeHighIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import type { MediaAsset } from "@/media/types";
@@ -111,6 +111,11 @@ function acceptsFile(type: SourceType, file: File): boolean {
 	);
 }
 const TYPE_ICON = { image: Image01Icon, video: Video01Icon, audio: VolumeHighIcon };
+const DROP_HINT: Record<SourceType, string> = {
+	image: "Drop an image or click to browse",
+	video: "Drop a video or click to browse",
+	audio: "Drop audio or click to browse",
+};
 
 function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: MediaAsset; file?: File }) {
 	const [local, setLocal] = useState<{ file: File; url: string }>();
@@ -125,7 +130,7 @@ function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: Medi
 	}, [attached, provided, type]);
 	const url = type === "audio" ? undefined : provided ?? (local && local.file === attached ? local.url : undefined);
 	return (
-		<div aria-hidden="true" className="bg-background/70 text-muted-foreground grid h-11 w-[4.5rem] shrink-0 place-items-center overflow-hidden rounded-md">
+		<div aria-hidden="true" className="border-border/60 bg-muted/40 text-muted-foreground grid h-14 w-24 shrink-0 place-items-center overflow-hidden rounded-lg border">
 			{url && url !== failed && (provided || type === "image") ? (
 				// Local object URLs and Media thumbnails already belong to the active project.
 				// eslint-disable-next-line @next/next/no-img-element
@@ -133,7 +138,7 @@ function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: Medi
 			) : url && url !== failed ? (
 				<video aria-hidden="true" data-reference-thumbnail className="size-full object-cover" src={url + "#t=0.1"} muted playsInline preload="auto" onError={() => setFailed(url)} />
 			) : (
-				<HugeiconsIcon className="size-4" icon={TYPE_ICON[type]} />
+				<HugeiconsIcon className="text-primary/80 size-5" icon={TYPE_ICON[type]} />
 			)}
 		</div>
 	);
@@ -218,6 +223,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [draggingOver, setDraggingOver] = useState(false);
+	const [replacing, setReplacing] = useState(false);
 	const [framePreview, setFramePreview] = useState<{ source: TimelineFrame; original: File; file?: File }>();
 	useEffect(() => () => { operation.current++; }, []);
 	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" ? value.mediaId : undefined;
@@ -243,6 +249,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 		operation.current++;
 		setBusy(false);
 		setError("");
+		setReplacing(false);
 		onChange(source);
 	}
 
@@ -310,9 +317,72 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 		if (ref && ref.type !== "text") selectSource({ ...ref, type: ref.type });
 	}
 
+	const quickSources = (
+		<div className="border-border/50 bg-accent/25 grid min-w-0 grid-cols-2 gap-1.5 border-t px-2.5 py-2 @min-[19rem]/sp:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+			<Select value="" onValueChange={(id) => selectSource({ from: "media", id })}>
+				<SelectTrigger
+					variant="outline"
+					icon={<HugeiconsIcon icon={Folder01Icon} className="size-3" />}
+					aria-label={`${placeholder} — ${t("Media pool")}`}
+					className="border-border/70 bg-background/80 hover:bg-accent h-7 w-full min-w-0 rounded-lg px-2 text-[11px]"
+					data-video-field={field}
+					title={t("Media pool")}
+				>
+					<SelectValue placeholder={t("Media")} />
+				</SelectTrigger>
+				<SelectContent>
+					{library.length === 0 && <SelectItem value="empty" disabled>{t("No compatible media")}</SelectItem>}
+					{library.map((item) => (
+						<SelectItem key={item.id} value={item.id} textValue={item.name} className="text-xs" data-video-option={`media:${item.name}`}>
+							{soundOf(item.type, item.name)}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			<Select value="" onValueChange={(id) => { void selectTimeline(id); }}>
+				<SelectTrigger
+					variant="outline"
+					icon={<HugeiconsIcon icon={Film01Icon} className="size-3" />}
+					aria-label={`${placeholder} — ${t("Timeline")}`}
+					className="border-border/70 bg-background/80 hover:bg-accent h-7 w-full min-w-0 rounded-lg px-2 text-[11px]"
+					data-reference-timeline={field}
+					title={t("Timeline")}
+				>
+					<SelectValue placeholder={t("Timeline")} />
+				</SelectTrigger>
+				<SelectContent>
+					{orderedClips.length === 0 && <SelectItem value="empty" disabled>{t("No compatible timeline clips")}</SelectItem>}
+					{orderedClips.map(({ element, type: kind }) => (
+						<SelectItem key={element.id} value={element.id} textValue={element.name} className="text-xs" data-video-option={selected.has(element.id) ? "clip" : `clip:${element.id}`}>
+							{type === "image" && kind === "video" ? t("Frame of {name}", { name: element.name }) : soundOf(kind, element.name)}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			<Button
+				variant="outline"
+				size="sm"
+				className="border-border/70 bg-background/80 hover:bg-accent col-span-2 h-7 gap-1 rounded-lg px-2 text-[11px] font-medium @min-[19rem]/sp:col-span-1"
+				data-video-option="file"
+				onClick={() => fileInput.current?.click()}
+			>
+				<HugeiconsIcon icon={Upload04Icon} className="size-3 shrink-0" />
+				<span className="truncate">{t("File")}…</span>
+			</Button>
+		</div>
+	);
+
+	const showReplace = !chosen || replacing;
+
 	return (
 		<div
-			className={cn("flex min-w-0 flex-col gap-1.5 rounded-md", draggingOver && "bg-accent ring-primary ring-1")}
+			className={cn(
+				"@container/sp relative flex min-w-0 flex-col overflow-hidden rounded-xl border transition-all duration-150",
+				value
+					? "border-border/80 bg-card shadow-2xs"
+					: "border-dashed border-border/80 bg-card/60 hover:border-primary/50 hover:bg-accent/40",
+				draggingOver && "border-solid border-primary bg-primary/8 ring-primary/20 ring-2",
+			)}
 			data-reference-field={field}
 			aria-busy={busy}
 			onDragOver={(event) => {
@@ -327,63 +397,110 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 			}}
 			onDrop={onDrop}
 		>
-			<div className="flex items-baseline gap-1.5">
-				<span className="text-foreground/85 min-w-0 truncate text-xs font-medium" title={placeholder}>{placeholder}</span>
-				{optional && <span className="text-muted-foreground text-[10px]">{t("Optional")}</span>}
-			</div>
-			{value && (
-				<div className="border-border/70 bg-accent/45 flex min-w-0 items-center gap-2 rounded-lg border p-1.5" data-reference-preview={chosen ? "" : undefined} data-reference-missing={!chosen ? "" : undefined}>
-					<SourceThumbnail type={type} asset={chosen ? asset : undefined} file={chosen && value.from === "file" ? value.file : currentFrame?.file} />
-					<div className="min-w-0 grow">
-						{chosen ? (
-							<>
-								<div className="truncate text-xs font-medium" title={chosen.name}>{chosen.name}</div>
-								<div className="text-muted-foreground truncate text-[11px]">
-									{sourceLabel}{chosen.seconds != null ? ` · ${t("{s} s", { s: chosen.seconds.toFixed(1) })}` : ""}
-								</div>
-							</>
-						) : (
-							<p className="text-caution text-[11px]">{t(MISSING_REFERENCE)}</p>
-						)}
+			{draggingOver && (
+				<div className="bg-background/85 pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-xl backdrop-blur-[2px]" data-reference-drop-overlay>
+					<div className="bg-primary/15 text-primary grid size-8 place-items-center rounded-full">
+						<HugeiconsIcon icon={Upload04Icon} className="size-4" />
 					</div>
-					<Button variant="ghost" size="icon" className="size-6 shrink-0" aria-label={t("Remove reference")} data-remove-reference onClick={() => selectSource(null)}>
-						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-					</Button>
+					<span className="text-foreground text-xs font-semibold">{t("Drop to attach")}</span>
 				</div>
 			)}
-			<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-1.5">
-				<Select value="" onValueChange={(id) => selectSource({ from: "media", id })}>
-					<SelectTrigger aria-label={`${placeholder} — ${t("Media pool")}`} className="h-7 min-w-0 px-1.5 text-[11px]" data-video-field={field} title={t("Media pool")}>
-						<SelectValue placeholder={t("Media pool")} />
-					</SelectTrigger>
-					<SelectContent>
-						{library.length === 0 && <SelectItem value="empty" disabled>{t("No compatible media")}</SelectItem>}
-						{library.map((item) => (
-							<SelectItem key={item.id} value={item.id} textValue={item.name} className="text-xs" data-video-option={`media:${item.name}`}>
-								{soundOf(item.type, item.name)}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Select value="" onValueChange={(id) => { void selectTimeline(id); }}>
-					<SelectTrigger aria-label={`${placeholder} — ${t("Timeline")}`} className="h-7 min-w-0 px-1.5 text-[11px]" data-reference-timeline={field} title={t("Timeline")}>
-						<SelectValue placeholder={t("Timeline")} />
-					</SelectTrigger>
-					<SelectContent>
-						{orderedClips.length === 0 && <SelectItem value="empty" disabled>{t("No compatible timeline clips")}</SelectItem>}
-						{orderedClips.map(({ element, type: kind }) => (
-							<SelectItem key={element.id} value={element.id} textValue={element.name} className="text-xs" data-video-option={selected.has(element.id) ? "clip" : `clip:${element.id}`}>
-								{type === "image" && kind === "video" ? t("Frame of {name}", { name: element.name }) : soundOf(kind, element.name)}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" data-video-option="file" onClick={() => fileInput.current?.click()}>
-					{t("File")}…
-				</Button>
-			</div>
-			{error && <p role="alert" className="text-destructive text-xs">{error}</p>}
-			{busy && <p role="status" className="text-muted-foreground text-xs">{t("Preparing reference…")}</p>}
+
+			{value ? (
+				<div className="flex min-w-0 flex-col" data-reference-preview={chosen ? "" : undefined} data-reference-missing={!chosen ? "" : undefined}>
+					<div className="border-border/50 flex min-w-0 items-center gap-2 border-b px-2.5 py-1.5">
+						<span className="bg-primary/10 text-primary grid size-5 shrink-0 place-items-center rounded-md">
+							<HugeiconsIcon icon={TYPE_ICON[type]} className="size-3" />
+						</span>
+						<span className="text-foreground/90 min-w-0 flex-1 truncate text-[11px] font-medium" title={placeholder}>
+							{placeholder}
+						</span>
+						<div className="flex shrink-0 items-center gap-1">
+							{chosen && (
+								<button
+									type="button"
+									aria-expanded={showReplace}
+									data-replace-reference
+									onClick={() => setReplacing((cur) => !cur)}
+									className={cn(
+										"inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",
+										showReplace ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+									)}
+									title={t("Replace")}
+								>
+									<HugeiconsIcon icon={Refresh01Icon} className="size-3 shrink-0" />
+									<span className="hidden @min-[14rem]/sp:inline">{t("Replace")}</span>
+								</button>
+							)}
+							<Button
+								variant="ghost"
+								size="icon"
+								className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive size-6 shrink-0 rounded-md"
+								aria-label={t("Remove reference")}
+								data-remove-reference
+								onClick={() => selectSource(null)}
+							>
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							</Button>
+						</div>
+					</div>
+					<div className="flex min-w-0 items-center gap-2.5 p-2.5">
+						<SourceThumbnail type={type} asset={chosen ? asset : undefined} file={chosen && value.from === "file" ? value.file : currentFrame?.file} />
+						<div className="flex min-w-0 flex-1 flex-col gap-1">
+							{chosen ? (
+								<>
+									<div className="text-foreground truncate text-xs font-medium" title={chosen.name}>{chosen.name}</div>
+									<div className="flex flex-wrap items-center gap-1">
+										<span className="bg-accent/85 text-muted-foreground inline-flex max-w-full truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium">
+											{sourceLabel}
+										</span>
+										{chosen.seconds != null && (
+											<span className="bg-primary/12 text-primary inline-flex shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+												{t("{s} s", { s: chosen.seconds.toFixed(1) })}
+											</span>
+										)}
+									</div>
+								</>
+							) : (
+								<p className="text-caution text-[11px] leading-snug font-medium">{t(MISSING_REFERENCE)}</p>
+							)}
+						</div>
+					</div>
+					{showReplace && quickSources}
+				</div>
+			) : (
+				<>
+					<div className="flex min-w-0 items-center gap-2 px-2.5 pt-2.5 pb-1.5">
+						<span className="bg-primary/10 text-primary grid size-6 shrink-0 place-items-center rounded-lg">
+							<HugeiconsIcon icon={TYPE_ICON[type]} className="size-3.5" />
+						</span>
+						<span className="text-foreground min-w-0 flex-1 truncate text-xs font-medium" title={placeholder}>{placeholder}</span>
+						<span className={cn(
+							"shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+							optional ? "bg-accent/85 text-muted-foreground" : "bg-primary/12 text-primary",
+						)}>
+							{t(optional ? "Optional" : "Required")}
+						</span>
+					</div>
+					<button
+						type="button"
+						data-reference-dropzone={field}
+						onClick={() => fileInput.current?.click()}
+						className="group border-border/55 bg-background/55 hover:border-primary/45 hover:bg-primary/5 focus-visible:ring-ring mx-2.5 mb-2 flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border px-2.5 py-2.5 text-center transition-colors outline-none focus-visible:ring-2"
+					>
+						<span className="bg-accent/85 text-muted-foreground group-hover:bg-primary/12 group-hover:text-primary grid size-7 place-items-center rounded-full transition-colors">
+							<HugeiconsIcon icon={Upload04Icon} className="size-3.5" />
+						</span>
+						<span className="text-muted-foreground group-hover:text-foreground text-[11px] leading-snug break-words transition-colors">
+							{t(DROP_HINT[type])}
+						</span>
+					</button>
+					{quickSources}
+				</>
+			)}
+
+			{error && <p role="alert" className="text-destructive px-2.5 pb-2 text-xs">{error}</p>}
+			{busy && <p role="status" className="text-muted-foreground px-2.5 pb-2 text-xs">{t("Preparing reference…")}</p>}
 			<input
 				ref={fileInput}
 				type="file"
@@ -401,12 +518,52 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 }
 
 /** Small select for a setting (shape, length, resolution). */
-export function Choice({ value, options, onChange, label, field, title }: { value: string; options: string[]; onChange: (v: string) => void; label?: (v: string) => string; field: string; title: string }) {
+export function Choice({
+	value,
+	options,
+	onChange,
+	label,
+	field,
+	title,
+	icon,
+	caption,
+	className,
+	dataPointField,
+}: {
+	value: string;
+	options: string[];
+	onChange: (v: string) => void;
+	label?: (v: string) => string;
+	field: string;
+	title: string;
+	icon?: Parameters<typeof HugeiconsIcon>[0]["icon"];
+	caption?: string;
+	className?: string;
+	dataPointField?: string;
+}) {
 	return (
 		<Select value={value} onValueChange={onChange}>
 			{/* never wider than the panel: a long choice is cut with «…» (at 294 px one stuck out) */}
-			<SelectTrigger className="h-8 min-w-[4.5rem] max-w-full flex-auto overflow-hidden px-2 text-xs [&>span]:min-w-0 [&>span]:truncate" data-video-field={field} title={title}>
-				<SelectValue />
+			<SelectTrigger
+				variant="outline"
+				icon={icon ? <HugeiconsIcon icon={icon} className="text-primary/85 size-3.5" /> : undefined}
+				className={cn(
+					caption ? "h-10 py-1" : "h-8",
+					"border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors [&>span]:min-w-0 [&>span]:truncate",
+					className,
+				)}
+				data-video-field={field}
+				data-point-field={dataPointField}
+				title={title}
+			>
+				{caption ? (
+					<div className="flex min-w-0 flex-col items-start text-left leading-tight">
+						<span className="text-muted-foreground max-w-full truncate text-[9px] font-medium tracking-wide uppercase">{caption}</span>
+						<span className="text-foreground max-w-full truncate text-xs font-medium"><SelectValue /></span>
+					</div>
+				) : (
+					<SelectValue />
+				)}
 			</SelectTrigger>
 			<SelectContent>
 				{options.map((o) => (
