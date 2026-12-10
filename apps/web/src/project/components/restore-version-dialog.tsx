@@ -23,15 +23,31 @@ const REASON: Record<ProjectBackup["reason"], string> = {
 
 const when = (ms: number) => new Date(ms).toLocaleString(uiLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectName }: { isOpen: boolean; onOpenChange: (open: boolean) => void; projectId: string; projectName: string }) {
+type PendingVersionAction = null | "restore" | "restore-as-new";
+
+export function RestoreVersionDialog({
+	isOpen,
+	onOpenChange,
+	projectId,
+	projectName,
+	onRestoredAsNew,
+}: {
+	isOpen: boolean;
+	onOpenChange: (open: boolean) => void;
+	projectId: string;
+	projectName: string;
+	onRestoredAsNew?: (newProjectId: string) => void;
+}) {
 	const t = useT();
 	const [versions, setVersions] = useState<ProjectBackup[] | null>(null);
 	const [chosen, setChosen] = useState<number | null>(null);
-	const [busy, setBusy] = useState(false);
+	const [pendingAction, setPendingAction] = useState<PendingVersionAction>(null);
+	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [attempt, retry] = useState(0);
 	const restoreAbortRef = useRef<AbortController | null>(null);
 	const mountedRef = useRef(true);
+	const busy = pendingAction !== null;
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -46,12 +62,14 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 		if (!isOpen) {
 			restoreAbortRef.current?.abort();
 			restoreAbortRef.current = null;
-			setBusy(false);
+			setPendingAction(null);
+			setErrorMessage(null);
 			return;
 		}
 		let current = true;
 		setVersions(null);
 		setChosen(null);
+		setErrorMessage(null);
 		setLoadFailed(false);
 		void EditorCore.getInstance()
 			.project.listVersions({ id: projectId })
@@ -80,7 +98,8 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 		const selectedVersion = chosen;
 		const controller = new AbortController();
 		restoreAbortRef.current = controller;
-		setBusy(true);
+		setPendingAction("restore");
+		setErrorMessage(null);
 		const ok = await EditorCore.getInstance()
 			.project.restoreVersion({
 				id: projectId,
@@ -92,18 +111,71 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 			restoreAbortRef.current = null;
 		}
 		if (!mountedRef.current) return;
-		setBusy(false);
+		setPendingAction(null);
 		if (controller.signal.aborted) return;
 		if (ok) {
 			toast.success(`«${projectName}» is back to ${when(selectedVersion)}`);
 			onOpenChange(false);
-		} else toast.error("Couldn't restore this version");
+		} else {
+			setErrorMessage(
+				t("Couldn't restore this version in place. You can restore it as a new project instead."),
+			);
+			toast.error(t("Couldn't restore this version"));
+		}
 	};
+
+	const restoreAsNewProject = async () => {
+		if (busy || chosen === null) return;
+		const selectedVersion = chosen;
+		const controller = new AbortController();
+		restoreAbortRef.current = controller;
+		setPendingAction("restore-as-new");
+		setErrorMessage(null);
+		try {
+			const newProjectId = await EditorCore.getInstance().project.restoreVersionAsNewProject({
+				id: projectId,
+				createdAt: selectedVersion,
+				signal: controller.signal,
+			});
+			if (restoreAbortRef.current === controller) {
+				restoreAbortRef.current = null;
+			}
+			if (!mountedRef.current) return;
+			setPendingAction(null);
+			if (controller.signal.aborted) return;
+			if (!newProjectId) {
+				const message = t("Restore cancelled because the project changed.");
+				setErrorMessage(message);
+				toast.warning(message);
+				return;
+			}
+			toast.success(
+				t("Restored «{name}» as a new project", { name: projectName }),
+				{ description: t("Your original project was not changed.") },
+			);
+			onRestoredAsNew?.(newProjectId);
+			onOpenChange(false);
+		} catch (error) {
+			if (restoreAbortRef.current === controller) {
+				restoreAbortRef.current = null;
+			}
+			if (!mountedRef.current) return;
+			setPendingAction(null);
+			if (controller.signal.aborted) return;
+			const message =
+				error instanceof Error && error.message
+					? error.message
+					: t("Couldn't restore this version as a new project.");
+			setErrorMessage(message);
+			toast.error(t("Couldn't restore as a new project"), { description: message });
+		}
+	};
+
 	return (
 		<Dialog open={isOpen} onOpenChange={handleOpenChange}>
-			<DialogContent>
+			<DialogContent data-restore-version-dialog>
 				<DialogHeader>
-					<DialogTitle>Restore previous version</DialogTitle>
+					<DialogTitle>{t("Restore previous version")}</DialogTitle>
 				</DialogHeader>
 				<DialogBody className="gap-1" data-restore-versions>
 					{loadFailed ? (
@@ -112,9 +184,9 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 							<Button variant="outline" size="sm" onClick={() => retry((current) => current + 1)}>{t("Try again")}</Button>
 						</div>
 					) : versions === null ? (
-						<p className="text-muted-foreground text-sm">Loading…</p>
+						<p className="text-muted-foreground text-sm">{t("Loading…")}</p>
 					) : versions.length === 0 ? (
-						<p className="text-muted-foreground text-sm">No saved versions of this project yet.</p>
+						<p className="text-muted-foreground text-sm">{t("No saved versions of this project yet.")}</p>
 					) : (
 						versions.map((version) => (
 							<button
@@ -123,7 +195,10 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 								disabled={busy}
 								data-version={version.createdAt}
 								aria-pressed={chosen === version.createdAt}
-								onClick={() => setChosen(version.createdAt)}
+								onClick={() => {
+									setChosen(version.createdAt);
+									setErrorMessage(null);
+								}}
 								className={cn("flex items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors", chosen === version.createdAt ? "bg-primary/10 text-primary" : "hover:bg-foreground/[0.05]")}
 							>
 								<span className="tabular-nums">{when(version.createdAt)}</span>
@@ -131,13 +206,32 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 							</button>
 						))
 					)}
+					{errorMessage && (
+						<p
+							role="alert"
+							data-restore-version-error
+							className="text-destructive bg-destructive/10 mt-2 rounded-md px-3 py-2 text-xs"
+						>
+							{errorMessage}
+						</p>
+					)}
 				</DialogBody>
-				<DialogFooter>
+				<DialogFooter className="flex-wrap gap-2">
 					<Button variant="outline" onClick={() => handleOpenChange(false)}>
-						Cancel
+						{t("Cancel")}
+					</Button>
+					<Button
+						variant="outline"
+						onClick={restoreAsNewProject}
+						disabled={busy || chosen === null}
+						data-restore-version-as-new
+					>
+						{pendingAction === "restore-as-new"
+							? t("Creating copy…")
+							: t("Restore as New Project")}
 					</Button>
 					<Button onClick={restore} disabled={busy || chosen === null} data-restore-version>
-						{busy ? "Restoring…" : "Restore"}
+						{pendingAction === "restore" ? t("Restoring…") : t("Restore")}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
