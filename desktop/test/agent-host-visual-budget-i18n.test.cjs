@@ -7,20 +7,29 @@ const os = require("node:os");
 const path = require("node:path");
 const { setImmediate: nextTick } = require("node:timers/promises");
 
-// Minimal valid 1x1 PNG and minimal valid JPEG headers for decodable fixture tests
-const VALID_PNG_B64 = Buffer.from([
+// Genuine, fully decodable minimal PNG (2x2), JPEG (2x2), WebP (lossless 2x2 + lossy 4x4), and GIF (2x2) fixtures
+const VALID_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAEElEQVR4nGP8wwACLGCSAQANBAECv1AVswAAAABJRU5ErkJggg==";
+const VALID_JPEG_B64 = "/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAwAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAHAQEBAAAAAAAAAAAAAAAAAAAFBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAAIAAgMBIgACEQADEQD/2gAMAwEAAhEDEQA/AI4Av4p//9k=";
+const VALID_WEBP_LOSSLESS_B64 = "UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAdQwMz+ByKi/wEA";
+const VALID_WEBP_LOSSY_B64 = "UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoEAAQAAgA0JaACdLoB+AADsAD+8Oj3/yC5YXXI1/5sCua5+agAAA==";
+const VALID_GIF_B64 = "R0lGODlhAgACAPcfMQAAACQAAEgAAGwAAJAAALQAANgAAPwAAAAkACQkAEgkAGwkAJAkALQkANgkAPwkAABIACRIAEhIAGxIAJBIALRIANhIAPxIAABsACRsAEhsAGxsAJBsALRsANhsAPxsAACQACSQAEiQAGyQAJCQALSQANiQAPyQAAC0ACS0AEi0AGy0AJC0ALS0ANi0APy0AADYACTYAEjYAGzYAJDYALTYANjYAPzYAAD8ACT8AEj8AGz8AJD8ALT8ANj8APz8AAAAVSQAVUgAVWwAVZAAVbQAVdgAVfwAVQAkVSQkVUgkVWwkVZAkVbQkVdgkVfwkVQBIVSRIVUhIVWxIVZBIVbRIVdhIVfxIVQBsVSRsVUhsVWxsVZBsVbRsVdhsVfxsVQCQVSSQVUiQVWyQVZCQVbSQVdiQVfyQVQC0VSS0VUi0VWy0VZC0VbS0Vdi0Vfy0VQDYVSTYVUjYVWzYVZDYVbTYVdjYVfzYVQD8VST8VUj8VWz8VZD8VbT8Vdj8Vfz8VQAAqiQAqkgAqmwAqpAAqrQAqtgAqvwAqgAkqiQkqkgkqmwkqpAkqrQkqtgkqvwkqgBIqiRIqkhIqmxIqpBIqrRIqthIqvxIqgBsqiRsqkhsqmxsqpBsqrRsqthsqvxsqgCQqiSQqkiQqmyQqpCQqrSQqtiQqvyQqgC0qiS0qki0qmy0qpC0qrS0qti0qvyQqgDYqiTYqkjYqmzYqpDYqrTYqtjYqvzYqgD8qiT8qkj8qmz8qpD8qrT8qtj8qvz8qgAA/yQA/0gA/2wA/5AA/7QA/9gA//wA/wAk/yQk/0gk/2wk/5Ak/7Qk/9gk//wk/wBI/yRI/0hI/2xI/5BI/7RI/9hI//xI/wBs/yRs/0hs/2xs/5Bs/7Rs/9hs//xs/wCQ/ySQ/0iQ/2yQ/5CQ/7SQ/9iQ//yQ/wC0/yS0/0i0/2y0/5C0/7S0/9i0//y0/wDY/yTY/0jY/2zY/5DY/7TY/9jY//zY/wD8/yT8/0j8/2z8/5D8/7T8/9j8//z8/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQEBAAfACwAAAAAAgACAAAIBgB/CPwREAA7";
+
+// Undecodable negative fixtures (magic/header-only, missing scan/pixel data, truncated)
+const HEADER_ONLY_PNG_8B_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+const IHDR_ONLY_PNG_B64 = Buffer.from([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
 	0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
 ]).toString("base64");
-
-const VALID_JPEG_B64 = Buffer.from([
+const HEADER_ONLY_JPEG_B64 = Buffer.from([
 	0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
 	0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
 ]).toString("base64");
+const HEADER_ONLY_WEBP_B64 = Buffer.from("RIFF\x04\x00\x00\x00WEBP", "latin1").toString("base64");
+const HEADER_ONLY_GIF_B64 = Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;", "latin1").toString("base64");
 
-function loadAgentHostWithMockElectron(userDataDir) {
+function loadAgentHostWithMockElectron(userDataDir, electronOverrides = {}) {
 	const origLoad = Module._load;
 	const fakeElectron = {
 		app: { getPath: () => userDataDir, isPackaged: false, getVersion: () => "1.0.107" },
@@ -32,6 +41,7 @@ function loadAgentHostWithMockElectron(userDataDir) {
 		net: { fetch: async () => new Response("") },
 		nativeTheme: { shouldUseDarkColors: true, on: () => {} },
 		BrowserWindow: class {},
+		...electronOverrides,
 	};
 	Module._load = function patched(request, parent, isMain) {
 		if (request === "electron") return fakeElectron;
@@ -255,6 +265,235 @@ describe("SVC-14: Require evidence before answering a visual AI task", () => {
 		});
 		assert.equal(explicitFallback.ok, true);
 		assert.equal(receivedBlocks[1].length, 1);
+	});
+
+	test("SVC-R04: rejects header-only, truncated, corrupt-CRC, zero-dimension, and non-decodable images before prompt while accepting genuine PNG/JPEG/WebP/GIF", async () => {
+		let startCalls = 0;
+		let promptCalls = 0;
+		const sentPayloads = [];
+		agentHost._testing.setHost({
+			agents: {
+				AgentSession: class FakeSession {
+					constructor(cfg) { this.cfg = cfg; }
+					async start() {
+						startCalls++;
+						return { promptCapabilities: { image: true }, configOptions: [] };
+					}
+					async prompt(blocks) {
+						promptCalls++;
+						sentPayloads.push(blocks);
+						this.cfg.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "verified visual reply" } });
+					}
+					close() {}
+				},
+			},
+		});
+
+		// Build additional corrupted variants from valid PNG and JPEG
+		const validPngBuf = Buffer.from(VALID_PNG_B64, "base64");
+		const truncatedPng = validPngBuf.subarray(0, validPngBuf.length - 10).toString("base64");
+		const badCrcPngBuf = Buffer.from(validPngBuf);
+		badCrcPngBuf[badCrcPngBuf.length - 16] ^= 0xff; // corrupt IDAT byte (breaks both CRC and zlib)
+		const badCrcPng = badCrcPngBuf.toString("base64");
+
+		const validJpegBuf = Buffer.from(VALID_JPEG_B64, "base64");
+		const truncatedJpeg = validJpegBuf.subarray(0, validJpegBuf.length - 4).toString("base64"); // missing EOI
+
+		// Zero-dimension PNG (IHDR 0x1 with recomputed CRC, plus IDAT + IEND)
+		const zeroDimPng = Buffer.from(validPngBuf);
+		zeroDimPng.writeUInt32BE(0, 16); // width = 0
+
+		const negativeCases = [
+			["8-byte PNG signature only", HEADER_ONLY_PNG_8B_B64, "image/png"],
+			["IHDR-only PNG without IDAT/IEND", IHDR_ONLY_PNG_B64, "image/png"],
+			["truncated PNG missing IEND", truncatedPng, "image/png"],
+			["corrupt PNG IDAT/CRC", badCrcPng, "image/png"],
+			["zero-dimension PNG", zeroDimPng.toString("base64"), "image/png"],
+			["header-only JPEG (JFIF+EOI, no SOF/SOS)", HEADER_ONLY_JPEG_B64, "image/jpeg"],
+			["truncated JPEG missing EOI", truncatedJpeg, "image/jpeg"],
+			["header-only WebP", HEADER_ONLY_WEBP_B64, "image/webp"],
+			["header-only GIF without image data", HEADER_ONLY_GIF_B64, "image/gif"],
+			["MIME mismatch (valid PNG declared as JPEG)", VALID_PNG_B64, "image/jpeg"],
+		];
+
+		for (const [label, data, mime] of negativeCases) {
+			const res = await agentHost._testing.oneShotOn({
+				agent: "claude",
+				task: "required-frame",
+				prompt: "Inspect exact frame",
+				requireImages: true,
+				expectedImages: 1,
+				images: [{ data, mime }],
+			});
+			assert.equal(res.ok, false, `expected reject for ${label}`);
+			assert.equal(res.code, "images-invalid", `expected images-invalid for ${label}`);
+		}
+
+		// Two-frame comparison with one genuine PNG and one 8-byte PNG header must send ZERO inference requests
+		const mixedBad = await agentHost._testing.oneShotOn({
+			agent: "claude",
+			task: "frame-compare",
+			prompt: "Compare two frames",
+			requireImages: true,
+			expectedImages: 2,
+			images: [
+				{ data: VALID_PNG_B64, mime: "image/png" },
+				{ data: HEADER_ONLY_PNG_8B_B64, mime: "image/png" },
+			],
+		});
+		assert.equal(mixedBad.ok, false);
+		assert.equal(mixedBad.code, "images-invalid");
+		assert.equal(startCalls, 0);
+		assert.equal(promptCalls, 0);
+
+		// Genuine two-frame PNG + JPEG passes with exact order preserved
+		const goodPair = await agentHost._testing.oneShotOn({
+			agent: "claude",
+			task: "frame-compare",
+			prompt: "Compare real PNG and JPEG",
+			requireImages: true,
+			expectedImages: 2,
+			images: [
+				{ data: VALID_PNG_B64, mime: "image/png" },
+				{ data: VALID_JPEG_B64, mime: "image/jpeg" },
+			],
+		});
+		assert.equal(goodPair.ok, true);
+		assert.equal(promptCalls, 1);
+		assert.equal(sentPayloads[0].length, 3);
+		assert.equal(sentPayloads[0][1].mimeType, "image/png");
+		assert.equal(sentPayloads[0][1].data, VALID_PNG_B64);
+		assert.equal(sentPayloads[0][2].mimeType, "image/jpeg");
+		assert.equal(sentPayloads[0][2].data, VALID_JPEG_B64);
+
+		// Genuine lossless WebP, lossy WebP, and GIF also pass
+		const goodWebpGif = await agentHost._testing.oneShotOn({
+			agent: "claude",
+			task: "frame-compare",
+			prompt: "Compare WebP and GIF",
+			requireImages: true,
+			expectedImages: 3,
+			images: [
+				{ data: VALID_WEBP_LOSSLESS_B64, mime: "image/webp" },
+				{ data: VALID_WEBP_LOSSY_B64, mime: "image/webp" },
+				{ data: VALID_GIF_B64, mime: "image/gif" },
+			],
+		});
+		assert.equal(goodWebpGif.ok, true);
+		assert.equal(promptCalls, 2);
+		assert.deepEqual(
+			sentPayloads[1].slice(1).map((b) => b.mimeType),
+			["image/webp", "image/webp", "image/gif"],
+		);
+	});
+
+	test("SVC-R04: respects explicit Codex model choice while safely keeping default for unknown model aliases", async () => {
+		const switches = [];
+		agentHost._testing.setHost({
+			agents: {
+				AgentSession: class FakeSession {
+					constructor(cfg) { this.cfg = cfg; }
+					async start() {
+						return {
+							promptCapabilities: { image: true },
+							configOptions: [{
+								id: "model",
+								category: "model",
+								currentValue: "default-model",
+								options: [
+									{ value: "default-model", name: "Default" },
+									{ value: "requested-model", name: "Requested" },
+								],
+							}],
+						};
+					}
+					async setConfigOption(_id, val) {
+						switches.push(val);
+						return { currentValue: val };
+					}
+					async prompt() {
+						this.cfg.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+					}
+					close() {}
+				},
+			},
+		});
+
+		const explicit = await agentHost.oneShot({ jobId: "codex-explicit-1", model: "requested-model", task: "text", prompt: "Hi" }, "codex");
+		assert.equal(explicit.ok, true);
+		assert.equal(explicit.model, "requested-model");
+		assert.deepEqual(switches, ["requested-model"]);
+
+		const unknownAlias = await agentHost.oneShot({ jobId: "codex-alias-2", model: "haiku", task: "text", prompt: "Hi" }, "codex");
+		assert.equal(unknownAlias.ok, true);
+		assert.equal(unknownAlias.model, "default-model");
+		assert.deepEqual(switches, ["requested-model"]);
+	});
+
+	test("SVC-R04: enforces Electron nativeImage decode check when available and rejects valid-CRC PNG with invalid pixel stream", async () => {
+		const zlib = require("node:zlib");
+		const makePngChunk = (type, data) => {
+			const typeBuf = Buffer.from(type, "ascii");
+			const lenBuf = Buffer.alloc(4);
+			lenBuf.writeUInt32BE(data.length, 0);
+			const crcBuf = Buffer.alloc(4);
+			crcBuf.writeUInt32BE(zlib.crc32(Buffer.concat([typeBuf, data])) >>> 0, 0);
+			return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+		};
+		const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		// 1) Valid CRC on zero-dimension IHDR (0x1) + valid IDAT + IEND -> must reject
+		const ihdrZero = Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+		const pngZeroWithValidCrc = Buffer.concat([
+			sig,
+			makePngChunk("IHDR", ihdrZero),
+			makePngChunk("IDAT", zlib.deflateSync(Buffer.from([0, 255, 0, 0]))),
+			makePngChunk("IEND", Buffer.alloc(0)),
+		]);
+		assert.equal(agentHost._testing.verifyDecodableImage(pngZeroWithValidCrc, "image/png"), null);
+
+		// 2) Valid CRC on 1x1 RGB PNG whose inflated pixel buffer has an illegal filter byte (9) -> must reject
+		const ihdr1x1 = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+		const pngBadFilter = Buffer.concat([
+			sig,
+			makePngChunk("IHDR", ihdr1x1),
+			makePngChunk("IDAT", zlib.deflateSync(Buffer.from([9, 255, 0, 0]))),
+			makePngChunk("IEND", Buffer.alloc(0)),
+		]);
+		assert.equal(agentHost._testing.verifyDecodableImage(pngBadFilter, "image/png"), null);
+
+		// 3) Electron nativeImage reporting empty bitmap blocks inference
+		let promptCalls = 0;
+		const hostWithNative = loadAgentHostWithMockElectron(tmpDir, {
+			nativeImage: {
+				createFromBuffer: () => ({
+					isEmpty: () => true,
+					getSize: () => ({ width: 0, height: 0 }),
+					toBitmap: () => Buffer.alloc(0),
+				}),
+			},
+		});
+		hostWithNative._testing.resetOneShotState();
+		hostWithNative._testing.setOpts({ language: () => "en", log: () => {} });
+		hostWithNative._testing.setHost({
+			agents: {
+				AgentSession: class FakeSession {
+					async start() { return { promptCapabilities: { image: true }, configOptions: [] }; }
+					async prompt() { promptCalls++; }
+					close() {}
+				},
+			},
+		});
+		const blocked = await hostWithNative._testing.oneShotOn({
+			agent: "claude",
+			task: "frame-review",
+			prompt: "Describe frame",
+			requireImages: true,
+			expectedImages: 1,
+			images: [{ data: VALID_PNG_B64, mime: "image/png" }],
+		});
+		assert.equal(blocked.ok, false);
+		assert.equal(blocked.code, "images-invalid");
+		assert.equal(promptCalls, 0);
 	});
 });
 
