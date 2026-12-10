@@ -316,23 +316,32 @@ export function resetColorTarget({
 	});
 
 	if (after === before) return false;
-	editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
 
-	if (animResult.removedPaths.length > 0) {
-		const pruned = filterSelectedKeyframesForRemovedPaths({
-			selectedKeyframes: editor.selection.getSelectedKeyframes(),
-			anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
-			trackId,
-			elementId,
-			removedPaths: animResult.removedPaths,
-		});
-		if (pruned.changed) {
-			editor.selection.setSelectedKeyframes({
-				keyframes: pruned.selectedKeyframes,
-				anchorKeyframe: pruned.anchorKeyframe,
-			});
-		}
-	}
+	const pruned =
+		animResult.removedPaths.length > 0
+			? filterSelectedKeyframesForRemovedPaths({
+					selectedKeyframes: editor.selection.getSelectedKeyframes(),
+					anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
+					trackId,
+					elementId,
+					removedPaths: animResult.removedPaths,
+				})
+			: null;
+
+	// RF-07: Include pruned keyframe selection & anchor inside the atomic command transaction
+	// so CommandManager captures the pruned selectionAfter snapshot for Redo and Undo restores the original.
+	editor.command.execute({
+		command: new TracksSnapshotCommand({
+			before,
+			after,
+			selectionPatch: pruned?.changed
+				? {
+						selectedKeyframes: pruned.selectedKeyframes,
+						keyframeSelectionAnchor: pruned.anchorKeyframe,
+					}
+				: undefined,
+		}),
+	});
 	return true;
 }
 

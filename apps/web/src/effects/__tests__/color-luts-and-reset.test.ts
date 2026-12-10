@@ -486,9 +486,63 @@ describe("FX-04: animation-aware Color reset", () => {
 			}).exposure,
 		).toBe(1.2);
 
-		// Redo reproduces reset state
+		// Redo reproduces reset state (model + pruned selection & anchor, RF-07)
 		editor.command.redo();
 		expect(readClip(clipRef).animations?.[expPath]).toBeUndefined();
+		expect(readClip(clipRef).animations?.[lookIntPath]).toBeDefined();
+		expect(editor.selection.getSelectedKeyframes().map((k) => k.propertyPath)).toEqual([lookIntPath]);
+		expect(editor.selection.getKeyframeSelectionAnchor()).toBeNull();
+	});
+
+	test("RF-07: repeated Undo/Redo of Color Reset keeps selection and anchor synchronized with deleted/restored keyframes", () => {
+		const { editor, addClip, readClip } = createEditorFixture();
+		const clipRef = addClip("Clip-RF07", 0);
+
+		const res = adjustmentView.applyLookTransaction({
+			targetRefs: [clipRef],
+			selection: { kind: "builtin", lookId: "night" },
+		});
+		expect(res.status).toBe("applied");
+
+		const colorId = readClip(clipRef).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE)!.id;
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 1.5 });
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "lookIntensity", time: 0 as never, value: 55 });
+
+		const expPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "exposure" });
+		const lookPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "lookIntensity" });
+		const kExp = { ...clipRef, propertyPath: expPath, keyframeId: readClip(clipRef).animations![expPath]!.keys[0].id };
+		const kLook = { ...clipRef, propertyPath: lookPath, keyframeId: readClip(clipRef).animations![lookPath]!.keys[0].id };
+
+		// Case 1: anchor sits on deleted Basic key (exposure)
+		editor.selection.setSelectedKeyframes({ keyframes: [kExp, kLook], anchorKeyframe: kExp });
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "basic" })).toBe(true);
+
+		const snapshotState = () => ({
+			hasExp: Boolean(readClip(clipRef).animations?.[expPath]),
+			hasLook: Boolean(readClip(clipRef).animations?.[lookPath]),
+			selected: editor.selection.getSelectedKeyframes().map((k) => k.propertyPath),
+			anchor: editor.selection.getKeyframeSelectionAnchor()?.propertyPath ?? null,
+		});
+
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: null });
+
+		// Three full Undo/Redo cycles must preserve exact model, selection, and anchor every time
+		for (let cycle = 0; cycle < 3; cycle++) {
+			editor.command.undo();
+			expect(snapshotState()).toEqual({ hasExp: true, hasLook: true, selected: [expPath, lookPath], anchor: expPath });
+			editor.command.redo();
+			expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: null });
+		}
+
+		// Case 2: anchor sits on kept LUT key (lookIntensity) -> Reset Basic keeps anchor intact through Undo/Redo
+		editor.command.undo();
+		editor.selection.setSelectedKeyframes({ keyframes: [kExp, kLook], anchorKeyframe: kLook });
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "basic" })).toBe(true);
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: lookPath });
+		editor.command.undo();
+		expect(snapshotState()).toEqual({ hasExp: true, hasLook: true, selected: [expPath, lookPath], anchor: lookPath });
+		editor.command.redo();
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: lookPath });
 	});
 });
 
