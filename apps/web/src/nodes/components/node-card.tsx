@@ -1,14 +1,12 @@
 "use client";
 
-// One card for every kind: the header (the kind's icon and name — the grip of the card —, the price this card adds to
-// the board's «Run», and ⋯), the source switch, the in-ports with what is wired into them, the kind's own controls, the
-// result, the card's state in one line (waiting · making with its percent — the own card's start ring while the card
-// starts — · done · out of date · what it needs, pointing at the port that needs a wire), the next steps it offers once
-// it has made something, and the one button «Make» with the price of everything it will run. Ports are dots on the
-// card's edge in the colour of their type; while a wire is pulled only the ports that take it stay lit, the card under
-// the hand lights when it takes the wire, and a card that cannot take it dims.
-import { AlertCircleIcon, CheckmarkCircle02Icon, MoreHorizontalIcon, RefreshIcon, StopIcon } from "@hugeicons/core-free-icons";
-import { Handle, type NodeProps, Position, useConnection } from "@xyflow/react";
+// One card for every kind: a refined studio surface with a per-kind accent stripe & tinted header grip, progressive
+// port disclosure (connected/required ports stay visible; optional unconnected ports tuck into a compact toggle pill
+// and expand automatically while a compatible wire is pulled), calm non-destructive guidance for fresh cards (red is
+// reserved strictly for real runtime errors or missing deleted media, never duplicated below Make), next-step pills,
+// and one priced «Make» action.
+import { Add01Icon, AlertCircleIcon, ArrowUp01Icon, CheckmarkCircle02Icon, InformationCircleIcon, MoreHorizontalIcon, RefreshIcon, StopIcon } from "@hugeicons/core-free-icons";
+import { Handle, type NodeProps, Position, useConnection, useUpdateNodeInternals } from "@xyflow/react";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -19,7 +17,7 @@ import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { OwnStartOr, StartRingCard } from "@/owngpu/components/start-ring";
 import { cn } from "@/utils/ui";
-import { type Board, type BoardNode, canConnect, edgesInto, freshness, isPicked, MODES, modeOf, type NodeMode, nodeById, OUT_TYPE, portsOf } from "../model";
+import { type Board, type BoardNode, canConnect, edgesInto, freshness, type InPort, isPicked, MODES, modeOf, type NodeMode, nodeById, OUT_TYPE, type PortType, portsOf } from "../model";
 import { shownBoard, useNodesStore } from "../store";
 import { BLOCK_TEXT, type ChainPrice } from "../types";
 import { type QuoteSession, useCanvasPricing } from "./canvas-pricing";
@@ -27,16 +25,134 @@ import { useWireHover } from "./canvas-state";
 import { chainOf, saveChain } from "./my-chains";
 import { nodeEngine } from "./engine-slot";
 import { copyInit, isRunnable, makeLabel, type Need, NODE_W, needOf, nextSteps, OUT, sayNeed, wireVerdict } from "./flow";
-import { KIND_ICON, kindName, MODE_LABEL, TYPE_DOT, TYPE_LABEL } from "./kinds";
+import { KIND_ACCENT, KIND_ICON, kindName, MODE_LABEL, TYPE_DOT, TYPE_LABEL } from "./kinds";
 import { FIELD, NodeBody } from "./node-body";
 import { NodeResult } from "./node-result";
+
+// ─── pure helpers (tested directly) ───────────────────────────────────────────────────────────────────────────────
+
+export interface PortPartition {
+	/** Shown directly on the card: connected, required, needed, manually expanded, or compatible during drag. */
+	visible: InPort[];
+	/** Optional unconnected ports tucked behind the compact "+ N optional inputs" toggle pill. */
+	hidden: InPort[];
+	/** Optional unconnected ports currently exposed because the user expanded them (allows collapsing back). */
+	collapsibleCount: number;
+}
+
+/**
+ * Progressive port disclosure: keeps connected, required, and currently needed ports visible while collapsing
+ * unconnected optional ports (e.g. Prompt, Last frame, References, Video, Sound on Video) into a compact pill.
+ * While dragging a compatible wire onto the card (`pullingCompatible`), matching optional ports auto-expand instantly.
+ */
+export function partitionPorts({
+	inputs,
+	wiredPortIds,
+	neededPortId,
+	expanded,
+	pullingCompatible,
+	compatiblePortIds,
+}: {
+	inputs: readonly InPort[];
+	wiredPortIds: ReadonlySet<string>;
+	neededPortId?: string;
+	expanded: boolean;
+	pullingCompatible: boolean;
+	compatiblePortIds?: ReadonlySet<string>;
+}): PortPartition {
+	const isPrimary = (p: InPort) => wiredPortIds.has(p.id) || !!p.required || neededPortId === p.id;
+	const optionalCount = inputs.reduce((n, p) => n + (isPrimary(p) ? 0 : 1), 0);
+	if (expanded) {
+		return { visible: [...inputs], hidden: [], collapsibleCount: optionalCount };
+	}
+	const visible: InPort[] = [];
+	const hidden: InPort[] = [];
+	for (const port of inputs) {
+		const promotedForDrag = pullingCompatible && (!compatiblePortIds || compatiblePortIds.has(port.id));
+		if (isPrimary(port) || promotedForDrag) visible.push(port);
+		else hidden.push(port);
+	}
+	return { visible, hidden, collapsibleCount: 0 };
+}
+
+export type NoticeTone = "hint" | "error";
+
+export interface CardNotice {
+	text: string;
+	tone: NoticeTone;
+}
+
+/**
+ * Resolves the single state notice shown above the Make button.
+ * Destructive red tone is reserved strictly for missing deleted Media assets (`gone`); waiting-for-input states
+ * (empty prompt, pick a file, connect a required port) always use the calm muted `"hint"` tone.
+ */
+export function resolveCardNotice({
+	t,
+	gone,
+	goneName,
+	need,
+	ownBlocking,
+}: {
+	t: (s: string, v?: Record<string, string | number>) => string;
+	gone: "pick" | "result" | null;
+	goneName?: string;
+	need?: Need;
+	ownBlocking?: string;
+}): CardNotice | null {
+	if (gone === "pick") {
+		return {
+			text: t("«{name}» is no longer in Media: pick another, or undo its removal", { name: goneName || t("The item") }),
+			tone: "error",
+		};
+	}
+	if (gone === "result") {
+		return {
+			text: t("«{name}» was removed from Media: «Run» makes it again, or undo its removal", { name: goneName || t("The result") }),
+			tone: "error",
+		};
+	}
+	if (need) return { text: sayNeed(t, need), tone: "hint" };
+	if (ownBlocking) return { text: t(ownBlocking), tone: "hint" };
+	return null;
+}
+
+/**
+ * Prevents duplicate messages below the Make button: if the card already displays a notice above Make (or the blocker
+ * is the node's own input/prompt/pick blocker), never repeat it underneath. Only a downstream card that is ready on
+ * its own shows an upstream chain blocker below Make.
+ */
+export function shouldShowBlockedBelow({
+	blocking,
+	ownBlocking,
+	held,
+	hasNoticeAbove,
+	noticeAboveText,
+	translatedBlocking,
+}: {
+	blocking?: string;
+	ownBlocking?: string;
+	held?: string;
+	hasNoticeAbove: boolean;
+	noticeAboveText?: string | null;
+	translatedBlocking?: string;
+}): boolean {
+	if (!blocking) return false;
+	if (hasNoticeAbove) return false;
+	if (blocking === held || blocking === ownBlocking) return false;
+	if (blocking === BLOCK_TEXT.pick || blocking === BLOCK_TEXT.input) return false;
+	if (noticeAboveText && translatedBlocking && noticeAboveText.trim() === translatedBlocking.trim()) return false;
+	return true;
+}
+
+// ─── pricing & port components ────────────────────────────────────────────────────────────────────────────────────
 
 /** The chain's price for the same graph and services as the board preview. */
 function useChainPrice(session: QuoteSession | undefined, nodeId: string, on: boolean): ChainPrice | null {
 	const [result, setResult] = useState<{ session: QuoteSession; price: ChainPrice }>();
 	useEffect(() => {
 		const board = session?.board;
-		if (!on || !board) return;
+		if (!on || !board || !nodeId) return;
 		let off = false;
 		const timer = window.setTimeout(() => {
 			const engine = nodeEngine();
@@ -53,36 +169,81 @@ function useChainPrice(session: QuoteSession | undefined, nodeId: string, on: bo
 	return on && result?.session === session ? result?.price ?? null : null;
 }
 
-/** A port: a 20 px target (the hand finds it) around a 10 px dot on the card's edge. */
-function Port({ type, id, side, lit, dim, title }: { type: "source" | "target"; id: string; side: Position; lit: boolean; dim: boolean; title: string }) {
+/** A port: a 20 px hit target around a crisp 12 px type-colored dot on the card's edge. */
+function Port({ type, id, side, portType, connected, lit, dim, title }: { type: "source" | "target"; id: string; side: Position; portType: PortType; connected?: boolean; lit: boolean; dim: boolean; title: string }) {
 	return (
 		<Handle
 			type={type}
 			id={id}
 			position={side}
 			title={title}
-			className={cn("!size-5 !min-h-0 !min-w-0 !rounded-full !border-0 !bg-transparent grid cursor-crosshair place-items-center", dim && "opacity-30")}
+			className={cn("group/port !size-5 !min-h-0 !min-w-0 !rounded-full !border-0 !bg-transparent grid cursor-crosshair place-items-center", dim && "opacity-30")}
 			data-node-port={id}
 			data-port-lit={lit ? "1" : undefined}
 		>
-			<span className={cn("pointer-events-none size-2.5 rounded-full ring-2 ring-[var(--card)] transition-transform", lit && "ring-primary scale-125")} />
+			<span
+				className={cn(
+					"pointer-events-none size-3 rounded-full ring-[2.5px] ring-[var(--card)] transition-all duration-150",
+					TYPE_DOT[portType],
+					connected ? "opacity-100 shadow-xs" : "opacity-80 group-hover/port:scale-110 group-hover/port:opacity-100",
+					lit && "ring-primary scale-125 opacity-100 shadow-[0_0_0_4px_color-mix(in_oklab,var(--primary)_28%,transparent)]",
+				)}
+			/>
 		</Handle>
 	);
 }
 
-function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; board: Board; port: ReturnType<typeof portsOf>["inputs"][number]; lit: boolean; dim: boolean; needed: boolean }) {
+function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; board: Board; port: InPort; lit: boolean; dim: boolean; needed: boolean }) {
 	const t = useT();
-	const feeders = edgesInto(board, node.id).filter((e) => e.to.port === port.id);
-	const names = feeders.map((e) => {
-		const from = nodeById(board, e.from.node);
-		return from ? from.title || t(kindName(from.kind)) : "";
-	});
+	const feeders = edgesInto(board, node.id)
+		.filter((e) => e.to.port === port.id)
+		.map((e) => nodeById(board, e.from.node))
+		.filter((n): n is BoardNode => !!n);
+	const connected = feeders.length > 0;
+	const primaryType = port.accepts[0];
 	return (
-		<div className="relative flex h-6 items-center gap-1.5 px-3 text-[11px]" data-node-in={port.id} data-port-needed={needed ? "" : undefined}>
-			<Port type="target" id={port.id} side={Position.Left} lit={lit} dim={dim} title={t("This port takes {type}", { type: port.accepts.map((a) => t(TYPE_LABEL[a])).join(" / ") })} />
-			<span className={cn("size-1.5 shrink-0 rounded-full", TYPE_DOT[port.accepts[0]])} />
-			<span className="text-muted-foreground shrink-0">{t(port.label)}</span>
-			<span className={cn("min-w-0 flex-1 truncate text-right", names.length ? "text-foreground" : needed ? "text-destructive" : "text-muted-foreground/60")}>{names.length ? names.join(", ") : port.required ? t("connect") : "—"}</span>
+		<div
+			className={cn(
+				"relative flex min-h-7 items-center gap-2 py-0.5 pr-3 pl-3.5 text-[11px] transition-colors",
+				lit && "bg-primary/10 text-foreground",
+				dim && "opacity-40",
+			)}
+			data-node-in={port.id}
+			data-port-needed={needed ? "" : undefined}
+		>
+			<Port
+				type="target"
+				id={port.id}
+				side={Position.Left}
+				portType={primaryType}
+				connected={connected}
+				lit={lit}
+				dim={dim}
+				title={t("This port takes {type}", { type: port.accepts.map((a) => t(TYPE_LABEL[a])).join(" / ") })}
+			/>
+			<span className={cn("shrink-0 font-medium", connected || lit ? "text-foreground/90" : "text-muted-foreground")}>{t(port.label)}</span>
+			<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1">
+				{connected ? (
+					feeders.map((from) => {
+						const accent = KIND_ACCENT[from.kind];
+						return (
+							<span
+								key={from.id}
+								className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] leading-tight font-medium", accent.pill)}
+							>
+								<span className={cn("size-1.5 shrink-0 rounded-full", accent.dot)} />
+								<span className="truncate">{from.title || t(kindName(from.kind))}</span>
+							</span>
+						);
+					})
+				) : port.required || needed ? (
+					<span className="border-foreground/20 bg-foreground/[0.04] text-muted-foreground inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-[10px] leading-tight font-medium">
+						{t("connect")}
+					</span>
+				) : (
+					<span className="text-muted-foreground/45 text-[10px]">—</span>
+				)}
+			</div>
 		</div>
 	);
 }
@@ -91,32 +252,50 @@ function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; boa
 const RING_KIND = { text: "audio", audio: "audio", voice: "audio", picture: "image", video: "video", lipsync: "video", dub: "video" } as const;
 
 /**
- * The card's state in one line: waiting · making (stage and percent; the own card's start ring while the card starts) ·
- * done · out of date · what it needs from the person (in plain words; the port that needs a wire is marked too).
+ * The card's state line: waiting · making · done · out of date · or calm guidance / missing-media error.
+ * Exported so unit tests can verify calm vs destructive presentation directly.
  */
-function StateLine({ node, need, fresh }: { node: BoardNode; need: string | null; fresh: "empty" | "fresh" | "stale" }) {
+export function StateLine({ node, notice, fresh }: { node: BoardNode; notice: CardNotice | null; fresh: "empty" | "fresh" | "stale" }) {
 	const t = useT();
 	const run = useNodesStore((s) => s.runs[node.id]);
 	const busy = run?.status === "running" || run?.status === "waiting";
 	if (!busy && run?.status !== "error" && run?.status !== "cancelled") {
-		if (need)
+		if (notice) {
+			const isError = notice.tone === "error";
 			return (
-				<p className="text-foreground flex items-start gap-1.5 text-[11px] leading-snug" data-node-need>
-					<HugeiconsIcon icon={AlertCircleIcon} className="text-destructive mt-px size-3.5 shrink-0" />
-					<span className="min-w-0">{need}</span>
+				<p
+					className={cn(
+						"flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug",
+						isError
+							? "border-destructive/30 bg-destructive/10 text-destructive"
+							: "border-border/60 bg-muted/35 text-muted-foreground",
+					)}
+					data-node-need
+					data-node-need-tone={notice.tone}
+				>
+					<HugeiconsIcon
+						icon={isError ? AlertCircleIcon : InformationCircleIcon}
+						className={cn("mt-px size-3.5 shrink-0", isError ? "text-destructive" : "text-muted-foreground/75")}
+					/>
+					<span className="min-w-0">{notice.text}</span>
 				</p>
 			);
+		}
 		if (fresh === "stale")
 			return (
-				<p className="text-muted-foreground flex items-center gap-1.5 text-[11px]" data-node-stale title={t("Something it is made from changed. «Run» makes it again.")}>
-					<HugeiconsIcon icon={RefreshIcon} className="size-3.5 shrink-0" />
+				<p
+					className="border-caution/25 bg-caution/[0.08] text-muted-foreground flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px]"
+					data-node-stale
+					title={t("Something it is made from changed. «Run» makes it again.")}
+				>
+					<HugeiconsIcon icon={RefreshIcon} className="text-caution size-3.5 shrink-0" />
 					{t("Out of date")}
 				</p>
 			);
 		if (run?.status === "done" && fresh === "fresh")
 			return (
-				<p className="text-muted-foreground flex items-center gap-1.5 text-[11px]" data-node-stage="done">
-					<HugeiconsIcon icon={CheckmarkCircle02Icon} className="text-primary size-3.5 shrink-0" />
+				<p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400" data-node-stage="done">
+					<HugeiconsIcon icon={CheckmarkCircle02Icon} className="size-3.5 shrink-0" />
 					{t("Done")}
 				</p>
 			);
@@ -138,21 +317,26 @@ function NextSteps({ node, board }: { node: BoardNode; board: Board }) {
 	const steps = nextSteps(board, node);
 	if (busy || !steps.length) return null;
 	return (
-		<div className="flex min-w-0 flex-wrap items-center gap-1.5" data-node-next-steps>
-			<span className="text-muted-foreground text-[11px]">{t("Next:")}</span>
-			{steps.map((s) => (
-				<button
-					key={`${s.kind}:${s.port}`}
-					type="button"
-					onClick={() => useNodesStore.getState().addAfter(node.id, s.kind, s.port, s.mode ? { mode: s.mode } : undefined)}
-					className={cn(FIELD, "border-input hover:bg-accent flex h-7 min-w-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors")}
-					data-node-next={s.kind}
-					title={t("Add «{kind}» after this, connected", { kind: t(kindName(s.kind)) })}
-				>
-					<HugeiconsIcon icon={KIND_ICON[s.kind]} className="text-primary size-3.5 shrink-0" />
-					<span className="truncate">{t(kindName(s.kind))}</span>
-				</button>
-			))}
+		<div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5" data-node-next-steps>
+			<span className="text-muted-foreground text-[10px] font-medium uppercase tracking-wider">{t("Next:")}</span>
+			{steps.map((s) => {
+				const accent = KIND_ACCENT[s.kind];
+				return (
+					<button
+						key={`${s.kind}:${s.port}`}
+						type="button"
+						onClick={() => useNodesStore.getState().addAfter(node.id, s.kind, s.port, s.mode ? { mode: s.mode } : undefined)}
+						className={cn(FIELD, "border-border/80 bg-accent/35 hover:bg-accent/80 hover:border-border flex h-7 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition-colors")}
+						data-node-next={s.kind}
+						title={t("Add «{kind}» after this, connected", { kind: t(kindName(s.kind)) })}
+					>
+						<span className={cn("grid size-4 shrink-0 place-items-center rounded", accent.icon)}>
+							<HugeiconsIcon icon={KIND_ICON[s.kind]} className="size-2.5" />
+						</span>
+						<span className="truncate">{t(kindName(s.kind))}</span>
+					</button>
+				);
+			})}
 		</div>
 	);
 }
@@ -163,27 +347,40 @@ function RunLine({ nodeId }: { nodeId: string }) {
 	if (!run || run.status === "idle" || run.status === "done") return null;
 	if (run.status === "error") {
 		return (
-			<p className="text-destructive text-[11px] leading-snug select-text" data-node-error>
-				{t(run.error ?? "Something went wrong")}
+			<p className="border-destructive/30 bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug select-text" data-node-error>
+				<HugeiconsIcon icon={AlertCircleIcon} className="mt-px size-3.5 shrink-0" />
+				<span className="min-w-0">{t(run.error ?? "Something went wrong")}</span>
 			</p>
 		);
 	}
 	const pct = run.progress !== undefined ? Math.round(run.progress * 100) : null;
 	const words = run.status === "waiting" ? t("Waiting its turn") : run.status === "cancelled" ? t(run.stage ?? "Stopped") : `${t(run.stage ?? "Working")}${pct !== null ? ` · ${pct}%` : ""}`;
 	return (
-		<p className="text-muted-foreground truncate text-[11px] tabular-nums" data-node-stage={run.status}>
-			{words}
+		<p className="text-muted-foreground flex items-center gap-1.5 truncate text-[11px] tabular-nums" data-node-stage={run.status}>
+			{run.status === "running" && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" />}
+			<span className="truncate">{words}</span>
 		</p>
 	);
 }
 
-function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
+function MakeButton({
+	node,
+	board,
+	price,
+	hasNoticeAbove,
+	noticeAboveText,
+}: {
+	node: BoardNode;
+	board: Board;
+	price: ChainPrice | null;
+	hasNoticeAbove: boolean;
+	noticeAboveText?: string | null;
+}) {
 	const t = useT();
 	const run = useNodesStore((s) => s.runs[node.id]);
 	const busy = run?.status === "running" || run?.status === "waiting";
 	const canRetry = !!node.job?.id;
 	const pricing = useCanvasPricing();
-	const price = useChainPrice(pricing?.session, node.id, !busy && !canRetry);
 	const recoveringTake = price?.perNode[node.id]?.recovering === true;
 	const fresh = freshness(board, node.id);
 	// every hook before the busy branch (React error #300: «Создать» made the card render one hook fewer while it ran)
@@ -194,7 +391,7 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 			<button
 				type="button"
 				onClick={() => nodeEngine().cancel(node.id)}
-				className={cn(FIELD, "bg-muted relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-md text-xs font-medium")}
+				className={cn(FIELD, "border-border/70 bg-muted/70 hover:bg-muted relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-lg border text-xs font-medium transition-colors")}
 				data-node-stop
 			>
 				<span className="bg-primary/25 absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${pct}%` }} />
@@ -204,9 +401,17 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 		);
 	}
 	const blocking = canRetry ? undefined : price?.blocking;
+	const ownBlocking = price?.perNode[node.id]?.blocking;
 	const retryPrice = blocking && Object.values(price?.perNode ?? {}).some((quote) => quote.retryable && quote.blocking === blocking);
-	// the card's own need is said once, on its state line; here only a reason that lies elsewhere (a card before it)
-	const saidAbove = !!blocking && (blocking === held || blocking === BLOCK_TEXT.pick || blocking === BLOCK_TEXT.input);
+	const translatedBlocking = blocking ? t(blocking) : undefined;
+	const showBlocked = shouldShowBlockedBelow({
+		blocking,
+		ownBlocking,
+		held,
+		hasNoticeAbove,
+		noticeAboveText,
+		translatedBlocking,
+	});
 	const press = async () => {
 		const engine = nodeEngine();
 		const current = shownBoard(useNodesStore.getState());
@@ -225,12 +430,15 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 		if (report.failed && !useNodesStore.getState().runs[report.failed.nodeId]) toast.error(t(report.failed.error));
 	};
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1.5">
 			<button
 				type="button"
 				disabled={!canRetry && (!price || !!blocking)}
 				onClick={() => void press()}
-				className={cn(FIELD, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground h-8 rounded-md px-3 text-xs font-medium transition-colors")}
+				className={cn(
+					FIELD,
+					"bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted/60 disabled:text-muted-foreground/80 disabled:border-border/60 disabled:border h-8.5 rounded-lg px-3 text-xs font-semibold shadow-xs transition-colors",
+				)}
 				data-node-make={!canRetry && !recoveringTake ? "" : undefined}
 				data-node-retry={canRetry || recoveringTake ? "" : undefined}
 				data-node-price={canRetry ? "" : price?.usd ?? ""}
@@ -238,13 +446,13 @@ function MakeButton({ node, board }: { node: BoardNode; board: Board }) {
 			>
 				{canRetry ? t("Retry") : recoveringTake ? t("Recover take") : price ? makeLabel(t, price, fresh) : t("Checking the price…")}
 			</button>
-			{blocking && !saidAbove && (
-				<p className="text-muted-foreground text-[11px] leading-snug" data-node-blocked>
-					{t(blocking)}
+			{showBlocked && translatedBlocking && (
+				<p className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-node-blocked>
+					{translatedBlocking}
 				</p>
 			)}
 			{retryPrice && (
-				<button type="button" onClick={pricing?.refresh} className={cn(FIELD, "hover:bg-muted h-7 rounded-md border px-2 text-xs")} data-node-retry-price>
+				<button type="button" onClick={pricing?.refresh} className={cn(FIELD, "border-border/80 hover:bg-accent h-7 rounded-lg border px-2 text-xs transition-colors")} data-node-retry-price>
 					{t("Check the price again")}
 				</button>
 			)}
@@ -273,12 +481,12 @@ function Title({ node }: { node: BoardNode }) {
 						setEditing(false);
 					}
 				}}
-				className={cn(FIELD, "bg-background h-6 min-w-0 flex-1 rounded px-1 text-xs font-semibold outline-none")}
+				className={cn(FIELD, "bg-background h-6 min-w-0 flex-1 rounded-md border px-1.5 text-xs font-semibold outline-none")}
 			/>
 		);
 	}
 	return (
-		<span className="min-w-0 flex-1 truncate text-xs font-semibold" onDoubleClick={() => setEditing(true)} data-node-title>
+		<span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-[-0.01em]" onDoubleClick={() => setEditing(true)} data-node-title>
 			{name}
 		</span>
 	);
@@ -293,7 +501,7 @@ function CardMenu({ node }: { node: BoardNode }) {
 					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
 				</button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-40">
+			<DropdownMenuContent align="end" className="min-w-44">
 				<DropdownMenuItem onSelect={() => duplicateNodes([node.id])} data-node-duplicate>
 					{t("Duplicate")}
 					<DropdownMenuShortcut>⌘D</DropdownMenuShortcut>
@@ -316,7 +524,7 @@ function CardMenu({ node }: { node: BoardNode }) {
 				>
 					{t("Save the chain as mine")}
 				</DropdownMenuItem>
-				<DropdownMenuItem onSelect={() => useNodesStore.getState().removeNodes([node.id])} data-node-delete>
+				<DropdownMenuItem onSelect={() => useNodesStore.getState().removeNodes([node.id])} className="text-destructive" data-node-delete>
 					{t("Delete")}
 					<DropdownMenuShortcut>⌫</DropdownMenuShortcut>
 				</DropdownMenuItem>
@@ -344,39 +552,94 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 	const board = useNodesStore(shownBoard);
 	const node = board ? nodeById(board, id) : undefined;
 	const conn = useConnection();
-	if (!board || !node) return null;
-	const ports = portsOf(node);
-	const modes = MODES[node.kind];
-	const mode = modeOf(node);
+	const updateNodeInternals = useUpdateNodeInternals();
+	const [portsExpanded, setPortsExpanded] = useState(false);
+	const pricing = useCanvasPricing();
+	const run = useNodesStore((s) => s.runs[id]);
+	const busy = run?.status === "running" || run?.status === "waiting";
+	const canRetry = !!node?.job?.id;
+	const mode = node ? modeOf(node) : undefined;
+	const picked = node ? isPicked(node) || mode === "timeline" || mode === "typed" : false;
+	const runnable = !!node && !picked && isRunnable(node);
+	const price = useChainPrice(pricing?.session, id, !!board && runnable && !busy && !canRetry);
 
-	// while a wire is pulled: which of this card's ports take it; the card under the hand lights or says no; a card
-	// that cannot take it at all dims
+	// One truth with Media: detect a missing pick or deleted result so red destructive styling is used only for real errors.
+	const pickId = node?.source?.from === "media" ? node.source.id : node?.source?.from === "clip" ? node.source.mediaId : undefined;
+	const outputMediaId = node?.output?.mediaId;
+	const gone = useEditor((e) => {
+		const has = (assetId: string | undefined) => !assetId || e.media.getAssets().some((a) => a.id === assetId);
+		return !has(pickId) ? "pick" : !has(outputMediaId) ? "result" : null;
+	}, ["media"]);
+
+	const ports = node ? portsOf(node) : { inputs: [], outputs: [] };
 	const from = conn.inProgress ? conn.fromHandle : null;
-	const pulling = !!from && from.nodeId !== node.id;
-	const takes = pulling && from ? wireVerdict(board, { nodeId: from.nodeId, handleId: from.id ?? null, type: from.type }, node.id).ok : true;
-	const need = needOf(board, node.id);
-	const inLit = (portId: string) => !!from && from.type === "source" && pulling && canConnect(board, { node: from.nodeId, port: from.id ?? OUT }, { node: node.id, port: portId }).ok;
-	const outLit = !!from && from.type === "target" && pulling && canConnect(board, { node: node.id, port: OUT }, { node: from.nodeId, port: from.id ?? "" }).ok;
-	const picked = isPicked(node) || mode === "timeline" || mode === "typed";
+	const pulling = !!node && !!from && from.nodeId !== node.id;
+	const takes = !!board && !!node && pulling && from ? wireVerdict(board, { nodeId: from.nodeId, handleId: from.id ?? null, type: from.type }, node.id).ok : true;
+	const need = board && node ? needOf(board, node.id) : undefined;
+	const inLit = (portId: string) => !!board && !!node && !!from && from.type === "source" && pulling && canConnect(board, { node: from.nodeId, port: from.id ?? OUT }, { node: node.id, port: portId }).ok;
+	const outLit = !!board && !!node && !!from && from.type === "target" && pulling && canConnect(board, { node: node.id, port: OUT }, { node: from.nodeId, port: from.id ?? "" }).ok;
+	const wiredPortIds = new Set(board && node ? edgesInto(board, node.id).map((e) => e.to.port) : []);
+	const compatiblePortIds = pulling && from?.type === "source"
+		? new Set(ports.inputs.filter((p) => inLit(p.id)).map((p) => p.id))
+		: undefined;
+	const partition = partitionPorts({
+		inputs: ports.inputs,
+		wiredPortIds,
+		neededPortId: need?.port,
+		expanded: portsExpanded,
+		pullingCompatible: pulling && takes && from?.type === "source",
+		compatiblePortIds,
+	});
+	const visiblePortKey = partition.visible.map((p) => p.id).join(",");
+
+	// Re-measure React Flow handle bounds whenever progressive port disclosure changes the mounted handles.
+	useEffect(() => {
+		if (node) updateNodeInternals(node.id);
+	}, [node?.id, visiblePortKey, updateNodeInternals]);
+
+	if (!board || !node) return null;
+
+	const modes = MODES[node.kind];
 	const outType = OUT_TYPE[node.kind];
 	const fresh = freshness(board, node.id);
+	const accent = KIND_ACCENT[node.kind];
+	const outConnected = board.edges.some((e) => e.from.node === node.id);
+
+	const goneName = gone === "pick" ? (node.source?.from === "clip" ? node.source.name : "") : (node.output?.name ?? "");
+	const held = pricing?.preview?.held[node.id];
+	const ownBlocking = held ?? price?.perNode[node.id]?.blocking;
+	const notice = resolveCardNotice({ t, gone, goneName, need, ownBlocking });
 
 	return (
-		<CardFrame node={node} selected={!!selected} dim={pulling && !takes} fresh={fresh} mode={mode}>
+		<CardFrame node={node} selected={!!selected} dim={pulling && !takes} running={busy} fresh={fresh} mode={mode}>
+			{/* top colored studio accent hairline (rounded-t wrapper avoids overflow-hidden on outer frame so handles stay sharp) */}
+			<div className="h-[2.5px] w-full shrink-0 overflow-hidden rounded-t-[calc(1rem-1px)]">
+				<div className={cn("size-full", accent.stripe)} />
+			</div>
 			{/* the header is the card's grip */}
-			<div className="gz-node-grip relative flex h-9 cursor-grab items-center gap-1.5 border-b pr-6 pl-2.5 active:cursor-grabbing">
-				<span className="bg-primary/15 text-primary grid size-5 shrink-0 place-items-center rounded">
-					<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3" />
+			<div className={cn("gz-node-grip border-border/70 relative flex h-10 cursor-grab items-center gap-2 border-b pr-6 pl-3 active:cursor-grabbing", accent.headerWash)}>
+				<span className={cn("grid size-6 shrink-0 place-items-center rounded-lg", accent.icon)}>
+					<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3.5" />
 				</span>
 				<Title node={node} />
+				{busy && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
 				<StepPrice nodeId={node.id} />
 				<CardMenu node={node} />
 				<span className="absolute top-1/2 right-0 h-0 w-0">
-					<Port type="source" id={OUT} side={Position.Right} lit={outLit} dim={!!from && pulling && from.type === "target" && !outLit} title={t("Out: {type}", { type: t(TYPE_LABEL[outType]) })} />
+					<Port
+						type="source"
+						id={OUT}
+						side={Position.Right}
+						portType={outType}
+						connected={outConnected}
+						lit={outLit}
+						dim={!!from && pulling && from.type === "target" && !outLit}
+						title={t("Out: {type}", { type: t(TYPE_LABEL[outType]) })}
+					/>
 				</span>
 			</div>
 			{modes.length > 1 && (
-				<div className="@container/source px-2.5 pt-2">
+				<div className="@container/source px-3 pt-2.5">
 					<Segmented<NodeMode>
 						multiline
 						aria-label={t("Source")}
@@ -389,38 +652,84 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 				</div>
 			)}
 			{ports.inputs.length > 0 && (
-				<div className="flex flex-col pt-1.5">
-					{ports.inputs.map((p) => (
-						<PortRow key={p.id} node={node} board={board} port={p} lit={inLit(p.id)} dim={!!from && pulling && from.type === "source" && !inLit(p.id)} needed={need?.port === p.id} />
+				<div className="border-border/50 flex flex-col border-b py-1.5">
+					{partition.visible.map((p) => (
+						<PortRow
+							key={p.id}
+							node={node}
+							board={board}
+							port={p}
+							lit={inLit(p.id)}
+							dim={!!from && pulling && from.type === "source" && !inLit(p.id)}
+							needed={need?.port === p.id}
+						/>
 					))}
+					{(partition.hidden.length > 0 || partition.collapsibleCount > 0) && (
+						<div className={cn("px-3", partition.visible.length > 0 && "pt-1")}>
+							<button
+								type="button"
+								onClick={() => setPortsExpanded((v) => !v)}
+								className={cn(
+									FIELD,
+									"border-border/75 bg-muted/25 text-muted-foreground hover:border-border hover:bg-accent/70 hover:text-foreground inline-flex h-6 items-center gap-1 rounded-full border border-dashed px-2.5 text-[10px] font-medium transition-colors",
+								)}
+								data-node-more-ports={portsExpanded ? "expanded" : "collapsed"}
+								aria-expanded={portsExpanded}
+							>
+								<HugeiconsIcon icon={portsExpanded ? ArrowUp01Icon : Add01Icon} className="size-3 shrink-0" />
+								{portsExpanded
+									? t("Hide optional inputs")
+									: partition.hidden.length === 1
+										? t("+ 1 optional input")
+										: t("+ {n} optional inputs", { n: partition.hidden.length })}
+							</button>
+						</div>
+					)}
 				</div>
 			)}
-			<div className="flex flex-col gap-2 p-2.5">
+			<div className="flex flex-col gap-2.5 p-3">
 				<NodeBody node={node} board={board} />
 				<NodeResult node={node} />
-				<CardState node={node} need={need} fresh={fresh} />
+				<StateLine node={node} notice={notice} fresh={fresh} />
 				<NextSteps node={node} board={board} />
-				{!picked && isRunnable(node) && <MakeButton node={node} board={board} />}
+				{runnable && (
+					<MakeButton
+						node={node}
+						board={board}
+						price={price}
+						hasNoticeAbove={!!notice}
+						noticeAboveText={notice?.text}
+					/>
+				)}
 			</div>
 		</CardFrame>
 	);
 });
 
-/** The card's box: lit while a wire in the hand would land on it, dimmed while it cannot take that wire. */
-function CardFrame({ node, selected, dim, fresh, mode, children }: { node: BoardNode; selected: boolean; dim: boolean; fresh: string; mode: string | undefined; children: ReactNode }) {
+/** The card's box: layered glass surface, lit while a wire in the hand would land on it, dimmed while it cannot take that wire. */
+function CardFrame({ node, selected, dim, running, fresh, mode, children }: { node: BoardNode; selected: boolean; dim: boolean; running: boolean; fresh: string; mode: string | undefined; children: ReactNode }) {
 	const hover = useWireHover((s) => (s.over === node.id ? (s.ok ? "ok" : "no") : null));
 	return (
 		<div
 			className={cn(
-				"bg-card text-card-foreground flex flex-col rounded-xl border shadow-[var(--pc-card-shadow)] transition-[border-color,box-shadow,opacity]",
-				hover === "ok" ? "border-primary ring-primary/40 ring-2" : hover === "no" ? "border-destructive/60" : selected ? "border-primary/70" : "border-border",
-				dim && "opacity-45",
+				"bg-card/95 text-card-foreground flex flex-col rounded-2xl border shadow-lg backdrop-blur-md transition-[border-color,box-shadow,opacity]",
+				hover === "ok"
+					? "border-primary ring-primary/50 ring-2 shadow-xl"
+					: hover === "no"
+						? "border-destructive/70 ring-destructive/35 ring-1"
+						: running
+							? "border-primary/80 ring-primary/35 gz-node-running ring-2"
+							: selected
+								? "border-primary/70 ring-primary/50 ring-2 shadow-xl"
+								: "border-border/80 hover:border-border",
+				dim && "opacity-40",
 			)}
 			style={{ width: node.w ?? NODE_W }}
 			data-node-card={node.id}
 			data-node-kind={node.kind}
 			data-node-mode={mode ?? ""}
 			data-node-fresh={fresh}
+			data-node-running={running ? "" : undefined}
 			data-wire-dim={dim ? "" : undefined}
 			data-wire-over={hover ?? undefined}
 		>
@@ -436,32 +745,12 @@ function StepPrice({ nodeId }: { nodeId: string }) {
 	const busy = useNodesStore((s) => s.runs[nodeId]?.status === "running" || s.runs[nodeId]?.status === "waiting");
 	if (!q || busy || q.cached || !(q.usd > 0)) return null;
 	return (
-		<span className="text-muted-foreground shrink-0 text-[11px] tabular-nums" title={t("What this step adds to «Run»")} data-node-step-price={q.usd}>
+		<span
+			className="bg-muted/60 text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+			title={t("What this step adds to «Run»")}
+			data-node-step-price={q.usd}
+		>
 			{q.estimated ? t("up to {price}", { price: usd(q.usd) }) : usd(q.usd)}
 		</span>
 	);
-}
-
-/** The state line, with the need in words: the pick or wire it lacks (flow.ts needOf), else the runner's own reason. */
-function CardState({ node, need, fresh }: { node: BoardNode; need: Need | undefined; fresh: "empty" | "fresh" | "stale" }) {
-	const t = useT();
-	const held = useCanvasPricing()?.preview?.held[node.id];
-	// one truth with Media: a pick or a result whose Media item was removed is said on the card (undo brings it back)
-	const pickId = node.source?.from === "media" ? node.source.id : node.source?.from === "clip" ? node.source.mediaId : undefined;
-	const gone = useEditor((e) => {
-		const has = (id: string | undefined) => !id || e.media.getAssets().some((a) => a.id === id);
-		return !has(pickId) ? "pick" : !has(node.output?.mediaId) ? "result" : null;
-	}, ["media"]);
-	const goneName = gone === "pick" ? (node.source?.from === "clip" ? node.source.name : "") : (node.output?.name ?? "");
-	const text =
-		gone === "pick"
-			? t("«{name}» is no longer in Media: pick another, or undo its removal", { name: goneName || t("The item") })
-			: gone === "result"
-				? t("«{name}» was removed from Media: «Run» makes it again, or undo its removal", { name: goneName || t("The result") })
-				: need
-					? sayNeed(t, need)
-					: held
-						? t(held)
-						: null;
-	return <StateLine node={node} need={text} fresh={fresh} />;
 }
