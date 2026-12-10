@@ -1052,3 +1052,350 @@ describe("DATA-REVIEW-04: stale async rollback never corrupts redone generation 
 		}
 	});
 });
+
+describe("B01-R4: pending Retry respects per-asset ledger across Undo, Redo, session switch, and ID reuse", () => {
+	test("Retry then Undo while saveMediaAsset is pending never resurrects asset or editingOriginal on disk; Retry after Undo is rejected", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const project = buildProject({
+			id: "proj-b01r4-retry-undo",
+			fps: { numerator: 25, denominator: 1 },
+			originalCanvasSize: { width: 1920, height: 1080 },
+		});
+		activateProject(editor, project);
+
+		const retrySave = deferred<void>();
+		const retryStarted = deferred<void>();
+		let saves = 0;
+		const disk = new Map<string, MediaAsset>();
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			async ({ mediaAsset }) => {
+				saves += 1;
+				if (saves === 1) throw new Error("Injected initial save failure");
+				if (saves === 2) {
+					retryStarted.resolve();
+					await retrySave.promise;
+				}
+				disk.set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			},
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ id }) => {
+				disk.delete(id);
+			},
+		);
+
+		try {
+			const originalFile = new File(["orig-bytes"], "raw.mov", { type: "video/quicktime" });
+			const add = new addMediaMod.AddMediaAssetCommand({
+				projectId: project.metadata.id,
+				asset: makeVideoAsset({ name: "retry-undo.mp4", fps: 25, editingOriginal: originalFile }),
+			});
+			const insert = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: add.getAssetId(),
+					mediaType: "video",
+					name: "retry-undo.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([add, insert]) });
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			const notices = addMediaMod.getFailedMediaImports(project.metadata.id);
+			expect(notices).toHaveLength(1);
+			const pendingRetry = notices[0].retry();
+			await retryStarted.promise;
+
+			// Undo while Retry's saveMediaAsset is still in flight
+			editor.command.undo();
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(false);
+			expect(disk.has(add.getAssetId())).toBe(false);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(0);
+
+			// Release pending Retry save -> reconciled delete ensures zero resurrection on disk
+			retrySave.resolve();
+			const retryResult = await pendingRetry;
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			expect(retryResult).toBe(false);
+			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(false);
+			expect(editor.media.getEditingOriginal(add.getAssetId())).toBeUndefined();
+			expect(disk.size).toBe(0);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(0);
+
+			// Calling Retry again after Undo is immediately rejected with zero new saves
+			const savesBefore = saves;
+			expect(await notices[0].retry()).toBe(false);
+			expect(saves).toBe(savesBefore);
+			expect(disk.size).toBe(0);
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+
+	test("Retry then Undo then Redo preserves the redone asset, editingOriginal, clip, and disk copy when stale Retry settles", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const project = buildProject({
+			id: "proj-b01r4-retry-undo-redo",
+			fps: { numerator: 25, denominator: 1 },
+			originalCanvasSize: { width: 1920, height: 1080 },
+		});
+		activateProject(editor, project);
+
+		const retrySave = deferred<void>();
+		const retryStarted = deferred<void>();
+		let saves = 0;
+		const disk = new Map<string, MediaAsset>();
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			async ({ mediaAsset }) => {
+				saves += 1;
+				if (saves === 1) throw new Error("Initial save failure");
+				if (saves === 2) {
+					retryStarted.resolve();
+					await retrySave.promise;
+				}
+				disk.set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			},
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ id }) => {
+				disk.delete(id);
+			},
+		);
+
+		try {
+			const originalFile = new File(["orig-4k"], "raw-redo.mov", { type: "video/quicktime" });
+			const add = new addMediaMod.AddMediaAssetCommand({
+				projectId: project.metadata.id,
+				asset: makeVideoAsset({ name: "redo-survives.mp4", fps: 25, editingOriginal: originalFile }),
+			});
+			const insert = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: add.getAssetId(),
+					mediaType: "video",
+					name: "redo-survives.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([add, insert]) });
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			const notices = addMediaMod.getFailedMediaImports(project.metadata.id);
+			expect(notices).toHaveLength(1);
+			const pendingRetry = notices[0].retry();
+			await retryStarted.promise;
+
+			// Undo and Redo while Retry is still pending
+			editor.command.undo();
+			editor.command.redo();
+			const redoOriginalId = editor.media.getEditingOriginal(add.getAssetId())?.id;
+			expect(redoOriginalId).toBeDefined();
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			// Now stale Retry resolves -> must NOT delete Redo's asset or editingOriginal!
+			retrySave.resolve();
+			const retryResult = await pendingRetry;
+			await addMediaMod.flushPendingMediaWrites(project.metadata.id);
+
+			expect(retryResult).toBe(false);
+			expect(editor.media.getAssets().some((a) => a.id === add.getAssetId())).toBe(true);
+			expect(editor.media.getEditingOriginal(add.getAssetId())?.id).toBe(redoOriginalId);
+			expect(disk.has(add.getAssetId())).toBe(true);
+			expect(disk.has(redoOriginalId!)).toBe(true);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(1);
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+
+	test("session switch and same-ID reuse protect live/disk state during pending Retry; ordinary successful Retry saves and can be undone", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const diskByProject = new Map<string, Map<string, MediaAsset>>();
+		const getDisk = (pid: string) => {
+			let map = diskByProject.get(pid);
+			if (!map) {
+				map = new Map();
+				diskByProject.set(pid, map);
+			}
+			return map;
+		};
+
+		const toastErrSpy = spyOn(toast, "error").mockImplementation(() => "" as never);
+		const gateSave = deferred<void>();
+		const startedSave = deferred<void>();
+		let mode: "fail-first" | "hold-second" | "normal" = "fail-first";
+		let saveCount = 0;
+
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			async ({ projectId, mediaAsset }) => {
+				saveCount += 1;
+				if (mode === "fail-first") {
+					mode = "hold-second";
+					throw new Error("First write failed");
+				}
+				if (mode === "hold-second") {
+					mode = "normal";
+					startedSave.resolve();
+					await gateSave.promise;
+				}
+				getDisk(projectId).set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			},
+		);
+		const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ projectId, id }) => {
+				getDisk(projectId).delete(id);
+			},
+		);
+
+		try {
+			// 1. Session switch during pending Retry (A -> B) cleans A's orphaned retry write and leaves B untouched
+			const projectA = buildProject({
+				id: "proj-b01r4-switch-A",
+				fps: { numerator: 25, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, projectA);
+			const addA = new addMediaMod.AddMediaAssetCommand({
+				projectId: projectA.metadata.id,
+				asset: makeVideoAsset({ name: "switch.mp4", fps: 25 }),
+			});
+			editor.command.execute({ command: addA });
+			await addMediaMod.flushPendingMediaWrites(projectA.metadata.id);
+			const noticeA = addMediaMod.getFailedMediaImports(projectA.metadata.id)[0];
+			expect(noticeA).toBeDefined();
+
+			const pendingSwitchRetry = noticeA.retry();
+			await startedSave.promise;
+
+			const projectB = buildProject({
+				id: "proj-b01r4-switch-B",
+				fps: { numerator: 30, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, projectB);
+
+			gateSave.resolve();
+			expect(await pendingSwitchRetry).toBe(false);
+			await addMediaMod.flushPendingMediaWrites(projectA.metadata.id);
+			expect(editor.project.getActive().metadata.id).toBe(projectB.metadata.id);
+			expect(editor.media.getAssets()).toHaveLength(0);
+			expect(getDisk(projectA.metadata.id).has(addA.getAssetId())).toBe(false);
+			expect(getDisk(projectB.metadata.id).size).toBe(0);
+
+			// 2. Same-ID reopen + reuse during pending Retry never deletes the new session's reused asset on disk or memory
+			const gateReuse = deferred<void>();
+			const startedReuse = deferred<void>();
+			let reusePhase = 0;
+			saveSpy.mockImplementation(async ({ projectId, mediaAsset }) => {
+				reusePhase += 1;
+				if (reusePhase === 1) throw new Error("Initial failure");
+				if (reusePhase === 2) {
+					startedReuse.resolve();
+					await gateReuse.promise;
+				}
+				getDisk(projectId).set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			});
+
+			const reuseProjectId = "proj-b01r4-reuse";
+			const proj1 = buildProject({
+				id: reuseProjectId,
+				fps: { numerator: 25, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, proj1);
+			const addReuse = new addMediaMod.AddMediaAssetCommand({
+				projectId: reuseProjectId,
+				asset: makeVideoAsset({ name: "reused.mp4", fps: 25 }),
+			});
+			editor.command.execute({ command: addReuse });
+			await addMediaMod.flushPendingMediaWrites(reuseProjectId);
+			const reuseNotice = addMediaMod.getFailedMediaImports(reuseProjectId)[0];
+			const pendingReuseRetry = reuseNotice.retry();
+			await startedReuse.promise;
+
+			// Close & reopen same projectId in a brand-new session owning the same assetId
+			editor.project.closeProject();
+			activateProject(editor, proj1);
+			const newSessionAsset: MediaAsset = {
+				...makeVideoAsset({ name: "reused-new-session.mp4", fps: 25 }),
+				id: addReuse.getAssetId(),
+			};
+			editor.media.setAssets({ assets: [newSessionAsset] });
+			getDisk(reuseProjectId).set(newSessionAsset.id, newSessionAsset);
+
+			gateReuse.resolve();
+			expect(await pendingReuseRetry).toBe(false);
+			await addMediaMod.flushPendingMediaWrites(reuseProjectId);
+			expect(editor.media.getAssets().some((a) => a.id === newSessionAsset.id && a.name === "reused-new-session.mp4")).toBe(true);
+			expect(getDisk(reuseProjectId).has(newSessionAsset.id)).toBe(true);
+
+			// 3. Ordinary successful Retry persists asset + editingOriginal, clears failure notice, and subsequent Undo cleans both
+			let okPhase = 0;
+			saveSpy.mockImplementation(async ({ projectId, mediaAsset }) => {
+				okPhase += 1;
+				if (okPhase === 1) throw new Error("Transient IO error");
+				getDisk(projectId).set(mediaAsset.id, { ...mediaAsset });
+				return { inPlace: false };
+			});
+
+			const okProject = buildProject({
+				id: "proj-b01r4-ok-retry",
+				fps: { numerator: 25, denominator: 1 },
+				originalCanvasSize: { width: 1920, height: 1080 },
+			});
+			activateProject(editor, okProject);
+			const okOriginal = new File(["ok-orig"], "ok.mov", { type: "video/quicktime" });
+			const addOk = new addMediaMod.AddMediaAssetCommand({
+				projectId: okProject.metadata.id,
+				asset: makeVideoAsset({ name: "ok-retry.mp4", fps: 25, editingOriginal: okOriginal }),
+			});
+			editor.command.execute({ command: addOk });
+			await addMediaMod.flushPendingMediaWrites(okProject.metadata.id);
+			const okNotices = addMediaMod.getFailedMediaImports(okProject.metadata.id);
+			expect(okNotices).toHaveLength(1);
+
+			expect(await okNotices[0].retry()).toBe(true);
+			const retriedOrigId = editor.media.getEditingOriginal(addOk.getAssetId())?.id;
+			expect(retriedOrigId).toBeDefined();
+			expect(editor.media.getAssets().some((a) => a.id === addOk.getAssetId())).toBe(true);
+			expect(getDisk(okProject.metadata.id).has(addOk.getAssetId())).toBe(true);
+			expect(getDisk(okProject.metadata.id).has(retriedOrigId!)).toBe(true);
+			expect(addMediaMod.getFailedMediaImports(okProject.metadata.id)).toHaveLength(0);
+
+			// Subsequent Undo removes both retried asset and its editingOriginal from memory and disk
+			editor.command.undo();
+			await addMediaMod.flushPendingMediaWrites(okProject.metadata.id);
+			expect(editor.media.getAssets().some((a) => a.id === addOk.getAssetId())).toBe(false);
+			expect(editor.media.getEditingOriginal(addOk.getAssetId())).toBeUndefined();
+			expect(getDisk(okProject.metadata.id).size).toBe(0);
+			expect(saveCount).toBeGreaterThan(0);
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			toastErrSpy.mockRestore();
+			saveSpy.mockRestore();
+			deleteSpy.mockRestore();
+		}
+	});
+});

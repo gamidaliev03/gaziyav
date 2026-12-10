@@ -759,31 +759,43 @@ export class AddMediaAssetCommand extends Command {
 				? "quota"
 				: "io";
 
-		const notice: FailedMediaImportNotice = {
+		const buildRetryNotice = (
+			expectedGen: number,
+			noticeError: unknown,
+			noticeKind: MediaImportFailureKind,
+		): FailedMediaImportNotice => ({
 			projectId,
 			sceneId,
 			assetId,
 			assetName: assetSnapshot.name,
-			generation: execGen,
-			kind,
-			error,
+			generation: expectedGen,
+			kind: noticeKind,
+			error: noticeError,
 			affectedReferences,
-			retry: async () => {
-				if (ledger.generation !== execGen || ledger.desired !== "absent") {
-					return false;
-				}
-				const retryEditor = EditorCore.getInstance();
-				const added = await retryEditor.media.addMediaAsset({
+			retry: () =>
+				this.retryFailedImport({
+					ledger,
+					expectedGen,
 					projectId,
-					asset: { ...assetSourceForRetry, id: assetId },
-				});
-				if (added) {
-					clearFailedImport(projectId, assetId);
-					return true;
-				}
-				return false;
-			},
-		};
+					sceneId,
+					assetId,
+					assetSnapshot,
+					owningSession,
+					owningMediaSession,
+					affectedReferences,
+					assetSourceForRetry,
+					onRetryFailed: (failedGen, retryErr) => {
+						const retryKind: MediaImportFailureKind = isCancellationError(retryErr)
+							? "cancelled"
+							: storageService.isQuotaExceededError({ error: retryErr })
+								? "quota"
+								: "io";
+						recordFailedImport(buildRetryNotice(failedGen, retryErr, retryKind));
+					},
+				}),
+		});
+
+		const notice = buildRetryNotice(execGen, error, kind);
 		recordFailedImport(notice);
 
 		if (kind === "cancelled") {
@@ -816,5 +828,234 @@ export class AddMediaAssetCommand extends Command {
 				},
 			});
 		}
+	}
+
+	private async retryFailedImport({
+		ledger,
+		expectedGen,
+		projectId,
+		assetId,
+		owningSession,
+		owningMediaSession,
+		assetSourceForRetry,
+		onRetryFailed,
+	}: {
+		ledger: AssetLedgerEntry;
+		expectedGen: number;
+		projectId: string;
+		sceneId: string | null;
+		assetId: string;
+		assetSnapshot: MediaAsset;
+		owningSession: number | null;
+		owningMediaSession: number | null;
+		affectedReferences: AffectedMediaReference[];
+		assetSourceForRetry: Omit<MediaAsset, "id"> & { editingOriginal?: File };
+		onRetryFailed: (failedGen: number, retryErr: unknown) => void;
+	}): Promise<boolean> {
+		const isOwningLiveSession = (ed: EditorCore): boolean =>
+			ed.project.getActiveOrNull()?.metadata.id === projectId &&
+			(owningSession === null ||
+				(ed.project.getSessionRevision() === owningSession &&
+					ed.media.getSessionToken() === owningMediaSession));
+
+		// Wait for any already-running rollback/delete on this asset's ledger before claiming retry ownership.
+		if (ledger.inFlightCount > 0) {
+			await ledger.chain.catch(() => {});
+		}
+
+		const retryEditor = EditorCore.getInstance();
+		if (ledger.generation !== expectedGen || ledger.desired !== "absent") {
+			return false;
+		}
+		if (owningSession !== null && !isOwningLiveSession(retryEditor)) {
+			return false;
+		}
+
+		const isLive = isOwningLiveSession(retryEditor);
+		if (isLive && retryEditor.media.getAssets().some((item) => item.id === assetId)) {
+			// Same asset ID is already present in live media (reused/re-added): never overwrite or delete it.
+			return false;
+		}
+
+		const retryGen = ++ledger.generation;
+		ledger.desired = "present";
+
+		const { editingOriginal, ...rest } = assetSourceForRetry;
+		const retryAsset: MediaAsset = {
+			...rest,
+			id: assetId,
+		};
+		let retryOriginalForSave: MediaAsset | null = null;
+		if (isLive) {
+			const existing = retryEditor.media.getAssets().filter((item) => item.id !== assetId);
+			retryEditor.media.setAssets({ assets: [...existing, retryAsset] });
+			if (editingOriginal) {
+				const original = retryEditor.media.rememberEditingOriginal({
+					of: retryAsset,
+					file: editingOriginal,
+				});
+				ledger.knownOriginalIds.add(original.id);
+				retryOriginalForSave = { ...original };
+			}
+		} else if (editingOriginal) {
+			retryOriginalForSave = {
+				id: generateUUID(),
+				name: editingOriginal.name,
+				type: retryAsset.type,
+				file: editingOriginal,
+				width: retryAsset.width,
+				height: retryAsset.height,
+				duration: retryAsset.duration,
+				fps: retryAsset.fps,
+				hasAudio: retryAsset.hasAudio,
+				editingOriginalOf: assetId,
+				...(retryAsset.probe ? { probe: retryAsset.probe } : {}),
+			};
+			ledger.knownOriginalIds.add(retryOriginalForSave.id);
+		}
+
+		const enqueueReconcileDelete = async (deleteOriginalId: string | null): Promise<void> => {
+			const runCleanup = async () => {
+				if (ledger.desired !== "absent") {
+					return;
+				}
+				const ed = EditorCore.getInstance();
+				const activeNow = ed.project.getActiveOrNull();
+				if (
+					activeNow?.metadata.id === projectId &&
+					owningSession !== null &&
+					!isOwningLiveSession(ed) &&
+					(ed.media.isLoadingMedia() || ed.media.getAssets().some((item) => item.id === assetId))
+				) {
+					return;
+				}
+				await storageService.deleteMediaAsset({ projectId, id: assetId }).catch(() => {});
+				if (deleteOriginalId && ledger.desired === "absent") {
+					await storageService.deleteMediaAsset({ projectId, id: deleteOriginalId }).catch(() => {});
+					if (ledger.generation === retryGen) {
+						ledger.knownOriginalIds.delete(deleteOriginalId);
+					}
+				}
+			};
+
+			const wasIdle = ledger.inFlightCount === 0;
+			ledger.inFlightCount += 1;
+			const cleanupTask = wasIdle ? runCleanup() : ledger.chain.then(runCleanup);
+			ledger.chain = cleanupTask
+				.catch(() => {})
+				.finally(() => {
+					ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
+				});
+			await cleanupTask.catch(() => {});
+		};
+
+		const rollbackOptimisticLive = () => {
+			const ed = EditorCore.getInstance();
+			if (!isOwningLiveSession(ed)) return;
+			if (retryOriginalForSave) {
+				ed.media.detachEditingOriginal({ assetId, originalId: retryOriginalForSave.id });
+			}
+			const currentAssets = ed.media.getAssets();
+			const filtered = currentAssets.filter((item) => item.id !== assetId);
+			if (filtered.length !== currentAssets.length) {
+				ed.media.setAssets({ assets: filtered });
+			}
+		};
+
+		const retrySnapshot: MediaAsset = { ...retryAsset };
+
+		const runRetry = (async (): Promise<boolean> => {
+			let saved: Awaited<ReturnType<typeof storageService.saveMediaAsset>>;
+			try {
+				saved = await storageService.saveMediaAsset({
+					projectId,
+					mediaAsset: retrySnapshot,
+				});
+			} catch (retryError) {
+				if (ledger.generation === retryGen) {
+					ledger.desired = "absent";
+					rollbackOptimisticLive();
+					await enqueueReconcileDelete(retryOriginalForSave?.id ?? null);
+					if (ledger.generation === retryGen) {
+						onRetryFailed(retryGen, retryError);
+					}
+				}
+				if (storageService.isQuotaExceededError({ error: retryError })) {
+					toast.error("Not enough browser storage", {
+						description: retryError instanceof Error ? retryError.message : undefined,
+					});
+				}
+				return false;
+			}
+
+			// B01-R4: Re-check generation and session ownership immediately after saveMediaAsset resolves.
+			const afterSaveEditor = EditorCore.getInstance();
+			const ownsGenAfterSave = ledger.generation === retryGen && ledger.desired === "present";
+			const ownsSessionAfterSave = owningSession === null || isOwningLiveSession(afterSaveEditor);
+			if (!ownsGenAfterSave || !ownsSessionAfterSave) {
+				if (ownsGenAfterSave && !ownsSessionAfterSave) {
+					ledger.desired = "absent";
+				}
+				// Reconcile the late disk write through the serialized per-asset ledger without
+				// deleting a later Redo's or a new session's asset.
+				await enqueueReconcileDelete(retryOriginalForSave?.id ?? null);
+				return false;
+			}
+
+			if (isOwningLiveSession(afterSaveEditor)) {
+				const live = afterSaveEditor.media.getAssets().find((item) => item.id === assetId);
+				if (live) {
+					if (saved?.source) live.source = saved.source;
+					if (saved?.inPlace) live.inPlace = true;
+				}
+			}
+
+			let wroteOriginal = false;
+			if (retryOriginalForSave) {
+				try {
+					const savedOriginal = await storageService.saveMediaAsset({
+						projectId,
+						mediaAsset: retryOriginalForSave,
+					});
+					wroteOriginal = true;
+					const afterOrigEditor = EditorCore.getInstance();
+					if (
+						ledger.generation === retryGen &&
+						ledger.desired === "present" &&
+						isOwningLiveSession(afterOrigEditor)
+					) {
+						const liveOriginal = afterOrigEditor.media.getEditingOriginal(assetId);
+						if (liveOriginal && liveOriginal.id === retryOriginalForSave.id) {
+							if (savedOriginal?.source) liveOriginal.source = savedOriginal.source;
+							if (savedOriginal?.inPlace) liveOriginal.inPlace = true;
+						}
+					}
+				} catch (originalError) {
+					console.warn(
+						"The original behind an editing copy wasn't stored (after a reopen the export renders the copy):",
+						originalError,
+					);
+				}
+			}
+
+			const finalEditor = EditorCore.getInstance();
+			const ownsGenFinal = ledger.generation === retryGen && ledger.desired === "present";
+			const ownsSessionFinal = owningSession === null || isOwningLiveSession(finalEditor);
+			if (!ownsGenFinal || !ownsSessionFinal) {
+				if (ownsGenFinal && !ownsSessionFinal) {
+					ledger.desired = "absent";
+				}
+				await enqueueReconcileDelete(wroteOriginal ? (retryOriginalForSave?.id ?? null) : null);
+				return false;
+			}
+
+			clearFailedImport(projectId, assetId);
+			return true;
+		})();
+
+		if (isLive) {
+			trackStore(assetId, runRetry.then(() => undefined), retrySnapshot.file);
+		}
+		return runRetry;
 	}
 }
