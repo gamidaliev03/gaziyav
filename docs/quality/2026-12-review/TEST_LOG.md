@@ -144,3 +144,28 @@
   - Actual: **PASS, 0 errors, exit 0** (0 bytes output)
   - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/evidence/r5-tsc-after.log`
 - **Next.js production build:** намеренно не запускался повторно по прямому указанию координатора в `BATCH_01_REVISION_REVIEW_R5.md` (полный package/live gate выполняет root после приёмки).
+
+
+---
+
+## 2026-12-10 — Полная интеграция 6 QA-принятых отделов (39/39 + DEF-109-01/02) в кандидат `1.0.109` (Gemini)
+
+- **Ветка:** `dev/polish-107-review` (объединены 6 независимо принятых QA-веток: Dept A `7a5f469d`, Dept B `c543dfca`, Dept C `a8907b9c`, Dept D `78ea5277`, Dept E `552d873c`, Dept F `e69417a9` + финализация RU i18n и очистки реестра `4569aa2b`).
+- **QA-отчёты отделов (все PASS):**
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-a-qa/VERDICT.md` (PASS: Rust/Metal 22/22, 514 web tests, 8 adversarial, 3 original repros)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-b-qa/VERDICT.md` (Round-2 PASS: 399 web tests, 36 desktop tests, 10/10 original repros, 28/28 adversarial image/bypass tests)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-c-qa/VERDICT.md` (Round-2 PASS: 147 export tests, 21/21 + 120/120 + 168/168 real FFmpeg GIF probes, 7/7 adversarial)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-d-qa/VERDICT.md` (Round-2 PASS: 483 tests, 10/10 original repros incl. DATA-REVIEW-01..04, 18/18 adversarial)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-e-qa/VERDICT.md` (PASS: 58 settings/i18n tests, 0 untranslated keys, 6/6 adversarial)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/dept-f-qa/VERDICT.md` (PASS: 1539 adaptive browser checks across 656 matrix rows incl. 125%/150% scale, 70 real-Chromium CDP Tab/UI checks, 11 visually inspected PNGs)
+- **Единый интеграционный прогон (на `4569aa2b` с синхронизированным `opencut-wasm` SHA-256 `3451c3a5...`):**
+  - `bun scripts/i18n-missing.mjs --strict`: **PASS (`0 places, 0 strings without Russian`)**
+  - Fresh `tsc --noEmit --incremental false --pretty false`: **PASS (`exit 0`, 0 errors)**
+  - `cargo test` (включая Metal GPU): **22 passed, 0 failed**
+  - Desktop Node tests (`STUDIO_BIN_DIR=/Applications/Gaziyav.app/Contents/Resources/bin node --test desktop/test/*.test.cjs`): **40 passed, 0 failed, 0 skipped**
+  - Web Bun suites (Waves A–E, исключая известный pre-existing Bun stream timeout в `src/export/__tests__/place.test.ts:115`): **1,386 passed, 0 failed (641,490 assertions across 241 files)**
+    - Wave A (Render/FX/Transitions/Colour/Settings/i18n/Keyboard/Actions): 457 pass, 0 fail (76 files, 625,259 expects)
+    - Wave B (Services/Share/WaveSpeed/Fal/Modal/AI/MCP/Cloud): 404 pass, 0 fail (63 files, 4,054 expects)
+    - Wave C (Data/Source/Library/Relink/Clipboard/Media/Storage/Managers/Project): 366 pass, 0 fail (75 files, 9,983 expects)
+    - Wave D (Export + `frame-encoder.test.ts` standalone): 152 pass, 0 fail (26 files, 2,175 expects)
+    - Wave E (`fx-07-08-transitions-retime-keyframes.test.ts` standalone): 7 pass, 0 fail (1 file, 19 expects)
