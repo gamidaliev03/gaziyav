@@ -103,6 +103,12 @@ export class ProjectManager {
 	private activeStateRevision = 0;
 	/** Per-project activity counter tracking open/close/switch/state mutations for any project id. */
 	private projectActivityRevisions = new Map<string, number>();
+	/**
+	 * Per-project monotonic `updatedAt` floor (ms) advanced on restore/compensation commits so a
+	 * compensating rollback or follow-up edit never emits a timestamp older than a superseded revision
+	 * that may have reached the monotonic disk mirror (B01-R5 / DATA-REVIEW-03-R2).
+	 */
+	private minNextUpdatedAtByProject = new Map<string, number>();
 	private blankDraftId: string | null = null;
 	private listeners = new Set<() => void>();
 	private migrationState: MigrationState = {
@@ -136,6 +142,24 @@ export class ProjectManager {
 			projectId,
 			(this.projectActivityRevisions.get(projectId) ?? 0) + 1,
 		);
+	}
+
+	private noteMonotonicUpdatedAt(projectId: string | null | undefined, timeMs: number): void {
+		if (!projectId || !Number.isFinite(timeMs) || timeMs <= 0) return;
+		const previous = this.minNextUpdatedAtByProject.get(projectId) ?? 0;
+		if (timeMs > previous) {
+			this.minNextUpdatedAtByProject.set(projectId, timeMs);
+		}
+	}
+
+	private nextMonotonicUpdatedAtMs(projectId: string, ...candidateFloors: Array<number | null | undefined>): number {
+		let maxFloor = this.minNextUpdatedAtByProject.get(projectId) ?? 0;
+		for (const candidate of candidateFloors) {
+			if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > maxFloor) {
+				maxFloor = candidate;
+			}
+		}
+		return Math.max(Date.now(), maxFloor > 0 ? maxFloor + 1 : 0);
 	}
 
 	private captureRestoreOwnership({
@@ -222,18 +246,37 @@ export class ProjectManager {
 		id: string;
 		committedUpdatedAt: string;
 		previousStored: SerializedProject | null;
-	}): Promise<void> {
-		if (!previousStored) return;
+	}): Promise<boolean> {
+		if (!previousStored) return false;
 		try {
+			const committedMs = Date.parse(committedUpdatedAt);
+			const previousMs = Date.parse(previousStored.metadata.updatedAt);
+			// B01-R5 / DATA-REVIEW-03-R2: Compensation is a new authoritative revision that must
+			// strictly supersede `committedUpdatedAt` so the monotonic disk mirror and
+			// `loadProjectOrBackup` accept it and never resurrect the cancelled restore snapshot.
+			// Content, creation metadata, project ID, and media links remain intact.
+			const compensatedMs = this.nextMonotonicUpdatedAtMs(id, committedMs, previousMs);
+			const compensated: SerializedProject = {
+				...previousStored,
+				metadata: {
+					...previousStored.metadata,
+					updatedAt: new Date(compensatedMs).toISOString(),
+				},
+			};
 			// Strictly compare-and-swap against the revision we just wrote: if a newer save
 			// landed in storage meanwhile, this sees a conflict and leaves the newer save untouched.
-			await storageService.replaceProjectIf({
+			const result = await storageService.replaceProjectIf({
 				id,
 				expectedUpdatedAt: committedUpdatedAt,
-				serialized: previousStored,
+				serialized: compensated,
 			});
+			if (result.replaced) {
+				this.noteMonotonicUpdatedAt(id, compensatedMs);
+			}
+			return result.replaced;
 		} catch (error) {
 			console.warn("[recovery] conditional rollback after restore conflict failed", error);
+			return false;
 		}
 	}
 
@@ -460,7 +503,13 @@ export class ProjectManager {
 		const signature = this.signatureOf(scenes, this.active.settings);
 		const changed = signature !== this.contentSignature || this.active.boards !== this.savedBoards;
 		const previousTime = this.active.metadata.updatedAt.getTime();
-		const editTime = Number.isFinite(previousTime) ? Math.max(Date.now(), previousTime + 1) : Date.now();
+		const floorTime = this.minNextUpdatedAtByProject.get(this.active.metadata.id) ?? 0;
+		const needsFloorBump = floorTime > 0 && (!Number.isFinite(previousTime) || previousTime <= floorTime);
+		const editTime = Math.max(
+			Date.now(),
+			Number.isFinite(previousTime) ? previousTime + 1 : 0,
+			floorTime > 0 ? floorTime + 1 : 0,
+		);
 		return {
 			signature,
 			project: {
@@ -469,7 +518,7 @@ export class ProjectManager {
 				metadata: {
 					...this.active.metadata,
 					duration: getProjectDurationFromScenes({ scenes }),
-					updatedAt: changed ? new Date(editTime) : this.active.metadata.updatedAt,
+					updatedAt: changed || needsFloorBump ? new Date(editTime) : this.active.metadata.updatedAt,
 				},
 			},
 		};
@@ -754,11 +803,11 @@ export class ProjectManager {
 
 			// 5. Commit to storage with revision-checked replacement before mutating active editor state.
 			const expectedMs = expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : 0;
-			const nextUpdatedAtMs = Math.max(
-				Date.now(),
-				Number.isFinite(beforeUpdatedAtMs) ? beforeUpdatedAtMs + 1 : 0,
-				Number.isFinite(expectedMs) ? expectedMs + 1 : 0,
-				stagedProject.metadata.updatedAt.getTime() + 1,
+			const nextUpdatedAtMs = this.nextMonotonicUpdatedAtMs(
+				projectId,
+				beforeUpdatedAtMs,
+				expectedMs,
+				stagedProject.metadata.updatedAt.getTime(),
 			);
 			const nextUpdatedAtIso = new Date(nextUpdatedAtMs).toISOString();
 			const nextSerialized: SerializedProject = {
@@ -784,6 +833,7 @@ export class ProjectManager {
 			} else {
 				await storageService.saveSerializedProject({ serialized: nextSerialized });
 			}
+			this.noteMonotonicUpdatedAt(projectId, nextUpdatedAtMs);
 
 			// 5b. Re-verify session ownership AFTER storage commit (DATA-REVIEW-03).
 			// If the user switched projects, reopened, edited, or cancelled while storage commit was pending,
@@ -1031,7 +1081,8 @@ export class ProjectManager {
 			// 6. Revision-checked replacement so a concurrent storage save causes a conflict instead of being overwritten.
 			const expectedUpdatedAt = currentStored.metadata.updatedAt;
 			const expectedMs = Date.parse(expectedUpdatedAt);
-			const now = new Date(Math.max(Date.now(), Number.isFinite(expectedMs) ? expectedMs + 1 : 0)).toISOString();
+			const nowMs = this.nextMonotonicUpdatedAtMs(id, expectedMs);
+			const now = new Date(nowMs).toISOString();
 			const nextSerialized: SerializedProject = {
 				...restored,
 				metadata: { ...restored.metadata, updatedAt: now },
@@ -1047,6 +1098,7 @@ export class ProjectManager {
 				}
 				return false;
 			}
+			this.noteMonotonicUpdatedAt(id, nowMs);
 
 			// 6b. Re-verify ownership AFTER storage commit (DATA-REVIEW-03).
 			// If the project was opened, edited, switched, reopened, or cancelled while storage commit was pending,
@@ -1418,7 +1470,7 @@ export class ProjectManager {
 		// An open project owns its unsaved settings and Canvas. SaveManager serializes the rename with full editor saves.
 		const renameOpen = async (active: TProject) => {
 			const previous = active.metadata.updatedAt.getTime();
-			const time = Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now();
+			const time = this.nextMonotonicUpdatedAtMs(active.metadata.id, previous);
 			this.active = { ...active, metadata: { ...active.metadata, name: trimmedName, renamed: true, updatedAt: new Date(time) } };
 			this.activeStateRevision++;
 			this.bumpProjectActivity(active.metadata.id);
