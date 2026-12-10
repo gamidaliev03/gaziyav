@@ -61,3 +61,7 @@ JSON:/Users/comp/Development/gaziyav-review-107/final/combined-findings.json
 
 Горизонт задачи:10 января2027. Настроенная почасовая задача сейчас PAUSED,requires_user_action=true; причина не раскрыта, результат первого запуска пуст. См.SCHEDULE.md.
 Текущий интерактивный цикл работает. Непрерывный месяц работы и мгновенные уведомления о лимитах не обещаны; блокировку фонового запуска не обходим.
+
+## Кандидат1.0.108 подготовлен
+
+Clock follow-up0e3093c независимо принят:9/9 targeted tests,125assertions,0 drift. DATA04 final01627d5 независимо принят и cherry-picked;46 media tests PASS, services4 original probes+22 media tests PASS. desktop/package.json теперь1.0.108. Установленная версия всё ещё1.0.107 до package/native gate.
