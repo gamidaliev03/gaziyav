@@ -36,11 +36,11 @@ const AUDIO_TOOLS: Tool[] = AUDIO_NAV.map((item): Tool => {
 });
 
 export const AI_TOOLS: Tool[] = [
-	{ key: "ai-image", label: "AI image", icon: Image01Icon, line: "Create a picture or edit a reference", keywords: "photo still thumbnail обложка картинка изображение фото" },
-	{ key: "ai-video", label: "AI video", icon: Video01Icon, line: "Make a clip from text, a picture or a reference", keywords: "animate h3 minimax видео анимация продолжить кадр" },
-	{ key: "voice", label: "Voice-over", icon: VoiceIcon, line: "Turn text into a voice track", keywords: "tts speech narrator clone озвучка диктор речь клонирование голос" },
-	{ key: "photo", label: "Lipsync", icon: Mic01Icon, line: "Match the mouth to a voice track", keywords: "avatar talk dub mouth звук губы липсинк говорящая голова синхронизация" },
-	{ key: "translator", label: "Translator", icon: TranslateIcon, line: "Translate and dub the speech in a clip", keywords: "translation language subtitle дубляж перевод язык иностранный" },
+	{ key: "ai-image", label: "AI image", chip: "Photos & Edit", accent: "amber", icon: Image01Icon, line: "Create a picture or edit a reference", keywords: "photo still thumbnail обложка картинка изображение фото" },
+	{ key: "ai-video", label: "AI video", chip: "Video Studio", accent: "violet", icon: Video01Icon, line: "Make a clip from text, a picture or a reference", keywords: "animate h3 minimax видео анимация продолжить кадр" },
+	{ key: "voice", label: "Voice-over", chip: "TTS & Clone", accent: "emerald", icon: VoiceIcon, line: "Turn text into a voice track", keywords: "tts speech narrator clone озвучка диктор речь клонирование голос" },
+	{ key: "photo", label: "Lipsync", chip: "Face Sync", accent: "rose", icon: Mic01Icon, line: "Match the mouth to a voice track", keywords: "avatar talk dub mouth звук губы липсинк говорящая голова синхронизация" },
+	{ key: "translator", label: "Translator", chip: "Auto Dub", accent: "sky", icon: TranslateIcon, line: "Translate and dub the speech in a clip", keywords: "translation language subtitle дубляж перевод язык иностранный" },
 ];
 
 export function MediaTab() {
@@ -81,7 +81,7 @@ export function renderAiTool(section: string) {
 	) : section === "ai-video" ? (
 		<PointView key="video" kind="video" title="AI video" />
 	) : section === "translator" ? (
-		<div className="min-h-0 flex-1 overflow-y-auto" data-avatar-section="translator">
+		<div className="flex min-h-0 flex-1 flex-col" data-avatar-section="translator">
 			<VideoTranslator />
 		</div>
 	) : section === "voice" ? (

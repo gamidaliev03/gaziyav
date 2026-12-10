@@ -7,20 +7,22 @@
 // The result lands where the confirm says (the clip's own tool: the Lipsync window's «Where» for the lips, under the clip
 // for a voice only), as one ⌘Z. The Lipsync panel's own pipeline (assist/dub.ts, studio/client/actions.ts).
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight01Icon, CheckmarkCircle02Icon, Film01Icon, Globe02Icon, Mic01Icon, PauseIcon, PlayIcon, Settings01Icon, SparklesIcon, TranslateIcon, VoiceIcon } from "@hugeicons/core-free-icons";
 import { applyDubText, type DubText, translateClipSpeech } from "@/assist/dub";
 import { DUB_LANGUAGES, dubLanguage } from "@/assist/languages";
 import { approveSpend } from "@/cloud/spend";
-import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { VoiceModelSelect } from "@/fal/components/voice-model-select";
-import { unitPrice, useChoice, useFal } from "@/fal/client";
+import { openFalSettings, unitPrice, useApiKey, useChoice, useFal } from "@/fal/client";
 import { falModel, price, usd } from "@/fal/models";
 import { speechUsd } from "@/wavespeed/voice-platforms";
 import { estimateSpeechSeconds, LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/utils/ui";
 import { useDraft } from "../run";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -31,6 +33,7 @@ import { RunProgress } from "@/studio/components/run-status";
 import { AddVoiceDialog, useSavedVoices } from "./my-voices";
 import { myCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "../service-voices";
+import styles from "./tool-layout.module.css";
 
 const LANG_KEY = "gaziyav.dub.language";
 const LANGUAGES = DUB_LANGUAGES.filter((l) => l.local);
@@ -70,6 +73,10 @@ export function VideoTranslator() {
 	const [language, setLanguage] = useDraft("translator.language", savedLanguage());
 	const [stage, setStage] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const errorRef = useRef<HTMLParagraphElement | null>(null);
+	useEffect(() => {
+		if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+	}, [error]);
 	const [heard, setHeard] = useDraft<DubText | null>("translator.heard", null);
 	const [text, setText] = useDraft("translator.text", "");
 	// The voice of the dub: a ready voice of the picked voice model, or one added for it; "" = the model's first ready voice.
@@ -78,8 +85,21 @@ export function VideoTranslator() {
 	const saved = useSavedVoices();
 	const [adding, setAdding] = useState(false);
 	const lang = useVoiceLang();
-	const own = useMemo(() => (clip?.asset.file ? URL.createObjectURL(clip.asset.file) : null), [clip]);
-	useEffect(() => () => (own ? URL.revokeObjectURL(own) : undefined), [own]);
+	// Prefer the asset's canonical URL; only allocate a fallback object URL inside useEffect (StrictMode-safe)
+	// keyed on the File reference so timeline moves/trims never revoke or tear down active playback.
+	const fallbackFile = !clip?.asset.url ? (clip?.asset.file ?? null) : null;
+	const [fallback, setFallback] = useState<{ file: File; url: string } | null>(null);
+	useEffect(() => {
+		if (!fallbackFile) {
+			setFallback(null);
+			return;
+		}
+		const url = URL.createObjectURL(fallbackFile);
+		setFallback({ file: fallbackFile, url });
+		return () => {
+			URL.revokeObjectURL(url);
+		};
+	}, [fallbackFile]);
 	// one picker everywhere: the voices he added for this model, then the model's own (as Voice-over)
 	const library = useLibraryCards(lang.ui);
 	const cards = useMemo<VoiceCard[]>(
@@ -236,93 +256,451 @@ export function VideoTranslator() {
 
 	const target = dubLanguage(language);
 	const running = isRunning(lipRun) ? lipRun : isRunning(voiceRun) ? voiceRun : undefined;
+	const service = ttsModel.api === "wavespeed" ? "WaveSpeed" : "Modal";
+	const hasVoiceKey = useApiKey("tts");
+	const previewUrl = clip?.asset.url || (fallback?.file === fallbackFile ? fallback.url : null);
+	const languageChanged = !!heard && heard.language !== language;
+	const step1Done = !!clip && (!!heard || !!stage);
+	const step2Done = !!heard && !languageChanged && !!text.trim();
+	const step3Active = readyToDub || !!running || dubbing;
+
+	const steps = [
+		{ id: 1, label: "1. Clip & language", done: step1Done, active: !step1Done },
+		{ id: 2, label: "2. Review translation", done: step2Done, active: !!stage || (!!heard && !step2Done) },
+		{ id: 3, label: "3. Voice & dub", done: false, active: step3Active },
+	] as const;
 
 	return (
-		<PanelView title={t("Video translator")}>
-			<div className="flex flex-col gap-2 px-2 pt-1 pb-3" data-video-translator>
-				{/* no paragraph about how it works (the owner, 12.11): the price is on its button */}
-				<div className="bg-accent/50 rounded-md px-2.5 py-2 text-xs" data-translator-clip>
-					{clip ? (
-						<span>
-							{clip.asset.name} · {fmt(clip.length)}
-						</span>
-					) : (
-						<span className="text-muted-foreground">{t("Select a clip with speech")}</span>
-					)}
-				</div>
-				<div className="flex items-center gap-2">
-					<span className="text-xs">{t("Translate into")}</span>
-					<Select value={language} onValueChange={pick} disabled={busy}>
-						<SelectTrigger aria-label={t("Language")} className="h-8 flex-1 text-xs" data-translator-language>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{LANGUAGES.map((l) => (
-								<SelectItem key={l.code} value={l.code} className="text-xs">
-									{l.name}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				</div>
-				<Button size="sm" variant={heard ? "outline" : "default"} disabled={!clip || busy} onClick={() => void translate()} data-translator-run>
-					{stage && <Spinner className="mr-1.5 size-3" />}
-					{heard ? t("Translate again") : t("Translate")}
-				</Button>
-				{stage && (
-					<div className="flex items-center justify-between gap-2 text-xs">
-						<span className="text-muted-foreground truncate" data-translator-stage>
-							{stage}
-						</span>
-						<Button size="sm" variant="ghost" onClick={() => abort.current?.abort()}>
-							{t("Cancel")}
-						</Button>
-					</div>
-				)}
-				{heard && (
-					<>
-						<div className="text-muted-foreground text-[11px] leading-snug" data-translator-original>
-							{t("Heard")}: {heard.original}
+		<div className={cn(styles.translator, "@container/translator")} data-video-translator>
+			{/* Top 3-step studio pipeline bar + active engine status */}
+			<div className="bg-card/50 border-border/80 flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5 @[45rem]/translator:gap-2 @[45rem]/translator:px-3 @[45rem]/translator:py-2" data-translator-steps>
+				<div className="flex min-w-0 flex-wrap items-center gap-1 @[45rem]/translator:gap-1.5">
+					{steps.map((step, index) => (
+						<div key={step.id} className="flex min-w-0 items-center gap-1 @[45rem]/translator:gap-1.5">
+							<span
+								data-translator-step={step.id}
+								data-step-state={step.done ? "done" : step.active ? "active" : "idle"}
+								className={cn(
+									"inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors @[45rem]/translator:px-2 @[45rem]/translator:text-[11px]",
+									step.done
+										? "border-emerald-500/25 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+										: step.active
+											? "border-sky-500/30 bg-sky-500/12 text-sky-600 dark:text-sky-400"
+											: "border-border/70 bg-background/60 text-muted-foreground",
+								)}
+							>
+								{step.done && <HugeiconsIcon icon={CheckmarkCircle02Icon} className="size-3 shrink-0" />}
+								<span className="truncate">{t(step.label)}</span>
+							</span>
+							{index < steps.length - 1 && (
+								<HugeiconsIcon icon={ArrowRight01Icon} className="text-muted-foreground/50 hidden size-3 shrink-0 @[32rem]/translator:inline" />
+							)}
 						</div>
-						<Textarea
-							value={text}
-							onChange={(e) => setText(e.target.value)}
-							className="field-sizing-content min-h-24 max-h-48 shrink-0 resize-none text-sm"
-							aria-label={t("Translation (you can correct it)")}
-							data-translator-text
-						/>
-						<label htmlFor="translator-lipsync" className="flex items-center gap-2 text-xs">
-							<Checkbox id="translator-lipsync" checked={lipsyncOn} onCheckedChange={(v) => patch(key, { audioOnly: v !== true })} data-translator-lipsync />
-							{t("Lipsync")}
-						</label>
-						{!lipsyncOn && (
-							<label htmlFor="translator-replace" className="flex items-start gap-2 text-xs leading-snug">
-								<Checkbox id="translator-replace" checked={replaceSpeech} onCheckedChange={(v) => patch(key, { muteOriginal: v === true })} className="mt-px" />
-								{t("Replace the original speech")}
-							</label>
+					))}
+				</div>
+				<button
+					type="button"
+					onClick={openFalSettings}
+					data-studio-engine={service.toLowerCase()}
+					title={t("AI service settings")}
+					className={cn(
+						"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2 @[45rem]/translator:h-6 @[45rem]/translator:text-[11px]",
+						hasVoiceKey === false
+							? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+							: service === "WaveSpeed"
+								? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
+								: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400",
+					)}
+				>
+					<span
+						className={cn(
+							"size-1.5 shrink-0 rounded-full",
+							hasVoiceKey === false ? "bg-amber-500" : service === "WaveSpeed" ? "bg-emerald-500" : "bg-violet-500",
 						)}
-						<span className="text-xs font-medium">{t("Voice")}</span>
-						<VoiceModelSelect />
-						<VoicePicker label="translator" cards={cards} value={voice} onPick={setVoice} onAdd={canAdd ? () => setAdding(true) : undefined} />
-						<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={setVoice} />
-						<Button size="sm" className="h-auto min-h-8 justify-between gap-2 whitespace-normal py-1" disabled={!readyToDub} onClick={() => void dub()} data-translator-dub>
-							<span className="flex items-center">
-								{dubbing && <Spinner className="mr-1.5 size-3" />}
-								{t(`Dub into ${target?.name ?? "the language"}`)}
-							</span>
-							<span className="shrink-0 tabular-nums opacity-80" data-translator-price={totalUsd.toFixed(4)}>
-								{t("from {price}", { price: usd(totalUsd) })}
-							</span>
-						</Button>
-					</>
-				)}
-				{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
-				{error && (
-					<p className="text-destructive text-xs whitespace-pre-wrap" data-translator-error>
-						{error}
-					</p>
-				)}
+					/>
+					<span>{hasVoiceKey === false ? t("Connect AI") : service}</span>
+				</button>
 			</div>
-		</PanelView>
+
+			{/* Responsive 1-col (< 45rem) → 2-col Studio Split (>= 45rem) workspace */}
+			<div className="scrollbar-hidden" data-translator-workspace>
+				{/* Left Studio Column: Source Clip Stage + Language & Translate */}
+				<section className="bg-card/20 scrollbar-hidden gap-3 p-2.5 @[45rem]/translator:p-4" data-translator-source aria-label={t("Source clip")}>
+					{/* Source clip & cinema video preview */}
+					<div className="border-border/80 bg-card/80 flex min-w-0 flex-col overflow-hidden rounded-xl border">
+						{clip ? (
+							<>
+								{previewUrl ? (
+									<TranslatorClipPreview
+										url={previewUrl}
+										poster={clip.asset.thumbnailUrl}
+										start={clip.start}
+										length={clip.length}
+									/>
+								) : (
+									<div className="bg-accent/35 flex h-32 items-center justify-center">
+										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-10 place-items-center rounded-xl border">
+											<HugeiconsIcon icon={Film01Icon} className="size-5" />
+										</span>
+									</div>
+								)}
+								<div className="border-border/70 flex min-w-0 items-center justify-between gap-2 border-t px-3 py-2 text-xs" data-translator-clip>
+									<div className="flex min-w-0 items-center gap-2">
+										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-6 shrink-0 place-items-center rounded-md border">
+											<HugeiconsIcon icon={Film01Icon} className="size-3.5" />
+										</span>
+										<span className="text-foreground min-w-0 truncate font-medium" data-no-translate title={clip.asset.name}>
+											{clip.asset.name}
+										</span>
+									</div>
+									<span className="bg-accent text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums">
+										{fmt(clip.length)}
+									</span>
+								</div>
+							</>
+						) : (
+							<div className="flex min-h-40 flex-col items-center justify-center gap-2.5 px-4 py-6 text-center @[45rem]/translator:min-h-56" data-translator-clip>
+								<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-11 place-items-center rounded-xl border">
+									<HugeiconsIcon icon={Film01Icon} className="size-5" />
+								</span>
+								<div className="flex max-w-64 flex-col gap-1">
+									<span className="text-foreground text-xs font-semibold">{t("Select a clip with speech")}</span>
+									<span className="text-muted-foreground text-[11px] leading-relaxed">
+										{t("Select a video clip on the timeline to preview & translate its speech")}
+									</span>
+								</div>
+							</div>
+						)}
+					</div>
+
+					{/* Language target & Translate CTA */}
+					<div className="border-border/80 bg-card/80 flex min-w-0 flex-col gap-3 rounded-xl border p-3">
+						<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+							<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
+								<HugeiconsIcon icon={Globe02Icon} className="size-3.5 shrink-0" />
+								<span>{t("Source language")}:</span>
+							</span>
+							<span className="bg-accent/80 text-foreground border-border/70 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium">
+								{t("Auto-detect")}
+							</span>
+						</div>
+						<div className="flex min-w-0 flex-col gap-1.5">
+							<span className="text-muted-foreground text-[11px] font-medium">{t("Translate into")}</span>
+							<Select value={language} onValueChange={pick} disabled={busy}>
+								<SelectTrigger aria-label={t("Language")} className="h-9 w-full min-w-0 rounded-lg text-xs" data-translator-language>
+									<SelectValue>{target?.name}</SelectValue>
+								</SelectTrigger>
+								<SelectContent>
+									{LANGUAGES.map((l) => (
+										<SelectItem key={l.code} value={l.code} className="text-xs">
+											{l.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+						<Button
+							size="sm"
+							variant={heard ? "outline" : "default"}
+							className="h-9 w-full gap-1.5 rounded-lg font-medium shadow-xs"
+							disabled={!clip || busy}
+							onClick={() => void translate()}
+							data-translator-run
+						>
+							{stage ? <Spinner className="size-3.5" /> : <HugeiconsIcon icon={TranslateIcon} className="size-4" />}
+							{heard ? t("Translate again") : t("Translate")}
+						</Button>
+						{languageChanged && !stage && (
+							<p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+								{t("Target language changed — click Translate again to update the script")}
+							</p>
+						)}
+						{stage && (
+							<div className="bg-accent/60 border-border/70 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+								<span className="text-muted-foreground min-w-0 truncate" data-translator-stage>
+									{stage}
+								</span>
+								<Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={() => abort.current?.abort()}>
+									{t("Cancel")}
+								</Button>
+							</div>
+						)}
+						{!heard && error && (
+							<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+								{error}
+							</p>
+						)}
+					</div>
+				</section>
+
+				{/* Right Studio Column: Script, Voice & Dubbing Studio */}
+				<section data-translator-studio aria-label={t("Translation")}>
+					<div className="scrollbar-hidden gap-3 p-2.5 @[45rem]/translator:p-4" data-translator-studio-body>
+						{!heard ? (
+							<>
+								{/* Balanced pre-translation studio guidance — zero empty void */}
+								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-3 rounded-xl border p-3.5">
+									<div className="flex items-center gap-2">
+										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-7 shrink-0 place-items-center rounded-lg border">
+											<HugeiconsIcon icon={SparklesIcon} className="size-4" />
+										</span>
+										<span className="text-foreground text-xs font-semibold">{t("How dubbing works")}</span>
+									</div>
+									<div className="flex flex-col gap-2.5">
+										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="bg-sky-500/15 text-sky-600 dark:text-sky-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">1</span>
+											<div className="flex min-w-0 flex-col gap-0.5">
+												<span className="text-foreground text-xs font-medium">{t("Speech transcription")}</span>
+												<span className="text-muted-foreground text-[11px] leading-snug">{t("Transcribes the clip's speech locally on this Mac")}</span>
+											</div>
+										</div>
+										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="bg-violet-500/15 text-violet-600 dark:text-violet-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">2</span>
+											<div className="flex min-w-0 flex-col gap-0.5">
+												<span className="text-foreground text-xs font-medium">{t("Editable translation")}</span>
+												<span className="text-muted-foreground text-[11px] leading-snug">{t("Review and refine every line before voicing")}</span>
+											</div>
+										</div>
+										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">3</span>
+											<div className="flex min-w-0 flex-col gap-0.5">
+												<span className="text-foreground text-xs font-medium">{t("Voice & lipsync dubbing")}</span>
+												<span className="text-muted-foreground text-[11px] leading-snug">{t("Generate natural speech with optional face sync in one click")}</span>
+											</div>
+										</div>
+									</div>
+								</div>
+
+								{/* Read-only summary of active voice & lipsync engine */}
+								<div className="border-border/80 bg-card/65 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5" data-translator-setup-preview>
+									<div className="flex items-center justify-between gap-2">
+										<span className="text-foreground text-xs font-semibold">{t("Active dubbing setup")}</span>
+										<button
+											type="button"
+											onClick={openFalSettings}
+											className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[11px] transition-colors"
+										>
+											<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+											<span>{t("Settings")}</span>
+										</button>
+									</div>
+									<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+										<dt className="text-muted-foreground">{t("Service")}</dt>
+										<dd className="text-foreground truncate text-right font-medium">{service}</dd>
+										<dt className="text-muted-foreground">{t("Voice model")}</dt>
+										<dd className="text-foreground truncate text-right font-medium" data-no-translate>{ttsModel.title}</dd>
+										<dt className="text-muted-foreground">{t("Dubbing mode")}</dt>
+										<dd className="text-foreground truncate text-right font-medium">{lipsyncOn ? t("Lipsync + voice") : t("Voice track only")}</dd>
+										{lipsyncOn && (
+											<>
+												<dt className="text-muted-foreground">{t("Lipsync model")}</dt>
+												<dd className="text-foreground truncate text-right font-medium" data-no-translate>{lipModel.title}</dd>
+											</>
+										)}
+									</dl>
+								</div>
+							</>
+						) : (
+							<>
+								{/* Original speech card */}
+								<div className="border-border/75 bg-accent/35 flex min-w-0 flex-col gap-1.5 rounded-xl border p-3">
+									<span className="text-muted-foreground text-[11px] font-medium">{t("Original speech")}</span>
+									<div className="text-muted-foreground text-xs leading-relaxed" data-translator-original>
+										{t("Heard")}: {heard.original}
+									</div>
+								</div>
+
+								{/* Editable translation card */}
+								<div className="border-border/80 bg-card/85 focus-within:border-primary/60 focus-within:ring-primary/20 flex min-w-0 flex-col gap-2 rounded-xl border p-3 transition-colors focus-within:ring-1">
+									<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+										<div className="flex min-w-0 items-center gap-1.5">
+											<span className="text-foreground text-xs font-semibold">{t("Translation")}</span>
+											{target && (
+												<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 rounded-full border px-2 py-0.5 text-[10px] font-medium">
+													{target.name}
+												</span>
+											)}
+										</div>
+										<span className="text-muted-foreground text-[11px] tabular-nums">
+											{chars ? `${t("{n} characters", { n: chars })} · ≈ ${fmt(speechSeconds)}` : ""}
+										</span>
+									</div>
+									<Textarea
+										value={text}
+										onChange={(e) => setText(e.target.value)}
+										className="field-sizing-content min-h-28 max-h-60 w-full shrink-0 resize-none border-0 bg-transparent p-0 text-sm leading-relaxed shadow-none focus-visible:ring-0"
+										aria-label={t("Translation (you can correct it)")}
+										data-translator-text
+									/>
+								</div>
+
+								{/* Lipsync & Replace speech toggle cards */}
+								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-2 rounded-xl border p-3">
+									<label
+										htmlFor="translator-lipsync"
+										className={cn(
+											"flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors",
+											lipsyncOn ? "border-rose-500/30 bg-rose-500/8" : "border-border/70 bg-background/50 hover:bg-accent/40",
+										)}
+									>
+										<Checkbox
+											id="translator-lipsync"
+											checked={lipsyncOn}
+											onCheckedChange={(v) => patch(key, { audioOnly: v !== true })}
+											data-translator-lipsync
+											className="mt-0.5"
+										/>
+										<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+											<span className="flex min-w-0 flex-wrap items-center gap-1.5">
+												<HugeiconsIcon icon={Mic01Icon} className="text-rose-500 size-3.5 shrink-0" />
+												<span className="text-foreground font-medium">{t("Lipsync")}</span>
+												{lipsyncOn && (
+													<span className="bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25 rounded-full border px-1.5 py-0.5 text-[10px] font-medium" data-no-translate>
+														{lipModel.title}
+													</span>
+												)}
+											</span>
+											<span className="text-muted-foreground text-[11px] leading-snug">
+												{t("Sync mouth movement to the translated speech")}
+											</span>
+										</span>
+									</label>
+									{!lipsyncOn && (
+										<label
+											htmlFor="translator-replace"
+											className="border-border/70 bg-background/50 hover:bg-accent/40 flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors"
+										>
+											<Checkbox
+												id="translator-replace"
+												checked={replaceSpeech}
+												onCheckedChange={(v) => patch(key, { muteOriginal: v === true })}
+												className="mt-0.5"
+											/>
+											<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+												<span className="text-foreground font-medium">{t("Replace the original speech")}</span>
+												<span className="text-muted-foreground text-[11px] leading-snug">{t("Mute the clip's original audio track")}</span>
+											</span>
+										</label>
+									)}
+								</div>
+
+								{/* Voice model & Voice picker studio card */}
+								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3">
+									<div className="flex items-center justify-between gap-2">
+										<span className="text-foreground flex items-center gap-1.5 text-xs font-semibold">
+											<HugeiconsIcon icon={VoiceIcon} className="text-emerald-500 size-3.5 shrink-0" />
+											<span>{t("Voice")}</span>
+										</span>
+										<span className="text-muted-foreground text-[11px]">{service}</span>
+									</div>
+									<VoiceModelSelect className="w-full" />
+									<VoicePicker label="translator" cards={cards} value={voice} onPick={setVoice} onAdd={canAdd ? () => setAdding(true) : undefined} />
+									<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={setVoice} />
+								</div>
+							</>
+						)}
+					</div>
+
+					{/* Pinned studio dubbing footer */}
+					{(heard || running) && (
+						<div className="bg-card/85 border-border/80 flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs @[45rem]/translator:px-4" data-translator-footer>
+							{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
+							{heard && error && (
+								<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+									{error}
+								</p>
+							)}
+							{heard && (
+								<>
+									<span className="text-muted-foreground text-[11px] leading-snug">{t(LANDS[lands])}</span>
+									<Button
+										size="sm"
+										className="h-auto min-h-9 w-full justify-between gap-2 rounded-lg px-3 py-2 whitespace-normal font-medium shadow-xs"
+										disabled={!readyToDub}
+										onClick={() => void dub()}
+										data-translator-dub
+									>
+										<span className="flex items-center gap-1.5">
+											{dubbing && <Spinner className="size-3.5" />}
+											{t(`Dub into ${target?.name ?? "the language"}`)}
+										</span>
+										<span className="shrink-0 rounded-md bg-black/15 px-1.5 py-0.5 text-[11px] tabular-nums dark:bg-black/25" data-translator-price={totalUsd.toFixed(4)}>
+											{t("from {price}", { price: usd(totalUsd) })}
+										</span>
+									</Button>
+								</>
+							)}
+						</div>
+					)}
+				</section>
+			</div>
+		</div>
+	);
+}
+
+/** Interactive preview of the clip's selected range, keeping its aspect ratio in both portrait and landscape. */
+function TranslatorClipPreview({ url, poster, start, length }: { url: string; poster?: string; start: number; length: number }) {
+	const t = useT();
+	const video = useRef<HTMLVideoElement>(null);
+	const [playing, setPlaying] = useState(false);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new length reloads the preview
+	useEffect(() => {
+		const v = video.current;
+		setPlaying(false);
+		if (!v || !url) return;
+		v.pause();
+		const seek = () => {
+			v.currentTime = start + 0.001;
+		};
+		if (v.readyState >= 1) seek();
+		else v.addEventListener("loadedmetadata", seek, { once: true });
+		return () => v.removeEventListener("loadedmetadata", seek);
+	}, [url, start, length]);
+
+	const toggle = () => {
+		const v = video.current;
+		if (!v) return;
+		if (v.paused) {
+			if (v.currentTime < start || v.currentTime >= start + length - 0.05) v.currentTime = start;
+			void v.play().catch(() => {});
+		} else {
+			v.pause();
+		}
+	};
+
+	return (
+		<div className="relative flex w-full items-center justify-center overflow-hidden bg-black/90">
+			{/* biome-ignore lint/a11y/useMediaCaption: clip preview */}
+			<video
+				ref={video}
+				src={url}
+				poster={poster}
+				playsInline
+				preload="metadata"
+				data-translator-video
+				className="w-full cursor-pointer object-contain"
+				onClick={toggle}
+				onPlay={() => setPlaying(true)}
+				onPause={() => setPlaying(false)}
+				onTimeUpdate={(e) => {
+					const v = e.currentTarget;
+					if (v.currentTime >= start + length) {
+						v.pause();
+						v.currentTime = start;
+					}
+				}}
+			/>
+			<div className="pointer-events-none absolute right-2 bottom-2 left-2 flex items-center justify-between">
+				<button
+					type="button"
+					aria-label={t(playing ? "Pause the clip" : "Play the clip")}
+					className="bg-background/90 text-foreground border-border/80 focus-visible:ring-ring pointer-events-auto flex size-7 items-center justify-center rounded-full border shadow-xs backdrop-blur-xs outline-none transition-transform hover:scale-105 focus-visible:ring-2"
+					onClick={toggle}
+				>
+					<HugeiconsIcon icon={playing ? PauseIcon : PlayIcon} className="size-3.5" />
+				</button>
+			</div>
+		</div>
 	);
 }
