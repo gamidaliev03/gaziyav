@@ -23,6 +23,7 @@ import {
 } from "@/actions/keybindings/shortcuts-editor";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isAppleDevice } from "@/utils/platform";
 import { cn } from "@/utils/ui";
 import { useT } from "@/i18n";
@@ -144,12 +145,12 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 			<DialogContent layout="custom" inset="compact" className="flex h-[min(42rem,88vh)] max-w-4xl flex-col gap-0 overflow-hidden p-0" data-testid="shortcuts-dialog">
 				{/* the dialog's own header (its inset, the title on the ×'s line); the rest keeps the same 16 px sides */}
 				<DialogHeader className="shrink-0 items-center">
-					<DialogTitle className="pl-9">Shortcuts</DialogTitle>
-					<DialogDescription className="sr-only">Click a command, then press its new keys. Save keeps the changes.</DialogDescription>
+					<DialogTitle className="pl-9">{t("Keyboard shortcuts")}</DialogTitle>
+					<DialogDescription className="sr-only">{t("Click a command, then press its new keys. Save keeps the changes.")}</DialogDescription>
 				</DialogHeader>
 
-				<div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
-					<div className="bg-muted flex rounded-md p-0.5" role="tablist" aria-label="Shortcut groups">
+				<div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 pb-3">
+					<div className="bg-muted flex rounded-lg p-0.5" role="tablist" aria-label={t("Shortcut groups")}>
 						{SHORTCUT_TABS.map(({ id, label }) => (
 							<button
 								key={id}
@@ -159,32 +160,34 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 								data-testid={`shortcuts-tab-${id}`}
 								onClick={() => setTab(id)}
 								className={cn(
-									"rounded px-4 py-1.5 text-xs font-medium transition-colors",
+									"focus-visible:ring-ring rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2",
 									tab === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
 								)}
 							>
-								{label}
+								{t(label)}
 							</button>
 						))}
 					</div>
-					<select
-						aria-label="Shortcut preset"
-						data-testid="shortcuts-preset"
+					<Select
 						value={preset}
-						onChange={(event) => {
-							const next = event.target.value as KeymapPresetId;
+						onValueChange={(value) => {
+							const next = value as KeymapPresetId;
 							setPreset(next);
 							setDraft(getPresetBindings({ preset: next }));
 							setPrompt(null);
 						}}
-						className="bg-muted text-foreground h-8 rounded-md border px-2 text-xs"
 					>
-						{KEYMAP_PRESET_IDS.map((id) => (
-							<option key={id} value={id}>
-								{KEYMAP_PRESETS[id].label}
-							</option>
-						))}
-					</select>
+						<SelectTrigger size="sm" aria-label={t("Shortcut preset")} data-testid="shortcuts-preset" className="min-w-36 text-xs">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{KEYMAP_PRESET_IDS.map((id) => (
+								<SelectItem key={id} value={id}>
+									{KEYMAP_PRESETS[id].label}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
 				</div>
 
 				{prompt && (
@@ -228,7 +231,7 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 					</div>
 				)}
 
-				<div className="scrollbar-thin mx-5 flex-1 overflow-y-auto rounded-md border bg-black/10 px-4 py-2" role="tabpanel">
+				<div className="scrollbar-thin mx-5 flex-1 overflow-y-auto rounded-xl border bg-black/10 px-4 py-2" role="tabpanel">
 					<div className="columns-1 gap-8 md:columns-2 md:[column-rule:1px_solid_var(--border)]">
 						{actions.map((action) => (
 							<ShortcutRow
@@ -248,18 +251,20 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 					</div>
 					{tab === "other" && (
 						<section className="mt-4 border-t pt-3" data-testid="shortcuts-contextual">
-							<h3 className="text-muted-foreground mb-1 text-xs font-semibold">In panels and dialogs</h3>
+							<h3 className="text-muted-foreground mb-1 text-xs font-semibold">{t("In panels and dialogs")}</h3>
 							{CONTEXTUAL_KEYS.map(([label, contextKeys]) => (
-								<div key={label} className="flex items-center justify-between py-1.5">
-									<span className="text-sm">{label}</span>
-									<span className="text-muted-foreground text-xs">{contextKeys.replace(/\bSpace\b/g, t("Space"))}</span>
+								<div key={label} className="flex items-center justify-between gap-3 py-1.5">
+									<span className="text-sm">{t(label)}</span>
+									<kbd className="border-border/80 bg-muted/60 text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-none">
+										{contextKeys.replace(/\bSpace\b/g, t("Space"))}
+									</kbd>
 								</div>
 							))}
 						</section>
 					)}
 				</div>
 
-				<div className="flex items-center justify-between px-4 py-3">
+				<div className="flex items-center justify-between gap-3 px-4 py-3">
 					<Button
 						variant="secondary"
 						size="sm"
@@ -269,15 +274,15 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 							setPrompt(null);
 						}}
 					>
-						Reset
+						{t("Reset")}
 					</Button>
-					<span className="text-muted-foreground text-xs">{recording ? "Press the new shortcut · Esc to cancel" : ""}</span>
+					<span className="text-muted-foreground text-xs">{recording ? t("Press the new shortcut · Esc to cancel") : ""}</span>
 					<div className="flex gap-2">
-						<Button size="sm" disabled={!isDirty} onClick={save} data-testid="shortcuts-save">
-							Save
+						<Button variant="outline" size="sm" className="min-w-20" onClick={requestClose} data-testid="shortcuts-cancel">
+							{t("Cancel")}
 						</Button>
-						<Button variant="secondary" size="sm" onClick={requestClose} data-testid="shortcuts-cancel">
-							Cancel
+						<Button size="sm" className="min-w-20" disabled={!isDirty} onClick={save} data-testid="shortcuts-save">
+							{t("Save")}
 						</Button>
 					</div>
 				</div>
@@ -301,31 +306,36 @@ function ShortcutRow({
 	onRecord: () => void;
 	onClear: () => void;
 }) {
+	const t = useT();
 	return (
 		<div className="group flex break-inside-avoid items-center justify-between gap-3 py-1.5" data-action={action}>
-			<button type="button" onClick={onRecord} className="min-h-7 min-w-0 flex-1 cursor-pointer text-left text-sm" title="Click, then press the new keys">
-				{describe(action)}
+			<button type="button" onClick={onRecord} className="min-h-7 min-w-0 flex-1 cursor-pointer text-left text-sm" title={t("Click, then press the new keys")}>
+				{t(describe(action))}
 			</button>
 			<div className="flex shrink-0 items-center gap-1">
 				<button
 					type="button"
 					onClick={onRecord}
-					className={cn("flex min-h-6 min-w-6 cursor-pointer items-center justify-center gap-2 rounded px-1 text-sm", isRecording && "ring-primary ring-1")}
+					className={cn("focus-visible:ring-ring flex min-h-6 min-w-6 cursor-pointer items-center justify-center gap-1.5 rounded-md px-1 text-sm outline-none focus-visible:ring-2", isRecording && "ring-primary ring-1")}
 					data-testid="shortcuts-keys"
 				>
 					{isRecording ? (
-						<span className="text-primary px-1 text-xs">Press keys…</span>
+						<span className="text-primary px-1 text-xs">{t("Press keys…")}</span>
 					) : keys.length === 0 ? (
 						<span className="text-muted-foreground px-1 text-xs"> </span>
 					) : (
 						keys.map((key, index) => (
-							<span key={key} className="flex items-center gap-2">
-								{index > 0 && <span className="text-muted-foreground text-xs">/</span>}
+							<span key={key} className="flex items-center gap-1">
+								{index > 0 && <span className="text-muted-foreground px-0.5 text-xs">/</span>}
 								{getShortcutParts({ shortcut: key, isMac }).map((part, partIndex) => (
 									// biome-ignore lint/suspicious/noArrayIndexKey: parts are positional
-									<span key={partIndex} className="font-medium" data-no-translate>
+									<kbd
+										key={partIndex}
+										className="border-border/80 bg-muted/60 text-foreground inline-flex min-w-5 items-center justify-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium shadow-2xs"
+										data-no-translate
+									>
 										{part}
-									</span>
+									</kbd>
 								))}
 							</span>
 						))
@@ -333,10 +343,10 @@ function ShortcutRow({
 				</button>
 				<button
 					type="button"
-					aria-label="Remove shortcut"
-					title="Remove shortcut"
+					aria-label={t("Remove shortcut")}
+					title={t("Remove shortcut")}
 					onClick={onClear}
-					className={cn("text-muted-foreground hover:text-foreground invisible size-6 rounded text-xs", keys.length > 0 && "group-hover:visible")}
+					className={cn("text-muted-foreground hover:text-foreground focus-visible:ring-ring invisible grid size-6 place-items-center rounded text-xs outline-none focus-visible:ring-2", keys.length > 0 && "group-hover:visible focus-visible:visible")}
 				>
 					×
 				</button>

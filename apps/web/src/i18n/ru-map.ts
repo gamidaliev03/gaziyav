@@ -128,4 +128,6 @@ export const RU_MAP: Record<string, string> = {
 	"Clip sections": "Разделы клипа",
 	"Finding what to keep": "Ищем, что оставить",
 	"Nothing to keep was found in this photo.": "На фото не нашлось, что оставить.",
+	"Quick actions": "Быстрые действия",
+	"Split at playhead": "Разрезать у курсора",
 };

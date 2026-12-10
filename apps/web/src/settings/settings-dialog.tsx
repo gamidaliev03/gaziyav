@@ -3,8 +3,19 @@
 // Settings (⌘, · Gaziyav → Settings…) as in CapCut 9.5 (docs/capcut/settings/*.jpg): Draft · Edit · Performance ·
 // General across the top, then AI (AI on this Mac · API keys · Connect Claude). As in CapCut, changes wait for Save and
 // Cancel drops them; immediate actions (provider setup, cache clears, downloads, chat setup) are labeled Applied now.
-import { HugeiconsIcon } from "@/components/ui/icon";
-import { Delete02Icon, FolderOpenIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
+import {
+	DashboardSpeed01Icon,
+	Delete02Icon,
+	Folder01Icon,
+	FolderOpenIcon,
+	Message01Icon,
+	PaintBoardIcon,
+	Scissor01Icon,
+	Settings01Icon,
+	Share08Icon,
+	SparklesIcon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTheme } from "next-themes";
@@ -25,7 +36,7 @@ import { cn } from "@/utils/ui";
 import { type SettingsSection, useSettingsStore } from "./settings-store";
 import { AiSection } from "./ai-section";
 import { useCredentialDrafts } from "./credential-drafts";
-import { Group, Help, ImmediateBadge, SettingRow, useSettingHelpId } from "./parts";
+import { Group, Help, ImmediateBadge, SettingRow, useSettingHelpId, useSettingsT } from "./parts";
 import {
 	formatNumericSettingError,
 	formatNumericSettingValue,
@@ -54,16 +65,16 @@ import type { ThemeState } from "@/themes/engine";
 
 const FAMILY_SETTINGS: { CallSettings: () => null; WorkshopThemeRow: () => null } | null = null;
 
-const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
-	{ id: "general", label: "General" },
-	{ id: "appearance", label: "Themes" },
-	{ id: "projects", label: "Projects" },
-	{ id: "edit", label: "Edit" },
-	{ id: "performance", label: "Performance" },
-	{ id: "ai", label: "Services" },
-	...(FAMILY_SETTINGS ? [] : [{ id: "claude" as const, label: "Claude / Codex" }]),
-	{ id: "share", label: "Share" },
-	...(FAMILY_SETTINGS ? [{ id: "calls" as const, label: "Calls" }] : []),
+const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconSvgElement }> = [
+	{ id: "general", label: "General", icon: Settings01Icon },
+	{ id: "appearance", label: "Themes", icon: PaintBoardIcon },
+	{ id: "projects", label: "Projects", icon: Folder01Icon },
+	{ id: "edit", label: "Edit", icon: Scissor01Icon },
+	{ id: "performance", label: "Performance", icon: DashboardSpeed01Icon },
+	{ id: "ai", label: "Services", icon: SparklesIcon },
+	...(FAMILY_SETTINGS ? [] : [{ id: "claude" as const, label: "Claude / Codex", icon: Message01Icon }]),
+	{ id: "share", label: "Share", icon: Share08Icon },
+	...(FAMILY_SETTINGS ? [{ id: "calls" as const, label: "Calls", icon: Message01Icon }] : []),
 ];
 
 const NUMERIC_FIELD_ORDER: readonly NumericSettingId[] = ["step-frames", "image-duration"];
@@ -118,8 +129,7 @@ function usePrefs() {
 const studio = () => (window as unknown as { studioApp?: { reveal?: (file: string) => void; setTheme?: (t: string) => void } }).studioApp;
 
 export function SettingsDialog() {
-	const t = useT();
-	const lang = useLang((s) => s.lang);
+	const t = useSettingsT();
 	const open = useSettingsStore((s) => s.open);
 	const section = useSettingsStore((s) => s.section);
 	const { setOpen, setSection } = useSettingsStore.getState();
@@ -304,19 +314,32 @@ export function SettingsDialog() {
 				<DialogDescription className="sr-only">{t("Settings")}</DialogDescription>
 				</DialogHeader>
 				<div ref={panel} className="flex min-h-0 flex-1 flex-col @min-[40rem]/settings:flex-row">
-					<nav aria-label={t("Settings")} data-settings-tabs className="shrink-0 border-b px-4 pb-2 @min-[40rem]/settings:w-40 @min-[40rem]/settings:overflow-y-auto @min-[40rem]/settings:border-r @min-[40rem]/settings:border-b-0 @min-[40rem]/settings:px-2">
+					<nav aria-label={t("Settings")} data-settings-tabs className="shrink-0 border-b px-4 pb-2 @min-[40rem]/settings:w-52 @min-[40rem]/settings:overflow-y-auto @min-[40rem]/settings:border-r @min-[40rem]/settings:border-b-0 @min-[40rem]/settings:px-2 @min-[40rem]/settings:pt-2">
 						<Select value={current} onValueChange={(value) => setSection(value as SettingsSection)}>
 							<SelectTrigger data-settings-picker={current} aria-label={t("Settings")} className="w-full @min-[40rem]/settings:hidden"><SelectValue /></SelectTrigger>
 							<SelectContent>
 								{SECTIONS.map((s) => <SelectItem key={s.id} value={s.id} data-settings-option={s.id}>{t(s.label)}</SelectItem>)}
 							</SelectContent>
 						</Select>
-						<div className="hidden flex-col gap-1 @min-[40rem]/settings:flex">
+						<div className="hidden flex-col gap-0.5 @min-[40rem]/settings:flex">
 							{SECTIONS.map((s) => (
-								<button type="button" key={s.id} data-settings-section={s.id}
-									aria-current={current === s.id ? "page" : undefined} onClick={() => setSection(s.id)}
-									className={cn("rounded-md px-3 py-2 text-start text-sm", current === s.id ? "bg-foreground/10 font-medium" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground")}>
-									{t(s.label)}
+								<button
+									type="button"
+									key={s.id}
+									data-settings-section={s.id}
+									aria-current={current === s.id ? "page" : undefined}
+									onClick={() => setSection(s.id)}
+									className={cn(
+										"focus-visible:ring-ring flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm transition-colors outline-none focus-visible:ring-2",
+										current === s.id ? "bg-foreground/10 text-foreground font-medium" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+									)}
+								>
+									<HugeiconsIcon
+										icon={s.icon}
+										aria-hidden="true"
+										className={cn("size-4 shrink-0", current === s.id ? "text-foreground" : "text-muted-foreground")}
+									/>
+									<span className="min-w-0 truncate">{t(s.label)}</span>
 								</button>
 							))}
 						</div>
@@ -332,9 +355,7 @@ export function SettingsDialog() {
 						<section className="flex flex-col gap-5" data-settings-group="claude">
 							<div className="flex flex-wrap items-center justify-between gap-2" data-settings-commit-scope="immediate">
 								<p className="text-muted-foreground text-xs">
-									{lang === "ru"
-										? "Подключение и настройка чата применяются сразу — «Отмена» не откатывает их."
-										: "Chat connection and setup apply immediately — Cancel does not undo them."}
+									{t("Chat connection and setup apply immediately — Cancel does not undo them.")}
 								</p>
 								<ImmediateBadge id="claude" />
 							</div>
@@ -346,11 +367,13 @@ export function SettingsDialog() {
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
 				</DialogBody>
 				</div>
-				<DialogFooter className="shrink-0 flex-nowrap" data-settings-footer>
-					{!immediate && <Button variant="outline" className="flex-1" onClick={close} disabled={saving} data-settings-cancel>
-						{t("Cancel")}
-					</Button>}
-					<Button className="flex-1" onClick={save} disabled={saving} data-settings-save>
+				<DialogFooter className="shrink-0 flex-nowrap justify-end gap-2" data-settings-footer>
+					{!immediate && (
+						<Button variant="outline" className="min-w-24" onClick={close} disabled={saving} data-settings-cancel>
+							{t("Cancel")}
+						</Button>
+					)}
+					<Button className="min-w-24" onClick={save} disabled={saving} data-settings-save>
 						{t(immediate ? "Done" : "Save")}
 					</Button>
 				</DialogFooter>
@@ -434,8 +457,7 @@ function SizeWithBin({
 	busy?: boolean;
 	onRetry?: () => void;
 }) {
-	const t = useT();
-	const lang = useLang((s) => s.lang);
+	const t = useSettingsT();
 	const rowHelpId = useSettingHelpId();
 	// the words are the control's only name (title / aria-label): without t() a Russian window showed them in English
 	const label = t(kind === "cache" ? "Clear cache" : kind === "media" ? "Clear downloaded media" : "Clear export cache");
@@ -450,7 +472,7 @@ function SizeWithBin({
 					{size}
 					{stale && (
 						<span className="text-amber-600 dark:text-amber-400 ml-1.5 text-xs">
-							({lang === "ru" ? "данные могут быть устаревшими" : "may be out of date"})
+							({t("may be out of date")})
 						</span>
 					)}
 				</span>
@@ -510,7 +532,7 @@ function SettingSelectTrigger(props: React.ComponentProps<typeof SelectTrigger>)
  * explicitly reverted (QA-03).
  */
 function NumberField({ id, value, onChange }: { id: NumericSettingId; value: number; onChange: (value: number) => void }) {
-	const t = useT();
+	const t = useSettingsT();
 	const lang = useLang((s) => s.lang);
 	const spec = SETTING_NUMBER_SPECS[id];
 	const rowHelpId = useSettingHelpId();
@@ -568,9 +590,7 @@ function NumberField({ id, value, onChange }: { id: NumericSettingId; value: num
 							inputRef.current?.focus();
 						}}
 					>
-						{lang === "ru"
-							? `Вернуть ${validDisplay} ${unitLabel}`
-							: `Revert to ${validDisplay} ${unitLabel}`}
+						{t("Revert to {value} {unit}", { value: validDisplay, unit: unitLabel })}
 					</Button>
 				)}
 			</div>
@@ -597,13 +617,13 @@ function GeneralSection() {
 			<section className="flex flex-col gap-2.5" data-settings-language>
 				<h3 className="text-[0.95rem] font-medium">{t("Language")}</h3>
 				{/* every language in its own name (src/i18n/language-choice.tsx); applied with Save, like the rest */}
-				<div className="bg-foreground/[0.04] rounded-lg p-1.5">
+				<div className="bg-foreground/[0.04] rounded-xl p-1.5">
 					<LanguageList value={lang} onChange={(value) => useDraft.getState().set({ language: value })} />
 				</div>
 			</section>
 			<section className="flex flex-col gap-2.5" data-settings-notifications>
-				<h3 className="text-[0.95rem] font-medium">{t("Notification")}</h3>
-				<div className="bg-foreground/[0.04] rounded-lg px-3 py-2.5">
+				<h3 className="text-[0.95rem] font-medium">{t("Notifications")}</h3>
+				<div className="bg-foreground/[0.04] rounded-xl px-3.5 py-2.5">
 					<CheckRow id="notifications" checked={prefs.notifications} onChange={(on) => prefs.setPrefs({ notifications: on })} help={t("When an export finishes while Gaziyav is in the background.")}>
 						{t("Allow Gaziyav to send you notifications")}
 					</CheckRow>
@@ -612,7 +632,7 @@ function GeneralSection() {
 			{desktop && (
 				<section className="flex flex-col gap-2.5" data-settings-haptics>
 					<h3 className="text-[0.95rem] font-medium">{t("Trackpad feedback")}</h3>
-					<div className="bg-foreground/[0.04] rounded-lg px-3 py-2.5">
+					<div className="bg-foreground/[0.04] rounded-xl px-3.5 py-2.5">
 						<CheckRow id="trackpad-feedback" checked={prefs.trackpadFeedback} onChange={(on) => prefs.setPrefs({ trackpadFeedback: on })} help={t("Follows the Mac's own setting: System Settings → Trackpad → Force Click and haptic feedback.")}>
 							{t("A light tap under the finger when a clip snaps, a guide aligns or a trim reaches its end")}
 						</CheckRow>
@@ -857,8 +877,7 @@ function useExportCache() {
 
 /** CapCut's Draft tab: where projects are kept, the cache and how long it stays, the user's own library folder. */
 function DraftSection() {
-	const t = useT();
-	const lang = useLang((s) => s.lang);
+	const t = useSettingsT();
 	const prefs = usePrefs();
 	const { report, error: storageError, refresh } = useStorage();
 	const cloud = useCloudCache();
@@ -902,7 +921,7 @@ function DraftSection() {
 						<div className="flex items-center gap-2">
 							<RadioGroupItem value="auto" id="cache-auto" data-setting="cache-auto" />
 							<Label htmlFor="cache-auto" className="text-sm font-normal">
-								{t("Auto delete cache from")}
+								{t("Auto delete cache older than")}
 							</Label>
 							<Select value={String(prefs.cacheDays ?? 30)} onValueChange={(value) => prefs.setPrefs({ cacheDays: Number(value) })}>
 								<SelectTrigger size="sm" className="w-20" aria-label={t("Days")} data-setting="cache-days">
@@ -916,7 +935,7 @@ function DraftSection() {
 									))}
 								</SelectContent>
 							</Select>
-							<span className="text-sm">{t("days ago")}</span>
+							<span className="text-sm">{t("days")}</span>
 						</div>
 					</RadioGroup>
 				</SettingRow>
@@ -973,15 +992,13 @@ function DraftSection() {
 							if (res.partial) {
 								const freed = formatSize(res.freedBytes ?? 0, t);
 								const retained = formatSize(res.remainingBytes ?? res.protectedBytes ?? 0, t);
-								const msg = lang === "ru"
-									? `Освобождено ${freed}, осталось ${retained}`
-									: `Freed ${freed}, retained ${retained}`;
+								const msg = t("Freed {freed}, retained {retained}", { freed, retained });
 								setClearStatus((prev) => ({ ...prev, media: msg }));
 								toast.success(msg);
 								return;
 							}
 							const done = res.refreshFailed
-								? (lang === "ru" ? "Скачанные медиа очищены (размер не обновлён)" : "Downloaded media cleared (size unavailable)")
+								? t("Downloaded media cleared (size unavailable)")
 								: t("Downloaded media cleared");
 							setClearStatus((prev) => ({ ...prev, media: done }));
 							toast.success(done);
@@ -1006,15 +1023,13 @@ function DraftSection() {
 								if (res.partial) {
 									const freed = formatSize(res.freedBytes ?? 0, t);
 									const retained = formatSize(res.remainingBytes ?? res.protectedBytes ?? 0, t);
-									const msg = lang === "ru"
-										? `Освобождено ${freed}, осталось ${retained}`
-										: `Freed ${freed}, retained ${retained}`;
+									const msg = t("Freed {freed}, retained {retained}", { freed, retained });
 									setClearStatus((prev) => ({ ...prev, export: msg }));
 									toast.success(msg);
 									return;
 								}
 								const done = res.refreshFailed
-									? (lang === "ru" ? "Кэш экспорта очищен (размер не обновлён)" : "Export cache cleared (size unavailable)")
+									? t("Export cache cleared (size unavailable)")
 									: t("Export cache cleared");
 								setClearStatus((prev) => ({ ...prev, export: done }));
 								toast.success(done);
@@ -1091,8 +1106,7 @@ function EditSection() {
 /** CapCut's Performance tab: hardware encoding. (No proxy row: what a heavy or foreign format needs to play is made
  * on import by itself, media/processing.ts — perf round B, the owner: no «proxy / not proxy» to think about.) */
 function PerformanceSection() {
-	const t = useT();
-	const lang = useLang((s) => s.lang);
+	const t = useSettingsT();
 	const prefs = usePrefs();
 	return (
 		<div data-settings-performance className="flex flex-col gap-6">
@@ -1112,9 +1126,7 @@ function PerformanceSection() {
 			<section className="flex flex-col gap-2.5" data-settings-group="ondevice">
 				<div className="flex flex-wrap items-center justify-between gap-2" data-settings-commit-scope="immediate">
 					<p className="text-muted-foreground text-xs">
-						{lang === "ru"
-							? "Загрузка и удаление моделей применяются сразу."
-							: "Model downloads and removals apply immediately."}
+						{t("Model downloads and removals apply immediately.")}
 					</p>
 					<ImmediateBadge id="ondevice" />
 				</div>

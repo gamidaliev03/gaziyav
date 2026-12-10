@@ -43,20 +43,20 @@ export function NewProjectButton({ onStart, starting }: { onStart: StartProject;
 	useEffect(() => setLast(lastFormat() ?? "16:9"), []);
 	return (
 		<div className="flex shrink-0 items-center gap-px" data-home-new>
-			<Hint label="New project" shortcut="⌘N">
-				<Button type="button" data-testid="new-project" disabled={starting || last === null} onClick={() => onStart()} className="h-8 shrink-0 gap-1.5 rounded-r-none px-3 text-[13px]">
+			<Hint label={t("New project")} shortcut="⌘N">
+				<Button type="button" data-testid="new-project" disabled={starting || last === null} onClick={() => onStart()} className="h-8 shrink-0 gap-1.5 rounded-l-lg rounded-r-none px-3 text-[13px]">
 					<HugeiconsIcon icon={Add01Icon} className="size-4" strokeWidth={2.2} />
-					New project
+					{t("New project")}
 				</Button>
 			</Hint>
 			<Popover open={open} onOpenChange={setOpen}>
 				<PopoverTrigger asChild>
-					<Button type="button" disabled={starting || last === null} aria-label="New project format" title={last ?? undefined} data-home-format-menu className="h-8 w-7 shrink-0 rounded-l-none px-0">
+					<Button type="button" disabled={starting || last === null} aria-label={t("New project format")} title={last ?? undefined} data-home-format-menu className="h-8 w-7 shrink-0 rounded-l-none rounded-r-lg px-0">
 						<HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5" />
 					</Button>
 				</PopoverTrigger>
 				<PopoverContent align="end" className="w-auto p-1">
-					<div className="flex items-center gap-0.5" role="group" aria-label="New project format" data-home-formats>
+					<div className="flex items-center gap-0.5" role="group" aria-label={t("New project format")} data-home-formats>
 						{PROJECT_FORMATS.map((f) => (
 							<button
 								key={f.id}

@@ -35,26 +35,26 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 	const restore = async (ids: string[]) => {
 		const restored = await editor.project.restoreProjects({ ids });
 		setPicked((current) => current.filter((id) => !restored.includes(id)));
-		if (restored.length) toast("Restored");
+		if (restored.length) toast(t("Restored"));
 	};
 	const names = (ids: string[]) => trashed.filter((p) => ids.includes(p.id)).map((p) => p.name);
 
 	return (
-		<section aria-label="Trash" data-testid="trash-view" className="flex flex-col gap-4">
+		<section aria-label={t("Trash")} data-testid="trash-view" className="flex flex-col gap-4">
 			<header className="flex flex-col gap-1">
 				<div className="flex items-center gap-1.5">
-					<Button variant="ghost" size="icon" className="size-8 rounded-lg" aria-label="Back to projects" onClick={() => setPage("home")}>
+					<Button variant="ghost" size="icon" className="size-8 rounded-lg" aria-label={t("Back to projects")} onClick={() => setPage("home")}>
 						<HugeiconsIcon icon={ArrowLeft01Icon} className="size-5" />
 					</Button>
-					<h1 className="text-[18px] font-semibold">Trash</h1>
+					<h1 className="text-[18px] font-semibold">{t("Trash")}</h1>
 				</div>
-				<p className="text-muted-foreground pl-[42px] text-[12px]">Items moved to Trash will appear here and be deleted after 30 days.</p>
+				<p className="text-muted-foreground pl-[42px] text-[12px]">{t("Items moved to Trash will appear here and be deleted after 30 days.")}</p>
 			</header>
 
 			<div className="flex min-h-8 items-center justify-between gap-3">
 				<div className="flex items-center gap-3">
 					<Checkbox
-						aria-label="Select all"
+						aria-label={t("Select all")}
 						disabled={trashed.length === 0}
 						checked={all ? true : selected.length ? "indeterminate" : false}
 						onCheckedChange={(checked) => setPicked(checked === true ? trashed.map((p) => p.id) : [])}
@@ -64,20 +64,20 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 					</span>
 					{selected.length > 0 && (
 						<>
-							<Button variant="ghost" size="sm" className="h-7 gap-1.5 rounded-md px-2.5" onClick={() => void restore(selected)}>
+							<Button variant="ghost" size="sm" className="h-8 gap-1.5 rounded-lg px-2.5" onClick={() => void restore(selected)}>
 								<HugeiconsIcon icon={RestoreBinIcon} className="size-4" />
-								Restore
+								{t("Restore")}
 							</Button>
-							<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-7 gap-1.5 rounded-md px-2.5" onClick={() => setDeleting(selected)}>
+							<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-8 gap-1.5 rounded-lg px-2.5" onClick={() => setDeleting(selected)}>
 								<HugeiconsIcon icon={Delete02Icon} className="size-4" />
-								Delete
+								{t("Delete")}
 							</Button>
 						</>
 					)}
 				</div>
 				{trashed.length > 0 && (
-					<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-7 rounded-md px-2.5" onClick={() => setDeleting(trashed.map((p) => p.id))}>
-						Delete all
+					<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-8 rounded-lg px-2.5" onClick={() => setDeleting(trashed.map((p) => p.id))}>
+						{t("Delete all")}
 					</Button>
 				)}
 			</div>
@@ -87,20 +87,20 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 					<div className="bg-foreground/[0.05] flex size-14 items-center justify-center rounded-2xl">
 						<HugeiconsIcon icon={Delete02Icon} className="text-muted-foreground size-6" />
 					</div>
-					<p className="text-[14px] font-medium">Trash is empty</p>
+					<p className="text-[14px] font-medium">{t("Trash is empty")}</p>
 				</div>
 			) : (
 				<div className="bg-foreground/[0.03] ring-foreground/[0.06] flex flex-col overflow-hidden rounded-xl ring-1">
-					<div className="text-muted-foreground border-foreground/[0.06] flex items-center gap-4 border-b px-4 py-2 text-[12px]">
+					<div className="text-muted-foreground border-foreground/[0.06] flex items-center gap-4 border-b px-4 py-2 text-[11px] font-medium">
 						<span className="w-4" />
 						<span className="flex-1">
-							Name
+							{t("Name")}
 						</span>
 						<span className="hidden w-48 md:block">
-							Move time
+							{t("Move time")}
 						</span>
 						<span className="w-28">
-							Days remaining
+							{t("Days remaining")}
 						</span>
 						<span className="w-[148px]" />
 					</div>
@@ -117,14 +117,15 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 								)}
 							>
 								<Checkbox
-									aria-label={`Select ${project.name}`}
+									aria-label={t("Select {name}", { name: project.name })}
+									data-no-translate=""
 									checked={on}
 									onCheckedChange={(checked) =>
 										setPicked((current) => (checked === true ? [...current, project.id] : current.filter((id) => id !== project.id)))
 									}
 								/>
 								<span className="flex min-w-0 flex-1 items-center gap-3">
-									<span className="relative size-10 shrink-0 overflow-hidden rounded-md bg-black">{thumb(project)}</span>
+									<span className="relative aspect-video h-8 shrink-0 overflow-hidden rounded-md bg-black">{thumb(project)}</span>
 									<span className="truncate text-[13px] font-medium" data-no-translate>
 										{project.name}
 									</span>
@@ -138,10 +139,10 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 								</span>
 								<span className="flex w-[148px] justify-end gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
 									<Button variant="ghost" size="sm" className="h-7 rounded-md px-2.5" onClick={() => void restore([project.id])}>
-										Restore
+										{t("Restore")}
 									</Button>
 									<Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 h-7 rounded-md px-2.5" onClick={() => setDeleting([project.id])}>
-										Delete
+										{t("Delete")}
 									</Button>
 								</span>
 							</div>
@@ -159,7 +160,7 @@ export function TrashView({ thumb }: { thumb: (project: TProjectMetadata) => Rea
 					setDeleting(null);
 					const deleted = await editor.project.deleteProjects({ ids });
 					setPicked((current) => current.filter((id) => !deleted.includes(id)));
-					if (deleted.length) toast("Deleted");
+					if (deleted.length) toast(t("Deleted"));
 				}}
 			/>
 		</section>

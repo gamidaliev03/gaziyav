@@ -10,9 +10,24 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayPortalContainer } from "@/displays/host";
 import { useLang, useT } from "@/i18n";
+import { currentCode } from "@/i18n/lookup";
+import { ru } from "@/i18n/ru";
 import { useServices } from "./services-store";
 
 const SettingHelpIdContext = createContext<string | undefined>(undefined);
+
+/** Settings translation hook using useT(), with SSR snapshot support for renderToStaticMarkup tests. */
+export function useSettingsT() {
+	const t = useT();
+	const lang = useLang((s) => s.lang);
+	return (en: string, vars?: Record<string, string | number>) => {
+		if (lang === "ru" && currentCode() === "en") {
+			const text = ru(en);
+			return vars ? text.replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all)) : text;
+		}
+		return t(en, vars);
+	};
+}
 
 /** Returns the aria-describedby target id of the enclosing SettingRow's help text, if any. */
 export function useSettingHelpId(): string | undefined {
@@ -21,13 +36,13 @@ export function useSettingHelpId(): string | undefined {
 
 /** Inline label marking sections/actions whose changes take effect immediately rather than waiting for Save/Cancel (QA-04). */
 export function ImmediateBadge({ id }: { id?: string }) {
-	const lang = useLang((s) => s.lang);
+	const t = useSettingsT();
 	return (
 		<span
 			data-settings-immediate-badge={id ?? ""}
 			className="bg-foreground/[0.06] text-muted-foreground inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
 		>
-			{lang === "ru" ? "Применяется сразу" : "Applied now"}
+			{t("Applied now")}
 		</span>
 	);
 }
@@ -49,6 +64,7 @@ export function ServicesLoadState() {
  * Settings dialog body. Escape dismisses only this help popover, never the enclosing Settings dialog (QA-05).
  */
 export function Help({ children, label }: { children: string; label?: string }) {
+	const t = useSettingsT();
 	const lang = useLang((s) => s.lang);
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -60,9 +76,7 @@ export function Help({ children, label }: { children: string; label?: string }) 
 		setOpen(false);
 	}, [lang]);
 
-	const triggerLabel = lang === "ru"
-		? (label ? `Справка: ${label}` : "Справка")
-		: (label ? `Help: ${label}` : "Help");
+	const triggerLabel = label ? t("Help: {label}", { label }) : t("Help");
 
 	const boundary = triggerRef.current?.closest<HTMLElement>("[data-settings-body]") ?? undefined;
 
@@ -163,7 +177,7 @@ export function Group({ title, id, children, aside, className }: { title: string
 				<h3 className="text-[13px] font-semibold">{t(title)}</h3>
 				{aside}
 			</div>
-			<div className={className ?? "bg-foreground/[0.04] flex flex-col rounded-lg px-3 py-1"}>{children}</div>
+			<div className={className ?? "bg-foreground/[0.04] flex flex-col rounded-xl px-3.5 py-1"}>{children}</div>
 		</section>
 	);
 }
