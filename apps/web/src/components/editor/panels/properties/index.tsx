@@ -316,15 +316,18 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 /**
  * The tabs (./layout-places.ts): five names, the same order for every kind of element. One alone is drawn too — an
  * adjustment layer shows «Color» exactly where a clip shows it, so the panel reads the same for both.
- * Every tab is always in sight: the Russian names («Видео Аудио Скорость Цвет Эффекты») can be wider than a narrow
- * panel, and a strip that scrolled sideways with no scrollbar hid the last ones (the gate's fit-any-window, 15.11) —
- * so the strip takes a second row when it must, never a sideways scroll.
+ * Kept on a single horizontal rail (scrolls cleanly with scrollbar-hidden when ultra-narrow) so tabs never wrap into
+ * ragged 4+1 or 3+2 rows at 1024×600 or 150% UI scale.
  */
 function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: BlockId }) {
 	const t = useT();
 	if (blocks.length === 0) return null;
 	return (
-		<div role="tablist" data-inspector-tabs className="bg-background sticky top-0 z-10 flex flex-wrap gap-0.5 border-b border-white/[.07] px-2 py-1.5">
+		<div
+			role="tablist"
+			data-inspector-tabs
+			className="bg-background scrollbar-hidden border-border/70 sticky top-0 z-10 flex flex-nowrap items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5"
+		>
 			{blocks.map((block) => {
 				const on = block.id === active;
 				return (
@@ -337,8 +340,8 @@ function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: Bl
 						onClick={() => useInspectorTab.getState().setTab(block.id)}
 						className={
 							on
-								? "bg-foreground/[0.1] text-foreground flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
-								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] flex h-6 shrink-0 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap"
+								? "bg-foreground/[0.1] text-foreground focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2 @max-[17.5rem]/insp:px-1.5"
+								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2 @max-[17.5rem]/insp:px-1.5"
 						}
 					>
 						{t(block.title)}
@@ -415,6 +418,7 @@ function foldedIds(block: InspectorBlockSpec): Record<string, boolean> {
  * adjustment layer (its chip clicked) — its options, a swap and Remove. One panel for both.
  */
 function TransitionPanel() {
+	const t = useT();
 	// the cut or the layer's transition is gone (a clip deleted, an undo): let go of it, the project's details come back
 	const tracks = useEditor((e) => e.timeline.getPreviewTracks());
 	const selected = useSelectedCut((state) => state.cut);
@@ -430,7 +434,7 @@ function TransitionPanel() {
 	if (!cutExists && !(layer && layerExists)) return null;
 	return (
 		<>
-			<PanelHeader data-inspector-header title={<span data-transition-panel={cutExists ? "cut" : "layer"}>Transition</span>} />
+			<PanelHeader data-inspector-header title={<span data-transition-panel={cutExists ? "cut" : "layer"}>{t("Transition")}</span>} />
 			<div data-inspector-body data-transition-inspector className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
 				{cutExists ? <SelectedCutSection /> : layer && <LayerTransitionSettings layer={layer} />}
 			</div>
@@ -439,10 +443,11 @@ function TransitionPanel() {
 }
 
 function MultiPanel({ pairs }: { pairs: Pair[] }) {
+	const t = useT();
 	const counts = new Map<string, number>();
 	for (const { element } of pairs) {
-		const kind = kindLabel(element);
-		const label = kind.startsWith("AI") ? kind : kind.toLowerCase();
+		const translated = t(kindLabel(element));
+		const label = translated.startsWith("AI") || translated.startsWith("ИИ") ? translated : translated.toLowerCase();
 		counts.set(label, (counts.get(label) ?? 0) + 1);
 	}
 	const summary = [...counts.entries()].map(([label, n]) => `${n} ${label}`).join(", ");
@@ -454,7 +459,7 @@ function MultiPanel({ pairs }: { pairs: Pair[] }) {
 				actions={pairs.some(({ element }) => isEffectTarget(element)) ? <PasteEffectButton /> : undefined}
 				title={
 					<span data-testid="multi-properties" title={summary}>
-						{pairs.length} clips selected
+						{t("{n} clips selected", { n: pairs.length })}
 					</span>
 				}
 			/>

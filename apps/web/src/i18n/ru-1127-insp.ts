@@ -14,6 +14,19 @@ export const RU_1127_INSP: Record<string, string> = {
 	"This clip has no picture to balance.": "У клипа нет картинки: выравнивать нечего.",
 	"Couldn't read the picture of the clip.": "Не удалось прочитать картинку клипа.",
 	"Couldn't read frames of this clip.": "Не удалось прочитать кадры клипа.",
+	// 1.0.111 editor, inspector, timeline, audio & share polish
+	"{n} clips selected": "{n, plural, one {Выделен # клип} few {Выделено # клипа} many {Выделено # клипов} other {Выделено # клипов}}",
+	"Selected clips have no common parameters": "У выделенных клипов нет общих параметров",
+	"Floating-point": "32-бит цвет",
+	"Main Track": "Главная дорожка",
+	"Video track": "Видеодорожка",
+	"Audio track": "Аудиодорожка",
+	"Graphic track": "Дорожка графики",
+	"Effect track": "Дорожка эффектов",
+	"Drop video, photos, or audio here — or open AI Studio": "Перетащите видео, фото или аудио сюда — либо откройте ИИ-студию",
+	"No saved sounds yet": "Сохранённых звуков пока нет",
+	"Star any track or add a sound to the timeline to see it here": "Отметьте трек звёздочкой или добавьте звук на таймлайн, чтобы он появился здесь",
+	"Get a key in Late's dashboard → API keys.": "Ключ берётся в кабинете Late → API-ключи.",
 };
 
 export const RU_1127_INSP_PATTERNS: Array<[RegExp, string]> = [

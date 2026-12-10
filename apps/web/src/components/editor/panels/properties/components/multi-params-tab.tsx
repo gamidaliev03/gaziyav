@@ -3,6 +3,7 @@
 import { resolveAnimationPathValueAtTime } from "@/animation";
 import { MIN_TRANSFORM_SCALE } from "@/animation/transform";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import type { NumberParamDefinition, ParamValue } from "@/params";
 import {
 	getElementParams,
@@ -41,6 +42,7 @@ const TEXT_KEYS: Array<{ key: string; label: string }> = [
  * A change goes to every selected clip in one step (one ⌘Z). Values that differ read "Mixed".
  */
 export function MultiParamsTab({ items }: { items: Item[] }) {
+	const t = useT();
 	const editor = useEditor();
 	// The playhead matters only for animated clips (their value is the one at the playhead); the others
 	// don't re-render the panel on every frame of playback.
@@ -184,7 +186,13 @@ export function MultiParamsTab({ items }: { items: Item[] }) {
 	};
 
 	if (!allText && !hasTransform && !hasOpacity && !hasAudio) {
-		return null;
+		return (
+			<div data-inspector-tab="multi" data-multi-empty="" className="px-4 py-6">
+				<div className="border-border/70 bg-muted/25 text-muted-foreground rounded-lg border px-3.5 py-4 text-center text-xs leading-relaxed">
+					{t("Selected clips have no common parameters")}
+				</div>
+			</div>
+		);
 	}
 
 	return (

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Segmented } from "@/components/editor/panels/properties/components/inspector-ui";
 import { Slider } from "@/components/ui/slider";
 import { useEditor } from "@/editor/use-editor";
+import { useT } from "@/i18n";
 import {
 	DEFAULT_ANIM_IN_DURATION,
 	DEFAULT_ANIM_OUT_DURATION,
@@ -178,43 +179,49 @@ function AnimationGrid({
 	onPick: (value: string) => void;
 	onDuration: (seconds: number) => void;
 }) {
+	const t = useT();
 	const [draft, setDraft] = useState(duration);
 	const [hovered, setHovered] = useState<string | null>(null);
 	useEffect(() => setDraft(duration), [duration]);
 
 	return (
 		<div className="flex flex-col gap-3" data-anim-page={page}>
-			{/* two columns in a narrow panel: «Letters rise» and «Typewriter» were cut in three */}
-			<div className="grid grid-cols-3 gap-1.5 @max-[17.5rem]/insp:grid-cols-2">
-				{options.map((option) => (
-					<button
-						key={option.value}
-						type="button"
-						aria-pressed={value === option.value}
-						data-anim-preset={option.value}
-						onClick={() => onPick(option.value)}
-						onMouseEnter={() => setHovered(option.value)}
-						onMouseLeave={() => setHovered((current) => (current === option.value ? null : current))}
-						title={option.label}
-						className={cn(
-							"h-7 overflow-hidden rounded-md border px-1.5 text-xs transition-colors",
-							value === option.value
-								? "border-primary bg-primary/10 text-foreground"
-								: "text-muted-foreground hover:border-foreground/40 hover:text-foreground",
-						)}
-					>
-						<AnimatedPresetLabel
-							slot={page === "combo" ? "in" : page}
-							kind={page === "combo" ? (option.in ?? "none") : option.value}
-							label={option.label}
-							hovered={hovered === option.value}
-						/>
-					</button>
-				))}
+			{/* two columns below 23rem so Russian preset names («Плавный подъём», «Печатная машинка», «Буквы с пружиной») never chop mid-word at 1440×900 */}
+			<div className="grid grid-cols-3 gap-1.5 @max-[23rem]/insp:grid-cols-2">
+				{options.map((option) => {
+					const label = t(option.label);
+					return (
+						<button
+							key={option.value}
+							type="button"
+							aria-pressed={value === option.value}
+							data-anim-preset={option.value}
+							onClick={() => onPick(option.value)}
+							onMouseEnter={() => setHovered(option.value)}
+							onMouseLeave={() => setHovered((current) => (current === option.value ? null : current))}
+							title={label}
+							className={cn(
+								"flex h-7 min-w-0 items-center justify-center overflow-hidden rounded-md border px-2 text-xs transition-colors",
+								value === option.value
+									? "border-primary bg-primary/10 text-foreground"
+									: "text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+							)}
+						>
+							<span className="block min-w-0 max-w-full truncate">
+								<AnimatedPresetLabel
+									slot={page === "combo" ? "in" : page}
+									kind={page === "combo" ? (option.in ?? "none") : option.value}
+									label={label}
+									hovered={hovered === option.value}
+								/>
+							</span>
+						</button>
+					);
+				})}
 			</div>
 			{page !== "loop" && value !== "none" && (
 				<div className="flex items-center gap-3" data-anim-duration>
-					<span className="text-muted-foreground w-14 shrink-0 text-xs">Duration</span>
+					<span className="text-muted-foreground w-14 shrink-0 text-xs">{t("Duration")}</span>
 					<Slider
 						resetValue={Math.min(maxDuration, defaultDuration)}
 						min={page === "combo" ? 0.2 : 0.1}
@@ -225,7 +232,7 @@ function AnimationGrid({
 						onValueCommit={([next]) => onDuration(next)}
 						aria-label={`${PAGE_LABEL[page]} duration`}
 					/>
-					<span className="text-muted-foreground w-10 shrink-0 text-right text-xs tabular-nums">{draft.toFixed(1)} s</span>
+					<span className="text-muted-foreground w-10 shrink-0 text-right text-xs tabular-nums">{t("{n} s", { n: draft.toFixed(1) })}</span>
 				</div>
 			)}
 		</div>

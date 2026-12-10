@@ -60,13 +60,35 @@ export function DetailsView() {
 	return (
 		<>
 			{/* CapCut: «Project · Details» once the project has clips (an empty one shows Details alone). */}
-			<div className="flex h-11 shrink-0 items-center gap-5 border-b px-4">
+			<div className="bg-background scrollbar-hidden border-border/70 flex shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5">
 				{hasClips && (
-					<button type="button" data-inspector-tab-project aria-pressed={tab === "project"} onClick={() => setTab("project")} className={cn("text-sm font-medium relative after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']", tab === "project" ? "text-primary" : "text-foreground/85 hover:text-foreground")}>
+					<button
+						type="button"
+						data-inspector-tab-project
+						aria-pressed={tab === "project"}
+						onClick={() => setTab("project")}
+						className={cn(
+							"focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2",
+							tab === "project"
+								? "bg-foreground/[0.1] text-foreground"
+								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]",
+						)}
+					>
 						{t("Project")}
 					</button>
 				)}
-				<button type="button" data-details-header aria-pressed={tab === "details" || !hasClips} onClick={() => setTab("details")} className={cn("text-sm font-medium relative after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']", tab === "details" || !hasClips ? "text-primary" : "text-foreground/85 hover:text-foreground")}>
+				<button
+					type="button"
+					data-details-header
+					aria-pressed={tab === "details" || !hasClips}
+					onClick={() => setTab("details")}
+					className={cn(
+						"focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2",
+						tab === "details" || !hasClips
+							? "bg-foreground/[0.1] text-foreground"
+							: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]",
+					)}
+				>
 					{t("Details")}
 				</button>
 			</div>

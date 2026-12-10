@@ -153,7 +153,7 @@ export function InspectorGroup({
 			data-inspector-group={id}
 			{...sectionProps}
 			className={cn(
-				depth > 0 ? "border-t border-white/[.05] first:border-t-0" : "border-b border-white/[.07] last:border-b-0",
+				depth > 0 ? "border-t border-foreground/[0.08] first:border-t-0" : "border-b border-border/70 last:border-b-0",
 				className,
 				sectionProps?.className,
 			)}
@@ -303,7 +303,7 @@ export function InspectorBlock({
 		setOpen(!open);
 	};
 	return (
-		<div data-inspector-block={id} data-open={open ? "true" : "false"} className="border-b border-white/[.07] last:border-b-0">
+		<div data-inspector-block={id} data-open={open ? "true" : "false"} className="border-b border-border/70 last:border-b-0">
 			<div className="flex h-8 items-center gap-1 pt-1 pr-2 pl-4">
 				{collapsible ? (
 					<button
@@ -403,7 +403,14 @@ export function InspectorRow({
 	// ‹ › stay while the property has keys (off when there is none that way), so the row does not jump as the playhead moves
 	const stepping = Boolean(keyframe?.isAnimated && ("onPrev" in keyframe || "onNext" in keyframe));
 	const actions = (
-		<div className={cn("flex shrink-0 items-center justify-end", stepping ? "w-[4.25rem]" : "w-10", stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:actions]")}>
+		<div
+			className={cn(
+				"flex shrink-0 items-center justify-end",
+				stepping ? "min-w-[4.25rem]" : "min-w-10",
+				!inline && "@max-[14rem]/insp:[grid-area:actions]",
+				stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:actions]",
+			)}
+		>
 			{canReset ? (
 				<button
 					type="button"
@@ -449,6 +456,7 @@ export function InspectorRow({
 				// («Непрозрач-ность»), not anywhere without one («Непрозрач|ность», «Нарастани|е») — polish3, 11.11; feel B7 the same
 				"text-muted-foreground line-clamp-2 min-w-0 text-xs leading-tight break-words hyphens-auto",
 				onLabelPointerDown && "hover:text-foreground cursor-ew-resize touch-none select-none",
+				!inline && "@max-[14rem]/insp:[grid-area:label]",
 				stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:label]",
 			)}
 			title={hint ?? (typeof label === "string" ? label : undefined)}
@@ -481,13 +489,24 @@ export function InspectorRow({
 				className={cn(
 					"grid min-h-7 items-center gap-x-2",
 					inline ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[var(--insp-label)_minmax(0,1fr)_auto]",
+					// high-scale / very narrow panel (e.g. 1280×800 @ 150%): stack label + actions over full-width control so numeric fields never clip
+					!inline &&
+						"@max-[14rem]/insp:gap-y-1 @max-[14rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[14rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
 					// narrow: «label ↺◆» on the first line, the control on its own full-width line
 					stackWhenNarrow && "@max-[17.5rem]/insp:gap-y-1 @max-[17.5rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[17.5rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
 					className,
 				)}
 			>
 				{labelNode}
-				<div className={cn("min-w-0", stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:control]")}>{children}</div>
+				<div
+					className={cn(
+						"min-w-0",
+						!inline && "@max-[14rem]/insp:[grid-area:control]",
+						stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:control]",
+					)}
+				>
+					{children}
+				</div>
 				{actions}
 			</div>
 		</RowValueMenu>
@@ -496,9 +515,9 @@ export function InspectorRow({
 
 /**
  * Two controls inside a row's control cell: equal columns (X | Y), or `slider` = slider | field, where
- * the field keeps its width and the slider steps aside when the panel is very narrow. `stackWhenNarrow`:
- * two number fields go one under the other when the panel is very narrow (at the smallest window each
- * Position field kept 12 px for its digits, so −150 read "−1").
+ * the field keeps its width and expands to full width when the slider hides on narrow/high-scale widths.
+ * `stackWhenNarrow`: two number fields go one under the other when the panel is very narrow (at the smallest
+ * window each Position field kept 12 px for its digits, so −150 read "−1").
  */
 export function Split({
 	children,
@@ -514,9 +533,15 @@ export function Split({
 	if (slider) {
 		// The split's own width decides too: one too narrow for a usable slider puts the field under it (a 46 px slider in
 		// the AI tools' rows, inside their card, in Russian at 1440×900: panels-walk 09.11).
+		// When the slider hides below 17.5rem/insp, switch to flex so the numeric input expands cleanly (`w-full min-w-0 flex-1`).
 		return (
-			<div className="@container/split min-w-0">
-				<div className={cn("grid grid-cols-[minmax(0,1fr)_4.75rem] gap-1.5 @max-[17.5rem]/insp:grid-cols-1 @max-[9.5rem]/split:grid-cols-1", className)}>
+			<div className="@container/split w-full min-w-0">
+				<div
+					className={cn(
+						"grid w-full min-w-0 grid-cols-[minmax(0,1fr)_5.25rem] gap-1.5 @max-[17.5rem]/insp:flex @max-[17.5rem]/insp:w-full @max-[17.5rem]/insp:min-w-0 @max-[17.5rem]/insp:items-center @max-[17.5rem]/insp:[&>*]:w-full @max-[17.5rem]/insp:[&>*]:min-w-0 @max-[17.5rem]/insp:[&>*]:flex-1 @max-[9.5rem]/split:grid-cols-1",
+						className,
+					)}
+				>
 					{children}
 				</div>
 			</div>
