@@ -148,7 +148,7 @@ describe("progressive port disclosure (anti-Boeing cockpit)", () => {
 		});
 	});
 
-	test("rendered Video NodeCard shows connected First frame + '+ 5 optional inputs' pill instead of 6 empty rows", () => {
+	test("rendered Video NodeCard shows connected First frame + '5 optional inputs' pill without duplicate '+' text", () => {
 		EditorCore.reset();
 		const s = useNodesStore.getState();
 		s.openFor("p-redesign", undefined);
@@ -183,7 +183,8 @@ describe("progressive port disclosure (anti-Boeing cockpit)", () => {
 		expect(html).not.toContain('data-node-in="sound"');
 		expect(html).not.toContain('data-node-in="prompt"');
 		expect(html).toContain('data-node-more-ports="collapsed"');
-		expect(html).toContain("+ 5 optional inputs");
+		expect(html).toContain("5 optional inputs");
+		expect(html).not.toContain("+ 5 optional inputs");
 		// Video kind accent stripe & icon tint present
 		expect(html).toContain("from-violet-400/90");
 	});

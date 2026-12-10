@@ -190,8 +190,8 @@ export const RU_1127_CANVAS: Record<string, string> = {
 	"The item": "Элемента",
 	"The result": "Результата",
 	// studio node canvas redesign (Dept C)
-	"+ 1 optional input": "+ 1 доп. вход",
-	"+ {n} optional inputs": "+ {n, plural, one {# доп. вход} few {# доп. входа} many {# доп. входов} other {# доп. входа}}",
+	"1 optional input": "1 доп. вход",
+	"{n} optional inputs": "{n, plural, one {# доп. вход} few {# доп. входа} many {# доп. входов} other {# доп. входа}}",
 	"Hide optional inputs": "Скрыть доп. входы",
 	"Drop a file or browse": "Перетащите файл или выберите",
 	"Drop to attach": "Отпустите, чтобы прикрепить",

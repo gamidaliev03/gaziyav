@@ -680,8 +680,8 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 								{portsExpanded
 									? t("Hide optional inputs")
 									: partition.hidden.length === 1
-										? t("+ 1 optional input")
-										: t("+ {n} optional inputs", { n: partition.hidden.length })}
+										? t("1 optional input")
+										: t("{n} optional inputs", { n: partition.hidden.length })}
 							</button>
 						</div>
 					)}
