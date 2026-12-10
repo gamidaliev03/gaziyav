@@ -27,6 +27,8 @@ export const RU_1127_INSP: Record<string, string> = {
 	"No saved sounds yet": "Сохранённых звуков пока нет",
 	"Star any track or add a sound to the timeline to see it here": "Отметьте трек звёздочкой или добавьте звук на таймлайн, чтобы он появился здесь",
 	"Get a key in Late's dashboard → API keys.": "Ключ берётся в кабинете Late → API-ключи.",
+	"Combo duration": "Длительность комбо",
+	"Loop duration": "Длительность цикла",
 };
 
 export const RU_1127_INSP_PATTERNS: Array<[RegExp, string]> = [

@@ -537,6 +537,7 @@ function PreviewCanvas({
 									<EmptyPreviewFormatPill
 										centerX={viewport.sceneLeft + viewport.sceneWidth / 2}
 										centerY={viewport.sceneTop + viewport.sceneHeight / 2}
+										sceneWidth={viewport.sceneWidth}
 										canvasSize={projectSettings.canvasSize}
 										fps={projectSettings.fps}
 									/>
@@ -610,11 +611,13 @@ export function formatEmptyPreviewLabel({
 const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
 	centerX,
 	centerY,
+	sceneWidth,
 	canvasSize,
 	fps,
 }: {
 	centerX: number;
 	centerY: number;
+	sceneWidth: number;
 	canvasSize: { width: number; height: number };
 	fps: Parameters<typeof frameRateToFloat>[0];
 }) {
@@ -631,8 +634,12 @@ const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
 		<div
 			data-preview-empty-format=""
 			aria-hidden="true"
-			className="pointer-events-none absolute z-[1] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide whitespace-nowrap text-white/65 tabular-nums select-none"
-			style={{ left: centerX, top: centerY }}
+			className="pointer-events-none absolute z-[1] max-w-[calc(100%-1rem)] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-black/55 px-3 py-1 font-mono text-[11px] tracking-wide text-white/65 tabular-nums select-none"
+			style={{
+				left: centerX,
+				top: centerY,
+				maxWidth: sceneWidth > 16 ? sceneWidth - 16 : undefined,
+			}}
 		>
 			{formatEmptyPreviewLabel({ canvasSize, fps })}
 		</div>

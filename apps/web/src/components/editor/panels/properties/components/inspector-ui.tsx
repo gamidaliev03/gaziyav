@@ -402,13 +402,16 @@ export function InspectorRow({
 	const canReset = Boolean(onReset) && (!isDefault || Boolean(keyframe?.isAnimated));
 	// ‹ › stay while the property has keys (off when there is none that way), so the row does not jump as the playhead moves
 	const stepping = Boolean(keyframe?.isAnimated && ("onPrev" in keyframe || "onNext" in keyframe));
+	// When keyframe stepping widens actions to 4.25rem (or for multi-segment rows), stack below 17.5rem/insp so numeric fields
+	// never clip or spill '%' over ↺ at 14.1rem..16.5rem. Standard non-inline rows stack below 15rem/insp (high-scale 150%).
+	const stackAtNarrow = stackWhenNarrow || (!inline && stepping);
 	const actions = (
 		<div
 			className={cn(
 				"flex shrink-0 items-center justify-end",
 				stepping ? "min-w-[4.25rem]" : "min-w-10",
-				!inline && "@max-[14rem]/insp:[grid-area:actions]",
-				stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:actions]",
+				!inline && "@max-[15rem]/insp:[grid-area:actions]",
+				stackAtNarrow && "@max-[17.5rem]/insp:[grid-area:actions]",
 			)}
 		>
 			{canReset ? (
@@ -456,8 +459,8 @@ export function InspectorRow({
 				// («Непрозрач-ность»), not anywhere without one («Непрозрач|ность», «Нарастани|е») — polish3, 11.11; feel B7 the same
 				"text-muted-foreground line-clamp-2 min-w-0 text-xs leading-tight break-words hyphens-auto",
 				onLabelPointerDown && "hover:text-foreground cursor-ew-resize touch-none select-none",
-				!inline && "@max-[14rem]/insp:[grid-area:label]",
-				stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:label]",
+				!inline && "@max-[15rem]/insp:[grid-area:label]",
+				stackAtNarrow && "@max-[17.5rem]/insp:[grid-area:label]",
 			)}
 			title={hint ?? (typeof label === "string" ? label : undefined)}
 			data-scrub-label={onLabelPointerDown ? "" : undefined}
@@ -489,11 +492,11 @@ export function InspectorRow({
 				className={cn(
 					"grid min-h-7 items-center gap-x-2",
 					inline ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[var(--insp-label)_minmax(0,1fr)_auto]",
-					// high-scale / very narrow panel (e.g. 1280×800 @ 150%): stack label + actions over full-width control so numeric fields never clip
+					// high-scale / narrow panel (e.g. 1280×800 @ 150%): stack label + actions over full-width control so numeric fields never clip
 					!inline &&
-						"@max-[14rem]/insp:gap-y-1 @max-[14rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[14rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
-					// narrow: «label ↺◆» on the first line, the control on its own full-width line
-					stackWhenNarrow && "@max-[17.5rem]/insp:gap-y-1 @max-[17.5rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[17.5rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
+						"@max-[15rem]/insp:gap-y-1 @max-[15rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[15rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
+					// narrow with wide controls or animated ‹ ◆ › stepping: «label ↺‹◆›» on the first line, full-width control underneath
+					stackAtNarrow && "@max-[17.5rem]/insp:gap-y-1 @max-[17.5rem]/insp:grid-cols-[minmax(0,1fr)_auto] @max-[17.5rem]/insp:[grid-template-areas:'label_actions'_'control_control']",
 					className,
 				)}
 			>
@@ -501,8 +504,8 @@ export function InspectorRow({
 				<div
 					className={cn(
 						"min-w-0",
-						!inline && "@max-[14rem]/insp:[grid-area:control]",
-						stackWhenNarrow && "@max-[17.5rem]/insp:[grid-area:control]",
+						!inline && "@max-[15rem]/insp:[grid-area:control]",
+						stackAtNarrow && "@max-[17.5rem]/insp:[grid-area:control]",
 					)}
 				>
 					{children}

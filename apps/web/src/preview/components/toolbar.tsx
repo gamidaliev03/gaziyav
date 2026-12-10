@@ -254,7 +254,10 @@ function TimecodeDisplay() {
 	}, [editor.playback]);
 
 	return (
-		<div className="flex min-w-0 shrink-0 items-center" data-player-timecode="">
+		<div
+			className="flex min-w-0 shrink-0 items-center [&_[data-editable-timecode=editing]]:mx-0! [&_[data-editable-timecode=editing]]:w-[calc(11ch+0.75rem)]!"
+			data-player-timecode=""
+		>
 			<EditableTimecode
 				time={currentTime}
 				duration={totalDuration}
@@ -265,7 +268,7 @@ function TimecodeDisplay() {
 					editor.playback.pause();
 					editor.playback.seek({ time });
 				}}
-				className="mx-0 w-auto! shrink-0 whitespace-nowrap text-center"
+				className="mx-0 shrink-0 whitespace-nowrap text-center data-[editable-timecode=display]:w-[calc(11ch+0.75rem)]!"
 				onEditingChange={setEditingTime}
 			/>
 			{/* A narrow preview keeps the playhead time only; the total is on the timeline ruler. */}

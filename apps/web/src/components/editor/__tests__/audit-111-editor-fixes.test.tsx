@@ -242,28 +242,65 @@ describe("1. DEF-01: Scale input expansion & high-scale InspectorRow stacking", 
 		expect(html).toContain("@max-[17.5rem]/insp:[&amp;&gt;*]:flex-1");
 	});
 
-	test("InspectorRow stacks standard numeric rows at @max-[14rem]/insp (1280x800 @ 150%), while counterexample inline switch rows remain single-line", () => {
+	test("InspectorRow stacks standard numeric rows at @max-[15rem]/insp, animated stepping rows at @max-[17.5rem]/insp (14.1rem..16.5rem), while inline rows remain single-line", () => {
 		const scaleRow = renderToStaticMarkup(
 			<InspectorRow rowId="scale" label="Scale">
 				<input value="100" readOnly />
 			</InspectorRow>,
 		);
-		expect(scaleRow).toContain("@max-[14rem]/insp:[grid-template-areas:&#x27;label_actions&#x27;_&#x27;control_control&#x27;]");
-		expect(scaleRow).toContain("@max-[14rem]/insp:[grid-area:control]");
+		expect(scaleRow).toContain("@max-[15rem]/insp:[grid-template-areas:&#x27;label_actions&#x27;_&#x27;control_control&#x27;]");
+		expect(scaleRow).toContain("@max-[15rem]/insp:[grid-area:control]");
 		expect(scaleRow).toContain("min-w-10");
+		expect(scaleRow).not.toContain("@max-[17.5rem]/insp:[grid-area:control]");
 
-		// Counterexample: inline boolean rows stay on one horizontal line instead of stacking
+		// Animated row with ‹ ◆ › stepping widens actions to 4.25rem -> must stack below @max-[17.5rem]/insp so Scale never spills % over ↺
+		const animatedScaleRow = renderToStaticMarkup(
+			<InspectorRow
+				rowId="scale"
+				label="Scale"
+				onReset={() => {}}
+				isDefault={false}
+				keyframe={{
+					isActive: true,
+					isAnimated: true,
+					isDisabled: false,
+					onToggle: () => {},
+					onPrev: () => {},
+					onNext: () => {},
+				}}
+			>
+				<input value="1000" readOnly />
+			</InspectorRow>,
+		);
+		expect(animatedScaleRow).toContain("min-w-[4.25rem]");
+		expect(animatedScaleRow).toContain("@max-[17.5rem]/insp:[grid-template-areas:&#x27;label_actions&#x27;_&#x27;control_control&#x27;]");
+		expect(animatedScaleRow).toContain("@max-[17.5rem]/insp:[grid-area:control]");
+
+		// Counterexample: inline boolean rows stay on one horizontal line even if keyframed
 		const inlineRow = renderToStaticMarkup(
-			<InspectorRow rowId="muted" label="Mute" inline>
+			<InspectorRow
+				rowId="muted"
+				label="Mute"
+				inline
+				keyframe={{
+					isActive: true,
+					isAnimated: true,
+					isDisabled: false,
+					onToggle: () => {},
+					onPrev: () => {},
+					onNext: () => {},
+				}}
+			>
 				<input type="checkbox" readOnly />
 			</InspectorRow>,
 		);
-		expect(inlineRow).not.toContain("@max-[14rem]/insp:[grid-area:control]");
+		expect(inlineRow).not.toContain("@max-[15rem]/insp:[grid-area:control]");
+		expect(inlineRow).not.toContain("@max-[17.5rem]/insp:[grid-area:control]");
 	});
 });
 
 describe("2. DEF-02, DEF-21 part 2 & Empty Preview Format Pill", () => {
-	test("PreviewToolbar keeps EditableTimecode shrink-0 without clipping overflow-hidden and folds Markup at 24rem & Quality at 20rem", () => {
+	test("PreviewToolbar sizes EditableTimecode cleanly for display AND click-to-edit without w-auto! expanding <input> over Play", () => {
 		setupProject();
 		const html = renderToStaticMarkup(
 			<PreviewViewportProvider value={TEST_VIEWPORT}>
@@ -273,7 +310,11 @@ describe("2. DEF-02, DEF-21 part 2 & Empty Preview Format Pill", () => {
 		expect(html).toContain('data-player-timecode=""');
 		expect(html).toContain("flex min-w-0 shrink-0 items-center");
 		expect(html).not.toContain('class="flex min-w-0 items-center overflow-hidden"');
-		expect(html).toContain("mx-0 w-auto! shrink-0 whitespace-nowrap text-center");
+		// Must NOT pass w-auto! (which overrides <input class="w-full"> in edit mode and lets it expand to 146px over Play)
+		expect(html).not.toContain("w-auto!");
+		expect(html).toContain("data-[editable-timecode=display]:w-[calc(11ch+0.75rem)]!");
+		expect(html).toContain("[&amp;_[data-editable-timecode=editing]]:w-[calc(11ch+0.75rem)]!");
+		expect(html).toContain("[&amp;_[data-editable-timecode=editing]]:mx-0!");
 		// Markup folded at 24rem (1280x800 @ 150%), Quality folded at 20rem
 		expect(html).toContain("@max-[24rem]/ptb:hidden");
 		expect(html).toContain("@max-[20rem]/ptb:hidden");
@@ -324,12 +365,14 @@ describe("2. DEF-02, DEF-21 part 2 & Empty Preview Format Pill", () => {
 			}),
 		).toBe("1:1 · 1080×1080 · 23.976 fps");
 
-		// Contract check: empty preview pill is pointer-events-none and has zero blur/transition over [data-preview-frame]
+		// Contract check: empty preview pill is pointer-events-none, clamps inside narrow 9:16 frames, and has zero blur/transition over [data-preview-frame]
 		const previewSrc = readRepoFile("../../../preview/components/index.tsx");
-		const pillMatch = previewSrc.match(/data-preview-empty-format=""[\s\S]*?style=\{\{ left: centerX, top: centerY \}\}/);
+		const pillMatch = previewSrc.match(/data-preview-empty-format=""[\s\S]*?maxWidth: sceneWidth > 16 \? sceneWidth - 16 : undefined/);
 		expect(pillMatch).not.toBeNull();
 		const pillBlock = pillMatch?.[0] ?? "";
 		expect(pillBlock).toContain("pointer-events-none");
+		expect(pillBlock).toContain("max-w-[calc(100%-1rem)]");
+		expect(pillBlock).toContain("truncate");
 		expect(pillBlock).not.toContain("backdrop-blur");
 		expect(pillBlock).not.toContain("transition");
 	});
@@ -590,12 +633,20 @@ describe("4. DEF-04, DEF-18 & Inspector Consistency", () => {
 	});
 });
 
-describe("5. DEF-05: Russian Text Animation Preset Chips", () => {
-	test("TextAnimationTab raises 2-column breakpoint to 23rem, truncates labels with localized title tooltips", () => {
+describe("5. DEF-05: Russian Text Animation Preset Chips & Duration Row", () => {
+	test("TextAnimationTab raises 2-column breakpoint to 23rem, truncates labels with localized title tooltips, and never clips 'Длительность' into the Duration slider", () => {
 		setupProject();
 		setLanguage("ru");
+		const animatedText = {
+			...makeTextElement("txt-anim"),
+			params: {
+				...makeTextElement("txt-anim").params,
+				"anim.in": "fade",
+				"anim.inDuration": 0.5,
+			},
+		} as unknown as TimelineElement;
 		const html = renderToStaticMarkup(
-			<TextAnimationTab element={makeTextElement("txt-anim")} trackId="track-text-1" />,
+			<TextAnimationTab element={animatedText} trackId="track-text-1" />,
 		);
 		expect(html).toContain("@max-[23rem]/insp:grid-cols-2");
 		expect(html).not.toContain("@max-[17.5rem]/insp:grid-cols-2");
@@ -605,6 +656,15 @@ describe("5. DEF-05: Russian Text Animation Preset Chips", () => {
 		expect(html).toContain('title="Буквы с пружиной"');
 		expect(html).toContain('title="Сдвиг вправо"');
 		expect(html).toContain('title="Из-под маски"');
+		// Duration row: no fixed w-14 crushing "Длительность", responsive stack below 16rem, localized slider aria-label
+		expect(html).toContain('data-anim-duration="true"');
+		expect(html).not.toContain("w-14");
+		expect(html).toContain("grid-cols-[auto_minmax(0,1fr)_auto]");
+		expect(html).toContain("@max-[16rem]/insp:col-span-2");
+		expect(html).toContain('aria-label="Длительность появления"');
+		expect(html).not.toContain('aria-label="In duration"');
+		expect(html).toContain("0.5 с");
+		expect(RU["Combo duration"]).toBe("Длительность комбо");
 	});
 });
 

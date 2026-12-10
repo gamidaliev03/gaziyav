@@ -27,6 +27,12 @@ const SLOT_OPTIONS: Record<Slot, ReadonlyArray<{ value: string; label: string }>
 };
 
 const PAGE_LABEL: Record<Page, string> = { in: "In", out: "Out", loop: "Loop", combo: "Combo" };
+const DURATION_ARIA_LABEL: Record<Page, string> = {
+	in: "In duration",
+	out: "Out duration",
+	loop: "Loop duration",
+	combo: "Combo duration",
+};
 
 /**
  * CapCut's Combo for a video or photo: one animation over the whole clip — here an In and an Out that meet in the
@@ -220,9 +226,15 @@ function AnimationGrid({
 				})}
 			</div>
 			{page !== "loop" && value !== "none" && (
-				<div className="flex items-center gap-3" data-anim-duration>
-					<span className="text-muted-foreground w-14 shrink-0 text-xs">{t("Duration")}</span>
+				<div
+					className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 @max-[16rem]/insp:grid-cols-[minmax(0,1fr)_auto]"
+					data-anim-duration
+				>
+					<span className="text-muted-foreground min-w-0 shrink-0 whitespace-nowrap text-xs">
+						{t("Duration")}
+					</span>
 					<Slider
+						className="min-w-0 @max-[16rem]/insp:order-3 @max-[16rem]/insp:col-span-2"
 						resetValue={Math.min(maxDuration, defaultDuration)}
 						min={page === "combo" ? 0.2 : 0.1}
 						max={maxDuration}
@@ -230,9 +242,11 @@ function AnimationGrid({
 						value={[Math.min(maxDuration, draft)]}
 						onValueChange={([next]) => setDraft(next)}
 						onValueCommit={([next]) => onDuration(next)}
-						aria-label={`${PAGE_LABEL[page]} duration`}
+						aria-label={t(DURATION_ARIA_LABEL[page])}
 					/>
-					<span className="text-muted-foreground w-10 shrink-0 text-right text-xs tabular-nums">{t("{n} s", { n: draft.toFixed(1) })}</span>
+					<span className="text-muted-foreground shrink-0 text-right text-xs whitespace-nowrap tabular-nums @max-[16rem]/insp:order-2">
+						{t("{n} s", { n: draft.toFixed(1) })}
+					</span>
 				</div>
 			)}
 		</div>
