@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -619,6 +619,116 @@ describe("B01-R5 / DATA-REVIEW-03-R2: cancelled restore compensation stays autho
 			expect((h3.backups.get(id) ?? []).some((b) => b.reason === "before-restore")).toBe(true);
 		} finally {
 			await h3.cleanup();
+		}
+	});
+
+	// A loaded/imported project may be ahead of the current wall clock. The accepted local
+	// revision must remain the floor after later renames, including outside restore flows.
+	for (const cancelRestore of [false, true]) {
+		test(`clock rollback: renames and a later settings edit remain durable (cancelRestore=${cancelRestore}) without bumping a no-op save`, async () => {
+			const h = makeHarness();
+			const fixedNow = Date.UTC(2026, 11, 10);
+			setSystemTime(fixedNow);
+			try {
+				const id = `clock-floor-${cancelRestore}-${crypto.randomUUID()}`;
+				const current = makeProject(id, "KEPT_CURRENT", 20);
+				current.metadata.updatedAt = new Date(fixedNow + 60_000).toISOString();
+				files.writeProjectFile(id, JSON.stringify({ v: 1, savedAt: Date.now(), project: current, media: [] }));
+				await storageService.saveSerializedProject({ serialized: current });
+				const live = storageService.deserializeProject({ serializedProject: current });
+				h.ed.project.setActiveProject({ project: live });
+				h.ed.scenes.initializeScenes({ scenes: live.scenes, currentSceneId: live.currentSceneId });
+				// Match the saved content bookkeeping established by normal loadProject.
+				const manager = h.ed.project as unknown as {
+					isLoading: boolean;
+					contentSignature: string;
+					savedBoards: typeof live.boards;
+					signatureOf: (scenes: unknown, settings: unknown) => string;
+				};
+				manager.isLoading = false;
+				manager.contentSignature = manager.signatureOf(h.ed.scenes.getScenes(), live.settings);
+				manager.savedBoards = live.boards;
+				h.ed.save.clearDirty();
+				h.ed.save.start();
+				if (cancelRestore) {
+					const prior = makeProject(id, "CANCELLED_OLD_VERSION", 10, "#111111");
+					h.backups.set(id, [{ projectId: id, createdAt: 500, reason: "save", project: prior }]);
+					const abort = new AbortController();
+					const restoring = h.ed.project.restoreVersion({ id, createdAt: 500, signal: abort.signal });
+					await h.reached.promise;
+					const during = flushPendingDiskCopy(id, 1800);
+					await h.readonlyQueued.promise;
+					abort.abort();
+					h.gate.resolve();
+					expect(await restoring).toBe(false);
+					expect(await during).toBe(true);
+				}
+				expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+				await h.ed.project.renameProject({ id, name: "FIRST_RENAME" });
+				expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+				await h.ed.project.renameProject({ id, name: "RENAMED_AFTER_CLOCK_CHANGE" });
+				expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+				const renamed = h.store.get(id)!;
+				expect(renamed.metadata.name).toBe("RENAMED_AFTER_CLOCK_CHANGE");
+				h.ed.command.execute({ command: new UpdateProjectSettingsCommand({ background: { type: "color", color: "#345678" } }) });
+				expect(await h.ed.save.flush()).toBe(true);
+				expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+				const edited = h.store.get(id)!;
+				expect(edited.settings.background).toEqual({ type: "color", color: "#345678" });
+				expect(Date.parse(edited.metadata.updatedAt)).toBeGreaterThan(Date.parse(renamed.metadata.updatedAt));
+				await h.ed.project.saveCurrentProject();
+				expect(h.store.get(id)!.metadata.updatedAt).toBe(edited.metadata.updatedAt);
+				expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+				const reopened = await storageService.loadProjectOrBackup({ id });
+				expect(reopened?.project.metadata.name).toBe("RENAMED_AFTER_CLOCK_CHANGE");
+				expect(reopened?.project.settings.background).toEqual({ type: "color", color: "#345678" });
+				expect(reopened?.fromBackup).toBeUndefined();
+				expect(getDiskCopyHealth(id).status).toBe("idle");
+			} finally {
+				setSystemTime();
+				await h.cleanup();
+			}
+		});
+	}
+
+	test("clock rollback: the first edit after opening a saved future-dated project reaches its disk copy", async () => {
+		const h = makeHarness();
+		const fixedNow = Date.UTC(2026, 11, 10);
+		setSystemTime(fixedNow);
+		// This test opens the real manager. Migration, media decoding and recovery discovery
+		// are orthogonal to revision selection and have no records in this synthetic project.
+		const manager = h.ed.project as unknown as {
+			ensureStorageMigrations: () => Promise<void>;
+			findNewerRecoveryJournal: (...args: unknown[]) => Promise<null>;
+		};
+		const migration = spyOn(manager, "ensureStorageMigrations").mockResolvedValue(undefined);
+		const recovery = spyOn(manager, "findNewerRecoveryJournal").mockResolvedValue(null);
+		const media = spyOn(h.ed.media, "loadProjectMedia").mockResolvedValue(undefined);
+		try {
+			const id = `clock-open-${crypto.randomUUID()}`;
+			const current = makeProject(id, "FUTURE_DATED_PROJECT", 20);
+			current.metadata.updatedAt = new Date(fixedNow + 60_000).toISOString();
+			current.metadata.thumbnail = "data:image/png;base64,fixture";
+			files.writeProjectFile(id, JSON.stringify({ v: 1, savedAt: Date.now(), project: current, media: [] }));
+			await storageService.saveSerializedProject({ serialized: current });
+			await h.ed.project.loadProject({ id });
+			h.ed.save.start();
+			// Opening without an edit must preserve the card's original modification time.
+			expect(h.ed.project.getActive()?.metadata.updatedAt.toISOString()).toBe(current.metadata.updatedAt);
+			h.ed.command.execute({ command: new UpdateProjectSettingsCommand({ background: { type: "color", color: "#456789" } }) });
+			expect(await h.ed.save.flush()).toBe(true);
+			expect(await flushPendingDiskCopy(id, 1800)).toBe(true);
+			const edited = h.store.get(id)!;
+			expect(Date.parse(edited.metadata.updatedAt)).toBeGreaterThan(Date.parse(current.metadata.updatedAt));
+			const reopened = await storageService.loadProjectOrBackup({ id });
+			expect(reopened?.project.settings.background).toEqual({ type: "color", color: "#456789" });
+			expect(reopened?.fromBackup).toBeUndefined();
+		} finally {
+			migration.mockRestore();
+			recovery.mockRestore();
+			media.mockRestore();
+			setSystemTime();
+			await h.cleanup();
 		}
 	});
 });

@@ -104,7 +104,7 @@ export class ProjectManager {
 	/** Per-project activity counter tracking open/close/switch/state mutations for any project id. */
 	private projectActivityRevisions = new Map<string, number>();
 	/**
-	 * Per-project monotonic `updatedAt` floor (ms) advanced on restore/compensation commits so a
+	 * Per-project monotonic `updatedAt` floor (ms) advanced on accepted save/restore/compensation commits so a
 	 * compensating rollback or follow-up edit never emits a timestamp older than a superseded revision
 	 * that may have reached the monotonic disk mirror (B01-R5 / DATA-REVIEW-03-R2).
 	 */
@@ -414,6 +414,8 @@ export class ProjectManager {
 			this.sessionRevision++;
 			this.activeStateRevision++;
 			this.active = project;
+			// A loaded revision can be ahead of this machine's wall clock.
+			this.noteMonotonicUpdatedAt(project.metadata.id, project.metadata.updatedAt.getTime());
 			this.bumpProjectActivity(project.metadata.id);
 			this.recoveryEntry = recovery;
 			this.notify();
@@ -504,7 +506,7 @@ export class ProjectManager {
 		const changed = signature !== this.contentSignature || this.active.boards !== this.savedBoards;
 		const previousTime = this.active.metadata.updatedAt.getTime();
 		const floorTime = this.minNextUpdatedAtByProject.get(this.active.metadata.id) ?? 0;
-		const needsFloorBump = floorTime > 0 && (!Number.isFinite(previousTime) || previousTime <= floorTime);
+		const needsFloorBump = floorTime > 0 && (!Number.isFinite(previousTime) || previousTime < floorTime);
 		const editTime = Math.max(
 			Date.now(),
 			Number.isFinite(previousTime) ? previousTime + 1 : 0,
@@ -594,6 +596,9 @@ export class ProjectManager {
 		}
 
 		const projectId = updatedProject.metadata.id;
+		// Commands can stamp wall time after a clock rollback. Keep the last accepted local
+		// revision as the floor so a later edit cannot fall behind a saved rename on disk.
+		this.noteMonotonicUpdatedAt(projectId, updatedProject.metadata.updatedAt.getTime());
 		clearRecoveryJournal({ projectId, through: snapshotAt });
 		if (this.saveFailing && (this.latestSaveFailureProjectId !== projectId || snapshotAt >= this.latestSaveFailureRevision)) {
 			this.saveFailing = false;
