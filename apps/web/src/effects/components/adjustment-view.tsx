@@ -2,28 +2,44 @@
 import { materialGrid, TILE_LABEL, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import type { MediaTime } from "@/wasm";
 
-import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
+import { stopTileDoubleClick, tileActivation } from "@/components/editor/panels/assets/tile-activation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
 import { registerCanceller } from "@/editor/cancel-interaction";
 import { TracksSnapshotCommand } from "@/commands/timeline";
+import { replaceLookOnElement } from "@/commands/timeline/element/effects/add-effect";
 import { buildDefaultEffectInstance } from "@/effects";
 import {
+	ALL_COLOR_PARAM_KEYS,
+	buildLookDragParams,
 	COLOR_EFFECT_TYPE,
+	COLOR_GROUP_KEYS,
 	colorComponentEnabled,
 	type ColorGroup,
-	isColorGroupNeutral,
+	isColorGroupAnimated,
+	isColorGroupDirty,
+	type LookSelection,
+	replaceLookParams,
+	resetAllColorParams,
 	resetColorGroup,
+	resolveLookSelection,
 } from "@/effects/definitions/studio/color";
+import {
+	filterSelectedKeyframesForRemovedPaths,
+	removeEffectParamAnimations,
+} from "@/animation/effect-param-channel";
 import { InspectorGroup } from "@/components/editor/panels/properties/components/inspector-ui";
-import { t, useT } from "@/i18n";
+import { t, useLang, useT, type Lang } from "@/i18n";
 import { ChangedDot, type ColorEdit, ColorSlider, CurvesEditor, HslControls, WheelsControls } from "./color-controls";
 import { readCubeFile } from "@/effects/luts/import-cube";
-import { getLutStrip, LOOKS, lookTextureId } from "@/effects/luts/looks";
+import { sampleCube } from "@/effects/luts/cube";
+import { customLutTextureId, getCubeForTextureId, getLutStrip, LOOKS, lookTextureId } from "@/effects/luts/looks";
 import type { ColorComponent, Effect } from "@/effects/types";
 import type { ParamValues } from "@/params";
-import { updateElementInSceneTracks, type SceneTracks, type TimelineElement } from "@/timeline";
+import { updateElementInSceneTracks, type ElementRef, type SceneTracks, type TimelineElement } from "@/timeline";
+import { findElementOnTrack } from "@/timeline/element-index";
+import { isTrackLocked } from "@/timeline/track-lock";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
 import { isVisualElement } from "@/timeline/element-utils";
 import { buildEffectElement } from "@/timeline/element-utils";
@@ -40,12 +56,59 @@ import { GradingButton } from "@/colour/components/grading-button";
 import { withColorEffect } from "@/effects/effect-order";
 import { GRADE_EFFECT_TYPE } from "@/effects/definitions/studio/grade";
 import { hasColorAdjustment } from "@/effects/clip-effect-list";
-import { isAdjustmentLayer } from "@/effects/targets";
+import { isAdjustmentLayer, isEffectTarget, type EffectTarget } from "@/effects/targets";
 import { FxSwitch } from "./fx-switch";
 
 export type Target =
 	| { kind: "clip"; trackId: string; element: TimelineElement; effect: Effect | null }
 	| { kind: "layer"; trackId: string; element: TimelineElement & { params: ParamValues } };
+
+export interface AsyncTargetContext {
+	projectId: string | null;
+	sceneId: string | null;
+	targetRefs: ElementRef[];
+	opSeq: number;
+	opKey: string;
+}
+
+export interface LookApplyTransactionResult {
+	status: "applied" | "stale" | "context-changed" | "empty";
+	changed: number;
+	skipped: number;
+	rejected: number;
+	appliedRefs: ElementRef[];
+	skippedNames: string[];
+}
+
+const operationSequences = new Map<string, number>();
+
+export function beginAsyncLookOperation(targetRefs: readonly ElementRef[]): AsyncTargetContext {
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+	const sortedTargets = [...targetRefs]
+		.map((ref) => `${ref.trackId}:${ref.elementId}`)
+		.sort()
+		.join(",");
+	const opKey = `${projectId ?? ""}|${sceneId ?? ""}|${sortedTargets || "new-layer"}`;
+	const opSeq = (operationSequences.get(opKey) ?? 0) + 1;
+	operationSequences.set(opKey, opSeq);
+	return {
+		projectId,
+		sceneId,
+		targetRefs: targetRefs.map((ref) => ({ trackId: ref.trackId, elementId: ref.elementId })),
+		opSeq,
+		opKey,
+	};
+}
+
+export function isAsyncLookOperationCurrent(ctx: AsyncTargetContext): boolean {
+	if (operationSequences.get(ctx.opKey) !== ctx.opSeq) return false;
+	const editor = EditorCore.getInstance();
+	const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
+	const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+	return projectId === ctx.projectId && sceneId === ctx.sceneId;
+}
 
 export function tracksNow(): SceneTracks | null {
 	return EditorCore.getInstance().scenes.getActiveSceneOrNull()?.tracks ?? null;
@@ -72,14 +135,20 @@ export function targetParams(target: Target): ParamValues {
 	return { ...defaults, ...(target.effect?.params ?? {}) };
 }
 
-function colorParamPatch(element: TimelineElement, target: Target, params: ParamValues): Partial<TimelineElement> {
+function colorParamPatch(element: TimelineElement, target: Target, params: ParamValues, options?: { preserveEnabled?: boolean }): Partial<TimelineElement> {
 	if (target.kind === "layer") return { effectType: COLOR_EFFECT_TYPE, params };
 	if (!isVisualElement(element)) return {};
 	const effects = element.effects ?? [];
 	const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
-	return { effects: existing
-		? effects.map((effect) => effect.id === existing.id ? { ...effect, params, enabled: true } : effect)
-		: withColorEffect(effects, { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params }) };
+	return {
+		effects: existing
+			? effects.map((effect) =>
+					effect.id === existing.id
+						? { ...effect, params, enabled: options?.preserveEnabled ? effect.enabled : true }
+						: effect,
+				)
+			: withColorEffect(effects, { ...buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }), params }),
+	};
 }
 
 /** Returns new tracks with the target's color params replaced. */
@@ -90,6 +159,177 @@ export function withParams(tracks: SceneTracks, target: Target, params: ParamVal
 		elementId: target.element.id,
 		update: (element) => ({ ...element, ...colorParamPatch(element, target, params) }) as TimelineElement,
 	});
+}
+
+/** Centralized look replacement transaction for clips, layers, or a new filter layer. */
+export function applyLookTransaction({
+	targetRefs,
+	selection,
+	layerName,
+	asyncContext,
+}: {
+	targetRefs: readonly ElementRef[];
+	selection: LookSelection;
+	layerName?: string;
+	asyncContext?: AsyncTargetContext;
+}): LookApplyTransactionResult {
+	const editor = EditorCore.getInstance();
+	if (asyncContext) {
+		if (operationSequences.get(asyncContext.opKey) !== asyncContext.opSeq) {
+			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		}
+		const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+		if (projectId !== asyncContext.projectId || sceneId !== asyncContext.sceneId) {
+			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		}
+	}
+
+	const scene = editor.scenes.getActiveSceneOrNull();
+	if (!scene) {
+		return { status: "empty", changed: 0, skipped: 0, rejected: targetRefs.length, appliedRefs: [], skippedNames: [] };
+	}
+
+	if (targetRefs.length === 0) {
+		if (selection.kind === "none") {
+			return { status: "empty", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		}
+		const cleanParams = replaceLookParams({ existingParams: {}, enclosingEnabled: true, selection }).params;
+		const element = buildEffectElement({ effectType: COLOR_EFFECT_TYPE, startTime: editor.playback.getCurrentTime() });
+		const name = layerName ?? (selection.kind === "custom" ? selection.lutName : selection.lookId);
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: { ...element, name, params: { ...element.params, ...cleanParams } },
+		});
+		return { status: "applied", changed: 1, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+	}
+
+	const before = scene.tracks;
+	let after = before;
+	const appliedRefs: ElementRef[] = [];
+	let rejected = 0;
+
+	for (const ref of targetRefs) {
+		const found = findElementOnTrack({ tracks: after, trackId: ref.trackId, elementId: ref.elementId });
+		if (!found || isTrackLocked(found.track) || (!isAdjustmentLayer(found.element) && !isVisualElement(found.element))) {
+			rejected++;
+			continue;
+		}
+		const nextTracks = updateElementInSceneTracks({
+			tracks: after,
+			trackId: ref.trackId,
+			elementId: ref.elementId,
+			elementPredicate: isEffectTarget,
+			update: (element) => replaceLookOnElement({ element: element as EffectTarget, selection }).element,
+		});
+		if (nextTracks !== after) {
+			after = nextTracks;
+			appliedRefs.push({ trackId: ref.trackId, elementId: ref.elementId });
+		}
+	}
+
+	if (appliedRefs.length === 0 || after === before) {
+		return { status: "empty", changed: 0, skipped: 0, rejected, appliedRefs: [], skippedNames: [] };
+	}
+
+	editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+	return { status: "applied", changed: appliedRefs.length, skipped: 0, rejected, appliedRefs, skippedNames: [] };
+}
+
+/**
+ * Animation-aware Color reset: resets base values for `scope` ("all" or a ColorGroup),
+ * optionally removes only the scoped animation paths atomically in one undo step,
+ * clears stale keyframe selections, and preserves unrelated animations and disabled components.
+ */
+export function resetColorTarget({
+	trackId,
+	elementId,
+	scope,
+	clearKeyframes = true,
+}: {
+	trackId: string;
+	elementId: string;
+	scope: "all" | ColorGroup;
+	clearKeyframes?: boolean;
+}): boolean {
+	const editor = EditorCore.getInstance();
+	const before = tracksNow();
+	if (!before) return false;
+	const found = findElementOnTrack({ tracks: before, trackId, elementId });
+	if (!found || isTrackLocked(found.track)) return false;
+	const current = found.element;
+	const isLayer = isAdjustmentLayer(current);
+	if (!isLayer && !isVisualElement(current)) return false;
+
+	const defaults = buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
+	const existingEffect = !isLayer && isVisualElement(current)
+		? (current.effects ?? []).find((effect) => effect.type === COLOR_EFFECT_TYPE) ?? null
+		: null;
+	const effectId = isLayer
+		? (current.effectType ? current.id : undefined)
+		: existingEffect?.id;
+	const currentParams: ParamValues = isLayer
+		? { ...defaults, ...current.params }
+		: { ...defaults, ...(existingEffect?.params ?? {}) };
+	const nextParams = scope === "all" ? resetAllColorParams(currentParams) : resetColorGroup(scope, currentParams);
+	const paramKeys = scope === "all" ? ALL_COLOR_PARAM_KEYS : COLOR_GROUP_KEYS[scope];
+	const animResult = clearKeyframes
+		? removeEffectParamAnimations({ animations: current.animations, effectId, paramKeys })
+		: { animations: current.animations, removedPaths: [] };
+
+	const paramsChanged =
+		Object.keys(currentParams).length !== Object.keys(nextParams).length ||
+		Object.keys(currentParams).some((key) => currentParams[key] !== nextParams[key]) ||
+		Object.keys(nextParams).some((key) => currentParams[key] !== nextParams[key]);
+	const animationsChanged = animResult.removedPaths.length > 0;
+	if (!paramsChanged && !animationsChanged) return false;
+
+	const after = updateElementInSceneTracks({
+		tracks: before,
+		trackId,
+		elementId,
+		update: (element) => {
+			if (isAdjustmentLayer(element)) {
+				return {
+					...element,
+					effectType: element.effectType ?? COLOR_EFFECT_TYPE,
+					params: nextParams,
+					animations: animResult.animations,
+				};
+			}
+			if (!isVisualElement(element)) return element;
+			const effects = element.effects ?? [];
+			const existing = effects.find((effect) => effect.type === COLOR_EFFECT_TYPE);
+			const nextEffects = existing
+				? effects.map((effect) => (effect.id === existing.id ? { ...effect, params: nextParams } : effect))
+				: effects;
+			return {
+				...element,
+				effects: nextEffects,
+				animations: animResult.animations,
+			} as TimelineElement;
+		},
+	});
+
+	if (after === before) return false;
+	editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+
+	if (animResult.removedPaths.length > 0) {
+		const pruned = filterSelectedKeyframesForRemovedPaths({
+			selectedKeyframes: editor.selection.getSelectedKeyframes(),
+			anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
+			trackId,
+			elementId,
+			removedPaths: animResult.removedPaths,
+		});
+		if (pruned.changed) {
+			editor.selection.setSelectedKeyframes({
+				keyframes: pruned.selectedKeyframes,
+				anchorKeyframe: pruned.anchorKeyframe,
+			});
+		}
+	}
+	return true;
 }
 
 /** Live update without history (during a slider drag). */
@@ -109,8 +349,12 @@ export function commitFrom(before: SceneTracks | null) {
 export function applyParams(target: Target, params: ParamValues) {
 	const before = tracksNow();
 	if (!before) return;
+	const found = findElementOnTrack({ tracks: before, trackId: target.trackId, elementId: target.element.id });
+	if (!found || isTrackLocked(found.track)) return;
+	const after = withParams(before, target, params);
+	if (after === before) return;
 	EditorCore.getInstance().command.execute({
-		command: new TracksSnapshotCommand({ before, after: withParams(before, target, params) }),
+		command: new TracksSnapshotCommand({ before, after }),
 	});
 }
 
@@ -211,13 +455,15 @@ export function ColorControls({ target }: { target: Target }) {
 		releaseHeld.current = null;
 	};
 	useEffect(() => () => releaseHeld.current?.(), []);
-	const dirty = GROUPS.some((g) => !isColorGroupNeutral(g.id, params));
-
 	const fileRef = useRef<HTMLInputElement>(null);
 	const look = String(params.look ?? "none");
 	const adjustmentId = target.kind === "layer"
 		? isAdjustmentLayer(target.element) && target.element.effectType ? target.element.id : undefined
 		: target.effect?.id;
+	const targetRef: ElementRef = { trackId: target.trackId, elementId: target.element.id };
+	const animScope = { effectId: adjustmentId, animations: target.element.animations };
+	const dirty = GROUPS.some((g) => isColorGroupDirty(g.id, params, animScope));
+	const anyAnimated = GROUPS.some((g) => isColorGroupAnimated(g.id, animScope));
 	const canRemoveAdjustment = adjustmentId && (look === "none" || hasColorAdjustment(params, adjustmentId, target.element.animations));
 	const enabled = target.kind === "layer"
 		? isAdjustmentLayer(target.element) && target.element.primaryEffectEnabled !== false
@@ -230,27 +476,56 @@ export function ColorControls({ target }: { target: Target }) {
 		if (!adjustmentId) return;
 		EditorCore.getInstance().timeline.toggleClipEffect({ trackId: target.trackId, elementId: target.element.id, effectId: adjustmentId, scope });
 	};
+	const pickLook = (selection: LookSelection) => {
+		const result = applyLookTransaction({ targetRefs: [targetRef], selection });
+		if (result.status === "empty" && result.rejected > 0) {
+			toast.info(t("Target clip is no longer available or is locked."));
+		}
+	};
 	const presetRef = useRef<HTMLInputElement>(null);
 	const [savedLooks, setSavedLooks] = useState<StudioLook[]>(() => loadSavedLooks());
 	const onImportPreset = async (file: File) => {
+		const asyncContext = beginAsyncLookOperation([targetRef]);
 		try {
-			const look = parseKadrPreset(await file.text(), file.name.replace(/\.kadrpreset$/i, ""));
-			if (look.effects.length === 0) {
-				toast.error(t("“{name}” has no effects we support ({skipped}).", { name: look.name, skipped: look.skipped.join(", ") || "empty" }));
+			const parsed = parseKadrPreset(await file.text(), file.name.replace(/\.kadrpreset$/i, ""));
+			if (!isAsyncLookOperationCurrent(asyncContext)) return;
+			const supportedCount = parsed.effects.filter((e) => effectsRegistry.has(e.type)).length;
+			if (supportedCount === 0) {
+				const allSkipped = [...parsed.skipped, ...parsed.effects.map((e) => e.type)];
+				toast.error(t("“{name}” has no effects we support ({skipped}).", { name: parsed.name, skipped: allSkipped.join(", ") || "empty" }));
 				return;
 			}
-			setSavedLooks(saveLook(look));
-			applyLookStack(target, look);
+			setSavedLooks(saveLook(parsed));
+			applyLookStack(target, parsed, asyncContext);
 		} catch (error) {
+			if (!isAsyncLookOperationCurrent(asyncContext)) return;
 			toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: error instanceof Error ? error.message : t("unknown format") }));
 		}
 	};
 	const onImport = async (file: File) => {
+		const asyncContext = beginAsyncLookOperation([targetRef]);
 		try {
 			const lutData = await readCubeFile(file);
-			edit.apply({ look: "custom", lutData, lutName: file.name.replace(/\.cube$/i, ""), lookIntensity: 100 });
-			toast.success(t("LUT “{name}” applied", { name: file.name }));
+			const lutName = file.name.replace(/\.cube$/i, "");
+			const selection = resolveLookSelection({ look: "custom", lutData, lutName });
+			if (!selection) {
+				if (isAsyncLookOperationCurrent(asyncContext)) {
+					toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: t("invalid LUT data") }));
+				}
+				return;
+			}
+			const result = applyLookTransaction({
+				targetRefs: [targetRef],
+				selection,
+				asyncContext,
+			});
+			if (result.status === "applied" && result.changed > 0) {
+				toast.success(t("LUT “{name}” applied", { name: file.name }));
+			} else if (result.status === "empty" && result.rejected > 0) {
+				toast.info(t("LUT import cancelled — target clip is locked or was removed."));
+			}
 		} catch (error) {
+			if (!isAsyncLookOperationCurrent(asyncContext)) return;
 			toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: error instanceof Error ? error.message : t("unknown format") }));
 		}
 	};
@@ -258,6 +533,8 @@ export function ColorControls({ target }: { target: Target }) {
 	const slider = (key: string, label: string, extra?: { min?: number; max?: number; step?: number }) => (
 		<ColorSlider key={key} label={t(label)} paramKey={key} params={params} edit={edit} {...extra} />
 	);
+	const customLutData = typeof params.lutData === "string" ? params.lutData : "";
+	const customLutName = String(params.lutName ?? t("Imported"));
 	const body: Record<ColorGroup, React.ReactNode> = {
 		basic: (
 			<>
@@ -317,16 +594,21 @@ export function ColorControls({ target }: { target: Target }) {
 					/>
 				</div>
 				<div style={materialGrid()} data-material-grid>
-					<LookTile id="none" name={t("None")} active={look === "none"} onPick={() => edit.apply({ look: "none" })} />
+					<LookTile id="none" name={t("None")} active={look === "none"} onPick={() => pickLook({ kind: "none" })} />
 					{LOOKS.map((item) => (
-						<LookTile key={item.id} id={item.id} name={item.name} active={look === item.id} onPick={() => edit.apply({ look: item.id })} />
+						<LookTile key={item.id} id={item.id} name={item.name} active={look === item.id} onPick={() => pickLook({ kind: "builtin", lookId: item.id })} />
 					))}
-					{typeof params.lutData === "string" && params.lutData && (
+					{customLutData && (
 						<LookTile
 							id="custom"
-							name={String(params.lutName ?? t("Imported"))}
+							name={customLutName}
+							lutData={customLutData}
 							active={look === "custom"}
-							onPick={() => edit.apply({ look: "custom" })}
+							onPick={() => {
+								const selection = resolveLookSelection({ look: "custom", lutData: customLutData, lutName: customLutName });
+								if (selection) pickLook(selection);
+								else toast.error(t("This imported LUT is unavailable."));
+							}}
 						/>
 					)}
 				</div>
@@ -346,6 +628,7 @@ export function ColorControls({ target }: { target: Target }) {
 		),
 	};
 
+	const lookIntensityValue = Number(params.lookIntensity ?? 100);
 	return (
 		<div className="flex flex-col pb-4" data-color-section>
 			<div className="flex flex-wrap items-center gap-2 px-4 pb-2">
@@ -384,8 +667,15 @@ export function ColorControls({ target }: { target: Target }) {
 					</div>
 				)}
 				{dirty && (
-					<button type="button" data-color-reset-all className="text-muted-foreground hover:text-foreground text-xs" onClick={() => applyParams(target, NEUTRAL())}>
-						{t("Reset all")}
+					<button
+						type="button"
+						data-color-reset-all
+						data-color-reset-keys={anyAnimated ? "true" : undefined}
+						title={anyAnimated ? t("Reset all color values and remove their keyframes") : t("Reset all color values")}
+						className="text-muted-foreground hover:text-foreground text-xs"
+						onClick={() => resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: "all", clearKeyframes: true })}
+					>
+						{anyAnimated ? t("Reset all & clear keys") : t("Reset all")}
 					</button>
 				)}
 			</div>
@@ -396,17 +686,23 @@ export function ColorControls({ target }: { target: Target }) {
 					<div className="flex items-center gap-2 px-4 pb-1">
 						<FxSwitch on={enabled && colorComponentEnabled(params, "filter")} name={t("Filter")} onToggle={() => toggleColor("filter")} />
 						<span className="min-w-0 flex-1 truncate text-xs font-medium">
-							{t("Filter")} · {look === "custom" ? String(params.lutName ?? t("Imported")) : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
+							{t("Filter")} · {look === "custom" ? customLutName : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
 						</span>
 						<button type="button" data-filter-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("filter")}>
 							{t("Remove")}
 						</button>
 					</div>
 					{slider("lookIntensity", "Intensity", { min: 0, max: 100 })}
+					{Number.isFinite(lookIntensityValue) && lookIntensityValue <= 0 && (
+						<p className="text-muted-foreground px-4 pt-0.5 text-[11px]" data-filter-zero-intensity="">
+							{t("Intensity is 0% — raise it to see this filter.")}
+						</p>
+					)}
 				</div>
 			)}
 			{GROUPS.map((group) => {
-				const changed = !isColorGroupNeutral(group.id, params);
+				const groupAnimated = isColorGroupAnimated(group.id, animScope);
+				const changed = isColorGroupDirty(group.id, params, animScope);
 				return (
 					<InspectorGroup
 						key={group.id}
@@ -422,13 +718,15 @@ export function ColorControls({ target }: { target: Target }) {
 									<button
 										type="button"
 										data-color-reset={group.id}
+										data-color-reset-keys={groupAnimated ? "true" : undefined}
+										title={groupAnimated ? t("Reset values and remove keyframes in this section") : t("Reset values in this section")}
 										className="text-muted-foreground hover:text-foreground text-xs"
 										onClick={(event) => {
 											event.stopPropagation();
-											applyParams(target, resetColorGroup(group.id, latest.current));
+											resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: group.id, clearKeyframes: true });
 										}}
 									>
-										{t("Reset")}
+										{groupAnimated ? t("Reset & clear keys") : t("Reset")}
 									</button>
 								)}
 							</span>
@@ -442,15 +740,135 @@ export function ColorControls({ target }: { target: Target }) {
 	);
 }
 
+export const LOOK_THUMB_PIPELINE_VERSION = "v1";
+const MAX_LOOK_THUMB_CACHE = 256;
 const lookThumbCache = new Map<string, string>();
 const baseImages = new Map<string, Promise<ImageData | null>>();
-const pendingThumbnails = new Map<string, Set<(url: string) => void>>();
+const pendingThumbnails = new Map<string, Set<(result: LookThumbResult) => void>>();
 onMemoryPressure(() => {
 	lookThumbCache.clear();
 	baseImages.clear();
 });
 let encodeCanvas: HTMLCanvasElement | null = null;
 const LOOK_PREVIEW_PHOTO = "/effects/preview.jpg";
+
+export type LookThumbResult =
+	| { status: "loading"; url: null }
+	| { status: "ready"; url: string }
+	| { status: "unavailable"; url: null };
+
+export interface LookThumbDescriptor {
+	key: string;
+	lutDigest: string | null;
+	interpolation: "none" | "direct" | "trilinear";
+	pipelineVersion: string;
+	unavailable: boolean;
+}
+
+/**
+ * Deterministic cache key for a look tile thumbnail.
+ * Combines photo, full LUT content digest (for custom LUTs), interpolation mode and color pipeline version.
+ */
+export function buildLookThumbnailDescriptor({
+	id,
+	photo = LOOK_PREVIEW_PHOTO,
+	lutData,
+}: {
+	id: string;
+	photo?: string;
+	lutData?: string;
+}): LookThumbDescriptor {
+	if (id === "none") {
+		return {
+			key: `${photo}|none|none|${LOOK_THUMB_PIPELINE_VERSION}`,
+			lutDigest: null,
+			interpolation: "none",
+			pipelineVersion: LOOK_THUMB_PIPELINE_VERSION,
+			unavailable: false,
+		};
+	}
+	if (id === "custom") {
+		const lutDigest = typeof lutData === "string" && lutData.length > 0 ? customLutTextureId(lutData) : null;
+		if (!lutDigest) {
+			return {
+				key: `${photo}|custom:unavailable|trilinear|${LOOK_THUMB_PIPELINE_VERSION}`,
+				lutDigest: null,
+				interpolation: "trilinear",
+				pipelineVersion: LOOK_THUMB_PIPELINE_VERSION,
+				unavailable: true,
+			};
+		}
+		return {
+			key: `${photo}|${lutDigest}|trilinear|${LOOK_THUMB_PIPELINE_VERSION}`,
+			lutDigest,
+			interpolation: "trilinear",
+			pipelineVersion: LOOK_THUMB_PIPELINE_VERSION,
+			unavailable: false,
+		};
+	}
+	return {
+		key: `${photo}|look:${id}|direct|${LOOK_THUMB_PIPELINE_VERSION}`,
+		lutDigest: null,
+		interpolation: "direct",
+		pipelineVersion: LOOK_THUMB_PIPELINE_VERSION,
+		unavailable: false,
+	};
+}
+
+/**
+ * Evaluates a look or imported custom 3D LUT over RGBA pixel data using the same
+ * 0..1 domain and trilinear sampling as the GPU look pass. Returns null when a custom LUT is unavailable.
+ */
+export function applyLookToRgbaPixels({
+	id,
+	source,
+	lutData,
+}: {
+	id: string;
+	source: Uint8ClampedArray;
+	lutData?: string;
+}): Uint8ClampedArray | null {
+	const out = new Uint8ClampedArray(source);
+	if (id === "none") return out;
+	if (id === "custom") {
+		const lutId = typeof lutData === "string" && lutData.length > 0 ? customLutTextureId(lutData) : null;
+		const cube = lutId ? getCubeForTextureId(lutId) : null;
+		if (!cube) return null;
+		for (let i = 0; i < out.length; i += 4) {
+			const [r, g, b] = sampleCube(cube, out[i] / 255, out[i + 1] / 255, out[i + 2] / 255);
+			out[i] = Math.round(r * 255);
+			out[i + 1] = Math.round(g * 255);
+			out[i + 2] = Math.round(b * 255);
+		}
+		return out;
+	}
+	const look = LOOKS.find((item) => item.id === id);
+	if (look) {
+		for (let i = 0; i < out.length; i += 4) {
+			const [r, g, b] = look.fn([out[i] / 255, out[i + 1] / 255, out[i + 2] / 255]);
+			out[i] = Math.round(r * 255);
+			out[i + 1] = Math.round(g * 255);
+			out[i + 2] = Math.round(b * 255);
+		}
+	}
+	return out;
+}
+
+function storeLookThumbCache(key: string, url: string): void {
+	lookThumbCache.delete(key);
+	lookThumbCache.set(key, url);
+	while (lookThumbCache.size > MAX_LOOK_THUMB_CACHE) {
+		const oldest = lookThumbCache.keys().next().value;
+		if (oldest === undefined) break;
+		lookThumbCache.delete(oldest);
+	}
+}
+
+export function clearLookThumbCacheForTest(): void {
+	lookThumbCache.clear();
+	baseImages.clear();
+	pendingThumbnails.clear();
+}
 
 function loadLookPhoto(photo: string): Promise<ImageData | null> {
 	const cached = baseImages.get(photo);
@@ -479,18 +897,10 @@ function loadLookPhoto(photo: string): Promise<ImageData | null> {
 	return pending;
 }
 
-function encodeLookThumbnail(id: string, base: ImageData): string {
-	const out = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
-	const look = LOOKS.find((item) => item.id === id);
-	if (look) {
-		const d = out.data;
-		for (let i = 0; i < d.length; i += 4) {
-			const [r, g, b] = look.fn([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
-			d[i] = r * 255;
-			d[i + 1] = g * 255;
-			d[i + 2] = b * 255;
-		}
-	}
+function encodeLookThumbnail(id: string, base: ImageData, lutData?: string): string | null {
+	const graded = applyLookToRgbaPixels({ id, source: base.data, lutData });
+	if (!graded) return null;
+	const out = new ImageData(graded as Uint8ClampedArray<ArrayBuffer>, base.width, base.height);
 	encodeCanvas ??= document.createElement("canvas");
 	encodeCanvas.width = out.width;
 	encodeCanvas.height = out.height;
@@ -498,15 +908,28 @@ function encodeLookThumbnail(id: string, base: ImageData): string {
 	return encodeCanvas.toDataURL("image/jpeg", 0.85);
 }
 
-function useLookThumbnail(id: string, photo: string = LOOK_PREVIEW_PHOTO): string | null {
-	const key = `${photo}|${id}`;
-	const [url, setUrl] = useState<string | null>(lookThumbCache.get(key) ?? null);
-	useEffect(() => {
+function useLookThumbnail(id: string, photo: string = LOOK_PREVIEW_PHOTO, lutData?: string): LookThumbResult {
+	const descriptor = buildLookThumbnailDescriptor({ id, photo, lutData });
+	const { key, unavailable } = descriptor;
+	const [result, setResult] = useState<LookThumbResult>(() => {
+		if (unavailable) return { status: "unavailable", url: null };
 		const cached = lookThumbCache.get(key);
-		setUrl(cached ?? null);
-		if (cached) return;
-		const subscribers = pendingThumbnails.get(key) ?? new Set<(url: string) => void>();
-		subscribers.add(setUrl);
+		return cached ? { status: "ready", url: cached } : { status: "loading", url: null };
+	});
+	useEffect(() => {
+		if (unavailable) {
+			setResult({ status: "unavailable", url: null });
+			return;
+		}
+		const cached = lookThumbCache.get(key);
+		if (cached) {
+			storeLookThumbCache(key, cached);
+			setResult({ status: "ready", url: cached });
+			return;
+		}
+		setResult({ status: "loading", url: null });
+		const subscribers = pendingThumbnails.get(key) ?? new Set<(res: LookThumbResult) => void>();
+		subscribers.add(setResult);
 		if (!pendingThumbnails.has(key)) {
 			pendingThumbnails.set(key, subscribers);
 			void loadLookPhoto(photo).then((base) => {
@@ -517,21 +940,49 @@ function useLookThumbnail(id: string, photo: string = LOOK_PREVIEW_PHOTO): strin
 				whenScrollIdle(() => {
 					pendingThumbnails.delete(key);
 					if (!subscribers.size) return;
-					const thumbnail = encodeLookThumbnail(id, base);
-					lookThumbCache.set(key, thumbnail);
-					for (const show of subscribers) show(thumbnail);
+					const thumbnail = encodeLookThumbnail(id, base, lutData);
+					if (!thumbnail) {
+						const failed: LookThumbResult = { status: "unavailable", url: null };
+						for (const show of subscribers) show(failed);
+						return;
+					}
+					storeLookThumbCache(key, thumbnail);
+					const ready: LookThumbResult = { status: "ready", url: thumbnail };
+					for (const show of subscribers) show(ready);
 				});
 			});
 		}
-		return () => { subscribers.delete(setUrl); };
-	}, [id, key, photo]);
-	return url;
+		return () => {
+			subscribers.delete(setResult);
+		};
+	}, [id, key, lutData, photo, unavailable]);
+	return result;
+}
+
+function useReducedMotion(): boolean {
+	const [reduced, setReduced] = useState(() =>
+		typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+			: false,
+	);
+	useEffect(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+		setReduced(mq.matches);
+		const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+		mq.addEventListener?.("change", onChange);
+		return () => mq.removeEventListener?.("change", onChange);
+	}, []);
+	return reduced;
 }
 
 /** The look's colour table made while the pointer rests on its tile, so applying it is only the upload. */
-function warmLook(id: string) {
-	if (id === "none" || id === "custom") return;
-	const make = () => getLutStrip(lookTextureId(id));
+function warmLook(id: string, lutData?: string) {
+	if (id === "none") return;
+	const make = () => {
+		const texId = id === "custom" ? (lutData ? customLutTextureId(lutData) : null) : lookTextureId(id);
+		if (texId) getLutStrip(texId);
+	};
 	if (typeof requestIdleCallback === "function") requestIdleCallback(make, { timeout: 300 });
 	else setTimeout(make, 0);
 }
@@ -541,12 +992,47 @@ const LOOK_LABEL = TILE_LABEL;
 
 const WIPE_KEYFRAMES = `@keyframes studio-look-wipe { 0%, 10% { clip-path: inset(0 100% 0 0); } 45%, 60% { clip-path: inset(0 0 0 0); } 95%, 100% { clip-path: inset(0 100% 0 0); } }`;
 
+export function buildLookTileDragData({
+	id,
+	name,
+	lutData,
+}: {
+	id: string;
+	name: string;
+	lutData?: string;
+}): {
+	id: string;
+	type: "effect";
+	name: string;
+	effectType: string;
+	targetElementTypes: typeof EFFECT_TARGET_ELEMENT_TYPES;
+	params: ParamValues;
+} | null {
+	if (id === "none") return null;
+	const selection = id === "custom"
+		? (lutData ? resolveLookSelection({ look: "custom", lutData, lutName: name }) : null)
+		: resolveLookSelection({ look: id });
+	if (!selection) return null;
+	const params = buildLookDragParams(selection);
+	if (!params) return null;
+	const dragId = selection.kind === "custom" ? `look:custom:${selection.lutDigest}` : `look:${id}`;
+	return {
+		id: dragId,
+		type: "effect",
+		name,
+		effectType: COLOR_EFFECT_TYPE,
+		targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES,
+		params,
+	};
+}
+
 export function LookTile({
 	id,
 	name,
 	active,
 	onPick,
 	photo,
+	lutData,
 }: {
 	id: string;
 	name: string;
@@ -554,10 +1040,17 @@ export function LookTile({
 	onPick: () => void;
 	/** The photo it is graded on (a theme's), else the default portrait. */
 	photo?: string;
+	/** Validated base64 LUT data when `id === "custom"`. */
+	lutData?: string;
 }) {
-	const url = useLookThumbnail(id, photo);
+	const thumb = useLookThumbnail(id, photo, lutData);
 	const original = useLookThumbnail("none", photo);
+	const reducedMotion = useReducedMotion();
 	const [hovered, setHovered] = useState(false);
+	const [comparing, setComparing] = useState(false);
+	const dragData = buildLookTileDragData({ id, name, lutData });
+	const canCompare = id !== "none" && thumb.status === "ready" && original.status === "ready";
+	const displayUrl = comparing && original.url ? original.url : thumb.url;
 	return (
 		<div className="group relative">
 			<button
@@ -565,21 +1058,32 @@ export function LookTile({
 				{...tileActivation(onPick)}
 				// which look (for tests and tools; its spoken name is the aria-label below)
 				data-look-tile={id}
+				data-look-thumb-state={thumb.status}
 				data-no-translate
 				// Dragged onto a clip it grades that clip with this look; onto empty space it becomes a filter layer.
-				draggable={id !== "none"}
-				onDragStart={(event) =>
+				draggable={Boolean(dragData)}
+				onDragStart={(event) => {
+					if (!dragData) {
+						event.preventDefault();
+						return;
+					}
 					EditorCore.getInstance().timeline.dragSource.begin({
 						dataTransfer: event.dataTransfer,
-						dragData: { id: `look:${id}`, type: "effect", name, effectType: COLOR_EFFECT_TYPE, targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES, params: { look: id } },
-					})
-				}
+						dragData,
+					});
+				}}
 				onDragEnd={() => EditorCore.getInstance().timeline.dragSource.end()}
 				onMouseEnter={() => {
 					setHovered(true);
-					warmLook(id);
+					warmLook(id, lutData);
 				}}
 				onMouseLeave={() => setHovered(false)}
+				onKeyDown={(event) => {
+					if (canCompare && (event.key === "b" || event.key === "B")) {
+						event.preventDefault();
+						setComparing((prev) => !prev);
+					}
+				}}
 				className="flex w-full min-w-0 flex-col gap-1 text-left"
 				aria-label={t("Apply {name}", { name })}
 				title={t("{name} — double-click to apply", { name })}
@@ -590,14 +1094,17 @@ export function LookTile({
 						active ? "border-primary" : "border-transparent",
 					)}
 				>
-					{/* idle: graded still; hover: before → after wipe (CSS only, stops on leave) */}
-					{hovered && original && id !== "none" ? (
+					{thumb.status === "unavailable" ? (
+						<div className="text-muted-foreground flex size-full items-center justify-center p-1 text-center text-[10px] leading-tight">
+							{t("LUT unavailable")}
+						</div>
+					) : hovered && !reducedMotion && original.url && id !== "none" && !comparing ? (
 						<>
 							<style>{WIPE_KEYFRAMES}</style>
-							<img src={original} alt="" className="absolute inset-0 size-full object-cover" />
-							{url && (
+							<img src={original.url} alt="" className="absolute inset-0 size-full object-cover" />
+							{thumb.url && (
 								<img
-									src={url}
+									src={thumb.url}
 									alt=""
 									className="absolute inset-0 size-full object-cover"
 									style={{ animation: "studio-look-wipe 1.6s ease-in-out infinite" }}
@@ -605,48 +1112,149 @@ export function LookTile({
 							)}
 						</>
 					) : (
-						url && <img src={url} alt="" className="size-full object-cover" />
+						displayUrl && <img src={displayUrl} alt="" className="size-full object-cover" />
 					)}
 				</div>
 				<span className={LOOK_LABEL}>{name}</span>
 			</button>
+			{reducedMotion && canCompare && (
+				<button
+					type="button"
+					data-look-compare={id}
+					aria-pressed={comparing}
+					aria-label={t("Compare original and {name}", { name })}
+					onDoubleClick={stopTileDoubleClick}
+					onClick={(event) => {
+						event.stopPropagation();
+						setComparing((prev) => !prev);
+					}}
+					className="bg-background/85 text-foreground focus-visible:ring-ring absolute top-1 left-1 rounded px-1 py-0.5 text-[10px] font-medium outline-none focus-visible:ring-1"
+				>
+					{comparing ? t("Before") : t("After")}
+				</button>
+			)}
 			<TileAddButton onAdd={onPick} label="Apply" />
 		</div>
 	);
 }
 
+/** Bilingual EN/RU summary stating exact applied and skipped counts for a look preset. */
+export function formatLookStackApplyToast(
+	name: string,
+	appliedCount: number,
+	skippedNames: readonly string[],
+	lang: Lang = useLang.getState().lang,
+): string {
+	if (lang === "ru") {
+		const base = `Образ «${name}» применён (применено: ${appliedCount})`;
+		return skippedNames.length > 0
+			? `${base} · пропущено: ${skippedNames.length} (${skippedNames.join(", ")})`
+			: base;
+	}
+	const effectWord = appliedCount === 1 ? "effect" : "effects";
+	const base = `Look "${name}" applied (${appliedCount} ${effectWord})`;
+	return skippedNames.length > 0
+		? `${base} · skipped ${skippedNames.length}: ${skippedNames.join(", ")}`
+		: base;
+}
+
+/** Transactionally applies a saved look effect stack to a re-resolved target clip (one undo step). */
+export function applyLookStackTransaction({
+	targetRef,
+	look,
+	asyncContext,
+}: {
+	targetRef: ElementRef;
+	look: StudioLook;
+	asyncContext?: AsyncTargetContext;
+}): LookApplyTransactionResult {
+	const editor = EditorCore.getInstance();
+	if (asyncContext) {
+		if (operationSequences.get(asyncContext.opKey) !== asyncContext.opSeq) {
+			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		}
+		const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+		if (projectId !== asyncContext.projectId || sceneId !== asyncContext.sceneId) {
+			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		}
+	}
+
+	const supported = look.effects.filter((e) => effectsRegistry.has(e.type));
+	const unsupportedNames = look.effects.filter((e) => !effectsRegistry.has(e.type)).map((e) => e.type);
+	const skippedNames = [...look.skipped, ...unsupportedNames];
+
+	if (supported.length === 0) {
+		return { status: "empty", changed: 0, skipped: skippedNames.length, rejected: 0, appliedRefs: [], skippedNames };
+	}
+
+	const before = tracksNow();
+	if (!before) {
+		return { status: "empty", changed: 0, skipped: skippedNames.length, rejected: 1, appliedRefs: [], skippedNames };
+	}
+
+	const found = findElementOnTrack({ tracks: before, trackId: targetRef.trackId, elementId: targetRef.elementId });
+	if (!found || isTrackLocked(found.track) || !isVisualElement(found.element)) {
+		return { status: "empty", changed: 0, skipped: skippedNames.length, rejected: 1, appliedRefs: [], skippedNames };
+	}
+
+	const added = supported.map((e) => ({ id: generateUUID(), type: e.type, params: { ...e.params }, enabled: true }));
+	const after = updateElementInSceneTracks({
+		tracks: before,
+		trackId: targetRef.trackId,
+		elementId: targetRef.elementId,
+		update: (element) => {
+			if (!isVisualElement(element)) return element;
+			return { ...element, effects: [...(element.effects ?? []), ...added] } as TimelineElement;
+		},
+	});
+	if (after === before) {
+		return { status: "empty", changed: 0, skipped: skippedNames.length, rejected: 1, appliedRefs: [], skippedNames };
+	}
+
+	editor.command.execute({ command: new TracksSnapshotCommand({ before, after }) });
+	return {
+		status: "applied",
+		changed: added.length,
+		skipped: skippedNames.length,
+		rejected: 0,
+		appliedRefs: [targetRef],
+		skippedNames,
+	};
+}
+
 /** Adds a saved look (an effect stack) to the selected clip — one ⌘Z. */
-function applyLookStack(target: Target, look: StudioLook) {
+function applyLookStack(target: Target, look: StudioLook, asyncContext?: AsyncTargetContext) {
 	// a look saved from the grading window («Save as look») replaces the grade, on a clip or a layer
 	if (look.effects.some((e) => e.type === GRADE_EFFECT_TYPE)) {
-		void import("@/colour/grade/gallery/actions").then((m) => m.applyGradeLook(target, look));
+		const ctx = asyncContext ?? beginAsyncLookOperation([{ trackId: target.trackId, elementId: target.element.id }]);
+		void import("@/colour/grade/gallery/actions").then((m) => {
+			if (!isAsyncLookOperationCurrent(ctx)) return;
+			const before = tracksNow();
+			const found = before ? findElementOnTrack({ tracks: before, trackId: target.trackId, elementId: target.element.id }) : null;
+			if (!found || isTrackLocked(found.track)) return;
+			m.applyGradeLook(target, look);
+		});
 		return;
 	}
 	if (target.kind !== "clip") {
-		toast.info("Select a clip to apply a look stack.");
+		toast.info(t("Select a clip to apply a look stack."));
 		return;
 	}
-	const before = tracksNow();
-	if (!before) return;
-	const patch = (element: TimelineElement): TimelineElement => {
-		if (element.id !== target.element.id || !isVisualElement(element)) return element;
-		const added = look.effects
-			.filter((e) => effectsRegistry.has(e.type))
-			.map((e) => ({ id: generateUUID(), type: e.type, params: { ...e.params }, enabled: true }));
-		return { ...element, effects: [...(element.effects ?? []), ...added] } as TimelineElement;
-	};
-	const patchTrack = <T extends { id: string; elements: TimelineElement[] }>(track: T): T =>
-		track.id === target.trackId ? ({ ...track, elements: track.elements.map(patch) } as T) : track;
-	const after: SceneTracks = {
-		...before,
-		main: patchTrack(before.main),
-		overlay: before.overlay.map((t) => patchTrack(t as never)) as SceneTracks["overlay"],
-	};
-	EditorCore.getInstance().command.execute({ command: new TracksSnapshotCommand({ before, after }) });
-	toast.success(
-		`Look "${look.name}" applied (${look.effects.length} effect${look.effects.length === 1 ? "" : "s"})` +
-			(look.skipped.length ? ` · skipped: ${look.skipped.join(", ")}` : ""),
-	);
+	const result = applyLookStackTransaction({
+		targetRef: { trackId: target.trackId, elementId: target.element.id },
+		look,
+		asyncContext,
+	});
+	if (result.status === "applied" && result.changed > 0) {
+		toast.success(formatLookStackApplyToast(look.name, result.changed, result.skippedNames));
+	} else if (result.status === "empty") {
+		if (result.rejected > 0) {
+			toast.info(t("Target clip is no longer available or is locked."));
+		} else {
+			toast.error(t("“{name}” has no effects we support ({skipped}).", { name: look.name, skipped: result.skippedNames.join(", ") || "empty" }));
+		}
+	}
 }
 
 function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {

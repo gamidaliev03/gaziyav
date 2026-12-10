@@ -26,44 +26,117 @@ fn effect(uv: vec2f) -> vec4f {
 /** Tile render size (px). Tiles are ~90–110 css px wide, so this stays sharp on Retina. */
 const SIZE = 192;
 const PREVIEW_IMAGE_PATH = "/effects/preview.jpg";
+const SOURCE_BYTES_PER_PHOTO = SIZE * SIZE * 4 * 2;
+const SOURCE_BYTE_BUDGET = 16 * 1024 * 1024;
+export const THUMBNAIL_SOURCE_MAX_RETRIES = 3;
+const SOURCE_RETRY_DELAYS_MS = [400, 1200, 3000] as const;
 
-type Sources = { a: OffscreenCanvas; b: OffscreenCanvas };
-/** Per preview photo (the default portrait, or a theme's photo): its two test frames, once loaded. */
-const sourcesByPhoto = new Map<string, Sources>();
+export type Sources = { a: OffscreenCanvas; b: OffscreenCanvas };
+interface SourceCacheEntry {
+	sources: Sources;
+	bytes: number;
+}
+
+/** Per preview photo (the default portrait, or a theme's photo): completed sources under a byte budget. */
+const sourcesByPhoto = new Map<string, SourceCacheEntry>();
+/** Only currently in-flight image loads; always cleared on settle via ownership check. */
 const loadingByPhoto = new Map<string, Promise<Sources | null>>();
+let sourceCacheBytes = 0;
+
+function evictSourcesToBudget(limit: number): void {
+	for (const [photo, entry] of sourcesByPhoto) {
+		if (sourceCacheBytes <= limit) break;
+		sourcesByPhoto.delete(photo);
+		sourceCacheBytes -= entry.bytes;
+	}
+}
+
+export function getThumbnailSourceCacheStats(): {
+	cachedCount: number;
+	cachedBytes: number;
+	pendingCount: number;
+} {
+	return {
+		cachedCount: sourcesByPhoto.size,
+		cachedBytes: sourceCacheBytes,
+		pendingCount: loadingByPhoto.size,
+	};
+}
+
+export function resetThumbnailSourcesForTest(): void {
+	sourcesByPhoto.clear();
+	loadingByPhoto.clear();
+	sourceCacheBytes = 0;
+}
 
 /** Two test frames of a photo: the photo and a recoloured, mirrored copy (transition "B"). */
-function loadSources(photo: string = PREVIEW_IMAGE_PATH): Promise<Sources | null> {
+export function loadThumbnailSources(photo: string = PREVIEW_IMAGE_PATH): Promise<Sources | null> {
 	const loaded = sourcesByPhoto.get(photo);
-	if (loaded) return Promise.resolve(loaded);
-	let loading = loadingByPhoto.get(photo);
-	if (!loading) {
-		loading = new Promise<Sources | null>((resolve) => {
+	if (loaded) {
+		sourcesByPhoto.delete(photo);
+		sourcesByPhoto.set(photo, loaded);
+		return Promise.resolve(loaded.sources);
+	}
+	const inFlight = loadingByPhoto.get(photo);
+	if (inFlight) return inFlight;
+
+	const loading = new Promise<Sources | null>((resolve) => {
+		let settled = false;
+		const finish = (result: Sources | null) => {
+			if (settled) return;
+			settled = true;
+			resolve(result);
+		};
+		try {
 			const image = new Image();
 			image.onload = () => {
-				const a = new OffscreenCanvas(SIZE, SIZE);
-				// A photo that isn't square is cropped to its middle (object-fit: cover).
-				const side = Math.min(image.naturalWidth, image.naturalHeight) || SIZE;
-				const sx = (image.naturalWidth - side) / 2;
-				const sy = (image.naturalHeight - side) / 2;
-				a.getContext("2d")?.drawImage(image, sx, sy, side, side, 0, 0, SIZE, SIZE);
-				const b = new OffscreenCanvas(SIZE, SIZE);
-				const ctx = b.getContext("2d");
-				if (ctx) {
-					ctx.filter = "hue-rotate(160deg) saturate(1.3)";
-					ctx.translate(SIZE, 0);
-					ctx.scale(-1, 1);
-					ctx.drawImage(image, sx, sy, side, side, 0, 0, SIZE, SIZE);
+				try {
+					const a = new OffscreenCanvas(SIZE, SIZE);
+					// A photo that isn't square is cropped to its middle (object-fit: cover).
+					const side = Math.min(image.naturalWidth, image.naturalHeight) || SIZE;
+					const sx = (image.naturalWidth - side) / 2;
+					const sy = (image.naturalHeight - side) / 2;
+					const ctxA = a.getContext("2d");
+					if (!ctxA) {
+						finish(null);
+						return;
+					}
+					ctxA.drawImage(image, sx, sy, side, side, 0, 0, SIZE, SIZE);
+					const b = new OffscreenCanvas(SIZE, SIZE);
+					const ctxB = b.getContext("2d");
+					if (ctxB) {
+						ctxB.filter = "hue-rotate(160deg) saturate(1.3)";
+						ctxB.translate(SIZE, 0);
+						ctxB.scale(-1, 1);
+						ctxB.drawImage(image, sx, sy, side, side, 0, 0, SIZE, SIZE);
+					}
+					const sources = { a, b };
+					const prev = sourcesByPhoto.get(photo);
+					if (prev) {
+						sourceCacheBytes -= prev.bytes;
+						sourcesByPhoto.delete(photo);
+					}
+					sourcesByPhoto.set(photo, { sources, bytes: SOURCE_BYTES_PER_PHOTO });
+					sourceCacheBytes += SOURCE_BYTES_PER_PHOTO;
+					evictSourcesToBudget(SOURCE_BYTE_BUDGET);
+					finish(sources);
+				} catch {
+					finish(null);
 				}
-				const sources = { a, b };
-				sourcesByPhoto.set(photo, sources);
-				resolve(sources);
 			};
-			image.onerror = () => resolve(null);
+			image.onerror = () => finish(null);
 			image.src = photo;
-		});
-		loadingByPhoto.set(photo, loading);
-	}
+		} catch {
+			finish(null);
+		}
+	});
+
+	loadingByPhoto.set(photo, loading);
+	void loading.finally(() => {
+		if (loadingByPhoto.get(photo) === loading) {
+			loadingByPhoto.delete(photo);
+		}
+	});
 	return loading;
 }
 
@@ -93,7 +166,7 @@ async function renderBitmap({
 	size?: number;
 	photo?: string;
 }): Promise<ImageBitmap | null> {
-	const sources = sourcesByPhoto.get(photo);
+	const sources = sourcesByPhoto.get(photo)?.sources;
 	if (!sources || !isGpuAvailable()) return null;
 	try {
 		// The GPU compiles a shader's pipeline in the background first: compiled in the draw, it held up every frame
@@ -114,72 +187,361 @@ async function renderBitmap({
 }
 
 /**
+ * Reference-counted bitmap lease: while leased by a paint or hover wipe animation,
+ * eviction or memory pressure retires the entry without closing its ImageBitmap
+ * until the final borrower releases.
+ */
+export interface BitmapLease {
+	readonly key: string;
+	readonly bitmap: ImageBitmap;
+	isRetired(): boolean;
+	isClosed(): boolean;
+	release(): void;
+}
+
+interface CachedBitmapEntry {
+	key: string;
+	bitmap: ImageBitmap;
+	leases: number;
+	retired: boolean;
+	closed: boolean;
+}
+
+export class StillBitmapCache {
+	private readonly entries = new Map<string, CachedBitmapEntry>();
+	private readonly retiredLeased = new Set<CachedBitmapEntry>();
+	private readonly maxEntriesFn: () => number;
+
+	constructor(maxEntriesFn: () => number) {
+		this.maxEntriesFn = maxEntriesFn;
+	}
+
+	private closeEntryOnce(entry: CachedBitmapEntry): void {
+		if (entry.closed) return;
+		entry.closed = true;
+		this.retiredLeased.delete(entry);
+		entry.bitmap.close();
+	}
+
+	private retireEntry(entry: CachedBitmapEntry): void {
+		entry.retired = true;
+		if (entry.leases <= 0) {
+			this.closeEntryOnce(entry);
+		} else {
+			this.retiredLeased.add(entry);
+		}
+	}
+
+	private makeLease(entry: CachedBitmapEntry): BitmapLease {
+		entry.leases++;
+		let released = false;
+		return {
+			key: entry.key,
+			bitmap: entry.bitmap,
+			isRetired: () => entry.retired,
+			isClosed: () => entry.closed,
+			release: () => {
+				if (released) return;
+				released = true;
+				entry.leases = Math.max(0, entry.leases - 1);
+				if (entry.leases === 0 && entry.retired) {
+					this.closeEntryOnce(entry);
+				}
+			},
+		};
+	}
+
+	private evictOverflow(): void {
+		const cap = Math.max(0, this.maxEntriesFn());
+		for (const [oldestKey, oldestEntry] of this.entries) {
+			if (this.entries.size <= cap) break;
+			this.entries.delete(oldestKey);
+			this.retireEntry(oldestEntry);
+		}
+	}
+
+	has(key: string): boolean {
+		const entry = this.entries.get(key);
+		return Boolean(entry && !entry.retired && !entry.closed);
+	}
+
+	acquire(key: string): BitmapLease | null {
+		const entry = this.entries.get(key);
+		if (!entry || entry.retired || entry.closed) return null;
+		this.entries.delete(key);
+		this.entries.set(key, entry);
+		return this.makeLease(entry);
+	}
+
+	putAndAcquire(key: string, bitmap: ImageBitmap): BitmapLease {
+		const existing = this.entries.get(key);
+		if (existing && !existing.retired && !existing.closed) {
+			if (existing.bitmap !== bitmap) {
+				bitmap.close();
+			}
+			this.entries.delete(key);
+			this.entries.set(key, existing);
+			return this.makeLease(existing);
+		}
+		const entry: CachedBitmapEntry = {
+			key,
+			bitmap,
+			leases: 0,
+			retired: false,
+			closed: false,
+		};
+		this.entries.set(key, entry);
+		const lease = this.makeLease(entry);
+		this.evictOverflow();
+		return lease;
+	}
+
+	put(key: string, bitmap: ImageBitmap): void {
+		const lease = this.putAndAcquire(key, bitmap);
+		lease.release();
+	}
+
+	clearOnPressure(): void {
+		for (const entry of this.entries.values()) {
+			this.retireEntry(entry);
+		}
+		this.entries.clear();
+	}
+
+	getStats(): { cachedCount: number; retiredLeasedCount: number } {
+		return {
+			cachedCount: this.entries.size,
+			retiredLeasedCount: this.retiredLeased.size,
+		};
+	}
+}
+
+/**
  * Idle stills, cached per tile key and photo (re-opening a tab costs nothing). The least recently shown go past 400
  * (~60 MB at 192²): each theme chip previews every tile on another photo.
  */
 const STILLS_KEPT = 400;
 const stillsKept = () => byTier({ base: STILLS_KEPT / 2, standard: STILLS_KEPT, pro: STILLS_KEPT });
-const stills = new Map<string, ImageBitmap>();
-const stillCache = {
-	get(key: string): ImageBitmap | undefined {
-		const bitmap = stills.get(key);
-		if (bitmap) {
-			stills.delete(key);
-			stills.set(key, bitmap);
-		}
-		return bitmap;
+export const stillCache = new StillBitmapCache(stillsKept);
+
+// Memory short: the tile stills go (active wipes keep their leased bitmap open until they release it cleanly).
+onMemoryPressure(() => {
+	stillCache.clearOnPressure();
+	evictSourcesToBudget(0);
+});
+
+export type ThumbnailPriority = "visible" | "overscan";
+
+interface PendingThumbnailSubscriber {
+	priority: ThumbnailPriority;
+	onBitmap: (lease: BitmapLease) => void;
+}
+
+interface PendingThumbnailJob {
+	key: string;
+	priority: ThumbnailPriority;
+	subscribers: Map<symbol, PendingThumbnailSubscriber>;
+	render: () => Promise<ImageBitmap | null>;
+	inFlight: boolean;
+}
+
+export interface StillDispatcherClock {
+	now: () => number;
+	scheduleFrame: (cb: () => void) => void;
+	scheduleDelay: (cb: () => void, ms: number) => void;
+}
+
+const DEFAULT_CLOCK: StillDispatcherClock = {
+	now: () => performance.now(),
+	scheduleFrame: (cb) => {
+		if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => cb());
+		else setTimeout(cb, 16);
 	},
-	has: (key: string) => stills.has(key),
-	set(key: string, bitmap: ImageBitmap): void {
-		stills.delete(key);
-		stills.set(key, bitmap);
-		for (const [oldest, old] of stills) {
-			if (stills.size <= stillsKept()) break;
-			stills.delete(oldest);
-			old.close();
-		}
+	scheduleDelay: (cb, ms) => {
+		setTimeout(cb, ms);
 	},
 };
-// Memory short: the tile stills go (a tile on screen keeps what it drew; one shown again is rendered again).
-onMemoryPressure(() => {
-	for (const bitmap of stills.values()) bitmap.close();
-	stills.clear();
-});
-/** One still at a time (async), so a big grid never blocks the UI. */
-const stillQueue: Array<() => Promise<void>> = [];
-let queueRunning = false;
-// No still is rendered while a list scrolls: a shader's first compile takes 100–300 ms and stalled the scroll of
-// Effects and Transitions (release probe, 31.10: frames of 175–326 ms). The queue goes on 250 ms after it stops.
-let lastScrollAt = 0;
-if (typeof window !== "undefined") {
-	const mark = () => {
-		lastScrollAt = performance.now();
-	};
-	window.addEventListener("wheel", mark, { capture: true, passive: true });
-	document.addEventListener("scroll", mark, { capture: true, passive: true });
+
+const SCROLL_DEFER_MS = 250;
+
+export class StillThumbnailDispatcher {
+	private readonly cache: StillBitmapCache;
+	private readonly clock: StillDispatcherClock;
+	private readonly pending = new Map<string, PendingThumbnailJob>();
+	private queueRunning = false;
+	private lastScrollAt = -Infinity;
+	private startedCount = 0;
+
+	constructor(cache: StillBitmapCache, clock: StillDispatcherClock = DEFAULT_CLOCK) {
+		this.cache = cache;
+		this.clock = clock;
+	}
+
+	/** Scoped scroll notification (called only by FxBrowser grids and their scroll ancestors, not global window). */
+	markGridScroll(): void {
+		this.lastScrollAt = this.clock.now();
+	}
+
+	isScrollDeferred(): boolean {
+		return this.clock.now() - this.lastScrollAt < SCROLL_DEFER_MS;
+	}
+
+	private recomputePriority(job: PendingThumbnailJob): void {
+		let next: ThumbnailPriority = "overscan";
+		for (const sub of job.subscribers.values()) {
+			if (sub.priority === "visible") {
+				next = "visible";
+				break;
+			}
+		}
+		job.priority = next;
+	}
+
+	subscribe({
+		key,
+		priority,
+		render,
+		onBitmap,
+	}: {
+		key: string;
+		priority: ThumbnailPriority;
+		render: () => Promise<ImageBitmap | null>;
+		onBitmap: (lease: BitmapLease) => void;
+	}): () => void {
+		const cached = this.cache.acquire(key);
+		if (cached) {
+			try {
+				onBitmap(cached);
+			} finally {
+				cached.release();
+			}
+			return () => {};
+		}
+
+		const subId = Symbol("thumb-sub");
+		let job = this.pending.get(key);
+		if (job) {
+			job.subscribers.set(subId, { priority, onBitmap });
+			if (priority === "visible") job.priority = "visible";
+		} else {
+			job = {
+				key,
+				priority,
+				subscribers: new Map([[subId, { priority, onBitmap }]]),
+				render,
+				inFlight: false,
+			};
+			this.pending.set(key, job);
+		}
+		this.ensurePump();
+
+		return () => {
+			const current = this.pending.get(key);
+			if (!current) return;
+			current.subscribers.delete(subId);
+			if (current.subscribers.size === 0) {
+				if (!current.inFlight) {
+					this.pending.delete(key);
+				}
+			} else {
+				this.recomputePriority(current);
+			}
+		};
+	}
+
+	private pickNextJob(): PendingThumbnailJob | null {
+		let firstOverscan: PendingThumbnailJob | null = null;
+		for (const [key, job] of this.pending) {
+			if (job.inFlight) continue;
+			if (job.subscribers.size === 0) {
+				this.pending.delete(key);
+				continue;
+			}
+			if (job.priority === "visible") return job;
+			firstOverscan ??= job;
+		}
+		return firstOverscan;
+	}
+
+	private ensurePump(): void {
+		if (this.queueRunning) return;
+		this.queueRunning = true;
+		const step = async () => {
+			if (this.isScrollDeferred()) {
+				this.clock.scheduleDelay(() => void step(), 120);
+				return;
+			}
+			const next = this.pickNextJob();
+			if (!next) {
+				this.queueRunning = false;
+				return;
+			}
+			next.inFlight = true;
+			this.startedCount++;
+			try {
+				const hit = this.cache.acquire(next.key);
+				if (hit) {
+					try {
+						for (const sub of [...next.subscribers.values()]) {
+							if (next.subscribers.size === 0) break;
+							sub.onBitmap(hit);
+						}
+					} finally {
+						hit.release();
+					}
+				} else {
+					const bitmap = await next.render();
+					if (bitmap) {
+						if (next.subscribers.size === 0) {
+							// Abandoned while rendering: close unused late result immediately.
+							bitmap.close();
+						} else {
+							const lease = this.cache.putAndAcquire(next.key, bitmap);
+							try {
+								for (const sub of [...next.subscribers.values()]) {
+									if (next.subscribers.size === 0) break;
+									sub.onBitmap(lease);
+								}
+							} finally {
+								lease.release();
+							}
+						}
+					}
+				}
+			} catch {
+				// a failed tile keeps its photo or placeholder; never break the queue
+			} finally {
+				next.inFlight = false;
+				this.pending.delete(next.key);
+			}
+			if (this.pending.size > 0) {
+				this.clock.scheduleFrame(() => void step());
+			} else {
+				this.queueRunning = false;
+			}
+		};
+		this.clock.scheduleFrame(() => void step());
+	}
+
+	getStats(): { pendingCount: number; startedCount: number } {
+		return { pendingCount: this.pending.size, startedCount: this.startedCount };
+	}
 }
-function enqueueStill(job: () => Promise<void>) {
-	stillQueue.push(job);
-	if (queueRunning) return;
-	queueRunning = true;
-	const run = async () => {
-		if (performance.now() - lastScrollAt < 250) {
-			setTimeout(() => void run(), 120);
-			return;
-		}
-		const next = stillQueue.shift();
-		if (!next) {
-			queueRunning = false;
-			return;
-		}
-		try {
-			await next();
-		} catch {
-			// a failed tile keeps its photo; never break the queue
-		}
-		requestAnimationFrame(() => void run());
+
+export const stillDispatcher = new StillThumbnailDispatcher(stillCache);
+
+/**
+ * Registers a scrollable element (the FxBrowser grid and its nearest scroll ancestor)
+ * for scoped scroll deferral. Unrelated scrolls (e.g. timeline scrolling) never defer effect tiles.
+ */
+export function registerThumbnailScrollRoot(element: HTMLElement): () => void {
+	const mark = () => stillDispatcher.markGridScroll();
+	element.addEventListener("scroll", mark, { passive: true });
+	element.addEventListener("wheel", mark, { passive: true });
+	return () => {
+		element.removeEventListener("scroll", mark);
+		element.removeEventListener("wheel", mark);
 	};
-	requestAnimationFrame(() => void run());
 }
 
 /**
@@ -198,9 +560,9 @@ export function warmThumbnailShaders(jobs: Array<{ passes: () => EffectPass[]; t
 			? (window as Window & { requestIdleCallback: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback(cb, { timeout: 1500 })
 			: setTimeout(cb, 80);
 	const step = () => {
-		// a compile in the middle of a scroll is what stalled it: wait until the list is still. None either while an
+		// a compile in the middle of a grid scroll is what stalled it: wait until the list is still. None either while an
 		// export or an AI job (Whisper, lipsync…) runs: this is speculative GPU work, theirs comes first.
-		if (performance.now() - lastScrollAt < 250 || useJobsStore.getState().jobs.some((job) => job.status === "running")) {
+		if (stillDispatcher.isScrollDeferred() || useJobsStore.getState().jobs.some((job) => job.status === "running")) {
 			setTimeout(() => idle(step), 200);
 			return;
 		}
@@ -209,7 +571,7 @@ export function warmThumbnailShaders(jobs: Array<{ passes: () => EffectPass[]; t
 			warming = false;
 			return;
 		}
-		void loadSources().then(async () => {
+		void loadThumbnailSources().then(async () => {
 			try {
 				(await renderBitmap({ passes: next.passes(), twoInputs: next.twoInputs, size: 16 }))?.close();
 			} catch {
@@ -225,6 +587,23 @@ export type ThumbnailMode = "loop" | "wipe";
 
 /** Apple-like ease for the before/after wipe. */
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+function paintFallbackPlaceholder(canvas: HTMLCanvasElement): void {
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return;
+	if (canvas.width !== SIZE || canvas.height !== SIZE) {
+		canvas.width = SIZE;
+		canvas.height = SIZE;
+	}
+	const cell = 16;
+	for (let y = 0; y < SIZE; y += cell) {
+		for (let x = 0; x < SIZE; x += cell) {
+			ctx.fillStyle = ((x / cell + y / cell) & 1) === 0 ? "#242428" : "#2f2f35";
+			ctx.fillRect(x, y, cell, cell);
+		}
+	}
+	canvas.dataset.thumbFallback = "true";
+}
 
 /**
  * Live thumbnail rendered by the same wasm engine as preview/export.
@@ -244,6 +623,7 @@ export function FxThumbnail({
 	hovered,
 	mode = "loop",
 	photo = PREVIEW_IMAGE_PATH,
+	revision,
 }: {
 	cacheKey: string;
 	buildPasses: (time: EffectTimeContext) => EffectPass[];
@@ -254,11 +634,13 @@ export function FxThumbnail({
 	mode?: ThumbnailMode;
 	/** The photo it is previewed on (a theme's), else the default portrait. */
 	photo?: string;
+	/** Optional effect revision / parameter signature to bust stale stills. */
+	revision?: string;
 }) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const buildRef = useRef(buildPasses);
 	buildRef.current = buildPasses;
-	const stillKey = `${cacheKey}@${restTime}@${photo}`;
+	const stillKey = revision ? `${cacheKey}@${restTime}@${photo}@${revision}` : `${cacheKey}@${restTime}@${photo}`;
 
 	const paint = (image: CanvasImageSource | null) => {
 		const canvas = canvasRef.current;
@@ -268,72 +650,175 @@ export function FxThumbnail({
 			canvas.width = SIZE;
 			canvas.height = SIZE;
 		}
+		delete canvas.dataset.thumbFallback;
 		ctx.drawImage(image, 0, 0, SIZE, SIZE);
 	};
 
 	const stillPasses = () => buildRef.current(timeAt(restTime, loopSeconds));
 
-	// idle still: lazy (near the viewport), queued, async, cached
+	// idle still: keyed, cancellable, prioritized (visible > overscan), with bounded visible-only source retry
 	// biome-ignore lint/correctness/useExhaustiveDependencies: stillKey names the still: paint/stillPasses are this render's helpers
 	useEffect(() => {
 		if (hovered) return;
-		const cached = stillCache.get(stillKey);
+		const cached = stillCache.acquire(stillKey);
 		if (cached) {
-			paint(cached);
+			try {
+				paint(cached.bitmap);
+			} finally {
+				cached.release();
+			}
 			return;
 		}
 		const canvas = canvasRef.current;
 		if (!canvas) return;
 		let cancelled = false;
-		// the untouched photo until the effect's still is ready
-		void loadSources(photo).then((sources) => {
-			if (!cancelled && !stillCache.has(stillKey) && sources) paint(sources.a);
-		});
-		const observer = new IntersectionObserver(
+		let inOverscan = false;
+		let inViewport = false;
+		let unsubscribeJob: (() => void) | null = null;
+		let retryTimer: ReturnType<typeof setTimeout> | null = null;
+		let retryAttempt = 0;
+
+		const clearRetry = () => {
+			if (retryTimer !== null) {
+				clearTimeout(retryTimer);
+				retryTimer = null;
+			}
+		};
+
+		const detachJob = () => {
+			unsubscribeJob?.();
+			unsubscribeJob = null;
+		};
+
+		const subscribeStill = (priority: ThumbnailPriority) => {
+			detachJob();
+			unsubscribeJob = stillDispatcher.subscribe({
+				key: stillKey,
+				priority,
+				render: () => renderBitmap({ passes: stillPasses(), twoInputs, photo }),
+				onBitmap: (lease) => {
+					if (!cancelled && !lease.isClosed()) paint(lease.bitmap);
+				},
+			});
+		};
+
+		const loadAndSchedule = () => {
+			void loadThumbnailSources(photo).then((sources) => {
+				if (cancelled) return;
+				if (!sources) {
+					if (canvasRef.current) paintFallbackPlaceholder(canvasRef.current);
+					if (inViewport && retryAttempt < THUMBNAIL_SOURCE_MAX_RETRIES) {
+						const delay = SOURCE_RETRY_DELAYS_MS[Math.min(retryAttempt, SOURCE_RETRY_DELAYS_MS.length - 1)];
+						retryAttempt++;
+						clearRetry();
+						retryTimer = setTimeout(() => {
+							retryTimer = null;
+							if (!cancelled && inViewport) loadAndSchedule();
+						}, delay);
+					}
+					return;
+				}
+				retryAttempt = 0;
+				clearRetry();
+				if (!stillCache.has(stillKey)) paint(sources.a);
+				if (inViewport) subscribeStill("visible");
+				else if (inOverscan) subscribeStill("overscan");
+			});
+		};
+
+		const syncSubscription = () => {
+			if (!inViewport && !inOverscan) {
+				clearRetry();
+				detachJob();
+				return;
+			}
+			if (sourcesByPhoto.has(photo)) {
+				subscribeStill(inViewport ? "visible" : "overscan");
+			} else {
+				loadAndSchedule();
+			}
+		};
+
+		const overscanObserver = new IntersectionObserver(
 			(entries) => {
-				if (!entries.some((entry) => entry.isIntersecting)) return;
-				observer.disconnect();
-				void loadSources(photo).then(() => {
-					enqueueStill(async () => {
-						if (cancelled) return;
-						const hit = stillCache.get(stillKey);
-						if (hit) {
-							paint(hit);
-							return;
-						}
-						const bitmap = await renderBitmap({ passes: stillPasses(), twoInputs, photo });
-						if (!bitmap) return;
-						stillCache.set(stillKey, bitmap);
-						if (!cancelled) paint(bitmap);
-					});
-				});
+				inOverscan = entries.some((entry) => entry.isIntersecting);
+				syncSubscription();
 			},
-			// start before the tile scrolls in, so fast scrolling never shows a blank one
 			{ rootMargin: "400px 0px" },
 		);
-		observer.observe(canvas);
+		const viewportObserver = new IntersectionObserver(
+			(entries) => {
+				inViewport = entries.some((entry) => entry.isIntersecting);
+				syncSubscription();
+			},
+			{ rootMargin: "0px" },
+		);
+		overscanObserver.observe(canvas);
+		viewportObserver.observe(canvas);
 		return () => {
 			cancelled = true;
-			observer.disconnect();
+			clearRetry();
+			detachJob();
+			overscanObserver.disconnect();
+			viewportObserver.disconnect();
 		};
 	}, [hovered, stillKey, twoInputs, photo]);
 
-	// hover: animate at display rate until the pointer leaves
+	// hover: animate at display rate until the pointer leaves, leasing cached bitmaps safely
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the hover loop restarts with the hover or a new still; paint/stillPasses are this render's helpers
 	useEffect(() => {
 		if (!hovered) return;
 		let raf = 0;
 		let cancelled = false;
-		void loadSources(photo).then(async (sources) => {
-			if (cancelled || !sources) return;
+		let activeLease: BitmapLease | null = null;
+		let replacementInFlight = false;
+
+		const releaseActiveLease = () => {
+			activeLease?.release();
+			activeLease = null;
+		};
+
+		const requestWipeReplacement = () => {
+			if (replacementInFlight || cancelled) return;
+			replacementInFlight = true;
+			void renderBitmap({ passes: stillPasses(), twoInputs, photo }).then((bitmap) => {
+				replacementInFlight = false;
+				if (!bitmap) return;
+				if (cancelled) {
+					bitmap.close();
+					return;
+				}
+				releaseActiveLease();
+				activeLease = stillCache.putAndAcquire(stillKey, bitmap);
+			});
+		};
+
+		void loadThumbnailSources(photo).then(async (sources) => {
+			if (cancelled) return;
+			if (!sources) {
+				if (canvasRef.current) paintFallbackPlaceholder(canvasRef.current);
+				return;
+			}
 			const started = performance.now();
 			if (mode === "wipe") {
-				const after = stillCache.get(stillKey) ?? (await renderBitmap({ passes: stillPasses(), twoInputs, photo }));
-				if (cancelled) return;
-				if (after && !stillCache.has(stillKey)) stillCache.set(stillKey, after);
+				activeLease = stillCache.acquire(stillKey);
+				if (!activeLease) {
+					const rendered = await renderBitmap({ passes: stillPasses(), twoInputs, photo });
+					if (cancelled) {
+						rendered?.close();
+						return;
+					}
+					if (rendered) {
+						activeLease = stillCache.putAndAcquire(stillKey, rendered);
+					}
+				}
 				const PERIOD = 1800;
 				const tick = (now: number) => {
 					if (cancelled) return;
+					if (activeLease && activeLease.isRetired()) {
+						releaseActiveLease();
+						requestWipeReplacement();
+					}
 					const ctx = canvasRef.current?.getContext("2d");
 					if (ctx) {
 						// 0 → 1 → 0 with an eased sweep and a short hold at each end
@@ -342,12 +827,12 @@ export function FxThumbnail({
 						const t = easeInOutCubic(Math.min(1, Math.max(0, (tri - 0.08) / 0.84)));
 						const x = SIZE * (1 - t);
 						ctx.drawImage(sources.a, 0, 0, SIZE, SIZE);
-						if (after) {
+						if (activeLease && !activeLease.isClosed()) {
 							ctx.save();
 							ctx.beginPath();
 							ctx.rect(x, 0, SIZE - x, SIZE);
 							ctx.clip();
-							ctx.drawImage(after, 0, 0, SIZE, SIZE);
+							ctx.drawImage(activeLease.bitmap, 0, 0, SIZE, SIZE);
 							ctx.restore();
 						}
 						if (x > 0.5 && x < SIZE - 0.5) {
@@ -383,9 +868,16 @@ export function FxThumbnail({
 		return () => {
 			cancelled = true;
 			cancelAnimationFrame(raf);
+			releaseActiveLease();
 			// back to the idle still at once (no flash of a mid-animation frame)
-			const still = stillCache.get(stillKey);
-			if (still) paint(still);
+			const idle = stillCache.acquire(stillKey);
+			if (idle) {
+				try {
+					paint(idle.bitmap);
+				} finally {
+					idle.release();
+				}
+			}
 		};
 	}, [hovered, loopSeconds, twoInputs, mode, stillKey, photo]);
 

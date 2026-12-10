@@ -271,6 +271,121 @@ export async function prepareSpeech({
 const MAX_AUDIO_CHANNELS = 2;
 const EXPORT_SAMPLE_RATE = 48000;
 
+export interface AudioDecodeFailureDetail {
+	clipId: string;
+	clipName?: string;
+	assetId?: string;
+	interval?: { from: number; to: number };
+	cause?: unknown;
+}
+
+/** Raised when an unmuted audio source (or one of its windows) fails to decode during export mixing. */
+export class AudioDecodeError extends Error {
+	readonly clipId: string;
+	readonly clipName?: string;
+	readonly assetId?: string;
+	readonly interval?: { from: number; to: number };
+	readonly cause?: unknown;
+
+	constructor(detail: AudioDecodeFailureDetail, message?: string) {
+		const target = detail.clipName ? `«${detail.clipName}» (${detail.clipId})` : detail.clipId;
+		const assetPart = detail.assetId ? ` [asset ${detail.assetId}]` : "";
+		const spanPart = detail.interval
+			? ` at ${detail.interval.from.toFixed(2)}s–${detail.interval.to.toFixed(2)}s`
+			: "";
+		const reason = detail.cause instanceof Error ? detail.cause.message : typeof detail.cause === "string" && detail.cause ? detail.cause : "";
+		super(message ?? `Failed to decode audio for ${target}${assetPart}${spanPart}${reason ? `: ${reason}` : ""}`);
+		this.name = "AudioDecodeError";
+		this.clipId = detail.clipId;
+		this.clipName = detail.clipName;
+		this.assetId = detail.assetId;
+		this.interval = detail.interval;
+		this.cause = detail.cause;
+	}
+}
+
+export interface AudioMixWarning {
+	clipId: string;
+	clipName?: string;
+	assetId?: string;
+	interval?: { from: number; to: number };
+	message: string;
+}
+
+export interface AudibleInputManifestEntry {
+	elementId: string;
+	elementName?: string;
+	trackId?: string;
+	kind: "audio" | "video" | "library";
+	assetId?: string;
+	startTime: number;
+	duration: number;
+	muted: boolean;
+	expectsAudio: boolean;
+}
+
+export function isAudioAbortError(error: unknown): boolean {
+	return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (!signal?.aborted) return;
+	if (signal.reason instanceof Error) {
+		if (signal.reason.name === "AbortError") throw signal.reason;
+		const err = new DOMException(signal.reason.message || "Audio mix cancelled", "AbortError");
+		throw err;
+	}
+	throw new DOMException("Audio mix cancelled", "AbortError");
+}
+
+function disconnectBufferSource(node: AudioBufferSourceNode): void {
+	try {
+		node.stop();
+	} catch {}
+	try {
+		node.disconnect();
+	} catch {}
+}
+
+async function resampleAudioBuffer({
+	buffer,
+	written,
+	targetSampleRate,
+	signal,
+}: {
+	buffer: AudioBuffer;
+	written: number;
+	targetSampleRate: number;
+	signal?: AbortSignal;
+}): Promise<AudioBuffer> {
+	throwIfAborted(signal);
+	const offlineContext = new OfflineAudioContext(
+		buffer.numberOfChannels,
+		Math.max(1, Math.ceil(written * (targetSampleRate / buffer.sampleRate))),
+		targetSampleRate,
+	);
+	const sourceNode = offlineContext.createBufferSource();
+	sourceNode.buffer = buffer;
+	sourceNode.connect(offlineContext.destination);
+	sourceNode.start(0);
+	const onAbort = () => disconnectBufferSource(sourceNode);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		const rendered = await offlineContext.startRendering();
+		throwIfAborted(signal);
+		return rendered;
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
+		disconnectBufferSource(sourceNode);
+	}
+}
+
+async function closeAudioContextOnce(context: AudioContext): Promise<void> {
+	if (typeof context.close !== "function") return;
+	if ("state" in context && context.state === "closed") return;
+	await Promise.resolve(context.close()).catch(() => {});
+}
+
 export interface CollectedAudioElement {
 	timelineElement: AudioCapableElement;
 	/** Null for a video's own sound: only the part this clip plays is decoded, when it is mixed. */
@@ -390,6 +505,40 @@ export function collectAudibleCandidates({
 	return candidates;
 }
 
+/** Builds an explicit manifest of audible inputs after range, track mute, solo, and element audio resolution. */
+export function buildAudibleInputManifest({
+	tracks,
+	mediaAssets,
+}: {
+	tracks: SceneTracks;
+	mediaAssets: MediaAsset[];
+}): AudibleInputManifestEntry[] {
+	const candidates = collectAudibleCandidates({ tracks, mediaAssets });
+	return candidates.map(({ element, mediaAsset, trackId }) => {
+		const muted = isElementMuted({ element });
+		const kind: AudibleInputManifestEntry["kind"] =
+			element.type === "video"
+				? "video"
+				: element.sourceType === "library"
+					? "library"
+					: "audio";
+		const expectsAudio =
+			!muted &&
+			(kind !== "video" || (mediaAsset != null && mediaSupportsAudio({ media: mediaAsset })));
+		return {
+			elementId: element.id,
+			elementName: element.name,
+			trackId,
+			kind,
+			assetId: mediaAsset?.id,
+			startTime: element.startTime / TICKS_PER_SECOND,
+			duration: element.duration / TICKS_PER_SECOND,
+			muted,
+			expectsAudio,
+		};
+	});
+}
+
 export function timelineHasAudio({
 	tracks,
 	mediaAssets,
@@ -428,13 +577,22 @@ export async function collectAudioElements({
 	tracks,
 	mediaAssets,
 	audioContext,
+	allowPartial = false,
+	signal,
+	onWarning,
 }: {
 	tracks: SceneTracks;
 	mediaAssets: MediaAsset[];
 	audioContext: AudioContext;
+	/** Explicit opt-in bypass to continue with a warning when an unmuted source fails to decode. */
+	allowPartial?: boolean;
+	signal?: AbortSignal;
+	onWarning?: (warning: AudioMixWarning) => void;
 }): Promise<CollectedAudioElement[]> {
+	throwIfAborted(signal);
 	const candidates = collectAudibleCandidates({ tracks, mediaAssets });
 	await prepareSpeech({ tracks, mediaAssets });
+	throwIfAborted(signal);
 	const voiceRanges = collectVoiceRanges({ tracks, mediaAssets, speech: speechIfReady });
 	const mediaMap = new Map<string, MediaAsset>(
 		mediaAssets.map((media) => [media.id, media]),
@@ -447,42 +605,91 @@ export async function collectAudioElements({
 	const decodeOnce = (key: string, decode: () => Promise<AudioBuffer | null>) => {
 		let pending = decoded.get(key);
 		if (!pending) {
-			pending = queue.then(decode, decode);
+			const run = () => {
+				throwIfAborted(signal);
+				return decode();
+			};
+			pending = queue.then(run, run);
 			decoded.set(key, pending);
-			queue = pending;
+			queue = pending.catch(() => {});
 		}
 		return pending;
 	};
 
+	const reportOrThrow = (detail: AudioDecodeFailureDetail): null => {
+		const error = new AudioDecodeError(detail);
+		if (!allowPartial) throw error;
+		onWarning?.({
+			clipId: error.clipId,
+			clipName: error.clipName,
+			assetId: error.assetId,
+			interval: error.interval,
+			message: error.message,
+		});
+		return null;
+	};
+
 	for (const { element, mediaAsset, trackId } of candidates) {
+		throwIfAborted(signal);
+		const muted = isElementMuted({ element });
+		// Explicitly muted elements are intentionally silent and never need decoding or fail the mix.
+		if (muted) continue;
+
 		if (element.type === "audio") {
+			const clipStart = element.startTime / TICKS_PER_SECOND;
+			const clipDuration = element.duration / TICKS_PER_SECOND;
+			const assetId = element.sourceType === "upload" ? element.mediaId : undefined;
+			const sourceKey = element.sourceType === "upload" ? `asset:${element.mediaId}` : `library:${element.sourceUrl}`;
 			pendingElements.push(
-				decodeOnce(element.sourceType === "upload" ? `asset:${element.mediaId}` : `library:${element.sourceUrl}`, () =>
+				decodeOnce(sourceKey, () =>
 					resolveAudioBufferForElement({
 						element,
 						mediaMap,
 						audioContext,
+						strict: true,
+						signal,
 					}),
-				).then((audioBuffer) => {
-					if (!audioBuffer) return null;
-					return {
-						timelineElement: element,
-						buffer: audioBuffer,
-						startTime: element.startTime / TICKS_PER_SECOND,
-						duration: element.duration / TICKS_PER_SECOND,
-						trimStart: element.trimStart / TICKS_PER_SECOND,
-						trimEnd: element.trimEnd / TICKS_PER_SECOND,
-						volume: resolveEffectiveAudioGain({
-							element,
-							trackMuted: false,
-							localTime: 0,
-						}),
-						muted: isElementMuted({ element }),
-						retime: element.retime,
-						envelope: envelopeFor(element, voiceRanges),
-						trackId,
-					};
-				}),
+				).then(
+					(audioBuffer) => {
+						throwIfAborted(signal);
+						if (!audioBuffer) {
+							return reportOrThrow({
+								clipId: element.id,
+								clipName: element.name,
+								assetId,
+								interval: { from: clipStart, to: clipStart + clipDuration },
+								cause: new Error("Audio source decoded to an empty buffer"),
+							});
+						}
+						return {
+							timelineElement: element,
+							buffer: audioBuffer,
+							startTime: clipStart,
+							duration: clipDuration,
+							trimStart: element.trimStart / TICKS_PER_SECOND,
+							trimEnd: element.trimEnd / TICKS_PER_SECOND,
+							volume: resolveEffectiveAudioGain({
+								element,
+								trackMuted: false,
+								localTime: 0,
+							}),
+							muted: false,
+							retime: element.retime,
+							envelope: envelopeFor(element, voiceRanges),
+							trackId,
+						};
+					},
+					(error) => {
+						if (isAudioAbortError(error) || signal?.aborted) throw error;
+						return reportOrThrow({
+							clipId: element.id,
+							clipName: element.name,
+							assetId,
+							interval: { from: clipStart, to: clipStart + clipDuration },
+							cause: error,
+						});
+					},
+				),
 			);
 			continue;
 		}
@@ -504,7 +711,7 @@ export async function collectAudioElements({
 						trackMuted: false,
 						localTime: 0,
 					}),
-					muted: isElementMuted({ element }),
+					muted: false,
 					retime: element.retime,
 					envelope: envelopeFor(element, voiceRanges),
 					trackId,
@@ -514,6 +721,7 @@ export async function collectAudioElements({
 	}
 
 	const resolvedElements = await Promise.all(pendingElements);
+	throwIfAborted(signal);
 	const audioElements: CollectedAudioElement[] = [];
 	for (const element of resolvedElements) {
 		if (element) audioElements.push(element);
@@ -521,14 +729,17 @@ export async function collectAudioElements({
 	// Clips with effects export their processed audio (same file the preview plays).
 	const processed = new Map<File, AudioBuffer>();
 	for (const collected of audioElements) {
+		throwIfAborted(signal);
 		const el = collected.timelineElement;
 		const asset = hasMediaId(el) ? (mediaMap.get(el.mediaId) ?? null) : null;
 		const pending = processedAudio(el, asset);
 		if (!pending) continue;
 		const file = await pending;
+		throwIfAborted(signal);
 		let buffer = processed.get(file);
 		if (!buffer) {
 			buffer = await audioContext.decodeAudioData(await file.arrayBuffer());
+			throwIfAborted(signal);
 			processed.set(file, buffer);
 		}
 		collected.buffer = buffer;
@@ -540,24 +751,35 @@ async function resolveAudioBufferForElement({
 	element,
 	mediaMap,
 	audioContext,
+	strict = false,
+	signal,
 }: {
 	element: AudioElement;
 	mediaMap: Map<string, MediaAsset>;
 	audioContext: AudioContext;
+	strict?: boolean;
+	signal?: AbortSignal;
 }): Promise<AudioBuffer | null> {
 	try {
+		throwIfAborted(signal);
 		if (element.sourceType === "upload") {
 			const asset = mediaMap.get(element.mediaId);
-			if (!asset) return null;
-			return await resolveAudioBufferForAsset({ asset, audioContext });
+			if (!asset) {
+				if (strict) throw new Error(`Missing media asset ${element.mediaId}`);
+				return null;
+			}
+			return await resolveAudioBufferForAsset({ asset, audioContext, strict, signal });
 		}
 
 		if (element.buffer) return element.buffer;
 
 		const file = await loadLibraryFile(element.sourceUrl, element.name);
+		throwIfAborted(signal);
 		const arrayBuffer = await file.arrayBuffer();
+		throwIfAborted(signal);
 		return await audioContext.decodeAudioData(arrayBuffer.slice(0));
 	} catch (error) {
+		if (strict || isAudioAbortError(error) || signal?.aborted) throw error;
 		console.warn("Failed to decode audio:", error);
 		return null;
 	}
@@ -566,15 +788,22 @@ async function resolveAudioBufferForElement({
 async function resolveAudioBufferForAsset({
 	asset,
 	audioContext,
+	strict = false,
+	signal,
 }: {
 	asset: MediaAsset;
 	audioContext: AudioContext;
+	strict?: boolean;
+	signal?: AbortSignal;
 }): Promise<AudioBuffer | null> {
+	throwIfAborted(signal);
 	if (asset.type === "audio") {
 		try {
 			const arrayBuffer = await asset.file.arrayBuffer();
+			throwIfAborted(signal);
 			return await audioContext.decodeAudioData(arrayBuffer.slice(0));
 		} catch (error) {
+			if (strict || isAudioAbortError(error) || signal?.aborted) throw error;
 			console.warn("Failed to decode audio asset:", error);
 			return null;
 		}
@@ -586,40 +815,50 @@ async function resolveAudioBufferForAsset({
 	});
 
 	try {
+		throwIfAborted(signal);
 		const audioTrack = await input.getPrimaryAudioTrack();
-		if (!audioTrack) return null;
+		throwIfAborted(signal);
+		if (!audioTrack) {
+			if (strict && asset.hasAudio === true) throw new Error("Expected audio track is missing from media file");
+			return null;
+		}
 
 		const sink = new AudioBufferSink(audioTrack);
 		const targetSampleRate = audioContext.sampleRate;
 		const seconds = await audioTrack.computeDuration();
+		throwIfAborted(signal);
 
 		// Straight into one buffer sized for the whole track: an hour is 700 MB once, not four times. Placed from the same
 		// zero as the mixdown's windowed reader (audio-gather.ts): a sound that starts late keeps its silence.
 		const base = await trackBase(sink.buffers(0, 0.001));
-		const got = await gatherChunks(sink.buffers(0), { context: audioContext, base, from: 0, to: seconds, maxChannels: MAX_AUDIO_CHANNELS });
+		throwIfAborted(signal);
+		const got = await gatherChunks(abortableChunks(sink.buffers(0), signal), { context: audioContext, base, from: 0, to: seconds, maxChannels: MAX_AUDIO_CHANNELS });
+		throwIfAborted(signal);
 		if (!got) return null;
 		const nativeBuffer = got.buffer;
 		const nativeSampleRate = nativeBuffer.sampleRate;
 		if (nativeSampleRate === targetSampleRate) return nativeBuffer;
 
-		// use OfflineAudioContext for high-quality resampling to target rate
-		const offlineContext = new OfflineAudioContext(
-			nativeBuffer.numberOfChannels,
-			Math.ceil(got.written * (targetSampleRate / nativeSampleRate)),
+		return await resampleAudioBuffer({
+			buffer: nativeBuffer,
+			written: got.written,
 			targetSampleRate,
-		);
-
-		const sourceNode = offlineContext.createBufferSource();
-		sourceNode.buffer = nativeBuffer;
-		sourceNode.connect(offlineContext.destination);
-		sourceNode.start(0);
-
-		return await offlineContext.startRendering();
+			signal,
+		});
 	} catch (error) {
+		if (strict || isAudioAbortError(error) || signal?.aborted) throw error;
 		console.warn("Failed to decode asset audio:", error);
 		return null;
 	} finally {
 		input.dispose();
+	}
+}
+
+async function* abortableChunks<T>(chunks: AsyncIterable<T>, signal?: AbortSignal): AsyncGenerator<T> {
+	throwIfAborted(signal);
+	for await (const chunk of chunks) {
+		throwIfAborted(signal);
+		yield chunk;
 	}
 }
 
@@ -836,6 +1075,17 @@ export async function collectAudioClips({
 	return clips;
 }
 
+export interface ClipAudioReadResult {
+	buffer: AudioBuffer;
+	from: number;
+}
+
+export interface ClipAudioReader {
+	/** `from` in the answer is the source time of the buffer's first sample; null means genuine silence/no audio track. */
+	read: (asset: MediaAsset, from: number, to: number) => Promise<ClipAudioReadResult | null>;
+	dispose: () => void;
+}
+
 export async function createTimelineAudioBuffer({
 	tracks,
 	mediaAssets,
@@ -845,6 +1095,10 @@ export async function createTimelineAudioBuffer({
 	normalize = false,
 	targetLufs,
 	stage = "master",
+	allowPartial = false,
+	signal,
+	onWarning,
+	clipReader,
 }: {
 	tracks: SceneTracks;
 	mediaAssets: MediaAsset[];
@@ -857,63 +1111,143 @@ export async function createTimelineAudioBuffer({
 	targetLufs?: number;
 	/** "mix": the bare sum of the clips, before the timeline's master (the loudness measure reads it: sound/measure.ts). */
 	stage?: "mix" | "master";
+	/** Explicit opt-in bypass to continue with warnings when an unmuted source or window fails to decode. */
+	allowPartial?: boolean;
+	/** Cancels pending decodes, window reads, resampling, console mixing, and mastering. */
+	signal?: AbortSignal;
+	/** Receives structured warnings when `allowPartial` is true and a source/window fails. */
+	onWarning?: (warning: AudioMixWarning) => void;
+	/** Optional custom windowed clip reader (used by tests to inject window failures). */
+	clipReader?: (context: AudioContext, signal?: AbortSignal) => ClipAudioReader;
 }): Promise<AudioBuffer | null> {
+	throwIfAborted(signal);
+	const ownsContext = !audioContext;
 	const context = audioContext ?? createAudioContext({ sampleRate });
+	let reader: ClipAudioReader | null = null;
 
-	const audioElements = await collectAudioElements({
-		tracks,
-		mediaAssets,
-		audioContext: context,
-	});
-
-	if (audioElements.length === 0) return null;
-
-	const outputChannels = 2;
-	const durationSeconds = duration / TICKS_PER_SECOND;
-	const outputLength = Math.ceil(durationSeconds * sampleRate);
-	const outputBuffer = context.createBuffer(
-		outputChannels,
-		outputLength,
-		sampleRate,
-	);
-
-	const reader = clipAudioReader(context);
 	try {
-		if (hasMixState(tracks)) {
-			// The mixer's strips, buses and master inserts (sound/engine/offline.ts), a window at a time. Only for a timeline
-			// that has them: one without is mixed by the loop below exactly as it always was.
-			const sources = consoleSources({ audioElements, reader, context, outputLength, sampleRate });
-			await renderConsoleMix({ tracks, sources, output: [outputBuffer.getChannelData(0), outputBuffer.getChannelData(1)], sampleRate });
-		} else {
-			for (const element of audioElements) {
-				if (element.muted) continue;
-				if (element.buffer) {
-					await mixDecodedClip({ element, buffer: element.buffer, trimStart: element.trimStart, context, outputBuffer, outputLength, sampleRate });
-				} else if (element.asset) {
-					await mixClipFromFile({ element, asset: element.asset, reader, context, outputBuffer, outputLength, sampleRate });
+		const audioElements = await collectAudioElements({
+			tracks,
+			mediaAssets,
+			audioContext: context,
+			allowPartial,
+			signal,
+			onWarning,
+		});
+		throwIfAborted(signal);
+
+		if (audioElements.length === 0) return null;
+
+		const outputChannels = 2;
+		const durationSeconds = duration / TICKS_PER_SECOND;
+		const outputLength = Math.ceil(durationSeconds * sampleRate);
+		const outputBuffer = context.createBuffer(
+			outputChannels,
+			outputLength,
+			sampleRate,
+		);
+
+		reader = clipReader ? clipReader(context, signal) : clipAudioReader(context, signal);
+		try {
+			if (hasMixState(tracks)) {
+				// The mixer's strips, buses and master inserts (sound/engine/offline.ts), a window at a time. Only for a timeline
+				// that has them: one without is mixed by the loop below exactly as it always was.
+				const sources = consoleSources({
+					audioElements,
+					reader,
+					context,
+					outputLength,
+					sampleRate,
+					allowPartial,
+					signal,
+					onWarning,
+				});
+				await renderConsoleMix({
+					tracks,
+					sources,
+					output: [outputBuffer.getChannelData(0), outputBuffer.getChannelData(1)],
+					sampleRate,
+					signal,
+				});
+			} else {
+				for (const element of audioElements) {
+					throwIfAborted(signal);
+					if (element.muted) continue;
+					if (element.buffer) {
+						await mixDecodedClip({ element, buffer: element.buffer, trimStart: element.trimStart, context, outputBuffer, outputLength, sampleRate, signal });
+					} else if (element.asset) {
+						await mixClipFromFile({ element, asset: element.asset, reader, context, outputBuffer, outputLength, sampleRate, allowPartial, signal, onWarning });
+					}
 				}
 			}
+		} finally {
+			reader.dispose();
+			reader = null;
 		}
+
+		throwIfAborted(signal);
+		// "mix": after the mixer's strips, buses and master inserts, before the master's fader and limiter.
+		if (stage === "mix") return outputBuffer;
+		// The timeline's master (its fader and true-peak limiter): the same arithmetic the player runs (sound/master.ts).
+		await applyMasterToBuffer({ buffer: outputBuffer, tracks });
+		throwIfAborted(signal);
+
+		if (normalize) {
+			const channels = Array.from({ length: outputChannels }, (_, c) =>
+				outputBuffer.getChannelData(c),
+			);
+			const result = await normalizeLoudness({ channels, sampleRate, ...(targetLufs ? { targetLufs } : {}) });
+			throwIfAborted(signal);
+			console.info(
+				`[audio] loudness ${result.before.lufs.toFixed(1)} → ${result.after.lufs.toFixed(1)} LUFS (${result.gainDb >= 0 ? "+" : ""}${result.gainDb.toFixed(1)} dB), peak ${result.after.peakDb.toFixed(1)} dBFS`,
+			);
+		}
+
+		const mastered = await applyAudioMasteringToBuffer({ audioBuffer: outputBuffer });
+		throwIfAborted(signal);
+		return mastered;
 	} finally {
-		reader.dispose();
+		reader?.dispose();
+		if (ownsContext) await closeAudioContextOnce(context);
 	}
+}
 
-	// "mix": after the mixer's strips, buses and master inserts, before the master's fader and limiter.
-	if (stage === "mix") return outputBuffer;
-	// The timeline's master (its fader and true-peak limiter): the same arithmetic the player runs (sound/master.ts).
-	await applyMasterToBuffer({ buffer: outputBuffer, tracks });
-
-	if (normalize) {
-		const channels = Array.from({ length: outputChannels }, (_, c) =>
-			outputBuffer.getChannelData(c),
-		);
-		const result = await normalizeLoudness({ channels, sampleRate, ...(targetLufs ? { targetLufs } : {}) });
-		console.info(
-			`[audio] loudness ${result.before.lufs.toFixed(1)} → ${result.after.lufs.toFixed(1)} LUFS (${result.gainDb >= 0 ? "+" : ""}${result.gainDb.toFixed(1)} dB), peak ${result.after.peakDb.toFixed(1)} dBFS`,
-		);
-	}
-
-	return await applyAudioMasteringToBuffer({ audioBuffer: outputBuffer });
+function handleWindowDecodeError({
+	error,
+	element,
+	asset,
+	interval,
+	allowPartial,
+	signal,
+	onWarning,
+}: {
+	error: unknown;
+	element: CollectedAudioElement;
+	asset: MediaAsset;
+	interval: { from: number; to: number };
+	allowPartial: boolean;
+	signal?: AbortSignal;
+	onWarning?: (warning: AudioMixWarning) => void;
+}): void {
+	if (isAudioAbortError(error) || signal?.aborted) throw error;
+	const wrapped =
+		error instanceof AudioDecodeError
+			? error
+			: new AudioDecodeError({
+					clipId: element.timelineElement.id,
+					clipName: element.timelineElement.name,
+					assetId: asset.id,
+					interval,
+					cause: error,
+				});
+	if (!allowPartial) throw wrapped;
+	onWarning?.({
+		clipId: wrapped.clipId,
+		clipName: wrapped.clipName,
+		assetId: wrapped.assetId,
+		interval: wrapped.interval,
+		message: wrapped.message,
+	});
 }
 
 /**
@@ -927,12 +1261,18 @@ function consoleSources({
 	context,
 	outputLength,
 	sampleRate,
+	allowPartial = false,
+	signal,
+	onWarning,
 }: {
 	audioElements: CollectedAudioElement[];
-	reader: ReturnType<typeof clipAudioReader>;
+	reader: ClipAudioReader;
 	context: AudioContext;
 	outputLength: number;
 	sampleRate: number;
+	allowPartial?: boolean;
+	signal?: AbortSignal;
+	onWarning?: (warning: AudioMixWarning) => void;
 }): ConsoleSource[] {
 	const out: ConsoleSource[] = [];
 	for (const element of audioElements) {
@@ -948,21 +1288,35 @@ function consoleSources({
 		let whole: Promise<{ buffer: AudioBuffer; trimStart: number; retime?: RetimeConfig } | null> | null = null;
 		const wholeClip = () => {
 			whole ??= (async () => {
+				throwIfAborted(signal);
 				let source = element.buffer;
 				let sourceTrim = trimStart;
 				if (!source && element.asset) {
-					const read = await reader.read(
-						element.asset,
-						Math.max(0, trimStart + getSourceTimeAtClipTime({ clipTime: 0, retime, duration }) - MIX_MARGIN_SECONDS),
-						trimStart + getSourceTimeAtClipTime({ clipTime: duration, retime, duration }) + MIX_MARGIN_SECONDS,
-					);
-					if (!read) return null;
-					source = read.buffer;
-					sourceTrim = trimStart - read.from;
+					const fromSec = Math.max(0, trimStart + getSourceTimeAtClipTime({ clipTime: 0, retime, duration }) - MIX_MARGIN_SECONDS);
+					const toSec = trimStart + getSourceTimeAtClipTime({ clipTime: duration, retime, duration }) + MIX_MARGIN_SECONDS;
+					try {
+						const read = await reader.read(element.asset, fromSec, toSec);
+						throwIfAborted(signal);
+						if (!read) return null;
+						source = read.buffer;
+						sourceTrim = trimStart - read.from;
+					} catch (error) {
+						handleWindowDecodeError({
+							error,
+							element,
+							asset: element.asset,
+							interval: { from: element.startTime, to: element.startTime + duration },
+							allowPartial,
+							signal,
+							onWarning,
+						});
+						return null;
+					}
 				}
 				if (!source) return null;
 				if (!keepsPitch) return { buffer: source, trimStart: sourceTrim, retime };
 				const rendered = await renderRetimedBuffer({ audioContext: context, sourceBuffer: source, trimStart: sourceTrim, clipDuration: duration, retime, maintainPitch: true });
+				throwIfAborted(signal);
 				return { buffer: rendered, trimStart: 0, retime: undefined };
 			})();
 			return whole;
@@ -972,6 +1326,7 @@ function consoleSources({
 			start,
 			end,
 			mix: async (left, right, from, to) => {
+				throwIfAborted(signal);
 				const first = Math.max(0, from - span.start);
 				const last = Math.min(span.length, to - span.start);
 				if (last <= first) return;
@@ -979,6 +1334,7 @@ function consoleSources({
 				const target = { left, right, origin: from };
 				if (element.buffer || keepsPitch) {
 					const got = await wholeClip();
+					throwIfAborted(signal);
 					if (!got) return;
 					mixAudioChannels({ element, buffer: got.buffer, trimStart: got.trimStart, retime: got.retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target });
 					return;
@@ -987,11 +1343,24 @@ function consoleSources({
 				// only this window's part of the source
 				const clipFrom = clipTimeAtSample(span, element.startTime, first, sampleRate);
 				const clipTo = clipTimeAtSample(span, element.startTime, last, sampleRate);
-				const piece = await reader.read(
-					element.asset,
-					Math.max(0, trimStart + getSourceTimeAtClipTime({ clipTime: clipFrom, retime, duration }) - MIX_MARGIN_SECONDS),
-					trimStart + getSourceTimeAtClipTime({ clipTime: clipTo, retime, duration }) + MIX_MARGIN_SECONDS,
-				);
+				const fromSec = Math.max(0, trimStart + getSourceTimeAtClipTime({ clipTime: clipFrom, retime, duration }) - MIX_MARGIN_SECONDS);
+				const toSec = trimStart + getSourceTimeAtClipTime({ clipTime: clipTo, retime, duration }) + MIX_MARGIN_SECONDS;
+				let piece: ClipAudioReadResult | null;
+				try {
+					piece = await reader.read(element.asset, fromSec, toSec);
+					throwIfAborted(signal);
+				} catch (error) {
+					handleWindowDecodeError({
+						error,
+						element,
+						asset: element.asset,
+						interval: { from: element.startTime + clipFrom, to: element.startTime + clipTo },
+						allowPartial,
+						signal,
+						onWarning,
+					});
+					return;
+				}
 				if (!piece) return;
 				mixAudioChannels({ element, buffer: piece.buffer, trimStart: trimStart - piece.from, retime, outputBuffer: null, outputLength, sampleRate, range: [first, last], shape, target });
 			},
@@ -1013,6 +1382,7 @@ async function mixDecodedClip({
 	outputBuffer,
 	outputLength,
 	sampleRate,
+	signal,
 }: {
 	element: CollectedAudioElement;
 	buffer: AudioBuffer;
@@ -1021,7 +1391,9 @@ async function mixDecodedClip({
 	outputBuffer: AudioBuffer;
 	outputLength: number;
 	sampleRate: number;
+	signal?: AbortSignal;
 }) {
+	throwIfAborted(signal);
 	const renderedBuffer = shouldMaintainPitch({
 		rate: element.retime?.rate ?? 1,
 		maintainPitch: element.retime?.maintainPitch,
@@ -1035,6 +1407,7 @@ async function mixDecodedClip({
 				maintainPitch: true,
 			})
 		: undefined;
+	throwIfAborted(signal);
 
 	mixAudioChannels({
 		element,
@@ -1061,14 +1434,20 @@ async function mixClipFromFile({
 	outputBuffer,
 	outputLength,
 	sampleRate,
+	allowPartial = false,
+	signal,
+	onWarning,
 }: {
 	element: CollectedAudioElement;
 	asset: MediaAsset;
-	reader: ReturnType<typeof clipAudioReader>;
+	reader: ClipAudioReader;
 	context: AudioContext;
 	outputBuffer: AudioBuffer;
 	outputLength: number;
 	sampleRate: number;
+	allowPartial?: boolean;
+	signal?: AbortSignal;
+	onWarning?: (warning: AudioMixWarning) => void;
 }) {
 	const { duration, retime, trimStart } = element;
 	const read = (from: number, to: number) =>
@@ -1080,17 +1459,50 @@ async function mixClipFromFile({
 
 	// Pitch-kept speed is stretched as one piece.
 	if (shouldMaintainPitch({ rate: retime?.rate ?? 1, maintainPitch: retime?.maintainPitch })) {
-		const span = await read(0, duration);
-		if (span) await mixDecodedClip({ element, buffer: span.buffer, trimStart: trimStart - span.from, context, outputBuffer, outputLength, sampleRate });
+		throwIfAborted(signal);
+		let span: ClipAudioReadResult | null;
+		try {
+			span = await read(0, duration);
+			throwIfAborted(signal);
+		} catch (error) {
+			handleWindowDecodeError({
+				error,
+				element,
+				asset,
+				interval: { from: element.startTime, to: element.startTime + duration },
+				allowPartial,
+				signal,
+				onWarning,
+			});
+			return;
+		}
+		if (span) await mixDecodedClip({ element, buffer: span.buffer, trimStart: trimStart - span.from, context, outputBuffer, outputLength, sampleRate, signal });
 		return;
 	}
 
 	const shape = clipShape(element, sampleRate);
 	const renderedLength = clipSampleSpan(element, sampleRate).length;
 	for (let start = 0; start < duration; start += MIX_WINDOW_SECONDS) {
+		throwIfAborted(signal);
 		const end = start + MIX_WINDOW_SECONDS;
-		const span = await read(start, Math.min(end, duration));
-		if (!span) return;
+		const windowEnd = Math.min(end, duration);
+		let span: ClipAudioReadResult | null;
+		try {
+			span = await read(start, windowEnd);
+			throwIfAborted(signal);
+		} catch (error) {
+			handleWindowDecodeError({
+				error,
+				element,
+				asset,
+				interval: { from: element.startTime + start, to: element.startTime + windowEnd },
+				allowPartial,
+				signal,
+				onWarning,
+			});
+			continue;
+		}
+		if (!span) continue;
 		mixAudioChannels({
 			element,
 			buffer: span.buffer,
@@ -1106,54 +1518,98 @@ async function mixClipFromFile({
 }
 
 /** Parts of the assets' sound tracks, at the context's rate; each asset's file stays open until `dispose`. */
-function clipAudioReader(audioContext: AudioContext) {
+export function clipAudioReader(audioContext: AudioContext, signal?: AbortSignal): ClipAudioReader {
 	const opened = new Map<string, Promise<{ input: Input; sink: AudioBufferSink; base: number } | null>>();
-	const open = async (asset: MediaAsset) => {
-		const input = new Input({ source: fileSource(asset.file), formats: ALL_FORMATS });
-		const track = await input.getPrimaryAudioTrack();
-		if (!track) {
+	const disposedInputs = new WeakSet<Input>();
+	let disposed = false;
+
+	const disposeInputOnce = (input: Input) => {
+		if (disposedInputs.has(input)) return;
+		disposedInputs.add(input);
+		try {
 			input.dispose();
-			return null;
-		}
-		const sink = new AudioBufferSink(track);
-		// Source time 0 is the track's zero (audio-gather.ts), as in the whole-file decode.
-		const base = await trackBase(sink.buffers(0, 0.001));
-		return { input, sink, base };
+		} catch {}
 	};
-	return {
-		/** `from` in the answer is the source time of the buffer's first sample. */
-		read: async (asset: MediaAsset, from: number, to: number): Promise<{ buffer: AudioBuffer; from: number } | null> => {
-			try {
-				let source = opened.get(asset.id);
-				if (!source) {
-					source = open(asset);
-					opened.set(asset.id, source);
-				}
-				const track = await source;
-				if (!track) return null;
-				const got = await gatherChunks(track.sink.buffers(track.base + from, track.base + to), { context: audioContext, base: track.base, from, to, maxChannels: MAX_AUDIO_CHANNELS });
-				if (!got) return null;
-				const { buffer: output, from: start, written } = got;
-				if (output.sampleRate === audioContext.sampleRate) return { buffer: output, from: start };
-				const offline = new OfflineAudioContext(
-					output.numberOfChannels,
-					Math.ceil(written * (audioContext.sampleRate / output.sampleRate)),
-					audioContext.sampleRate,
-				);
-				const node = offline.createBufferSource();
-				node.buffer = output;
-				node.connect(offline.destination);
-				node.start(0);
-				return { buffer: await offline.startRendering(), from: start };
-			} catch (error) {
-				console.warn("Failed to decode clip audio:", error);
+
+	const disposeAll = () => {
+		if (disposed) return;
+		disposed = true;
+		signal?.removeEventListener("abort", disposeAll);
+		for (const source of opened.values()) {
+			void source.then((track) => {
+				if (track) disposeInputOnce(track.input);
+			}, () => {});
+		}
+		opened.clear();
+	};
+
+	if (signal) {
+		if (signal.aborted) disposed = true;
+		else signal.addEventListener("abort", disposeAll, { once: true });
+	}
+
+	const open = async (asset: MediaAsset) => {
+		throwIfAborted(signal);
+		const input = new Input({ source: fileSource(asset.file), formats: ALL_FORMATS });
+		try {
+			const track = await input.getPrimaryAudioTrack();
+			if (disposed || signal?.aborted) {
+				disposeInputOnce(input);
+				throwIfAborted(signal);
 				return null;
 			}
+			if (!track) {
+				disposeInputOnce(input);
+				if (asset.hasAudio === true) throw new Error("Expected audio track is missing from video file");
+				return null;
+			}
+			const sink = new AudioBufferSink(track);
+			// Source time 0 is the track's zero (audio-gather.ts), as in the whole-file decode.
+			const base = await trackBase(abortableChunks(sink.buffers(0, 0.001), signal));
+			if (disposed || signal?.aborted) {
+				disposeInputOnce(input);
+				throwIfAborted(signal);
+				return null;
+			}
+			return { input, sink, base };
+		} catch (error) {
+			disposeInputOnce(input);
+			throw error;
+		}
+	};
+
+	return {
+		/** `from` in the answer is the source time of the buffer's first sample. */
+		read: async (asset: MediaAsset, from: number, to: number): Promise<ClipAudioReadResult | null> => {
+			throwIfAborted(signal);
+			let source = opened.get(asset.id);
+			if (!source) {
+				source = open(asset);
+				opened.set(asset.id, source);
+				source.catch(() => {
+					if (opened.get(asset.id) === source) opened.delete(asset.id);
+				});
+			}
+			const track = await source;
+			throwIfAborted(signal);
+			if (!track) return null;
+			const got = await gatherChunks(
+				abortableChunks(track.sink.buffers(track.base + from, track.base + to), signal),
+				{ context: audioContext, base: track.base, from, to, maxChannels: MAX_AUDIO_CHANNELS },
+			);
+			throwIfAborted(signal);
+			if (!got) return null;
+			const { buffer: output, from: start, written } = got;
+			if (output.sampleRate === audioContext.sampleRate) return { buffer: output, from: start };
+			const resampled = await resampleAudioBuffer({
+				buffer: output,
+				written,
+				targetSampleRate: audioContext.sampleRate,
+				signal,
+			});
+			return { buffer: resampled, from: start };
 		},
-		dispose: () => {
-			for (const source of opened.values()) void source.then((track) => track?.input.dispose(), () => {});
-			opened.clear();
-		},
+		dispose: disposeAll,
 	};
 }
 

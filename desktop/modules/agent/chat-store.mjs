@@ -35,13 +35,15 @@
  * `.film/` is Studio's own (its projects.mjs says what else is there): a film never reads it, and nothing in it is
  * served. Reads no Electron module, so `node --test` can use it.
  */
-import { createHash } from 'node:crypto';
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
-/** a turn's id (`local:…`) and the file it names (no `:`, which Windows does not allow in a name) */
+/** a turn's id (`local:…`) and the file it names (bijective `:` → `~`, safe on APFS, Linux and Windows, never collides with `-`) */
 const ID = /^[\w:-]{1,120}$/;
-const fileOf = (id) => id.replace(/:/g, '-');
+export const fileOf = (id) => id.replace(/:/g, '~');
+const legacyFileOf = (id) => id.replace(/:/g, '-');
+export const decodeTurnFileBase = (base) => base.replace(/~/g, ':');
 /** the most of a log's events given at once, as they are shown (pictures' bytes left out): a longer log is given as
     its first line (the prompt) and its end, as the last of a very long turn is what explains how it ended */
 const EVENTS_READ_MAX = 8 * 1024 * 1024;
@@ -68,9 +70,14 @@ const REF_MAX = 64;
 export const agentSessionsDir = (project) => join(chatDir(project), 'agent');
 
 function writeAtomic(file, text) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, file);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw e;
+  }
 }
 
 function readJson(file, fallback) {
@@ -82,13 +89,17 @@ export function loadChat(project) {
   const dir = chatDir(project);
   const kept = readJson(join(dir, 'sessions.json'), {});
   const sessions = Array.isArray(kept.sessions) ? kept.sessions.filter((s) => s && typeof s.id === 'string') : [];
-  const turns = [];
+  const byId = new Map();
   let names = [];
   try { names = readdirSync(join(dir, 'turns')).filter((n) => n.endsWith('.json')); } catch { /* none yet */ }
   for (const name of names) {
     const entry = readJson(join(dir, 'turns', name), null);
-    if (entry?.turn?.id && Array.isArray(entry.items)) turns.push(entry);
+    if (!entry?.turn?.id || !Array.isArray(entry.items)) continue;
+    const id = entry.turn.id;
+    const isCanonical = name === `${fileOf(id)}.json`;
+    if (!byId.has(id) || isCanonical) byId.set(id, entry);
   }
+  const turns = [...byId.values()];
   turns.sort((a, b) => String(a.turn.createdAt).localeCompare(String(b.turn.createdAt)));
   return { sessions, last: typeof kept.last === 'string' ? kept.last : null, turns };
 }
@@ -104,7 +115,18 @@ export function saveTurn(project, entry) {
   if (typeof id !== 'string' || !ID.test(id) || !Array.isArray(entry.items)) throw new Error('not a turn');
   const dir = join(chatDir(project), 'turns');
   mkdirSync(dir, { recursive: true });
-  writeAtomic(join(dir, `${fileOf(id)}.json`), JSON.stringify({ turn: entry.turn, items: entry.items }));
+  const canonical = fileOf(id);
+  writeAtomic(join(dir, `${canonical}.json`), JSON.stringify({ turn: entry.turn, items: entry.items }));
+  const legacy = legacyFileOf(id);
+  if (legacy !== canonical) {
+    const legacyPath = join(dir, `${legacy}.json`);
+    if (existsSync(legacyPath)) {
+      const existing = readJson(legacyPath, null);
+      if (existing?.turn?.id === id) {
+        try { unlinkSync(legacyPath); } catch { /* ignore */ }
+      }
+    }
+  }
 }
 
 /**
@@ -125,24 +147,135 @@ export function saveRefImage(project, turnId, n, bytes) {
   return { path: `.film/refs/${name}` };
 }
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
+const ATTACHMENT_MAX_BYTES = 200;
+const ATTACHMENT_SUFFIX_RESERVE = 24;
+const ATTACHMENT_EXT_MAX_BYTES = 16;
+
+const EXT_MEDIA_TYPES = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.txt': 'text/plain',
+  '.json': 'application/json',
+  '.md': 'text/markdown',
+};
+
+function utf8SafeBytes(text) {
+  const nfc = Buffer.byteLength(text, 'utf8');
+  const nfd = Buffer.byteLength(text.normalize('NFD'), 'utf8');
+  return Math.max(nfc, nfd);
+}
+
+function wellFormedUnicode(text) {
+  return typeof text.toWellFormed === 'function' ? text.toWellFormed() : text.replace(/[\uD800-\uDFFF]/g, '');
+}
+
+function truncateGraphemesUtf8(text, maxBytes) {
+  if (maxBytes <= 0) return '';
+  let out = '';
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    const candidate = out + segment;
+    if (utf8SafeBytes(candidate) > maxBytes) break;
+    out = candidate;
+  }
+  return out;
+}
+
+function detectMediaType(data, extension) {
+  if (data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47 && data[4] === 0x0d && data[5] === 0x0a && data[6] === 0x1a && data[7] === 0x0a) return 'image/png';
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.length >= 6) {
+    const head6 = Buffer.from(data.subarray(0, 6)).toString('ascii');
+    if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif';
+  }
+  if (data.length >= 12) {
+    const head4 = Buffer.from(data.subarray(0, 4)).toString('ascii');
+    const mid4 = Buffer.from(data.subarray(8, 12)).toString('ascii');
+    if (head4 === 'RIFF' && mid4 === 'WEBP') return 'image/webp';
+    if (head4 === 'RIFF' && mid4 === 'WAVE') return 'audio/wav';
+    if (Buffer.from(data.subarray(4, 8)).toString('ascii') === 'ftyp') return 'video/mp4';
+  }
+  if (data.length >= 4 && Buffer.from(data.subarray(0, 4)).toString('ascii') === '%PDF') return 'application/pdf';
+  return EXT_MEDIA_TYPES[String(extension ?? '').toLowerCase()] ?? 'application/octet-stream';
+}
+
+export function deriveSafeAttachmentParts(name) {
+  const rawBase = wellFormedUnicode(String(name ?? '').split(/[/\\]/).pop() ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  const displayName = rawBase || 'file';
+  const extMatch = /(\.[A-Za-z0-9_-]{1,10})$/.exec(displayName);
+  const candidateExt = extMatch ? extMatch[1] : '';
+  const extension = candidateExt && utf8SafeBytes(candidateExt) <= ATTACHMENT_EXT_MAX_BYTES ? candidateExt : '';
+  const rawStem = extension ? displayName.slice(0, -extension.length) : displayName;
+  const cleanedStem = rawStem
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, '')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .normalize('NFC');
+  const hasWordChar = /[\p{L}\p{N}]/u.test(cleanedStem);
+  const usableStem = hasWordChar ? cleanedStem : 'file';
+  const extBytes = utf8SafeBytes(extension);
+  const maxStemBytes = Math.max(16, ATTACHMENT_MAX_BYTES - extBytes - ATTACHMENT_SUFFIX_RESERVE);
+  const stem = truncateGraphemesUtf8(usableStem, maxStemBytes).replace(/[.\s]+$/g, '') || 'file';
+  return { displayName, stem, extension };
+}
+
 /**
- * Keep a file pasted into a message; → its path in the project (`.film/attachments/<name>`). The name is cut to its last
- * part and cleaned here, so the page cannot write anywhere else; a name already there gets ` 2`, ` 3`… before its ending.
+ * Keep a file pasted into a message; → its path in the project (`.film/attachments/<name>`) plus original display name,
+ * extension, media type and content hash. Stored filenames are UTF-8 byte-safe (<= 255 bytes on APFS & Linux), never
+ * split surrogate pairs or combining marks, and use exclusive file creation (`wx`) to avoid collision races.
  */
 export function saveAttachment(project, name, bytes) {
   const data = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
   if (!data || !data.length) throw new Error('the file is empty');
-  const cleaned = String(name ?? '').split(/[/\\]/).pop().replace(/[\u0000-\u001f<>:"|?*]+/g, '').replace(/^[.\s]+/, '').trim() || 'file';
-  const ending = /(\.[^.]{1,10})$/.exec(cleaned)?.[1] ?? '';
-  const stem = (ending ? cleaned.slice(0, -ending.length) : cleaned).slice(0, 200 - ending.length) || 'file';
-  const clean = `${stem}${ending}`;
+  const { displayName, stem, extension } = deriveSafeAttachmentParts(name);
+  const mediaType = detectMediaType(data, extension);
+  const sha256 = createHash('sha256').update(data).digest('hex');
   const dir = attachmentsDir(project);
   mkdirSync(dir, { recursive: true });
   for (let n = 1; ; n++) {
-    const file = n === 1 ? clean : `${stem.slice(0, 200 - ending.length - String(n).length - 1)} ${n}${ending}`;
-    if (existsSync(join(dir, file))) continue;
-    writeAtomic(join(dir, file), data);
-    return { path: `.film/attachments/${file}` };
+    const suffix = n === 1 ? '' : n <= 1000 ? `-${n}` : `-${randomBytes(4).toString('hex')}`;
+    const file = `${stem}${suffix}${extension}`;
+    const fullPath = join(dir, file);
+    let fd = null;
+    try {
+      fd = openSync(fullPath, 'wx');
+      let offset = 0;
+      while (offset < data.length) {
+        offset += writeSync(fd, data, offset, data.length - offset);
+      }
+      closeSync(fd);
+      fd = null;
+      return {
+        path: `.film/attachments/${file}`,
+        displayName,
+        extension,
+        mediaType,
+        sha256,
+        size: data.length,
+      };
+    } catch (err) {
+      if (fd !== null) {
+        try { closeSync(fd); } catch { /* ignore */ }
+        try { unlinkSync(fullPath); } catch { /* ignore */ }
+      }
+      if (err?.code === 'EEXIST') continue;
+      if (err?.code === 'ENOSPC') {
+        const diskErr = new Error('Not enough disk space to save the attachment.');
+        diskErr.code = 'ENOSPC';
+        throw diskErr;
+      }
+      throw err;
+    }
   }
 }
 
@@ -169,19 +302,54 @@ function pictureData(value) {
   return data ? data : null;
 }
 
+const DATA_IMAGE_URI_RE = /data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)/gi;
+const SECRET_KEY_RE = /^(?:authorization|proxy-authorization|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|session[-_]?token|auth[-_]?token|bearer|secret|client[-_]?secret|private[-_]?key|password|passwd|cookie|set-cookie)$/i;
+const SECRET_SUFFIX_RE = /(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|session[-_]?token|client[-_]?secret|private[-_]?key|secret[-_]?key|password|passwd)$/i;
+
+function redactString(text, cut) {
+  let out = text.replace(DATA_IMAGE_URI_RE, (_match, mime, b64) => {
+    const clean = b64.replace(/\s+/g, '');
+    return `[redacted image ${mime} (${Buffer.byteLength(clean, 'base64')} bytes)]`;
+  });
+  out = out
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]')
+    .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, '[REDACTED]')
+    .replace(/\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}/g, '[REDACTED]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED]')
+    .replace(/([?&](?:api_?key|access_?token|token|key|secret|auth)=)[^&\s"']+/gi, '$1[REDACTED]');
+  if (cut && out.length > STRING_MAX) return `${out.slice(0, STRING_MAX)}… [${out.length - STRING_MAX} more characters not kept]`;
+  return out;
+}
+
 /**
- * A copy of `value` (as JSON gives it) with each picture as `swap(block, data)` says, and (`cut`) each text longer than
+ * A copy of `value` (as JSON gives it) with every picture replaced by metadata as `swap(block, data)` says,
+ * inline data-URI images and credential-like fields redacted regardless of size, and (`cut`) each text longer than
  * STRING_MAX cut to it, saying how much more there was.
  */
 function reshaped(value, swap, cut) {
   const walk = (v) => {
-    if (typeof v === 'string') return cut && v.length > STRING_MAX ? `${v.slice(0, STRING_MAX)}… [${v.length - STRING_MAX} more characters not kept]` : v;
+    if (typeof v === 'string') return redactString(v, cut);
     if (!v || typeof v !== 'object') return v;
     if (Array.isArray(v)) return v.map(walk);
     const data = pictureData(v);
     if (data) return swap(v, data);
+    if (v.type === 'image_url' && typeof v.image_url?.url === 'string') {
+      const m = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(v.image_url.url);
+      if (m) {
+        const clean = m[2].replace(/\s+/g, '');
+        const { image_url: _imgUrl, ...rest } = v;
+        return { ...walk(rest), type: 'image_url', mimeType: m[1].toLowerCase(), bytes: Buffer.byteLength(clean, 'base64'), redacted: true };
+      }
+    }
     const out = {};
-    for (const [key, x] of Object.entries(v)) out[key] = walk(x);
+    for (const [key, x] of Object.entries(v)) {
+      if (typeof x === 'string' && x.length > 0 && (SECRET_KEY_RE.test(key) || SECRET_SUFFIX_RE.test(key))) {
+        out[key] = '[REDACTED]';
+      } else {
+        out[key] = walk(x);
+      }
+    }
     return out;
   };
   return walk(value);
@@ -191,28 +359,30 @@ function reshaped(value, swap, cut) {
 function pictureWithout(block, data, more = {}) {
   const { data: _data, source, ...rest } = block;
   const mimeType = block.mimeType ?? source?.media_type;
-  return { ...rest, ...(source ? { source: { ...source, data: undefined } } : {}), mimeType, bytes: Buffer.byteLength(data, 'base64'), ...more };
+  const clean = String(data).replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
+  return { ...rest, ...(source ? { source: { ...source, data: undefined } } : {}), mimeType, bytes: Buffer.byteLength(clean, 'base64'), ...more };
 }
 
-/** A log's line as it is kept: a long one with its pictures as files (saveLogImage), and its long texts cut if still too long. */
+/** A log's line as it is kept: pictures externalized and credentials redacted regardless of line size, long texts cut if over LINE_MAX. */
 function keptLine(project, line) {
-  if (line.length <= PICTURES_FROM) return line;
+  let parsed;
+  try { parsed = JSON.parse(line); } catch { return redactString(line, line.length > LINE_MAX); }
   const swap = (block, data) => pictureWithout(block, data, { file: saveLogImage(project, data, block.mimeType ?? block.source?.media_type) });
-  const out = JSON.stringify(reshaped(JSON.parse(line), swap, false));
+  const out = JSON.stringify(reshaped(parsed, swap, false));
   return out.length > LINE_MAX ? JSON.stringify(reshaped(JSON.parse(out), swap, true)) : out;
 }
 
-/** A line of a log as read: parsed, a long one without its pictures' bytes (a log from before they were kept as files). */
+/** A line of a log as read: parsed, with inline picture bytes and credentials redacted regardless of line size. */
 function readLine(text) {
   let value;
   try { value = JSON.parse(text); } catch { return null; /* half a line, from a crash mid-write */ }
-  if (text.length <= PICTURES_FROM) return value;
   const out = reshaped(value, (block, data) => pictureWithout(block, data), false);
   return text.length > LINE_MAX && JSON.stringify(out).length > LINE_MAX ? reshaped(out, (block) => block, true) : out;
 }
 
-/** A value read with its pictures' bytes left out (an agent's own record, read as it runs). */
-export const withoutPictures = (value) => reshaped(value, (block, data) => pictureWithout(block, data), false);
+/** A value read with its pictures' bytes and credential-like fields redacted (diagnostic boundary). */
+export const sanitizeDiagnostic = (value) => reshaped(value, (block, data) => pictureWithout(block, data), false);
+export const withoutPictures = sanitizeDiagnostic;
 
 /**
  * Each whole line of `file` from byte `from` to `to`, read a part at a time (a log is never in memory at once);
@@ -245,19 +415,38 @@ function eachLine(file, from, to, onLine) {
 
 const statOf = (file) => { try { return statSync(file); } catch { return null; } };
 
-/** Where a turn's log is (it may not be there yet); null: not a turn's id. */
+function readFirstPrompt(file) {
+  const found = statOf(file);
+  if (!found) return null;
+  let first = null;
+  eachLine(file, 0, Math.min(found.size, LINE_MAX), (text) => { first ??= text; });
+  return first === null ? null : readLine(first);
+}
+
+/** Where a turn's log is (canonical `~` encoding, falling back to legacy `-` only when it belongs to `turnId`); null: not a turn's id. */
 export function logFile(project, turnId) {
-  return typeof turnId === 'string' && ID.test(turnId) ? join(logsDir(project), `${fileOf(turnId)}.jsonl`) : null;
+  if (typeof turnId !== 'string' || !ID.test(turnId)) return null;
+  const canonical = join(logsDir(project), `${fileOf(turnId)}.jsonl`);
+  if (existsSync(canonical) || !turnId.includes(':')) return canonical;
+  const legacy = join(logsDir(project), `${legacyFileOf(turnId)}.jsonl`);
+  if (existsSync(legacy)) {
+    const head = readFirstPrompt(legacy);
+    if (!head?.meta?.turnId || head.meta.turnId === turnId) return legacy;
+  }
+  return canonical;
+}
+
+function modelLogFile(project, turnId) {
+  const canonical = join(logsDir(project), `${fileOf(turnId)}.model.jsonl`);
+  if (existsSync(canonical) || !turnId.includes(':')) return canonical;
+  const legacy = join(logsDir(project), `${legacyFileOf(turnId)}.model.jsonl`);
+  return existsSync(legacy) ? legacy : canonical;
 }
 
 /** A turn's first event, its prompt (who was asked, with what), read alone; null: no log, or no line yet. */
 export function logPrompt(project, turnId) {
   const file = logFile(project, turnId);
-  const found = file ? statOf(file) : null;
-  if (!found) return null;
-  let first = null;
-  eachLine(file, 0, Math.min(found.size, LINE_MAX), (text) => { first ??= text; });
-  return first === null ? null : readLine(first);
+  return file ? readFirstPrompt(file) : null;
 }
 
 /**
@@ -272,7 +461,7 @@ export function readLog(project, turnId, { since = null, calls: withCalls = true
   const file = logFile(project, turnId);
   const found = file ? statOf(file) : null;
   if (!found) return null;
-  const model = join(logsDir(project), `${fileOf(turnId)}.model.jsonl`);
+  const model = modelLogFile(project, turnId);
   const modelFound = withCalls ? statOf(model) : null;
   const modelSize = modelFound?.size ?? 0;
   const modelId = modelFound?.ino ?? 0;
@@ -285,7 +474,7 @@ export function readLog(project, turnId, { since = null, calls: withCalls = true
   const add = (text) => {
     const event = readLine(text);
     if (!event) return;
-    const size = text.length <= PICTURES_FROM ? text.length : JSON.stringify(event).length;
+    const size = JSON.stringify(event).length;
     kept.push({ event, size });
     keptSize += size;
     while (keptSize > EVENTS_READ_MAX && first < kept.length - 1) keptSize -= kept[first++].size;
@@ -339,7 +528,7 @@ export function unsavedTurns(project, { except = [] } = {}) {
   let names = [];
   try { names = readdirSync(logsDir(project)).filter((n) => n.endsWith('.jsonl') && !n.endsWith('.model.jsonl')); } catch { return []; }
   const saved = new Set((() => { try { return readdirSync(join(chatDir(project), 'turns')); } catch { return []; } })());
-  const skip = new Set(except.map(fileOf));
+  const skip = new Set(except.flatMap((id) => [fileOf(id), legacyFileOf(id)]));
   const found = names
     .map((name) => name.slice(0, -'.jsonl'.length))
     .filter((base) => !saved.has(`${base}.json`) && !skip.has(base))
@@ -348,7 +537,8 @@ export function unsavedTurns(project, { except = [] } = {}) {
     .slice(0, UNSAVED_MAX);
   const out = [];
   for (const { base } of found) {
-    const events = readLog(project, base, { calls: false })?.events ?? [];
+    const turnIdCandidate = decodeTurnFileBase(base);
+    const events = readLog(project, turnIdCandidate, { calls: false })?.events ?? [];
     const prompt = events.find((e) => e.kind === 'prompt');
     /* only a turn the chat started knows its own id and conversation (its `meta`) */
     if (prompt?.meta?.turnId && typeof prompt.meta.turnId === 'string') out.push({ turnId: prompt.meta.turnId, events });

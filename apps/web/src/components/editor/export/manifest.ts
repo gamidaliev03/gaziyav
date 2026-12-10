@@ -21,6 +21,8 @@ export interface ExportManifest {
 	/** Bits per channel of the file's video stream, and of the picture it carries (a 10-bit file may hold 8-bit content). */
 	file_bits?: number | null;
 	content_bits?: number | null;
+	/** Verification outcome for this written artifact (written-unchecked, verified, inconclusive, or invalid). */
+	verification?: "written-unchecked" | "verified" | "inconclusive" | "invalid";
 }
 
 export const MANIFEST_COLUMNS = [

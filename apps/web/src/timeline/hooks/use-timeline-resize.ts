@@ -11,7 +11,7 @@ import {
 } from "@/timeline/controllers/resize-controller";
 import type { ResizeSide } from "@/timeline/group-resize";
 import type { SnapPoint } from "@/timeline/snapping";
-import type { TimelineElement } from "@/timeline";
+import { isRetimableElement, type TimelineElement } from "@/timeline";
 import { applyElementUpdate } from "@/timeline/update-pipeline";
 import { RateStretchController, type StretchHost, mountStretchController } from "@/timeline/retime/stretch-controller";
 import { rateStretchOn } from "@/timeline/retime/tool";
@@ -54,16 +54,27 @@ export function useTimelineResize({
 			editor.timeline.previewElements({
 				updates: updates.map(({ trackId, elementId, patch }) => {
 					const element = all.find((track) => track.id === trackId)?.elements.find((e) => e.id === elementId);
-					// The keyframes the commit will have (a left trim keeps them on their frame of the picture): without
-					// them the preview showed the old keyframes until the mouse was released.
-					const animations = element
+					// Reuse the exact update-pipeline result (keyframes, beats, fades, and sliced speed-ramp
+					// retime curves) so live preview matches commit, audio, marks, and export (EDIT-05).
+					const applied = element
 						? applyElementUpdate({ element, patch: patch as Partial<TimelineElement>, context: { tracks, trackId } })
-								.animations
 						: undefined;
+					const previewUpdates: Partial<TimelineElement> = applied
+						? {
+								...patch,
+								trimStart: applied.trimStart,
+								trimEnd: applied.trimEnd,
+								startTime: applied.startTime,
+								duration: applied.duration,
+								animations: applied.animations,
+								...("beats" in applied ? { beats: applied.beats } : {}),
+								...(isRetimableElement(applied) && "retime" in patch ? { retime: applied.retime } : {}),
+							}
+						: (patch as Partial<TimelineElement>);
 					return {
 						trackId,
 						elementId,
-						updates: (element ? { ...patch, animations } : patch) as Partial<TimelineElement>,
+						updates: previewUpdates,
 					};
 				}),
 			});

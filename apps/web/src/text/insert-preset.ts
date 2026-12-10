@@ -19,19 +19,36 @@ export async function buildPresetElement({
 	preset,
 	content,
 	at,
+	canvasHeight: capturedCanvasHeight,
+	totalSeconds: capturedTotalSeconds,
+	playheadSeconds: capturedPlayheadSeconds,
+	fontLoader = primeFont,
 }: {
 	editor: EditorCore;
 	preset: TextPreset;
 	content?: string;
 	/** Seconds; defaults to the preset's placement rule. */
 	at?: number;
+	/** Pre-captured canvas height so async font loading cannot mix settings across projects (DATA-10). */
+	canvasHeight?: number;
+	/** Pre-captured timeline duration in seconds. */
+	totalSeconds?: number;
+	/** Pre-captured playhead position in seconds. */
+	playheadSeconds?: number;
+	/** Injectable font loader for deterministic testing. */
+	fontLoader?: (family: string) => Promise<unknown>;
 }) {
 	const project = editor.project.getActive();
+	const projectId = project.metadata.id;
+	const canvasHeight = capturedCanvasHeight ?? project.settings.canvasSize.height;
+	const total = capturedTotalSeconds ?? editor.timeline.getTotalDuration() / TICKS_PER_SECOND;
+	const playhead = capturedPlayheadSeconds ?? editor.playback.getCurrentTime() / TICKS_PER_SECOND;
 	// a downloaded font: the clip lands at once with its stand-in and redraws when the file is here
-	await primeFont(String(preset.params.fontFamily ?? ""));
-	const canvasHeight = project.settings.canvasSize.height;
-	const total = editor.timeline.getTotalDuration() / TICKS_PER_SECOND;
-	let start = at ?? editor.playback.getCurrentTime() / TICKS_PER_SECOND;
+	await fontLoader(String(preset.params.fontFamily ?? ""));
+	if (editor.project.getActiveOrNull()?.metadata.id !== projectId) {
+		throw new Error("Project changed while preparing preset font");
+	}
+	let start = at ?? playhead;
 	let duration = preset.duration;
 	if (at == null && preset.place === "end" && total > preset.duration) {
 		start = total - preset.duration;

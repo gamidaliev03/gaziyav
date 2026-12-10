@@ -23,12 +23,75 @@ function fileOf(id: string): string {
 	return path.join(folder(), `${id}.json`);
 }
 
+function tombstoneOf(id: string): string {
+	if (!ID.test(id)) throw new Error("Invalid project id");
+	return path.join(folder(), `${id}.deleted`);
+}
+
+interface ServerTombstone {
+	deletedAt: number;
+	minGeneration: number;
+}
+
+function readTombstone(id: string): ServerTombstone | null {
+	try {
+		const raw = fs.readFileSync(tombstoneOf(id), "utf8");
+		const parsed = JSON.parse(raw) as Partial<ServerTombstone> | null;
+		if (
+			parsed &&
+			typeof parsed.deletedAt === "number" &&
+			Number.isFinite(parsed.deletedAt) &&
+			typeof parsed.minGeneration === "number" &&
+			Number.isSafeInteger(parsed.minGeneration) &&
+			parsed.minGeneration >= 1
+		) {
+			return { deletedAt: parsed.deletedAt, minGeneration: parsed.minGeneration };
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+function writeTombstone(id: string, tombstone: ServerTombstone): void {
+	const file = tombstoneOf(id);
+	const tmp = `${file}.${randomUUID()}.tmp`;
+	let fd: number | null = null;
+	try {
+		fd = fs.openSync(tmp, "wx", 0o600);
+		fs.writeSync(fd, JSON.stringify(tombstone));
+		fs.fsyncSync(fd);
+		fs.closeSync(fd);
+		fd = null;
+		fs.renameSync(tmp, file);
+		syncDir(path.dirname(file));
+	} catch (error) {
+		if (fd !== null) {
+			try { fs.closeSync(fd); } catch {}
+		}
+		try { fs.rmSync(tmp, { force: true }); } catch {}
+		throw error;
+	}
+}
+
 export function writeProjectFile(id: string, raw: string): void {
 	if (raw.length > MAX_PROJECT_CODE_UNITS) throw new Error("The project copy is too large");
 	const file = fileOf(id);
 	const copy: unknown = JSON.parse(raw);
 	if (!isProjectDiskCopy(copy, id)) throw new Error("Invalid project copy");
+	const incomingGeneration = copy.generation;
+	// A delayed POST from before a permanent deletion cannot resurrect the deleted project.
+	const tombstone = readTombstone(id);
+	if (tombstone) {
+		const gen = incomingGeneration ?? 0;
+		if (gen < tombstone.minGeneration) return;
+	}
 	const last = newestProjectCopy(file, id);
+	// Generation fence: a late write from an earlier generation cannot overwrite a newer generation.
+	if (last && incomingGeneration !== undefined && last.generation !== undefined) {
+		if (incomingGeneration < last.generation) return;
+		if (incomingGeneration === last.generation && last.editedAt >= projectEditTime(copy.project)) return;
+	}
 	// A thumbnail or another background write can carry a later save time for an older document.
 	if (last && last.editedAt > projectEditTime(copy.project)) return;
 	const tmp = `${file}.${randomUUID()}.tmp`;
@@ -59,6 +122,9 @@ export function writeProjectFile(id: string, raw: string): void {
 			}
 		}
 		fs.renameSync(tmp, file);
+		if (tombstone) {
+			try { fs.rmSync(tombstoneOf(id), { force: true }); } catch {}
+		}
 		if (preparedPrevious) {
 			try {
 				fs.renameSync(previous, `${file}.prev`);
@@ -86,6 +152,7 @@ export function writeProjectFile(id: string, raw: string): void {
 export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 	const dir = folder();
 	const copies = new Map<string, number>();
+	const deleted = new Set<string>();
 	for (const name of fs.readdirSync(dir)) {
 		const full = path.join(dir, name);
 		try {
@@ -93,15 +160,21 @@ export function listProjectFiles(): Array<{ id: string; savedAt: number }> {
 				if (Date.now() - fs.statSync(full).mtimeMs > 3600_000) fs.rmSync(full, { force: true });
 				continue;
 			}
+			const tombstoneMatch = /^(.+)\.deleted$/.exec(name);
+			if (tombstoneMatch?.[1] && ID.test(tombstoneMatch[1])) {
+				deleted.add(tombstoneMatch[1]);
+				continue;
+			}
 			const match = /^(.+)\.json(?:\.prev)?$/.exec(name);
 			const id = match?.[1];
 			if (id && ID.test(id)) copies.set(id, Math.max(copies.get(id) ?? 0, fs.statSync(full).mtimeMs));
 		} catch {}
 	}
+	for (const id of deleted) copies.delete(id);
 	return Array.from(copies, ([id, savedAt]) => ({ id, savedAt }));
 }
 
-type SavedCopy = { file: string; raw: string; editedAt: number };
+type SavedCopy = { file: string; raw: string; editedAt: number; generation?: number };
 
 function readWholeCopy(file: string, id: string): SavedCopy | null {
 	try {
@@ -110,7 +183,9 @@ function readWholeCopy(file: string, id: string): SavedCopy | null {
 		const raw = fs.readFileSync(file, "utf8");
 		if (raw.length > MAX_PROJECT_CODE_UNITS) return null;
 		const copy: unknown = JSON.parse(raw);
-		return isProjectDiskCopy(copy, id) ? { file, raw, editedAt: projectEditTime(copy.project) } : null;
+		return isProjectDiskCopy(copy, id)
+			? { file, raw, editedAt: projectEditTime(copy.project), ...(copy.generation !== undefined ? { generation: copy.generation } : {}) }
+			: null;
 	} catch {
 		return null;
 	}
@@ -130,14 +205,19 @@ function newestProjectCopy(file: string, id: string): SavedCopy | null {
 
 /** Read the freshest valid edit, even when a stale write once replaced it as the current file. */
 export function readProjectFile(id: string): string | null {
+	if (readTombstone(id)) return null;
 	return newestProjectCopy(fileOf(id), id)?.raw ?? null;
 }
 
 export function removeProjectFile(id: string): void {
 	const file = fileOf(id);
+	const last = newestProjectCopy(file, id);
+	const existing = readTombstone(id);
+	const minGeneration = Math.max((last?.generation ?? 0) + 1, (existing?.minGeneration ?? 0) + 1);
 	fs.rmSync(file, { force: true });
 	fs.rmSync(`${file}.prev`, { force: true });
 	fs.rmSync(path.join(folder(), "versions", id), { recursive: true, force: true });
+	writeTombstone(id, { deletedAt: Date.now(), minGeneration });
 }
 
 // ── versions outside the copy they protect (IDEAL reliable §4; FCP's backups, Resolve's project backups) ──

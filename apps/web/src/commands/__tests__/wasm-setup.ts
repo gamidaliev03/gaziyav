@@ -1,5 +1,7 @@
 import { mock } from "bun:test";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 /**
  * bun cannot import the bundler-style `opencut-wasm` entry (it imports the
@@ -14,10 +16,18 @@ export function installOpenCutWasm(): Promise<void> {
 	return g.__openCutWasm;
 }
 
-async function instantiate(): Promise<void> {
+function resolveWasmDir(): string {
+	const workspacePkg = fileURLToPath(new URL("../../../../../rust/wasm/pkg", import.meta.url));
+	if (existsSync(`${workspacePkg}/opencut_wasm_bg.wasm`)) {
+		return workspacePkg;
+	}
 	const require = createRequire(import.meta.url);
 	const entry = require.resolve("opencut-wasm");
-	const dir = entry.slice(0, entry.lastIndexOf("/"));
+	return entry.slice(0, entry.lastIndexOf("/"));
+}
+
+async function instantiate(): Promise<void> {
+	const dir = resolveWasmDir();
 	const bindings = await import(`${dir}/opencut_wasm_bg.js`);
 	const bytes = await Bun.file(`${dir}/opencut_wasm_bg.wasm`).arrayBuffer();
 	const { instance } = await WebAssembly.instantiate(bytes, {

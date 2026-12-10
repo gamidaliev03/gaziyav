@@ -1,4 +1,14 @@
 /* Modal Studio — node canvas UI (no build step, vanilla ES modules). */
+import {
+  LS_SETTINGS,
+  assetRel,
+  clearLegacyStoredKey,
+  createConnectionController,
+  originOf,
+  readStoredSettings,
+  redactSecrets,
+  sanitizeGraphPayload,
+} from "./connection.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -7,7 +17,6 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const LS_GRAPH = "modalstudio.graph.v2";
-const LS_SETTINGS = "modalstudio.settings.v2";
 const FREE_CREDIT = 30;
 
 const ICONS = {
@@ -82,6 +91,7 @@ const state = {
   selected: null,
   selectedEdge: null,
   settings: { base: "", key: "" },
+  hasLegacyStoredKey: false,
   busy: false,
   stopRequested: false,
   activeJobs: new Set(),
@@ -102,46 +112,105 @@ const state = {
 };
 
 /* ------------------------------------------------------------------ api */
+let connectionController = createConnectionController({
+  initialSettings: state.settings,
+  storage: localStorage,
+  onCommit({ settings, health, catalog }) {
+    state.settings = { ...settings };
+    state.hasLegacyStoredKey = false;
+    if (health?.mode) state.mode = health.mode;
+    if (catalog) applyCatalogData(catalog);
+  },
+});
+
 const API = {
-  base() { return (state.settings.base || "").replace(/\/+$/, ""); },
-  key() { return state.settings.key || ""; },
-  url(path) { return `${this.base()}${path}`; },
+  base() { return connectionController.getSettings().base; },
+  key() { return connectionController.getSettings().key; },
+  url(path) { return connectionController.activeClient().url(path); },
   fileUrl(asset) {
-    if (!asset) return "";
-    const url = asset.url || `/api/files/${asset.rel}`;
-    if (!this.key()) return this.base() + url;
-    return `${this.base()}${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(this.key())}`;
+    return connectionController.cachedMediaUrl(asset, "view");
   },
   downloadUrl(asset) {
-    if (!asset) return "";
-    const url = asset.url || `/api/files/${asset.rel}`;
-    const rel = String(asset.rel || url.replace(/^\/api\/files\//, ""));
-    const base = `${this.base()}/api/download/${rel}`;
-    return this.key() ? `${base}?key=${encodeURIComponent(this.key())}` : base;
+    return connectionController.cachedMediaUrl(asset, "download") || "#";
+  },
+  mediaAttrs(asset, extra = "") {
+    const rel = assetRel(asset);
+    const cached = this.fileUrl(asset);
+    const srcAttr = cached ? ` src="${esc(cached)}"` : "";
+    return `data-media-rel="${esc(rel)}"${srcAttr}${extra ? ` ${extra}` : ""}`;
+  },
+  downloadAttrs(asset, extra = "") {
+    const rel = assetRel(asset);
+    const name = asset?.name || rel.split("/").pop() || "result";
+    const cached = connectionController.cachedMediaUrl(asset, "download");
+    const hrefAttr = cached ? `href="${esc(cached)}"` : `href="#download"`;
+    return `${hrefAttr} data-download-rel="${esc(rel)}" data-download-name="${esc(name)}" download="${esc(name)}" rel="noopener"${extra ? ` ${extra}` : ""}`;
+  },
+  async resolveMedia(asset, action = "view", options = {}) {
+    return connectionController.resolveMediaUrl(asset, action, options);
   },
   async req(path, options = {}) {
-    const headers = { ...(options.headers || {}) };
-    if (this.key()) headers["X-Studio-Key"] = this.key();
-    if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-    const response = await fetch(this.url(path), { ...options, headers });
-    let data = null;
-    try { data = await response.json(); } catch (_) { /* empty */ }
-    if (!response.ok) {
-      const message = (data && (data.detail || data.error)) || `HTTP ${response.status}`;
-      const error = new Error(typeof message === "string" ? message : JSON.stringify(message));
-      error.status = response.status;
-      throw error;
-    }
-    return data;
+    return connectionController.activeClient().req(path, options);
   },
   get(path) { return this.req(path); },
   post(path, body) { return this.req(path, { method: "POST", body: JSON.stringify(body) }); },
   async upload(file) {
-    const form = new FormData();
-    form.append("file", file);
-    return this.req("/api/upload", { method: "POST", body: form });
+    return connectionController.activeClient().upload(file);
   },
 };
+
+function hydrateMedia(root = document) {
+  if (!root) return;
+  $$("[data-media-rel]", root).forEach((el) => {
+    const rel = el.dataset.mediaRel;
+    if (!rel) return;
+    if (!el.getAttribute("src")) {
+      API.resolveMedia({ rel }, "view").then((url) => {
+        if (url && el.isConnected && el.dataset.mediaRel === rel) {
+          el.setAttribute("src", url);
+        }
+      }).catch(() => {});
+    }
+    if (el.tagName === "IMG" && !el.dataset.mediaRetryBound) {
+      el.dataset.mediaRetryBound = "1";
+      el.addEventListener("error", () => {
+        if (el.dataset.retry) return;
+        el.dataset.retry = "1";
+        setTimeout(() => {
+          API.resolveMedia({ rel }, "view", { forceRefresh: true }).then((url) => {
+            if (url && el.isConnected && el.dataset.mediaRel === rel) {
+              el.setAttribute("src", url);
+            }
+          }).catch(() => {});
+        }, 1200);
+      });
+    }
+  });
+  $$("a[data-download-rel]", root).forEach((link) => {
+    if (link.dataset.downloadBound) return;
+    link.dataset.downloadBound = "1";
+    const rel = link.dataset.downloadRel;
+    const filename = link.dataset.downloadName || rel.split("/").pop() || "result";
+    link.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        const url = await API.resolveMedia({ rel }, "download", { forceRefresh: true });
+        if (!url) return;
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.rel = "noopener";
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } catch (error) {
+        toast(redactSecrets(error.message, [API.key()]), "error");
+      }
+    });
+  });
+}
 
 /* ------------------------------------------------------------- helpers */
 function uid(prefix = "n") { return `${prefix}${Math.random().toString(36).slice(2, 9)}`; }
@@ -230,13 +299,19 @@ function toast(message, type = "", ms = 3600) {
 }
 
 /* --------------------------------------------------------------- models */
-async function loadCatalog() {
-  const data = await API.get("/api/catalog");
+function applyCatalogData(data) {
   state.models = data.models || [];
   state.gpus = data.gpus || {};
   state.authRequired = !!data.auth_required;
+  if (data.mode) state.mode = data.mode;
   renderRailModels();
   updateChrome();
+}
+
+async function loadCatalog() {
+  const data = await API.get("/api/catalog");
+  applyCatalogData(data);
+  return data;
 }
 
 function newParams(model) {
@@ -501,7 +576,7 @@ function slotsHtml(node, defs) {
         const source = sourceNode(edge);
         if (!source) return "";
         const linked = (source.result || []).find((asset) => asset.kind === def.kind);
-        const thumb = linked && linked.kind === "image" ? `<img src="${API.fileUrl(linked)}" alt=""/>` : "";
+        const thumb = linked && linked.kind === "image" ? `<img ${API.mediaAttrs(linked, 'alt=""')}/>` : "";
         return `<span class="edge-chip">${thumb}<i></i>${esc(TYPES[source.type].title)}</span>`;
       }).join("");
       return `${items.join("")}${chips}`;
@@ -514,7 +589,7 @@ function slotsHtml(node, defs) {
 function slotAssetHtml(asset, def, index) {
   if (def.kind === "image") {
     return `<div class="slot filled" data-slot="${esc(def.slot)}" data-index="${index}" data-accept="image" title="${esc(asset.name || "")}">
-      <img src="${API.fileUrl(asset)}" alt="" draggable="false"/>
+      <img ${API.mediaAttrs(asset, 'alt="" draggable="false"')}/>
       <button class="slot-remove" data-remove="${esc(def.slot)}" data-index="${index}" title="Убрать">×</button>
     </div>`;
   }
@@ -539,9 +614,9 @@ function previewBody(node) {
   const result = source?.result?.[0];
   let inner = `<div class="preview-empty">${ICONS.link}<span>Подключи «Фото», «Видео» или «Озвучку» и запусти граф — результат появится здесь.</span></div>`;
   if (result) {
-    if (result.kind === "image") inner = `<img src="${API.fileUrl(result)}" alt="" loading="lazy"/>`;
-    else if (result.kind === "video") inner = `<video src="${API.fileUrl(result)}" controls playsinline preload="metadata"></video>`;
-    else if (result.kind === "audio") inner = `<audio src="${API.fileUrl(result)}" controls preload="metadata"></audio>`;
+    if (result.kind === "image") inner = `<img ${API.mediaAttrs(result, 'alt="" loading="lazy"')}/>`;
+    else if (result.kind === "video") inner = `<video ${API.mediaAttrs(result, 'controls playsinline preload="metadata"')}></video>`;
+    else if (result.kind === "audio") inner = `<audio ${API.mediaAttrs(result, 'controls preload="metadata"')}></audio>`;
   }
   const meta = source
     ? `<b>${esc(TYPES[source.type].title)}</b><span class="sep">·</span><span>${esc(modelOf(source)?.title || "")}</span>`
@@ -555,9 +630,9 @@ function previewHtml(node) {
   if (!result && !running) return "";
   let inner = `<div class="preview-empty">${ICONS.imageIcon}<span>Результат появится здесь</span></div>`;
   if (result) {
-    if (result.kind === "image") inner = `<img src="${API.fileUrl(result)}" alt="" loading="lazy"/>`;
-    else if (result.kind === "video") inner = `<video src="${API.fileUrl(result)}" controls playsinline preload="metadata"></video>`;
-    else if (result.kind === "audio") inner = `<audio src="${API.fileUrl(result)}" controls preload="metadata"></audio>`;
+    if (result.kind === "image") inner = `<img ${API.mediaAttrs(result, 'alt="" loading="lazy"')}/>`;
+    else if (result.kind === "video") inner = `<video ${API.mediaAttrs(result, 'controls playsinline preload="metadata"')}></video>`;
+    else if (result.kind === "audio") inner = `<audio ${API.mediaAttrs(result, 'controls preload="metadata"')}></audio>`;
   }
   const tag = result
     ? `<span class="preview-tag">${result.width ? `${result.width}×${result.height}` : fmtBytes(result.bytes)}${result.duration ? ` · ${result.duration.toFixed(1)} с` : ""}</span>`
@@ -565,7 +640,7 @@ function previewHtml(node) {
   const actions = result
     ? `<div class="preview-bar">
          <button type="button" class="preview-action" data-expand>${ICONS.expand}<span>Открыть</span></button>
-         <a class="preview-action" href="${API.downloadUrl(result)}" download rel="noopener">${ICONS.download}<span>Скачать</span></a>
+         <a class="preview-action" ${API.downloadAttrs(result)}>${ICONS.download}<span>Скачать</span></a>
        </div>`
     : "";
   const runningOverlay = running
@@ -601,6 +676,7 @@ function footerHtml(node) {
 
 /* --------------------------------------------------------------- binding */
 function bindNodeBody(el, node) {
+  hydrateMedia(el);
   const prompt = $("[data-prompt]", el);
   if (prompt) {
     prompt.addEventListener("input", () => {
@@ -1478,10 +1554,11 @@ function openLightbox(asset) {
   const body = $("#lightbox-body");
   const foot = $("#lightbox-foot");
   if (!asset) return;
-  if (asset.kind === "image") body.innerHTML = `<img src="${API.fileUrl(asset)}" alt=""/>`;
-  else if (asset.kind === "video") body.innerHTML = `<video src="${API.fileUrl(asset)}" controls autoplay playsinline></video>`;
-  else body.innerHTML = `<audio src="${API.fileUrl(asset)}" controls autoplay></audio>`;
-  foot.innerHTML = `<span><b>${esc(asset.name || "result")}</b></span>${asset.width ? `<span>${asset.width}×${asset.height}</span>` : ""}${asset.duration ? `<span>${asset.duration.toFixed(1)} с</span>` : ""}<span>${fmtBytes(asset.bytes)}</span><a href="${API.downloadUrl(asset)}" download rel="noopener">скачать</a>`;
+  if (asset.kind === "image") body.innerHTML = `<img ${API.mediaAttrs(asset, 'alt=""')}/>`;
+  else if (asset.kind === "video") body.innerHTML = `<video ${API.mediaAttrs(asset, 'controls autoplay playsinline')}></video>`;
+  else body.innerHTML = `<audio ${API.mediaAttrs(asset, 'controls autoplay')}></audio>`;
+  foot.innerHTML = `<span><b>${esc(asset.name || "result")}</b></span>${asset.width ? `<span>${asset.width}×${asset.height}</span>` : ""}${asset.duration ? `<span>${asset.duration.toFixed(1)} с</span>` : ""}<span>${fmtBytes(asset.bytes)}</span><a ${API.downloadAttrs(asset)}>скачать</a>`;
+  hydrateMedia($("#lightbox"));
   $("#lightbox").classList.remove("hidden");
 }
 function closeLightbox() {
@@ -1535,17 +1612,18 @@ function renderResults() {
     const output = job.outputs[0];
     let media = `<span>${ICONS.imageIcon}</span>`;
     let play = "";
-    if (output.kind === "image") media = `<img src="${API.fileUrl(output)}" loading="lazy" alt=""/>`;
+    if (output.kind === "image") media = `<img ${API.mediaAttrs(output, 'loading="lazy" alt=""')}/>`;
     else if (output.kind === "video") {
-      media = `<video src="${API.fileUrl(output)}" muted preload="metadata" playsinline></video>`;
+      media = `<video ${API.mediaAttrs(output, 'muted preload="metadata" playsinline')}></video>`;
       play = `<span class="play">${ICONS.play}</span>`;
     } else if (output.kind === "audio") media = ICONS.audio;
     return `<div class="result-card" data-job-id="${esc(job.id)}">
       <div class="result-thumb">${media}${play}</div>
-      <a class="result-dl" href="${API.downloadUrl(output)}" download rel="noopener" data-no-open title="Скачать">${ICONS.download}</a>
+      <a class="result-dl" ${API.downloadAttrs(output, 'data-no-open title="Скачать"')}>${ICONS.download}</a>
       <div class="result-meta"><b>${esc(job.model_title)}</b><small>${job.cost_usd ? fmtCost(job.cost_usd) : ""}${job.gpu_seconds ? ` · ${fmtTime(job.gpu_seconds)}` : ""}</small></div>
     </div>`;
   }).join("");
+  hydrateMedia(host);
   $$(".result-card", host).forEach((card) => card.addEventListener("click", (event) => {
     if (event.target.closest("[data-no-open]")) return;
     const job = done.find((j) => j.id === card.dataset.jobId);
@@ -1669,14 +1747,17 @@ async function renderHistory() {
   body.innerHTML = state.jobs.map((job) => {
     const output = (job.outputs || [])[0];
     const thumb = output && output.kind === "image"
-      ? `<img src="${API.fileUrl(output)}" loading="lazy" alt=""/>`
+      ? `<img ${API.mediaAttrs(output, 'loading="lazy" alt=""')}/>`
       : output && output.kind === "video"
-        ? `<video src="${API.fileUrl(output)}" muted preload="metadata"></video>`
+        ? `<video ${API.mediaAttrs(output, 'muted preload="metadata"')}></video>`
         : output ? ICONS.audio : ICONS.imageIcon;
     const statusClass = job.status === "error" ? "error" : job.status === "running" || job.status === "queued" ? "running" : "";
+    const dlHtml = output
+      ? `<a class="history-dl" ${API.downloadAttrs(output, 'title="Скачать файл" data-no-open')}>${ICONS.download}</a>`
+      : "";
     return `<div class="history-item" data-job="${esc(job.id)}">
       <div class="history-thumb">${thumb}</div>
-      <a class="history-dl" href="${API.downloadUrl(output)}" download rel="noopener" title="Скачать файл" data-no-open>${ICONS.download}</a>
+      ${dlHtml}
       <div class="history-info">
         <b>${esc(job.model_title)}</b>
         <small>${esc((job.params?.prompt || job.params?.tts_text || "").slice(0, 90))}</small>
@@ -1684,6 +1765,7 @@ async function renderHistory() {
       </div>
     </div>`;
   }).join("");
+  hydrateMedia(body);
   $$(".history-item", body).forEach((item) => item.addEventListener("click", (event) => {
     if (event.target.closest("[data-no-open]")) return;
     const job = state.jobs.find((j) => j.id === item.dataset.job);
@@ -1692,20 +1774,30 @@ async function renderHistory() {
 }
 
 async function renderSettings() {
+  const active = connectionController.getSettings();
   $("#drawer-kicker").textContent = "Настройки";
   $("#drawer-title").textContent = "Подключение";
   $("#drawer-body").innerHTML = `
     <div class="settings-block">
       <div class="field">
         <label>API URL</label>
-        <input id="set-base" type="text" value="${esc(state.settings.base || "")}" placeholder="оставь пустым — тот же сервер" />
+        <input id="set-base" type="text" value="${esc(active.base || "")}" placeholder="оставь пустым — тот же сервер" />
         <span class="hint">Для локального UI можно указать https://…modal.run</span>
       </div>
       <div class="field">
         <label>Ключ доступа</label>
-        <input id="set-key" type="password" value="${esc(state.settings.key || "")}" placeholder="STUDIO_KEY" />
-        <span class="hint">Хранится только в этом браузере (localStorage).</span>
+        <input id="set-key" type="password" value="" autocomplete="off" placeholder="STUDIO_KEY" />
+        <span class="hint">Хранится только в памяти текущей вкладки (не записывается в localStorage и URL).</span>
       </div>
+      <label class="field hidden" id="set-origin-confirm-wrap" style="display:flex;gap:8px;align-items:center">
+        <input id="set-origin-confirm" type="checkbox" />
+        <span class="hint">Подтверждаю отправку текущего ключа на новый адрес сервера</span>
+      </label>
+      ${state.hasLegacyStoredKey ? `<div class="note-card" id="legacy-key-card">
+        <b>Устаревший ключ в браузере.</b> В localStorage найден ключ от прошлой версии.
+        После повторного сохранения он будет удалён. Если ключ ранее попадал в URL или localStorage, рекомендуем перевыпустить <code>STUDIO_KEY</code>.
+        <div style="margin-top:8px"><button class="btn ghost" type="button" id="set-clear-legacy">Удалить ключ из localStorage</button></div>
+      </div>` : ""}
       <div class="settings-actions">
         <button class="btn primary" id="set-save">Сохранить</button>
         <button class="btn ghost" id="set-test">Проверить связь</button>
@@ -1726,31 +1818,75 @@ async function renderSettings() {
         Каталог и цены — в <code>studio/models.json</code>.
       </div>
     </div>`;
-  $("#set-save").addEventListener("click", () => {
-    state.settings.base = $("#set-base").value.trim();
-    state.settings.key = $("#set-key").value.trim();
-    localStorage.setItem(LS_SETTINGS, JSON.stringify(state.settings));
-    toast("Настройки сохранены", "success");
-    loadCatalog().then(() => {
-      updateChrome();
-      renderRailModels();
-      if (!state.nodes.length) demoGraph("photo-video");
-      closeDrawer();
-      updateResults();
-      updateGenRecent();
-      if (state.screen === "generators") renderGenerators();
-    }).catch((error) => toast(error.message, "error"));
-  });
-  $("#set-test").addEventListener("click", async () => {
-    state.settings.base = $("#set-base").value.trim();
-    state.settings.key = $("#set-key").value.trim();
+
+  const baseInput = $("#set-base");
+  const keyInput = $("#set-key");
+  const originConfirmWrap = $("#set-origin-confirm-wrap");
+  const originConfirm = $("#set-origin-confirm");
+  if (keyInput) keyInput.value = active.key || "";
+
+  function updateOriginWarning() {
+    if (!originConfirmWrap || !baseInput || !keyInput) return;
+    const currentActive = connectionController.getSettings();
+    let changed = false;
     try {
-      const health = await API.get("/api/health");
-      toast(`Связь есть · ${health.mode}`, "success");
-      await loadCatalog();
-      if (!state.nodes.length) demoGraph("photo-video");
-    } catch (error) { toast(`Нет связи: ${error.message}`, "error"); }
+      changed =
+        Boolean(currentActive.key) &&
+        keyInput.value.trim() === currentActive.key &&
+        originOf(baseInput.value.trim(), window.location.origin) !== originOf(currentActive.base, window.location.origin);
+    } catch (_) {
+      changed = false;
+    }
+    originConfirmWrap.classList.toggle("hidden", !changed);
+    if (!changed && originConfirm) originConfirm.checked = false;
+  }
+  baseInput?.addEventListener("input", updateOriginWarning);
+  keyInput?.addEventListener("input", updateOriginWarning);
+  updateOriginWarning();
+
+  const clearLegacyBtn = $("#set-clear-legacy");
+  if (clearLegacyBtn) {
+    clearLegacyBtn.addEventListener("click", () => {
+      clearLegacyStoredKey(localStorage);
+      state.hasLegacyStoredKey = false;
+      $("#legacy-key-card")?.remove();
+      toast("Старый ключ удалён из localStorage. При необходимости перевыпустите STUDIO_KEY.", "success", 5000);
+    });
+  }
+
+  $("#set-save").addEventListener("click", async () => {
+    const draft = { base: baseInput.value.trim(), key: keyInput.value.trim() };
+    const result = await connectionController.saveDraft(draft, {
+      confirmKeyOnOriginChange: Boolean(originConfirm?.checked),
+    });
+    if (result.stale) return;
+    if (!result.ok) {
+      updateOriginWarning();
+      toast(result.error?.message || "Не удалось сохранить подключение", "error", 5000);
+      return;
+    }
+    toast("Настройки сохранены", "success");
+    if (!state.nodes.length) demoGraph("photo-video");
+    closeDrawer();
+    updateResults();
+    updateGenRecent();
+    if (state.screen === "generators") renderGenerators();
   });
+
+  $("#set-test").addEventListener("click", async () => {
+    const draft = { base: baseInput.value.trim(), key: keyInput.value.trim() };
+    const result = await connectionController.testDraft(draft, {
+      confirmKeyOnOriginChange: Boolean(originConfirm?.checked),
+    });
+    if (result.stale) return;
+    if (!result.ok) {
+      updateOriginWarning();
+      toast(`Нет связи: ${result.error?.message || "ошибка проверки"}`, "error", 5000);
+      return;
+    }
+    toast(`Связь и каталог подтверждены · ${result.health?.mode || "ok"}`, "success");
+  });
+
   $("#graph-export").addEventListener("click", exportGraph);
   $("#graph-import").addEventListener("click", importGraph);
   $("#graph-reset").addEventListener("click", () => {
@@ -1761,12 +1897,13 @@ async function renderSettings() {
     const rows = storage.items.map((item) => `<div class="storage-row"><span>${esc(item.id)}</span><span class="${item.present ? "ok" : ""}">${item.present ? "на месте" : "нет"} · ${item.size_gb} ГБ</span></div>`).join("");
     $("#storage-card").innerHTML = `<b>Volume.</b> занято по манифесту ${storage.present_gb} ГБ из 1 ТБ.<div style="margin-top:6px">${rows}</div>`;
   } catch (error) {
-    $("#storage-card").textContent = `Volume: ${error.message}`;
+    $("#storage-card").textContent = `Volume: ${redactSecrets(error.message, [API.key()])}`;
   }
 }
 
 function exportGraph() {
-  const data = JSON.stringify({ nodes: state.nodes, edges: state.edges, view: state.view }, null, 2);
+  const clean = sanitizeGraphPayload({ nodes: state.nodes, edges: state.edges, view: state.view });
+  const data = JSON.stringify(clean, null, 2);
   const blob = new Blob([data], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -1804,7 +1941,7 @@ function saveGraphDebounced() {
   saveTimer = setTimeout(saveGraph, 350);
 }
 function saveGraph() {
-  const payload = {
+  const payload = sanitizeGraphPayload({
     nodes: state.nodes.map((node) => ({
       id: node.id, type: node.type, x: node.x, y: node.y, modelId: node.modelId,
       params: node.params, text: node.text, inputs: node.inputs, status: node.status,
@@ -1812,7 +1949,7 @@ function saveGraph() {
     })),
     edges: state.edges,
     view: state.view,
-  };
+  });
   try { localStorage.setItem(LS_GRAPH, JSON.stringify(payload)); } catch (_) { /* quota */ }
 }
 function restoreGraph() {
@@ -1937,8 +2074,8 @@ function genUploadsHtml(slots) {
     const assets = state.gen.inputs[def.slot] || [];
     const files = assets.map((asset, index) => {
       let media = "";
-      if (def.kind === "image") media = `<img src="${API.fileUrl(asset)}" alt=""/>`;
-      else if (def.kind === "video") media = `<video src="${API.fileUrl(asset)}" muted preload="metadata"></video>`;
+      if (def.kind === "image") media = `<img ${API.mediaAttrs(asset, 'alt=""')}/>`;
+      else if (def.kind === "video") media = `<video ${API.mediaAttrs(asset, 'muted preload="metadata"')}></video>`;
       else media = `<div class="gaudio">${ICONS.audio}<span>${esc((asset.name || "").slice(0, 16))}</span></div>`;
       return `<div class="gen-file" title="${esc(asset.name || "")}">${media}<span class="gname">${esc(asset.name || "")}</span><button type="button" class="gremove" data-gremove="${esc(def.slot)}" data-index="${index}">×</button></div>`;
     }).join("");
@@ -1990,8 +2127,8 @@ function renderGenForm() {
       <div class="model-meta" style="margin-top:7px">${esc(model.description || "")}</div>
     </div>
 
-    ${result ? `<div class="gen-result">${result.kind === "image" ? `<img src="${API.fileUrl(result)}" alt="" onerror="if(!this.dataset.retry){this.dataset.retry='1';setTimeout(()=>{this.src='${API.fileUrl(result)}'},1200)}"/>` : result.kind === "video" ? `<video src="${API.fileUrl(result)}" controls playsinline></video>` : `<audio src="${API.fileUrl(result)}" controls></audio>`}
-      <div class="gen-result-bar"><span>${result.width ? `${result.width}×${result.height}` : ""}${result.duration ? ` · ${result.duration.toFixed(1)} с` : ""} · ${fmtCost(state.gen.cost)}</span><button type="button" class="btn ghost" data-gopen>Открыть</button><a class="btn primary" href="${API.downloadUrl(result)}" download>Скачать</a></div>
+    ${result ? `<div class="gen-result">${result.kind === "image" ? `<img ${API.mediaAttrs(result, 'alt=""')}/>` : result.kind === "video" ? `<video ${API.mediaAttrs(result, 'controls playsinline')}></video>` : `<audio ${API.mediaAttrs(result, 'controls')}></audio>`}
+      <div class="gen-result-bar"><span>${result.width ? `${result.width}×${result.height}` : ""}${result.duration ? ` · ${result.duration.toFixed(1)} с` : ""} · ${fmtCost(state.gen.cost)}</span><button type="button" class="btn ghost" data-gopen>Открыть</button><a class="btn primary" ${API.downloadAttrs(result)}>Скачать</a></div>
     </div>` : ""}
 
     ${model.kind !== "lipsync" ? `<div class="gen-card">
@@ -2075,6 +2212,7 @@ function renderGenForm() {
   if (cancel) cancel.addEventListener("click", () => { if (state.gen.jobId) API.post(`/api/jobs/${state.gen.jobId}/cancel`, {}).catch(() => {}); });
 
   host.onsubmit = (event) => { event.preventDefault(); genGenerate(); };
+  hydrateMedia(host);
 }
 
 function renderGenerators() {
@@ -2229,9 +2367,10 @@ async function updateGenRecent() {
     if (!jobs.length) { host.innerHTML = `<div class="results-empty">Здесь появятся готовые файлы.<br/>Запусти первый генератор.</div>`; return; }
     host.innerHTML = jobs.map((job) => {
       const output = job.outputs[0];
-      const thumb = output.kind === "image" ? `<img src="${API.fileUrl(output)}" loading="lazy" alt="" onerror="if(!this.dataset.retry){this.dataset.retry='1';setTimeout(()=>{this.src='${API.fileUrl(output)}'},1500)}"/>` : output.kind === "video" ? `<video src="${API.fileUrl(output)}" muted preload="metadata"></video>` : ICONS.audio;
+      const thumb = output.kind === "image" ? `<img ${API.mediaAttrs(output, 'loading="lazy" alt=""')}/>` : output.kind === "video" ? `<video ${API.mediaAttrs(output, 'muted preload="metadata"')}></video>` : ICONS.audio;
       return `<div class="gr-item" data-grjob="${esc(job.id)}"><div class="gr-thumb">${thumb}</div><div class="gr-meta"><b>${esc(job.model_title)}</b><small>${job.cost_usd ? fmtCost(job.cost_usd) : ""}${job.gpu_seconds ? ` · ${fmtTime(job.gpu_seconds)}` : ""}</small></div></div>`;
     }).join("");
+    hydrateMedia(host);
     $$("[data-grjob]", host).forEach((item) => item.addEventListener("click", () => {
       const job = jobs.find((entry) => entry.id === item.dataset.grjob);
       if (job?.outputs?.[0]) openLightbox(job.outputs[0]);
@@ -2347,10 +2486,19 @@ function bindStatic() {
 
 /* ------------------------------------------------------------------ init */
 async function init() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LS_SETTINGS) || "{}");
-    state.settings = { base: saved.base || "", key: saved.key || "" };
-  } catch (_) { /* ignore */ }
+  const stored = readStoredSettings(localStorage);
+  state.settings = { base: stored.base || "", key: stored.legacyKey || "" };
+  state.hasLegacyStoredKey = stored.hasLegacyStoredKey;
+  connectionController = createConnectionController({
+    initialSettings: state.settings,
+    storage: localStorage,
+    onCommit({ settings, health, catalog }) {
+      state.settings = { ...settings };
+      state.hasLegacyStoredKey = false;
+      if (health?.mode) state.mode = health.mode;
+      if (catalog) applyCatalogData(catalog);
+    },
+  });
 
   bindStatic();
   try {
@@ -2361,7 +2509,7 @@ async function init() {
     await loadCatalog();
   } catch (error) {
     if (error.status === 401) { state.authRequired = true; requireKey(); }
-    else toast(`Каталог не загрузился: ${error.message}`, "error", 7000);
+    else toast(`Каталог не загрузился: ${redactSecrets(error.message, [API.key()])}`, "error", 7000);
   }
 
   if (!restoreGraph()) {
@@ -2389,5 +2537,12 @@ function requireKey() {
   openDrawer("settings");
 }
 
-window.__studio = { state, demoGraph, runAll, addNode, fitView, selectNode };
+window.__studio = {
+  getState: () => ({ ...state, settings: { base: state.settings.base, keyConfigured: Boolean(state.settings.key) } }),
+  demoGraph,
+  runAll,
+  addNode,
+  fitView,
+  selectNode,
+};
 init();

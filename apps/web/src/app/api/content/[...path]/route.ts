@@ -2,7 +2,7 @@
 // plays, a video exports or an AI job runs). Localhost only, like every studio route.
 import fs from "node:fs";
 import path from "node:path";
-import { cacheInfo, clearCache, ensureCached, setPaused } from "@/content/server/cloud";
+import { cacheInfo, clearCacheDetailed, ensureCached, setPaused } from "@/content/server/cloud";
 import { bundledFileOf, CONTENT_TYPES, cloudFileOf } from "@/content/server/files";
 
 export const runtime = "nodejs";
@@ -82,6 +82,27 @@ export async function DELETE(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);
 	if (denied) return denied;
 	const [head] = (await ctx.params).path;
-	if (head === "cache") return json({ freed: clearCache() });
+	if (head === "cache") {
+		try {
+			const report = clearCacheDetailed();
+			return json(report, report.ok ? 200 : 500);
+		} catch (error) {
+			return json(
+				{
+					ok: false,
+					cleared: 0,
+					failed: 1,
+					remaining: -1,
+					freed: 0,
+					freedBytes: 0,
+					protectedFiles: 0,
+					protectedBytes: 0,
+					remainingBytes: -1,
+					error: error instanceof Error ? error.message : String(error),
+				},
+				500,
+			);
+		}
+	}
 	return json({ error: "Unknown request" }, 404);
 }

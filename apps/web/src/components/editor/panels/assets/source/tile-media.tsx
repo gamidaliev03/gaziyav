@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MediaAsset } from "@/media/types";
-import { useSourceMarks } from "@/media/source-marks";
+import { useSourceMarks, type SourceMarks } from "@/media/source-marks";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
 import { waveformCache } from "@/services/waveform-cache/service";
+import { createSourceRangeDragController, type SourceRangeDragController } from "./source-controller";
 import { clearSkim, setSkim, useSourceStore } from "./source-store";
 
 /** A playable URL for a media item (its own blob URL, else one made from the file). */
@@ -62,34 +63,76 @@ export function WaveformBars({ peaks, className }: { peaks: number[] | null; cla
 }
 
 /**
- * In/Out of a media item as a bar along the bottom of its tile. The marked part slides as a whole by its middle (the
+ * In/Out of a media item as a bar along the bottom of its tile. The marked part slides as a whole by its middle,
+ * committing once on release and rolling back cleanly on pointercancel, lost capture, or Escape (EDIT-13).
  */
 export function MarksBar({ asset }: { asset: MediaAsset }) {
-	const marks = useSourceMarks((state) => state.marks[asset.id]);
+	const persistedMarks = useSourceMarks((state) => state.marks[asset.id]);
+	const [previewMarks, setPreviewMarks] = useState<SourceMarks | undefined>(undefined);
 	const track = useRef<HTMLDivElement>(null);
+	const assetRef = useRef(asset);
+	assetRef.current = asset;
+
+	const dragControllerRef = useRef<SourceRangeDragController | null>(null);
+	if (!dragControllerRef.current) {
+		dragControllerRef.current = createSourceRangeDragController({
+			getAsset: () => assetRef.current,
+			getDuration: () => assetRef.current.duration ?? 0,
+			getTime: () => 0,
+			onPreviewMarksChange: setPreviewMarks,
+		});
+	}
+
+	useEffect(() => {
+		const ctrl = dragControllerRef.current;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || !ctrl?.isDragging()) return;
+			if (ctrl.escape()) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			ctrl?.abort();
+		};
+	}, []);
+
+	const marks = previewMarks ?? persistedMarks;
 	if (!marks || !asset.duration || (marks.in === undefined && marks.out === undefined)) return null;
 	const duration = asset.duration;
 	const from = Math.max(0, Math.min(duration, marks.in ?? 0));
 	const to = Math.max(from, Math.min(duration, marks.out ?? duration));
 	const start = from / duration;
 	const end = to / duration;
+
+	const getTrackRect = () => {
+		const r = track.current?.getBoundingClientRect();
+		return { left: r?.left ?? 0, width: Math.max(1, r?.width ?? 1) };
+	};
+
 	const slide = (event: React.PointerEvent<HTMLDivElement>) => {
+		const ctrl = dragControllerRef.current;
+		if (!ctrl) return;
+		if (ctrl.isDragging()) {
+			event.preventDefault();
+			return;
+		}
 		// the tile under it is draggable and opens the item on a click: this press is the bar's alone
 		event.preventDefault();
 		event.stopPropagation();
-		const width = track.current?.getBoundingClientRect().width || 1;
-		const x0 = event.clientX;
-		const length = to - from;
-		const move = (ev: PointerEvent) => {
-			const next = Math.max(0, Math.min(Math.max(0, duration - length), from + ((ev.clientX - x0) / width) * duration));
-			useSourceMarks.setState((state) => ({ marks: { ...state.marks, [asset.id]: { in: next, out: next + length } } }));
-		};
-		const up = () => {
-			window.removeEventListener("pointermove", move);
-			window.removeEventListener("pointerup", up);
-		};
-		window.addEventListener("pointermove", move);
-		window.addEventListener("pointerup", up);
+		try {
+			event.currentTarget.setPointerCapture(event.pointerId);
+		} catch {
+			// Synthetic test pointer events may omit browser capture registration.
+		}
+		ctrl.pointerDown({
+			pointerId: event.pointerId,
+			clientX: event.clientX,
+			barRect: getTrackRect(),
+			kind: "move-range",
+		});
 	};
 	const quiet = (event: React.SyntheticEvent) => {
 		event.preventDefault();
@@ -104,6 +147,26 @@ export function MarksBar({ asset }: { asset: MediaAsset }) {
 				data-marks-range
 				draggable={false}
 				onPointerDown={slide}
+				onPointerMove={(event) => {
+					dragControllerRef.current?.pointerMove({
+						pointerId: event.pointerId,
+						clientX: event.clientX,
+						barRect: getTrackRect(),
+					});
+				}}
+				onPointerUp={(event) => {
+					dragControllerRef.current?.pointerUp({
+						pointerId: event.pointerId,
+						clientX: event.clientX,
+						barRect: getTrackRect(),
+					});
+				}}
+				onPointerCancel={(event) => {
+					dragControllerRef.current?.pointerCancel({ pointerId: event.pointerId });
+				}}
+				onLostPointerCapture={(event) => {
+					dragControllerRef.current?.lostPointerCapture({ pointerId: event.pointerId });
+				}}
 				onMouseDown={quiet}
 				onClick={quiet}
 				onDragStart={quiet}

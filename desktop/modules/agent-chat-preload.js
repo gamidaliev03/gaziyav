@@ -88,7 +88,7 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     saveSessions: (project, sessions, last) => ipcRenderer.invoke('desktop:chat:sessions', { project, sessions, last }),
     saveTurn: (project, turn, items) => ipcRenderer.invoke('desktop:chat:turn', { project, turn, items }),
     log: (project, turnId, since) => ipcRenderer.invoke('desktop:chat:log', { project, turnId, since }),
-    reveal: (project, turnId) => ipcRenderer.invoke('desktop:chat:reveal', { project, turnId }),
+    reveal: (project, turnId) => ipcRenderer.invoke('desktop:chat:reveal', { project, ...(turnId ? { turnId } : {}) }),
     saveRefImage: (project, turnId, n, bytes) => ipcRenderer.invoke('desktop:chat:ref-image', { project, turnId, n, bytes }),
     saveAttachment: (project, name, bytes) => ipcRenderer.invoke('desktop:chat:attachment', { project, name, bytes }),
     describePaths: (paths) => ipcRenderer.invoke('desktop:chat:paths', { paths }),

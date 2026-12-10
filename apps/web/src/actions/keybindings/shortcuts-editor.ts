@@ -77,7 +77,7 @@ const TAB_ORDER: Partial<Record<ShortcutTab, readonly string[]>> = {
 		"keyframe-ease",
 		"keyframe-linear",
 	],
-	player: ["toggle-play", "frame-step-backward", "frame-step-forward", "frame-step-backward-large", "frame-step-forward-large", "previous-edit", "next-edit", "goto-start", "goto-end", "goto-timecode", "player-fullscreen", "player-zoom-in", "player-zoom-out", "player-zoom-fit", "toggle-guides", "toggle-rulers"],
+	player: ["toggle-play", "toggle-loop", "frame-step-backward", "frame-step-forward", "frame-step-backward-large", "frame-step-forward-large", "previous-edit", "next-edit", "goto-start", "goto-end", "goto-timecode", "player-fullscreen", "player-zoom-in", "player-zoom-out", "player-zoom-fit", "toggle-guides", "toggle-rulers"],
 	basic: ["undo", "redo", "copy-selected", "cut-selected", "paste-copied", "delete-selected", "select-all", "new-project", "import-media", "export-project"],
 };
 

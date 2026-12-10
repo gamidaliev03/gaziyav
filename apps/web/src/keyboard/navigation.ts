@@ -116,13 +116,35 @@ function findTileButton(tile: HTMLElement, pattern: RegExp, exclude?: RegExp): H
 let enterOnTile = false;
 export const isTileEnter = (): boolean => enterOnTile;
 
+/** Named Inspect action on an inspectable tile (e.g. AI effect tiles reveal settings without applying). */
+export function inspectTile(tile: HTMLElement): boolean {
+	const inspectTarget =
+		tile.querySelector<HTMLElement>("[data-tile-inspect]") ??
+		tile.closest<HTMLElement>(".group")?.querySelector<HTMLElement>("[data-tile-inspect]") ??
+		null;
+	if (!inspectTarget) return false;
+	inspectTarget.click();
+	return true;
+}
+
+function isInspectableTile(tile: HTMLElement): boolean {
+	return (
+		tile.hasAttribute("data-tile-inspectable") ||
+		tile.querySelector("[data-tile-inspect]") !== null
+	);
+}
+
 /** Enter on a tile: same as a double-click on it (apply / add), else its «+» / «Add» button. */
 function addTile(tile: HTMLElement) {
 	const target = tile.matches("[data-asset-tile]") ? tile : tile.querySelector<HTMLElement>("[data-asset-tile]") ?? tile.closest<HTMLElement>("[data-asset-tile]");
 	if (target) {
 		enterOnTile = true;
 		try {
-			target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+			const dblClickEvent =
+				typeof MouseEvent === "function"
+					? new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 })
+					: new Event("dblclick", { bubbles: true, cancelable: true });
+			target.dispatchEvent(dblClickEvent);
 		} finally {
 			enterOnTile = false;
 		}
@@ -176,7 +198,20 @@ export function handleTileKey(ev: KeyboardEvent): boolean {
 	}
 	if (ev.key === "Enter") {
 		ev.preventDefault();
+		if (isInspectableTile(tile)) {
+			if (ev.shiftKey) {
+				addTile(tile);
+			} else {
+				inspectTile(tile);
+			}
+			return true;
+		}
 		addTile(tile);
+		return true;
+	}
+	if (!ev.shiftKey && ev.key.toLowerCase() === "i" && isInspectableTile(tile)) {
+		ev.preventDefault();
+		inspectTile(tile);
 		return true;
 	}
 	if (ev.key === "Escape") {

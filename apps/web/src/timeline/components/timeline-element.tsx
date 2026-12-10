@@ -23,6 +23,7 @@ import {
 	useKeyframeDrag,
 	type KeyframeDragState,
 } from "@/timeline/hooks/element/use-keyframe-drag";
+import { getKeyframeDragRefKey } from "@/timeline/controllers/keyframe-drag-controller";
 import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
 import { KeyframeLanes } from "@/timeline/keyframes/lanes";
 import { KeyframeDisclosure } from "@/timeline/keyframes/disclosure";
@@ -101,6 +102,8 @@ import {
 	getExpansionHeight,
 	type ExpandedRow,
 } from "./expanded-layout";
+import type { TimelineRenderWindow } from "./timeline-track";
+import { queryWindowedBeats } from "@/timeline/windowing";
 
 const KEYFRAME_INDICATOR_MIN_WIDTH_PX = 40;
 const ELEMENT_RING_WIDTH_PX = 1.5;
@@ -233,6 +236,8 @@ interface TimelineElementProps {
 	isDropTarget?: boolean;
 	/** The stretches of this clip that another clip shows too, and their colour (timeline/duplicate-sources.ts). */
 	duplicate?: DuplicateLine;
+	/** Visible horizontal pixel window (only passed when the clip has beat marks). */
+	renderWindow?: TimelineRenderWindow | null;
 }
 
 /** The reuse line of a clip: its colour, what is repeated (a video, a sound, a photo, an effect layer) and where. */
@@ -318,6 +323,7 @@ function isShiftOnly(
 		!next.isSelected &&
 		prev.dragStartTime === undefined &&
 		next.dragStartTime === undefined &&
+		!(next.element.beats && next.element.beats.length > 0 && next.renderWindow) &&
 		!useTimelineStore.getState().expandedElementIds.has(next.element.id) &&
 		isSameElementIgnoringStart(prev.element, next.element)
 	);
@@ -330,10 +336,12 @@ function areTimelineElementPropsEqual(
 	// The track object changes on every edit; elements only read its id/type.
 	// Zoom: left/width come from the --timeline-pps CSS variable, so a plain clip
 	// doesn't re-render on zoom; waveforms redraw from the live zoom (live-pps.ts).
-	// Selected (keyframes) and expanded (keyframe lanes) clips draw zoom-dependent
-	// content and do.
+	// Selected (keyframes), expanded (keyframe lanes), and beat-marked clips draw
+	// zoom/window-dependent marks and do.
+	const hasBeats = Boolean(next.element.beats && next.element.beats.length > 0);
 	const zoomMatters =
 		next.isSelected ||
+		hasBeats ||
 		useTimelineStore.getState().expandedElementIds.has(next.element.id);
 	return (
 		(prev.element === next.element || isShiftOnly(prev, next)) &&
@@ -342,6 +350,7 @@ function areTimelineElementPropsEqual(
 		prev.touch === next.touch &&
 		prev.linked === next.linked &&
 		(!zoomMatters || prev.zoomLevel === next.zoomLevel) &&
+		(!hasBeats || prev.renderWindow === next.renderWindow) &&
 		prev.isSelected === next.isSelected &&
 		prev.onResizeStart === next.onResizeStart &&
 		prev.onElementMouseDown === next.onElementMouseDown &&
@@ -351,6 +360,55 @@ function areTimelineElementPropsEqual(
 		prev.dragOffsetY === next.dragOffsetY &&
 		prev.isDropTarget === next.isDropTarget &&
 		prev.duplicate === next.duplicate
+	);
+}
+
+/** Windowed beat marks (⌘J) along the bottom of a clip; batches dense marks when zoomed out. */
+function ElementBeatMarks({
+	beats,
+	startTime,
+	duration,
+	zoomLevel,
+	renderWindow,
+}: {
+	beats: readonly number[] | undefined;
+	startTime: number;
+	duration: number;
+	zoomLevel: number;
+	renderWindow: TimelineRenderWindow | null;
+}) {
+	if (!beats || beats.length === 0 || duration <= 0) return null;
+	const { dots, runs } = queryWindowedBeats({
+		beats,
+		startTime,
+		duration,
+		zoomLevel,
+		renderWindow,
+	});
+	if (dots.length === 0 && runs.length === 0) return null;
+	return (
+		<>
+			{dots.map((beat) => (
+				<span
+					key={beat}
+					data-beat-mark=""
+					className="pointer-events-none absolute bottom-0.5 z-[2] size-1.5 -translate-x-1/2 rounded-full bg-yellow-400 ring-1 ring-black/40"
+					style={{ left: `${(beat / duration) * 100}%` }}
+				/>
+			))}
+			{runs.map((run) => (
+				<span
+					key={`dense:${run.startBeat}:${run.endBeat}`}
+					data-beat-mark="dense"
+					data-dense-beats={run.count}
+					className="pointer-events-none absolute bottom-0.5 z-[2] h-1.5 rounded-full bg-yellow-400 ring-1 ring-black/40"
+					style={{
+						left: `calc(${(run.startBeat / duration) * 100}% - 3px)`,
+						width: `calc(${((run.endBeat - run.startBeat) / duration) * 100}% + 6px)`,
+					}}
+				/>
+			))}
+		</>
 	);
 }
 
@@ -384,6 +442,7 @@ function TimelineElementImpl({
 	dragOffsetY = 0,
 	isDropTarget = false,
 	duplicate,
+	renderWindow = null,
 }: TimelineElementProps) {
 	const renderElement =
 		useElementPreviewOverride<TimelineElementType>({
@@ -516,18 +575,13 @@ function TimelineElementImpl({
 						duplicate={duplicate}
 					/>
 					{/* Beat marks (⌘J), as CapCut's yellow dots along the bottom of the clip. */}
-					{element.beats && element.beats.length > 0 && element.duration > 0
-						? element.beats
-								.filter((beat) => beat >= 0 && beat <= element.duration)
-								.map((beat) => (
-									<span
-										key={beat}
-										data-beat-mark=""
-										className="pointer-events-none absolute bottom-0.5 z-[2] size-1.5 -translate-x-1/2 rounded-full bg-yellow-400 ring-1 ring-black/40"
-										style={{ left: `${(beat / element.duration) * 100}%` }}
-									/>
-								))
-						: null}
+					<ElementBeatMarks
+						beats={renderElement.beats}
+						startTime={displayedStartTime}
+						duration={displayedDuration}
+						zoomLevel={zoomLevel}
+						renderWindow={renderWindow}
+					/>
 					{linked && <span aria-hidden data-linked-mark="" className={LINKED_MARK_CLASS} />}
 					{/* A grouped clip (⌘G) carries the group mark at its top right. */}
 					{element.groupId && (
@@ -561,6 +615,9 @@ interface LiteClipProps {
 	isDropTarget?: boolean;
 	/** The stretches of this clip that another clip shows too (timeline/duplicate-sources.ts). */
 	duplicate?: DuplicateLine;
+	/** Zoom & render window (only passed when the clip has beat marks). */
+	zoomLevel?: number;
+	renderWindow?: TimelineRenderWindow | null;
 }
 
 /**
@@ -584,6 +641,8 @@ export const LiteClip = memo(function LiteClip({
 	dragOffsetY = 0,
 	isDropTarget = false,
 	duplicate,
+	zoomLevel = 0,
+	renderWindow = null,
 }: LiteClipProps) {
 	const shown = useElementPreviewOverride<TimelineElementType>({ trackId, elementId: element.id }) ?? element;
 	const isBeingDragged = dragStartTime !== undefined;
@@ -649,18 +708,13 @@ export const LiteClip = memo(function LiteClip({
 				</>
 			)}
 			{/* Beat marks and the group mark, as on the full clip. */}
-			{element.beats && element.beats.length > 0 && element.duration > 0
-				? element.beats
-						.filter((beat) => beat >= 0 && beat <= element.duration)
-						.map((beat) => (
-							<span
-								key={beat}
-								data-beat-mark=""
-								className="pointer-events-none absolute bottom-0.5 z-[2] size-1.5 -translate-x-1/2 rounded-full bg-yellow-400 ring-1 ring-black/40"
-								style={{ left: `${(beat / element.duration) * 100}%` }}
-							/>
-						))
-				: null}
+			<ElementBeatMarks
+				beats={shown.beats}
+				startTime={isBeingDragged ? dragStartTime : shown.startTime}
+				duration={shown.duration}
+				zoomLevel={zoomLevel}
+				renderWindow={renderWindow}
+			/>
 			{element.groupId && (
 				<span
 					data-group-badge
@@ -1146,7 +1200,7 @@ function KeyframeIndicators({
 			isKeyframeSelected({ keyframe }),
 		);
 		const isBeingDragged = indicator.keyframes.some((keyframe) =>
-			dragState.draggingKeyframeIds.has(keyframe.keyframeId),
+			dragState.draggingKeyframeKeys.has(getKeyframeDragRefKey(keyframe)),
 		);
 		const visualOffsetPx = getVisualOffsetPx({
 			indicatorTime: indicator.time,

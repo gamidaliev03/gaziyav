@@ -25,6 +25,7 @@ import { speedOff } from "@/timeline/speed-flags";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { getTimelineElementClassName } from "./theme";
 import { DENSE_CLIP_PX, DENSE_MIN_CLIPS, type DenseRun, mergeDenseRuns } from "@/timeline/dense-runs";
+import { queryElementsInWindow } from "@/timeline/windowing";
 
 type ElementHandler = (params: {
 	event: React.MouseEvent;
@@ -63,25 +64,6 @@ interface TimelineTrackContentProps {
 	renderWindow: TimelineRenderWindow | null;
 	/** The main track: its lane is a shade lighter, as in CapCut. */
 	isMain?: boolean;
-}
-
-function isElementInWindow({
-	element,
-	startTime = element.startTime,
-	zoomLevel,
-	renderWindow,
-}: {
-	element: TimelineElementType;
-	/** Where the clip is drawn when that is not its own start (while it is dragged). */
-	startTime?: number;
-	zoomLevel: number;
-	renderWindow: TimelineRenderWindow | null;
-}): boolean {
-	if (!renderWindow) return true;
-	const left = timelineTimeToPixels({ time: startTime, zoomLevel });
-	if (left > renderWindow.endPx) return false;
-	const width = timelineTimeToPixels({ time: element.duration, zoomLevel });
-	return left + width >= renderWindow.startPx;
 }
 
 function TimelineTrackContentImpl({
@@ -127,21 +109,40 @@ function TimelineTrackContentImpl({
 		moveShiftedClips(track.elements);
 	}, [track.elements]);
 
-	// What this row draws: the clips in the render window (a dragged one where the drag has it now), and the clips
-	// too narrow to have a box together as runs of the track's colour (dense-runs.ts). A run takes no pointer events:
-	// a press on it reaches the track (box select, deselect, seek), as a press on a clip that narrow always did; box
-	// select works from the data, not the DOM.
+	// What this row draws: the clips in the render window queried via O(log N + K) binary search on the
+	// sorted interval index (a dragged one where the drag has it now), and the clips too narrow to have a
+	// box together as runs of the track's colour (dense-runs.ts). A run takes no pointer events: a press
+	// on it reaches the track (box select, deselect, seek), as a press on a clip that narrow always did;
+	// box select works from the data, not the DOM.
 	type Shown = { element: TimelineElementType; isSelected: boolean; dragTimeOffset: MediaTime | undefined; dragStartTime: MediaTime | undefined };
-	let shown: Shown[] = [];
-	for (const element of track.elements) {
+	let draggedStartTimes: Map<string, MediaTime> | undefined;
+	if (dragging && dragging.memberTimeOffsets.size > 0) {
+		draggedStartTimes = new Map();
+		for (const [id, offset] of dragging.memberTimeOffsets) {
+			draggedStartTimes.set(id, addMediaTime({ a: dragging.currentTime, b: offset }));
+		}
+	}
+	let pinnedIds: Set<string> | undefined;
+	if (keepOffscreen && (selectedElementIds.size > 0 || (draggedStartTimes && draggedStartTimes.size > 0))) {
+		pinnedIds = new Set(selectedElementIds);
+		if (draggedStartTimes) {
+			for (const id of draggedStartTimes.keys()) pinnedIds.add(id);
+		}
+	}
+	const visibleElements = queryElementsInWindow({
+		elements: track.elements,
+		zoomLevel,
+		renderWindow,
+		draggedStartTimes,
+		pinnedIds,
+	});
+	let shown: Shown[] = new Array(visibleElements.length);
+	for (let i = 0; i < visibleElements.length; i++) {
+		const element = visibleElements[i];
 		const isSelected = selectedElementIds.has(element.id);
 		const dragTimeOffset = dragging?.memberTimeOffsets.get(element.id);
-		const dragStartTime = dragging && dragTimeOffset !== undefined ? addMediaTime({ a: dragging.currentTime, b: dragTimeOffset }) : undefined;
-		// Virtualization: off-screen elements are not mounted at all.
-		if (!(keepOffscreen && (isSelected || dragTimeOffset !== undefined)) && !isElementInWindow({ element, startTime: dragStartTime, zoomLevel, renderWindow })) {
-			continue;
-		}
-		shown.push({ element, isSelected, dragTimeOffset, dragStartTime });
+		const dragStartTime = draggedStartTimes?.get(element.id);
+		shown[i] = { element, isSelected, dragTimeOffset, dragStartTime };
 	}
 	// Clips too narrow to have a box (under DENSE_CLIP_PX) are drawn as runs of the track's colour, on any track: they
 	// showed nothing at all (a two-hour film zoomed to fit was an empty main track with its transitions' chips on it).
@@ -254,6 +255,7 @@ function TimelineTrackContentImpl({
 					shown.map(({ element, isSelected, dragTimeOffset, dragStartTime }) => {
 						const isBeingDragged = dragTimeOffset !== undefined;
 						const dragOffsetY = dragging && isBeingDragged ? dragging.currentMouseY - dragging.startMouseY : undefined;
+						const hasBeats = Boolean(element.beats && element.beats.length > 0);
 						if (lightIds.has(element.id)) {
 							return (
 								<LiteClip
@@ -271,6 +273,8 @@ function TimelineTrackContentImpl({
 									dragOffsetY={dragOffsetY}
 									isDropTarget={element.id === targetElementId}
 									duplicate={duplicateMarks.get(element.id)}
+									zoomLevel={hasBeats ? zoomLevel : undefined}
+									renderWindow={hasBeats ? renderWindow : undefined}
 								/>
 							);
 						}
@@ -295,6 +299,7 @@ function TimelineTrackContentImpl({
 								dragStartTime={dragStartTime}
 								dragOffsetY={dragOffsetY}
 								isDropTarget={element.id === targetElementId}
+								renderWindow={hasBeats ? renderWindow : undefined}
 							/>
 						);
 					})
@@ -321,7 +326,11 @@ function TimelineTrackContentImpl({
 					/>
 				))}
 				{track.type === "video" && !dragging && (
-					<TransitionCutMarkers track={track} zoomLevel={zoomLevel} />
+					<TransitionCutMarkers
+						track={track}
+						zoomLevel={zoomLevel}
+						renderWindow={renderWindow}
+					/>
 				)}
 				{/* 🔒 locked track (CapCut): hatched, and its clips take no clicks, drags or trims. */}
 				{track.locked && (

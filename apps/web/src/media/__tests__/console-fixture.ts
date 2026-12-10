@@ -10,16 +10,22 @@ export class FakeAudioBuffer {
 	readonly length: number;
 	readonly sampleRate: number;
 	readonly duration: number;
-	private readonly data: Float32Array[];
+	private readonly data: Float32Array<ArrayBuffer>[];
 	constructor(channels: number, length: number, sampleRate: number) {
 		this.numberOfChannels = channels;
 		this.length = length;
 		this.sampleRate = sampleRate;
 		this.duration = length / sampleRate;
-		this.data = Array.from({ length: channels }, () => new Float32Array(length));
+		this.data = Array.from({ length: channels }, () => new Float32Array(new ArrayBuffer(length * 4)));
 	}
-	getChannelData(channel: number): Float32Array {
+	getChannelData(channel: number): Float32Array<ArrayBuffer> {
 		return this.data[channel];
+	}
+	copyFromChannel(destination: Float32Array<ArrayBuffer>, channelNumber: number, bufferOffset = 0): void {
+		destination.set(this.data[channelNumber].subarray(bufferOffset, bufferOffset + destination.length));
+	}
+	copyToChannel(source: Float32Array<ArrayBuffer>, channelNumber: number, bufferOffset = 0): void {
+		this.data[channelNumber].set(source, bufferOffset);
 	}
 }
 

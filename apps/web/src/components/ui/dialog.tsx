@@ -60,8 +60,10 @@ const DialogContent = React.forwardRef<
 		inset?: DialogInset;
 		/** «custom»: the dialog draws its own whole layout (a sidebar, a search field edge to edge) and owns its insets. */
 		layout?: "anatomy" | "custom";
+		/** When true, allows Radix default focus restoration on close unless onCloseAutoFocus overrides it. */
+		restoreFocus?: boolean;
 	}
->(({ className, children, inset = "regular", layout = "anatomy", style, ...props }, ref) => {
+>(({ className, children, inset = "regular", layout = "anatomy", restoreFocus = false, style, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
 	const PARTS = [DialogHeader, DialogBody, DialogFooter];
 	const parts = layout === "anatomy" && usesAnatomy(children, PARTS);
 	// no parts and not custom: the content is one body — the inset on all four sides, whatever padding was passed
@@ -82,9 +84,19 @@ const DialogContent = React.forwardRef<
 				// the first line (the title) keeps room for the ×
 				loose && "p-[var(--dialog-inset)] [&>:first-child]:pr-10",
 			)}
+			onEscapeKeyDown={(e) => {
+				e.stopPropagation();
+				onEscapeKeyDown?.(e);
+			}}
 			onCloseAutoFocus={(e) => {
 				e.stopPropagation();
-				e.preventDefault();
+				if (onCloseAutoFocus) {
+					onCloseAutoFocus(e);
+					return;
+				}
+				if (!restoreFocus) {
+					e.preventDefault();
+				}
 			}}
 			{...props}
 		>

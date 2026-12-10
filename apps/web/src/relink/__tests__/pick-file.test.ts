@@ -9,11 +9,13 @@ beforeAll(async () => {
 
 const f = (name: string, size: number, type = "") => ({ name, size, type }) as unknown as File;
 
-// pro-reliable 09.11: Relink looks for a lost file in the folder the user picks, by its stored name.
+// pro-reliable 09.11 + DATA-07: Relink matches unique name+size (any case), refuses ambiguous duplicates or conflicting sizes.
 test("the same name wins, the same size first, any letter case", () => {
 	const files = [f("Interview A.mp4", 10), f("interview a.MP4", 20), f("Other.mp4", 20)];
 	expect(pickRelinkFile(files, { name: "Interview A.mp4", size: 20 })?.size).toBe(20);
-	expect(pickRelinkFile(files, { name: "Interview A.mp4" })?.size).toBe(10);
+	// Without a disambiguating size, two identically named files are ambiguous (never silently pick the first).
+	expect(pickRelinkFile(files, { name: "Interview A.mp4" })).toBeNull();
+	expect(pickRelinkFile([f("Interview A.mp4", 10), f("Other.mp4", 20)], { name: "Interview A.mp4" })?.size).toBe(10);
 	expect(pickRelinkFile(files, { name: "Missing.mp4" })).toBeNull();
 });
 

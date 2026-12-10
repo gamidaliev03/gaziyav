@@ -19,7 +19,18 @@ export interface FalStatus {
 	/** Settings' own picks (choices = what runs now, with the open project's picks over them). */
 	appChoices?: Record<FalTask, string>;
 	models: Array<FalModel & { live?: { usd: number; unit: string } }>;
-	spent: { total: number; byTask: Record<string, number>; tokens?: number };
+	spent: {
+		total: number | null;
+		confirmedTotal?: number | null;
+		knownTotal?: number;
+		byTask: Record<string, number>;
+		tokens?: number;
+		health?: "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed";
+		needsReconciliation?: boolean;
+		warning?: string;
+		pendingRecoveryCount?: number;
+		unsavedReceiptCount?: number;
+	};
 	kie: { key: boolean; hint: string | null; spent: { total: number; byTask: Record<string, number> } };
 	argo: { key: boolean; hint: string | null; spent: { total: number; byTask: Record<string, number> } };
 	/** Providers that refused a paid job for an empty balance in the last 15 min → when (ms). */

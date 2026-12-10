@@ -12,15 +12,19 @@ import { cn } from "@/utils/ui";
 import { useActionHandler } from "@/actions/use-action-handler";
 import {
 	CanvasRenderer,
+	onCompositorAvailable,
 	onCompositorTakeover,
 	previewDecodeScale,
 } from "@/services/renderer/canvas-renderer";
 import { isWarming, onShaderReady } from "@/services/renderer/compositor/pipeline-warmup";
 import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { prerollUpcomingClips } from "@/services/renderer/preroll";
+import {
+	PreviewFrameScheduler,
+	type PreviewPersistentFailure,
+} from "@/services/renderer/preview-scheduler";
 import { setThumbnailsPaused } from "@/services/video-cache/thumbnails";
 import { TICKS_PER_SECOND } from "@/wasm";
-import type { RootNode } from "@/services/renderer/nodes/root-node";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { PreviewOverlayLayer } from "./overlay-layer";
 import { PreviewInteractionOverlay } from "./preview-interaction-overlay";
@@ -187,10 +191,8 @@ function PreviewCanvas({
 }) {
 	const canvasMountRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
-	const lastFrameRef = useRef(-1);
-	const lastSceneRef = useRef<RootNode | null>(null);
-	const renderingRef = useRef(false);
-	const incompleteRef = useRef(false);
+	const schedulerRef = useRef<PreviewFrameScheduler | null>(null);
+	const [previewFailure, setPreviewFailure] = useState<PreviewPersistentFailure | null>(null);
 	const { width: nativeWidth, height: nativeHeight } = usePreviewSize();
 	const viewportSize = useContainerSize({ containerRef: viewportRef });
 	const editor = useEditor();
@@ -271,7 +273,7 @@ function PreviewCanvas({
 		const apply = () => {
 			appliedScaleRef.current = scale;
 			if (renderer.setDecodeScale(scale)) {
-				lastFrameRef.current = -1;
+				schedulerRef.current?.invalidatePresented();
 				wakeRef.current();
 			}
 		};
@@ -283,121 +285,88 @@ function PreviewCanvas({
 		return () => clearTimeout(timer);
 	}, [renderer, sceneWidth, nativeWidth, quality]);
 
-	const render = useCallback(() => {
-		const renderTree = editor.renderer.getRenderTree();
-		if (!renderTree || renderingRef.current) return;
-
-		// The preview axis shows the frame under the pointer on the timeline; the playhead's otherwise.
-		const renderTime = Math.min(
-			editor.playback.getPreviewTime() ?? editor.playback.getCurrentTime(),
-			editor.timeline.getLastFrameTime(),
-		);
-		const ticksPerFrame = Math.round(
-			(TICKS_PER_SECOND * renderer.fps.denominator) / renderer.fps.numerator,
-		);
-		const frame = Math.floor(renderTime / ticksPerFrame);
-
-		if (
-			frame === lastFrameRef.current &&
-			renderTree === lastSceneRef.current &&
-			// A snapshot or a rendering fallback can temporarily use the player's surface.
-			renderer.showsOwnFrame()
-		) {
-			return;
-		}
-
-		renderingRef.current = true;
-		lastSceneRef.current = renderTree;
-		lastFrameRef.current = frame;
-		// Also where the playhead rests (not while scrubbing): Play then starts with the next cut's decoder ready.
-		const playing = editor.playback.getIsPlaying();
-		if (playing || !editor.playback.getIsScrubbing()) {
-			prerollUpcomingClips({ renderer, root: renderTree, time: renderTime, throttle: playing });
-		}
-		// A still frame (a click, a scrub, a paused edit): a layer still seeking after 30 ms shows its last frame,
-		// then the exact frame is drawn when the seek ends. A layer that never showed one waits — nothing stale.
-		const stillFrame = !playing;
-		renderer
-			.render({ node: renderTree, time: renderTime, scrubBudgetMs: stillFrame ? SCRUB_LAYER_BUDGET_MS : undefined })
-			.then((rendered) => {
-				// Drawn with a layer's last frame: drawn again once its seek is done (the scrub may have stopped there).
-				const late = rendered ? renderer.lastFrameLate : null;
-				if (late) {
-					void late.then(() => {
-						lastFrameRef.current = -1;
-						wakeRef.current();
+	useEffect(() => {
+		const scheduler = new PreviewFrameScheduler({
+			getRenderer: () => renderer,
+			getSnapshot: () => {
+				const renderTree = editor.renderer.getRenderTree();
+				if (!renderTree) return null;
+				// The preview axis shows the frame under the pointer on the timeline; the playhead's otherwise.
+				const renderTime = Math.min(
+					editor.playback.getPreviewTime() ?? editor.playback.getCurrentTime(),
+					editor.timeline.getLastFrameTime(),
+				);
+				const ticksPerFrame = Math.max(
+					1,
+					Math.round((TICKS_PER_SECOND * renderer.fps.denominator) / renderer.fps.numerator),
+				);
+				const frame = Math.floor(renderTime / ticksPerFrame);
+				return {
+					scene: renderTree,
+					time: renderTime,
+					frame,
+					playing: editor.playback.getIsPlaying(),
+					scrubbing: editor.playback.getIsScrubbing(),
+				};
+			},
+			onCompositorAvailable,
+			onBeforeRender: (snapshot, activeRenderer) => {
+				// Also where the playhead rests (not while scrubbing): Play then starts with the next cut's decoder ready.
+				if (snapshot.playing || !snapshot.scrubbing) {
+					prerollUpcomingClips({
+						renderer: activeRenderer as CanvasRenderer,
+						root: snapshot.scene,
+						time: snapshot.time,
+						throttle: snapshot.playing,
 					});
 				}
-				// Skipped while an export holds the compositor: redraw afterwards.
-				if (!rendered) lastFrameRef.current = -1;
-				// Drawn without a pass whose shader was still compiling (a new transition shows as a cut for a moment):
-				// drawn again when that shader is ready (onShaderReady below), not every frame meanwhile.
-				incompleteRef.current = rendered && wasmCompositor.lastFrameIncomplete;
-				// Its compile may have ended while this frame was drawn: then draw it again right away.
-				if (incompleteRef.current && !isWarming()) lastFrameRef.current = -1;
+			},
+			onPresented: (snapshot, { late }) => {
 				// Speed tests (perf-core.mjs) count the frames the player really shows; nothing happens unless they ask.
-				const stats = (window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }).__previewStats;
-				if (rendered && stats) {
+				const stats = (
+					window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }
+				).__previewStats;
+				if (stats) {
 					stats.frames++;
-					stats.frame = frame;
+					stats.frame = snapshot.frame;
 					stats.at = performance.now();
 					// a layer still showed its last frame (scrubbing)
 					if (late) stats.partial = (stats.partial ?? 0) + 1;
 				}
-			})
-			.catch((error) => console.error("Preview frame failed", error))
-			.finally(() => {
-				// Never leave the preview frozen after a failed frame.
-				renderingRef.current = false;
-				// Look again: the playhead or the scene may have changed meanwhile, or the frame was skipped.
-				wakeRef.current();
-			});
-	}, [renderer, editor.renderer, editor.playback, editor.timeline]);
-
-	useEffect(() => {
-		let frameRequest = 0;
-		let stopped = false;
-		const tick = () => {
-			frameRequest = 0;
-			if (!stopped) render();
-		};
-		const schedule = () => {
-			if (!frameRequest && !stopped) frameRequest = requestAnimationFrame(tick);
-		};
+			},
+			isLastFrameIncomplete: () => wasmCompositor.lastFrameIncomplete,
+			isWarmingShaders: () => isWarming(),
+			onPersistentFailure: (failure) => setPreviewFailure(failure),
+			onError: (error) => console.error("Preview frame failed", error),
+			scrubBudgetMs: SCRUB_LAYER_BUDGET_MS,
+		});
+		schedulerRef.current = scheduler;
+		const schedule = () => scheduler.schedule();
 		wakeRef.current = schedule;
 		schedule();
+
 		const unsubscribers = [
 			editor.playback.subscribe(schedule),
 			// Playback advances in its own animation frame: draw in that same frame, as the old loop could.
-			editor.playback.onUpdate(() => {
-				if (frameRequest) {
-					cancelAnimationFrame(frameRequest);
-					frameRequest = 0;
-				}
-				tick();
-			}),
+			editor.playback.onUpdate(() => scheduler.tickNow()),
 			editor.renderer.subscribe(schedule),
 			editor.timeline.subscribe(schedule),
 			editor.playback.onPreviewTime(schedule),
 			onCompositorTakeover(schedule),
 			// a downloaded font replaced its stand-in: the paused frame shows the real letters
 			onFontReady(() => {
-				lastFrameRef.current = -1;
+				scheduler.invalidatePresented();
 				schedule();
 			}),
-			onShaderReady(() => {
-				if (!incompleteRef.current) return;
-				lastFrameRef.current = -1;
-				schedule();
-			}),
+			onShaderReady(() => scheduler.onShaderReady()),
 		];
 		return () => {
-			stopped = true;
-			if (frameRequest) cancelAnimationFrame(frameRequest);
+			scheduler.dispose();
+			if (schedulerRef.current === scheduler) schedulerRef.current = null;
 			for (const unsubscribe of unsubscribers) unsubscribe();
 			wakeRef.current = () => {};
 		};
-	}, [render, editor.playback, editor.renderer, editor.timeline]);
+	}, [renderer, editor.playback, editor.renderer, editor.timeline]);
 
 	useEffect(() => {
 		const container = viewportRef.current;
@@ -537,6 +506,22 @@ function PreviewCanvas({
 									instances={overlayInstances}
 									plane="over-interaction"
 								/>
+								{previewFailure && (
+									<div
+										role="alert"
+										aria-live="assertive"
+										className="bg-background/90 text-foreground absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border px-3 py-1.5 text-xs shadow-md"
+									>
+										<span>{t("Preview frame failed to render")}</span>
+										<button
+											type="button"
+											onClick={() => schedulerRef.current?.retryNow()}
+											className="bg-primary text-primary-foreground rounded px-2 py-0.5 text-xs font-medium hover:opacity-90"
+										>
+											{t("Retry")}
+										</button>
+									</div>
+								)}
 							</div>
 						</ContextMenuTrigger>
 						<PreviewContextMenu

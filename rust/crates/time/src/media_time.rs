@@ -100,6 +100,23 @@ impl MediaTime {
     pub fn max(self, other: Self) -> Self {
         Self(self.0.max(other.0))
     }
+
+    /// Half-open interval membership: `self` lies in `[start, start + duration)`.
+    /// Returns false when `duration <= 0` or on overflow.
+    pub fn is_in_half_open(self, start: Self, duration: Self) -> bool {
+        if duration.0 <= 0 {
+            return false;
+        }
+        match start.0.checked_add(duration.0) {
+            Some(end) => self.0 >= start.0 && self.0 < end,
+            None => self.0 >= start.0,
+        }
+    }
+
+    /// Half-open interval membership: `self` lies in `[start, end)`.
+    pub fn is_in_half_open_bounds(self, start: Self, end: Self) -> bool {
+        end.0 > start.0 && self.0 >= start.0 && self.0 < end.0
+    }
 }
 
 impl Add for MediaTime {
@@ -424,5 +441,38 @@ mod tests {
                 .snapped_seek_time(duration, rate),
             Some(MediaTime::from_seconds_f64(10.0).unwrap()),
         );
+    }
+
+    #[test]
+    fn half_open_interval_prevents_adjacent_boundary_overlap() {
+        let rates = [
+            FrameRate::new(24, 1),
+            FrameRate::new(25, 1),
+            FrameRate::FPS_30,
+            FrameRate::new(60, 1),
+            FrameRate::new(30_000, 1_001),
+        ];
+        for rate in rates {
+            let cut = MediaTime::from_frame(30, rate).unwrap();
+            let end = MediaTime::from_frame(60, rate).unwrap();
+            let dur_a = cut;
+            let dur_b = end - cut;
+
+            let before_cut = cut - MediaTime::ONE_TICK;
+            assert!(before_cut.is_in_half_open(MediaTime::ZERO, dur_a));
+            assert!(!before_cut.is_in_half_open(cut, dur_b));
+
+            // Exactly one adjacent layer active at the cut boundary
+            assert!(!cut.is_in_half_open(MediaTime::ZERO, dur_a));
+            assert!(cut.is_in_half_open(cut, dur_b));
+
+            let after_cut = cut + MediaTime::ONE_TICK;
+            assert!(!after_cut.is_in_half_open(MediaTime::ZERO, dur_a));
+            assert!(after_cut.is_in_half_open(cut, dur_b));
+
+            // Zero active at the final end
+            assert!(!end.is_in_half_open(MediaTime::ZERO, dur_a));
+            assert!(!end.is_in_half_open(cut, dur_b));
+        }
     }
 }

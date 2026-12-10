@@ -12,7 +12,7 @@ import { PLATFORMS, type PlatformId } from "@/platforms/table";
 import { parseSmm, platformBrief, SMM_TASK } from "../smm/rules";
 import type { AiParts, SmmChapter, SmmEntry, SmmTiming } from "../smm/types";
 import { bestTime, LateError } from "./late";
-import { shareDir } from "./store";
+import { isTerminalHistory, readPostsSafe, shareDir } from "./store";
 
 const TEST = process.env.STUDIO_TEST === "1";
 const LANGS: Record<string, string> = { ru: "Russian", en: "English", de: "German", fr: "French", es: "Spanish", it: "Italian", pt: "Portuguese", tr: "Turkish", uk: "Ukrainian", kk: "Kazakh", uz: "Uzbek", ar: "Arabic", zh: "Chinese", ja: "Japanese", ko: "Korean", hy: "Armenian", tg: "Tajik", az: "Azerbaijani" };
@@ -130,26 +130,64 @@ export async function timing(accounts: Array<{ id: string; platform: "youtube" |
 
 const coversDir = () => path.join(shareDir(), "covers");
 const COVER_ID = /^[a-f0-9-]{36}$/;
+const SERVICE_COVER = /^([a-f0-9-]{36})\.jpg$/;
 
-/** A cover picture the page rendered (JPEG), kept for its posts; old ones go after 7 days. */
-export async function saveCover(body: ArrayBuffer): Promise<string> {
+export function isValidJpeg(buf: Buffer): boolean {
+	return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+}
+
+/** Saves a JPEG cover picture and returns its id + sha256 checksum; only prunes old unreferenced service covers. */
+export async function saveCoverWithChecksum(body: ArrayBuffer): Promise<{ id: string; checksum: string }> {
 	if (!body.byteLength || body.byteLength > 20_000_000) throw new StudioError("The cover picture is empty or too large.");
+	const buf = Buffer.from(body);
+	if (!isValidJpeg(buf)) throw new StudioError("The cover picture must be a valid JPEG image.");
 	const dir = coversDir();
 	fs.mkdirSync(dir, { recursive: true });
-	for (const name of fs.readdirSync(dir)) {
-		try {
-			if (Date.now() - fs.statSync(path.join(dir, name)).mtimeMs > 7 * 86400_000) fs.rmSync(path.join(dir, name), { force: true });
-		} catch {}
+	const { posts, health } = readPostsSafe();
+	if (health.status === "ok" || health.status === "missing") {
+		const needed = new Set(
+			posts
+				.filter((p) => !isTerminalHistory(p))
+				.flatMap((p) => [p.extra?.coverImage, p.extra?.artwork && p.extra.artwork.kind !== "auto" ? p.extra.artwork.coverImage : undefined])
+				.filter((x): x is string => typeof x === "string"),
+		);
+		for (const name of fs.readdirSync(dir)) {
+			const match = SERVICE_COVER.exec(name);
+			if (!match || needed.has(match[1])) continue;
+			try {
+				if (Date.now() - fs.statSync(path.join(dir, name)).mtimeMs > 7 * 86400_000) fs.rmSync(path.join(dir, name), { force: true });
+			} catch {}
+		}
 	}
 	const id = crypto.randomUUID();
 	const file = path.join(dir, `${id}.jpg`);
-	fs.writeFileSync(`${file}.part`, Buffer.from(body), { mode: 0o600 });
+	const checksum = crypto.createHash("sha256").update(buf).digest("hex");
+	fs.writeFileSync(`${file}.part`, buf, { mode: 0o600 });
 	fs.renameSync(`${file}.part`, file);
-	return id;
+	return { id, checksum };
+}
+
+/** A cover picture the page rendered (JPEG), kept for its posts; old ones go after 7 days. */
+export async function saveCover(body: ArrayBuffer): Promise<string> {
+	return (await saveCoverWithChecksum(body)).id;
 }
 
 export function coverPath(id: string): string | null {
 	if (!COVER_ID.test(id)) return null;
 	const file = path.join(coversDir(), `${id}.jpg`);
 	return fs.existsSync(file) ? file : null;
+}
+
+/** Verifies that a stored cover exists, is readable, and contains valid JPEG bytes, returning its path and checksum. */
+export function coverInfo(id: string): { path: string; checksum: string; bytes: number } | null {
+	if (!COVER_ID.test(id)) return null;
+	const file = path.join(coversDir(), `${id}.jpg`);
+	try {
+		fs.accessSync(file, fs.constants.R_OK);
+		const buf = fs.readFileSync(file);
+		if (!isValidJpeg(buf)) return null;
+		return { path: file, checksum: crypto.createHash("sha256").update(buf).digest("hex"), bytes: buf.length };
+	} catch {
+		return null;
+	}
 }

@@ -8,22 +8,47 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
-import { buildLandingElement, markedRange, useSourceMarks } from "@/media/source-marks";
+import {
+	buildLandingElement,
+	computeGotoOutSeconds,
+	formatSourceMarkedDuration,
+	formatSourcePosition,
+	formatSourceTotalDuration,
+	markedRange,
+	useSourceMarks,
+	type SourceMarks,
+} from "@/media/source-marks";
 import type { MediaAsset } from "@/media/types";
+import { pickFolderAndRelink } from "@/relink/offline";
 import { sayFittedToVideo } from "@/sound/fitted";
 import { addAssetsAtPlayhead } from "@/timeline/placement/row-place";
 import { cn } from "@/utils/ui";
-import { SOURCE_SCOPE_ATTR, sourceControls, useSourceStore, takeOpenAt, takePlayOnOpen } from "./source-store";
+import {
+	createSourceRangeDragController,
+	createSourceTransportController,
+	handleSourceSliderKeyDown,
+	sanitizeSourceDisplayName,
+	type SourceDragKind,
+	type SourceRangeDragController,
+	type SourceTransportController,
+	type SourceTransportSnapshot,
+} from "./source-controller";
+import {
+	SOURCE_SCOPE_ATTR,
+	sourceControls,
+	takeOpenAt,
+	useSourceStore,
+	type SourceControls,
+} from "./source-store";
 import { useAssetUrl, useWaveformPeaks, WaveformBars } from "./tile-media";
-
-const fmt = (s: number) => {
-	const t = Math.max(0, s);
-	return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
-};
 
 /** Puts the marked range (or the whole item) on the timeline at the playhead. */
 export function insertSourceRange({ editor, asset }: { editor: EditorCore; asset: MediaAsset }): void {
-	const element = buildLandingElement({ asset, startTime: editor.playback.getCurrentTime(), tracks: editor.scenes.getActiveSceneOrNull()?.tracks });
+	const element = buildLandingElement({
+		asset,
+		startTime: editor.playback.getCurrentTime(),
+		tracks: editor.scenes.getActiveSceneOrNull()?.tracks,
+	});
 	editor.timeline.insertElement({ element, placement: { mode: "auto" } });
 	// a song cut to the video's end says so, with the whole song one click away (sound/fitted.ts)
 	sayFittedToVideo(editor, asset, element);
@@ -84,178 +109,145 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 	const media = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
 	const root = useRef<HTMLDivElement>(null);
 	const marks = useSourceMarks((state) => state.marks[asset.id]);
-	const setIn = useSourceMarks((state) => state.setIn);
-	const setOut = useSourceMarks((state) => state.setOut);
 	const clearMarks = useSourceMarks((state) => state.clear);
-	const [time, setTime] = useState(0);
-	const [playing, setPlaying] = useState(false);
-	const reverse = useRef<{ rate: number; last: number; frame: number } | null>(null);
+	const [previewMarks, setPreviewMarks] = useState<SourceMarks | undefined>(undefined);
+
 	const duration = asset.duration ?? 0;
 	const isImage = asset.type === "image";
 	const peaks = useWaveformPeaks(asset.type === "audio" ? asset : null, 120);
-	const assetFps = (asset as { fps?: number }).fps;
-	const fps = assetFps && assetFps > 0 ? assetFps : 30;
+	const displayName = sanitizeSourceDisplayName(asset.name);
 
-	// The source playhead for the tiles (audio waveform playhead), a few times a second.
-	useEffect(() => {
-		const id = window.setInterval(() => {
-			const m = media.current;
-			if (m) useSourceStore.getState().setTime(m.currentTime);
-		}, 120);
-		return () => window.clearInterval(id);
-	}, []);
+	const trRef = useRef(tr);
+	trRef.current = tr;
+	const assetRef = useRef(asset);
+	assetRef.current = asset;
 
-	// Smooth playhead while playing.
-	useEffect(() => {
-		if (!playing) return;
-		let frame = 0;
-		const tick = () => {
-			if (media.current) setTime(media.current.currentTime);
-			frame = requestAnimationFrame(tick);
-		};
-		frame = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(frame);
-	}, [playing]);
-
-	const stopReverse = useCallback(() => {
-		if (reverse.current) cancelAnimationFrame(reverse.current.frame);
-		reverse.current = null;
-	}, []);
-	useEffect(() => stopReverse, [stopReverse]);
-
-	const seek = useCallback(
-		(t: number) => {
-			const m = media.current;
-			const clamped = Math.max(0, Math.min(duration || m?.duration || 0, t));
-			if (m) m.currentTime = clamped;
-			setTime(clamped);
+	const [snapshot, setSnapshot] = useState<SourceTransportSnapshot>(() => ({
+		assetId: asset.id,
+		time: 0,
+		playing: false,
+		mode: "stopped",
+		scope: "free",
+		rate: 0,
+		requestToken: 1,
+		diagnostics: {
+			assetId: asset.id,
+			requestToken: 1,
+			status: !url ? "failed" : isImage ? "ready" : "loading",
+			...(!url
+				? {
+						errorKind: "missing" as const,
+						message: tr("«{name}» is unavailable. Relink the missing file to preview it.", {
+							name: displayName,
+						}),
+						announcementKey: `${asset.id}:1:failed:missing`,
+					}
+				: {}),
 		},
-		[duration],
-	);
+		activeLoopCount: 0,
+		announcementCount: !url ? 1 : 0,
+	}));
 
-	const pause = useCallback(() => {
-		stopReverse();
-		media.current?.pause();
-	}, [stopReverse]);
+	const controllerRef = useRef<SourceTransportController | null>(null);
 
-	// The tile's ▶ asked for this item to start playing as it opens: it starts when the media can play.
-	const wantPlay = useRef<boolean | null>(null);
-	if (wantPlay.current === null) wantPlay.current = takePlayOnOpen(asset.id);
-	const play = useCallback(
-		(rate = 1) => {
-			const m = media.current;
-			if (!m) return;
-			stopReverse();
-			// At the end (or at Out), start again from In.
-			const range = markedRange({ asset });
-			const end = range?.end ?? duration;
-			if (end && m.currentTime >= end - 0.05) m.currentTime = range?.start ?? 0;
-			m.playbackRate = rate;
-			void m.play().catch(() => {});
-		},
-		[asset, duration, stopReverse],
-	);
-
-	const runReverse = useCallback(
-		(rate: number) => {
-			const m = media.current;
-			if (!m) return;
-			m.pause();
-			stopReverse();
-			const state = { rate, last: performance.now(), frame: 0 };
-			const tick = (now: number) => {
-				const elapsed = (now - state.last) / 1000;
-				state.last = now;
-				const next = Math.max(0, m.currentTime - elapsed * state.rate);
-				m.currentTime = next;
-				setTime(next);
-				if (next <= 0) {
-					reverse.current = null;
-					setPlaying(false);
-					return;
-				}
-				state.frame = requestAnimationFrame(tick);
-			};
-			state.frame = requestAnimationFrame(tick);
-			// Reverse uses a paused HTML media element plus requestAnimationFrame: onPlay never fires, but the source is
-			// nevertheless playing. Program's Play/Pause and tile skimming both read this same state.
-			reverse.current = state;
-			setPlaying(true);
-		},
-		[stopReverse],
-	);
-
-	// the source monitor's Insert (↵ with I / O marked) stays the pro edit at the playhead (pro-core H)
+	// The source monitor's Insert (↵ with I / O marked) stays the pro edit at the playhead (pro-core H).
 	const insert = useCallback(() => {
-		insertSourceRange({ editor, asset });
-		const range = markedRange({ asset });
-		toast.success(range ? `Inserted ${fmt(range.end - range.start)} of «${asset.name}»` : `Inserted «${asset.name}»`, { duration: 1500 });
-	}, [editor, asset]);
+		const currentAsset = assetRef.current;
+		insertSourceRange({ editor, asset: currentAsset });
+		const activeRange = markedRange({ asset: currentAsset });
+		const safeName = sanitizeSourceDisplayName(currentAsset.name);
+		if (activeRange) {
+			const formatted = formatSourceMarkedDuration({
+				asset: currentAsset,
+				range: activeRange,
+				translate: trRef.current,
+			});
+			toast.success(
+				trRef.current("Inserted {duration} of «{name}»", {
+					duration: formatted.label,
+					name: safeName,
+				}),
+				{ duration: 1500 },
+			);
+		} else {
+			toast.success(
+				trRef.current("Inserted «{name}»", {
+					name: safeName,
+				}),
+				{ duration: 1500 },
+			);
+		}
+	}, [editor]);
 
-	// Keys from the global keyboard handler (Space, J K L, I O, ← →) while the Media panel has focus.
+	const insertRef = useRef(insert);
+	insertRef.current = insert;
+
 	useEffect(() => {
-		sourceControls.current = {
-			toggle: () => {
-				const m = media.current;
-				if (!m || isImage) return;
-				if (m.paused && !reverse.current) play();
-				else pause();
+		const ctrl = createSourceTransportController({
+			asset: assetRef.current,
+			hasSourceUrl: Boolean(url),
+			getMedia: () => media.current,
+			onUpdate: (next) => setSnapshot(next),
+			translate: (key, vars) => trRef.current(key, vars),
+		});
+		controllerRef.current = ctrl;
+
+		const controls: SourceControls = {
+			toggle: () => ctrl.toggle(),
+			shuttle: (direction) => ctrl.shuttle(direction),
+			step: (frames) => ctrl.step(frames),
+			markIn: () => ctrl.markIn(),
+			markOut: () => ctrl.markOut(),
+			clearMarks: () => ctrl.clearMarks(),
+			clearIn: () => ctrl.clearIn(),
+			clearOut: () => ctrl.clearOut(),
+			gotoIn: () => ctrl.gotoIn(),
+			gotoOut: () => ctrl.gotoOut(),
+			gotoStart: () => ctrl.gotoStart(),
+			gotoEnd: () => ctrl.gotoEnd(),
+			seek: (seconds) => ctrl.seek(seconds),
+			insert: () => insertRef.current(),
+			playSelection: (opts) => ctrl.playSelection(opts),
+			retry: () => {
+				ctrl.retry();
 			},
-			shuttle: (direction) => {
-				const m = media.current;
-				if (!m || isImage) return;
-				if (direction === 0) return pause();
-				if (direction > 0) {
-					const rate = !m.paused && !reverse.current ? Math.min(8, m.playbackRate * 2) : 1;
-					play(rate);
-				} else {
-					runReverse(reverse.current ? Math.min(8, reverse.current.rate * 2) : 1);
-				}
-			},
-			step: (frames) => {
-				pause();
-				seek((media.current?.currentTime ?? 0) + frames / fps);
-			},
-			markIn: () => !isImage && setIn({ id: asset.id, seconds: media.current?.currentTime ?? 0 }),
-			markOut: () => !isImage && setOut({ id: asset.id, seconds: Math.min(duration || Infinity, (media.current?.currentTime ?? 0) + 1 / fps) }),
-			clearMarks: () => clearMarks({ id: asset.id }),
-			clearIn: () => useSourceMarks.getState().clearIn({ id: asset.id }),
-			clearOut: () => useSourceMarks.getState().clearOut({ id: asset.id }),
-			gotoIn: () => {
-				const mark = useSourceMarks.getState().marks[asset.id]?.in;
-				if (mark === undefined) return;
-				pause();
-				seek(mark);
-			},
-			gotoOut: () => {
-				const mark = useSourceMarks.getState().marks[asset.id]?.out;
-				if (mark === undefined) return;
-				pause();
-				seek(Math.max(0, mark - 1 / fps)); // the Out frame itself: the stored end is the edge after it
-			},
-			gotoStart: () => seek(0),
-			gotoEnd: () => seek(duration),
-			seek: (seconds) => {
-				// a tile's hover line: the playhead goes with it (never while the source plays — source-store.ts setSkim)
-				stopReverse();
-				seek(seconds);
-			},
-			insert,
 		};
-		// opened by a mark on a hovered tile: it opens where that mark is
+		sourceControls.current = controls;
+
+		// Opened by a mark on a hovered tile: open at that mark's timestamp.
 		const at = takeOpenAt(asset.id);
-		if (at !== null) seek(at);
+		if (at !== null) {
+			ctrl.seek(at);
+		}
+
 		return () => {
-			sourceControls.current = null;
+			if (sourceControls.current === controls) {
+				sourceControls.current = null;
+			}
+			ctrl.dispose();
+			controllerRef.current = null;
 		};
-	}, [asset.id, clearMarks, duration, fps, insert, isImage, pause, play, runReverse, seek, setIn, setOut, stopReverse]);
+		// Controller lifetime is strictly bound to asset.id; url availability updates are pushed via setSourceUrlAvailable below.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [asset.id]);
 
 	useEffect(() => {
-		useSourceStore.getState().setPlaying(playing);
-	}, [playing]);
+		controllerRef.current?.setSourceUrlAvailable(Boolean(url));
+	}, [url]);
 
-	const range = markedRange({ asset, marks });
-	const length = range ? range.end - range.start : duration;
+	const { time, playing, scope: playbackScope, diagnostics, requestToken } = snapshot;
+	const effectiveMarks = previewMarks ?? marks;
+	const effectiveRange = markedRange({ asset, marks: effectiveMarks });
+	const posText = formatSourcePosition({ seconds: time, asset });
+	const totalText = formatSourceTotalDuration({ duration, asset });
+	const markedInfo = effectiveRange
+		? formatSourceMarkedDuration({ asset, range: effectiveRange, translate: tr })
+		: null;
+
+	const showDiagnosticBanner =
+		diagnostics.status === "blocked" ||
+		diagnostics.status === "failed" ||
+		diagnostics.status === "recovering";
 
 	return (
 		<div
@@ -273,119 +265,291 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 				<span className="group-focus-within/source:bg-primary group-focus-within/source:text-primary-foreground bg-muted text-muted-foreground rounded px-1 text-[9px] font-semibold tracking-wide">
 					SOURCE
 				</span>
-				<span className="min-w-0 flex-1 truncate text-xs" title={asset.name}>
-					{asset.name}
+				<span className="min-w-0 flex-1 truncate text-xs" title={displayName} data-source-title>
+					{displayName}
 				</span>
-				{/* The way back to the edit, said in words: a lone ✕ in the corner left newcomers thinking their timeline was gone. */}
+				{/* The way back to the edit, said in words: always keyboard-accessible even when media fails to load (EDIT-12). */}
 				<button
 					type="button"
 					data-source-back
-					aria-label="Back to the timeline"
-					title="Back to the timeline's picture"
+					aria-label={tr("Back to the timeline")}
+					title={tr("Back to the timeline's picture")}
 					className="bg-foreground text-background hover:bg-foreground/90 focus-visible:ring-ring flex h-6 shrink-0 items-center gap-1 rounded-full pr-2.5 pl-2 text-[11px] font-medium focus-visible:ring-2 focus-visible:outline-hidden"
-					onClick={onClose}
+					onClick={() => {
+						controllerRef.current?.stop();
+						onClose();
+					}}
 				>
 					<HugeiconsIcon icon={ArrowLeft01Icon} className="size-3" />
-					Back to timeline
+					{tr("Back to timeline")}
 				</button>
 			</div>
+
+			{/* Single deduplicated live region announcing current-asset diagnostic state once (EDIT-12). */}
+			<div role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-source-live-region>
+				{(diagnostics.status === "blocked" || diagnostics.status === "failed") && diagnostics.message
+					? diagnostics.message
+					: ""}
+			</div>
+
 			<div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded bg-black">
 				{isImage ? (
-					// eslint-disable-next-line @next/next/no-img-element
-					url && <img src={url} alt="" className="max-h-full max-w-full object-contain" />
-				) : asset.type === "video" ? (
-					// biome-ignore lint/a11y/useMediaCaption: source preview of the user's own clip
-					// eslint-disable-next-line jsx-a11y/media-has-caption
-					<video
-						ref={(el) => {
-							media.current = el;
-						}}
-						src={url ?? undefined}
-						preload="auto"
-						playsInline
-						className="size-full cursor-pointer object-contain"
-						onClick={() => sourceControls.current?.toggle()}
-						onCanPlay={() => {
-							if (wantPlay.current) {
-								wantPlay.current = false;
-								play();
+					url ? (
+						// eslint-disable-next-line @next/next/no-img-element
+						<img
+							key={requestToken}
+							src={url}
+							alt={displayName}
+							className="max-h-full max-w-full object-contain"
+							onLoad={() => controllerRef.current?.onCanPlay(requestToken)}
+							onError={() =>
+								controllerRef.current?.onMediaError(requestToken, {
+									code: 3,
+									message: "Image decode failed",
+								})
 							}
-						}}
-						onPlay={() => setPlaying(true)}
-						onPause={() => setPlaying(reverse.current !== null)}
-						onTimeUpdate={(e) => !playing && setTime(e.currentTarget.currentTime)}
-						onSeeked={(e) => setTime(e.currentTarget.currentTime)}
-					/>
-				) : (
-					<div className="text-primary/80 flex h-1/3 w-full items-center px-4">
-						<WaveformBars peaks={peaks} className="h-full w-full" />
-						{/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-						<audio
+						/>
+					) : null
+				) : asset.type === "video" ? (
+					url ? (
+						// biome-ignore lint/a11y/useMediaCaption: source preview of the user's own clip
+						// eslint-disable-next-line jsx-a11y/media-has-caption
+						<video
 							ref={(el) => {
 								media.current = el;
 							}}
-							src={url ?? undefined}
+							src={url}
 							preload="auto"
-							onCanPlay={() => {
-								if (wantPlay.current) {
-									wantPlay.current = false;
-									play();
-								}
-							}}
-							onPlay={() => setPlaying(true)}
-							onPause={() => setPlaying(reverse.current !== null)}
-							onSeeked={(e) => setTime(e.currentTarget.currentTime)}
+							playsInline
+							className="size-full cursor-pointer object-contain"
+							onClick={() => controllerRef.current?.toggle()}
+							onLoadStart={() => controllerRef.current?.onLoadStart(requestToken)}
+							onLoadedMetadata={() => controllerRef.current?.onLoadedMetadata(requestToken)}
+							onCanPlay={() => controllerRef.current?.onCanPlay(requestToken)}
+							onPlay={() => controllerRef.current?.onMediaPlay(requestToken)}
+							onPause={() => controllerRef.current?.onMediaPause(requestToken)}
+							onTimeUpdate={(e) =>
+								controllerRef.current?.onTimeUpdate(requestToken, e.currentTarget.currentTime)
+							}
+							onSeeked={(e) =>
+								controllerRef.current?.onSeeked(requestToken, e.currentTarget.currentTime)
+							}
+							onEnded={() => controllerRef.current?.onEnded(requestToken)}
+							onError={(e) =>
+								controllerRef.current?.onMediaError(requestToken, e.currentTarget.error)
+							}
 						/>
+					) : null
+				) : (
+					<div className="text-primary/80 flex h-1/3 w-full items-center px-4">
+						<WaveformBars peaks={peaks} className="h-full w-full" />
+						{url ? (
+							// eslint-disable-next-line jsx-a11y/media-has-caption
+							<audio
+								ref={(el) => {
+									media.current = el;
+								}}
+								src={url}
+								preload="auto"
+								onLoadStart={() => controllerRef.current?.onLoadStart(requestToken)}
+								onLoadedMetadata={() => controllerRef.current?.onLoadedMetadata(requestToken)}
+								onCanPlay={() => controllerRef.current?.onCanPlay(requestToken)}
+								onPlay={() => controllerRef.current?.onMediaPlay(requestToken)}
+								onPause={() => controllerRef.current?.onMediaPause(requestToken)}
+								onTimeUpdate={(e) =>
+									controllerRef.current?.onTimeUpdate(requestToken, e.currentTarget.currentTime)
+								}
+								onSeeked={(e) =>
+									controllerRef.current?.onSeeked(requestToken, e.currentTarget.currentTime)
+								}
+								onEnded={() => controllerRef.current?.onEnded(requestToken)}
+								onError={(e) =>
+									controllerRef.current?.onMediaError(requestToken, e.currentTarget.error)
+								}
+							/>
+						) : null}
+					</div>
+				)}
+
+				{showDiagnosticBanner && (
+					<div
+						data-source-diagnostic={diagnostics.status}
+						className="bg-background/90 text-foreground absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5 text-xs shadow-md backdrop-blur-xs"
+					>
+						<p className="min-w-0 flex-1">
+							{diagnostics.status === "recovering"
+								? tr("Retrying «{name}»…", { name: displayName })
+								: (diagnostics.message ??
+									tr("«{name}» could not be played.", { name: displayName }))}
+						</p>
+						<div className="flex shrink-0 items-center gap-1.5">
+							{diagnostics.status === "blocked" ? (
+								<Button
+									size="sm"
+									className="h-6 px-2 text-[11px]"
+									data-source-manual-play
+									onClick={() => controllerRef.current?.play({ rate: 1, scope: "free" })}
+								>
+									{tr("Play")}
+								</Button>
+							) : (
+								<>
+									{url && (
+										<Button
+											size="sm"
+											variant="secondary"
+											className="h-6 px-2 text-[11px]"
+											data-source-retry
+											disabled={diagnostics.status === "recovering"}
+											onClick={() => controllerRef.current?.retry()}
+										>
+											{diagnostics.status === "recovering" ? tr("Retrying…") : tr("Retry")}
+										</Button>
+									)}
+									<Button
+										size="sm"
+										variant="outline"
+										className="h-6 px-2 text-[11px]"
+										data-source-relink
+										onClick={() => pickFolderAndRelink(editor)}
+									>
+										{tr("Relink…")}
+									</Button>
+								</>
+							)}
+						</div>
 					</div>
 				)}
 			</div>
+
 			{!isImage && (
 				<>
 					<ScrubBar
+						asset={asset}
 						duration={duration}
 						time={time}
-						range={range}
-						marks={marks}
-						onSeek={(t) => {
-							pause();
-							seek(t);
-						}}
-						onMoveRange={(start, end) => useSourceMarks.setState((state) => ({ marks: { ...state.marks, [asset.id]: { in: start, out: end } } }))}
+						posText={posText}
+						range={effectiveRange}
+						marks={effectiveMarks}
+						onPreviewMarksChange={setPreviewMarks}
+						onSeek={(t) => controllerRef.current?.seek(t)}
+						onClearIn={() => controllerRef.current?.clearIn()}
+						onClearOut={() => controllerRef.current?.clearOut()}
 					/>
 					<div className="flex flex-wrap items-center gap-1">
 						<Button
 							variant="ghost"
 							size="icon"
-							className="size-7"
-							aria-label={playing ? "Pause source" : "Play source"}
-							onClick={() => sourceControls.current?.toggle()}
+							className="size-7 shrink-0"
+							data-source-play-free
+							aria-label={playing ? tr("Pause source") : tr("Play source")}
+							onClick={() => controllerRef.current?.toggle()}
 						>
-							{playing ? <HugeiconsIcon icon={PauseIcon} className="size-3.5" /> : <HugeiconsIcon icon={PlayIcon} className="size-3.5" />}
+							{playing ? (
+								<HugeiconsIcon icon={PauseIcon} className="size-3.5" />
+							) : (
+								<HugeiconsIcon icon={PlayIcon} className="size-3.5" />
+							)}
 						</Button>
-						<span className="text-muted-foreground text-[10px] tabular-nums">
-							{fmt(time)} / {fmt(duration)}
+						<span
+							data-source-timecode
+							aria-label={tr("Position {current} of {total}", {
+								current: posText,
+								total: totalText,
+							})}
+							className="text-muted-foreground inline-block min-w-[27ch] shrink-0 font-mono text-[10px] tabular-nums whitespace-nowrap"
+						>
+							{posText} / {totalText}
 						</span>
+						{markedInfo && (
+							<span
+								data-source-marked-duration
+								aria-label={tr("Marked duration: {duration}", {
+									duration: markedInfo.accessibleLabel,
+								})}
+								className="bg-muted text-foreground inline-flex h-5 shrink-0 items-center rounded px-1.5 font-mono text-[10px] tabular-nums whitespace-nowrap"
+							>
+								{markedInfo.label}
+							</span>
+						)}
 						<div className="ml-auto flex items-center gap-1">
-							{/* «Clear» stands BEFORE In and Out: the row is pressed to the right, so the two never move when it
-							    appears — at the end it took the place of «Out», and a second click there wiped the marks (15.11) */}
-							{range && (
-								<Button variant="ghost" size="sm" className="h-6 px-1 text-[10px]" title="Clear In/Out (⌥X)" onClick={() => clearMarks({ id: asset.id })} data-source-clear>
-									Clear
+							{effectiveRange && (
+								<Button
+									variant={playing && playbackScope === "selection" ? "secondary" : "outline"}
+									size="sm"
+									className="h-6 px-1.5 text-[10px]"
+									data-source-play-selection
+									aria-label={
+										playing && playbackScope === "selection"
+											? tr("Stop selection playback")
+											: tr("Play Selection")
+									}
+									title={tr("Play marked [In, Out) selection")}
+									onClick={() => {
+										if (playing && playbackScope === "selection") {
+											controllerRef.current?.stop();
+										} else {
+											controllerRef.current?.playSelection({ direction: 1, rate: 1 });
+										}
+									}}
+								>
+									{playing && playbackScope === "selection"
+										? tr("Stop Selection")
+										: tr("Play Selection")}
 								</Button>
 							)}
-							<Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px]" title="Mark In (I)" onClick={() => sourceControls.current?.markIn()} data-source-mark="in">
-								In
+							{/* «Clear» stands BEFORE In and Out: the row is pressed to the right, so the two never move when it
+							    appears — at the end it took the place of «Out», and a second click there wiped the marks (15.11) */}
+							{effectiveRange && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="h-6 px-1 text-[10px]"
+									title={tr("Clear In/Out (⌥X)")}
+									onClick={() => clearMarks({ id: asset.id })}
+									data-source-clear
+								>
+									{tr("Clear")}
+								</Button>
+							)}
+							<Button
+								variant="outline"
+								size="sm"
+								className="h-6 px-1.5 text-[10px]"
+								title={tr("Mark In (I)")}
+								onClick={() => controllerRef.current?.markIn()}
+								data-source-mark="in"
+							>
+								{tr("In")}
 							</Button>
-							<Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px]" title="Mark Out (O)" onClick={() => sourceControls.current?.markOut()} data-source-mark="out">
-								Out
+							<Button
+								variant="outline"
+								size="sm"
+								className="h-6 px-1.5 text-[10px]"
+								title={tr("Mark Out (O)")}
+								onClick={() => controllerRef.current?.markOut()}
+								data-source-mark="out"
+							>
+								{tr("Out")}
 							</Button>
 						</div>
 					</div>
 				</>
 			)}
 			<div className="flex items-center gap-1.5">
-				<Button size="sm" className="h-7 flex-1 text-xs" onClick={insert} title="Insert at the timeline playhead (↵ or double-click the tile)" data-source-insert>
-					{tr("Insert {what} at playhead", { what: range ? fmt(length) : tr("whole clip") })}
+				<Button
+					size="sm"
+					className="h-7 flex-1 font-mono text-xs tabular-nums"
+					onClick={insert}
+					aria-label={tr("Insert {what} at playhead", {
+						what: markedInfo ? markedInfo.accessibleLabel : tr("whole clip"),
+					})}
+					title={tr("Insert at the timeline playhead (↵ or double-click the tile)")}
+					data-source-insert
+				>
+					{tr("Insert {what} at playhead", {
+						what: markedInfo ? markedInfo.label : tr("whole clip"),
+					})}
 				</Button>
 			</div>
 		</div>
@@ -393,74 +557,250 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 }
 
 function ScrubBar({
+	asset,
 	duration,
 	time,
+	posText,
 	range,
 	marks,
+	onPreviewMarksChange,
 	onSeek,
-	onMoveRange,
+	onClearIn,
+	onClearOut,
 }: {
+	asset: MediaAsset;
 	duration: number;
 	time: number;
+	posText: string;
 	range: { start: number; end: number } | null;
-	marks: { in?: number; out?: number } | undefined;
+	marks: SourceMarks | undefined;
+	onPreviewMarksChange: (preview: SourceMarks | undefined) => void;
 	onSeek: (t: number) => void;
-	/** The marked range slid as a whole (its length kept). */
-	onMoveRange: (start: number, end: number) => void;
+	onClearIn: () => void;
+	onClearOut: () => void;
 }) {
+	const tr = useT();
 	const bar = useRef<HTMLDivElement>(null);
-	// a press inside the marked range that moves slides the range (the owner, 14.11: the whole In–Out by its middle,
-	// in the source too); a press that does not move — and any press outside the range — is a seek, as before
-	const drag = useRef<{ range: { start: number; end: number } | null; x0: number; moved: boolean } | null>(null);
-	const pct = (t: number) => `${(Math.max(0, Math.min(t, duration)) / Math.max(duration, 0.001)) * 100}%`;
-	const at = (clientX: number) => {
+
+	const assetRef = useRef(asset);
+	assetRef.current = asset;
+	const durationRef = useRef(duration);
+	durationRef.current = duration;
+	const timeRef = useRef(time);
+	timeRef.current = time;
+	const onSeekRef = useRef(onSeek);
+	onSeekRef.current = onSeek;
+	const onPreviewRef = useRef(onPreviewMarksChange);
+	onPreviewRef.current = onPreviewMarksChange;
+
+	const dragControllerRef = useRef<SourceRangeDragController | null>(null);
+	if (!dragControllerRef.current) {
+		dragControllerRef.current = createSourceRangeDragController({
+			getAsset: () => assetRef.current,
+			getDuration: () => durationRef.current,
+			getTime: () => timeRef.current,
+			onPreviewMarksChange: (preview) => onPreviewRef.current(preview),
+			onSeek: (seconds) => onSeekRef.current(seconds),
+		});
+	}
+
+	useEffect(() => {
+		const ctrl = dragControllerRef.current;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || !ctrl?.isDragging()) return;
+			if (ctrl.escape()) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			ctrl?.abort();
+		};
+	}, []);
+
+	const safeDuration = Math.max(duration, 0.001);
+	const pct = (t: number) => `${(Math.max(0, Math.min(t, duration)) / safeDuration) * 100}%`;
+
+	const getBarRect = () => {
 		const r = bar.current?.getBoundingClientRect();
-		if (!r) return 0;
-		return (Math.max(0, Math.min(clientX - r.left, r.width)) / r.width) * duration;
+		return { left: r?.left ?? 0, width: Math.max(1, r?.width ?? 1) };
 	};
+
+	const startPointerGesture = (
+		event: React.PointerEvent<HTMLElement>,
+		explicitKind?: SourceDragKind,
+	) => {
+		const ctrl = dragControllerRef.current;
+		const barEl = bar.current;
+		if (!ctrl || !barEl) return;
+		if (ctrl.isDragging()) {
+			event.preventDefault();
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		try {
+			barEl.setPointerCapture(event.pointerId);
+		} catch {
+			// Synthetic test pointer events may omit browser capture registration.
+		}
+		ctrl.pointerDown({
+			pointerId: event.pointerId,
+			clientX: event.clientX,
+			barRect: getBarRect(),
+			kind: explicitKind,
+		});
+	};
+
+	const effectiveIn = marks?.in !== undefined ? Math.max(0, Math.min(duration, marks.in)) : 0;
+	const effectiveOut =
+		marks?.out !== undefined ? Math.max(effectiveIn, Math.min(duration, marks.out)) : duration;
+
+	const inValueText =
+		marks?.in !== undefined
+			? formatSourcePosition({ seconds: effectiveIn, asset })
+			: tr("Not set ({timecode})", {
+					timecode: formatSourcePosition({ seconds: 0, asset }),
+				});
+	const outValueText =
+		marks?.out !== undefined
+			? formatSourcePosition({
+					seconds: computeGotoOutSeconds(asset, effectiveOut),
+					asset,
+				})
+			: tr("Not set ({timecode})", {
+					timecode: formatSourceTotalDuration({ duration, asset }),
+				});
+
+	const onSliderKey = (
+		target: "playhead" | "in" | "out",
+		event: React.KeyboardEvent<HTMLDivElement>,
+	) => {
+		if (event.key === "Escape" && dragControllerRef.current?.escape()) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		const persistedMarks = useSourceMarks.getState().marks[asset.id];
+		const handled = handleSourceSliderKeyDown({
+			target,
+			key: event.key,
+			shiftKey: event.shiftKey,
+			asset,
+			duration,
+			currentTime: time,
+			marks: persistedMarks,
+			onSeek,
+			onCommitMarks: (nextMarks) =>
+				useSourceMarks.getState().setMarks({ id: asset.id, marks: nextMarks }),
+			onClearIn,
+			onClearOut,
+		});
+		if (handled) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	};
+
 	return (
 		<div
 			ref={bar}
 			data-source-scrub
 			className={cn("bg-accent relative h-5 cursor-pointer touch-none overflow-hidden rounded")}
-			onPointerDown={(event) => {
-				event.preventDefault();
-				event.currentTarget.setPointerCapture(event.pointerId);
-				const t = at(event.clientX);
-				const inside = range && t >= range.start && t <= range.end ? range : null;
-				drag.current = { range: inside, x0: event.clientX, moved: false };
-				if (!inside) onSeek(t);
-			}}
+			onPointerDown={(event) => startPointerGesture(event)}
 			onPointerMove={(event) => {
-				const d = drag.current;
-				if (!d || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-				if (!d.range) return onSeek(at(event.clientX));
-				const dx = event.clientX - d.x0;
-				if (!d.moved && Math.abs(dx) < 3) return;
-				d.moved = true;
-				const width = bar.current?.getBoundingClientRect().width || 1;
-				const length = d.range.end - d.range.start;
-				const start = Math.max(0, Math.min(Math.max(0, duration - length), d.range.start + (dx / width) * duration));
-				onMoveRange(start, start + length);
+				dragControllerRef.current?.pointerMove({
+					pointerId: event.pointerId,
+					clientX: event.clientX,
+					barRect: getBarRect(),
+				});
 			}}
 			onPointerUp={(event) => {
-				const d = drag.current;
-				drag.current = null;
-				if (d?.range && !d.moved) onSeek(at(event.clientX));
+				dragControllerRef.current?.pointerUp({
+					pointerId: event.pointerId,
+					clientX: event.clientX,
+					barRect: getBarRect(),
+				});
 			}}
-			onPointerCancel={() => {
-				drag.current = null;
+			onPointerCancel={(event) => {
+				dragControllerRef.current?.pointerCancel({ pointerId: event.pointerId });
+			}}
+			onLostPointerCapture={(event) => {
+				dragControllerRef.current?.lostPointerCapture({ pointerId: event.pointerId });
 			}}
 		>
 			{range && (
 				<div
 					data-source-range
 					className="absolute inset-y-0 cursor-grab border-x-2 border-yellow-400 bg-yellow-400/25 active:cursor-grabbing"
-					style={{ left: pct(range.start), width: `calc(${pct(range.end)} - ${pct(range.start)})` }}
+					style={{
+						left: pct(range.start),
+						width: `calc(${pct(range.end)} - ${pct(range.start)})`,
+					}}
 				/>
 			)}
-			{!range && marks?.in !== undefined && <div className="absolute inset-y-0 w-0.5 bg-yellow-400" style={{ left: pct(marks.in) }} />}
-			<div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" style={{ left: pct(time) }} />
+			{!range && marks?.in !== undefined && (
+				<div
+					className="pointer-events-none absolute inset-y-0 w-0.5 bg-yellow-400"
+					style={{ left: pct(marks.in) }}
+				/>
+			)}
+			{!range && marks?.out !== undefined && (
+				<div
+					className="pointer-events-none absolute inset-y-0 w-0.5 bg-yellow-400"
+					style={{ left: pct(marks.out) }}
+				/>
+			)}
+
+			{/* Accessible Source In boundary slider handle (EDIT-13) */}
+			<div
+				role="slider"
+				tabIndex={0}
+				data-source-handle="in"
+				aria-label={tr("Source In point")}
+				aria-valuemin={0}
+				aria-valuemax={Number(effectiveOut.toFixed(3))}
+				aria-valuenow={Number(effectiveIn.toFixed(3))}
+				aria-valuetext={inValueText}
+				className="focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:bg-yellow-400 focus-visible:ring-2"
+				style={{ left: pct(effectiveIn) }}
+				onPointerDown={(event) => startPointerGesture(event, "trim-in")}
+				onKeyDown={(event) => onSliderKey("in", event)}
+			/>
+
+			{/* Accessible Source Out boundary slider handle (EDIT-13) */}
+			<div
+				role="slider"
+				tabIndex={0}
+				data-source-handle="out"
+				aria-label={tr("Source Out point")}
+				aria-valuemin={Number(effectiveIn.toFixed(3))}
+				aria-valuemax={Number(duration.toFixed(3))}
+				aria-valuenow={Number(effectiveOut.toFixed(3))}
+				aria-valuetext={outValueText}
+				className="focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:bg-yellow-400 focus-visible:ring-2"
+				style={{ left: pct(effectiveOut) }}
+				onPointerDown={(event) => startPointerGesture(event, "trim-out")}
+				onKeyDown={(event) => onSliderKey("out", event)}
+			/>
+
+			{/* Accessible Source Playhead scrub slider (EDIT-13) */}
+			<div
+				role="slider"
+				tabIndex={0}
+				data-source-scrub-slider
+				aria-label={tr("Source playhead")}
+				aria-valuemin={0}
+				aria-valuemax={Number(duration.toFixed(3))}
+				aria-valuenow={Number(time.toFixed(3))}
+				aria-valuetext={posText}
+				className="focus-visible:ring-ring absolute inset-y-0 z-20 w-1 -translate-x-1/2 cursor-ew-resize bg-white shadow outline-none focus-visible:ring-2"
+				style={{ left: pct(time) }}
+				onPointerDown={(event) => startPointerGesture(event, "scrub")}
+				onKeyDown={(event) => onSliderKey("playhead", event)}
+			/>
 		</div>
 	);
 }

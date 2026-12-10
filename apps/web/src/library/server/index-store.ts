@@ -334,7 +334,10 @@ export function getLibraryIndex(): LibraryIndex {
 		...index,
 		items: index.items.map((item) => {
 			const e = entries.get(item.id);
-			return e?.remote && !fs.existsSync(e.file) && !isCached(e.remote.part, e.remote.row) ? { ...item, remote: true } : item;
+			if (!e?.remote || fs.existsSync(e.file)) return item;
+			return isCached(e.remote.part, e.remote.row)
+				? { ...item, cloud: true }
+				: { ...item, remote: true, cloud: true };
 		}),
 	};
 }

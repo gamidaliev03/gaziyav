@@ -5,7 +5,10 @@
 // app (a plain browser and Web Lite have no app server).
 import { toast } from "sonner";
 import { t } from "@/i18n";
-import type { MediaAssetData, SerializedProject } from "./types";
+import type { ProjectDiskCopy } from "./project-copy";
+import { getKnownDeletedProjectIds } from "./tombstones";
+
+export type { ProjectDiskCopy } from "./project-copy";
 
 const BASE = "/api/project-files";
 const GAP_MS = 2000;
@@ -14,11 +17,32 @@ const BIG_GAP_MS = 10_000;
 const BIG_BYTES = 1_000_000;
 const CHECKPOINT_WAIT_MS = 1800;
 
-export interface ProjectDiskCopy {
-	v: 1;
-	savedAt: number;
-	project: SerializedProject;
-	media: MediaAssetData[];
+export interface DiskCopyTimeouts {
+	snapshotTimeoutMs: number;
+	writeTimeoutMs: number;
+	deleteTimeoutMs: number;
+	retryDelaysMs: readonly number[];
+}
+
+const DEFAULT_TIMEOUTS: DiskCopyTimeouts = {
+	snapshotTimeoutMs: 10_000,
+	writeTimeoutMs: 15_000,
+	deleteTimeoutMs: 8_000,
+	retryDelaysMs: [4_000, 10_000, 20_000, 40_000],
+};
+
+let timeouts: DiskCopyTimeouts = { ...DEFAULT_TIMEOUTS };
+
+/** Configure deadlines and retry schedule (primarily for deterministic testing). */
+export function configureDiskCopyTimeouts(partial?: Partial<DiskCopyTimeouts>): void {
+	timeouts = partial ? { ...DEFAULT_TIMEOUTS, ...partial } : { ...DEFAULT_TIMEOUTS };
+}
+
+export interface DiskCopyHealth {
+	status: "idle" | "pending" | "writing" | "stale";
+	failedAttempts: number;
+	lastSuccessAt?: number;
+	lastError?: string;
 }
 
 function enabled(): boolean {
@@ -31,22 +55,100 @@ const lastBytes = new Map<string, number>();
 const gone = new Set<string>();
 const pending = new Map<string, ReadCopy>();
 const writing = new Map<string, Promise<boolean>>();
+const inFlightControllers = new Map<string, AbortController>();
+const generations = new Map<string, number>();
 const failures = new Map<string, number>();
-const RETRY_DELAYS = [4_000, 10_000, 20_000, 40_000];
+const healthMap = new Map<string, DiskCopyHealth>();
+const healthListeners = new Set<(projectId: string, health: DiskCopyHealth) => void>();
 type ReadCopy = () => Promise<ProjectDiskCopy | null>;
 const backupNotice = (id: string) => `project-disk-copy:${id}`;
 
-async function write(projectId: string, read: ReadCopy): Promise<void> {
-	lastAt.set(projectId, Date.now());
-	const copy = await read();
-	if (!copy || gone.has(projectId)) return;
-	const body = JSON.stringify(copy);
-	lastBytes.set(projectId, body.length);
-	const response = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
-		method: "POST",
-		headers: { "X-Studio": "1", "Content-Type": "text/plain" },
-		body,
+function nextGeneration(projectId: string): number {
+	const next = (generations.get(projectId) ?? 0) + 1;
+	generations.set(projectId, next);
+	return next;
+}
+
+function setHealth(projectId: string, next: DiskCopyHealth): void {
+	healthMap.set(projectId, next);
+	for (const listener of healthListeners) {
+		try {
+			listener(projectId, next);
+		} catch {}
+	}
+}
+
+/** Explicit queue health per project, independent of normal browser save status. */
+export function getDiskCopyHealth(projectId: string): DiskCopyHealth {
+	return healthMap.get(projectId) ?? { status: "idle", failedAttempts: 0 };
+}
+
+export function subscribeDiskCopyHealth(
+	listener: (projectId: string, health: DiskCopyHealth) => void,
+): () => void {
+	healthListeners.add(listener);
+	return () => healthListeners.delete(listener);
+}
+
+/** Race a promise against both a deadline and an AbortSignal (even if the underlying promise ignores the signal). */
+function raceBounded<T>(
+	run: Promise<T>,
+	timeoutMs: number,
+	controller: AbortController,
+	label: string,
+): Promise<T> {
+	if (controller.signal.aborted) {
+		return Promise.reject(controller.signal.reason ?? new Error(`${label} cancelled`));
+	}
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+		const finish = (fn: () => void) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			controller.signal.removeEventListener("abort", onAbort);
+			fn();
+		};
+		const onAbort = () => {
+			finish(() => reject(controller.signal.reason ?? new Error(`${label} cancelled`)));
+		};
+		const timer = setTimeout(() => {
+			const err = new Error(`${label} timed out after ${timeoutMs}ms`);
+			controller.abort(err);
+			finish(() => reject(err));
+		}, timeoutMs);
+		controller.signal.addEventListener("abort", onAbort, { once: true });
+		run.then(
+			(value) => finish(() => resolve(value)),
+			(error) => finish(() => reject(error)),
+		);
 	});
+}
+
+async function write(
+	projectId: string,
+	read: ReadCopy,
+	generation: number,
+	controller: AbortController,
+): Promise<void> {
+	lastAt.set(projectId, Date.now());
+	const copy = await raceBounded(read(), timeouts.snapshotTimeoutMs, controller, "Project snapshot");
+	if (!copy || gone.has(projectId) || generations.get(projectId) !== generation) return;
+	const payload: ProjectDiskCopy = { ...copy, generation };
+	const body = JSON.stringify(payload);
+	lastBytes.set(projectId, body.length);
+	const response = await raceBounded(
+		fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
+			method: "POST",
+			headers: { "X-Studio": "1", "Content-Type": "text/plain" },
+			body,
+			signal: controller.signal,
+		}),
+		timeouts.writeTimeoutMs,
+		controller,
+		"Project backup",
+	);
+	if (gone.has(projectId) || generations.get(projectId) !== generation) return;
 	if (!response.ok) throw new Error(`Project backup: HTTP ${response.status}`);
 }
 
@@ -65,16 +167,39 @@ function flush(projectId: string): Promise<boolean> {
 	const read = pending.get(projectId);
 	if (!read || gone.has(projectId)) return Promise.resolve(true);
 	pending.delete(projectId);
+	const generation = nextGeneration(projectId);
+	const controller = new AbortController();
+	inFlightControllers.set(projectId, controller);
+	const prevHealth = getDiskCopyHealth(projectId);
+	setHealth(projectId, {
+		...prevHealth,
+		status: prevHealth.failedAttempts > 0 ? "stale" : "writing",
+	});
+
 	let retryAfter: number | undefined;
-	const saving = write(projectId, read).then(() => {
-		if (failures.delete(projectId)) toast.dismiss(backupNotice(projectId));
-		return true;
-	}).catch(() => {
+	const saving = write(projectId, read, generation, controller).then(() => {
 		if (gone.has(projectId)) return true;
+		if (failures.delete(projectId)) toast.dismiss(backupNotice(projectId));
+		setHealth(projectId, {
+			status: pending.has(projectId) ? "pending" : "idle",
+			failedAttempts: 0,
+			lastSuccessAt: Date.now(),
+		});
+		return true;
+	}).catch((error) => {
+		// Deletion during a stall cancels retries and warnings for that generation.
+		if (gone.has(projectId) || generations.get(projectId) !== generation) return true;
+		// Coalesce into the newest pending revision if one arrived while this write was stalled.
 		if (!pending.has(projectId)) pending.set(projectId, read);
 		const tries = failures.get(projectId) ?? 0;
-		retryAfter = RETRY_DELAYS[tries];
+		retryAfter = timeouts.retryDelaysMs[tries];
 		failures.set(projectId, tries + 1);
+		setHealth(projectId, {
+			status: "stale",
+			failedAttempts: tries + 1,
+			lastSuccessAt: prevHealth.lastSuccessAt,
+			lastError: error instanceof Error ? error.message : String(error),
+		});
 		if (tries === 0) toast.warning(t("The project backup could not be updated. Gaziyav will try again."), {
 			id: backupNotice(projectId),
 			duration: Infinity,
@@ -88,8 +213,11 @@ function flush(projectId: string): Promise<boolean> {
 		});
 		return false;
 	}).finally(() => {
-		writing.delete(projectId);
-		if (retryAfter !== undefined || !failures.has(projectId)) schedule(projectId, retryAfter);
+		if (inFlightControllers.get(projectId) === controller) inFlightControllers.delete(projectId);
+		if (writing.get(projectId) === saving) writing.delete(projectId);
+		if (!gone.has(projectId) && (retryAfter !== undefined || !failures.has(projectId))) {
+			schedule(projectId, retryAfter);
+		}
 	});
 	writing.set(projectId, saving);
 	return saving;
@@ -136,21 +264,58 @@ export function copyToDiskSoon(projectId: string, read: ReadCopy): void {
 	if (!enabled()) return;
 	gone.delete(projectId);
 	pending.set(projectId, read);
-	if ((failures.get(projectId) ?? 0) > RETRY_DELAYS.length) failures.set(projectId, 1);
+	const currentHealth = getDiskCopyHealth(projectId);
+	if (currentHealth.status === "idle") {
+		setHealth(projectId, { ...currentHealth, status: "pending" });
+	}
+	if ((failures.get(projectId) ?? 0) > timeouts.retryDelaysMs.length) failures.set(projectId, 1);
 	schedule(projectId);
 }
 
-/** Remove the mirror only after an in-flight write for the same project has ended. */
-export function removeDiskCopy(projectId: string): void {
-	if (!enabled()) return;
+/**
+ * Cancel any queued or in-flight mirror write for this project and request deletion from disk.
+ * Resolves `true` once the server confirms removal (or when disk mirrors are disabled), `false` if DELETE failed.
+ */
+export async function removeDiskCopy(projectId: string): Promise<boolean> {
 	gone.add(projectId);
+	nextGeneration(projectId);
 	clearScheduled(projectId);
 	pending.delete(projectId);
 	failures.delete(projectId);
+	healthMap.delete(projectId);
 	toast.dismiss(backupNotice(projectId));
-	void (writing.get(projectId) ?? Promise.resolve()).then(() => {
-		if (gone.has(projectId)) return fetch(`${BASE}/${encodeURIComponent(projectId)}`, { method: "DELETE", headers: { "X-Studio": "1" } });
-	}).catch(() => {});
+
+	const activeController = inFlightControllers.get(projectId);
+	if (activeController) {
+		activeController.abort(new Error("Project deleted"));
+	}
+	if (!enabled()) return true;
+
+	const inFlight = writing.get(projectId);
+	if (inFlight) {
+		await Promise.race([
+			inFlight.catch(() => {}),
+			new Promise<void>((resolve) => setTimeout(resolve, 250)),
+		]);
+	}
+	if (!gone.has(projectId)) return true;
+
+	const deleteController = new AbortController();
+	try {
+		const response = await raceBounded(
+			fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
+				method: "DELETE",
+				headers: { "X-Studio": "1" },
+				signal: deleteController.signal,
+			}),
+			timeouts.deleteTimeoutMs,
+			deleteController,
+			"Project backup delete",
+		);
+		return response.ok;
+	} catch {
+		return false;
+	}
 }
 
 function parse(raw: string): ProjectDiskCopy | null {
@@ -177,7 +342,9 @@ export async function listDiskCopies(): Promise<Set<string> | null> {
 	const list = (await fetch(BASE, { cache: "no-store", signal: AbortSignal.timeout(2500) })
 		.then((res) => (res.ok ? res.json() : null))
 		.catch(() => null)) as Array<{ id: string; savedAt: number }> | null;
-	return Array.isArray(list) ? new Set(list.map((entry) => entry.id).filter((id) => !gone.has(id))) : null;
+	if (!Array.isArray(list)) return null;
+	const deleted = getKnownDeletedProjectIds();
+	return new Set(list.map((entry) => entry.id).filter((id) => !gone.has(id) && !deleted.has(id)));
 }
 
 /** A copy written now (a project from an older version that has none yet). */

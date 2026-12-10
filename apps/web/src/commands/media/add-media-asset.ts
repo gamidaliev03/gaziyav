@@ -6,159 +6,490 @@ import { generateUUID } from "@/utils/id";
 import { storageService } from "@/services/storage/service";
 import type { FrameRate } from "opencut-wasm";
 import { hasMediaId } from "@/timeline/element-utils";
-import { frameRatesEqual, getHighestImportedVideoFps } from "@/fps/utils";
-import { UpdateProjectSettingsCommand } from "@/commands/project";
+import {
+	frameRateToFloat,
+	frameRatesEqual,
+	getHighestImportedVideoFps,
+	getRaisedProjectFpsForImportedMedia,
+} from "@/fps/utils";
+import {
+	getProjectSettingsGenerations,
+	restoreProjectFpsGeneration,
+	UpdateProjectSettingsCommand,
+} from "@/commands/project/update-project-settings";
 import { trackStore } from "@/media/store-tracker";
+import { dropOrphanTransitions } from "@/timeline/orphan-transitions";
+import type { SceneTracks, TimelineElement, TimelineTrack, TScene } from "@/timeline/types";
+import type { TProject } from "@/project/types";
+
+export interface AffectedMediaReference {
+	sceneId: string;
+	trackId: string;
+	elementId: string;
+}
+
+export type MediaImportFailureKind = "quota" | "io" | "cancelled";
+
+export interface FailedMediaImportNotice {
+	projectId: string;
+	sceneId: string | null;
+	assetId: string;
+	assetName: string;
+	generation: number;
+	kind: MediaImportFailureKind;
+	error: unknown;
+	affectedReferences: AffectedMediaReference[];
+	retry: () => Promise<boolean>;
+}
+
+interface AssetLedgerEntry {
+	projectId: string;
+	assetId: string;
+	generation: number;
+	desired: "present" | "absent";
+	inFlightCount: number;
+	chain: Promise<void>;
+	knownOriginalIds: Set<string>;
+}
+
+const assetLedgers = new Map<string, AssetLedgerEntry>();
+const failedImports = new Map<string, FailedMediaImportNotice[]>();
+
+function ledgerKey(projectId: string, assetId: string): string {
+	return `${projectId}\u0000${assetId}`;
+}
+
+function getOrCreateLedger(projectId: string, assetId: string): AssetLedgerEntry {
+	const key = ledgerKey(projectId, assetId);
+	let entry = assetLedgers.get(key);
+	if (!entry) {
+		entry = {
+			projectId,
+			assetId,
+			generation: 0,
+			desired: "absent",
+			inFlightCount: 0,
+			chain: Promise.resolve(),
+			knownOriginalIds: new Set<string>(),
+		};
+		assetLedgers.set(key, entry);
+	}
+	return entry;
+}
+
+export async function flushPendingMediaWrites(projectId?: string): Promise<void> {
+	const entries = [...assetLedgers.values()].filter(
+		(entry) => projectId === undefined || entry.projectId === projectId,
+	);
+	if (entries.length === 0) return;
+	await Promise.allSettled(entries.map((entry) => entry.chain));
+}
+
+export function getFailedMediaImports(projectId?: string): ReadonlyArray<FailedMediaImportNotice> {
+	if (projectId !== undefined) {
+		return [...(failedImports.get(projectId) ?? [])];
+	}
+	return [...failedImports.values()].flat();
+}
+
+export function clearFailedMediaImports(projectId?: string): void {
+	if (projectId !== undefined) {
+		failedImports.delete(projectId);
+		return;
+	}
+	failedImports.clear();
+}
+
+export function resetMediaWriteLedgers(): void {
+	assetLedgers.clear();
+	failedImports.clear();
+}
+
+function recordFailedImport(notice: FailedMediaImportNotice): void {
+	const list = failedImports.get(notice.projectId) ?? [];
+	const filtered = list.filter((item) => item.assetId !== notice.assetId);
+	filtered.push(notice);
+	failedImports.set(notice.projectId, filtered);
+}
+
+function isCancellationError(error: unknown): boolean {
+	if (!error || typeof error !== "object") return false;
+	const candidate = error as { name?: unknown; code?: unknown; cancelled?: unknown; aborted?: unknown };
+	return (
+		candidate.cancelled === true ||
+		candidate.aborted === true ||
+		candidate.name === "AbortError" ||
+		candidate.code === "ABORT_ERR"
+	);
+}
+
+function stripAssetFromScenes(
+	scenes: readonly TScene[],
+	assetId: string,
+): { scenes: TScene[]; affectedReferences: AffectedMediaReference[]; changed: boolean } {
+	const affectedReferences: AffectedMediaReference[] = [];
+	let changed = false;
+
+	const filterTrack = <T extends TimelineTrack>(sceneId: string, track: T): T => {
+		let trackChanged = false;
+		const kept = (track.elements as TimelineElement[]).filter((element) => {
+			if (hasMediaId(element) && element.mediaId === assetId) {
+				affectedReferences.push({
+					sceneId,
+					trackId: track.id,
+					elementId: element.id,
+				});
+				trackChanged = true;
+				return false;
+			}
+			return true;
+		});
+		if (!trackChanged) return track;
+		changed = true;
+		return { ...track, elements: kept } as T;
+	};
+
+	const nextScenes = scenes.map((scene) => {
+		const prevChanged = changed;
+		const nextTracks: SceneTracks = dropOrphanTransitions({
+			overlay: scene.tracks.overlay.map((t) => filterTrack(scene.id, t)),
+			main: filterTrack(scene.id, scene.tracks.main),
+			audio: scene.tracks.audio.map((t) => filterTrack(scene.id, t)),
+		});
+		if (!changed && nextTracks === scene.tracks) return scene;
+		if (changed === prevChanged && nextTracks === scene.tracks) return scene;
+		return {
+			...scene,
+			tracks: nextTracks,
+		};
+	});
+
+	return {
+		scenes: changed ? nextScenes : [...scenes],
+		affectedReferences,
+		changed,
+	};
+}
+
+interface FpsRatchetSnapshot {
+	previousFps: FrameRate;
+	appliedFps: FrameRate;
+	previousGen: number;
+	appliedGen: number;
+}
 
 export class AddMediaAssetCommand extends Command {
-	private assetId: string;
-	private savedAssets: MediaAsset[] | null = null;
-	private createdAsset: MediaAsset | null = null;
-	private previousProjectFps: FrameRate | null = null;
-	private appliedProjectFps: FrameRate | null = null;
+	private readonly assetId: string;
+	private readonly projectId: string;
+	private sceneId: string | null;
+	private readonly asset: Omit<MediaAsset, "id">;
+	/** The user's file behind an editing copy (a pasted 4K HEVC): kept beside it for the export, as an import does. */
+	private readonly editingOriginal?: File;
+	private readonly skipFpsRatchet: boolean;
+	private resolvedProjectFps: FrameRate | null = null;
+	private fpsRatchet: FpsRatchetSnapshot | null = null;
 
 	constructor({
 		projectId,
+		sceneId,
 		asset,
+		skipFpsRatchet = false,
 	}: {
 		projectId: string;
+		sceneId?: string | null;
 		asset: Omit<MediaAsset, "id"> & { editingOriginal?: File };
+		skipFpsRatchet?: boolean;
 	}) {
 		super();
 		const { editingOriginal, ...rest } = asset;
 		this.projectId = projectId;
+		this.sceneId = sceneId ?? null;
 		this.asset = rest;
 		this.editingOriginal = editingOriginal;
+		this.skipFpsRatchet = skipFpsRatchet;
 		this.assetId = generateUUID();
 	}
 
-	private projectId: string;
-	private asset: Omit<MediaAsset, "id">;
-	/** The user's file behind an editing copy (a pasted 4K HEVC): kept beside it for the export, as an import does. */
-	private editingOriginal?: File;
-
 	execute(): CommandResult | undefined {
 		const editor = EditorCore.getInstance();
-		this.savedAssets = [...editor.media.getAssets()];
+		const activeProject = editor.project.getActiveOrNull();
+		const isOwningProjectActive = activeProject?.metadata.id === this.projectId;
+		if (this.sceneId === null && isOwningProjectActive) {
+			this.sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
+		}
 
-		this.createdAsset = {
+		const ledger = getOrCreateLedger(this.projectId, this.assetId);
+		const execGen = ++ledger.generation;
+		ledger.desired = "present";
+
+		const createdAsset: MediaAsset = {
 			...this.asset,
 			id: this.assetId,
 		};
 
-		editor.media.setAssets({
-			assets: [...this.savedAssets, this.createdAsset],
-		});
-		// the original behind an editing copy is the export's at once, not only once both files are stored
-		const original =
-			this.editingOriginal && this.createdAsset ? editor.media.rememberEditingOriginal({ of: this.createdAsset, file: this.editingOriginal }) : null;
-		this.previousProjectFps = editor.project.getActiveOrNull()?.settings.fps ?? null;
-		this.appliedProjectFps = editor.project.ratchetFpsForImportedMedia({
-			importedAssets: [this.createdAsset],
-		});
+		let originalForSave: MediaAsset | null = null;
+		this.fpsRatchet = null;
 
-		const store = storageService
-			.saveMediaAsset({
-				projectId: this.projectId,
-				mediaAsset: this.createdAsset,
-			})
-			.then(async (saved) => {
-				const created = this.createdAsset;
-				if (created && saved.source) created.source = saved.source;
-				if (created && saved.inPlace) created.inPlace = true;
-				if (original) await editor.media.storeEditingOriginal({ projectId: this.projectId, original });
+		if (isOwningProjectActive && activeProject) {
+			const existing = editor.media.getAssets().filter((item) => item.id !== this.assetId);
+			editor.media.setAssets({
+				assets: [...existing, createdAsset],
 			});
-		// shown at once, stored behind: what reads the whole file waits for the copy (media/store-tracker.ts)
-		trackStore(this.assetId, store, this.createdAsset.file);
-		store
-			.catch((error) => {
-				console.error("Failed to save media item:", error);
-				if (original) void editor.media.dropEditingOriginal({ projectId: this.projectId, assetId: this.assetId }).catch(() => {});
-
-				const currentAssets = editor.media.getAssets();
-				editor.media.setAssets({
-					assets: currentAssets.filter((asset) => asset.id !== this.assetId),
+			// the original behind an editing copy is the export's at once, not only once both files are stored
+			if (this.editingOriginal) {
+				const original = editor.media.rememberEditingOriginal({
+					of: createdAsset,
+					file: this.editingOriginal,
 				});
+				ledger.knownOriginalIds.add(original.id);
+				originalForSave = { ...original };
+			}
 
-				const currentTracks = editor.scenes.getActiveScene().tracks;
-				const orphanedElements: Array<{ trackId: string; elementId: string }> =
-					[];
+			if (!this.skipFpsRatchet) {
+				const currentFps = activeProject.settings.fps;
+				const previousFps: FrameRate = {
+					numerator: currentFps.numerator,
+					denominator: currentFps.denominator,
+				};
+				const previousGen = getProjectSettingsGenerations(this.projectId).fps;
+				const nextFps =
+					this.resolvedProjectFps ??
+					getRaisedProjectFpsForImportedMedia({
+						currentFps: previousFps,
+						importedAssets: [createdAsset],
+					});
 
-				for (const track of [
-					...currentTracks.overlay,
-					currentTracks.main,
-					...currentTracks.audio,
-				]) {
-					for (const element of track.elements) {
-						if (hasMediaId(element) && element.mediaId === this.assetId) {
-							orphanedElements.push({
-								trackId: track.id,
-								elementId: element.id,
-							});
+				if (nextFps && !frameRatesEqual({ a: previousFps, b: nextFps })) {
+					this.resolvedProjectFps = {
+						numerator: nextFps.numerator,
+						denominator: nextFps.denominator,
+					};
+					new UpdateProjectSettingsCommand(
+						{ fps: this.resolvedProjectFps },
+						{ projectId: this.projectId },
+					).execute();
+					const appliedGen = getProjectSettingsGenerations(this.projectId).fps;
+					this.fpsRatchet = {
+						previousFps,
+						appliedFps: this.resolvedProjectFps,
+						previousGen,
+						appliedGen,
+					};
+				}
+			}
+		} else if (this.editingOriginal) {
+			originalForSave = {
+				id: generateUUID(),
+				name: this.editingOriginal.name,
+				type: createdAsset.type,
+				file: this.editingOriginal,
+				width: createdAsset.width,
+				height: createdAsset.height,
+				duration: createdAsset.duration,
+				fps: createdAsset.fps,
+				hasAudio: createdAsset.hasAudio,
+				editingOriginalOf: this.assetId,
+				...(createdAsset.probe ? { probe: createdAsset.probe } : {}),
+			};
+			ledger.knownOriginalIds.add(originalForSave.id);
+		}
+
+		const projectId = this.projectId;
+		const sceneId = this.sceneId;
+		const assetId = this.assetId;
+		const assetSnapshot: MediaAsset = { ...createdAsset };
+		const fpsRatchetSnapshot = this.fpsRatchet ? { ...this.fpsRatchet } : null;
+		const assetSourceForRetry: Omit<MediaAsset, "id"> & { editingOriginal?: File } = {
+			...this.asset,
+			...(this.editingOriginal ? { editingOriginal: this.editingOriginal } : {}),
+		};
+
+		const runSave = async () => {
+			if (ledger.generation !== execGen || ledger.desired !== "present") {
+				return;
+			}
+			const saved = await storageService.saveMediaAsset({
+				projectId,
+				mediaAsset: assetSnapshot,
+			});
+			if (ledger.generation !== execGen || ledger.desired !== "present") {
+				return;
+			}
+			const currentEditor = EditorCore.getInstance();
+			if (currentEditor.project.getActiveOrNull()?.metadata.id === projectId) {
+				const live = currentEditor.media.getAssets().find((item) => item.id === assetId);
+				if (live) {
+					if (saved?.source) live.source = saved.source;
+					if (saved?.inPlace) live.inPlace = true;
+				}
+			}
+			if (originalForSave) {
+				try {
+					const savedOriginal = await storageService.saveMediaAsset({
+						projectId,
+						mediaAsset: originalForSave,
+					});
+					if (
+						ledger.generation === execGen &&
+						ledger.desired === "present" &&
+						currentEditor.project.getActiveOrNull()?.metadata.id === projectId
+					) {
+						const liveOriginal = currentEditor.media.getEditingOriginal(assetId);
+						if (liveOriginal && liveOriginal.id === originalForSave.id) {
+							if (savedOriginal?.source) liveOriginal.source = savedOriginal.source;
+							if (savedOriginal?.inPlace) liveOriginal.inPlace = true;
 						}
 					}
+				} catch (originalError) {
+					console.warn(
+						"The original behind an editing copy wasn't stored (after a reopen the export renders the copy):",
+						originalError,
+					);
 				}
+			}
+		};
 
-				if (orphanedElements.length > 0) {
-					editor.timeline.deleteElements({ elements: orphanedElements });
+		const wasIdle = ledger.inFlightCount === 0;
+		ledger.inFlightCount += 1;
+		const saveTask = wasIdle ? runSave() : ledger.chain.then(runSave);
+
+		if (isOwningProjectActive) {
+			// shown at once, stored behind: what reads the whole file waits for the copy (media/store-tracker.ts)
+			trackStore(assetId, saveTask, assetSnapshot.file);
+		}
+
+		ledger.chain = saveTask
+			.catch(async (error: unknown) => {
+				if (ledger.generation !== execGen) {
+					return;
 				}
-
-				this.restoreProjectFpsAfterFailedSave({ editor });
-
-				if (storageService.isQuotaExceededError({ error })) {
-					toast.error("Not enough browser storage", {
-						description: error instanceof Error ? error.message : undefined,
-					});
-				}
+				ledger.desired = "absent";
+				await this.rollbackFailedExecution({
+					error,
+					projectId,
+					sceneId,
+					assetId,
+					assetSnapshot,
+					originalForSave,
+					execGen,
+					fpsRatchet: fpsRatchetSnapshot,
+					assetSourceForRetry,
+				});
+			})
+			.finally(() => {
+				ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
 			});
 
 		return undefined;
 	}
 
-	undo(): void {
-		if (this.savedAssets) {
-			const editor = EditorCore.getInstance();
-			editor.media.setAssets({ assets: this.savedAssets });
+	override undo(): void {
+		const editor = EditorCore.getInstance();
+		const ledger = getOrCreateLedger(this.projectId, this.assetId);
+		const undoGen = ++ledger.generation;
+		ledger.desired = "absent";
 
-			if (this.createdAsset) {
-				storageService
-					.deleteMediaAsset({ projectId: this.projectId, id: this.assetId })
-					.catch((error) => {
-						console.error("Failed to delete media item on undo:", error);
-					});
-				editor.media.dropEditingOriginal({ projectId: this.projectId, assetId: this.assetId }).catch((error) => {
-					console.error("Failed to delete the original behind an editing copy on undo:", error);
+		const activeProject = editor.project.getActiveOrNull();
+		const isOwningProjectActive = activeProject?.metadata.id === this.projectId;
+		let liveOriginalId: string | null = null;
+
+		if (isOwningProjectActive && activeProject) {
+			const liveOriginal = editor.media.getEditingOriginal(this.assetId);
+			if (liveOriginal) {
+				liveOriginalId = liveOriginal.id;
+				ledger.knownOriginalIds.add(liveOriginal.id);
+				if (liveOriginal.url?.startsWith("blob:")) {
+					URL.revokeObjectURL(liveOriginal.url);
+				}
+				// Remove from in-memory originals immediately without firing an unqueued storage delete;
+				// the serialized deleteTask below removes both asset and original in order.
+				(editor.media as unknown as { originals?: Map<string, MediaAsset> }).originals?.delete(
+					this.assetId,
+				);
+			}
+			const remainingAssets = editor.media
+				.getAssets()
+				.filter((item) => item.id !== this.assetId);
+			editor.media.setAssets({ assets: remainingAssets });
+
+			if (this.fpsRatchet) {
+				this.revertActiveProjectFpsIfOwned({
+					editor,
+					activeProject,
+					remainingAssets,
+					fpsRatchet: this.fpsRatchet,
 				});
 			}
 		}
+
+		const projectId = this.projectId;
+		const assetId = this.assetId;
+		const originalIdsToDelete = new Set<string>(ledger.knownOriginalIds);
+		if (liveOriginalId) originalIdsToDelete.add(liveOriginalId);
+
+		const runDelete = async () => {
+			await storageService.deleteMediaAsset({ projectId, id: assetId }).catch((error) => {
+				console.error("Failed to delete media item on undo:", error);
+			});
+			for (const originalId of originalIdsToDelete) {
+				await storageService
+					.deleteMediaAsset({ projectId, id: originalId })
+					.catch((error) => {
+						console.error("Failed to delete the original behind an editing copy on undo:", error);
+					});
+				if (ledger.generation === undoGen) {
+					ledger.knownOriginalIds.delete(originalId);
+				}
+			}
+		};
+
+		const wasIdle = ledger.inFlightCount === 0;
+		ledger.inFlightCount += 1;
+		const deleteTask = wasIdle ? runDelete() : ledger.chain.then(runDelete);
+
+		ledger.chain = deleteTask
+			.catch(() => {})
+			.finally(() => {
+				ledger.inFlightCount = Math.max(0, ledger.inFlightCount - 1);
+			});
+	}
+
+	override redo(): CommandResult | undefined {
+		return this.execute();
 	}
 
 	getAssetId(): string {
 		return this.assetId;
 	}
 
-	private restoreProjectFpsAfterFailedSave({
+	private revertActiveProjectFpsIfOwned({
 		editor,
+		activeProject,
+		remainingAssets,
+		fpsRatchet,
 	}: {
 		editor: EditorCore;
+		activeProject: TProject;
+		remainingAssets: MediaAsset[];
+		fpsRatchet: FpsRatchetSnapshot;
 	}): void {
-		if (this.previousProjectFps === null || this.appliedProjectFps === null) return;
-
-		const activeProject = editor.project.getActiveOrNull();
-		if (!activeProject) return;
+		if (activeProject.metadata.id !== this.projectId) return;
 		if (
-			!this.appliedProjectFps ||
 			!frameRatesEqual({
 				a: activeProject.settings.fps,
-				b: this.appliedProjectFps,
+				b: fpsRatchet.appliedFps,
 			})
-		)
+		) {
 			return;
+		}
+		if (getProjectSettingsGenerations(this.projectId).fps !== fpsRatchet.appliedGen) {
+			return;
+		}
 
 		const highestRemainingVideoFps = getHighestImportedVideoFps({
-			mediaAssets: editor.media.getAssets(),
+			mediaAssets: remainingAssets,
 		});
-		const appliedFpsFloat = this.appliedProjectFps.numerator / this.appliedProjectFps.denominator;
+		const appliedFpsFloat = frameRateToFloat(fpsRatchet.appliedFps);
 		if (
 			highestRemainingVideoFps !== null &&
 			highestRemainingVideoFps >= appliedFpsFloat
@@ -166,6 +497,245 @@ export class AddMediaAssetCommand extends Command {
 			return;
 		}
 
-		new UpdateProjectSettingsCommand({ fps: this.previousProjectFps }).execute();
+		if (
+			!restoreProjectFpsGeneration(
+				this.projectId,
+				fpsRatchet.appliedGen,
+				fpsRatchet.previousGen,
+			)
+		) {
+			return;
+		}
+
+		editor.project.setActiveProject({
+			project: {
+				...activeProject,
+				settings: {
+					...activeProject.settings,
+					fps: {
+						numerator: fpsRatchet.previousFps.numerator,
+						denominator: fpsRatchet.previousFps.denominator,
+					},
+				},
+				metadata: {
+					...activeProject.metadata,
+					updatedAt: new Date(),
+				},
+			},
+		});
+		editor.save.markDirty();
+	}
+
+	private async rollbackFailedExecution({
+		error,
+		projectId,
+		sceneId,
+		assetId,
+		assetSnapshot,
+		originalForSave,
+		execGen,
+		fpsRatchet,
+		assetSourceForRetry,
+	}: {
+		error: unknown;
+		projectId: string;
+		sceneId: string | null;
+		assetId: string;
+		assetSnapshot: MediaAsset;
+		originalForSave: MediaAsset | null;
+		execGen: number;
+		fpsRatchet: FpsRatchetSnapshot | null;
+		assetSourceForRetry: Omit<MediaAsset, "id"> & { editingOriginal?: File };
+	}): Promise<void> {
+		const cancelled = isCancellationError(error);
+		if (!cancelled) {
+			console.error("Failed to save media item:", error);
+		}
+
+		await storageService.deleteMediaAsset({ projectId, id: assetId }).catch(() => {});
+		if (originalForSave) {
+			await storageService
+				.deleteMediaAsset({ projectId, id: originalForSave.id })
+				.catch(() => {});
+		}
+
+		const editor = EditorCore.getInstance();
+		const activeProject = editor.project.getActiveOrNull();
+		let affectedReferences: AffectedMediaReference[] = [];
+
+		if (activeProject && activeProject.metadata.id === projectId) {
+			if (originalForSave) {
+				await editor.media
+					.dropEditingOriginal({ projectId, assetId })
+					.catch(() => {});
+			}
+
+			const remainingAssets = editor.media
+				.getAssets()
+				.filter((item) => item.id !== assetId);
+			editor.media.setAssets({ assets: remainingAssets });
+
+			const currentScenes = editor.scenes.getScenes();
+			if (currentScenes.length > 0) {
+				const stripped = stripAssetFromScenes(currentScenes, assetId);
+				affectedReferences = stripped.affectedReferences;
+				if (stripped.changed) {
+					const activeSceneId = editor.scenes.getActiveSceneOrNull()?.id;
+					editor.scenes.setScenes({
+						scenes: stripped.scenes,
+						activeSceneId,
+					});
+					editor.save.markDirty();
+				}
+			}
+
+			const latestActive = editor.project.getActiveOrNull();
+			if (fpsRatchet && latestActive && latestActive.metadata.id === projectId) {
+				this.revertActiveProjectFpsIfOwned({
+					editor,
+					activeProject: latestActive,
+					remainingAssets,
+					fpsRatchet,
+				});
+			}
+		} else {
+			// Owning project is inactive (switched to another project or closed): resolve strictly against
+			// the owning project's stored ledger without touching the currently open project's state or history.
+			const loaded = await storageService.loadProject({ id: projectId }).catch(() => null);
+			if (loaded?.project && loaded.project.metadata.id === projectId) {
+				let storedProject = loaded.project;
+				let projectChanged = false;
+
+				const stripped = stripAssetFromScenes(storedProject.scenes ?? [], assetId);
+				affectedReferences = stripped.affectedReferences;
+				if (stripped.changed) {
+					storedProject = {
+						...storedProject,
+						scenes: stripped.scenes,
+					};
+					projectChanged = true;
+				}
+
+				if (
+					fpsRatchet &&
+					frameRatesEqual({
+						a: storedProject.settings.fps,
+						b: fpsRatchet.appliedFps,
+					}) &&
+					getProjectSettingsGenerations(projectId).fps === fpsRatchet.appliedGen
+				) {
+					const storedMedia = await storageService
+						.loadAllMediaAssets({ projectId })
+						.catch(() => []);
+					const remainingStored = storedMedia.filter((item) => item.id !== assetId);
+					const highestRemaining = getHighestImportedVideoFps({
+						mediaAssets: remainingStored,
+					});
+					if (
+						highestRemaining === null ||
+						highestRemaining < frameRateToFloat(fpsRatchet.appliedFps)
+					) {
+						if (
+							restoreProjectFpsGeneration(
+								projectId,
+								fpsRatchet.appliedGen,
+								fpsRatchet.previousGen,
+							)
+						) {
+							storedProject = {
+								...storedProject,
+								settings: {
+									...storedProject.settings,
+									fps: {
+										numerator: fpsRatchet.previousFps.numerator,
+										denominator: fpsRatchet.previousFps.denominator,
+									},
+								},
+							};
+							projectChanged = true;
+						}
+					}
+				}
+
+				if (projectChanged && editor.project.getActiveOrNull()?.metadata.id !== projectId) {
+					await storageService
+						.saveProject({
+							project: {
+								...storedProject,
+								metadata: {
+									...storedProject.metadata,
+									updatedAt: new Date(),
+								},
+							},
+						})
+						.catch(() => {});
+				}
+			}
+		}
+
+		const kind: MediaImportFailureKind = cancelled
+			? "cancelled"
+			: storageService.isQuotaExceededError({ error })
+				? "quota"
+				: "io";
+
+		const notice: FailedMediaImportNotice = {
+			projectId,
+			sceneId,
+			assetId,
+			assetName: assetSnapshot.name,
+			generation: execGen,
+			kind,
+			error,
+			affectedReferences,
+			retry: async () => {
+				const retryEditor = EditorCore.getInstance();
+				const added = await retryEditor.media.addMediaAsset({
+					projectId,
+					asset: { ...assetSourceForRetry, id: assetId },
+				});
+				if (added) {
+					const existing = failedImports.get(projectId) ?? [];
+					failedImports.set(
+						projectId,
+						existing.filter((entry) => entry.assetId !== assetId),
+					);
+					return true;
+				}
+				return false;
+			},
+		};
+		recordFailedImport(notice);
+
+		if (kind === "cancelled") {
+			return;
+		}
+
+		const refSummary =
+			affectedReferences.length > 0
+				? ` (${affectedReferences.length} timeline clip${affectedReferences.length === 1 ? "" : "s"} removed)`
+				: "";
+
+		if (kind === "quota") {
+			toast.error(`Not enough storage to import "${assetSnapshot.name}"${refSummary}`, {
+				description: error instanceof Error ? error.message : undefined,
+				action: {
+					label: "Retry",
+					onClick: () => {
+						void notice.retry();
+					},
+				},
+			});
+		} else {
+			toast.error(`Couldn't save "${assetSnapshot.name}"${refSummary}`, {
+				description: error instanceof Error ? error.message : "Storage write failed.",
+				action: {
+					label: "Retry",
+					onClick: () => {
+						void notice.retry();
+					},
+				},
+			});
+		}
 	}
 }

@@ -2,7 +2,7 @@
 
 import { EditorCore } from "@/core";
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRightIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { flushSync } from "react-dom";
@@ -11,7 +11,16 @@ import { scheduleShaderWarmup } from "@/effects/components/warmup";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import type { VideoTrack } from "@/timeline";
 import type { TimelineTrack } from "@/timeline/types";
+import type { TimelineRenderWindow } from "@/timeline/components/timeline-track";
 import { getTimelinePixelsPerSecond, timelineTimeToPixels } from "@/timeline/pixel-utils";
+import {
+	cutPairKey,
+	findHoveredCutInIndex,
+	getTrackCutIndex,
+	PLAIN_CUT_WIDTH_PX,
+	queryWindowedCuts,
+	type TrackCutIndex,
+} from "@/timeline/windowing";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { cn } from "@/utils/ui";
@@ -22,7 +31,6 @@ import {
 	applyTransition,
 	clampTransitionTicks,
 	commitTransitionEdit,
-	listTrackCuts,
 	moveTransition,
 	previewTransitionPatch,
 	removeTransition,
@@ -77,7 +85,8 @@ export function selectCutUnder(track: TimelineTrack | null | undefined, elementI
 	// The whole track, with its elements: the trim pointer once passed only `{ id, type }`, and the cut list read
 	// `elements` of nothing — a page error on every click on a clip's edge (check-edit fx, redsweep 13.11).
 	if (track?.type !== "video") return false;
-	const cut = listTrackCuts(track as VideoTrack).find((c) => (side === "right" ? c.fromElementId === elementId : c.toElementId === elementId));
+	const index = getTrackCutIndex(track as VideoTrack);
+	const cut = side === "right" ? index.byFromId.get(elementId) : index.byToId.get(elementId);
 	if (!cut) return false;
 	const marker = document.querySelector(`[data-cut-marker][data-cut-from="${CSS.escape(cut.fromElementId)}"][data-cut-to="${CSS.escape(cut.toElementId)}"]`);
 	const box = marker?.getBoundingClientRect();
@@ -89,8 +98,13 @@ export function selectCutUnder(track: TimelineTrack | null | undefined, elementI
 /**
  * True while a transition tile is being dragged: only then does a plain cut's whole box take the
  * pointer, so the drop is easy to hit. Watched once for all markers (a long edit has hundreds).
+ * Also pins the cut being dragged from (`draggedCutKey`) so scrolling past the viewport edge
+ * never unmounts the drag source before drop/dragend fires.
  */
-const useTransitionDrag = create<{ active: boolean }>(() => ({ active: false }));
+const useTransitionDrag = create<{ active: boolean; draggedCutKey: string | null }>(() => ({
+	active: false,
+	draggedCutKey: null,
+}));
 let isWatchingTransitionDrags = false;
 function watchTransitionDrags() {
 	if (isWatchingTransitionDrags || typeof window === "undefined") return;
@@ -101,9 +115,27 @@ function watchTransitionDrags() {
 			useTransitionDrag.setState({ active: true });
 		}
 	});
-	const stop = () => useTransitionDrag.setState({ active: false });
+	const stop = () => useTransitionDrag.setState({ active: false, draggedCutKey: null });
 	window.addEventListener("dragend", stop, true);
 	window.addEventListener("drop", stop, true);
+}
+
+/** Scrolls the timeline horizontally to bring a focused cut marker into view if offscreen. */
+function scrollCutIntoViewport(cutTime: number, zoomLevel: number, node: HTMLElement | null): void {
+	const scroller = node?.closest<HTMLElement>("[data-timeline-tracks-scroll]");
+	if (!scroller) {
+		node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+		return;
+	}
+	const viewportWidth = scroller.clientWidth;
+	if (!(viewportWidth > 0)) return;
+	const cutPx = timelineTimeToPixels({ time: cutTime, zoomLevel });
+	const margin = Math.min(80, viewportWidth * 0.2);
+	if (cutPx < scroller.scrollLeft + margin) {
+		scroller.scrollLeft = Math.max(0, cutPx - margin);
+	} else if (cutPx > scroller.scrollLeft + viewportWidth - margin) {
+		scroller.scrollLeft = Math.max(0, cutPx - viewportWidth + margin);
+	}
 }
 
 /**
@@ -112,35 +144,147 @@ function watchTransitionDrags() {
  * opens the Transitions tab; drop a transition tile onto it to apply; drag
  * the bar's edge to change the duration (one ⌘Z per drag).
  */
-export function TransitionCutMarkers({ track, zoomLevel }: { track: VideoTrack; zoomLevel: number }) {
+export function TransitionCutMarkers({
+	track,
+	zoomLevel,
+	renderWindow = null,
+}: {
+	track: VideoTrack;
+	zoomLevel: number;
+	renderWindow?: TimelineRenderWindow | null;
+}) {
 	// mounted with the timeline when the editor opens: warm the top shaders in idle time
 	useEffect(() => scheduleShaderWarmup(), []);
 	useEffect(() => watchTransitionDrags(), []);
-	const cuts = listTrackCuts(track);
+	const cutIndex = useMemo(() => getTrackCutIndex(track), [track]);
 	// Every "+" shows while the Transitions tab is open or a transition tile is dragged (all are drop targets);
 	// otherwise a plain "+" shows only under the pointer, and HoverCutMarker mounts just that one.
 	const transitionsOpen = useAssetsPanelStore((state) => state.activeTab === "transitions");
 	const isTransitionDrag = useTransitionDrag((state) => state.active);
+	const draggedCutKey = useTransitionDrag((state) => state.draggedCutKey);
 	const showAllPlain = transitionsOpen || isTransitionDrag;
 	const selected = useSelectedCut((state) => state.cut);
-	const isSelectedCut = (cut: CutInfo) =>
-		selected?.fromElementId === cut.fromElementId && selected?.toElementId === cut.toElementId;
-	const shown = showAllPlain ? cuts : cuts.filter((cut) => cut.transition || isSelectedCut(cut));
-	// Plain "+" markers that only moved (a ripple) skipped their render: put them at their new time.
+	const [focusedCutKey, setFocusedCutKey] = useState<string | null>(null);
+
+	const selectedPairKey =
+		selected && selected.trackId === track.id ? cutPairKey(selected) : null;
+
+	const pinnedKeys = useMemo<ReadonlySet<string> | null>(() => {
+		if (!selectedPairKey && !draggedCutKey && !focusedCutKey) return null;
+		const keys = new Set<string>();
+		if (selectedPairKey) keys.add(selectedPairKey);
+		if (draggedCutKey) keys.add(draggedCutKey);
+		if (focusedCutKey) keys.add(focusedCutKey);
+		return keys;
+	}, [selectedPairKey, draggedCutKey, focusedCutKey]);
+
+	const { cuts: shown, densePlainRuns, denseTransitionRuns } = useMemo(
+		() =>
+			queryWindowedCuts({
+				index: cutIndex,
+				zoomLevel,
+				renderWindow,
+				showAllPlain,
+				pinnedKeys,
+			}),
+		[cutIndex, zoomLevel, renderWindow, showAllPlain, pinnedKeys],
+	);
+
+	const cutIndexRef = useCommittedRef(cutIndex);
+	const zoomLevelRef = useCommittedRef(zoomLevel);
+
+	const handleFocusCut = useCallback((pairKey: string) => {
+		setFocusedCutKey(pairKey);
+	}, []);
+
+	const handleBlurCut = useCallback((pairKey: string) => {
+		setFocusedCutKey((current) => (current === pairKey ? null : current));
+	}, []);
+
+	const handleNavigateCut = useCallback(
+		(fromPairKey: string, delta: -1 | 1) => {
+			const index = cutIndexRef.current;
+			const currentIdx = index.indexByPairKey.get(fromPairKey);
+			if (currentIdx === undefined) return;
+			const nextCut = index.cuts[currentIdx + delta];
+			if (!nextCut) return;
+			const nextPairKey = cutPairKey(nextCut);
+			flushSync(() => setFocusedCutKey(nextPairKey));
+			selectCut(nextCut);
+			if (typeof document === "undefined") return;
+			const nextNode = document.querySelector<HTMLElement>(
+				`[data-cut-marker][data-cut-from="${CSS.escape(nextCut.fromElementId)}"][data-cut-to="${CSS.escape(nextCut.toElementId)}"]`,
+			);
+			scrollCutIntoViewport(nextCut.time, zoomLevelRef.current, nextNode);
+			nextNode?.focus({ preventScroll: true });
+		},
+		[cutIndexRef, zoomLevelRef],
+	);
+
+	// Plain "+" markers that only moved (a ripple) skipped their render: put mounted ones at their new time.
 	useLayoutEffect(() => {
 		if (cutPositioners.size === 0) return;
-		for (const cut of cuts) {
-			if (!cut.transition) cutPositioners.get(cutKey(cut))?.(cut.time);
+		const prefix = `${track.id}:`;
+		for (const [key, position] of cutPositioners) {
+			if (!key.startsWith(prefix)) continue;
+			const cut = cutIndex.byPairKey.get(key.slice(prefix.length));
+			if (cut && !cut.transition) position(cut.time);
 		}
 	});
-	if (cuts.length === 0) return null;
+
+	if (cutIndex.cuts.length === 0) return null;
 	return (
 		<>
-			{shown.map((cut) => (
-				<CutMarker key={`${cut.fromElementId}:${cut.toElementId}`} cut={cut} zoomLevel={zoomLevel} />
+			{shown.map((cut) => {
+				const pairKey = cutPairKey(cut);
+				return (
+					<CutMarker
+						key={pairKey}
+						cut={cut}
+						zoomLevel={zoomLevel}
+						onFocusCut={handleFocusCut}
+						onBlurCut={handleBlurCut}
+						onNavigateCut={handleNavigateCut}
+					/>
+				);
+			})}
+			{densePlainRuns.map((run, index) => (
+				<div
+					// biome-ignore lint/suspicious/noArrayIndexKey: dense runs are recomputed per zoom/window change
+					key={`dense-cuts:${index}`}
+					aria-hidden
+					data-dense-cuts={run.count}
+					className="pointer-events-none absolute top-[calc(50%-3px)] h-1.5 rounded-full border border-white/60 bg-black/55"
+					style={{
+						left: run.leftPx,
+						width: Math.max(PLAIN_CUT_WIDTH_PX, run.rightPx - run.leftPx),
+						zIndex: 14,
+					}}
+				/>
+			))}
+			{denseTransitionRuns.map((run, index) => (
+				<div
+					// biome-ignore lint/suspicious/noArrayIndexKey: dense runs are recomputed per zoom/window change
+					key={`dense-transitions:${index}`}
+					aria-hidden
+					data-dense-cut-transitions={run.count}
+					className="pointer-events-none absolute top-[15%] h-[70%] rounded-sm border border-white/50 bg-black/55"
+					style={{
+						left: run.leftPx,
+						width: Math.max(4, run.rightPx - run.leftPx),
+						zIndex: 14,
+					}}
+				/>
 			))}
 			{!showAllPlain && (
-				<HoverCutMarker cuts={cuts} zoomLevel={zoomLevel} skip={selected ? `${selected.fromElementId}:${selected.toElementId}` : null} />
+				<HoverCutMarker
+					cutIndex={cutIndex}
+					zoomLevel={zoomLevel}
+					skip={selectedPairKey}
+					onFocusCut={handleFocusCut}
+					onBlurCut={handleBlurCut}
+					onNavigateCut={handleNavigateCut}
+				/>
 			)}
 		</>
 	);
@@ -156,11 +300,25 @@ export function TransitionCutMarkers({ track, zoomLevel }: { track: VideoTrack; 
 /** Clips narrower than this (the filmstrip's plain-plate width) get no hover «+» at their cuts. */
 const NARROW_CLIP_PX = 24;
 
-function HoverCutMarker({ cuts, zoomLevel, skip }: { cuts: CutInfo[]; zoomLevel: number; skip: string | null }) {
+function HoverCutMarker({
+	cutIndex,
+	zoomLevel,
+	skip,
+	onFocusCut,
+	onBlurCut,
+	onNavigateCut,
+}: {
+	cutIndex: TrackCutIndex;
+	zoomLevel: number;
+	skip: string | null;
+	onFocusCut: (pairKey: string) => void;
+	onBlurCut: (pairKey: string) => void;
+	onNavigateCut: (pairKey: string, delta: -1 | 1) => void;
+}) {
 	const anchorRef = useRef<HTMLSpanElement>(null);
 	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 	const shownKeyRef = useRef<string | null>(null);
-	const liveRef = useCommittedRef({ cuts, zoomLevel });
+	const liveRef = useCommittedRef({ cutIndex, zoomLevel });
 	useEffect(() => {
 		const surface = anchorRef.current?.parentElement;
 		if (!surface) return;
@@ -170,24 +328,17 @@ function HoverCutMarker({ cuts, zoomLevel, skip }: { cuts: CutInfo[]; zoomLevel:
 			flushSync(() => setHoveredKey(key));
 		};
 		const onMove = (event: PointerEvent) => {
-			const { cuts: list, zoomLevel: zoom } = liveRef.current;
+			const { cutIndex: index, zoomLevel: zoom } = liveRef.current;
 			const x = event.clientX - surface.getBoundingClientRect().left;
-			const pps = getTimelinePixelsPerSecond({ zoomLevel: zoom });
 			const reach = CUT_HIT_WIDTH_PX / 2 + HOVER_REACH_MARGIN_PX;
-			let found: string | null = null;
-			for (const cut of list) {
-				if (cut.transition) continue;
-				// Next to a narrow clip (zoomed out) the «+» would cover most of it: a click near its edges picked the cut
-				// instead of the clip (a 12 px clip had 4 px left to click). There the press goes to the clip.
-				if (Math.min(cut.from.duration, cut.to.duration) / TICKS_PER_SECOND * pps < NARROW_CLIP_PX) continue;
-				const dx = x - (cut.time / TICKS_PER_SECOND) * pps;
-				if (dx < -reach) break;
-				if (dx <= reach) {
-					found = `${cut.fromElementId}:${cut.toElementId}`;
-					break;
-				}
-			}
-			show(found);
+			const hit = findHoveredCutInIndex({
+				index,
+				xPx: x,
+				zoomLevel: zoom,
+				reachPx: reach,
+				narrowClipPx: NARROW_CLIP_PX,
+			});
+			show(hit ? cutPairKey(hit) : null);
 		};
 		const onLeave = () => show(null);
 		surface.addEventListener("pointermove", onMove);
@@ -197,11 +348,22 @@ function HoverCutMarker({ cuts, zoomLevel, skip }: { cuts: CutInfo[]; zoomLevel:
 			surface.removeEventListener("pointerleave", onLeave);
 		};
 	}, [liveRef]);
-	const cut = hoveredKey && hoveredKey !== skip ? cuts.find((c) => !c.transition && `${c.fromElementId}:${c.toElementId}` === hoveredKey) : undefined;
+	const candidate = hoveredKey && hoveredKey !== skip ? cutIndex.byPairKey.get(hoveredKey) : undefined;
+	const cut = candidate && !candidate.transition ? candidate : undefined;
 	return (
 		<>
 			<span ref={anchorRef} hidden />
-			{cut && <CutMarker key={hoveredKey} cut={cut} zoomLevel={zoomLevel} hovered />}
+			{cut && (
+				<CutMarker
+					key={hoveredKey}
+					cut={cut}
+					zoomLevel={zoomLevel}
+					hovered
+					onFocusCut={onFocusCut}
+					onBlurCut={onBlurCut}
+					onNavigateCut={onNavigateCut}
+				/>
+			)}
 		</>
 	);
 }
@@ -213,7 +375,6 @@ function HoverCutMarker({ cuts, zoomLevel, skip }: { cuts: CutInfo[]; zoomLevel:
 const cutPositioners = new Map<string, (time: number) => void>();
 const cutKey = (cut: { trackId: string; fromElementId: string; toElementId: string }) =>
 	`${cut.trackId}:${cut.fromElementId}:${cut.toElementId}`;
-const PLAIN_CUT_WIDTH_PX = 18;
 /** Starts the trim of the clip edge on one side of a cut, as if the press had landed on its handle. */
 function startTrimAtCut({
 	cut,
@@ -261,10 +422,27 @@ const CutMarker = memo(CutMarkerImpl, (prev, next) =>
 	// a plain "+" that only moved is positioned without a render (see cutPositioners)
 	(prev.cut.time === next.cut.time || (!prev.cut.transition && !next.cut.transition)) &&
 	prev.cut.transition === next.cut.transition &&
-	prev.hovered === next.hovered);
+	prev.hovered === next.hovered &&
+	prev.onFocusCut === next.onFocusCut &&
+	prev.onBlurCut === next.onBlurCut &&
+	prev.onNavigateCut === next.onNavigateCut);
 
 /** `hovered`: mounted by HoverCutMarker because the pointer is near the cut — the "+" shows at once, wherever on the row the pointer is. */
-function CutMarkerImpl({ cut, zoomLevel, hovered = false }: { cut: CutInfo; zoomLevel: number; hovered?: boolean }) {
+function CutMarkerImpl({
+	cut,
+	zoomLevel,
+	hovered = false,
+	onFocusCut,
+	onBlurCut,
+	onNavigateCut,
+}: {
+	cut: CutInfo;
+	zoomLevel: number;
+	hovered?: boolean;
+	onFocusCut?: (pairKey: string) => void;
+	onBlurCut?: (pairKey: string) => void;
+	onNavigateCut?: (pairKey: string, delta: -1 | 1) => void;
+}) {
 	const selected = useSelectedCut((state) => state.cut);
 	const setCut = useSelectedCut((state) => state.setCut);
 	// The "+" shows on hover, or for every cut while the Transitions tab is open (CapCut).
@@ -378,6 +556,26 @@ function CutMarkerImpl({ cut, zoomLevel, hovered = false }: { cut: CutInfo; zoom
 				}
 				select();
 			}}
+			onFocus={() => {
+				onFocusCut?.(cutPairKey(cut));
+				scrollCutIntoViewport(cut.time, zoomLevel, markerRef.current);
+			}}
+			onBlur={() => {
+				onBlurCut?.(cutPairKey(cut));
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					event.stopPropagation();
+					select();
+					return;
+				}
+				if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+					event.preventDefault();
+					event.stopPropagation();
+					onNavigateCut?.(cutPairKey(cut), event.key === "ArrowLeft" ? -1 : 1);
+				}
+			}}
 			onDragOver={(event) => {
 				if (!event.dataTransfer.types.includes(TRANSITION_DRAG_MIME)) return;
 				event.preventDefault();
@@ -412,9 +610,10 @@ function CutMarkerImpl({ cut, zoomLevel, hovered = false }: { cut: CutInfo; zoom
 						// plain markers are told directly: during the drag each takes the pointer over its whole box and the
 						// drop lands on it (moveTransition, one ⌘Z), not on the track through the gap under its middle (the
 						// track applied the type there and the drag's end removed the old one: two ⌘Z, 07.11).
-						useTransitionDrag.setState({ active: true });
+						useTransitionDrag.setState({ active: true, draggedCutKey: cutPairKey(cut) });
 					}}
 					onDragEnd={(event) => {
+						useTransitionDrag.setState({ active: false, draggedCutKey: null });
 						// Let go on the timeline but not on a cut: the transition comes off (⌘Z puts it back) — never half a
 						// transition left behind. Outside the timeline, or Esc: nothing changes.
 						const wasDropped = droppedOnCut;

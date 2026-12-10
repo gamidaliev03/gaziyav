@@ -1,11 +1,63 @@
-import type { SceneTracks, TimelineTrack } from "@/timeline/types";
+import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline/types";
+import type { TimelineTransition } from "@/transitions/types";
+import { generateUUID } from "@/utils/id";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { MAX_TRANSITION_SECONDS, MIN_TRANSITION_SECONDS } from "@/transitions/limits";
 
 /** Clips closer than this (ticks) count as touching — the same tolerance the cut list uses. */
 const ADJACENT_TOLERANCE = TICKS_PER_SECOND / 50;
 
-type WithTransitions = TimelineTrack & { transitions?: Array<{ fromElementId: string; toElementId: string; duration: number }> };
+type WithTransitions = TimelineTrack & { transitions?: TimelineTransition[] };
+
+/**
+ * Remaps a track's transitions across cloned element IDs (`oldId -> newId`), validating endpoint
+ * existence, adjacency, and duration bounds while allocating fresh transition IDs and independent
+ * mutable parameter copies (EDIT-04).
+ */
+export function remapTrackTransitions({
+	transitions,
+	elements,
+	idMap,
+	newId = generateUUID,
+}: {
+	transitions: readonly TimelineTransition[] | undefined;
+	elements: readonly TimelineElement[];
+	idMap: ReadonlyMap<string, string>;
+	newId?: () => string;
+}): TimelineTransition[] | undefined {
+	if (!transitions || transitions.length === 0) return undefined;
+
+	const byId = new Map(elements.map((element) => [element.id, element]));
+	const maxTicks = MAX_TRANSITION_SECONDS * TICKS_PER_SECOND;
+	const minTicks = MIN_TRANSITION_SECONDS * TICKS_PER_SECOND;
+	const remapped: TimelineTransition[] = [];
+
+	for (const transition of transitions) {
+		const fromElementId = idMap.get(transition.fromElementId);
+		const toElementId = idMap.get(transition.toElementId);
+		if (!fromElementId || !toElementId) continue;
+
+		const from = byId.get(fromElementId);
+		const to = byId.get(toElementId);
+		if (!from || !to) continue;
+		if (Math.abs(from.startTime + from.duration - to.startTime) > ADJACENT_TOLERANCE) {
+			continue;
+		}
+		const limit = Math.min(maxTicks, from.duration, to.duration);
+		if (limit < minTicks) continue;
+
+		remapped.push({
+			...transition,
+			id: newId(),
+			fromElementId,
+			toElementId,
+			duration: transition.duration <= limit ? transition.duration : Math.round(limit),
+			params: structuredClone(transition.params ?? {}),
+		});
+	}
+
+	return remapped;
+}
 
 /**
  * A transition lives on a cut: once one of its two clips has left the track (deleted, cut away, moved to another

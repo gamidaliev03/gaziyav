@@ -39,8 +39,18 @@ function read(id) {
 }
 
 const pairingFile = () => path.join(app.getPath("userData"), options.test ? "modal-pairing.test.bin" : "modal-pairing.bin");
-const validDailyLimit = (value) => typeof value === "number" && Number.isFinite(value * 100) &&
-	(value === 0 || value >= 0.01) && Math.round(value * 100) / 100 === value;
+const MAX_DAILY_LIMIT_CENTS = 100_000_000;
+const validDailyLimit = (value) => {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || Object.is(value, -0)) return false;
+	if (value === 0) return true;
+	if (value < 0.01) return false;
+	const cents = Math.round(value * 100);
+	return Number.isSafeInteger(cents) && cents >= 1 && cents <= MAX_DAILY_LIMIT_CENTS && cents / 100 === value;
+};
+const parseDailyLimit = (value) => {
+	if (typeof value === "object" && value !== null && !Array.isArray(value) && value.unlimited === true) return 0;
+	return validDailyLimit(value) ? value : null;
+};
 
 function pairingData() {
 	const file = pairingFile();
@@ -60,20 +70,22 @@ function register() {
 	if (registered) return;
 	registered = true;
 	ipcMain.handle("gz:modal:stage", (event, id, secret, dailyLimit) => {
-		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value)) || !validDailyLimit(dailyLimit)) return { ok: false };
+		const normalizedLimit = parseDailyLimit(dailyLimit);
+		if (!options.fromApp(event) || ![id, secret].every(value => typeof value === "string" && /^\S{8,400}$/.test(value)) || normalizedLimit === null) return { ok: false };
 		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
 		const pending = randomUUID();
-		store.pairs[pending] = { id, secret, dailyLimit };
+		store.pairs[pending] = { id, secret, dailyLimit: normalizedLimit };
 		store.pending = pending;
 		sealed.write(pairingFile(), JSON.stringify(store));
 		send("modal-pairing");
 		return { ok: true, pending };
 	});
 	ipcMain.handle("gz:modal:stage-limit", (event, pending, dailyLimit) => {
-		if (!options.fromApp(event) || typeof pending !== "string" || !validDailyLimit(dailyLimit)) return { ok: false };
+		const normalizedLimit = parseDailyLimit(dailyLimit);
+		if (!options.fromApp(event) || typeof pending !== "string" || normalizedLimit === null) return { ok: false };
 		const store = JSON.parse(pairingData() ?? '{"pairs":{}}');
 		if (store.pending !== pending || !Object.hasOwn(store.pairs, pending)) return { ok: false };
-		store.pairs[pending].dailyLimit = dailyLimit;
+		store.pairs[pending].dailyLimit = normalizedLimit;
 		sealed.write(pairingFile(), JSON.stringify(store));
 		send("modal-pairing");
 		return { ok: true };
@@ -132,4 +144,4 @@ function attachServer(next, opts) {
 	for (const id of [...Object.keys(PROVIDERS), "modal-pairing"]) send(id);
 }
 
-module.exports = { attachServer };
+module.exports = { attachServer, validDailyLimit, parseDailyLimit };

@@ -175,6 +175,19 @@ export class SaveManager {
 		return this.hasPendingSave || this.isSaving;
 	}
 
+	/** Clears pending dirty flags when switching/closing projects so a prior project's dirty flag never leaks. */
+	clearDirty(): void {
+		this.hasPendingSave = false;
+		this.dirtySince = null;
+		this.soon = false;
+		this.viewPending = false;
+		this.typedKey = "";
+		this.knownClips = null;
+		this.clearTimer();
+		this.clearViewTimer();
+		this.tellDirty();
+	}
+
 	/** Called when getIsDirty() turns true (an edit waits) or false (it is on disk); returns the unsubscribe. */
 	subscribeDirty(listener: () => void): () => void {
 		this.dirtyListeners.add(listener);

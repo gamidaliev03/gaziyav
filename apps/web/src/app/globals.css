@@ -16,6 +16,10 @@
   /* the editor's width: the window less the Claude chat column (components/ui/chat-inset.ts sets --gz-chat-w);
      a dialog or popover is sized by this, never by 100vw («--gz-room» is the look's room colour, not this) */
   --gz-editor-w: calc(100vw - var(--gz-chat-w, 0px));
+  /* export dialog width & horizontal center: stays inside the editor column when wide enough, and uses the outer
+     window when the editor column is narrower than the controls need so destination/format never clip (QA-01) */
+  --gz-export-w: clamp(min(calc(100vw - 16px), 440px), calc(var(--gz-editor-w, 100vw) * 0.94), min(800px, calc(100vw - 16px)));
+  --gz-export-x: clamp(calc(var(--gz-export-w) / 2 + 8px), calc(var(--gz-editor-w, 100vw) / 2), calc(100vw - var(--gz-export-w) / 2 - 8px));
   --background: #ffffff;
   --foreground: #121214;
   --card: #ffffff;

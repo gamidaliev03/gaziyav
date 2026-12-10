@@ -7,6 +7,7 @@ import { Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
+import { registerThumbnailScrollRoot } from "./fx-thumbnail";
 
 /** Tiles mounted in the first frame, then this many more a frame: Effects' hundreds at once were a 65 ms task, 60 still ~70 ms. */
 const TILES_PER_FRAME = 24;
@@ -144,11 +145,28 @@ export function FxBrowser<T>({
 		return () => cancelAnimationFrame(frame);
 	}, [shown, total]);
 	let index = 0;
+	const rootRef = useRef<HTMLDivElement>(null);
 	const navRef = useRef<HTMLElement>(null);
 	const navMax = useStickyMaxHeight(navRef);
 
+	// Scope thumbnail scroll deferral strictly to this browser grid and its scroll container,
+	// so unrelated scrolling (e.g. timeline) never starves visible effect tiles.
+	useEffect(() => {
+		const root = rootRef.current;
+		if (!root) return;
+		const cleanups: Array<() => void> = [registerThumbnailScrollRoot(root)];
+		let scroller: HTMLElement | null = root.parentElement;
+		while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+			scroller = scroller.parentElement;
+		}
+		if (scroller) cleanups.push(registerThumbnailScrollRoot(scroller));
+		return () => {
+			for (const cleanup of cleanups) cleanup();
+		};
+	}, []);
+
 	return (
-		<div className="@container/fx flex min-h-full gap-2" data-fx-browser>
+		<div ref={rootRef} className="@container/fx flex min-h-full gap-2" data-fx-browser>
 			{/* lack of room (the rule, 28.11): under 20rem the category column gives way to one category field over the tiles */}
 			<nav
 				ref={navRef}

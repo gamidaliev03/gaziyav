@@ -27,12 +27,42 @@ export class MediaManager {
 	private originals = new Map<string, MediaAsset>();
 	private isLoading = false;
 	private listeners = new Set<() => void>();
+	/** Monotonic session token bumped on project open/switch/close so stale async loads cannot overwrite a newer session (DATA-09). */
+	private sessionToken = 0;
+	private loadSequence = 0;
 	/** Editing copies made behind imports shown from the user's file (engine plan E6), one after another: one encoder. */
 	private copyQueue: Promise<void> = Promise.resolve();
 	private copying = new Map<string, AbortController>();
 	private probing = new Map<string, Promise<MediaProbe | null>>();
 
 	constructor(private editor: EditorCore) {}
+
+	/** Current editor media session token (changes on every project switch, reopen, or close). */
+	getSessionToken(): number {
+		return this.sessionToken;
+	}
+
+	/** Starts a fresh media session (invalidating any in-flight async loads/refreshes from prior sessions). */
+	beginSession(): number {
+		this.sessionToken++;
+		this.loadSequence++;
+		this.isLoading = false;
+		return this.sessionToken;
+	}
+
+	private isSessionActive(projectId: string, sessionToken: number): boolean {
+		return (
+			this.sessionToken === sessionToken &&
+			this.editor.project.getActiveOrNull()?.metadata.id === projectId
+		);
+	}
+
+	private revokeAssetUrls(assets: readonly MediaAsset[]): void {
+		for (const asset of assets) {
+			if (asset.url?.startsWith("blob:")) URL.revokeObjectURL(asset.url);
+			if (asset.thumbnailUrl?.startsWith("blob:")) URL.revokeObjectURL(asset.thumbnailUrl);
+		}
+	}
 
 	async addMediaAsset({
 		projectId,
@@ -103,11 +133,25 @@ export class MediaManager {
 	}
 
 	/** Stores the user's file behind an editing copy; without room for it a reopened project exports from the copy. */
-	async keepEditingOriginal({ projectId, of, file }: { projectId: string; of: MediaAsset; file: File }): Promise<void> {
-		const visible = this.editor.project.getActiveOrNull()?.metadata.id === projectId;
+	async keepEditingOriginal({
+		projectId,
+		of,
+		file,
+		sessionToken,
+	}: {
+		projectId: string;
+		of: MediaAsset;
+		file: File;
+		sessionToken?: number;
+	}): Promise<void> {
+		const token = sessionToken ?? this.sessionToken;
+		const visible = this.isSessionActive(projectId, token);
 		const original = this.makeEditingOriginal(of, file, visible);
 		if (visible) this.originals.set(of.id, original);
 		await this.storeEditingOriginal({ projectId, original });
+		if (visible && !this.isSessionActive(projectId, token)) {
+			if (original.url?.startsWith("blob:")) URL.revokeObjectURL(original.url);
+		}
 	}
 
 	/**
@@ -186,12 +230,17 @@ export class MediaManager {
 	 * was cuttable at once; when the copy is ready it plays from the copy and the user's file is kept as its original
 	 * for the export. Quiet — a job with Cancel; cancelled or failed, the clip simply goes on playing the user's file.
 	 */
-	queueEditingCopy({ projectId, assetId }: { projectId: string; assetId: string }): void {
+	queueEditingCopy({ projectId, assetId, sessionToken }: { projectId: string; assetId: string; sessionToken?: number }): void {
+		const token = sessionToken ?? this.sessionToken;
+		if (!this.isSessionActive(projectId, token)) return;
 		if (this.copying.has(assetId) || this.originals.has(assetId)) return;
 		const controller = new AbortController();
 		this.copying.set(assetId, controller);
 		const run = this.copyQueue
-			.then(() => this.makeEditingCopy({ projectId, assetId, signal: controller.signal }))
+			.then(() => {
+				if (!this.isSessionActive(projectId, token)) return;
+				return this.makeEditingCopy({ projectId, assetId, signal: controller.signal, sessionToken: token });
+			})
 			.catch((error) => console.warn("[media] editing copy not made (the clip plays the original):", error))
 			.finally(() => {
 				if (this.copying.get(assetId) === controller) this.copying.delete(assetId);
@@ -215,15 +264,26 @@ export class MediaManager {
 	}
 
 	/** The asset while it is still this project's, shown from `file`. */
-	private liveAsset(projectId: string, assetId: string): MediaAsset | undefined {
+	private liveAsset(projectId: string, assetId: string, sessionToken?: number): MediaAsset | undefined {
+		if (sessionToken !== undefined && this.sessionToken !== sessionToken) return undefined;
 		const project = this.editor.project.getActiveOrNull();
 		if (project && project.metadata.id !== projectId) return undefined;
 		return this.assets.find((asset) => asset.id === assetId);
 	}
 
-	private async makeEditingCopy({ projectId, assetId, signal }: { projectId: string; assetId: string; signal: AbortSignal }): Promise<void> {
+	private async makeEditingCopy({
+		projectId,
+		assetId,
+		signal,
+		sessionToken,
+	}: {
+		projectId: string;
+		assetId: string;
+		signal: AbortSignal;
+		sessionToken?: number;
+	}): Promise<void> {
 		await whenStored(assetId);
-		const asset = this.liveAsset(projectId, assetId);
+		const asset = this.liveAsset(projectId, assetId, sessionToken);
 		if (!asset || signal.aborted || this.originals.has(assetId) || asset.type !== "video") return;
 		const userFile = asset.file;
 		const job = jobCenter.start({
@@ -254,7 +314,7 @@ export class MediaManager {
 			if (signal.aborted) return;
 			throw error;
 		}
-		const now = this.liveAsset(projectId, assetId);
+		const now = this.liveAsset(projectId, assetId, sessionToken);
 		if (!now || now.file !== userFile || this.originals.has(assetId)) {
 			jobCenter.remove(job);
 			return;
@@ -399,16 +459,48 @@ export class MediaManager {
 	}
 
 	/** `opening`: the project is being opened (nothing can be undone yet) — tool copies no clip uses any more go. */
-	async loadProjectMedia({ projectId, opening = false }: { projectId: string; opening?: boolean }): Promise<void> {
+	async loadProjectMedia({
+		projectId,
+		opening = false,
+		sessionToken,
+		throwOnError = false,
+	}: {
+		projectId: string;
+		opening?: boolean;
+		sessionToken?: number;
+		throwOnError?: boolean;
+	}): Promise<void> {
+		const expectedSession = sessionToken ?? this.sessionToken;
+		const activeProject = this.editor.project.getActiveOrNull();
+		// If a project is open and does not match, or the session already moved on, ignore this stale load.
+		if (this.sessionToken !== expectedSession || (activeProject && activeProject.metadata.id !== projectId)) {
+			return;
+		}
+		const seq = ++this.loadSequence;
+		const isCurrentLoad = () => {
+			const currentProject = this.editor.project.getActiveOrNull();
+			return (
+				this.sessionToken === expectedSession &&
+				this.loadSequence === seq &&
+				(!currentProject || currentProject.metadata.id === projectId)
+			);
+		};
+
 		this.isLoading = true;
 		this.notify();
 
 		try {
 			await purgeRemovedMedia(projectId);
+			if (!isCurrentLoad()) return;
 			const stored = await storageService.loadAllMediaAssets({
 				projectId,
 				opening: true,
 			});
+			if (!isCurrentLoad()) {
+				// Release object URLs created for a superseded session/load so nothing leaks.
+				this.revokeAssetUrls(stored);
+				return;
+			}
 			const mediaAssets = opening ? this.withoutUnusedCopies(projectId, stored) : stored;
 			const { assets, originals } = splitEditingOriginals(mediaAssets);
 			this.originals = originals;
@@ -417,12 +509,16 @@ export class MediaManager {
 			const writing = this.assets.filter((asset) => isStoring(asset.id) && !loaded.has(asset.id));
 			this.assets = [...assets, ...writing];
 			this.notify();
-			if (opening) this.resumeEditingCopies(projectId);
+			if (opening) this.resumeEditingCopies(projectId, expectedSession);
 		} catch (error) {
+			if (!isCurrentLoad()) return;
 			console.error("Failed to load media assets:", error);
+			if (throwOnError) throw error;
 		} finally {
-			this.isLoading = false;
-			this.notify();
+			if (this.sessionToken === expectedSession && this.loadSequence === seq) {
+				this.isLoading = false;
+				this.notify();
+			}
 		}
 	}
 
@@ -430,13 +526,13 @@ export class MediaManager {
 	 * An import whose editing copy was still being made when the app closed opens from the user's file (nothing lost);
 	 * its copy is made again behind — known from its stored probe (media from before has none: it stays as it is).
 	 */
-	private resumeEditingCopies(projectId: string): void {
+	private resumeEditingCopies(projectId: string, sessionToken?: number): void {
 		for (const asset of this.assets) {
 			const probe = asset.probe;
 			if (asset.type !== "video" || !probe || this.originals.has(asset.id) || !asset.width || !asset.height) continue;
 			if (!asset.inPlace && !asset.source) continue; // a copy the project holds is not the user's file
 			if (needsEditingProxy({ width: asset.width, height: asset.height, hardwareDecode: probe.hardwareDecode, transparent: probe.alpha, codec: probe.codec, probe })) {
-				this.queueEditingCopy({ projectId, assetId: asset.id });
+				this.queueEditingCopy({ projectId, assetId: asset.id, sessionToken });
 			}
 		}
 	}
@@ -487,6 +583,7 @@ export class MediaManager {
 	}
 
 	clearAllAssets(): void {
+		this.beginSession();
 		this.stopEditingCopies();
 		videoCache.clearAll();
 		waveformCache.clearAll();

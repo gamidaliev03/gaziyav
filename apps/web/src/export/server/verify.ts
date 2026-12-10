@@ -1,75 +1,770 @@
-// The exported file is looked at before the editor says «Done» (IDEAL reliable §4): not empty, its length within a
-// frame of the timeline's (and a little for the container's rounding), a sound stream when the timeline has sound, and
-// its first and last second decode. A mismatch is said in words instead of «Done».
+// The exported file is looked at before the editor says «Done» (IDEAL reliable §4): not empty, its container/codec/size/
+// rate/length match the output contract, required video and audio streams exist and decode cleanly (including middle
+// packets and boundaries), and animated GIFs are structurally & decode-validated rather than trusted on byte count.
 import fs from "node:fs";
+import path from "node:path";
 import { findTool, run } from "@/studio/server/tools";
+
+export type VerifyStatus = "verified" | "invalid" | "inconclusive";
 
 export interface VerifyExpect {
 	/** the timeline's (or the range's) length in seconds; 0 = unknown */
 	seconds?: number;
 	fps?: number | null;
+	/** exact rational frame rate numerator/denominator (e.g. 30000 / 1001) */
+	fpsNum?: number | null;
+	fpsDen?: number | null;
 	/** the export carries sound */
 	audio?: boolean;
 	/** the export carries picture (false: an audio file) */
 	video?: boolean;
 	/** the delivered video is expected to carry an alpha channel */
 	alpha?: boolean;
+	/** explicit output kind */
+	kind?: "video" | "audio" | "gif" | "still";
+	/** expected container/format (e.g. mp4, mov, webm, gif, wav, mp3, m4a, flac) */
+	format?: string;
+	/** expected primary codec (e.g. h264, hevc, av1, prores, qtrle, vp9, gif, aac, mp3, flac, pcm) */
+	codec?: string;
+	/** expected display dimensions */
+	width?: number | null;
+	height?: number | null;
+	/** true for animated GIF exports (rejects single-frame files unless expectedFrames === 1) */
+	animated?: boolean;
+	/** expected exact frame count when known */
+	expectedFrames?: number | null;
+	/** expected audio stream properties */
+	sampleRate?: number | null;
+	channels?: number | null;
+	/** run full stream decode to catch interior packet corruption (defaults to true for files <= 180s) */
+	fullDecode?: boolean;
+	/** overall verification deadline in milliseconds (defaults to 90_000) */
+	deadlineMs?: number;
 }
+
 /** What is wrong, as an English template and its values (the page says it in its language). */
 export type Issue = { text: string; vars?: Record<string, string | number> };
+
+export interface VerifyDiscrepancy {
+	field: string;
+	expected: unknown;
+	actual: unknown;
+	message: string;
+}
+
+export interface VerifyActual {
+	format?: string;
+	videoCodec?: string;
+	audioCodec?: string;
+	width?: number;
+	height?: number;
+	fps?: number;
+	fpsRational?: string;
+	frames?: number;
+	sampleRate?: number;
+	channels?: number;
+}
+
 export interface VerifyResult {
 	ok: boolean;
+	status: VerifyStatus;
+	reason?: string;
 	problems: Issue[];
+	discrepancies?: VerifyDiscrepancy[];
 	seconds: number | null;
 	streams: { video: boolean; audio: boolean; alpha?: boolean };
+	actual?: VerifyActual;
 	bytes: number;
 }
 
-const STILL = /\.(png|jpe?g|webp|gif|heic|avif|bmp|tiff?)$/i;
+const STILL_IMAGE = /\.(png|jpe?g|webp|heic|avif|bmp|tiff?)$/i;
+const GIF_EXT = /\.gif$/i;
 const ALPHA_PIXEL_FORMAT = /^(?:(?:yuva|gbrap)[a-z0-9]*|argb|abgr|(?:rgba|bgra)(?:64(?:le|be))?)$/;
+const FULL_DECODE_MAX_SECONDS = 180;
+const DEFAULT_DEADLINE_MS = 90_000;
+
+interface ProbeStream {
+	index?: number;
+	codec_type?: string;
+	codec_name?: string;
+	width?: number;
+	height?: number;
+	sample_aspect_ratio?: string;
+	pix_fmt?: string;
+	avg_frame_rate?: string;
+	r_frame_rate?: string;
+	duration?: string;
+	nb_frames?: string;
+	nb_read_frames?: string;
+	sample_rate?: string;
+	channels?: number;
+	disposition?: { attached_pic?: number };
+	tags?: { rotate?: string };
+	side_data_list?: Array<{ rotation?: number }>;
+}
+
+interface ProbeInfo {
+	format?: { format_name?: string; duration?: string };
+	streams?: ProbeStream[];
+}
+
+interface Rational {
+	num: number;
+	den: number;
+	value: number;
+	text: string;
+}
+
+function parseRational(text?: string): Rational | null {
+	if (!text) return null;
+	const parts = text.split("/");
+	if (parts.length === 2) {
+		const num = Number(parts[0]);
+		const den = Number(parts[1]);
+		if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) {
+			return { num, den, value: num / den, text };
+		}
+		return null;
+	}
+	const val = Number(text);
+	if (Number.isFinite(val) && val > 0) return { num: val, den: 1, value: val, text: `${val}/1` };
+	return null;
+}
+
+function matchesFps(actual: Rational, expect: { fps?: number | null; fpsNum?: number | null; fpsDen?: number | null }): boolean {
+	if (expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0) {
+		if (actual.num * expect.fpsDen === expect.fpsNum * actual.den) return true;
+		const target = expect.fpsNum / expect.fpsDen;
+		return Math.abs(actual.value - target) / target <= 0.005;
+	}
+	if (expect.fps && expect.fps > 0) {
+		return Math.abs(actual.value - expect.fps) / expect.fps <= 0.005;
+	}
+	return true;
+}
+
+function displayDimensions(stream: ProbeStream): { width: number; height: number } | null {
+	const rawW = stream.width;
+	const rawH = stream.height;
+	if (!rawW || !rawH || rawW <= 0 || rawH <= 0) return null;
+	let width = rawW;
+	let height = rawH;
+	const sar = stream.sample_aspect_ratio && stream.sample_aspect_ratio !== "0:1" && stream.sample_aspect_ratio !== "1:1"
+		? stream.sample_aspect_ratio.split(":").map(Number)
+		: null;
+	if (sar && sar.length === 2 && sar[0] > 0 && sar[1] > 0 && sar[0] !== sar[1]) {
+		width = Math.round((rawW * sar[0]) / sar[1]);
+	}
+	const tagRotate = stream.tags?.rotate ? Number(stream.tags.rotate) : 0;
+	const sideRotate = stream.side_data_list?.find((d) => typeof d.rotation === "number")?.rotation ?? 0;
+	const rotation = Math.abs(tagRotate || sideRotate) % 180;
+	if (rotation === 90) return { width: height, height: width };
+	return { width, height };
+}
+
+function matchesContainer(formatName: string | undefined, expectedFormat: string): boolean {
+	if (!formatName) return false;
+	const names = new Set(formatName.toLowerCase().split(",").map((s) => s.trim()));
+	const want = expectedFormat.toLowerCase().replace(/^\./, "");
+	if (names.has(want)) return true;
+	if ((want === "mp4" || want === "mov" || want === "m4a") && (names.has("mp4") || names.has("mov"))) return true;
+	if (want === "webm" && (names.has("webm") || names.has("matroska"))) return true;
+	if (want === "jpg" || want === "jpeg") return names.has("image2") || names.has("jpeg_pipe") || names.has("mjpeg");
+	if (want === "png") return names.has("image2") || names.has("png_pipe");
+	if (want === "webp") return names.has("image2") || names.has("webp_pipe");
+	return false;
+}
+
+function matchesCodec(codecName: string | undefined, expectedCodec: string): boolean {
+	if (!codecName) return false;
+	const actual = codecName.toLowerCase();
+	const want = expectedCodec.toLowerCase();
+	if (actual === want) return true;
+	if ((want === "h264" || want === "avc") && actual === "h264") return true;
+	if ((want === "hevc" || want === "h265") && actual === "hevc") return true;
+	if (want === "av1" && actual === "av1") return true;
+	if (want.startsWith("prores") && actual === "prores") return true;
+	if ((want === "rle" || want === "qtrle") && actual === "qtrle") return true;
+	if ((want === "pcm" || want === "wav") && actual.startsWith("pcm_")) return true;
+	if (want === "m4a" && actual === "aac") return true;
+	return false;
+}
+
+interface GifParseResult {
+	valid: boolean;
+	reason?: string;
+	width: number;
+	height: number;
+	frames: number;
+	delayCentiseconds: number;
+	hasTrailer: boolean;
+}
+
+/** Validates GIF87a/GIF89a container structure, frame descriptors, LZW sub-blocks, trailer, and centisecond delays. */
+function inspectGifFile(file: string): GifParseResult {
+	const data = fs.readFileSync(file);
+	const fail = (reason: string): GifParseResult => ({
+		valid: false,
+		reason,
+		width: 0,
+		height: 0,
+		frames: 0,
+		delayCentiseconds: 0,
+		hasTrailer: false,
+	});
+	if (data.length < 14) return fail("GIF header is truncated");
+	const header = data.subarray(0, 6).toString("ascii");
+	if (header !== "GIF87a" && header !== "GIF89a") return fail("not a valid GIF header");
+	const width = data.readUInt16LE(6);
+	const height = data.readUInt16LE(8);
+	if (width <= 0 || height <= 0) return fail("GIF has invalid dimensions");
+	const packed = data[10];
+	let pos = 13;
+	if (packed & 0x80) {
+		const gctSize = 3 * (1 << ((packed & 0x07) + 1));
+		pos += gctSize;
+		if (pos > data.length) return fail("GIF global color table is truncated");
+	}
+
+	const skipSubBlocks = (): boolean => {
+		while (pos < data.length) {
+			const size = data[pos++];
+			if (size === 0) return true;
+			pos += size;
+			if (pos > data.length) return false;
+		}
+		return false;
+	};
+
+	let frames = 0;
+	let delayCentiseconds = 0;
+	let pendingDelay = 0;
+	let hasTrailer = false;
+
+	while (pos < data.length) {
+		const introducer = data[pos++];
+		if (introducer === 0x3b) {
+			hasTrailer = true;
+			break;
+		}
+		if (introducer === 0x21) {
+			if (pos >= data.length) return fail("GIF extension block is truncated");
+			const label = data[pos++];
+			if (label === 0xf9) {
+				// Graphic Control Extension
+				if (pos >= data.length) return fail("GIF graphic control extension is truncated");
+				const blockSize = data[pos++];
+				if (blockSize < 4 || pos + blockSize + 1 > data.length) return fail("GIF graphic control extension is malformed");
+				pendingDelay = data.readUInt16LE(pos + 1);
+				pos += blockSize;
+				if (data[pos++] !== 0) return fail("GIF graphic control extension missing terminator");
+			} else {
+				if (!skipSubBlocks()) return fail("GIF extension sub-blocks are truncated");
+			}
+		} else if (introducer === 0x2c) {
+			// Image Descriptor
+			if (pos + 9 > data.length) return fail("GIF image descriptor is truncated");
+			const imgW = data.readUInt16LE(pos + 4);
+			const imgH = data.readUInt16LE(pos + 6);
+			const imgPacked = data[pos + 8];
+			pos += 9;
+			if (imgW <= 0 || imgH <= 0) return fail("GIF frame has invalid dimensions");
+			if (imgPacked & 0x80) {
+				const lctSize = 3 * (1 << ((imgPacked & 0x07) + 1));
+				pos += lctSize;
+				if (pos > data.length) return fail("GIF local color table is truncated");
+			}
+			if (pos >= data.length) return fail("GIF LZW minimum code size is missing");
+			const lzwMinCodeSize = data[pos++];
+			if (lzwMinCodeSize < 2 || lzwMinCodeSize > 12) return fail("GIF LZW minimum code size is invalid");
+			if (!skipSubBlocks()) return fail("GIF image data is truncated");
+			frames++;
+			delayCentiseconds += pendingDelay;
+			pendingDelay = 0;
+		} else {
+			return fail(`unexpected GIF block marker 0x${introducer.toString(16)}`);
+		}
+	}
+
+	if (!hasTrailer) return fail("GIF is truncated (missing trailer)");
+	if (frames <= 0) return fail("GIF contains no image frames");
+	return { valid: true, width, height, frames, delayCentiseconds, hasTrailer };
+}
+
+function remainingSeconds(deadline: number, cap = 30): number {
+	const leftMs = deadline - Date.now();
+	if (leftMs <= 0) return 0;
+	return Math.max(1, Math.min(cap, Math.ceil(leftMs / 1000)));
+}
+
+function tryFindTool(name: "ffprobe" | "ffmpeg"): { path: string } | { error: string } {
+	try {
+		return { path: findTool(name) };
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : `${name} unavailable` };
+	}
+}
+
+async function runTool(toolPath: string, args: string[], deadline: number, cap = 30): Promise<{ ok: true; status: number; stdout: string; stderr: string } | { ok: false; reason: string }> {
+	const timeout = remainingSeconds(deadline, cap);
+	if (timeout <= 0) return { ok: false, reason: "verification deadline exceeded" };
+	try {
+		const res = await run(toolPath, args, { timeout });
+		return { ok: true, status: res.status, stdout: res.stdout, stderr: res.stderr };
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : "verification tool failed to run" };
+	}
+}
 
 export async function verifyExport(file: string, expect: VerifyExpect = {}): Promise<VerifyResult> {
 	const problems: Issue[] = [];
+	const discrepancies: VerifyDiscrepancy[] = [];
+	const addProblem = (issue: Issue, discrepancy?: VerifyDiscrepancy) => {
+		problems.push(issue);
+		if (discrepancy) discrepancies.push(discrepancy);
+	};
+
 	let bytes = 0;
 	try {
-		bytes = fs.statSync(file).size;
-	} catch {
-		return { ok: false, problems: [{ text: "the file isn't there" }], seconds: null, streams: { video: false, audio: false }, bytes: 0 };
-	}
-	if (bytes === 0) return { ok: false, problems: [{ text: "the file is empty (0 bytes)" }], seconds: null, streams: { video: false, audio: false }, bytes };
-	if (STILL.test(file) && !expect.alpha) return { ok: true, problems, seconds: null, streams: { video: true, audio: false }, bytes };
-	const probe = await run(findTool("ffprobe"), ["-v", "error", "-show_entries", "format=duration:stream=codec_type,duration,pix_fmt", "-of", "json", file], { timeout: 60 }).catch(() => null);
-	let info: { format?: { duration?: string }; streams?: { codec_type?: string; pix_fmt?: string }[] } = {};
-	try {
-		info = JSON.parse(probe?.stdout || "{}");
-	} catch {}
-	const video = info.streams?.find((s) => s.codec_type === "video");
-	const streams = { video: !!video, audio: !!info.streams?.some((s) => s.codec_type === "audio"), ...(expect.alpha && { alpha: ALPHA_PIXEL_FORMAT.test(video?.pix_fmt ?? "") }) };
-	const seconds = Number.parseFloat(info.format?.duration ?? "") || null;
-	if (!probe || probe.status !== 0 || (!streams.video && !streams.audio)) {
-		problems.push({ text: "the file can't be read as a video or sound file" });
-		return { ok: false, problems, seconds, streams, bytes };
-	}
-	if (expect.video !== false && !streams.video) problems.push({ text: "it has no picture" });
-	if (expect.alpha && !streams.alpha) problems.push({ text: "the video has no alpha channel" });
-	if (expect.audio && !streams.audio) problems.push({ text: "it has no sound, but the timeline has sound" });
-	if (expect.seconds && expect.seconds > 0 && seconds) {
-		// a frame, plus the container's rounding and an AAC frame of padding
-		const frame = 1 / Math.max(1, expect.fps || 30);
-		const slack = frame + 0.05;
-		const diff = seconds - expect.seconds;
-		if (Math.abs(diff) > slack) problems.push({ text: diff < 0 ? "it is {diff} s shorter than the timeline ({got} s instead of {want} s)" : "it is {diff} s longer than the timeline ({got} s instead of {want} s)", vars: { diff: Math.abs(diff).toFixed(2), got: seconds.toFixed(2), want: expect.seconds.toFixed(2) } });
-	}
-	// the first and the last second decode: frames (or sound) come out of them, not just a header that says so
-	const len = seconds ?? expect.seconds ?? 0;
-	const stream = streams.video ? "v:0" : "a:0";
-	for (const [label, at] of [["first", 0], ["last", Math.max(0, len - 1)]] as const) {
-		const r = await run(findTool("ffprobe"), ["-v", "error", "-select_streams", stream, "-read_intervals", `${at.toFixed(3)}%+1`, "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file], { timeout: 60 }).catch(() => null);
-		const frames = Number.parseInt((r?.stdout ?? "").trim().split("\n")[0] ?? "", 10);
-		if (!r || r.status !== 0 || !(frames > 0)) {
-			problems.push({ text: label === "first" ? "its first second doesn't decode" : "its last second doesn't decode" });
+		const stat = fs.statSync(file);
+		if (!stat.isFile()) {
+			return { ok: false, status: "invalid", problems: [{ text: "the file isn't there" }], seconds: null, streams: { video: false, audio: false }, bytes: 0 };
 		}
-		if (len <= 1) break;
+		bytes = stat.size;
+	} catch {
+		return { ok: false, status: "invalid", problems: [{ text: "the file isn't there" }], seconds: null, streams: { video: false, audio: false }, bytes: 0 };
 	}
-	return { ok: problems.length === 0, problems, seconds, streams, bytes };
+	if (bytes === 0) {
+		return { ok: false, status: "invalid", problems: [{ text: "the file is empty (0 bytes)" }], seconds: null, streams: { video: false, audio: false }, bytes };
+	}
+
+	const deadline = Date.now() + (expect.deadlineMs ?? DEFAULT_DEADLINE_MS);
+	const isGif = expect.kind === "gif" || expect.format?.toLowerCase() === "gif" || GIF_EXT.test(file);
+	const isStill = !isGif && (expect.kind === "still" || STILL_IMAGE.test(file));
+
+	// GIF structure check runs first so invalid/truncated GIF bytes are rejected immediately.
+	let gifInfo: GifParseResult | null = null;
+	if (isGif) {
+		gifInfo = inspectGifFile(file);
+		if (!gifInfo.valid) {
+			addProblem(
+				{ text: "the GIF file is invalid or truncated ({reason})", vars: { reason: gifInfo.reason ?? "unreadable" } },
+				{ field: "gif", expected: "valid GIF", actual: gifInfo.reason ?? "invalid", message: gifInfo.reason ?? "invalid GIF" },
+			);
+			return {
+				ok: false,
+				status: "invalid",
+				problems,
+				discrepancies,
+				seconds: null,
+				streams: { video: false, audio: false },
+				bytes,
+			};
+		}
+	}
+
+	const ffprobeLookup = tryFindTool("ffprobe");
+	if ("error" in ffprobeLookup) {
+		return {
+			ok: false,
+			status: "inconclusive",
+			reason: ffprobeLookup.error,
+			problems: [{ text: "verification tool is unavailable" }],
+			seconds: gifInfo ? gifInfo.delayCentiseconds / 100 : null,
+			streams: { video: false, audio: false },
+			bytes,
+		};
+	}
+	const ffprobe = ffprobeLookup.path;
+
+	const probeArgs = [
+		"-v",
+		"error",
+		...(isGif || isStill ? ["-count_frames"] : []),
+		"-show_entries",
+		"format=format_name,duration:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,r_frame_rate,duration,nb_frames,nb_read_frames,sample_rate,channels:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation",
+		"-of",
+		"json",
+		file,
+	];
+	const probe = await runTool(ffprobe, probeArgs, deadline, 45);
+	if (!probe.ok) {
+		return {
+			ok: false,
+			status: "inconclusive",
+			reason: probe.reason,
+			problems: [{ text: "verification timed out or could not complete" }],
+			seconds: null,
+			streams: { video: false, audio: false },
+			bytes,
+		};
+	}
+
+	let info: ProbeInfo = {};
+	try {
+		info = JSON.parse(probe.stdout || "{}");
+	} catch {}
+
+	// Exclude attached cover art images from timed video streams.
+	const video = info.streams?.find((s) => s.codec_type === "video" && s.disposition?.attached_pic !== 1);
+	const audio = info.streams?.find((s) => s.codec_type === "audio");
+	const streams = {
+		video: !!video,
+		audio: !!audio,
+		...(expect.alpha && { alpha: ALPHA_PIXEL_FORMAT.test(video?.pix_fmt ?? "") }),
+	};
+
+	const formatDuration = Number.parseFloat(info.format?.duration ?? "") || null;
+	const videoDuration = Number.parseFloat(video?.duration ?? "") || null;
+	const audioDuration = Number.parseFloat(audio?.duration ?? "") || null;
+	const gifSeconds = gifInfo && gifInfo.delayCentiseconds > 0 ? gifInfo.delayCentiseconds / 100 : null;
+	const seconds = isGif ? (gifSeconds ?? formatDuration ?? videoDuration) : (videoDuration ?? formatDuration ?? audioDuration);
+
+	const dims = video ? displayDimensions(video) : null;
+	const actualRate = video ? (parseRational(video.avg_frame_rate) ?? parseRational(video.r_frame_rate)) : null;
+	const readFrames = Number.parseInt(video?.nb_read_frames ?? video?.nb_frames ?? "", 10);
+	const frameCount = isGif && gifInfo ? gifInfo.frames : (Number.isFinite(readFrames) && readFrames > 0 ? readFrames : undefined);
+
+	const actual: VerifyActual = {
+		format: info.format?.format_name,
+		videoCodec: video?.codec_name,
+		audioCodec: audio?.codec_name,
+		width: dims?.width ?? gifInfo?.width,
+		height: dims?.height ?? gifInfo?.height,
+		fps: actualRate?.value,
+		fpsRational: actualRate?.text,
+		frames: frameCount,
+		sampleRate: audio?.sample_rate ? Number(audio.sample_rate) || undefined : undefined,
+		channels: audio?.channels,
+	};
+
+	if (probe.status !== 0 || (!streams.video && !streams.audio)) {
+		addProblem(
+			{ text: "the file can't be read as a video or sound file" },
+			{ field: "container", expected: expect.format ?? "readable media", actual: "unreadable", message: "ffprobe could not read media streams" },
+		);
+		return { ok: false, status: "invalid", problems, discrepancies, seconds, streams, actual, bytes };
+	}
+
+	// Required stream presence
+	if (expect.video !== false && !streams.video) {
+		addProblem(
+			{ text: "it has no picture" },
+			{ field: "video", expected: true, actual: false, message: "missing timed video stream" },
+		);
+	}
+	if (expect.alpha && !streams.alpha) {
+		addProblem(
+			{ text: "the video has no alpha channel" },
+			{ field: "alpha", expected: true, actual: video?.pix_fmt ?? "none", message: "video pixel format carries no alpha channel" },
+		);
+	}
+	if (expect.audio && !streams.audio) {
+		addProblem(
+			{ text: "it has no sound, but the timeline has sound" },
+			{ field: "audio", expected: true, actual: false, message: "missing required audio stream" },
+		);
+	}
+
+	// Container & codec contract checks
+	if (expect.format && !matchesContainer(info.format?.format_name, expect.format)) {
+		addProblem(
+			{ text: "its format is {got} instead of {want}", vars: { got: info.format?.format_name ?? "unknown", want: expect.format } },
+			{ field: "format", expected: expect.format, actual: info.format?.format_name ?? null, message: "container format mismatch" },
+		);
+	}
+	if (expect.codec) {
+		const primaryCodec = expect.video === false ? audio?.codec_name : video?.codec_name;
+		if (!matchesCodec(primaryCodec, expect.codec)) {
+			addProblem(
+				{ text: "its codec is {got} instead of {want}", vars: { got: primaryCodec ?? "unknown", want: expect.codec } },
+				{ field: "codec", expected: expect.codec, actual: primaryCodec ?? null, message: "codec mismatch" },
+			);
+		}
+	}
+
+	// Dimensions check
+	if (streams.video && (expect.width || expect.height)) {
+		const gotW = actual.width ?? 0;
+		const gotH = actual.height ?? 0;
+		const wantW = expect.width ?? gotW;
+		const wantH = expect.height ?? gotH;
+		if (gotW !== wantW || gotH !== wantH) {
+			addProblem(
+				{ text: "its size is {got} instead of {want}", vars: { got: `${gotW}×${gotH}`, want: `${wantW}×${wantH}` } },
+				{ field: "dimensions", expected: { width: wantW, height: wantH }, actual: { width: gotW, height: gotH }, message: "video dimensions mismatch" },
+			);
+		}
+	}
+
+	// Frame rate check (video only, excluding stills and GIFs where per-frame delays govern timing)
+	const expectedFps = expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0
+		? expect.fpsNum / expect.fpsDen
+		: (expect.fps && expect.fps > 0 ? expect.fps : null);
+	if (streams.video && !isStill && !isGif && expectedFps) {
+		if (!actualRate || !matchesFps(actualRate, expect)) {
+			addProblem(
+				{
+					text: "its frame rate is {got} fps instead of {want} fps",
+					vars: { got: actualRate ? actualRate.value.toFixed(3) : "unknown", want: expectedFps.toFixed(3) },
+				},
+				{
+					field: "fps",
+					expected: expect.fpsNum && expect.fpsDen ? `${expect.fpsNum}/${expect.fpsDen}` : expectedFps,
+					actual: actualRate?.text ?? null,
+					message: "video frame rate mismatch",
+				},
+			);
+		}
+	}
+
+	// Audio properties check
+	if (streams.audio && expect.sampleRate && expect.sampleRate > 0) {
+		if (actual.sampleRate !== expect.sampleRate) {
+			addProblem(
+				{ text: "its sample rate is {got} Hz instead of {want} Hz", vars: { got: actual.sampleRate ?? 0, want: expect.sampleRate } },
+				{ field: "sampleRate", expected: expect.sampleRate, actual: actual.sampleRate ?? null, message: "audio sample rate mismatch" },
+			);
+		}
+	}
+	if (streams.audio && expect.channels && expect.channels > 0) {
+		if (actual.channels !== expect.channels) {
+			addProblem(
+				{ text: "its audio channels are {got} instead of {want}", vars: { got: actual.channels ?? 0, want: expect.channels } },
+				{ field: "channels", expected: expect.channels, actual: actual.channels ?? null, message: "audio channel count mismatch" },
+			);
+		}
+	}
+
+	// Still image validation (decoded frame count >= 1 and valid dimensions)
+	if (isStill) {
+		const decodedFrames = Number.parseInt(video?.nb_read_frames ?? "", 10);
+		if (!dims || !(decodedFrames >= 1)) {
+			addProblem(
+				{ text: "the image file can't be decoded" },
+				{ field: "still", expected: "decodable image frame", actual: { dims, decodedFrames }, message: "still image failed to decode" },
+			);
+		}
+		return {
+			ok: problems.length === 0,
+			status: problems.length === 0 ? "verified" : "invalid",
+			problems,
+			...(discrepancies.length ? { discrepancies } : {}),
+			seconds: null,
+			streams,
+			actual,
+			bytes,
+		};
+	}
+
+	// Animated GIF frame coverage and timing validation
+	if (isGif && gifInfo) {
+		const probeFrames = Number.parseInt(video?.nb_read_frames ?? "", 10);
+		if (video?.codec_name !== "gif" || !(probeFrames > 0) || probeFrames !== gifInfo.frames) {
+			addProblem(
+				{ text: "the GIF frames couldn't all be decoded" },
+				{ field: "frames", expected: gifInfo.frames, actual: Number.isFinite(probeFrames) ? probeFrames : 0, message: "GIF decoded frame count mismatch" },
+			);
+		}
+		if (expect.expectedFrames && expect.expectedFrames > 0 && gifInfo.frames !== expect.expectedFrames) {
+			addProblem(
+				{ text: "it has {got} frames instead of {want}", vars: { got: gifInfo.frames, want: expect.expectedFrames } },
+				{ field: "frames", expected: expect.expectedFrames, actual: gifInfo.frames, message: "GIF frame count mismatch" },
+			);
+		} else if (expect.animated && expect.expectedFrames !== 1 && gifInfo.frames < 2 && !(expect.seconds && expect.seconds <= 1 / Math.max(1, expectedFps ?? 15) + 0.01)) {
+			addProblem(
+				{ text: "the animated GIF contains only one frame" },
+				{ field: "frames", expected: ">= 2", actual: gifInfo.frames, message: "animated GIF has only one frame" },
+			);
+		}
+		if (expect.seconds && expect.seconds > 0) {
+			if (seconds === null) {
+				return {
+					ok: false,
+					status: "inconclusive",
+					reason: "GIF duration could not be determined",
+					problems: [{ text: "the GIF duration couldn't be determined" }],
+					discrepancies,
+					seconds: null,
+					streams,
+					actual,
+					bytes,
+				};
+			}
+			// GIF delays are quantized to 10 ms centisecond ticks.
+			const gifSlack = Math.max(0.015, expectedFps ? 1 / expectedFps + 0.01 : 0.015);
+			const diff = seconds - expect.seconds;
+			if (Math.abs(diff) > gifSlack) {
+				addProblem(
+					{
+						text: diff < 0
+							? "it is {diff} s shorter than the timeline ({got} s instead of {want} s)"
+							: "it is {diff} s longer than the timeline ({got} s instead of {want} s)",
+						vars: { diff: Math.abs(diff).toFixed(2), got: seconds.toFixed(2), want: expect.seconds.toFixed(2) },
+					},
+					{ field: "duration", expected: expect.seconds, actual: seconds, message: "GIF cumulative duration mismatch" },
+				);
+			}
+		}
+		return {
+			ok: problems.length === 0,
+			status: problems.length === 0 ? "verified" : "invalid",
+			problems,
+			...(discrepancies.length ? { discrepancies } : {}),
+			seconds,
+			streams,
+			actual,
+			bytes,
+		};
+	}
+
+	// Duration check for video / audio
+	if (expect.seconds && expect.seconds > 0) {
+		if (seconds === null) {
+			return {
+				ok: false,
+				status: "inconclusive",
+				reason: "media duration is unknown",
+				problems: [{ text: "its duration couldn't be determined" }],
+				...(discrepancies.length ? { discrepancies } : {}),
+				seconds: null,
+				streams,
+				actual,
+				bytes,
+			};
+		}
+		const rateForSlack = expectedFps ?? actualRate?.value ?? 30;
+		const frame = 1 / Math.max(1, rateForSlack);
+		// Negative tolerance is strictly < 1 frame for video so one-frame truncation is caught.
+		const negSlack = streams.video ? Math.max(0.005, frame * 0.5) : 0.025;
+		const posSlack = streams.audio ? frame + 0.05 : Math.max(0.015, frame + 0.01);
+		const diff = seconds - expect.seconds;
+		if (diff < -negSlack || diff > posSlack) {
+			addProblem(
+				{
+					text: diff < 0
+						? "it is {diff} s shorter than the timeline ({got} s instead of {want} s)"
+						: "it is {diff} s longer than the timeline ({got} s instead of {want} s)",
+					vars: { diff: Math.abs(diff).toFixed(2), got: seconds.toFixed(2), want: expect.seconds.toFixed(2) },
+				},
+				{ field: "duration", expected: expect.seconds, actual: seconds, message: "stream duration mismatch" },
+			);
+		}
+	}
+
+	if (expect.expectedFrames && expect.expectedFrames > 0 && frameCount !== undefined && frameCount !== expect.expectedFrames) {
+		addProblem(
+			{ text: "it has {got} frames instead of {want}", vars: { got: frameCount, want: expect.expectedFrames } },
+			{ field: "frames", expected: expect.expectedFrames, actual: frameCount, message: "frame count mismatch" },
+		);
+	}
+
+	// Boundary decode checks for BOTH required streams (video and audio).
+	const len = seconds ?? expect.seconds ?? 0;
+	const streamsToCheck: Array<{ spec: string; kind: "video" | "audio" }> = [];
+	if (streams.video && expect.video !== false) streamsToCheck.push({ spec: "v:0", kind: "video" });
+	if (streams.audio && (expect.audio || expect.video === false)) streamsToCheck.push({ spec: "a:0", kind: "audio" });
+	if (streamsToCheck.length === 0) {
+		if (streams.video) streamsToCheck.push({ spec: "v:0", kind: "video" });
+		else if (streams.audio) streamsToCheck.push({ spec: "a:0", kind: "audio" });
+	}
+
+	let inconclusiveReason: string | null = null;
+	for (const target of streamsToCheck) {
+		const streamLen = target.kind === "audio" ? (audioDuration ?? len) : (videoDuration ?? len);
+		const windows: Array<readonly ["first" | "last", number]> = streamLen <= 1
+			? [["first", 0]]
+			: [["first", 0], ["last", Math.max(0, streamLen - 1)]];
+		for (const [label, at] of windows) {
+			const r = await runTool(
+				ffprobe,
+				["-v", "error", "-select_streams", target.spec, "-read_intervals", `${at.toFixed(3)}%+1`, "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file],
+				deadline,
+				30,
+			);
+			if (!r.ok) {
+				inconclusiveReason = r.reason;
+				break;
+			}
+			const frames = Number.parseInt((r.stdout ?? "").trim().split("\n")[0] ?? "", 10);
+			if (r.status !== 0 || !(frames > 0)) {
+				const msg = target.kind === "audio"
+					? (label === "first" ? "its first second of sound doesn't decode" : "its last second of sound doesn't decode")
+					: (label === "first" ? "its first second doesn't decode" : "its last second doesn't decode");
+				addProblem(
+					{ text: msg },
+					{ field: `${target.kind}_${label}`, expected: "> 0 decoded frames", actual: Number.isFinite(frames) ? frames : 0, message: msg },
+				);
+			}
+		}
+		if (inconclusiveReason) break;
+	}
+
+	if (inconclusiveReason && problems.length === 0) {
+		return {
+			ok: false,
+			status: "inconclusive",
+			reason: inconclusiveReason,
+			problems: [{ text: "verification timed out or could not complete" }],
+			seconds,
+			streams,
+			actual,
+			bytes,
+		};
+	}
+
+	// Full packet/stream decode check catches interior video/audio corruption (e.g. corrupt middle packets or audio tail).
+	const shouldFullDecode = expect.fullDecode === true || (expect.fullDecode !== false && len <= FULL_DECODE_MAX_SECONDS);
+	if (shouldFullDecode && problems.length === 0) {
+		const ffmpegLookup = tryFindTool("ffmpeg");
+		if ("path" in ffmpegLookup) {
+			const decode = await runTool(
+				ffmpegLookup.path,
+				["-hide_banner", "-v", "error", "-xerror", "-i", file, "-f", "null", "-"],
+				deadline,
+				45,
+			);
+			if (!decode.ok) {
+				return {
+					ok: false,
+					status: "inconclusive",
+					reason: decode.reason,
+					problems: [{ text: "verification timed out or could not complete" }],
+					seconds,
+					streams,
+					actual,
+					bytes,
+				};
+			}
+			if (decode.status !== 0 || decode.stderr.trim().length > 0) {
+				addProblem(
+					{ text: "the file contains corrupt or undecodable stream data" },
+					{ field: "integrity", expected: "clean full decode", actual: decode.stderr.trim().slice(0, 240) || `exit ${decode.status}`, message: "stream decode reported errors" },
+				);
+			}
+		} else if (expect.fullDecode === true) {
+			return {
+				ok: false,
+				status: "inconclusive",
+				reason: ffmpegLookup.error,
+				problems: [{ text: "verification tool is unavailable" }],
+				seconds,
+				streams,
+				actual,
+				bytes,
+			};
+		}
+	}
+
+	const status: VerifyStatus = problems.length === 0 ? "verified" : "invalid";
+	return {
+		ok: status === "verified",
+		status,
+		problems,
+		...(discrepancies.length ? { discrepancies } : {}),
+		seconds,
+		streams,
+		actual,
+		bytes,
+	};
 }

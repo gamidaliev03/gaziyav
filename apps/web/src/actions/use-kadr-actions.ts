@@ -82,7 +82,21 @@ export function useKadrActions() {
 			return;
 		}
 		// Lift on the magnetic main row leaves a gap clip of the same length (blind3 F6: it was refused); Extract closes it.
-		liftOrExtractRange({ editor, range, closeGap });
+		const beforeTracks = editor.scenes.getActiveScene().tracks;
+		const changed = liftOrExtractRange({ editor, range, closeGap });
+		if (!changed) {
+			const blockedByLock = listTracks(beforeTracks).some(
+				(track) =>
+					track.locked === true &&
+					track.elements.some(
+						(el) => el.startTime < range.end && el.startTime + el.duration > range.start,
+					),
+			);
+			if (blockedByLock) {
+				toast.info(translate("The track is locked: unlock it to edit its clips"), { id: "locked-track" });
+			}
+			return;
+		}
 		useInOutStore.getState().clear();
 		editor.playback.seek({ time: mediaTime({ ticks: Math.round(range.start) }) });
 	};

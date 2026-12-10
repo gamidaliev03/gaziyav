@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderGroups, renderSpec } from "@/platforms/delivery";
-import { lateBody } from "../late";
+import { lateBody, tiktokConsentDigest } from "../late";
 import { bestSlot, isAiMade, parseSmm, postedDescription, tableIdOf, validChapters } from "../smm/rules";
 
 const NO_AI = { pictures: 0, videos: 0, sounds: 0, names: [] };
@@ -100,15 +100,17 @@ describe("SMM: AI parts and the platforms' own AI fields", () => {
 		expect(isAiMade({ name: "my clip.mp4", origin: "source" })).toBe(false);
 	});
 	const t = { accountId: "a", title: "T", caption: "c", tags: [], privacy: "public" as const, extra: { ai: true, coverMs: 3200, category: "22", language: "ru", audioLanguage: "ru" } };
+	const NOW = { kind: "now" } as const;
 	test("YouTube: containsSyntheticMedia, category, languages, the thumbnail", () => {
-		const b = lateBody({ ...t, platform: "youtube", thumbnail: "https://media.zernio.com/c.jpg" }, "https://media.zernio.com/v.mp4", null) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }>; mediaItems: Array<Record<string, unknown>> };
-		expect(b.platforms[0].platformSpecificData).toMatchObject({ containsSyntheticMedia: true, categoryId: "22", defaultLanguage: "ru", defaultAudioLanguage: "ru" });
+		const b = lateBody({ ...t, platform: "youtube", madeForKids: false, thumbnail: "https://media.zernio.com/c.jpg" }, "https://media.zernio.com/v.mp4", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }>; mediaItems: Array<Record<string, unknown>> };
+		expect(b.platforms[0].platformSpecificData).toMatchObject({ containsSyntheticMedia: true, categoryId: "22", defaultLanguage: "ru", defaultAudioLanguage: "ru", madeForKids: false });
 		expect(b.mediaItems[0].thumbnail).toBe("https://media.zernio.com/c.jpg");
 	});
 	test("TikTok videoMadeWithAi + cover time; Instagram isAiGenerated + thumbOffset", () => {
-		const tk = lateBody({ ...t, platform: "tiktok", tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false } }, "u", null) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
+		const digest = tiktokConsentDigest({ accountId: "a", renderVariant: "project", caption: "c", privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false });
+		const tk = lateBody({ ...t, platform: "tiktok", tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false, consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest } } }, "u", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
 		expect(tk.platforms[0].platformSpecificData).toMatchObject({ videoMadeWithAi: true, videoCoverTimestampMs: 3200 });
-		const ig = lateBody({ ...t, platform: "instagram" }, "u", null) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
+		const ig = lateBody({ ...t, platform: "instagram" }, "u", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
 		expect(ig.platforms[0].platformSpecificData).toEqual({ isAiGenerated: true, thumbOffset: 3200 });
 	});
 });

@@ -6,7 +6,7 @@ import { modalTokenPair } from "@/modal/connection";
 import { chosenModel, cloneTts, falModel, type FalModel, type FalTask } from "./models";
 import type { Keys } from "./video";
 import { generationBackend } from "@/ai/backend-settings";
-import { hasWavespeedKey, wavespeedHint, wavespeedSpent } from "@/wavespeed/server";
+import { hasWavespeedKey, type SpendLedgerHealth, wavespeedHint, wavespeedSpent } from "@/wavespeed/server";
 
 export function listenForKey() {}
 
@@ -36,8 +36,28 @@ export const modelFor = (task: FalTask): FalModel => chosenModel(task, modelChoi
 export const chosenTts = (): FalModel => cloneTts(modelChoices(), keysNow());
 export const chooseModel = (task: FalTask, id: string) => saveSettings({ falModels: { ...globalChoices(), [task]: id } });
 
-export function spent(): { total: number; byTask: Record<string, number>; tokens?: number } {
-	return generationBackend() === "wavespeed" ? wavespeedSpent() : modalSpent();
+export function spent(): {
+	total: number;
+	confirmedTotal?: number | null;
+	knownTotal?: number;
+	byTask: Record<string, number>;
+	tokens?: number;
+	health?: SpendLedgerHealth;
+	needsReconciliation?: boolean;
+	warning?: string;
+	pendingRecoveryCount?: number;
+	unsavedReceiptCount?: number;
+} {
+	if (generationBackend() === "wavespeed") {
+		const ws = wavespeedSpent();
+		return {
+			...ws,
+			// Never fabricate $0 on a read failure: NaN serializes to JSON null and stays distinct from 0.
+			total: ws.total ?? Number.NaN,
+			confirmedTotal: ws.total,
+		};
+	}
+	return modalSpent();
 }
 
 export function addSpend(task: FalTask, usd: number, _tokens = 0) {

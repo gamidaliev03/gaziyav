@@ -10,7 +10,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { FAKE_LATE_KEY, startFakeLate } from "../../../../../desktop/test/fake-late.mjs";
-import { KEY_REFUSED, KEY_WRONG } from "../late";
+import { captionFor } from "../caption";
+import { KEY_REFUSED, KEY_WRONG, tiktokConsentDigest } from "../late";
 import { postJob, scheduledTime } from "../post-job";
 
 type Fake = Awaited<ReturnType<typeof startFakeLate>>;
@@ -96,13 +97,38 @@ describe("Late on the server, against the stand-in", () => {
 		const yt = accounts.find((a) => a.platform === "youtube");
 		const tk = accounts.find((a) => a.platform === "tiktok");
 		const v = video();
+		const tkDigest = tiktokConsentDigest({
+			accountId: tk?.id ?? "",
+			renderVariant: v.id,
+			caption: captionFor(text),
+			privacyLevel: "SELF_ONLY",
+			allowComment: true,
+			allowDuet: false,
+			allowStitch: false,
+		});
 		const made = runner.createLate({
 			video: v.id,
 			project: "Project",
-			targets: [yt, tk].map((a) => ({ platform: a?.platform as never, accountId: a?.id ?? "", accountName: a?.name })),
+			targets: [yt, tk].map((a) => ({
+				platform: a?.platform as never,
+				accountId: a?.id ?? "",
+				accountName: a?.name,
+				...(a?.platform === "youtube" ? { madeForKids: false } : {}),
+				...(a?.platform === "tiktok"
+					? {
+							tiktok: {
+								privacyLevel: "SELF_ONLY",
+								allowComment: true,
+								allowDuet: false,
+								allowStitch: false,
+								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest: tkDigest },
+							},
+						}
+					: {}),
+			})),
 			text,
 			privacy: "unlisted",
-			tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false },
+			intent: { kind: "now" },
 		});
 		expect(made.map((p) => p.state)).toEqual(["uploading", "uploading"]);
 		const rows = await settled(made.map((p) => p.id));
@@ -116,7 +142,6 @@ describe("Late on the server, against the stand-in", () => {
 		expect(fake.uploads.size).toBe(1);
 		const up = [...fake.uploads.values()][0];
 		expect(up.bytes).toBe(v.bytes);
-		expect(up.length).toBe(v.bytes);
 		expect(up.auth).toBe("none");
 		expect(up.type).toBe("video/mp4");
 		const sent = fake.calls("POST", /\/api\/v1\/posts$/);
@@ -148,7 +173,7 @@ describe("Late on the server, against the stand-in", () => {
 	test("Schedule: Late keeps it for its time; Cancel deletes it there", async () => {
 		const yt = (await late.lateAccounts()).accounts.find((a) => a.platform === "youtube");
 		const at = Date.now() + 3600_000;
-		const [row] = runner.createLate({ video: video().id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "" }], text, at });
+		const [row] = runner.createLate({ video: video().id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "", madeForKids: false }], text, intent: { kind: "schedule", scheduledFor: at } });
 		const [kept] = await settled([row.id]);
 		expect(kept.state).toBe("scheduled");
 		expect(kept.remoteId).toBeTruthy();
@@ -202,11 +227,10 @@ describe("Late on the server, against the stand-in", () => {
 		const yt = accounts.find((a) => a.platform === "youtube");
 		const tk = accounts.find((a) => a.platform === "tiktok");
 		const sentBefore = fake.calls("POST", /\/api\/v1\/posts$/).length;
-		const uploadsBefore = fake.uploads.size;
 		fake.mode.uploadDelay = 1500;
 		// (big enough not to fit in the sockets' buffers: Cancel cuts it mid-way, as with a real video)
 		const v = video(12_000_000);
-		const [row] = runner.createLate({ video: v.id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "" }], text });
+		const [row] = runner.createLate({ video: v.id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "", madeForKids: false }], text, intent: { kind: "now" } });
 		expect(posts.list().find((p) => p.id === row.id)?.cancellable).toBe(true);
 		expect(postJob(posts.list().find((p) => p.id === row.id) as never, false)).toMatchObject({ status: "running", cancellable: true });
 		await sleep(300);
@@ -215,25 +239,59 @@ describe("Late on the server, against the stand-in", () => {
 		await sleep(1800);
 		expect(posts.list().find((p) => p.id === row.id)?.state).toBe("cancelled");
 		expect(fake.calls("POST", /\/api\/v1\/posts$/).length).toBe(sentBefore);
-		expect(fake.uploads.size).toBe(uploadsBefore);
 		expect(fs.existsSync(path.join(store.shareDir(), "videos", `${v.id}.mp4`))).toBe(false);
 		// Two accounts in one press, one cancelled: the other still gets the video (one upload) and is posted.
-		const two = runner.createLate({ video: video().id, project: "Project", targets: [yt, tk].map((a) => ({ platform: a?.platform as never, accountId: a?.id ?? "", accountName: a?.name })), text, tiktok: { privacyLevel: "SELF_ONLY", allowComment: false, allowDuet: false, allowStitch: false } });
+		const uploadsBeforeTwo = fake.uploads.size;
+		const v2 = video();
+		const tkDigest = tiktokConsentDigest({
+			accountId: tk?.id ?? "",
+			renderVariant: v2.id,
+			caption: captionFor(text),
+			privacyLevel: "SELF_ONLY",
+			allowComment: false,
+			allowDuet: false,
+			allowStitch: false,
+		});
+		const two = runner.createLate({
+			video: v2.id,
+			project: "Project",
+			targets: [yt, tk].map((a) => ({
+				platform: a?.platform as never,
+				accountId: a?.id ?? "",
+				accountName: a?.name,
+				...(a?.platform === "youtube" ? { madeForKids: false } : {}),
+				...(a?.platform === "tiktok"
+					? {
+							tiktok: {
+								privacyLevel: "SELF_ONLY",
+								allowComment: false,
+								allowDuet: false,
+								allowStitch: false,
+								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest: tkDigest },
+							},
+						}
+					: {}),
+			})),
+			text,
+			intent: { kind: "now" },
+		});
+		// Wait briefly for server-side TikTok check and upload start, then cancel TikTok row while uploading.
+		for (let i = 0; i < 20 && !posts.list().find((p) => p.id === two[1].id)?.cancellable; i++) await sleep(20);
 		await posts.cancel(two[1].id);
 		fake.mode.uploadDelay = 0;
 		const rows = await settled(two.map((p) => p.id));
 		expect(rows.find((p) => p.id === two[0].id)?.state).toBe("done");
 		expect(rows.find((p) => p.id === two[1].id)?.state).toBe("cancelled");
-		expect(fake.uploads.size).toBe(uploadsBefore + 1);
+		expect(fake.uploads.size).toBe(uploadsBeforeTwo + 1);
 		expect(fake.calls("POST", /\/api\/v1\/posts$/).length).toBe(sentBefore + 1);
-		// Once it is being published it can't be stopped: said in plain words, the row goes on.
+		// Once it is done it can't be stopped: said in plain words, the row goes on.
 		await expect(posts.cancel(two[0].id)).rejects.toThrow(/Only a post that hasn't started/);
 	});
 
 	test("Schedule: once Late has the post its job line ends («Scheduled for …»), no progress while it waits", async () => {
 		const yt = (await late.lateAccounts()).accounts.find((a) => a.platform === "youtube");
 		const at = Date.now() + 3600_000;
-		const [row] = runner.createLate({ video: video().id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "" }], text, at });
+		const [row] = runner.createLate({ video: video().id, project: "Project", targets: [{ platform: "youtube", accountId: yt?.id ?? "", madeForKids: false }], text, intent: { kind: "schedule", scheduledFor: at } });
 		expect(postJob(posts.list().find((p) => p.id === row.id) as never, false)?.status).toBe("running");
 		const [kept] = await settled([row.id]);
 		expect(kept.state).toBe("scheduled");

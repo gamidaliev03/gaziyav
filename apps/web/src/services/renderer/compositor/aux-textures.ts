@@ -1,6 +1,7 @@
 import { getLutStrip } from "@/effects/luts/looks";
 import type { EffectPass } from "@/effects/types";
 import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, RenderedTextureDescriptor, TextureUploadDescriptor } from "./types";
+import { visitFrameItems } from "./visit-items";
 
 /**
  * Where a pass runs: the layer's quad on the canvas (null = the whole canvas: a scene effect, an adjustment layer),
@@ -11,6 +12,12 @@ export interface AuxTextureContext {
 	canvas: { width: number; height: number };
 	owner: string;
 	maskSource?: LayerDescriptor["maskSource"];
+}
+
+export interface MissingAuxTexture {
+	shader: string;
+	textureId: string;
+	owner: string;
 }
 
 /**
@@ -54,9 +61,10 @@ function lutDescriptor(id: string): RenderedTextureDescriptor | null {
 }
 
 /**
- * Adds the auxiliary textures (LUT strips) referenced by effect passes to the
- * frame's texture list. They are "rendered" textures keyed by id, so the
- * upload happens once and is then a cache hit every frame.
+ * Adds the auxiliary textures (LUT strips, curves, masks) referenced by effect passes to the
+ * frame's texture list across ordinary layers, transition inputs (`from` and `to`), post-mask
+ * passes, and nested scene transitions (FX-09). Returns any explicitly requested texture IDs
+ * that could not be resolved (FX-10).
  */
 export function collectAuxTextures({
 	items,
@@ -66,7 +74,10 @@ export function collectAuxTextures({
 	items: FrameItemDescriptor[];
 	textures: Map<string, TextureUploadDescriptor>;
 	canvas?: { width: number; height: number };
-}): void {
+}): MissingAuxTexture[] {
+	const missing: MissingAuxTexture[] = [];
+	const seenMissing = new Set<string>();
+
 	/** The groups with every texture id resolved; a new array (and new passes) only where an id was replaced. */
 	const visit = (groups: EffectPass[][], ctx: AuxTextureContext): EffectPass[][] => {
 		let changed = false;
@@ -75,9 +86,16 @@ export function collectAuxTextures({
 			const passes = group.map((pass) => {
 				let ids: string[] | null = null;
 				(pass.textures ?? []).forEach((id, index) => {
-					if (textures.has(id)) return;
+					if (!id || textures.has(id)) return;
 					const provided = lutDescriptor(id) ?? fromProviders(id, ctx);
-					if (!provided) return;
+					if (!provided) {
+						const key = `${pass.shader}\0${id}\0${ctx.owner}`;
+						if (!seenMissing.has(key)) {
+							seenMissing.add(key);
+							missing.push({ shader: pass.shader, textureId: id, owner: ctx.owner });
+						}
+						return;
+					}
 					if (!textures.has(provided.id)) textures.set(provided.id, provided);
 					if (provided.id !== id) {
 						ids ??= [...(pass.textures ?? [])];
@@ -95,25 +113,23 @@ export function collectAuxTextures({
 		});
 		return changed ? out : groups;
 	};
-	const layerCtx = (layer: LayerDescriptor): AuxTextureContext => ({ quad: layer.transform, canvas, owner: layer.textureId, maskSource: layer.maskSource });
+
+	const layerCtx = (layer: LayerDescriptor): AuxTextureContext => ({
+		quad: layer.transform,
+		canvas,
+		owner: layer.textureId,
+		maskSource: layer.maskSource,
+	});
 	const sceneCtx: AuxTextureContext = { quad: null, canvas, owner: "canvas" };
-	const walk = (list: FrameItemDescriptor[]) => {
-		for (const item of list) {
-			if (item.type === "layer") {
-				item.effectPassGroups = visit(item.effectPassGroups, layerCtx(item));
-				if (item.afterMaskPassGroups) item.afterMaskPassGroups = visit(item.afterMaskPassGroups, layerCtx(item));
-				continue;
-			}
-			item.effectPassGroups = visit(item.effectPassGroups, sceneCtx);
-			if (item.type === "transition") {
-				if (item.from) item.from.effectPassGroups = visit(item.from.effectPassGroups, layerCtx(item.from));
-				if (item.to) item.to.effectPassGroups = visit(item.to.effectPassGroups, layerCtx(item.to));
-			}
-			if (item.type === "sceneTransition") {
-				walk(item.from);
-				walk(item.to);
-			}
-		}
-	};
-	walk(items);
+
+	visitFrameItems(items, {
+		visitLayerPassGroups(groups, layer) {
+			return visit(groups, layerCtx(layer));
+		},
+		visitScenePassGroups(groups) {
+			return visit(groups, sceneCtx);
+		},
+	});
+
+	return missing;
 }

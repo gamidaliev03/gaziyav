@@ -89,17 +89,25 @@ export function insertCaptionChunksAsTextTrack({
 	if (captions.length === 0) {
 		return null;
 	}
+	const scene = editor.scenes.getActiveSceneOrNull();
+	const project = editor.project.getActiveOrNull();
+	if (!scene || !project) {
+		return null;
+	}
 	const styleId = style ?? getDefaultCaptionStyleId();
 	const captionStyle = getCaptionStyle(styleId);
 	const keepOwnLook = captions.some((caption) => caption.style);
-	const tracks = editor.scenes.getActiveScene().tracks;
+	const tracks = scene.tracks;
 	const speech = source ? findElementById({ tracks, elementId: source })?.element : undefined;
 	const notBefore = speech ? speech.startTime / TICKS_PER_SECOND : undefined;
 	const cues = keepOwnLook ? captions : chunkCaptionsForStyle({ captions, styleId, maxWords, notBefore });
+	if (cues.length === 0) {
+		return null;
+	}
 	// Fonts are local files; start loading so the first frame uses them.
 	void primeFont(String(captionStyle.params.fontFamily));
 
-	const canvasSize = editor.project.getActive().settings.canvasSize;
+	const canvasSize = project.settings.canvasSize;
 	const built = cues.map((caption, index) =>
 		keepOwnLook
 					? buildSubtitleTextElement({ index, caption, canvasSize })
@@ -156,6 +164,12 @@ export function insertCaptionChunksAsTextTrack({
 			...insertCommands,
 		]),
 	});
+	const insertedTrack = editor.scenes
+		.getActiveSceneOrNull()
+		?.tracks.overlay.find((track) => track.id === trackId);
+	if (!insertedTrack || insertedTrack.elements.length === 0) {
+		return null;
+	}
 	// Inserting selects the last caption; a style click would then restyle only it.
 	editor.selection.clearSelection();
 

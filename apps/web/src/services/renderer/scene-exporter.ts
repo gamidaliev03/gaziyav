@@ -73,6 +73,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private primingEdit: PrimingEdit | null = null;
 
 	private isCancelled = false;
+	private abortController = new AbortController();
 
 	constructor({
 		width,
@@ -117,6 +118,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	cancel(): void {
 		if (this.isCancelled) return;
 		this.isCancelled = true;
+		this.abortController.abort();
 		void this.alpha?.cancel();
 	}
 
@@ -168,7 +170,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		for (let i = 0; i < timelineFrames; i++) {
 			if (this.isCancelled) return null;
 			const time = Math.round(i * TICKS_PER_SECOND * rate.denominator / rate.numerator);
-			const rgba = await this.renderer.renderWithAlpha(rootNode, time, width, height);
+			const rgba = await this.renderer.renderWithAlpha(rootNode, time, width, height, this.abortController.signal);
 			if (this.isCancelled) return null;
 			await sink.write(rgba);
 			this.emit("progress", ((cover?.frames ?? 0) + i + 1) / frames);
@@ -316,7 +318,12 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			// The sound first, then the frame is drawn and taken at once: an await between the drawing and the take let
 			// the first flash slip a frame (check-export [flow], 07.11).
 			if (audioFeed) await audioFeed.feedUntil(timeSeconds + lead + AUDIO_AHEAD_SECONDS);
-			await this.renderer.render({ node: rootNode, time: timeTicks });
+			await this.renderer.render({ node: rootNode, time: timeTicks, signal: this.abortController.signal });
+			if (this.isCancelled) {
+				await output.cancel();
+				this.emit("cancelled");
+				return null;
+			}
 			if (scaled && scaledContext) {
 				scaledContext.drawImage(this.renderer.getOutputCanvas(), 0, 0, scaled.width, scaled.height);
 			}

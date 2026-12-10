@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import shutil
@@ -13,9 +15,55 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import config
+
+MAX_DAILY_CAP_CENTS = 100_000_000
+
+
+def validate_daily_cap_usd(value: Any) -> Tuple[float, int, bool]:
+    """Validate a strict USD daily limit with exact cent precision.
+
+    Returns ``(usd, cents, unlimited)`` where ``0`` is only accepted as a
+    deliberate numeric zero (never a boolean, string, or underflowing value).
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("daily_cap_usd must be a finite non-negative number")
+    if not math.isfinite(value):
+        raise ValueError("daily_cap_usd must be finite")
+    if value < 0 or (value == 0 and math.copysign(1.0, float(value)) < 0):
+        raise ValueError("daily_cap_usd must be non-negative")
+    try:
+        dec = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("daily_cap_usd is invalid") from exc
+    if dec == 0:
+        return 0.0, 0, True
+    if dec < Decimal("0.01"):
+        raise ValueError("daily_cap_usd cannot be a fractional cent below $0.01")
+    cents_dec = dec * 100
+    if cents_dec != cents_dec.to_integral_value():
+        raise ValueError("daily_cap_usd cannot contain fractional cents")
+    cents = int(cents_dec)
+    if cents > MAX_DAILY_CAP_CENTS:
+        raise ValueError("daily_cap_usd exceeds the supported maximum")
+    return cents / 100.0, cents, False
+
+
+def daily_cap_metadata(cap_usd: float) -> Dict[str, Any]:
+    """Return effective cap fields including integer cents and explicit unlimited flag."""
+    try:
+        usd, cents, unlimited = validate_daily_cap_usd(cap_usd)
+    except ValueError:
+        usd = float(cap_usd) if isinstance(cap_usd, (int, float)) and not isinstance(cap_usd, bool) and math.isfinite(cap_usd) and cap_usd >= 0 else 0.0
+        cents = int(round(usd * 100))
+        unlimited = usd == 0.0
+    return {
+        "daily_cap_usd": usd,
+        "daily_cap_cents": cents,
+        "daily_cap_unlimited": unlimited,
+    }
 
 
 TERMINAL_STATUSES = {"done", "error", "canceled"}
@@ -88,6 +136,37 @@ class MemoryStore:
         self._dispatches: set[str] = set()
         self._result_receipts: Dict[str, Dict[str, Any]] = {}
         self._result_sweep_cursor = ""
+        self._assets: Dict[str, Dict[str, Any]] = {}
+        self._assets_by_rel: Dict[str, str] = {}
+
+    def register_asset(self, rel: str, *, kind: str, scope: str, job_id: Optional[str] = None, asset_id: Optional[str] = None) -> Dict[str, Any]:
+        with self._lock:
+            existing_id = self._assets_by_rel.get(rel)
+            if existing_id and existing_id in self._assets:
+                return dict(self._assets[existing_id])
+            aid = asset_id or new_id("ast_")
+            record = {
+                "asset_id": aid,
+                "rel": rel,
+                "kind": kind,
+                "scope": scope,
+                "job_id": job_id,
+                "created_at": now(),
+            }
+            self._assets[aid] = record
+            self._assets_by_rel[rel] = aid
+            return dict(record)
+
+    def get_asset(self, asset_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._assets.get(asset_id)
+            return dict(row) if row else None
+
+    def get_asset_by_rel(self, rel: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            aid = self._assets_by_rel.get(rel)
+            row = self._assets.get(aid) if aid else None
+            return dict(row) if row else None
 
     def get_result_sweep_cursor(self) -> str:
         with self._lock:
@@ -197,7 +276,7 @@ class MemoryStore:
             "spent_usd": round(sum(float(j.get("cost_usd") or 0) for j in jobs if j.get("status") in TERMINAL_STATUSES), 4),
             "spent_today_usd": actual_spend_today(jobs),
             "committed_today_usd": committed_spend_today(jobs),
-            "daily_cap_usd": config.DAILY_CAP_USD,
+            **daily_cap_metadata(config.DAILY_CAP_USD),
         }
 
     def spent_today(self) -> float:
@@ -211,7 +290,8 @@ class MemoryStore:
         return committed_spend_today(jobs)
 
     def set_daily_cap(self, value: float) -> None:
-        config.DAILY_CAP_USD = float(value)
+        usd, _, _ = validate_daily_cap_usd(value)
+        config.DAILY_CAP_USD = usd
 
 
 class DictStore:
@@ -232,6 +312,8 @@ class DictStore:
     # One key per billed job: the ledger is keyed by the job id, so a job can
     # never be billed twice (the worker and the sweeper may both close it).
     BILLED_PREFIX = "__billed__:"
+    ASSET_PREFIX = "__asset__:"
+    ASSET_REL_PREFIX = "__asset_rel__:"
     # A short lived lock that serialises the aggregate update between the
     # GPU worker containers. Without it two workers that finish at the same
     # moment overwrite each other's contribution.
@@ -277,9 +359,42 @@ class DictStore:
         try:
             saved_cap = self._dict.get("__daily_cap_usd__")
             if saved_cap is not None:
-                config.DAILY_CAP_USD = float(saved_cap)
+                usd, _, _ = validate_daily_cap_usd(saved_cap)
+                config.DAILY_CAP_USD = usd
         except Exception:  # noqa: BLE001
             pass
+
+    def register_asset(self, rel: str, *, kind: str, scope: str, job_id: Optional[str] = None, asset_id: Optional[str] = None) -> Dict[str, Any]:
+        rel_key = self.ASSET_REL_PREFIX + hashlib.sha256(rel.encode("utf-8")).hexdigest()
+        existing_id = self._dict.get(rel_key)
+        if isinstance(existing_id, str):
+            existing = self._dict.get(self.ASSET_PREFIX + existing_id)
+            if isinstance(existing, dict):
+                return dict(existing)
+        aid = asset_id or new_id("ast_")
+        record = {
+            "asset_id": aid,
+            "rel": rel,
+            "kind": kind,
+            "scope": scope,
+            "job_id": job_id,
+            "created_at": now(),
+        }
+        self._dict[self.ASSET_PREFIX + aid] = record
+        self._dict[rel_key] = aid
+        return dict(record)
+
+    def get_asset(self, asset_id: str) -> Optional[Dict[str, Any]]:
+        row = self._dict.get(self.ASSET_PREFIX + asset_id)
+        return dict(row) if isinstance(row, dict) else None
+
+    def get_asset_by_rel(self, rel: str) -> Optional[Dict[str, Any]]:
+        rel_key = self.ASSET_REL_PREFIX + hashlib.sha256(rel.encode("utf-8")).hexdigest()
+        aid = self._dict.get(rel_key)
+        if not isinstance(aid, str):
+            return None
+        row = self._dict.get(self.ASSET_PREFIX + aid)
+        return dict(row) if isinstance(row, dict) else None
 
     # ------------------------------------------------------------- job rows
     def _merge(self, job_id: str, row: Dict[str, Any], *, worker_limits: bool = False) -> Dict[str, Any]:
@@ -609,13 +724,14 @@ class DictStore:
             "spent_usd": round(float(stats.get("spent_usd", 0)) + max(0, daily_cost - recorded_today), 4),
             "spent_today_usd": round(max(daily_cost, recorded_today), 4),
             "committed_today_usd": committed_spend_today(jobs),
-            "daily_cap_usd": config.DAILY_CAP_USD,
+            **daily_cap_metadata(config.DAILY_CAP_USD),
         }
 
     def set_daily_cap(self, value: float) -> None:
+        usd, _, _ = validate_daily_cap_usd(value)
         with self._lock:
-            self._dict["__daily_cap_usd__"] = float(value)
-            config.DAILY_CAP_USD = float(value)
+            self._dict["__daily_cap_usd__"] = usd
+            config.DAILY_CAP_USD = usd
 
 
 class LocalDict:
@@ -791,6 +907,8 @@ def asset_descriptor(rel: str, path: Path, *, info: Optional[Dict[str, Any]] = N
 
 def resolve_rel(rel: str) -> Path:
     """Resolve a relative asset path and keep it inside the data volume."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel or "\\" in rel:
+        raise ValueError("bad path")
     if rel.startswith("/") or ".." in rel.split("/"):
         raise ValueError("bad path")
     path = (config.DATA_DIR / rel).resolve()
@@ -799,6 +917,59 @@ def resolve_rel(rel: str) -> Path:
     except ValueError:
         raise ValueError("bad path") from None
     return path
+
+
+def normalize_media_rel(rel: str) -> str:
+    """Normalize a relative media path (rejecting traversal, backslashes, or null bytes)."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel or "\\" in rel or rel.startswith("/"):
+        raise ValueError("bad path")
+    parts = [part for part in rel.split("/") if part]
+    if not parts or any(part in (".", "..") for part in parts):
+        raise ValueError("bad path")
+    return "/".join(parts)
+
+
+def resolve_media_rel(rel: str) -> Tuple[Path, str, str]:
+    """Resolve a relative media path strictly inside an approved media root.
+
+    Returns ``(resolved_path, root_name, canonical_rel)``. Rejects paths outside
+    approved roots (``uploads``, ``out``, ``voice-presets``), hidden/dot files,
+    non-media file kinds, and symlinks that escape the approved root.
+    """
+    canonical_request = normalize_media_rel(rel)
+    parts = canonical_request.split("/")
+    root_name = parts[0]
+    roots = config.approved_media_roots()
+    if root_name not in roots or len(parts) < 2:
+        raise PermissionError("unapproved media root")
+    if any(part.startswith(".") for part in parts):
+        raise PermissionError("hidden path denied")
+
+    approved_root = roots[root_name]
+    raw_candidate = approved_root.joinpath(*parts[1:])
+    resolved = raw_candidate.resolve()
+    try:
+        rel_inside = resolved.relative_to(approved_root)
+    except ValueError:
+        raise PermissionError("path escapes approved media root") from None
+    if any(part.startswith(".") for part in rel_inside.parts):
+        raise PermissionError("hidden target denied")
+    if kind_for_path(resolved) == "file":
+        raise PermissionError("disallowed media file kind")
+    canonical_rel = "/".join((root_name, *rel_inside.parts))
+    return resolved, root_name, canonical_rel
+
+
+def file_sha256(path: Path) -> str:
+    """Return the hex SHA-256 digest of a file's bytes."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def copy_to_outputs(source: Path, job_id: str, target_name: Optional[str] = None) -> Dict[str, Any]:

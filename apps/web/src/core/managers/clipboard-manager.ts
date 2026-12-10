@@ -1,5 +1,7 @@
 import type { TimelineElement } from "@/timeline";
 import type { EditorCore } from "@/core";
+import { toast } from "sonner";
+import { t as translate } from "@/i18n";
 import {
 	buildEffectEntry,
 	buildPasteClipboardCommand,
@@ -8,12 +10,34 @@ import {
 	type CopyContext,
 	type PasteContext,
 } from "@/clipboard";
-import type { MediaTime } from "@/wasm";
+import { propagateCopiedElementsExtras } from "@/clipboard/handlers/elements";
+import type { CommandCommitStatus } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
-import { AddScenesCommand, prepareCompositionPaste, rememberCompositionScenes } from "@/montage/compositions";
+import {
+	computePasteDestructiveRanges,
+	PasteCommand,
+	type PasteMode,
+	preflightElementsPaste,
+	setActivePasteOverwritePreview,
+} from "@/commands/timeline/clipboard/paste";
+import {
+	AddScenesCommand,
+	filterReachableCompositionScenes,
+	isComposition,
+	prepareCompositionPaste,
+	rememberCompositionScenes,
+} from "@/montage/compositions";
+import type { MediaTime } from "@/wasm";
+
+export const INTERNAL_CLIPBOARD_MIME = "application/x-gaziyav-clipboard";
+export const INTERNAL_CLIPBOARD_MARKER_PREFIX = "gaziyav:clipboard:v1:";
+const RECENT_COPY_WINDOW_MS = 1_000;
 
 export class ClipboardManager {
 	private entry: ClipboardEntry | null = null;
+	private revision = 0;
+	private marker: string | null = null;
+	private copiedAt = 0;
 	private listeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
@@ -26,6 +50,44 @@ export class ClipboardManager {
 		return this.entry !== null;
 	}
 
+	getRevision(): number {
+		return this.revision;
+	}
+
+	getMarker(): string | null {
+		return this.marker;
+	}
+
+	getCopiedAt(): number {
+		return this.copiedAt;
+	}
+
+	matchesMarker(candidate: string | null | undefined): boolean {
+		return Boolean(candidate && this.marker && candidate === this.marker);
+	}
+
+	isRecentCopy(now = Date.now()): boolean {
+		return this.marker !== null && now - this.copiedAt >= 0 && now - this.copiedAt <= RECENT_COPY_WINDOW_MS;
+	}
+
+	/**
+	 * Stamps the current internal clipboard marker onto a native `copy` / `cut` event's DataTransfer
+	 * and clears stale external plain text so a subsequent native `Cmd+V` knows whether the OS
+	 * clipboard still belongs to this internal copy or was replaced externally (EDIT-19).
+	 */
+	writeMarkerToDataTransfer(clipboardData: DataTransfer | null): boolean {
+		if (!clipboardData || !this.marker) {
+			return false;
+		}
+		try {
+			clipboardData.setData(INTERNAL_CLIPBOARD_MIME, this.marker);
+			clipboardData.setData("text/plain", "");
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	copy(): boolean {
 		const entry = copyClipboardEntry({
 			context: this.getCopyContext(),
@@ -35,6 +97,7 @@ export class ClipboardManager {
 		}
 
 		this.entry = entry;
+		this.bumpRevision();
 		// AI compositions travel with their inner timelines, so a paste (here or in another project) is independent.
 		rememberCompositionScenes(entry);
 		this.notify();
@@ -46,26 +109,186 @@ export class ClipboardManager {
 		const entry = buildEffectEntry({ element, effectId });
 		if (!entry) return false;
 		this.entry = entry;
+		this.bumpRevision();
 		this.notify();
 		return true;
 	}
 
-	paste({ time, mode }: { time?: MediaTime; mode?: "insert" | "over" } = {}): boolean {
+	private bumpRevision(): void {
+		this.revision += 1;
+		this.copiedAt = Date.now();
+		this.marker = `${INTERNAL_CLIPBOARD_MARKER_PREFIX}${this.revision}`;
+		this.writeSystemClipboardMarker(this.marker);
+	}
+
+	/**
+	 * Best-effort write of our internal clipboard marker during an explicit copy gesture (never reads
+	 * unrelated clipboard content). Used when copy is triggered from a menu or button without a native
+	 * `copy` ClipboardEvent (EDIT-19).
+	 */
+	private writeSystemClipboardMarker(marker: string): void {
+		if (typeof navigator === "undefined" || !navigator.clipboard) return;
+		const webMime = `web ${INTERNAL_CLIPBOARD_MIME}`;
+		if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
+			try {
+				const item = new ClipboardItem({
+					[webMime]: new Blob([marker], { type: webMime }),
+					"text/plain": new Blob([""], { type: "text/plain" }),
+				});
+				void navigator.clipboard.write([item]).catch(() => {
+					if (typeof navigator.clipboard.writeText === "function") {
+						void navigator.clipboard.writeText("").catch(() => {});
+					}
+				});
+				return;
+			} catch {
+				// Fall through to plain-text clear if custom web MIME is rejected synchronously.
+			}
+		}
+		if (typeof navigator.clipboard.writeText === "function") {
+			void navigator.clipboard.writeText("").catch(() => {});
+		}
+	}
+
+	/**
+	 * Previews the hatched destructive intervals before committing an overwrite ("over") or
+	 * explicit whole-range replacement ("replace-range") paste (EDIT-20).
+	 */
+	previewOverwrite({
+		time,
+		replaceRange = false,
+	}: {
+		time?: MediaTime;
+		replaceRange?: boolean;
+	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
+		if (!this.entry || this.entry.type !== "elements" || this.entry.items.length === 0) {
+			setActivePasteOverwritePreview(null);
+			return [];
+		}
+		const activeScene = this.editor.scenes.getActiveSceneOrNull();
+		if (!activeScene) {
+			setActivePasteOverwritePreview(null);
+			return [];
+		}
+		const context = this.getPasteContext({ time });
+		const targetTrackId = context.selectedElements[0]?.trackId ?? this.entry.items[0].trackId;
+		const ranges = computePasteDestructiveRanges({
+			tracks: activeScene.tracks,
+			clipboardItems: this.entry.items,
+			time: context.time,
+			targetTrackId,
+			replaceRange,
+		});
+		setActivePasteOverwritePreview(ranges);
+		return ranges;
+	}
+
+	pasteWithStatus({
+		time,
+		mode,
+		replaceRange = false,
+	}: {
+		time?: MediaTime;
+		mode?: PasteMode;
+		replaceRange?: boolean;
+	} = {}): CommandCommitStatus {
 		if (!this.entry) {
-			return false;
+			return "unchanged";
 		}
 
+		const activeScene = this.editor.scenes.getActiveSceneOrNull();
+		if (!activeScene) {
+			return "unchanged";
+		}
+
+		const baseContext = this.getPasteContext({ time });
+		const effectiveReplaceRange = replaceRange || mode === "replace-range";
+		const contextMode: "insert" | "over" | undefined =
+			mode === "replace-range" ? "over" : mode;
+
+		// 1. Preflight destination and locks BEFORE cloning persistent composition scenes (EDIT-17).
+		if (this.entry.type === "elements") {
+			const targetTrackId = contextMode
+				? (baseContext.selectedElements[0]?.trackId ?? this.entry.items[0]?.trackId)
+				: undefined;
+			const preflight = preflightElementsPaste({
+				tracks: activeScene.tracks,
+				clipboardItems: this.entry.items,
+				targetTrackId,
+				mode: effectiveReplaceRange ? "replace-range" : contextMode,
+				magnet: this.editor.command.isRippleEnabled,
+			});
+			if (!preflight.allowed) {
+				if (preflight.reason === "locked-track") {
+					toast.info(translate("The track is locked: unlock it to edit its clips"), {
+						id: "locked-track",
+					});
+					return "rejected";
+				}
+				return "unchanged";
+			}
+		}
+
+		// 2. Clone inner composition scenes and filter down to reachable descendants only.
 		const prepared = prepareCompositionPaste(this.entry);
-		const command = buildPasteClipboardCommand({
+		if (prepared.entry !== this.entry) {
+			propagateCopiedElementsExtras(this.entry, prepared.entry);
+		}
+
+		let command = buildPasteClipboardCommand({
 			entry: prepared.entry,
-			context: { ...this.getPasteContext({ time }), mode },
+			context: { ...baseContext, mode: contextMode },
 		});
 		if (!command) {
-			return false;
+			return "unchanged";
 		}
 
-		this.editor.command.execute({ command: prepared.scenes.length ? new BatchCommand([new AddScenesCommand(prepared.scenes), command]) : command });
-		return true;
+		if (effectiveReplaceRange && command instanceof PasteCommand && prepared.entry.type === "elements") {
+			const targetTrackId =
+				baseContext.selectedElements[0]?.trackId ?? prepared.entry.items[0]?.trackId;
+			command = new PasteCommand({
+				time: baseContext.time,
+				clipboardItems: prepared.entry.items,
+				targetTrackId,
+				mode: "replace-range",
+				replaceRange: true,
+			});
+		}
+
+		let reachableScenes = prepared.scenes;
+		if (reachableScenes.length > 0 && prepared.entry.type === "elements") {
+			const rootSceneIds = prepared.entry.items.flatMap((it) =>
+				isComposition(it.element as unknown as TimelineElement)
+					? [String(it.element.params?.sceneId ?? "")]
+					: [],
+			);
+			reachableScenes = filterReachableCompositionScenes(reachableScenes, rootSceneIds);
+		}
+
+		const stagedCommand =
+			reachableScenes.length > 0
+				? new BatchCommand([new AddScenesCommand(reachableScenes), command])
+				: command;
+
+		try {
+			const { status } = this.editor.command.executeWithStatus({ command: stagedCommand });
+			return status;
+		} catch (error) {
+			console.error("[ClipboardManager] paste failed:", error);
+			return "rejected";
+		}
+	}
+
+	paste({
+		time,
+		mode,
+		replaceRange = false,
+	}: {
+		time?: MediaTime;
+		mode?: PasteMode;
+		replaceRange?: boolean;
+	} = {}): boolean {
+		return this.pasteWithStatus({ time, mode, replaceRange }) === "committed";
 	}
 
 	subscribe(listener: () => void): () => void {

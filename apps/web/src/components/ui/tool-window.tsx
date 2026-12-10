@@ -14,15 +14,161 @@ import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { editorRoomWidth } from "./chat-inset";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
-import { fitToolRect, TITLE_BAR, type ToolRect, useToolWindows } from "./tool-window-store";
+import { computeDragRect, fitToolRect, TITLE_BAR, type ToolRect, type ToolResizeEdge, useToolWindows } from "./tool-window-store";
 import { WS_GAP, WS_HEADER_H, WS_ICON_BOX, WS_INSET, WsIconButton } from "./workspace-window";
 
 // The header follows the one header rule (workspace-window.tsx, docs/maps-1127/design-owners.md): 44 px, WsIconButton
 // (28 px box, 16 px glyph) 8 px apart, the close last with equal top and right inset; tools that do not fit fold into «⋯».
 const TITLE_H = WS_HEADER_H;
 const EDGE = 6;
-type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+type Edge = ToolResizeEdge;
 const EDGES: Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+export interface DragHandleTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => void;
+	setPointerCapture?: (pointerId: number) => void;
+	releasePointerCapture?: (pointerId: number) => void;
+	hasPointerCapture?: (pointerId: number) => boolean;
+}
+
+export interface DragWindowTarget {
+	addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+	removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => void;
+}
+
+export interface ToolWindowDragTransaction {
+	readonly pointerId: number;
+	readonly startRect: ToolRect;
+	isActive: () => boolean;
+	cancel: () => void;
+}
+
+/**
+ * Tracks a single pointer move/resize gesture with its initiating pointer ID and original rectangle.
+ * Commits only on matching `pointerup`; cancels and restores `startRect` on `pointercancel`, unexpected
+ * `lostpointercapture`, `Escape`, window `blur`, or explicit cancellation (e.g. unmount / host removal).
+ */
+export function beginToolWindowDrag({
+	handle,
+	win,
+	pointerId,
+	edge,
+	startX,
+	startY,
+	startRect,
+	view,
+	minSize,
+	onPreview,
+	onCommit,
+	onCancel,
+}: {
+	handle: DragHandleTarget;
+	win: DragWindowTarget;
+	pointerId: number;
+	edge: Edge | "move";
+	startX: number;
+	startY: number;
+	startRect: ToolRect;
+	view: { w: number; h: number };
+	minSize: { w: number; h: number };
+	onPreview: (rect: ToolRect) => void;
+	onCommit: (rect: ToolRect) => void;
+	onCancel: (startRect: ToolRect) => void;
+}): ToolWindowDragTransaction {
+	const initial = fitToolRect(startRect, view, minSize);
+	let current = initial;
+	let finished = false;
+
+	const cleanup = () => {
+		handle.removeEventListener("pointermove", onMove);
+		handle.removeEventListener("pointerup", onUp);
+		handle.removeEventListener("pointercancel", onCancelEvent);
+		handle.removeEventListener("lostpointercapture", onLostCapture);
+		win.removeEventListener("keydown", onKeyDown, true);
+		win.removeEventListener("blur", onBlur);
+		try {
+			if (handle.hasPointerCapture?.(pointerId)) {
+				handle.releasePointerCapture?.(pointerId);
+			}
+		} catch {}
+	};
+
+	const cancel = () => {
+		if (finished) return;
+		finished = true;
+		cleanup();
+		onCancel(initial);
+	};
+
+	const onMove: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		current = computeDragRect({
+			startRect: initial,
+			edge,
+			dx: e.clientX - startX,
+			dy: e.clientY - startY,
+			view,
+			minSize,
+		});
+		onPreview(current);
+	};
+
+	const onUp: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		finished = true;
+		cleanup();
+		onCommit(fitToolRect(current, view, minSize));
+	};
+
+	const onCancelEvent: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onLostCapture: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as PointerEvent;
+		if (typeof e.pointerId === "number" && e.pointerId !== pointerId) return;
+		cancel();
+	};
+
+	const onKeyDown: EventListener = (raw) => {
+		if (finished) return;
+		const e = raw as KeyboardEvent;
+		if (e.key !== "Escape") return;
+		e.preventDefault();
+		e.stopPropagation();
+		cancel();
+	};
+
+	const onBlur: EventListener = () => {
+		cancel();
+	};
+
+	try {
+		handle.setPointerCapture?.(pointerId);
+	} catch {}
+	handle.addEventListener("pointermove", onMove);
+	handle.addEventListener("pointerup", onUp);
+	handle.addEventListener("pointercancel", onCancelEvent);
+	handle.addEventListener("lostpointercapture", onLostCapture);
+	win.addEventListener("keydown", onKeyDown, true);
+	win.addEventListener("blur", onBlur);
+
+	return {
+		pointerId,
+		startRect: initial,
+		isActive: () => !finished,
+		cancel,
+	};
+}
 // the resize edges lie outside the frame (as the workspace window's): never over the window's content
 const EDGE_CLASS: Record<Edge, string> = {
 	n: "inset-x-2 -top-1.5 cursor-ns-resize",
@@ -76,10 +222,20 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 	const stored = useToolWindows((s) => s.rects[id]);
 	const max = useToolWindows((s) => s.maximised[id] ?? false);
 	const [moving, setMoving] = useState<ToolRect | null>(null);
+	const dragRef = useRef<ToolWindowDragTransaction | null>(null);
 	const root = useRef<HTMLDivElement>(null);
 	// maximised: the whole page under the app's title bar (the Mac's window buttons live there: a title under them is unreadable)
-	const rect = max ? { x: 8, y: TITLE_BAR + 4, w: view.w - 16, h: view.h - TITLE_BAR - 12 } : fitToolRect(moving ?? stored ?? firstRect(view), view, minSize);
+	const rect = max
+		? { x: 8, y: TITLE_BAR + 4, w: Math.max(1, view.w - 16), h: Math.max(1, view.h - TITLE_BAR - 12) }
+		: fitToolRect(moving ?? stored ?? firstRect(view), view, minSize);
 	const setMax = (on: boolean) => useToolWindows.getState().setMaximised(id, on);
+
+	useEffect(() => {
+		return () => {
+			dragRef.current?.cancel();
+			dragRef.current = null;
+		};
+	}, [host]);
 	// the toolbar folds into «⋯» when the title would be cut by it, and comes back once its measured width fits again
 	const titleRef = useRef<HTMLSpanElement>(null);
 	const barRef = useRef<HTMLDivElement>(null);
@@ -108,48 +264,35 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 		if (active && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
 	}, [active]);
 
-	/** A drag of the title (move) or an edge (resize), kept on release. */
+	/** A drag of the title (move) or an edge (resize), kept only on matching release. */
 	const startDrag = (event: React.PointerEvent, edge: Edge | "move") => {
-		if (event.button !== 0 || max) return;
+		if (event.button !== 0 || max || dragRef.current?.isActive()) return;
 		if (edge === "move" && (event.target as HTMLElement).closest("button, input, [role=menu]")) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const from = { x: event.clientX, y: event.clientY, rect };
 		const handle = event.currentTarget as HTMLElement;
-		handle.setPointerCapture(event.pointerId);
-		let last = rect;
-		const move = (e: PointerEvent) => {
-			const dx = e.clientX - from.x;
-			const dy = e.clientY - from.y;
-			const r = { ...from.rect };
-			if (edge === "move") {
-				r.x += dx;
-				r.y += dy;
-			} else {
-				if (edge.includes("e")) r.w = Math.max(minSize.w, from.rect.w + dx);
-				if (edge.includes("s")) r.h = Math.max(minSize.h, from.rect.h + dy);
-				if (edge.includes("w")) {
-					r.w = Math.max(minSize.w, from.rect.w - dx);
-					r.x = from.rect.x + from.rect.w - r.w;
-				}
-				if (edge.includes("n")) {
-					r.h = Math.max(minSize.h, from.rect.h - dy);
-					r.y = from.rect.y + from.rect.h - r.h;
-				}
-			}
-			last = fitToolRect(r, view, minSize);
-			setMoving(last);
-		};
-		const up = () => {
-			handle.removeEventListener("pointermove", move);
-			handle.removeEventListener("pointerup", up);
-			handle.removeEventListener("lostpointercapture", up);
-			setMoving(null);
-			useToolWindows.getState().setRect(id, last);
-		};
-		handle.addEventListener("pointermove", move);
-		handle.addEventListener("pointerup", up);
-		handle.addEventListener("lostpointercapture", up);
+		const ownerWin = handle.ownerDocument?.defaultView ?? window;
+		dragRef.current = beginToolWindowDrag({
+			handle,
+			win: ownerWin,
+			pointerId: event.pointerId,
+			edge,
+			startX: event.clientX,
+			startY: event.clientY,
+			startRect: rect,
+			view,
+			minSize,
+			onPreview: (next) => setMoving(next),
+			onCommit: (committed) => {
+				dragRef.current = null;
+				setMoving(null);
+				useToolWindows.getState().setRect(id, committed);
+			},
+			onCancel: () => {
+				dragRef.current = null;
+				setMoving(null);
+			},
+		});
 	};
 
 	if (typeof document === "undefined") return null;

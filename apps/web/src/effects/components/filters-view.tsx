@@ -8,15 +8,20 @@ import { revealClipColor } from "@/components/editor/panels/properties/reveal";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
-import { COLOR_EFFECT_TYPE } from "@/effects/definitions/studio/color";
+import { COLOR_EFFECT_TYPE, resolveLookSelection } from "@/effects/definitions/studio/color";
 import { LOOKS } from "@/effects/luts/looks";
 import { useT } from "@/i18n";
 import { ru } from "@/i18n/ru";
-import { isAdjustmentLayer } from "@/effects/targets";
-import { isTrackLocked } from "@/timeline/track-lock";
-import { TracksSnapshotCommand } from "@/commands/timeline";
-import { buildEffectElement, isVisualElement } from "@/timeline/element-utils";
-import { addColorLayer, withParams, LookTile, resolveTarget, targetParams, type Target } from "./adjustment-view";
+import {
+	addColorLayer,
+	applyLookTransaction,
+	beginAsyncLookOperation,
+	isAsyncLookOperationCurrent,
+	LookTile,
+	resolveTarget,
+	targetParams,
+	type AsyncTargetContext,
+} from "./adjustment-view";
 import { materialGrid, TileAddButton } from "@/components/editor/panels/assets/material-grid";
 import { tileActivation } from "@/components/editor/panels/assets/tile-activation";
 import { TileHint } from "@/effects/components/tile-selection";
@@ -50,44 +55,54 @@ export function FiltersView() {
 	useEditor((editor) => editor.timeline.getPreviewTracks());
 	const target = resolveTarget();
 	const current = target ? String(targetParams(target).look ?? "none") : null;
-	const apply = (look: ParamValues, name: string) => {
-		const editor = EditorCore.getInstance();
-		if (selected.length) {
-			const scene = editor.scenes.getActiveSceneOrNull();
-			if (!scene) return;
-			let after = scene.tracks;
-			const applied: Target[] = [];
-			for (const { track, element } of editor.timeline.getElementsWithTracks({ elements: selected })) {
-				if (isTrackLocked(track)) continue;
-				const target: Target | undefined = isAdjustmentLayer(element)
-					? { kind: "layer", trackId: track.id, element }
-					: isVisualElement(element) ? { kind: "clip", trackId: track.id, element, effect: element.effects?.find((e) => e.type === COLOR_EFFECT_TYPE) ?? null } : undefined;
-				if (!target) continue;
-				after = withParams(after, target, { ...targetParams(target), ...look });
-				applied.push(target);
+	const apply = (look: ParamValues, name: string, asyncContext?: AsyncTargetContext) => {
+		const selection = resolveLookSelection(look);
+		if (!selection) {
+			if (!asyncContext || isAsyncLookOperationCurrent(asyncContext)) {
+				toast.error(t("This imported LUT is unavailable."));
 			}
-			if (!applied.length) {
-				toast.info(t("Select an unlocked picture clip or effect layer."));
-				return;
-			}
-			editor.command.execute({ command: new TracksSnapshotCommand({ before: scene.tracks, after }) });
-			if (selected.length === 1) revealClipColor({ trackId: applied[0].trackId, elementId: applied[0].element.id });
-			return;
+			return null;
 		}
-		const element = buildEffectElement({ effectType: COLOR_EFFECT_TYPE, startTime: editor.playback.getCurrentTime() });
-		editor.timeline.insertElement({
-			placement: { mode: "auto", trackType: "effect", newTrack: true },
-			element: { ...element, name, params: { ...element.params, ...look } },
+		const targetRefs = asyncContext
+			? asyncContext.targetRefs
+			: EditorCore.getInstance().selection.getSelectedElements();
+		const result = applyLookTransaction({
+			targetRefs,
+			selection,
+			layerName: name,
+			asyncContext,
 		});
-		toast.success(t("Filter layer added — it colours everything under it."), { duration: 2000 });
+		if (result.status === "stale" || result.status === "context-changed") {
+			return result;
+		}
+		if (targetRefs.length === 0) {
+			if (result.status === "applied" && result.changed > 0) {
+				toast.success(t("Filter layer added — it colours everything under it."), { duration: 2000 });
+			}
+			return result;
+		}
+		if (result.changed === 0) {
+			toast.info(t("Select an unlocked picture clip or effect layer."));
+			return result;
+		}
+		if (targetRefs.length === 1 && result.appliedRefs.length === 1) {
+			revealClipColor(result.appliedRefs[0]);
+		}
+		return result;
 	};
 	const pick = (id: string, name: string) => apply({ look: id }, t(name));
 	const importLut = async (file: File) => {
+		const targetRefs = EditorCore.getInstance().selection.getSelectedElements();
+		const asyncContext = beginAsyncLookOperation(targetRefs);
 		try {
 			const lutData = await readCubeFile(file);
 			const name = file.name.replace(/\.cube$/i, "");
-			apply({ look: "custom", lutData, lutName: name, lookIntensity: 100 }, name);
+			const result = apply({ look: "custom", lutData, lutName: name }, name, asyncContext);
+			if (result && result.status === "applied" && result.changed > 0 && targetRefs.length > 0) {
+				toast.success(t("LUT “{name}” applied", { name: file.name }));
+			}
 		} catch (error) {
+			if (!isAsyncLookOperationCurrent(asyncContext)) return;
 			toast.error(t("Couldn't import {file}: {reason}", { file: file.name, reason: error instanceof Error ? error.message : t("unknown format") }));
 		}
 	};

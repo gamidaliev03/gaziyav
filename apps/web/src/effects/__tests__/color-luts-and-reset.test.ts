@@ -1,0 +1,606 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import type { ParamValues } from "@/params";
+import type { StudioLook } from "@/effects/luts/kadr-preset";
+import type { DragDropConfig } from "@/timeline/controllers/drag-drop-controller";
+import type { EffectElement, TimelineElement, VideoElement } from "@/timeline";
+import { buildCube, encodeCube, sampleCube } from "@/effects/luts/cube";
+import { customLutTextureId, getCubeForTextureId, releaseUnpinnedCustomLuts } from "@/effects/luts/looks";
+
+let core: typeof import("@/core");
+let elements: typeof import("@/timeline/element-utils");
+let animation: typeof import("@/animation");
+let colorDef: typeof import("@/effects/definitions/studio/color");
+let adjustmentView: typeof import("@/effects/components/adjustment-view");
+let dragDrop: typeof import("@/timeline/controllers/drag-drop-controller");
+
+const S = 120000;
+
+beforeAll(async () => {
+	await installOpenCutWasm();
+	[core, elements, animation, colorDef, adjustmentView, dragDrop] = await Promise.all([
+		import("@/core"),
+		import("@/timeline/element-utils"),
+		import("@/animation"),
+		import("@/effects/definitions/studio/color"),
+		import("@/effects/components/adjustment-view"),
+		import("@/timeline/controllers/drag-drop-controller"),
+	]);
+	(await import("@/effects/definitions")).registerDefaultEffects();
+});
+
+function createEditorFixture(projectId = "fx-audit-proj") {
+	const { EditorCore } = core;
+	EditorCore.reset();
+	const editor = EditorCore.getInstance();
+	editor.save.stop();
+	const { buildDefaultScene } = require("@/timeline/scenes") as typeof import("@/timeline/scenes");
+	const scene = buildDefaultScene({ name: "Main", isMain: true });
+	editor.project.setActiveProject({
+		project: {
+			metadata: { id: projectId, name: projectId, createdAt: new Date(0), updatedAt: new Date(0) },
+			scenes: [scene],
+			currentSceneId: scene.id,
+			settings: { fps: { numerator: 30, denominator: 1 }, canvasSize: { width: 1080, height: 1920 }, background: { type: "color", color: "#000000" } },
+			version: 1,
+		} as unknown as import("@/project/types").TProject,
+	});
+	editor.scenes.setScenes({ scenes: [scene], activeSceneId: scene.id });
+	const mainTrackId = editor.scenes.getActiveScene().tracks.main.id;
+
+	const addClip = (name: string, startSec: number): { trackId: string; elementId: string } => {
+		const built = elements.buildElementFromMedia({
+			mediaId: `src-${name}`,
+			mediaType: "video",
+			name,
+			duration: (4 * S) as never,
+			startTime: (startSec * S) as never,
+		});
+		editor.timeline.insertElement({
+			element: { ...built, sourceDuration: 4 * S } as never,
+			placement: { mode: "explicit", trackId: mainTrackId } as never,
+		});
+		const inserted = editor.scenes.getActiveScene().tracks.main.elements.find((e) => e.name === name);
+		if (!inserted) throw new Error(`Failed to insert clip ${name}`);
+		return { trackId: mainTrackId, elementId: inserted.id };
+	};
+
+	const readClip = (ref: { trackId: string; elementId: string }): VideoElement => {
+		const found = editor.timeline.getElementsWithTracks({ elements: [ref] })[0]?.element;
+		if (!found) throw new Error("clip not found");
+		return found as VideoElement;
+	};
+
+	const readLayer = (ref: { trackId: string; elementId: string }): EffectElement => {
+		const found = editor.timeline.getElementsWithTracks({ elements: [ref] })[0]?.element;
+		if (!found) throw new Error("layer not found");
+		return found as EffectElement;
+	};
+
+	const makeDropController = () => {
+		const config: DragDropConfig = {
+			zoomLevel: 1,
+			getContainerEl: () => null,
+			getHeaderEl: () => null,
+			getTracksScrollEl: () => null,
+			getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }) as never,
+			getActiveProjectId: () => editor.project.getActiveOrNull()?.metadata.id ?? null,
+			getSceneTracks: () => editor.scenes.getActiveScene().tracks,
+			getActiveSceneId: () => editor.scenes.getActiveSceneOrNull()?.id,
+			getCurrentPlayheadTime: () => editor.playback.getCurrentTime(),
+			getMediaAssets: () => [],
+			dragSource: editor.timeline.dragSource,
+			insertElement: (args) => editor.timeline.insertElement(args),
+			addClipEffect: (args) => editor.timeline.addClipEffect(args),
+			executeCommand: (command) => editor.command.execute({ command }),
+			addMediaAsset: async () => null,
+			isSnappingEnabled: () => false,
+		};
+		return new dragDrop.DragDropController({ configRef: { current: config } });
+	};
+
+	return { editor, scene, mainTrackId, addClip, readClip, readLayer, makeDropController };
+}
+
+function makeSwapLutEncoded(): string {
+	return encodeCube(buildCube((r, g, b) => [b, g, r], 33));
+}
+
+function makeInvertLutEncoded(): string {
+	return encodeCube(buildCube((r, g, b) => [1 - r, 1 - g, 1 - b], 33));
+}
+
+function makeIdentityLutEncoded(): string {
+	return encodeCube(buildCube((r, g, b) => [r, g, b], 33));
+}
+
+describe("FX-01: carry actual imported LUT through drag and drop", () => {
+	test("dropping custom LUT tile transfers real LUT digest to neutral B, overwrites C's invert LUT, and creates a valid layer on blank space", () => {
+		const { editor, addClip, readClip, makeDropController } = createEditorFixture();
+		const clipA = addClip("A", 0);
+		const clipB = addClip("B", 4);
+		const clipC = addClip("C", 8);
+
+		const swapData = makeSwapLutEncoded();
+		const invertData = makeInvertLutEncoded();
+		const swapDigest = customLutTextureId(swapData)!;
+		const invertDigest = customLutTextureId(invertData)!;
+
+		// Setup A with swap LUT, B with exposure + grade node, C with invert LUT + exposure
+		editor.timeline.addClipEffect({
+			...clipA,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { look: "custom", lutData: swapData, lutName: "RB Swap", lutDigest: swapDigest },
+		});
+		editor.timeline.addClipEffect({ ...clipB, effectType: "studio.grade" });
+		editor.timeline.addClipEffect({ ...clipB, effectType: colorDef.COLOR_EFFECT_TYPE, params: { exposure: 0.75 } });
+		editor.timeline.addClipEffect({
+			...clipC,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { exposure: -0.5, look: "custom", lutData: invertData, lutName: "Invert", lutDigest: invertDigest },
+		});
+
+		const dragData = adjustmentView.buildLookTileDragData({ id: "custom", name: "RB Swap", lutData: swapData });
+		expect(dragData).not.toBeNull();
+		expect(dragData!.params.lutData).toBe(swapData);
+		expect(dragData!.params.lutName).toBe("RB Swap");
+		expect(dragData!.params.lutDigest).toBe(swapDigest);
+
+		const controller = makeDropController();
+		const executeDrop = (controller as unknown as {
+			executeEffectDrop: (args: { target: unknown; dragData: unknown }) => void;
+		}).executeEffectDrop.bind(controller);
+
+		// Drop onto B (neutral look, keeps exposure + grade order)
+		executeDrop({
+			target: { trackIndex: 0, isNewTrack: false, insertPosition: null, xPosition: 0, targetElement: clipB },
+			dragData,
+		});
+		const bEffects = readClip(clipB).effects!;
+		expect(bEffects.map((e) => e.type)).toEqual(["studio.color", "studio.grade"]);
+		expect(bEffects[0].params.exposure).toBe(0.75);
+		expect(bEffects[0].params.lutName).toBe("RB Swap");
+		expect(colorDef.colorLutTextureId(bEffects[0].params)).toBe(swapDigest);
+
+		// Drop onto C (had unrelated invert LUT — must overwrite with RB Swap, never borrow invert!)
+		executeDrop({
+			target: { trackIndex: 0, isNewTrack: false, insertPosition: null, xPosition: 0, targetElement: clipC },
+			dragData,
+		});
+		const cColorAfter = readClip(clipC).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE)!;
+		expect(cColorAfter.params.exposure).toBe(-0.5);
+		expect(cColorAfter.params.lutName).toBe("RB Swap");
+		expect(colorDef.colorLutTextureId(cColorAfter.params)).toBe(swapDigest);
+
+		// Drop onto blank timeline space -> creates effect layer carrying the real swap LUT
+		const overlayBefore = editor.scenes.getActiveScene().tracks.overlay.length;
+		executeDrop({
+			target: { trackIndex: 0, isNewTrack: true, insertPosition: "above", xPosition: (2 * S) as never, targetElement: null },
+			dragData,
+		});
+		const effectLayers = editor.scenes
+			.getActiveScene()
+			.tracks.overlay.flatMap((t): TimelineElement[] => t.elements)
+			.filter((el): el is EffectElement => el.type === "effect");
+		expect(editor.scenes.getActiveScene().tracks.overlay.length).toBe(overlayBefore + 1);
+		expect(effectLayers).toHaveLength(1);
+		expect(effectLayers[0].name).toBe("RB Swap");
+		expect(colorDef.colorLutTextureId(effectLayers[0].params)).toBe(swapDigest);
+
+		// Verify RGB test patches match A within 1 8-bit code value
+		const cubeA = getCubeForTextureId(colorDef.colorLutTextureId(readClip(clipA).effects![0].params)!)!;
+		const cubeB = getCubeForTextureId(colorDef.colorLutTextureId(readClip(clipB).effects![0].params)!)!;
+		const cubeC = getCubeForTextureId(colorDef.colorLutTextureId(cColorAfter.params)!)!;
+		const cubeLayer = getCubeForTextureId(colorDef.colorLutTextureId(effectLayers[0].params)!)!;
+		for (const [r, g, b] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [64 / 255, 128 / 255, 192 / 255]] as const) {
+			const ref = sampleCube(cubeA, r, g, b);
+			for (const candidate of [cubeB, cubeC, cubeLayer]) {
+				const out = sampleCube(candidate, r, g, b);
+				for (let ch = 0; ch < 3; ch++) {
+					expect(Math.abs(Math.round(out[ch] * 255) - Math.round(ref[ch] * 255))).toBeLessThanOrEqual(1);
+				}
+			}
+		}
+
+		// Undo blank-space layer creation (1 undo step)
+		editor.command.undo();
+		expect(editor.scenes.getActiveScene().tracks.overlay.flatMap((t): TimelineElement[] => t.elements)).toHaveLength(0);
+
+		// Undo C drop (1 undo step restores C's previous invert digest & name!)
+		editor.command.undo();
+		const cColorRestored = readClip(clipC).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE)!;
+		expect(cColorRestored.params.lutName).toBe("Invert");
+		expect(colorDef.colorLutTextureId(cColorRestored.params)).toBe(invertDigest);
+
+		// Simulate save & reopen (memory cleared, no external .cube file): serialized params rehydrate cleanly
+		const savedParams: ParamValues = JSON.parse(JSON.stringify(readClip(clipB).effects![0].params));
+		releaseUnpinnedCustomLuts();
+		expect(colorDef.colorLutTextureId(savedParams)).toBe(swapDigest);
+	});
+
+	test("rejects unavailable/corrupt custom LUT drag payloads before mutating targets or creating layers", () => {
+		const { editor, addClip, readClip, makeDropController } = createEditorFixture();
+		const clipC = addClip("C", 0);
+		const invertData = makeInvertLutEncoded();
+		const invertDigest = customLutTextureId(invertData)!;
+		editor.timeline.addClipEffect({
+			...clipC,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { look: "custom", lutData: invertData, lutName: "Invert", lutDigest: invertDigest },
+		});
+
+		const controller = makeDropController();
+		const executeDrop = (controller as unknown as {
+			executeEffectDrop: (args: { target: unknown; dragData: unknown }) => void;
+		}).executeEffectDrop.bind(controller);
+
+		const badPayloads = [
+			{ id: "look:custom", type: "effect", name: "Broken", effectType: colorDef.COLOR_EFFECT_TYPE, targetElementTypes: ["video"], params: { look: "custom" } },
+			{ id: "look:custom", type: "effect", name: "Corrupt", effectType: colorDef.COLOR_EFFECT_TYPE, targetElementTypes: ["video"], params: { look: "custom", lutData: "not-valid-base64!!!" } },
+			{ id: "look:custom", type: "effect", name: "Tampered", effectType: colorDef.COLOR_EFFECT_TYPE, targetElementTypes: ["video"], params: { look: "custom", lutData: makeSwapLutEncoded(), lutDigest: "lut:custom:wrong" } },
+		];
+
+		for (const bad of badPayloads) {
+			// Dropping onto C must NEVER borrow C's old invert or overwrite C
+			executeDrop({ target: { trackIndex: 0, isNewTrack: false, insertPosition: null, xPosition: 0, targetElement: clipC }, dragData: bad });
+			expect(colorDef.colorLutTextureId(readClip(clipC).effects![0].params)).toBe(invertDigest);
+			// Dropping onto blank space must create ZERO layers
+			executeDrop({ target: { trackIndex: 0, isNewTrack: true, insertPosition: "above", xPosition: 0, targetElement: null }, dragData: bad });
+			expect(editor.scenes.getActiveScene().tracks.overlay).toHaveLength(0);
+		}
+	});
+});
+
+describe("FX-02: truthful thumbnails for imported looks", () => {
+	test("distinct cubes produce distinct keys and pixels, identity matches original, and failed parse reports unavailable", () => {
+		const contrastData = encodeCube(buildCube((r, g, b) => [r > 0.5 ? 1 : 0, g > 0.5 ? 1 : 0, b > 0.5 ? 1 : 0], 33));
+		const invertData = makeInvertLutEncoded();
+		const identityData = makeIdentityLutEncoded();
+
+		const descContrast = adjustmentView.buildLookThumbnailDescriptor({ id: "custom", lutData: contrastData });
+		const descInvert = adjustmentView.buildLookThumbnailDescriptor({ id: "custom", lutData: invertData });
+		const descContrastAgain = adjustmentView.buildLookThumbnailDescriptor({ id: "custom", lutData: contrastData });
+		const descBroken = adjustmentView.buildLookThumbnailDescriptor({ id: "custom", lutData: "corrupt-cube" });
+
+		expect(descContrast.unavailable).toBe(false);
+		expect(descInvert.unavailable).toBe(false);
+		expect(descContrast.key).not.toBe(descInvert.key);
+		expect(descContrastAgain.key).toBe(descContrast.key); // returning to first cube reuses key
+		expect(descBroken.unavailable).toBe(true);
+
+		const samplePatch = new Uint8ClampedArray([
+			64, 128, 192, 255,
+			200, 40, 20, 255,
+		]);
+
+		const pxContrast = adjustmentView.applyLookToRgbaPixels({ id: "custom", source: samplePatch, lutData: contrastData })!;
+		const pxInvert = adjustmentView.applyLookToRgbaPixels({ id: "custom", source: samplePatch, lutData: invertData })!;
+		const pxIdentity = adjustmentView.applyLookToRgbaPixels({ id: "custom", source: samplePatch, lutData: identityData })!;
+		const pxBroken = adjustmentView.applyLookToRgbaPixels({ id: "custom", source: samplePatch, lutData: "corrupt-cube" });
+
+		expect(pxContrast).not.toEqual(pxInvert);
+		expect(pxInvert[0]).toBe(255 - 64);
+		expect(pxInvert[1]).toBe(255 - 128);
+		expect(pxInvert[2]).toBe(255 - 192);
+		expect(pxInvert[3]).toBe(255);
+		// Identity cube matches original within 1 code value
+		for (let i = 0; i < samplePatch.length; i++) {
+			expect(Math.abs(pxIdentity[i] - samplePatch[i])).toBeLessThanOrEqual(1);
+		}
+		expect(pxBroken).toBeNull();
+	});
+});
+
+describe("FX-03: unify filter replacement across disabled clips and layers", () => {
+	test("disabled filter row, globally bypassed color effect, and bypassed adjustment layer yield identical effective state across apply & drag-drop", () => {
+		const { editor, addClip, readClip, readLayer } = createEditorFixture();
+		const clip1 = addClip("Clip1", 0);
+		const clip2 = addClip("Clip2", 4);
+
+		// Setup identical initial state on Clip1 (Filters/Inspector apply) & Clip2 (drag-drop AddClipEffectCommand):
+		// exposure +0.50, look warmPhone, grade node after color, filter row disabled
+		for (const ref of [clip1, clip2]) {
+			editor.timeline.addClipEffect({ ...ref, effectType: "studio.grade" });
+			const colorId = editor.timeline.addClipEffect({
+				...ref,
+				effectType: colorDef.COLOR_EFFECT_TYPE,
+				params: { exposure: 0.5, look: "warmPhone" },
+			});
+			editor.timeline.toggleClipEffect({ ...ref, effectId: colorId, scope: "filter" });
+		}
+		const clip1IdBefore = readClip(clip1).effects![0].id;
+		const clip2IdBefore = readClip(clip2).effects![0].id;
+
+		// Replace via centralized applyLookTransaction (double-click / + / inspector)
+		adjustmentView.applyLookTransaction({
+			targetRefs: [clip1],
+			selection: { kind: "builtin", lookId: "bwContrast" },
+		});
+		// Replace via AddClipEffectCommand (drag-drop)
+		editor.timeline.addClipEffect({
+			...clip2,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { look: "bwContrast" },
+		});
+
+		const c1 = readClip(clip1).effects!;
+		const c2 = readClip(clip2).effects!;
+		expect(c1.map((e) => e.type)).toEqual(["studio.color", "studio.grade"]);
+		expect(c2.map((e) => e.type)).toEqual(["studio.color", "studio.grade"]);
+		expect(c1[0].id).toBe(clip1IdBefore);
+		expect(c2[0].id).toBe(clip2IdBefore);
+		expect(c1[0].enabled).toBe(true);
+		expect(c2[0].enabled).toBe(true);
+		expect(colorDef.colorComponentEnabled(c1[0].params, "filter")).toBe(true);
+		expect(colorDef.colorComponentEnabled(c2[0].params, "filter")).toBe(true);
+		expect(colorDef.colorComponentEnabled(c1[0].params, "adjustment")).toBe(true);
+		expect(colorDef.colorComponentEnabled(c2[0].params, "adjustment")).toBe(true);
+		expect(colorDef.colorLutTextureId(c1[0].params)).toBe("lut:look:bwContrast");
+		expect(colorDef.colorLutTextureId(c2[0].params)).toBe("lut:look:bwContrast");
+
+		// Undo restores both bypass flags and previous LUT in 1 step
+		editor.command.undo();
+		expect(readClip(clip2).effects![0].params.look).toBe("warmPhone");
+		expect(colorDef.colorComponentEnabled(readClip(clip2).effects![0].params, "filter")).toBe(false);
+
+		// Globally bypassed color effect: restoring filter MUST keep disabled sibling adjustment disabled
+		const clip3 = addClip("Clip3", 8);
+		const color3Id = editor.timeline.addClipEffect({
+			...clip3,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { exposure: 0.5, look: "warmPhone", lookIntensity: 0 },
+		});
+		editor.timeline.toggleClipEffect({ ...clip3, effectId: color3Id, scope: "effect" });
+		expect(readClip(clip3).effects![0].enabled).toBe(false);
+
+		editor.timeline.addClipEffect({
+			...clip3,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { look: "tealOrange" },
+		});
+		const c3 = readClip(clip3).effects![0];
+		expect(c3.enabled).toBe(true);
+		expect(colorDef.colorComponentEnabled(c3.params, "filter")).toBe(true);
+		expect(colorDef.colorComponentEnabled(c3.params, "adjustment")).toBe(false); // stays disabled!
+		expect(c3.params.look).toBe("tealOrange");
+		expect(c3.params.lookIntensity).toBe(0); // intentional zero intensity preserved!
+		editor.command.undo();
+		expect(readClip(clip3).effects![0].enabled).toBe(false);
+		expect(readClip(clip3).effects![0].params.look).toBe("warmPhone");
+
+		// Bypassed adjustment layer: applying look via drag-drop re-enables primary filter, keeps adjustment bypassed, no duplicate effect
+		const builtLayer = elements.buildEffectElement({ effectType: colorDef.COLOR_EFFECT_TYPE, startTime: 0 as never });
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: { ...builtLayer, name: "Adj", primaryEffectEnabled: false, params: { ...builtLayer.params, exposure: 0.5, look: "warmPhone" } },
+		});
+		const layerTrack = editor.scenes.getActiveScene().tracks.overlay[0];
+		const layerRef = { trackId: layerTrack.id, elementId: layerTrack.elements[0].id };
+		editor.timeline.addClipEffect({ ...layerRef, effectType: colorDef.COLOR_EFFECT_TYPE, params: { look: "night" } });
+		const layerAfter = readLayer(layerRef);
+		expect(layerAfter.primaryEffectEnabled).toBe(true);
+		expect(layerAfter.params.look).toBe("night");
+		expect(colorDef.colorComponentEnabled(layerAfter.params, "filter")).toBe(true);
+		expect(colorDef.colorComponentEnabled(layerAfter.params, "adjustment")).toBe(false);
+		expect(layerAfter.effects ?? []).toHaveLength(0);
+		editor.command.undo();
+		expect(readLayer(layerRef).primaryEffectEnabled).toBe(false);
+		expect(readLayer(layerRef).params.look).toBe("warmPhone");
+	});
+});
+
+describe("FX-04: animation-aware Color reset", () => {
+	test("Basic reset clears exposure/contrast values & keyframes while leaving lookIntensity keys and sibling effects intact", () => {
+		const { editor, addClip, readClip } = createEditorFixture();
+		const clipRef = addClip("ClipA", 0);
+
+		const colorId = editor.timeline.addClipEffect({
+			...clipRef,
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			params: { exposure: 0, contrast: 15, look: "warmPhone", lookIntensity: 80 },
+		});
+		// Disable filter component to verify reset preserves disabled component intact
+		editor.timeline.toggleClipEffect({ ...clipRef, effectId: colorId, scope: "filter" });
+		const grainId = editor.timeline.addClipEffect({
+			...clipRef,
+			effectType: "studio.grain",
+			params: { amount: 0.42 },
+		});
+
+		// Add exposure keyframes at 0s (+1.2) and 1s (-0.8) with neutral base exposure = 0
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 1.2 });
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "exposure", time: S as never, value: -0.8 });
+		// Separate animated lookIntensity & grain amount
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "lookIntensity", time: 0 as never, value: 30 });
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: grainId, paramKey: "amount", time: 0 as never, value: 0.7 });
+
+		const expPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "exposure" });
+		const lookIntPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "lookIntensity" });
+		const grainPath = animation.buildEffectParamPath({ effectId: grainId, paramKey: "amount" });
+
+		// Even with neutral base exposure = 0 and contrast = 0, animated exposure makes basic group dirty
+		const before = readClip(clipRef);
+		expect(colorDef.isColorGroupDirty("basic", { exposure: 0, contrast: 0 }, { effectId: colorId, animations: before.animations })).toBe(true);
+		expect(colorDef.isColorGroupAnimated("basic", { effectId: colorId, animations: before.animations })).toBe(true);
+
+		// Select keyframes on both exposure and lookIntensity
+		const expKfId = (before.animations![expPath] as { keys: Array<{ id: string }> }).keys[0].id;
+		const lookKfId = (before.animations![lookIntPath] as { keys: Array<{ id: string }> }).keys[0].id;
+		editor.selection.setSelectedKeyframes({
+			keyframes: [
+				{ ...clipRef, propertyPath: expPath, keyframeId: expKfId },
+				{ ...clipRef, propertyPath: lookIntPath, keyframeId: lookKfId },
+			],
+		});
+
+		const grainBeforeJson = JSON.stringify(before.effects!.find((e) => e.id === grainId));
+		const grainAnimBeforeJson = JSON.stringify(before.animations![grainPath]);
+
+		// Reset Basic group
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "basic", clearKeyframes: true })).toBe(true);
+		const afterBasic = readClip(clipRef);
+		const colorAfterBasic = afterBasic.effects!.find((e) => e.id === colorId)!;
+		expect(colorAfterBasic.params.exposure).toBe(0);
+		expect(colorAfterBasic.params.contrast).toBe(0);
+		expect(afterBasic.animations?.[expPath]).toBeUndefined();
+		// Scrubbing through former keyframe times resolves to neutral 0 everywhere
+		for (const t of [0, S / 2, S]) {
+			const resolved = animation.resolveEffectParamsAtTime({
+				effectId: colorId,
+				params: colorAfterBasic.params,
+				animations: afterBasic.animations,
+				localTime: t,
+			});
+			expect(resolved.exposure).toBe(0);
+			expect(resolved.contrast).toBe(0);
+		}
+		// lookIntensity keyframes, filterEnabled: false, and grain node remain untouched
+		expect(afterBasic.animations?.[lookIntPath]).toBeDefined();
+		expect(colorAfterBasic.params.filterEnabled).toBe(false);
+		expect(JSON.stringify(afterBasic.effects!.find((e) => e.id === grainId))).toBe(grainBeforeJson);
+		expect(JSON.stringify(afterBasic.animations![grainPath])).toBe(grainAnimBeforeJson);
+		// Stale exposure keyframe selection was pruned; lookIntensity selection remained
+		expect(editor.selection.getSelectedKeyframes().map((k) => k.propertyPath)).toEqual([lookIntPath]);
+
+		// Reset All clears remaining targeted color keys only, preserves disabled component & grain
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "all", clearKeyframes: true })).toBe(true);
+		const afterAll = readClip(clipRef);
+		expect(afterAll.animations?.[lookIntPath]).toBeUndefined();
+		expect(afterAll.animations?.[grainPath]).toBeDefined();
+		expect(afterAll.effects!.find((e) => e.id === colorId)!.params.filterEnabled).toBe(false);
+		expect(JSON.stringify(afterAll.effects!.find((e) => e.id === grainId))).toBe(grainBeforeJson);
+		expect(JSON.stringify(afterAll.animations![grainPath])).toBe(grainAnimBeforeJson);
+		expect(editor.selection.getSelectedKeyframes()).toEqual([]);
+
+		// Undo twice restores original model and resolved animated values
+		editor.command.undo();
+		editor.command.undo();
+		const undone = readClip(clipRef);
+		expect(undone.animations?.[expPath]).toBeDefined();
+		expect(
+			animation.resolveEffectParamsAtTime({
+				effectId: colorId,
+				params: undone.effects!.find((e) => e.id === colorId)!.params,
+				animations: undone.animations,
+				localTime: 0,
+			}).exposure,
+		).toBe(1.2);
+
+		// Redo reproduces reset state
+		editor.command.redo();
+		expect(readClip(clipRef).animations?.[expPath]).toBeUndefined();
+	});
+});
+
+describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
+	test("newer import supersedes slower older import on same target", () => {
+		const { addClip, readClip } = createEditorFixture();
+		const clipA = addClip("A", 0);
+		const swapData = makeSwapLutEncoded();
+		const invertData = makeInvertLutEncoded();
+		const swapSel = colorDef.resolveLookSelection({ look: "custom", lutData: swapData, lutName: "Swap" })!;
+		const invertSel = colorDef.resolveLookSelection({ look: "custom", lutData: invertData, lutName: "Invert" })!;
+
+		// Start slow import A, then newer import B before A settles
+		const ctxA = adjustmentView.beginAsyncLookOperation([clipA]);
+		const ctxB = adjustmentView.beginAsyncLookOperation([clipA]);
+
+		const resB = adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: invertSel, asyncContext: ctxB });
+		expect(resB.status).toBe("applied");
+		expect(resB.changed).toBe(1);
+
+		// Now slower A settles -> must be rejected as stale, leaving B intact!
+		const resA = adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: swapSel, asyncContext: ctxA });
+		expect(resA.status).toBe("stale");
+		expect(resA.changed).toBe(0);
+		expect(readClip(clipA).effects![0].params.lutName).toBe("Invert");
+	});
+
+	test("project switch, deleted target, and locked track produce zero mutation and zero history step", () => {
+		const { editor, addClip } = createEditorFixture("proj-A");
+		const clipA = addClip("A", 0);
+		const sel = colorDef.resolveLookSelection({ look: "custom", lutData: makeSwapLutEncoded(), lutName: "Swap" })!;
+
+		// 1. Deleted target
+		const ctxDeleted = adjustmentView.beginAsyncLookOperation([clipA]);
+		editor.timeline.deleteElements({ elements: [clipA] });
+		const historyBeforeDeleteCheck = editor.command.canUndo();
+		const deletedResult = adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: sel, asyncContext: ctxDeleted });
+		expect(deletedResult.status).toBe("empty");
+		expect(deletedResult.changed).toBe(0);
+		expect(deletedResult.rejected).toBe(1);
+		expect(editor.command.canUndo()).toBe(historyBeforeDeleteCheck);
+
+		// 2. Locked track
+		const clipB = addClip("B", 4);
+		const ctxLocked = adjustmentView.beginAsyncLookOperation([clipB]);
+		const sceneNow = editor.scenes.getActiveScene();
+		editor.timeline.updateTracks({
+			...sceneNow.tracks,
+			main: { ...sceneNow.tracks.main, locked: true },
+		});
+		const lockedResult = adjustmentView.applyLookTransaction({ targetRefs: [clipB], selection: sel, asyncContext: ctxLocked });
+		expect(lockedResult.status).toBe("empty");
+		expect(lockedResult.changed).toBe(0);
+		expect(lockedResult.rejected).toBe(1);
+
+		// 3. Unlock track, then switch project during pending import -> zero cross-project mutation
+		editor.timeline.updateTracks({
+			...sceneNow.tracks,
+			main: { ...sceneNow.tracks.main, locked: false },
+		});
+		const clipC = addClip("C", 8);
+		const ctxProjectA = adjustmentView.beginAsyncLookOperation([clipC]);
+		const projB = createEditorFixture("proj-B");
+		const clipOther = projB.addClip("Other", 0);
+		const crossResult = adjustmentView.applyLookTransaction({
+			targetRefs: [clipOther],
+			selection: sel,
+			asyncContext: ctxProjectA,
+		});
+		expect(crossResult.status).toBe("context-changed");
+		expect(crossResult.changed).toBe(0);
+		expect(projB.readClip(clipOther).effects ?? []).toHaveLength(0);
+	});
+
+	test("partially supported preset reports exact applied and skipped counts in EN and RU, and zero-effect preset creates no history", () => {
+		const { editor, addClip, readClip } = createEditorFixture();
+		const clipA = addClip("A", 0);
+
+		const partialLook: StudioLook = {
+			id: "preset-1",
+			name: "Vintage Mix",
+			effects: [
+				{ type: "studio.grain", params: { amount: 0.3 } },
+				{ type: "removed.legacy.effect", params: { foo: 1 } },
+			],
+			skipped: ["oldGlow"],
+		};
+
+		const result = adjustmentView.applyLookStackTransaction({ targetRef: clipA, look: partialLook });
+		expect(result.status).toBe("applied");
+		expect(result.changed).toBe(1);
+		expect(result.skipped).toBe(2);
+		expect(result.skippedNames).toEqual(["oldGlow", "removed.legacy.effect"]);
+		expect(readClip(clipA).effects).toHaveLength(1);
+		expect(readClip(clipA).effects![0].type).toBe("studio.grain");
+
+		const enToast = adjustmentView.formatLookStackApplyToast(partialLook.name, result.changed, result.skippedNames, "en");
+		const ruToast = adjustmentView.formatLookStackApplyToast(partialLook.name, result.changed, result.skippedNames, "ru");
+		expect(enToast).toContain("1 effect");
+		expect(enToast).toContain("skipped 2");
+		expect(ruToast).toContain("применено: 1");
+		expect(ruToast).toContain("пропущено: 2");
+
+		// Fully unsupported preset must NOT mutate or push history
+		const emptyResult = adjustmentView.applyLookStackTransaction({
+			targetRef: clipA,
+			look: { id: "preset-empty", name: "Unsupported", effects: [{ type: "missing.type", params: {} }], skipped: [] },
+		});
+		expect(emptyResult.status).toBe("empty");
+		expect(emptyResult.changed).toBe(0);
+		// Single undo removes `partialLook` immediately, proving emptyResult pushed zero history steps
+		editor.command.undo();
+		expect(readClip(clipA).effects ?? []).toHaveLength(0);
+	});
+});

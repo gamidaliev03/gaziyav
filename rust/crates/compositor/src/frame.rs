@@ -11,6 +11,10 @@ pub struct FrameDescriptor {
     pub height: u32,
     pub clear: CanvasClearDescriptor,
     pub items: Vec<FrameItemDescriptor>,
+    /// When true (final/export renders), missing effect shaders or unresolved
+    /// required auxiliary textures fail with a typed error instead of skipping.
+    #[serde(default)]
+    pub strict: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

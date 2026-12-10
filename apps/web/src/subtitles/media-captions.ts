@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { EditorCore } from "@/core";
+import { scopedStorageKey } from "@/demo/flag";
 import type { MediaAsset } from "@/media/types";
 import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
 import { transcribeWords } from "@/transcribe/client";
@@ -12,21 +13,40 @@ import { wordsToCaptionChunks } from "@/transcribe/timeline";
 import type { CaptionChunk } from "@/transcription/types";
 import { TICKS_PER_SECOND } from "@/wasm";
 
+export const MEDIA_CAPTIONS_STORAGE_KEY = scopedStorageKey("gaziyav.media-captions");
+
 interface MediaCaptions {
 	/** The file's subtitles, in seconds of the file. */
 	byAsset: Record<string, CaptionChunk[]>;
 	/** The clips that already got theirs (never twice; kept across launches). */
 	done: Record<string, true>;
+	/** Clips whose insertion succeeded and was confirmed (separates real placements from stale legacy flags). */
+	verified?: Record<string, true>;
 }
 
-export const useMediaCaptions = create<MediaCaptions>()(persist(() => ({ byAsset: {}, done: {} }), { name: "gaziyav.media-captions" }));
+export const useMediaCaptions = create<MediaCaptions>()(
+	persist((): MediaCaptions => ({ byAsset: {}, done: {}, verified: {} }), { name: MEDIA_CAPTIONS_STORAGE_KEY }),
+);
 
 type Placed = { id: string; mediaId: string; startTime: number; duration: number; trimStart: number; retime?: { rate?: number } };
+
+/** In-memory reentrancy guard so overlapping timeline updates cannot double-insert for one clip. */
+const pendingPlacements = new Set<string>();
 
 function placements(editor: EditorCore): Placed[] {
 	const t = editor.scenes.getActiveSceneOrNull()?.tracks;
 	if (!t) return [];
 	return [t.main, ...t.overlay, ...t.audio].flatMap((tr) => (tr.elements as unknown as Placed[]).filter((e) => typeof e.mediaId === "string"));
+}
+
+function hasLinkedCaptions(editor: EditorCore, elementId: string): boolean {
+	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+	if (!tracks) return false;
+	return tracks.overlay.some(
+		(track) =>
+			track.type === "text" &&
+			track.elements.some((el) => el.params?.["caption.source"] === elementId),
+	);
 }
 
 /** The file's subtitles under one clip of it: only what the clip plays, at the clip's time. */
@@ -45,16 +65,59 @@ function captionsFor(chunks: CaptionChunk[], el: Placed): CaptionChunk[] {
 		});
 }
 
+export type CaptionInsertFn = (args: {
+	editor: EditorCore;
+	captions: CaptionChunk[];
+	source: string;
+}) => string | boolean | null | undefined;
+
 /** Puts the kept subtitles under every placement that has none yet. Returns how many clips got them. */
-export function placeMediaCaptions(editor = EditorCore.getInstance()): number {
-	const { byAsset, done } = useMediaCaptions.getState();
+export function placeMediaCaptions(
+	editor = EditorCore.getInstance(),
+	options?: { insert?: CaptionInsertFn },
+): number {
+	const insertFn: CaptionInsertFn = options?.insert ?? insertCaptionChunksAsTextTrack;
 	let n = 0;
 	for (const el of placements(editor)) {
-		const chunks = byAsset[el.mediaId];
-		if (!chunks?.length || done[el.id]) continue;
-		useMediaCaptions.setState((s) => ({ done: { ...s.done, [el.id]: true } }));
+		const state = useMediaCaptions.getState();
+		const chunks = state.byAsset[el.mediaId];
+		if (!chunks?.length || pendingPlacements.has(el.id)) continue;
+
+		if (state.done[el.id]) {
+			if (state.verified?.[el.id]) continue;
+			if (hasLinkedCaptions(editor, el.id)) {
+				useMediaCaptions.setState((s) => ({
+					verified: { ...(s.verified ?? {}), [el.id]: true },
+				}));
+				continue;
+			}
+			// Stale legacy completion mark with no linked captions: clear it and re-evaluate.
+			useMediaCaptions.setState((s) => {
+				const nextDone = { ...s.done };
+				delete nextDone[el.id];
+				return { done: nextDone };
+			});
+		}
+
 		const caps = captionsFor(chunks, el);
-		if (caps.length && insertCaptionChunksAsTextTrack({ editor, captions: caps, source: el.id })) n++;
+		if (!caps.length) continue;
+
+		pendingPlacements.add(el.id);
+		let inserted: string | boolean | null | undefined = null;
+		try {
+			inserted = insertFn({ editor, captions: caps, source: el.id });
+		} catch {
+			inserted = null;
+		} finally {
+			pendingPlacements.delete(el.id);
+		}
+		if (!inserted) continue;
+
+		useMediaCaptions.setState((s) => ({
+			done: { ...s.done, [el.id]: true },
+			verified: { ...(s.verified ?? {}), [el.id]: true },
+		}));
+		n++;
 	}
 	return n;
 }

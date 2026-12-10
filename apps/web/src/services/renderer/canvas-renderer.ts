@@ -1,6 +1,7 @@
 import type { FrameRate } from "opencut-wasm";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { buildFrameDescriptor } from "./compositor/frame-descriptor";
+import type { RenderIssue } from "./compositor/types";
 import { exportCompositor, wasmCompositor } from "./compositor/wasm-compositor";
 import { VideoCache, videoCache as sharedVideoCache } from "@/services/video-cache/service";
 import { type FrameBudget, resolveRenderTree } from "./resolve";
@@ -26,6 +27,7 @@ const exclusiveWaiters: Array<() => void> = [];
 /** The renderer whose frame the shared compositor canvas shows right now. */
 let lastRenderer: CanvasRenderer | null = null;
 const takeoverListeners = new Set<() => void>();
+const availabilityListeners = new Set<() => void>();
 
 /**
  * Called when a renderer draws into the shared compositor canvas after another one did (an export, a
@@ -35,6 +37,17 @@ export function onCompositorTakeover(listener: () => void): () => void {
 	takeoverListeners.add(listener);
 	return () => {
 		takeoverListeners.delete(listener);
+	};
+}
+
+/**
+ * Called when the shared compositor becomes available again after an exclusive foreground holder
+ * releases it (PERF-12). Paused preview subscribes once instead of retrying every animation frame.
+ */
+export function onCompositorAvailable(listener: () => void): () => void {
+	availabilityListeners.add(listener);
+	return () => {
+		availabilityListeners.delete(listener);
 	};
 }
 
@@ -132,6 +145,10 @@ export class CanvasRenderer {
 
 	/** The seeks the last frame didn't wait for (layers shown with their last frame): it is drawn again when they end. */
 	lastFrameLate: Promise<void> | null = null;
+	/** Non-fatal render issues (e.g. unavailable effects/aux textures in preview) from the last frame. */
+	lastFrameIssues: RenderIssue[] = [];
+	/** Active video layers that decoded empty on the last preview frame (prevents caching a broken frame). */
+	lastFrameMissingLayers: RenderIssue[] = [];
 
 	/** Take the compositor for this renderer only (until releaseExclusive). */
 	async acquireExclusive({ background = false }: { background?: boolean } = {}) {
@@ -155,10 +172,18 @@ export class CanvasRenderer {
 
 	releaseExclusive() {
 		if (exclusiveRenderer !== this) return;
+		const wasForegroundExclusive = !this.background;
 		if (this.background) exportCompositor.disposeExport();
 		this.background = false;
 		exclusiveRenderer = null;
 		for (const ready of exclusiveWaiters.splice(0)) ready();
+		if (wasForegroundExclusive) {
+			for (const listener of availabilityListeners) listener();
+		}
+	}
+
+	isCompositorBlocked(): boolean {
+		return this.isBlocked();
 	}
 
 	private isBlocked() {
@@ -184,6 +209,7 @@ export class CanvasRenderer {
 		time,
 		complete = false,
 		scrubBudgetMs,
+		signal,
 	}: {
 		node: AnyBaseNode;
 		time: number;
@@ -191,10 +217,16 @@ export class CanvasRenderer {
 		complete?: boolean;
 		/** While the user scrubs: a video layer still seeking after this long shows its last frame (see FrameBudget). */
 		scrubBudgetMs?: number;
+		/** Optional cancellation signal for export decode recovery. */
+		signal?: AbortSignal;
 	}): Promise<boolean> {
 		if (this.isBlocked()) return false;
-		const budget: FrameBudget | undefined = scrubBudgetMs && !complete ? { ms: scrubBudgetMs, late: [] } : undefined;
-		const { frame, textures } = await this.prepareFrame(node, time, budget);
+		const strict = complete || exclusiveRenderer === this || this.videoCache !== sharedVideoCache;
+		const budget: FrameBudget | undefined =
+			scrubBudgetMs && !strict
+				? { ms: scrubBudgetMs, deadlineMs: performance.now() + scrubBudgetMs, late: [] }
+				: undefined;
+		const { frame, textures } = await this.prepareFrame(node, time, budget, strict, signal);
 		// An export may have started while this frame was being resolved.
 		if (this.isBlocked()) return false;
 		const compositor = this.compositor();
@@ -209,7 +241,7 @@ export class CanvasRenderer {
 		measureSpanSync({
 			name: "renderFrame",
 			// The export draws every pass; the player's frames don't wait for a compile.
-			fn: () => compositor.render(frame, { complete: complete || exclusiveRenderer === this }),
+			fn: () => compositor.render(frame, { complete: strict }),
 		});
 		if (frameTaps.size > 0) {
 			const drawn: CompositorFrame = { canvas: compositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
@@ -229,9 +261,9 @@ export class CanvasRenderer {
 	}
 
 	/** Reads the same compositing result before the preview's opaque surface is presented. */
-	async renderWithAlpha(node: AnyBaseNode, time: number, width: number, height: number) {
+	async renderWithAlpha(node: AnyBaseNode, time: number, width: number, height: number, signal?: AbortSignal) {
 		if (exclusiveRenderer !== this) throw new Error("Transparent export needs the compositor.");
-		const { frame, textures } = await this.prepareFrame(node, time);
+		const { frame, textures } = await this.prepareFrame(node, time, undefined, true, signal);
 		const compositor = this.compositor();
 		compositor.ensureInitialized({ width: this.width, height: this.height });
 		compositor.syncTextures(textures);
@@ -242,17 +274,38 @@ export class CanvasRenderer {
 		this.compositor().releaseAlphaFrames();
 	}
 
-	private async prepareFrame(node: AnyBaseNode, time: number, budget?: FrameBudget) {
+	private async prepareFrame(
+		node: AnyBaseNode,
+		time: number,
+		budget?: FrameBudget,
+		strict = false,
+		signal?: AbortSignal,
+	) {
 		this.lastFrameLate = null;
-		await measureSpanAsync({
+		this.lastFrameIssues = [];
+		this.lastFrameMissingLayers = [];
+		const resolved = await measureSpanAsync({
 			name: "resolve",
-			fn: () => resolveRenderTree({ node, renderer: this, time, budget }),
+			fn: () => resolveRenderTree({ node, renderer: this, time, budget, strict, signal }),
 		});
+		this.lastFrameIssues = resolved.issues;
+		this.lastFrameMissingLayers = resolved.missingLayers;
 		if (budget?.late.length) this.lastFrameLate = Promise.allSettled(budget.late).then(() => {});
-		return measureSpanAsync({
+		const built = await measureSpanAsync({
 			name: "buildFrame",
-			fn: () => buildFrameDescriptor({ node, renderer: this }),
+			fn: () => buildFrameDescriptor({ node, renderer: this, strict }),
 		});
+		if (built.missingAuxTextures.length > 0) {
+			for (const m of built.missingAuxTextures) {
+				this.lastFrameIssues.push({
+					kind: "missing-aux-texture",
+					shader: m.shader,
+					textureId: m.textureId,
+					message: `Missing auxiliary texture «${m.textureId}» for shader «${m.shader}»`,
+				});
+			}
+		}
+		return built;
 	}
 
 	async renderToCanvas({

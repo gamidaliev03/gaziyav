@@ -1,3 +1,4 @@
+import type { WrappedCanvas } from "mediabunny";
 import { CompoundGroupNode } from "./nodes/compound-group-node";
 import { resolveCompoundGroup } from "./compound-group";
 import { videoCache as sharedVideoCache } from "@/services/video-cache/service";
@@ -33,6 +34,7 @@ import {
 import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import type { CanvasRenderer } from "./canvas-renderer";
+import { IncompleteRenderError, type RenderIssue } from "./compositor/types";
 import type { AnyBaseNode } from "./nodes/base-node";
 import {
 	BlurBackgroundNode,
@@ -48,6 +50,7 @@ import {
 	type ResolvedGraphicNodeState,
 } from "./nodes/graphic-node";
 import { ImageNode, loadImageSource } from "./nodes/image-node";
+import { RootNode } from "./nodes/root-node";
 import { StickerNode, loadStickerSource } from "./nodes/sticker-node";
 import { TextNode, type ResolvedTextNodeState } from "./nodes/text-node";
 import { VideoNode } from "./nodes/video-node";
@@ -66,39 +69,133 @@ import type {
 	ResolvedVisualSourceNodeState,
 	VisualNodeParams,
 } from "./nodes/visual-node";
+import {
+	clearResolvedSubtree,
+	getSceneRootIndex,
+	isInHalfOpenBounds,
+	isInHalfOpenInterval,
+	normalizeTick,
+} from "./scene-intervals";
 
 /**
  * While the user scrubs: how long a video layer may take to reach the new time. A layer whose decoder is still
- * seeking shows its last frame, and `late` collects those seeks — the frame is drawn again once they are done. With
- * 8 video layers every scrub frame waited for all 8 seeks (~100 ms): a quarter of the hand's steps reached the player.
+ * seeking shows its last frame, and `late` collects those seeks — the frame is drawn again once they are done.
+ * `deadlineMs` is a single absolute `performance.now()` deadline shared across proxies, foreground layers, and
+ * blurred backgrounds so one scrub frame never multiplies timeout stalls (PERF-10).
  */
-export type FrameBudget = { ms: number; late: Promise<unknown>[] };
+export type FrameBudget = {
+	ms: number;
+	deadlineMs?: number;
+	late: Promise<unknown>[];
+};
+
+export interface ResolveMetrics {
+	visitedCandidates: number;
+	activeCount: number;
+	exitedCount: number;
+	indexBuildTimeMs: number;
+}
+
+let lastResolveMetrics: ResolveMetrics = {
+	visitedCandidates: 0,
+	activeCount: 0,
+	exitedCount: 0,
+	indexBuildTimeMs: 0,
+};
+
+export function getLastResolveMetrics(): ResolveMetrics {
+	return { ...lastResolveMetrics };
+}
+
+export interface ResolveTreeResult {
+	issues: RenderIssue[];
+	missingLayers: RenderIssue[];
+}
 
 type ResolveContext = {
 	renderer: CanvasRenderer;
 	time: number;
 	budget?: FrameBudget;
+	strict: boolean;
+	signal?: AbortSignal;
+	issues: RenderIssue[];
+	seenIssues: Set<string>;
+	missingLayers: RenderIssue[];
+	/** Per-frame deduplicated decode promises shared across foreground video & blurred backdrop (PERF-10). */
+	frameRequests: Map<string, Promise<WrappedCanvas | null>>;
 };
+
+/** Maximum exact-time decode retries for a required active video sample on strict/export renders (FX-12). */
+const EXPORT_MISSING_FRAME_RETRIES = 2;
+
+const fileIdentityMap = new WeakMap<object, number>();
+let nextFileIdentity = 1;
+function fileIdentity(file: unknown): number {
+	if (typeof file !== "object" || file === null) return 0;
+	let id = fileIdentityMap.get(file);
+	if (id === undefined) {
+		id = nextFileIdentity++;
+		fileIdentityMap.set(file, id);
+	}
+	return id;
+}
+
+function recordIssue(context: ResolveContext, issue: RenderIssue): void {
+	const key = `${issue.kind}|${issue.effectType ?? ""}|${issue.effectId ?? ""}|${issue.clipId ?? ""}|${issue.mediaId ?? ""}|${issue.shader ?? ""}`;
+	if (context.seenIssues.has(key)) return;
+	context.seenIssues.add(key);
+	context.issues.push(issue);
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) {
+		const error = new Error("Render cancelled");
+		error.name = "AbortError";
+		throw error;
+	}
+}
 
 export async function resolveRenderTree({
 	node,
 	renderer,
 	time,
 	budget,
+	strict,
+	signal,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
 	time: number;
 	budget?: FrameBudget;
-}): Promise<void> {
+	/** Fail loudly on unavailable active effects or unrecoverable missing video samples (default: export cache). */
+	strict?: boolean;
+	signal?: AbortSignal;
+}): Promise<ResolveTreeResult> {
+	throwIfAborted(signal);
+	const normalizedTime = normalizeTick(time);
+	if (budget && budget.deadlineMs === undefined) {
+		budget.deadlineMs = performance.now() + budget.ms;
+	}
+	const isStrict = strict ?? renderer.videoCache !== sharedVideoCache;
+	const context: ResolveContext = {
+		renderer,
+		time: normalizedTime,
+		budget,
+		strict: isStrict,
+		signal,
+		issues: [],
+		seenIssues: new Set(),
+		missingLayers: [],
+		frameRequests: new Map(),
+	};
 	await resolveNode({
 		node,
-		context: {
-			renderer,
-			time,
-			budget,
-		},
+		context,
 	});
+	return {
+		issues: context.issues,
+		missingLayers: context.missingLayers,
+	};
 }
 
 /**
@@ -107,13 +204,21 @@ export async function resolveRenderTree({
  * the player the clip is left out and the user is told once which file it is; an export stops and names the file.
  */
 const brokenTold = new Set<string>();
-async function readable<T>(context: ResolveContext, file: { name?: string } | undefined, key: string, request: Promise<T | null>): Promise<T | null> {
+async function readable<T>(
+	context: ResolveContext,
+	file: { name?: string } | undefined,
+	key: string,
+	request: Promise<T | null>,
+): Promise<T | null> {
 	try {
 		return await request;
 	} catch (error) {
+		if (error instanceof Error && error.name === "AbortError") throw error;
 		const name = file?.name || "a video";
-		if (context.renderer.videoCache !== sharedVideoCache) {
-			throw new Error(`Couldn't read «${name}»: the file is damaged or not a video Gaziyav can open. Replace it in Media (right-click → Replace) or delete its clip, then export again.`);
+		if (context.strict || context.renderer.videoCache !== sharedVideoCache) {
+			throw new Error(
+				`Couldn't read «${name}»: the file is damaged or not a video Gaziyav can open. Replace it in Media (right-click → Replace) or delete its clip, then export again.`,
+			);
 		}
 		if (!brokenTold.has(key)) {
 			brokenTold.add(key);
@@ -128,7 +233,11 @@ async function readable<T>(context: ResolveContext, file: { name?: string } | un
 	}
 }
 
-/** The decoder's frame at the asked time, or within the scrub budget its last one (`late` gets the seek). */
+/**
+ * The decoder's frame at the asked time, or within the shared scrub deadline its last compatible
+ * frame (`late` gets the seek). Uses `budget.deadlineMs` when set so proxies, foreground clips,
+ * and blurred backgrounds all share one absolute deadline per frame (PERF-10).
+ */
 export async function frameWithin<T>(
 	context: { budget?: FrameBudget },
 	request: Promise<T | null>,
@@ -136,17 +245,31 @@ export async function frameWithin<T>(
 ): Promise<T | null> {
 	const budget = context.budget;
 	if (!budget) return request;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const late = new Promise<typeof LATE>((resolve) => {
-		timer = setTimeout(() => resolve(LATE), budget.ms);
-	});
-	const first = await Promise.race([request, late]);
-	clearTimeout(timer);
+	const remainingMs =
+		budget.deadlineMs !== undefined
+			? Math.max(0, budget.deadlineMs - performance.now())
+			: budget.ms;
+
+	let first: T | null | typeof LATE;
+	if (remainingMs <= 0) {
+		// Deadline already elapsed: accept an already-resolved request without waiting, else fall back immediately.
+		first = await Promise.race([request, Promise.resolve(LATE)]);
+	} else {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<typeof LATE>((resolve) => {
+			timer = setTimeout(() => resolve(LATE), remainingMs);
+		});
+		first = await Promise.race([request, late]);
+		clearTimeout(timer);
+	}
+
 	if (first !== LATE) return first;
 	const last = shown();
-	// A layer that never showed a frame waits for it (nothing to show meanwhile).
+	// A layer that never showed a frame waits for it (nothing safe to substitute on cold start).
 	if (!last) return request;
-	budget.late.push(request);
+	if (!budget.late.includes(request)) {
+		budget.late.push(request);
+	}
 	return last;
 }
 const LATE = Symbol("late");
@@ -171,6 +294,39 @@ export function redrawOnceWithout(context: { budget?: FrameBudget }, decoderKey:
 	return true;
 }
 
+/** Deduplicated per-frame video cache request shared across foreground video & blurred backdrop. */
+function requestSharedVideoFrame(
+	context: ResolveContext,
+	{
+		decoderKey,
+		file,
+		sourceSeconds,
+		errorKey,
+	}: {
+		decoderKey: string;
+		file: File;
+		sourceSeconds: number;
+		errorKey: string;
+	},
+): Promise<WrappedCanvas | null> {
+	const reqKey = `${decoderKey}|${fileIdentity(file)}|${sourceSeconds.toFixed(6)}`;
+	const existing = context.frameRequests.get(reqKey);
+	if (existing) return existing;
+	const promise = readable(
+		context,
+		file,
+		errorKey,
+		context.renderer.videoCache.getFrameAt({
+			mediaId: decoderKey,
+			file,
+			time: sourceSeconds,
+			signal: context.signal,
+		}),
+	);
+	context.frameRequests.set(reqKey, promise);
+	return promise;
+}
+
 async function resolveNode({
 	node,
 	context,
@@ -178,6 +334,29 @@ async function resolveNode({
 	node: AnyBaseNode;
 	context: ResolveContext;
 }): Promise<void> {
+	throwIfAborted(context.signal);
+
+	if (node instanceof RootNode) {
+		const index = getSceneRootIndex(node);
+		const { active, exited } = index.selectAt(context.time);
+		for (let i = 0; i < exited.length; i++) {
+			clearResolvedSubtree(exited[i]);
+		}
+		lastResolveMetrics = {
+			visitedCandidates: index.lastVisitedCount,
+			activeCount: active.length,
+			exitedCount: exited.length,
+			indexBuildTimeMs: index.buildTimeMs,
+		};
+		if (active.length === 0) return;
+		if (active.length === 1) {
+			await resolveNode({ node: active[0].node, context });
+			return;
+		}
+		await Promise.all(active.map((entry) => resolveNode({ node: entry.node, context })));
+		return;
+	}
+
 	if (node instanceof VideoNode) {
 		node.resolved = await resolveVideoNode({ node, context });
 	} else if (node instanceof ImageNode) {
@@ -198,17 +377,23 @@ async function resolveNode({
 		node.resolved = resolveLayerTransitionNode({ node, context });
 		// Inside a pair's window only sides A and B are drawn (the live composite below is not decoded at all).
 		const sides = node.resolved ? node.sides : null;
-		const active = sides ?? node.children.slice(0, 1);
-		await Promise.all(active.map((child) => resolveNode({ node: child, context })));
+		if (sides) {
+			if (node.children[0]) clearResolvedSubtree(node.children[0]);
+			await Promise.all(sides.map((child) => resolveNode({ node: child, context })));
+		} else {
+			for (let i = 1; i < node.children.length; i++) clearResolvedSubtree(node.children[i]);
+			if (node.children[0]) await resolveNode({ node: node.children[0], context });
+		}
 		return;
 	} else if (node instanceof TransitionNode) {
 		node.resolved = resolveTransitionNode({ node, context });
 		if (!node.resolved) {
-			for (const child of node.children) child.resolved = null;
+			for (const child of node.children) clearResolvedSubtree(child);
 			return;
 		}
 	}
 
+	if (node.children.length === 0) return;
 	await Promise.all(
 		node.children.map((child) => resolveNode({ node: child, context })),
 	);
@@ -243,6 +428,8 @@ function resolveEffectPassGroups({
 	width,
 	height,
 	time,
+	context,
+	clipId,
 }: {
 	effects: Effect[] | undefined;
 	animations: VisualNodeParams["animations"];
@@ -250,26 +437,45 @@ function resolveEffectPassGroups({
 	width: number;
 	height: number;
 	time?: EffectTimeContext;
+	context: ResolveContext;
+	clipId?: string;
 }): EffectPass[][] {
-	return (effects ?? [])
-		.filter((effect) => effect.enabled !== false && effectsRegistry.has(effect.type))
-		.map((effect) => {
-			const resolvedParams = resolveEffectParamsAtTime({
+	const groups: EffectPass[][] = [];
+	for (const effect of effects ?? []) {
+		if (effect.enabled === false) continue;
+		if (!effectsRegistry.has(effect.type)) {
+			const issue: RenderIssue = {
+				kind: "missing-effect",
+				effectType: effect.type,
 				effectId: effect.id,
-				params: effect.params,
-				animations,
-				localTime,
-			});
-			const definition = effectsRegistry.get(effect.type);
-			return resolveEffectPasses({
-				definition,
-				effectParams: resolvedParams,
-				width,
-				height,
-				time,
-			});
-		})
-		.filter((group) => group.length > 0);
+				clipId,
+				message: `Active effect «${effect.type}» (id: ${effect.id}${clipId ? `, clip: ${clipId}` : ""}) is unavailable`,
+			};
+			recordIssue(context, issue);
+			if (context.strict) {
+				throw new IncompleteRenderError(issue.message, [issue]);
+			}
+			continue;
+		}
+		const resolvedParams = resolveEffectParamsAtTime({
+			effectId: effect.id,
+			params: effect.params,
+			animations,
+			localTime,
+		});
+		const definition = effectsRegistry.get(effect.type);
+		const passes = resolveEffectPasses({
+			definition,
+			effectParams: resolvedParams,
+			width,
+			height,
+			time,
+		});
+		if (passes.length > 0) {
+			groups.push(passes);
+		}
+	}
+	return groups;
 }
 
 function resolveVisualState({
@@ -277,24 +483,29 @@ function resolveVisualState({
 	context,
 	sourceWidth,
 	sourceHeight,
+	clipId,
 }: {
 	params: VisualNodeParams;
 	context: ResolveContext;
 	sourceWidth: number;
 	sourceHeight: number;
+	clipId?: string;
 }): ResolvedVisualNodeState | null {
-	const clipTime = context.time - params.timeOffset;
-	if (clipTime < 0 || clipTime >= params.duration) {
+	if (!isInHalfOpenInterval(context.time, params.timeOffset, params.duration)) {
 		return null;
 	}
 	if (isExcluded({ params, time: context.time })) {
 		return null;
 	}
 
+	// FX-08: Anchor transform, opacity, clip animation presets, and effect clocks to immutable authored time.
+	// Pre-roll handles (time < authoredStart) hold at 0; tail handles hold at authoredDuration.
+	const authoredStart = params.authoredTimeOffset ?? params.timeOffset;
+	const authoredDuration = params.authoredDuration ?? params.duration;
 	const localTime = getElementLocalTime({
 		timelineTime: context.time,
-		elementStartTime: params.timeOffset,
-		elementDuration: params.duration,
+		elementStartTime: authoredStart,
+		elementDuration: authoredDuration,
 	});
 	let transform = withFollow(
 		resolveTransformAtTime({
@@ -314,7 +525,7 @@ function resolveVisualState({
 		const frame = resolveTextAnimFrame({
 			params: params.clipAnim,
 			animations: params.animations,
-			duration: params.duration,
+			duration: authoredDuration,
 			localTime,
 			canvasWidth: context.renderer.width,
 			canvasHeight: context.renderer.height,
@@ -351,9 +562,11 @@ function resolveVisualState({
 			height: effectHeight,
 			time: effectTimeFor({
 				renderer: context.renderer,
-				localTicks: clipTime,
-				durationTicks: params.duration,
+				localTicks: localTime,
+				durationTicks: authoredDuration,
 			}),
+			context,
+			clipId,
 		}),
 	};
 }
@@ -390,7 +603,7 @@ function isExcluded({
 }): boolean {
 	const ranges = params.excludeRanges;
 	if (!ranges) return false;
-	return ranges.some((range) => time >= range.start && time < range.end);
+	return ranges.some((range) => isInHalfOpenBounds(time, range.start, range.end));
 }
 
 /** The decoder a video clip reads from: its lane or transition key, else its media. */
@@ -398,14 +611,22 @@ export function decoderKeyOf(params: VideoNode["params"]): string {
 	return params.decoderKey ?? params.mediaId;
 }
 
-/** Source time (s) shown at `clipTime` (ticks into the clip): trim, retime and transition clamp applied. */
+/**
+ * Source time (s) shown at `clipTime` (ticks into the active clip span): evaluates against the
+ * immutable authored clip start/duration/trimStart so speed-ramped transition handles preserve
+ * authored source mapping and extrapolate smoothly using endpoint speeds (FX-07).
+ */
 export function videoSourceSeconds(params: VideoNode["params"], clipTime: number): number {
+	const authoredStart = params.authoredTimeOffset ?? params.timeOffset;
+	const authoredDuration = params.authoredDuration ?? params.duration;
+	const authoredTrimStart = params.authoredTrimStart ?? params.trimStart;
+	const authoredClipTime = params.timeOffset + clipTime - authoredStart;
 	let sourceTimeTicks =
-		params.trimStart +
+		authoredTrimStart +
 		getSourceTimeAtClipTime({
-			clipTime,
+			clipTime: authoredClipTime,
 			retime: params.retime,
-			duration: params.duration,
+			duration: authoredDuration,
 		});
 	const clamp = params.sourceClamp;
 	if (clamp) {
@@ -421,8 +642,7 @@ async function resolveVideoNode({
 	node: VideoNode;
 	context: ResolveContext;
 }): Promise<ResolvedVisualSourceNodeState | null> {
-	const clipTime = context.time - node.params.timeOffset;
-	if (clipTime < 0 || clipTime >= node.params.duration) {
+	if (!isInHalfOpenInterval(context.time, node.params.timeOffset, node.params.duration)) {
 		return null;
 	}
 
@@ -430,28 +650,54 @@ async function resolveVideoNode({
 		return null;
 	}
 
+	throwIfAborted(context.signal);
+
+	const clipTime = context.time - node.params.timeOffset;
 	const sourceSeconds = videoSourceSeconds(node.params, clipTime);
-	// Smooth slow motion: the optical-flow file for this media, when one covers this moment.
-	const proxy = pickSmoothProxy(node.params.proxies, node.params.retime, sourceSeconds);
-	const smoothFrame = proxy
-		? await readable(
-				context,
-				proxy.file,
-				proxy.mediaId,
-				context.renderer.videoCache.getFrameAt({
-					mediaId: node.params.decoderKey ? `${node.params.decoderKey}~${proxy.mediaId}` : proxy.mediaId,
-					file: proxy.file,
-					time: Math.max(0, (sourceSeconds - proxy.a) * proxy.m),
-				}),
-			)
-		: null;
-	// Export uses its own cache (performance fix); decoder lanes and transitions give clips their own decoders.
 	const decoderKey = decoderKeyOf(node.params);
-	const frame =
-		smoothFrame ??
-		(await frameWithin(
+
+	// Smooth slow motion: participates in the SAME scrub deadline as regular layers (PERF-10).
+	const proxy = pickSmoothProxy(node.params.proxies, node.params.retime, sourceSeconds);
+	let smoothFrame: WrappedCanvas | null = null;
+	if (proxy) {
+		const proxyDecoderKey = node.params.decoderKey ? `${node.params.decoderKey}~${proxy.mediaId}` : proxy.mediaId;
+		const proxySeconds = Math.max(0, (sourceSeconds - proxy.a) * proxy.m);
+		const proxyReq = requestSharedVideoFrame(context, {
+			decoderKey: proxyDecoderKey,
+			file: proxy.file,
+			sourceSeconds: proxySeconds,
+			errorKey: proxy.mediaId,
+		});
+		smoothFrame = await frameWithin(
 			context,
-			readable(
+			proxyReq,
+			() =>
+				context.renderer.videoCache.shownFrame(proxyDecoderKey, proxy.file) ??
+				context.renderer.videoCache.shownFrame(decoderKey, node.params.file),
+		);
+	}
+
+	let frame: WrappedCanvas | null = smoothFrame;
+	if (!frame) {
+		const mainReq = requestSharedVideoFrame(context, {
+			decoderKey,
+			file: node.params.file,
+			sourceSeconds,
+			errorKey: node.params.mediaId,
+		});
+		frame = await frameWithin(
+			context,
+			mainReq,
+			() => context.renderer.videoCache.shownFrame(decoderKey, node.params.file),
+		);
+	}
+
+	// FX-12: On strict/export renders, perform a bounded exact-time retry for a required active sample
+	// rather than silently dropping the layer, and abort immediately if cancelled.
+	if (!frame && context.strict) {
+		for (let attempt = 0; attempt < EXPORT_MISSING_FRAME_RETRIES && !frame; attempt++) {
+			throwIfAborted(context.signal);
+			frame = await readable(
 				context,
 				node.params.file,
 				node.params.mediaId,
@@ -459,15 +705,46 @@ async function resolveVideoNode({
 					mediaId: decoderKey,
 					file: node.params.file,
 					time: sourceSeconds,
+					signal: context.signal,
 				}),
-			),
-			() => context.renderer.videoCache.shownFrame(decoderKey),
-		));
+			);
+		}
+		throwIfAborted(context.signal);
+		if (!frame) {
+			const fps = rendererFps(context.renderer);
+			const frameIndex = Math.round((context.time / TICKS_PER_SECOND) * fps);
+			const clipId = node.params.elementId ?? node.params.mediaId;
+			const issue: RenderIssue = {
+				kind: "missing-video-frame",
+				clipId,
+				mediaId: node.params.mediaId,
+				sourceSeconds,
+				frame: frameIndex,
+				message: `Missing decoded frame for clip «${clipId}» (media: ${node.params.mediaId}) at source ${sourceSeconds.toFixed(4)}s (frame ${frameIndex})`,
+			};
+			recordIssue(context, issue);
+			throw new IncompleteRenderError(issue.message, [issue]);
+		}
+	}
+
 	if (!frame) {
+		const fps = rendererFps(context.renderer);
+		const frameIndex = Math.round((context.time / TICKS_PER_SECOND) * fps);
+		const clipId = node.params.elementId ?? node.params.mediaId;
+		const issue: RenderIssue = {
+			kind: "missing-video-frame",
+			clipId,
+			mediaId: node.params.mediaId,
+			sourceSeconds,
+			frame: frameIndex,
+			message: `Pending/missing preview frame for clip «${clipId}» at ${sourceSeconds.toFixed(4)}s`,
+		};
+		context.missingLayers.push(issue);
 		redrawOnceWithout(context, decoderKey, sourceSeconds);
 		return null;
 	}
 	emptyAt.delete(decoderKey);
+
 	// Tracker actions (blur / pixelate / spotlight / colour pop) drawn into the picture itself.
 	let source: CanvasImageSource = frame.canvas;
 	let sourceKey: number | string = frame.timestamp;
@@ -491,6 +768,7 @@ async function resolveVideoNode({
 		context,
 		sourceWidth: frame.canvas.width,
 		sourceHeight: frame.canvas.height,
+		clipId: node.params.elementId ?? node.params.mediaId,
 	});
 	if (!visualState) {
 		return null;
@@ -514,6 +792,12 @@ async function resolveImageNode({
 	node: ImageNode;
 	context: ResolveContext;
 }): Promise<ResolvedVisualSourceNodeState | null> {
+	if (!isInHalfOpenInterval(context.time, node.params.timeOffset, node.params.duration)) {
+		return null;
+	}
+	if (isExcluded({ params: node.params, time: context.time })) {
+		return null;
+	}
 	const source = await loadImageSource({
 		url: node.params.url,
 		maxSourceSize: node.params.maxSourceSize,
@@ -543,6 +827,12 @@ async function resolveStickerNode({
 	node: StickerNode;
 	context: ResolveContext;
 }): Promise<ResolvedVisualSourceNodeState | null> {
+	if (!isInHalfOpenInterval(context.time, node.params.timeOffset, node.params.duration)) {
+		return null;
+	}
+	if (isExcluded({ params: node.params, time: context.time })) {
+		return null;
+	}
 	const source = await loadStickerSource({ stickerId: node.params.stickerId });
 	const sourceWidth = node.params.intrinsicWidth ?? source.width;
 	const sourceHeight = node.params.intrinsicHeight ?? source.height;
@@ -603,17 +893,17 @@ function resolveTextNode({
 	node: TextNode;
 	context: ResolveContext;
 }): ResolvedTextNodeState | null {
-	if (
-		context.time < node.params.startTime ||
-		context.time >= node.params.startTime + node.params.duration
-	) {
+	if (!isInHalfOpenInterval(context.time, node.params.startTime, node.params.duration)) {
 		return null;
 	}
 
+	// FX-08: Anchor text keyframes and animation presets to authored start/duration.
+	const authoredStart = node.params.authoredStartTime ?? node.params.startTime;
+	const authoredDuration = node.params.authoredDuration ?? node.params.duration;
 	const localTime = getElementLocalTime({
 		timelineTime: context.time,
-		elementStartTime: node.params.startTime,
-		elementDuration: node.params.duration,
+		elementStartTime: authoredStart,
+		elementDuration: authoredDuration,
 	});
 	const background = buildTextBackgroundFromElement({ element: node.params });
 	const textColor = resolveColorAtTime({
@@ -631,7 +921,7 @@ function resolveTextNode({
 	const animFrame = resolveTextAnimFrame({
 		params: node.params.params,
 		animations: node.params.animations,
-		duration: node.params.duration,
+		duration: authoredDuration,
 		localTime,
 		canvasWidth,
 		canvasHeight: node.params.canvasHeight,
@@ -691,9 +981,11 @@ function resolveTextNode({
 			height: context.renderer.height,
 			time: effectTimeFor({
 				renderer: context.renderer,
-				localTicks: context.time - node.params.startTime,
-				durationTicks: node.params.duration,
+				localTicks: localTime,
+				durationTicks: authoredDuration,
 			}),
+			context,
+			clipId: node.params.id,
 		}),
 		measuredText: measureTextElement({
 			element: node.params,
@@ -713,15 +1005,15 @@ async function resolveBlurBackgroundNode({
 	node: BlurBackgroundNode;
 	context: ResolveContext;
 }): Promise<ResolvedBlurBackgroundNodeState | null> {
-	const clipTime = context.time - node.params.timeOffset;
-	if (clipTime < 0 || clipTime >= node.params.duration) {
+	if (!isInHalfOpenInterval(context.time, node.params.timeOffset, node.params.duration)) {
 		return null;
 	}
 
+	const clipTime = context.time - node.params.timeOffset;
 	const backdropSource = await resolveBackdropSource({
 		node,
 		clipTime,
-		renderer: context.renderer,
+		context,
 	});
 	if (!backdropSource) {
 		return null;
@@ -747,11 +1039,11 @@ async function resolveBlurBackgroundNode({
 async function resolveBackdropSource({
 	node,
 	clipTime,
-	renderer,
+	context,
 }: {
 	node: BlurBackgroundNode;
 	clipTime: number;
-	renderer: CanvasRenderer;
+	context: ResolveContext;
 }): Promise<BackdropSource | null> {
 	if (node.params.mediaType === "video") {
 		const sourceTimeTicks =
@@ -761,18 +1053,38 @@ async function resolveBackdropSource({
 				retime: node.params.retime,
 				duration: node.params.duration,
 			});
-		const ask = () =>
-			renderer.videoCache.getFrameAt({
-				// The clip's own decoder (same lane): one decode serves the clip and its blurred backdrop.
-				mediaId: node.params.decoderKey ?? node.params.mediaId,
-				file: node.params.file,
-				time: mediaTimeToSeconds({ time: roundMediaTime({ time: sourceTimeTicks }) }),
-			});
-		// Asked together with the clip itself, the newer request wins and this one gets the decoder's current frame —
-		// none yet on the first picture after opening (the blur stayed black until the playhead moved). Once more.
-		// An unreadable file has no backdrop (its clip says so once, above): never the whole picture's failure.
-		const safely = () => ask().catch(() => null);
-		const frame = (await safely()) ?? (await safely());
+		const sourceSeconds = mediaTimeToSeconds({ time: roundMediaTime({ time: sourceTimeTicks }) });
+		const decoderKey = node.params.decoderKey ?? node.params.mediaId;
+
+		// PERF-10: Share the in-flight frame request with the foreground VideoNode AND apply the same scrub deadline.
+		const sharedReq = requestSharedVideoFrame(context, {
+			decoderKey,
+			file: node.params.file,
+			sourceSeconds,
+			errorKey: node.params.mediaId,
+		}).catch(() => null);
+
+		let frame = await frameWithin(
+			context,
+			sharedReq,
+			() => context.renderer.videoCache.shownFrame(decoderKey, node.params.file),
+		);
+		// Only perform a one-shot retry when NOT constrained by an already-spent scrub deadline.
+		if (!frame && (!context.budget || (context.budget.deadlineMs ?? 0) > performance.now())) {
+			const retryReq = context.renderer.videoCache
+				.getFrameAt({
+					mediaId: decoderKey,
+					file: node.params.file,
+					time: sourceSeconds,
+					signal: context.signal,
+				})
+				.catch(() => null);
+			frame = await frameWithin(
+				context,
+				retryReq,
+				() => context.renderer.videoCache.shownFrame(decoderKey, node.params.file),
+			);
+		}
 		if (!frame) {
 			return null;
 		}
@@ -799,29 +1111,50 @@ function resolveEffectLayerNode({
 	node: EffectLayerNode;
 	context: ResolveContext;
 }): ResolvedEffectLayerNodeState | null {
-	const time = context.time;
-	if (
-		time < node.params.timeOffset - 1e-6 ||
-		time >= node.params.timeOffset + node.params.duration + 1e-6
-	) {
+	// FX-06: Strict integer-tick half-open interval `[timeOffset, timeOffset + duration)` (no ±1e-6 overlap).
+	if (!isInHalfOpenInterval(context.time, node.params.timeOffset, node.params.duration)) {
 		return null;
 	}
 
-	if (!effectsRegistry.has(node.params.effectType)) return null;
+	if (!effectsRegistry.has(node.params.effectType)) {
+		const issue: RenderIssue = {
+			kind: "missing-effect",
+			effectType: node.params.effectType,
+			effectId: node.params.animation?.effectId,
+			clipId: node.params.elementId,
+			message: `Active adjustment-layer effect «${node.params.effectType}» is unavailable`,
+		};
+		recordIssue(context, issue);
+		if (context.strict) {
+			throw new IncompleteRenderError(issue.message, [issue]);
+		}
+		return null;
+	}
 	const definition = effectsRegistry.get(node.params.effectType);
-	const localTicks = time - node.params.timeOffset;
+	const authoredStart = node.params.authoredTimeOffset ?? node.params.timeOffset;
+	const authoredDuration = node.params.authoredDuration ?? node.params.duration;
+	const localTicks = getElementLocalTime({
+		timelineTime: context.time,
+		elementStartTime: authoredStart,
+		elementDuration: authoredDuration,
+	});
 	const animation = node.params.animation;
 	const passes = resolveEffectPasses({
 		definition,
 		effectParams: animation
-			? resolveEffectParamsAtTime({ effectId: animation.effectId, params: node.params.effectParams, animations: animation.channels, localTime: localTicks })
+			? resolveEffectParamsAtTime({
+					effectId: animation.effectId,
+					params: node.params.effectParams,
+					animations: animation.channels,
+					localTime: localTicks,
+				})
 			: node.params.effectParams,
 		width: context.renderer.width,
 		height: context.renderer.height,
 		time: effectTimeFor({
 			renderer: context.renderer,
 			localTicks,
-			durationTicks: node.params.duration,
+			durationTicks: authoredDuration,
 		}),
 	});
 	if (passes.length === 0) {
@@ -841,11 +1174,20 @@ function resolveTransitionNode({
 	context: ResolveContext;
 }): ResolvedTransitionNodeState | null {
 	const { start, duration, transitionType, transitionParams } = node.params;
-	if (context.time < start || context.time >= start + duration) {
+	if (!isInHalfOpenInterval(context.time, start, duration)) {
 		return null;
 	}
 	const definition = getTransitionDefinition(transitionType);
 	if (!definition) {
+		const issue: RenderIssue = {
+			kind: "missing-transition",
+			effectType: transitionType,
+			message: `Active transition «${transitionType}» is unavailable`,
+		};
+		recordIssue(context, issue);
+		if (context.strict) {
+			throw new IncompleteRenderError(issue.message, [issue]);
+		}
 		return null;
 	}
 	const time = effectTimeFor({
@@ -876,11 +1218,20 @@ function resolveLayerTransitionNode({
 	context: ResolveContext;
 }): ResolvedLayerTransitionNodeState | null {
 	const { start, end, cut, transitionType, transitionParams } = node.params;
-	if (context.time < start || context.time >= end) {
+	if (!isInHalfOpenBounds(context.time, start, end)) {
 		return null;
 	}
 	const definition = getTransitionDefinition(transitionType);
 	if (!definition) {
+		const issue: RenderIssue = {
+			kind: "missing-transition",
+			effectType: transitionType,
+			message: `Active layer transition «${transitionType}» is unavailable`,
+		};
+		recordIssue(context, issue);
+		if (context.strict) {
+			throw new IncompleteRenderError(issue.message, [issue]);
+		}
 		return null;
 	}
 	// The shader's clock runs with its progress (time = progress × length), so the cut is its middle in both.

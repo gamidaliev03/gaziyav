@@ -1,11 +1,11 @@
 import type { TimelineElement, TimelineTrack } from "@/timeline";
-import { getSourceTimeAtClipTime } from "@/retime";
 import { TICKS_PER_SECOND } from "@/wasm";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { ImageNode } from "@/services/renderer/nodes/image-node";
 import { TransitionNode } from "@/services/renderer/nodes/transition-node";
 import { VideoNode } from "@/services/renderer/nodes/video-node";
 import { getTransitionDefinition } from "./definitions";
+import { sideVideoTiming } from "./layer";
 import type { TimelineTransition } from "./types";
 
 /** Clips closer than this (ticks) count as touching. */
@@ -91,48 +91,54 @@ function excludeRange(node: AnyBaseNode, start: number, end: number) {
 	}
 }
 
-function cloneOutgoing(node: AnyBaseNode, half: number): AnyBaseNode | null {
+export function cloneOutgoing(node: AnyBaseNode, half: number): AnyBaseNode | null {
 	if (node instanceof VideoNode) {
 		const p = node.params;
-		const span = getSourceTimeAtClipTime({ clipTime: p.duration, retime: p.retime });
-		const mediaEnd = p.trimStart + span + Math.max(0, p.trimEnd);
-		const oneFrame = TICKS_PER_SECOND / 60;
+		const timing = sideVideoTiming({ clip: p, extension: { before: 0, after: half } });
 		return new VideoNode({
 			...p,
+			...timing,
 			excludeRanges: undefined,
-			duration: p.duration + half,
-			sourceClamp: { min: 0, max: Math.max(p.trimStart, mediaEnd - oneFrame) },
 		});
 	}
 	if (node instanceof ImageNode) {
-		return new ImageNode({ ...node.params, excludeRanges: undefined, duration: node.params.duration + half });
+		const p = node.params;
+		return new ImageNode({
+			...p,
+			excludeRanges: undefined,
+			authoredTimeOffset: p.authoredTimeOffset ?? p.timeOffset,
+			authoredDuration: p.authoredDuration ?? p.duration,
+			authoredTrimStart: p.authoredTrimStart ?? p.trimStart,
+			duration: p.duration + half,
+		});
 	}
 	return null;
 }
 
-function cloneIncoming(node: AnyBaseNode, half: number, outgoingKey: string | null): AnyBaseNode | null {
+export function cloneIncoming(node: AnyBaseNode, half: number, outgoingKey: string | null): AnyBaseNode | null {
 	if (node instanceof VideoNode) {
 		const p = node.params;
-		const lead = getSourceTimeAtClipTime({ clipTime: half, retime: p.retime });
+		const timing = sideVideoTiming({ clip: p, extension: { before: half, after: 0 } });
 		const ownKey = p.decoderKey ?? p.mediaId;
 		return new VideoNode({
 			...p,
+			...timing,
 			excludeRanges: undefined,
-			timeOffset: p.timeOffset - half,
-			duration: p.duration + half,
-			trimStart: p.trimStart - lead,
-			sourceClamp: { min: 0, max: Number.MAX_SAFE_INTEGER },
 			// B' reads B's own decoder, which B then simply decodes on from (a separate one switched decoders at
 			// the end of the transition); only when A' already reads that decoder does B' get its own.
 			decoderKey: ownKey === outgoingKey ? `${ownKey}#transition-in` : p.decoderKey,
 		});
 	}
 	if (node instanceof ImageNode) {
+		const p = node.params;
 		return new ImageNode({
-			...node.params,
+			...p,
 			excludeRanges: undefined,
-			timeOffset: node.params.timeOffset - half,
-			duration: node.params.duration + half,
+			authoredTimeOffset: p.authoredTimeOffset ?? p.timeOffset,
+			authoredDuration: p.authoredDuration ?? p.duration,
+			authoredTrimStart: p.authoredTrimStart ?? p.trimStart,
+			timeOffset: p.timeOffset - half,
+			duration: p.duration + half,
 		});
 	}
 	return null;

@@ -1,0 +1,385 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { GET as getProven } from "@/app/api/export/proven/route";
+import { POST as postVerify } from "@/app/api/export/verify/route";
+import { lookAtWrittenExport } from "@/components/editor/export/check-written";
+import { isProven, invalidateProven } from "@/export/server/proven";
+import { verifyExport } from "@/export/server/verify";
+import { findTool } from "@/studio/server/tools";
+
+const ffmpeg = (() => {
+	try {
+		return findTool("ffmpeg");
+	} catch {
+		return null;
+	}
+})();
+
+let workDir = "";
+
+function runFfmpeg(args: string[]): void {
+	const r = spawnSync(ffmpeg!, ["-hide_banner", "-loglevel", "error", "-y", ...args], { encoding: "utf8" });
+	if (r.status !== 0) {
+		throw new Error(`ffmpeg failed (${r.status}): ${r.stderr}`);
+	}
+}
+
+function verifyReq(file: string, expectSpec: Record<string, unknown>) {
+	return postVerify(
+		new Request("http://localhost/api/export/verify", {
+			method: "POST",
+			headers: { host: "localhost", "content-type": "application/json", "x-studio": "1" },
+			body: JSON.stringify({ file, expect: expectSpec }),
+		}),
+	);
+}
+
+function provenReq(file: string, headers: Record<string, string> = {}, signal?: AbortSignal) {
+	return getProven(
+		new Request(`http://localhost/api/export/proven?file=${encodeURIComponent(file)}`, {
+			method: "GET",
+			headers: { host: "localhost", ...headers },
+			signal,
+		}),
+	);
+}
+
+beforeAll(() => {
+	workDir = fs.mkdtempSync(path.join(tmpdir(), "gaziyav-fx17-20-"));
+});
+
+afterAll(() => {
+	if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
+});
+
+describe("FX-17: verify animated GIF contents and genuine stills", () => {
+	test.skipIf(!ffmpeg)("rejects 1-byte fake GIF and HTML error page named .gif, never entering proven set", async () => {
+		const oneByte = path.join(workDir, "one-byte.gif");
+		fs.writeFileSync(oneByte, new Uint8Array([0x78]));
+		const r1 = await (await verifyReq(oneByte, { kind: "gif", animated: true, seconds: 12, video: true })).json();
+		expect(r1.ok).toBe(false);
+		expect(r1.status).toBe("invalid");
+		expect(isProven(oneByte)).toBe(false);
+
+		const htmlGif = path.join(workDir, "error-page.gif");
+		fs.writeFileSync(htmlGif, "<!doctype html><html><body>502 Bad Gateway</body></html>");
+		const r2 = await (await verifyReq(htmlGif, { kind: "gif", animated: true, seconds: 12, video: true })).json();
+		expect(r2.ok).toBe(false);
+		expect(r2.status).toBe("invalid");
+		expect(isProven(htmlGif)).toBe(false);
+	});
+
+	test.skipIf(!ffmpeg)("validates 120-frame 100ms-delay GIF (12.00s within 10ms tick), rejects truncated and single-frame animated GIFs", async () => {
+		const validGif = path.join(workDir, "anim-12s.gif");
+		// 12 seconds at 10 fps = 120 frames, each 100ms delay (10 centiseconds)
+		runFfmpeg([
+			"-f", "lavfi", "-i", "testsrc=size=32x24:rate=10:duration=12",
+			"-loop", "0",
+			validGif,
+		]);
+
+		const res = await (await verifyReq(validGif, {
+			kind: "gif",
+			format: "gif",
+			animated: true,
+			width: 32,
+			height: 24,
+			fps: 10,
+			seconds: 12,
+			video: true,
+			audio: false,
+		})).json();
+		expect(res.ok).toBe(true);
+		expect(res.status).toBe("verified");
+		expect(res.actual.frames).toBe(120);
+		expect(Math.abs(res.seconds - 12)).toBeLessThanOrEqual(0.01);
+		expect(isProven(validGif)).toBe(true);
+
+		// Truncate valid GIF after its first complete frame (keep first ~30% of bytes, stripping trailer)
+		const fullBytes = fs.readFileSync(validGif);
+		const truncatedGif = path.join(workDir, "truncated.gif");
+		fs.writeFileSync(truncatedGif, fullBytes.subarray(0, Math.min(fullBytes.length - 10, Math.max(200, Math.floor(fullBytes.length / 4)))));
+		const truncRes = await (await verifyReq(truncatedGif, { kind: "gif", animated: true, seconds: 12, video: true })).json();
+		expect(truncRes.ok).toBe(false);
+		expect(truncRes.status).toBe("invalid");
+		expect(isProven(truncatedGif)).toBe(false);
+
+		// Single-frame GIF: rejected for animated 12s expectation, valid for explicit 1-frame or still request
+		const singleGif = path.join(workDir, "single.gif");
+		runFfmpeg(["-f", "lavfi", "-i", "color=red:size=32x24:rate=10:duration=0.1", "-frames:v", "1", singleGif]);
+		const animReject = await (await verifyReq(singleGif, { kind: "gif", animated: true, seconds: 12, video: true })).json();
+		expect(animReject.ok).toBe(false);
+		expect(animReject.status).toBe("invalid");
+
+		const oneFrameOk = await (await verifyReq(singleGif, { kind: "gif", animated: true, expectedFrames: 1, width: 32, height: 24, video: true })).json();
+		expect(oneFrameOk.ok).toBe(true);
+		expect(oneFrameOk.status).toBe("verified");
+	});
+
+	test.skipIf(!ffmpeg)("rejects invalid bytes disguised with a still image extension (.png)", async () => {
+		const fakePng = path.join(workDir, "fake.png");
+		fs.writeFileSync(fakePng, "not a png at all");
+		const res = await verifyExport(fakePng, { kind: "still", width: 32, height: 24 });
+		expect(res.ok).toBe(false);
+		expect(res.status).toBe("invalid");
+	});
+});
+
+describe("FX-18: compare delivered stream properties with output contract", () => {
+	test.skipIf(!ffmpeg)("rejects 160x90 24fps substitution against 1920x1080 60fps contract with structured discrepancies", async () => {
+		const sub = path.join(workDir, "sub-160x90-24fps.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=blue:size=160x90:rate=24:duration=1",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			sub,
+		]);
+		const res = await verifyExport(sub, {
+			format: "mp4",
+			codec: "h264",
+			width: 1920,
+			height: 1080,
+			fps: 60,
+			seconds: 1,
+			video: true,
+			audio: false,
+		});
+		expect(res.ok).toBe(false);
+		expect(res.status).toBe("invalid");
+		const fields = (res.discrepancies ?? []).map((d) => d.field);
+		expect(fields).toContain("dimensions");
+		expect(fields).toContain("fps");
+	});
+
+	test.skipIf(!ffmpeg)("accepts exact rational 30000/1001 fps and rejects one-frame truncation and missing audio", async () => {
+		const ntsc = path.join(workDir, "ntsc-2997.mp4");
+		const ntscDuration = (60 * 1001) / 30000;
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=green:size=160x90:rate=30000/1001",
+			"-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${ntscDuration.toFixed(6)}`,
+			"-frames:v", "60",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			"-c:a", "aac", "-ar", "48000", "-ac", "2",
+			ntsc,
+		]);
+		const okRes = await verifyExport(ntsc, {
+			format: "mp4",
+			codec: "h264",
+			width: 160,
+			height: 90,
+			fpsNum: 30000,
+			fpsDen: 1001,
+			seconds: ntscDuration,
+			video: true,
+			audio: true,
+			sampleRate: 48000,
+			channels: 2,
+		});
+		expect(okRes.ok).toBe(true);
+		expect(okRes.status).toBe("verified");
+
+		// Missing audio stream when audio is expected
+		const silent = path.join(workDir, "no-audio.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=green:size=160x90:rate=30:duration=1",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			silent,
+		]);
+		const missingAudio = await verifyExport(silent, { seconds: 1, fps: 30, video: true, audio: true });
+		expect(missingAudio.ok).toBe(false);
+		expect(missingAudio.discrepancies?.some((d) => d.field === "audio")).toBe(true);
+
+		// One-frame truncation: 29 frames at 30fps (0.9667s) vs expected 1.000s
+		const truncated = path.join(workDir, "one-frame-short.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=green:size=160x90:rate=30",
+			"-frames:v", "29",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			truncated,
+		]);
+		const shortRes = await verifyExport(truncated, { seconds: 1, fps: 30, video: true, audio: false });
+		expect(shortRes.ok).toBe(false);
+		expect(shortRes.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+	});
+
+	test.skipIf(!ffmpeg)("does not mistake an attached cover image in an audio file for timed video", async () => {
+		const coverPng = path.join(workDir, "cover.png");
+		const audioWithCover = path.join(workDir, "song-with-cover.mp3");
+		runFfmpeg(["-f", "lavfi", "-i", "color=yellow:size=64x64:duration=0.1", "-frames:v", "1", coverPng]);
+		runFfmpeg([
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+			"-i", coverPng,
+			"-map", "0:a", "-map", "1:v",
+			"-c:a", "libmp3lame", "-c:v", "png",
+			"-disposition:v:0", "attached_pic",
+			audioWithCover,
+		]);
+		const res = await verifyExport(audioWithCover, { seconds: 1, video: true, audio: true });
+		expect(res.ok).toBe(false);
+		expect(res.streams.video).toBe(false);
+		expect(res.streams.audio).toBe(true);
+	});
+
+	test.skipIf(!ffmpeg)("catches corrupt middle video packets even when first and last seconds decode", async () => {
+		const healthy = path.join(workDir, "mid-healthy.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:duration=4",
+			"-g", "30", "-keyint_min", "30",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			"-movflags", "+faststart",
+			healthy,
+		]);
+		const bytes = Buffer.from(fs.readFileSync(healthy));
+		// Corrupt a chunk squarely in the middle of the mdat payload while leaving moov & first/last GOP intact
+		const mdatIdx = bytes.indexOf(Buffer.from("mdat"));
+		expect(mdatIdx).toBeGreaterThan(0);
+		const payloadStart = mdatIdx + 4;
+		const midOffset = payloadStart + Math.floor((bytes.length - payloadStart) * 0.5);
+		for (let i = 0; i < 512 && midOffset + i < bytes.length; i++) {
+			bytes[midOffset + i] ^= 0xff;
+		}
+		const corruptMid = path.join(workDir, "mid-corrupt.mp4");
+		fs.writeFileSync(corruptMid, bytes);
+
+		const res = await verifyExport(corruptMid, { seconds: 4, fps: 30, video: true, audio: false });
+		expect(res.ok).toBe(false);
+		expect(res.status).toBe("invalid");
+		expect(res.discrepancies?.some((d) => d.field === "integrity")).toBe(true);
+	});
+});
+
+describe("FX-19: distinguish saved, verified, invalid, and inconclusive deliveries", () => {
+	test("lookAtWrittenExport distinguishes 503, invalid JSON, timeout, invalid decode, and verified", async () => {
+		const r503 = await lookAtWrittenExport("/tmp/a.mp4", { seconds: 2, fps: 30 }, {
+			fetchImpl: (async () => new Response("unavailable", { status: 503 })) as unknown as typeof fetch,
+		});
+		expect(r503.status).toBe("inconclusive");
+		expect(r503.verified).toBe(false);
+		expect(r503.problem).toBeNull();
+
+		// Alpha export surfaces unavailable verification problem
+		const r503Alpha = await lookAtWrittenExport("/tmp/a.mov", { seconds: 2, fps: 30, alpha: true }, {
+			fetchImpl: (async () => new Response("unavailable", { status: 503 })) as unknown as typeof fetch,
+		});
+		expect(r503Alpha.status).toBe("inconclusive");
+		expect(r503Alpha.verified).toBe(false);
+		expect(r503Alpha.problem).toBeTruthy();
+
+		const rBadJson = await lookAtWrittenExport("/tmp/a.mp4", { seconds: 2 }, {
+			fetchImpl: (async () => new Response("not-json", { status: 200 })) as unknown as typeof fetch,
+		});
+		expect(rBadJson.status).toBe("inconclusive");
+		expect(rBadJson.verified).toBe(false);
+
+		const rTimeout = await lookAtWrittenExport("/tmp/a.mp4", { seconds: 2 }, {
+			fetchImpl: (async () => {
+				throw new DOMException("timed out", "TimeoutError");
+			}) as unknown as typeof fetch,
+		});
+		expect(rTimeout.status).toBe("inconclusive");
+		expect(rTimeout.verified).toBe(false);
+
+		const rInvalid = await lookAtWrittenExport("/tmp/a.mp4", { seconds: 2 }, {
+			fetchImpl: (async () => Response.json({ ok: false, status: "invalid", problems: [{ text: "it has no picture" }] })) as unknown as typeof fetch,
+		});
+		expect(rInvalid.status).toBe("invalid");
+		expect(rInvalid.verified).toBe(false);
+		expect(rInvalid.problem).toContain("no picture");
+
+		const rVerified = await lookAtWrittenExport("/tmp/a.mp4", { seconds: 2 }, {
+			fetchImpl: (async () => Response.json({ ok: true, status: "verified", proofId: "proof-123" })) as unknown as typeof fetch,
+		});
+		expect(rVerified.status).toBe("verified");
+		expect(rVerified.verified).toBe(true);
+		expect(rVerified.problem).toBeNull();
+		expect(rVerified.proofId).toBe("proof-123");
+	});
+
+	test("unavailable ffprobe returns inconclusive rather than invalid", async () => {
+		const dummy = path.join(workDir, "tool-missing.mp4");
+		fs.writeFileSync(dummy, new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]));
+		const emptyBinDir = path.join(workDir, "empty-bin");
+		fs.mkdirSync(emptyBinDir, { recursive: true });
+		const prev = process.env.STUDIO_BIN_DIR;
+		process.env.STUDIO_BIN_DIR = emptyBinDir;
+		try {
+			const res = await verifyExport(dummy, { seconds: 1, fps: 30 });
+			expect(res.ok).toBe(false);
+			expect(res.status).toBe("inconclusive");
+		} finally {
+			if (prev === undefined) delete process.env.STUDIO_BIN_DIR;
+			else process.env.STUDIO_BIN_DIR = prev;
+		}
+	});
+});
+
+describe("FX-20: invalidate proof when verified file is replaced or symlinked", () => {
+	test.skipIf(!ffmpeg)("serves 206 for unchanged A, denies atomic replacement B and symlink swap, returns 416 for invalid range, closes fd on abort", async () => {
+		const fileA = path.join(workDir, "video-a.mp4");
+		const fileB = path.join(workDir, "video-b.mp4");
+		const target = path.join(workDir, "delivered.mp4");
+		runFfmpeg(["-f", "lavfi", "-i", "color=red:size=64x64:rate=30:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", fileA]);
+		runFfmpeg(["-f", "lavfi", "-i", "color=blue:size=64x64:rate=30:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", fileB]);
+		fs.copyFileSync(fileA, target);
+
+		// Verify A
+		const v1 = await (await verifyReq(target, { seconds: 1, fps: 30, video: true, audio: false })).json();
+		expect(v1.ok).toBe(true);
+		expect(v1.proofId).toBeTruthy();
+
+		// Unchanged A returns 206 with exact bytes
+		const bytesA = fs.readFileSync(target);
+		const r206 = await provenReq(target, { range: "bytes=0-31" });
+		expect(r206.status).toBe(206);
+		const slice = new Uint8Array(await r206.arrayBuffer());
+		expect(slice).toEqual(new Uint8Array(bytesA.subarray(0, 32)));
+
+		// Invalid range returns 416 with content-range
+		const r416 = await provenReq(target, { range: `bytes=${bytesA.length + 10}-${bytesA.length + 20}` });
+		expect(r416.status).toBe(416);
+		expect(r416.headers.get("content-range")).toBe(`bytes */${bytesA.length}`);
+
+		// Aborted/cancelled stream closes cleanly
+		const abort = new AbortController();
+		const rStream = await provenReq(target, { range: `bytes=0-${bytesA.length - 1}` }, abort.signal);
+		expect(rStream.status).toBe(206);
+		const reader = rStream.body!.getReader();
+		const firstChunk = await reader.read();
+		expect(firstChunk.done).toBe(false);
+		abort.abort();
+		await reader.cancel();
+
+		// Atomically replace target with B at the same path
+		const tempB = path.join(workDir, "delivered.tmp.mp4");
+		fs.copyFileSync(fileB, tempB);
+		fs.renameSync(tempB, target);
+
+		// Replacement is immediately denied until verified again
+		const rReplaced = await provenReq(target, { range: "bytes=0-15" });
+		expect(rReplaced.status).toBe(404);
+		const bodyText = await rReplaced.text();
+		expect(bodyText).not.toContain(workDir);
+		expect(isProven(target)).toBe(false);
+
+		// Symlink substitution test
+		const linkPath = path.join(workDir, "symlink-delivered.mp4");
+		fs.symlinkSync(fileA, linkPath);
+		const vLink = await (await verifyReq(linkPath, { seconds: 1, fps: 30, video: true, audio: false })).json();
+		expect(vLink.ok).toBe(true);
+		const rLinkOk = await provenReq(linkPath, { range: "bytes=0-15" });
+		expect(rLinkOk.status).toBe(206);
+		await rLinkOk.arrayBuffer();
+
+		// Atomically swap symlink target from A to B
+		const nextLink = path.join(workDir, "symlink-next.mp4");
+		fs.symlinkSync(fileB, nextLink);
+		fs.renameSync(nextLink, linkPath);
+
+		const rLinkSwapped = await provenReq(linkPath, { range: "bytes=0-15" });
+		expect(rLinkSwapped.status).toBe(404);
+		expect(isProven(linkPath)).toBe(false);
+		invalidateProven(linkPath);
+	});
+});

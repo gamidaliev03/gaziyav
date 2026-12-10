@@ -1,6 +1,13 @@
 import type { RetimeConfig } from "@/timeline";
 import { getRetimeCurveTable, getSourceTimeAtClipTime } from "./resolve";
-import { sourceFractionAt, subCurve, getCurveTable } from "./curve";
+import {
+	MAX_CURVE_SPEED,
+	MIN_CURVE_SPEED,
+	getCurveTable,
+	normalizeCurvePoints,
+	sourceFractionAt,
+	subCurve,
+} from "./curve";
 
 export function getSourceSpanAtClipTime({
 	clipTime,
@@ -55,4 +62,112 @@ export function splitRetimeAtClipTime({
 		left: { ...retime, curve: leftCurve, rate: getCurveTable(leftCurve).rate },
 		right: { ...retime, curve: rightCurve, rate: getCurveTable(rightCurve).rate },
 	};
+}
+
+function extendRetimeCurve({
+	retime,
+	duration,
+	side,
+	addedClipTime,
+}: {
+	retime: RetimeConfig;
+	duration: number;
+	side: "left" | "right";
+	addedClipTime: number;
+}): RetimeConfig {
+	const table = getRetimeCurveTable(retime);
+	if (!table || !retime.curve || duration <= 0 || addedClipTime <= 0) return retime;
+	const newDuration = duration + addedClipTime;
+	const oldSource = getSourceTimeAtClipTime({ clipTime: duration, retime, duration });
+	const boundarySpeed = side === "left" ? table.speedStart : table.speedEnd;
+	const addedSource = addedClipTime * boundarySpeed;
+	const newTotalSource = oldSource + addedSource;
+	if (!Number.isFinite(newTotalSource) || newTotalSource <= 0) return retime;
+
+	const origPoints = normalizeCurvePoints(retime.curve.points);
+	const sampled: Array<{ x: number; y: number }> = [];
+	for (let i = 0; i <= 16; i++) {
+		const s = i / 16;
+		sampled.push({ x: s, y: table.speed(s) });
+	}
+	const combinedOrig = normalizeCurvePoints([...origPoints, ...sampled]);
+
+	let rawPoints: Array<{ x: number; y: number }>;
+	if (side === "left") {
+		const frac = addedSource / newTotalSource;
+		rawPoints = [
+			{ x: 0, y: boundarySpeed },
+			...(frac > 2e-4 ? [{ x: frac * 0.5, y: boundarySpeed }] : []),
+			...combinedOrig.map((point) => ({
+				x: frac + point.x * (1 - frac),
+				y: point.y,
+			})),
+		];
+	} else {
+		const frac = oldSource / newTotalSource;
+		rawPoints = [
+			...combinedOrig.map((point) => ({
+				x: point.x * frac,
+				y: point.y,
+			})),
+			...(1 - frac > 2e-4 ? [{ x: frac + (1 - frac) * 0.5, y: boundarySpeed }] : []),
+			{ x: 1, y: boundarySpeed },
+		];
+	}
+
+	const points = normalizeCurvePoints(rawPoints);
+	const targetRate = newTotalSource / newDuration;
+	const ownRate = getCurveTable({ points }).rate;
+	let finalPoints = points;
+	if (Number.isFinite(targetRate) && targetRate > 0 && Number.isFinite(ownRate) && ownRate > 0) {
+		const fastest = Math.max(...points.map((point) => point.y));
+		const slowest = Math.min(...points.map((point) => point.y));
+		const factor = Math.max(
+			MIN_CURVE_SPEED / slowest,
+			Math.min(targetRate / ownRate, MAX_CURVE_SPEED / fastest),
+		);
+		if (Number.isFinite(factor) && factor > 0) {
+			finalPoints = normalizeCurvePoints(
+				points.map((point) => ({ x: point.x, y: point.y * factor })),
+			);
+		}
+	}
+	const curve = { preset: "custom" as const, points: finalPoints };
+	return { ...retime, curve, rate: getCurveTable(curve).rate };
+}
+
+/**
+ * Derives the retained speed curve for an edge trim of a speed-ramped clip (EDIT-05).
+ * Inward trims delegate to `splitRetimeAtClipTime` so head/tail trims agree with splitting
+ * at that boundary. Outward trims extend the uncovered handle at the curve's boundary speed.
+ * Constant-speed and unretimed clips are returned unchanged.
+ */
+export function trimRetimeForResize({
+	retime,
+	duration,
+	side,
+	deltaTime,
+}: {
+	retime?: RetimeConfig;
+	duration: number;
+	side: "left" | "right";
+	deltaTime: number;
+}): RetimeConfig | undefined {
+	if (!retime || !getRetimeCurveTable(retime) || duration <= 0 || deltaTime === 0) {
+		return retime;
+	}
+	if (side === "left") {
+		if (deltaTime > 0) {
+			return splitRetimeAtClipTime({ retime, splitClipTime: deltaTime, duration }).right;
+		}
+		return extendRetimeCurve({ retime, duration, side: "left", addedClipTime: -deltaTime });
+	}
+	if (deltaTime < 0) {
+		return splitRetimeAtClipTime({
+			retime,
+			splitClipTime: duration + deltaTime,
+			duration,
+		}).left;
+	}
+	return extendRetimeCurve({ retime, duration, side: "right", addedClipTime: deltaTime });
 }

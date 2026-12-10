@@ -11,6 +11,7 @@
 // never touched (it reserves room for the native column when it is shown).
 "use strict";
 const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme, BrowserWindow } = require("electron");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -139,35 +140,319 @@ function projectFolder() {
 	return dir;
 }
 
+function atomicWriteFile(filePath, content) {
+	fs.mkdirSync(path.dirname(filePath), { recursive: true });
+	const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+	try {
+		fs.writeFileSync(tmp, content);
+		fs.renameSync(tmp, filePath);
+	} catch (err) {
+		try { fs.unlinkSync(tmp); } catch {}
+		throw err;
+	}
+}
+
+const sha256Of = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+const encodeTurnFileId = (id) => String(id).replace(/:/g, "~");
+const decodeTurnFileId = (base) => String(base).replace(/~/g, ":");
+
+function walkFiles(dir, out = []) {
+	if (!fs.existsSync(dir)) return out;
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) walkFiles(full, out);
+		else if (entry.isFile()) out.push(full);
+	}
+	return out;
+}
+
+function namespacedAssetFilename(baseName, projNs, hash8) {
+	const extMatch = /(\.[A-Za-z0-9_-]{1,10})$/.exec(baseName);
+	const ext = extMatch ? extMatch[1] : "";
+	const stemRaw = ext ? baseName.slice(0, -ext.length) : baseName;
+	const suffix = `-${projNs}-${hash8}`;
+	const maxStemBytes = Math.max(12, 200 - Buffer.byteLength(ext, "utf8") - Buffer.byteLength(suffix, "utf8"));
+	let stem = "";
+	for (const ch of stemRaw) {
+		if (Buffer.byteLength(stem + ch, "utf8") > maxStemBytes) break;
+		stem += ch;
+	}
+	return `${stem || "file"}${suffix}${ext}`;
+}
+
+function escapeRegExp(str) {
+	return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function rewriteStringRefs(text, sortedRemapEntries) {
+	if (!sortedRemapEntries.length || typeof text !== "string") return text;
+	let out = text;
+	for (const [from, to] of sortedRemapEntries) {
+		if (!out.includes(from)) continue;
+		const re = new RegExp(`${escapeRegExp(from)}(?![A-Za-z0-9._-])`, "g");
+		out = out.replace(re, () => to);
+	}
+	return out;
+}
+
+function rewriteValueRefs(value, sortedRemapEntries) {
+	if (!sortedRemapEntries.length) return value;
+	if (typeof value === "string") return rewriteStringRefs(value, sortedRemapEntries);
+	if (!value || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map((v) => rewriteValueRefs(v, sortedRemapEntries));
+	const out = {};
+	for (const [k, v] of Object.entries(value)) out[k] = rewriteValueRefs(v, sortedRemapEntries);
+	return out;
+}
+
+/**
+ * Transactionally migrates legacy per-project chat folders into one shared folder without overwriting colliding
+ * attachments, refs, logs or turn IDs. Original project folders are strictly read-only.
+ */
+function migrateOldChats({ srcRoot, targetDir, logFn = log, beforeMarker = null }) {
+	const mark = path.join(targetDir, ".merged-1");
+	if (fs.existsSync(mark)) return { skipped: true, entries: [] };
+	const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
+	const outFile = path.join(targetDir, ".film", "chat", "sessions.json");
+	const mapFile = path.join(targetDir, ".film", "chat", "migration-map.json");
+	const out = readJson(outFile, {});
+	const sessions = new Map((Array.isArray(out.sessions) ? out.sessions : []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x]));
+	let last = typeof out.last === "string" ? out.last : null;
+	const existingMap = readJson(mapFile, { version: 1, entries: [] });
+	const entryByKey = new Map();
+	for (const e of Array.isArray(existingMap.entries) ? existingMap.entries : []) {
+		if (e && e.sourceProject && e.originalPath) entryByKey.set(`${e.sourceProject}\0${e.originalPath}`, e);
+	}
+
+	const names = fs.existsSync(srcRoot) ? fs.readdirSync(srcRoot).sort((a, b) => a.localeCompare(b)) : [];
+	for (const name of names) {
+		if (name === "_all" || name.startsWith(".")) continue;
+		const src = path.join(srcRoot, name);
+		let st;
+		try { st = fs.statSync(src); } catch { continue; }
+		if (!st.isDirectory()) continue;
+
+		const projNs = `p${sha256Of(Buffer.from(name, "utf8")).slice(0, 8)}`;
+		const remap = new Map();
+
+		// 1. Copy media/asset subtrees with content-hash deduplication & collision-safe namespacing
+		const assetSubs = [
+			[".film", "attachments"],
+			[".film", "refs"],
+			[".film", "logs", "images"],
+			[".film", "chat", "agent"],
+		];
+		for (const sub of assetSubs) {
+			const fromDir = path.join(src, ...sub);
+			for (const absFile of walkFiles(fromDir)) {
+				const relPosix = path.relative(src, absFile).split(path.sep).join("/");
+				const bytes = fs.readFileSync(absFile);
+				const sha256 = sha256Of(bytes);
+				const defaultDest = path.join(targetDir, ...relPosix.split("/"));
+				let targetRel = relPosix;
+				if (!fs.existsSync(defaultDest)) {
+					atomicWriteFile(defaultDest, bytes);
+				} else {
+					const existingSha = sha256Of(fs.readFileSync(defaultDest));
+					if (existingSha !== sha256) {
+						const dirPosix = path.posix.dirname(relPosix);
+						const base = path.posix.basename(relPosix);
+						const nsBase = namespacedAssetFilename(base, projNs, sha256.slice(0, 8));
+						targetRel = `${dirPosix}/${nsBase}`;
+						const nsDest = path.join(targetDir, ...targetRel.split("/"));
+						if (!fs.existsSync(nsDest) || sha256Of(fs.readFileSync(nsDest)) !== sha256) {
+							atomicWriteFile(nsDest, bytes);
+						}
+					}
+				}
+				entryByKey.set(`${name}\0${relPosix}`, {
+					sourceProject: name,
+					originalId: relPosix,
+					originalPath: relPosix,
+					sha256,
+					targetPath: targetRel,
+					kind: sub[sub.length - 1],
+				});
+				if (targetRel !== relPosix) {
+					remap.set(relPosix, targetRel);
+					remap.set(`./${relPosix}`, `./${targetRel}`);
+					remap.set(absFile, path.join(targetDir, ...targetRel.split("/")));
+				}
+			}
+		}
+
+		const sortedRemapEntries = [...remap.entries()].sort((a, b) => b[0].length - a[0].length);
+
+		// 2. Migrate turns with bijective filename encoding & turn ID collision prevention
+		const turnIdRemap = new Map();
+		const migratedTurnPaths = [];
+		const srcTurnsDir = path.join(src, ".film", "chat", "turns");
+		const dstTurnsDir = path.join(targetDir, ".film", "chat", "turns");
+		for (const absTurn of walkFiles(srcTurnsDir).filter((f) => f.endsWith(".json"))) {
+			const parsed = readJson(absTurn, null);
+			if (!parsed?.turn?.id || !Array.isArray(parsed.items)) continue;
+			const origTurnId = String(parsed.turn.id);
+			const rewritten = rewriteValueRefs(parsed, sortedRemapEntries);
+			const canonicalFile = `${encodeTurnFileId(origTurnId)}.json`;
+			let effectiveTurnId = origTurnId;
+			let targetTurnPath = path.join(dstTurnsDir, canonicalFile);
+
+			if (fs.existsSync(targetTurnPath)) {
+				const existing = readJson(targetTurnPath, null);
+				const sameTurn = existing?.turn?.id === rewritten.turn.id
+					&& existing?.turn?.createdAt === rewritten.turn.createdAt
+					&& JSON.stringify(existing?.items) === JSON.stringify(rewritten.items);
+				if (!sameTurn) {
+					const maxBase = Math.max(1, 120 - projNs.length - 1);
+					effectiveTurnId = `${origTurnId.slice(0, maxBase)}-${projNs}`;
+					rewritten.turn = { ...rewritten.turn, id: effectiveTurnId };
+					turnIdRemap.set(origTurnId, effectiveTurnId);
+					targetTurnPath = path.join(dstTurnsDir, `${encodeTurnFileId(effectiveTurnId)}.json`);
+				}
+			}
+			const serialized = JSON.stringify({ turn: rewritten.turn, items: rewritten.items });
+			atomicWriteFile(targetTurnPath, serialized);
+			const relSrcTurn = path.relative(src, absTurn).split(path.sep).join("/");
+			const relDstTurn = path.relative(targetDir, targetTurnPath).split(path.sep).join("/");
+			migratedTurnPaths.push({ targetTurnPath, origSessionId: rewritten.turn.sessionId ?? null });
+			entryByKey.set(`${name}\0${relSrcTurn}`, {
+				sourceProject: name,
+				originalId: origTurnId,
+				originalPath: relSrcTurn,
+				targetId: effectiveTurnId,
+				targetPath: relDstTurn,
+				kind: "turn",
+			});
+		}
+
+		// 3. Migrate logs (.film/logs/*.jsonl & *.model.jsonl) with reference rewriting & collision-safe naming
+		const srcLogsDir = path.join(src, ".film", "logs");
+		const dstLogsDir = path.join(targetDir, ".film", "logs");
+		if (fs.existsSync(srcLogsDir)) {
+			for (const entry of fs.readdirSync(srcLogsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+				if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+				const absLog = path.join(srcLogsDir, entry.name);
+				const isModel = entry.name.endsWith(".model.jsonl");
+				const rawBase = entry.name.slice(0, isModel ? -".model.jsonl".length : -".jsonl".length);
+				const rawLines = fs.readFileSync(absLog, "utf8").split("\n").filter((l) => l.length > 0);
+				let sourceTurnId = decodeTurnFileId(rawBase);
+				if (!isModel && rawLines.length) {
+					try {
+						const firstObj = JSON.parse(rawLines[0]);
+						if (typeof firstObj?.meta?.turnId === "string" && firstObj.meta.turnId) sourceTurnId = firstObj.meta.turnId;
+					} catch {}
+				}
+				const effectiveTurnId = turnIdRemap.get(sourceTurnId) ?? sourceTurnId;
+				const rewrittenLines = rawLines.map((line) => {
+					try {
+						const obj = rewriteValueRefs(JSON.parse(line), sortedRemapEntries);
+						if (effectiveTurnId !== sourceTurnId && obj?.meta?.turnId === sourceTurnId) {
+							obj.meta = { ...obj.meta, turnId: effectiveTurnId };
+						}
+						return JSON.stringify(obj);
+					} catch {
+						return rewriteStringRefs(line, sortedRemapEntries);
+					}
+				});
+				const content = rewrittenLines.length ? `${rewrittenLines.join("\n")}\n` : "";
+				const logSha = sha256Of(Buffer.from(content, "utf8"));
+				let targetName = `${encodeTurnFileId(effectiveTurnId)}${isModel ? ".model" : ""}.jsonl`;
+				let dstLog = path.join(dstLogsDir, targetName);
+				if (fs.existsSync(dstLog) && sha256Of(fs.readFileSync(dstLog)) !== logSha) {
+					targetName = `${encodeTurnFileId(effectiveTurnId)}-${projNs}${isModel ? ".model" : ""}.jsonl`;
+					dstLog = path.join(dstLogsDir, targetName);
+				}
+				atomicWriteFile(dstLog, content);
+				const relSrcLog = `.film/logs/${entry.name}`;
+				const relDstLog = `.film/logs/${targetName}`;
+				entryByKey.set(`${name}\0${relSrcLog}`, {
+					sourceProject: name,
+					originalId: sourceTurnId,
+					originalPath: relSrcLog,
+					sha256: logSha,
+					targetPath: relDstLog,
+					kind: "log",
+				});
+			}
+		}
+
+		// 4. Merge sessions cleanly without duplicating conversations on retry
+		const kept = readJson(path.join(src, ".film", "chat", "sessions.json"), {});
+		const sessionIdRemap = new Map();
+		for (const x of Array.isArray(kept.sessions) ? kept.sessions : []) {
+			if (!x || typeof x.id !== "string") continue;
+			const rewrittenSession = rewriteValueRefs(x, sortedRemapEntries);
+			if (!sessions.has(rewrittenSession.id)) {
+				sessions.set(rewrittenSession.id, rewrittenSession);
+			} else {
+				const existing = sessions.get(rewrittenSession.id);
+				const same = JSON.stringify(existing) === JSON.stringify(rewrittenSession);
+				if (!same) {
+					const nsId = `${rewrittenSession.id}-${projNs}`;
+					const nsSession = { ...rewrittenSession, id: nsId };
+					if (!sessions.has(nsId)) sessions.set(nsId, nsSession);
+					sessionIdRemap.set(rewrittenSession.id, nsId);
+				}
+			}
+		}
+		if (sessionIdRemap.size) {
+			for (const { targetTurnPath, origSessionId } of migratedTurnPaths) {
+				if (!origSessionId || !sessionIdRemap.has(origSessionId)) continue;
+				const parsed = readJson(targetTurnPath, null);
+				if (!parsed?.turn) continue;
+				parsed.turn = { ...parsed.turn, sessionId: sessionIdRemap.get(origSessionId) };
+				atomicWriteFile(targetTurnPath, JSON.stringify(parsed));
+			}
+		}
+	}
+
+	const all = [...sessions.values()].sort((a, b) => String(b.updatedAt ?? b.createdAt ?? "").localeCompare(String(a.updatedAt ?? a.createdAt ?? "")));
+	if (!last && all[0]) last = all[0].id;
+	atomicWriteFile(outFile, JSON.stringify({ version: 1, last, sessions: all }));
+
+	const entries = [...entryByKey.values()];
+	atomicWriteFile(mapFile, JSON.stringify({ version: 1, entries }, null, 2));
+
+	// 5. Validate migrated state BEFORE setting the completion marker
+	const verifiedSessions = readJson(outFile, null);
+	if (!verifiedSessions || !Array.isArray(verifiedSessions.sessions)) {
+		throw new Error("chat migration validation failed: invalid sessions.json");
+	}
+	const seenSessionIds = new Set();
+	for (const s of verifiedSessions.sessions) {
+		if (!s?.id || seenSessionIds.has(s.id)) throw new Error(`chat migration validation failed: duplicate session ${s?.id}`);
+		seenSessionIds.add(s.id);
+	}
+	for (const entry of entries) {
+		const targetAbs = path.join(targetDir, ...String(entry.targetPath).split("/"));
+		if (!fs.existsSync(targetAbs)) {
+			throw new Error(`chat migration validation failed: missing target ${entry.targetPath}`);
+		}
+		if (entry.sha256) {
+			const actual = sha256Of(fs.readFileSync(targetAbs));
+			if (actual !== entry.sha256) {
+				throw new Error(`chat migration validation failed: checksum mismatch for ${entry.targetPath}`);
+			}
+		} else if (entry.kind === "turn") {
+			const parsed = readJson(targetAbs, null);
+			if (!parsed?.turn?.id || !Array.isArray(parsed.items)) {
+				throw new Error(`chat migration validation failed: corrupt turn ${entry.targetPath}`);
+			}
+		}
+	}
+
+	if (typeof beforeMarker === "function") beforeMarker({ targetDir, entries });
+	atomicWriteFile(mark, new Date().toISOString());
+	logFn(`chat merge: migrated ${entries.length} records, ${all.length} session(s)`);
+	return { skipped: false, entries, sessions: all };
+}
+
 let merged = false;
 function mergeOldChats(dir) {
 	if (merged) return;
 	merged = true;
 	try {
-		const mark = path.join(dir, ".merged-1");
-		if (fs.existsSync(mark)) return;
-		const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
-		const outFile = path.join(dir, ".film", "chat", "sessions.json");
-		const out = readJson(outFile, {});
-		const sessions = new Map((Array.isArray(out.sessions) ? out.sessions : []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x]));
-		let last = typeof out.last === "string" ? out.last : null;
-		for (const name of fs.readdirSync(projectsDir())) {
-			if (name === "_all") continue;
-			const src = path.join(projectsDir(), name);
-			if (!fs.statSync(src).isDirectory()) continue;
-			const kept = readJson(path.join(src, ".film", "chat", "sessions.json"), {});
-			for (const x of Array.isArray(kept.sessions) ? kept.sessions : []) if (x && typeof x.id === "string" && !sessions.has(x.id)) sessions.set(x.id, x);
-			// the files of the conversations: turns, logs, pictures, attachments, the agent's own sessions (never overwritten)
-			for (const sub of [[".film", "chat", "turns"], [".film", "chat", "agent"], [".film", "logs"], [".film", "refs"], [".film", "attachments"]]) {
-				const from = path.join(src, ...sub);
-				if (fs.existsSync(from)) fs.cpSync(from, path.join(dir, ...sub), { recursive: true, force: false, errorOnExist: false });
-			}
-		}
-		fs.mkdirSync(path.dirname(outFile), { recursive: true });
-		const all = [...sessions.values()].sort((a, b) => String(b.updatedAt ?? b.createdAt ?? "").localeCompare(String(a.updatedAt ?? a.createdAt ?? "")));
-		if (!last && all[0]) last = all[0].id;
-		fs.writeFileSync(outFile, JSON.stringify({ version: 1, last, sessions: all }));
-		fs.writeFileSync(mark, new Date().toISOString());
+		migrateOldChats({ srcRoot: projectsDir(), targetDir: dir, logFn: log });
 	} catch (e) {
 		log(`chat merge: ${String(e?.message ?? e).slice(0, 200)}`);
 		merged = false;
@@ -652,14 +937,94 @@ function registerPageIpc() {
  * prompt. `task`: what kind of job (logs only); `json`: the answer is parsed as JSON (the first {…} or […] in it).
  * @returns {Promise<{ ok: true, text: string, json?: unknown } | { ok: false, error: string, code?: string }>}
  */
-/** Pictures sent with a one-shot: [{ data: base64 (PNG / JPEG / WebP / GIF), mime }], at most 6, each at most 8 MB. */
-function imageBlocksOf(images) {
-	if (!Array.isArray(images)) return [];
-	return images
-		.filter((i) => i && typeof i.data === "string" && /^image\/(png|jpe?g|webp|gif)$/.test(String(i.mime ?? i.mimeType ?? "")))
-		.slice(0, 6)
-		.filter((i) => i.data.length <= 11_000_000)
-		.map((i) => ({ type: "image", data: i.data.replace(/^data:[^,]+,/, ""), mimeType: String(i.mime ?? i.mimeType).replace("jpg", "jpeg") }));
+const MAX_IMAGE_COUNT = 6;
+const MAX_IMAGE_BASE64_LEN = 11_000_000;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME = /^image\/(png|jpe?g|webp|gif)$/i;
+
+function normalizeImageMime(mime) {
+	const m = String(mime ?? "").trim().toLowerCase();
+	if (!ALLOWED_IMAGE_MIME.test(m)) return null;
+	return m === "image/jpg" ? "image/jpeg" : m;
+}
+
+function matchesImageMagic(bytes, mime) {
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return false;
+	if (mime === "image/png") {
+		return bytes.length >= 8
+			&& bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+			&& bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+	}
+	if (mime === "image/jpeg") {
+		return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+	}
+	if (mime === "image/gif") {
+		if (bytes.length < 6) return false;
+		const head = bytes.subarray(0, 6).toString("ascii");
+		return head === "GIF87a" || head === "GIF89a";
+	}
+	if (mime === "image/webp") {
+		if (bytes.length < 12) return false;
+		return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+	}
+	return false;
+}
+
+/**
+ * Validates pictures for a one-shot call: preserves order (up to 6), validates MIME, strict base64 syntax, size
+ * bounds and magic bytes, and reports any rejected attachments rather than silently stripping them.
+ */
+function validateImageBlocks(images) {
+	if (!Array.isArray(images)) return { blocks: [], rejected: [] };
+	const blocks = [];
+	const rejected = [];
+	const list = images.slice(0, MAX_IMAGE_COUNT);
+	for (let idx = 0; idx < list.length; idx++) {
+		const item = list[idx];
+		if (!item || typeof item.data !== "string") {
+			rejected.push({ index: idx, reason: "missing-data" });
+			continue;
+		}
+		let rawData = item.data.trim();
+		let declaredMime = normalizeImageMime(item.mime ?? item.mimeType ?? "");
+		const dataUri = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(rawData);
+		if (dataUri) {
+			const uriMime = normalizeImageMime(dataUri[1]);
+			if (!uriMime) {
+				rejected.push({ index: idx, reason: "unsupported-mime" });
+				continue;
+			}
+			if (declaredMime && declaredMime !== uriMime) {
+				rejected.push({ index: idx, reason: "mime-mismatch" });
+				continue;
+			}
+			declaredMime = uriMime;
+			rawData = dataUri[2];
+		} else if (/^data:/i.test(rawData)) {
+			rejected.push({ index: idx, reason: "invalid-data-uri" });
+			continue;
+		}
+		if (!declaredMime) {
+			rejected.push({ index: idx, reason: "unsupported-mime" });
+			continue;
+		}
+		const cleanB64 = rawData.replace(/\s+/g, "");
+		if (!cleanB64 || cleanB64.length > MAX_IMAGE_BASE64_LEN || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64)) {
+			rejected.push({ index: idx, reason: "invalid-base64" });
+			continue;
+		}
+		const decoded = Buffer.from(cleanB64, "base64");
+		if (!decoded.length || decoded.length > MAX_IMAGE_BYTES) {
+			rejected.push({ index: idx, reason: "invalid-size" });
+			continue;
+		}
+		if (!matchesImageMagic(decoded, declaredMime)) {
+			rejected.push({ index: idx, reason: "corrupt-image" });
+			continue;
+		}
+		blocks.push({ type: "image", data: cleanB64, mimeType: declaredMime });
+	}
+	return { blocks, rejected };
 }
 
 /**
@@ -667,9 +1032,44 @@ function imageBlocksOf(images) {
  * `model`: a word of the model's value or name in the session's own list («haiku» by default; «sonnet», «opus»…).
  */
 const cancelledAnswer = () => ({ ok: false, code: "cancelled" });
+let clockNow = () => Date.now();
 
-async function oneShotOn({ agent = "claude", task = "text", prompt = "", system = "", json = false, model = "", images = [], signal } = {}) {
+function classifyOneShotError(e, agent) {
+	if (isBillingRejection(e)) return { code: "billing", error: billingMessage(agent, language() === "ru") };
+	const rawCode = String(e?.code ?? "");
+	const m = String(e?.message ?? e ?? "");
+	const w = words(agent);
+	if (rawCode === "not-installed") return { code: "not-installed", error: w.install };
+	if (rawCode === "sign-in") return { code: "sign-in", error: w.connect };
+	if (rawCode === "timeout") return { code: "timeout", error: w.offline };
+	if (rawCode === "offline") return { code: "offline", error: w.offline };
+	if (rawCode === "limit") return { code: "limit", error: w.limit };
+	if (/sign.?in|log.?in|authenticat|unauthori/i.test(m)) return { code: "sign-in", error: w.connect };
+	if (/ETIMEDOUT|timeout|timed out/i.test(m)) return { code: "timeout", error: w.offline };
+	if (/ENOTFOUND|ECONN|EAI_AGAIN|fetch failed|network|offline|socket/i.test(m)) return { code: "offline", error: w.offline };
+	if (/usage limit|rate.?limit|limit (reached|exceeded)|quota|out of usage|usage credits|429/i.test(m)) return { code: "limit", error: w.limit };
+	return { code: "failed", error: w.failed };
+}
+
+async function oneShotOn({ agent = "claude", task = "text", prompt = "", system = "", json = false, model = "", images = [], requireImages, expectedImages, allowTextOnlyFallback = false, signal } = {}) {
 	if (signal?.aborted) return cancelledAnswer();
+	const suppliedCount = Array.isArray(images) ? images.length : 0;
+	const expectedCount = Number.isInteger(expectedImages) && expectedImages > 0
+		? expectedImages
+		: (requireImages === true ? Math.max(1, suppliedCount) : (requireImages !== false && suppliedCount > 0 ? suppliedCount : 0));
+	const imagesRequired = allowTextOnlyFallback !== true && (requireImages === true || expectedCount > 0);
+	const { blocks: validatedImages, rejected: rejectedImages } = validateImageBlocks(images);
+	if (imagesRequired && (suppliedCount < expectedCount || rejectedImages.length > 0 || validatedImages.length < expectedCount)) {
+		log(`oneshot ${task}: blocked before inference (required=${expectedCount}, supplied=${suppliedCount}, valid=${validatedImages.length}, rejected=${rejectedImages.length})`);
+		return {
+			ok: false,
+			code: "images-invalid",
+			error: words(agent).invalidImages,
+			expectedImages: expectedCount,
+			validImages: validatedImages.length,
+			rejectedImages,
+		};
+	}
 	try {
 		await loadHost();
 	} catch {
@@ -692,7 +1092,7 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 		},
 		onQuestion: async () => null,
 	});
-	const started = Date.now();
+	const started = clockNow();
 	const stop = () => session.close();
 	signal?.addEventListener("abort", stop, { once: true });
 	try {
@@ -701,26 +1101,66 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 		const want = String(model || (agent === "claude" ? "haiku" : "")).toLowerCase();
 		const opt = info.configOptions?.find((o) => o?.category === "model");
 		const choice = want ? opt?.options?.find((c) => `${c.value} ${c.name ?? ""}`.toLowerCase().includes(want)) : null;
-		if (choice && opt.currentValue !== choice.value) await session.setConfigOption(opt.id, choice.value).catch(() => {});
+		let activeModel = opt?.currentValue ?? null;
+		let modelSwitchRejected = false;
+		if (choice && opt.currentValue !== choice.value) {
+			try {
+				const updated = await session.setConfigOption(opt.id, choice.value);
+				const refreshedOpt = Array.isArray(updated?.configOptions)
+					? updated.configOptions.find((o) => o?.id === opt.id || o?.category === "model")
+					: (Array.isArray(updated) ? updated.find((o) => o?.id === opt.id || o?.category === "model") : null);
+				if (refreshedOpt && typeof refreshedOpt.currentValue === "string") {
+					activeModel = refreshedOpt.currentValue;
+					if (activeModel !== choice.value) modelSwitchRejected = true;
+				} else if (updated && typeof updated.currentValue === "string") {
+					activeModel = updated.currentValue;
+					if (activeModel !== choice.value) modelSwitchRejected = true;
+				} else {
+					activeModel = choice.value;
+				}
+			} catch (switchErr) {
+				modelSwitchRejected = true;
+				activeModel = opt?.currentValue ?? null;
+				log(`oneshot ${task}: model switch to ${choice.value} rejected (${String(switchErr?.message ?? switchErr).slice(0, 120)}); active model remains ${activeModel ?? "?"}`);
+			}
+		}
 		if (signal?.aborted) return cancelledAnswer();
-		const pictures = info.promptCapabilities?.image === false ? [] : imageBlocksOf(images);
-		if (Array.isArray(images) && images.length && !pictures.length) log(`oneshot ${task}: pictures not sent (none readable, or the agent takes none)`);
+		const activeOptEntry = opt?.options?.find((c) => c.value === activeModel);
+		const supportsImages = info.promptCapabilities?.image !== false
+			&& activeOptEntry?.capabilities?.image !== false
+			&& activeOptEntry?.image !== false;
+		const pictures = supportsImages ? validatedImages : [];
+		if (imagesRequired && (!supportsImages || pictures.length < expectedCount)) {
+			log(`oneshot ${task}: blocked before prompt (required=${expectedCount}, supportsImages=${supportsImages}, valid=${pictures.length}, activeModel=${activeModel ?? "?"})`);
+			return {
+				ok: false,
+				code: !supportsImages ? "images-unsupported" : "images-invalid",
+				error: !supportsImages ? words(agent).noImages : words(agent).invalidImages,
+				model: activeModel,
+				...(modelSwitchRejected ? { requestedModel: choice?.value ?? model, modelSwitchRejected: true } : {}),
+			};
+		}
+		if (suppliedCount > 0 && !pictures.length && allowTextOnlyFallback) {
+			log(`oneshot ${task}: explicit text-only fallback enabled (pictures omitted on ${activeModel ?? "?"})`);
+		}
 		await session.prompt([{ type: "text", text: json ? `${text}\n\nAnswer with JSON only.` : text }, ...pictures]);
-		log(`oneshot ${task}: ${Date.now() - started} ms${pictures.length ? ` (${pictures.length} picture(s))` : ""} on ${choice?.value ?? opt?.currentValue ?? "?"}`);
-		if (!json) return { ok: true, text: said.trim() };
+		log(`oneshot ${task}: ${clockNow() - started} ms${pictures.length ? ` (${pictures.length} picture(s))` : ""} on ${activeModel ?? "?"}`);
+		const meta = {
+			...(activeModel ? { model: activeModel } : {}),
+			...(modelSwitchRejected ? { requestedModel: choice?.value ?? model, modelSwitchRejected: true } : {}),
+		};
+		if (!json) return { ok: true, text: said.trim(), ...meta };
 		const m = /[[{][\s\S]*[\]}]/.exec(said);
 		try {
-			return { ok: true, text: said.trim(), json: JSON.parse(m ? m[0] : said) };
+			return { ok: true, text: said.trim(), json: JSON.parse(m ? m[0] : said), ...meta };
 		} catch {
-			return { ok: false, error: words().failed, code: "bad-json" };
+			return { ok: false, error: words(agent).failed, code: "bad-json", ...meta };
 		}
 	} catch (e) {
 		if (signal?.aborted) return cancelledAnswer();
 		log(`oneshot ${task} failed: ${String(e?.message ?? e).slice(0, 300)}`);
-		if (isBillingRejection(e)) return { ok: false, error: billingMessage(agent, language() === "ru"), code: "billing" };
-		const m = String(e?.message ?? e);
-		const code = e?.code === "not-installed" ? "not-installed" : e?.code === "sign-in" || /sign.?in|log.?in|authenticat|unauthori/i.test(m) ? "sign-in" : /ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|fetch failed|network|offline/i.test(m) ? "offline" : /usage limit|rate.?limit|limit (reached|exceeded)|quota|out of usage|usage credits/i.test(m) ? "limit" : "failed";
-		return { ok: false, error: code === "failed" ? words().failed : code === "not-installed" ? words(agent).install : words(agent).connect, code };
+		const classified = classifyOneShotError(e, agent);
+		return { ok: false, error: classified.error, code: classified.code };
 	} finally {
 		signal?.removeEventListener("abort", stop);
 		session.close();
@@ -732,28 +1172,91 @@ async function oneShotOn({ agent = "claude", task = "text", prompt = "", system 
 const MODEL_CHAIN = ["fable", "opus", "sonnet", "haiku"];
 const modelOut = new Map();
 /**
- * How many times one text job may ask a model. The app asks a failed answer once more and the chain walks to the
- * next model, and every one of those is another ask of a model that costs money: one job gets three asks and no more.
- * The job is named by its own id (the server gives one) or, without it, by what it asks for.
+ * How many times one logical text job may ask a model. The shared ceiling (3 attempts) is bound to the logical job ID,
+ * selected provider, account reference and deadline — never reset after 120 s or split across retries and JSON repair.
  */
 const ONESHOT_ATTEMPTS = 3;
+const ONESHOT_EVICT_MS = 60 * 60_000;
 const oneShotAsks = new Map();
-function oneShotMayAsk(a) {
-	const key = a?.id ? `job:${String(a.id)}` : `ask:${String(a?.task ?? "text")}|${String(a?.prompt ?? "").slice(0, 400)}|${String(a?.system ?? "").slice(0, 200)}|${String(a?.model ?? "")}`;
-	const now = Date.now();
-	const old = oneShotAsks.get(key);
-	const left = old && now - old.at < 120_000 ? old.left : ONESHOT_ATTEMPTS;
-	if (left <= 0) return false;
-	oneShotAsks.set(key, { left: left - 1, at: now });
-	// the map is a help, not a ledger: the old entries are dropped
-	if (oneShotAsks.size > 200) for (const [k, v] of oneShotAsks) if (now - v.at > 120_000) oneShotAsks.delete(k);
-	return true;
+
+function oneShotJobKey(a) {
+	if (a?.jobId) return `job:${String(a.jobId)}`;
+	if (a?.id) return `job:${String(a.id)}`;
+	return `ask:${String(a?.task ?? "text")}|${String(a?.prompt ?? "").slice(0, 400)}|${String(a?.system ?? "").slice(0, 200)}|${String(a?.model ?? "")}`;
 }
+
+function debitOneShotBudget(a, agent) {
+	const key = oneShotJobKey(a);
+	const now = clockNow();
+	const accountRef = a?.accountRef ? String(a.accountRef) : String(agent ?? "");
+	let entry = oneShotAsks.get(key);
+	if (!entry) {
+		const maxAttempts = Number.isInteger(a?.maxAttempts) && a.maxAttempts > 0 ? Math.min(ONESHOT_ATTEMPTS, a.maxAttempts) : ONESHOT_ATTEMPTS;
+		entry = {
+			left: maxAttempts,
+			createdAt: now,
+			updatedAt: now,
+			deadlineAt: Number.isFinite(a?.deadlineAt) ? a.deadlineAt : null,
+			agent: String(agent ?? ""),
+			accountRef,
+			cancelled: false,
+		};
+		oneShotAsks.set(key, entry);
+	}
+	if (a?.signal?.aborted || entry.cancelled) {
+		entry.cancelled = true;
+		entry.updatedAt = now;
+		return { ok: false, code: "cancelled" };
+	}
+	if (entry.agent && agent && entry.agent !== String(agent)) {
+		return { ok: false, code: "account-changed", error: words(agent).accountChanged };
+	}
+	if (entry.accountRef && accountRef && entry.accountRef !== accountRef) {
+		return { ok: false, code: "account-changed", error: words(agent).accountChanged };
+	}
+	const effectiveDeadline = Number.isFinite(a?.deadlineAt)
+		? (entry.deadlineAt === null ? a.deadlineAt : Math.min(entry.deadlineAt, a.deadlineAt))
+		: entry.deadlineAt;
+	if (effectiveDeadline !== null && now >= effectiveDeadline) {
+		return { ok: false, code: "timeout", error: words(agent).offline };
+	}
+	if (entry.left <= 0) {
+		return { ok: false, code: "budget-exhausted", error: words(agent).failed };
+	}
+	entry.left -= 1;
+	entry.updatedAt = now;
+	if (oneShotAsks.size > 1000) {
+		for (const [k, v] of oneShotAsks) {
+			const expiry = Math.max(v.updatedAt, v.deadlineAt ?? 0);
+			if (now - expiry > ONESHOT_EVICT_MS) oneShotAsks.delete(k);
+		}
+	}
+	return { ok: true, remaining: entry.left };
+}
+
+function cancelOneShotJob(jobId) {
+	if (!jobId) return;
+	const key = `job:${String(jobId)}`;
+	const entry = oneShotAsks.get(key);
+	if (entry) {
+		entry.cancelled = true;
+		entry.updatedAt = clockNow();
+	}
+}
+
 async function oneShot(a = {}, agent = layout.agent) {
-	if (a.signal?.aborted) return cancelledAnswer();
+	if (a.signal?.aborted) {
+		cancelOneShotJob(a.jobId ?? a.id);
+		return cancelledAnswer();
+	}
+	let attempts = 0;
 	if (agent === "codex") {
-		if (!oneShotMayAsk(a)) return { ok: false, error: words(agent).failed, code: "failed" };
-		return oneShotOn({ ...a, agent, model: "" });
+		const budget = debitOneShotBudget(a, agent);
+		if (!budget.ok) return { ok: false, code: budget.code, ...(budget.error ? { error: budget.error } : {}), attempts };
+		attempts += 1;
+		const r = await oneShotOn({ ...a, agent, model: "" });
+		if (r.code === "cancelled") cancelOneShotJob(a.jobId ?? a.id);
+		return { ...r, attempts };
 	}
 	const want = String(a?.model || "haiku").toLowerCase();
 	const at = MODEL_CHAIN.indexOf(want);
@@ -761,22 +1264,33 @@ async function oneShot(a = {}, agent = layout.agent) {
 	const failed = [];
 	let last = null;
 	for (let i = 0; i < order.length; i++) {
-		if (a.signal?.aborted) return cancelledAnswer();
-		const m = order[i];
-		if ((modelOut.get(m) ?? 0) > Date.now() && i < order.length - 1) continue;
-		// the ceiling of the job: no model is asked when the job may not ask any more
-		if (!oneShotMayAsk(a)) return last ?? { ok: false, error: words().failed, code: "failed" };
-		const r = await oneShotOn({ ...a, model: m });
-		if (r.ok) {
-			for (const f of failed) modelOut.set(f, Date.now() + 10 * 60_000);
-			if (failed.length) log(`oneshot: ${failed.join(", ")} did not answer, ${m} did`);
-			return r;
+		if (a.signal?.aborted) {
+			cancelOneShotJob(a.jobId ?? a.id);
+			return { ...cancelledAnswer(), attempts };
 		}
+		const m = order[i];
+		if ((modelOut.get(m) ?? 0) > clockNow() && i < order.length - 1) continue;
+		const budget = debitOneShotBudget(a, agent);
+		if (!budget.ok) {
+			if (budget.code === "cancelled") return { ...cancelledAnswer(), attempts };
+			if (budget.code === "account-changed" || budget.code === "timeout") {
+				return { ok: false, code: budget.code, error: budget.error, attempts };
+			}
+			return { ...(last ?? { ok: false, error: words(agent).failed, code: "budget-exhausted" }), attempts };
+		}
+		attempts += 1;
+		const r = await oneShotOn({ ...a, agent, model: m });
+		if (r.ok) {
+			for (const f of failed) modelOut.set(f, clockNow() + 10 * 60_000);
+			if (failed.length) log(`oneshot: ${failed.join(", ")} did not answer, ${m} did`);
+			return { ...r, attempts };
+		}
+		if (r.code === "cancelled") cancelOneShotJob(a.jobId ?? a.id);
 		last = r;
-		if (!["failed", "limit"].includes(r.code)) return r; // not installed, signed out, offline, empty, bad JSON: another model does not help
+		if (!["failed", "limit"].includes(r.code)) return { ...r, attempts };
 		failed.push(m);
 	}
-	return last;
+	return { ...(last ?? { ok: false, error: words(agent).failed, code: "failed" }), attempts };
 }
 async function oneShotStatus(agent = layout.agent) {
 	try {
@@ -795,21 +1309,68 @@ function plainError(e, agent = "claude") {
 	const ru = language() === "ru";
 	const name = agent === "codex" ? "ChatGPT" : "Claude";
 	if (isBillingRejection(e)) return billingMessage(agent, ru);
-	if (code === "not-installed" || /not installed/i.test(raw)) return words(agent).install;
-	if (code === "sign-in" || /sign ?in|log ?in|auth|401|unauthori[sz]ed/i.test(raw)) return words(agent).connect;
+	if (code === "not-installed") return words(agent).install;
+	if (code === "sign-in") return words(agent).connect;
+	if (code === "limit") return ru ? `Лимит ${name} исчерпан. Попробуйте чуть позже.` : `${name} has reached its usage limit. Try again later.`;
+	if (code === "offline" || code === "timeout") return ru ? `Нет связи с ${name}. Проверьте интернет и отправьте сообщение ещё раз.` : `Can't reach ${name}. Check the internet and send the message again.`;
+	if (code === "images-unsupported") return words(agent).noImages;
+	if (code === "images-invalid") return words(agent).invalidImages;
+	if (code === "account-changed") return words(agent).accountChanged;
+	if (/not installed/i.test(raw)) return words(agent).install;
 	if (/usage limit|rate limit|limit reached|quota|429|overloaded|529/i.test(raw)) return ru ? `Лимит ${name} исчерпан. Попробуйте чуть позже.` : `${name} has reached its usage limit. Try again later.`;
 	if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network|fetch failed|offline|socket/i.test(raw)) return ru ? `Нет связи с ${name}. Проверьте интернет и отправьте сообщение ещё раз.` : `Can't reach ${name}. Check the internet and send the message again.`;
+	if (/sign ?in|log ?in|auth|401|unauthori[sz]ed/i.test(raw)) return words(agent).connect;
 	return ru ? `${name} сейчас не ответил. Отправьте сообщение ещё раз.` : `${name} didn't answer this time. Send the message again.`;
 }
 
 function words(agent = "claude") {
 	const ru = language() === "ru";
 	if (agent === "codex") return ru
-		? { install: "Установите ChatGPT для Mac и войдите в аккаунт, чтобы запустить Codex.", connect: "Войдите в ChatGPT для Codex в настройках Газиява.", failed: "Codex сейчас не ответил." }
-		: { install: "Install ChatGPT for Mac and sign in to use Codex.", connect: "Connect the ChatGPT account for Codex in Gaziyav settings.", failed: "Codex didn't answer." };
+		? {
+			install: "Установите ChatGPT для Mac и войдите в аккаунт, чтобы запустить Codex.",
+			connect: "Войдите в ChatGPT для Codex в настройках Газиява.",
+			offline: "Не удалось связаться с ChatGPT. Проверьте подключение к интернету.",
+			limit: "Лимит ChatGPT исчерпан. Попробуйте чуть позже.",
+			noImages: "Выбранный агент Codex не поддерживает изображения для этой задачи. Выберите другого агента или замените вложения.",
+			invalidImages: "Не удалось прочитать одно или несколько обязательных изображений. Замените файл и попробуйте снова.",
+			accountChanged: "Выбранный AI-аккаунт изменился во время задачи. Запустите задачу заново.",
+			failed: "Codex сейчас не ответил.",
+		}
+		: {
+			install: "Install ChatGPT for Mac and sign in to use Codex.",
+			connect: "Connect the ChatGPT account for Codex in Gaziyav settings.",
+			offline: "The selected AI service couldn't be reached. Check your internet connection.",
+			limit: "The selected AI account has reached its usage limit.",
+			noImages: "The selected Codex agent doesn't support images for this visual task. Choose a vision-capable agent or replace the input.",
+			invalidImages: "One or more required images couldn't be decoded. Replace the file and try again.",
+			accountChanged: "The selected AI account changed mid-task. Start the task again.",
+			failed: "Codex didn't answer.",
+		};
 	return ru
-		? { install: "Установите приложение Claude (claude.com/download) и войдите в нём — тогда Gaziyav AI заработает.", connect: "Подключите Claude: откройте чат справа и нажмите «Подключить».", failed: "Gaziyav AI сейчас не ответил.", empty: "Нечего отправить.", notReady: "Gaziyav AI ещё запускается." }
-		: { install: "Install the Claude app (claude.com/download) and sign in there — then Gaziyav AI works.", connect: "Connect Claude: open the chat on the right and press Connect.", failed: "Gaziyav AI didn't answer.", empty: "Nothing to send.", notReady: "Gaziyav AI is still starting." };
+		? {
+			install: "Установите приложение Claude (claude.com/download) и войдите в нём — тогда Gaziyav AI заработает.",
+			connect: "Подключите Claude: откройте чат справа и нажмите «Подключить».",
+			offline: "Не удалось связаться с Claude. Проверьте подключение к интернету.",
+			limit: "Лимит Claude исчерпан. Попробуйте чуть позже.",
+			noImages: "Выбранная модель или агент не поддерживает изображения для этой задачи. Выберите совместимого агента.",
+			invalidImages: "Не удалось прочитать одно или несколько обязательных изображений. Замените файл и попробуйте снова.",
+			accountChanged: "Выбранный AI-аккаунт изменился во время задачи. Запустите задачу заново.",
+			failed: "Gaziyav AI сейчас не ответил.",
+			empty: "Нечего отправить.",
+			notReady: "Gaziyav AI ещё запускается.",
+		}
+		: {
+			install: "Install the Claude app (claude.com/download) and sign in there — then Gaziyav AI works.",
+			connect: "Connect Claude: open the chat on the right and press Connect.",
+			offline: "The selected AI service couldn't be reached. Check your internet connection.",
+			limit: "The selected AI account has reached its usage limit.",
+			noImages: "The selected agent or model doesn't support images for this visual task. Choose a vision-capable agent.",
+			invalidImages: "One or more required images couldn't be decoded. Replace the file and try again.",
+			accountChanged: "The selected AI account changed mid-task. Start the task again.",
+			failed: "Gaziyav AI didn't answer.",
+			empty: "Nothing to send.",
+			notReady: "Gaziyav AI is still starting.",
+		};
 }
 
 /**
@@ -872,4 +1433,17 @@ module.exports = {
 	selectedAgent: () => layout.agent,
 	oneShot,
 	oneShotStatus,
+	cancelOneShotJob,
+	_testing: {
+		migrateOldChats,
+		validateImageBlocks,
+		classifyOneShotError,
+		oneShotOn,
+		plainError,
+		words,
+		setHost: (h) => { host = h; hostLoading = null; },
+		setOpts: (o) => { opts = o; },
+		setClock: (fn) => { clockNow = typeof fn === "function" ? fn : () => Date.now(); },
+		resetOneShotState: () => { oneShotAsks.clear(); modelOut.clear(); },
+	},
 };

@@ -125,6 +125,7 @@ pub fn resize_compositor(width: u32, height: u32, background: Option<bool>) -> R
                     .configure_surface(&runtime.surface, width, height)
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 runtime.surface_size = (width, height);
+                runtime.compositor.notify_resize(width, height);
             }
             Ok(())
         })
@@ -239,6 +240,7 @@ pub fn render_frame(options: JsValue, background: Option<bool>) -> Result<(), Js
                     .map_err(|error| JsValue::from_str(&error.to_string()))?;
                 perf::record("wasm.surfaceConfigure", perf::now_ms() - t_surface);
                 runtime.surface_size = (frame.width, frame.height);
+                runtime.compositor.notify_resize(frame.width, frame.height);
             }
 
             if context.supports_surface_rendering() {
@@ -303,6 +305,46 @@ pub fn release_alpha_frame_buffer(background: Option<bool>) {
     slot(background).with(|runtime| {
         if let Some(runtime) = runtime.borrow_mut().as_mut() {
             runtime.alpha_readback = None;
+        }
+    });
+}
+
+#[wasm_bindgen(js_name = getCompositorPoolStats)]
+pub fn get_compositor_pool_stats(background: Option<bool>) -> Result<JsValue, JsValue> {
+    slot(background).with(|runtime| {
+        let borrow = runtime.borrow();
+        let Some(runtime) = borrow.as_ref() else {
+            return Ok(JsValue::NULL);
+        };
+        serde_wasm_bindgen::to_value(&runtime.compositor.pool_stats())
+            .map_err(|error| JsValue::from_str(&error.to_string()))
+    })
+}
+
+#[wasm_bindgen(js_name = setCompositorIdleBudget)]
+pub fn set_compositor_idle_budget(budget_bytes: f64, background: Option<bool>) {
+    let clamped = if budget_bytes.is_finite() && budget_bytes >= 0.0 {
+        budget_bytes as u64
+    } else {
+        0
+    };
+    slot(background).with(|runtime| {
+        if let Some(runtime) = runtime.borrow_mut().as_mut() {
+            runtime.compositor.set_idle_budget_bytes(clamped);
+        }
+    });
+}
+
+#[wasm_bindgen(js_name = trimCompositorPool)]
+pub fn trim_compositor_pool(max_idle_bytes: f64, background: Option<bool>) {
+    let clamped = if max_idle_bytes.is_finite() && max_idle_bytes >= 0.0 {
+        max_idle_bytes as u64
+    } else {
+        0
+    };
+    slot(background).with(|runtime| {
+        if let Some(runtime) = runtime.borrow_mut().as_mut() {
+            runtime.compositor.trim_pool(clamped);
         }
     });
 }

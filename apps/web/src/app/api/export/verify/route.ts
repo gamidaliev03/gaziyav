@@ -1,26 +1,74 @@
 // The editor looks at a written export before it says «Done» (export/server/verify.ts).
 import path from "node:path";
 import { rejectForeign } from "@/export/server/guard";
-import { noteProven } from "@/export/server/proven";
-import { verifyExport } from "@/export/server/verify";
+import { captureProvenIdentity, invalidateProven, noteProven } from "@/export/server/proven";
+import { verifyExport, type VerifyExpect } from "@/export/server/verify";
 
 export const runtime = "nodejs";
+
+function optionalPositiveNumber(value: unknown): number | null {
+	const n = Number(value);
+	return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function optionalString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function optionalKind(value: unknown): VerifyExpect["kind"] {
+	return value === "video" || value === "audio" || value === "gif" || value === "still" ? value : undefined;
+}
 
 export async function POST(request: Request) {
 	const foreign = rejectForeign(request);
 	if (foreign) return foreign;
-	const body = (await request.json().catch(() => null)) as { file?: unknown; expect?: Record<string, unknown> } | null;
+	const body = (await request.json().catch(() => null)) as {
+		file?: unknown;
+		artifactId?: unknown;
+		expect?: Record<string, unknown>;
+	} | null;
 	const file = typeof body?.file === "string" ? body.file : "";
 	if (!path.isAbsolute(file)) return Response.json({ error: "Expected the exported file's path." }, { status: 400 });
+
 	const e = body?.expect ?? {};
-	const result = await verifyExport(file, {
+	const expectSpec: VerifyExpect = {
 		seconds: Number(e.seconds) || 0,
-		fps: Number(e.fps) || null,
+		fps: optionalPositiveNumber(e.fps),
+		fpsNum: optionalPositiveNumber(e.fpsNum),
+		fpsDen: optionalPositiveNumber(e.fpsDen),
 		audio: e.audio === true,
 		video: e.video !== false,
 		alpha: e.alpha === true,
-	});
-	// a file that passed may be played back by the window (/api/export/proven: the premiere of a finished film)
-	if (result.ok) noteProven(file);
+		kind: optionalKind(e.kind),
+		format: optionalString(e.format),
+		codec: optionalString(e.codec),
+		width: optionalPositiveNumber(e.width),
+		height: optionalPositiveNumber(e.height),
+		animated: e.animated === true,
+		expectedFrames: optionalPositiveNumber(e.expectedFrames),
+		sampleRate: optionalPositiveNumber(e.sampleRate),
+		channels: optionalPositiveNumber(e.channels),
+		...(typeof e.fullDecode === "boolean" ? { fullDecode: e.fullDecode } : {}),
+		...(optionalPositiveNumber(e.deadlineMs) ? { deadlineMs: optionalPositiveNumber(e.deadlineMs)! } : {}),
+	};
+
+	const result = await verifyExport(file, expectSpec);
+	if (result.status === "verified" && result.ok) {
+		try {
+			const identity = await captureProvenIdentity(file);
+			const entry = noteProven(file, identity, optionalString(body?.artifactId));
+			return Response.json({ ...result, proofId: entry.id });
+		} catch {
+			invalidateProven(file);
+			return Response.json({
+				...result,
+				ok: false,
+				status: "inconclusive",
+				reason: "could not bind file identity for playback proof",
+			});
+		}
+	}
+
+	invalidateProven(file);
 	return Response.json(result);
 }

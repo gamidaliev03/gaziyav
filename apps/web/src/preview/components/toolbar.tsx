@@ -3,15 +3,25 @@
 import { type ReactNode, useSyncExternalStore, useState, useEffect } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { formatFrameTimecode } from "@/fps/timecode";
-import { invokeAction } from "@/actions";
+import { invokeAction, type TActionWithOptionalArgs } from "@/actions";
 import { shuttlePlayback } from "@/actions/shuttle";
-import { getActionShortcutLabel } from "@/actions/keybindings-store";
+import { formatShortcut, type ShortcutKey } from "@/actions/keybinding";
+import { useKeybindingsStore } from "@/actions/keybindings-store";
 import { EditableTimecode } from "@/components/editable-timecode";
 import { Button } from "@/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuCheckboxItem,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuShortcut,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
 	AspectRatioIcon,
 	DashboardSpeed01Icon,
 	FullScreenIcon,
+	MoreHorizontalIcon,
 	PauseIcon,
 	PlayIcon,
 	RepeatIcon,
@@ -32,12 +42,58 @@ import { usePreviewViewport } from "./preview-viewport";
 import type { MediaTime } from "@/wasm";
 import { CANVAS_FORMATS, formatOf, sizeInFormat } from "@/preview/canvas-format";
 import { dimensionToAspectRatio } from "@/utils/geometry";
+import { isAppleDevice } from "@/utils/platform";
 import { cn } from "@/utils/ui";
 import { useShellStore } from "@/components/editor/shell-store";
 import { useSourceStore } from "@/components/editor/panels/assets/source/source-store";
 import { MarkupButton } from "./markup";
 import { effectiveQuality, type PlaybackQuality, usePlaybackQuality } from "@/preview/playback-quality";
 import { useT } from "@/i18n";
+
+/** Formats a localized action label with its active shortcut, omitting parentheses when unbound. */
+export function formatToolbarHint({ label, shortcut }: { label: string; shortcut: string }): string {
+	return shortcut ? `${label} (${shortcut})` : label;
+}
+
+/** Formats the zoom selector tooltip with localized labels and optional active zoom-in shortcut. */
+export function formatZoomHint({
+	zoomLabel,
+	valueLabel,
+	zoomInLabel,
+	shortcut,
+}: {
+	zoomLabel: string;
+	valueLabel: string;
+	zoomInLabel: string;
+	shortcut: string;
+}): string {
+	const base = `${zoomLabel}: ${valueLabel}`;
+	return shortcut ? `${base} · ${zoomInLabel} ${shortcut}` : base;
+}
+
+/** Reads the first formatted shortcut for `action` from a live keybindings map, or "" when unbound. */
+export function getShortcutLabelFromMap(
+	keybindings: ReadonlyMap<ShortcutKey, TActionWithOptionalArgs>,
+	action: TActionWithOptionalArgs,
+	isMac: boolean = isAppleDevice(),
+): string {
+	for (const [key, bound] of keybindings) {
+		if (bound === action) return formatShortcut({ shortcut: key, isMac });
+	}
+	return "";
+}
+
+/** Subscribes to the active keymap and interface language so toolbar hints refresh immediately on remap. */
+function useActionShortcutLabel(action: TActionWithOptionalArgs): string {
+	const keybindings = useSyncExternalStore(
+		useKeybindingsStore.subscribe,
+		() => useKeybindingsStore.getState().keybindings,
+		() => useKeybindingsStore.getState().keybindings,
+	);
+	// Subscribe to language changes because formatShortcut localizes keys like Space ("Пробел").
+	useT();
+	return getShortcutLabelFromMap(keybindings, action);
+}
 
 /**
  * CapCut's player bar buttons: plain text or an icon, no box and no ▾ — «Full», 🔍, «Ratio» and ⛶ fit a narrow player
@@ -56,53 +112,96 @@ export function PreviewToolbar({
 	/** The timelines menu (≡): at the end of the bar, the player has no title row of its own. */
 	menu?: ReactNode;
 }) {
+	const t = useT();
+	const fullscreenKey = useActionShortcutLabel("player-fullscreen");
+	const fullscreenLabel = isFullscreen ? t("Exit full screen") : t("Preview full screen");
+	const fullscreenTitle = isFullscreen
+		? t("Exit full screen (Esc)")
+		: formatToolbarHint({ label: t("Preview full screen"), shortcut: fullscreenKey });
+
 	return (
-		<div className="@container/ptb grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1 @max-[31rem]/ptb:px-2 @max-[24rem]/ptb:grid-cols-[auto_1fr_auto] @max-[24rem]/ptb:gap-1 @max-[24rem]/ptb:px-1" data-player-bar>
-			<TimecodeDisplay />
-			{/* One cell: three columns, so a fourth child dropped the right side to a second line and took the picture's height (user, 07.11). */}
-			<div className="flex items-center justify-self-center gap-0.5">
-				<PlayPauseButton />
-				<span className="contents @max-[24rem]/ptb:hidden">
-					<LoopButton />
-				</span>
-			</div>
-			{/* As in CapCut: playback resolution · player zoom · Ratio · (safe zones) · full screen */}
-			<div className="justify-self-end flex items-center gap-1 @max-[24rem]/ptb:gap-0">
-				<QualitySelect />
-				<ZoomSelect />
-				<FormatSelect />
-				<Separator orientation="vertical" className="h-4 @max-[31rem]/ptb:hidden" />
-				{/* v0.4.0 */}
-				{/* <GridPopover>
+		<div className="@container/ptb w-full min-w-0" data-player-bar-container="">
+			<div
+				className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1 @max-[31rem]/ptb:px-2 @max-[24rem]/ptb:grid-cols-[auto_1fr_auto] @max-[24rem]/ptb:gap-1 @max-[24rem]/ptb:px-1"
+				data-player-bar=""
+			>
+				<TimecodeDisplay />
+				{/* One cell: three columns, so a fourth child dropped the right side to a second line and took the picture's height (user, 07.11). */}
+				<div className="flex shrink-0 items-center justify-self-center gap-0.5">
+					<PlayPauseButton />
+					<span className="contents @max-[24rem]/ptb:hidden">
+						<LoopButton />
+					</span>
+				</div>
+				{/* As in CapCut: playback resolution · player zoom · Ratio · (safe zones) · full screen */}
+				<div className="flex shrink-0 items-center justify-self-end gap-1 @max-[24rem]/ptb:gap-0">
+					<QualitySelect />
+					<ZoomSelect />
+					<FormatSelect />
+					<Separator orientation="vertical" className="h-4 @max-[31rem]/ptb:hidden" />
+					{/* «Разметка» (not in CapCut's bar): kept down to a 320 px bar (a 9:16 player beside an open panel is ~380 px
+					    at 1440 × 900); below that it gives way first (⛶ must stay reachable; ⇧⌘; still works). */}
+					<span className="contents @max-[20rem]/ptb:hidden">
+						<MarkupButton />
+					</span>
+					<FoldedControlsMenu />
 					<Button
-						variant={activeGuideDefinition ? "secondary" : "text"}
-						size="icon"
+						variant="text"
+						className="size-7 shrink-0 justify-center rounded-md"
+						onClick={onToggleFullscreen}
+						title={fullscreenTitle}
+						aria-label={fullscreenLabel}
+						aria-pressed={isFullscreen}
+						data-fullscreen-toggle=""
 					>
-						{activeGuideDefinition ? (
-							activeGuideDefinition.renderTriggerIcon()
-						) : (
-							<HugeiconsIcon icon={GridTableIcon} />
-						)}
+						<HugeiconsIcon icon={FullScreenIcon} />
 					</Button>
-				</GridPopover> */}
-				{/* «Разметка» (not in CapCut's bar): kept down to a 320 px bar (a 9:16 player beside an open panel is ~380 px
-				    at 1440 × 900); below that it gives way first (⛶ must stay reachable; ⇧⌘; still works). */}
-				<span className="contents @max-[20rem]/ptb:hidden">
-					<MarkupButton />
-				</span>
-				<Button
-					variant="text"
-					className="size-7 justify-center rounded-md"
-					onClick={onToggleFullscreen}
-					title={isFullscreen ? "Exit full screen (Esc)" : "Preview full screen (Esc to exit)"}
-					aria-label="Preview full screen"
-					aria-pressed={isFullscreen}
-				>
-					<HugeiconsIcon icon={FullScreenIcon} />
-				</Button>
-				{menu && <span className="contents @max-[24rem]/ptb:hidden">{menu}</span>}
+					{menu && <span className="contents @max-[24rem]/ptb:hidden">{menu}</span>}
+				</div>
 			</div>
 		</div>
+	);
+}
+
+/** Accessible fallback menu when narrow container widths fold Loop (< 384 px) or Markup (< 320 px). */
+function FoldedControlsMenu() {
+	const t = useT();
+	const loop = useLoopStore((s) => s.loop);
+	const loopKey = useActionShortcutLabel("toggle-loop");
+	const markupKey = useActionShortcutLabel("toggle-markup");
+	const label = t("More controls");
+
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<Button
+					variant="text"
+					className="hidden size-7 shrink-0 justify-center rounded-md @max-[24rem]/ptb:inline-flex"
+					aria-label={label}
+					title={label}
+					data-player-bar-overflow=""
+				>
+					<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="w-48">
+				<DropdownMenuCheckboxItem
+					checked={loop}
+					onCheckedChange={() => invokeAction("toggle-loop")}
+					data-overflow-loop=""
+				>
+					{t("Loop playback")}
+					{loopKey && <DropdownMenuShortcut>{loopKey}</DropdownMenuShortcut>}
+				</DropdownMenuCheckboxItem>
+				<DropdownMenuItem
+					onSelect={() => invokeAction("toggle-markup")}
+					data-overflow-markup=""
+				>
+					{t("Markup")}
+					{markupKey && <DropdownMenuShortcut>{markupKey}</DropdownMenuShortcut>}
+				</DropdownMenuItem>
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }
 
@@ -126,7 +225,7 @@ function TimecodeDisplay() {
 	}, [editor.playback]);
 
 	return (
-		<div className="flex items-center">
+		<div className="flex min-w-0 items-center overflow-hidden">
 			<EditableTimecode
 				time={currentTime}
 				duration={totalDuration}
@@ -181,11 +280,13 @@ function QualitySelect() {
 }
 
 function ZoomSelect() {
+	const t = useT();
 	const { isAtFit, zoomPercent, fitToScreen, setViewportPercent } =
 		usePreviewViewport();
 
-	const displayLabel = isAtFit ? "Fit" : `${zoomPercent}%`;
-	const zoomInKey = getActionShortcutLabel({ action: "player-zoom-in" });
+	const displayLabel = isAtFit ? t("Fit") : `${zoomPercent}%`;
+	const zoomInKey = useActionShortcutLabel("player-zoom-in");
+	const zoomLabel = t("Zoom");
 
 	const onValueChange = (value: string) => {
 		if (value === "fit") {
@@ -202,8 +303,13 @@ function ZoomSelect() {
 		>
 			<SelectTrigger
 				className={BAR_TRIGGER}
-				title={`Zoom: ${displayLabel}${zoomInKey ? ` · zoom in ${zoomInKey}` : ""}`}
-				aria-label={`Zoom: ${displayLabel}`}
+				title={formatZoomHint({
+					zoomLabel,
+					valueLabel: displayLabel,
+					zoomInLabel: t("zoom in"),
+					shortcut: zoomInKey,
+				})}
+				aria-label={`${zoomLabel}: ${displayLabel}`}
 				data-zoom-select
 			>
 				<HugeiconsIcon icon={ZoomInAreaIcon} className="size-4" />
@@ -270,10 +376,12 @@ function FormatSelect() {
 	);
 }
 
-/** Loop playback (⌘L): the In–Out range, or the whole edit, plays round and round. Lit while on. */
+/** Loop playback: the In–Out range, or the whole edit, plays round and round. Lit while on. */
 function LoopButton() {
 	const t = useT();
 	const loop = useLoopStore((s) => s.loop);
+	const loopKey = useActionShortcutLabel("toggle-loop");
+	const label = t("Loop playback");
 	return (
 		<Button
 			variant="text"
@@ -282,8 +390,8 @@ function LoopButton() {
 			data-loop-toggle
 			className={loop ? "text-primary" : undefined}
 			onClick={() => invokeAction("toggle-loop")}
-			aria-label={t("Loop playback")}
-			title={t("Loop playback (⌘L)")}
+			aria-label={label}
+			title={formatToolbarHint({ label, shortcut: loopKey })}
 		>
 			<HugeiconsIcon icon={RepeatIcon} />
 		</Button>
@@ -291,17 +399,28 @@ function LoopButton() {
 }
 
 function PlayPauseButton() {
+	const t = useT();
+	const playKey = useActionShortcutLabel("toggle-play");
 	const timelinePlaying = useEditor((e) => e.playback.getIsPlaying());
 	// J / L run the film with the player paused (the playhead stepped frame by frame): the button must read Pause
 	// while one of them is running, as it does while the player itself plays.
 	const shuttling = useSyncExternalStore(shuttlePlayback.subscribe, shuttlePlayback.isRunning, () => false);
 	// A media item showing in the player (the Source preview) is what Play plays, and what the button reflects.
-	const sourceShown = useSourceStore((s) => s.assetId !== null);
-	const sourcePlaying = useSourceStore((s) => s.assetId !== null && s.playing);
+	const sourceShown = useSyncExternalStore(
+		useSourceStore.subscribe,
+		() => useSourceStore.getState().assetId !== null,
+		() => useSourceStore.getState().assetId !== null,
+	);
+	const sourcePlaying = useSyncExternalStore(
+		useSourceStore.subscribe,
+		() => useSourceStore.getState().assetId !== null && useSourceStore.getState().playing,
+		() => useSourceStore.getState().assetId !== null && useSourceStore.getState().playing,
+	);
 	const isPlaying = sourceShown ? sourcePlaying : timelinePlaying || shuttling;
 	// An empty timeline has nothing to play: greyed out, as in CapCut (not a button that does nothing). Not while a
 	// media item is open in the player: that item plays.
 	const empty = useEditor((e) => e.timeline.getTotalDuration() <= 0) && !sourceShown;
+	const verb = isPlaying ? t("Pause") : t("Play");
 
 	return (
 		<Button
@@ -309,8 +428,9 @@ function PlayPauseButton() {
 			size="icon"
 			disabled={empty && !isPlaying}
 			onClick={() => invokeAction("toggle-play")}
-			aria-label={isPlaying ? "Pause" : "Play"}
-			title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+			aria-label={verb}
+			title={formatToolbarHint({ label: verb, shortcut: playKey })}
+			data-play-toggle=""
 		>
 			<HugeiconsIcon icon={isPlaying ? PauseIcon : PlayIcon} />
 		</Button>

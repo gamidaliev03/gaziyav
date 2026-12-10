@@ -60,7 +60,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ProjectInfoDialog } from "@/project/components/project-info-dialog";
+import { type ProjectFocusReturn, ProjectInfoDialog } from "@/project/components/project-info-dialog";
 import { RenameProjectDialog } from "@/project/components/rename-project-dialog";
 import { RestoreVersionDialog } from "@/project/components/restore-version-dialog";
 import { TrashProjectDialog } from "@/project/components/trash-project-dialog";
@@ -578,6 +578,15 @@ function ProjectThumb({ project, className, cover }: { project: TProjectMetadata
 	);
 }
 
+/** Protected user-authored project title shared by Grid and List views so DOM translation never rewrites it. */
+function ProjectName({ name, className }: { name: string; className?: string }) {
+	return (
+		<h3 className={className} title={name} translate="no" data-no-translate="">
+			{name}
+		</h3>
+	);
+}
+
 function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetadata; allProjectIds: string[]; index: number }) {
 	const { selectedProjectIds, viewMode, setProjectSelected, selectProjectRange } = useProjectsStore();
 	const t = useT();
@@ -587,18 +596,29 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 	const [renaming, setRenaming] = useState(false);
 	const [trashing, setTrashing] = useState(false);
 	const [info, setInfo] = useState(false);
+	const [infoReturnFocus, setInfoReturnFocus] = useState<ProjectFocusReturn | null>(null);
 	const [versions, setVersions] = useState(false);
 	const editor = useEditor();
 	const router = useRouter();
 	const duration = formatProjectDuration(project.duration);
 	const href = `/editor/${project.id}`;
 
+	const openInfo = (preferred: "menu" | "card") => {
+		const fallbackIds = [
+			...allProjectIds.slice(index + 1),
+			...allProjectIds.slice(0, index).reverse(),
+		];
+		setInfoReturnFocus({ projectId: project.id, preferred, fallbackIds });
+		setInfo(true);
+	};
+
 	const actions = {
 		open: () => router.push(href),
 		rename: () => setRenaming(true),
 		duplicate: () => void editor.project.duplicateProjects({ ids: [project.id] }).catch(() => {}),
 		trash: () => setTrashing(true),
-		info: () => setInfo(true),
+		info: () => openInfo("menu"),
+		infoFromCard: () => openInfo("card"),
 		versions: () => setVersions(true),
 	};
 	const meta = [duration, editedAgo(project.updatedAt)].filter(Boolean).join(" · ");
@@ -617,7 +637,8 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 	const checkbox = (
 		<Checkbox
 			checked={isSelected}
-			aria-label={`Select ${project.name}`}
+			aria-label={`${t("Select")} ${project.name}`}
+			data-no-translate=""
 			onMouseDown={(e) => e.preventDefault()}
 			onClick={(e) => {
 				e.stopPropagation();
@@ -636,7 +657,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 		viewMode === "grid" ? (
 			// pc-appear: opacity only — a tile that slid up while previews loaded took clicks meant for its neighbour (R5)
 			<div className="group pc-appear relative" style={{ "--pc-delay": `${Math.min(index, 14) * 35}ms` } as CSSProperties}>
-				<Link href={href} onClick={onCardClick} className="focus-visible:ring-primary block rounded-lg outline-none focus-visible:ring-2" data-project-card>
+				<Link href={href} onClick={onCardClick} className="focus-visible:ring-primary block rounded-lg outline-none focus-visible:ring-2" data-project-card={project.id}>
 					<div
 						className={cn(
 							"relative aspect-square overflow-hidden rounded-lg bg-black ring-1 transition-shadow",
@@ -646,9 +667,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 						<ProjectThumb project={project} cover className="transition-transform duration-500 ease-out motion-safe:group-hover:scale-[1.03]" />
 					</div>
 					<div className="px-0.5 pt-2">
-						<h3 className="truncate text-[13px] leading-snug font-medium" title={project.name} data-no-translate>
-							{project.name}
-						</h3>
+						<ProjectName name={project.name} className="truncate text-[13px] leading-snug font-medium" />
 						{/* one line reserved: the length arrives after the card (R5) */}
 						<p className="text-muted-foreground mt-0.5 h-4 truncate text-[11px] leading-4">{meta}</p>
 					</div>
@@ -661,7 +680,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 							menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
 						)}
 					>
-						<ProjectMenu open={menuOpen} onOpenChange={setMenuOpen} actions={actions} overlay />
+						<ProjectMenu projectId={project.id} open={menuOpen} onOpenChange={setMenuOpen} actions={actions} overlay />
 					</div>
 				)}
 			</div>
@@ -673,17 +692,20 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 				)}
 			>
 				{checkbox}
-				<Link href={href} onClick={onCardClick} className="flex min-w-0 flex-1 items-center gap-3.5 outline-none" data-project-card>
+				<Link
+					href={href}
+					onClick={onCardClick}
+					className="focus-visible:ring-primary flex min-w-0 flex-1 items-center gap-3.5 rounded-lg outline-none focus-visible:ring-2"
+					data-project-card={project.id}
+				>
 					<div className="bg-card relative h-12 w-9 shrink-0 overflow-hidden rounded-lg ring-1 ring-foreground/[0.08]">
 						<ProjectThumb project={project} />
 					</div>
-					<h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={project.name}>
-						{project.name}
-					</h3>
+					<ProjectName name={project.name} className="min-w-0 flex-1 truncate text-sm font-medium" />
 					<span className="text-muted-foreground hidden w-16 shrink-0 text-right text-sm tabular-nums sm:block">{duration ?? "—"}</span>
 					<span className="text-muted-foreground hidden w-40 shrink-0 text-right text-sm md:block">{editedAgo(project.updatedAt)}</span>
 				</Link>
-				{!selecting && <ProjectMenu open={menuOpen} onOpenChange={setMenuOpen} actions={actions} />}
+				{!selecting && <ProjectMenu projectId={project.id} open={menuOpen} onOpenChange={setMenuOpen} actions={actions} />}
 			</div>
 		);
 
@@ -701,7 +723,7 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 					<ContextMenuItem icon={<HugeiconsIcon icon={Copy01Icon} />} onClick={actions.duplicate}>
 						Duplicate
 					</ContextMenuItem>
-					<ContextMenuItem icon={<HugeiconsIcon icon={InformationCircleIcon} />} onClick={actions.info}>
+					<ContextMenuItem icon={<HugeiconsIcon icon={InformationCircleIcon} />} onClick={actions.infoFromCard}>
 						Details
 					</ContextMenuItem>
 					<ContextMenuItem icon={<HugeiconsIcon icon={Clock01Icon} />} onClick={actions.versions}>
@@ -732,18 +754,20 @@ function ProjectItem({ project, allProjectIds, index }: { project: TProjectMetad
 					if (moved.length) announceTrashed(moved.length);
 				}}
 			/>
-			<ProjectInfoDialog isOpen={info} onOpenChange={setInfo} project={project} />
+			<ProjectInfoDialog isOpen={info} onOpenChange={setInfo} project={project} returnFocus={infoReturnFocus} />
 			<RestoreVersionDialog isOpen={versions} onOpenChange={setVersions} projectId={project.id} projectName={project.name} />
 		</>
 	);
 }
 
 function ProjectMenu({
+	projectId,
 	open,
 	onOpenChange,
 	actions,
 	overlay,
 }: {
+	projectId: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	actions: Record<"open" | "rename" | "duplicate" | "trash" | "info" | "versions", () => void>;
@@ -752,7 +776,6 @@ function ProjectMenu({
 }) {
 	const stop = (e: MouseEvent | KeyboardEvent) => {
 		if ("key" in e && e.key !== "Enter" && e.key !== " ") return;
-		e.preventDefault();
 		e.stopPropagation();
 	};
 	return (
@@ -760,13 +783,14 @@ function ProjectMenu({
 			<DropdownMenuTrigger asChild>
 				<button
 					type="button"
+					data-project-menu-trigger={projectId}
 					aria-label="Project menu"
 					title="More actions"
 					onClick={stop}
 					onKeyDown={stop}
 					onMouseDown={(e) => e.stopPropagation()}
 					className={cn(
-						"flex size-7 shrink-0 items-center justify-center rounded-full transition-colors",
+						"focus-visible:ring-primary flex size-7 shrink-0 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-2",
 						overlay ? "bg-black/55 text-white backdrop-blur-md hover:bg-black/75" : "hover:bg-foreground/10 text-muted-foreground hover:text-foreground",
 					)}
 				>

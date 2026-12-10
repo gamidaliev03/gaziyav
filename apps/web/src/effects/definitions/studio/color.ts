@@ -1,3 +1,5 @@
+import { buildEffectParamPaths, hasEffectParamAnimation } from "@/animation/effect-param-channel";
+import type { EffectParamPath, ElementAnimations } from "@/animation/types";
 import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
 import type { ColorComponent, EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
@@ -193,6 +195,126 @@ export const COLOR_LOOK_OPTIONS = [
 	{ value: "custom", label: "Imported LUT" },
 ];
 
+/** Tagged union representing a validated look selection (built-in, imported LUT, or cleared). */
+export type LookSelection =
+	| { kind: "none" }
+	| { kind: "builtin"; lookId: string; lookIntensity?: number }
+	| { kind: "custom"; lutData: string; lutName: string; lutDigest: string; lookIntensity?: number };
+
+export function isLookPatch(params: ParamValues | undefined): params is ParamValues & { look: string } {
+	return Boolean(params && typeof params.look === "string");
+}
+
+/**
+ * Resolves and validates a look payload into a tagged union.
+ * - Custom LUTs MUST supply non-empty `lutData`.
+ * - With `strictCustomDecode` (default `true`), `lutData` MUST decode cleanly via `customLutTextureId`
+ *   (and match `lutDigest` when present).
+ * - Never borrows missing `lutData` from a destination clip/layer; returns `null` when unavailable.
+ */
+export function resolveLookSelection(
+	params: ParamValues | undefined,
+	options?: { strictCustomDecode?: boolean },
+): LookSelection | null {
+	if (!isLookPatch(params)) return null;
+	const look = params.look;
+	const lookIntensity = typeof params.lookIntensity === "number" && Number.isFinite(params.lookIntensity) ? params.lookIntensity : undefined;
+	if (look === "none") return { kind: "none" };
+	if (look === "custom") {
+		const lutData = typeof params.lutData === "string" ? params.lutData : "";
+		if (!lutData) return null;
+		const strict = options?.strictCustomDecode ?? true;
+		const resolvedDigest = customLutTextureId(lutData);
+		if (strict && !resolvedDigest) return null;
+		if (typeof params.lutDigest === "string" && params.lutDigest.length > 0 && params.lutDigest !== resolvedDigest) {
+			return null;
+		}
+		const lutName = typeof params.lutName === "string" && params.lutName.trim().length > 0 ? params.lutName : "Imported LUT";
+		return {
+			kind: "custom",
+			lutData,
+			lutName,
+			lutDigest: resolvedDigest ?? "",
+			...(lookIntensity !== undefined ? { lookIntensity } : {}),
+		};
+	}
+	if (!look) return null;
+	return {
+		kind: "builtin",
+		lookId: look,
+		...(lookIntensity !== undefined ? { lookIntensity } : {}),
+	};
+}
+
+/**
+ * Encodes a validated look selection into drag payload params.
+ * Returns `null` if a custom LUT cannot be validated/resolved.
+ */
+export function buildLookDragParams(selection: LookSelection): ParamValues | null {
+	if (selection.kind === "none") return { look: "none" };
+	if (selection.kind === "builtin") {
+		return {
+			look: selection.lookId,
+			...(selection.lookIntensity !== undefined ? { lookIntensity: selection.lookIntensity } : {}),
+		};
+	}
+	const digest = customLutTextureId(selection.lutData);
+	if (!digest) return null;
+	return {
+		look: "custom",
+		lutData: selection.lutData,
+		lutName: selection.lutName || "Imported LUT",
+		lutDigest: digest,
+		...(selection.lookIntensity !== undefined ? { lookIntensity: selection.lookIntensity } : {}),
+	};
+}
+
+/**
+ * Centralized look replacement logic shared by inspector clicks, Filters panel apply,
+ * LUT import, and timeline drag-and-drop (clips and adjustment layers).
+ * - Explicit Apply enables the filter component.
+ * - Preserves the effective bypass state of the sibling adjustment component
+ *   (if the whole color node was disabled, restores only the filter and keeps adjustment disabled).
+ * - Preserves intentional zero intensity when the caller does not override lookIntensity.
+ * - Persists custom LUT data and display name together, overwriting any prior destination LUT.
+ */
+export function replaceLookParams({
+	existingParams,
+	enclosingEnabled,
+	selection,
+}: {
+	existingParams: ParamValues;
+	enclosingEnabled: boolean;
+	selection: LookSelection;
+}): { params: ParamValues; enclosingEnabled: boolean } {
+	const next: ParamValues = { ...existingParams };
+	delete next.lutDigest;
+	if (selection.kind === "none") {
+		next.look = "none";
+		return { params: next, enclosingEnabled };
+	}
+
+	const prevAdjustmentEffective = enclosingEnabled && colorComponentEnabled(existingParams, "adjustment");
+	if (next[COLOR_COMPONENT_ENABLED_PARAM.filter] === false) {
+		next[COLOR_COMPONENT_ENABLED_PARAM.filter] = true;
+	}
+	if (!prevAdjustmentEffective) {
+		next[COLOR_COMPONENT_ENABLED_PARAM.adjustment] = false;
+	}
+
+	if (selection.kind === "builtin") {
+		next.look = selection.lookId;
+		if (selection.lookIntensity !== undefined) next.lookIntensity = selection.lookIntensity;
+	} else {
+		next.look = "custom";
+		next.lutData = selection.lutData;
+		next.lutName = selection.lutName;
+		if (selection.lookIntensity !== undefined) next.lookIntensity = selection.lookIntensity;
+	}
+
+	return { params: next, enclosingEnabled: true };
+}
+
 export function colorLutTextureId(p: ParamValues): string | null {
 	if (!colorComponentEnabled(p, "filter")) return null;
 	const look = typeof p.look === "string" ? p.look : "none";
@@ -278,12 +400,51 @@ export function isColorGroupNeutral(group: ColorGroup, p: ParamValues): boolean 
 	});
 }
 
+export function isColorGroupAnimated(
+	group: ColorGroup,
+	options?: { effectId?: string; animations?: ElementAnimations },
+): boolean {
+	return hasEffectParamAnimation({
+		animations: options?.animations,
+		effectId: options?.effectId,
+		paramKeys: COLOR_GROUP_KEYS[group],
+	});
+}
+
+/** True when any base setting in the group differs from default OR any param in the group has animation keys. */
+export function isColorGroupDirty(
+	group: ColorGroup,
+	p: ParamValues,
+	options?: { effectId?: string; animations?: ElementAnimations },
+): boolean {
+	return !isColorGroupNeutral(group, p) || isColorGroupAnimated(group, options);
+}
+
+export function colorGroupAnimationPaths(group: ColorGroup, effectId: string): EffectParamPath[] {
+	return buildEffectParamPaths({ effectId, paramKeys: COLOR_GROUP_KEYS[group] });
+}
+
+export const ALL_COLOR_PARAM_KEYS: readonly string[] = Object.values(COLOR_GROUP_KEYS).flat();
+
+export function allColorAnimationPaths(effectId: string): EffectParamPath[] {
+	return buildEffectParamPaths({ effectId, paramKeys: ALL_COLOR_PARAM_KEYS });
+}
+
 /** The group's settings back to their defaults (the look group also forgets an imported LUT). */
 export function resetColorGroup(group: ColorGroup, p: ParamValues): ParamValues {
 	const next: ParamValues = { ...p };
 	for (const key of COLOR_GROUP_KEYS[group]) {
 		if (key in DEFAULTS) next[key] = DEFAULTS[key];
 		else delete next[key];
+	}
+	return next;
+}
+
+/** Resets every Color group to defaults while preserving component bypass flags (adjustmentEnabled / filterEnabled). */
+export function resetAllColorParams(p: ParamValues): ParamValues {
+	let next: ParamValues = { ...p };
+	for (const group of Object.keys(COLOR_GROUP_KEYS) as ColorGroup[]) {
+		next = resetColorGroup(group, next);
 	}
 	return next;
 }

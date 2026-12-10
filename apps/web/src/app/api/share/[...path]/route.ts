@@ -24,12 +24,13 @@ import { StudioError, explain } from "@/studio/server/errors";
 import * as posts from "@/share/server/posts";
 import { writeCaption } from "@/share/server/caption-writer";
 import { isRenderedFile, renderedStream } from "@/export/server/rendered-file";
-import { saveVideo } from "@/share/server/store";
+import { LeaseExpiredError, releaseVideoLease, renewVideoLease, saveVideo } from "@/share/server/store";
 import { BRAIN_OFF } from "@/studio/server/brain";
 import { SITES } from "@/share/sites";
 import * as late from "@/share/server/late";
 import { createLate } from "@/share/server/late-posts";
-import type { LateView } from "@/share/types";
+import type { TikTokChoice } from "@/share/late";
+import type { LateView, PublishIntent } from "@/share/types";
 import * as smm from "@/share/server/smm";
 
 const LATE_PLATFORMS = new Set(["youtube", "instagram", "tiktok"]);
@@ -48,7 +49,15 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ path: string[] }> };
 const json = (data: unknown, status = 200) => Response.json(data, { status });
-const fail = (error: unknown) => json({ error: error instanceof StudioError ? error.message : explain(error), ...(error instanceof late.LateError && error.detail ? { detail: error.detail } : {}) }, 400);
+const fail = (error: unknown) =>
+	json(
+		{
+			error: error instanceof StudioError ? error.message : explain(error),
+			...(error instanceof late.LateError && error.detail ? { detail: error.detail } : {}),
+			...(error instanceof LeaseExpiredError ? { code: error.code, videoId: error.videoId } : {}),
+		},
+		400,
+	);
 
 // Only the app itself (its window, or its main process from 127.0.0.1); writes carry X-Studio.
 function forbidden(req: Request): Response | null {
@@ -65,7 +74,15 @@ export async function GET(req: Request, ctx: Ctx) {
 	if (denied) return denied;
 	posts.startScheduler();
 	const route = (await ctx.params).path.join("/");
-	if (route === "state") return json({ posts: posts.list(), late: await lateView(new URL(req.url).searchParams.get("fresh") === "1") });
+	if (route === "state") {
+		const storage = posts.storageHealth();
+		return json({
+			posts: posts.list(),
+			late: await lateView(new URL(req.url).searchParams.get("fresh") === "1"),
+			storageHealth: storage.health,
+			...(storage.backupPosts ? { backupPosts: storage.backupPosts } : {}),
+		});
+	}
 	if (route === "late/done") return new Response(DONE_PAGE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 	if (route === "late/tiktok") {
 		try {
@@ -86,6 +103,38 @@ function postPrivacy(value: unknown): "private" | "unlisted" | "public" {
 	throw new StudioError("Choose who can watch this post.");
 }
 
+function parsePublishIntent(value: unknown): PublishIntent | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "object") throw new StudioError("Invalid publish intent.");
+	const v = value as Record<string, unknown>;
+	if (v.kind === "now") return { kind: "now" };
+	if (v.kind === "schedule" && typeof v.scheduledFor === "number" && Number.isFinite(v.scheduledFor)) {
+		return { kind: "schedule", scheduledFor: v.scheduledFor };
+	}
+	throw new StudioError("Invalid publish intent.");
+}
+
+function parseTikTokChoice(raw: unknown): TikTokChoice | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const tk = raw as Record<string, unknown>;
+	const rawConsent = tk.consent && typeof tk.consent === "object" ? (tk.consent as Record<string, unknown>) : null;
+	return {
+		privacyLevel: String(tk.privacyLevel ?? ""),
+		allowComment: tk.allowComment === true,
+		allowDuet: tk.allowDuet === true,
+		allowStitch: tk.allowStitch === true,
+		...(rawConsent
+			? {
+					consent: {
+						contentPreviewConfirmed: rawConsent.contentPreviewConfirmed === true,
+						expressConsentGiven: rawConsent.expressConsentGiven === true,
+						digest: String(rawConsent.digest ?? ""),
+					},
+				}
+			: {}),
+	};
+}
+
 export async function POST(req: Request, ctx: Ctx) {
 	const denied = forbidden(req);
 	if (denied) return denied;
@@ -97,22 +146,39 @@ export async function POST(req: Request, ctx: Ctx) {
 		posts.startScheduler();
 		if (route === "video") {
 			// a long render is already on disk: read from there, not through the page's memory
-			const from = new URL(req.url).searchParams.get("from");
+			const u = new URL(req.url);
+			const from = u.searchParams.get("from");
+			const intentId = u.searchParams.get("intentId") ?? undefined;
 			if (from && !isRenderedFile(from)) return json({ error: "The rendered file is gone. Post again." }, 400);
-			return json({ id: (await saveVideo(from ? renderedStream(from) : req.body)).id });
+			const saved = await saveVideo(from ? renderedStream(from) : req.body, false, { intentId });
+			return json({ id: saved.id, leaseId: saved.leaseId, checksum: saved.checksum });
 		}
-		if (route === "cover") return json({ id: await smm.saveCover(await req.arrayBuffer()) });
+		if (route === "video/renew") {
+			const ids = Array.isArray(body.ids) ? body.ids.map(String) : typeof body.id === "string" ? [body.id] : [];
+			const leases = ids.map((vid) => renewVideoLease(vid));
+			return json({ leases });
+		}
+		if (route === "video/release") {
+			const ids = Array.isArray(body.ids) ? body.ids.map(String) : typeof body.id === "string" ? [body.id] : [];
+			for (const vid of ids) releaseVideoLease(vid);
+			return json({ ok: true });
+		}
+		if (route === "cover") {
+			const saved = await smm.saveCoverWithChecksum(await req.arrayBuffer());
+			return json({ id: saved.id, checksum: saved.checksum });
+		}
 		const id = String(body.id ?? "");
 		switch (route) {
 			case "post": {
 				const text = (body.text ?? {}) as Record<string, unknown>;
+				const intent = parsePublishIntent(body.intent);
 				if (Array.isArray(body.targets)) {
-					const tk = (body.tiktok ?? null) as Record<string, unknown> | null;
 					const made = createLate({
 						video: String(body.video ?? ""),
 						project: String(body.project ?? "Video"),
 						targets: (body.targets as Array<Record<string, unknown>>).map((t) => {
 							const own = t?.text && typeof t.text === "object" ? (t.text as Record<string, unknown>) : null;
+							const targetTiktok = parseTikTokChoice(t?.tiktok);
 							return {
 								platform: String(t?.platform ?? "") as never,
 								accountId: String(t?.accountId ?? ""),
@@ -120,12 +186,19 @@ export async function POST(req: Request, ctx: Ctx) {
 								...(own ? { text: { title: String(own.title ?? ""), description: String(own.description ?? ""), hashtags: String(own.hashtags ?? ""), ...(Array.isArray(own.tags) ? { tags: own.tags.map(String) } : {}) } } : {}),
 								...(t?.extra && typeof t.extra === "object" ? { extra: t.extra as never } : {}),
 								...(typeof t?.video === "string" && t.video ? { video: t.video } : {}),
+								...(targetTiktok ? { tiktok: targetTiktok } : {}),
+								...(typeof t?.madeForKids === "boolean" ? { madeForKids: t.madeForKids } : {}),
+								...(typeof t?.mediaDurationSec === "number" && Number.isFinite(t.mediaDurationSec) ? { mediaDurationSec: t.mediaDurationSec } : {}),
+								...(typeof t?.renderVariant === "string" && t.renderVariant ? { renderVariant: t.renderVariant } : {}),
 							};
 						}),
 						text: { title: String(text.title ?? ""), description: String(text.description ?? ""), hashtags: String(text.hashtags ?? "") },
 						privacy,
-						tiktok: tk ? { privacyLevel: String(tk.privacyLevel ?? ""), allowComment: tk.allowComment === true, allowDuet: tk.allowDuet === true, allowStitch: tk.allowStitch === true } : undefined,
+						intent,
+						tiktok: parseTikTokChoice(body.tiktok),
+						...(typeof body.madeForKids === "boolean" ? { madeForKids: body.madeForKids } : {}),
 						at: typeof body.at === "number" ? body.at : null,
+						...(typeof body.clientIntentId === "string" && body.clientIntentId ? { clientIntentId: body.clientIntentId } : {}),
 					});
 					return json({ posts: made });
 				}
@@ -135,6 +208,7 @@ export async function POST(req: Request, ctx: Ctx) {
 					platforms: Array.isArray(body.platforms) ? (body.platforms as never[]) : [],
 					text: { title: String(text.title ?? ""), description: String(text.description ?? ""), hashtags: String(text.hashtags ?? "") },
 					privacy,
+					intent,
 					at: typeof body.at === "number" ? body.at : null,
 				});
 				return json({ posts: made });
@@ -180,9 +254,29 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "retry":
 				await posts.retry(id);
 				return json({ posts: posts.list() });
-			case "cancel":
-				await posts.cancel(id);
+			case "reschedule":
+				if (typeof body.at !== "number" || !Number.isFinite(body.at)) throw new StudioError("Pick a valid schedule time.");
+				await posts.reschedule(id, body.at);
 				return json({ posts: posts.list() });
+			case "publish-now":
+				await posts.publishNow(id, body.confirm === true);
+				return json({ posts: posts.list() });
+			case "retry-cover":
+				await posts.retryCover(id, typeof body.coverImage === "string" ? body.coverImage : undefined);
+				return json({ posts: posts.list() });
+			case "continue-without-cover":
+				await posts.continueWithoutCover(id, body.confirm === true);
+				return json({ posts: posts.list() });
+			case "cancel": {
+				const result = await posts.cancel(id);
+				return json({ posts: posts.list(), result });
+			}
+			case "recover": {
+				const action = body.action === "reset" ? "reset" : "restore-backup";
+				const restored = posts.recoverStorage(action);
+				const storage = posts.storageHealth();
+				return json({ posts: restored, storageHealth: storage.health });
+			}
 			case "remove":
 				posts.remove(id);
 				return json({ posts: posts.list() });

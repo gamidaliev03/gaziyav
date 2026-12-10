@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
+import hashlib
+import json
 import math
 import mimetypes
 import shutil
@@ -19,11 +22,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .editor_access import accepts_editor_key
+from .editor_access import DEFAULT_MEDIA_GRANT_TTL_SECONDS, MEDIA_GRANT_ACTIONS, MediaGrantManager, accepts_editor_key
 from . import config, registry, voice_presets
 from .job_limits import SpawnRejected, tbdub_cpu_accounting
 from .result_retention import RESULT_POLICY, ResultRetention
-from .store import asset_descriptor, new_id, now, resolve_rel, retry_job_id
+from .store import (
+    MAX_DAILY_CAP_CENTS,
+    asset_descriptor,
+    file_sha256,
+    new_id,
+    normalize_media_rel,
+    now,
+    resolve_media_rel,
+    resolve_rel,
+    retry_job_id,
+    validate_daily_cap_usd,
+)
 
 MAX_UPLOAD = config.MAX_UPLOAD_BYTES
 JOB_CAPABILITIES = {"approved_max_usd": True}
@@ -60,6 +74,7 @@ class Runtime:
     missing_weights_gb: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Optional[float]]] = None
     extras: Dict[str, Any] = field(default_factory=dict)
     budget_lock: Any = field(default_factory=threading.Lock, repr=False)
+    media_grants: MediaGrantManager = field(default_factory=MediaGrantManager, repr=False)
 
 
 class JobRequest(BaseModel):
@@ -140,14 +155,187 @@ def _job_budget(model: Dict[str, Any], plan: Dict[str, Any]) -> tuple[float, flo
     return estimate, cost_limit, gpu_budget, prep_seconds, timeout_seconds
 
 
+MAX_IDEMPOTENCY_KEY_LENGTH = 200
+
+
 def _idempotency_key(payload: JobRequest) -> str:
-    """The client's retry key: the same key must never buy a second GPU run."""
+    """Validate the client's retry key strictly without truncation."""
     meta = payload.meta or {}
     for name in ("idempotencyKey", "idempotency_key"):
-        value = meta.get(name)
-        if isinstance(value, (str, int)) and str(value).strip():
-            return str(value).strip()[:200]
+        if name not in meta or meta[name] is None:
+            continue
+        value = meta[name]
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_idempotency_key", "reason": "invalid_type"},
+            )
+        key = str(value).strip()
+        if not key:
+            continue
+        if len(key) > MAX_IDEMPOTENCY_KEY_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "invalid_idempotency_key",
+                    "reason": "too_long",
+                    "max_length": MAX_IDEMPOTENCY_KEY_LENGTH,
+                },
+            )
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_idempotency_key", "reason": "invalid_syntax"},
+            )
+        return key
     return ""
+
+
+def _workspace_scope(runtime: "Runtime") -> str:
+    if not runtime.auth_key:
+        return "local"
+    return hashlib.sha256(runtime.auth_key.encode("utf-8")).hexdigest()[:16]
+
+
+def _canonical_params_for_digest(
+    model: Dict[str, Any],
+    raw_params: Dict[str, Any],
+    normalized_params: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build deterministic normalized params for idempotency hashing (without random seed drift)."""
+    canonical = dict(normalized_params)
+    raw = raw_params or {}
+    for spec in registry.resolved_params(model):
+        if spec.get("type") == "seed":
+            key = spec["key"]
+            raw_seed = raw.get(key, spec.get("default"))
+            try:
+                parsed = int(raw_seed) if raw_seed is not None else -1
+            except (TypeError, ValueError):
+                parsed = -1
+            if parsed == -1:
+                canonical[key] = -1
+    return canonical
+
+
+def _idempotency_payload_digest(
+    runtime: "Runtime",
+    model_id: str,
+    canonical_params: Dict[str, Any],
+    inputs: Dict[str, List[Dict[str, Any]]],
+) -> str:
+    """Canonical digest binding an idempotency key to its exact logical request."""
+    canonical_inputs = {
+        slot: [
+            {
+                "rel": str(item.get("rel") or ""),
+                "sha256": str(item.get("sha256") or ""),
+            }
+            for item in (items or [])
+        ]
+        for slot, items in sorted((inputs or {}).items())
+    }
+    body = {
+        "workspace": _workspace_scope(runtime),
+        "model_id": model_id,
+        "params": canonical_params,
+        "inputs": canonical_inputs,
+    }
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _matches_idempotency_digest(
+    runtime: "Runtime",
+    existing: Dict[str, Any],
+    expected_digest: str,
+    model_id: str,
+    canonical_params: Dict[str, Any],
+    inputs: Dict[str, List[Dict[str, Any]]],
+    approved_max_usd: Optional[float],
+) -> bool:
+    existing_approved = existing.get("approved_max_usd")
+    # Preserve attach-only recovery (approved_max_usd in (None, 0)) while rejecting conflicting non-zero caps.
+    if (
+        existing_approved is not None
+        and approved_max_usd is not None
+        and approved_max_usd != 0
+        and round(float(existing_approved), 6) != round(float(approved_max_usd), 6)
+    ):
+        return False
+    stored = existing.get("idempotency_digest")
+    if isinstance(stored, str) and stored:
+        return stored == expected_digest
+    # Compatibility fallback for legacy jobs saved before idempotency_digest existed.
+    if str(existing.get("model_id") or "") != model_id:
+        return False
+    existing_params = dict(existing.get("params") or {})
+    if canonical_params.get("seed") == -1 and "seed" in existing_params:
+        existing_params["seed"] = -1
+    if existing_params != canonical_params:
+        return False
+    existing_inputs = {
+        slot: [str(item.get("rel") or "") for item in (items or [])]
+        for slot, items in sorted((existing.get("inputs") or {}).items())
+    }
+    requested_inputs = {
+        slot: [str(item.get("rel") or "") for item in (items or [])]
+        for slot, items in sorted((inputs or {}).items())
+    }
+    return existing_inputs == requested_inputs
+
+
+def _parse_daily_cap_request(payload: Any) -> float:
+    """Strict money schema for POST /api/daily-cap."""
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+    has_unlimited = "unlimited" in payload
+    has_cents = "daily_cap_cents" in payload and payload.get("daily_cap_cents") is not None
+    has_usd = "daily_cap_usd" in payload and payload.get("daily_cap_usd") is not None
+
+    if has_unlimited:
+        raw_unlimited = payload.get("unlimited")
+        if type(raw_unlimited) is not bool:
+            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+        if raw_unlimited:
+            if has_cents and payload.get("daily_cap_cents") != 0:
+                raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+            if has_usd:
+                try:
+                    usd_val, _, is_unlim = validate_daily_cap_usd(payload.get("daily_cap_usd"))
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Некорректный дневной лимит") from None
+                if not is_unlim or usd_val != 0.0:
+                    raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+            return 0.0
+        if not has_cents and not has_usd:
+            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+
+    if has_cents:
+        raw_cents = payload.get("daily_cap_cents")
+        if isinstance(raw_cents, bool) or not isinstance(raw_cents, int) or raw_cents < 0 or raw_cents > MAX_DAILY_CAP_CENTS:
+            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+        if raw_cents == 0 and has_unlimited and payload.get("unlimited") is False:
+            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+        usd = raw_cents / 100.0
+        if has_usd:
+            try:
+                usd_check, cents_check, _ = validate_daily_cap_usd(payload.get("daily_cap_usd"))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Некорректный дневной лимит") from None
+            if cents_check != raw_cents or usd_check != usd:
+                raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+        return usd
+
+    if not has_usd:
+        raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+    try:
+        usd, _, is_unlimited = validate_daily_cap_usd(payload.get("daily_cap_usd"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Некорректный дневной лимит") from None
+    if is_unlimited and has_unlimited and payload.get("unlimited") is False:
+        raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+    return usd
 
 
 def _deduplicated_job(runtime: "Runtime", existing: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -462,9 +650,23 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             if runtime.mode == "modal":
                 raise HTTPException(status_code=503, detail="STUDIO_KEY не настроен; API закрыт")
             return
-        supplied = request.headers.get("x-studio-key") or request.query_params.get("key") or ""
+        # Workspace credentials are accepted via request header only, never query strings.
+        supplied = request.headers.get("x-studio-key") or ""
         if not accepts_editor_key(runtime.auth_key, supplied):
             raise HTTPException(status_code=401, detail="Неверный ключ доступа")
+
+    def authorize_media_request(request: Request, *, canonical_rel: str, action: str) -> None:
+        if not runtime.auth_key:
+            if runtime.mode == "modal":
+                raise HTTPException(status_code=503, detail="STUDIO_KEY не настроен; API закрыт")
+            return
+        header_key = request.headers.get("x-studio-key") or ""
+        if header_key and accepts_editor_key(runtime.auth_key, header_key):
+            return
+        grant = request.query_params.get("grant") or ""
+        if grant and runtime.media_grants.verify(runtime.auth_key, grant, rel=canonical_rel, action=action):
+            return
+        raise HTTPException(status_code=401, detail="Неверный ключ доступа")
 
     # ------------------------------------------------------------- meta
     @app.get("/api/health")
@@ -577,6 +779,9 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             except Exception as exc:
                 target.unlink(missing_ok=True)
                 raise HTTPException(status_code=503, detail="Modal не сохранил файл, повторите загрузку") from exc
+        if hasattr(runtime.store, "register_asset"):
+            asset_record = runtime.store.register_asset(rel, kind=str(descriptor.get("kind") or "file"), scope="upload")
+            descriptor["asset_id"] = asset_record["asset_id"]
         return descriptor
 
     # -------------------------------------------------------------- files
@@ -592,18 +797,50 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def readable_file(rel: str, reload_delay: float = 0) -> Path:
+    def _has_symlink_component(root: Path, rel_parts: tuple[str, ...]) -> bool:
+        current = root
+        for part in rel_parts:
+            current = current / part
+            if current.is_symlink():
+                return True
+        return False
+
+    def _is_authorized_out_asset(job_id: str, canonical_rel: str) -> bool:
+        job = runtime.store.get(job_id)
+        if job is not None:
+            outputs = job.get("outputs") or []
+            if outputs:
+                declared = {
+                    normalize_media_rel(str(item.get("rel")))
+                    for item in outputs
+                    if isinstance(item, dict) and item.get("rel")
+                }
+                return canonical_rel in declared
+            # Legacy jobs without an outputs array remain readable only if completed.
+            return job.get("status") == "done"
+        if hasattr(runtime.store, "get_asset_by_rel") and runtime.store.get_asset_by_rel(canonical_rel):
+            return True
+        return False
+
+    def resolve_authorized_media(rel: str, reload_delay: float = 0) -> tuple[Path, str]:
         try:
-            path = resolve_rel(rel)
+            canonical_request = normalize_media_rel(rel)
+            path, root_name, canonical_rel = resolve_media_rel(canonical_request)
         except ValueError:
-            raise HTTPException(status_code=400, detail="Плохой путь")
-        # Check the resolved path as the output may still await a bounded cleanup batch.
-        slots = path.relative_to(config.DATA_DIR.resolve()).parts
-        if len(slots) >= 3 and slots[0] == "out" and retention.expired(slots[1], runtime.store.get(slots[1])):
+            raise HTTPException(status_code=400, detail="Плохой путь") from None
+        except PermissionError:
+            raise HTTPException(status_code=403, detail="Доступ к файлу запрещён") from None
+
+        req_parts = tuple(canonical_request.split("/"))
+        canon_parts = tuple(canonical_rel.split("/"))
+        approved_root = config.approved_media_roots()[root_name]
+
+        # Check expiry first for job outputs (including symlink aliases inside out/).
+        if root_name == "out" and len(canon_parts) >= 3 and retention.expired(canon_parts[1], runtime.store.get(canon_parts[1])):
             # An alias can resolve to an expired file, but only the job's own path can purge it.
-            if Path(rel).parts[:2] == slots[:2]:
+            if req_parts[:2] == canon_parts[:2]:
                 try:
-                    retention.purge_expired(slots[1])
+                    retention.purge_expired(canon_parts[1])
                 except Exception:
                     # Expiry still applies if disk cleanup or the volume commit must be retried.
                     pass
@@ -612,6 +849,29 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                 detail="Срок хранения результата в Modal истёк",
                 headers={"Cache-Control": "private, no-store"},
             )
+
+        # Reject symlinks inside approved media roots for live reads (prevents cross-job/alias reads).
+        if _has_symlink_component(approved_root, req_parts[1:]):
+            raise HTTPException(status_code=403, detail="Доступ к файлу запрещён")
+
+        if root_name == "uploads":
+            if len(canon_parts) != 2:
+                raise HTTPException(status_code=403, detail="Доступ к файлу запрещён")
+        elif root_name == "voice-presets":
+            if (
+                len(canon_parts) != 3
+                or voice_presets.get_preset(canon_parts[1]) is None
+                or canon_parts[2] not in ("sample.m4a", "sample.wav")
+            ):
+                raise HTTPException(status_code=403, detail="Доступ к файлу запрещён")
+        elif root_name == "out":
+            if len(canon_parts) != 3:
+                raise HTTPException(status_code=403, detail="Доступ к файлу запрещён")
+            if not _is_authorized_out_asset(canon_parts[1], canonical_rel):
+                raise HTTPException(status_code=404, detail="Файл не найден")
+        else:
+            raise HTTPException(status_code=403, detail="Доступ к файлу запрещён")
+
         if not path.exists() and runtime.on_file_missing:
             try:
                 runtime.on_file_missing()
@@ -620,19 +880,133 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             if reload_delay:
                 time.sleep(reload_delay)
         if not path.is_file():
+            if root_name == "out" and len(canon_parts) >= 3 and retention.expired(canon_parts[1], runtime.store.get(canon_parts[1])):
+                raise HTTPException(
+                    status_code=410,
+                    detail="Срок хранения результата в Modal истёк",
+                    headers={"Cache-Control": "private, no-store"},
+                )
             raise HTTPException(status_code=404, detail="Файл не найден")
-        return path
+        return path, canonical_rel
 
-    @app.get("/api/files/{rel:path}", dependencies=[Depends(check_key)])
-    def files(rel: str) -> FileResponse:
-        path = readable_file(rel, reload_delay=0.2)
-        media_type = "audio/mp4" if path.suffix.lower() == ".m4a" else mimetypes.guess_type(path.name)[0]
-        return FileResponse(path, media_type=media_type or "application/octet-stream", filename=path.name, headers={"Cache-Control": "private, no-store"})
+    def _serve_authorized_media(path: Path, canonical_rel: str, *, as_download: bool) -> FileResponse:
+        # Re-verify containment, regular-file kind, and expiry at open time (handles concurrent cleanup).
+        try:
+            st = path.stat()
+            if not path.is_file() or st.st_size < 0:
+                raise FileNotFoundError()
+            with open(path, "rb"):
+                pass
+        except OSError:
+            parts = canonical_rel.split("/")
+            if len(parts) >= 3 and parts[0] == "out" and retention.expired(parts[1], runtime.store.get(parts[1])):
+                raise HTTPException(
+                    status_code=410,
+                    detail="Срок хранения результата в Modal истёк",
+                    headers={"Cache-Control": "private, no-store"},
+                ) from None
+            raise HTTPException(status_code=404, detail="Файл не найден") from None
+        if as_download:
+            media_type = "application/octet-stream"
+        else:
+            media_type = "audio/mp4" if path.suffix.lower() == ".m4a" else (mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        return FileResponse(path, media_type=media_type, filename=path.name, headers={"Cache-Control": "private, no-store"})
 
-    @app.get("/api/download/{rel:path}", dependencies=[Depends(check_key)])
-    def download(rel: str) -> FileResponse:
-        path = readable_file(rel)
-        return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers={"Cache-Control": "private, no-store"})
+    @app.post("/api/media-grant", dependencies=[Depends(check_key)])
+    def issue_media_grant(payload: Dict[str, Any]) -> Dict[str, Any]:
+        rel = payload.get("rel")
+        asset_id = payload.get("asset_id")
+        if asset_id and not rel and hasattr(runtime.store, "get_asset"):
+            record = runtime.store.get_asset(str(asset_id))
+            if not record:
+                raise HTTPException(status_code=404, detail="Файл не найден")
+            rel = record.get("rel")
+        if not isinstance(rel, str) or not rel.strip():
+            raise HTTPException(status_code=400, detail="Не указан путь к файлу")
+        action = str(payload.get("action") or "view")
+        if action not in MEDIA_GRANT_ACTIONS:
+            raise HTTPException(status_code=400, detail="Недопустимое действие доступа")
+        raw_ttl = payload.get("ttl_seconds", DEFAULT_MEDIA_GRANT_TTL_SECONDS)
+        if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float)) or not math.isfinite(raw_ttl) or raw_ttl <= 0:
+            raise HTTPException(status_code=400, detail="Некорректный срок действия доступа")
+        _, canonical_rel = resolve_authorized_media(rel)
+        prefix = "/api/download/" if action == "download" else "/api/files/"
+        if not runtime.auth_key:
+            return {
+                "grant": None,
+                "grant_id": None,
+                "rel": canonical_rel,
+                "action": action,
+                "expires_at": None,
+                "url": f"{prefix}{canonical_rel}",
+            }
+        issued = runtime.media_grants.issue(
+            runtime.auth_key,
+            rel=canonical_rel,
+            action=action,
+            ttl_seconds=int(raw_ttl),
+        )
+        return {
+            **issued,
+            "url": f"{prefix}{canonical_rel}?grant={issued['grant']}",
+        }
+
+    @app.post("/api/media-grant/revoke", dependencies=[Depends(check_key)])
+    def revoke_media_grant(payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = payload or {}
+        revoke_all = body.get("all") is True
+        grant_id = body.get("grant_id")
+        if not revoke_all and (not isinstance(grant_id, str) or not grant_id.strip()):
+            raise HTTPException(status_code=400, detail="Укажите grant_id или all=true")
+        runtime.media_grants.revoke(grant_id=str(grant_id).strip() if grant_id else None, revoke_all=revoke_all)
+        return {"ok": True}
+
+    @app.get("/api/files/{rel:path}")
+    def files(rel: str, request: Request) -> FileResponse:
+        try:
+            _, _, canonical_rel = resolve_media_rel(rel)
+        except (ValueError, PermissionError):
+            # Still enforce auth before disclosing path authorization state.
+            authorize_media_request(request, canonical_rel="", action="view")
+            canonical_rel = ""
+        else:
+            authorize_media_request(request, canonical_rel=canonical_rel, action="view")
+        path, canonical_rel = resolve_authorized_media(rel, reload_delay=0.2)
+        return _serve_authorized_media(path, canonical_rel, as_download=False)
+
+    @app.get("/api/download/{rel:path}")
+    def download(rel: str, request: Request) -> FileResponse:
+        try:
+            _, _, canonical_rel = resolve_media_rel(rel)
+        except (ValueError, PermissionError):
+            authorize_media_request(request, canonical_rel="", action="download")
+            canonical_rel = ""
+        else:
+            authorize_media_request(request, canonical_rel=canonical_rel, action="download")
+        path, canonical_rel = resolve_authorized_media(rel)
+        return _serve_authorized_media(path, canonical_rel, as_download=True)
+
+    @app.get("/api/assets/{asset_id}")
+    def get_asset(asset_id: str, request: Request) -> FileResponse:
+        record = runtime.store.get_asset(asset_id) if hasattr(runtime.store, "get_asset") else None
+        if not record or not record.get("rel"):
+            authorize_media_request(request, canonical_rel="", action="view")
+            raise HTTPException(status_code=404, detail="Файл не найден")
+        rel = str(record["rel"])
+        authorize_media_request(request, canonical_rel=normalize_media_rel(rel), action="view")
+        path, canonical_rel = resolve_authorized_media(rel, reload_delay=0.2)
+        return _serve_authorized_media(path, canonical_rel, as_download=False)
+
+    @app.get("/api/assets/{asset_id}/download")
+    def download_asset(asset_id: str, request: Request) -> FileResponse:
+        record = runtime.store.get_asset(asset_id) if hasattr(runtime.store, "get_asset") else None
+        if not record or not record.get("rel"):
+            authorize_media_request(request, canonical_rel="", action="download")
+            raise HTTPException(status_code=404, detail="Файл не найден")
+        rel = str(record["rel"])
+        authorize_media_request(request, canonical_rel=normalize_media_rel(rel), action="download")
+        path, canonical_rel = resolve_authorized_media(rel)
+        return _serve_authorized_media(path, canonical_rel, as_download=True)
 
     # -------------------------------------------------- synthetic voice library
     @app.get("/api/voice-presets", dependencies=[Depends(check_key)])
@@ -715,10 +1089,6 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             raise HTTPException(status_code=409, detail="Модель скрыта: запуск не подтверждён на реальной GPU")
 
         idempotency_key = _idempotency_key(payload)
-        existing = runtime.store.get_by_idempotency(idempotency_key, model["id"]) if idempotency_key else None
-        held = _deduplicated_job(runtime, existing)
-        if held:
-            return {**held, "deduplicated": True}
 
         if model.get("task") in ("h3_video", "h3_extend", "h3_reference"):
             for key in ("resolution", "resolution_max"):
@@ -754,6 +1124,7 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             if invalid_steps:
                 raise HTTPException(status_code=400, detail=f"TBDub поддерживает только официальные {expected_steps} шага для этого режима")
         inputs: Dict[str, List[Dict[str, Any]]] = {}
+        input_identities: Dict[str, List[Dict[str, Any]]] = {}
         input_seconds = 0.0
         for slot, items in (payload.inputs or {}).items():
             rules = (model.get("inputs") or {})
@@ -763,12 +1134,13 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             if len(items or []) > maximum:
                 raise HTTPException(status_code=400, detail=f"Для «{slot}» можно не больше {maximum} файлов")
             checked = []
+            identities = []
             for item in items or []:
                 rel = str(item.get("rel") or "")
                 try:
-                    path = resolve_rel(rel)
-                except ValueError:
-                    raise HTTPException(status_code=400, detail="Плохой путь к файлу")
+                    path, _, canonical_rel = resolve_media_rel(rel)
+                except (ValueError, PermissionError):
+                    raise HTTPException(status_code=400, detail="Плохой путь к файлу") from None
                 for _attempt in range(3):
                     if path.is_file() or not runtime.on_file_missing:
                         break
@@ -781,7 +1153,7 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                     time.sleep(0.25)
                 if not path.is_file():
                     raise HTTPException(status_code=400, detail=f"Файл не найден: {rel}")
-                descriptor = asset_descriptor(rel, path)
+                descriptor = asset_descriptor(canonical_rel, path)
                 required_kind = MEDIA_INPUT_KINDS.get(slot)
                 if required_kind and descriptor["kind"] != required_kind:
                     raise HTTPException(status_code=400, detail=f"Для «{slot}» нужен {required_kind}")
@@ -798,11 +1170,13 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                     if duration > duration_limit:
                         raise HTTPException(status_code=400, detail=f"Длительность «{slot}» больше безопасного лимита {duration_limit:g} с")
                     input_seconds = max(input_seconds, duration)
-                transport = {"rel": rel, "kind": descriptor["kind"], "name": descriptor["name"]}
+                transport = {"rel": canonical_rel, "kind": descriptor["kind"], "name": descriptor["name"]}
                 if model.get("task") == "tbdub" and slot == "video" and descriptor.get("duration"):
                     transport["duration"] = descriptor["duration"]
                 checked.append(transport)
+                identities.append({"rel": canonical_rel, "sha256": file_sha256(path)})
             inputs[slot] = checked
+            input_identities[slot] = identities
 
         missing = registry.missing_inputs(model, inputs)
         if missing:
@@ -823,6 +1197,39 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                 raise HTTPException(status_code=400, detail="Для клонирования нужен аудиореференс")
         elif "prompt" in {spec["key"] for spec in registry.resolved_params(model)} and not str(params.get("prompt") or "").strip():
             raise HTTPException(status_code=400, detail="Пустой промпт")
+
+        canonical_params = _canonical_params_for_digest(model, payload.params, params)
+        idempotency_digest = ""
+        if idempotency_key:
+            idempotency_digest = _idempotency_payload_digest(
+                runtime,
+                model["id"],
+                canonical_params,
+                input_identities,
+            )
+            # Check deduplication/collision before running new-job budget checks so
+            # genuine retries attach even if caps tightened after initial acceptance.
+            with runtime.budget_lock:
+                existing = runtime.store.get_by_idempotency(idempotency_key, model["id"])
+                held = _deduplicated_job(runtime, existing)
+                if held:
+                    if not _matches_idempotency_digest(
+                        runtime,
+                        held,
+                        idempotency_digest,
+                        model["id"],
+                        canonical_params,
+                        input_identities,
+                        payload.approved_max_usd,
+                    ):
+                        raise HTTPException(
+                            status_code=409,
+                            detail={
+                                "code": "idempotency_key_conflict",
+                                "message": "Ключ идемпотентности уже использован для другого запроса.",
+                            },
+                        )
+                    return {**held, "deduplicated": True}
 
         try:
             missing_gb = runtime.missing_weights_gb(model, params) if runtime.missing_weights_gb else None
@@ -882,11 +1289,28 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
             job["approved_max_usd"] = payload.approved_max_usd
         if idempotency_key:
             job["idempotency_key"] = idempotency_key
+            job["idempotency_digest"] = idempotency_digest
         with runtime.budget_lock:
             cap = config.DAILY_CAP_USD
             existing = runtime.store.get_by_idempotency(idempotency_key, model["id"]) if idempotency_key else None
             held = _deduplicated_job(runtime, existing)
             if held:
+                if not _matches_idempotency_digest(
+                    runtime,
+                    held,
+                    idempotency_digest,
+                    model["id"],
+                    canonical_params,
+                    input_identities,
+                    payload.approved_max_usd,
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "idempotency_key_conflict",
+                            "message": "Ключ идемпотентности уже использован для другого запроса.",
+                        },
+                    )
                 return {**held, "deduplicated": True}
             if payload.approved_max_usd is not None and cost_limit > payload.approved_max_usd:
                 raise HTTPException(status_code=409, detail={
@@ -900,7 +1324,9 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                 if hasattr(runtime.store, "committed_today")
                 else runtime.store.spent_today()
             )
-            if cap > 0 and committed + cost_limit > cap + 1e-9:
+            cap_dec = Decimal(str(cap))
+            limit_dec = Decimal(str(cost_limit))
+            if cap_dec > 0 and Decimal(str(committed)) + limit_dec > cap_dec:
                 # Forget reservations of jobs whose worker is long dead before
                 # telling the user the daily cap is reached.
                 try:
@@ -912,7 +1338,7 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                     if hasattr(runtime.store, "committed_today")
                     else runtime.store.spent_today()
                 )
-            if cap > 0 and committed + cost_limit > cap + 1e-9:
+            if cap_dec > 0 and Decimal(str(committed)) + limit_dec > cap_dec:
                 raise HTTPException(
                     status_code=429,
                     detail=f"Дневной лимит ${cap:.2f} будет превышен с учётом активных задач (${committed:.2f} зарезервировано).",
@@ -923,6 +1349,22 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
                 if not runtime.store.put(job, if_absent=True):
                     current = runtime.store.get(job_id)
                     if current:
+                        if not _matches_idempotency_digest(
+                            runtime,
+                            current,
+                            idempotency_digest,
+                            model["id"],
+                            canonical_params,
+                            input_identities,
+                            payload.approved_max_usd,
+                        ):
+                            raise HTTPException(
+                                status_code=409,
+                                detail={
+                                    "code": "idempotency_key_conflict",
+                                    "message": "Ключ идемпотентности уже использован для другого запроса.",
+                                },
+                            )
                         return {**current, "deduplicated": True}
                     raise HTTPException(status_code=503, detail="Не удалось проверить сохранённый запуск задачи")
             else:
@@ -1033,12 +1475,7 @@ def create_app(runtime: Runtime, *, controller_inputs: int = 1) -> FastAPI:
 
     @app.post("/api/daily-cap", dependencies=[Depends(check_key)])
     def set_daily_cap(payload: Dict[str, Any]) -> Dict[str, Any]:
-        try:
-            value = float(payload.get("daily_cap_usd"))
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
-        if not math.isfinite(value) or value < 0:
-            raise HTTPException(status_code=400, detail="Некорректный дневной лимит")
+        value = _parse_daily_cap_request(payload)
         with runtime.budget_lock:
             runtime.store.set_daily_cap(value)
         return runtime.store.stats()

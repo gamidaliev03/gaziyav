@@ -8,7 +8,7 @@ import type {
 	TTimelineViewState,
 } from "@/project/types";
 import type { ExportOptions, ExportResult, ExportState } from "@/export";
-import { sliceActiveSceneToRange } from "@/in-out/slice";
+import { planSliceTracksToRange } from "@/in-out/slice";
 import { storageService } from "@/services/storage/service";
 import { flushPendingDiskCopy } from "@/services/storage/disk-copies";
 import { isProjectSnapshot } from "@/services/storage/project-copy";
@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { t } from "@/i18n";
 import { generateUUID } from "@/utils/id";
 import { flushRemovedMedia } from "@/commands/media/remove-media-asset";
+import { flushPendingMediaWrites } from "@/commands/media/add-media-asset";
 import { UpdateProjectSettingsCommand } from "@/commands/project";
 import { DEFAULT_BACKGROUND_COLOR } from "@/background/color";
 import { DEFAULT_CANVAS_SIZE } from "@/canvas/sizes";
@@ -49,6 +50,7 @@ import {
 	readRecoveryJournalAnywhere,
 	recoverySnapshotTime,
 	writeRecoveryJournal,
+	writeRecoveryJournalWithReceipt,
 	type RecoveryJournalEntry,
 } from "@/services/storage/recovery";
 import { isStorageQuotaExceededError, readStorageQuotaStatus } from "@/services/storage/quota";
@@ -96,6 +98,8 @@ export class ProjectManager {
 	private recoveryEntry: RecoveryJournalEntry | null = null;
 	private lastBackupAt = 0;
 	private saveFailing = false;
+	private latestSaveFailureProjectId: string | null = null;
+	private latestSaveFailureRevision = 0;
 
 	constructor(private editor: EditorCore) {}
 
@@ -155,6 +159,7 @@ export class ProjectManager {
 
 		// Undo/redo belong to the project they were made in: ⇧⌘Z in a new project redid the last one's edit.
 		this.editor.command.clear();
+		this.editor.save.clearDirty();
 		this.blankDraftId = null;
 		this.active = newProject;
 		this.notify();
@@ -218,6 +223,7 @@ export class ProjectManager {
 			const recovery = await this.findNewerRecoveryJournal({ project });
 			if (!current()) return;
 			this.editor.command.clear();
+			this.editor.save.clearDirty();
 			this.editor.media.clearAllAssets();
 			this.editor.scenes.clearScenes();
 			if (this.blankDraftId !== id) this.blankDraftId = null;
@@ -370,17 +376,36 @@ export class ProjectManager {
 			await storageService.saveSerializedProject({ serialized });
 		} catch (error) {
 			console.error("Failed to save project:", error);
-			const journaled = serialized
-				? writeRecoveryJournal({ serialized, reason: "save-failed", savedAt: snapshotAt })
-				: false;
-			void this.reportSaveFailure({ error, journaled });
+			const receipt = serialized
+				? writeRecoveryJournalWithReceipt({ serialized, reason: "save-failed", savedAt: snapshotAt })
+				: null;
+			this.latestSaveFailureProjectId = updatedProject.metadata.id;
+			this.latestSaveFailureRevision = Math.max(this.latestSaveFailureRevision, snapshotAt);
+			// Only promise recovery immediately if the local journal write actually succeeded (DATA-01).
+			void this.reportSaveFailure({ error, journaled: Boolean(receipt?.localSaved) });
+			if (receipt && !receipt.localSaved && receipt.mirrorQueued) {
+				void receipt.mirrorConfirmed.then((confirmed) => {
+					if (
+						confirmed.ok &&
+						!confirmed.stale &&
+						this.saveFailing &&
+						this.active?.metadata.id === receipt.projectId &&
+						this.latestSaveFailureProjectId === receipt.projectId &&
+						confirmed.savedAt >= this.latestSaveFailureRevision
+					) {
+						void this.reportSaveFailure({ error, journaled: true });
+					}
+				});
+			}
 			throw error;
 		}
 
 		const projectId = updatedProject.metadata.id;
 		clearRecoveryJournal({ projectId, through: snapshotAt });
-		if (this.saveFailing) {
+		if (this.saveFailing && (this.latestSaveFailureProjectId !== projectId || snapshotAt >= this.latestSaveFailureRevision)) {
 			this.saveFailing = false;
+			this.latestSaveFailureProjectId = null;
+			this.latestSaveFailureRevision = 0;
 			toast.success("Project saved", { id: SAVE_ERROR_TOAST_ID });
 		}
 		// The project may have been closed or switched while the write was in
@@ -445,55 +470,186 @@ export class ProjectManager {
 		this.notify();
 	}
 
-	/** Replaces the open project with the journal copy; the disk copy is backed up first. */
+	/** Replaces the open project with the journal copy; requires a verified safety checkpoint first (DATA-02). */
 	async applyRecovery(): Promise<boolean> {
 		const entry = this.recoveryEntry;
-		const current = this.active;
-		if (!entry || !current || entry.projectId !== current.metadata.id) {
+		const initialActive = this.active;
+		if (!entry || !initialActive || entry.projectId !== initialActive.metadata.id) {
 			return false;
 		}
-		this.recoveryEntry = null;
+		const projectId = entry.projectId;
+
+		// 1. Stage and validate the recovery candidate separately before mutating anything.
+		let joined: SerializedProject;
+		let stagedProject: TProject;
 		try {
-			await projectBackups.add({
-				serialized: storageService.serializeProject({ project: current }),
-				reason: "before-restore",
-			});
+			const { joinedDocument } = await import("@/project/join-on-open");
+			joined = joinedDocument(entry.project);
+			if (!isProjectSnapshot(joined, projectId) || !isOpenableProject(joined)) {
+				return false;
+			}
+			stagedProject = storageService.deserializeProject({ serializedProject: joined });
 		} catch (error) {
-			console.warn("[recovery] backup before restore failed", error);
+			console.warn("[recovery] staged recovery candidate is invalid", error);
+			return false;
 		}
 
-		// a copy from before one timeline (no mark) is joined before it is shown, as on open (project/join-on-open.ts)
-		const { joinedDocument } = await import("@/project/join-on-open");
-		const joined = joinedDocument(entry.project);
-		if (joined !== entry.project && !(await projectBackups.list({ projectId: entry.projectId }).catch(() => [])).some((b) => b.reason === "before-join"))
-			await projectBackups.add({ serialized: entry.project, reason: "before-join" }).catch(() => {});
-		if (this.active?.metadata.id !== entry.projectId) return false;
-		const restored = storageService.deserializeProject({
-			serializedProject: joined,
-		});
-		this.active = restored;
-		this.editor.command.clear();
-		this.editor.scenes.initializeScenes({
-			scenes: restored.scenes,
-			currentSceneId: restored.currentSceneId,
-		});
-		this.notify();
-		void loadFonts({
-			families: [
-				...new Set(
-					restored.scenes.flatMap((scene) =>
-						getElementFontFamilies({ tracks: scene.tracks }),
-					),
-				),
-			],
-		}).catch(() => {});
+		// 2. Serialize against any in-flight save for this project and pause autosave during replacement.
+		const inFlightWrite = this.projectWrites.get(projectId);
+		if (inFlightWrite) await inFlightWrite.catch(() => {});
 
-		const saved = await this.editor.save.flush();
-		if (saved) {
-			clearRecoveryJournal({ projectId: entry.projectId, through: entry.savedAt });
+		this.editor.save.pause();
+		try {
+			if (this.active?.metadata.id !== projectId || this.recoveryEntry !== entry) {
+				return false;
+			}
+			const beforeLoadRevision = this.loadRevision;
+			const beforeCommandDepth = this.editor.command.depth();
+			const beforeSnapshot = this.buildProjectForSave();
+			if (!beforeSnapshot) return false;
+			const beforeActive = this.active;
+			const beforeSignature = beforeSnapshot.signature;
+			const beforeBoards = beforeActive.boards;
+			const beforeUpdatedAtMs = beforeActive.metadata.updatedAt.getTime();
+			const beforeSerialized = storageService.serializeProject({ project: beforeSnapshot.project });
+
+			// Read the stored record so we can perform a revision-checked replacement (fail closed on read error).
+			let expectedUpdatedAt: string | null = null;
+			try {
+				const stored = await storageService.readStoredProject({ id: projectId });
+				if (stored !== null && stored !== undefined) {
+					if (!isProjectSnapshot(stored, projectId)) {
+						toast.error(t("Couldn't safely back up the current project before restoring."), {
+							description: t("You can restore the recovery copy as a new project instead."),
+						});
+						return false;
+					}
+					expectedUpdatedAt = stored.metadata.updatedAt;
+				}
+			} catch (error) {
+				console.warn("[recovery] reading current project before restore failed", error);
+				toast.error(t("Couldn't safely back up the current project before restoring."), {
+					description: t("You can restore the recovery copy as a new project instead."),
+				});
+				return false;
+			}
+
+			// 3. Persist and verify the before-restore safety checkpoint. Never proceed if this fails.
+			try {
+				await projectBackups.addVerified({
+					serialized: beforeSerialized,
+					reason: "before-restore",
+				});
+			} catch (error) {
+				console.warn("[recovery] verified backup before restore failed", error);
+				toast.error(t("Couldn't save a safety backup before restoring."), {
+					description: t("Your current cut was kept. You can restore as a new project instead."),
+				});
+				return false;
+			}
+
+			// 4. Reject if a competing edit or navigation occurred while the checkpoint was writing.
+			const hasConcurrentInMemoryEdit = (): boolean => {
+				if (this.loadRevision !== beforeLoadRevision) return true;
+				if (this.active?.metadata.id !== projectId || this.recoveryEntry !== entry) return true;
+				if (this.editor.command.depth() !== beforeCommandDepth) return true;
+				if (this.active.boards !== beforeBoards) return true;
+				if (this.active.metadata.updatedAt.getTime() !== beforeUpdatedAtMs) return true;
+				const currentSignature = this.signatureOf(this.scenesForSave(), this.active.settings);
+				return currentSignature !== beforeSignature;
+			};
+			if (hasConcurrentInMemoryEdit()) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				return false;
+			}
+
+			if (
+				joined !== entry.project &&
+				!(await projectBackups.list({ projectId }).catch(() => [])).some((b) => b.reason === "before-join")
+			) {
+				await projectBackups.add({ serialized: entry.project, reason: "before-join" }).catch(() => {});
+			}
+
+			if (hasConcurrentInMemoryEdit()) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				return false;
+			}
+
+			// 5. Commit to storage with revision-checked replacement before mutating active editor state.
+			const expectedMs = expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : 0;
+			const nextUpdatedAtMs = Math.max(
+				Date.now(),
+				Number.isFinite(beforeUpdatedAtMs) ? beforeUpdatedAtMs + 1 : 0,
+				Number.isFinite(expectedMs) ? expectedMs + 1 : 0,
+				stagedProject.metadata.updatedAt.getTime() + 1,
+			);
+			const nextUpdatedAtIso = new Date(nextUpdatedAtMs).toISOString();
+			const nextSerialized: SerializedProject = {
+				...joined,
+				metadata: {
+					...joined.metadata,
+					updatedAt: nextUpdatedAtIso,
+				},
+			};
+
+			if (expectedUpdatedAt !== null) {
+				const result = await storageService.replaceProjectIf({
+					id: projectId,
+					expectedUpdatedAt,
+					serialized: nextSerialized,
+				});
+				if (!result.replaced) {
+					toast.warning(t("Restore cancelled because a newer save landed while backing up."));
+					return false;
+				}
+			} else {
+				await storageService.saveSerializedProject({ serialized: nextSerialized });
+			}
+
+			// 6. Storage commit succeeded; now switch active editor state, clear undo history & recovery offer.
+			const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
+			this.active = committed;
+			this.recoveryEntry = null;
+			this.editor.command.clear();
+			this.editor.scenes.initializeScenes({
+				scenes: committed.scenes,
+				currentSceneId: committed.currentSceneId,
+			});
+			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
+			this.savedBoards = committed.boards;
+			this.updateMetadata(committed);
+			this.notify();
+			clearRecoveryJournal({ projectId, through: entry.savedAt });
 			toast.success("Unsaved changes restored");
+
+			void loadFonts({
+				families: [
+					...new Set(
+						committed.scenes.flatMap((scene) =>
+							getElementFontFamilies({ tracks: scene.tracks }),
+						),
+					),
+				],
+			}).catch(() => {});
+
+			return true;
+		} catch (error) {
+			console.error("[recovery] failed to apply recovery", error);
+			return false;
+		} finally {
+			this.editor.save.resume();
 		}
-		return saved;
+	}
+
+	/** Creates a new project from the pending recovery journal without replacing the active cut (DATA-02). */
+	async applyRecoveryAsNewProject(): Promise<string | null> {
+		const entry = this.recoveryEntry;
+		if (!entry) return null;
+		return this.saveSnapshotAsNewProject({
+			sourceProjectId: entry.projectId,
+			snapshot: entry.project,
+			suffix: "recovered",
+		});
 	}
 
 	private async findNewerRecoveryJournal({
@@ -534,22 +690,153 @@ export class ProjectManager {
 		return projectBackups.list({ projectId: id });
 	}
 
-	/** Makes a saved version the project again; what it was a moment ago becomes a version of its own first. */
+	/** Makes a saved version the project again; requires a verified before-restore checkpoint first (DATA-02). */
 	async restoreVersion({ id, createdAt }: { id: string; createdAt: number }): Promise<boolean> {
+		// 1. Stage and validate candidate before reading or modifying the active/stored project.
 		const chosen = (await this.listVersions({ id })).find((backup) => backup.createdAt === createdAt);
 		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) return false;
 		const restored = await upgradeProjectSnapshot(chosen.project);
-		if (!isOpenableProject(restored)) return false;
+		if (!isProjectSnapshot(restored, id) || !isOpenableProject(restored)) return false;
 		try {
-			const current = await storageService.loadProject({ id });
-			if (current) await projectBackups.add({ serialized: storageService.serializeProject({ project: current.project }), reason: "before-restore" });
-		} catch (error) {
-			console.warn("[recovery] backup before restore failed", error);
+			storageService.deserializeProject({ serializedProject: restored });
+		} catch {
+			return false;
 		}
-		const now = new Date().toISOString();
-		await storageService.saveSerializedProject({ serialized: { ...restored, metadata: { ...restored.metadata, updatedAt: now } } });
+
+		// 2. Serialize against in-flight saves for `id`.
+		const inFlightWrite = this.projectWrites.get(id);
+		if (inFlightWrite) await inFlightWrite.catch(() => {});
+
+		const isActive = this.active?.metadata.id === id;
+		const beforeLoadRevision = this.loadRevision;
+		const beforeCommandDepth = isActive ? this.editor.command.depth() : 0;
+		const beforeLiveSnapshot = isActive ? this.buildProjectForSave() : null;
+		const beforeActive = isActive ? this.active : null;
+
+		// 3. Read current stored record — fail closed if unreadable or malformed.
+		let currentStored: SerializedProject;
+		try {
+			const raw = await storageService.readStoredProject({ id });
+			if (!isProjectSnapshot(raw, id)) {
+				toast.error(t("Couldn't read the current project to create a safety backup."), {
+					description: t("You can restore this version as a new project instead."),
+				});
+				return false;
+			}
+			currentStored = raw;
+		} catch (error) {
+			console.warn("[recovery] reading current project before version restore failed", error);
+			toast.error(t("Couldn't read the current project to create a safety backup."), {
+				description: t("You can restore this version as a new project instead."),
+			});
+			return false;
+		}
+
+		// 4. Persist and verify the before-restore safety checkpoint. Never proceed on failure.
+		const safetySnapshot = beforeLiveSnapshot
+			? storageService.serializeProject({ project: beforeLiveSnapshot.project })
+			: currentStored;
+		try {
+			await projectBackups.addVerified({ serialized: safetySnapshot, reason: "before-restore" });
+		} catch (error) {
+			console.warn("[recovery] verified backup before version restore failed", error);
+			toast.error(t("Couldn't save a safety backup before restoring."), {
+				description: t("Your current cut was kept. You can restore this version as a new project instead."),
+			});
+			return false;
+		}
+
+		// 5. Reject if a competing edit happened while checkpointing.
+		if (isActive && beforeActive && beforeLiveSnapshot) {
+			if (
+				this.loadRevision !== beforeLoadRevision ||
+				this.active?.metadata.id !== id ||
+				this.editor.command.depth() !== beforeCommandDepth ||
+				this.active.boards !== beforeActive.boards ||
+				this.active.metadata.updatedAt.getTime() !== beforeActive.metadata.updatedAt.getTime() ||
+				this.signatureOf(this.scenesForSave(), this.active.settings) !== beforeLiveSnapshot.signature
+			) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				return false;
+			}
+		}
+
+		// 6. Revision-checked replacement so a concurrent storage save causes a conflict instead of being overwritten.
+		const expectedUpdatedAt = currentStored.metadata.updatedAt;
+		const expectedMs = Date.parse(expectedUpdatedAt);
+		const now = new Date(Math.max(Date.now(), Number.isFinite(expectedMs) ? expectedMs + 1 : 0)).toISOString();
+		const nextSerialized: SerializedProject = {
+			...restored,
+			metadata: { ...restored.metadata, updatedAt: now },
+		};
+		const replaced = await storageService.replaceProjectIf({
+			id,
+			expectedUpdatedAt,
+			serialized: nextSerialized,
+		});
+		if (!replaced.replaced) {
+			toast.warning(t("Restore cancelled because a newer save landed while backing up."));
+			return false;
+		}
+
+		if (this.active?.metadata.id === id) {
+			const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
+			this.active = committed;
+			this.editor.command.clear();
+			this.editor.scenes.initializeScenes({
+				scenes: committed.scenes,
+				currentSceneId: committed.currentSceneId,
+			});
+			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
+			this.savedBoards = committed.boards;
+			this.notify();
+		}
 		await this.loadAllProjects();
 		return true;
+	}
+
+	/** Restores a saved backup version as a brand-new project without touching the existing project (DATA-02). */
+	async restoreVersionAsNewProject({ id, createdAt }: { id: string; createdAt: number }): Promise<string | null> {
+		const chosen = (await this.listVersions({ id })).find((backup) => backup.createdAt === createdAt);
+		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) return null;
+		return this.saveSnapshotAsNewProject({
+			sourceProjectId: id,
+			snapshot: chosen.project,
+			suffix: "restored",
+		});
+	}
+
+	private async saveSnapshotAsNewProject({
+		sourceProjectId,
+		snapshot,
+		suffix,
+	}: {
+		sourceProjectId: string;
+		snapshot: SerializedProject;
+		suffix: string;
+	}): Promise<string | null> {
+		const upgraded = await upgradeProjectSnapshot(snapshot).catch(() => null);
+		if (!upgraded || !isOpenableProject(upgraded)) return null;
+		const newProjectId = generateUUID();
+		const now = new Date().toISOString();
+		const nextSerialized: SerializedProject = {
+			...upgraded,
+			metadata: {
+				...upgraded.metadata,
+				id: newProjectId,
+				name: `${upgraded.metadata.name} (${suffix})`,
+				createdAt: now,
+				updatedAt: now,
+			},
+		};
+		const deserialized = storageService.deserializeProject({ serializedProject: nextSerialized });
+		await storageService.saveSerializedProject({ serialized: nextSerialized });
+		const sourceMedia = await storageService.loadAllMediaAssets({ projectId: sourceProjectId }).catch(() => []);
+		for (const mediaAsset of sourceMedia) {
+			await storageService.saveMediaAsset({ projectId: newProjectId, mediaAsset }).catch(() => {});
+		}
+		this.updateMetadata(deserialized);
+		return newProjectId;
 	}
 
 	private backupInBackground({
@@ -617,7 +904,13 @@ export class ProjectManager {
 		const stopped: ExportResult = { success: false, cancelled: true };
 
 		try {
-			const base = options.range ? sliceActiveSceneToRange({ editor: this.editor, range: options.range }) : scene.tracks;
+			const base = options.range
+				? planSliceTracksToRange({
+						tracks: scene.tracks,
+						range: options.range,
+						fps: snapshot.settings.fps,
+					})
+				: scene.tracks;
 			const { damagedOriginalsIn, fromCopyNotice, offlineClips, offlineExportError } = await import("@/relink/offline");
 			if (cancelled()) return finish(stopped);
 			const wanted = options.elements ? new Set(options.elements.ids) : null;
@@ -719,12 +1012,17 @@ export class ProjectManager {
 
 	async deleteProjects({ ids }: { ids: string[] }): Promise<string[]> {
 		const uniqueIds = Array.from(new Set(ids));
-		const results = await Promise.allSettled(uniqueIds.map((id) => storageService.deleteProject({ id })));
+		const results = await Promise.allSettled(uniqueIds.map((id) => storageService.deleteProjectWithResult({ id })));
 		const deleted = uniqueIds.filter((_, index) => results[index].status === "fulfilled");
 		const failures = results.filter((result) => result.status === "rejected");
+		const mirrorFailures = results.filter(
+			(result) => result.status === "fulfilled" && !result.value.mirrorRemoved,
+		);
 		if (failures.length > 0) {
 			console.error("Failed to delete projects:", failures);
 			toast.error(t("Couldn't delete all selected projects."));
+		} else if (mirrorFailures.length > 0) {
+			toast.warning(t("Project removed, but its disk backup could not be deleted yet. Gaziyav will retry automatically."));
 		}
 		if (!deleted.length) return deleted;
 		const removed = new Set(deleted);
@@ -791,7 +1089,11 @@ export class ProjectManager {
 		this.active = null;
 		this.blankDraftId = null;
 		this.savedBoards = undefined;
+		this.saveFailing = false;
+		this.latestSaveFailureProjectId = null;
+		this.latestSaveFailureRevision = 0;
 		this.editor.command.clear();
+		this.editor.save.clearDirty();
 		this.notify();
 
 		this.editor.media.clearAllAssets();
@@ -974,7 +1276,9 @@ export class ProjectManager {
 	}): Promise<void> {
 		if (!this.active) return;
 
-		const command = new UpdateProjectSettingsCommand(settings);
+		const command = new UpdateProjectSettingsCommand(settings, {
+			projectId: this.active.metadata.id,
+		});
 		if (pushHistory) {
 			this.editor.command.execute({ command });
 			return;
@@ -996,7 +1300,10 @@ export class ProjectManager {
 		});
 		if (nextFps === null) return null;
 
-		new UpdateProjectSettingsCommand({ fps: nextFps }).execute();
+		new UpdateProjectSettingsCommand(
+			{ fps: nextFps },
+			{ projectId: this.active.metadata.id },
+		).execute();
 		return nextFps;
 	}
 
@@ -1049,6 +1356,7 @@ export class ProjectManager {
 		if (this.active?.metadata.id !== id) return false;
 
 		const save = this.editor.save;
+		await flushPendingMediaWrites(id).catch(() => {});
 		if (!(await save.flush())) return false;
 		await flushPendingDiskCopy(id);
 
@@ -1056,6 +1364,7 @@ export class ProjectManager {
 		await this.refreshCard({ within: 600 });
 		if (this.active?.metadata.id !== id) return false;
 		if ((save.getIsDirty() || save.hasViewPending()) && !(await save.flush())) return false;
+		await flushPendingMediaWrites(id).catch(() => {});
 		await flushRemovedMedia(id).catch(() => {});
 		await flushPendingDiskCopy(id);
 		return this.active?.metadata.id === id;

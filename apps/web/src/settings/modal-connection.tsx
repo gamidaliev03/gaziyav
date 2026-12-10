@@ -7,9 +7,10 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { cn } from "@/utils/ui";
-import { Group } from "./parts";
+import { useCredentialDrafts } from "./credential-drafts";
+import { Group, ImmediateBadge } from "./parts";
 import {
 	DEFAULT_MODAL_DAILY_LIMIT,
 	MODAL_TOKEN_ID_KEY,
@@ -60,14 +61,20 @@ async function clearTokens(bridge: GzBridge): Promise<boolean> {
 
 export function ModalConnection() {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
 	const alive = useRef(true);
+	const opSeq = useRef(0);
 	const [view, setView] = useState<ModalView | null>(null);
 	const [phase, setPhase] = useState<ModalPhase>("checking");
 	const [setupStage, setSetupStage] = useState<ModalSetupStage>();
 	const [followingSetup, setFollowingSetup] = useState(false);
 	const [error, setError] = useState("");
-	const [tokenId, setTokenId] = useState("");
-	const [tokenSecret, setTokenSecret] = useState("");
+	const [notice, setNotice] = useState("");
+	const tokenId = useCredentialDrafts((s) => s.modalTokenId);
+	const tokenSecret = useCredentialDrafts((s) => s.modalTokenSecret);
+	const setTokenId = useCredentialDrafts((s) => s.setModalTokenId);
+	const setTokenSecret = useCredentialDrafts((s) => s.setModalTokenSecret);
+	const clearModalDrafts = useCredentialDrafts((s) => s.clearModal);
 	const [limit, setLimit] = useState(String(DEFAULT_MODAL_DAILY_LIMIT));
 	const [billingResult, setBillingResult] = useState<ModalBilling | null>(null);
 	const billingAccount = view?.billingAccount;
@@ -112,21 +119,23 @@ export function ModalConnection() {
 			dailyLimit?: number,
 		) => {
 			if (!alive.current) return;
+			const seq = ++opSeq.current;
 			setPhase(nextPhase);
 			if (nextPhase === "deploying") setSetupStage("runtime");
 			setError("");
+			setNotice("");
 			try {
 				const next = await servicesCall<ModalView>("/modal", {
 					action,
 					redeploy,
 					dailyLimit,
 				}, action === "connect" ? 46 * 60_000 : 95_000);
-				if (!alive.current) return;
+				if (!alive.current || seq !== opSeq.current) return;
 				setView(next);
 				setLimit(modalLimitDraft(next));
 				setPhase(next.ready ? "ready" : "disconnected");
 			} catch (cause) {
-				if (!alive.current) return;
+				if (!alive.current || seq !== opSeq.current) return;
 				setPhase("error");
 				setError(message(cause));
 			}
@@ -189,55 +198,61 @@ export function ModalConnection() {
 
 	const connect = async () => {
 		const dailyLimit = parseModalDailyLimit(limit);
-		const id = serviceCredential(tokenId);
-		const secret = serviceCredential(tokenSecret);
+		const drafts = useCredentialDrafts.getState();
+		const id = serviceCredential(drafts.modalTokenId);
+		const secret = serviceCredential(drafts.modalTokenSecret);
 		if (!id || !secret) return setError(t("That doesn't look like a whole key. Copy it again."));
 		if (dailyLimit === null)
 			return setError(t("Enter 0 or a daily limit of at least $0.01."));
 		const bridge = gz();
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
+		const seq = ++opSeq.current;
 		setError("");
+		setNotice("");
 		setSetupStage("runtime");
 		setPhase("deploying");
 		try {
 			const staged = await bridge.invoke("gz:modal:stage", id, secret, dailyLimit);
 			if (!staged.ok || !staged.pending) throw new Error(t("Modal setup could not be saved. Try again."));
-			if (!alive.current) return;
+			clearModalDrafts();
+			if (!alive.current || seq !== opSeq.current) return;
 			const pendingPairing = staged.pending;
 			setView(current => ({
 				...(current ?? { configured: false, credentials: false, ready: false, spent: null, limit: DEFAULT_MODAL_DAILY_LIMIT }),
 				pendingPairing, pendingDailyLimit: dailyLimit,
 			}));
-			setTokenId("");
-			setTokenSecret("");
-			await finishPairing(pendingPairing, dailyLimit, true);
+			await finishPairing(pendingPairing, dailyLimit, true, seq);
 		} catch (cause) {
+			if (seq !== opSeq.current) return;
 			fail(cause);
 		}
 	};
 
-	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit), alreadySaved = dailyLimit === view?.pendingDailyLimit) => {
+	const finishPairing = async (pending: string, dailyLimit = parseModalDailyLimit(limit), alreadySaved = dailyLimit === view?.pendingDailyLimit, existingSeq?: number) => {
 		if (dailyLimit === null) return setError(t("Enter 0 or a daily limit of at least $0.01."));
+		const seq = existingSeq ?? ++opSeq.current;
 		setPhase("deploying");
 		setSetupStage("runtime");
 		setError("");
+		setNotice("");
 		try {
 			if (!alreadySaved) {
 				const bridge = gz();
 				if (!bridge) throw new Error(t("The key can only be saved in the Mac app."));
 				const staged = await bridge.invoke("gz:modal:stage-limit", pending, dailyLimit);
 				if (!staged.ok) throw new Error(t("Modal setup could not be saved. Try again."));
-				if (!alive.current) return;
+				if (!alive.current || seq !== opSeq.current) return;
 				setView(current => current?.pendingPairing === pending ? { ...current, pendingDailyLimit: dailyLimit } : current);
 			}
 			const next = await servicesCall<ModalView>("/modal", { action: "pair", pending, dailyLimit }, 46 * 60_000);
-			if (!alive.current) return;
+			if (!alive.current || seq !== opSeq.current) return;
 			setView(next);
 			setLimit(String(next.limit));
 			setPhase("ready");
+			setNotice(lang === "ru" ? "Modal подключён — применено сразу." : "Modal connected — applied now.");
 		} catch (cause) {
-			if (!alive.current) return;
+			if (!alive.current || seq !== opSeq.current) return;
 			setPhase(view?.ready ? "ready" : "error");
 			setError(message(cause));
 		}
@@ -247,15 +262,18 @@ export function ModalConnection() {
 		const bridge = gz();
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
+		const seq = ++opSeq.current;
 		setPhase("checking");
 		setError("");
+		setNotice("");
 		try {
 			if (!(await clearTokens(bridge)))
 				throw new Error(t("Modal could not be disconnected. Try again."));
+			clearModalDrafts();
 			const next = await servicesCall<ModalView>("/modal", {
 				action: "disconnect",
 			});
-			if (!alive.current) return;
+			if (!alive.current || seq !== opSeq.current) return;
 			// The shell announces cleared keys a moment later; the user's Disconnect takes effect in this view immediately.
 			setView({
 				...next,
@@ -269,10 +287,10 @@ export function ModalConnection() {
 				tokenIdHint: null,
 				tokenSecretHint: null,
 			});
-			setTokenId("");
-			setTokenSecret("");
 			setPhase("disconnected");
+			setNotice(lang === "ru" ? "Modal отключён — применено сразу." : "Modal disconnected — applied now.");
 		} catch (cause) {
+			if (seq !== opSeq.current) return;
 			fail(cause);
 		}
 	};
@@ -324,7 +342,7 @@ export function ModalConnection() {
 				? "bg-amber-500"
 				: "bg-muted-foreground/40";
 	return (
-		<Group title="Modal" id="modal">
+		<Group title="Modal" id="modal" aside={<ImmediateBadge id="modal" />}>
 			<div
 				className="flex flex-col gap-3 py-3"
 				data-modal-connection
@@ -360,6 +378,11 @@ export function ModalConnection() {
 			{phase === "deploying" && setupStage && (
 				<p className="text-muted-foreground text-xs" role="status" data-modal-setup={setupStage}>
 					{t(setupLabels[setupStage])}
+				</p>
+			)}
+			{notice && !error && (
+				<p className="text-emerald-600 dark:text-emerald-400 text-xs" role="status" data-modal-notice>
+					{notice}
 				</p>
 			)}
 			{phase === "ready" && !!view?.modelReadiness?.length && (

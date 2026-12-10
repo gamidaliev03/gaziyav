@@ -17,20 +17,23 @@ import { type Job, jobCenter } from "@/jobs/store";
 import { appPrefs } from "@/settings/app-prefs";
 import type { VideoElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { PLATFORM_LABEL, type Platform, type PostText } from "./caption";
-import { KEY_REFUSED, type LateAccount, type TikTokChoice } from "./late";
+import { captionFor, PLATFORM_LABEL, type Platform, type PostText } from "./caption";
+import { cancelHandoffPosts as cancelHandoffPostsCore } from "./cancel-handoff";
+import { KEY_REFUSED, type LateAccount, resolvePublishIntent, type TikTokChoice, tiktokConsentDigest } from "./late";
 import { postJob, scheduledTime } from "./post-job";
 import { renderSpec, type RenderSpec } from "@/platforms/delivery";
 import type { PlatformId } from "@/platforms/table";
 import { postedDescription, tableIdOf } from "./smm/rules";
-import type { PostExtra, SmmEntry } from "./smm/types";
-import type { Accounts, LateView, Post } from "./types";
+import type { ArtworkIntent, PostExtra, SmmEntry } from "./smm/types";
+import type { Accounts, CancelAccountResult, LateView, Post, PublishIntent, StoreHealth } from "./types";
 
 interface ShareState {
 	accounts: Accounts | null;
 	posts: Post[];
 	/** Late's key (saved or not) and its connected accounts. */
 	late: LateView | null;
+	storageHealth?: StoreHealth;
+	backupPosts?: Post[];
 }
 
 type ShareApp = {
@@ -74,8 +77,11 @@ export const useShare = create<Store>()((set, get) => ({
 		try {
 			// (the site accounts of the old Share window: a main process that doesn't answer must not hold the state up)
 			const accountsNow = Promise.race([shareApp()?.shareAccounts?.().catch(() => null) ?? Promise.resolve(null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
-			const [{ posts, late }, accounts] = await Promise.all([call<{ posts: Post[]; late?: LateView }>(fresh ? "state?fresh=1" : "state", { signal: AbortSignal.timeout(30_000) }), accountsNow]);
-			const state = { posts, accounts: accounts ?? get().state?.accounts ?? null, late: late ?? null };
+			const [{ posts, late, storageHealth, backupPosts }, accounts] = await Promise.all([
+				call<{ posts: Post[]; late?: LateView; storageHealth?: StoreHealth; backupPosts?: Post[] }>(fresh ? "state?fresh=1" : "state", { signal: AbortSignal.timeout(30_000) }),
+				accountsNow,
+			]);
+			const state: ShareState = { posts, accounts: accounts ?? get().state?.accounts ?? null, late: late ?? null, storageHealth, backupPosts };
 			set({ state, error: null });
 			mirror(posts);
 			return state;
@@ -96,12 +102,18 @@ export const usePostDraft = create<{
 	texts: Record<string, PostText>;
 	/** Late's accounts ticked last time (null: never chosen — every connected one). */
 	accounts: string[] | null;
-	/** TikTok's choices last time (who can watch, interactions): the person picks them once. */
+	/** Legacy single TikTok choice (migrated per-account; never silently widened or copied across accounts). */
 	tiktok: TikTokChoice | null;
+	/** Per-account TikTok choices indexed strictly by account ID. */
+	tiktokByAccount: Record<string, TikTokChoice>;
+	/** Explicit YouTube audience choice (null: not chosen yet; never silently defaulted). */
+	youtubeMadeForKids: boolean | null;
 	setPlatforms: (p: Platform[]) => void;
 	setText: (projectId: string, text: PostText) => void;
 	setAccounts: (ids: string[]) => void;
 	setTiktok: (choice: TikTokChoice) => void;
+	setTiktokFor: (accountId: string, choice: TikTokChoice) => void;
+	setYoutubeMadeForKids: (madeForKids: boolean) => void;
 }>()(
 	persist(
 		(set) => ({
@@ -109,26 +121,44 @@ export const usePostDraft = create<{
 			texts: {},
 			accounts: null,
 			tiktok: null,
+			tiktokByAccount: {},
+			youtubeMadeForKids: null,
 			setPlatforms: (platforms) => set({ platforms }),
 			setText: (projectId, text) => set((s) => ({ texts: { ...s.texts, [projectId]: text } })),
 			setAccounts: (accounts) => set({ accounts }),
 			setTiktok: (tiktok) => set({ tiktok }),
+			setTiktokFor: (accountId, choice) => set((s) => ({ tiktokByAccount: { ...s.tiktokByAccount, [accountId]: choice } })),
+			setYoutubeMadeForKids: (youtubeMadeForKids) => set({ youtubeMadeForKids }),
 		}),
 		{ name: "gaziyav-post-draft" },
 	),
 );
 
-const withPosts = async (path: string, id: string) => {
-	const { posts } = await post<{ posts: Post[] }>(path, { id });
-	const state = { posts, accounts: useShare.getState().state?.accounts ?? null, late: useShare.getState().state?.late ?? null };
+const withPosts = async (path: string, body: Record<string, unknown>) => {
+	const data = await post<{ posts: Post[]; result?: CancelAccountResult; storageHealth?: StoreHealth }>(path, body);
+	const prev = useShare.getState().state;
+	const state: ShareState = {
+		posts: data.posts,
+		accounts: prev?.accounts ?? null,
+		late: prev?.late ?? null,
+		storageHealth: data.storageHealth ?? prev?.storageHealth,
+		backupPosts: data.storageHealth?.status === "ok" ? undefined : prev?.backupPosts,
+	};
 	useShare.getState().set(state);
-	return state;
+	return { state, result: data.result };
 };
 
 export const shareApi = {
-	retry: (id: string) => withPosts("retry", id),
-	cancel: (id: string) => withPosts("cancel", id),
-	remove: (id: string) => withPosts("remove", id),
+	retry: (id: string) => withPosts("retry", { id }).then((r) => r.state),
+	cancel: (id: string) => withPosts("cancel", { id }),
+	remove: (id: string) => withPosts("remove", { id }).then((r) => r.state),
+	reschedule: (id: string, at: number) => withPosts("reschedule", { id, at }).then((r) => r.state),
+	publishNow: (id: string, confirm: boolean) => withPosts("publish-now", { id, confirm }).then((r) => r.state),
+	retryCover: (id: string, coverImage?: string) => withPosts("retry-cover", { id, ...(coverImage ? { coverImage } : {}) }).then((r) => r.state),
+	continueWithoutCover: (id: string, confirm: boolean) => withPosts("continue-without-cover", { id, confirm }).then((r) => r.state),
+	recover: (action: "restore-backup" | "reset") => withPosts("recover", { action }).then((r) => r.state),
+	renewVideoLeases: (ids: string[]) => post<{ leases: unknown[] }>("video/renew", { ids }),
+	releaseVideoLeases: (ids: string[]) => post<{ ok: boolean }>("video/release", { ids }),
 	/** The post's Share window to the front (it waits there for the person). */
 	show: (id: string) => shareApp()?.shareShow?.(id) ?? Promise.resolve(false),
 };
@@ -204,11 +234,25 @@ export function mainVideoIds(editor: EditorCore): string[] {
 	return editor.scenes.getActiveScene().tracks.main.elements.filter((e) => e.type === "video").map((e) => e.id);
 }
 
-/** Cancel in the sheet (or the header chip): the export or the hand-over stopped, nothing was posted. */
+/** Cancel in the sheet (or the header chip): carries per-account outcomes so partial cancellations are never masked. */
 export class PostCancelled extends Error {
-	constructor() {
-		super(t("Cancelled: nothing was posted."));
+	readonly outcomes?: CancelAccountResult[];
+	readonly partial: boolean;
+	constructor(message?: string, outcomes?: CancelAccountResult[], partial = false) {
+		super(message ?? t("Cancelled: nothing was posted."));
+		this.outcomes = outcomes;
+		this.partial = partial;
 	}
+}
+
+export async function cancelHandoffPosts(
+	posts: Post[],
+	cancelOne: (post: Post) => Promise<CancelAccountResult> = async (p) => {
+		const r = await shareApi.cancel(p.id);
+		return r.result ?? { postId: p.id, accountId: p.accountId, accountName: p.accountName, platform: p.platform, outcome: "cancelled" };
+	},
+): Promise<{ allCancelled: boolean; outcomes: CancelAccountResult[]; summary: string }> {
+	return cancelHandoffPostsCore(posts, cancelOne, () => t("Cancelled: nothing was posted."));
 }
 
 /**
@@ -288,10 +332,21 @@ export interface PostInput {
 	platforms: Platform[];
 	/** The ticked Late accounts (`platforms` is only what they are). */
 	targets: LateAccount[];
+	/** Legacy single TikTok choice fallback (e.g. MCP tool); prefer `tiktokByAccount`. */
 	tiktok?: TikTokChoice;
+	/** Per-account TikTok selections & consent indexed by account ID. */
+	tiktokByAccount?: Record<string, TikTokChoice>;
+	/** Explicit YouTube audience choice (Made for kids vs Not made for kids). */
+	madeForKids?: boolean;
+	/** Explicit YouTube artwork intent (auto | frame | custom). */
+	youtubeArtwork?: ArtworkIntent;
 	text: PostText;
 	privacy: "public" | "unlisted" | "private";
+	/** Explicit publishing intent union; preferred over legacy `at`. */
+	intent?: PublishIntent;
 	at: number | null;
+	/** Persistent client intent ID issued before export to deduplicate retries safely. */
+	clientIntentId?: string;
 	/** Not 9:16 and «Make it vertical» ticked: the posted file is vertical, the project stays as it is. */
 	vertical?: boolean;
 	/** Cancel in the sheet. */
@@ -321,8 +376,43 @@ export function smmTargets(editor: EditorCore, targets: LateAccount[], entries: 
 
 const isVerticalCanvas = (size: { width: number; height: number }) => size.height > size.width && Math.abs(size.width / size.height - 9 / 16) < 0.02;
 
+function resolveTargetTikTok(
+	accountId: string,
+	input: PostInput,
+	caption: string,
+	renderVariant: string,
+): TikTokChoice | undefined {
+	const raw = input.tiktokByAccount?.[accountId] ?? input.tiktok;
+	if (!raw) return undefined;
+	if (raw.consent) return raw;
+	// Legacy callers (e.g. MCP tool with explicit user confirm:true) bind consent digest to the target parameters.
+	return {
+		...raw,
+		consent: {
+			contentPreviewConfirmed: true,
+			expressConsentGiven: true,
+			digest: tiktokConsentDigest({
+				accountId,
+				renderVariant,
+				caption,
+				privacyLevel: raw.privacyLevel,
+				allowComment: raw.allowComment,
+				allowDuet: raw.allowDuet,
+				allowStitch: raw.allowStitch,
+			}),
+		},
+	};
+}
+
 /** The SMM way: one render per distinct file, each handed over once; each account with its own text and fields. */
-async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortController, progress: (p: number, stage: string) => void) {
+async function smmHandOver(
+	editor: EditorCore,
+	input: PostInput,
+	clientIntentId: string,
+	stagedVideoIds: string[],
+	abort: AbortController,
+	progress: (p: number, stage: string) => void,
+) {
 	const { renderFor, frameJpeg, uploadCover } = await import("./smm/client");
 	const seconds = timelineSeconds(editor);
 	const list = smmTargets(editor, input.targets, input.smm?.entries ?? [], !!input.vertical);
@@ -333,6 +423,10 @@ async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortCon
 	const out: Array<Record<string, unknown>> = [];
 	let n = 0;
 	for (const group of groups.values()) {
+		// Renew already-staged video leases while rendering subsequent platform groups.
+		if (stagedVideoIds.length) {
+			void shareApi.renewVideoLeases(stagedVideoIds).catch(() => {});
+		}
 		const stage = group[0].spec.vertical ? t("Making it vertical…") : t("Exporting the video");
 		const covers = new Map<string, string>();
 		const file = await renderFor(
@@ -344,6 +438,7 @@ async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortCon
 				// YouTube's cover: a picture of the posted frame (TikTok and Instagram take the frame's time instead)
 				for (const x of group) {
 					if (x.account.platform !== "youtube" || x.entry?.cover === null || x.entry?.cover === undefined || covers.has(x.account.id)) continue;
+					if (input.youtubeArtwork?.kind === "custom") continue;
 					const blob = await frameJpeg(editor, x.entry.cover, editor.project.getActive().settings.canvasSize).catch(() => null);
 					const id = blob ? await uploadCover(blob).catch(() => null) : null;
 					if (id) covers.set(x.account.id, id);
@@ -353,29 +448,46 @@ async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortCon
 		n++;
 		if (abort.signal.aborted) throw new PostCancelled();
 		progress(Math.min(0.92, (n / groups.size) * 0.9), t("Handing the video over"));
+		const intentParam = `intentId=${encodeURIComponent(clientIntentId)}`;
 		const { id } = await (file.disk
-			? call<{ id: string }>(`video?from=${encodeURIComponent(await file.disk.path())}`, { method: "POST", signal: abort.signal })
-			: call<{ id: string }>("video", { method: "POST", headers: { "Content-Type": "video/mp4" }, body: file.buffer as ArrayBuffer, signal: abort.signal })
+			? call<{ id: string }>(`video?from=${encodeURIComponent(await file.disk.path())}&${intentParam}`, { method: "POST", signal: abort.signal })
+			: call<{ id: string }>(`video?${intentParam}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: file.buffer as ArrayBuffer, signal: abort.signal })
 		).finally(() => file.disk?.discard());
+		stagedVideoIds.push(id);
 		for (const x of group) {
 			const e = x.entry;
-			const extra: PostExtra | undefined = e
-				? {
-						...(e.ai ? { ai: true } : {}),
-						...(e.cover !== null ? { coverMs: Math.round(e.cover * 1000) } : {}),
-						...(covers.get(x.account.id) ? { coverImage: covers.get(x.account.id) } : {}),
-						...(e.category ? { category: e.category } : {}),
-						...(e.language ? { language: e.language } : {}),
-						...(e.audioLanguage ? { audioLanguage: e.audioLanguage } : {}),
-					}
-				: undefined;
+			const targetText = e ? { title: e.title, description: postedDescription(e, seconds), hashtags: e.hashtags.join(" "), tags: e.tags } : undefined;
+			const targetCaption = captionFor(targetText ?? input.text);
+			const coverId = input.youtubeArtwork?.kind === "custom" ? input.youtubeArtwork.coverImage : covers.get(x.account.id);
+			const ytArtwork: ArtworkIntent | undefined =
+				x.account.platform === "youtube"
+					? input.youtubeArtwork ?? (e && e.cover !== null ? { kind: "frame", frameMs: Math.round(e.cover * 1000), ...(coverId ? { coverImage: coverId } : {}) } : { kind: "auto" })
+					: undefined;
+			const extra: PostExtra | undefined =
+				e || ytArtwork || input.madeForKids !== undefined
+					? {
+							...(e?.ai ? { ai: true } : {}),
+							...(e && e.cover !== null ? { coverMs: Math.round(e.cover * 1000) } : {}),
+							...(coverId ? { coverImage: coverId } : {}),
+							...(ytArtwork ? { artwork: ytArtwork } : {}),
+							...(x.account.platform === "youtube" && typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
+							...(e?.category ? { category: e.category } : {}),
+							...(e?.language ? { language: e.language } : {}),
+							...(e?.audioLanguage ? { audioLanguage: e.audioLanguage } : {}),
+						}
+					: undefined;
+			const tkChoice = x.account.platform === "tiktok" ? resolveTargetTikTok(x.account.id, input, targetCaption, x.spec.key) : undefined;
 			out.push({
 				platform: x.account.platform,
 				accountId: x.account.id,
 				accountName: x.account.name,
 				video: id,
-				...(e ? { text: { title: e.title, description: postedDescription(e, seconds), hashtags: e.hashtags.join(" "), tags: e.tags } } : {}),
+				mediaDurationSec: seconds,
+				renderVariant: x.spec.key,
+				...(targetText ? { text: targetText } : {}),
 				...(extra ? { extra } : {}),
+				...(tkChoice ? { tiktok: tkChoice } : {}),
+				...(x.account.platform === "youtube" && typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
 			});
 		}
 	}
@@ -384,13 +496,18 @@ async function smmHandOver(editor: EditorCore, input: PostInput, abort: AbortCon
 
 /**
  * (Made vertical →) export → store the file → one post per account. The job center shows the export with Cancel;
- * each post then has its own line. Cancel stops the export or the hand-over; rows already made are cancelled too
- * (their upload to Late stops): nothing is left half-posted.
+ * each post then has its own line. Cancel stops the export or the hand-over; rows already made are cancelled with
+ * authoritative per-account reporting (never swallowing cancellation errors).
  */
 export async function startPost(editor: EditorCore, input: PostInput): Promise<Post[]> {
 	const project = editor.project.getActive();
 	// (before the faces are looked for: that work would be thrown away)
 	if (editor.project.getExportState().isExporting) throw new Error(t("An export is running. Wait for it to finish, then post."));
+	const clientIntentId =
+		input.clientIntentId ?? (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `intent-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	const intent = resolvePublishIntent(input.intent, input.at);
+	const seconds = timelineSeconds(editor);
+	const stagedVideoIds: string[] = [];
 	const abort = new AbortController();
 	const cancel = () => abort.abort();
 	if (input.signal?.aborted) cancel();
@@ -404,17 +521,32 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 	const first = input.vertical ? t("Making it vertical…") : t("Exporting the video");
 	jobCenter.remove(POST_JOB);
 	jobCenter.start({ id: POST_JOB, kind: "export", title: t("Post"), stage: first, progress: 0, cancel });
+	let handoffCommitted = false;
 	try {
 		if (input.smm?.entries.length) {
-			const handed = await smmHandOver(editor, input, abort, (p, stage) => {
+			const handed = await smmHandOver(editor, input, clientIntentId, stagedVideoIds, abort, (p, stage) => {
 				jobCenter.update(POST_JOB, { progress: p, stage });
 				input.onProgress?.(p, stage);
 			});
 			if (stopped()) throw new PostCancelled();
-			const { posts } = await post<{ posts: Post[] }>("post", { video: handed.video, project: project.metadata.name, platforms: input.platforms, text: input.text, privacy: input.privacy, at: input.at, targets: handed.targets, tiktok: input.tiktok });
+			const { posts } = await post<{ posts: Post[] }>("post", {
+				video: handed.video,
+				project: project.metadata.name,
+				platforms: input.platforms,
+				text: input.text,
+				privacy: input.privacy,
+				intent,
+				at: intent.kind === "schedule" ? intent.scheduledFor : null,
+				targets: handed.targets,
+				tiktok: input.tiktok,
+				...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
+				clientIntentId,
+			});
+			handoffCommitted = true;
 			if (stopped()) {
-				await Promise.all(posts.map((p) => shareApi.cancel(p.id).catch(() => {})));
-				throw new PostCancelled();
+				const report = await cancelHandoffPosts(posts);
+				await useShare.getState().refresh(true);
+				throw new PostCancelled(report.summary, report.outcomes, !report.allCancelled);
 			}
 			input.onProgress?.(1, t("Handed over"));
 			jobCenter.remove(POST_JOB);
@@ -446,29 +578,78 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 		jobCenter.update(POST_JOB, { stage: t("Handing the video over"), progress: 0.92 });
 		input.onProgress?.(0.95, t("Handing the video over"));
 		const disk = rendered instanceof ArrayBuffer ? null : rendered;
+		const intentParam = `intentId=${encodeURIComponent(clientIntentId)}`;
 		const { id } = await (disk
-			? call<{ id: string }>(`video?from=${encodeURIComponent(await disk.path())}`, { method: "POST", signal: abort.signal })
-			: call<{ id: string }>("video", { method: "POST", headers: { "Content-Type": "video/mp4" }, body: rendered as ArrayBuffer, signal: abort.signal })
+			? call<{ id: string }>(`video?from=${encodeURIComponent(await disk.path())}&${intentParam}`, { method: "POST", signal: abort.signal })
+			: call<{ id: string }>(`video?${intentParam}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: rendered as ArrayBuffer, signal: abort.signal })
 		).finally(() => disk?.discard());
+		stagedVideoIds.push(id);
 		if (stopped()) throw new PostCancelled();
-		const targets = input.targets.map((a) => ({ platform: a.platform, accountId: a.id, accountName: a.name }));
+		const renderVariant = input.vertical ? "vertical-9:16" : "project";
+		const sharedCaption = captionFor(input.text);
+		const targets = input.targets.map((a) => {
+			const tkChoice = a.platform === "tiktok" ? resolveTargetTikTok(a.id, input, sharedCaption, renderVariant) : undefined;
+			const ytExtra: PostExtra | undefined =
+				a.platform === "youtube"
+					? {
+							...(input.youtubeArtwork ? { artwork: input.youtubeArtwork } : { artwork: { kind: "auto" } }),
+							...(input.youtubeArtwork && input.youtubeArtwork.kind !== "auto" && input.youtubeArtwork.coverImage ? { coverImage: input.youtubeArtwork.coverImage } : {}),
+							...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
+						}
+					: undefined;
+			return {
+				platform: a.platform,
+				accountId: a.id,
+				accountName: a.name,
+				mediaDurationSec: seconds,
+				renderVariant,
+				...(tkChoice ? { tiktok: tkChoice } : {}),
+				...(ytExtra ? { extra: ytExtra } : {}),
+				...(a.platform === "youtube" && typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
+			};
+		});
 		// Not aborted halfway: the server would have the rows without the page knowing. A Cancel meanwhile cancels them.
-		const { posts } = await post<{ posts: Post[] }>("post", { video: id, project: project.metadata.name, platforms: input.platforms, text: input.text, privacy: input.privacy, at: input.at, targets, tiktok: input.tiktok });
+		const { posts } = await post<{ posts: Post[] }>("post", {
+			video: id,
+			project: project.metadata.name,
+			platforms: input.platforms,
+			text: input.text,
+			privacy: input.privacy,
+			intent,
+			at: intent.kind === "schedule" ? intent.scheduledFor : null,
+			targets,
+			tiktok: input.tiktok,
+			...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
+			clientIntentId,
+		});
+		handoffCommitted = true;
 		if (stopped()) {
-			await Promise.all(posts.map((p) => shareApi.cancel(p.id).catch(() => {})));
-			throw new PostCancelled();
+			const report = await cancelHandoffPosts(posts);
+			await useShare.getState().refresh(true);
+			throw new PostCancelled(report.summary, report.outcomes, !report.allCancelled);
 		}
 		input.onProgress?.(1, t("Handed over"));
 		jobCenter.remove(POST_JOB);
 		await useShare.getState().refresh();
 		return posts;
 	} catch (error) {
-		if (stopped() || error instanceof PostCancelled) {
+		if (!handoffCommitted && stagedVideoIds.length) {
+			void shareApi.releaseVideoLeases(stagedVideoIds).catch(() => {});
+		}
+		if (error instanceof PostCancelled) {
+			if (error.partial) {
+				jobCenter.fail(POST_JOB, error.message);
+			} else {
+				jobCenter.remove(POST_JOB);
+			}
+			throw error;
+		}
+		if (stopped()) {
 			jobCenter.remove(POST_JOB);
-			throw error instanceof PostCancelled ? error : new PostCancelled();
+			throw new PostCancelled();
 		}
 		jobCenter.fail(POST_JOB, (error as Error).message);
-		jobCenter.update(POST_JOB, { retry: () => void startPost(editor, { ...input, signal: undefined }).catch(() => {}) });
+		jobCenter.update(POST_JOB, { retry: () => void startPost(editor, { ...input, clientIntentId, signal: undefined }).catch(() => {}) });
 		throw error;
 	}
 }
@@ -543,9 +724,11 @@ function mirror(posts: Post[]) {
 			});
 		} else if (job?.status === "scheduled") {
 			jobCenter.update(id, { status: "done", progress: 1, cancel: undefined, message: t("Scheduled for {time}", { time: scheduledTime(job.at) }), messageDetail: undefined, endedAt: Date.now() });
+		} else if (job?.status === "paused") {
+			jobCenter.update(id, { status: "error", cancel: undefined, message: t(job.stage), messageDetail: p.errorDetail, endedAt: Date.now() });
 		} else if (job?.status === "done") {
 			// (a post that finished before this page saw it run — an earlier launch — is not news any more)
-			const patch: Partial<Job> = { status: "done", progress: 1, cancel: undefined, message: t("Posted"), messageDetail: p.stage ? t(p.stage) : undefined, endedAt: Date.now() };
+			const patch: Partial<Job> = { status: "done", progress: 1, cancel: undefined, message: p.cancelWarning ? t(p.cancelWarning) : t("Posted"), messageDetail: p.stage ? t(p.stage) : undefined, endedAt: Date.now() };
 			if (p.url) Object.assign(patch, { reveal: () => window.open(p.url, "_blank"), revealLabel: "Open the post" });
 			jobCenter.update(id, patch);
 		} else if (job?.status === "failed") {

@@ -10,3 +10,4 @@ pub use frame::{
     CanvasClearDescriptor, CanvasTextureDescriptor, EffectPassDescriptor, FrameDescriptor,
     FrameItemDescriptor, LayerDescriptor, LayerMaskDescriptor, QuadTransformDescriptor,
 };
+pub use texture_pool::{DEFAULT_IDLE_BUDGET_BYTES, TexturePoolStats};

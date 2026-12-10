@@ -12,6 +12,12 @@ export interface VisualNodeParams {
 	timeOffset: number;
 	trimStart: number;
 	trimEnd: number;
+	/** Immutable authored clip start (ticks), preserved when transition handles extend `timeOffset`. */
+	authoredTimeOffset?: number;
+	/** Immutable authored clip duration (ticks), preserved when transition handles extend `duration`. */
+	authoredDuration?: number;
+	/** Immutable authored trimStart (ticks), preserved when transition handles shift `trimStart`. */
+	authoredTrimStart?: number;
 	retime?: RetimeConfig;
 	transform: Transform;
 	animations?: VisualElement["animations"];

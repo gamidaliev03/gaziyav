@@ -2,12 +2,10 @@
 
 // Settings (⌘, · Gaziyav → Settings…) as in CapCut 9.5 (docs/capcut/settings/*.jpg): Draft · Edit · Performance ·
 // General across the top, then AI (AI on this Mac · API keys · Connect Claude). As in CapCut, changes wait for Save and
-// Cancel drops them; the cache bins act at once. CapCut's cloud rows (sync, spaces, downloads) are not here, and its
-// Performance → «Rendering cache» neither: Draft → Cache size is the one place every cache is cleared from. The
-// Shortcuts window is its own (⌘/ and the keyboard button), as in CapCut.
+// Cancel drops them; immediate actions (provider setup, cache clears, downloads, chat setup) are labeled Applied now.
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Delete02Icon, FolderOpenIcon } from "@hugeicons/core-free-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
@@ -26,15 +24,29 @@ import { LanguageList } from "@/i18n/language-choice";
 import { cn } from "@/utils/ui";
 import { type SettingsSection, useSettingsStore } from "./settings-store";
 import { AiSection } from "./ai-section";
-import { Group, Help, SettingRow } from "./parts";
+import { useCredentialDrafts } from "./credential-drafts";
+import { Group, Help, ImmediateBadge, SettingRow, useSettingHelpId } from "./parts";
+import {
+	formatNumericSettingError,
+	formatNumericSettingValue,
+	type NumericSettingId,
+	parseSettingNumber,
+	SETTING_NUMBER_SPECS,
+} from "./setting-number";
 import { ProjectDefaultsSync } from "./project-defaults";
 import { OndeviceSlot } from "./ondevice-slot";
 import { ClaudeSection } from "@/mcp/claude-section";
 import { CodexSection } from "@/mcp/codex-section";
 import { ShareSettings } from "@/share/components/share-settings";
 import { LibraryRow } from "@/ondevice/components/ondevice-dialogs";
-import { THIS_COMPUTER } from "@/utils/platform";
-import { type BuildCacheInfo, buildCacheInfo } from "@/export/build/cache-client";
+import {
+	type BuildCacheInfo,
+	type ContentCacheInfo,
+	clearContentCache,
+	clearExportCache,
+	readContentCacheInfo,
+	readExportCacheInfo,
+} from "@/export/build/cache-client";
 import { buildExportOn } from "@/export/build/switch";
 import { AppearanceSection } from "@/themes/appearance-section";
 import { useThemeStore } from "@/themes/store";
@@ -54,14 +66,46 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 	...(FAMILY_SETTINGS ? [{ id: "calls" as const, label: "Calls" }] : []),
 ];
 
-type Draft = Partial<AppPrefs> & { language?: LangChoice; theme?: string };
+const NUMERIC_FIELD_ORDER: readonly NumericSettingId[] = ["step-frames", "image-duration"];
 
-/** What was changed in the window and not saved yet. */
-const useDraft = create<{ draft: Draft; set: (patch: Draft) => void; clear: () => void }>((set) => ({
+type Draft = Partial<AppPrefs> & { language?: LangChoice; theme?: string };
+type RawNumbers = Partial<Record<NumericSettingId, string>>;
+
+interface SettingsDraftState {
+	draft: Draft;
+	rawNumbers: RawNumbers;
+	set: (patch: Draft) => void;
+	setRawNumber: (id: NumericSettingId, raw: string) => void;
+	clearRawNumber: (id: NumericSettingId) => void;
+	clear: () => void;
+}
+
+/** What was changed in the window and not saved yet (ordinary preferences + raw numeric text, never secrets). */
+export const useDraft = create<SettingsDraftState>((set) => ({
 	draft: {},
+	rawNumbers: {},
 	set: (patch) => set((state) => ({ draft: { ...state.draft, ...patch } })),
-	clear: () => set({ draft: {} }),
+	setRawNumber: (id, raw) => set((state) => ({ rawNumbers: { ...state.rawNumbers, [id]: raw } })),
+	clearRawNumber: (id) =>
+		set((state) => {
+			if (!(id in state.rawNumbers)) return state;
+			const next = { ...state.rawNumbers };
+			delete next[id];
+			return { rawNumbers: next };
+		}),
+	clear: () => set({ draft: {}, rawNumbers: {} }),
 }));
+
+/** Finds the first invalid raw numeric field in DOM order so Save can block commit and focus it (QA-03). */
+export function firstInvalidNumericSetting(rawNumbers: RawNumbers): NumericSettingId | null {
+	for (const id of NUMERIC_FIELD_ORDER) {
+		const raw = rawNumbers[id];
+		if (raw === undefined) continue;
+		const parsed = parseSettingNumber(SETTING_NUMBER_SPECS[id], raw);
+		if (!parsed.ok) return id;
+	}
+	return null;
+}
 
 /** The saved settings with the window's unsaved changes on top; `setPrefs` changes the draft. */
 function usePrefs() {
@@ -75,25 +119,88 @@ const studio = () => (window as unknown as { studioApp?: { reveal?: (file: strin
 
 export function SettingsDialog() {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
 	const open = useSettingsStore((s) => s.open);
 	const section = useSettingsStore((s) => s.section);
 	const { setOpen, setSection } = useSettingsStore.getState();
 	const { theme: currentTheme, setTheme } = useTheme();
 	const originalAppearance = useRef<{ state: ThemeState; mode: string } | null>(null);
+	const [hasAppearancePreview, setHasAppearancePreview] = useState(false);
+	const savingRef = useRef(false);
+	const [saving, setSaving] = useState(false);
+	const pendingErrorFocusRef = useRef<NumericSettingId | null>(null);
+	const wasOpenRef = useRef(false);
+
 	const previewAppearance = () => {
-		originalAppearance.current ??= { state: useThemeStore.getState().state, mode: currentTheme ?? "system" };
+		if (!originalAppearance.current) {
+			originalAppearance.current = { state: useThemeStore.getState().state, mode: currentTheme ?? "system" };
+		}
+		setHasAppearancePreview(true);
 	};
+
+	const revertSession = useCallback(() => {
+		const appearance = originalAppearance.current;
+		originalAppearance.current = null;
+		setHasAppearancePreview(false);
+		if (appearance) {
+			useThemeStore.getState().set(appearance.state);
+			setTheme(appearance.mode);
+			studio()?.setTheme?.(appearance.mode);
+		}
+		useDraft.getState().clear();
+		useCredentialDrafts.getState().clearAll();
+		pendingErrorFocusRef.current = null;
+	}, [setTheme]);
+
 	const aliased = section === "ondevice" ? "performance" : section === "pointagent" ? "claude" : section === "services" ? "ai" : section;
-	const hasDraft = useDraft((s) => Object.keys(s.draft).length > 0);
+	const hasDraft = useDraft((s) => Object.keys(s.draft).length > 0 || Object.keys(s.rawNumbers).length > 0);
 	const current = SECTIONS.some((s) => s.id === aliased) ? aliased : "general";
-	const immediate = !hasDraft && !originalAppearance.current && (current === "ai" || current === "claude");
+	const immediate = !hasDraft && !hasAppearancePreview && (current === "ai" || current === "claude");
 	const panel = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (open) {
+			wasOpenRef.current = true;
+			savingRef.current = false;
+			setSaving(false);
+		} else if (wasOpenRef.current) {
+			// Handles external/system close (setOpen(false)) as well as Cancel/Escape/close icon.
+			wasOpenRef.current = false;
+			revertSession();
+		}
+	}, [open, revertSession]);
+
+	useEffect(() => {
+		return () => {
+			if (wasOpenRef.current || originalAppearance.current) {
+				revertSession();
+			}
+		};
+	}, [revertSession]);
+
 	useEffect(() => {
 		const body = panel.current?.querySelector<HTMLElement>("[data-settings-body]");
 		if (!open || !body) return;
 		body.scrollTop = 0;
 		if (section === "ondevice") body.querySelector('[data-settings-group="ondevice"]')?.scrollIntoView({ block: "start" });
 	}, [open, section]);
+
+	useEffect(() => {
+		const targetId = pendingErrorFocusRef.current;
+		if (!open || !targetId || current !== "edit") return;
+		const focusField = () => {
+			const input = panel.current?.querySelector<HTMLElement>(`[data-setting="${targetId}"]`);
+			if (!input) return;
+			pendingErrorFocusRef.current = null;
+			input.scrollIntoView?.({ block: "nearest" });
+			input.focus();
+		};
+		focusField();
+		if (pendingErrorFocusRef.current) {
+			const frame = window.requestAnimationFrame(focusField);
+			return () => window.cancelAnimationFrame(frame);
+		}
+	}, [open, current]);
 
 	// Outside the Mac app (no menu bar) ⌘, opens Settings from the keyboard.
 	useEffect(() => {
@@ -109,19 +216,49 @@ export function SettingsDialog() {
 	}, []);
 
 	const close = () => {
-		const appearance = originalAppearance.current;
-		originalAppearance.current = null;
-		if (appearance) {
-			useThemeStore.getState().set(appearance.state);
-			setTheme(appearance.mode);
-			studio()?.setTheme?.(appearance.mode);
-		}
-		useDraft.getState().clear();
+		revertSession();
 		setOpen(false);
 	};
+
 	const save = () => {
+		if (savingRef.current) return;
+		const draftState = useDraft.getState();
+		const invalidId = firstInvalidNumericSetting(draftState.rawNumbers);
+		if (invalidId) {
+			pendingErrorFocusRef.current = invalidId;
+			if (current !== "edit") {
+				setSection("edit");
+			} else {
+				const input = panel.current?.querySelector<HTMLElement>(`[data-setting="${invalidId}"]`);
+				if (input) {
+					pendingErrorFocusRef.current = null;
+					input.scrollIntoView?.({ block: "nearest" });
+					input.focus();
+				}
+			}
+			return;
+		}
+		savingRef.current = true;
+		setSaving(true);
+		// Commit raw valid numeric text if any remained normalized in rawNumbers
+		const numericPatch: Partial<AppPrefs> = {};
+		for (const id of NUMERIC_FIELD_ORDER) {
+			const raw = draftState.rawNumbers[id];
+			if (raw === undefined) continue;
+			const parsed = parseSettingNumber(SETTING_NUMBER_SPECS[id], raw);
+			if (parsed.ok) {
+				if (id === "step-frames") numericPatch.stepFrames = parsed.value;
+				else numericPatch.imageSeconds = parsed.value;
+			}
+		}
+		const { language, theme, ...prefs } = { ...draftState.draft, ...numericPatch };
+		// Clear session refs before closing so revertSession cannot undo the committed save or run twice.
 		originalAppearance.current = null;
-		const { language, theme, ...prefs } = useDraft.getState().draft;
+		setHasAppearancePreview(false);
+		useDraft.getState().clear();
+		useCredentialDrafts.getState().clearAll();
+		pendingErrorFocusRef.current = null;
+
 		if (Object.keys(prefs).length > 0) useAppPrefs.getState().setPrefs(prefs);
 		if (prefs.cacheLimitGb != null) {
 			void fetch("/api/settings/storage", {
@@ -137,12 +274,14 @@ export function SettingsDialog() {
 			setTheme(theme);
 			studio()?.setTheme?.(theme);
 		}
-		close();
+		setOpen(false);
 	};
+
 	const closeForChat = () => {
 		const active = useSettingsStore.getState();
 		if (!active.open || (active.section !== "claude" && active.section !== "pointagent")) return false;
-		if (originalAppearance.current || Object.keys(useDraft.getState().draft).length > 0) return false;
+		const draftState = useDraft.getState();
+		if (originalAppearance.current || Object.keys(draftState.draft).length > 0 || Object.keys(draftState.rawNumbers).length > 0) return false;
 		close();
 		return true;
 	};
@@ -186,16 +325,29 @@ export function SettingsDialog() {
 					{current === "general" && <GeneralSection />}
 					{current === "appearance" && <AppearanceSection onPreview={previewAppearance} />}
 					{current === "ai" && <AiSection />}
-					{current === "claude" && <section className="flex flex-col gap-5" data-settings-group="claude"><ClaudeSection /><CodexSection onOpenChat={closeForChat} /></section>}
+					{current === "claude" && (
+						<section className="flex flex-col gap-5" data-settings-group="claude">
+							<div className="flex flex-wrap items-center justify-between gap-2" data-settings-commit-scope="immediate">
+								<p className="text-muted-foreground text-xs">
+									{lang === "ru"
+										? "Подключение и настройка чата применяются сразу — «Отмена» не откатывает их."
+										: "Chat connection and setup apply immediately — Cancel does not undo them."}
+								</p>
+								<ImmediateBadge id="claude" />
+							</div>
+							<ClaudeSection />
+							<CodexSection onOpenChat={closeForChat} />
+						</section>
+					)}
 					{current === "share" && <ShareSettings />}
 					{current === "calls" && FAMILY_SETTINGS && <FAMILY_SETTINGS.CallSettings />}
 				</DialogBody>
 				</div>
 				<DialogFooter className="shrink-0 flex-nowrap" data-settings-footer>
-					{!immediate && <Button variant="outline" className="flex-1" onClick={close} data-settings-cancel>
+					{!immediate && <Button variant="outline" className="flex-1" onClick={close} disabled={saving} data-settings-cancel>
 						{t("Cancel")}
 					</Button>}
-					<Button className="flex-1" onClick={save} data-settings-save>
+					<Button className="flex-1" onClick={save} disabled={saving} data-settings-save>
 						{t(immediate ? "Done" : "Save")}
 					</Button>
 				</DialogFooter>
@@ -206,13 +358,28 @@ export function SettingsDialog() {
 }
 
 function CheckRow({ id, checked, onChange, children, help }: { id: string; checked: boolean; onChange: (checked: boolean) => void; children: ReactNode; help?: string }) {
+	const helpId = useId();
+	const labelText = typeof children === "string" ? children : undefined;
 	return (
 		<div className="flex items-start gap-2 pt-1">
-			<Checkbox id={id} data-setting={id} checked={checked} onCheckedChange={(value) => onChange(value === true)} />
-			<Label htmlFor={id} className="text-sm leading-snug font-normal">
+			<Checkbox
+				id={id}
+				data-setting={id}
+				checked={checked}
+				aria-describedby={help ? helpId : undefined}
+				onCheckedChange={(value) => onChange(value === true)}
+			/>
+			<Label htmlFor={id} className="min-w-0 text-sm leading-snug font-normal">
 				{children}
 			</Label>
-			{help && <Help>{help}</Help>}
+			{help && (
+				<>
+					<span id={helpId} className="sr-only" data-settings-help-desc="">
+						{help}
+					</span>
+					<Help label={labelText}>{help}</Help>
+				</>
+			)}
 		</div>
 	);
 }
@@ -220,13 +387,23 @@ function CheckRow({ id, checked, onChange, children, help }: { id: string; check
 
 /** A path in CapCut's grey box, with the folder button (shows it in Finder). */
 function PathBox({ path, onReveal }: { path?: string; onReveal?: () => void }) {
+	const rowHelpId = useSettingHelpId();
 	return (
 		<div className="flex items-center gap-2">
 			<p className="bg-foreground/[0.05] min-w-0 flex-1 truncate rounded-md px-2.5 py-1.5 font-mono text-xs" title={path} data-settings-path>
 				{path ?? "…"}
 			</p>
 			{onReveal && (
-				<Button size="icon" variant="outline" className="size-7 shrink-0" onClick={onReveal} title="Show in Finder" aria-label="Show in Finder" data-settings-reveal>
+				<Button
+					size="icon"
+					variant="outline"
+					className="size-7 shrink-0"
+					onClick={onReveal}
+					title="Show in Finder"
+					aria-label="Show in Finder"
+					aria-describedby={rowHelpId}
+					data-settings-reveal
+				>
 					<HugeiconsIcon icon={FolderOpenIcon} className="size-3.5" />
 				</Button>
 			)}
@@ -234,54 +411,171 @@ function PathBox({ path, onReveal }: { path?: string; onReveal?: () => void }) {
 	);
 }
 
-/** A size and CapCut's bin beside it (clears at once). */
-function SizeWithBin({ size, onClear, kind }: { size: string; onClear: () => void; kind: "cache" | "media" | "export" }) {
+/** A size and CapCut's bin beside it (clears at once — explicitly labeled Applied now). */
+function SizeWithBin({
+	size,
+	onClear,
+	kind,
+	status,
+	error,
+	stale,
+	busy,
+	onRetry,
+}: {
+	size: string;
+	onClear: () => void;
+	kind: "cache" | "media" | "export";
+	status?: string;
+	error?: string;
+	stale?: boolean;
+	busy?: boolean;
+	onRetry?: () => void;
+}) {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
+	const rowHelpId = useSettingHelpId();
 	// the words are the control's only name (title / aria-label): without t() a Russian window showed them in English
 	const label = t(kind === "cache" ? "Clear cache" : kind === "media" ? "Clear downloaded media" : "Clear export cache");
 	return (
-		<div className="flex items-center gap-2">
-			<span className="text-muted-foreground text-sm tabular-nums" data-settings-size={kind}>
-				{size}
-			</span>
-			<Button size="icon" variant="ghost" className="size-7" onClick={onClear} title={label} aria-label={label} data-settings-bin={kind}>
-				<HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
-			</Button>
+		<div className="flex flex-col gap-1">
+			<div className="flex flex-wrap items-center gap-2">
+				<span
+					className="text-muted-foreground text-sm tabular-nums"
+					data-settings-size={kind}
+					data-settings-size-stale={stale ? "true" : undefined}
+				>
+					{size}
+					{stale && (
+						<span className="text-amber-600 dark:text-amber-400 ml-1.5 text-xs">
+							({lang === "ru" ? "данные могут быть устаревшими" : "may be out of date"})
+						</span>
+					)}
+				</span>
+				<Button
+					size="icon"
+					variant="ghost"
+					className="size-7"
+					disabled={busy}
+					onClick={onClear}
+					title={label}
+					aria-label={label}
+					aria-describedby={rowHelpId}
+					data-settings-bin={kind}
+				>
+					<HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
+				</Button>
+				<ImmediateBadge id={`clear-${kind}`} />
+			</div>
+			{status && (
+				<p className="text-emerald-600 dark:text-emerald-400 text-xs" role="status" data-settings-clear-status={kind}>
+					{status}
+				</p>
+			)}
+			{error && (
+				<div className="text-destructive flex flex-wrap items-center gap-2 text-xs" role="alert" data-settings-clear-error={kind}>
+					<span>{error}</span>
+					{onRetry && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							className="h-6 px-2 text-xs"
+							disabled={busy}
+							onClick={onRetry}
+							data-settings-clear-retry={kind}
+						>
+							{t("Try again")}
+						</Button>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }
 
+/** SelectTrigger that links its aria-describedby to the enclosing SettingRow help text (QA-05). */
+function SettingSelectTrigger(props: React.ComponentProps<typeof SelectTrigger>) {
+	const rowHelpId = useSettingHelpId();
+	const describedBy = [props["aria-describedby"], rowHelpId].filter(Boolean).join(" ") || undefined;
+	return <SelectTrigger {...props} aria-describedby={describedBy} />;
+}
+
 /**
- * A number field with CapCut's unit after it («10 frames», «5.0 s»). The text is the field's own while typing (it may be
- * empty or out of range for a moment); a number in range is taken at once, anything else goes back on leaving.
+ * A numeric preference field with unit after it («10 frames», «5 s»). Keeps raw user text separate from committed
+ * preferences, validates via the shared parser, discloses invalid edits inline with range + unit + aria-invalid
+ * without silently replacing the user's input on blur, and retains the previous valid value until corrected or
+ * explicitly reverted (QA-03).
  */
-function NumberField({ id, value, min, max, step, unit, onChange }: { id: string; value: number; min: number; max: number; step: number; unit: string; onChange: (value: number) => void }) {
+function NumberField({ id, value, onChange }: { id: NumericSettingId; value: number; onChange: (value: number) => void }) {
 	const t = useT();
-	const [text, setText] = useState(String(value));
-	useEffect(() => setText(String(value)), [value]);
+	const lang = useLang((s) => s.lang);
+	const spec = SETTING_NUMBER_SPECS[id];
+	const rowHelpId = useSettingHelpId();
+	const inputRef = useRef<HTMLInputElement>(null);
+	const rawText = useDraft((s) => s.rawNumbers[id]);
+	const displayed = rawText ?? formatNumericSettingValue(spec, value);
+	const parsed = rawText === undefined ? null : parseSettingNumber(spec, rawText);
+	const isInvalid = parsed !== null && !parsed.ok;
+	const errorId = `${id}-error`;
+	const errorText = isInvalid ? formatNumericSettingError(spec, parsed.reason, lang) : undefined;
+	const describedBy = [isInvalid ? errorId : undefined, rowHelpId].filter(Boolean).join(" ") || undefined;
+	const unitLabel = t(spec.unit);
+	const validDisplay = formatNumericSettingValue(spec, value);
+
 	return (
-		<div className="flex items-center gap-2">
-			{/* A text field with a decimal keyboard: a number input dropped the «.» while typing «2.5» and kept «25» (check-flow A6, 06.11). */}
-			<Input
-				type="text"
-				inputMode="decimal"
-				size="sm"
-				className="w-20 tabular-nums"
-				value={text}
-				min={min}
-				max={max}
-				step={step}
-				data-setting={id}
-				onChange={(event) => {
-					const raw = event.target.value.replace(",", ".");
-					if (!/^\d*\.?\d*$/.test(raw)) return;
-					setText(raw);
-					const next = Number(raw);
-					if (raw.trim() !== "" && raw !== "." && Number.isFinite(next) && next >= min && next <= max) onChange(next);
-				}}
-				onBlur={() => setText(String(value))}
-			/>
-			<span className="text-sm">{t(unit)}</span>
+		<div className="flex flex-col gap-1">
+			<div className="flex flex-wrap items-center gap-2">
+				{/* A text field with a decimal keyboard: a number input dropped the «.» while typing «2.5» and kept «25» (check-flow A6, 06.11). */}
+				<Input
+					ref={inputRef}
+					type="text"
+					inputMode={spec.integer ? "numeric" : "decimal"}
+					size="sm"
+					className={cn("w-20 tabular-nums", isInvalid && "border-destructive focus-visible:ring-destructive")}
+					value={displayed}
+					aria-invalid={isInvalid ? "true" : undefined}
+					aria-describedby={describedBy}
+					data-setting={id}
+					onChange={(event) => {
+						const raw = event.target.value;
+						useDraft.getState().setRawNumber(id, raw);
+						const result = parseSettingNumber(spec, raw);
+						if (result.ok) onChange(result.value);
+					}}
+					onBlur={() => {
+						const currentRaw = useDraft.getState().rawNumbers[id];
+						if (currentRaw === undefined) return;
+						const result = parseSettingNumber(spec, currentRaw);
+						if (result.ok) {
+							onChange(result.value);
+							useDraft.getState().clearRawNumber(id);
+						}
+					}}
+				/>
+				<span className="text-sm">{unitLabel}</span>
+				{isInvalid && (
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						className="h-7 px-2 text-xs"
+						data-setting-revert={id}
+						onClick={() => {
+							useDraft.getState().clearRawNumber(id);
+							inputRef.current?.focus();
+						}}
+					>
+						{lang === "ru"
+							? `Вернуть ${validDisplay} ${unitLabel}`
+							: `Revert to ${validDisplay} ${unitLabel}`}
+					</Button>
+				)}
+			</div>
+			{isInvalid && errorText && (
+				<p id={errorId} role="alert" className="text-destructive text-xs leading-snug" data-setting-error={id}>
+					{errorText}
+				</p>
+			)}
 		</div>
 	);
 }
@@ -458,39 +752,115 @@ function useStorage() {
 
 /** The content cloud's cache: music, sounds, stickers and graphics downloaded on use (and clearing it). */
 function useCloudCache() {
-	const [info, setInfo] = useState<{ bytes: number; limit: number } | null>(null);
-	const refresh = useCallback(async (clear?: boolean) => {
+	const [info, setInfo] = useState<ContentCacheInfo | null>(null);
+	const [stale, setStale] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | undefined>(undefined);
+	const refresh = useCallback(async () => {
+		setBusy(true);
 		try {
-			if (clear) await fetch("/api/content/cache", { method: "DELETE", headers: { "x-studio": "1" } });
-			const response = await fetch("/api/content/cache", { headers: { "x-studio": "1" } });
-			setInfo((await response.json()) as { bytes: number; limit: number });
-		} catch {}
+			const res = await readContentCacheInfo();
+			if (res.ok && res.info) {
+				setInfo(res.info);
+				setStale(false);
+				setError(undefined);
+				return res;
+			}
+			setStale(true);
+			setError(res.error ?? "Couldn't read downloaded media size.");
+			return res;
+		} finally {
+			setBusy(false);
+		}
+	}, []);
+	const clear = useCallback(async () => {
+		setBusy(true);
+		setError(undefined);
+		try {
+			const res = await clearContentCache();
+			if (res.info) setInfo(res.info);
+			if (!res.ok) {
+				setStale(true);
+				setError(res.error ?? "Couldn't clear downloaded media.");
+			} else if (res.refreshFailed) {
+				setStale(true);
+				setError(res.error ?? "Cleared, but couldn't read the updated size.");
+			} else {
+				setStale(false);
+				setError(undefined);
+			}
+			return res;
+		} finally {
+			setBusy(false);
+		}
 	}, []);
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
-	return { info, refresh };
+	return { info, stale, busy, error, refresh, clear };
 }
 
 /** The stretches of exported films kept for the next export (export/build): their size, and clearing them. */
 function useExportCache() {
 	const [info, setInfo] = useState<BuildCacheInfo | null>(null);
-	const refresh = useCallback(async (clear?: boolean) => {
-		setInfo(await buildCacheInfo(clear ? {} : undefined));
+	const [stale, setStale] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | undefined>(undefined);
+	const infoRef = useRef<BuildCacheInfo | null>(null);
+	infoRef.current = info;
+	const refresh = useCallback(async () => {
+		setBusy(true);
+		try {
+			const res = await readExportCacheInfo();
+			if (res.ok && res.info) {
+				setInfo(res.info);
+				setStale(false);
+				setError(undefined);
+				return res;
+			}
+			setStale(true);
+			setError(res.error ?? "Couldn't read export cache size.");
+			return res;
+		} finally {
+			setBusy(false);
+		}
+	}, []);
+	const clear = useCallback(async () => {
+		setBusy(true);
+		setError(undefined);
+		try {
+			const res = await clearExportCache({ previous: infoRef.current });
+			if (res.info) setInfo(res.info);
+			if (!res.ok) {
+				setStale(true);
+				setError(res.error ?? "Couldn't clear export cache.");
+			} else if (res.refreshFailed) {
+				setStale(true);
+				setError(res.error ?? "Cleared, but couldn't read the updated size.");
+			} else {
+				setStale(false);
+				setError(undefined);
+			}
+			return res;
+		} finally {
+			setBusy(false);
+		}
 	}, []);
 	useEffect(() => {
 		void refresh();
 	}, [refresh]);
-	return { info, refresh };
+	return { info, stale, busy, error, refresh, clear };
 }
 
 /** CapCut's Draft tab: where projects are kept, the cache and how long it stays, the user's own library folder. */
 function DraftSection() {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
 	const prefs = usePrefs();
 	const { report, error: storageError, refresh } = useStorage();
 	const cloud = useCloudCache();
 	const exported = useExportCache();
+	const [clearStatus, setClearStatus] = useState<Partial<Record<"cache" | "media" | "export", string>>>({});
 	const reveal = studio()?.reveal;
 	return (
 		<div data-settings-projects className="flex flex-col gap-6">
@@ -555,9 +925,9 @@ function DraftSection() {
 							prefs.setPrefs({ cacheLimitGb: gb });
 						}}
 					>
-						<SelectTrigger size="sm" className="w-28" aria-label={t("Keep the cache under")} data-setting="cache-limit">
+						<SettingSelectTrigger size="sm" className="w-28" aria-label={t("Keep the cache under")} data-setting="cache-limit">
 							<SelectValue />
-						</SelectTrigger>
+						</SettingSelectTrigger>
 						<SelectContent>
 							{CACHE_LIMITS_GB.map((gb) => (
 								<SelectItem key={gb} value={String(gb)}>
@@ -572,9 +942,15 @@ function DraftSection() {
 					<SizeWithBin
 						size={report ? formatSize(report.total, t) : "…"}
 						kind="cache"
+						status={clearStatus.cache}
 						onClear={async () => {
 							// a failed clear must not say «Cache cleared» (the error line above says what happened)
-							if (await refresh({})) toast.success(t("Cache cleared"));
+							setClearStatus((prev) => ({ ...prev, cache: undefined }));
+							if (await refresh({})) {
+								const done = t("Cache cleared");
+								setClearStatus((prev) => ({ ...prev, cache: done }));
+								toast.success(done);
+							}
 						}}
 					/>
 				</SettingRow>
@@ -582,9 +958,30 @@ function DraftSection() {
 					<SizeWithBin
 						size={cloud.info ? `${formatSize(cloud.info.bytes, t)} / ${formatSize(cloud.info.limit, t)}` : "…"}
 						kind="media"
+						status={clearStatus.media}
+						error={cloud.error}
+						stale={cloud.stale}
+						busy={cloud.busy}
+						onRetry={() => void cloud.refresh()}
 						onClear={async () => {
-							await cloud.refresh(true);
-							toast.success(t("Downloaded media cleared"));
+							setClearStatus((prev) => ({ ...prev, media: undefined }));
+							const res = await cloud.clear();
+							if (!res.ok) return;
+							if (res.partial) {
+								const freed = formatSize(res.freedBytes ?? 0, t);
+								const retained = formatSize(res.remainingBytes ?? res.protectedBytes ?? 0, t);
+								const msg = lang === "ru"
+									? `Освобождено ${freed}, осталось ${retained}`
+									: `Freed ${freed}, retained ${retained}`;
+								setClearStatus((prev) => ({ ...prev, media: msg }));
+								toast.success(msg);
+								return;
+							}
+							const done = res.refreshFailed
+								? (lang === "ru" ? "Скачанные медиа очищены (размер не обновлён)" : "Downloaded media cleared (size unavailable)")
+								: t("Downloaded media cleared");
+							setClearStatus((prev) => ({ ...prev, media: done }));
+							toast.success(done);
 						}}
 					/>
 				</SettingRow>
@@ -594,9 +991,30 @@ function DraftSection() {
 						<SizeWithBin
 							size={exported.info ? `${formatSize(exported.info.bytes, t)} / ${formatSize(exported.info.limit, t)}` : "…"}
 							kind="export"
+							status={clearStatus.export}
+							error={exported.error}
+							stale={exported.stale}
+							busy={exported.busy}
+							onRetry={() => void exported.refresh()}
 							onClear={async () => {
-								await exported.refresh(true);
-								toast.success(t("Export cache cleared"));
+								setClearStatus((prev) => ({ ...prev, export: undefined }));
+								const res = await exported.clear();
+								if (!res.ok) return;
+								if (res.partial) {
+									const freed = formatSize(res.freedBytes ?? 0, t);
+									const retained = formatSize(res.remainingBytes ?? res.protectedBytes ?? 0, t);
+									const msg = lang === "ru"
+										? `Освобождено ${freed}, осталось ${retained}`
+										: `Freed ${freed}, retained ${retained}`;
+									setClearStatus((prev) => ({ ...prev, export: msg }));
+									toast.success(msg);
+									return;
+								}
+								const done = res.refreshFailed
+									? (lang === "ru" ? "Кэш экспорта очищен (размер не обновлён)" : "Export cache cleared (size unavailable)")
+									: t("Export cache cleared");
+								setClearStatus((prev) => ({ ...prev, export: done }));
+								toast.success(done);
 							}}
 						/>
 					</SettingRow>
@@ -614,18 +1032,18 @@ function EditSection() {
 		<div data-settings-edit className="flex flex-col gap-6">
 			<Group title="Timeline" id="timeline">
 				<SettingRow label="Step forward or back many" help="The big step of the playhead (⇧← / ⇧→) and the big nudge of the selected clips.">
-					<NumberField id="step-frames" value={prefs.stepFrames} min={1} max={100} step={1} unit="frames" onChange={(value) => prefs.setPrefs({ stepFrames: Math.round(value) })} />
+					<NumberField id="step-frames" value={prefs.stepFrames} onChange={(value) => prefs.setPrefs({ stepFrames: value })} />
 				</SettingRow>
 				<SettingRow label="Image duration" help="How long a picture lasts on the timeline when it is added.">
-					<NumberField id="image-duration" value={prefs.imageSeconds} min={0.1} max={60} step={0.1} unit="s" onChange={(value) => prefs.setPrefs({ imageSeconds: Math.round(value * 10) / 10 })} />
+					<NumberField id="image-duration" value={prefs.imageSeconds} onChange={(value) => prefs.setPrefs({ imageSeconds: value })} />
 				</SettingRow>
 			</Group>
 			<Group title="New projects" id="new-projects">
 				<SettingRow label="Frame rate" help="New projects start with it (Project settings change it for one project).">
 					<Select value={String(prefs.projectFps)} onValueChange={(value) => prefs.setPrefs({ projectFps: Number(value) })}>
-						<SelectTrigger size="sm" className="w-40" data-setting="project-fps">
+						<SettingSelectTrigger size="sm" className="w-40" data-setting="project-fps">
 							<SelectValue />
-						</SelectTrigger>
+						</SettingSelectTrigger>
 						<SelectContent>
 							{PROJECT_FRAME_RATES.map((fps) => (
 								<SelectItem key={fps} value={String(fps)} data-setting-option={fps}>
@@ -639,9 +1057,9 @@ function EditSection() {
 			<Group title="Sound" id="sound">
 				<SettingRow label="Target loudness" help="Export → More options → Even loudness brings the sound to this level.">
 					<Select value={String(prefs.targetLufs)} onValueChange={(value) => prefs.setPrefs({ targetLufs: Number(value) })}>
-						<SelectTrigger size="sm" className="w-60" data-setting="target-loudness">
+						<SettingSelectTrigger size="sm" className="w-60" data-setting="target-loudness">
 							<SelectValue />
-						</SelectTrigger>
+						</SettingSelectTrigger>
 						<SelectContent>
 							{LOUDNESS_TARGETS.map((target) => (
 								<SelectItem key={target.value} value={String(target.value)} data-setting-option={target.value}>
@@ -671,6 +1089,7 @@ function EditSection() {
  * on import by itself, media/processing.ts — perf round B, the owner: no «proxy / not proxy» to think about.) */
 function PerformanceSection() {
 	const t = useT();
+	const lang = useLang((s) => s.lang);
 	const prefs = usePrefs();
 	return (
 		<div data-settings-performance className="flex flex-col gap-6">
@@ -688,6 +1107,14 @@ function PerformanceSection() {
 			</Group>
 			{/* the models that run on this Mac (captions, pauses, cleanup, voice fixes): their list, sizes and downloads */}
 			<section className="flex flex-col gap-2.5" data-settings-group="ondevice">
+				<div className="flex flex-wrap items-center justify-between gap-2" data-settings-commit-scope="immediate">
+					<p className="text-muted-foreground text-xs">
+						{lang === "ru"
+							? "Загрузка и удаление моделей применяются сразу."
+							: "Model downloads and removals apply immediately."}
+					</p>
+					<ImmediateBadge id="ondevice" />
+				</div>
 				<OndeviceSlot />
 			</section>
 		</div>

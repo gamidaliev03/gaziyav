@@ -553,30 +553,396 @@ export async function fetchWavespeedResult(url: unknown, dest: string, signal?: 
 	return dest;
 }
 
-type LocalSpend = { total: number; byTask: Record<string, number>; jobs?: Record<string, number> };
+export type SpendLedgerHealth = "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed";
+
+export interface WavespeedSpendReceipt {
+	account: string;
+	job: string;
+	task: string;
+	usd: number;
+	at: number;
+}
+
+export interface LocalSpend {
+	/** Confirmed total when the primary ledger is readable; null when primary history is corrupt or unreadable. */
+	total: number | null;
+	/** Sum of all currently readable / queued / in-memory receipts. */
+	knownTotal: number;
+	byTask: Record<string, number>;
+	jobs?: Record<string, number>;
+	health: SpendLedgerHealth;
+	needsReconciliation: boolean;
+	warning?: string;
+	pendingRecoveryCount: number;
+	unsavedReceiptCount: number;
+}
+
+export interface WavespeedSpendWriteResult {
+	recorded: boolean;
+	persisted: boolean;
+	queued: boolean;
+	health: SpendLedgerHealth;
+	warning?: string;
+}
+
+type PrimaryLedgerData = {
+	version?: number;
+	total: number;
+	byTask: Record<string, number>;
+	jobs: Record<string, number>;
+	receipts: Record<string, WavespeedSpendReceipt>;
+};
+
+type PrimaryReadResult =
+	| { state: "first_use"; data: PrimaryLedgerData }
+	| { state: "healthy"; data: PrimaryLedgerData }
+	| { state: "corrupt"; error: string }
+	| { state: "unreadable"; error: string };
+
 const spendPath = () => path.join(studioHome(), "wavespeed-spend.json");
-export function wavespeedSpent(): LocalSpend {
+const recoverySpendPath = () => path.join(studioHome(), "wavespeed-spend-recovery.ndjson");
+
+const unsavedReceiptsByHome = new Map<string, Map<string, WavespeedSpendReceipt>>();
+const writeErrorsByHome = new Map<string, string>();
+
+const roundUsd = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
+const receiptKey = (account: string, job: string) => `${account}:${job}`;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizePrimaryData(parsed: unknown): PrimaryLedgerData | null {
+	if (!isPlainRecord(parsed)) return null;
+	const total = parsed.total;
+	if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return null;
+	if (!isPlainRecord(parsed.byTask)) return null;
+	const byTask: Record<string, number> = {};
+	for (const [task, amount] of Object.entries(parsed.byTask)) {
+		if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return null;
+		byTask[task] = amount;
+	}
+	const jobs: Record<string, number> = {};
+	if (parsed.jobs !== undefined) {
+		if (!isPlainRecord(parsed.jobs)) return null;
+		for (const [jobId, amount] of Object.entries(parsed.jobs)) {
+			if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return null;
+			jobs[jobId] = amount;
+		}
+	}
+	const receipts: Record<string, WavespeedSpendReceipt> = {};
+	if (parsed.receipts !== undefined) {
+		if (!isPlainRecord(parsed.receipts)) return null;
+		for (const [key, item] of Object.entries(parsed.receipts)) {
+			if (!isPlainRecord(item)) return null;
+			if (
+				typeof item.account !== "string" || !item.account ||
+				typeof item.job !== "string" || !item.job ||
+				typeof item.task !== "string" || !item.task ||
+				typeof item.usd !== "number" || !Number.isFinite(item.usd) || item.usd <= 0
+			) {
+				return null;
+			}
+			const at = typeof item.at === "number" && Number.isFinite(item.at) ? item.at : 0;
+			receipts[key] = { account: item.account, job: item.job, task: item.task, usd: item.usd, at };
+		}
+	}
+	return { version: 2, total: roundUsd(total), byTask, jobs, receipts };
+}
+
+function readPrimarySpendFile(file: string): PrimaryReadResult {
+	let raw: string;
 	try {
-		return JSON.parse(fs.readFileSync(spendPath(), "utf8")) as LocalSpend;
+		raw = fs.readFileSync(file, "utf8");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT") {
+			return { state: "first_use", data: { version: 2, total: 0, byTask: {}, jobs: {}, receipts: {} } };
+		}
+		return { state: "unreadable", error: code ? `Read failed (${code})` : "Read failed" };
+	}
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		const normalized = normalizePrimaryData(parsed);
+		if (!normalized) return { state: "corrupt", error: "Spend ledger has an invalid structure." };
+		return { state: "healthy", data: normalized };
 	} catch {
-		return { total: 0, byTask: {} };
+		return { state: "corrupt", error: "Spend ledger contains malformed JSON." };
 	}
 }
 
-export function addWavespeedSpend(task: string, usd: number, job?: string) {
-	if (!job || !Number.isFinite(usd) || usd <= 0) return;
-	const file = spendPath();
-	const spend = wavespeedSpent();
-	const jobs = spend.jobs ?? {};
-	if (Object.hasOwn(jobs, job)) return;
-	const byTask = spend.byTask ?? {};
-	jobs[job] = usd;
-	byTask[task] = (byTask[task] ?? 0) + usd;
+function readRecoveryQueue(file: string): { receipts: WavespeedSpendReceipt[]; parseErrors: number; unreadable: boolean } {
+	let raw: string;
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		fs.writeFileSync(`${file}.tmp`, JSON.stringify({ total: (spend.total || 0) + usd, byTask, jobs }), { mode: 0o600 });
-		fs.renameSync(`${file}.tmp`, file);
-	} catch {
-		// The account balance is read independently. A local receipt must not discard a paid result.
+		raw = fs.readFileSync(file, "utf8");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT") return { receipts: [], parseErrors: 0, unreadable: false };
+		return { receipts: [], parseErrors: 0, unreadable: true };
+	}
+	const byKey = new Map<string, WavespeedSpendReceipt>();
+	let parseErrors = 0;
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const item = JSON.parse(trimmed) as Record<string, unknown>;
+			if (
+				!isPlainRecord(item) ||
+				typeof item.account !== "string" || !item.account ||
+				typeof item.job !== "string" || !item.job ||
+				typeof item.task !== "string" || !item.task ||
+				typeof item.usd !== "number" || !Number.isFinite(item.usd) || item.usd <= 0
+			) {
+				parseErrors++;
+				continue;
+			}
+			const key = receiptKey(item.account, item.job);
+			if (!byKey.has(key)) {
+				byKey.set(key, {
+					account: item.account,
+					job: item.job,
+					task: item.task,
+					usd: item.usd,
+					at: typeof item.at === "number" && Number.isFinite(item.at) ? item.at : 0,
+				});
+			}
+		} catch {
+			parseErrors++;
+		}
+	}
+	return { receipts: [...byKey.values()], parseErrors, unreadable: false };
+}
+
+function unsavedMap(home: string): Map<string, WavespeedSpendReceipt> {
+	let map = unsavedReceiptsByHome.get(home);
+	if (!map) {
+		map = new Map<string, WavespeedSpendReceipt>();
+		unsavedReceiptsByHome.set(home, map);
+	}
+	return map;
+}
+
+function hasRecordedReceipt(
+	jobs: Record<string, number>,
+	receipts: Record<string, WavespeedSpendReceipt>,
+	account: string,
+	job: string,
+): boolean {
+	const scoped = receiptKey(account, job);
+	return Object.hasOwn(receipts, scoped) || Object.hasOwn(jobs, scoped) || Object.hasOwn(jobs, job);
+}
+
+function mergeReceipts(base: PrimaryLedgerData, extras: WavespeedSpendReceipt[]): PrimaryLedgerData {
+	const byTask: Record<string, number> = { ...base.byTask };
+	const jobs: Record<string, number> = { ...base.jobs };
+	const receipts: Record<string, WavespeedSpendReceipt> = { ...base.receipts };
+	let total = base.total;
+	for (const receipt of extras) {
+		if (hasRecordedReceipt(jobs, receipts, receipt.account, receipt.job)) continue;
+		const key = receiptKey(receipt.account, receipt.job);
+		jobs[key] = receipt.usd;
+		receipts[key] = receipt;
+		byTask[receipt.task] = roundUsd((byTask[receipt.task] ?? 0) + receipt.usd);
+		total = roundUsd(total + receipt.usd);
+	}
+	return { version: 2, total, byTask, jobs, receipts };
+}
+
+function writePrimaryAtomically(file: string, data: PrimaryLedgerData): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+		fs.renameSync(tmp, file);
+	} catch (error) {
+		try { fs.unlinkSync(tmp); } catch {}
+		throw error;
+	}
+}
+
+function appendRecoveryReceipt(file: string, receipt: WavespeedSpendReceipt): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.appendFileSync(file, `${JSON.stringify(receipt)}\n`, { encoding: "utf8", mode: 0o600 });
+}
+
+export function reconcileWavespeedSpend(): LocalSpend {
+	const home = studioHome();
+	const primaryFile = spendPath();
+	const recoveryFile = recoverySpendPath();
+	const primary = readPrimarySpendFile(primaryFile);
+	const recovery = readRecoveryQueue(recoveryFile);
+	const unsaved = [...(unsavedReceiptsByHome.get(home)?.values() ?? [])];
+
+	if (primary.state === "corrupt" || primary.state === "unreadable") {
+		const known = mergeReceipts({ version: 2, total: 0, byTask: {}, jobs: {}, receipts: {} }, [...recovery.receipts, ...unsaved]);
+		return {
+			total: null,
+			knownTotal: known.total,
+			byTask: known.byTask,
+			jobs: known.jobs,
+			health: primary.state,
+			needsReconciliation: true,
+			warning: `WaveSpeed spend history is ${primary.state} (${primary.error}). Original file was preserved; new receipts are queued for reconciliation.`,
+			pendingRecoveryCount: recovery.receipts.length,
+			unsavedReceiptCount: unsaved.length,
+		};
+	}
+
+	const merged = mergeReceipts(primary.data, [...recovery.receipts, ...unsaved]);
+	const hasPending = recovery.receipts.length > 0 || unsaved.length > 0;
+	if (hasPending) {
+		try {
+			writePrimaryAtomically(primaryFile, merged);
+			try { fs.rmSync(recoveryFile, { force: true }); } catch {}
+			unsavedReceiptsByHome.delete(home);
+			writeErrorsByHome.delete(home);
+			return {
+				total: merged.total,
+				knownTotal: merged.total,
+				byTask: merged.byTask,
+				jobs: merged.jobs,
+				health: "healthy",
+				needsReconciliation: false,
+				pendingRecoveryCount: 0,
+				unsavedReceiptCount: 0,
+			};
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : "disk write failed";
+			writeErrorsByHome.set(home, detail);
+			return {
+				total: merged.total,
+				knownTotal: merged.total,
+				byTask: merged.byTask,
+				jobs: merged.jobs,
+				health: "write_failed",
+				needsReconciliation: true,
+				warning: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.",
+				pendingRecoveryCount: recovery.receipts.length,
+				unsavedReceiptCount: unsaved.length,
+			};
+		}
+	}
+
+	const writeError = writeErrorsByHome.get(home);
+	if (writeError) {
+		return {
+			total: merged.total,
+			knownTotal: merged.total,
+			byTask: merged.byTask,
+			jobs: merged.jobs,
+			health: "write_failed",
+			needsReconciliation: true,
+			warning: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.",
+			pendingRecoveryCount: recovery.receipts.length,
+			unsavedReceiptCount: unsaved.length,
+		};
+	}
+
+	return {
+		total: merged.total,
+		knownTotal: merged.total,
+		byTask: merged.byTask,
+		jobs: merged.jobs,
+		health: primary.state,
+		needsReconciliation: recovery.parseErrors > 0 || recovery.unreadable,
+		...(recovery.parseErrors > 0 || recovery.unreadable
+			? { warning: "WaveSpeed spend recovery queue needs inspection." }
+			: {}),
+		pendingRecoveryCount: recovery.receipts.length,
+		unsavedReceiptCount: 0,
+	};
+}
+
+export function wavespeedSpent(): LocalSpend {
+	return reconcileWavespeedSpend();
+}
+
+export function addWavespeedSpend(task: string, usd: number, job?: string): WavespeedSpendWriteResult {
+	if (!job || !Number.isFinite(usd) || usd <= 0) {
+		return { recorded: false, persisted: true, queued: false, health: "healthy" };
+	}
+	const home = studioHome();
+	const primaryFile = spendPath();
+	const recoveryFile = recoverySpendPath();
+	const account = wavespeedAccountMark() ?? "default";
+	const key = receiptKey(account, job);
+	const receipt: WavespeedSpendReceipt = { account, job, task, usd: roundUsd(usd), at: Date.now() };
+	const primary = readPrimarySpendFile(primaryFile);
+	const recovery = readRecoveryQueue(recoveryFile);
+	const unsaved = unsavedMap(home);
+
+	const alreadyQueued =
+		unsaved.has(key) ||
+		recovery.receipts.some((item) => receiptKey(item.account, item.job) === key);
+
+	if (primary.state === "corrupt" || primary.state === "unreadable") {
+		// Never overwrite or discard an unreadable/corrupt primary spend file.
+		if (alreadyQueued) {
+			return {
+				recorded: false,
+				persisted: !unsaved.has(key),
+				queued: true,
+				health: primary.state,
+				warning: "WaveSpeed spend history is unreadable; receipt is already queued for reconciliation.",
+			};
+		}
+		try {
+			appendRecoveryReceipt(recoveryFile, receipt);
+			return {
+				recorded: true,
+				persisted: true,
+				queued: true,
+				health: primary.state,
+				warning: "WaveSpeed spend history is unreadable; new receipt was stored in the recovery queue.",
+			};
+		} catch (error) {
+			unsaved.set(key, receipt);
+			writeErrorsByHome.set(home, error instanceof Error ? error.message : "write failed");
+			return {
+				recorded: true,
+				persisted: false,
+				queued: false,
+				health: primary.state,
+				warning: "WaveSpeed spend history is unreadable and the recovery queue could not be written. Paid media remains available.",
+			};
+		}
+	}
+
+	if (hasRecordedReceipt(primary.data.jobs, primary.data.receipts, account, job) || alreadyQueued) {
+		return { recorded: false, persisted: !unsaved.has(key), queued: alreadyQueued, health: primary.state };
+	}
+
+	const merged = mergeReceipts(primary.data, [...recovery.receipts, ...unsaved.values(), receipt]);
+	try {
+		writePrimaryAtomically(primaryFile, merged);
+		try { fs.rmSync(recoveryFile, { force: true }); } catch {}
+		unsavedReceiptsByHome.delete(home);
+		writeErrorsByHome.delete(home);
+		return { recorded: true, persisted: true, queued: false, health: "healthy" };
+	} catch (primaryError) {
+		// Primary write failed (e.g. read-only directory or full disk). Fall back to durable recovery append queue.
+		try {
+			appendRecoveryReceipt(recoveryFile, receipt);
+			writeErrorsByHome.set(home, primaryError instanceof Error ? primaryError.message : "write failed");
+			return {
+				recorded: true,
+				persisted: true,
+				queued: true,
+				health: "write_failed",
+				warning: "Primary WaveSpeed spend ledger could not be updated; receipt saved to recovery queue.",
+			};
+		} catch (queueError) {
+			// Keep the receipt visible in memory as unsaved without discarding paid media.
+			unsaved.set(key, receipt);
+			writeErrorsByHome.set(home, queueError instanceof Error ? queueError.message : "write failed");
+			return {
+				recorded: true,
+				persisted: false,
+				queued: false,
+				health: "write_failed",
+				warning: "WaveSpeed spend receipt could not be written to disk. Paid media remains available.",
+			};
+		}
 	}
 }

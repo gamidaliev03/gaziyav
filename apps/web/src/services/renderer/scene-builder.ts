@@ -221,12 +221,25 @@ function extendNode(node: AnyBaseNode, extension: { before: number; after: numbe
 	}
 	if (node instanceof TextNode) {
 		const p = node.params;
+		p.authoredStartTime = p.authoredStartTime ?? p.startTime;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
 		p.startTime = mediaTime({ ticks: p.startTime - extension.before });
 		p.duration = mediaTime({ ticks: p.duration + extension.before + extension.after });
 		return;
 	}
+	if (node instanceof EffectLayerNode) {
+		const p = node.params;
+		p.authoredTimeOffset = p.authoredTimeOffset ?? p.timeOffset;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
+		p.timeOffset -= extension.before;
+		p.duration += extension.before + extension.after;
+		return;
+	}
 	const p = node.params as Partial<VisualNodeParams> | undefined;
 	if (p && typeof p.timeOffset === "number" && typeof p.duration === "number") {
+		p.authoredTimeOffset = p.authoredTimeOffset ?? p.timeOffset;
+		p.authoredDuration = p.authoredDuration ?? p.duration;
+		if (typeof p.trimStart === "number") p.authoredTrimStart = p.authoredTrimStart ?? p.trimStart;
 		p.timeOffset -= extension.before;
 		p.duration += extension.before + extension.after;
 		p.excludeRanges = undefined;
@@ -255,6 +268,7 @@ function buildElementNode({
 						effectParams: element.params,
 						timeOffset: element.startTime,
 						duration: element.duration,
+						elementId: element.id,
 						animation: element.animations ? { effectId: element.id, channels: element.animations } : undefined,
 					}));
 				}
@@ -267,6 +281,7 @@ function buildElementNode({
 							effectParams: node.params,
 							timeOffset: element.startTime,
 							duration: element.duration,
+							elementId: element.id,
 							animation: element.animations ? { effectId: node.id, channels: element.animations } : undefined,
 						}),
 					);
@@ -289,6 +304,7 @@ function buildElementNode({
 							mediaId: mediaAsset.id,
 							url: mediaAsset.url,
 							file: mediaAsset.file,
+							sourceFps: mediaAsset.fps,
 							duration: element.duration,
 							timeOffset: element.startTime,
 							trimStart: element.trimStart,

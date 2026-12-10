@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { captionFor, youtubeTags, youtubeTitle } from "../caption";
-import { accountView, lateBody, lateHttpError, lateOutcome, type LateTarget, plainError } from "../late";
+import { accountView, lateBody, lateHttpError, lateOutcome, type LateTarget, plainError, tiktokConsentDigest } from "../late";
 
 const text = { title: "My Short", description: "Hello there", hashtags: "travel, #Summer summer" };
 const base = (platform: LateTarget["platform"], extra: Partial<LateTarget> = {}): LateTarget => ({
@@ -10,36 +10,70 @@ const base = (platform: LateTarget["platform"], extra: Partial<LateTarget> = {})
 	caption: captionFor(text),
 	tags: platform === "youtube" ? youtubeTags(text) : [],
 	privacy: "unlisted",
+	...(platform === "youtube" ? { madeForKids: false } : {}),
 	...extra,
 });
 const MEDIA = "https://media.zernio.com/temp/1_abc_gaziyav.mp4";
+const NOW = { kind: "now" } as const;
 
 describe("Late: the request a post becomes (POST /v1/posts)", () => {
-	test("YouTube: title, visibility and madeForKids in platformSpecificData; tags at the top; Post now", () => {
-		expect(lateBody(base("youtube"), MEDIA, null)).toEqual({
+	test("YouTube: title, visibility and explicit madeForKids in platformSpecificData; tags at the top; Post now", () => {
+		expect(lateBody(base("youtube"), MEDIA, NOW)).toEqual({
 			content: "Hello there\n\n#travel #Summer",
 			mediaItems: [{ type: "video", url: MEDIA }],
 			platforms: [{ platform: "youtube", accountId: "acc-youtube", platformSpecificData: { title: "My Short", visibility: "unlisted", madeForKids: false } }],
 			tags: ["travel", "Summer"],
 			publishNow: true,
 		});
+		expect(lateBody(base("youtube", { madeForKids: true }), MEDIA, NOW).platforms).toEqual([
+			{ platform: "youtube", accountId: "acc-youtube", platformSpecificData: { title: "My Short", visibility: "unlisted", madeForKids: true } },
+		]);
+		expect(() => lateBody(base("youtube", { madeForKids: undefined }), MEDIA, NOW)).toThrow(/audience/);
 	});
 	test("Instagram: a single video is a Reel by default — nothing platform-specific, no tags", () => {
-		const body = lateBody(base("instagram"), MEDIA, null);
+		const body = lateBody(base("instagram"), MEDIA, NOW);
 		expect(body.platforms).toEqual([{ platform: "instagram", accountId: "acc-instagram" }]);
 		expect(body.tags).toBeUndefined();
 		expect(body.content).toBe("Hello there\n\n#travel #Summer");
 	});
-	test("TikTok: the person's privacy and interactions, plus TikTok's two consent flags", () => {
-		const body = lateBody(base("tiktok", { tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false } }), MEDIA, null);
+	test("TikTok: the person's privacy and interactions, plus explicit digest-bound TikTok consent flags", () => {
+		const digest = tiktokConsentDigest({
+			accountId: "acc-tiktok",
+			renderVariant: "project",
+			caption: captionFor(text),
+			privacyLevel: "SELF_ONLY",
+			allowComment: true,
+			allowDuet: false,
+			allowStitch: false,
+		});
+		const body = lateBody(
+			base("tiktok", {
+				tiktok: {
+					privacyLevel: "SELF_ONLY",
+					allowComment: true,
+					allowDuet: false,
+					allowStitch: false,
+					consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest },
+				},
+			}),
+			MEDIA,
+			NOW,
+		);
 		expect(body.platforms).toEqual([
 			{ platform: "tiktok", accountId: "acc-tiktok", platformSpecificData: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false, contentPreviewConfirmed: true, expressConsentGiven: true } },
 		]);
-		expect(() => lateBody(base("tiktok"), MEDIA, null)).toThrow(/who can watch/);
+		expect(() => lateBody(base("tiktok"), MEDIA, NOW)).toThrow(/who can watch/);
+		expect(() =>
+			lateBody(
+				base("tiktok", { tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false } }),
+				MEDIA,
+				NOW,
+			),
+		).toThrow(/consent/);
 	});
-	test("Schedule: scheduledFor (ISO) + timezone instead of publishNow", () => {
+	test("Schedule: explicit schedule intent sets scheduledFor (ISO) + timezone instead of publishNow", () => {
 		const at = Date.UTC(2026, 11, 1, 9, 30);
-		const body = lateBody(base("instagram"), MEDIA, at);
+		const body = lateBody(base("instagram"), MEDIA, { kind: "schedule", scheduledFor: at });
 		expect(body.scheduledFor).toBe("2026-12-01T09:30:00.000Z");
 		expect(body.timezone).toBe("UTC");
 		expect(body.publishNow).toBeUndefined();

@@ -46,6 +46,12 @@ import { snapGroupEdges } from "@/timeline/group-move/snap";
 import type { GroupMember } from "@/timeline/group-move/types";
 import type { SnapPoint } from "@/timeline/snapping";
 import { buildLibraryClip, rememberRecent } from "@/library/client";
+import {
+	COLOR_EFFECT_TYPE,
+	isLookPatch,
+	replaceLookParams,
+	resolveLookSelection,
+} from "@/effects/definitions/studio/color";
 
 // --- Config ---
 
@@ -858,6 +864,18 @@ export class DragDropController {
 			if (target.targetElement) dragData.applyTo(target.targetElement);
 			return;
 		}
+		const isColorLookDrop = dragData.effectType === COLOR_EFFECT_TYPE && isLookPatch(dragData.params);
+		let resolvedLookParams: ParamValues | undefined;
+		let resolvedLookName: string | undefined;
+		if (isColorLookDrop) {
+			const selection = resolveLookSelection(dragData.params);
+			if (!selection) {
+				toast.error("This imported LUT is unavailable.");
+				return;
+			}
+			resolvedLookParams = replaceLookParams({ existingParams: {}, enclosingEnabled: true, selection }).params;
+			if (selection.kind === "custom") resolvedLookName = selection.lutName;
+		}
 		if (target.targetElement) {
 			this.config.addClipEffect({
 				trackId: target.targetElement.trackId,
@@ -877,9 +895,14 @@ export class DragDropController {
 			effectType: dragData.effectType,
 			startTime: target.xPosition,
 		});
+		const layerParams = isColorLookDrop ? resolvedLookParams : dragData.params;
 		// The layer is named after its tile (a filter also carries its look); without params the tile's name was lost and
 		// a dropped Custom adjustment read «Studio.color» while a double-click gave «Adjustment» (st45, 03.11).
-		const element = { ...built, name: dragData.name ?? built.name, ...(dragData.params ? { params: { ...built.params, ...dragData.params } } : {}) };
+		const element = {
+			...built,
+			name: dragData.name ?? resolvedLookName ?? built.name,
+			...(layerParams ? { params: { ...built.params, ...layerParams } } : {}),
+		};
 
 		// Where the ghost and the drop line showed: a free spot of an effect track, or a new track there. Sent to the first
 		// effect track it went over whatever was there, or to the top (targeted test 05.11).

@@ -1,3 +1,4 @@
+import * as openCutWasm from "opencut-wasm";
 import {
 	disposeExportCompositor,
 	getCompositorCanvas,
@@ -16,14 +17,33 @@ import {
 	isRenderPerfEnabled,
 	recordWasmFrameProfile,
 } from "@/diagnostics/render-perf";
-import { frameWithoutColdShaders } from "./pipeline-warmup";
-import { ensurePassShadersRegistered } from "./shader-registration";
-import type {
-	ExternalTextureDescriptor,
-	FrameDescriptor,
-	RenderedTextureDescriptor,
-	TextureUploadDescriptor,
+import { frameWithoutColdShaders, onGpuDeviceLost } from "./pipeline-warmup";
+import {
+	ensurePassShadersRegistered,
+	resetShaderRegistrationState,
+	type ShaderRegistrationFailure,
+} from "./shader-registration";
+import {
+	IncompleteRenderError,
+	type ExternalTextureDescriptor,
+	type FrameDescriptor,
+	type RenderedTextureDescriptor,
+	type RenderIssue,
+	type TextureUploadDescriptor,
 } from "./types";
+import { visitFrameItems } from "./visit-items";
+
+export interface CompositorPoolStats {
+	idleBytes: number;
+	inUseBytes: number;
+	highWaterBytes: number;
+	evictionCount: number;
+	evictedBytes: number;
+	idleBudgetBytes: number;
+	idleTextures: number;
+	inUseTextures: number;
+	bucketCount: number;
+}
 
 /**
  * One slot in the derived-texture cache. The OffscreenCanvas is persistent —
@@ -109,13 +129,55 @@ class WasmCompositor {
 
 	/** True when the last frame left out a pass whose shader was still compiling (the player draws it again). */
 	lastFrameIncomplete = false;
+	/** Shader IDs that failed compilation or registration on the last non-strict frame. */
+	lastFrameFailedShaders: string[] = [];
+
+	/** Clears device-bound caches after WebGPU device loss so the next frame reinitializes cleanly. */
+	resetDeviceState() {
+		this.cache.clear();
+		this.canvas = null;
+		this.initializedSize = null;
+		resetShaderRegistrationState();
+	}
+
+	getPoolStats(): CompositorPoolStats | null {
+		try {
+			const fn = (openCutWasm as { getCompositorPoolStats?: (bg?: boolean) => unknown }).getCompositorPoolStats;
+			return (fn?.(this.background) as CompositorPoolStats | null) ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	setIdleBudgetBytes(budgetBytes: number) {
+		try {
+			const fn = (openCutWasm as { setCompositorIdleBudget?: (bytes: number, bg?: boolean) => void })
+				.setCompositorIdleBudget;
+			fn?.(budgetBytes, this.background);
+		} catch {}
+	}
+
+	trimPool(maxIdleBytes: number) {
+		try {
+			const fn = (openCutWasm as { trimCompositorPool?: (bytes: number, bg?: boolean) => void })
+				.trimCompositorPool;
+			fn?.(maxIdleBytes, this.background);
+		} catch {}
+	}
 
 	/** `complete`: draw every pass even if the GPU must compile it first (export); else cold ones wait (preview). */
 	render(input: FrameDescriptor, { complete = true }: { complete?: boolean } = {}) {
-		const gated = complete ? { frame: input, incomplete: false } : frameWithoutColdShaders(input);
+		const gated = complete
+			? { frame: input, incomplete: false, failedShaders: [] as string[] }
+			: frameWithoutColdShaders(input);
 		this.lastFrameIncomplete = gated.incomplete;
-		const frame = gated.frame;
-		registerItemShaders(frame.items);
+		const frame: FrameDescriptor = complete
+			? { ...gated.frame, strict: true }
+			: { ...gated.frame, strict: false };
+		const registrationFailures = registerItemShaders(frame.items, { strict: complete });
+		this.lastFrameFailedShaders = [
+			...new Set([...gated.failedShaders, ...registrationFailures.map((f) => f.shader)]),
+		];
 		renderFrame(frame, this.background);
 		renderStats.frames += 1;
 		if (isRenderPerfEnabled()) {
@@ -126,8 +188,9 @@ class WasmCompositor {
 	}
 
 	renderWithAlpha(frame: FrameDescriptor, width: number, height: number) {
-		registerItemShaders(frame.items);
-		return renderAlphaFrame(frame, width, height, this.background);
+		const strictFrame: FrameDescriptor = { ...frame, strict: true };
+		registerItemShaders(strictFrame.items, { strict: true });
+		return renderAlphaFrame(strictFrame, width, height, this.background);
 	}
 
 	releaseAlphaFrames() {
@@ -212,23 +275,53 @@ class WasmCompositor {
 	}
 }
 
-function registerItemShaders(items: FrameDescriptor["items"]) {
-	for (const item of items) {
-		ensurePassShadersRegistered(item.effectPassGroups);
-		if (item.type === "layer" && item.afterMaskPassGroups) ensurePassShadersRegistered(item.afterMaskPassGroups);
-		if (item.type === "transition") {
-			if (item.from) ensurePassShadersRegistered(item.from.effectPassGroups);
-			if (item.to) ensurePassShadersRegistered(item.to.effectPassGroups);
+export function registerItemShaders(
+	items: FrameDescriptor["items"],
+	options: { strict?: boolean; register?: (id: string) => boolean } = {},
+): ShaderRegistrationFailure[] {
+	const failures: ShaderRegistrationFailure[] = [];
+	const seen = new Set<string>();
+	const collect = (groups: Parameters<typeof ensurePassShadersRegistered>[0]) => {
+		const groupFailures = ensurePassShadersRegistered(groups, {
+			strict: false,
+			register: options.register,
+		});
+		for (const f of groupFailures) {
+			if (!seen.has(f.shader)) {
+				seen.add(f.shader);
+				failures.push(f);
+			}
 		}
-		if (item.type === "sceneTransition") {
-			registerItemShaders(item.from);
-			registerItemShaders(item.to);
-		}
+	};
+
+	visitFrameItems(items, {
+		visitLayerPassGroups(groups) {
+			collect(groups);
+		},
+		visitScenePassGroups(groups) {
+			collect(groups);
+		},
+	});
+
+	if (options.strict && failures.length > 0) {
+		const issues: RenderIssue[] = failures.map((f) => ({
+			kind: "shader-compile-failed",
+			shader: f.shader,
+			message: f.error
+				? `Active shader «${f.shader}» failed to register: ${f.error}`
+				: `Active shader «${f.shader}» is unavailable (${f.reason})`,
+		}));
+		throw new IncompleteRenderError(issues[0].message, issues);
 	}
+	return failures;
 }
 
 export const wasmCompositor = new WasmCompositor();
 export const exportCompositor = new WasmCompositor(true);
+
+onGpuDeviceLost(() => {
+	wasmCompositor.resetDeviceState();
+});
 
 /** Frames composited so far (read by the app's self-tests to measure fps). */
 const renderStats = { frames: 0 };

@@ -24,7 +24,31 @@ import {
 } from "@/keyboard/navigation";
 
 /** Timeline edits a floating window's own keys must never reach (its fields and slots handle ⌫, ⌘C / ⌘V, ⌘A). */
-const WINDOW_OWNED: ReadonlySet<string> = new Set(["delete-selected", "ripple-delete", "cut-selected", "copy-selected", "paste-copied", "select-all", "duplicate-selected", "delete-keyframes-parameter", "delete-keyframes-clip"]);
+const WINDOW_OWNED: ReadonlySet<string> = new Set(["delete-selected", "ripple-delete", "cut-selected", "copy-selected", "paste-copied", "paste-over", "select-all", "duplicate-selected", "delete-keyframes-parameter", "delete-keyframes-clip"]);
+
+/** True when a keydown corresponds to the platform's native Cmd/Ctrl+V paste shortcut (EDIT-19). */
+export function isNativePasteKeyEvent(
+	ev: Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+): boolean {
+	if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey) return false;
+	return ev.code === "KeyV" || (ev.key ?? "").toLowerCase() === "v";
+}
+
+/** True when a keydown corresponds to the platform's native Cmd/Ctrl+C or Cmd/Ctrl+X shortcut (EDIT-19). */
+export function isNativeCopyOrCutKeyEvent(
+	ev: Pick<KeyboardEvent, "code" | "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+	kind: "copy" | "cut",
+): boolean {
+	if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey) return false;
+	const expectedCode = kind === "copy" ? "KeyC" : "KeyX";
+	const expectedKey = kind === "copy" ? "c" : "x";
+	return ev.code === expectedCode || (ev.key ?? "").toLowerCase() === expectedKey;
+}
+
+function hasActiveNonEmptyTextSelection(): boolean {
+	if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+	return (window.getSelection()?.toString() ?? "").length > 0;
+}
 
 /** Actions that keep firing while the key is held (others run once per press). */
 const REPEATABLE_ACTIONS: ReadonlySet<TActionWithOptionalArgs> = new Set([
@@ -110,14 +134,21 @@ export function useKeybindingsListener() {
 				}
 			}
 
-			// Play / pause (Space) is the transport key: it works whatever was clicked last — a tile,
-			// a button, a checkbox, a popover — except while typing in a text field or when a modal
-			// dialog / open menu has the keyboard. It also takes the focus off the left-panel tiles.
+			// Play / pause (Space by default, or whatever chord is currently bound to toggle-play) is the transport key:
+			// it works whatever was clicked last — a tile, a button, a checkbox, a popover — except while typing in a text
+			// field or when a modal dialog / open menu has the keyboard. It also takes the focus off the left-panel tiles.
 			const playBinding = getKeybindingString(ev);
 			if (playBinding && keybindings.get(playBinding) === "toggle-play") {
-				if (isTextEntryElement(document.activeElement) || isModalOverlayOpen() || spacePressesFocused({ element: document.activeElement, reachedWithTab: isFocusFromTab() })) return;
+				const isSpace = playBinding === "space";
+				if (
+					isTextEntryElement(document.activeElement) ||
+					isModalOverlayOpen() ||
+					(isSpace && spacePressesFocused({ element: document.activeElement, reachedWithTab: isFocusFromTab() }))
+				) {
+					return;
+				}
 				// inside an AI tool, Space plays the take chosen there (generate/space.ts), not the timeline
-				if (!ev.repeat && toolSpace()) {
+				if (isSpace && !ev.repeat && toolSpace()) {
 					ev.preventDefault();
 					ev.stopPropagation();
 					handledCodes.add(ev.code);
@@ -182,7 +213,25 @@ export function useKeybindingsListener() {
 				handledCodes.add(ev.code);
 				return;
 			}
+			if (boundAction === "copy-selected" && isNativeCopyOrCutKeyEvent(ev, "copy")) {
+				if (hasActiveNonEmptyTextSelection()) return;
+				// Invoke internal copy immediately, and leave the native `copy` event un-prevented so
+				// `use-paste-media.ts` can stamp the internal clipboard marker onto DataTransfer synchronously (EDIT-19).
+				invokeAction("copy-selected", undefined, "keypress");
+				return;
+			}
+			if (boundAction === "cut-selected" && isNativeCopyOrCutKeyEvent(ev, "cut")) {
+				if (hasActiveNonEmptyTextSelection()) return;
+				invokeAction("cut-selected", undefined, "keypress");
+				return;
+			}
 			if (boundAction === "paste-copied") {
+				// For native Cmd/Ctrl+V, let the browser dispatch the native `paste` ClipboardEvent so
+				// the single routed paste handler in `use-paste-media.ts` can inspect external files/links/markers
+				// before falling back to internal timeline clips (EDIT-19).
+				if (isNativePasteKeyEvent(ev)) {
+					return;
+				}
 				if (!editor.clipboard.hasEntry()) return;
 				ev.preventDefault();
 				invokeAction("paste-copied", undefined, "keypress");

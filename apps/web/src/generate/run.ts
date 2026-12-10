@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { takeOnce } from "@/media/source-result";
 import type { MediaAsset } from "@/media/types";
+import { scopedStorageKey } from "@/demo/flag";
 import { EditorCore } from "@/core";
 import { falChoice } from "@/fal/client";
 import { jobCenter } from "@/jobs/store";
@@ -45,9 +46,12 @@ export interface GenResult {
 	hidden?: boolean;
 }
 
+export const VOICE_RESULTS_STORAGE_KEY = scopedStorageKey("gaziyav.voice-results");
+export const TOOL_DRAFTS_STORAGE_KEY = scopedStorageKey("gaziyav.tool-drafts");
+
 export const useGenerateStore = create<GenerateState>()(
 	persist((): GenerateState => ({ running: {}, results: [] }), {
-		name: "gaziyav.voice-results",
+		name: VOICE_RESULTS_STORAGE_KEY,
 		partialize: (state) => ({ results: state.results }),
 	}),
 );
@@ -75,7 +79,7 @@ export function voiceRecipeBody(body: Record<string, unknown>): Record<string, u
 }
 
 const useDrafts = create<{ values: Record<string, unknown> }>()(
-	persist(() => ({ values: {} as Record<string, unknown> }), { name: "gaziyav.tool-drafts", partialize: (s) => ({ values: s.values }) }),
+	persist(() => ({ values: {} as Record<string, unknown> }), { name: TOOL_DRAFTS_STORAGE_KEY, partialize: (s) => ({ values: s.values }) }),
 );
 
 /** The open project's id: every tool's draft is the project's own (the checker, 28.11: the Voice-over text of one

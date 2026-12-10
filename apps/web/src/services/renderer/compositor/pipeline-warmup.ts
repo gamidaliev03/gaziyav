@@ -4,29 +4,90 @@ import { composeShaderSource, ENGINE_FULLSCREEN_WGSL } from "./engine-wgsl";
 import type { FrameDescriptor, FrameItemDescriptor, LayerDescriptor } from "./types";
 
 /**
- * A shader the GPU has never compiled took 100–250 ms the first time a frame used it (a transition dropped on a
- * cut, an effect applied): the engine creates its pipelines synchronously and the player's canvas waited for the
- * compile — the whole page stood still. Here the same pipeline is compiled in the background first
- * (createRenderPipelineAsync on the engine's own device); until it is ready the player leaves that pass out (a plain
- * cut instead of the transition, the clip without the effect) and draws the frame again once it is. The engine's own
- * compile then finds the finished pipeline in the GPU's cache (measured: 2 ms instead of 155–200 ms). The export
- * never leaves anything out.
+ * Background WebGPU shader pipeline warmup keyed per GPUDevice (PERF-06).
+ *
+ * Each active GPUDevice tracks its own compiled/warming/failed shader map keyed by
+ * shader id and exact WGSL source string. Device loss invalidates that device's
+ * entries cleanly, concurrent requests on a device share a single compile promise,
+ * and compile rejections settle with an explicit `failed` state rather than masquerading
+ * as `ready` or spinning a retry loop (FX-10 / PERF-06).
  */
 
-// The few WebGPU calls used here (the project has no WebGPU typings); constants from the spec.
-type GpuDevice = {
+export type GpuDevice = {
 	createShaderModule(descriptor: { code: string }): object;
 	createBindGroupLayout(descriptor: { entries: object[] }): object;
 	createPipelineLayout(descriptor: { bindGroupLayouts: object[] }): object;
 	createRenderPipelineAsync(descriptor: object): Promise<unknown>;
 	lost: Promise<unknown>;
 };
+
 type GpuAdapterClass = { prototype: { requestDevice: (...args: unknown[]) => Promise<GpuDevice> } };
 const FRAGMENT_STAGE = 0x2;
 const COLOR_WRITE_ALL = 0xf;
 
+export type ShaderWarmupState = "ready" | "warming" | "failed" | "unavailable";
+
+export type ShaderWarmupOutcome = {
+	id: string;
+	state: "ready" | "failed" | "unavailable";
+	error?: unknown;
+};
+
+type DeviceShaderEntry = {
+	source: string;
+	state: "warming" | "ready" | "failed";
+	promise: Promise<ShaderWarmupOutcome>;
+	error?: unknown;
+};
+
 const devices: GpuDevice[] = [];
+const lostDevices = new WeakSet<GpuDevice>();
+const deviceStates = new WeakMap<GpuDevice, Map<string, DeviceShaderEntry>>();
+const kits = new WeakMap<GpuDevice, { layout: object; vertex: object }>();
+const readyListeners = new Set<() => void>();
+const deviceLossListeners = new Set<(device: GpuDevice) => void>();
 let capturing = false;
+
+function notifyReadyListeners(): void {
+	for (const listener of readyListeners) listener();
+}
+
+/** Explicitly registers an owning compositor GPUDevice and invalidates it on device loss. */
+export function registerCompositorDevice(device: GpuDevice): () => void {
+	if (!devices.includes(device)) {
+		devices.push(device);
+	}
+	device.lost
+		.then(() => {
+			unregisterCompositorDevice(device);
+		})
+		.catch(() => {
+			unregisterCompositorDevice(device);
+		});
+	return () => unregisterCompositorDevice(device);
+}
+
+/** Unregisters a GPUDevice and drops its cached shader readiness & pipeline kit. */
+export function unregisterCompositorDevice(device: GpuDevice): void {
+	lostDevices.add(device);
+	const at = devices.indexOf(device);
+	if (at >= 0) devices.splice(at, 1);
+	deviceStates.delete(device);
+	kits.delete(device);
+	for (const listener of deviceLossListeners) {
+		try {
+			listener(device);
+		} catch {}
+	}
+}
+
+/** Called when any registered GPUDevice is lost so compositors can recreate device-bound state. */
+export function onGpuDeviceLost(listener: (device: GpuDevice) => void): () => void {
+	deviceLossListeners.add(listener);
+	return () => {
+		deviceLossListeners.delete(listener);
+	};
+}
 
 /** Before the engine asks for its GPU device: keep a handle to it for the background compiles. */
 export function captureGpuDevices(): void {
@@ -36,25 +97,34 @@ export function captureGpuDevices(): void {
 	const original = adapterClass.prototype.requestDevice;
 	adapterClass.prototype.requestDevice = async function requestDevice(this: unknown, ...args: unknown[]) {
 		const device = await original.apply(this, args);
-		devices.push(device);
-		device.lost.then(() => {
-			const at = devices.indexOf(device);
-			if (at >= 0) devices.splice(at, 1);
-		});
+		registerCompositorDevice(device);
 		return device;
 	};
 }
 
-/** The compositor's own WebGPU device, or null (WebGL, or not started): the colour scopes run on it (src/colour/scopes). */
-export function engineGpuDevice(): unknown {
+/** The compositor's active WebGPU device, or null (WebGL, or not started): the colour scopes run on it (src/colour/scopes). */
+export function engineGpuDevice(): GpuDevice | null {
 	return devices[0] ?? null;
 }
 
-type DeviceKit = { layout: object; vertex: object };
-const kits = new WeakMap<GpuDevice, DeviceKit>();
+function targetDevices(device?: GpuDevice | null): GpuDevice[] {
+	if (device) {
+		return lostDevices.has(device) ? [] : [device];
+	}
+	return devices.filter((d) => !lostDevices.has(d));
+}
+
+function stateMapFor(device: GpuDevice): Map<string, DeviceShaderEntry> {
+	let map = deviceStates.get(device);
+	if (!map) {
+		map = new Map();
+		deviceStates.set(device, map);
+	}
+	return map;
+}
 
 /** The engine's effect pipeline layout (rust/crates/effects/src/pipeline.rs, gpu/src/context.rs), entry for entry. */
-function kitFor(device: GpuDevice): DeviceKit {
+function kitFor(device: GpuDevice): { layout: object; vertex: object } {
 	const cached = kits.get(device);
 	if (cached) return cached;
 	const texture = (binding: number) => ({
@@ -93,11 +163,7 @@ function compileAsync(device: GpuDevice, code: string): Promise<unknown> {
 	});
 }
 
-/** Per shader id: the source that was compiled (or is compiling) — an edited source is a new compile. */
-const states = new Map<string, { source: string; state: "warming" | "ready" }>();
-const readyListeners = new Set<() => void>();
-
-/** Called when a background compile finished (the player draws the frame again with that pass). */
+/** Called when a background compile finished or settled (the player draws the frame again with that pass). */
 export function onShaderReady(listener: () => void): () => void {
 	readyListeners.add(listener);
 	return () => {
@@ -105,80 +171,180 @@ export function onShaderReady(listener: () => void): () => void {
 	};
 }
 
-/** True when a frame can use the shader without the GPU compiling it then (or when nothing can be compiled ahead). */
-export function isShaderReady(id: string): boolean {
-	if (devices.length === 0) return true;
+/** Returns detailed warmup status for `id` on `device` (or across all active registered devices). */
+export function getShaderWarmupStatus(
+	id: string,
+	device?: GpuDevice | null,
+): { state: ShaderWarmupState; error?: unknown } {
+	const targets = targetDevices(device);
+	if (targets.length === 0) return { state: "ready" };
 	const source = getShaderSource(id);
-	if (!source) return true; // a built-in, compiled with the engine
-	const entry = states.get(id);
-	return entry?.state === "ready" && entry.source === source;
+	if (!source) return { state: "ready" }; // built-in compiled with the engine
+
+	let hasWarming = false;
+	for (const dev of targets) {
+		const entry = deviceStates.get(dev)?.get(id);
+		if (!entry || entry.source !== source) {
+			return { state: "unavailable" };
+		}
+		if (entry.state === "failed") {
+			return { state: "failed", error: entry.error };
+		}
+		if (entry.state === "warming") {
+			hasWarming = true;
+		}
+	}
+	return { state: hasWarming ? "warming" : "ready" };
 }
 
-/** True while a background compile is running (a frame drawn without it will be drawn again when it ends). */
-export function isWarming(): boolean {
-	for (const entry of states.values()) if (entry.state === "warming") return true;
+/** True when `device` (or all active registered devices) has compiled `id`'s current source cleanly. */
+export function isShaderReady(id: string, device?: GpuDevice | null): boolean {
+	return getShaderWarmupStatus(id, device).state === "ready";
+}
+
+/** True while a background compile is running on `device` (or any active registered device). */
+export function isWarming(device?: GpuDevice | null): boolean {
+	for (const dev of targetDevices(device)) {
+		const map = deviceStates.get(dev);
+		if (!map) continue;
+		for (const entry of map.values()) {
+			if (entry.state === "warming") return true;
+		}
+	}
 	return false;
 }
 
-/** Starts the background compile of a shader (a tile hovered or dragged, a transition about to go on a cut). */
-export function warmShader(id: string): void {
-	if (devices.length === 0) return;
-	const source = getShaderSource(id);
-	if (!source) return;
-	if (states.get(id)?.source === source) return;
-	const entry = { source, state: "warming" as "warming" | "ready" };
-	states.set(id, entry);
+function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Promise<ShaderWarmupOutcome> {
+	const map = stateMapFor(device);
+	const existing = map.get(id);
+	if (existing && existing.source === source) {
+		// Deduplicates concurrent requests AND prevents retry loops on failed compiles.
+		return existing.promise;
+	}
+
 	const code = composeShaderSource(source);
-	Promise.all(devices.map((device) => compileAsync(device, code)))
-		// A shader that doesn't compile: the engine reports it once; its frames must not wait for it forever.
-		.catch(() => {})
-		.finally(() => {
+	let entry!: DeviceShaderEntry;
+	let rawCompile: Promise<unknown>;
+	try {
+		rawCompile = compileAsync(device, code);
+	} catch (error) {
+		rawCompile = Promise.reject(error);
+	}
+	const promise: Promise<ShaderWarmupOutcome> = rawCompile.then(
+		(): ShaderWarmupOutcome => {
+			if (lostDevices.has(device) || deviceStates.get(device)?.get(id) !== entry) {
+				return { id, state: "unavailable" };
+			}
 			entry.state = "ready";
-			for (const listener of readyListeners) listener();
-		});
+			notifyReadyListeners();
+			return { id, state: "ready" };
+		},
+		(error): ShaderWarmupOutcome => {
+			if (lostDevices.has(device) || deviceStates.get(device)?.get(id) !== entry) {
+				return { id, state: "unavailable", error };
+			}
+			entry.state = "failed";
+			entry.error = error;
+			notifyReadyListeners();
+			return { id, state: "failed", error };
+		},
+	);
+
+	entry = { source, state: "warming", promise };
+	map.set(id, entry);
+	return promise;
 }
 
-/** Resolves when every one of these shaders can be drawn without a compile (warming the ones that aren't). */
-export function whenShadersReady(ids: string[]): Promise<void> {
-	const pending = () => ids.some((id) => !isShaderReady(id));
-	if (!pending()) return Promise.resolve();
-	for (const id of ids) warmShader(id);
-	return new Promise((resolve) => {
-		const off = onShaderReady(() => {
-			if (pending()) return;
-			off();
-			resolve();
-		});
+/** Starts (or reuses) the background compile of `id` on `device` (or all active registered devices). */
+export function warmShader(id: string, device?: GpuDevice | null): Promise<ShaderWarmupOutcome> {
+	const targets = targetDevices(device);
+	if (targets.length === 0) return Promise.resolve({ id, state: "ready" });
+	const source = getShaderSource(id);
+	if (!source) return Promise.resolve({ id, state: "ready" });
+
+	if (targets.length === 1) {
+		return warmShaderOnDevice(targets[0], id, source);
+	}
+	return Promise.all(targets.map((dev) => warmShaderOnDevice(dev, id, source))).then((outcomes) => {
+		const failedOutcome = outcomes.find((o) => o.state === "failed");
+		if (failedOutcome) return failedOutcome;
+		const unavailable = outcomes.find((o) => o.state === "unavailable");
+		return unavailable ?? { id, state: "ready" };
 	});
 }
 
-const groupReady = (group: EffectPass[]) => {
-	let ready = true;
-	for (const pass of group) {
-		if (!isShaderReady(pass.shader)) {
-			warmShader(pass.shader);
-			ready = false;
-		}
+/** Resolves when every shader in `ids` has settled (either `ready` or `failed`, never hanging). */
+export function whenShadersReady(
+	ids: string[],
+	device?: GpuDevice | null,
+): Promise<ShaderWarmupOutcome[]> {
+	const unique = [...new Set(ids)];
+	const targets = targetDevices(device);
+	if (targets.length === 0 || unique.length === 0) {
+		return Promise.resolve(unique.map((id) => ({ id, state: "ready" })));
 	}
-	return ready;
-};
-
-const readyGroups = (groups: EffectPass[][]) => groups.filter(groupReady);
+	return Promise.all(unique.map((id) => warmShader(id, device)));
+}
 
 /**
  * The frame the player can draw now: passes whose shader is still compiling are left out (warming them), a
  * transition whose shader is compiling is a plain cut (the outgoing clip before the middle, the incoming after).
+ * Passes whose shader failed compilation are omitted cleanly without triggering a retry loop.
  */
-export function frameWithoutColdShaders(frame: FrameDescriptor): { frame: FrameDescriptor; incomplete: boolean } {
-	if (devices.length === 0) return { frame, incomplete: false };
+export function frameWithoutColdShaders(
+	frame: FrameDescriptor,
+	device?: GpuDevice | null,
+): { frame: FrameDescriptor; incomplete: boolean; failedShaders: string[] } {
+	const targets = targetDevices(device);
+	if (targets.length === 0) return { frame, incomplete: false, failedShaders: [] };
 	let incomplete = false;
-	const layer = (descriptor: LayerDescriptor): LayerDescriptor => {
-		const groups = readyGroups(descriptor.effectPassGroups);
-		const after = descriptor.afterMaskPassGroups ? readyGroups(descriptor.afterMaskPassGroups) : undefined;
-		if (groups.length === descriptor.effectPassGroups.length && after?.length === descriptor.afterMaskPassGroups?.length) return descriptor;
-		incomplete = true;
-		return { ...descriptor, effectPassGroups: groups, ...(after ? { afterMaskPassGroups: after } : {}) };
+	const failedShadersSet = new Set<string>();
+
+	const groupState = (group: EffectPass[]): "ready" | "warming" | "failed" => {
+		let state: "ready" | "warming" | "failed" = "ready";
+		for (const pass of group) {
+			const status = getShaderWarmupStatus(pass.shader, device);
+			if (status.state === "ready") continue;
+			if (status.state === "failed") {
+				failedShadersSet.add(pass.shader);
+				state = "failed";
+				continue;
+			}
+			// "unavailable" or "warming": ensure warmup is started and mark frame incomplete
+			void warmShader(pass.shader, device);
+			if (state !== "failed") state = "warming";
+		}
+		return state;
 	};
+
+	const filterGroups = (groups: EffectPass[][]): { kept: EffectPass[][]; droppedAny: boolean; droppedWarming: boolean } => {
+		const kept: EffectPass[][] = [];
+		let droppedAny = false;
+		let droppedWarming = false;
+		for (const group of groups) {
+			const st = groupState(group);
+			if (st === "ready") {
+				kept.push(group);
+			} else {
+				droppedAny = true;
+				if (st === "warming") droppedWarming = true;
+			}
+		}
+		return { kept, droppedAny, droppedWarming };
+	};
+
+	const layer = (descriptor: LayerDescriptor): LayerDescriptor => {
+		const pre = filterGroups(descriptor.effectPassGroups);
+		const post = descriptor.afterMaskPassGroups ? filterGroups(descriptor.afterMaskPassGroups) : null;
+		if (pre.droppedWarming || post?.droppedWarming) incomplete = true;
+		if (!pre.droppedAny && !post?.droppedAny) return descriptor;
+		return {
+			...descriptor,
+			effectPassGroups: pre.kept,
+			...(post ? { afterMaskPassGroups: post.kept } : {}),
+		};
+	};
+
 	const mapItems = (list: FrameItemDescriptor[]): FrameItemDescriptor[] => {
 		const items: FrameItemDescriptor[] = [];
 		for (const item of list) {
@@ -186,28 +352,29 @@ export function frameWithoutColdShaders(frame: FrameDescriptor): { frame: FrameD
 				const { type: _type, ...descriptor } = item;
 				items.push({ type: "layer", ...layer(descriptor) });
 			} else if (item.type === "sceneEffect") {
-				const groups = readyGroups(item.effectPassGroups);
-				if (groups.length !== item.effectPassGroups.length) incomplete = true;
-				if (groups.length > 0) items.push({ ...item, effectPassGroups: groups });
+				const res = filterGroups(item.effectPassGroups);
+				if (res.droppedWarming) incomplete = true;
+				if (res.kept.length > 0) items.push({ ...item, effectPassGroups: res.kept });
 			} else if (item.type === "sceneTransition") {
 				const from = mapItems(item.from);
 				const to = mapItems(item.to);
-				if (readyGroups(item.effectPassGroups).length === item.effectPassGroups.length) {
+				const res = filterGroups(item.effectPassGroups);
+				if (!res.droppedAny) {
 					items.push({ ...item, from, to });
 					continue;
 				}
-				// A plain cut until the shader is ready: the composite before the middle, after it the one after.
-				incomplete = true;
+				if (res.droppedWarming) incomplete = true;
 				const progress = Number(item.effectPassGroups[0]?.[0]?.uniforms.u_progress ?? 0);
 				items.push(...(progress >= 0.5 ? to : from));
 			} else {
 				const from = item.from ? layer(item.from) : null;
 				const to = item.to ? layer(item.to) : null;
-				if (readyGroups(item.effectPassGroups).length === item.effectPassGroups.length) {
+				const res = filterGroups(item.effectPassGroups);
+				if (!res.droppedAny) {
 					items.push({ ...item, from, to });
 					continue;
 				}
-				incomplete = true;
+				if (res.droppedWarming) incomplete = true;
 				const progress = Number(item.effectPassGroups[0]?.[0]?.uniforms.u_progress ?? 0);
 				const shown = (progress >= 0.5 ? to : from) ?? from ?? to;
 				if (shown) items.push({ type: "layer", ...shown });
@@ -215,6 +382,9 @@ export function frameWithoutColdShaders(frame: FrameDescriptor): { frame: FrameD
 		}
 		return items;
 	};
+
 	const items = mapItems(frame.items);
-	return { frame: incomplete ? { ...frame, items } : frame, incomplete };
+	const failedShaders = [...failedShadersSet];
+	const changed = incomplete || failedShaders.length > 0;
+	return { frame: changed ? { ...frame, items } : frame, incomplete, failedShaders };
 }

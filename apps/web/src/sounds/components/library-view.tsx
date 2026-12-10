@@ -28,7 +28,13 @@ import {
 	toggleFavourite,
 	useLibraryUserState,
 } from "@/library/client";
-import { kickDownloads, prefetchInView, useRowDownload } from "@/library/downloads";
+import {
+	isAutoPrefetchSuppressed,
+	kickDownloads,
+	onLibraryAvailabilityInvalidated,
+	prefetchInView,
+	useRowDownload,
+} from "@/library/downloads";
 import { useMissingLibrary } from "@/library/missing";
 import { useRowPeaks } from "@/library/peaks";
 import { type LibraryIndex, type LibraryItem, libraryFileUrl } from "@/library/types";
@@ -108,7 +114,7 @@ const matchesPurpose = (item: LibraryItem, purpose: Purpose) => {
 	const hay = `${item.name} ${item.cat} ${item.tags.join(" ")}`.toLowerCase();
 	return purpose.words.some((w) => hay.includes(w));
 };
-const toEntry = (item: LibraryItem): LibraryEntry & { remote?: boolean; peaks?: string; artist?: string; license?: string; gain?: number } => ({
+const toEntry = (item: LibraryItem): LibraryEntry & { remote?: boolean; cloud?: boolean; peaks?: string; artist?: string; license?: string; gain?: number } => ({
 	id: item.id,
 	kind: item.kind,
 	name: item.name,
@@ -116,6 +122,7 @@ const toEntry = (item: LibraryItem): LibraryEntry & { remote?: boolean; peaks?: 
 	dur: item.dur,
 	url: libraryFileUrl(item.id),
 	remote: item.remote,
+	cloud: item.cloud,
 	peaks: item.peaks,
 	artist: item.artist,
 	license: item.license,
@@ -179,22 +186,34 @@ function useLibraryIndex() {
 	const [index, setIndex] = useState<LibraryIndex | null>(cachedIndex);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(() => {
-		// First time the Audio tab opens: the 20 most used files come down in the background.
-		if (!prefetchAsked) {
+		const stopInvalidation = onLibraryAvailabilityInvalidated(() => {
+			cachedIndex = null;
+		});
+		// First time the Audio tab opens: the 20 most used files come down in the background
+		// (unless the user deliberately cleared downloaded media — DATA-12).
+		if (!prefetchAsked && !isAutoPrefetchSuppressed()) {
 			prefetchAsked = true;
 			void fetch("/api/library/prefetch", { method: "POST", headers: { "X-Studio": "1" } }).catch(() => {});
 		}
-		if (cachedIndex) return;
+		if (cachedIndex) return stopInvalidation;
+		let active = true;
 		fetch("/api/library/index")
 			.then((r) => r.json())
 			.then((data) => {
+				if (!active) return;
 				if (data?.error) setError(data.error);
 				else {
 					cachedIndex = data;
 					setIndex(data);
 				}
 			})
-			.catch(() => setError("The sound library is unavailable. Restart the app."));
+			.catch(() => {
+				if (active) setError("The sound library is unavailable. Restart the app.");
+			});
+		return () => {
+			active = false;
+			stopInvalidation();
+		};
 	}, []);
 	return { index, error };
 }
@@ -342,7 +361,7 @@ function LibraryList({ kind }: { kind: "sfx" | "music" }) {
 					overscanCount={8}
 					rowComponent={LibraryRow}
 					rowProps={{ rows: shown, onAdd: add }}
-					onRowsRendered={({ startIndex, stopIndex }) => prefetchInView(shown.slice(startIndex, stopIndex + 1).flatMap((e) => (e.remote ? [e.id] : [])))}
+					onRowsRendered={({ startIndex, stopIndex }) => prefetchInView(shown.slice(startIndex, stopIndex + 1).flatMap((e) => (e.remote || e.cloud ? [e.id] : [])))}
 				/>
 			)}
 			{web && <WebAudioRows kind={searchKind} query={query} pick={pick} grow={!libraryShown || shown.length === 0} />}
@@ -432,9 +451,9 @@ function LibraryRow({ index, style, ariaAttributes, rows, onAdd }: RowComponentP
 	);
 }
 
-function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; peaks?: string; artist?: string; license?: string; gain?: number }; onAdd: (entry: LibraryEntry) => void }) {
+function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; cloud?: boolean; peaks?: string; artist?: string; license?: string; gain?: number }; onAdd: (entry: LibraryEntry) => void }) {
 	const t = useT();
-	const { remote, peaks } = entry;
+	const { remote, cloud, peaks } = entry;
 	const progress = usePreviewProgress(entry.id);
 	const editor = useEditor();
 	const user = useLibraryUserState();
@@ -442,15 +461,29 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 	const ghost = useRef<HTMLDivElement | null>(null);
 	const fav = isFavourite(user, entry.id);
 	const playing = playingId === entry.id;
-	const download = useRowDownload(entry.id, !!remote);
-	const inCloud = !!remote && !download.cached;
+	const isCloud = !!remote || !!cloud;
+	const download = useRowDownload(entry.id, isCloud, !!cloud && !remote);
+	const inCloud = isCloud && !download.cached;
 	// every row has its wave strip at once; the bars of a row whose catalog has none come once its file is on this Mac
 	const wave = useRowPeaks(entry.id, peaks, !inCloud);
 	// The pointer resting on a row (~150 ms) brings its file first.
 	const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const hoverRequested = useRef(false);
+	useEffect(() => {
+		if (!inCloud || download.progress !== null) hoverRequested.current = false;
+	}, [inCloud, download.progress]);
+	useEffect(() => () => {
+		if (hover.current) clearTimeout(hover.current);
+	}, []);
 	const onEnter = () => {
-		if (!inCloud || download.progress !== null) return;
-		hover.current = setTimeout(() => startDownload(entry.id, true), 150);
+		if (!inCloud || download.progress !== null || download.offline || hoverRequested.current) return;
+		if (hover.current) clearTimeout(hover.current);
+		hover.current = setTimeout(() => {
+			hover.current = null;
+			if (hoverRequested.current) return;
+			hoverRequested.current = true;
+			startDownload(entry.id, true);
+		}, 150);
 	};
 	const onLeave = () => {
 		if (hover.current) clearTimeout(hover.current);

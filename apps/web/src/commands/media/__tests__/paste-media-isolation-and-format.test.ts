@@ -1,0 +1,690 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
+import type { MediaAsset } from "@/media/types";
+import type { TProject } from "@/project/types";
+import type { FrameRate } from "opencut-wasm";
+
+let coreMod: typeof import("@/core");
+let wasmMod: typeof import("@/wasm");
+let storageMod: typeof import("@/services/storage/service");
+let addMediaMod: typeof import("@/commands/media/add-media-asset");
+let insertMod: typeof import("@/commands/timeline/element/insert-element");
+let batchMod: typeof import("@/commands/batch-command");
+let settingsMod: typeof import("@/commands/project/update-project-settings");
+let elemUtilsMod: typeof import("@/timeline/element-utils");
+let scenesUtilMod: typeof import("@/timeline/scenes");
+
+beforeAll(async () => {
+	await installOpenCutWasm();
+	coreMod = await import("@/core");
+	wasmMod = await import("@/wasm");
+	storageMod = await import("@/services/storage/service");
+	addMediaMod = await import("@/commands/media/add-media-asset");
+	insertMod = await import("@/commands/timeline/element/insert-element");
+	batchMod = await import("@/commands/batch-command");
+	settingsMod = await import("@/commands/project/update-project-settings");
+	elemUtilsMod = await import("@/timeline/element-utils");
+	scenesUtilMod = await import("@/timeline/scenes");
+});
+
+interface Deferred<T> {
+	promise: Promise<T>;
+	resolve: (value: T | PromiseLike<T>) => void;
+	reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T | PromiseLike<T>) => void;
+	let reject!: (reason?: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+function buildProject({
+	id,
+	fps,
+	canvasSize = { width: 1920, height: 1080 },
+	originalCanvasSize = null,
+	extraScenes = [],
+}: {
+	id: string;
+	fps: FrameRate;
+	canvasSize?: { width: number; height: number };
+	originalCanvasSize?: { width: number; height: number } | null;
+	extraScenes?: import("@/timeline/types").TScene[];
+}): TProject {
+	const mainScene = scenesUtilMod.buildDefaultScene({ name: "Main scene", isMain: true });
+	const scenes = [mainScene, ...extraScenes];
+	return {
+		metadata: {
+			id,
+			name: id,
+			duration: wasmMod.ZERO_MEDIA_TIME,
+			createdAt: new Date(0),
+			updatedAt: new Date(0),
+		},
+		scenes,
+		currentSceneId: mainScene.id,
+		settings: {
+			fps: { ...fps },
+			canvasSize: { ...canvasSize },
+			canvasSizeMode: "preset",
+			lastCustomCanvasSize: null,
+			originalCanvasSize: originalCanvasSize ? { ...originalCanvasSize } : null,
+			background: { type: "color", color: "#000000" },
+		},
+		version: 1,
+		timelineModel: 1,
+	};
+}
+
+function activateProject(editor: import("@/core").EditorCore, project: TProject): void {
+	editor.command.clear();
+	editor.media.clearAllAssets();
+	editor.project.setActiveProject({ project: structuredClone(project) });
+	editor.scenes.setScenes({
+		scenes: structuredClone(project.scenes),
+		activeSceneId: project.currentSceneId,
+	});
+	editor.save.clearDirty();
+}
+
+function makeVideoAsset({
+	name,
+	fps = 60,
+	width = 1080,
+	height = 1920,
+	duration = 2,
+	editingOriginal,
+}: {
+	name: string;
+	fps?: number;
+	width?: number;
+	height?: number;
+	duration?: number;
+	editingOriginal?: File;
+}): Omit<MediaAsset, "id"> & { editingOriginal?: File } {
+	return {
+		name,
+		type: "video",
+		file: new File(["video-bytes"], name, { type: "video/mp4" }),
+		url: `blob:fake/${name}`,
+		fps,
+		width,
+		height,
+		duration,
+		hasAudio: true,
+		...(editingOriginal ? { editingOriginal } : {}),
+	};
+}
+
+const unhandled: unknown[] = [];
+const onUnhandled = (reason: unknown) => {
+	unhandled.push(reason);
+};
+
+beforeEach(() => {
+	unhandled.length = 0;
+	process.on("unhandledRejection", onUnhandled);
+	coreMod.EditorCore.reset();
+	addMediaMod.resetMediaWriteLedgers();
+	settingsMod.resetProjectSettingsGenerations();
+});
+
+afterEach(() => {
+	process.off("unhandledRejection", onUnhandled);
+});
+
+describe("EDIT-01: failed async media paste stays isolated to its owning project", () => {
+	test("delayed save rejection after switching to 60 fps project B leaves B untouched and cleans owning project A", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+
+		const storedProjects = new Map<string, TProject>();
+		const storedMedia = new Map<string, Map<string, MediaAsset>>();
+
+		const saveProjectSpy = spyOn(storageMod.storageService, "saveProject").mockImplementation(
+			async ({ project }) => {
+				storedProjects.set(project.metadata.id, structuredClone(project));
+			},
+		);
+		const loadProjectSpy = spyOn(storageMod.storageService, "loadProject").mockImplementation(
+			async ({ id }) => {
+				const found = storedProjects.get(id);
+				return found ? { project: structuredClone(found) } : null;
+			},
+		);
+		const loadMediaSpy = spyOn(storageMod.storageService, "loadAllMediaAssets").mockImplementation(
+			async ({ projectId }) => [...(storedMedia.get(projectId)?.values() ?? [])],
+		);
+		const deleteMediaSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+			async ({ projectId, id }) => {
+				storedMedia.get(projectId)?.delete(id);
+			},
+		);
+		const saveWaiter = deferred<{ inPlace: boolean }>();
+		const saveMediaSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+			() => saveWaiter.promise,
+		);
+
+		try {
+			// Project A starts at 24 fps
+			const projectA = buildProject({ id: "proj-A", fps: { numerator: 24, denominator: 1 } });
+			activateProject(editor, projectA);
+
+			const addCmd = new addMediaMod.AddMediaAssetCommand({
+				projectId: "proj-A",
+				sceneId: projectA.currentSceneId,
+				asset: makeVideoAsset({ name: "clip60.mp4", fps: 60 }),
+			});
+			const insertCmd = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: addCmd.getAssetId(),
+					mediaType: "video",
+					name: "clip60.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([addCmd, insertCmd]) });
+
+			// Project A was ratcheted to 60 fps and persisted before switching away
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+			const savedBeforeSwitch: TProject = {
+				...editor.project.getActive(),
+				scenes: structuredClone(editor.scenes.getScenes()),
+			};
+			storedProjects.set("proj-A", savedBeforeSwitch);
+
+			// Switch to empty 60 fps Project B
+			const projectB = buildProject({ id: "proj-B", fps: { numerator: 60, denominator: 1 } });
+			activateProject(editor, projectB);
+			// Reset SaveManager dirty state on B (cleanly opened project B)
+			const cleanEditorBScenesHash = JSON.stringify(editor.scenes.getScenes());
+			const isDirtyBefore = editor.save.getIsDirty();
+			expect(isDirtyBefore).toBe(false);
+			expect(editor.command.depth()).toBe(0);
+
+			// Reject Project A's delayed save with a QuotaExceededError
+			const quotaErr = Object.assign(new Error("Disk quota exceeded"), { name: "QuotaExceededError" });
+			saveWaiter.reject(quotaErr);
+			await addMediaMod.flushPendingMediaWrites();
+
+			// Project B stays at 60 fps, clean scenes, clean dirty flag, zero history
+			expect(editor.project.getActive().metadata.id).toBe("proj-B");
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+			expect(JSON.stringify(editor.scenes.getScenes())).toBe(cleanEditorBScenesHash);
+			expect(editor.save.getIsDirty()).toBe(false);
+			expect(editor.command.depth()).toBe(0);
+
+			// Project A in storage has the orphaned clip stripped and FPS restored back to 24 fps!
+			const storedA = storedProjects.get("proj-A")!;
+			expect(storedA.settings.fps).toEqual({ numerator: 24, denominator: 1 });
+			expect(storedA.scenes[0].tracks.main.elements).toHaveLength(0);
+
+			// Failure notice recorded against Project A identifying the affected clip reference
+			const notices = addMediaMod.getFailedMediaImports("proj-A");
+			expect(notices).toHaveLength(1);
+			expect(notices[0].kind).toBe("quota");
+			expect(notices[0].affectedReferences).toHaveLength(1);
+			expect(notices[0].affectedReferences[0].sceneId).toBe(projectA.currentSceneId);
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			saveProjectSpy.mockRestore();
+			loadProjectSpy.mockRestore();
+			loadMediaSpy.mockRestore();
+			deleteMediaSpy.mockRestore();
+			saveMediaSpy.mockRestore();
+		}
+	});
+
+	test("handles scene switch inside A, closed editor, manual FPS override, I/O and cancellation errors without unhandled rejections", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+
+		const deleteMediaSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockResolvedValue();
+		const loadProjectSpy = spyOn(storageMod.storageService, "loadProject").mockResolvedValue(null);
+		const waiters: Array<Deferred<{ inPlace: boolean }>> = [];
+		const saveMediaSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(() => {
+			const w = deferred<{ inPlace: boolean }>();
+			waiters.push(w);
+			return w.promise;
+		});
+
+		try {
+			const childScene = scenesUtilMod.buildDefaultScene({ name: "Nested", isMain: false });
+			childScene.nested = true;
+			const projectA = buildProject({
+				id: "proj-A2",
+				fps: { numerator: 24, denominator: 1 },
+				extraScenes: [childScene],
+			});
+			activateProject(editor, projectA);
+
+			// 1. Paste clip 1, switch active scene to childScene, manually set FPS to 60, then reject with generic I/O error
+			const add1 = new addMediaMod.AddMediaAssetCommand({
+				projectId: "proj-A2",
+				sceneId: projectA.currentSceneId,
+				asset: makeVideoAsset({ name: "io-fail.mp4", fps: 60 }),
+			});
+			const ins1 = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: add1.getAssetId(),
+					mediaType: "video",
+					name: "io-fail.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "explicit", trackId: editor.scenes.getActiveScene().tracks.main.id },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([add1, ins1]) });
+
+			// Switch scenes inside Project A AND manually confirm 60 fps
+			await editor.scenes.switchToScene({ sceneId: childScene.id });
+			await editor.project.updateSettings({ settings: { fps: { numerator: 60, denominator: 1 } } });
+
+			waiters[0].reject(new Error("Generic EIO write error"));
+			await addMediaMod.flushPendingMediaWrites();
+
+			// Clip in Main scene was cleaned even though Nested scene was open, AND manual 60 fps survived!
+			const mainSceneNow = editor.scenes.getScenes().find((s) => s.id === projectA.currentSceneId)!;
+			expect(mainSceneNow.tracks.main.elements).toHaveLength(0);
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+
+			// 2. Paste clip 2, close the project entirely (active project & active scene become null), reject with AbortError
+			const add2 = new addMediaMod.AddMediaAssetCommand({
+				projectId: "proj-A2",
+				asset: makeVideoAsset({ name: "cancelled.mp4", fps: 60 }),
+			});
+			add2.execute();
+			editor.project.closeProject();
+			expect(editor.project.getActiveOrNull()).toBeNull();
+			expect(editor.scenes.getActiveSceneOrNull()).toBeNull();
+
+			const abortErr = Object.assign(new Error("Aborted"), { name: "AbortError" });
+			waiters[1].reject(abortErr);
+			await addMediaMod.flushPendingMediaWrites();
+
+			expect(addMediaMod.getFailedMediaImports("proj-A2").some((n) => n.kind === "cancelled")).toBe(true);
+			expect(unhandled).toHaveLength(0);
+		} finally {
+			deleteMediaSpy.mockRestore();
+			loadProjectSpy.mockRestore();
+			saveMediaSpy.mockRestore();
+		}
+	});
+});
+
+describe("EDIT-02: serialized media writes across Undo and Redo", () => {
+	test("serializes save1 -> delete -> save2, survives rejected save1 before save2, retains editingOriginal and unrelated imports", async () => {
+		for (const firstSaveRejects of [false, true]) {
+			coreMod.EditorCore.reset();
+			addMediaMod.resetMediaWriteLedgers();
+			settingsMod.resetProjectSettingsGenerations();
+
+			const editor = coreMod.EditorCore.getInstance();
+			editor.save.stop();
+			const project = buildProject({ id: "proj-serial", fps: { numerator: 30, denominator: 1 } });
+			activateProject(editor, project);
+
+			const disk = new Map<string, MediaAsset>();
+			const callOrder: string[] = [];
+			const pendingOps: Array<{ label: string; gate: Deferred<void> }> = [];
+
+			const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+				async ({ mediaAsset }) => {
+					const label = mediaAsset.editingOriginalOf
+						? `save-orig:${mediaAsset.editingOriginalOf}`
+						: `save:${mediaAsset.name}:${callOrder.filter((x) => x.startsWith(`save:${mediaAsset.name}`)).length + 1}`;
+					callOrder.push(label);
+					const gate = deferred<void>();
+					pendingOps.push({ label, gate });
+					await gate.promise;
+					disk.set(mediaAsset.id, { ...mediaAsset });
+					return { inPlace: false };
+				},
+			);
+			const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+				async ({ id }) => {
+					const label = `delete:${id}`;
+					callOrder.push(label);
+					const gate = deferred<void>();
+					pendingOps.push({ label, gate });
+					await gate.promise;
+					disk.delete(id);
+				},
+			);
+
+			try {
+				const originalFile = new File(["4k-hevc-original"], "camera.mov", { type: "video/quicktime" });
+				const add1 = new addMediaMod.AddMediaAssetCommand({
+					projectId: "proj-serial",
+					asset: makeVideoAsset({ name: "clip1.mp4", fps: 30, editingOriginal: originalFile }),
+				});
+				const ins1 = new insertMod.InsertElementCommand({
+					element: elemUtilsMod.buildElementFromMedia({
+						mediaId: add1.getAssetId(),
+						mediaType: "video",
+						name: "clip1.mp4",
+						duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+						startTime: wasmMod.ZERO_MEDIA_TIME,
+					}),
+					placement: { mode: "auto", trackType: "video" },
+				});
+				editor.command.execute({ command: new batchMod.BatchCommand([add1, ins1]) });
+
+				// Second independent import added BEFORE undo of clip1
+				const add2 = new addMediaMod.AddMediaAssetCommand({
+					projectId: "proj-serial",
+					asset: makeVideoAsset({ name: "unrelated.mp4", fps: 30 }),
+				});
+				editor.command.execute({ command: add2 });
+
+				// Undo add2? Wait — test undo of clip1 specifically while keeping unrelated import!
+				// Let's undo add2? No: if we import clip1, then undo clip1, redo clip1, OR import unrelated via media manager:
+				const unrelatedAsset: MediaAsset = {
+					...makeVideoAsset({ name: "independent.mp4", fps: 30 }),
+					id: "independent-id",
+				};
+				editor.media.setAssets({ assets: [...editor.media.getAssets(), unrelatedAsset] });
+
+				// Undo add2 + undo clip1 batch, then redo clip1 batch while save1 is STILL pending!
+				editor.command.undo(); // undoes add2
+				editor.command.undo(); // undoes [add1, ins1] -> independent.mp4 MUST survive!
+				expect(editor.media.getAssets().some((a) => a.id === "independent-id")).toBe(true);
+				expect(editor.media.getAssets().some((a) => a.id === add1.getAssetId())).toBe(false);
+
+				editor.command.redo(); // redoes [add1, ins1]
+
+				// Drain queued operations step-by-step (rejecting save1 when firstSaveRejects is true)
+				while (pendingOps.length > 0) {
+					const next = pendingOps.shift()!;
+					if (firstSaveRejects && next.label === "save:clip1.mp4:1") {
+						next.gate.reject(new Error("Transient first save failure"));
+					} else {
+						next.gate.resolve();
+					}
+					await new Promise((r) => setTimeout(r, 5));
+				}
+				await addMediaMod.flushPendingMediaWrites("proj-serial");
+
+				// Final state: 1 clip1 asset, 1 editing original for clip1, 1 timeline clip, AND independent-id still present!
+				const liveAssets = editor.media.getAssets();
+				expect(liveAssets.filter((a) => a.id === add1.getAssetId())).toHaveLength(1);
+				expect(liveAssets.some((a) => a.id === "independent-id")).toBe(true);
+				expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(1);
+				expect(editor.media.getEditingOriginal(add1.getAssetId())).toBeDefined();
+
+				// Disk has clip1 + exactly ONE editingOriginal for clip1, and add2 (which remained undone) is absent!
+				expect(disk.has(add1.getAssetId())).toBe(true);
+				const diskOriginalsForClip1 = [...disk.values()].filter(
+					(a) => a.editingOriginalOf === add1.getAssetId(),
+				);
+				expect(diskOriginalsForClip1).toHaveLength(1);
+				expect(disk.has(add2.getAssetId())).toBe(false);
+				expect(unhandled).toHaveLength(0);
+			} finally {
+				saveSpy.mockRestore();
+				deleteSpy.mockRestore();
+			}
+		}
+	});
+
+	test("all 6 completion permutations across independent concurrent queues leave undone absent and redone readable", async () => {
+		const permutations: Array<[number, number, number]> = [
+			[0, 1, 2],
+			[0, 2, 1],
+			[1, 0, 2],
+			[1, 2, 0],
+			[2, 0, 1],
+			[2, 1, 0],
+		];
+
+		for (const order of permutations) {
+			coreMod.EditorCore.reset();
+			addMediaMod.resetMediaWriteLedgers();
+			settingsMod.resetProjectSettingsGenerations();
+
+			const editor = coreMod.EditorCore.getInstance();
+			editor.save.stop();
+			const project = buildProject({ id: "proj-perm", fps: { numerator: 30, denominator: 1 } });
+			activateProject(editor, project);
+
+			const disk = new Map<string, MediaAsset>();
+			const gates = new Map<string, Array<Deferred<void>>>();
+			const nextGate = (key: string) => {
+				const d = deferred<void>();
+				const list = gates.get(key) ?? [];
+				list.push(d);
+				gates.set(key, list);
+				return d.promise;
+			};
+
+			const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockImplementation(
+				async ({ mediaAsset }) => {
+					await nextGate(`save:${mediaAsset.name}`);
+					disk.set(mediaAsset.id, { ...mediaAsset });
+					return { inPlace: false };
+				},
+			);
+			const deleteSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockImplementation(
+				async ({ id }) => {
+					await nextGate(`del:${id}`);
+					disk.delete(id);
+				},
+			);
+
+			try {
+				// Asset A: paste -> undo -> redo (must end up present with 1 asset & 1 clip)
+				// Asset B: paste -> undo (must end up absent even after late save!)
+				// Asset C: paste (independent import, must remain present!)
+				const cmdA = new addMediaMod.AddMediaAssetCommand({
+					projectId: "proj-perm",
+					asset: makeVideoAsset({ name: "A.mp4", fps: 30 }),
+				});
+				const insA = new insertMod.InsertElementCommand({
+					element: elemUtilsMod.buildElementFromMedia({
+						mediaId: cmdA.getAssetId(),
+						mediaType: "video",
+						name: "A.mp4",
+						duration: wasmMod.mediaTimeFromSeconds({ seconds: 1 }),
+						startTime: wasmMod.ZERO_MEDIA_TIME,
+					}),
+					placement: { mode: "auto", trackType: "video" },
+				});
+				const cmdB = new addMediaMod.AddMediaAssetCommand({
+					projectId: "proj-perm",
+					asset: makeVideoAsset({ name: "B.mp4", fps: 30 }),
+				});
+				const cmdC = new addMediaMod.AddMediaAssetCommand({
+					projectId: "proj-perm",
+					asset: makeVideoAsset({ name: "C.mp4", fps: 30 }),
+				});
+
+					editor.command.execute({ command: new batchMod.BatchCommand([cmdA, insA]) });
+				// Wait 1 microtask only? No: idle save starts synchronously now! Wait — cmdA's execute() saw ledger idle, so save1 started synchronously!
+				editor.command.undo();
+				editor.command.redo();
+
+				editor.command.execute({ command: cmdB });
+				editor.command.undo();
+
+				editor.command.execute({ command: cmdC });
+
+				await new Promise((r) => setTimeout(r, 2));
+
+				const drainAsset = async (which: number) => {
+					if (which === 0) {
+						// Drain A's serialized save1 -> del -> save2
+						gates.get("save:A.mp4")?.[0]?.resolve();
+						await new Promise((r) => setTimeout(r, 2));
+						gates.get(`del:${cmdA.getAssetId()}`)?.[0]?.resolve();
+						await new Promise((r) => setTimeout(r, 2));
+						gates.get("save:A.mp4")?.[1]?.resolve();
+					} else if (which === 1) {
+						// Drain B's late save -> del
+						gates.get("save:B.mp4")?.[0]?.resolve();
+						await new Promise((r) => setTimeout(r, 2));
+						gates.get(`del:${cmdB.getAssetId()}`)?.[0]?.resolve();
+					} else {
+						gates.get("save:C.mp4")?.[0]?.resolve();
+					}
+					await new Promise((r) => setTimeout(r, 2));
+				};
+
+				for (const idx of order) {
+					await drainAsset(idx);
+				}
+				await addMediaMod.flushPendingMediaWrites("proj-perm");
+
+				expect(disk.has(cmdA.getAssetId())).toBe(true);
+				expect(disk.has(cmdB.getAssetId())).toBe(false);
+				expect(disk.has(cmdC.getAssetId())).toBe(true);
+				expect(editor.media.getAssets().map((a) => a.id).sort()).toEqual(
+					[cmdA.getAssetId(), cmdC.getAssetId()].sort(),
+				);
+			} finally {
+				saveSpy.mockRestore();
+				deleteSpy.mockRestore();
+			}
+		}
+	});
+});
+
+describe("EDIT-18: automatic project format undoes and redoes with its initiating edit", () => {
+	test("inserting a 1080x1920 24 fps first visual in an automatic-format 30 fps project restores exact format on undo and reproduces on redo", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+		const delSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockResolvedValue();
+
+		try {
+			const project = buildProject({ id: "proj-fmt-1", fps: { numerator: 30, denominator: 1 } });
+			activateProject(editor, project);
+			const initialSettings = structuredClone(editor.project.getActive().settings);
+			expect("canvasFromClip" in initialSettings).toBe(false);
+
+			// Asset already in media pool (inserted via Source Monitor)
+			const asset: MediaAsset = {
+				...makeVideoAsset({ name: "vert24.mp4", fps: 24, width: 1080, height: 1920, duration: 2 }),
+				id: "asset-vert24",
+			};
+			editor.media.setAssets({ assets: [asset] });
+
+			const insertCmd = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: asset.id,
+					mediaType: "video",
+					name: asset.name,
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: insertCmd });
+
+			const afterInsert = structuredClone(editor.project.getActive().settings);
+			expect(afterInsert.canvasSize).toEqual({ width: 1080, height: 1920 });
+			expect(afterInsert.originalCanvasSize).toEqual({ width: 1080, height: 1920 });
+			expect(afterInsert.canvasFromClip).toBe(true);
+			expect(afterInsert.fps).toEqual({ numerator: 24, denominator: 1 });
+			const durationAfterInsert = editor.scenes.getActiveScene().tracks.main.elements[0].duration;
+			const selectionAfterInsert = editor.selection.getSelectedElements();
+
+			// Undo restores exact prior width, height, flags (canvasFromClip absent), and 30/1 FPS
+			editor.command.undo();
+			const afterUndo = editor.project.getActive().settings;
+			expect(afterUndo).toEqual(initialSettings);
+			expect("canvasFromClip" in afterUndo).toBe(false);
+			expect(editor.scenes.getActiveScene().tracks.main.elements).toHaveLength(0);
+
+			// Redo reproduces exact canvas, rate, duration, and selection
+			editor.command.redo();
+			expect(editor.project.getActive().settings).toEqual(afterInsert);
+			expect(editor.scenes.getActiveScene().tracks.main.elements[0].duration).toBe(durationAfterInsert);
+			expect(editor.selection.getSelectedElements()).toEqual(selectionAfterInsert);
+		} finally {
+			await addMediaMod.flushPendingMediaWrites();
+			saveSpy.mockRestore();
+			delSpy.mockRestore();
+		}
+	});
+
+	test("pasting a fresh 60 fps 1080x1920 clip into a 30 fps project undoes both FPS ratchet and canvas format in one step; explicit canvas never changes", async () => {
+		const editor = coreMod.EditorCore.getInstance();
+		editor.save.stop();
+		const saveSpy = spyOn(storageMod.storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+		const delSpy = spyOn(storageMod.storageService, "deleteMediaAsset").mockResolvedValue();
+
+		try {
+			// 1. Automatic-format 30 fps project + 60 fps paste batch
+			const autoProject = buildProject({ id: "proj-fmt-2", fps: { numerator: 30, denominator: 1 } });
+			activateProject(editor, autoProject);
+			const initialAuto = structuredClone(editor.project.getActive().settings);
+
+			const addCmd = new addMediaMod.AddMediaAssetCommand({
+				projectId: "proj-fmt-2",
+				asset: makeVideoAsset({ name: "paste60.mp4", fps: 60, width: 1080, height: 1920 }),
+			});
+			const insCmd = new insertMod.InsertElementCommand({
+				element: elemUtilsMod.buildElementFromMedia({
+					mediaId: addCmd.getAssetId(),
+					mediaType: "video",
+					name: "paste60.mp4",
+					duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+					startTime: wasmMod.ZERO_MEDIA_TIME,
+				}),
+				placement: { mode: "auto", trackType: "video" },
+			});
+			editor.command.execute({ command: new batchMod.BatchCommand([addCmd, insCmd]) });
+
+			expect(editor.project.getActive().settings.canvasSize).toEqual({ width: 1080, height: 1920 });
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+
+			editor.command.undo();
+			expect(editor.project.getActive().settings).toEqual(initialAuto);
+			expect("canvasFromClip" in editor.project.getActive().settings).toBe(false);
+
+			editor.command.redo();
+			expect(editor.project.getActive().settings.canvasSize).toEqual({ width: 1080, height: 1920 });
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 60, denominator: 1 });
+
+			// 2. Explicit manually chosen square canvas (1080x1080) never changes silently
+			const explicitProject = buildProject({
+				id: "proj-explicit",
+				fps: { numerator: 30, denominator: 1 },
+				canvasSize: { width: 1080, height: 1080 },
+				originalCanvasSize: { width: 1080, height: 1080 },
+			});
+			activateProject(editor, explicitProject);
+
+			const sqAsset: MediaAsset = {
+				...makeVideoAsset({ name: "wide24.mp4", fps: 24, width: 1920, height: 1080 }),
+				id: "wide24",
+			};
+			editor.media.setAssets({ assets: [sqAsset] });
+			editor.command.execute({
+				command: new insertMod.InsertElementCommand({
+					element: elemUtilsMod.buildElementFromMedia({
+						mediaId: sqAsset.id,
+						mediaType: "video",
+						name: sqAsset.name,
+						duration: wasmMod.mediaTimeFromSeconds({ seconds: 2 }),
+						startTime: wasmMod.ZERO_MEDIA_TIME,
+					}),
+					placement: { mode: "auto", trackType: "video" },
+				}),
+			});
+			expect(editor.project.getActive().settings.canvasSize).toEqual({ width: 1080, height: 1080 });
+			expect(editor.project.getActive().settings.fps).toEqual({ numerator: 30, denominator: 1 });
+		} finally {
+			await addMediaMod.flushPendingMediaWrites();
+			saveSpy.mockRestore();
+			delSpy.mockRestore();
+		}
+	});
+});

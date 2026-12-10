@@ -34,6 +34,9 @@ pub struct ApplyEffectsOptions<'a> {
     pub passes: &'a [EffectPass],
     /// Resolves `EffectPass::textures` ids (LUT strips etc.).
     pub textures: &'a dyn Fn(&str) -> Option<wgpu::Texture>,
+    /// When true (final/export renders), missing shaders or unresolved required
+    /// auxiliary textures fail with a typed error instead of being skipped.
+    pub strict: bool,
 }
 
 struct CachedPipeline {
@@ -50,12 +53,39 @@ pub struct EffectPipeline {
     dummy_texture: wgpu::Texture,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum EffectsError {
     #[error("At least one effect pass is required")]
     MissingEffectPasses,
     #[error("Unknown effect shader '{shader}'")]
     UnknownEffectShader { shader: String },
+    #[error("Missing required auxiliary texture '{texture_id}' for shader '{shader}'")]
+    MissingAuxTexture { shader: String, texture_id: String },
+}
+
+/// Validates that all passes in `passes` have registered shaders and resolvable
+/// auxiliary textures when `strict` is enabled.
+pub fn validate_strict_passes(
+    passes: &[EffectPass],
+    has_shader: &dyn Fn(&str) -> bool,
+    has_texture: &dyn Fn(&str) -> bool,
+) -> Result<(), EffectsError> {
+    for pass in passes {
+        if !has_shader(&pass.shader) {
+            return Err(EffectsError::UnknownEffectShader {
+                shader: pass.shader.clone(),
+            });
+        }
+        for texture_id in pass.textures.iter().take(2) {
+            if !has_texture(texture_id) {
+                return Err(EffectsError::MissingAuxTexture {
+                    shader: pass.shader.clone(),
+                    texture_id: texture_id.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 #[repr(C)]
@@ -239,6 +269,7 @@ impl EffectPipeline {
             height,
             passes,
             textures,
+            strict,
         }: ApplyEffectsOptions<'_>,
     ) -> Result<Option<wgpu::Texture>, EffectsError> {
         let orig_texture = orig.unwrap_or(source);
@@ -247,20 +278,34 @@ impl EffectPipeline {
 
         for pass in passes {
             let Some(pipeline) = self.pipeline_for(context, &pass.shader) else {
+                if strict {
+                    return Err(EffectsError::UnknownEffectShader {
+                        shader: pass.shader.clone(),
+                    });
+                }
                 continue;
             };
+            let mut aux: Vec<wgpu::Texture> = Vec::with_capacity(2);
+            for index in 0..2 {
+                if let Some(id) = pass.textures.get(index) {
+                    match textures(id) {
+                        Some(tex) => aux.push(tex),
+                        None if strict => {
+                            return Err(EffectsError::MissingAuxTexture {
+                                shader: pass.shader.clone(),
+                                texture_id: id.clone(),
+                            });
+                        }
+                        None => aux.push(self.dummy_texture.clone()),
+                    }
+                } else {
+                    aux.push(self.dummy_texture.clone());
+                }
+            }
             let input_texture = current_texture.as_ref().unwrap_or(source);
             let output_texture = allocator.acquire(context, width, height);
             let input_view = input_texture.create_view(&wgpu::TextureViewDescriptor::default());
             let output_view = output_texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let aux: Vec<wgpu::Texture> = (0..2)
-                .map(|index| {
-                    pass.textures
-                        .get(index)
-                        .and_then(|id| textures(id))
-                        .unwrap_or_else(|| self.dummy_texture.clone())
-                })
-                .collect();
             let aux0_view = aux[0].create_view(&wgpu::TextureViewDescriptor::default());
             let aux1_view = aux[1].create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -388,4 +433,63 @@ fn pack_effect_uniforms(pass: &EffectPass, width: u32, height: u32) -> FxUniform
         }
     }
     uniforms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_validation_rejects_missing_shader_and_missing_aux_texture() {
+        let missing_shader_pass = EffectPass {
+            shader: "studio.missing.fx".to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![],
+        };
+        let err = validate_strict_passes(
+            &[missing_shader_pass],
+            &|id| id == "gaussian-blur",
+            &|_| true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            EffectsError::UnknownEffectShader {
+                shader: "studio.missing.fx".to_string(),
+            }
+        );
+
+        let missing_lut_pass = EffectPass {
+            shader: "gaussian-blur".to_string(),
+            uniforms: HashMap::new(),
+            textures: vec!["lut:custom:deadbeef".to_string()],
+        };
+        let err = validate_strict_passes(
+            &[missing_lut_pass],
+            &|id| id == "gaussian-blur",
+            &|id| id == "lut:present",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            EffectsError::MissingAuxTexture {
+                shader: "gaussian-blur".to_string(),
+                texture_id: "lut:custom:deadbeef".to_string(),
+            }
+        );
+
+        let valid_pass = EffectPass {
+            shader: "gaussian-blur".to_string(),
+            uniforms: HashMap::new(),
+            textures: vec!["lut:present".to_string()],
+        };
+        assert!(
+            validate_strict_passes(
+                &[valid_pass],
+                &|id| id == "gaussian-blur",
+                &|id| id == "lut:present",
+            )
+            .is_ok()
+        );
+    }
 }

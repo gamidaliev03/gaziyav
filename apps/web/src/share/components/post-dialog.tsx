@@ -19,12 +19,13 @@ import { cn } from "@/utils/ui";
 import { captionFor, isVertical, LIMITS, parseHashtags, PLATFORM_LABEL, type Platform, type PostText, textIssues } from "../caption";
 import { canUseLate, connectLate, mainVideoIds, needsLateKey, PostCancelled, shareApi, startPost, type TikTokOptions, tiktokOptions, timelineSeconds, usePostDraft, useShare, watchShare, writeWithAgent } from "../client";
 import { openSettings } from "@/settings/settings-store";
-import { KEY_REFUSED, LATE_KEYS_URL, LATE_PLATFORMS, type LateAccount, type TikTokChoice } from "../late";
-import type { Post } from "../types";
+import { KEY_REFUSED, LATE_KEYS_URL, LATE_PLATFORMS, type LateAccount, reconcileTikTokChoice, type TikTokChoice, tiktokConsentDigest, validateTikTokTarget } from "../late";
+import type { ArtworkIntent } from "../smm/types";
+import type { Post, PublishIntent, StoreHealth } from "../types";
 import { Avatar, LateKeyForm } from "./share-settings";
 import { uiLocale } from "@/i18n/locale";
 import { SmmButton, SmmEditor, SmmTimingLines } from "./smm-panel";
-import { useSmm } from "../smm/client";
+import { uploadCover, useSmm } from "../smm/client";
 import { postedDescription, tableIdOf } from "../smm/rules";
 import { smmTargets } from "../client";
 
@@ -78,6 +79,16 @@ function PostSheet({ close }: { close: () => void }) {
 	const draft = usePostDraft();
 	const [text, setTextState] = useState<PostText>(() => draft.texts[projectId] ?? { ...EMPTY, title: project.metadata.name });
 	const [privacy, setPrivacy] = useState<"public" | "unlisted" | "private">("public");
+	// Explicit YouTube audience choice (null until explicitly selected; never silently defaulted to false).
+	const [madeForKids, setMadeForKidsState] = useState<boolean | null>(() => draft.youtubeMadeForKids);
+	const setMadeForKids = (value: boolean) => {
+		setMadeForKidsState(value);
+		usePostDraft.getState().setYoutubeMadeForKids(value);
+	};
+	// Explicit YouTube artwork intent (auto | frame | custom) + local preview URL for the review panel.
+	const [artworkMode, setArtworkMode] = useState<"auto" | "custom">("auto");
+	const [customCover, setCustomCover] = useState<{ id: string; previewUrl: string; name: string } | null>(null);
+	const [coverUploading, setCoverUploading] = useState(false);
 	const [mode, setMode] = useState<"now" | "schedule">("now");
 	const [at, setAt] = useState(inAnHour);
 	// Not 9:16: the posted file is made vertical (the existing reframe, outside ⌘Z) when Post is pressed, unless unticked.
@@ -102,6 +113,12 @@ function PostSheet({ close }: { close: () => void }) {
 		return stop;
 	}, []);
 
+	useEffect(() => {
+		return () => {
+			if (customCover?.previewUrl) URL.revokeObjectURL(customCover.previewUrl);
+		};
+	}, [customCover]);
+
 	const setText = (patch: Partial<PostText>) =>
 		setTextState((prev) => {
 			const next = { ...prev, ...patch };
@@ -124,61 +141,124 @@ function PostSheet({ close }: { close: () => void }) {
 	const targets: Platform[] = LATE_PLATFORMS.filter((p) => lateTargets.some((a) => a.platform === p));
 	const shown = targets;
 
-	// TikTok's own options for the (first) ticked TikTok account: who can watch, the interactions it allows.
-	const tiktokAccount = lateTargets.find((a) => a.platform === "tiktok");
-	const [tk, setTk] = useState<TikTokOptions | { error: string } | null>(null);
-	const [tiktok, setTiktokState] = useState<TikTokChoice>(() => draft.tiktok ?? NO_TIKTOK);
-	const tiktokNow = useRef(tiktok);
-	tiktokNow.current = tiktok;
-	const tiktokId = tiktokAccount?.id;
-	useEffect(() => {
-		if (!tiktokId) return;
-		let live = true;
-		setTk(null);
-		tiktokOptions(tiktokId)
-			.then((o) => {
-				if (!live) return;
-				setTk(o);
-				// The first post: TikTok's open setting is chosen for the person (final-B I2, 07.11: «Post now» stayed off until
-				// «Who can watch» was picked, every time); a choice made once is remembered (usePostDraft) and comes back.
-				if (!("privacyLevels" in o) || o.privacyLevels.some((l) => l.value === tiktokNow.current.privacyLevel)) return;
-				const open = ["PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR", "MUTUAL_FOLLOW_FRIENDS"].find((v) => o.privacyLevels.some((l) => l.value === v));
-				if (!open) return;
-				const next = { ...tiktokNow.current, privacyLevel: open };
-				usePostDraft.getState().setTiktok(next);
-				setTiktokState(next);
-			})
-			.catch((e) => live && setTk({ error: (e as Error).message }));
-		return () => {
-			live = false;
-		};
-	}, [tiktokId]);
-	const setTiktok = (patch: Partial<TikTokChoice>) =>
-		setTiktokState((prev) => {
-			const next = { ...prev, ...patch };
-			usePostDraft.getState().setTiktok(next);
-			return next;
-		});
-	const tkOptions = tk && "privacyLevels" in tk ? tk : null;
-	const tiktokChoice: TikTokChoice | undefined = tkOptions
-		? {
-				privacyLevel: tkOptions.privacyLevels.some((l) => l.value === tiktok.privacyLevel) ? tiktok.privacyLevel : "",
-				allowComment: tiktok.allowComment && tkOptions.allow.comment,
-				allowDuet: tiktok.allowDuet && tkOptions.allow.duet,
-				allowStitch: tiktok.allowStitch && tkOptions.allow.stitch,
-			}
-		: undefined;
-	const tiktokBlocked = !!tiktokAccount && (!tkOptions || !tiktokChoice?.privacyLevel || !tkOptions.canPostMore || (!!tkOptions.maxSeconds && seconds > tkOptions.maxSeconds));
 	const vertical = isVertical(shownCanvas);
 	// «Оптимизировать (Claude)»: each ticked account's platform (Shorts / Reels / TikTok / YouTube) with its own post
 	const plan = useSmm((s) => s.plans[projectId]);
 	const postsVertical = vertical || makeVertical;
 	const tableIds = [...new Set(lateTargets.map((a) => tableIdOf(a.platform, postsVertical, seconds)))];
 	const smmOn = !!plan && tableIds.some((id) => plan.entries.some((e) => e.platform === id));
+
+	// Per-account TikTok capabilities, selections, invalidated-privacy flags, and consent digests indexed strictly by account ID.
+	const tiktokAccounts = lateTargets.filter((a) => a.platform === "tiktok");
+	const tiktokKey = tiktokAccounts.map((a) => a.id).sort().join(",");
+	const [tkByAccount, setTkByAccount] = useState<Record<string, TikTokOptions | { error: string } | null>>({});
+	const [tiktokByAccount, setTiktokByAccount] = useState<Record<string, TikTokChoice>>(() => draft.tiktokByAccount ?? {});
+	const [tkInvalidated, setTkInvalidated] = useState<Record<string, boolean>>({});
+	const tiktokByAccountRef = useRef(tiktokByAccount);
+	tiktokByAccountRef.current = tiktokByAccount;
+
+	useEffect(() => {
+		if (!tiktokAccounts.length) return;
+		let live = true;
+		for (const acc of tiktokAccounts) {
+			setTkByAccount((prev) => ({ ...prev, [acc.id]: prev[acc.id] ?? null }));
+			tiktokOptions(acc.id)
+				.then((o) => {
+					if (!live) return;
+					setTkByAccount((prev) => ({ ...prev, [acc.id]: o }));
+					const prevChoice = tiktokByAccountRef.current[acc.id];
+					// Reconcile against live capabilities — NEVER silently widen a removed privacy option!
+					const { choice, invalidated } = reconcileTikTokChoice(prevChoice, o);
+					setTkInvalidated((prev) => ({ ...prev, [acc.id]: invalidated }));
+					usePostDraft.getState().setTiktokFor(acc.id, choice);
+					setTiktokByAccount((prev) => ({ ...prev, [acc.id]: choice }));
+				})
+				.catch((e) => live && setTkByAccount((prev) => ({ ...prev, [acc.id]: { error: (e as Error).message } })));
+		}
+		return () => {
+			live = false;
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [tiktokKey]);
+
+	const setTiktokFor = (accountId: string, patch: Partial<TikTokChoice>) =>
+		setTiktokByAccount((prev) => {
+			const cur = prev[accountId] ?? NO_TIKTOK;
+			const next: TikTokChoice = { ...cur, ...patch };
+			// Changing privacy or interactions invalidates prior consent until re-confirmed for the new digest.
+			if (
+				patch.privacyLevel !== undefined ||
+				patch.allowComment !== undefined ||
+				patch.allowDuet !== undefined ||
+				patch.allowStitch !== undefined
+			) {
+				next.consent = undefined;
+				if (patch.privacyLevel) setTkInvalidated((inv) => ({ ...inv, [accountId]: false }));
+			}
+			usePostDraft.getState().setTiktokFor(accountId, next);
+			return { ...prev, [accountId]: next };
+		});
+
+	const smmResolved = useMemo(
+		() => (smmOn && plan ? smmTargets(editor, lateTargets, plan.entries, makeVertical) : []),
+		[smmOn, plan, editor, lateTargets, makeVertical],
+	);
+
+	const caption = captionFor(text);
+	const tiktokAccountStates = useMemo(() => {
+		const map: Record<
+			string,
+			{
+				info: TikTokOptions | { error: string } | null;
+				choice: TikTokChoice;
+				digest: string;
+				validation: ReturnType<typeof validateTikTokTarget> | null;
+			}
+		> = {};
+		for (const acc of tiktokAccounts) {
+			const info = tkByAccount[acc.id] ?? null;
+			const choice = tiktokByAccount[acc.id] ?? NO_TIKTOK;
+			const smmTarget = smmResolved.find((x) => x.account.id === acc.id);
+			const targetCaption = smmTarget?.entry
+				? captionFor({ title: smmTarget.entry.title, description: postedDescription(smmTarget.entry, seconds), hashtags: smmTarget.entry.hashtags.join(" ") })
+				: caption;
+			const renderVariant = smmTarget?.spec.key ?? (!vertical && makeVertical ? "vertical-9:16" : "project");
+			const digest = tiktokConsentDigest({
+				accountId: acc.id,
+				renderVariant,
+				caption: targetCaption,
+				privacyLevel: choice.privacyLevel,
+				allowComment: choice.allowComment,
+				allowDuet: choice.allowDuet,
+				allowStitch: choice.allowStitch,
+			});
+			const caps = info && "privacyLevels" in info ? info : null;
+			const validation = caps
+				? validateTikTokTarget(choice, caps, seconds, { accountId: acc.id, renderVariant, caption: targetCaption })
+				: null;
+			map[acc.id] = { info, choice, digest, validation };
+		}
+		return map;
+	}, [tiktokAccounts, tkByAccount, tiktokByAccount, smmResolved, seconds, caption, vertical, makeVertical]);
+
+	const tiktokBlocked = tiktokAccounts.some((acc) => {
+		const st = tiktokAccountStates[acc.id];
+		return !st?.validation?.ok;
+	});
+
+	const youtubeSelected = targets.includes("youtube");
+	const youtubeAudienceMissing = youtubeSelected && madeForKids === null;
+	const youtubeCustomCoverMissing = youtubeSelected && artworkMode === "custom" && !customCover;
+	const youtubeArtwork: ArtworkIntent | undefined = youtubeSelected
+		? artworkMode === "custom" && customCover
+			? { kind: "custom", coverImage: customCover.id }
+			: { kind: "auto" }
+		: undefined;
+
 	const smmProblems = useMemo(() => {
 		if (!smmOn || !plan) return [];
 		const out: string[] = [];
-		for (const x of smmTargets(editor, lateTargets, plan.entries, makeVertical)) {
+		for (const x of smmResolved) {
 			const name = PLATFORM_LABEL[x.account.platform];
 			if (x.spec.blocked) out.push(t(x.spec.blocked.text, x.spec.blocked.vars));
 			else if (!x.entry) out.push(t("{name}: not optimized yet — press Optimize with AI again.", { name }));
@@ -188,14 +268,24 @@ function PostSheet({ close }: { close: () => void }) {
 			}
 		}
 		return [...new Set(out)];
-	}, [smmOn, plan, lateTargets, makeVertical, seconds, editor, t]);
+	}, [smmOn, plan, smmResolved, seconds, t]);
 	const issues = useMemo(() => (smmOn ? textIssues(targets, EMPTY, seconds) : textIssues(targets, text, seconds)), [smmOn, targets, text, seconds]);
 	const blocked = issues.some((i) => i.blocking) || smmProblems.length > 0;
-	const caption = captionFor(text);
 	const tagCount = parseHashtags(text.hashtags).length;
-	const scheduleAt = mode === "schedule" ? at : null;
+	const publishIntent: PublishIntent = mode === "schedule" ? { kind: "schedule", scheduledFor: at } : { kind: "now" };
+	const scheduleAt = publishIntent.kind === "schedule" ? publishIntent.scheduledFor : null;
 	const tooSoon = mode === "schedule" && at < Date.now() + 2 * 60_000;
-	const postable = targets.length > 0 && !blocked && !busy && !tooSoon && !tiktokBlocked;
+	const storageBlocked = share?.storageHealth?.status === "corrupt" || share?.storageHealth?.status === "unreadable";
+	const postable =
+		targets.length > 0 &&
+		!blocked &&
+		!busy &&
+		!coverUploading &&
+		!tooSoon &&
+		!tiktokBlocked &&
+		!youtubeAudienceMissing &&
+		!youtubeCustomCoverMissing &&
+		!storageBlocked;
 
 	const write = async () => {
 		setBusy("write");
@@ -219,6 +309,24 @@ function PostSheet({ close }: { close: () => void }) {
 		}
 	};
 
+	const onPickCustomCover = async (file: File | undefined) => {
+		if (!file) return;
+		setCoverUploading(true);
+		try {
+			const id = await uploadCover(file);
+			const previewUrl = URL.createObjectURL(file);
+			setCustomCover((prev) => {
+				if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+				return { id, previewUrl, name: file.name };
+			});
+			setArtworkMode("custom");
+		} catch (error) {
+			toast.error((error as Error).message);
+		} finally {
+			setCoverUploading(false);
+		}
+	};
+
 	/** Export the timeline (its posted file made vertical when asked) and hand it to the ticked accounts: one press. */
 	const submit = async () => {
 		const toVertical = !vertical && makeVertical;
@@ -228,24 +336,39 @@ function PostSheet({ close }: { close: () => void }) {
 		setCancelling(false);
 		const controller = new AbortController();
 		run.current = controller;
+		const perAccountTikTok: Record<string, TikTokChoice> = {};
+		for (const acc of tiktokAccounts) {
+			const st = tiktokAccountStates[acc.id];
+			if (st?.validation?.ok) perAccountTikTok[acc.id] = st.validation.effective;
+		}
 		try {
 			setProgress({ value: 0, stage: toVertical ? t("Making it vertical…") : t("Exporting the video") });
 			await startPost(editor, {
 				platforms: targets,
 				targets: lateTargets,
-				tiktok: tiktokAccount ? tiktokChoice : undefined,
+				tiktokByAccount: Object.keys(perAccountTikTok).length ? perAccountTikTok : undefined,
+				...(youtubeSelected && madeForKids !== null ? { madeForKids } : {}),
+				...(youtubeArtwork ? { youtubeArtwork } : {}),
 				text,
 				...(smmOn && plan ? { smm: { entries: plan.entries } } : {}),
 				privacy,
+				intent: publishIntent,
 				at: scheduleAt,
 				vertical: toVertical,
 				signal: controller.signal,
 				onProgress: (value, stage) => setProgress({ value, stage }),
 			});
-			toast.success(scheduleAt ? t("Scheduled") : t("Posting — progress is in the list below and in the header"));
+			// Never claim "Scheduled" before provider confirms remote schedule ID + UTC instant.
+			toast.success(
+				publishIntent.kind === "schedule"
+					? t("Uploading for schedule — confirmation will appear in the list below")
+					: t("Posting — progress is in the list below and in the header"),
+			);
 		} catch (error) {
-			if (error instanceof PostCancelled) toast(error.message);
-			else toast.error((error as Error).message);
+			if (error instanceof PostCancelled) {
+				if (error.partial) toast.error(error.message);
+				else toast(error.message);
+			} else toast.error((error as Error).message);
 		} finally {
 			run.current = null;
 			setPostCanvas(null);
@@ -281,6 +404,9 @@ function PostSheet({ close }: { close: () => void }) {
 				<DialogDescription className="text-xs">{t("Shorts, Reels and TikTok: all at once or the ones you tick.")}</DialogDescription>
 			</DialogHeader>
 			<DialogBody className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+				{share?.storageHealth && (share.storageHealth.status === "corrupt" || share.storageHealth.status === "unreadable") && (
+					<StorageRecoveryBanner health={share.storageHealth} />
+				)}
 				{keyStep && <LateKeyStep refused={share?.late?.error === KEY_REFUSED} />}
 				{lateOn && <LateWhere accounts={lateAccounts} picked={pickedIds} pick={pick} busy={busy} connectTo={(p, reconnect) => void connectTo(p, reconnect)} />}
 
@@ -357,25 +483,115 @@ function PostSheet({ close }: { close: () => void }) {
 					))}
 				</section>
 
-				{targets.includes("youtube") && (
-					<section className="flex flex-col gap-1">
-						<div className="flex items-center gap-2">
-							<span className="text-muted-foreground text-xs">{t("Who can watch (Shorts)")}</span>
-							<Select value={privacy} onValueChange={(v) => setPrivacy(v as typeof privacy)}>
-								<SelectTrigger className="h-7 w-32 text-xs" data-post-privacy>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="public">{t("Public")}</SelectItem>
-									<SelectItem value="unlisted">{t("Unlisted")}</SelectItem>
-									<SelectItem value="private">{t("Private")}</SelectItem>
-								</SelectContent>
-							</Select>
+				{youtubeSelected && (
+					<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-youtube-settings>
+						<div className="flex flex-wrap items-center gap-3">
+							<div className="flex items-center gap-2">
+								<span className="text-muted-foreground text-xs">{t("Visibility (YouTube)")}</span>
+								<Select value={privacy} onValueChange={(v) => setPrivacy(v as typeof privacy)}>
+									<SelectTrigger className="h-7 w-32 text-xs" data-post-privacy>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="public">{t("Public")}</SelectItem>
+										<SelectItem value="unlisted">{t("Unlisted")}</SelectItem>
+										<SelectItem value="private">{t("Private")}</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+							<div className="flex items-center gap-2">
+								<span className="text-muted-foreground text-xs">{t("Audience (YouTube)")}</span>
+								<Select
+									value={madeForKids === null ? undefined : madeForKids ? "kids" : "not_kids"}
+									onValueChange={(v) => setMadeForKids(v === "kids")}
+								>
+									<SelectTrigger className="h-7 w-44 text-xs" data-post-youtube-audience>
+										<SelectValue placeholder={t("Choose audience…")} />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="not_kids" data-post-youtube-audience-option="not_kids">
+											{t("Not made for kids")}
+										</SelectItem>
+										<SelectItem value="kids" data-post-youtube-audience-option="kids">
+											{t("Made for kids")}
+										</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+						</div>
+						{youtubeAudienceMissing && (
+							<p className="text-destructive text-xs" data-post-youtube-audience-required>
+								{t("YouTube: choose the audience (Made for kids or Not made for kids).")}
+							</p>
+						)}
+						<div className="flex flex-wrap items-center gap-2 text-xs" data-post-youtube-artwork>
+							<span className="text-muted-foreground">{t("YouTube artwork")}</span>
+							<div className="bg-foreground/[0.05] flex gap-0.5 rounded-lg p-0.5">
+								{(["auto", "custom"] as const).map((k) => (
+									<button
+										key={k}
+										type="button"
+										onClick={() => setArtworkMode(k)}
+										aria-pressed={artworkMode === k}
+										data-post-youtube-artwork-mode={k}
+										className={cn("h-6 rounded-md px-2 text-xs", artworkMode === k ? "bg-background font-medium shadow-sm" : "text-muted-foreground")}
+									>
+										{k === "auto" ? t("Automatic") : t("Custom JPEG")}
+									</button>
+								))}
+							</div>
+							{artworkMode === "custom" && (
+								<label className="text-primary cursor-pointer text-xs underline">
+									{coverUploading ? t("Uploading cover…") : customCover ? t("Replace JPEG") : t("Choose JPEG…")}
+									<input
+										type="file"
+										accept="image/jpeg,.jpg,.jpeg"
+										className="hidden"
+										disabled={coverUploading}
+										onChange={(e) => void onPickCustomCover(e.target.files?.[0])}
+										data-post-youtube-cover-input
+									/>
+								</label>
+							)}
+						</div>
+						{youtubeCustomCoverMissing && (
+							<p className="text-destructive text-xs">{t("Choose a JPEG cover image or switch artwork to Automatic.")}</p>
+						)}
+						<div className="bg-foreground/[0.03] flex items-center gap-3 rounded-md px-2.5 py-2 text-[11px]" data-post-youtube-review>
+							{artworkMode === "custom" && customCover?.previewUrl && (
+								// biome-ignore lint/performance/noImgElement: local object URL preview of selected JPEG cover
+								<img src={customCover.previewUrl} alt="" className="h-12 w-9 shrink-0 rounded border object-cover" data-post-youtube-cover-preview />
+							)}
+							<div className="flex flex-col gap-0.5">
+								<span className="font-medium">{t("YouTube review")}</span>
+								<span className="text-muted-foreground">
+									{t("Visibility")}: {privacy} · {t("Audience")}:{" "}
+									{madeForKids === null ? t("Not chosen") : madeForKids ? t("Made for kids") : t("Not made for kids")}
+								</span>
+								<span className="text-muted-foreground">
+									{t("Artwork")}: {artworkMode === "custom" ? (customCover?.name ?? t("Custom JPEG required")) : t("Automatic")}
+								</span>
+							</div>
 						</div>
 					</section>
 				)}
 
-				{tiktokAccount && <TikTokOptionsBox info={tk} choice={tiktok} effective={tiktokChoice} set={setTiktok} seconds={seconds} />}
+				{tiktokAccounts.map((acc) => {
+					const st = tiktokAccountStates[acc.id];
+					return (
+						<TikTokOptionsBox
+							key={acc.id}
+							account={acc}
+							info={st?.info ?? null}
+							choice={st?.choice ?? NO_TIKTOK}
+							digest={st?.digest ?? ""}
+							validation={st?.validation ?? null}
+							privacyInvalidated={!!tkInvalidated[acc.id]}
+							set={(patch) => setTiktokFor(acc.id, patch)}
+							seconds={seconds}
+						/>
+					);
+				})}
 
 				<section className="flex flex-col gap-2" data-post-when>
 					<div className="bg-foreground/[0.05] flex w-fit gap-0.5 rounded-lg p-0.5">
@@ -435,11 +651,82 @@ function PostSheet({ close }: { close: () => void }) {
 	);
 }
 
+function StorageRecoveryBanner({ health }: { health: StoreHealth }) {
+	const t = useT();
+	const [recovering, setRecovering] = useState(false);
+	const restore = async (action: "restore-backup" | "reset") => {
+		setRecovering(true);
+		try {
+			await shareApi.recover(action);
+			toast.success(action === "restore-backup" ? t("Queue restored from last-good backup and reconciling with provider") : t("Queue reset"));
+		} catch (error) {
+			toast.error((error as Error).message);
+		} finally {
+			setRecovering(false);
+		}
+	};
+	return (
+		<section className="flex flex-col gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2.5 text-xs" data-post-storage-recovery>
+			<div className="font-medium text-amber-600 dark:text-amber-400">
+				{t("Post queue storage needs recovery (automatic cleanup is paused so no media is deleted)")}
+			</div>
+			{"error" in health && <p className="text-muted-foreground">{health.error}</p>}
+			<div className="flex flex-wrap gap-2">
+				{health.status === "corrupt" && health.backupAvailable && (
+					<Button size="sm" variant="secondary" className="h-7 text-xs" disabled={recovering} onClick={() => void restore("restore-backup")} data-post-restore-backup>
+						{t("Restore backup ({n} posts) & reconcile", { n: health.backupCount ?? 0 })}
+					</Button>
+				)}
+				<Button size="sm" variant="ghost" className="h-7 text-xs" disabled={recovering} onClick={() => void restore("reset")} data-post-reset-store>
+					{t("Start clean queue")}
+				</Button>
+			</div>
+		</section>
+	);
+}
+
+function PausedScheduleActions({ post }: { post: Post }) {
+	const t = useT();
+	const [nextAt, setNextAt] = useState(() => Math.ceil((Date.now() + 10 * 60_000) / 60_000) * 60_000);
+	const [busy, setBusy] = useState(false);
+	const run = async (fn: () => Promise<unknown>) => {
+		setBusy(true);
+		try {
+			await fn();
+		} catch (error) {
+			toast.error((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="mt-1 flex flex-wrap items-center gap-2" data-post-paused-schedule={post.id}>
+			<Input
+				type="datetime-local"
+				className="h-7 w-48 text-xs"
+				value={localValue(nextAt)}
+				min={localValue(Date.now() + 2 * 60_000)}
+				onChange={(e) => e.target.value && setNextAt(new Date(e.target.value).getTime())}
+				data-post-reschedule-input
+			/>
+			<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" disabled={busy} onClick={() => void run(() => shareApi.reschedule(post.id, nextAt))} data-post-reschedule>
+				{t("Reschedule")}
+			</Button>
+			<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => void run(() => shareApi.publishNow(post.id, true))} data-post-publish-now>
+				{t("Publish now")}
+			</Button>
+		</div>
+	);
+}
+
 function PostList({ posts }: { posts: Post[] }) {
 	const t = useT();
 	const apply = (run: Promise<unknown>) => void run.catch((e) => toast.error((e as Error).message));
-	const scheduled = posts.filter((p) => p.state === "scheduled");
-	const rest = posts.filter((p) => p.state !== "scheduled").slice(0, 12);
+	// Only show in Scheduled once remote schedule ID + UTC instant are confirmed (or local queue schedule).
+	const isConfirmedScheduled = (p: Post) => p.state === "scheduled" && (p.via !== "late" || (Boolean(p.remoteId) && Boolean(p.confirmedScheduledFor ?? p.at)));
+	const scheduled = posts.filter(isConfirmedScheduled);
+	const paused = posts.filter((p) => p.state === "paused");
+	const rest = posts.filter((p) => !isConfirmedScheduled(p) && p.state !== "paused").slice(0, 12);
 	const row = (p: Post) => (
 		<div key={p.id} className="bg-foreground/[0.04] flex flex-col gap-1 rounded-lg px-3 py-2" data-post-row={p.id} data-post-state={p.state} data-post-row-platform={p.platform}>
 			<div className="flex items-center gap-2">
@@ -462,17 +749,27 @@ function PostList({ posts }: { posts: Post[] }) {
 						{t("Retry")}
 					</Button>
 				)}
+				{p.state === "paused" && p.pauseReason === "cover_failed" && (
+					<>
+						<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.retryCover(p.id))} data-post-retry-cover>
+							{t("Retry cover")}
+						</Button>
+						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.continueWithoutCover(p.id, true))} data-post-continue-no-cover>
+							{t("Continue without cover")}
+						</Button>
+					</>
+				)}
 				{p.state === "manual" && (
 					<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.show(p.id))} data-post-show>
 						{t("Show the window")}
 					</Button>
 				)}
-				{(p.state === "scheduled" || p.state === "queued") && (
+				{(p.state === "scheduled" || p.state === "queued" || p.state === "paused" || (p.state === "cancelling" && p.cancelState === "confirmation_unknown")) && (
 					<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel>
-						{t("Cancel")}
+						{p.state === "cancelling" ? t("Retry cancel") : t("Cancel")}
 					</Button>
 				)}
-				{/* While its video is still going up to Late: Cancel stops it, nothing is posted. */}
+				{/* While its video or cover is still going up to Late: Cancel stops it, nothing is posted. */}
 				{p.state === "uploading" && p.cancellable && (
 					<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel-run={p.id}>
 						{t("Cancel")}
@@ -484,16 +781,24 @@ function PostList({ posts }: { posts: Post[] }) {
 					</button>
 				)}
 			</div>
-			<div className={cn("text-xs", p.state === "failed" ? "text-destructive whitespace-pre-line" : "text-muted-foreground")} data-post-status>
-				{p.state === "scheduled" && p.at ? `${t("Posts at")} ${when(p.at)}` : null}
+			<div className={cn("text-xs", p.state === "failed" || p.state === "paused" ? "text-destructive whitespace-pre-line" : "text-muted-foreground")} data-post-status>
+				{p.state === "scheduled" && (p.confirmedScheduledFor ?? p.at) ? `${t("Posts at")} ${when((p.confirmedScheduledFor ?? p.at) as number)}` : null}
 				{p.state === "queued" ? t("Opening the site") : null}
 				{p.state === "uploading" ? (p.stage ? t(p.stage) : t("Uploading")) : null}
+				{p.state === "cancelling" ? (p.stage ? t(p.stage) : t("Cancelling")) : null}
+				{p.state === "paused" ? (p.error ? t(p.error) : p.stage ? t(p.stage) : t("Action required")) : null}
 				{p.state === "manual" ? p.stage : null}
 				{p.state === "done" ? t("Posted") : null}
 				{p.state === "cancelled" ? t("Cancelled") : null}
 				{p.state === "failed" ? (p.error ? t(p.error) : t("The post failed.")) : null}
 			</div>
-			{p.state === "failed" && p.errorDetail && (
+			{p.cancelWarning && (
+				<div className="text-xs text-amber-600 dark:text-amber-400" data-post-cancel-warning>
+					{t(p.cancelWarning)}
+				</div>
+			)}
+			{p.state === "paused" && p.pauseReason === "schedule_lead_time" && <PausedScheduleActions post={p} />}
+			{(p.state === "failed" || p.state === "paused") && p.errorDetail && (
 				<div className="text-muted-foreground text-[11px] break-words" data-no-translate data-post-error-detail>
 					{p.errorDetail}
 				</div>
@@ -504,6 +809,8 @@ function PostList({ posts }: { posts: Post[] }) {
 	);
 	return (
 		<section className="flex flex-col gap-1.5" data-post-list>
+			{paused.length > 0 && <div className="text-destructive text-xs font-medium">{t("Needs attention")}</div>}
+			{paused.map(row)}
 			{scheduled.length > 0 && <div className="text-muted-foreground text-xs font-medium">{t("Scheduled")}</div>}
 			{scheduled.map(row)}
 			{rest.length > 0 && <div className="text-muted-foreground mt-1 text-xs font-medium">{t("Posts")}</div>}
@@ -586,19 +893,37 @@ function LateKeyStep({ refused }: { refused: boolean }) {
 	);
 }
 
-/** TikTok's own post settings (its rules): who can watch — no default the first time —, the interactions, the consent line. */
-function TikTokOptionsBox({ info, choice, effective, set, seconds }: { info: TikTokOptions | { error: string } | null; choice: TikTokChoice; effective?: TikTokChoice; set: (patch: Partial<TikTokChoice>) => void; seconds: number }) {
+/** Per-account TikTok post settings: independent capabilities, no silent widening, and digest-bound preview/consent. */
+function TikTokOptionsBox({
+	account,
+	info,
+	choice,
+	digest,
+	validation,
+	privacyInvalidated,
+	set,
+	seconds,
+}: {
+	account: LateAccount;
+	info: TikTokOptions | { error: string } | null;
+	choice: TikTokChoice;
+	digest: string;
+	validation: ReturnType<typeof validateTikTokTarget> | null;
+	privacyInvalidated: boolean;
+	set: (patch: Partial<TikTokChoice>) => void;
+	seconds: number;
+}) {
 	const t = useT();
 	if (!info)
 		return (
-			<p className="text-muted-foreground text-xs" data-post-tiktok-loading>
-				{t("Asking TikTok for this account's options…")}
+			<p className="text-muted-foreground text-xs" data-post-tiktok-loading={account.id}>
+				{t("Asking TikTok for {name}'s options…", { name: account.name })}
 			</p>
 		);
 	if ("error" in info)
 		return (
-			<p className="text-destructive text-xs" data-post-tiktok-error>
-				{info.error}
+			<p className="text-destructive text-xs" data-post-tiktok-error={account.id}>
+				{account.name}: {info.error}
 			</p>
 		);
 	const toggles = [
@@ -606,12 +931,28 @@ function TikTokOptionsBox({ info, choice, effective, set, seconds }: { info: Tik
 		["allowDuet", "duet", "Duets"],
 		["allowStitch", "stitch", "Stitches"],
 	] as const;
+	const validPrivacy = info.privacyLevels.some((l) => l.value === choice.privacyLevel) ? choice.privacyLevel : "";
+	const consentValid =
+		choice.consent?.contentPreviewConfirmed === true &&
+		choice.consent?.expressConsentGiven === true &&
+		choice.consent?.digest === digest;
+	const consentId = `post-tiktok-consent-${account.id}`;
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-tiktok>
+		<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-tiktok={account.id}>
+			<div className="flex items-center justify-between gap-2">
+				<span className="text-xs font-medium" data-no-translate>
+					TikTok · {account.name}
+				</span>
+				{info.maxSeconds != null && (
+					<span className="text-muted-foreground text-[11px] tabular-nums">
+						{t("Max {max} s", { max: info.maxSeconds })}
+					</span>
+				)}
+			</div>
 			<div className="flex items-center gap-2">
 				<span className="text-muted-foreground text-xs">{t("Who can watch (TikTok)")}</span>
-				<Select value={effective?.privacyLevel || undefined} onValueChange={(v) => set({ privacyLevel: v })}>
-					<SelectTrigger className="h-7 w-48 text-xs" data-post-tiktok-privacy>
+				<Select value={validPrivacy || undefined} onValueChange={(v) => set({ privacyLevel: v })}>
+					<SelectTrigger className="h-7 w-48 text-xs" data-post-tiktok-privacy={account.id}>
 						<SelectValue placeholder={t("Choose…")} />
 					</SelectTrigger>
 					<SelectContent>
@@ -623,28 +964,60 @@ function TikTokOptionsBox({ info, choice, effective, set, seconds }: { info: Tik
 					</SelectContent>
 				</Select>
 			</div>
+			{privacyInvalidated && (
+				<p className="text-destructive text-xs" data-post-tiktok-invalidated={account.id}>
+					{t("Your previously selected privacy option is no longer available for this account. Choose a new option.")}
+				</p>
+			)}
 			<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
 				<span className="text-muted-foreground">{t("Allow")}</span>
 				{toggles.map(([field, allow, label]) => (
-					<label key={field} htmlFor={`post-tiktok-${allow}`} className={cn("flex items-center gap-1.5", !info.allow[allow] && "opacity-50")}>
-						<Checkbox id={`post-tiktok-${allow}`} checked={!!effective?.[field]} disabled={!info.allow[allow]} onCheckedChange={(v) => set({ [field]: !!v })} data-post-tiktok-allow={allow} />
+					<label key={field} htmlFor={`post-tiktok-${account.id}-${allow}`} className={cn("flex items-center gap-1.5", !info.allow[allow] && "opacity-50")}>
+						<Checkbox
+							id={`post-tiktok-${account.id}-${allow}`}
+							checked={info.allow[allow] && !!choice[field]}
+							disabled={!info.allow[allow]}
+							onCheckedChange={(v) => set({ [field]: !!v })}
+							data-post-tiktok-allow={allow}
+						/>
 						{t(label)}
 					</label>
 				))}
 			</div>
-			{!effective?.privacyLevel && <p className="text-muted-foreground text-xs">{t("TikTok: choose who can watch.")}</p>}
+			{!validPrivacy && <p className="text-muted-foreground text-xs">{t("TikTok: choose who can watch.")}</p>}
 			{!info.canPostMore && <p className="text-destructive text-xs">{t("TikTok says this account can't post more right now. Try again later.")}</p>}
 			{!!info.maxSeconds && seconds > info.maxSeconds && (
-				<p className="text-destructive text-xs">
+				<p className="text-destructive text-xs" data-post-tiktok-duration-error={account.id}>
 					{t("TikTok: this account can post videos up to {max} s.", {
 						max: info.maxSeconds,
 					})}
 				</p>
 			)}
-			<p className="text-muted-foreground text-[11px] leading-snug" data-post-tiktok-consent>
-				{t("By posting, you agree to TikTok's Music Usage Confirmation.")}
-			</p>
-			{choice.privacyLevel === "SELF_ONLY" && <p className="text-muted-foreground text-[11px]">{t("Only you will see it on TikTok.")}</p>}
+			<label htmlFor={consentId} className="flex items-start gap-2 text-[11px] leading-snug" data-post-tiktok-consent={account.id}>
+				<Checkbox
+					id={consentId}
+					checked={consentValid}
+					disabled={!validPrivacy}
+					onCheckedChange={(v) =>
+						set({
+							consent: v
+								? { contentPreviewConfirmed: true, expressConsentGiven: true, digest }
+								: undefined,
+						})
+					}
+					className="mt-0.5"
+					data-post-tiktok-consent-check={account.id}
+				/>
+				<span className="text-muted-foreground">
+					{t("I reviewed this video, caption and audience for {name} and agree to TikTok's Music Usage Confirmation.", { name: account.name })}
+				</span>
+			</label>
+			{validation && !validation.ok && (
+				<p className="text-destructive text-[11px]" data-post-tiktok-blocked={account.id}>
+					{validation.reasons[0]}
+				</p>
+			)}
+			{validPrivacy === "SELF_ONLY" && <p className="text-muted-foreground text-[11px]">{t("Only you will see it on TikTok.")}</p>}
 		</section>
 	);
 }

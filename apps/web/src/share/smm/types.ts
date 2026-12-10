@@ -63,6 +63,12 @@ export type SmmTiming =
 	| { platform: "youtube" | "instagram" | "tiktok"; accountId: string; at: number; posts: number; hourUtc: number; day: number }
 	| { platform: "youtube" | "instagram" | "tiktok"; accountId: string; at: null; why: "addon" | "few" | "error"; detail?: string };
 
+/** Explicit artwork intent for YouTube (auto: platform pick, frame: rendered frame JPEG, custom: user-supplied JPEG). */
+export type ArtworkIntent =
+	| { kind: "auto" }
+	| { kind: "frame"; frameMs: number; coverImage?: string; checksum?: string }
+	| { kind: "custom"; coverImage: string; checksum?: string };
+
 /** What a post carries beyond its text: set from the optimiser, sent in the platform's own fields. */
 export interface PostExtra {
 	/** The platform's AI-content field set (YouTube containsSyntheticMedia, TikTok videoMadeWithAi, Instagram isAiGenerated). */
@@ -71,6 +77,10 @@ export interface PostExtra {
 	coverMs?: number;
 	/** A cover picture kept on this Mac (YouTube's thumbnail), its id in Share/covers. */
 	coverImage?: string;
+	/** Explicit artwork intent for YouTube so selected covers are never silently dropped. */
+	artwork?: ArtworkIntent;
+	/** Explicit YouTube audience metadata (never hardcoded without explicit choice). */
+	madeForKids?: boolean;
 	/** YouTube: categoryId, defaultLanguage, defaultAudioLanguage. */
 	category?: string;
 	language?: string;

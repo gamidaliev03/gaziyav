@@ -476,8 +476,10 @@ export function useEditorActions() {
 
 	useActionHandler(
 		"paste-over",
-		() => {
-			editor.clipboard.paste({ mode: "over" });
+		(args) => {
+			const replaceRange =
+				Boolean(args && typeof args === "object" && "replaceRange" in args && (args as { replaceRange?: boolean }).replaceRange);
+			editor.clipboard.paste({ mode: replaceRange ? "replace-range" : "over", replaceRange });
 		},
 		undefined,
 	);

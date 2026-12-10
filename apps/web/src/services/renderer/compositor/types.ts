@@ -9,7 +9,39 @@ export type FrameDescriptor = {
 		color: [number, number, number, number];
 	};
 	items: FrameItemDescriptor[];
+	/** When true (final/export renders), missing shaders or aux textures fail instead of skipping. */
+	strict?: boolean;
 };
+
+export type RenderIssueKind =
+	| "missing-effect"
+	| "missing-transition"
+	| "shader-compile-failed"
+	| "missing-aux-texture"
+	| "missing-video-frame";
+
+export type RenderIssue = {
+	kind: RenderIssueKind;
+	message: string;
+	effectType?: string;
+	effectId?: string;
+	clipId?: string;
+	mediaId?: string;
+	shader?: string;
+	textureId?: string;
+	sourceSeconds?: number;
+	frame?: number;
+};
+
+export class IncompleteRenderError extends Error {
+	readonly issues: RenderIssue[];
+
+	constructor(message: string, issues: RenderIssue[] = []) {
+		super(message);
+		this.name = "IncompleteRenderError";
+		this.issues = issues;
+	}
+}
 
 export type FrameItemDescriptor =
 	| ({ type: "layer" } & LayerDescriptor)

@@ -51,6 +51,14 @@ export interface Job {
 	revealLabel?: string;
 	/** Runs the task again after an error; shown as "Retry". */
 	retry?: () => void;
+	/** Button text for retry; default "Retry". */
+	retryLabel?: string;
+	/** Immutable run identifier for scoping async updates (prevents late callbacks overwriting a newer job). */
+	runId?: string;
+	/** Immutable artifact identifier for export verification and proof binding. */
+	artifactId?: string;
+	/** Delivery verification status for export jobs. */
+	verification?: "written-unchecked" | "verifying" | "verified" | "invalid" | "inconclusive";
 	/** The user has looked at the finished state; the chip and dots stop calling for attention. */
 	seen?: boolean;
 	/**
@@ -178,6 +186,21 @@ export const jobCenter = {
 	},
 	update(id: string, patch: Partial<Omit<Job, "id">>) {
 		patchJob(id, patch);
+	},
+	/**
+	 * Updates a job only if it still matches `runId` (following it if it was relocated to an archived slot).
+	 * Returns false and performs no mutation if the run no longer exists or another run now owns `id`.
+	 */
+	updateScoped(id: string, runId: string, patch: Partial<Omit<Job, "id">>): boolean {
+		const jobs = useJobsStore.getState().jobs;
+		const atSlot = jobs.find((j) => j.id === id);
+		const target = atSlot?.runId === runId ? atSlot : jobs.find((j) => j.runId === runId);
+		if (!target) return false;
+		patchJob(target.id, patch);
+		return true;
+	},
+	findByRunId(runId: string): Job | undefined {
+		return useJobsStore.getState().jobs.find((j) => j.runId === runId);
 	},
 	finish(id: string, message?: string) {
 		patchJob(id, { status: "done", message, endedAt: Date.now(), progress: 1, cancel: undefined, seen: false });

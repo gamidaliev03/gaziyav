@@ -5,7 +5,11 @@
 // onto selected clips), × (one ⌘Z brings it back) — dragged by its header to reorder.
 import { Fragment, useState, useSyncExternalStore } from "react";
 import { useT } from "@/i18n";
-import { buildEffectParamPath } from "@/animation/effect-param-channel";
+import {
+	buildEffectParamPath,
+	filterSelectedKeyframesForRemovedPaths,
+	hasChannelKeyframes,
+} from "@/animation/effect-param-channel";
 import { resolveAnimationPathValueAtTime } from "@/animation";
 import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
 import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
@@ -240,12 +244,31 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 				},
 			],
 		});
+		const pruned = filterSelectedKeyframesForRemovedPaths({
+			selectedKeyframes: editor.selection.getSelectedKeyframes(),
+			anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
+			trackId,
+			elementId: element.id,
+			removedPaths: paths,
+		});
+		if (pruned.changed) {
+			editor.selection.setSelectedKeyframes({
+				keyframes: pruned.selectedKeyframes,
+				anchorKeyframe: pruned.anchorKeyframe,
+			});
+		}
+	};
+	const isEffectAnimated = (effect: Effect) => {
+		const definition = effectsRegistry.get(effect.type);
+		return definition.params.some((param) =>
+			hasChannelKeyframes(element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key })]),
+		);
 	};
 	const isDefaultEffect = (effect: Effect) => {
 		const definition = effectsRegistry.get(effect.type);
 		return definition.params.every((param) => {
 			const value = effect.params[param.key] ?? param.default;
-			const animated = !!element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key }) as keyof NonNullable<typeof element.animations>];
+			const animated = hasChannelKeyframes(element.animations?.[buildEffectParamPath({ effectId: effect.id, paramKey: param.key })]);
 			return !animated && (param.type === "number" ? Math.abs(Number(value) - param.default) < 1e-9 : value === param.default);
 		});
 	};
@@ -366,7 +389,13 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 							trailing={
 								<>
 									{row.kind === "effect" && !settingsSection && !opensGrading && definition && !isDefaultEffect(effect) && (
-										<ItemButton icon={ArrowTurnBackwardIcon} label={`Reset ${name}`} title="Reset" data-reset-effect="" onClick={() => resetEffect(effect)} />
+										<ItemButton
+											icon={ArrowTurnBackwardIcon}
+											label={isEffectAnimated(effect) ? t("Reset {effect} and clear keyframes", { effect: name }) : t("Reset {effect}", { effect: name })}
+											title={isEffectAnimated(effect) ? t("Reset & clear keys") : t("Reset")}
+											data-reset-effect=""
+											onClick={() => resetEffect(effect)}
+										/>
 									)}
 									{(settingsSection || opensGrading) && (
 										<button type="button" className="text-primary px-1 text-[11px] hover:underline" onClick={() => {

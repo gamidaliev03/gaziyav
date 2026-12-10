@@ -3,23 +3,37 @@
  * so every rule is unit-tested; `use-editor-actions.ts` commits the result as one command.
  */
 import { applyRippleAdjustments, computeRippleAdjustments } from "@/ripple";
+import { clampAnimationsToDuration, splitAnimationsAtTime } from "@/animation";
+import {
+	getChannelsFromData,
+	isCompositeChannelData,
+	isLeafChannelData,
+} from "@/animation/channel-data";
 import { buildEffectParamPath, parseEffectParamPath, parseGraphicParamPath } from "@/animation/param-paths";
-import type { ElementAnimations } from "@/animation/types";
+import type { AnimationChannel, ChannelData, ElementAnimations } from "@/animation/types";
 import { isEffectTarget } from "@/effects/targets";
 import type { Effect } from "@/effects/types";
+import { generatorSpec } from "@/generators/catalog";
+import { CARRIER_DEFINITION, GEN_DEFINITION_PREFIX, GEN_ID_PARAM, GEN_VERSION_PARAM, withCarrierSynced } from "@/generators/document";
+import { graphicsRegistry, registerDefaultGraphics } from "@/graphics";
+import { COMPOSITION_DEF } from "@/montage/flatten";
 import type { ParamValues } from "@/params";
-import type {
-	ElementRef,
-	ElementType,
-	RetimeConfig,
-	SceneTracks,
-	TimelineElement,
-	TimelineTrack,
+import { getBuiltInElementParams, getElementParams } from "@/params/registry";
+import { getSourceSpanAtClipTime, getTimelineDurationForSourceSpan } from "@/retime";
+import { AUDIO_FX } from "@/sounds/mix/fx";
+import { isRetimableElement } from "@/timeline";
+import {
+	RETIMABLE_ELEMENT_TYPES,
+	type ElementRef,
+	type ElementType,
+	type RetimeConfig,
+	type SceneTracks,
+	type TimelineElement,
+	type TimelineTrack,
 } from "@/timeline/types";
 import { generateUUID } from "@/utils/id";
-import type { MediaTime } from "@/wasm";
+import { type MediaTime, roundMediaTime, ZERO_MEDIA_TIME } from "@/wasm";
 import { buildEmptyTrack } from "@/timeline/placement/track-factory";
-import { RETIMABLE_ELEMENT_TYPES } from "@/timeline/types";
 
 export function listTracks(tracks: SceneTracks): TimelineTrack[] {
 	return [...tracks.overlay, tracks.main, ...tracks.audio];
@@ -211,11 +225,66 @@ export function nudgeElements({
 // ---------------------------------------------------------------------------------
 // Copy / paste attributes (⌥⌘C / ⌥⌘V)
 
-/** Params that are the clip's content, not its look: never pasted. */
-const CONTENT_PARAM_KEYS: ReadonlySet<string> = new Set(["content", "highlight.index"]);
+/**
+ * Structural identity, nested scene ownership, content, gap/fitting flags, generator identity,
+ * and provider/media metadata that must NEVER be transferred by Paste Attributes (EDIT-03).
+ */
+const PROTECTED_PARAM_KEYS: ReadonlySet<string> = new Set([
+	// Content & spoken word bindings
+	"content",
+	"highlight.index",
+	"caption.words",
+	"caption.source",
+	"design.sub",
+	// Composition / nested scene identity & generated history
+	"sceneId",
+	"compound",
+	"versions",
+	"version",
+	"chat",
+	"lastPrompt",
+	"underlay",
+	"code",
+	"jsx",
+	// Intentional gap & film-fitting flags
+	"gap",
+	"gapVersion",
+	"fitFilm",
+	// Generator document identity
+	GEN_ID_PARAM,
+	GEN_VERSION_PARAM,
+	// Media identity & AI provider metadata
+	"id",
+	"mediaId",
+	"assetId",
+	"sourceId",
+	"originalId",
+	"sourceUrl",
+	"url",
+	"file",
+	"stickerId",
+	"definitionId",
+	"provider",
+	"model",
+	"prompt",
+	"negativePrompt",
+	"seed",
+	"jobId",
+	"requestId",
+	"cost",
+	"credits",
+]);
+
+function isProtectedParamKey(key: string): boolean {
+	if (PROTECTED_PARAM_KEYS.has(key)) return true;
+	if (key.startsWith("__") || key.startsWith("provider.") || key.startsWith("meta.")) return true;
+	return false;
+}
 
 export interface ElementAttributes {
 	type: ElementType;
+	definitionId?: string;
+	isCompound?: boolean;
 	params: ParamValues;
 	effects?: Effect[];
 	animations?: ElementAnimations;
@@ -228,8 +297,16 @@ export interface ElementAttributes {
 const hasSpeed = (type: ElementType): boolean => (RETIMABLE_ELEMENT_TYPES as readonly ElementType[]).includes(type);
 
 export function captureAttributes(element: TimelineElement): ElementAttributes {
+	const definitionId =
+		element.type === "graphic" && typeof element.definitionId === "string"
+			? element.definitionId
+			: undefined;
+	const isCompound =
+		element.type === "graphic" && element.params?.compound === true ? true : undefined;
 	return {
 		type: element.type,
+		...(definitionId !== undefined ? { definitionId } : {}),
+		...(isCompound !== undefined ? { isCompound } : {}),
 		params: { ...element.params },
 		effects:
 			"effects" in element && element.effects
@@ -255,22 +332,387 @@ export const ATTRIBUTE_GROUPS: ReadonlyArray<{ id: AttributeGroup; label: string
 ];
 export const ALL_ATTRIBUTE_GROUPS: ReadonlySet<AttributeGroup> = new Set(ATTRIBUTE_GROUPS.map((group) => group.id));
 
-const SOUND_PARAM_KEYS: ReadonlySet<string> = new Set(["volume", "muted", "fadeIn", "fadeOut", "duckUnderVoice", "voiceRole"]);
+const TRANSFORM_PARAM_KEYS: ReadonlySet<string> = new Set([
+	"transform.positionX",
+	"transform.positionY",
+	"transform.scaleX",
+	"transform.scaleY",
+	"transform.rotate",
+	"opacity",
+	"blendMode",
+	"crop.x",
+	"crop.y",
+	"crop.width",
+	"crop.height",
+]);
 
-/** The checkbox a clip param belongs to. */
-export function attributeGroupOfParam(key: string): AttributeGroup {
-	if (key.startsWith("transform.") || key === "opacity" || key === "blendMode") return "transform";
-	if (SOUND_PARAM_KEYS.has(key)) return "sound";
+const BASE_SOUND_PARAM_KEYS: ReadonlySet<string> = new Set([
+	"volume",
+	"pan",
+	"muted",
+	"fadeIn",
+	"fadeOut",
+	"duckUnderVoice",
+	"voiceRole",
+]);
+
+const AUDIO_FX_PARAM_KEYS: ReadonlySet<string> = (() => {
+	const keys = new Set<string>(["fx.voice.bands"]);
+	for (const fx of AUDIO_FX) {
+		keys.add(fx.param);
+		for (const sub of fx.params) {
+			keys.add(`${fx.param}.${sub.key}`);
+		}
+	}
+	return keys;
+})();
+
+const VISUAL_MOTION_STYLE_KEYS: ReadonlySet<string> = new Set([
+	"anim.in",
+	"anim.inDuration",
+	"anim.out",
+	"anim.outDuration",
+	"anim.loop",
+	"anim.loopDuration",
+]);
+
+const VISUAL_TYPES: ReadonlySet<ElementType> = new Set([
+	"video",
+	"image",
+	"text",
+	"sticker",
+	"graphic",
+]);
+
+function resolveEffectiveGraphicId(
+	definitionId: string | undefined,
+	params: ParamValues | undefined,
+): string | null {
+	if (!definitionId || typeof definitionId !== "string") return null;
+	if (definitionId.startsWith(GEN_DEFINITION_PREFIX)) {
+		const spec = generatorSpec(definitionId.slice(GEN_DEFINITION_PREFIX.length));
+		return spec ? `${GEN_DEFINITION_PREFIX}${spec.id}` : definitionId;
+	}
+	if (definitionId === CARRIER_DEFINITION) {
+		const genId = params?.[GEN_ID_PARAM];
+		if (typeof genId === "string") {
+			const spec = generatorSpec(genId);
+			if (spec) return `${GEN_DEFINITION_PREFIX}${spec.id}`;
+		}
+	}
+	return definitionId;
+}
+
+/** Builds the explicit set of allowed presentation parameter keys for an element or captured attributes. */
+function allowedPresentationKeysFor({
+	type,
+	definitionId,
+	isCompound,
+	params,
+}: {
+	type: ElementType;
+	definitionId?: string;
+	isCompound?: boolean;
+	params?: ParamValues;
+}): Set<string> {
+	const compound = type === "graphic" && (isCompound === true || params?.compound === true);
+	const schemaDefs = compound
+		? getElementParams({
+				element: { type: "graphic", params: { compound: true } } as unknown as TimelineElement,
+			})
+		: getBuiltInElementParams({ type });
+
+	const allowed = new Set<string>();
+	for (const def of schemaDefs) {
+		if (!isProtectedParamKey(def.key)) {
+			allowed.add(def.key);
+		}
+	}
+
+	// Audio FX detail settings apply whenever the element schema supports clip audio ("volume")
+	if (allowed.has("volume")) {
+		for (const fxKey of AUDIO_FX_PARAM_KEYS) {
+			allowed.add(fxKey);
+		}
+	}
+
+	// Clip In/Out/Loop motion presets apply on visual clip types
+	if (VISUAL_TYPES.has(type)) {
+		for (const motionKey of VISUAL_MOTION_STYLE_KEYS) {
+			allowed.add(motionKey);
+		}
+	}
+
+	// Graphic definition presentation params (explicitly typed per compatible definition, excluding text content)
+	if (type === "graphic") {
+		const effectiveId = resolveEffectiveGraphicId(definitionId, params);
+		if (effectiveId === COMPOSITION_DEF) {
+			allowed.add("alpha");
+			if (!compound) {
+				allowed.add("style");
+			}
+		} else if (effectiveId?.startsWith(GEN_DEFINITION_PREFIX)) {
+			const spec = generatorSpec(effectiveId.slice(GEN_DEFINITION_PREFIX.length));
+			if (spec) {
+				for (const param of spec.params) {
+					if (param.type !== "text" && !isProtectedParamKey(param.key)) {
+						allowed.add(param.key);
+					}
+				}
+			}
+		} else if (effectiveId) {
+			registerDefaultGraphics();
+			if (graphicsRegistry.has(effectiveId)) {
+				const def = graphicsRegistry.get(effectiveId);
+				for (const param of def.params) {
+					if (param.type !== "text" && !isProtectedParamKey(param.key)) {
+						allowed.add(param.key);
+					}
+				}
+			}
+		}
+	}
+
+	return allowed;
+}
+
+/**
+ * Classifies a schema-validated presentation parameter key into its explicit AttributeGroup,
+ * or returns null for protected, structural, content, or unknown keys (EDIT-03).
+ */
+export function attributeGroupOfParam(key: string): AttributeGroup | null {
+	if (isProtectedParamKey(key)) return null;
+	if (TRANSFORM_PARAM_KEYS.has(key)) return "transform";
+	if (BASE_SOUND_PARAM_KEYS.has(key) || AUDIO_FX_PARAM_KEYS.has(key)) return "sound";
 	return "style";
+}
+
+function compatibleParamKeysForPair({
+	source,
+	target,
+	include,
+}: {
+	source: ElementAttributes;
+	target: TimelineElement;
+	include: ReadonlySet<AttributeGroup>;
+}): Set<string> {
+	const sourceAllowed = allowedPresentationKeysFor({
+		type: source.type,
+		definitionId: source.definitionId,
+		isCompound: source.isCompound,
+		params: source.params,
+	});
+	const targetAllowed = allowedPresentationKeysFor({
+		type: target.type,
+		definitionId: target.type === "graphic" ? target.definitionId : undefined,
+		isCompound: target.type === "graphic" && target.params?.compound === true,
+		params: target.params,
+	});
+
+	// Text-shadow ("shadow.offsetX/Y") vs layer-shadow ("shadow.distance/angle") have distinct semantics:
+	// do not cross-paste `shadow.enabled`, `shadow.color`, `shadow.blur` between `text` and non-text layers.
+	const shadowMismatch = (source.type === "text") !== (target.type === "text");
+
+	// Graphic definition-specific params require matching effective graphic definition IDs.
+	const graphicDefMismatch =
+		source.type === "graphic" &&
+		target.type === "graphic" &&
+		resolveEffectiveGraphicId(source.definitionId, source.params) !==
+			resolveEffectiveGraphicId(target.definitionId, target.params);
+
+	const sharedBaseGraphicKeys = graphicDefMismatch
+		? allowedPresentationKeysFor({ type: "graphic" })
+		: null;
+
+	const compatible = new Set<string>();
+	for (const key of sourceAllowed) {
+		if (!targetAllowed.has(key)) continue;
+		if (shadowMismatch && key.startsWith("shadow.")) continue;
+		if (sharedBaseGraphicKeys && !sharedBaseGraphicKeys.has(key)) continue;
+		const group = attributeGroupOfParam(key);
+		if (!group || !include.has(group)) continue;
+		compatible.add(key);
+	}
+	return compatible;
+}
+
+export function hasCompatibleAttributes({
+	source,
+	target,
+	include = ALL_ATTRIBUTE_GROUPS,
+	isColorEffect = () => false,
+}: {
+	source: ElementAttributes;
+	target: TimelineElement;
+	include?: ReadonlySet<AttributeGroup>;
+	isColorEffect?: (effect: Effect) => boolean;
+}): boolean {
+	if (compatibleParamKeysForPair({ source, target, include }).size > 0) {
+		return true;
+	}
+	const pasteColor = include.has("color");
+	const pasteOther = include.has("effects");
+	if (isEffectTarget(target) && (pasteColor || pasteOther)) {
+		const pasted = (effect: Effect) => (isColorEffect(effect) ? pasteColor : pasteOther);
+		if (source.effects?.some(pasted) || target.effects?.some(pasted)) {
+			return true;
+		}
+	}
+	if (include.has("speed") && source.hasRetime && hasSpeed(target.type)) {
+		return true;
+	}
+	return false;
 }
 
 
 
-/** Same channels with the same keys, whatever order the channels are listed in. */
+function stripChannelKeyIds(channel: AnimationChannel): Record<string, unknown> {
+	const { keys, ...rest } = channel;
+	return {
+		...rest,
+		keys: keys.map(({ id: _id, ...keyRest }) => keyRest),
+	};
+}
+
+function stripChannelDataKeyIds(data: ChannelData): unknown {
+	if (isLeafChannelData(data)) {
+		return stripChannelKeyIds(data);
+	}
+	if (isCompositeChannelData(data)) {
+		return Object.entries(data)
+			.filter(([, channel]) => channel !== undefined)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([componentKey, channel]) => [
+				componentKey,
+				channel ? stripChannelKeyIds(channel) : undefined,
+			]);
+	}
+	return data;
+}
+
+/** Same channels with the same keys (ignoring keyframe IDs and channel order). */
 function isSameAnimations(a: ElementAnimations | undefined, b: ElementAnimations | undefined): boolean {
 	const channels = (x: ElementAnimations | undefined) =>
-		JSON.stringify(Object.entries(x ?? {}).filter(([, channel]) => channel).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)));
+		JSON.stringify(
+			Object.entries(x ?? {})
+				.filter(([, channel]) => channel !== undefined)
+				.sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0))
+				.map(([path, channel]) => [path, channel ? stripChannelDataKeyIds(channel) : undefined]),
+		);
 	return channels(a) === channels(b);
+}
+
+function cloneLeafChannelWithFreshIds({
+	channel,
+	keyIdMap,
+	newKeyframeId,
+}: {
+	channel: AnimationChannel;
+	keyIdMap: Map<string, string>;
+	newKeyframeId: () => string;
+}): AnimationChannel {
+	const cloned = structuredClone(channel);
+	const sorted = [...cloned.keys].sort((a, b) => a.time - b.time);
+	const deduped: typeof sorted = [];
+	for (const key of sorted) {
+		let nextId = keyIdMap.get(key.id);
+		if (!nextId) {
+			nextId = newKeyframeId();
+			keyIdMap.set(key.id, nextId);
+		}
+		const updatedKey = { ...key, id: nextId };
+		const prev = deduped[deduped.length - 1];
+		if (prev && prev.time === updatedKey.time) {
+			deduped[deduped.length - 1] = updatedKey;
+		} else {
+			deduped.push(updatedKey);
+		}
+	}
+	return {
+		...cloned,
+		keys: deduped,
+	} as AnimationChannel;
+}
+
+function cloneChannelDataWithFreshIds({
+	data,
+	newKeyframeId,
+}: {
+	data: ChannelData;
+	newKeyframeId: () => string;
+}): ChannelData {
+	const keyIdMap = new Map<string, string>();
+	if (isLeafChannelData(data)) {
+		return cloneLeafChannelWithFreshIds({ channel: data, keyIdMap, newKeyframeId });
+	}
+	if (isCompositeChannelData(data)) {
+		return Object.fromEntries(
+			Object.entries(data).map(([componentKey, channel]) => [
+				componentKey,
+				channel
+					? cloneLeafChannelWithFreshIds({ channel, keyIdMap, newKeyframeId })
+					: undefined,
+			]),
+		);
+	}
+	return structuredClone(data);
+}
+
+/**
+ * Bounds a pasted animation channel (scalar, discrete, or composite) to `[0, targetDuration]`
+ * preserving in-range local times and sampling boundary values when source keys extend past the
+ * destination bounds, then mints fresh unique keyframe IDs (EDIT-08).
+ */
+function preparePastedChannelData({
+	path,
+	data,
+	targetDuration,
+	newKeyframeId,
+}: {
+	path: string;
+	data: ChannelData;
+	targetDuration: MediaTime;
+	newKeyframeId: () => string;
+}): ChannelData | undefined {
+	if (targetDuration <= ZERO_MEDIA_TIME) {
+		return undefined;
+	}
+
+	const channels = getChannelsFromData({ data });
+	const hasNegative = channels.some((channel) =>
+		channel.keys.some((key) => key.time < ZERO_MEDIA_TIME),
+	);
+	const hasPastEnd = channels.some((channel) =>
+		channel.keys.some((key) => key.time > targetDuration),
+	);
+
+	let boundedData: ChannelData | undefined = data;
+	if (hasNegative || hasPastEnd) {
+		let working: ElementAnimations | undefined = { [path]: structuredClone(data) };
+		if (hasNegative) {
+			working = splitAnimationsAtTime({
+				animations: working,
+				splitTime: ZERO_MEDIA_TIME,
+				shouldIncludeSplitBoundary: true,
+			}).rightAnimations;
+		}
+		if (working && hasPastEnd) {
+			working = clampAnimationsToDuration({
+				animations: working,
+				duration: targetDuration,
+			});
+		}
+		boundedData = working?.[path];
+	}
+
+	if (!boundedData) {
+		return undefined;
+	}
+
+	return cloneChannelDataWithFreshIds({
+		data: boundedData,
+		newKeyframeId,
+	});
 }
 
 /** The clip param an animation path keys ("opacity", "params.size" → "size"). */
@@ -280,24 +722,29 @@ function animatedParamKey(path: string): string {
 
 /**
  * The target's animations after a paste. Keyframes are part of the look (Premiere pastes them too): every pasted
- * param takes the source's keys, or none when the source holds it still (the target's own keys would hide the
- * pasted value). Pasted effects bring their keys under their new ids; the replaced effects' keys go. Animations
- * of anything not pasted stay. Undefined when nothing is animated.
+ * param takes the source's keys (bounded to `[0, targetDuration]` with fresh independent IDs), or none when the
+ * source holds it still (the target's own keys would hide the pasted value). Pasted effects bring their keys
+ * under their new ids; the replaced effects' keys go. Animations of anything not pasted stay. Undefined when
+ * nothing is animated.
  */
 function pasteAnimations({
 	source,
 	target,
+	targetDuration,
 	pastedKeys,
 	effectIds,
 	replacedEffectIds,
 	includeKeyframes,
+	newKeyframeId,
 }: {
 	source: ElementAttributes;
 	target: TimelineElement;
+	targetDuration: MediaTime;
 	pastedKeys: ReadonlySet<string>;
 	effectIds: ReadonlyMap<string, string>;
 	replacedEffectIds: ReadonlySet<string>;
 	includeKeyframes: boolean;
+	newKeyframeId: () => string;
 }): ElementAnimations | undefined {
 	const next: ElementAnimations = {};
 	for (const [path, channel] of Object.entries(target.animations ?? {})) {
@@ -311,13 +758,60 @@ function pasteAnimations({
 		if (!channel) continue;
 		const effect = parseEffectParamPath({ propertyPath: path });
 		if (!effect) {
-			if (pastedKeys.has(animatedParamKey(path))) next[path] = structuredClone(channel);
+			if (pastedKeys.has(animatedParamKey(path))) {
+				const prepared = preparePastedChannelData({
+					path,
+					data: channel,
+					targetDuration,
+					newKeyframeId,
+				});
+				if (prepared) next[path] = prepared;
+			}
 			continue;
 		}
 		const effectId = effectIds.get(effect.effectId);
-		if (effectId) next[buildEffectParamPath({ effectId, paramKey: effect.paramKey })] = structuredClone(channel);
+		if (effectId) {
+			const remappedPath = buildEffectParamPath({ effectId, paramKey: effect.paramKey });
+			const prepared = preparePastedChannelData({
+				path: remappedPath,
+				data: channel,
+				targetDuration,
+				newKeyframeId,
+			});
+			if (prepared) next[remappedPath] = prepared;
+		}
 	}
 	return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function resolveEffectiveTargetDuration({
+	target,
+	patch,
+}: {
+	target: TimelineElement;
+	patch: Partial<TimelineElement>;
+}): MediaTime {
+	if (!("retime" in patch) || !isRetimableElement(target)) {
+		return target.duration;
+	}
+	const nextRetime = patch.retime as RetimeConfig | undefined;
+	const sourceDuration =
+		typeof target.sourceDuration === "number"
+			? target.sourceDuration
+			: target.trimStart +
+				getSourceSpanAtClipTime({
+					clipTime: target.duration,
+					retime: target.retime,
+					duration: target.duration,
+				}) +
+				target.trimEnd;
+	const visibleSourceSpan = Math.max(0, sourceDuration - target.trimStart - target.trimEnd);
+	return roundMediaTime({
+		time: getTimelineDurationForSourceSpan({
+			sourceSpan: visibleSourceSpan,
+			retime: nextRetime,
+		}),
+	});
 }
 
 /**
@@ -328,32 +822,38 @@ export function buildAttributesPatch({
 	source,
 	target,
 	newId = generateUUID,
+	newKeyframeId = generateUUID,
 	include = ALL_ATTRIBUTE_GROUPS,
 	isColorEffect = () => false,
 }: {
 	source: ElementAttributes;
 	target: TimelineElement;
 	newId?: () => string;
+	newKeyframeId?: () => string;
 	/** The checked groups of «Paste Attributes…» (all by default). */
 	include?: ReadonlySet<AttributeGroup>;
 	/** Color effects (corrections, looks) go with «Color», the rest with «Effects» (the app passes the registry's category). */
 	isColorEffect?: (effect: Effect) => boolean;
 }): Partial<TimelineElement> | null {
+	const compatibleKeys = compatibleParamKeysForPair({ source, target, include });
 	const params: ParamValues = {};
 	const pastedKeys = new Set<string>();
 	let changed = false;
 	for (const [key, value] of Object.entries(source.params)) {
-		if (CONTENT_PARAM_KEYS.has(key)) continue;
-		// A clip of the same kind takes the param even if it never stored it (the default stood in for it).
-		if (!(key in target.params) && target.type !== source.type) continue;
-		if (!include.has(attributeGroupOfParam(key))) continue;
+		if (!compatibleKeys.has(key)) continue;
 		pastedKeys.add(key);
 		if (target.params[key] === value) continue;
 		params[key] = value;
 		changed = true;
 	}
 	const patch: Partial<TimelineElement> = {};
-	if (changed) patch.params = { ...target.params, ...params };
+	if (changed) {
+		const merged = { ...target.params, ...params };
+		patch.params =
+			target.type === "graphic" && target.definitionId === CARRIER_DEFINITION
+				? withCarrierSynced(merged)
+				: merged;
+	}
 	const effectIds = new Map<string, string>();
 	const replacedEffectIds = new Set<string>();
 	const pasteColor = include.has("color");
@@ -386,7 +886,17 @@ export function buildAttributesPatch({
 	}
 	const includeKeyframes = include.has("keyframes");
 	if (includeKeyframes || replacedEffectIds.size > 0) {
-		const animations = pasteAnimations({ source, target, pastedKeys, effectIds, replacedEffectIds, includeKeyframes });
+		const targetDuration = resolveEffectiveTargetDuration({ target, patch });
+		const animations = pasteAnimations({
+			source,
+			target,
+			targetDuration,
+			pastedKeys,
+			effectIds,
+			replacedEffectIds,
+			includeKeyframes,
+			newKeyframeId,
+		});
 		if (!isSameAnimations(animations, target.animations)) {
 			patch.animations = animations;
 			changed = true;

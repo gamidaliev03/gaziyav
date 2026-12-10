@@ -1,4 +1,4 @@
-import { buildCube, clamp01, cubeToStrip, decodeCube, type Cube, LUT_SIZE } from "./cube";
+import { buildCube, clamp01, cubeFromBytes, cubeToStrip, decodeCubeBytes, digestCubeBytes, hashStringFull, type Cube, LUT_SIZE } from "./cube";
 import { GRADE_LOOKS } from "./grades";
 import { onMemoryPressure } from "@/platform/memory-pressure";
 
@@ -92,15 +92,178 @@ const BASE_LOOKS: LookDefinition[] = [
 /** The base looks, then the designer grades (grades.ts). */
 export const LOOKS: LookDefinition[] = [...BASE_LOOKS, ...GRADE_LOOKS];
 
+export const DEFAULT_CUSTOM_CUBE_BYTE_BUDGET = 16 * 1024 * 1024;
+export const DEFAULT_CUSTOM_CUBE_MAX_ENTRIES = 32;
+export const DEFAULT_STRIP_BYTE_BUDGET = 16 * 1024 * 1024;
+const MAX_RECENT_CUSTOM_IDS = 64;
+
+export type LutStrip = { width: number; height: number; pixels: Uint8ClampedArray };
+
+interface CustomCubeEntry {
+	cube: Cube;
+	bytes: number;
+}
+
+interface StripEntry {
+	strip: LutStrip;
+	bytes: number;
+}
+
 const cubeCache = new Map<string, Cube>();
-type LutStrip = { width: number; height: number; pixels: Uint8ClampedArray };
-const stripCache = new Map<string, LutStrip>();
+const stripCache = new Map<string, StripEntry>();
+const customCubes = new Map<string, CustomCubeEntry>();
 const recentCustomIds = new Map<string, string | null>();
-// Memory short: the look tables go (≈ 0.4 MB each; made again from the look on the next use).
-onMemoryPressure(() => {
+const pinnedCounts = new Map<string, number>();
+
+let customCubeByteBudget = DEFAULT_CUSTOM_CUBE_BYTE_BUDGET;
+let stripByteBudget = DEFAULT_STRIP_BYTE_BUDGET;
+let customCubeBytes = 0;
+let stripBytes = 0;
+let fullHashCount = 0;
+let evictionCount = 0;
+let pendingPressureRelease = false;
+
+function isPinned(textureId: string): boolean {
+	return (pinnedCounts.get(textureId) ?? 0) > 0;
+}
+
+function touchMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+	map.delete(key);
+	map.set(key, value);
+}
+
+function evictCustomCubesTo(byteLimit: number, maxEntries: number): void {
+	for (const [id, entry] of customCubes) {
+		if (customCubeBytes <= byteLimit && customCubes.size <= maxEntries) break;
+		if (isPinned(id)) continue;
+		customCubes.delete(id);
+		customCubeBytes -= entry.bytes;
+		evictionCount++;
+	}
+}
+
+function evictStripsTo(byteLimit: number): void {
+	for (const [id, entry] of stripCache) {
+		if (stripBytes <= byteLimit) break;
+		if (isPinned(id)) continue;
+		stripCache.delete(id);
+		stripBytes -= entry.bytes;
+		evictionCount++;
+	}
+}
+
+function storeCustomCube(id: string, cube: Cube): void {
+	const existing = customCubes.get(id);
+	if (existing) {
+		customCubeBytes -= existing.bytes;
+		customCubes.delete(id);
+	}
+	const bytes = cube.data.byteLength;
+	customCubes.set(id, { cube, bytes });
+	customCubeBytes += bytes;
+	evictCustomCubesTo(customCubeByteBudget, DEFAULT_CUSTOM_CUBE_MAX_ENTRIES);
+}
+
+function cubeMatchesBytes(cube: Cube, size: number, bytes: Uint8Array): boolean {
+	if (cube.size !== size || cube.data.length !== bytes.length) return false;
+	for (let i = 0; i < bytes.length; i++) {
+		if (Math.round(cube.data[i] * 255) !== bytes[i]) return false;
+	}
+	return true;
+}
+
+/**
+ * Pin a LUT texture ID while an active frame or GPU upload consumes it.
+ * Pinned entries are protected from LRU eviction and memory pressure until released.
+ */
+export function pinLutTexture(textureId: string): () => void {
+	pinnedCounts.set(textureId, (pinnedCounts.get(textureId) ?? 0) + 1);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		const next = (pinnedCounts.get(textureId) ?? 0) - 1;
+		if (next > 0) {
+			pinnedCounts.set(textureId, next);
+			return;
+		}
+		pinnedCounts.delete(textureId);
+		if (pendingPressureRelease) {
+			if (pinnedCounts.size === 0) pendingPressureRelease = false;
+			evictCustomCubesTo(0, 0);
+			evictStripsTo(0);
+			for (const [encoded, id] of recentCustomIds) {
+				if (!id || !isPinned(id)) recentCustomIds.delete(encoded);
+			}
+			return;
+		}
+		if (customCubeBytes > customCubeByteBudget || customCubes.size > DEFAULT_CUSTOM_CUBE_MAX_ENTRIES) {
+			evictCustomCubesTo(customCubeByteBudget, DEFAULT_CUSTOM_CUBE_MAX_ENTRIES);
+		}
+		if (stripBytes > stripByteBudget) {
+			evictStripsTo(stripByteBudget);
+		}
+	};
+}
+
+/**
+ * Releases all unpinned decoded LUT cubes, strips and cached payload mappings.
+ * Call on project close or memory pressure; active pinned textures stay intact until unpinned.
+ */
+export function releaseUnpinnedCustomLuts(): void {
 	cubeCache.clear();
-	stripCache.clear();
-	recentCustomIds.clear();
+	evictCustomCubesTo(0, 0);
+	evictStripsTo(0);
+	for (const [encoded, id] of recentCustomIds) {
+		if (!id || !isPinned(id)) recentCustomIds.delete(encoded);
+	}
+	pendingPressureRelease = pinnedCounts.size > 0;
+}
+
+export function setCustomLutBudgetBytes(bytes: number): void {
+	customCubeByteBudget = Math.max(0, bytes);
+	evictCustomCubesTo(customCubeByteBudget, DEFAULT_CUSTOM_CUBE_MAX_ENTRIES);
+}
+
+export function setLutStripBudgetBytes(bytes: number): void {
+	stripByteBudget = Math.max(0, bytes);
+	evictStripsTo(stripByteBudget);
+}
+
+export interface LutCacheStats {
+	customCubeCount: number;
+	customCubeBytes: number;
+	stripCount: number;
+	stripBytes: number;
+	pinnedCount: number;
+	builtInCubeCount: number;
+	recentIdCount: number;
+	fullHashCount: number;
+	evictionCount: number;
+}
+
+export function getLutCacheStats(): LutCacheStats {
+	return {
+		customCubeCount: customCubes.size,
+		customCubeBytes,
+		stripCount: stripCache.size,
+		stripBytes,
+		pinnedCount: pinnedCounts.size,
+		builtInCubeCount: cubeCache.size,
+		recentIdCount: recentCustomIds.size,
+		fullHashCount,
+		evictionCount,
+	};
+}
+
+export function resetLutCacheStatsForTest(): void {
+	fullHashCount = 0;
+	evictionCount = 0;
+}
+
+// Memory short: built-in look tables and all unpinned custom LUTs & strips are dropped (rehydrated from serialized project bytes on next use).
+onMemoryPressure(() => {
+	releaseUnpinnedCustomLuts();
 });
 
 export function getLookCube(id: string): Cube | null {
@@ -113,35 +276,71 @@ export function getLookCube(id: string): Cube | null {
 	return cube;
 }
 
-/** Cheap stable hash for imported LUT payloads (FNV-1a over a sample). */
+/** Deterministic full-content SHA-256 hash over every character (never sampled). */
 export function hashString(value: string): string {
-	let h = 0x811c9dc5;
-	const step = Math.max(1, Math.floor(value.length / 4096));
-	for (let i = 0; i < value.length; i += step) {
-		h ^= value.charCodeAt(i);
-		h = Math.imul(h, 0x01000193);
-	}
-	return `${(h >>> 0).toString(36)}${value.length.toString(36)}`;
+	return hashStringFull(value);
 }
 
-const customCubes = new Map<string, Cube>();
-
-/** Registers an imported LUT (base64 8-bit cube) and returns its texture id. */
-export function customLutTextureId(encoded: string): string | null {
-	const cached = recentCustomIds.get(encoded);
-	if (cached !== undefined) return cached;
-	const id = `lut:custom:${hashString(encoded)}`;
-	if (!customCubes.has(id)) {
-		const cube = decodeCube(encoded);
-		if (cube) customCubes.set(id, cube);
-	}
-	const resolved = customCubes.has(id) ? id : null;
-	recentCustomIds.set(encoded, resolved);
-	if (recentCustomIds.size > 8) {
+function rememberRecentId(encoded: string, id: string | null): void {
+	recentCustomIds.delete(encoded);
+	recentCustomIds.set(encoded, id);
+	while (recentCustomIds.size > MAX_RECENT_CUSTOM_IDS) {
 		const oldest = recentCustomIds.keys().next().value;
-		if (oldest !== undefined) recentCustomIds.delete(oldest);
+		if (oldest === undefined) break;
+		recentCustomIds.delete(oldest);
 	}
-	return resolved;
+}
+
+/**
+ * Registers an imported LUT (base64 8-bit cube) and returns its full-content texture id.
+ * - Computes a full SHA-256 digest over format, size, color space and all bytes once per payload.
+ * - Reuses the cached id across unchanged frames with zero repeated hashing.
+ * - Rehydrates evicted CPU cube storage from `encoded` when needed without re-hashing.
+ */
+export function customLutTextureId(encoded: string): string | null {
+	if (typeof encoded !== "string" || encoded.length === 0) return null;
+	const cached = recentCustomIds.get(encoded);
+	if (cached !== undefined) {
+		touchMap(recentCustomIds, encoded, cached);
+		if (cached === null) return null;
+		const resident = customCubes.get(cached);
+		if (resident) {
+			touchMap(customCubes, cached, resident);
+			return cached;
+		}
+		// Evicted under LRU or pressure: rehydrate from serialized bytes without re-hashing.
+		const decoded = decodeCubeBytes(encoded);
+		if (!decoded) {
+			recentCustomIds.delete(encoded);
+			return null;
+		}
+		storeCustomCube(cached, cubeFromBytes(decoded.size, decoded.bytes));
+		return cached;
+	}
+
+	const decoded = decodeCubeBytes(encoded);
+	if (!decoded) {
+		rememberRecentId(encoded, null);
+		return null;
+	}
+
+	fullHashCount++;
+	const digest = digestCubeBytes(decoded.size, decoded.bytes, "srgb");
+	const baseId = `lut:custom:${digest}`;
+	let id = baseId;
+	let suffix = 1;
+	while (customCubes.has(id) && !cubeMatchesBytes(customCubes.get(id)!.cube, decoded.size, decoded.bytes)) {
+		id = `${baseId}~${suffix++}`;
+	}
+
+	const resident = customCubes.get(id);
+	if (resident) {
+		touchMap(customCubes, id, resident);
+	} else {
+		storeCustomCube(id, cubeFromBytes(decoded.size, decoded.bytes));
+	}
+	rememberRecentId(encoded, id);
+	return id;
 }
 
 export function lookTextureId(lookId: string): string {
@@ -150,18 +349,30 @@ export function lookTextureId(lookId: string): string {
 
 export function getCubeForTextureId(textureId: string): Cube | null {
 	if (textureId.startsWith("lut:look:")) return getLookCube(textureId.slice("lut:look:".length));
-	if (textureId.startsWith("lut:custom:")) return customCubes.get(textureId) ?? null;
+	if (textureId.startsWith("lut:custom:")) {
+		const entry = customCubes.get(textureId);
+		if (!entry) return null;
+		touchMap(customCubes, textureId, entry);
+		return entry.cube;
+	}
 	return null;
 }
 
-/** LUT strip pixels for a compositor aux texture id (cached). */
+/** LUT strip pixels for a compositor aux texture id (bounded LRU cache, respects pins). */
 export function getLutStrip(textureId: string): LutStrip | null {
 	const cached = stripCache.get(textureId);
-	if (cached) return cached;
+	if (cached) {
+		touchMap(stripCache, textureId, cached);
+		return cached.strip;
+	}
 	const cube = getCubeForTextureId(textureId);
 	if (!cube) return null;
-	const strip = { width: cube.size * cube.size, height: cube.size, pixels: cubeToStrip(cube) };
-	stripCache.set(textureId, strip);
+	const pixels = cubeToStrip(cube);
+	const strip: LutStrip = { width: cube.size * cube.size, height: cube.size, pixels };
+	const bytes = pixels.byteLength;
+	stripCache.set(textureId, { strip, bytes });
+	stripBytes += bytes;
+	evictStripsTo(stripByteBudget);
 	return strip;
 }
 

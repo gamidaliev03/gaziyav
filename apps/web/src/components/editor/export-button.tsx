@@ -75,6 +75,7 @@ import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
 import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
+import { createExportRunRef, type ExportRunRef, onceClose, runExportRoomGuard, verifySavedExport } from "./export/lifecycle";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
@@ -171,62 +172,58 @@ const forcedFallbacks = (): Array<"smooth" | "upscale" | "hardware"> => {
 };
 
 /** The file is on disk: the job says where, with Show in Finder; Share learns of it; the chime and the Mac notification (Settings). */
-function exportSaved(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, journal?: Journal, expect?: WrittenExportExpectation) {
-	// the written file is looked at first: «Done» only for a file that is whole (IDEAL reliable §4). The line stays as it
-	// is meanwhile — running, its bar full — and ends once, at the look's answer: finished first and set running again
-	// here, the Dock bar went full → gone → full → gone at the end of every export (exp, 14.11).
-	if (useJobsStore.getState().jobs.find((j) => j.id === jobId)?.status === "running") jobCenter.update(jobId, { stage: "Checking the file", progress: 1, eta: null, cancel: undefined });
-	void lookAtWrittenExport(filePath, expect ?? manifest).then(({ problem, verified }) => {
-		journalEnd(journal);
-		if (!problem) return exportDone(projectId, filePath, bytes, manifest, jobId, verified);
-		const app = studioApp();
-		jobCenter.update(jobId, {
-			status: "error",
-			message: t("The exported file is not right: {what}", { what: problem }),
-			messageDetail: filePath,
-			messageTitle: filePath,
-			reveal: () => app?.reveal?.(filePath),
-			revealLabel: app?.platform === "win32" ? t("Show in Explorer") : t("Show in Finder"),
-			endedAt: Date.now(),
-		});
-	});
-}
-function exportDone(projectId: string, filePath: string, bytes: number, manifest?: ManifestDraft, jobId = EXPORT_JOB, verified = false) {
+function exportSaved(
+	projectId: string,
+	filePath: string,
+	bytes: number,
+	manifest?: ManifestDraft,
+	lineOrJobId: string | ExportRunRef = EXPORT_JOB,
+	journal?: Journal,
+	expect?: WrittenExportExpectation,
+) {
+	const existing =
+		typeof lineOrJobId === "string"
+			? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId)
+			: jobCenter.findByRunId(lineOrJobId.runId) ?? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId.jobId);
+	const line: ExportRunRef =
+		typeof lineOrJobId === "string"
+			? createExportRunRef(lineOrJobId, existing?.runId, existing?.artifactId)
+			: lineOrJobId;
+	if (existing && !existing.runId) {
+		jobCenter.update(existing.id, { runId: line.runId, artifactId: line.artifactId });
+	}
 	const app = studioApp();
 	const windows = app?.platform === "win32";
 	const slash = windows ? Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\")) : filePath.lastIndexOf("/");
-	const file = filePath.slice(slash + 1);
-	const said = fallbackSentences(jobId).map((note) => note.text);
-	const detail = `${t("in {folder}", { folder: windows ? shortWindowsFolder(filePath.slice(0, slash)) : shortFolder(filePath.slice(0, slash)) })}${bytes ? ` · ${formatBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
-	if (manifest && !manifest.probeOnly) {
-		const { probeOnly: _probe, ...fields } = manifest;
-		void saveManifest(filePath, { ...fields, file, bytes }).then((saved) =>
-			jobCenter.update(jobId, { messageDetail: `${detail} · ${saved ? t("manifest saved") : t("manifest not saved")}` }),
-		);
-	}
-	// Video and sound saved by one export: the job names both (the sound's line replaced the video's — targeted test
-	// 05.11). A new export starts the job again (running), so an earlier run's file is never joined in.
-	const earlier = useJobsStore.getState().jobs.find((job) => job.id === jobId);
-	const earlierFile = earlier?.status === "done" && earlier.messageTitle && earlier.messageTitle !== filePath ? earlier.messageTitle.split(/[\\/]/).pop() : null;
-	jobCenter.update(jobId, {
-		status: "done",
-		message: earlierFile ? t("Saved {file}", { file: `${earlierFile} + ${file}` }) : t("Saved {file}", { file }),
-		messageDetail: detail,
-		messageTitle: filePath,
-		reveal: () => app?.reveal?.(filePath),
+	const folderPath = slash >= 0 ? filePath.slice(0, slash) : "";
+	const closeJournal = onceClose(() => journalEnd(journal));
+
+	void verifySavedExport({
+		projectId,
+		filePath,
+		bytes,
+		line,
+		expect,
+		manifest,
+		closeJournal,
+		verify: lookAtWrittenExport,
+		writeManifest: saveManifest,
+		reveal: app?.reveal ? (p) => app.reveal?.(p) : undefined,
 		revealLabel: windows ? t("Show in Explorer") : t("Show in Finder"),
-		retry: undefined,
-		cancel: undefined,
-		stage: undefined,
-		progress: 1,
-		seen: false,
-		endedAt: Date.now(),
+		formatDetail: (currentJobId) => {
+			const said = fallbackSentences(currentJobId).map((note) => note.text);
+			return `${t("in {folder}", { folder: windows ? shortWindowsFolder(folderPath) : shortFolder(folderPath) })}${bytes ? ` · ${formatBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
+		},
+		onVerified: ({ projectId: pid, path: verifiedPath, bytes: verifiedBytes, file }) => {
+			rememberExport(pid, verifiedPath);
+			announceExport(file);
+			announceProvenExport({ projectId: pid, path: verifiedPath, bytes: verifiedBytes });
+		},
+		trackVerification: (ref, active) => {
+			if (active) pendingVerifications.add(ref);
+			else pendingVerifications.delete(ref);
+		},
 	});
-	rememberExport(projectId, filePath);
-	announceExport(file);
-	// The file is saved AND looked at (checkWrittenExport passed): whatever celebrates a finished film — a premiere of
-	// the saved file, retain-2026-11 B1 — starts from here, never from a file that failed its check (export/proven.ts).
-	if (verified) announceProvenExport({ projectId, path: filePath, bytes });
 }
 
 function announceExport(file: string) {
@@ -236,14 +233,15 @@ function announceExport(file: string) {
 }
 
 /**
- * Exports whose Save dialog is still open (or whose chosen place waits for room on its disk), each with the job line it
- * writes to. The next export moves a finished job's line aside (keepFinishedExport), and the dialog's answer must
- * follow it there — not land in the new export's line (check-export E4: the first export stayed at «Choose where to
- * save…» for ever, the second got its «Saved»).
+ * Exports whose Save dialog is still open (or whose chosen place waits for room on its disk), and exports whose
+ * post-write verification is still running, each with the immutable run/line reference it writes to. When the next
+ * export moves a line aside (keepFinishedExport), late callbacks follow their own relocated line and never touch the
+ * new export's line.
  */
-const pendingSaves = new Set<{ jobId: string }>();
+const pendingSaves = new Set<ExportRunRef>();
+const pendingVerifications = new Set<ExportRunRef>();
 // A completed file can outlast a placement error. Its visible Retry action owns the saved-file state.
-const retainedSaveLines = new WeakMap<NonNullable<Job["retry"]>, { jobId: string }>();
+const retainedSaveLines = new WeakMap<NonNullable<Job["retry"]>, ExportRunRef>();
 
 /**
  * The Save dialog's answer for `filename`: saved (Show in Finder) or closed (Save again, no re-render). A place on a
@@ -256,20 +254,30 @@ function watchDownload(
 	bytes: number,
 	again: (samePlace?: boolean) => void | Promise<void>,
 	manifest?: ManifestDraft,
-	jobId = EXPORT_JOB,
+	lineOrJobId: string | ExportRunRef = EXPORT_JOB,
 	options: { journal?: Journal; saveId?: string; waiting?: boolean; expect?: WrittenExportExpectation; failure?: string } = {},
 ) {
 	const { journal, saveId, waiting = false, expect, failure } = options;
-	const line = { jobId };
+	const existing =
+		typeof lineOrJobId === "string"
+			? useJobsStore.getState().jobs.find((j) => j.id === lineOrJobId)
+			: jobCenter.findByRunId(lineOrJobId.runId);
+	const line: ExportRunRef =
+		typeof lineOrJobId === "string"
+			? createExportRunRef(lineOrJobId, existing?.runId, existing?.artifactId)
+			: lineOrJobId;
+	const closeJournal = onceClose(() => journalEnd(journal));
 	const saveAgain = () => {
 		if (!retainedSaveLines.delete(saveAgain)) return;
-		watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { journal, saveId, expect });
+		watchDownload(projectId, filename, bytes, again, manifest, line, { journal, saveId, expect });
 	};
 	const failed = (message: string) => {
-		journalEnd(journal);
-		jobCenter.fail(line.jobId, message);
+		closeJournal();
 		retainedSaveLines.set(saveAgain, line);
-		jobCenter.update(line.jobId, { retry: saveAgain });
+		if (!jobCenter.updateScoped(line.jobId, line.runId, { status: "error", message, endedAt: Date.now(), cancel: undefined, seen: false, retry: saveAgain })) {
+			jobCenter.fail(line.jobId, message);
+			jobCenter.update(line.jobId, { retry: saveAgain, runId: line.runId, artifactId: line.artifactId });
+		}
 	};
 	if (failure) {
 		failed(failure);
@@ -283,6 +291,9 @@ function watchDownload(
 		jobCenter.upsert(line.jobId, {
 			kind: "export",
 			title: "Export",
+			runId: line.runId,
+			artifactId: line.artifactId,
+			verification: "written-unchecked",
 			status: app?.onDownload ? "done" : "running",
 			stage: undefined,
 			message: app?.onDownload ? t("Choose where to save {file}", { file: filename }) : undefined,
@@ -298,9 +309,17 @@ function watchDownload(
 	if (!app?.onDownload) {
 		void startSave().then(() => {
 			pendingSaves.delete(line);
-			journalEnd(journal);
-			jobCenter.finish(line.jobId, t("Download started for {file}", { file: filename }));
-			jobCenter.update(line.jobId, { messageDetail: formatBytes(bytes) });
+			closeJournal();
+			jobCenter.updateScoped(line.jobId, line.runId, {
+				status: "done",
+				verification: "written-unchecked",
+				message: t("Download started for {file}", { file: filename }),
+				messageDetail: formatBytes(bytes),
+				endedAt: Date.now(),
+				progress: 1,
+				cancel: undefined,
+				seen: false,
+			});
 		}, (error: unknown) => {
 			pendingSaves.delete(line);
 			startError(error);
@@ -319,7 +338,7 @@ function watchDownload(
 		// Chromium's own version of the name (" * ? < > | become _): still this export
 		if (!matchesDownload(info, filename, saveId)) return;
 		if (!stopWatching()) return;
-		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line.jobId, journal, expect);
+		if (info.state === "completed") exportSaved(projectId, info.path, bytes, manifest, line, journal, expect);
 		else if (info.state === "interrupted" && info.reason === "space") {
 			// The disk of the chosen place is full: the made file is kept, and tried again every few seconds.
 			const short = Math.max(0, (info.needBytes ?? bytes) - (info.freeBytes ?? 0));
@@ -329,11 +348,13 @@ function watchDownload(
 			const timer = window.setTimeout(() => {
 				pendingSaves.delete(line);
 				if (stopped) return;
-				watchDownload(projectId, filename, bytes, again, manifest, line.jobId, { ...options, waiting: true });
+				watchDownload(projectId, filename, bytes, again, manifest, line, { ...options, waiting: true });
 			}, SPACE_RETRY_MS);
 			jobCenter.upsert(line.jobId, {
 				kind: "export",
 				title: "Export",
+				runId: line.runId,
+				artifactId: line.artifactId,
 				status: "running",
 				stage: waitingForSpaceText(short || null),
 				progress: undefined,
@@ -419,15 +440,16 @@ async function bufferToDisk(file: Partial<AppExportFile>, buffer: ArrayBuffer, w
  * went: the job then offers "Show in Finder". A closed dialog keeps the file, so "Save again" does not render again.
  * The file is never written under its final name: it gets it by one rename when it is whole (export/disk.ts).
  */
-async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal; expect?: WrittenExportExpectation } = {}) {
+async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRender, asked: string, mimeType: string, manifest?: ManifestDraft, folder?: string, extra: { journal?: Journal; signal?: AbortSignal; expect?: WrittenExportExpectation; line?: ExportRunRef } = {}) {
 	// as it can be saved: no characters Chromium changes, within the file-name limit, its extension kept
 	const filename = exportSaveName(asked);
 	const file = studioApp()?.exportFile;
 	const saving = { folder, signal: extra.signal, stage: "Saving the file" };
+	const line = extra.line ?? createExportRunRef(EXPORT_JOB);
 	let buffer = rendered;
 	let failure: string | undefined;
 	if (buffer instanceof ArrayBuffer && file && (folder ? file.moveTo : file.save)) {
-		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 		try {
 			buffer = (await bufferToDisk(file, buffer, folder ? { folder, filename } : null, extra.signal)) ?? buffer;
 		} catch (error) {
@@ -438,10 +460,10 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 		const { disk, bytes } = buffer;
 		if (folder && file?.moveTo) {
 			const moveTo = file.moveTo;
-			jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+			jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 			try {
 				const saved = await throughFullDisk(() => moveTo(disk, folder, filename), { ...saving, bytes });
-				exportSaved(projectId, saved, bytes, manifest, EXPORT_JOB, extra.journal, extra.expect);
+				exportSaved(projectId, saved, bytes, manifest, line, extra.journal, extra.expect);
 				return;
 			} catch (error) {
 				if (!file.save) throw error;
@@ -450,22 +472,22 @@ async function saveRendered(projectId: string, rendered: ArrayBuffer | DiskRende
 		}
 		const saveId = file?.supportsSaveId ? crypto.randomUUID() : undefined;
 		const again = (samePlace?: boolean) => file?.save?.(disk, filename, samePlace, saveId);
-		watchDownload(projectId, filename, bytes, again, manifest, EXPORT_JOB, { ...extra, saveId, failure });
+		watchDownload(projectId, filename, bytes, again, manifest, line, { ...extra, saveId, failure });
 		return;
 	}
 	const held = buffer;
 	if (folder && !failure) {
-		jobCenter.update(EXPORT_JOB, { stage: saving.stage });
+		jobCenter.updateScoped(line.jobId, line.runId, { stage: saving.stage });
 		try {
 			const saved = await throughFullDisk(() => saveToFolder({ data: held, folder, name: filename, signal: extra.signal }), { ...saving, bytes: held.byteLength });
-			exportSaved(projectId, saved, held.byteLength, manifest, EXPORT_JOB, extra.journal, extra.expect);
+			exportSaved(projectId, saved, held.byteLength, manifest, line, extra.journal, extra.expect);
 			return;
 		} catch (error) {
 			failure = failedPlacementText(error);
 		}
 	}
 	const again = () => downloadBuffer({ buffer: held, filename, mimeType });
-	watchDownload(projectId, filename, held.byteLength, again, manifest, EXPORT_JOB, { ...extra, failure });
+	watchDownload(projectId, filename, held.byteLength, again, manifest, line, { ...extra, failure });
 }
 
 /** What a second pass makes, as a name: its speed on this Mac is remembered under it. */
@@ -504,8 +526,11 @@ async function transcodeAndSave(input: {
 	signal: AbortSignal;
 	manifest?: ManifestDraft;
 	journal?: Journal;
+	expect?: WrittenExportExpectation;
+	line?: ExportRunRef;
 }) {
-	jobCenter.update(EXPORT_JOB, { stage: input.stage, progress: 1 - input.share, eta: null });
+	const line = input.line ?? createExportRunRef(EXPORT_JOB);
+	jobCenter.updateScoped(line.jobId, line.runId, { stage: input.stage, progress: 1 - input.share, eta: null });
 	const filename = exportSaveName(input.filename);
 	const file = studioApp()?.exportFile;
 	// The pass's time left from its own speed (the encoder reports how far into the film it is). With AI upscale or
@@ -526,7 +551,7 @@ async function transcodeAndSave(input: {
 			try {
 				const force = "target" in input.job ? forcedFallbacks() : [];
 				const made = await transcodeOnServer({
-					onStage: (stage) => jobCenter.update(EXPORT_JOB, { stage }),
+					onStage: (stage) => jobCenter.updateScoped(line.jobId, line.runId, { stage }),
 					data: input.data instanceof ArrayBuffer ? input.data : undefined,
 					from,
 					job: force.length && "target" in input.job ? { ...input.job, force } : input.job,
@@ -536,14 +561,14 @@ async function transcodeAndSave(input: {
 					signal: input.signal,
 					onProgress: (p) => {
 						const elapsed = (performance.now() - passStarted) / 1000;
-						jobCenter.update(EXPORT_JOB, { progress: 1 - input.share + p * input.share, eta: steady && p > 0.03 && p < 1 && elapsed > 2 ? { seconds: (elapsed / p) * (1 - p), at: Date.now() } : null });
+						jobCenter.updateScoped(line.jobId, line.runId, { progress: 1 - input.share + p * input.share, eta: steady && p > 0.03 && p < 1 && elapsed > 2 ? { seconds: (elapsed / p) * (1 - p), at: Date.now() } : null });
 					},
 				});
-				noteFallbacks(made.fallbacks);
+				noteFallbacks(made.fallbacks, line.jobId);
 				return made;
 			} catch (error) {
 				kept = keptFileOf(error);
-				noteFallbacks(kept?.fallbacks);
+				noteFallbacks(kept?.fallbacks, line.jobId);
 				// (a pass that runs again after a full disk is timed from its own start)
 				passStarted = performance.now();
 				throw error;
@@ -559,7 +584,7 @@ async function transcodeAndSave(input: {
 	if (steady && !kept && input.seconds > 0) notePassSpeed(passKindOf(input.job), (performance.now() - passStarted) / 1000 / input.seconds);
 	if (master) void file?.discard?.(master.disk);
 	if (!result.id) {
-		exportSaved(input.projectId, result.path, result.bytes, input.manifest, EXPORT_JOB, input.journal);
+		exportSaved(input.projectId, result.path, result.bytes, input.manifest, line, input.journal, input.expect);
 		return;
 	}
 	const id = result.id;
@@ -567,7 +592,7 @@ async function transcodeAndSave(input: {
 	// (the Mac app places the server's file by one rename; a browser downloads it)
 	const saveId = file?.supportsSaveId && file.saveFrom ? crypto.randomUUID() : undefined;
 	const again = (samePlace?: boolean) => (file?.saveFrom ? file.saveFrom(held, filename, samePlace, saveId) : downloadFromServer(id, filename));
-	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, EXPORT_JOB, { journal: input.journal, saveId, failure });
+	watchDownload(input.projectId, filename, result.bytes, again, input.manifest, line, { journal: input.journal, saveId, expect: input.expect, failure });
 }
 
 /** C:\Users\Name\Videos → "Videos": the last folder, full path in the tooltip. */
@@ -736,14 +761,17 @@ async function runQueued(editor: EditorCore, item: QueuedExport) {
  * A line whose Save dialog is still open stays: its answer lands there.
  */
 function sweepOlderExports() {
-	const pending = new Set([...pendingSaves].map((line) => line.jobId));
+	const pending = new Set([
+		...[...pendingSaves].map((line) => line.jobId),
+		...[...pendingVerifications].map((line) => line.jobId),
+	]);
 	for (const job of useJobsStore.getState().jobs) {
 		if (job.kind === "export" && job.id.startsWith("export-done-") && job.status === "done" && !pending.has(job.id)) jobCenter.remove(job.id);
 	}
 }
 
 /**
- * When the next export starts, a finished export keeps its line and any action that saves its existing file.
+ * When the next export starts, a finished export keeps its line and any action that saves or verifies its existing file.
  * A failed render is replaced by the new run.
  */
 function keepFinishedExport() {
@@ -753,14 +781,16 @@ function keepFinishedExport() {
 	const notes = fallbackNotes.get(EXPORT_JOB);
 	fallbackNotes.delete(EXPORT_JOB);
 	const saving = [...pendingSaves].some((line) => line.jobId === EXPORT_JOB);
+	const verifying = [...pendingVerifications].some((line) => line.jobId === EXPORT_JOB);
 	const retained = previous?.status === "error" && previous.retry ? retainedSaveLines.get(previous.retry) : undefined;
-	if (previous && (retained || previous.status === "done" || (saving && previous.status === "running"))) {
+	if (previous && (retained || previous.status === "done" || ((saving || verifying) && previous.status === "running"))) {
 		const id = `export-done-${++queueCount}`;
 		if (retained) retained.jobId = id;
 		jobCenter.start({ ...previous, id });
 		if (notes) fallbackNotes.set(id, notes);
-		// a Save dialog still open for that export answers into its moved line
+		// Open Save dialogs and in-flight post-write verifications follow their moved line instead of touching the new run.
 		for (const line of pendingSaves) if (line.jobId === EXPORT_JOB) line.jobId = id;
+		for (const line of pendingVerifications) if (line.jobId === EXPORT_JOB) line.jobId = id;
 	}
 	const activeIds = new Set(useJobsStore.getState().jobs.map((job) => job.id));
 	for (const id of fallbackNotes.keys()) {
@@ -806,10 +836,13 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again), { request: videoRequest(options, delivery, withCaptions, manifest) });
 	};
 	keepFinishedExport();
+	const line = createExportRunRef(EXPORT_JOB);
 	// The server's part takes the last part of the bar (more of it with AI upscale or frame interpolation).
 	const share = !delivery.job ? 0 : "target" in delivery.job && (delivery.job.upscale || delivery.job.smooth) ? 0.5 : 0.2;
 	jobCenter.start({
 		id: EXPORT_JOB,
+		runId: line.runId,
+		artifactId: line.artifactId,
 		kind: "export",
 		title: "Export",
 		stage: captions ? "Writing captions" : options.includeAudio ? "Mixing the sound" : "Rendering frames",
@@ -949,6 +982,23 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			const renderedManifest = manifest && result.expectedAudio !== undefined
 				? { ...manifest, audio: result.expectedAudio, loudness_lufs: result.expectedAudio ? manifest.loudness_lufs : null }
 				: manifest;
+			const isGifTarget = delivery.target.container === "gif";
+			const sameRateAsOptions = options.fps && Math.abs(frameRateToFloat(options.fps) - delivery.target.fps) < 0.05;
+			const expect: WrittenExportExpectation = {
+				kind: isGifTarget ? "gif" : "video",
+				format: delivery.target.container,
+				codec: isGifTarget ? "gif" : delivery.target.codec,
+				width: delivery.target.width,
+				height: delivery.target.height,
+				fps: delivery.target.fps,
+				...(sameRateAsOptions && options.fps ? { fpsNum: options.fps.numerator, fpsDen: options.fps.denominator } : {}),
+				seconds: delivery.seconds,
+				audio: isGifTarget ? false : (result.expectedAudio ?? !!options.includeAudio),
+				video: true,
+				...(isGifTarget ? { animated: true } : {}),
+				...(alphaCodec ? { alpha: true } : {}),
+				artifactId: line.artifactId,
+			};
 			try {
 				if (share > 0) {
 					await transcodeAndSave({
@@ -963,17 +1013,11 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 						signal: abort.signal,
 						manifest: renderedManifest,
 						journal,
+						expect,
+						line,
 					});
 				} else {
-					const expect: WrittenExportExpectation | undefined = alphaCodec ? {
-						alpha: true,
-						width: delivery.target.width,
-						fps: delivery.target.fps,
-						seconds: delivery.seconds,
-						audio: result.expectedAudio,
-						format: delivery.target.container,
-					} : undefined;
-					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal, expect });
+					await saveRendered(projectId, buffer, delivery.filename, MIME[delivery.target.container], renderedManifest, delivery.folder, { journal, signal: abort.signal, expect, line });
 				}
 			} catch (error) {
 				dropDisk();
@@ -1027,8 +1071,11 @@ async function runAudioExport(
 	dismissedAt = 0;
 	const abort = new AbortController();
 	keepFinishedExport();
+	const line = createExportRunRef(EXPORT_JOB);
 	jobCenter.start({
 		id: EXPORT_JOB,
+		runId: line.runId,
+		artifactId: line.artifactId,
 		kind: "export",
 		title: "Export",
 		stage: "Mixing the sound",
@@ -1040,15 +1087,24 @@ async function runAudioExport(
 	});
 	const filename = `${exportFileBase(fileBase)}${AUDIO_EXTENSION[format]}`;
 	try {
-		const wav = await renderTimelineWav({ editor, ...input });
+		const wav = await renderTimelineWav({ editor, ...input, signal: abort.signal });
 		if (abort.signal.aborted) return;
 		if (!wav) {
 			journalEnd(journal);
-			jobCenter.fail(EXPORT_JOB, "Nothing on the timeline makes a sound.");
+			jobCenter.updateScoped(line.jobId, line.runId, { status: "error", message: "Nothing on the timeline makes a sound.", endedAt: Date.now(), cancel: undefined, seen: false });
 			return;
 		}
 		const seconds = input.range ? (input.range.end - input.range.start) / TICKS_PER_SECOND : editor.timeline.getTotalDuration() / TICKS_PER_SECOND;
-		if (format === "wav") await saveRendered(projectId, wav, filename, AUDIO_MIME.wav, manifest, folder, { journal, signal: abort.signal });
+		const audioExpect: WrittenExportExpectation = {
+			kind: "audio",
+			format,
+			codec: format === "wav" ? "pcm" : format,
+			video: false,
+			audio: true,
+			seconds,
+			artifactId: line.artifactId,
+		};
+		if (format === "wav") await saveRendered(projectId, wav, filename, AUDIO_MIME.wav, manifest, folder, { journal, signal: abort.signal, expect: audioExpect, line });
 		else
 			await transcodeAndSave({
 				projectId,
@@ -1062,12 +1118,18 @@ async function runAudioExport(
 				signal: abort.signal,
 				manifest,
 				journal,
+				expect: audioExpect,
+				line,
 			});
 	} catch (error) {
 		journalEnd(journal);
 		if (abort.signal.aborted) return;
-		jobCenter.fail(EXPORT_JOB, `Couldn't make the sound file: ${error instanceof Error ? error.message : "unknown error"}`);
-		jobCenter.update(EXPORT_JOB, {
+		jobCenter.updateScoped(line.jobId, line.runId, {
+			status: "error",
+			message: `Couldn't make the sound file: ${error instanceof Error ? error.message : "unknown error"}`,
+			endedAt: Date.now(),
+			cancel: undefined,
+			seen: false,
 			retry: () => enqueueExport(editor, fileBase, (again) => runAudioExport(editor, input, fileBase, format, folder, manifest, again), { request: { kind: "audio", input, fileBase, format, folder, manifest } }),
 		});
 	}
@@ -1320,11 +1382,11 @@ function CompactSizeInput({ mb, onMb }: { mb: number; onMb: (mb: number) => void
 
 function ExportField({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
 	return (
-		<div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
+		<div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 @max-[23rem]/export:grid-cols-1">
 			{/* a long name («Цветовое пространство») wraps to a second line instead of ending in «…» (check-export E8) */}
-			<span className="text-muted-foreground text-xs leading-tight break-words">{label}</span>
+			<span className="text-muted-foreground min-w-0 text-xs leading-tight break-words">{label}</span>
 			<div className="min-w-0">{children}</div>
-			{hint && <p className="text-muted-foreground col-start-2 text-[11px] leading-tight">{hint}</p>}
+			{hint && <p className="text-muted-foreground col-start-2 text-[11px] leading-tight @max-[23rem]/export:col-start-1">{hint}</p>}
 		</div>
 	);
 }
@@ -1344,7 +1406,7 @@ function ExportSelect({
 }) {
 	return (
 		<Select value={value} onValueChange={onChange} disabled={disabled}>
-			<SelectTrigger size="sm" className="w-full" aria-label={label} data-export-field={label}>
+			<SelectTrigger size="sm" className="w-full min-w-0 [&>span]:truncate" aria-label={label} data-export-field={label}>
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
@@ -2154,37 +2216,39 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			void handleExportClips();
 			return;
 		}
-		// Room on the disk first: a full disk is said before the export starts, not as a failed file at its end.
-		// one check at a time: a double-click must not queue the export twice
-		checkingRoom.current = true;
-		// (counted per volume: where the file grows and where it lands; with a second pass, its master too)
-		const room = await studioApp()
-			?.exportFile?.room?.(bytes, folder ?? null, videoOn && viaServer ? { masterBytes: pageBytes } : null)
-			.catch(() => null)
-			.finally(() => {
-				checkingRoom.current = false;
-			});
-		// Said in the window itself, by its Export button: a toast's own button can't be clicked while this window is open.
-		setRoomError(room && !room.ok ? noRoomText(room, bytes) : null);
-		if (room && !room.ok) return;
-		const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
-		const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
-		if (captionsOn) {
-			const text = captionFileText(captionCues(editor.scenes.getActiveScene().tracks, range.range), captionsFormat);
-			const buffer = new TextEncoder().encode(text).buffer as ArrayBuffer;
-			const filename = exportSaveName(`${name}.${captionsFormat}`);
-			if (folder) {
-				void saveToFolder({ data: buffer, folder, name: filename }).then(
-					(saved) => !videoOn && !audioOn && !gifOn && toast.success(`Saved ${saved.split("/").pop()}`),
-					(error) => toast.error(error instanceof Error ? error.message : "Couldn't save the captions."),
-				);
-			} else downloadBuffer({ buffer, filename, mimeType: captionsFormat === "srt" ? "application/x-subrip" : "text/plain" });
-			if (!videoOn && !audioOn && !gifOn) {
-				onClose();
-				return;
-			}
-		}
-		const manifest: ManifestDraft | undefined = (() => ({
+		const roomFn = studioApp()?.exportFile?.room;
+		await runExportRoomGuard({
+			inFlightRef: checkingRoom,
+			getContext: () => {
+				const current = editor.project.getActiveOrNull();
+				if (!current) return null;
+				const scene = editor.scenes.getActiveScene();
+				return { projectId: current.metadata.id, sceneId: scene?.id ?? null };
+			},
+			checkRoom: roomFn
+				? () => roomFn(bytes, folder ?? null, videoOn && viaServer ? { masterBytes: pageBytes } : null)
+				: null,
+			formatInsufficientSpace: (room) => noRoomText(room as Parameters<typeof noRoomText>[0], bytes),
+			onRoomError: (error) => setRoomError(error),
+			onProceed: () => {
+				const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
+				const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
+				if (captionsOn) {
+					const text = captionFileText(captionCues(editor.scenes.getActiveScene().tracks, range.range), captionsFormat);
+					const buffer = new TextEncoder().encode(text).buffer as ArrayBuffer;
+					const filename = exportSaveName(`${name}.${captionsFormat}`);
+					if (folder) {
+						void saveToFolder({ data: buffer, folder, name: filename }).then(
+							(saved) => !videoOn && !audioOn && !gifOn && toast.success(`Saved ${saved.split("/").pop()}`),
+							(error) => toast.error(error instanceof Error ? error.message : "Couldn't save the captions."),
+						);
+					} else downloadBuffer({ buffer, filename, mimeType: captionsFormat === "srt" ? "application/x-subrip" : "text/plain" });
+					if (!videoOn && !audioOn && !gifOn) {
+						onClose();
+						return;
+					}
+				}
+				const manifest: ManifestDraft | undefined = (() => ({
 					project: activeProject.metadata.name,
 					platform: audioOnly ? "" : (platformInfo?.label ?? ""),
 					format: audioOnly ? audioFormat : container,
@@ -2203,30 +2267,49 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					exported_at: new Date().toISOString(),
 					probeOnly: !prefs.manifest,
 				}))();
-		// Each checked section is a file of its own, made one after another: the video, its sound, the GIF.
-		if (videoOn) {
-			if (adMarked) {
-				if (adBlocked) return;
-				placeAdLabel(editor, adLabelText({ advertiser, erid }));
-			}
-			const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
-			const videoOptions = exportOptions(range.range);
-			enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
-		}
-		if (audioOn) {
-			const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
-			const audioManifest = audioOnly ? manifest : manifest && { ...manifest, probeOnly: true, format: audioFormat, width: null, height: null, fps: null, audio: true };
-			enqueueExport(editor, `${name} · ${audioFormat.toUpperCase()}`, (journal) => runAudioExport(editor, audioInput, name, audioFormat, folder, audioManifest, journal), {
-				quiet: videoOn,
-				request: { kind: "audio", input: audioInput, fileBase: name, format: audioFormat, folder, manifest: audioManifest },
-			});
-		}
-		if (gifOn) {
-			const gifDelivery: Delivery = { filename: `${exportFileBase(name)}.gif`, target: gifTarget, job: { target: gifTarget }, folder, seconds, label: "GIF" };
-			const gifRender = gifOptions(range.range);
-			enqueueExport(editor, `${name} · GIF`, (journal) => runExport(editor, gifRender, gifDelivery, false, undefined, journal), { quiet: videoOn || audioOn, request: videoRequest(gifRender, gifDelivery, false) });
-		}
-		setShowSettings(false);
+				// Each checked section is a file of its own, made one after another: the video, its sound, the GIF.
+				if (videoOn) {
+					if (adMarked) {
+						if (adBlocked) return;
+						placeAdLabel(editor, adLabelText({ advertiser, erid }));
+					}
+					const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
+					const videoOptions = exportOptions(range.range);
+					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
+				}
+				if (audioOn) {
+					const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
+					const audioManifest = audioOnly ? manifest : manifest && { ...manifest, probeOnly: true, format: audioFormat, width: null, height: null, fps: null, audio: true };
+					enqueueExport(editor, `${name} · ${audioFormat.toUpperCase()}`, (journal) => runAudioExport(editor, audioInput, name, audioFormat, folder, audioManifest, journal), {
+						quiet: videoOn,
+						request: { kind: "audio", input: audioInput, fileBase: name, format: audioFormat, folder, manifest: audioManifest },
+					});
+				}
+				if (gifOn) {
+					const gifDelivery: Delivery = { filename: `${exportFileBase(name)}.gif`, target: gifTarget, job: { target: gifTarget }, folder, seconds, label: "GIF" };
+					const gifRender = gifOptions(range.range);
+					const gifManifest: ManifestDraft = {
+						project: activeProject.metadata.name,
+						platform: "",
+						format: "gif",
+						width: gifTarget.width,
+						height: gifTarget.height,
+						fps: gifTarget.fps,
+						seconds: Math.round(seconds * 100) / 100,
+						quality: null,
+						video_kbps: null,
+						audio: false,
+						loudness_lufs: null,
+						captions: false,
+						range: inOutRange && exportRangeOnly ? `${formatRangeTime(inOutRange.start)}-${formatRangeTime(inOutRange.end)}` : "whole",
+						exported_at: new Date().toISOString(),
+						probeOnly: true,
+					};
+					enqueueExport(editor, `${name} · GIF`, (journal) => runExport(editor, gifRender, gifDelivery, false, gifManifest, journal), { quiet: videoOn || audioOn, request: videoRequest(gifRender, gifDelivery, false, gifManifest) });
+				}
+				setShowSettings(false);
+			},
+		});
 	};
 
 	const handleStillFrame = async () => {
@@ -2255,8 +2338,8 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const barProgress = job?.progress ?? (isExporting ? progress : 0);
 
 	return (
-		<DialogContent inset="compact" className="flex max-h-[min(92vh,700px)] w-[min(calc(var(--gz-editor-w,100vw)*0.94),800px)] max-w-none flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
-			<DialogHeader>
+		<DialogContent inset="compact" className="@container/export left-[var(--gz-export-x)] flex max-h-[min(92vh,700px)] w-[var(--gz-export-w)] max-w-[calc(100vw-16px)] flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
+			<DialogHeader className="shrink-0">
 				<DialogTitle>{busy ? "Exporting" : clipMode ? "Export clips" : "Export"}</DialogTitle>
 			</DialogHeader>
 			{!showSettings && exportResult && !exportResult.success && !exportResult.cancelled ? (
@@ -2313,13 +2396,12 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</button>
 						</div>
 					)}
-					<div className="flex min-h-0 flex-1 gap-5 overflow-hidden">
-						<div className="flex w-[11.5rem] shrink-0 flex-col items-center gap-2.5">
+					<div className="scrollbar-thin flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-0.5 @min-[38rem]/export:flex-row @min-[38rem]/export:gap-5 @min-[38rem]/export:overflow-hidden @min-[38rem]/export:pr-0" data-export-layout>
+						<div className="flex w-full min-w-0 shrink-0 flex-row items-center gap-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5" data-export-preview-col>
 							<div
-								className="bg-foreground/[0.04] relative flex w-full items-center justify-center overflow-hidden rounded-lg"
+								className="bg-foreground/[0.04] relative flex max-h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
 								style={{
 									aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
-									maxHeight: "17rem",
 									...(alphaCodec && { backgroundImage: "repeating-conic-gradient(rgb(127 127 127 / 22%) 0 25%, transparent 0 50%)", backgroundSize: "16px 16px" }),
 								}}
 							>
@@ -2347,57 +2429,61 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								)}
 							</div>
 							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
-							{!clipMode && cover && (
-								<div className="flex w-full items-start gap-1.5">
-									<Checkbox
-										id="export-cover-start"
-										data-testid="export-cover-start"
-										checked={cover.atStart}
-										onCheckedChange={(checked) => setCover({ ...cover, atStart: checked === true })}
-									/>
-									<Label htmlFor="export-cover-start" className="text-[11px] leading-tight font-normal">
-										Add video cover at the beginning
-										{/* unticked, the cover changes nothing in the file — said, not left to be found out (check-export) */}
-										{!cover.atStart && <span className="text-muted-foreground block text-[10px]">{t("Unticked: the cover is not in the file.")}</span>}
-									</Label>
-									<Hint label="Remove the cover">
-										<button
-											type="button"
-											className="text-muted-foreground hover:text-foreground ml-auto text-xs"
-											aria-label="Remove the cover"
-											data-export-cover-remove
-											onClick={() => {
-												URL.revokeObjectURL(cover.url);
-												setCover(null);
-											}}
+							{((!clipMode && cover) || clips.length > 0) && (
+								<div className="flex min-w-0 flex-1 flex-col gap-2 @min-[38rem]/export:w-full @min-[38rem]/export:flex-none">
+									{!clipMode && cover && (
+										<div className="flex w-full min-w-0 items-start gap-1.5">
+											<Checkbox
+												id="export-cover-start"
+												data-testid="export-cover-start"
+												checked={cover.atStart}
+												onCheckedChange={(checked) => setCover({ ...cover, atStart: checked === true })}
+											/>
+											<Label htmlFor="export-cover-start" className="min-w-0 text-[11px] leading-tight font-normal">
+												Add video cover at the beginning
+												{/* unticked, the cover changes nothing in the file — said, not left to be found out (check-export) */}
+												{!cover.atStart && <span className="text-muted-foreground block text-[10px]">{t("Unticked: the cover is not in the file.")}</span>}
+											</Label>
+											<Hint label="Remove the cover">
+												<button
+													type="button"
+													className="text-muted-foreground hover:text-foreground ml-auto shrink-0 text-xs"
+													aria-label="Remove the cover"
+													data-export-cover-remove
+													onClick={() => {
+														URL.revokeObjectURL(cover.url);
+														setCover(null);
+													}}
+												>
+													×
+												</button>
+											</Hint>
+										</div>
+									)}
+									{clips.length > 0 && (
+										<Button
+											variant="ghost"
+											size="sm"
+											className="h-7 w-full min-w-0 truncate text-xs"
+											onClick={() => setMode(clipMode ? "video" : "clips")}
+											data-testid="export-clips-toggle"
 										>
-											×
-										</button>
-									</Hint>
+											{clipMode ? "Export the whole video" : `Export selected clips (${clips.length})`}
+										</Button>
+									)}
 								</div>
 							)}
-							{clips.length > 0 && (
-								<Button
-									variant="ghost"
-									size="sm"
-									className="h-7 w-full text-xs"
-									onClick={() => setMode(clipMode ? "video" : "clips")}
-									data-testid="export-clips-toggle"
-								>
-									{clipMode ? "Export the whole video" : `Export selected clips (${clips.length})`}
-								</Button>
-							)}
 						</div>
-						<div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-3.5">
+						<div className="relative flex min-w-0 flex-1 flex-col gap-3.5 @min-[38rem]/export:min-h-0" data-export-controls-col>
 							{moreBelow && (
-								<div className="from-background pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-10 items-end justify-center bg-gradient-to-t to-transparent pb-0.5" data-export-more-below>
+								<div className="from-background pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden h-10 items-end justify-center bg-gradient-to-t to-transparent pb-0.5 @min-[38rem]/export:flex" data-export-more-below>
 									<span className="text-muted-foreground flex items-center gap-1 text-[11px]">
 										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
 										{t("More below")}
 									</span>
 								</div>
 							)}
-							<div className="flex shrink-0 flex-col gap-3">
+							<div className="flex min-w-0 shrink-0 flex-col gap-3">
 								<ExportField label={clipMode ? "Title" : "Name"}>
 									<Input
 										size="sm"
@@ -2410,7 +2496,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										}}
 										aria-label="File name"
 										data-testid="export-name"
-										className="min-w-0 flex-1"
+										className="w-full min-w-0 flex-1"
 									/>
 								</ExportField>
 								{clipMode && <p className="text-muted-foreground -mt-2 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
@@ -2428,7 +2514,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									</div>
 								)}
 								<ExportField label="Export to">
-									<div className="flex items-center gap-1" data-export-folder={folder ?? ""}>
+									<div className="flex min-w-0 items-center gap-1" data-export-folder={folder ?? ""}>
 										<p
 											className="bg-foreground/[0.05] text-muted-foreground h-7 min-w-0 flex-1 truncate rounded-md px-2 text-xs leading-7"
 											title={folder ?? "The Mac asks where to save when the file is ready"}
@@ -2454,7 +2540,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</div>
 							{/* Sections keep their height in the scroller (as flex items they were squeezed and the last, Captions, came out
 							    cut at the bottom: design review 05.11), and the end has room below it. */}
-							<div ref={watchScroller} className="scrollbar-thin border-foreground/[0.07] flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t pt-3 pr-1 pb-4 [&>*]:shrink-0" data-export-sections>
+							<div ref={watchScroller} className="scrollbar-thin border-foreground/[0.07] flex min-w-0 flex-col gap-3 border-t pt-3 pb-4 @min-[38rem]/export:min-h-0 @min-[38rem]/export:flex-1 @min-[38rem]/export:overflow-y-auto @min-[38rem]/export:pr-1 [&>*]:shrink-0" data-export-sections>
 							{clipMode && (
 								<div className="flex flex-col gap-2" data-export-clips>
 									<p className="text-xs">
@@ -2743,14 +2829,14 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</Button>
 						</div>
 					)}
-					<DialogFooter className="justify-between gap-3">
+					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2" data-export-footer>
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
 						<p
-							className="text-muted-foreground flex items-center gap-1.5 text-xs tabular-nums"
+							className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1.5 text-xs tabular-nums"
 							data-export-summary
 							{...(compactPlan && filmFeatures ? { "data-compact-bytes": compactPlan.bytes, "data-compact-min": compactPlan.minBytes, "data-compact-too-small": compactPlan.tooSmall ? "1" : "0" } : {})}
 						>
-							<HugeiconsIcon icon={Video01Icon} className="size-3.5" />
+							<HugeiconsIcon icon={Video01Icon} className="size-3.5 shrink-0" />
 							{t("Duration: {d}", { d: durationText(seconds) })}
 							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatBytes(bytes) })}</>}
 							{!isEmpty && compactPlan && (
@@ -2764,7 +2850,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</>
 							)}
 						</p>
-						<div className="flex items-center gap-2">
+						<div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
 							{/* «Оптимизировать (Claude)»: each platform's texts and file (share/components/smm-panel.tsx) */}
 							{!clipMode && <SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />}
 							<Button variant="ghost" onClick={() => (showSettings ? setShowSettings(false) : onClose())}>
@@ -2792,7 +2878,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 function PlatformGrid({ value, onChange }: { value: PlatformChoice; onChange: (value: PlatformChoice) => void }) {
 	const lang = useLang((s) => s.lang);
 	return (
-		<fieldset className="bg-muted m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-md border-0 p-0.5" aria-label="Platform">
+		<fieldset className="bg-muted m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-md border-0 p-0.5 @max-[24rem]/export:grid-cols-2" aria-label="Platform">
 			{platformItems(lang, value).map((item) => {
 				const active = item.value === value;
 				return (
@@ -2857,24 +2943,25 @@ function PlatformWarnings({
 /** Done: where the file went, Show in Finder, Export again; a closed save dialog offers Save again (no re-render). */
 function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () => void }) {
 	const failed = job.status === "error";
+	const inconclusive = !failed && job.verification === "inconclusive";
 	// A render that failed is exported again; a made video that was not saved (a closed Save dialog, a folder gone) is
 	// saved again.
 	const renderFailed = failed && /^(Couldn't render|No captions|The disk is full)/.test(job.message ?? "");
 	// the Save dialog is still open: nothing to show yet and no size line (a saved file has one or the other)
 	const waiting = !failed && !job.reveal && !job.messageDetail;
 	return (
-		<div className="flex flex-col gap-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : "saved"}>
+		<div className="flex flex-col gap-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : inconclusive ? "inconclusive" : "saved"}>
 			<div className="flex items-start gap-2.5">
 				<span
 					className={cn(
 						"mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full",
-						failed ? "bg-amber-500/15 text-amber-500" : "bg-constructive/15 text-constructive",
+						failed || inconclusive ? "bg-amber-500/15 text-amber-500" : "bg-constructive/15 text-constructive",
 					)}
 				>
-					{failed ? <HugeiconsIcon icon={RefreshIcon} className="size-3.5" /> : <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />}
+					{failed || inconclusive ? <HugeiconsIcon icon={RefreshIcon} className="size-3.5" /> : <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />}
 				</span>
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<p className="text-sm font-medium">{renderFailed ? "Export failed" : failed ? "Not saved yet" : waiting ? "Rendered" : "Export done"}</p>
+					<p className="text-sm font-medium">{renderFailed ? "Export failed" : failed ? "Not saved yet" : waiting ? "Rendered" : inconclusive ? "Saved (not verified)" : "Export done"}</p>
 					<p className="text-muted-foreground truncate text-xs" title={job.messageTitle}>
 						{job.message}
 					</p>
@@ -2890,15 +2977,23 @@ function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () =>
 			<div className="flex gap-2">
 				{failed && job.retry ? (
 					<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.retry} data-testid="export-save-again">
-						{renderFailed ? <HugeiconsIcon icon={RefreshIcon} /> : <HugeiconsIcon icon={Download04Icon} />}
-						{renderFailed ? "Try again" : "Save again"}
+						{renderFailed || job.retryLabel ? <HugeiconsIcon icon={RefreshIcon} /> : <HugeiconsIcon icon={Download04Icon} />}
+						{job.retryLabel ?? (renderFailed ? "Try again" : "Save again")}
 					</Button>
 				) : (
-					job.reveal && (
-						<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
-							{job.revealLabel ?? "Show"}
-						</Button>
-					)
+					<>
+						{inconclusive && job.retry && (
+							<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.retry} data-testid="export-retry-verify">
+								<HugeiconsIcon icon={RefreshIcon} />
+								{job.retryLabel ?? "Retry verification"}
+							</Button>
+						)}
+						{job.reveal && (
+							<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
+								{job.revealLabel ?? "Show"}
+							</Button>
+						)}
+					</>
 				)}
 				<Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={onExportAgain} data-testid="export-again">
 					<HugeiconsIcon icon={RefreshIcon} />

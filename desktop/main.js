@@ -238,10 +238,11 @@ function themeBackground() {
 function savedBounds() {
 	const b = prefs.bounds;
 	if (!b || ![b.x, b.y, b.width, b.height].every(Number.isSafeInteger) || b.width <= 0 || b.height <= 0) return null;
-	const area = screen.getDisplayMatching(b).workArea;
+	const clamped = { ...b, width: Math.max(720, b.width), height: Math.max(600, b.height) };
+	const area = screen.getDisplayMatching(clamped).workArea;
 	const visible =
-		b.x + 100 < area.x + area.width && b.y + 50 < area.y + area.height && b.x + b.width > area.x + 100 && b.y >= area.y - 10;
-	return visible ? b : { width: b.width, height: b.height };
+		clamped.x + 100 < area.x + area.width && clamped.y + 50 < area.y + area.height && clamped.x + clamped.width > area.x + 100 && clamped.y >= area.y - 10;
+	return visible ? clamped : { width: clamped.width, height: clamped.height };
 }
 
 // ---------- Editor server ----------
@@ -1970,18 +1971,63 @@ function offerMoveToApplications() {
 }
 
 /**
- * A copy downloaded from the internet has the quarantine flag on every file inside, and macOS kills a flagged tool
- * the app starts (ffmpeg, whisper, uv, Python…) — SIGKILL, no message. The user has opened Gaziyav by now, so its
- * own files are cleared once, before anything runs. Not possible from the disk image (read-only): it moves first.
+ * Provenance-preserving helper validation (QA-06): never strip macOS trust or quarantine attributes on launch.
+ * If macOS refuses to execute a bundled helper (for example SIGKILL or EACCES/ENOEXEC on an unsigned or
+ * improperly sealed build), fail closed on that helper, keep existing projects/profile and safe work available,
+ * and report clear localized reinstall guidance.
  */
-function clearOwnQuarantine() {
-	if (!app.isPackaged) return;
-	const bundle = path.resolve(process.execPath, "..", "..", "..");
-	if (bundle.startsWith("/Volumes/") || bundle.includes("/AppTranslocation/")) return;
-	const flagged = (p) => spawnSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", p], { stdio: "ignore" }).status === 0;
-	if (!flagged(bundle) && !flagged(path.join(process.resourcesPath, "bin", "ffmpeg"))) return;
-	const r = spawnSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", bundle], { stdio: "ignore", timeout: 120000 });
-	studioLog(`[studio] cleared the download flag from ${bundle} (${r.status === 0 ? "ok" : `status ${r.status}`})`);
+const helperValidationFailures = new Map();
+let helperValidationNoticeShown = false;
+
+function classifyHelperFailure(result) {
+	if (!result) return "unknown";
+	const code = result.error?.code;
+	if (code === "EACCES" || code === "EPERM" || code === "ENOEXEC") return `os-denied:${code}`;
+	if (code === "ENOENT") return "missing";
+	if (result.error) return `spawn-error:${code || result.error.message || "error"}`;
+	if (result.signal === "SIGKILL") return "os-killed:SIGKILL";
+	if (result.signal) return `signal:${result.signal}`;
+	if (typeof result.status === "number" && result.status !== 0) return `exit:${result.status}`;
+	return null;
+}
+
+function formatHelperValidationNotice(failures, lang) {
+	const ru = lang === "ru";
+	const names = failures.map((item) => item.name).join(", ");
+	const message = ru
+		? "Не удалось запустить встроенный компонент"
+		: "A bundled helper could not run";
+	const detail = ru
+		? `macOS заблокировала или отклонила встроенный компонент (${names}). Ваши проекты, профиль и файлы не затронуты — безопасные функции редактирования остаются доступны. Скачайте и переустановите официальную подписанную сборку Газияв, чтобы восстановить все инструменты.`
+		: `macOS blocked or rejected a bundled helper (${names}). Your projects, profile, and files are untouched, and other safe editing work remains available. Download and reinstall an official signed copy of Gaziyav to restore full functionality.`;
+	return { message, detail };
+}
+
+function notifyHelperValidationFailures() {
+	if (TEST || helperValidationNoticeShown || helperValidationFailures.size === 0) return;
+	const win = mainWindow;
+	if (!win || win.isDestroyed()) return;
+	helperValidationNoticeShown = true;
+	const failures = Array.from(helperValidationFailures, ([name, reason]) => ({ name, reason }));
+	const { message, detail } = formatHelperValidationNotice(failures, menuLang());
+	dialog.showMessageBox(win, { type: "warning", message, detail, buttons: ["OK"] }).catch(() => {});
+}
+
+function reportHelperValidationFailure(name, reason) {
+	if (!name || !reason || helperValidationFailures.has(name)) return;
+	helperValidationFailures.set(name, reason);
+	studioLog(`[studio] helper validation failed (${name}): ${reason}`);
+	if (TEST) (testState.helperFailures ??= []).push({ name, reason });
+	notifyHelperValidationFailures();
+}
+
+function validateBundledHelpers() {
+	if (!IS_MAC || !app.isPackaged) return;
+	const ffmpeg = path.join(process.resourcesPath, "bin", "ffmpeg");
+	if (!fs.existsSync(ffmpeg)) return;
+	const probe = spawnSync(ffmpeg, ["-version"], { stdio: "ignore", timeout: 5000 });
+	const reason = classifyHelperFailure(probe);
+	if (reason) reportHelperValidationFailure("ffmpeg", reason);
 }
 
 /**
@@ -2026,7 +2072,13 @@ function watchMemoryPressure() {
 	if (!app.isPackaged || !fs.existsSync(bin)) return;
 	try {
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "pipe", "ignore"] });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("mempressure", reason);
+		});
+		child.on("exit", (_code, signal) => {
+			if (signal === "SIGKILL") reportHelperValidationFailure("mempressure", "os-killed:SIGKILL");
+		});
 		let pending = "";
 		child.stdout.on("data", (chunk) => {
 			pending += chunk;
@@ -2067,7 +2119,13 @@ function watchThermal() {
 	if (!app.isPackaged || !fs.existsSync(bin)) return;
 	try {
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "pipe", "ignore"] });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("thermal", reason);
+		});
+		child.on("exit", (_code, signal) => {
+			if (signal === "SIGKILL") reportHelperValidationFailure("thermal", "os-killed:SIGKILL");
+		});
 		let pending = "";
 		child.stdout.on("data", (chunk) => {
 			pending += chunk;
@@ -2098,11 +2156,15 @@ function startHaptic() {
 		if (TEST) env.HAPTIC_LOG = process.env.STUDIO_HAPTIC_LOG || (process.env.STUDIO_TEST_OUT ? path.join(process.env.STUDIO_TEST_OUT, "haptic.log") : "");
 		else delete env.HAPTIC_LOG;
 		const child = require("node:child_process").spawn(bin, [], { stdio: ["pipe", "ignore", "ignore"], env });
-		child.on("error", () => {});
+		child.on("error", (error) => {
+			const reason = classifyHelperFailure({ error });
+			if (reason) reportHelperValidationFailure("haptic", reason);
+		});
 		child.stdin.on("error", () => {});
-		child.on("exit", () => {
+		child.on("exit", (_code, signal) => {
 			if (hapticChild === child) hapticChild = null;
 			hapticFailures += 1;
+			if (signal === "SIGKILL") reportHelperValidationFailure("haptic", "os-killed:SIGKILL");
 		});
 		hapticChild = child;
 	} catch {}
@@ -2150,7 +2212,6 @@ function warmYtdlp() {
 app.whenReady().then(async () => {
 	studioLog(`[studio] start ${app.getVersion()} electron ${process.versions.electron}${TEST ? " (test)" : ""}`);
 	if (offerMoveToApplications()) return;
-	clearOwnQuarantine();
 	// Nothing of this bundle left behind: leftovers of the last run go now, a job's orphans every 15 s, and a guard
 	// sweeps after a kill -9 of the app (modules/reaper.js).
 	if (IS_MAC && app.isPackaged) reaper.start({ bundle: path.resolve(process.execPath, "..", "..", ".."), profile: app.getPath("userData"), log: studioLog });
@@ -2204,11 +2265,13 @@ app.whenReady().then(async () => {
 	serverReady = true;
 	// (after a restart inside the space: back on the project that was open)
 	ensureWindow().webContents.loadURL(`${ORIGIN}${workspace.resumePath() ?? "/projects"}`);
+	validateBundledHelpers();
 	tellLockNotice();
 	warmYtdlp();
 	watchMemoryPressure();
 	watchThermal();
 	startHaptic();
+	ensureWindow().webContents.once("did-finish-load", notifyHelperValidationFailures);
 	// The «with models» build: its AI sets itself up in the background (asking for the status starts it).
 	if (fs.existsSync(path.join(process.resourcesPath, "seed", "seed.json"))) {
 		fetch(`${ORIGIN}/api/ondevice/status`, { headers: { "X-Studio": "1" } }).catch(() => {});

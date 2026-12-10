@@ -3,6 +3,26 @@ import type { TActionWithOptionalArgs } from "@/actions";
 import { shuttleStopKey } from "@/actions/shuttle";
 import { useSourceMarks } from "@/media/source-marks";
 
+export type SourceTransportMode = "stopped" | "pending" | "forward" | "reverse";
+export type SourcePlaybackScope = "free" | "selection";
+export type SourceDiagnosticStatus = "loading" | "ready" | "blocked" | "failed" | "recovering";
+export type SourceErrorKind =
+	| "autoplay-blocked"
+	| "missing"
+	| "decode"
+	| "unsupported"
+	| "network"
+	| "unknown";
+
+export interface SourceDiagnostics {
+	assetId: string;
+	requestToken: number;
+	status: SourceDiagnosticStatus;
+	errorKind?: SourceErrorKind;
+	message?: string;
+	announcementKey?: string;
+}
+
 /**
  * The source preview (pro-editor "source monitor"), shown in the main player while a media item is loaded: its own
  * playhead, In/Out marks (see media/source-marks.ts). While the focus is in the Media panel or in the source preview,
@@ -10,31 +30,107 @@ import { useSourceMarks } from "@/media/source-marks";
  */
 interface SourceState {
 	assetId: string | null;
-	/** Source playhead (seconds) — updated a few times a second while playing. */
+	/** Source playhead (seconds) — updated while playing or scrubbing. */
 	time: number;
 	playing: boolean;
+	transportMode: SourceTransportMode;
+	playbackScope: SourcePlaybackScope;
+	rate: number;
+	diagnostics: SourceDiagnostics | null;
 	open: (assetId: string) => void;
 	close: () => void;
 	setTime: (time: number) => void;
+	setAssetTime: (assetId: string, time: number) => void;
 	setPlaying: (playing: boolean) => void;
+	setTransport: (next: {
+		assetId: string;
+		mode: SourceTransportMode;
+		scope?: SourcePlaybackScope;
+		rate?: number;
+	}) => void;
+	setDiagnostics: (diagnostics: SourceDiagnostics | null) => void;
 }
 
 export const useSourceStore = create<SourceState>()((set) => ({
 	assetId: null,
 	time: 0,
 	playing: false,
+	transportMode: "stopped",
+	playbackScope: "free",
+	rate: 0,
+	diagnostics: null,
 	open: (assetId) =>
 		set((state) => {
 			if (state.assetId === assetId) return state;
+			if (playOnOpen && playOnOpen !== assetId) playOnOpen = null;
 			// One playhead: an item opened with the pointer over its tile's hover line opens AT the line. It did so only
 			// when the click came right after the pointer moved (the hover's own seek caught the open); a click after the
 			// pointer rested opened at zero with the line standing in the middle of the tile.
 			if (skim?.assetId === assetId && !openAt) openAt = { assetId, seconds: skim.seconds };
-			return { assetId, time: 0, playing: false };
+			return {
+				assetId,
+				time: 0,
+				playing: false,
+				transportMode: "stopped",
+				playbackScope: "free",
+				rate: 0,
+				diagnostics: null,
+			};
 		}),
-	close: () => set({ assetId: null, time: 0, playing: false }),
+	close: () => {
+		playOnOpen = null;
+		set({
+			assetId: null,
+			time: 0,
+			playing: false,
+			transportMode: "stopped",
+			playbackScope: "free",
+			rate: 0,
+			diagnostics: null,
+		});
+	},
 	setTime: (time) => set({ time }),
-	setPlaying: (playing) => set({ playing }),
+	setAssetTime: (assetId, time) =>
+		set((state) => {
+			if (state.assetId !== assetId) return state;
+			return { time };
+		}),
+	setPlaying: (playing) =>
+		set((state) => ({
+			playing,
+			transportMode: playing
+				? state.transportMode === "reverse"
+					? "reverse"
+					: "forward"
+				: "stopped",
+			rate: playing ? state.rate || 1 : 0,
+		})),
+	setTransport: ({ assetId, mode, scope, rate }) =>
+		set((state) => {
+			if (state.assetId !== assetId) return state;
+			const isPlaying = mode === "forward" || mode === "reverse";
+			return {
+				playing: isPlaying,
+				transportMode: mode,
+				playbackScope: scope ?? state.playbackScope,
+				rate: rate ?? (isPlaying ? state.rate || 1 : 0),
+			};
+		}),
+	setDiagnostics: (diagnostics) =>
+		set((state) => {
+			if (diagnostics === null) {
+				return state.diagnostics === null ? state : { diagnostics: null };
+			}
+			if (state.assetId !== diagnostics.assetId) return state;
+			if (
+				state.diagnostics &&
+				state.diagnostics.assetId === diagnostics.assetId &&
+				diagnostics.requestToken < state.diagnostics.requestToken
+			) {
+				return state;
+			}
+			return { diagnostics };
+		}),
 }));
 
 export interface SourceControls {
@@ -55,6 +151,10 @@ export interface SourceControls {
 	/** To this second of the source (a tile's hover line moves the monitor's playhead with it). */
 	seek: (seconds: number) => void;
 	insert: () => void;
+	/** Explicit selection audition enforcing [In, Out) boundaries in either direction (EDIT-11). */
+	playSelection?: (options?: { direction?: 1 | -1; rate?: number }) => void;
+	/** Explicit retry of a failed media load (EDIT-12). */
+	retry?: () => void;
 }
 
 /** The mounted source preview registers itself here. */
@@ -100,13 +200,20 @@ let openAt: { assetId: string; seconds: number } | null = null;
 
 /** The pointer moved over a media tile: the item and the second under the line. */
 export function setSkim(next: { assetId: string; seconds: number; duration?: number; fps?: number }): void {
-	skim = { assetId: next.assetId, seconds: Math.max(0, next.seconds), duration: next.duration ?? 0, fps: next.fps && next.fps > 0 ? next.fps : 30 };
+	skim = {
+		assetId: next.assetId,
+		seconds: Math.max(0, next.seconds),
+		duration: next.duration ?? 0,
+		fps: next.fps && next.fps > 0 ? next.fps : 30,
+	};
 	if (skimFrame || typeof requestAnimationFrame === "undefined") return;
 	// once a frame at most: only the latest position matters
 	skimFrame = requestAnimationFrame(() => {
 		skimFrame = 0;
 		const state = useSourceStore.getState();
-		if (skim && state.assetId === skim.assetId && !state.playing) sourceControls.current?.seek(skim.seconds);
+		if (skim && state.assetId === skim.assetId && !state.playing) {
+			sourceControls.current?.seek(skim.seconds);
+		}
 	});
 }
 
@@ -118,10 +225,16 @@ export function clearSkim(assetId: string): void {
 /** Is the pointer over a media tile's hover line? (I / O then belong to that item, wherever the focus is) */
 export const skimActive = (): boolean => skim !== null;
 
-/** The tile's ▶ opens the item in the player AND starts it: the monitor takes this once, when it has the item. */
+/** The tile's ▶ opens the item in the player AND starts it: preserved until playback actually succeeds (EDIT-12). */
 let playOnOpen: string | null = null;
 export function requestPlayOnOpen(assetId: string): void {
 	playOnOpen = assetId;
+}
+export function peekPlayOnOpen(assetId: string): boolean {
+	return playOnOpen === assetId;
+}
+export function consumePlayOnOpen(assetId: string): void {
+	if (playOnOpen === assetId) playOnOpen = null;
 }
 export function takePlayOnOpen(assetId: string): boolean {
 	const wanted = playOnOpen === assetId;
@@ -177,6 +290,7 @@ export function deleteSelectedMedia(): boolean {
 /** The keys that move the monitor's playhead by themselves. */
 const MOVES_PLAYHEAD: ReadonlySet<string> = new Set([
 	"toggle-play",
+	"play-in-to-out",
 	"shuttle-backward",
 	"shuttle-stop",
 	"shuttle-forward",
@@ -201,11 +315,19 @@ export function routeSourceAction(action: TActionWithOptionalArgs): boolean {
 	// no longer where the playhead is. I / O after it mark at the playhead — they used to jump back to the resting
 	// pointer (click a tile, step with the arrows to the frame, I: the mark landed in the middle of the clip; the
 	// gate's «H», 15.11). The next move of the pointer over a tile makes its line the playhead again.
-	if (typeof action === "string" && MOVES_PLAYHEAD.has(action) && skim && skim.assetId === useSourceStore.getState().assetId) skim = null;
+	if (typeof action === "string" && MOVES_PLAYHEAD.has(action) && skim && skim.assetId === useSourceStore.getState().assetId) {
+		skim = null;
+	}
 	switch (action) {
 		case "toggle-play":
 			controls.toggle();
 			return true;
+		case "play-in-to-out":
+			if (controls.playSelection) {
+				controls.playSelection({ direction: 1, rate: 1 });
+				return true;
+			}
+			return false;
 		// K held + J / L: a frame back / forward (actions/shuttle.ts), in the source as on the timeline.
 		case "shuttle-backward":
 			if (shuttleStopKey.isHeld()) controls.step(-1);
