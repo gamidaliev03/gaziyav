@@ -244,7 +244,6 @@ export const RU: Record<string, string> = {
 
 	// Color section
 	Color: "Цвет",
-	Basic: "Основное",
 	Balance: "Баланс",
 	"Saturation and vibrance": "Насыщенность",
 	Curves: "Кривые",
@@ -1519,7 +1518,8 @@ export const RU: Record<string, string> = {
 	"Breaking news": "Срочные новости",
 	"Story screen": "Экран сторис",
 	"Chat": "Чат",
-	"Notification": "Уведомление",
+	"Notification": "Уведомления",
+	"Notifications": "Уведомления",
 	"HUD target": "Прицел HUD",
 	"Comic boom": "Комикс-бум",
 	"Speed lines": "Линии скорости",
@@ -1758,4 +1758,13 @@ export const RU: Record<string, string> = {
 	"Space to listen": "Пробел — прослушать",
 	"Pasted attributes onto 1 clip": "Свойства вставлены на 1 клип",
 	"Pasted attributes onto {n} clips": "Свойства вставлены на {n} клипов",
+	// 1.0.111 global Russian consistency & brand normalization overrides
+	"Basic": "Базовые",
+	"Custom ratio": "Своё",
+	"Searches: the Gaziyav library": "Ищет: библиотека Gaziyav",
+	"With a free Pexels or Pixabay key (Gaziyav → Settings → Services) the search finds much better footage.": "С бесплатным ключом Pexels или Pixabay (Gaziyav → Настройки → Сервисы) поиск находит куда лучшие кадры.",
+	"Copied: paste it into the Vast.ai row of the other Gaziyav.": "Скопировано: вставьте в строку Vast.ai другого Gaziyav.",
+	"Samples are in Gaziyav: ▶ plays at once": "Примеры лежат в Gaziyav: ▶ играет сразу",
+	"Stays on with its models until you turn it off or close Gaziyav": "Работает с моделями, пока не выключишь или не закроешь Gaziyav",
+	"Turned off or with Gaziyav closed, the card and its disk are deleted: nothing is charged. The next ON takes a new card.": "При выключении или закрытии Gaziyav карта и её диск удаляются: ничего не списывается. Следующее «Вкл.» берёт новую карту.",
 };
