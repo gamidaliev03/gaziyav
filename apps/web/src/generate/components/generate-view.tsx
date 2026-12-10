@@ -65,7 +65,7 @@ function RunOrProgress({ kind, disabled, onRun, label, saved }: { kind: Generato
 		);
 	}
 	return (
-		<Button className="h-9 w-full gap-1.5" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
+		<Button className="h-auto min-h-9 w-full gap-1.5 whitespace-normal py-1.5" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
 			<HugeiconsIcon icon={AiMagicIcon} className="size-4" />
 			{label}
 		</Button>
