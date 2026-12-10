@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import {
 	Select,
@@ -18,7 +18,18 @@ import {
 	SectionHeader,
 	SectionTitle,
 } from "@/components/section";
-import { BackgroundContent } from "./background";
+import { ColorPickerContent } from "@/components/ui/color-picker";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import {
+	BACKGROUND_BLUR_INTENSITY_PRESETS,
+	DEFAULT_BACKGROUND_BLUR_INTENSITY,
+} from "@/background/blur";
+import { DEFAULT_BACKGROUND_COLOR, isSameBackground } from "@/background/color";
+import { createLiveSetting } from "@/components/editor/panels/properties/hooks/live-setting";
+import { patternCraftGradients } from "@/data/colors/pattern-craft";
+import { colors } from "@/data/colors/solid";
+import { syntaxUIGradients } from "@/data/colors/syntax-ui";
+import { effectPreviewService } from "@/services/renderer/effect-preview";
 import { DefaultsList } from "@/settings/defaults-list";
 import { FrameRateSmoothRow, ResolutionQualityRow } from "@/neural/components/quality-offer";
 import { offerEnhanceForSize, offerSmoothForFps } from "./upgrade-prompts";
@@ -29,11 +40,12 @@ import { useEditorStore } from "@/editor/editor-store";
 import { usePropertyDraft } from "@/components/editor/panels/properties/hooks/use-property-draft";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Tick02Icon } from "@hugeicons/core-free-icons";
+import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { dimensionToAspectRatio } from "@/utils/geometry";
 import { formatNumberForDisplay } from "@/utils/math";
 import { OcSquarePlusIcon } from "@/components/icons";
-import type { TCanvasSize } from "@/project/types";
+import type { TBackground, TCanvasSize } from "@/project/types";
 import type { FrameRate } from "opencut-wasm";
 
 type SettingsView = "project-info" | "background" | "services";
@@ -127,6 +139,7 @@ const RESOLUTIONS = [
 ];
 
 export function SettingsView() {
+	const t = useT();
 	const [view, setView] = useState<SettingsView>("project-info");
 	const editor = useEditor();
 	const activeProject = useEditor((e) => e.project.getActive());
@@ -258,6 +271,11 @@ export function SettingsView() {
 		<PanelView
 			contentClassName="px-0"
 			scrollClassName="pt-0"
+			headerContent={
+				<span className="truncate text-sm font-semibold tracking-[-0.01em]" data-project-settings-title="">
+					{t("Project settings")}
+				</span>
+			}
 			actions={
 				<Tabs
 					data-settings-tabs=""
@@ -269,10 +287,10 @@ export function SettingsView() {
 					}}
 				>
 					<TabsList>
-						<TabsTrigger value="project-info">General</TabsTrigger>
-						<TabsTrigger value="background">Background</TabsTrigger>
+						<TabsTrigger value="project-info">{t("General")}</TabsTrigger>
+						<TabsTrigger value="background">{t("Background")}</TabsTrigger>
 						{/* this project's own defaults (Settings → Services keeps the app's) */}
-						<TabsTrigger value="services" data-project-services-tab>Services</TabsTrigger>
+						<TabsTrigger value="services" data-project-services-tab>{t("Services")}</TabsTrigger>
 					</TabsList>
 				</Tabs>
 			}
@@ -281,25 +299,25 @@ export function SettingsView() {
 				<div className="flex flex-col">
 					<Section showTopBorder={false}>
 						<SectionHeader>
-							<SectionTitle className="flex-1">Name</SectionTitle>
-							<span className="ml-3 min-w-0 truncate text-sm">
+							<SectionTitle className="flex-1">{t("Name")}</SectionTitle>
+							<span className="ml-3 min-w-0 truncate text-sm" data-no-translate="">
 								{activeProject.metadata.name}
 							</span>
 						</SectionHeader>
 					</Section>
 					<Section showTopBorder={false}>
 						<SectionHeader className="justify-between">
-							<SectionTitle className="flex-1">Frame rate</SectionTitle>
-					<Select
-							value={frameRate.value}
-							onValueChange={(value) => {
-								const fps = floatToFrameRate(parseFloat(value));
-								editor.project.updateSettings({ settings: { fps } });
-								offerSmoothForFps(parseFloat(value));
-							}}
+							<SectionTitle className="flex-1">{t("Frame rate")}</SectionTitle>
+							<Select
+								value={frameRate.value}
+								onValueChange={(value) => {
+									const fps = floatToFrameRate(parseFloat(value));
+									editor.project.updateSettings({ settings: { fps } });
+									offerSmoothForFps(parseFloat(value));
+								}}
 							>
-								<SelectTrigger className="bg-transparent border-none p-1 h-auto">
-									<SelectValue placeholder="Frame rate" />
+								<SelectTrigger size="sm" className="min-w-28">
+									<SelectValue placeholder={t("Frame rate")} />
 								</SelectTrigger>
 								<SelectContent>
 									{frameRate.options.map((option) => (
@@ -314,9 +332,9 @@ export function SettingsView() {
 					<FrameRateSmoothRow />
 					<Section showTopBorder={false}>
 						<SectionHeader className="justify-between">
-							<SectionTitle className="flex-1">Resolution</SectionTitle>
+							<SectionTitle className="flex-1">{t("Resolution")}</SectionTitle>
 							<Select value={String(shortSide)} onValueChange={(value) => setResolution(Number(value))}>
-								<SelectTrigger className="bg-transparent border-none p-1 h-auto">
+								<SelectTrigger size="sm" className="min-w-28">
 									<SelectValue placeholder={`${shortSide}p`} />
 								</SelectTrigger>
 								<SelectContent>
@@ -336,7 +354,7 @@ export function SettingsView() {
 						sectionKey="settings:aspect-ratio"
 					>
 						<SectionHeader>
-							<SectionTitle className="flex-1">Aspect ratio</SectionTitle>
+							<SectionTitle className="flex-1">{t("Aspect ratio")}</SectionTitle>
 						</SectionHeader>
 						<SectionContent className="px-2 flex flex-col gap-1 pb-2">
 							{presetItems.map((preset) => (
@@ -355,7 +373,7 @@ export function SettingsView() {
 							<div className="pb-2">
 								<AspectRatioItem
 									key="custom"
-									label="Custom"
+									label={t("Custom ratio")}
 									previewIcon={<OcSquarePlusIcon />}
 									isSelected={isCustomSelected}
 									onClick={selectCustomCanvasSize}
@@ -364,7 +382,7 @@ export function SettingsView() {
 											<NumberField
 												value={widthDraft.displayValue}
 												className="w-full"
-												aria-label="Width"
+												aria-label={t("Width")}
 												onFocus={widthDraft.onFocus}
 												onChange={widthDraft.onChange}
 												onBlur={widthDraft.onBlur}
@@ -372,7 +390,7 @@ export function SettingsView() {
 											<NumberField
 												value={heightDraft.displayValue}
 												className="w-full"
-												aria-label="Height"
+												aria-label={t("Height")}
 												onFocus={heightDraft.onFocus}
 												onChange={heightDraft.onChange}
 												onBlur={heightDraft.onBlur}
@@ -385,9 +403,181 @@ export function SettingsView() {
 					</Section>
 				</div>
 			)}
-			{view === "background" && <BackgroundContent />}
+			{view === "background" && <ProjectBackgroundContent />}
 			{view === "services" && <DefaultsList scope="project" />}
 		</PanelView>
+	);
+}
+
+const BLUR_PREVIEW_UNIFORM_DIMENSIONS = { width: 1920, height: 1080 } as const;
+const CUSTOM_COLOR_SWATCH_BACKGROUND =
+	"conic-gradient(from 180deg at 50% 50%, #ff5e5e 0deg, #ffb35e 55deg, #fff26b 110deg, #6bff8f 165deg, #5ee7ff 220deg, #6f7cff 275deg, #d76bff 330deg, #ff5e9b 360deg)";
+const COLOR_SECTIONS = [
+	{ id: "colors", title: "Colors", backgrounds: colors, useBackgroundColor: true, showCustomPicker: true },
+	{ id: "pattern-craft", title: "Patterns", backgrounds: patternCraftGradients, showCustomPicker: false },
+	{ id: "syntax-ui", title: "Gradients", backgrounds: syntaxUIGradients, showCustomPicker: false },
+] as const;
+
+const ProjectBlurPreview = memo(
+	({
+		blur,
+		isSelected,
+		onSelect,
+	}: {
+		blur: { label: string; value: number };
+		isSelected: boolean;
+		onSelect: () => void;
+	}) => {
+		const t = useT();
+		const canvasRef = useRef<HTMLCanvasElement>(null);
+
+		useEffect(() => {
+			const renderPreview = () => {
+				if (!canvasRef.current) return;
+				effectPreviewService.renderPreview({
+					effectType: "blur",
+					params: { intensity: blur.value },
+					targetCanvas: canvasRef.current,
+					uniformDimensions: BLUR_PREVIEW_UNIFORM_DIMENSIONS,
+				});
+			};
+			renderPreview();
+			return effectPreviewService.onPreviewImageReady({ callback: renderPreview });
+		}, [blur.value]);
+
+		// Disambiguate "Light" blur intensity from lighting effects ("Свет" vs "Слабое", DEF-08).
+		const displayLabel = blur.label === "Light" ? t("Light blur") : t(blur.label);
+
+		return (
+			<button
+				className={cn(
+					"border-foreground/15 hover:border-primary focus-visible:ring-primary relative aspect-square size-20 cursor-pointer overflow-hidden rounded-lg border outline-none focus-visible:ring-2",
+					isSelected && "border-primary border-2",
+				)}
+				onClick={onSelect}
+				type="button"
+				aria-label={blur.label === "Light" ? t("Light blur") : t(`${blur.label} blur`)}
+			>
+				<canvas ref={canvasRef} className="absolute inset-0 h-full w-full object-cover" />
+				<div className="absolute right-1 bottom-1 left-1 text-center">
+					<span className="rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs" data-no-translate="">
+						{displayLabel}
+					</span>
+				</div>
+			</button>
+		);
+	},
+);
+ProjectBlurPreview.displayName = "ProjectBlurPreview";
+
+function ProjectBackgroundContent() {
+	const t = useT();
+	const editor = useEditor();
+	const activeProject = useEditor((e) => e.project.getActive());
+	const liveBackground = useMemo(
+		() =>
+			createLiveSetting<TBackground | null>({
+				read: () => editor.project.getActiveOrNull()?.settings.background ?? null,
+				write: ({ value, pushHistory }) => {
+					if (value) void editor.project.updateSettings({ settings: { background: value }, pushHistory });
+				},
+				isSame: isSameBackground,
+			}),
+		[editor],
+	);
+	const handleBlurSelect = useCallback(
+		(blurIntensity: number) => liveBackground.commit({ type: "blur", blurIntensity }),
+		[liveBackground],
+	);
+	const previewBackgroundColor = useCallback(
+		(color: string) => liveBackground.preview({ type: "color", color }),
+		[liveBackground],
+	);
+	const commitBackgroundColor = useCallback(
+		(color: string) => liveBackground.commit({ type: "color", color }),
+		[liveBackground],
+	);
+
+	const isBlurBackground = activeProject.settings.background.type === "blur";
+	const isColorBackground = activeProject.settings.background.type === "color";
+	const currentBlurIntensity = isBlurBackground
+		? (activeProject.settings.background as { blurIntensity: number }).blurIntensity
+		: DEFAULT_BACKGROUND_BLUR_INTENSITY;
+	const currentBackgroundColor = isColorBackground
+		? (activeProject.settings.background as { color: string }).color
+		: DEFAULT_BACKGROUND_COLOR;
+	const hasPresetColorMatch = colors.some((color) => color.toLowerCase() === currentBackgroundColor.toLowerCase());
+
+	return (
+		<div className="flex flex-col">
+			<Section collapsible defaultOpen={true} sectionKey="background-blur" showTopBorder={false}>
+				<SectionHeader>
+					<SectionTitle>{t("Blur")}</SectionTitle>
+				</SectionHeader>
+				<SectionContent>
+					<div className="flex flex-wrap gap-2">
+						{BACKGROUND_BLUR_INTENSITY_PRESETS.map((blur) => (
+							<ProjectBlurPreview
+								key={blur.value}
+								blur={blur}
+								isSelected={isBlurBackground && currentBlurIntensity === blur.value}
+								onSelect={() => handleBlurSelect(blur.value)}
+							/>
+						))}
+					</div>
+				</SectionContent>
+			</Section>
+			{COLOR_SECTIONS.map((section) => (
+				<Section key={section.id} collapsible defaultOpen={false} sectionKey={`settings:background-${section.id}`}>
+					<SectionHeader>
+						<SectionTitle>{t(section.title)}</SectionTitle>
+					</SectionHeader>
+					<SectionContent>
+						<div className="flex flex-wrap gap-2">
+							{section.showCustomPicker ? (
+								<Popover>
+									<PopoverTrigger asChild>
+										<button
+											className={cn(
+												"border-foreground/15 hover:border-primary focus-visible:ring-primary relative aspect-square size-20 cursor-pointer overflow-hidden rounded-lg border outline-none focus-visible:ring-2",
+												isColorBackground && !hasPresetColorMatch && "border-primary border-2",
+											)}
+											type="button"
+											aria-label={t("Custom background color")}
+										>
+											<span className="absolute inset-0" style={{ background: CUSTOM_COLOR_SWATCH_BACKGROUND }} />
+											<span className="absolute right-1 bottom-1 size-5 rounded-sm border border-white/70 shadow-sm" style={{ backgroundColor: currentBackgroundColor }} />
+										</button>
+									</PopoverTrigger>
+									<ColorPickerContent
+										value={currentBackgroundColor.replace(/^#/, "").toUpperCase()}
+										onChange={(color) => previewBackgroundColor(`#${color}`)}
+										onChangeEnd={(color) => commitBackgroundColor(`#${color}`)}
+									/>
+								</Popover>
+							) : null}
+							{section.backgrounds.map((bg, i) => (
+								<button
+									key={bg}
+									className={cn(
+										"border-foreground/15 hover:border-primary focus-visible:ring-primary aspect-square size-20 cursor-pointer rounded-lg border outline-none focus-visible:ring-2",
+										isColorBackground && bg.toLowerCase() === currentBackgroundColor.toLowerCase() && "border-primary border-2",
+									)}
+									style={
+										"useBackgroundColor" in section && section.useBackgroundColor
+											? { backgroundColor: bg }
+											: { background: bg, backgroundSize: "cover", backgroundPosition: "center", backgroundRepeat: "no-repeat" }
+									}
+									onClick={() => void commitBackgroundColor(bg)}
+									type="button"
+									aria-label={t("Background {n}", { n: i + 1 })}
+								/>
+							))}
+						</div>
+					</SectionContent>
+				</Section>
+			))}
+		</div>
 	);
 }
 

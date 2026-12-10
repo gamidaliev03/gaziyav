@@ -539,6 +539,7 @@ function MediaAssetDraggable({
 	variant: "card" | "compact";
 	isRounded?: boolean;
 }) {
+	const t = useT();
 	const editor = useEditor();
 	// A selected tile dragged with others selected takes them all along, in the order Media shows them.
 	const { isSelected, selectedIds, orderedIds } = useSelection();
@@ -583,8 +584,8 @@ function MediaAssetDraggable({
 					<button
 						type="button"
 						data-source-open
-						aria-label={playingHere ? `Pause ${item.name} in the player` : `Play ${item.name} in the player`}
-						title={playingHere ? "Pause" : "Play in the player — mark In / Out while it plays"}
+						aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
+						title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
 						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden"
 						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
 						onPointerDown={(event) => event.stopPropagation()}
@@ -876,7 +877,7 @@ function MediaRows({
 					<PendingMediaTile key={row.pending.place?.media?.assetId} job={row.pending} variant={isGrid ? "grid" : "compact"} />
 				) : (
 				<MediaItemWithContextMenu item={row.asset} onRemove={onRemove} key={row.asset.id}>
-					<SelectableItem className={cn(!isGrid && "w-full", landing?.has(row.asset.id) && SETTLE_CLASS)} id={row.asset.id}>
+					<SelectableItem className={cn("rounded-xl p-1.5 transition-colors", !isGrid && "w-full", landing?.has(row.asset.id) && SETTLE_CLASS)} id={row.asset.id}>
 						<MediaAssetDraggable
 							item={row.asset}
 							preview={
@@ -886,7 +887,7 @@ function MediaRows({
 								/>
 							}
 							variant={isGrid ? "card" : "compact"}
-							isRounded={isGrid ? false : undefined}
+							isRounded={isGrid ? true : undefined}
 						/>
 					</SelectableItem>
 				</MediaItemWithContextMenu>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { Share08Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { persist } from "zustand/middleware";
 import { useEditor } from "@/editor/use-editor";
 import { t, useT } from "@/i18n";
 import { Button } from "../ui/button";
+import { Hint } from "../ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { useShellStore } from "./shell-store";
 import { PostDialog } from "@/share/components/post-dialog";
@@ -92,18 +93,20 @@ export function ShareButton() {
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
-			<PopoverTrigger asChild>
-				<Button
-					variant="secondary"
-					size="sm"
-					className="relative h-[22px] w-[18px] rounded-[5px] px-0 after:absolute after:-inset-y-px after:-right-1.5 after:left-0 after:content-['']" data-allow-small=""
-					data-share-button
-					aria-label={t("Share")}
-					title={t("Share")}
-				>
-					<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
-				</Button>
-			</PopoverTrigger>
+			<Hint label={t("Share & publish")}>
+				<PopoverTrigger asChild>
+					<Button
+						variant="secondary"
+						size="icon"
+						className="size-7 shrink-0 rounded-md px-0"
+						data-share-button
+						aria-label={t("Share & publish")}
+						title={t("Share & publish")}
+					>
+						<HugeiconsIcon icon={Share08Icon} className="size-3.5" aria-hidden="true" />
+					</Button>
+				</PopoverTrigger>
+			</Hint>
 			{/* One orange action (Post); the rest are quiet. 6 px below the button, as the header's other menus. */}
 			<PopoverContent align="end" sideOffset={6} className="flex w-64 flex-col gap-2 p-3" data-share-popover>
 				<Button size="sm" data-share-post onClick={() => { setOpen(false); setPosting(true); }}>
