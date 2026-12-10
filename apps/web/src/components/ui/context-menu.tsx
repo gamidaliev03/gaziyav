@@ -103,6 +103,7 @@ const ContextMenuSubContent = React.forwardRef<
 	<ContextMenuPortal>
 		<ContextMenuPrimitive.SubContent
 			ref={ref}
+			data-gz-surface="popover"
 			className={cn(
 				// A long submenu is cut off by the window's edge without this: it scrolls instead (the same room the
 				// menu itself gets — Radix hands it over as --radix-context-menu-content-available-height).
@@ -128,6 +129,7 @@ const ContextMenuContent = React.forwardRef<
 		    touching the bottom edge. */}
 		<ContextMenuPrimitive.Content
 			ref={ref}
+			data-gz-surface="popover"
 			collisionPadding={withChatPadding(collisionPadding, chat)}
 			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
 			sticky={chat ? "always" : undefined}

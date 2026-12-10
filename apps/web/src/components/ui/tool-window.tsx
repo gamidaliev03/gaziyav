@@ -222,6 +222,9 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 	const stored = useToolWindows((s) => s.rects[id]);
 	const max = useToolWindows((s) => s.maximised[id] ?? false);
 	const [moving, setMoving] = useState<ToolRect | null>(null);
+	// Strictly one-way per-mount enter flag: cleared permanently on animationend, drag/resize start, or fallback timer
+	// so dropping/releasing a window can never toggle animation-name back to gz-window-in and flash opacity: 0.
+	const [entering, setEntering] = useState(true);
 	const dragRef = useRef<ToolWindowDragTransaction | null>(null);
 	const root = useRef<HTMLDivElement>(null);
 	// maximised: the whole page under the app's title bar (the Mac's window buttons live there: a title under them is unreadable)
@@ -229,6 +232,12 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 		? { x: 8, y: TITLE_BAR + 4, w: Math.max(1, view.w - 16), h: Math.max(1, view.h - TITLE_BAR - 12) }
 		: fitToolRect(moving ?? stored ?? firstRect(view), view, minSize);
 	const setMax = (on: boolean) => useToolWindows.getState().setMaximised(id, on);
+
+	useEffect(() => {
+		if (!entering) return;
+		const timer = setTimeout(() => setEntering(false), 250);
+		return () => clearTimeout(timer);
+	}, [entering]);
 
 	useEffect(() => {
 		return () => {
@@ -270,6 +279,7 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 		if (edge === "move" && (event.target as HTMLElement).closest("button, input, [role=menu]")) return;
 		event.preventDefault();
 		event.stopPropagation();
+		setEntering(false);
 		const handle = event.currentTarget as HTMLElement;
 		const ownerWin = handle.ownerDocument?.defaultView ?? window;
 		dragRef.current = beginToolWindowDrag({
@@ -302,6 +312,8 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 			role="dialog"
 			aria-label={title}
 			tabIndex={-1}
+			data-gz-surface="window"
+			data-gz-entering={entering ? "" : undefined}
 			data-tool-window={id}
 			data-tool-window-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
 			className={cn(
@@ -309,6 +321,9 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 				className,
 			)}
 			style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, zIndex: stack?.layer }}
+			onAnimationEnd={(event) => {
+				if (event.target === event.currentTarget && event.animationName === "gz-window-in") setEntering(false);
+			}}
 			onPointerDownCapture={stack?.activate}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || moving) return;

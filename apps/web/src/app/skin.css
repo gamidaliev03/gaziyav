@@ -67,7 +67,6 @@
 	--gz-well: #0d0c0b;
 	--gz-key-top: #37332d;
 	--gz-key: #2b2824;
-	--gz-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .dark .panel {
 	--background: #151412;
@@ -239,7 +238,8 @@
 	--secondary: #262320;
 	--secondary-border: #3a352f;
 }
-.dark .bg-popover[role="dialog"] {
+.dark .bg-popover[role="dialog"],
+.dark .bg-popover[role="alertdialog"] {
 	--background: #181613;
 	background-color: rgb(24 22 19 / 0.98);
 	border-radius: 16px;
@@ -276,7 +276,7 @@
 	box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45);
 }
 /* the veil behind a sheet: the editor steps back */
-.dark .fixed.inset-0.z-250.backdrop-blur-sm {
+.dark [data-gz-scrim] {
 	background-color: rgb(8 7 6 / 0.5);
 }
 
@@ -366,40 +366,21 @@
 	box-shadow: 0 0 0 1px var(--primary), 0 18px 44px -10px #000;
 }
 
-/* ───────────────────────── 10. Motion: floating things arrive, cards lift, nothing else moves ───────────────────────── */
+/* ───────────────────────── 10. Motion: overlays arrive, cards lift (floating surfaces live in globals.css) ───────────────────────── */
 @media (prefers-reduced-motion: no-preference) {
-	.dark [role="dialog"].bg-popover[data-state="open"] {
-		animation: gz-sheet 180ms var(--gz-ease) both;
-	}
-	.dark .fixed.inset-0.z-250.backdrop-blur-sm[data-state="open"] {
-		animation: gz-fade 180ms linear both;
-	}
-	.dark [role="menu"][data-state="open"],
-	.dark [role="listbox"][data-state="open"],
-	.dark [data-radix-popper-content-wrapper] > [role="dialog"][data-state="open"] {
-		animation: gz-pop 140ms var(--gz-ease) both;
-	}
 	/* the Text and Scenes views open over the timeline (an overlay, not the timeline's own area) */
 	.dark [data-project-view-open] > .panel.absolute {
-		animation: gz-fade 140ms linear both;
+		animation: gz-fade var(--gz-dur-fast) var(--gz-ease-out) backwards;
 	}
 	/* Home: a card lifts under the pointer */
 	.dark .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl,
 	.dark .pc-canvas a.rounded-lg {
-		transition: transform 160ms var(--gz-ease), background-color 150ms linear;
+		transition: transform var(--gz-dur-fast) var(--gz-ease-out), background-color var(--gz-dur-fast) var(--gz-ease-out);
 	}
 	.dark .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl:hover,
 	.dark .pc-canvas a.rounded-lg:hover {
 		transform: translateY(-2px);
 	}
-}
-@keyframes gz-sheet {
-	from { opacity: 0; transform: scale(0.985); }
-	to { opacity: 1; transform: none; }
-}
-@keyframes gz-pop {
-	from { opacity: 0; transform: translateY(-3px); }
-	to { opacity: 1; transform: none; }
 }
 @keyframes gz-fade {
 	from { opacity: 0; }

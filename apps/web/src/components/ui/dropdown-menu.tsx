@@ -91,6 +91,7 @@ const DropdownMenuSubContent = React.forwardRef<
 	<DropdownMenuPortalHere>
 		<DropdownMenuPrimitive.SubContent
 			ref={ref}
+			data-gz-surface="popover"
 			className={cn(
 				"group/menu bg-popover text-popover-foreground z-[300] min-w-32 overflow-hidden rounded-md border p-1 shadow-lg",
 				className,
@@ -111,6 +112,7 @@ const DropdownMenuContent = React.forwardRef<
 	<DropdownMenuPortalHere>
 		<DropdownMenuPrimitive.Content
 			ref={ref}
+			data-gz-surface="popover"
 			sideOffset={sideOffset}
 			collisionPadding={withChatPadding(collisionPadding, chat)}
 			// with the chat column open a floating thing may leave its trigger's side to stay out of the column

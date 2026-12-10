@@ -157,7 +157,7 @@ export function Segmented<T extends string>({
 						className={cn(
 							// flex-auto: a long label («Transitions») takes the room a short one («Color») doesn't need
 							// never under the 24 px hit target, even for one letter (R G B)
-							"focus-visible:ring-ring min-w-6 flex-auto cursor-pointer truncate rounded-[5px] px-2 font-medium transition-colors focus-visible:ring-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-40",
+							"focus-visible:ring-ring min-w-6 flex-auto cursor-pointer truncate rounded-[5px] px-2 font-medium transition-[background-color,color,box-shadow] duration-140 ease-out focus-visible:ring-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-40",
 							size === "sm" ? "h-6 text-xs" : "h-7 text-[13px]",
 							// in a narrow inspector («Saturation» · «Luminance» at 245 px) a little smaller, never cut
 							"@max-[17.5rem]/insp:px-1 @max-[17.5rem]/insp:text-[11px]",
@@ -179,7 +179,7 @@ export function Segmented<T extends string>({
 							aria-label={t("More")}
 							title={t("More")}
 							data-segment-more=""
-							className={cn("text-foreground/65 hover:text-foreground grid shrink-0 cursor-pointer place-items-center rounded-[5px]", size === "sm" ? "h-6" : "h-7")}
+							className={cn("text-foreground/65 hover:text-foreground grid shrink-0 cursor-pointer place-items-center rounded-[5px] transition-[background-color,color] duration-140 ease-out", size === "sm" ? "h-6" : "h-7")}
 							style={{ width: FOLD_SEGMENT_PX - 4 }}
 						>
 							<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />

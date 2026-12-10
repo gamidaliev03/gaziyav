@@ -119,13 +119,6 @@ function useEstimate(call: Live | null): number | null {
 /** The pill in the header bar: off — the one activity icon (jobs-chip.tsx) shows Claude now (the owner, 12.11). */
 const SHOW_PILL = false;
 
-const STYLE = `
-.studio-titlebar:has([data-agent-pill]) [data-assemble-button] { display: none }
-@keyframes agentview-breathe { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
-.agentview-breathe { animation: agentview-breathe 1600ms ease-in-out infinite }
-@media (prefers-reduced-motion: reduce) { .agentview-breathe { animation: none } }
-`;
-
 /**
  * Claude's state in this project for the header's one activity icon (polish3, 12.11 — the owner: no text pills in the
  * bar): what it is doing in words, and its card. The jobs icon shows it; AgentPill keeps the card, ⌘. and the actions.
@@ -227,7 +220,6 @@ export function AgentPill() {
 	const spoken = [say("Editing assistant"), phrase, price, more > 0 ? say("and {n} more", { n: more }) : "", percent].filter(Boolean).join(" · ");
 	return (
 		<>
-			<style>{STYLE}</style>
 			{SHOW_PILL && kind !== "none" && (
 				<button
 					type="button"
@@ -280,18 +272,35 @@ function useCardPlace(open: boolean) {
 	const [place, setPlace] = useState<React.CSSProperties>({ top: 44, right: 12 });
 	useLayoutEffect(() => {
 		if (!open) return;
+		let observed: Element | null = null;
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
+		const syncObserver = (inspector: Element | null) => {
+			if (!ro || inspector === observed) return;
+			if (observed) ro.unobserve(observed);
+			observed = inspector;
+			if (observed) ro.observe(observed);
+		};
 		const measure = () => {
-			const r = document.querySelector("[data-inspector]")?.getBoundingClientRect();
-			if (!r || r.width < 200) return setPlace({ top: 44, right: 12, maxHeight: "calc(100vh - 64px)" });
-			const top = Math.round(r.top + 8);
-			setPlace({ top, left: Math.max(8, Math.round(r.right - 328)), maxHeight: `calc(100vh - ${top}px - 20px)` });
+			const inspector = document.querySelector("[data-inspector]");
+			syncObserver(inspector);
+			const r = inspector?.getBoundingClientRect();
+			const next: React.CSSProperties =
+				!r || r.width < 200
+					? { top: 44, right: 12, maxHeight: "calc(100vh - 64px)" }
+					: (() => {
+							const top = Math.round(r.top + 8);
+							return { top, left: Math.max(8, Math.round(r.right - 328)), maxHeight: `calc(100vh - ${top}px - 20px)` };
+						})();
+			setPlace((prev) =>
+				prev.top === next.top && prev.left === next.left && prev.right === next.right && prev.maxHeight === next.maxHeight ? prev : next,
+			);
 		};
 		measure();
+		if (ro && document.documentElement) ro.observe(document.documentElement);
 		window.addEventListener("resize", measure);
-		const id = setInterval(measure, 1000);
 		return () => {
 			window.removeEventListener("resize", measure);
-			clearInterval(id);
+			ro?.disconnect();
 		};
 	}, [open]);
 	return place;

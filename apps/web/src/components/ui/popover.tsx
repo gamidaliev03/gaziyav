@@ -45,6 +45,7 @@ const PopoverContent = React.forwardRef<
 	<PopoverPortalHere>
 		<PopoverPrimitive.Content
 			ref={ref}
+			data-gz-surface="popover"
 			align={align}
 			sideOffset={sideOffset}
 			collisionPadding={withChatPadding(collisionPadding, chat)}
