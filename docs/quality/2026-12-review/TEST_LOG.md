@@ -181,3 +181,17 @@
   - Backup `1.0.108`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.108-20261210T155033Z.app`.
   - Installed `/Applications/Gaziyav.app` verified (`1.0.109`, `OinHYEvKVlt1Tq709PxDj`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
   - Isolated post-install smoke (`STUDIO_PORT=3598`): **7/7 PASS**, 0 page errors.
+
+## 2026-12-11 — Интеграция студийного редизайна ИИ-инструментов и Холста нод в кандидат `1.0.110` (Gemini)
+
+- **Ветка:** `dev/polish-107-review` (объединены 3 независимо принятых QA-отдела редизайна с нулём конфликтов: Dept A `e3df5d60`, Dept B `de7051b0`, Dept C `2351c01d` + локализация селекта/кнопки Переводчика видео `583c4009`).
+- **QA-отчёты отделов (все Round-2 PASS):**
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/redesign-a-qa/VERDICT.md` (PASS: 243/243 tests, 1,539/1,539 adaptive browser checks, 0 missing RU strings, 0 tsc errors, 9 real-Chromium PNGs visually inspected)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/redesign-b-qa/VERDICT.md` (PASS: 110/110 tests, 1,539/1,539 adaptive browser checks, 0 missing RU strings, 0 tsc errors, 17 real-Chromium StrictMode+MP4 PNGs visually inspected)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/redesign-c-qa/VERDICT.md` (PASS: 147/147 tests + 5/5 audit probes, 0 missing RU strings, 0 tsc errors, progressive port disclosure & wire drag safety verified)
+- **Единый интеграционный прогон (на `583c4009` с синхронизированным `opencut-wasm` SHA-256 `3451c3a5...`):**
+  - `bun scripts/i18n-missing.mjs --strict`: **PASS (`0 places, 0 strings without Russian`)**
+  - Fresh `tsc --noEmit --incremental false --pretty false`: **PASS (`exit 0`, 0 errors)**
+  - Integrated web Bun suite (cloud, generate, nodes, fal, wavespeed, i18n, assets, renderer, effects, storage, settings, keyboard, actions, share, studio client): **1,027 passed, 0 failed (114,973 assertions across 165 files)**
+  - Adaptive Browser Contract (real headless Chromium): **1,539 passed, 0 failed (656 matrix rows, 0 failures)**
+  - Desktop Node unit suite: **36 passed, 0 failed** (4 prores/native-IPC skipped without native ffmpeg in PATH)
