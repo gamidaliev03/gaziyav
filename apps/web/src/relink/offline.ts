@@ -14,6 +14,7 @@ import type { MediaAsset, MediaType } from "@/media/types";
 import { storageService } from "@/services/storage/service";
 import type { SceneTracks, TimelineElement } from "@/timeline/types";
 import { damagedOriginalOf, isDamaged } from "./damaged";
+import { startRelinkSession } from "./relink-session";
 
 export interface OfflineClip {
 	trackId: string;
@@ -170,6 +171,7 @@ export interface RelinkCandidateInfo {
 	file: File;
 	relativePath: string;
 	size: number;
+	lastModified?: number;
 	type: MediaType | null;
 	duration?: number;
 	width?: number;
@@ -307,6 +309,8 @@ export interface RelinkOptions {
 	onProgress?: (progress: { completed: number; total: number; failed: number }) => void;
 	/** Reuse memoized successful probes across retries so completed probes are not repeated. */
 	probeCache?: WeakMap<File, MediaProbe>;
+	/** When true, also probe uncertain/ambiguous name-matched candidates for distinguishing review metadata. */
+	probeAmbiguous?: boolean;
 }
 
 export interface FolderProbeScan {
@@ -389,6 +393,9 @@ function toCandidateInfo(file: File, probe?: MediaProbe | null): RelinkCandidate
 		file,
 		relativePath: relativePathOf(file),
 		size: file.size,
+		...(typeof file.lastModified === "number" && Number.isFinite(file.lastModified) && file.lastModified > 0
+			? { lastModified: file.lastModified }
+			: {}),
 		type: inferMediaKind(file),
 		...(probe ? { duration: probe.duration, width: probe.width, height: probe.height, timecodeStart: probe.timecodeStart, probe } : {}),
 	};
@@ -572,13 +579,18 @@ export async function discoverRelinkCandidates(
 
 		const uncertain = sameName.length > 0 ? sameName : sameStem;
 		if (uncertain.length > 0) {
+			let failedProbes: File[] = [];
+			if (options.probeAmbiguous && uncertain.length <= 50 && !options.signal?.aborted) {
+				const uncertainScan = await probeFolderCandidates(uncertain, options);
+				failedProbes = uncertainScan.failedProbes;
+			}
 			results.push({
 				mediaId: want.mediaId,
 				name: want.name,
 				status: "ambiguous",
 				match: null,
-				candidates: uncertain.map((file) => toCandidateInfo(file)),
-				failedProbes: [],
+				candidates: uncertain.map((file) => toCandidateInfo(file, options.probeCache?.get(file))),
+				failedProbes,
 				reason: "Candidate name matched, but size or uniqueness could not be verified automatically",
 			});
 			continue;
@@ -602,6 +614,18 @@ export interface RelinkResult {
 	missing: string[];
 	ambiguous: RelinkMatchResult[];
 	incomplete: RelinkMatchResult[];
+	missingItems?: RelinkMatchResult[];
+	failedProbes?: File[];
+	cancelled?: boolean;
+	staleSession?: boolean;
+	refreshFailed?: boolean;
+	retryRefresh?: () => Promise<boolean>;
+}
+
+export interface RelinkApplyCandidateResult {
+	ok: boolean;
+	mediaId: string;
+	error?: string;
 	staleSession?: boolean;
 	refreshFailed?: boolean;
 	retryRefresh?: () => Promise<boolean>;
@@ -661,9 +685,14 @@ export async function relinkFromFiles(
 	const missing: string[] = [];
 	const ambiguous: RelinkMatchResult[] = [];
 	const incomplete: RelinkMatchResult[] = [];
+	const missingItems: RelinkMatchResult[] = [];
+	const failedProbesSet = new Set<File>();
 	const copiesBehind: string[] = [];
 
 	for (const matchResult of discovered) {
+		for (const failed of matchResult.failedProbes) {
+			failedProbesSet.add(failed);
+		}
 		if (options.signal?.aborted) {
 			incomplete.push({ ...matchResult, status: "incomplete", match: null });
 			continue;
@@ -683,6 +712,7 @@ export async function relinkFromFiles(
 		}
 		if (matchResult.status !== "unique" || !matchResult.match) {
 			missing.push(want.name);
+			missingItems.push(matchResult);
 			continue;
 		}
 
@@ -692,10 +722,18 @@ export async function relinkFromFiles(
 			const incompatibility = verifyProcessedCompatibility(processed, want);
 			if (incompatibility) {
 				if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
+				const enrichedCandidate: RelinkCandidateInfo = {
+					...toCandidateInfo(matchResult.match, processed.probe),
+					duration: processed.duration ?? processed.probe?.duration,
+					width: processed.width ?? processed.probe?.width,
+					height: processed.height ?? processed.probe?.height,
+					timecodeStart: processed.probe?.timecodeStart,
+				};
 				ambiguous.push({
 					...matchResult,
 					status: "ambiguous",
 					match: null,
+					candidates: [enrichedCandidate],
 					reason: incompatibility,
 				});
 				missing.push(want.name);
@@ -712,8 +750,17 @@ export async function relinkFromFiles(
 		} catch (error) {
 			console.error("[relink] could not store", want.name, error);
 			missing.push(want.name);
+			missingItems.push({
+				...matchResult,
+				status: "missing",
+				match: null,
+				reason: error instanceof Error ? error.message : "Could not read candidate file",
+			});
 		}
 	}
+
+	const failedProbes = [...failedProbesSet];
+	const cancelled = Boolean(options.signal?.aborted);
 
 	if (!relinked.length) {
 		return {
@@ -721,6 +768,9 @@ export async function relinkFromFiles(
 			missing,
 			ambiguous,
 			incomplete,
+			missingItems,
+			failedProbes,
+			cancelled,
 			...(!isOwnSession() ? { staleSession: true } : {}),
 		};
 	}
@@ -728,7 +778,7 @@ export async function relinkFromFiles(
 	// If the user switched projects or closed/reopened before relink finished, persistence succeeded
 	// for projectId (reopening it will load the relinked media), but we must NOT mutate the new session!
 	if (!isOwnSession()) {
-		return { relinked, missing, ambiguous, incomplete, staleSession: true };
+		return { relinked, missing, ambiguous, incomplete, missingItems, failedProbes, cancelled, staleSession: true };
 	}
 
 	const queueCopies = () => {
@@ -741,13 +791,13 @@ export async function relinkFromFiles(
 	try {
 		await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
 		if (!isOwnSession()) {
-			return { relinked, missing, ambiguous, incomplete, staleSession: true };
+			return { relinked, missing, ambiguous, incomplete, missingItems, failedProbes, cancelled, staleSession: true };
 		}
 		queueCopies();
-		return { relinked, missing, ambiguous, incomplete };
+		return { relinked, missing, ambiguous, incomplete, missingItems, failedProbes, cancelled };
 	} catch {
 		if (!isOwnSession()) {
-			return { relinked, missing, ambiguous, incomplete, staleSession: true };
+			return { relinked, missing, ambiguous, incomplete, missingItems, failedProbes, cancelled, staleSession: true };
 		}
 		// Partial outcome: storage write succeeded, only the in-memory refresh failed.
 		// Scoped retry repeats ONLY loadProjectMedia, never storageService.saveMediaAsset.
@@ -761,7 +811,106 @@ export async function relinkFromFiles(
 				return false;
 			}
 		};
-		return { relinked, missing, ambiguous, incomplete, refreshFailed: true, retryRefresh };
+		return { relinked, missing, ambiguous, incomplete, missingItems, failedProbes, cancelled, refreshFailed: true, retryRefresh };
+	}
+}
+
+/**
+ * Applies a single user-confirmed candidate file to one missing mediaId (DATA-REVIEW-08).
+ * Never mutates any other offline item and strictly honors the originating editor session token (DATA-09).
+ */
+export async function relinkCandidateSelection(
+	editor: EditorCore,
+	{ mediaId, file }: { mediaId: string; file: File },
+): Promise<RelinkApplyCandidateResult> {
+	const project = editor.project.getActiveOrNull();
+	if (!project) return { ok: false, mediaId, error: t("No active project") };
+	const projectId = project.metadata.id;
+	const sessionToken = editor.media.getSessionToken();
+	const isOwnSession = () =>
+		editor.media.getSessionToken() === sessionToken &&
+		editor.project.getActiveOrNull()?.metadata.id === projectId;
+
+	const meta = await storageService.loadMediaMetadata({ projectId, id: mediaId }).catch(() => null);
+	if (!isOwnSession()) {
+		return { ok: false, mediaId, staleSession: true };
+	}
+
+	let processed: Awaited<ReturnType<typeof processMediaAssets>>[number] | undefined;
+	try {
+		[processed] = await processMediaAssets({ files: [file] });
+	} catch (error) {
+		return {
+			ok: false,
+			mediaId,
+			error: error instanceof Error ? error.message : t("Selected file could not be read"),
+		};
+	}
+	if (!processed) {
+		return { ok: false, mediaId, error: t("Selected file could not be read") };
+	}
+	if (!isOwnSession()) {
+		if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
+		return { ok: false, mediaId, staleSession: true };
+	}
+	if (meta?.type && processed.type !== meta.type) {
+		if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
+		return {
+			ok: false,
+			mediaId,
+			error: t("Selected file type ({got}) does not match expected {expected} clip.", {
+				got: processed.type,
+				expected: meta.type,
+			}),
+		};
+	}
+
+	const { editingOriginal, copyBehind, ...rest } = processed;
+	const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source" };
+	try {
+		await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+		if (editingOriginal) {
+			await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
+		}
+	} catch (error) {
+		return {
+			ok: false,
+			mediaId,
+			error: error instanceof Error ? error.message : t("Couldn't save the selected media file"),
+		};
+	}
+
+	if (!isOwnSession()) {
+		return { ok: true, mediaId, staleSession: true };
+	}
+
+	const queueCopy = () => {
+		if (!isOwnSession() || !copyBehind) return;
+		editor.media.queueEditingCopy({ projectId, assetId: mediaId, sessionToken });
+	};
+
+	try {
+		await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
+		if (!isOwnSession()) {
+			return { ok: true, mediaId, staleSession: true };
+		}
+		queueCopy();
+		return { ok: true, mediaId };
+	} catch {
+		if (!isOwnSession()) {
+			return { ok: true, mediaId, staleSession: true };
+		}
+		const retryRefresh = async (): Promise<boolean> => {
+			if (!isOwnSession()) return false;
+			try {
+				await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
+				queueCopy();
+				return isOwnSession();
+			} catch {
+				return false;
+			}
+		};
+		return { ok: true, mediaId, refreshFailed: true, retryRefresh };
 	}
 }
 
@@ -781,70 +930,12 @@ export function pickFolderAndRelink(editor: EditorCore): void {
 		() => {
 			const files = Array.from(input.files ?? []);
 			input.remove();
-			void relinkAndSay(editor, files);
+			if (files.length > 0) {
+				void startRelinkSession(editor, files);
+			}
 		},
 		{ once: true },
 	);
 	input.addEventListener("cancel", () => input.remove(), { once: true });
 	input.click();
-}
-
-async function relinkAndSay(editor: EditorCore, files: File[]): Promise<void> {
-	const projectId = editor.project.getActiveOrNull()?.metadata.id;
-	const sessionToken = editor.media.getSessionToken();
-	const isOwnSession = () =>
-		!!projectId &&
-		editor.media.getSessionToken() === sessionToken &&
-		editor.project.getActiveOrNull()?.metadata.id === projectId;
-
-	const id = toast.loading(t("Looking for the offline files…"));
-	try {
-		const result = await relinkFromFiles(editor, files);
-		if (!isOwnSession() || result.staleSession) {
-			toast.dismiss(id);
-			return;
-		}
-		if (result.refreshFailed) {
-			toast.warning(t("Relinked {n} file(s), but the media list couldn't refresh.", { n: result.relinked.length }), {
-				id,
-				duration: 12_000,
-				...(result.retryRefresh
-					? {
-							action: {
-								label: t("Retry"),
-								onClick: () => {
-									void result.retryRefresh?.().then((ok) => {
-										if (ok && isOwnSession()) {
-											toast.success(t("Relinked {n} file(s)", { n: result.relinked.length }), { id });
-										}
-									});
-								},
-							},
-						}
-					: {}),
-			});
-			return;
-		}
-		if (result.relinked.length && !result.missing.length) {
-			toast.success(t("Relinked {n} file(s)", { n: result.relinked.length }), { id });
-		} else if (result.ambiguous.length || result.incomplete.length) {
-			const uncertainNames = [...result.ambiguous, ...result.incomplete].map((item) => item.name).join(", ");
-			toast.warning(
-				result.relinked.length
-					? t("Relinked {n} file(s); manual review needed for: {names}", { n: result.relinked.length, names: uncertainNames })
-					: t("Could not verify an unambiguous match for: {names}", { names: uncertainNames }),
-				{ id, duration: 12_000 },
-			);
-		} else if (result.relinked.length) {
-			toast.warning(t("Relinked {n} file(s); not in that folder: {names}", { n: result.relinked.length, names: result.missing.join(", ") }), { id, duration: 12_000 });
-		} else {
-			toast.error(t("Not in that folder: {names}", { names: result.missing.join(", ") || "—" }), { id, duration: 12_000 });
-		}
-	} catch (error) {
-		if (!isOwnSession()) {
-			toast.dismiss(id);
-			return;
-		}
-		toast.error(t("Couldn't relink"), { id, description: error instanceof Error ? error.message : undefined });
-	}
 }
