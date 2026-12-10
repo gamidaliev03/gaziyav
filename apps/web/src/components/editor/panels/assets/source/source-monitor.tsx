@@ -2,10 +2,19 @@
 
 import { useT } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft01Icon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
+import { ArrowLeft01Icon, FullScreenIcon, MoreHorizontalIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useResizeObserver } from "@/hooks/use-resize-observer";
 import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import {
@@ -74,7 +83,12 @@ export function insertMediaIntoRow({ editor, assets }: { editor: EditorCore; ass
  * timeline at the playhead. The timeline's picture comes back with ✕, when the timeline plays or on a press in the
  * timeline.
  */
-export function SourcePlayer() {
+type SourceViewportProps = {
+	isFullscreen: boolean;
+	onToggleFullscreen: () => void;
+};
+
+export function SourcePlayer({ isFullscreen, onToggleFullscreen }: SourceViewportProps) {
 	const editor = useEditor();
 	const assets = useEditor((e) => e.media.getAssets());
 	const assetId = useSourceStore((state) => state.assetId);
@@ -100,14 +114,51 @@ export function SourcePlayer() {
 		};
 	}, [assetId, close, editor]);
 	if (!asset) return null;
-	return <Monitor key={asset.id} asset={asset} editor={editor} onClose={close} />;
+	return (
+		<Monitor
+			key={asset.id}
+			asset={asset}
+			editor={editor}
+			onClose={close}
+			isFullscreen={isFullscreen}
+			onToggleFullscreen={onToggleFullscreen}
+		/>
+	);
 }
 
-function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: EditorCore; onClose: () => void }) {
+function Monitor({
+	asset,
+	editor,
+	onClose,
+	isFullscreen,
+	onToggleFullscreen,
+}: { asset: MediaAsset; editor: EditorCore; onClose: () => void } & SourceViewportProps) {
 	const tr = useT();
 	const url = useAssetUrl(asset);
 	const media = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
 	const root = useRef<HTMLDivElement>(null);
+	const secondaryActions = useRef<HTMLDivElement>(null);
+	const moreButton = useRef<HTMLButtonElement>(null);
+	const [layout, setLayout] = useState({ compact: true, short: true });
+	const [moreOpen, setMoreOpen] = useState(false);
+	useEffect(() => {
+		// The player's existing Escape shortcut exits full screen in the capture phase.
+		// Close this menu too, so it cannot linger over the restored, smaller panel.
+		setMoreOpen(false);
+	}, [isFullscreen]);
+	const onResize = useCallback((entry: ResizeObserverEntry) => {
+		const compact = entry.contentRect.width < 640;
+		const short = entry.contentRect.height < 280;
+		// Move keyboard focus before hiding the optional controls. The media and transport
+		// stay in the same DOM positions: resizing must not restart playback or clear marks.
+		if (compact && secondaryActions.current?.contains(document.activeElement)) {
+			moreButton.current?.focus({ preventScroll: true });
+		}
+		setLayout((previous) =>
+			previous.compact === compact && previous.short === short ? previous : { compact, short },
+		);
+	}, []);
+	useResizeObserver({ ref: root, onResize });
 	const marks = useSourceMarks((state) => state.marks[asset.id]);
 	const clearMarks = useSourceMarks((state) => state.clear);
 	const [previewMarks, setPreviewMarks] = useState<SourceMarks | undefined>(undefined);
@@ -244,6 +295,18 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 		? formatSourceMarkedDuration({ asset, range: effectiveRange, translate: tr })
 		: null;
 
+	const selectionPlaying = playing && playbackScope === "selection";
+	const toggleSelectionPlayback = () => {
+		if (selectionPlaying) controllerRef.current?.stop();
+		else controllerRef.current?.playSelection({ direction: 1, rate: 1 });
+	};
+	const positionLabel = tr("Position {current} of {total}", { current: posText, total: totalText });
+	const inLabel = tr("Mark source In point (I)");
+	const outLabel = tr("Mark source Out point (O)");
+	const expandLabel = isFullscreen
+		? tr("Return source preview to its panel (Esc)")
+		: tr("Expand source preview");
+
 	const showDiagnosticBanner =
 		diagnostics.status === "blocked" ||
 		diagnostics.status === "failed" ||
@@ -255,33 +318,53 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 			tabIndex={-1}
 			data-source-monitor
 			{...{ [SOURCE_SCOPE_ATTR]: "" }}
-			className="bg-background group/source absolute inset-0 z-20 flex flex-col gap-2 p-2 outline-none"
+			data-source-layout={layout.compact ? "compact" : "wide"}
+			data-source-short={layout.short || undefined}
+			className={cn(
+				"bg-background group/source absolute inset-0 z-20 flex min-w-0 flex-col overflow-y-auto p-2 outline-none",
+				layout.short ? "gap-1" : "gap-2",
+			)}
 			onPointerDown={() => {
 				// Clicking anywhere in the source preview makes it the keyboard target (Space, I, O…).
 				if (!root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
 			}}
 		>
-			<div className="flex items-center gap-1.5">
+			<div className="flex min-w-0 shrink-0 items-center gap-1.5">
 				<span className="group-focus-within/source:bg-primary group-focus-within/source:text-primary-foreground bg-muted text-muted-foreground rounded px-1 text-[9px] font-semibold tracking-wide">
 					SOURCE
 				</span>
-				<span className="min-w-0 flex-1 truncate text-xs" title={displayName} data-source-title>
+				<span className="min-w-0 flex-1 truncate text-xs" title={displayName} translate="no" data-source-title>
 					{displayName}
 				</span>
-				{/* The way back to the edit, said in words: always keyboard-accessible even when media fails to load (EDIT-12). */}
+				<Button
+					variant="ghost"
+					size="icon"
+					className="size-7 shrink-0"
+					data-source-expand
+					aria-label={expandLabel}
+					title={expandLabel}
+					aria-pressed={isFullscreen}
+					onClick={onToggleFullscreen}
+				>
+					<HugeiconsIcon icon={FullScreenIcon} className="size-3.5" />
+				</Button>
+				{/* The way back to the edit remains available even when media fails to load. */}
 				<button
 					type="button"
 					data-source-back
 					aria-label={tr("Back to the timeline")}
 					title={tr("Back to the timeline's picture")}
-					className="bg-foreground text-background hover:bg-foreground/90 focus-visible:ring-ring flex h-6 shrink-0 items-center gap-1 rounded-full pr-2.5 pl-2 text-[11px] font-medium focus-visible:ring-2 focus-visible:outline-hidden"
+					className={cn(
+						"bg-foreground text-background hover:bg-foreground/90 focus-visible:ring-ring flex h-7 shrink-0 items-center justify-center gap-1 rounded-full text-[11px] font-medium focus-visible:ring-2 focus-visible:outline-hidden",
+						layout.compact ? "w-7" : "pr-2.5 pl-2",
+					)}
 					onClick={() => {
 						controllerRef.current?.stop();
 						onClose();
 					}}
 				>
 					<HugeiconsIcon icon={ArrowLeft01Icon} className="size-3" />
-					{tr("Back to timeline")}
+					<span className={layout.compact ? "sr-only" : undefined}>{tr("Back to timeline")}</span>
 				</button>
 			</div>
 
@@ -292,7 +375,10 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 					: ""}
 			</div>
 
-			<div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded bg-black">
+			<div
+				data-source-media
+				className="relative flex min-h-16 flex-1 items-center justify-center overflow-hidden rounded bg-black"
+			>
 				{isImage ? (
 					url ? (
 						// eslint-disable-next-line @next/next/no-img-element
@@ -374,7 +460,7 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 				{showDiagnosticBanner && (
 					<div
 						data-source-diagnostic={diagnostics.status}
-						className="bg-background/90 text-foreground absolute inset-x-3 bottom-3 flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5 text-xs shadow-md backdrop-blur-xs"
+						className="bg-background/90 text-foreground absolute inset-x-2 bottom-2 flex max-h-[calc(100%_-_1rem)] flex-wrap items-center justify-between gap-2 overflow-y-auto rounded-md border p-2 text-xs shadow-md backdrop-blur-xs"
 					>
 						<p className="min-w-0 flex-1">
 							{diagnostics.status === "recovering"
@@ -436,110 +522,144 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 						onClearIn={() => controllerRef.current?.clearIn()}
 						onClearOut={() => controllerRef.current?.clearOut()}
 					/>
-					<div className="flex flex-wrap items-center gap-1">
+					<div className="flex min-w-0 shrink-0 items-center gap-1" data-source-transport>
 						<Button
 							variant="ghost"
 							size="icon"
 							className="size-7 shrink-0"
 							data-source-play-free
 							aria-label={playing ? tr("Pause source") : tr("Play source")}
+							title={playing ? tr("Pause source") : tr("Play source")}
 							onClick={() => controllerRef.current?.toggle()}
 						>
-							{playing ? (
-								<HugeiconsIcon icon={PauseIcon} className="size-3.5" />
-							) : (
-								<HugeiconsIcon icon={PlayIcon} className="size-3.5" />
-							)}
+							<HugeiconsIcon icon={playing ? PauseIcon : PlayIcon} className="size-3.5" />
 						</Button>
 						<span
 							data-source-timecode
-							aria-label={tr("Position {current} of {total}", {
-								current: posText,
-								total: totalText,
-							})}
-							className="text-muted-foreground inline-block min-w-[27ch] shrink-0 font-mono text-[10px] tabular-nums whitespace-nowrap"
+							aria-label={positionLabel}
+							title={positionLabel}
+							className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[10px] tabular-nums"
 						>
-							{posText} / {totalText}
+							{posText}{!layout.compact && (" / " + totalText)}
 						</span>
 						{markedInfo && (
 							<span
 								data-source-marked-duration
-								aria-label={tr("Marked duration: {duration}", {
-									duration: markedInfo.accessibleLabel,
-								})}
-								className="bg-muted text-foreground inline-flex h-5 shrink-0 items-center rounded px-1.5 font-mono text-[10px] tabular-nums whitespace-nowrap"
+								aria-label={tr("Marked duration: {duration}", { duration: markedInfo.accessibleLabel })}
+								title={markedInfo.accessibleLabel}
+								className={cn(
+									"bg-muted text-foreground h-5 max-w-[20%] min-w-0 truncate rounded px-1.5 font-mono text-[10px] leading-5 tabular-nums",
+									layout.compact && "hidden",
+								)}
 							>
 								{markedInfo.label}
 							</span>
 						)}
-						<div className="ml-auto flex items-center gap-1">
-							{effectiveRange && (
-								<Button
-									variant={playing && playbackScope === "selection" ? "secondary" : "outline"}
-									size="sm"
-									className="h-6 px-1.5 text-[10px]"
-									data-source-play-selection
-									aria-label={
-										playing && playbackScope === "selection"
-											? tr("Stop selection playback")
-											: tr("Play Selection")
-									}
-									title={tr("Play marked [In, Out) selection")}
-									onClick={() => {
-										if (playing && playbackScope === "selection") {
-											controllerRef.current?.stop();
-										} else {
-											controllerRef.current?.playSelection({ direction: 1, rate: 1 });
-										}
-									}}
-								>
-									{playing && playbackScope === "selection"
-										? tr("Stop Selection")
-										: tr("Play Selection")}
-								</Button>
-							)}
-							{/* «Clear» stands BEFORE In and Out: the row is pressed to the right, so the two never move when it
-							    appears — at the end it took the place of «Out», and a second click there wiped the marks (15.11) */}
-							{effectiveRange && (
-								<Button
-									variant="ghost"
-									size="sm"
-									className="h-6 px-1 text-[10px]"
-									title={tr("Clear In/Out (⌥X)")}
-									onClick={() => clearMarks({ id: asset.id })}
-									data-source-clear
-								>
-									{tr("Clear")}
-								</Button>
-							)}
+						<div
+							ref={secondaryActions}
+							className={cn("flex max-w-[45%] min-w-0 items-center gap-1", layout.compact && "hidden")}
+						>
 							<Button
-								variant="outline"
+								variant={selectionPlaying ? "secondary" : "outline"}
 								size="sm"
-								className="h-6 px-1.5 text-[10px]"
-								title={tr("Mark In (I)")}
-								onClick={() => controllerRef.current?.markIn()}
-								data-source-mark="in"
+								className="h-7 min-w-0 shrink px-1.5 text-[10px]"
+								data-source-play-selection
+								disabled={!effectiveRange}
+								aria-label={selectionPlaying ? tr("Stop selection playback") : tr("Play Selection")}
+								title={selectionPlaying ? tr("Stop selection playback") : tr("Play marked [In, Out) selection")}
+								onClick={toggleSelectionPlayback}
 							>
-								{tr("In")}
+								<span className="truncate">{selectionPlaying ? tr("Stop Selection") : tr("Play Selection")}</span>
 							</Button>
 							<Button
-								variant="outline"
+								variant="ghost"
 								size="sm"
-								className="h-6 px-1.5 text-[10px]"
-								title={tr("Mark Out (O)")}
-								onClick={() => controllerRef.current?.markOut()}
-								data-source-mark="out"
+								className="h-7 shrink-0 px-1 text-[10px]"
+								title={tr("Clear In/Out (⌥X)")}
+								aria-label={tr("Clear In/Out (⌥X)")}
+								disabled={!effectiveRange}
+								onClick={() => clearMarks({ id: asset.id })}
+								data-source-clear
 							>
-								{tr("Out")}
+								{tr("Clear")}
 							</Button>
 						</div>
+						{/* Primary boundary controls stay fixed at the right as marks appear or the panel changes size.
+						    Only these literal editing abbreviations bypass the generic fade In/Out translations. */}
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-7 shrink-0 px-2 text-[11px]"
+							title={inLabel}
+							aria-label={inLabel}
+							onClick={() => controllerRef.current?.markIn()}
+							data-source-mark="in"
+						>
+							<span translate="no">In</span>
+						</Button>
+						<Button
+							variant="outline"
+							size="sm"
+							className="h-7 shrink-0 px-2 text-[11px]"
+							title={outLabel}
+							aria-label={outLabel}
+							onClick={() => controllerRef.current?.markOut()}
+							data-source-mark="out"
+						>
+							<span translate="no">Out</span>
+						</Button>
+						<DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
+							<DropdownMenuTrigger asChild>
+								<Button
+									ref={moreButton}
+									variant="ghost"
+									size="icon"
+									className="size-7 shrink-0"
+									data-source-more
+									aria-label={tr("More source controls")}
+									title={tr("More source controls")}
+								>
+									<HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="end"
+								className="max-w-[calc(100vw-1rem)]"
+								onCloseAutoFocus={(event) => {
+									event.preventDefault();
+									event.stopPropagation();
+									moreButton.current?.focus({ preventScroll: true });
+								}}
+							>
+								<DropdownMenuLabel className="text-muted-foreground font-mono text-[10px] tabular-nums">
+									{posText} / {totalText}
+									{markedInfo && <span className="ml-2">{markedInfo.label}</span>}
+								</DropdownMenuLabel>
+								<DropdownMenuItem
+									disabled={!effectiveRange}
+									data-source-play-selection-menu
+									onSelect={toggleSelectionPlayback}
+								>
+									{selectionPlaying ? tr("Stop selection playback") : tr("Play Selection")}
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									disabled={!effectiveRange}
+									data-source-clear-menu
+									onSelect={() => clearMarks({ id: asset.id })}
+								>
+									{tr("Clear In/Out (⌥X)")}
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								<DropdownMenuItem onSelect={onToggleFullscreen}>{expandLabel}</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
 					</div>
 				</>
 			)}
-			<div className="flex items-center gap-1.5">
+			<div className="flex min-w-0 shrink-0 items-center gap-1.5">
 				<Button
 					size="sm"
-					className="h-7 flex-1 font-mono text-xs tabular-nums"
+					className="h-7 min-w-0 flex-1 font-mono text-xs tabular-nums"
 					onClick={insert}
 					aria-label={tr("Insert {what} at playhead", {
 						what: markedInfo ? markedInfo.accessibleLabel : tr("whole clip"),
@@ -547,9 +667,11 @@ function Monitor({ asset, editor, onClose }: { asset: MediaAsset; editor: Editor
 					title={tr("Insert at the timeline playhead (↵ or double-click the tile)")}
 					data-source-insert
 				>
-					{tr("Insert {what} at playhead", {
-						what: markedInfo ? markedInfo.label : tr("whole clip"),
-					})}
+					<span className="truncate">
+						{tr("Insert {what} at playhead", {
+							what: markedInfo ? markedInfo.label : tr("whole clip"),
+						})}
+					</span>
 				</Button>
 			</div>
 		</div>
@@ -708,7 +830,7 @@ function ScrubBar({
 		<div
 			ref={bar}
 			data-source-scrub
-			className={cn("bg-accent relative h-5 cursor-pointer touch-none overflow-hidden rounded")}
+			className={cn("bg-accent relative h-5 shrink-0 cursor-pointer touch-none overflow-hidden rounded")}
 			onPointerDown={(event) => startPointerGesture(event)}
 			onPointerMove={(event) => {
 				dragControllerRef.current?.pointerMove({

@@ -532,7 +532,7 @@ function PreviewCanvas({
 						/>
 					</ContextMenu>
 					{/* A media item clicked in Media plays here, over the timeline's picture. */}
-					<SourcePlayer />
+					<SourcePlayer isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
 				</div>
 				{/* The colour scopes (src/colour/scopes): a strip between the picture and the bar, nothing while closed. */}
 				<ScopesStrip />
