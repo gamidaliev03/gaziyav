@@ -37,11 +37,13 @@ export interface TikTokCapabilities {
 	canPostMore: boolean;
 }
 
-/** Preview & express consent bound to an immutable digest of rendered variant, caption, audience, and account. */
+/** Preview & express consent bound to an immutable digest of finalized video artifact, variant, caption, audience, and account. */
 export interface TikTokConsent {
 	contentPreviewConfirmed: boolean;
 	expressConsentGiven: boolean;
 	digest: string;
+	/** Immutable finalized artifact / media revision identity (e.g. artifact:sha256:<hex>:<bytes>). */
+	mediaRevision: string;
 }
 
 /** TikTok's own choices for a post (its rules: the person picks them; nothing is assumed). */
@@ -55,12 +57,27 @@ export interface TikTokChoice {
 
 export interface TikTokDigestInput {
 	accountId: string;
+	/** Immutable finalized video artifact identity (never a bare format label like "project"). */
+	mediaRevision: string;
 	renderVariant: string;
 	caption: string;
 	privacyLevel: string;
 	allowComment: boolean;
 	allowDuet: boolean;
 	allowStitch: boolean;
+}
+
+/** Canonical immutable media revision identity for a staged/rendered video artifact (sha256 + byte length). */
+export function artifactMediaRevision(checksum: string, bytes: number): string {
+	return `artifact:sha256:${String(checksum ?? "").trim().toLowerCase()}:${Math.max(0, Math.round(bytes))}`;
+}
+
+/** Validates that a mediaRevision carries an immutable cryptographic artifact/revision identity (not empty or a format label). */
+export function isValidMediaRevision(revision: unknown): revision is string {
+	if (typeof revision !== "string") return false;
+	const v = revision.trim();
+	if (!v) return false;
+	return /^(artifact:sha256:[0-9a-f]{64}:\d+|revision:[0-9a-f]{16,64})$/i.test(v);
 }
 
 export type TikTokValidationResult =
@@ -141,11 +158,14 @@ export function sha256Hex(message: string): string {
 	return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, "0")).join("");
 }
 
-/** Immutable digest tying TikTok preview and express consent to account, rendered variant, caption, and audience. */
+/** Immutable digest tying TikTok preview and express consent to account, finalized media artifact, variant, caption, and audience. */
 export function tiktokConsentDigest(input: TikTokDigestInput): string {
+	const mediaRevision = typeof input.mediaRevision === "string" ? input.mediaRevision.trim() : "";
 	return sha256Hex(
 		JSON.stringify({
+			v: 2,
 			accountId: input.accountId,
+			mediaRevision,
 			renderVariant: input.renderVariant,
 			caption: input.caption,
 			privacyLevel: input.privacyLevel,
@@ -199,16 +219,29 @@ export function validateTikTokTarget(choice: TikTokChoice | undefined, caps: Tik
 	if (choice?.allowDuet && !caps.allow.duet) reasons.push("TikTok: duets are disabled for this account.");
 	if (choice?.allowStitch && !caps.allow.stitch) reasons.push("TikTok: stitches are disabled for this account.");
 	if (digestInput) {
-		const expected = tiktokConsentDigest({
-			...digestInput,
-			privacyLevel,
-			allowComment: !!choice?.allowComment,
-			allowDuet: !!choice?.allowDuet,
-			allowStitch: !!choice?.allowStitch,
-		});
-		const c = choice?.consent;
-		if (!c || c.contentPreviewConfirmed !== true || c.expressConsentGiven !== true || c.digest !== expected) {
-			reasons.push("TikTok: preview and confirm consent for this account.");
+		const mediaRevision = typeof digestInput.mediaRevision === "string" ? digestInput.mediaRevision.trim() : "";
+		if (!isValidMediaRevision(mediaRevision)) {
+			reasons.push("TikTok: consent must be bound to the finalized video artifact.");
+		} else {
+			const expected = tiktokConsentDigest({
+				...digestInput,
+				mediaRevision,
+				privacyLevel,
+				allowComment: !!choice?.allowComment,
+				allowDuet: !!choice?.allowDuet,
+				allowStitch: !!choice?.allowStitch,
+			});
+			const c = choice?.consent;
+			if (
+				!c ||
+				c.contentPreviewConfirmed !== true ||
+				c.expressConsentGiven !== true ||
+				!isValidMediaRevision(c.mediaRevision) ||
+				c.mediaRevision.trim() !== mediaRevision ||
+				c.digest !== expected
+			) {
+				reasons.push("TikTok: preview and confirm consent for this account.");
+			}
 		}
 	}
 	if (reasons.length) return { ok: false, reasons, privacyInvalidated };
@@ -315,7 +348,13 @@ export function lateBody(t: LateTarget, mediaUrl: string, intent: PublishIntent)
 	if (t.platform === "tiktok") {
 		if (!t.tiktok?.privacyLevel) throw new Error("TikTok: choose who can watch.");
 		const consent = t.tiktok.consent;
-		if (!consent || consent.contentPreviewConfirmed !== true || consent.expressConsentGiven !== true || !consent.digest) {
+		if (
+			!consent ||
+			consent.contentPreviewConfirmed !== true ||
+			consent.expressConsentGiven !== true ||
+			!consent.digest ||
+			!isValidMediaRevision(consent.mediaRevision)
+		) {
 			throw new Error("TikTok: preview and confirm consent for this account.");
 		}
 		target.platformSpecificData = {

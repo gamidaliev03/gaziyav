@@ -53,7 +53,8 @@ function video(bytes = 300_000) {
 	const dir = path.join(store.shareDir(), "videos");
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, `${id}.mp4`), crypto.randomBytes(bytes));
-	return { id, bytes };
+	const info = store.videoArtifactInfo(id);
+	return { id, bytes, mediaRevision: info.mediaRevision };
 }
 
 async function settled(ids: string[], timeout = 10_000) {
@@ -99,6 +100,7 @@ describe("Late on the server, against the stand-in", () => {
 		const v = video();
 		const tkDigest = tiktokConsentDigest({
 			accountId: tk?.id ?? "",
+			mediaRevision: v.mediaRevision,
 			renderVariant: v.id,
 			caption: captionFor(text),
 			privacyLevel: "SELF_ONLY",
@@ -121,7 +123,7 @@ describe("Late on the server, against the stand-in", () => {
 								allowComment: true,
 								allowDuet: false,
 								allowStitch: false,
-								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest: tkDigest },
+								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision: v.mediaRevision, digest: tkDigest },
 							},
 						}
 					: {}),
@@ -245,6 +247,7 @@ describe("Late on the server, against the stand-in", () => {
 		const v2 = video();
 		const tkDigest = tiktokConsentDigest({
 			accountId: tk?.id ?? "",
+			mediaRevision: v2.mediaRevision,
 			renderVariant: v2.id,
 			caption: captionFor(text),
 			privacyLevel: "SELF_ONLY",
@@ -267,7 +270,7 @@ describe("Late on the server, against the stand-in", () => {
 								allowComment: false,
 								allowDuet: false,
 								allowStitch: false,
-								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest: tkDigest },
+								consent: { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision: v2.mediaRevision, digest: tkDigest },
 							},
 						}
 					: {}),

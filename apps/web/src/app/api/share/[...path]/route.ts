@@ -20,16 +20,18 @@
 //   POST /api/share/smm          { platforms, material, seconds, frames, ai, heard, heardLanguage, lang, scenes } → { summary, entries } | { error, setup }
 //   POST /api/share/smm/timing   { accounts: [{ id, platform }] } → { timing } (the accounts' own best hour, Late's analytics)
 //   POST /api/share/cover        raw JPEG → { id } (YouTube's cover picture for a post)
+import fs from "node:fs";
+import { Readable } from "node:stream";
 import { StudioError, explain } from "@/studio/server/errors";
 import * as posts from "@/share/server/posts";
 import { writeCaption } from "@/share/server/caption-writer";
 import { isRenderedFile, renderedStream } from "@/export/server/rendered-file";
-import { LeaseExpiredError, releaseVideoLease, renewVideoLease, saveVideo } from "@/share/server/store";
+import { LeaseExpiredError, probeVideoArtifactDurationSec, releaseVideoLease, renewVideoLease, saveVideo, videoPath } from "@/share/server/store";
 import { BRAIN_OFF } from "@/studio/server/brain";
 import { SITES } from "@/share/sites";
 import * as late from "@/share/server/late";
 import { createLate } from "@/share/server/late-posts";
-import type { TikTokChoice } from "@/share/late";
+import { artifactMediaRevision, type TikTokChoice } from "@/share/late";
 import type { LateView, PublishIntent } from "@/share/types";
 import * as smm from "@/share/server/smm";
 
@@ -91,6 +93,46 @@ export async function GET(req: Request, ctx: Ctx) {
 			return fail(error);
 		}
 	}
+	if (route === "video") {
+		try {
+			const id = String(new URL(req.url).searchParams.get("id") ?? "");
+			const file = videoPath(id);
+			const size = fs.statSync(file).size;
+			const range = req.headers.get("range");
+			if (range) {
+				const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+				if (m && (m[1] || m[2]) && size > 0) {
+					const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+					const end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+					if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < size) {
+						const stream = Readable.toWeb(fs.createReadStream(file, { start, end })) as unknown as ReadableStream;
+						return new Response(stream, {
+							status: 206,
+							headers: {
+								"Content-Type": "video/mp4",
+								"Content-Length": String(end - start + 1),
+								"Content-Range": `bytes ${start}-${end}/${size}`,
+								"Accept-Ranges": "bytes",
+								"Cache-Control": "private, no-store",
+							},
+						});
+					}
+				}
+			}
+			const stream = Readable.toWeb(fs.createReadStream(file)) as unknown as ReadableStream;
+			return new Response(stream, {
+				status: 200,
+				headers: {
+					"Content-Type": "video/mp4",
+					"Content-Length": String(size),
+					"Accept-Ranges": "bytes",
+					"Cache-Control": "private, no-store",
+				},
+			});
+		} catch (error) {
+			return fail(error);
+		}
+	}
 	if (route === "sites") return json(SITES);
 	if (route === "smm/asked") return json({ asked: smm.lastAsked() });
 	if (route === "due") return json({ posts: posts.due() });
@@ -129,6 +171,7 @@ function parseTikTokChoice(raw: unknown): TikTokChoice | undefined {
 						contentPreviewConfirmed: rawConsent.contentPreviewConfirmed === true,
 						expressConsentGiven: rawConsent.expressConsentGiven === true,
 						digest: String(rawConsent.digest ?? ""),
+						mediaRevision: typeof rawConsent.mediaRevision === "string" ? rawConsent.mediaRevision.trim() : "",
 					},
 				}
 			: {}),
@@ -151,7 +194,15 @@ export async function POST(req: Request, ctx: Ctx) {
 			const intentId = u.searchParams.get("intentId") ?? undefined;
 			if (from && !isRenderedFile(from)) return json({ error: "The rendered file is gone. Post again." }, 400);
 			const saved = await saveVideo(from ? renderedStream(from) : req.body, false, { intentId });
-			return json({ id: saved.id, leaseId: saved.leaseId, checksum: saved.checksum });
+			const durationSec = await probeVideoArtifactDurationSec(saved.path);
+			return json({
+				id: saved.id,
+				leaseId: saved.leaseId,
+				checksum: saved.checksum,
+				bytes: saved.bytes,
+				mediaRevision: artifactMediaRevision(saved.checksum, saved.bytes),
+				...(durationSec !== null ? { durationSec } : {}),
+			});
 		}
 		if (route === "video/renew") {
 			const ids = Array.isArray(body.ids) ? body.ids.map(String) : typeof body.id === "string" ? [body.id] : [];

@@ -6,7 +6,9 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { StudioError } from "@/studio/server/errors";
+import { probe } from "@/studio/server/media";
 import { studioHome } from "@/studio/server/settings";
+import { artifactMediaRevision } from "../late";
 import type { Post, StoreHealth } from "../types";
 
 export const TERMINAL_HISTORY_LIMIT = 60;
@@ -483,6 +485,146 @@ export function videoPath(id: string): string {
 	const file = path.join(videosDir(), `${id}.mp4`);
 	if (!fs.existsSync(file)) throw new StudioError("The exported video for this post is gone. Post it again from the project.");
 	return file;
+}
+
+export interface VideoArtifactInfo {
+	videoId: string;
+	path: string;
+	checksum: string;
+	bytes: number;
+	mediaRevision: string;
+	durationSec: number | null;
+}
+
+/**
+ * Reads the MP4 container duration from `moov` → `mvhd` using bounded box-header seeks (never buffers whole video).
+ * Returns null if the file is not a standard MP4 or has no finite positive duration in `mvhd`.
+ */
+export function parseMp4DurationSec(file: string): number | null {
+	let fd: number;
+	try {
+		fd = fs.openSync(file, "r");
+	} catch {
+		return null;
+	}
+	try {
+		const fileSize = fs.fstatSync(fd).size;
+		if (fileSize < 16) return null;
+		const header = Buffer.alloc(16);
+
+		const readBoxHeader = (pos: number, limit: number): { type: string; headerSize: number; boxSize: number } | null => {
+			if (pos + 8 > limit) return null;
+			const got = fs.readSync(fd, header, 0, Math.min(16, limit - pos), pos);
+			if (got < 8) return null;
+			const size32 = header.readUInt32BE(0);
+			const type = header.subarray(4, 8).toString("ascii");
+			let headerSize = 8;
+			let boxSize: number;
+			if (size32 === 1) {
+				if (got < 16) return null;
+				const big = header.readBigUInt64BE(8);
+				if (big > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+				boxSize = Number(big);
+				headerSize = 16;
+			} else if (size32 === 0) {
+				boxSize = limit - pos;
+			} else {
+				boxSize = size32;
+			}
+			if (boxSize < headerSize || pos + boxSize > limit) return null;
+			return { type, headerSize, boxSize };
+		};
+
+		let pos = 0;
+		while (pos + 8 <= fileSize) {
+			const box = readBoxHeader(pos, fileSize);
+			if (!box) return null;
+			if (box.type === "moov") {
+				const moovEnd = pos + box.boxSize;
+				let childPos = pos + box.headerSize;
+				while (childPos + 8 <= moovEnd) {
+					const child = readBoxHeader(childPos, moovEnd);
+					if (!child) break;
+					if (child.type === "mvhd") {
+						const payloadStart = childPos + child.headerSize;
+						const payloadLen = child.boxSize - child.headerSize;
+						if (payloadLen < 20) return null;
+						const mvhd = Buffer.alloc(Math.min(36, payloadLen));
+						const read = fs.readSync(fd, mvhd, 0, mvhd.length, payloadStart);
+						if (read < 20) return null;
+						const version = mvhd[0];
+						if (version === 0) {
+							const timescale = mvhd.readUInt32BE(12);
+							const duration = mvhd.readUInt32BE(16);
+							if (timescale > 0 && duration > 0 && duration !== 0xffffffff) {
+								return duration / timescale;
+							}
+							return null;
+						}
+						if (version === 1 && read >= 32) {
+							const timescale = mvhd.readUInt32BE(20);
+							const durationBig = mvhd.readBigUInt64BE(24);
+							if (timescale > 0 && durationBig > BigInt(0) && durationBig !== BigInt("0xffffffffffffffff")) {
+								const sec = Number(durationBig) / timescale;
+								return Number.isFinite(sec) && sec > 0 ? sec : null;
+							}
+							return null;
+						}
+						return null;
+					}
+					childPos += child.boxSize;
+				}
+				return null;
+			}
+			pos += box.boxSize;
+		}
+		return null;
+	} catch {
+		return null;
+	} finally {
+		try { fs.closeSync(fd); } catch {}
+	}
+}
+
+/** Computes the authoritative cryptographic identity (sha256 + bytes) and container duration of a saved video file on disk. */
+export function videoArtifactInfo(id: string): VideoArtifactInfo {
+	const file = videoPath(id);
+	const hash = crypto.createHash("sha256");
+	const chunk = Buffer.alloc(256 * 1024);
+	let bytes = 0;
+	const fd = fs.openSync(file, "r");
+	try {
+		for (;;) {
+			const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+			if (n <= 0) break;
+			bytes += n;
+			hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
+		}
+	} finally {
+		fs.closeSync(fd);
+	}
+	if (!bytes) throw new StudioError("The exported video is empty. Post again.");
+	const checksum = hash.digest("hex");
+	return {
+		videoId: id,
+		path: file,
+		checksum,
+		bytes,
+		mediaRevision: artifactMediaRevision(checksum, bytes),
+		durationSec: parseMp4DurationSec(file),
+	};
+}
+
+/** Probes the actual duration of a saved video artifact (fast MP4 mvhd parse first, ffprobe fallback). */
+export async function probeVideoArtifactDurationSec(file: string): Promise<number | null> {
+	const fast = parseMp4DurationSec(file);
+	if (fast !== null) return fast;
+	try {
+		const probed = await probe(file);
+		return Number.isFinite(probed.duration) && probed.duration > 0 ? probed.duration : null;
+	} catch {
+		return null;
+	}
 }
 
 /**

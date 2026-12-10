@@ -17,7 +17,26 @@ import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { captionFor, isVertical, LIMITS, parseHashtags, PLATFORM_LABEL, type Platform, type PostText, textIssues } from "../caption";
-import { canUseLate, connectLate, mainVideoIds, needsLateKey, PostCancelled, shareApi, startPost, type TikTokOptions, tiktokOptions, timelineSeconds, usePostDraft, useShare, watchShare, writeWithAgent } from "../client";
+import {
+	canUseLate,
+	computeProjectMediaRevision,
+	connectLate,
+	mainVideoIds,
+	needsLateKey,
+	PostCancelled,
+	prepareStagedPostMedia,
+	shareApi,
+	type StagedVideoArtifact,
+	startPost,
+	stripTikTokConsent,
+	type TikTokOptions,
+	tiktokOptions,
+	timelineSeconds,
+	usePostDraft,
+	useShare,
+	watchShare,
+	writeWithAgent,
+} from "../client";
 import { openSettings } from "@/settings/settings-store";
 import { KEY_REFUSED, LATE_KEYS_URL, LATE_PLATFORMS, type LateAccount, reconcileTikTokChoice, type TikTokChoice, tiktokConsentDigest, validateTikTokTarget } from "../late";
 import type { ArtworkIntent } from "../smm/types";
@@ -148,14 +167,54 @@ function PostSheet({ close }: { close: () => void }) {
 	const tableIds = [...new Set(lateTargets.map((a) => tableIdOf(a.platform, postsVertical, seconds)))];
 	const smmOn = !!plan && tableIds.some((id) => plan.entries.some((e) => e.platform === id));
 
-	// Per-account TikTok capabilities, selections, invalidated-privacy flags, and consent digests indexed strictly by account ID.
+	// Per-account TikTok capabilities, selections, invalidated-privacy flags, and artifact-bound consent digests indexed strictly by account ID.
 	const tiktokAccounts = lateTargets.filter((a) => a.platform === "tiktok");
 	const tiktokKey = tiktokAccounts.map((a) => a.id).sort().join(",");
 	const [tkByAccount, setTkByAccount] = useState<Record<string, TikTokOptions | { error: string } | null>>({});
-	const [tiktokByAccount, setTiktokByAccount] = useState<Record<string, TikTokChoice>>(() => draft.tiktokByAccount ?? {});
+	// Never inherit TikTok preview/express consent from persisted drafts.
+	const [tiktokByAccount, setTiktokByAccount] = useState<Record<string, TikTokChoice>>(() =>
+		Object.fromEntries(Object.entries(draft.tiktokByAccount ?? {}).map(([id, choice]) => [id, stripTikTokConsent(choice)])),
+	);
 	const [tkInvalidated, setTkInvalidated] = useState<Record<string, boolean>>({});
 	const tiktokByAccountRef = useRef(tiktokByAccount);
 	tiktokByAccountRef.current = tiktokByAccount;
+
+	const renderScopeKey = `${!vertical && makeVertical ? "vertical-9:16" : "project"}|${smmOn && plan ? `smm:${plan.made}:${tableIds.join(",")}` : "direct"}`;
+	const projectFingerprint = useEditor(
+		(e) => computeProjectMediaRevision(e, renderScopeKey),
+		["project", "scenes", "timeline", "media"],
+	);
+	const [stagedPreview, setStagedPreview] = useState<{
+		fingerprint: string;
+		clientIntentId: string;
+		byVariant: Record<string, StagedVideoArtifact>;
+	} | null>(null);
+	const stagedPreviewRef = useRef(stagedPreview);
+	stagedPreviewRef.current = stagedPreview;
+
+	// Any edit to the timeline/media/render config immediately invalidates the staged preview and resets TikTok consent.
+	useEffect(() => {
+		const cur = stagedPreviewRef.current;
+		if (cur && cur.fingerprint !== projectFingerprint) {
+			const oldIds = Object.values(cur.byVariant).map((a) => a.id);
+			if (oldIds.length) void shareApi.releaseVideoLeases(oldIds).catch(() => {});
+			setStagedPreview(null);
+			setTiktokByAccount((prev) =>
+				Object.fromEntries(Object.entries(prev).map(([id, c]) => [id, stripTikTokConsent(c)])),
+			);
+		}
+	}, [projectFingerprint]);
+
+	// Release uncommitted staged preview leases if the dialog closes without posting.
+	useEffect(() => {
+		return () => {
+			const cur = stagedPreviewRef.current;
+			if (cur) {
+				const ids = Object.values(cur.byVariant).map((a) => a.id);
+				if (ids.length) void shareApi.releaseVideoLeases(ids).catch(() => {});
+			}
+		};
+	}, []);
 
 	useEffect(() => {
 		if (!tiktokAccounts.length) return;
@@ -170,7 +229,7 @@ function PostSheet({ close }: { close: () => void }) {
 					// Reconcile against live capabilities — NEVER silently widen a removed privacy option!
 					const { choice, invalidated } = reconcileTikTokChoice(prevChoice, o);
 					setTkInvalidated((prev) => ({ ...prev, [acc.id]: invalidated }));
-					usePostDraft.getState().setTiktokFor(acc.id, choice);
+					usePostDraft.getState().setTiktokFor(acc.id, stripTikTokConsent(choice));
 					setTiktokByAccount((prev) => ({ ...prev, [acc.id]: choice }));
 				})
 				.catch((e) => live && setTkByAccount((prev) => ({ ...prev, [acc.id]: { error: (e as Error).message } })));
@@ -195,7 +254,8 @@ function PostSheet({ close }: { close: () => void }) {
 				next.consent = undefined;
 				if (patch.privacyLevel) setTkInvalidated((inv) => ({ ...inv, [accountId]: false }));
 			}
-			usePostDraft.getState().setTiktokFor(accountId, next);
+			// Never persist TikTok consent into localStorage drafts; only persist privacy/interaction preferences.
+			usePostDraft.getState().setTiktokFor(accountId, stripTikTokConsent(next));
 			return { ...prev, [accountId]: next };
 		});
 
@@ -203,6 +263,8 @@ function PostSheet({ close }: { close: () => void }) {
 		() => (smmOn && plan ? smmTargets(editor, lateTargets, plan.entries, makeVertical) : []),
 		[smmOn, plan, editor, lateTargets, makeVertical],
 	);
+
+	const activeStagedByVariant = stagedPreview?.fingerprint === projectFingerprint ? stagedPreview.byVariant : null;
 
 	const caption = captionFor(text);
 	const tiktokAccountStates = useMemo(() => {
@@ -212,6 +274,8 @@ function PostSheet({ close }: { close: () => void }) {
 				info: TikTokOptions | { error: string } | null;
 				choice: TikTokChoice;
 				digest: string;
+				mediaRevision: string;
+				artifact: StagedVideoArtifact | null;
 				validation: ReturnType<typeof validateTikTokTarget> | null;
 			}
 		> = {};
@@ -223,23 +287,34 @@ function PostSheet({ close }: { close: () => void }) {
 				? captionFor({ title: smmTarget.entry.title, description: postedDescription(smmTarget.entry, seconds), hashtags: smmTarget.entry.hashtags.join(" ") })
 				: caption;
 			const renderVariant = smmTarget?.spec.key ?? (!vertical && makeVertical ? "vertical-9:16" : "project");
-			const digest = tiktokConsentDigest({
-				accountId: acc.id,
-				renderVariant,
-				caption: targetCaption,
-				privacyLevel: choice.privacyLevel,
-				allowComment: choice.allowComment,
-				allowDuet: choice.allowDuet,
-				allowStitch: choice.allowStitch,
-			});
+			const artifact = activeStagedByVariant?.[renderVariant] ?? null;
+			const mediaRevision = artifact?.mediaRevision ?? "";
+			const effectiveSeconds = artifact?.durationSec ?? seconds;
+			const digest = mediaRevision
+				? tiktokConsentDigest({
+						accountId: acc.id,
+						mediaRevision,
+						renderVariant,
+						caption: targetCaption,
+						privacyLevel: choice.privacyLevel,
+						allowComment: choice.allowComment,
+						allowDuet: choice.allowDuet,
+						allowStitch: choice.allowStitch,
+					})
+				: "";
 			const caps = info && "privacyLevels" in info ? info : null;
 			const validation = caps
-				? validateTikTokTarget(choice, caps, seconds, { accountId: acc.id, renderVariant, caption: targetCaption })
+				? validateTikTokTarget(choice, caps, effectiveSeconds, {
+						accountId: acc.id,
+						mediaRevision,
+						renderVariant,
+						caption: targetCaption,
+					})
 				: null;
-			map[acc.id] = { info, choice, digest, validation };
+			map[acc.id] = { info, choice, digest, mediaRevision, artifact, validation };
 		}
 		return map;
-	}, [tiktokAccounts, tkByAccount, tiktokByAccount, smmResolved, seconds, caption, vertical, makeVertical]);
+	}, [tiktokAccounts, tkByAccount, tiktokByAccount, smmResolved, activeStagedByVariant, seconds, caption, vertical, makeVertical]);
 
 	const tiktokBlocked = tiktokAccounts.some((acc) => {
 		const st = tiktokAccountStates[acc.id];
@@ -327,6 +402,50 @@ function PostSheet({ close }: { close: () => void }) {
 		}
 	};
 
+	const prepareTikTokPreview = async () => {
+		const toVertical = !vertical && makeVertical;
+		if (toVertical && !mainVideoIds(editor).length) return toast.error(t("Put a video clip on the main track first."));
+		setBusy("post");
+		setPostCanvas(canvas);
+		setCancelling(false);
+		const controller = new AbortController();
+		run.current = controller;
+		const prior = stagedPreviewRef.current;
+		if (prior) {
+			const priorIds = Object.values(prior.byVariant).map((a) => a.id);
+			if (priorIds.length) void shareApi.releaseVideoLeases(priorIds).catch(() => {});
+			setStagedPreview(null);
+		}
+		setTiktokByAccount((prev) =>
+			Object.fromEntries(Object.entries(prev).map(([id, c]) => [id, stripTikTokConsent(c)])),
+		);
+		try {
+			setProgress({ value: 0, stage: toVertical ? t("Making it vertical…") : t("Exporting the video") });
+			const prepared = await prepareStagedPostMedia(editor, {
+				targets: lateTargets,
+				vertical: toVertical,
+				...(youtubeArtwork ? { youtubeArtwork } : {}),
+				...(smmOn && plan ? { smm: { entries: plan.entries } } : {}),
+				signal: controller.signal,
+				onProgress: (value, stage) => setProgress({ value, stage }),
+			});
+			setStagedPreview({
+				fingerprint: projectFingerprint,
+				clientIntentId: prepared.clientIntentId,
+				byVariant: prepared.byVariant,
+			});
+		} catch (error) {
+			if (error instanceof PostCancelled) toast(error.message);
+			else toast.error((error as Error).message);
+		} finally {
+			run.current = null;
+			setPostCanvas(null);
+			setBusy(null);
+			setProgress(null);
+			setCancelling(false);
+		}
+	};
+
 	/** Export the timeline (its posted file made vertical when asked) and hand it to the ticked accounts: one press. */
 	const submit = async () => {
 		const toVertical = !vertical && makeVertical;
@@ -341,14 +460,16 @@ function PostSheet({ close }: { close: () => void }) {
 			const st = tiktokAccountStates[acc.id];
 			if (st?.validation?.ok) perAccountTikTok[acc.id] = st.validation.effective;
 		}
+		const reusablePreview = stagedPreview?.fingerprint === projectFingerprint ? stagedPreview : null;
 		try {
-			setProgress({ value: 0, stage: toVertical ? t("Making it vertical…") : t("Exporting the video") });
+			setProgress({ value: 0, stage: reusablePreview ? t("Handing the video over") : toVertical ? t("Making it vertical…") : t("Exporting the video") });
 			await startPost(editor, {
 				platforms: targets,
 				targets: lateTargets,
 				tiktokByAccount: Object.keys(perAccountTikTok).length ? perAccountTikTok : undefined,
 				...(youtubeSelected && madeForKids !== null ? { madeForKids } : {}),
 				...(youtubeArtwork ? { youtubeArtwork } : {}),
+				...(reusablePreview ? { stagedVideos: reusablePreview.byVariant, clientIntentId: reusablePreview.clientIntentId } : {}),
 				text,
 				...(smmOn && plan ? { smm: { entries: plan.entries } } : {}),
 				privacy,
@@ -358,6 +479,12 @@ function PostSheet({ close }: { close: () => void }) {
 				signal: controller.signal,
 				onProgress: (value, stage) => setProgress({ value, stage }),
 			});
+			// Leases are now committed to persisted rows; clear local reference without releasing them.
+			stagedPreviewRef.current = null;
+			setStagedPreview(null);
+			setTiktokByAccount((prev) =>
+				Object.fromEntries(Object.entries(prev).map(([id, c]) => [id, stripTikTokConsent(c)])),
+			);
 			// Never claim "Scheduled" before provider confirms remote schedule ID + UTC instant.
 			toast.success(
 				publishIntent.kind === "schedule"
@@ -576,6 +703,50 @@ function PostSheet({ close }: { close: () => void }) {
 					</section>
 				)}
 
+				{tiktokAccounts.length > 0 && (
+					<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-tiktok-artifact>
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-xs font-medium">{t("Finalized TikTok video preview")}</span>
+							<Button
+								size="sm"
+								variant="secondary"
+								className="h-7 px-2.5 text-xs"
+								disabled={!!busy}
+								onClick={() => void prepareTikTokPreview()}
+								data-post-tiktok-prepare
+							>
+								{activeStagedByVariant ? t("Re-render preview") : t("Prepare final preview")}
+							</Button>
+						</div>
+						{activeStagedByVariant ? (
+							(() => {
+								const firstArtifact = Object.values(activeStagedByVariant)[0];
+								return firstArtifact ? (
+									<div className="flex flex-col gap-1.5">
+										{/* biome-ignore lint/a11y/useMediaCaption: local user-authored video preview before TikTok consent */}
+										<video
+											key={firstArtifact.id}
+											src={firstArtifact.previewUrl}
+											controls
+											playsInline
+											preload="metadata"
+											className="max-h-40 w-full rounded bg-black object-contain"
+											data-post-tiktok-preview-video
+										/>
+										<span className="text-muted-foreground text-[11px] tabular-nums" data-post-tiktok-artifact-meta>
+											SHA-256: {firstArtifact.checksum.slice(0, 12)} · {Math.round((firstArtifact.durationSec ?? seconds) * 10) / 10} s
+										</span>
+									</div>
+								) : null;
+							})()
+						) : (
+							<p className="text-muted-foreground text-xs">
+								{t("Prepare and review the finalized video before confirming TikTok consent. Any timeline edit invalidates prior approval.")}
+							</p>
+						)}
+					</section>
+				)}
+
 				{tiktokAccounts.map((acc) => {
 					const st = tiktokAccountStates[acc.id];
 					return (
@@ -585,10 +756,11 @@ function PostSheet({ close }: { close: () => void }) {
 							info={st?.info ?? null}
 							choice={st?.choice ?? NO_TIKTOK}
 							digest={st?.digest ?? ""}
+							mediaRevision={st?.mediaRevision ?? ""}
 							validation={st?.validation ?? null}
 							privacyInvalidated={!!tkInvalidated[acc.id]}
 							set={(patch) => setTiktokFor(acc.id, patch)}
-							seconds={seconds}
+							seconds={st?.artifact?.durationSec ?? seconds}
 						/>
 					);
 				})}
@@ -893,12 +1065,13 @@ function LateKeyStep({ refused }: { refused: boolean }) {
 	);
 }
 
-/** Per-account TikTok post settings: independent capabilities, no silent widening, and digest-bound preview/consent. */
+/** Per-account TikTok post settings: independent capabilities, no silent widening, and artifact-bound preview/consent. */
 function TikTokOptionsBox({
 	account,
 	info,
 	choice,
 	digest,
+	mediaRevision,
 	validation,
 	privacyInvalidated,
 	set,
@@ -908,6 +1081,7 @@ function TikTokOptionsBox({
 	info: TikTokOptions | { error: string } | null;
 	choice: TikTokChoice;
 	digest: string;
+	mediaRevision: string;
 	validation: ReturnType<typeof validateTikTokTarget> | null;
 	privacyInvalidated: boolean;
 	set: (patch: Partial<TikTokChoice>) => void;
@@ -933,8 +1107,11 @@ function TikTokOptionsBox({
 	] as const;
 	const validPrivacy = info.privacyLevels.some((l) => l.value === choice.privacyLevel) ? choice.privacyLevel : "";
 	const consentValid =
+		Boolean(mediaRevision) &&
+		Boolean(digest) &&
 		choice.consent?.contentPreviewConfirmed === true &&
 		choice.consent?.expressConsentGiven === true &&
+		choice.consent?.mediaRevision === mediaRevision &&
 		choice.consent?.digest === digest;
 	const consentId = `post-tiktok-consent-${account.id}`;
 	return (
@@ -997,11 +1174,11 @@ function TikTokOptionsBox({
 				<Checkbox
 					id={consentId}
 					checked={consentValid}
-					disabled={!validPrivacy}
+					disabled={!validPrivacy || !mediaRevision || !digest}
 					onCheckedChange={(v) =>
 						set({
-							consent: v
-								? { contentPreviewConfirmed: true, expressConsentGiven: true, digest }
+							consent: v && mediaRevision && digest
+								? { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision, digest }
 								: undefined,
 						})
 					}

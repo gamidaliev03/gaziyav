@@ -147,8 +147,11 @@ export async function postTool(args: Args): Promise<string> {
 	if (args.confirm !== true) {
 		return `Ready to post — nothing is posted yet:\n${summary.join("\n")}\nShow this to the user and ask once («Post it?»). After their yes call post again with the same arguments and confirm:true.`;
 	}
+	if (tiktok) {
+		throw new Error("TikTok requires previewing the finalized video and confirming consent per account in Gaziyav → Share → Post. Nothing was posted to TikTok.");
+	}
 	const cover = plan ? null : await coverImage(args.cover);
-	const made = await startPost(editor, { platforms, targets, tiktok: tiktokPick, text, privacy, at: when, vertical, ...(cover ? { cover } : {}), ...(plan ? { smm: { entries: plan.entries } } : {}) });
+	const made = await startPost(editor, { platforms, targets, text, privacy, at: when, vertical, ...(cover ? { cover } : {}), ...(plan ? { smm: { entries: plan.entries } } : {}) });
 	const ids = new Set(made.map((p) => p.id));
 	// The rows are followed until each one is out (or failed), at most a few minutes: what is still processing then is
 	// said, and post {check:true} reads it later (the posts go on in Gaziyav either way).
