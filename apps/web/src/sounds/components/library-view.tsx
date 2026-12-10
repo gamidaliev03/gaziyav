@@ -59,9 +59,13 @@ const AUDIO_SECTIONS = [
 
 let cachedIndex: LibraryIndex | null = null;
 
-const fmt = (s: number) =>
+export const formatSoundDuration = (
+	s: number,
+	translate: (key: string, vars?: Record<string, string | number>) => string = (k, v) =>
+		k.replace("{n}", String(v?.n ?? "")),
+) =>
 	s < 10
-		? `${s.toFixed(1)} s`
+		? translate("{n} s", { n: s.toFixed(1) })
 		: `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Purpose filters (what the sound is for), never pack names. Matched on name, category and tags. */
@@ -373,6 +377,7 @@ function LibraryList({ kind }: { kind: "sfx" | "music" }) {
 }
 
 function MineList() {
+	const t = useT();
 	const user = useLibraryUserState();
 	const { index } = useLibraryIndex();
 	const [query, setQuery] = useState("");
@@ -393,9 +398,20 @@ function MineList() {
 			)}
 			<div className="scrollbar-hidden -mx-2 min-h-0 flex-1 overflow-y-auto px-2">
 				{empty && (
-					<p className="text-muted-foreground flex justify-center px-2 py-8" aria-label="Sounds you star or add to a video show up here.">
-						<HugeiconsIcon icon={StarIcon} className="size-4" />
-					</p>
+					<div
+						data-sounds-mine-empty=""
+						className="border-border/70 bg-muted/20 mx-auto my-6 flex max-w-64 flex-col items-center gap-2 rounded-xl border px-4 py-6 text-center"
+					>
+						<span className="bg-amber-500/12 text-amber-400 grid size-9 place-items-center rounded-full" aria-hidden="true">
+							<HugeiconsIcon icon={StarIcon} className="size-4" />
+						</span>
+						<p className="text-foreground text-xs font-medium">
+							{t("No saved sounds yet")}
+						</p>
+						<p className="text-muted-foreground text-[11px] leading-relaxed">
+							{t("Star any track or add a sound to the timeline to see it here")}
+						</p>
+					</div>
 				)}
 				{favourites.length > 0 && <ListHeading>Favourites</ListHeading>}
 				{favourites.map((entry) => (
@@ -527,8 +543,8 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 			subTitle={entry.license}
 			sub={
 				<>
-					{fmt(entry.dur)}
-					{entry.artist && <span className="truncate" data-library-artist>· {entry.artist}</span>}
+					<span>{formatSoundDuration(entry.dur, t)}</span>
+					{entry.artist && <span className="truncate" data-library-artist data-no-translate>· {entry.artist}</span>}
 					{inCloud && download.offline && <HugeiconsIcon icon={CloudDownloadIcon} className="size-3" aria-label="Not on this Mac — downloads when the internet is back" />}
 				</>
 			}

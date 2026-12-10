@@ -179,7 +179,8 @@ function LateSettings() {
 					{t("Get a key in Late's dashboard → API keys.")}{" "}
 					<button type="button" className="relative text-primary after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] underline" onClick={() => window.open(LATE_KEYS_URL, "_blank")} data-late-get-key>
 						{t("Open Late's dashboard")}
-					</button>{" "}
+					</button>
+					{"."}{" "}
 					{t("It is stored encrypted in the Mac's Keychain and never shown again.")}
 				</span>
 			</div>

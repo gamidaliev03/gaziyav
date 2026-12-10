@@ -72,28 +72,30 @@ export function ReadyChains() {
 								className="group border-border/80 bg-card/90 hover:border-primary/50 hover:bg-card focus-visible:ring-ring flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-4 text-left shadow-lg backdrop-blur-md transition-all outline-none hover:-translate-y-0.5 hover:shadow-xl focus-visible:ring-2"
 								data-canvas-recipe={r.id}
 							>
-								<span className="flex w-full items-start justify-between gap-2">
-									<span className="flex flex-wrap items-center gap-1" aria-hidden="true">
-										{r.nodes.map((n, i) => {
-											const accent = KIND_ACCENT[n.kind];
-											return (
-												<span key={n.key} className="flex items-center gap-1">
-													{i > 0 && <HugeiconsIcon icon={ArrowRight01Icon} className="text-muted-foreground/60 size-3 shrink-0" />}
-													<span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] leading-tight font-medium", accent.pill)}>
-														<HugeiconsIcon icon={KIND_ICON[n.kind]} className="size-3 shrink-0" />
-														<span>{t(kindName(n.kind))}</span>
-													</span>
+								<span className="flex w-full flex-wrap items-center gap-1" aria-hidden="true" data-canvas-recipe-steps="">
+									{r.nodes.map((n, i) => {
+										const accent = KIND_ACCENT[n.kind];
+										return (
+											<span key={n.key} className="inline-flex items-center gap-1" data-canvas-recipe-step={i}>
+												<span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] leading-tight font-medium", accent.pill)}>
+													<HugeiconsIcon icon={KIND_ICON[n.kind]} className="size-3 shrink-0" />
+													<span>{t(kindName(n.kind))}</span>
 												</span>
-											);
-										})}
-									</span>
-									<span className="bg-muted/50 text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums">
-										{count === 1 ? t("1 step") : t("{n} steps", { n: count })}
-									</span>
+												{i < r.nodes.length - 1 && (
+													<HugeiconsIcon icon={ArrowRight01Icon} className="text-muted-foreground/60 size-3 shrink-0" />
+												)}
+											</span>
+										);
+									})}
 								</span>
-								<span className="flex min-w-0 flex-col gap-0.5">
-									<span className="text-foreground group-hover:text-primary truncate text-[13.5px] font-semibold transition-colors">
-										{t(r.title)}
+								<span className="flex w-full min-w-0 flex-col gap-0.5">
+									<span className="flex w-full min-w-0 items-center justify-between gap-2">
+										<span className="text-foreground group-hover:text-primary min-w-0 flex-1 truncate text-[13.5px] font-semibold transition-colors">
+											{t(r.title)}
+										</span>
+										<span className="bg-muted/50 text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums" data-canvas-recipe-count="">
+											{count === 1 ? t("1 step") : t("{n} steps", { n: count })}
+										</span>
 									</span>
 									<span className="text-muted-foreground text-xs leading-relaxed">{t(r.line)}</span>
 								</span>

@@ -62,8 +62,8 @@ export function SoundRowView(props: SoundRowViewProps) {
 				{playExtra}
 			</Button>
 			{/* the name gets the larger share of the row and never less than 6 rem (at 1024×640 it shrank to 2 px, final-A A2); the wave the rest */}
-			<div className="min-w-[6rem] flex-[1.6] basis-0" data-no-translate>
-				<div className="truncate text-xs" data-sound-row-name>
+			<div className="min-w-[6rem] flex-[1.6] basis-0">
+				<div className="truncate text-xs" data-sound-row-name data-no-translate>
 					{name}
 				</div>
 				{sub && (
