@@ -101,7 +101,6 @@ export function ShareButton() {
 						className="size-7 shrink-0 rounded-md px-0"
 						data-share-button
 						aria-label={t("Share & publish")}
-						title={t("Share & publish")}
 					>
 						<HugeiconsIcon icon={Share08Icon} className="size-3.5" aria-hidden="true" />
 					</Button>

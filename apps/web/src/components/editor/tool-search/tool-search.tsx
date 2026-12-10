@@ -207,11 +207,11 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 			<div ref={listRef} className="max-h-[50vh] overflow-y-auto py-1.5" role="listbox" aria-label={t("Tools")} data-tool-results={results.length}>
 				{hasQuery && results.length === 0 && <p className="text-muted-foreground px-3 py-3 text-xs">{t("Nothing with that name")}</p>}
 				{!hasQuery && (
-					<div className="flex items-center justify-between px-3 pt-1 pb-1.5">
-						<span className="text-muted-foreground text-[11px] font-medium" data-tool-quick-heading="">
+					<div className="flex items-center justify-between gap-3 px-3 pt-1 pb-1.5">
+						<span className="text-muted-foreground shrink-0 whitespace-nowrap text-[11px] font-medium" data-tool-quick-heading="">
 							{t("Quick actions")}
 						</span>
-						<span className="text-muted-foreground/75 hidden text-[11px] sm:inline">
+						<span className="text-muted-foreground/75 hidden min-w-0 truncate text-right text-[11px] sm:inline">
 							{t("Every tool, effect and template by name, in Russian or English.")}
 						</span>
 					</div>

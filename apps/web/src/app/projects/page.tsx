@@ -315,7 +315,7 @@ export default function ProjectsPage() {
 											className="text-muted-foreground border-foreground/[0.06] flex items-center gap-4 border-b px-4 py-2 text-[11px] font-medium"
 										>
 											<span className="size-5 shrink-0" aria-hidden="true" />
-											<span className="min-w-0 flex-1 pl-[3.25rem]">{tr("Name")}</span>
+											<span className="min-w-0 flex-1 pl-[4.875rem]">{tr("Name")}</span>
 											<span className="hidden w-16 shrink-0 text-right sm:block">{tr("Duration")}</span>
 											<span className="hidden w-40 shrink-0 text-right md:block">{tr("Last modified")}</span>
 											<span className="size-7 shrink-0" aria-hidden="true" />

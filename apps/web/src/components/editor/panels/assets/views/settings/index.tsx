@@ -373,7 +373,10 @@ export function SettingsView() {
 							<div className="pb-2">
 								<AspectRatioItem
 									key="custom"
-									label={t("Custom ratio")}
+									label={(() => {
+										const customRatio = t("Custom ratio");
+										return customRatio !== "Custom ratio" ? customRatio : t("Custom");
+									})()}
 									previewIcon={<OcSquarePlusIcon />}
 									isSelected={isCustomSelected}
 									onClick={selectCustomCanvasSize}
@@ -445,8 +448,9 @@ const ProjectBlurPreview = memo(
 			return effectPreviewService.onPreviewImageReady({ callback: renderPreview });
 		}, [blur.value]);
 
-		// Disambiguate "Light" blur intensity from lighting effects ("Свет" vs "Слабое", DEF-08).
-		const displayLabel = blur.label === "Light" ? t("Light blur") : t(blur.label);
+		// Disambiguate "Light" blur intensity from lighting effects ("Слабое" in RU, exact "Light" in EN; DEF-08/DEF-QA-05).
+		const lightBlur = t("Light blur");
+		const displayLabel = blur.label === "Light" && lightBlur !== "Light blur" ? lightBlur : t(blur.label);
 
 		return (
 			<button

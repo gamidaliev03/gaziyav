@@ -79,6 +79,7 @@ export const RU_1127_SETTINGS: Record<string, string> = {
 	"Light blur": "Слабое",
 	"Custom ratio": "Своё",
 	"days": "дней",
+	"Auto delete cache older than": "Автоудаление кэша старше",
 	"Notifications": "Уведомления",
 	"Keyboard shortcuts": "Сочетания клавиш",
 	"may be out of date": "данные могут быть устаревшими",

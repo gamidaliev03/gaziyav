@@ -314,7 +314,7 @@ export function SettingsDialog() {
 				<DialogDescription className="sr-only">{t("Settings")}</DialogDescription>
 				</DialogHeader>
 				<div ref={panel} className="flex min-h-0 flex-1 flex-col @min-[40rem]/settings:flex-row">
-					<nav aria-label={t("Settings")} data-settings-tabs className="shrink-0 border-b px-4 pb-2 @min-[40rem]/settings:w-44 @min-[40rem]/settings:overflow-y-auto @min-[40rem]/settings:border-r @min-[40rem]/settings:border-b-0 @min-[40rem]/settings:px-2 @min-[40rem]/settings:pt-2">
+					<nav aria-label={t("Settings")} data-settings-tabs className="shrink-0 border-b px-4 pb-2 @min-[40rem]/settings:w-52 @min-[40rem]/settings:overflow-y-auto @min-[40rem]/settings:border-r @min-[40rem]/settings:border-b-0 @min-[40rem]/settings:px-2 @min-[40rem]/settings:pt-2">
 						<Select value={current} onValueChange={(value) => setSection(value as SettingsSection)}>
 							<SelectTrigger data-settings-picker={current} aria-label={t("Settings")} className="w-full @min-[40rem]/settings:hidden"><SelectValue /></SelectTrigger>
 							<SelectContent>
@@ -921,7 +921,7 @@ function DraftSection() {
 						<div className="flex items-center gap-2">
 							<RadioGroupItem value="auto" id="cache-auto" data-setting="cache-auto" />
 							<Label htmlFor="cache-auto" className="text-sm font-normal">
-								{t("Auto delete cache from")}
+								{t("Auto delete cache older than")}
 							</Label>
 							<Select value={String(prefs.cacheDays ?? 30)} onValueChange={(value) => prefs.setPrefs({ cacheDays: Number(value) })}>
 								<SelectTrigger size="sm" className="w-20" aria-label={t("Days")} data-setting="cache-days">

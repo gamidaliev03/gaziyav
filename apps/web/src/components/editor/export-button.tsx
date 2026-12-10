@@ -665,26 +665,71 @@ export type ExportRequest =
 	| { kind: "video"; options: Omit<ExportOptions, "cover" | "toFile" | "alphaToFile">; cover?: { dataUrl: string; seconds: number }; delivery: Delivery; captions: boolean; manifest?: ManifestDraft }
 	| { kind: "audio"; input: { range?: { start: number; end: number }; normalize: boolean; targetLufs?: number }; fileBase: string; format: AudioFileFormat; folder?: string; manifest?: ManifestDraft };
 
-/** The cover's picture as text (it lives only in memory): a PNG, or a JPEG when the PNG is too large for the journal. */
-function coverData(cover: NonNullable<ExportOptions["cover"]>): { dataUrl: string; seconds: number } | undefined {
+/** Cover payload handed off to background export & retry — holds only Blob + optional cached dataUrl, never a live GPU ImageBitmap. */
+export interface ExportCoverPayload {
+	blob: Blob;
+	seconds: number;
+	dataUrl?: string;
+}
+
+/** Encodes a decoded bitmap or image into a journal-safe PNG/JPEG data URL (<= 6 MB). */
+function encodeCoverSource(image: { width: number; height: number } & CanvasImageSource): string | undefined {
 	try {
 		const canvas = document.createElement("canvas");
-		canvas.width = cover.image.width;
-		canvas.height = cover.image.height;
-		canvas.getContext("2d")?.drawImage(cover.image, 0, 0);
+		canvas.width = image.width;
+		canvas.height = image.height;
+		canvas.getContext("2d")?.drawImage(image, 0, 0);
 		const tooLong = (text: string) => text.length > 6_000_000;
 		let dataUrl = canvas.toDataURL("image/png");
 		if (tooLong(dataUrl)) dataUrl = canvas.toDataURL("image/jpeg", 0.95);
 		if (tooLong(dataUrl)) return undefined;
-		return { dataUrl, seconds: cover.seconds };
+		return dataUrl;
 	} catch {
 		return undefined;
 	}
 }
 
-function videoRequest(options: ExportOptions, delivery: Delivery, captions: boolean, manifest?: ManifestDraft): ExportRequest {
+/** The cover's picture as text (it lives only in memory): a PNG, or a JPEG when the PNG is too large for the journal. */
+function coverData(cover: NonNullable<ExportOptions["cover"]>): { dataUrl: string; seconds: number } | undefined {
+	const dataUrl = encodeCoverSource(cover.image);
+	return dataUrl ? { dataUrl, seconds: cover.seconds } : undefined;
+}
+
+/** Runs an export task with a freshly decoded, export-owned ImageBitmap that is unconditionally closed in finally. */
+export async function withOwnedCoverBitmap<T>(
+	options: ExportOptions,
+	coverPayload: ExportCoverPayload | undefined,
+	run: (resolvedOptions: ExportOptions) => Promise<T>,
+): Promise<T> {
+	const ownedCover = coverPayload && coverPayload.seconds > 0 ? await createImageBitmap(coverPayload.blob) : null;
+	const resolvedOptions =
+		ownedCover && coverPayload
+			? { ...options, cover: { image: ownedCover, seconds: coverPayload.seconds } }
+			: options;
+	try {
+		return await run(resolvedOptions);
+	} finally {
+		ownedCover?.close();
+	}
+}
+
+export function videoRequest(
+	options: ExportOptions,
+	delivery: Delivery,
+	captions: boolean,
+	manifest?: ManifestDraft,
+	coverPayload?: ExportCoverPayload,
+): ExportRequest {
 	const { cover, toFile: _toFile, alphaToFile: _alphaToFile, ...plain } = options;
-	return { kind: "video", options: plain, ...(cover ? { cover: coverData(cover) } : {}), delivery, captions, manifest };
+	const serializedCover =
+		coverPayload && coverPayload.seconds > 0
+			? coverPayload.dataUrl
+				? { dataUrl: coverPayload.dataUrl, seconds: coverPayload.seconds }
+				: undefined
+			: cover
+				? coverData(cover)
+				: undefined;
+	return { kind: "video", options: plain, ...(serializedCover ? { cover: serializedCover } : {}), delivery, captions, manifest };
 }
 
 function enqueueExport(editor: EditorCore, name: string, run: (journal: Journal) => Promise<void>, { quiet = false, request }: { quiet?: boolean; request?: ExportRequest } = {}) {
@@ -825,7 +870,7 @@ interface Delivery {
  * Runs the export as a background job: it keeps going when the window closes and shows up in the header job chip
  * with progress, time left and Cancel.
  */
-async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal, coverBlob?: Blob) {
+async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal, coverPayload?: ExportCoverPayload) {
 	const project = editor.project.getActiveOrNull();
 	if (!project || editor.project.getExportState().isExporting) {
 		journalEnd(journal);
@@ -843,7 +888,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			jobCenter.fail(EXPORT_JOB, `Open «${name}» to export it again.`);
 			return;
 		}
-		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again, coverBlob), { request: videoRequest(options, delivery, withCaptions, manifest) });
+		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again, coverPayload), { request: videoRequest(options, delivery, withCaptions, manifest, coverPayload) });
 	};
 	keepFinishedExport();
 	const line = createExportRunRef(EXPORT_JOB);
@@ -906,7 +951,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			insertCaptionChunksAsTextTrack({ editor, captions: chunks });
 			withCaptions = false;
 			// (the captions are on the timeline now: the same export run again after a kill must not add them twice)
-			journalUpdate(journal, { request: videoRequest(options, delivery, false, manifest) });
+			journalUpdate(journal, { request: videoRequest(options, delivery, false, manifest, coverPayload) });
 		} catch (error) {
 			stop();
 			journalEnd(journal);
@@ -967,14 +1012,9 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 				: undefined;
 		const renderStarted = Date.now();
 		takeEncoderFallbacks();
-		const ownedCover = coverBlob && options.cover ? await createImageBitmap(coverBlob) : null;
-		const runOptions = ownedCover && options.cover ? { ...options, cover: { ...options.cover, image: ownedCover } } : options;
-		let result: Awaited<ReturnType<typeof editor.project.export>>;
-		try {
-			result = await editor.project.export({ options: alphaToFile ? { ...runOptions, alphaToFile } : toFile ? { ...runOptions, toFile } : runOptions });
-		} finally {
-			ownedCover?.close();
-		}
+		const result = await withOwnedCoverBitmap(options, coverPayload, (runOptions) =>
+			editor.project.export({ options: alphaToFile ? { ...runOptions, alphaToFile } : toFile ? { ...runOptions, toFile } : runOptions }),
+		);
 		stop();
 		if (result.cancelled || abort.signal.aborted) {
 			dropDisk();
@@ -1518,27 +1558,27 @@ function selectedClips(editor: EditorCore): TimelineElement[] {
 		.sort((a, b) => a.startTime - b.startTime);
 }
 
-/** Edit cover: the chosen picture per project while the app runs (CapCut: «Select a cover»). */
+/** Edit cover: the chosen picture per project while the app runs (CapCut: «Select a cover»).
+ * Never holds a live GPU ImageBitmap in state or module cache — preview uses `url`, journaling/retry uses `dataUrl`,
+ * and each export decodes and closes its own export-owned ImageBitmap from `blob`. */
 interface Cover {
 	url: string;
 	blob: Blob;
-	image: ImageBitmap | null;
+	dataUrl?: string;
 	/** «Add video cover at the beginning». */
 	atStart: boolean;
 }
 const covers = new Map<string, Cover>();
 
-function disposeCover(cover: Cover | null | undefined, revokeUrl = true) {
+function disposeCover(cover: Cover | null | undefined) {
 	if (!cover) return;
-	cover.image?.close();
-	cover.image = null;
-	if (revokeUrl) URL.revokeObjectURL(cover.url);
+	URL.revokeObjectURL(cover.url);
 }
 
 function releaseProjectCover(projectId: string) {
 	const existing = covers.get(projectId);
 	if (!existing) return;
-	disposeCover(existing, true);
+	disposeCover(existing);
 	covers.delete(projectId);
 }
 /** How long the cover shows at the start: a tenth of a second in whole frames of the file's exact rate, at least one. */
@@ -1944,43 +1984,27 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 		coverRef.current = next;
 		setCoverState(next);
 	};
-	// Re-hydrate ImageBitmap from blob if reopening with a kept cover, and always close GPU bitmap on unmount.
 	useEffect(() => {
 		mountedRef.current = true;
-		let cancelled = false;
-		const existing = coverRef.current;
-		if (existing && !existing.image && existing.blob) {
-			void createImageBitmap(existing.blob)
-				.then((image) => {
-					if (cancelled || coverRef.current !== existing) {
-						image.close();
-						return;
-					}
-					existing.image = image;
-					setCoverState({ ...existing });
-				})
-				.catch(() => {});
-		}
 		return () => {
-			cancelled = true;
 			mountedRef.current = false;
-			if (coverRef.current) {
-				coverRef.current.image?.close();
-				coverRef.current.image = null;
-			}
 		};
-	}, [projectId]);
+	}, []);
 	const pickCover = async (picture: Blob) => {
 		try {
-			const image = await createImageBitmap(picture);
-			if (!mountedRef.current) {
-				image.close();
-				return;
+			// Validate that the picture decodes cleanly and snapshot its journal dataUrl, then immediately close the temporary GPU bitmap.
+			const bitmap = await createImageBitmap(picture);
+			let dataUrl: string | undefined;
+			try {
+				dataUrl = encodeCoverSource(bitmap);
+			} finally {
+				bitmap.close();
 			}
+			if (!mountedRef.current) return;
 			const previous = covers.get(projectId) ?? coverRef.current;
 			const atStart = previous?.atStart ?? true;
-			disposeCover(previous, true);
-			setCover({ url: URL.createObjectURL(picture), blob: picture, image, atStart });
+			disposeCover(previous);
+			setCover({ url: URL.createObjectURL(picture), blob: picture, dataUrl, atStart });
 			setCoverOpen(false);
 		} catch {
 			toast.error(t("This picture can't be read. Choose a PNG or JPEG."));
@@ -2231,7 +2255,6 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			size: !aiUpscale && (width !== canvasSize.width || height !== canvasSize.height) ? size : undefined,
 			bitrate: customBitrate || viaServer ? master.bitrate : undefined,
 			hardwareEncoding: target.hardware,
-			...(lead > 0 && cover?.image ? { cover: { image: cover.image, seconds: lead } } : {}),
 			...(viaServer ? { master: true } : {}),
 			...(alphaCodec ? { alphaCodec } : {}),
 		};
@@ -2362,8 +2385,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					}
 					const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
 					const videoOptions = exportOptions(range.range);
-					const coverBlob = lead > 0 ? cover?.blob : undefined;
-					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal, coverBlob), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
+					const coverPayload: ExportCoverPayload | undefined =
+						lead > 0 && cover ? { blob: cover.blob, seconds: lead, dataUrl: cover.dataUrl } : undefined;
+					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal, coverPayload), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest, coverPayload) });
 				}
 				if (audioOn) {
 					const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
@@ -2556,7 +2580,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 													aria-label={t("Remove the cover")}
 													data-export-cover-remove
 													onClick={() => {
-														disposeCover(cover, true);
+														disposeCover(cover);
 														setCover(null);
 													}}
 												>

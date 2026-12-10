@@ -7,7 +7,12 @@ import { setLanguage, t, useLang } from "@/i18n";
 import { RU } from "@/i18n/ru";
 import { translateText } from "@/i18n/lookup";
 import { formatThumbnailAspect } from "@/app/projects/new-project";
-import { formatExportBytes } from "@/components/editor/export-button";
+import {
+	formatExportBytes,
+	videoRequest,
+	withOwnedCoverBitmap,
+	type ExportCoverPayload,
+} from "@/components/editor/export-button";
 import { resolutionLabel } from "@/export/target";
 import { MediaDragOverlay } from "@/components/editor/panels/assets/drag-overlay";
 import { ImmediateBadge, Help } from "@/settings/parts";
@@ -44,8 +49,10 @@ describe("ECO-01: Projects Home (/projects) unification & defect fixes", () => {
 		// Upgraded FirstProject dropzone with format hint & quick-create aspect pills
 		expect(src).toContain("MP4, MOV, PNG, MP3");
 		expect(src).toContain("data-home-quick-format=");
-		// List view column headers
+		// List view column headers (DEF-QA-02: exact 78px offset = aspect-video h-9 64px + gap-3.5 14px)
 		expect(src).toContain("data-projects-list-header");
+		expect(src).toContain("pl-[4.875rem]");
+		expect(src).not.toContain("pl-[3.25rem]");
 	});
 
 	test("DEF-21 part 1: Grid cards use aspect-video (non-cropping) with subtle aspect pill, h-8 unified toolbar, bg-primary/18 placeholder, cancellation & memoized start", () => {
@@ -104,14 +111,134 @@ describe("ECO-02: Export Dialog runtime/memory fixes & visual polish (DEF-19)", 
 		expect(coverSrc).toMatch(/useEffect\(\(\) => \{[\s\S]*?URL\.revokeObjectURL/);
 	});
 
-	test("Cover lifecycle calls image.close() on replace, remove, and unmount", () => {
+	test("DEF-QA-01: Cover never retains live ImageBitmap in state/covers Map; reopen-2, immediate export, Retry after unmount, and error-path close owned bitmaps cleanly", async () => {
 		const src = readWeb("components/editor/export-button.tsx");
-		const exportIdx = src.indexOf("function ExportDialog(");
-		const exportSrc = src.slice(exportIdx);
+		const coverTypeStart = src.indexOf("interface Cover {");
+		const coverTypeEnd = src.indexOf("}", coverTypeStart);
+		const coverTypeSrc = src.slice(coverTypeStart, coverTypeEnd + 1);
+		expect(coverTypeSrc).not.toContain("ImageBitmap");
+		expect(coverTypeSrc).not.toContain("image:");
 
-		// Must close ImageBitmap on replace, remove, and unmount
-		expect(exportSrc).toContain(".image?.close()");
-		expect(exportSrc).toMatch(/data-export-cover-remove[\s\S]*?close\(\)|disposeCover/);
+		const pickStart = src.indexOf("const pickCover = async");
+		const pickSlice = src.slice(pickStart, pickStart + 900);
+		expect(pickSlice).toContain("bitmap.close()");
+		expect(pickSlice).toContain("finally");
+
+		const runStart = src.indexOf("async function runExport(");
+		const runEnd = src.indexOf("async function runAudioExport(", runStart);
+		expect(runStart).toBeGreaterThan(0);
+		expect(runEnd).toBeGreaterThan(runStart);
+		const runSlice = src.slice(runStart, runEnd);
+		expect(runSlice).toContain("withOwnedCoverBitmap(options, coverPayload");
+		expect(runSlice).toContain("videoRequest(options, delivery, withCaptions, manifest, coverPayload)");
+
+		// Runtime behavioral regression test: reopen #2 + immediate export + Retry after dialog unmount + counterexamples
+		type FakeBitmap = ImageBitmap & { id: number; closed: boolean };
+		const created: FakeBitmap[] = [];
+		const originalCreateImageBitmap = globalThis.createImageBitmap;
+		globalThis.createImageBitmap = (async () => {
+			const bitmap: FakeBitmap = {
+				id: created.length + 1,
+				width: 1280,
+				height: 720,
+				closed: false,
+				close() {
+					if (this.closed) throw new DOMException("ImageBitmap is already closed", "InvalidStateError");
+					this.closed = true;
+				},
+			};
+			created.push(bitmap);
+			return bitmap;
+		}) as typeof globalThis.createImageBitmap;
+
+		try {
+			const coverPayload: ExportCoverPayload = {
+				blob: new Blob(["fake-png"], { type: "image/png" }),
+				seconds: 0.1,
+				dataUrl: "data:image/png;base64,ZmFrZQ==",
+			};
+			const baseOptions = {
+				format: "mp4",
+				quality: "high",
+				includeAudio: true,
+			} as Parameters<typeof withOwnedCoverBitmap>[0];
+			const delivery: Parameters<typeof videoRequest>[1] = {
+				filename: "demo.mp4",
+				target: {
+					container: "mp4",
+					codec: "h264",
+					width: 1920,
+					height: 1080,
+					fps: 30,
+					bitrate: 8_000_000,
+					color: "sdr",
+					bitDepth: 8,
+					hardware: false,
+				},
+				seconds: 5,
+				label: "H.264",
+			};
+
+			// 1) Reopen #2 + immediate export: decodes fresh bitmap #1, passes live bitmap to run, closes in finally
+			let seenFirstId = 0;
+			let firstClosedDuringRun = true;
+			const firstResult = await withOwnedCoverBitmap(baseOptions, coverPayload, async (resolved) => {
+				const img = resolved.cover?.image as FakeBitmap | undefined;
+				seenFirstId = img?.id ?? 0;
+				firstClosedDuringRun = img?.closed ?? true;
+				expect(resolved.cover?.seconds).toBe(0.1);
+				return "exported-1";
+			});
+			expect(firstResult).toBe("exported-1");
+			expect(seenFirstId).toBe(1);
+			expect(firstClosedDuringRun).toBe(false);
+			expect(created[0]?.closed).toBe(true);
+
+			// 2) After ExportDialog unmounts, Retry serializes journal via cached dataUrl (zero closed-bitmap access / InvalidStateError)
+			//    and decodes a brand-new export-owned bitmap #2 that closes after run completes
+			const retryReq = videoRequest(baseOptions, delivery, false, undefined, coverPayload);
+			expect(retryReq.kind).toBe("video");
+			if (retryReq.kind === "video") {
+				expect(retryReq.cover).toEqual({
+					dataUrl: "data:image/png;base64,ZmFrZQ==",
+					seconds: 0.1,
+				});
+			}
+			let seenSecondId = 0;
+			await withOwnedCoverBitmap(baseOptions, coverPayload, async (resolved) => {
+				const img = resolved.cover?.image as FakeBitmap | undefined;
+				seenSecondId = img?.id ?? 0;
+				expect(img?.closed).toBe(false);
+				return "exported-retry";
+			});
+			expect(seenSecondId).toBe(2);
+			expect(created[1]?.closed).toBe(true);
+
+			// 3) Counterexample: run throws -> owned bitmap #3 MUST still be closed in finally
+			await expect(
+				withOwnedCoverBitmap(baseOptions, coverPayload, async () => {
+					throw new Error("encoder failure");
+				}),
+			).rejects.toThrow("encoder failure");
+			expect(created.length).toBe(3);
+			expect(created[2]?.closed).toBe(true);
+
+			// 4) Counterexample: disabled cover (seconds <= 0 or undefined) -> never calls createImageBitmap & omits journal cover
+			await withOwnedCoverBitmap(baseOptions, { ...coverPayload, seconds: 0 }, async (resolved) => {
+				expect(resolved.cover).toBeUndefined();
+			});
+			await withOwnedCoverBitmap(baseOptions, undefined, async (resolved) => {
+				expect(resolved.cover).toBeUndefined();
+			});
+			expect(created.length).toBe(3);
+			const noCoverReq = videoRequest(baseOptions, delivery, false, undefined, { ...coverPayload, seconds: 0 });
+			expect(noCoverReq.kind).toBe("video");
+			if (noCoverReq.kind === "video") {
+				expect(noCoverReq.cover).toBeUndefined();
+			}
+		} finally {
+			globalThis.createImageBitmap = originalCreateImageBitmap;
+		}
 	});
 
 	test("DEF-19: frosted Edit cover pill, >=24px remove target, bordered Name input, non-overlapping More below hint, clean casing, localized sizes, Recommended -> Рекомендуемый, Sparkles AI button", () => {
@@ -156,11 +283,12 @@ describe("ECO-02: Export Dialog runtime/memory fixes & visual polish (DEF-19)", 
 });
 
 describe("ECO-03: Editor Header, Share Button, Media Panel & Project Settings", () => {
-	test("DEF-20: ShareButton uses crisp share/send icon instead of bare chevron and shows 'Share & publish' tooltip", () => {
+	test("DEF-20: ShareButton uses crisp share/send icon instead of bare chevron, shows 'Share & publish' tooltip via Hint without duplicate native title", () => {
 		const src = readWeb("components/editor/share-button.tsx");
 		expect(src).not.toContain("ArrowDown01Icon");
 		expect(src).toMatch(/Share08Icon|SentIcon/);
 		expect(src).toContain('t("Share & publish")');
+		expect(src).not.toContain('title={t("Share & publish")}');
 		expect(RU["Share & publish"]).toBeTruthy();
 	});
 
@@ -212,15 +340,30 @@ describe("ECO-03: Editor Header, Share Button, Media Panel & Project Settings", 
 		expect(RU["Play {name} in the player"]).toBeTruthy();
 	});
 
-	test("DEF-08 & DEF-14: Project Settings renders visible 'Project settings' title, bordered SelectTrigger, disambiguated 'Light blur' -> 'Слабое' and 'Custom ratio' -> 'Своё'", () => {
+	test("DEF-08, DEF-14 & DEF-QA-05: Project Settings renders visible 'Project settings' title, bordered SelectTrigger, exact 'Light'/'Custom' in EN and 'Слабое'/'Своё' in RU", () => {
 		const src = readWeb("components/editor/panels/assets/views/settings/index.tsx");
 		expect(src).toContain('t("Project settings")');
 		expect(src).not.toContain("bg-transparent border-none p-1 h-auto");
 		expect(src).toContain('t("Light blur")');
+		expect(src).toContain('lightBlur !== "Light blur"');
 		expect(src).toContain('t("Custom ratio")');
+		expect(src).toContain('customRatio !== "Custom ratio"');
 
 		expect(RU["Light blur"]).toBe("Слабое");
 		expect(RU["Custom ratio"]).toBe("Своё");
+
+		// Runtime EN vs RU check for both disambiguated labels
+		setLanguage("en");
+		const enLight = t("Light blur");
+		const enCustom = t("Custom ratio");
+		expect(enLight !== "Light blur" ? enLight : t("Light")).toBe("Light");
+		expect(enCustom !== "Custom ratio" ? enCustom : t("Custom")).toBe("Custom");
+
+		setLanguage("ru");
+		const ruLight = t("Light blur");
+		const ruCustom = t("Custom ratio");
+		expect(ruLight !== "Light blur" ? ruLight : t("Light")).toBe("Слабое");
+		expect(ruCustom !== "Custom ratio" ? ruCustom : t("Custom")).toBe("Своё");
 	});
 });
 
@@ -230,15 +373,24 @@ describe("ECO-04: App Settings, Shortcuts Dialog, Cmd+K Command Palette & Agent 
 		const partsSrc = readWeb("settings/parts.tsx");
 		const aiSrc = readWeb("settings/ai-section.tsx");
 
-		// Sidebar icons + transition-colors + focus-visible:ring-2
+		// Sidebar icons + transition-colors + focus-visible:ring-2 + DEF-QA-03 widened desktop nav (w-52 prevents clipping "Производительность")
 		expect(dialogSrc).toMatch(/SECTIONS:[\s\S]*?icon:/);
 		expect(dialogSrc).toContain("transition-colors");
 		expect(dialogSrc).toContain("focus-visible:ring-2");
+		expect(dialogSrc).toContain("@min-[40rem]/settings:w-52");
+		expect(dialogSrc).not.toContain("@min-[40rem]/settings:w-44");
 
-		// DEF-09: days (not days ago)
+		// DEF-09 & DEF-QA-05: "Auto delete cache older than" + "days" reads naturally in BOTH EN and RU
 		expect(dialogSrc).not.toContain('t("days ago")');
+		expect(dialogSrc).not.toContain('t("Auto delete cache from")');
+		expect(dialogSrc).toContain('t("Auto delete cache older than")');
 		expect(dialogSrc).toContain('t("days")');
+		expect(RU["Auto delete cache older than"]).toBe("Автоудаление кэша старше");
 		expect(RU.days).toBe("дней");
+		setLanguage("en");
+		expect(`${t("Auto delete cache older than")} 30 ${t("days")}`).toBe("Auto delete cache older than 30 days");
+		setLanguage("ru");
+		expect(`${t("Auto delete cache older than")} 30 ${t("days")}`).toBe("Автоудаление кэша старше 30 дней");
 
 		// DEF-14: plural Notifications heading
 		expect(dialogSrc).not.toContain('t("Notification")');
@@ -305,6 +457,9 @@ describe("ECO-04: App Settings, Shortcuts Dialog, Cmd+K Command Palette & Agent 
 		expect(src).toContain(">Esc</kbd>");
 		expect(src).not.toContain(">esc</kbd>");
 		expect(src).toContain("font-mono");
+		// DEF-QA-04: "Быстрые действия" never wraps into 2 lines beside the helper description
+		expect(src).toContain('className="text-muted-foreground shrink-0 whitespace-nowrap text-[11px] font-medium" data-tool-quick-heading=""');
+		expect(src).toContain("min-w-0 truncate");
 	});
 
 	test("agent-setup.tsx replaces raw native radio/select and Unicode ✓ with Radix controls, Tick02Icon, and focus-visible rings", () => {
