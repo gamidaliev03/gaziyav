@@ -224,6 +224,16 @@ const CORE_FORBIDDEN_IDENTS = new Set([
 	"closest",
 	"IFrame",
 	"prefetch",
+	// V8 stack-trace hook & dangerous browser/runtime globals
+	"prepareStackTrace",
+	"WebAssembly",
+	"BroadcastChannel",
+	"MessageChannel",
+	"queueMicrotask",
+	"cookieStore",
+	"history",
+	"Image",
+	"Audio",
 ]);
 
 /** Runtime-blocked property keys enforced by `__safeKey()` on every computed member/property access. */
@@ -233,7 +243,6 @@ const BLOCKED_DYNAMIC_KEYS = new Set([
 	"top",
 	"parent",
 	"frames",
-	"prepareStackTrace",
 	"__loopGuard",
 ]);
 
@@ -279,7 +288,7 @@ const UNSAFE_URL_SCHEME_RE = /^(?:javascript|vbscript):|^data:\s*text\/html/i;
 export function sanitizeElementProps(
 	type: unknown,
 	props: Record<string, unknown> | null | undefined,
-	opts: { skipSpecialKey?: boolean } = {},
+	opts: { skipSpecialKey?: boolean; rejectAccessors?: boolean } = {},
 ): Record<string, unknown> | null | undefined {
 	if (typeof type === "string") {
 		if (!SAFE_HOST_TAGS.has(type)) {
@@ -294,6 +303,12 @@ export function sanitizeElementProps(
 	const keys = Object.getOwnPropertyNames(props);
 	for (const key of keys) {
 		if (opts.skipSpecialKey && key === "key") continue;
+		if (opts.rejectAccessors) {
+			const desc = Object.getOwnPropertyDescriptor(props, key);
+			if (desc && (desc.get || desc.set)) {
+				throw new SandboxViolationError(`accessor prop "${key}" is not allowed in components`);
+			}
+		}
 		const lower = key.toLowerCase();
 		if (
 			key === "__proto__" ||

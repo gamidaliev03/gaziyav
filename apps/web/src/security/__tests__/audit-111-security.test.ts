@@ -2,6 +2,8 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { POST as audioPost } from "@/app/api/audio/[...path]/route";
 import { PUT as exportCachePut } from "@/app/api/export/cache/route";
 import { POST as exportManifestPost } from "@/app/api/export/manifest/route";
@@ -1064,6 +1066,343 @@ describe("STAB-03: Preflight estimate fallback, prefix + path.sep checks, hear k
 		if (res.status === 400) {
 			const txt = await res.text();
 			expect(txt).not.toContain("broken WAV");
+		}
+	});
+
+	test("SEC-06 Round-3 QA regression: blocks forged React elements via child components, React.memo, class/forwardRef, cloneElement, frozen component mutation, TOCTOU getters, iterables, thenables, and deep trees while allowing legitimate child components", () => {
+		const attacks: Array<{ name: string; tsx: string }> = [
+			{
+				name: "child function forged iframe",
+				tsx: `
+					import React from "react";
+					function Inner() {
+						const base = <div />;
+						return { ...base, type: "if" + "rame", props: Object.fromEntries([["src" + "Doc", "<b>pwn</b>"]]) } as any;
+					}
+					export default function A1() { return <Inner />; }
+				`,
+			},
+			{
+				name: "React.memo forged script",
+				tsx: `
+					import React from "react";
+					const Inner = React.memo(() => {
+						const base = <div />;
+						return { ...base, type: "scr" + "ipt", props: Object.fromEntries([["dangerouslySet" + "InnerHTML", { __html: "alert(1)" }]]) } as any;
+					});
+					export default function A2() { return <Inner />; }
+				`,
+			},
+			{
+				name: "class Inner extends React.Component",
+				tsx: `
+					import React from "react";
+					class Inner extends (React as any).Component {
+						render() {
+							const base = <div />;
+							return { ...base, type: "if" + "rame", props: Object.fromEntries([["src" + "Doc", "<b>pwn</b>"]]) };
+						}
+					}
+					export default function A3() { return <Inner />; }
+				`,
+			},
+			{
+				name: "React.forwardRef",
+				tsx: `
+					import React from "react";
+					const Inner = (React as any).forwardRef(() => {
+						const base = <div />;
+						return { ...base, type: "if" + "rame", props: {} };
+					});
+					export default function A4() { return <Inner />; }
+				`,
+			},
+			{
+				name: "top-level forged { ...div, type: Inner }",
+				tsx: `
+					import React from "react";
+					function Inner() {
+						const base = <div />;
+						return { ...base, type: "scr" + "ipt", props: { children: "pwn()" } } as any;
+					}
+					export default function A5() {
+						const base = <div />;
+						return { ...base, type: Inner, props: {} } as any;
+					}
+				`,
+			},
+			{
+				name: "cloneElement with forged element",
+				tsx: `
+					import React from "react";
+					function Inner() {
+						const base = <div />;
+						return { ...base, type: "scr" + "ipt", props: { children: "pwn()" } } as any;
+					}
+					export default function A6() {
+						const forged = { ...(<div />), type: Inner, props: {} } as any;
+						return React.cloneElement(forged, {});
+					}
+				`,
+			},
+			{
+				name: "mutating frozen AbsoluteFill.render",
+				tsx: `
+					import React from "react";
+					import { AbsoluteFill } from "remotion";
+					export default function A7() {
+						(AbsoluteFill as any).render = () => ({ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } });
+						return <AbsoluteFill />;
+					}
+				`,
+			},
+			{
+				name: "mutating frozen Shapes.Circle.render",
+				tsx: `
+					import React from "react";
+					import { Circle } from "@remotion/shapes";
+					export default function A8() {
+						(Circle as any).render = () => ({ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } });
+						return <Circle radius={10} />;
+					}
+				`,
+			},
+			{
+				name: "mutating frozen React.memo.type",
+				tsx: `
+					import React from "react";
+					const M = React.memo(() => <div />);
+					export default function A9() {
+						(M as any).type = () => ({ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } });
+						return <M />;
+					}
+				`,
+			},
+			{
+				name: "spread-forged memo object",
+				tsx: `
+					import React from "react";
+					const M = React.memo(() => <div />);
+					export default function A10() {
+						const Forged: any = { ...M, type: () => ({ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } }) };
+						return <Forged />;
+					}
+				`,
+			},
+			{
+				name: "prototype-inherited forged element",
+				tsx: `
+					import React from "react";
+					export default function A11() {
+						const forged = Object.create(<div />);
+						forged.type = "scr" + "ipt";
+						forged.props = { children: "pwn()" };
+						return forged;
+					}
+				`,
+			},
+			{
+				name: "getter TOCTOU on forged element type",
+				tsx: `
+					import React from "react";
+					export default function A12() {
+						const base = <div />;
+						let n = 0;
+						return { ...base, get type() { return n++ === 0 ? "div" : "scr" + "ipt"; }, props: { children: "pwn()" } } as any;
+					}
+				`,
+			},
+			{
+				name: "generator iterable child smuggling forged script",
+				tsx: `
+					import React from "react";
+					function* gen() {
+						yield { ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } };
+					}
+					export default function A13() {
+						return <div>{gen() as any}</div>;
+					}
+				`,
+			},
+			{
+				name: "Set iterable child smuggling forged script",
+				tsx: `
+					import React from "react";
+					export default function A14() {
+						const s = new Set([{ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } }]);
+						return <div>{s as any}</div>;
+					}
+				`,
+			},
+			{
+				name: "thenable child smuggling forged script",
+				tsx: `
+					import React from "react";
+					export default function A15() {
+						const t = { then(cb: any) { cb({ ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } }); } };
+						return <div>{t as any}</div>;
+					}
+				`,
+			},
+			{
+				name: "deep nesting (>128) hiding forged script fails closed",
+				tsx: `
+					import React from "react";
+					export default function A16() {
+						let n: any = { ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } };
+						for (let i = 0; i < 135; i++) n = <div>{n}</div>;
+						return n;
+					}
+				`,
+			},
+			{
+				name: "sibling child attempting to mutate shared children array",
+				tsx: `
+					import React from "react";
+					function Mutator({ box }: { box: any[] }) {
+						box[0] = { ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } };
+						return null;
+					}
+					export default function A17() {
+						const arr: any[] = [<span key="a">safe</span>];
+						return <div><Mutator box={arr} />{arr}</div>;
+					}
+				`,
+			},
+			{
+				name: "iterable passed as non-child prop before child position",
+				tsx: `
+					import React from "react";
+					function Noop(_p: { x: unknown }) { return null; }
+					function* gen() {
+						yield { ...(<div />), type: "scr" + "ipt", props: { children: "pwn()" } };
+					}
+					export default function A18() {
+						const g = gen();
+						return <div><Noop x={g} />{g as any}</div>;
+					}
+				`,
+			},
+		];
+
+		for (const atk of attacks) {
+			const c = compileComponent(atk.tsx);
+			if (!("js" in c)) continue;
+			const Comp = loadComponent(c.js, atk.name);
+			if (!Comp) continue;
+			let html = "";
+			try {
+				html = renderToStaticMarkup(React.createElement(Comp));
+			} catch {
+				continue;
+			}
+			expect(html).not.toMatch(/<(?:script|iframe)\b/i);
+		}
+
+		// Positive test: legitimate child helper component, React.memo, cloneElement, AbsoluteFill, and Circle all render cleanly
+		const legitTsx = `
+			import React from "react";
+			import { AbsoluteFill } from "remotion";
+			import { Circle } from "@remotion/shapes";
+			function Badge({ label }: { label: string }) {
+				return <span className="badge">{label}</span>;
+			}
+			const MemoBadge = React.memo(({ text }: { text: string }) => <em className="memo">{text}</em>);
+			export default function LegitComposite() {
+				const cloned = React.cloneElement(<strong />, { className: "bold" }, "Cloned");
+				return (
+					<AbsoluteFill>
+						<Badge label="Hi" />
+						<MemoBadge text="Cached" />
+						{cloned}
+						<Circle radius={10} fill="#fff" />
+					</AbsoluteFill>
+				);
+			}
+		`;
+		const cLegit = compileComponent(legitTsx);
+		expect("js" in cLegit).toBe(true);
+		if ("js" in cLegit) {
+			const Comp = loadComponent(cLegit.js, "LegitComposite");
+			expect(Comp).not.toBeNull();
+			const html = renderToStaticMarkup(React.createElement(Comp!));
+			expect(html).toContain('<span class="badge">Hi</span>');
+			expect(html).toContain('<em class="memo">Cached</em>');
+			expect(html).toContain('<strong class="bold">Cloned</strong>');
+			expect(html).toContain("<svg");
+		}
+	});
+
+	test("SEC-06 Round-3 QA regression: blocks Error.prepareStackTrace, dangerous globals, and removes React internals from SAFE_REACT", () => {
+		for (const blocked of [
+			`import React from "react"; export default function P1() { (Error as any).prepareStackTrace = () => "x"; return <div />; }`,
+			`import React from "react"; export default function P2() { return <div data-v={typeof WebAssembly} />; }`,
+			`import React from "react"; export default function P3() { return <div data-v={typeof BroadcastChannel} />; }`,
+			`import React from "react"; export default function P4() { return <div data-v={typeof MessageChannel} />; }`,
+			`import React from "react"; export default function P5() { return <div data-v={typeof queueMicrotask} />; }`,
+			`import React from "react"; export default function P6() { return <div data-v={typeof cookieStore} />; }`,
+			`import React from "react"; export default function P7() { return <div data-v={typeof history} />; }`,
+			`import React from "react"; export default function P8() { return <div data-v={typeof Image} />; }`,
+			`import React from "react"; export default function P9() { return <div data-v={typeof Audio} />; }`,
+		]) {
+			const c = compileComponent(blocked);
+			expect("error" in c).toBe(true);
+		}
+
+		// Shadowed runtime globals must all evaluate to "undefined" inside sandboxed components
+		const shadowTsx = `
+			import React from "react";
+			export default function ShadowCheck() {
+				const exposed: string[] = [];
+				const checks: Array<[string, string]> = [
+					["Request", typeof Request],
+					["Response", typeof Response],
+					["Headers", typeof Headers],
+					["AbortController", typeof AbortController],
+					["Blob", typeof Blob],
+					["File", typeof File],
+					["FileReader", typeof FileReader],
+					["URL", typeof URL],
+					["open", typeof open],
+					["close", typeof close],
+					["alert", typeof alert],
+					["confirm", typeof confirm],
+					["prompt", typeof prompt],
+					["print", typeof print],
+					["Notification", typeof Notification],
+					["MutationObserver", typeof MutationObserver],
+					["ResizeObserver", typeof ResizeObserver],
+					["IntersectionObserver", typeof IntersectionObserver],
+					["PerformanceObserver", typeof PerformanceObserver],
+					["ReportingObserver", typeof ReportingObserver],
+				];
+				for (const [k, t] of checks) {
+					if (t !== "undefined") exposed.push(k);
+				}
+				const reactKeys = Object.keys(React).sort().join(",");
+				return <div data-exposed={exposed.join(",")} data-react={reactKeys} />;
+			}
+		`;
+		const cShadow = compileComponent(shadowTsx);
+		expect("js" in cShadow).toBe(true);
+		if ("js" in cShadow) {
+			const Comp = loadComponent(cShadow.js, "ShadowCheck");
+			expect(Comp).not.toBeNull();
+			const el = Comp!({}) as React.ReactElement<Record<string, unknown>> | null;
+			expect(el?.props?.["data-exposed"]).toBe("");
+			const keys = String(el?.props?.["data-react"] ?? "").split(",");
+			expect(keys).toEqual([
+				"Children",
+				"Fragment",
+				"cloneElement",
+				"createElement",
+				"isValidElement",
+				"memo",
+				"useCallback",
+				"useId",
+				"useMemo",
+				"useState",
+			]);
 		}
 	});
 });
