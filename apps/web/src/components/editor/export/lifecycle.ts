@@ -9,7 +9,7 @@ import { frameRateToFloat } from "@/fps/utils";
 import { t } from "@/i18n";
 import { jobCenter, useJobsStore } from "@/jobs/store";
 import type { WrittenExportExpectation, WrittenExportResult } from "./check-written";
-import type { ExportManifest } from "./manifest";
+import type { ExportManifest, SaveManifestOptions } from "./manifest";
 
 export function buildDeliveryExpectation({
 	target,
@@ -111,7 +111,7 @@ export interface VerifySavedExportDeps {
 	manifest?: ManifestDraftInput;
 	closeJournal: () => void;
 	verify: (file: string, expect?: WrittenExportExpectation) => Promise<WrittenExportResult>;
-	writeManifest?: (filePath: string, manifest: ExportManifest) => Promise<boolean>;
+	writeManifest?: (filePath: string, manifest: ExportManifest, options?: SaveManifestOptions) => Promise<boolean>;
 	reveal?: (filePath: string) => void;
 	revealLabel: string;
 	formatDetail: (jobId: string) => string;
@@ -153,9 +153,15 @@ export function verifySavedExport(deps: VerifySavedExportDeps): Promise<WrittenE
 	const closeOnce = onceClose(closeJournal);
 	let proofAnnounced = false;
 	let attempt = 0;
+	let activeChecks = 0;
+	let activeManifestAbort: AbortController | null = null;
 
 	const runCheck = async (): Promise<WrittenExportResult> => {
 		const thisAttempt = ++attempt;
+		// Cancel any superseded in-flight manifest write from an earlier attempt of this artifact.
+		activeManifestAbort?.abort();
+		activeManifestAbort = null;
+		activeChecks++;
 		trackVerification?.(line, true);
 		const currentJob = jobCenter.findByRunId(line.runId) ?? useJobsStore.getState().jobs.find((j) => j.id === line.jobId && j.runId === line.runId);
 		if (currentJob) {
@@ -196,7 +202,8 @@ export function verifySavedExport(deps: VerifySavedExportDeps): Promise<WrittenE
 				reason: error instanceof Error ? error.message : "verification failed",
 			};
 		} finally {
-			trackVerification?.(line, false);
+			activeChecks = Math.max(0, activeChecks - 1);
+			if (activeChecks === 0) trackVerification?.(line, false);
 			closeOnce();
 		}
 
@@ -209,14 +216,48 @@ export function verifySavedExport(deps: VerifySavedExportDeps): Promise<WrittenE
 		const retryVerification = () => {
 			void runCheck();
 		};
-		const persistManifest = (verification: "verified" | "inconclusive", baseDetail: string) => {
+		const persistManifest = (
+			verification: "verified" | "inconclusive" | "invalid",
+			baseDetail: string,
+			options: { updateDetail?: boolean } = {},
+		) => {
 			if (!manifest || manifest.probeOnly || !writeManifest) return;
+			if (thisAttempt !== attempt) return;
 			const { probeOnly: _probe, ...fields } = manifest;
-			void writeManifest(filePath, { ...fields, file, bytes, verification }).then((saved) => {
-				jobCenter.updateScoped(line.jobId, line.runId, {
-					messageDetail: `${baseDetail} · ${saved ? t("manifest saved") : t("manifest not saved")}`,
+			const controller = new AbortController();
+			activeManifestAbort?.abort();
+			activeManifestAbort = controller;
+			const payload: ExportManifest = {
+				...fields,
+				file,
+				bytes,
+				verification,
+				artifact_id: line.artifactId,
+				verification_attempt: thisAttempt,
+			};
+			let writePromise: Promise<boolean>;
+			try {
+				writePromise = Promise.resolve(
+					writeManifest(filePath, payload, {
+						signal: controller.signal,
+						artifactId: line.artifactId,
+						attempt: thisAttempt,
+					}),
+				);
+			} catch {
+				writePromise = Promise.resolve(false);
+			}
+			void writePromise
+				.catch(() => false)
+				.then((saved) => {
+					if (activeManifestAbort === controller) activeManifestAbort = null;
+					// Never let a stale attempt overwrite a newer verification outcome or detail.
+					if (thisAttempt !== attempt || controller.signal.aborted) return;
+					if (options.updateDetail === false) return;
+					jobCenter.updateScoped(line.jobId, line.runId, {
+						messageDetail: `${baseDetail} · ${saved ? t("manifest saved") : t("manifest not saved")}`,
+					});
 				});
-			});
 		};
 
 		if (result.status === "verified" && result.verified) {
@@ -269,6 +310,7 @@ export function verifySavedExport(deps: VerifySavedExportDeps): Promise<WrittenE
 					seen: false,
 					endedAt: Date.now(),
 				});
+				persistManifest("inconclusive", filePath, { updateDetail: false });
 				return result;
 			}
 			const unverifiedDetail = `${detail} · ${t("not verified")}`;
@@ -309,6 +351,7 @@ export function verifySavedExport(deps: VerifySavedExportDeps): Promise<WrittenE
 			seen: false,
 			endedAt: Date.now(),
 		});
+		persistManifest("invalid", filePath, { updateDetail: false });
 		return result;
 	};
 

@@ -23,6 +23,10 @@ export interface ExportManifest {
 	content_bits?: number | null;
 	/** Verification outcome for this written artifact (written-unchecked, verified, inconclusive, or invalid). */
 	verification?: "written-unchecked" | "verified" | "inconclusive" | "invalid";
+	/** Immutable artifact identifier linking manifest revisions to a single export output. */
+	artifact_id?: string;
+	/** Monotonically increasing verification attempt revision for this artifact (prevents stale overwrites). */
+	verification_attempt?: number;
 }
 
 export const MANIFEST_COLUMNS = [
@@ -60,13 +64,29 @@ export function manifestCsvRow(manifest: ExportManifest): string {
 	return MANIFEST_COLUMNS.map((column) => csvCell(manifest[column])).join(",");
 }
 
+export interface SaveManifestOptions {
+	signal?: AbortSignal;
+	artifactId?: string;
+	attempt?: number;
+	fetchImpl?: typeof fetch;
+}
+
 /** Saves the manifest beside a file the save dialog just wrote; resolves to false when that didn't work. */
-export async function saveManifest(path: string, manifest: ExportManifest): Promise<boolean> {
+export async function saveManifest(path: string, manifest: ExportManifest, options?: SaveManifestOptions): Promise<boolean> {
 	try {
-		const response = await fetch("/api/export/manifest", {
+		const fetchFn = options?.fetchImpl ?? fetch;
+		const artifactId = options?.artifactId ?? manifest.artifact_id;
+		const attempt = options?.attempt ?? manifest.verification_attempt;
+		const response = await fetchFn("/api/export/manifest", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ file: path, manifest }),
+			body: JSON.stringify({
+				file: path,
+				manifest,
+				...(artifactId ? { artifactId } : {}),
+				...(typeof attempt === "number" ? { attempt } : {}),
+			}),
+			...(options?.signal ? { signal: options.signal } : {}),
 		});
 		return response.ok;
 	} catch {
