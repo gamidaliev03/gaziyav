@@ -49,17 +49,17 @@ export function ActiveJobLine({ kind }: { kind?: Kind }) {
 		: "";
 	const model = modelName(jobModelId(job));
 	return (
-		<div className="flex items-start gap-2 text-[11px]" data-point-active={job.id}>
-			<Spinner className="mt-0.5 size-3 shrink-0" />
+		<div className="border-primary/25 bg-primary/8 flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11px]" data-point-active={job.id}>
+			<Spinner className="text-primary mt-0.5 size-3.5 shrink-0" />
 			<div className="min-w-0 flex-1">
 				<div role="status" className="flex flex-wrap items-baseline gap-x-1.5 leading-4" data-point-active-progress data-point-active-stage={job.stage ?? ""}>
-					<span className="min-w-0 break-words">{label}</span>
-					{detail && <span className="text-muted-foreground whitespace-nowrap tabular-nums">{detail}</span>}
+					<span className="text-foreground min-w-0 font-medium break-words">{label}</span>
+					{detail && <span className="text-primary font-medium whitespace-nowrap tabular-nums">{detail}</span>}
 				</div>
 				<div className="text-muted-foreground truncate" title={model}>{model}</div>
 				{counts && <div className="text-muted-foreground" data-point-active-counts>{counts}</div>}
 			</div>
-			<button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2" onClick={stop} data-point-active-stop>
+			<button type="button" className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer font-medium underline underline-offset-2 transition-colors" onClick={stop} data-point-active-stop>
 				{t("Stop")}
 			</button>
 		</div>

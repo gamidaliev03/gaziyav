@@ -7,9 +7,10 @@
 // is the local estimate for this very request, so it reads «from».
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ArrowDown01Icon, AspectRatioIcon, Clock01Icon, FullScreenIcon, SlidersHorizontalIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { useDraft } from "@/generate/run";
 import { useHandover } from "@/generate/handover";
 import { useToolMode } from "@/generate/components/tool-layout";
@@ -24,6 +25,7 @@ import { PIXVERSE_V6_REFERENCE, wsRowMedia } from "@/wavespeed/structured-fields
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
+import { PromptComposer } from "./generation-actions";
 import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, type SourceType, sourceKey, SourcePick, sourceSig } from "./source-pick";
 import { SchemaRows, type WsRowDraft } from "./schema-rows";
 
@@ -319,13 +321,35 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const needed = rest.filter((f) => f.required && f.default === undefined && f.role === "option");
 	const extra = rest.filter((f) => !needed.includes(f));
 
-	const choice = (f: WsField) => {
+	const choice = (f: WsField, labeled = false) => {
 		if (f.role === "duration" && ws.id === PIXVERSE_V6_REFERENCE && have.videos > 0) {
-			return <span key={f.name} className="text-muted-foreground text-xs" data-ws-fixed-duration>{t("Duration follows the reference clips")}</span>;
+			return (
+				<span key={f.name} className="border-border/70 bg-background/60 text-muted-foreground inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs" data-ws-fixed-duration>
+					{t("Duration follows the reference clips")}
+				</span>
+			);
 		}
+		const icon = labeled
+			? f.role === "aspect" || f.role === "size"
+				? AspectRatioIcon
+				: f.role === "duration"
+					? Clock01Icon
+					: f.role === "resolution"
+						? FullScreenIcon
+						: undefined
+			: undefined;
+		const caption = labeled
+			? f.role === "aspect" || f.role === "size"
+				? t("Ratio")
+				: f.role === "duration"
+					? t("Length")
+					: f.role === "resolution"
+						? t("Quality")
+						: undefined
+			: undefined;
 		if (f.role === "size" && !f.options?.length) {
 			const cur = SHAPES.find((s) => wsSizeFor(f, s) === values[f.name]) ?? "";
-			return <Choice key={f.name} field={f.name} title={t("Frame shape")} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
+			return <Choice key={f.name} field={f.name} title={t("Frame shape")} icon={icon} caption={caption} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
 		}
 		const options = f.options?.map(String) ?? range(f)?.map(String);
 		if (!options?.length) return null;
@@ -335,6 +359,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				key={f.name}
 				field={f.name}
 				title={name(f)}
+				icon={icon}
+				caption={caption}
 				value={String(values[f.name] ?? "")}
 				options={options}
 				label={f.role === "duration" ? (v) => t("{s} s", { s: v }) : f.role === "aspect" ? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v) : undefined}
@@ -348,11 +374,20 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			onChange={rows => setStructured(current => ({ ...current, [f.name]: rows }))} />;
 		if (f.type === "boolean") {
 			const id = `ws-${f.name}`;
+			const checked = values[f.name] === true;
 			return (
-				// the whole row is the switch's target (28 px), not only its 20 px knob
-				<label key={f.name} htmlFor={id} className="flex h-7 cursor-pointer items-center gap-2 text-xs">
-					<Switch id={id} checked={values[f.name] === true} onCheckedChange={(v) => change(f.name, v)} data-ws-field={f.name} data-video-field={f.name} />
-					{name(f)}
+				<label
+					key={f.name}
+					htmlFor={id}
+					className={cn(
+						"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
+						checked
+							? "border-primary/35 bg-primary/8 text-foreground"
+							: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+					)}
+				>
+					<span className="min-w-0 truncate">{name(f)}</span>
+					<Switch id={id} checked={checked} onCheckedChange={(v) => change(f.name, v)} data-ws-field={f.name} data-video-field={f.name} />
 				</label>
 			);
 		}
@@ -360,17 +395,17 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			const rows = (Array.isArray(set[f.name]) ? (set[f.name] as Array<{ path: string; scale: number | string }>) : []).slice(0, f.maxItems ?? 3);
 			const shownRows = rows.length < (f.maxItems ?? 3) ? [...rows, { path: "", scale: 1 }] : rows;
 			return (
-				<div key={f.name} className="flex flex-col gap-1" data-ws-field={f.name}>
+				<div key={f.name} className="flex flex-col gap-1.5" data-ws-field={f.name}>
 					{shownRows.map((row, i) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity but their place
 						<div key={i} className="flex gap-1.5">
 							<Input
 								value={row.path}
 								placeholder={`${name(f)}: ${t("link or name")}`}
-								className="h-8 min-w-0 flex-1 text-xs"
+								className="border-border/80 bg-background/80 h-8 min-w-0 flex-1 rounded-lg text-xs"
 								onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, path: e.target.value }, ...rows.slice(i + 1)].filter((r) => r.path.trim() || r === rows[i]))}
 							/>
-							<Input value={String(row.scale)} inputMode="decimal" title={t("Strength")} className="h-8 w-14 text-xs" onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, scale: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }, ...rows.slice(i + 1)])} />
+							<Input value={String(row.scale)} inputMode="decimal" title={t("Strength")} className="border-border/80 bg-background/80 h-8 w-14 rounded-lg text-xs" onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, scale: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }, ...rows.slice(i + 1)])} />
 						</div>
 					))}
 				</div>
@@ -378,9 +413,9 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		}
 		if (f.options?.length || (f.role !== "seed" && (f.type === "integer" || f.type === "number") && range(f))) {
 			return (
-				<span key={f.name} className="flex min-w-0 items-center gap-2 text-xs">
-					<span className="text-muted-foreground min-w-0 flex-1 truncate">{name(f)}</span>
-					{choice(f)}
+				<span key={f.name} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+					<span className="text-muted-foreground min-w-0 flex-1 truncate font-medium">{name(f)}</span>
+					{choice(f, false)}
 				</span>
 			);
 		}
@@ -393,7 +428,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				onChange={(e) => change(f.name, numeric ? e.target.value.replace(",", ".").replace(/[^\d.-]/g, "") : e.target.value)}
 				inputMode={numeric ? "decimal" : undefined}
 				placeholder={f.role === "seed" || f.role === "negative" ? name(f) : `${name(f)}${f.min !== undefined && f.max !== undefined ? ` · ${f.min}–${f.max}` : ""}`}
-				className="h-8 text-xs"
+				className="border-border/80 bg-background/80 h-8 rounded-lg text-xs"
 				data-ws-field={f.name}
 				data-video-field={f.role === "seed" ? "seed" : f.role === "negative" ? "negative" : f.name}
 			/>
@@ -405,12 +440,12 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		const slots: Array<PickedSource | null> = f.many ? [...picked, ...(picked.length < (f.maxItems ?? 16) ? [null] : [])] : [picked[0] ?? null];
 		const another = f.media === "image" ? "Another reference picture" : f.media === "video" ? "Another reference clip" : "Another reference sound";
 		return (
-			<div key={f.name} className="flex flex-col gap-1.5" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
+			<div key={f.name} className="flex flex-col gap-2" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
 				{slots.map((s, i) => {
 					const types: SourceType[] = s ? [sourceType(f, s)] : f.imageOrVideo
 						? ["image", ...(picked.filter(item => sourceType(f, item) === "video").length < (f.maxVideoItems ?? Infinity) ? ["video" as const] : [])]
 						: [f.media ?? "image"];
-					return <div key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} className="grid gap-1.5">
+					return <div key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} className="grid gap-2">
 						{types.map(type => <SourcePick key={type} field={f.many ? `${f.name}-${i}${f.imageOrVideo ? "-" + type : ""}` : f.name}
 							type={type} value={s} optional={!f.required || i > 0}
 							placeholder={t(f.imageOrVideo ? (type === "video" ? "Reference clip" : "Reference picture") : i === 0 ? wsLabel(f, ws) : another)}
@@ -422,31 +457,74 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 	const optionalMedia = mediaFields.filter(f => !f.required && !sources(f).length);
 	const compact = mediaFields.length > 3 && optionalMedia.length > 1;
-	const inputs = <>
-		{mediaFields.filter(f => !compact || !optionalMedia.includes(f)).map(renderMedia)}
-		{nestedMedia.map(control)}
-		{compact && <details className="rounded-md border px-2.5 py-1.5" data-optional-references>
-			<summary className="cursor-pointer text-xs font-medium">{t("Optional references ({count})", { count: optionalMedia.length })}</summary>
-			<div className="mt-2 grid gap-2">{optionalMedia.map(renderMedia)}</div>
-		</details>}
-	</>;
+	const hasAnyInputs = mediaFields.length > 0 || nestedMedia.length > 0;
+	const inputs = hasAnyInputs ? (
+		<div className="flex min-w-0 flex-col gap-2" data-studio-section="inputs">
+			<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
+			{mediaFields.filter(f => !compact || !optionalMedia.includes(f)).map(renderMedia)}
+			{nestedMedia.map(control)}
+			{compact && (
+				<details className="border-border/80 bg-card/50 rounded-xl border border-dashed px-3 py-2" data-optional-references>
+					<summary className="text-foreground/90 cursor-pointer text-xs font-medium">{t("Optional references ({count})", { count: optionalMedia.length })}</summary>
+					<div className="mt-2.5 grid gap-2">{optionalMedia.map(renderMedia)}</div>
+				</details>
+			)}
+		</div>
+	) : null;
+	const hasOutputSettings = main.length > 0 || sound.length > 0 || needed.length > 0;
 	const body = (
 		<>
 			{promptField && (
-				<Textarea value={o.prompt} onChange={(e) => o.setPrompt(e.target.value)} placeholder={t(o.placeholder)} className={cn("field-sizing-content shrink-0 resize-none text-sm", roomy ? "min-h-40 max-h-96" : "min-h-20 max-h-48")} maxLength={5000} data-point-field="prompt" data-video-field="prompt" data-ws-field={promptField.name} />
+				<PromptComposer
+					kind={o.kind === "image" ? "image" : "video"}
+					value={o.prompt}
+					onChange={o.setPrompt}
+					placeholder={t(o.placeholder)}
+					maxLength={5000}
+					roomy={roomy}
+					fieldName={promptField.name}
+					videoField
+				/>
 			)}
-			{needed.map(control)}
-			{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map(choice)}</div>}
-			{sound.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{sound.map(control)}</div>}
+			{hasOutputSettings && (
+				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2.5 rounded-xl border p-2.5" data-studio-section="settings">
+					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
+						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
+						<span>{t("Output settings")}</span>
+					</span>
+					{needed.map(control)}
+					{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map((f) => choice(f, true))}</div>}
+					{sound.length > 0 && <div className="flex flex-wrap items-center gap-1.5">{sound.map(control)}</div>}
+				</div>
+			)}
 			{/* in a tool's own window the model's settings are laid out, not folded (WISHES 137) */}
-			{extra.length > 0 && roomy && <div className="flex flex-col gap-1.5" data-ws-laid-out>{extra.map(control)}</div>}
+			{extra.length > 0 && roomy && (
+				<div className="border-border/70 bg-card/45 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5" data-ws-laid-out>
+					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Advanced")}</span>
+					{extra.map(control)}
+				</div>
+			)}
 			{extra.length > 0 && !roomy && (
-				<>
-					<button type="button" className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center self-start rounded-md px-1.5 text-[11px]" onClick={() => setMore((v) => !v)} data-video-more data-ws-more>
-						{t(more ? "Fewer settings" : "More settings")}
+				<div className="flex min-w-0 flex-col gap-2">
+					<button
+						type="button"
+						className="border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						onClick={() => setMore((v) => !v)}
+						data-video-more
+						data-ws-more
+					>
+						<span className="flex items-center gap-1.5">
+							<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3.5 shrink-0" />
+							<span>{t(more ? "Fewer settings" : "More settings")}</span>
+						</span>
+						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3.5 shrink-0 transition-transform duration-150", more && "rotate-180")} />
 					</button>
-					{more && <div className="flex flex-col gap-1.5">{extra.map(control)}</div>}
-				</>
+					{more && (
+						<div className="border-border/70 bg-card/45 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5">
+							{extra.map(control)}
+						</div>
+					)}
+				</div>
 			)}
 		</>
 	);

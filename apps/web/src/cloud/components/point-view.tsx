@@ -10,12 +10,11 @@ import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { Settings01Icon } from "@hugeicons/core-free-icons";
+import { AspectRatioIcon, Clock01Icon, FullScreenIcon, Image01Icon, Settings01Icon, SlidersHorizontalIcon, SparklesIcon, Video01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { estimatePoint, jobModelId, type Kind, modelName, newPointVariant, type PointInput, type PointJob, type PointModel, pointJobPrice, pointModels, pointReference, resultToMedia, resultToTimeline, usePoint } from "../client";
 import { useT } from "@/i18n";
@@ -29,7 +28,7 @@ import { useSchemaRun } from "./schema-form";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { VideoComposer } from "./video-composer";
 import { chooseHere } from "@/settings/project-defaults";
-import { GenerationActions, GenerationProblem, revealGeneration } from "./generation-actions";
+import { EnginePill, GenerationActions, GenerationProblem, PromptComposer, revealGeneration, StudioWelcome } from "./generation-actions";
 
 /** A refusal for an empty balance (WaveSpeed, kie.ai, a service): the card offers the same words free. */
 const EMPTY_BALANCE = /balance|баланс|exhausted|top (it )?up|пополн|no money|нет денег/i;
@@ -102,12 +101,17 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	if (status.problem === "missing" || status.problem === "deploy") {
 		return (
 			<PanelView title={title}>
-				<div className="flex flex-col items-center gap-3 px-4 pt-6 pb-4 text-center" data-ai-nokey={status.problem === "missing" ? "" : undefined}>
-					<p className="text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
-					<Button onClick={openFalSettings} data-ai-open-settings>
-						<HugeiconsIcon icon={Settings01Icon} className="mr-1.5 size-3.5" />
-						{t(status.problem === "deploy" ? "Open Settings" : "Add a key")}
-					</Button>
+				<div className="p-4" data-ai-nokey={status.problem === "missing" ? "" : undefined}>
+					<div className="border-border/80 bg-card/80 flex flex-col items-center gap-3 rounded-2xl border p-6 text-center shadow-xs">
+						<span className="bg-primary/12 text-primary grid size-10 place-items-center rounded-xl">
+							<HugeiconsIcon icon={SparklesIcon} className="size-5" />
+						</span>
+						<p className="text-foreground text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
+						<Button className="gap-1.5 rounded-xl px-4" onClick={openFalSettings} data-ai-open-settings>
+							<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+							{t(status.problem === "deploy" ? "Open Settings" : "Add a key")}
+						</Button>
+					</div>
 				</div>
 				<Results jobs={jobs} kind={kind ?? "image"} />
 			</PanelView>
@@ -131,9 +135,9 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			hideHeader
 		>
 			{(status.problem === "offline" || status.problem === "auth") && (
-				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-lg border px-3 py-2", checking ? "border-border bg-muted/30" : "border-amber-500/25 bg-amber-500/8")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
+				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2", checking ? "border-border bg-muted/30" : "border-caution/30 bg-caution/10")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
 					<span className="text-xs text-muted-foreground">{t(checking ? "Checking the server connection…" : status.error ?? "Could not check the connection. Try again.")}</span>
-					<Button size="sm" variant="ghost" className="shrink-0" disabled={checking} onClick={() => {
+					<Button size="sm" variant="ghost" className="shrink-0 rounded-lg" disabled={checking} onClick={() => {
 						if (status.problem === "auth") return openFalSettings();
 						void refresh(true);
 					}} data-ai-check-connection>
@@ -157,7 +161,12 @@ function MediaPick({ type, value, onChange, placeholder, exclude = [], field }: 
 	const list = assets.filter((a) => a.id === value || !exclude.includes(a.id));
 	return (
 		<Select value={value || "none"} onValueChange={(v) => onChange(v === "none" ? "" : v)}>
-			<SelectTrigger className="h-8 text-xs" data-point-field={field}>
+			<SelectTrigger
+				variant="outline"
+				icon={<HugeiconsIcon icon={type === "video" ? Video01Icon : Image01Icon} className="text-primary/85 size-3.5" />}
+				className="border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 h-9 w-full min-w-0 rounded-xl px-2.5 text-xs shadow-2xs transition-colors"
+				data-point-field={field}
+			>
 				<SelectValue placeholder={placeholder} />
 			</SelectTrigger>
 			<SelectContent>
@@ -324,8 +333,16 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 	};
 
 	const placeholder = KINDS.find((k) => k.id === kind)?.placeholder;
+	const formRef = useRef<HTMLDivElement>(null);
 	// A WaveSpeed model draws its own inputs and settings from its schema (null for a kie.ai model: the fixed form below).
 	const run = useSchemaRun(model?.fields?.length ? model : undefined, { kind, prompt, setPrompt, placeholder: placeholder ?? "", portrait, onStart });
+	const activeProvider = model?.api ?? backend;
+	const applyStarterPrompt = (text: string) => {
+		setPrompt(text);
+		window.requestAnimationFrame(() => {
+			formRef.current?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]")?.focus();
+		});
+	};
 	const reset = () => {
 		setPrompt("");
 		setStartFrame("");
@@ -345,42 +362,72 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 
 	return (
 		<ToolLayout
+			emptyStage={
+				<StudioWelcome
+					kind={kind === "video" ? "video" : "image"}
+					modelTitle={model?.title}
+					provider={activeProvider}
+					onPickPrompt={applyStarterPrompt}
+				/>
+			}
 			form={
-			<div className="flex shrink-0 grow flex-col gap-2 p-3" data-point-form>
-			{!fixed && <div className="bg-accent/60 grid grid-cols-2 gap-1 rounded-lg p-1">
-				{KINDS.map((k) => (
-					<button
-						key={k.id}
-						type="button"
-						onClick={() => setKind(k.id)}
-						className={cn("rounded-md py-1.5 text-xs font-medium", kind === k.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
-					>
-						{t(k.label)}
-					</button>
-				))}
+			<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
+			{!fixed && <div className="border-border/75 bg-accent/45 grid grid-cols-2 gap-1 rounded-xl border p-1">
+				{KINDS.map((k) => {
+					const active = kind === k.id;
+					return (
+						<button
+							key={k.id}
+							type="button"
+							onClick={() => setKind(k.id)}
+							className={cn(
+								"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-all",
+								active ? "bg-primary/15 text-foreground ring-primary/40 shadow-2xs ring-1" : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+							)}
+						>
+							<HugeiconsIcon icon={k.id === "video" ? Video01Icon : Image01Icon} className={cn("size-3.5 shrink-0", active && "text-primary")} />
+							<span>{t(k.label)}</span>
+						</button>
+					);
+				})}
 			</div>}
 			{/* the one order of every generator's form: what goes in → the model with its service → its own controls → the button */}
 			{run?.inputs}
-			<div className="flex flex-col gap-1" data-model-block>
+			<div className="flex flex-col gap-1.5" data-model-block>
 				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
-				<div className="flex h-6 items-center gap-1">
-					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
+				<div className="flex h-6 items-center gap-1.5">
+					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">{t("Model")}</span>
+					<EnginePill provider={activeProvider} onClick={openFalSettings} />
 					<button
-					type="button"
-					onClick={openFalSettings}
-					title={t("Models and API keys")}
-					aria-label={t("Models and API keys")}
-					data-ai-open-settings
-					className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md transition-colors"
-				>
-					<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
-				</button>
+						type="button"
+						onClick={openFalSettings}
+						title={t("Models and API keys")}
+						aria-label={t("Models and API keys")}
+						data-ai-open-settings
+						className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
+					>
+						<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+					</button>
 				</div>
-				<ModelPicker kind="image" value={model?.id} onChange={pickModel} models={shown.map((row): ModelOption => ({
-					id: row.id, title: row.title, note: row.note, provider: row.api ?? "modal", usd: row.usd,
-					detail: [row.maker, fromPrice(row) ? bolt(fromPrice(row)) : ""].filter(Boolean).join(" · "),
-					recommended: row.default,
-				}))} />
+				<ModelPicker
+					kind={kind === "video" ? "video" : "image"}
+					value={model?.id}
+					onChange={pickModel}
+					models={shown.map((row): ModelOption => {
+						const unitPrice = fromPrice(row) ? bolt(fromPrice(row)) : "";
+						return {
+							id: row.id,
+							title: row.title,
+							note: row.note,
+							provider: row.api ?? "modal",
+							usd: row.usd,
+							maker: row.maker,
+							priceLabel: unitPrice,
+							detail: [row.maker, unitPrice].filter(Boolean).join(" · "),
+							recommended: row.default,
+						};
+					})}
+				/>
 			</div>
 			{run && (
 				<>
@@ -389,9 +436,15 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			)}
 			{!run && (
 			<>
-			{kind === "video" && <MediaPick field="start-frame" type="image" value={startFrame} onChange={setStartFrame} placeholder={model?.needsImage ? "Start frame (needed)" : "Start frame: none (from text)"} />}
+			{kind === "video" && (
+				<div className="flex flex-col gap-1.5" data-studio-section="inputs">
+					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
+					<MediaPick field="start-frame" type="image" value={startFrame} onChange={setStartFrame} placeholder={model?.needsImage ? "Start frame (needed)" : "Start frame: none (from text)"} />
+				</div>
+			)}
 			{kind === "image" && maxPictures > 0 && (
-				<div className="flex flex-col gap-1.5">
+				<div className="flex flex-col gap-1.5" data-studio-section="inputs">
+					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
 					{[...pictures, ""].slice(0, maxPictures).map((id, i) => (
 						<MediaPick
 							key={id || "add"}
@@ -405,15 +458,24 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 					))}
 				</div>
 			)}
-			<div className="flex flex-col gap-1">
-				<Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={placeholder} className="field-sizing-content min-h-24 max-h-56 resize-none text-sm" maxLength={maxChars} data-point-field="prompt" />
-				<span className="text-muted-foreground h-4 self-end text-[11px] tabular-nums">{prompt.length > maxChars * 0.8 ? `${prompt.length} / ${maxChars}` : ""}</span>
-			</div>
+			<PromptComposer
+				kind={kind === "video" ? "video" : "image"}
+				value={prompt}
+				onChange={setPrompt}
+				placeholder={t(placeholder ?? "")}
+				maxLength={maxChars}
+			/>
 			{(aspects.length > 1 || (kind === "video" && durations.length > 1) || (kind === "video" && qualities.length > 1)) && (
-				<div className="flex gap-1.5">
-					{aspects.length > 1 && <Options field="aspect" value={aspect} options={aspects} onChange={setAspect} />}
-					{kind === "video" && durations.length > 1 && <Options field="duration" value={String(duration)} options={durations.map(String)} label={(v) => `${v} s`} onChange={(v) => setDuration(Number(v))} />}
-					{kind === "video" && qualities.length > 1 && <Options field="quality" value={quality} options={qualities} onChange={setQuality} />}
+				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5" data-studio-section="settings">
+					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
+						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
+						<span>{t("Output settings")}</span>
+					</span>
+					<div className="flex flex-wrap gap-1.5">
+						{aspects.length > 1 && <Options field="aspect" icon={AspectRatioIcon} caption={t("Ratio")} value={aspect} options={aspects} onChange={setAspect} />}
+						{kind === "video" && durations.length > 1 && <Options field="duration" icon={Clock01Icon} caption={t("Length")} value={String(duration)} options={durations.map(String)} label={(v) => t("{s} s", { s: v })} onChange={(v) => setDuration(Number(v))} />}
+						{kind === "video" && qualities.length > 1 && <Options field="quality" icon={FullScreenIcon} caption={t("Quality")} value={quality} options={qualities} onChange={setQuality} />}
+					</div>
 				</div>
 			)}
 			</>
@@ -422,18 +484,18 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			}
 			results={results}
 			foot={
-				<div className="bg-background flex shrink-0 flex-col gap-2 border-t p-3" data-point-footer>
+				<div className="bg-background/95 flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-point-footer>
 					{run?.problem && (run.missingReference || prompt.trim()) && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
 					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 					{run ? (
-						<Button className="h-9 w-full" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
-							{run.busy && <Spinner className="mr-2 size-3.5" />}
-							{run.label}
+						<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+							{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+							<span>{run.label}</span>
 						</Button>
 					) : (
-						<Button className="h-9 w-full" disabled={backend === "wavespeed" || busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
-							{busy && <Spinner className="mr-2 size-3.5" />}
-							{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · ≈ {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}
+						<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={backend === "wavespeed" || busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
+							{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+							<span>{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · ≈ {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}</span>
 						</Button>
 					)}
 					</GenerationActions>
@@ -444,11 +506,42 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 	);
 }
 
-function Options({ value, options, onChange, label, field }: { value: string; options: string[]; onChange: (v: string) => void; label?: (v: string) => string; field: string }) {
+function Options({
+	value,
+	options,
+	onChange,
+	label,
+	field,
+	icon,
+	caption,
+}: {
+	value: string;
+	options: string[];
+	onChange: (v: string) => void;
+	label?: (v: string) => string;
+	field: string;
+	icon?: Parameters<typeof HugeiconsIcon>[0]["icon"];
+	caption?: string;
+}) {
 	return (
 		<Select value={value} onValueChange={onChange}>
-			<SelectTrigger className="h-8 flex-1 px-2 text-xs" data-point-field={field}>
-				<SelectValue />
+			<SelectTrigger
+				variant="outline"
+				icon={icon ? <HugeiconsIcon icon={icon} className="text-primary/85 size-3.5" /> : undefined}
+				className={cn(
+					caption ? "h-10 py-1" : "h-8",
+					"border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors",
+				)}
+				data-point-field={field}
+			>
+				{caption ? (
+					<div className="flex min-w-0 flex-col items-start text-left leading-tight">
+						<span className="text-muted-foreground max-w-full truncate text-[9px] font-medium tracking-wide uppercase">{caption}</span>
+						<span className="text-foreground max-w-full truncate text-xs font-medium"><SelectValue /></span>
+					</div>
+				) : (
+					<SelectValue />
+				)}
 			</SelectTrigger>
 			<SelectContent>
 				{options.map((o) => (
