@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ToolLayout } from "@/generate/components/tool-layout";
+import { ToolFormGrid, ToolLayout } from "@/generate/components/tool-layout";
 import { GenCard } from "@/generate/components/gen-card";
 import { AiWindowKey } from "@/components/editor/panels/assets/ai-windows-store";
 import { useHandover } from "@/generate/handover";
@@ -635,289 +635,287 @@ export function LipsyncView() {
 		<ToolLayout
 			rootRef={root}
 			attrs={{ "data-lipsync-window": "", "data-lipsync-key": key }}
-			className="[&[data-tool-layout=narrow]>section:first-child]:mx-auto [&[data-tool-layout=narrow]>section:first-child]:w-full [&[data-tool-layout=narrow]>section:first-child]:max-w-2xl"
-			form={running && footerRun ? (
-				<div className="mx-auto flex w-full max-w-lg flex-col gap-3 p-3 sm:p-5" data-lipsync-working>
-					{clip && (
-						<>
-							<div className="mx-auto w-full max-w-sm [[data-tool-short]_&]:hidden">
-								<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
-							</div>
-							<span className="truncate text-sm font-medium" title={clip.asset.name} data-no-translate>{clip.asset.name}</span>
-						</>
-					)}
-					<RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />
-				</div>
-			) : (
-			<fieldset className="flex min-w-0 shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2" disabled={running} data-lipsync-form>
-			{/* Keep detailed job messages in the scrollable form so the footer fits short panels. */}
-			{footerRun?.error && !busy && (
-				<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
-			)}
-			<input
-				ref={audioInput}
-				type="file"
-				accept="audio/*,.mp3,.wav,.m4a"
-				className="hidden"
-				data-testid="voice-file"
-				onChange={(e) => {
-					const f = e.target.files?.[0];
-					e.target.value = "";
-					if (!f) return;
-					void prepareRecording((signal) => setVoiceFromFile(editor, key, f, signal));
-				}}
-			/>
-				{/* 1 · the clip that will speak (a selected photo becomes one first) */}
-				<ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />
-				{(clipChoices.length > 1 || (!clipId && clipChoices.length === 1)) && (
-					<Select value={clipId ?? ""} onValueChange={(id) => {
-						const target = clipChoices.find((choice) => choice.id === id);
-						if (target) editor.selection.setSelectedElements({ elements: [{ trackId: target.trackId, elementId: target.id }] });
-					}}>
-						<SelectTrigger className="h-8 min-w-0 text-xs" aria-label={t("Choose video for Lipsync")} data-lipsync-target>
-							<SelectValue placeholder={t("Choose video for Lipsync")} />
-						</SelectTrigger>
-						<SelectContent>
-							{clipChoices.map((choice) => <SelectItem key={choice.id} value={choice.id}>{choice.label}</SelectItem>)}
-						</SelectContent>
-					</Select>
-				)}
-
-				{/* 2 · the sound: words to say, or a recording */}
-				<Segmented
-					id="lip-source"
-					value={mode}
-					options={[
-						{ value: "words", label: t("Words") },
-						{ value: "recording", label: t("Recording") },
-					]}
-					onChange={chooseMode}
-				/>
-				{mode === "words" ? (
-					<div className="flex flex-col gap-1.5">
-						<Textarea
-							rows={3}
-							className="field-sizing-content min-h-20 max-h-48 shrink-0 resize-none text-sm"
-							aria-label={t("Voice-over text")}
-							placeholder={t("What they say")}
-							data-lipsync-text
-							value={draft.text}
-							onChange={(e) => patch({ text: e.target.value })}
-							onKeyDown={(e) => {
-								// ⌘↵ (Ctrl+Enter): the one button
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-									e.preventDefault();
-									e.stopPropagation();
-									go();
-								}
+			adaptive="lipsync"
+			resultsState={!running && (sampleShown || cardRun?.done || versions.length > 0) ? "populated" : "empty"}
+			form={
+				<ToolFormGrid
+					kind="lipsync"
+					attrs={{ "data-lipsync-form": "" }}
+					status={footerRun?.error && !busy ? (
+						<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
+					) : undefined}
+					source={<>
+						<input
+							ref={audioInput}
+							disabled={running}
+							type="file"
+							accept="audio/*,.mp3,.wav,.m4a"
+							className="hidden"
+							data-testid="voice-file"
+							onChange={(e) => {
+								const f = e.target.files?.[0];
+								e.target.value = "";
+								if (!f) return;
+								void prepareRecording((signal) => setVoiceFromFile(editor, key, f, signal));
 							}}
 						/>
-						<div className="flex flex-wrap items-center justify-end gap-1.5">
-							<span className="text-muted-foreground min-w-[5rem] flex-1 text-[11px] tabular-nums" data-testid="text-length">
-								{text ? `${text.length} · ≈ ${sec(estimateSeconds)}${videoSeconds > 0 ? ` / ${sec(videoSeconds)}` : ""}` : ""}
-							</span>
-							{text && videoSeconds > 0 && estimateSeconds > videoSeconds + 0.4 && (
-								<Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={fitting} onClick={() => void shorten()}>
-									{fitting && <Spinner className="size-3" />}
-									{t("Shorten")}
-								</Button>
-							)}
-							<ScriptButton projectId={key} seconds={videoSeconds || 10} context={clip?.asset.name ?? ""} />
-						</div>
-					</div>
-				) : (
-					<Select value={recordingValue || undefined} onValueChange={pickRecording}>
-						<SelectTrigger className="h-8 min-w-0 text-xs" data-lipsync-sound aria-label={t("Recording")}>
-							<SelectValue placeholder={t("Choose a recording")}>
-								{recordingValue && (
-									<span className="block min-w-0 truncate" data-no-translate={source === "file" ? true : undefined}>
-										{source === "file" ? fileName : t("Audio under the clip")}
-									</span>
-								)}
-							</SelectValue>
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="timeline" disabled={!clip || audioBelow === 0} className="text-xs" data-lipsync-sound-option="timeline">
-								{t("Audio under the clip")}
-								{audioBelow > 0 ? <span className="text-muted-foreground ml-1.5">· {audioBelow}</span> : null}
-							</SelectItem>
-							{audioFiles
-								.map((x) => x.split("\t"))
-								.map(([id, name]) => (
-									<SelectItem key={id} value={`media:${id}`} className="text-xs" data-lipsync-sound-option={`media:${id}`}>
-										<span data-no-translate>{name}</span>
-									</SelectItem>
-								))}
-							<SelectItem value="pick-file" className="text-xs" data-lipsync-sound-option="pick-file">
-								{t("Choose a file…")}
-							</SelectItem>
-						</SelectContent>
-					</Select>
-				)}
-				{speech && (
-					<div className="flex items-center gap-2" data-speech>
-						{/* biome-ignore lint/a11y/useMediaCaption: speech preview */}
-						<audio ref={audio} controls src={studioApi.fileUrl(speech.fileId)} className="h-8 min-w-0 flex-1 [color-scheme:dark]" preload="metadata" />
-						<span className={cn("shrink-0 text-[11px] tabular-nums", current ? "text-muted-foreground" : "text-amber-500")}>{current ? sec(speech.seconds) : t("outdated")}</span>
-					</div>
-				)}
-
-				{/* 3 · the voice: the voice model, then the one shared picker (with «＋ Add voice» where the platform clones) */}
-				{mode === "words" && (
-					<>
-						<div data-lipsync-voice={voiceNow}>
-							<VoicePicker
-								label="lipsync"
-								title="Voice"
-								cards={voiceCards}
-								value={voiceNow}
-								onPick={pickVoice}
-								onAdd={canAddVoice ? () => setAddingVoice(true) : undefined}
-								onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && voiceNow === id && patch({ voice: "", wordsVoice: "", voiceName: "" }))}
+						{/* 1 ·		 the clip that will speak (a selected photo becomes one first) */}
+						<ClipLine clip={clip} piece={pieceLine} empty={videoCount === 0 ? "Put a video on the timeline, then select it" : hasSelection ? "Pick a video clip on the timeline" : "Select a video clip on the timeline"} />
+						{(clipChoices.length > 1 || (!clipId && clipChoices.length === 1)) && (
+							<Select disabled={running} value={clipId ?? ""} onValueChange={(id) => {
+								const target = clipChoices.find((choice) => choice.id === id);
+								if (target) editor.selection.setSelectedElements({ elements: [{ trackId: target.trackId, elementId: target.id }] });
+							}}>
+								<SelectTrigger className="h-8 min-w-0 text-xs" aria-label={t("Choose video for Lipsync")} data-lipsync-target>
+									<SelectValue placeholder={t("Choose video for Lipsync")} />
+								</SelectTrigger>
+								<SelectContent>
+									{clipChoices.map((choice) => <SelectItem key={choice.id} value={choice.id}>{choice.label}</SelectItem>)}
+								</SelectContent>
+							</Select>
+						)}
+					</>}
+					input={
+						<fieldset disabled={running} data-lipsync-input>
+							{/* 2 · the sound: words to say, or a recording */}
+							<Segmented
+								id="lip-source"
+								value={mode}
+								options={[
+									{ value: "words", label: t("Words") },
+									{ value: "recording", label: t("Recording") },
+								]}
+								onChange={chooseMode}
 							/>
-						</div>
-						<AddVoiceDialog open={addingVoice} onOpenChange={setAddingVoice} onAdded={pickVoice} />
-					</>
-				)}
-
-				{/* 5 · everything rarely touched, folded and remembered */}
-				<button
-					type="button"
-					aria-expanded={more}
-					className="text-muted-foreground hover:text-foreground -mx-0.5 flex min-w-0 items-center gap-1 rounded px-0.5 py-1 text-left text-[11px]"
-					onClick={() => setLipMore(!more)}
-					data-lipsync-more={more ? "open" : "closed"}
-				>
-					<HugeiconsIcon icon={more ? ArrowUp01Icon : ArrowDown01Icon} className="size-3 shrink-0" />
-					<span className="shrink-0">{t(more ? "Fewer settings" : "More settings")}</span>
-					{!more && foldSummary && <span className="min-w-0 truncate opacity-70">· {foldSummary}</span>}
-				</button>
-				{more && (
-					<div className="flex flex-col gap-2" data-lipsync-more-body>
-						{mode === "words" && (
-							<Field label="Voice model">
-								<VoiceModelSelect />
-							</Field>
-						)}
-						{/* 4 · the lipsync model, cheapest first, this clip's price on each */}
-						{!audioOnly && (
-							<Field label="Model">
-								<div className="flex min-w-0 items-center gap-1 [&>button:first-child]:min-w-0 [&>button:first-child]:flex-1">
-								<ModelLadder
-									models={models}
-									chosen={{ id: model.id, title: model.title }}
-									pf={pf}
-									checked={checked}
-									sentSeconds={sentVideo}
-									money={money}
-									exact={exact}
-									remade={remade}
-									open={ladderOpen}
-									onOpenChange={setLadderOpen}
-									onChoose={(id) => {
-										patch({ model: id });
-										void chooseHere("lipsync", id).catch(() => {});
-									}}
-								/>
+							{mode === "words" ? (
+								<div data-lipsync-words>
+									<Textarea
+										rows={3}
+										className="min-h-40 flex-1 resize-none text-sm"
+										aria-label={t("Voice-over text")}
+										placeholder={t("What they say")}
+										data-lipsync-text
+										value={draft.text}
+										onChange={(e) => patch({ text: e.target.value })}
+										onKeyDown={(e) => {
+											// ⌘↵ (Ctrl+Enter): the one button
+											if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+												e.preventDefault();
+												e.stopPropagation();
+												go();
+											}
+										}}
+									/>
+									<div className="flex flex-wrap items-center justify-end gap-1.5">
+										<span className="text-muted-foreground min-w-[5rem] flex-1 text-[11px] tabular-nums" data-testid="text-length">
+											{text ? `${text.length} · ≈ ${sec(estimateSeconds)}${videoSeconds > 0 ? ` / ${sec(videoSeconds)}` : ""}` : ""}
+										</span>
+										{text && videoSeconds > 0 && estimateSeconds > videoSeconds + 0.4 && (
+											<Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={fitting} onClick={() => void shorten()}>
+												{fitting && <Spinner className="size-3" />}
+												{t("Shorten")}
+											</Button>
+										)}
+										<ScriptButton projectId={key} seconds={videoSeconds || 10} context={clip?.asset.name ?? ""} />
+									</div>
 								</div>
-							</Field>
-						)}
-
-
-						{clip && (
-							<Field label="Result">
-								<Segmented
-									id="lip-result"
-									value={audioOnly ? "audio" : "lipsync"}
-									options={[
-										{ value: "lipsync", label: t("Lipsync") },
-										{ value: "audio", label: t("Voice under the clip") },
-									]}
-									onChange={(v) => patch({ audioOnly: v === "audio" })}
-								/>
-							</Field>
-						)}
-						{!audioOnly && clip && (
-							<Field label="Where">
-								<div className="flex min-w-0 flex-col gap-1">
-									<Segmented id="place" value={place} options={PLACES.map((p) => ({ value: p.value, label: t(p.label) }))} onChange={(v) => patch({ place: v as LipDest, replaceClip: v !== "above" })} />
-									<span className="text-muted-foreground text-[11px] leading-tight" data-testid="place-hint">
-										{t(placeHint)}
-									</span>
-								</div>
-							</Field>
-						)}
-						{!audioOnly && fitChoices && speech && (
-							<Field label="Length">
-								<Select value={fit} onValueChange={(v) => patch({ fit: v as FitChoice })}>
-									<SelectTrigger className="h-auto min-h-8 py-1 text-xs" data-testid="fit">
-										<SelectValue>
-											<span className="block min-w-0 text-left whitespace-normal">{t(fitChoices.find((o) => o.id === fit)?.label ?? "")}</span>
+							) : (
+								<Select value={recordingValue || undefined} onValueChange={pickRecording}>
+									<SelectTrigger className="h-8 min-w-0 text-xs" data-lipsync-sound aria-label={t("Recording")}>
+										<SelectValue placeholder={t("Choose a recording")}>
+											{recordingValue && (
+												<span className="block min-w-0 truncate" data-no-translate={source === "file" ? true : undefined}>
+													{source === "file" ? fileName : t("Audio under the clip")}
+												</span>
+											)}
 										</SelectValue>
 									</SelectTrigger>
 									<SelectContent>
-										{fitChoices.map((o) => (
-											<SelectItem key={o.id} value={o.id} className="text-xs" data-fit-option={o.id}>
-												{t(o.label)} <span className="text-muted-foreground ml-1.5">{t(o.hint, Object.fromEntries(Object.entries(o.vars ?? {}).map(([k, v]) => [k, k === "n" ? v : sec(v)])))}</span>
-											</SelectItem>
-										))}
+										<SelectItem value="timeline" disabled={!clip || audioBelow === 0} className="text-xs" data-lipsync-sound-option="timeline">
+											{t("Audio under the clip")}
+											{audioBelow > 0 ? <span className="text-muted-foreground ml-1.5">· {audioBelow}</span> : null}
+										</SelectItem>
+										{audioFiles
+											.map((x) => x.split("\t"))
+											.map(([id, name]) => (
+												<SelectItem key={id} value={`media:${id}`} className="text-xs" data-lipsync-sound-option={`media:${id}`}>
+													<span data-no-translate>{name}</span>
+												</SelectItem>
+											))}
+										<SelectItem value="pick-file" className="text-xs" data-lipsync-sound-option="pick-file">
+											{t("Choose a file…")}
+										</SelectItem>
 									</SelectContent>
 								</Select>
-							</Field>
-						)}
-						{!audioOnly && clip && speech && current && plan?.base && (
-							<LengthBars
-								clipSeconds={plan.base.end - plan.base.start}
-								speechSeconds={speech.seconds}
-								sentFrom={plan.offset}
-								sentSeconds={sentVideo}
-								fit={fit}
-								maxOffset={plan.maxOffset}
-								step={1 / projectFps(editor)}
-								onOffset={(v) => patch({ offset: v })}
-							/>
-						)}
-						<div className="flex flex-wrap gap-1.5 empty:hidden" data-lipsync-toggles>
-							{toggles
-								.filter((x) => x.show)
-								.map((x) => (
-									<button
-										key={x.id}
-										type="button"
-										aria-pressed={x.on}
-										data-lipsync-toggle={x.id}
-										onClick={() => x.set(!x.on)}
-										className={cn("inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] transition-colors", x.on ? "border-primary/60 bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground border-border")}
-									>
-										{t(x.label)}
-									</button>
-								))}
-						</div>
-					</div>
-				)}
+							)}
+							{speech && (
+								<div className="flex items-center gap-2" data-speech>
+									{/* biome-ignore lint/a11y/useMediaCaption: speech preview */}
+									<audio ref={audio} controls src={studioApi.fileUrl(speech.fileId)} className="h-8 min-w-0 flex-1 [color-scheme:dark]" preload="metadata" />
+									<span className={cn("shrink-0 text-[11px] tabular-nums", current ? "text-muted-foreground" : "text-amber-500")}>{current ? sec(speech.seconds) : t("outdated")}</span>
+								</div>
+							)}
+						</fieldset>
+					}
+					controls={
+						<fieldset className="flex flex-col gap-2" disabled={running} data-lipsync-settings>
+							{/* 3 · the voice: the voice model, then the one shared picker (with «＋ Add voice» where the platform clones) */}
+							{mode === "words" && (
+								<>
+									<div data-lipsync-voice={voiceNow}>
+										<VoicePicker
+											label="lipsync"
+											title="Voice"
+											cards={voiceCards}
+											value={voiceNow}
+											onPick={pickVoice}
+											onAdd={canAddVoice ? () => setAddingVoice(true) : undefined}
+											onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && voiceNow === id && patch({ voice: "", wordsVoice: "", voiceName: "" }))}
+										/>
+									</div>
+									<AddVoiceDialog open={addingVoice} onOpenChange={setAddingVoice} onAdded={pickVoice} />
+								</>
+							)}
 
-				{/* the checks: only what is wrong, and the result's length */}
-				{speech && current && !audioOnly && (
-					<div className="flex flex-col gap-1 text-[11px] empty:hidden" data-testid="preflight">
-						{check.error && checked && <span className="text-destructive">{sayStudio(check.error)}</span>}
-						{pf && checked && (
-							<span className="text-muted-foreground tabular-nums" data-testid="result-seconds" data-seconds={String(resultSeconds)}>
-								{t("Result ≈ {s}", { s: sec(resultSeconds) })}
-							</span>
-						)}
-						{pf &&
-							checked &&
-							pfWarnings.map((c) => (
-								<span key={c.text} className={cn(c.level === "warn" ? "text-amber-500" : "text-destructive")}>
-									{c.level === "warn" ? "! " : "✕ "}
-									{sayStudio(c.text)}
-								</span>
-							))}
-					</div>
-				)}
+							{/* 5 · everything rarely touched, folded and remembered */}
+							<button
+								type="button"
+								aria-expanded={more}
+								className="text-muted-foreground hover:text-foreground -mx-0.5 flex min-w-0 items-center gap-1 rounded px-0.5 py-1 text-left text-[11px]"
+								onClick={() => setLipMore(!more)}
+								data-lipsync-more={more ? "open" : "closed"}
+							>
+								<HugeiconsIcon icon={more ? ArrowUp01Icon : ArrowDown01Icon} className="size-3 shrink-0" />
+								<span className="shrink-0">{t(more ? "Fewer settings" : "More settings")}</span>
+								{!more && foldSummary && <span className="min-w-0 truncate opacity-70">· {foldSummary}</span>}
+							</button>
+							{more && (
+								<div className="flex flex-col gap-2" data-lipsync-more-body>
+									{mode === "words" && (
+										<Field label="Voice model">
+											<VoiceModelSelect />
+										</Field>
+									)}
+									{/* 4 · the lipsync model, cheapest first, this clip's price on each */}
+									{!audioOnly && (
+										<Field label="Model">
+											<div className="flex min-w-0 items-center gap-1 [&>button:first-child]:min-w-0 [&>button:first-child]:flex-1">
+											<ModelLadder
+												models={models}
+												chosen={{ id: model.id, title: model.title }}
+												pf={pf}
+												checked={checked}
+												sentSeconds={sentVideo}
+												money={money}
+												exact={exact}
+												remade={remade}
+												open={ladderOpen}
+												onOpenChange={setLadderOpen}
+												onChoose={(id) => {
+													patch({ model: id });
+													void chooseHere("lipsync", id).catch(() => {});
+												}}
+											/>
+											</div>
+										</Field>
+									)}
 
-			</fieldset>
-			)}
+
+									{clip && (
+										<Field label="Result">
+											<Segmented
+												id="lip-result"
+												value={audioOnly ? "audio" : "lipsync"}
+												options={[
+													{ value: "lipsync", label: t("Lipsync") },
+													{ value: "audio", label: t("Voice under the clip") },
+												]}
+												onChange={(v) => patch({ audioOnly: v === "audio" })}
+											/>
+										</Field>
+									)}
+									{!audioOnly && clip && (
+										<Field label="Where">
+											<div className="flex min-w-0 flex-col gap-1">
+												<Segmented id="place" value={place} options={PLACES.map((p) => ({ value: p.value, label: t(p.label) }))} onChange={(v) => patch({ place: v as LipDest, replaceClip: v !== "above" })} />
+												<span className="text-muted-foreground text-[11px] leading-tight" data-testid="place-hint">
+													{t(placeHint)}
+												</span>
+											</div>
+										</Field>
+									)}
+									{!audioOnly && fitChoices && speech && (
+										<Field label="Length">
+											<Select value={fit} onValueChange={(v) => patch({ fit: v as FitChoice })}>
+												<SelectTrigger className="h-auto min-h-8 py-1 text-xs" data-testid="fit">
+													<SelectValue>
+														<span className="block min-w-0 text-left whitespace-normal">{t(fitChoices.find((o) => o.id === fit)?.label ?? "")}</span>
+													</SelectValue>
+												</SelectTrigger>
+												<SelectContent>
+													{fitChoices.map((o) => (
+														<SelectItem key={o.id} value={o.id} className="text-xs" data-fit-option={o.id}>
+															{t(o.label)} <span className="text-muted-foreground ml-1.5">{t(o.hint, Object.fromEntries(Object.entries(o.vars ?? {}).map(([k, v]) => [k, k === "n" ? v : sec(v)])))}</span>
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										</Field>
+									)}
+									{!audioOnly && clip && speech && current && plan?.base && (
+										<LengthBars
+											clipSeconds={plan.base.end - plan.base.start}
+											speechSeconds={speech.seconds}
+											sentFrom={plan.offset}
+											sentSeconds={sentVideo}
+											fit={fit}
+											maxOffset={plan.maxOffset}
+											step={1 / projectFps(editor)}
+											onOffset={(v) => patch({ offset: v })}
+										/>
+									)}
+									<div className="flex flex-wrap gap-1.5 empty:hidden" data-lipsync-toggles>
+										{toggles
+											.filter((x) => x.show)
+											.map((x) => (
+												<button
+													key={x.id}
+													type="button"
+													aria-pressed={x.on}
+													data-lipsync-toggle={x.id}
+													onClick={() => x.set(!x.on)}
+													className={cn("inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] transition-colors", x.on ? "border-primary/60 bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground border-border")}
+												>
+													{t(x.label)}
+												</button>
+											))}
+									</div>
+								</div>
+							)}
+
+							{/* the checks: only what is wrong, and the result's length */}
+							{speech && current && !audioOnly && (
+								<div className="flex flex-col gap-1 text-[11px] empty:hidden" data-testid="preflight">
+									{check.error && checked && <span className="text-destructive">{sayStudio(check.error)}</span>}
+									{pf && checked && (
+										<span className="text-muted-foreground tabular-nums" data-testid="result-seconds" data-seconds={String(resultSeconds)}>
+											{t("Result ≈ {s}", { s: sec(resultSeconds) })}
+										</span>
+									)}
+									{pf &&
+										checked &&
+										pfWarnings.map((c) => (
+											<span key={c.text} className={cn(c.level === "warn" ? "text-amber-500" : "text-destructive")}>
+												{c.level === "warn" ? "! " : "✕ "}
+												{sayStudio(c.text)}
+											</span>
+										))}
+								</div>
+							)}
+						</fieldset>
+					}
+				/>
+			}
 			// what was made: under the form, as every generator's results (beside it in a wide window)
 			results={!running && (sampleShown || cardRun?.done || versions.length > 0) ? (
 				<div ref={results} className="flex flex-col gap-2 px-2 pb-2 empty:hidden" data-lipsync-results>
@@ -958,6 +956,12 @@ export function LipsyncView() {
 			customResultsVisible
 			foot={
 			<>
+			{/* Progress and Stop stay reachable while the persistent form is disabled, even in a short window. */}
+			{running && footerRun && (
+				<div className="bg-background flex shrink-0 flex-col border-t p-2" data-lipsync-working>
+					<RunProgress run={footerRun} eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")} steps={chainSteps(footerRun)} />
+				</div>
+			)}
 			{/* the foot: the problem in one line, the one button with its price, the quiet second actions */}
 			<div className={cn("bg-background shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5", running ? "hidden" : "flex")} data-lipsync-footer>
 				{problem && !heldLip && !reasonOnButton && (
@@ -1097,7 +1101,7 @@ function ClipLine({ clip, piece, empty }: { clip: ClipRef | null; piece: string;
 	}
 	return (
 		<div className="bg-card flex min-w-0 items-center gap-2.5 rounded-lg border p-2 [[data-tool-short]_&]:gap-2 [[data-tool-short]_&]:p-1" data-testid="clip-card">
-			<div className="w-24 shrink-0 [[data-tool-short]_&]:w-12">
+			<div className="w-24 shrink-0 [[data-tool-short]_&]:w-12" data-lipsync-clip-preview>
 				<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
 			</div>
 			<div className="flex min-w-0 flex-1 flex-col">

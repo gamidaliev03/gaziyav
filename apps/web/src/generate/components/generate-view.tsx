@@ -28,7 +28,7 @@ import { toast } from "sonner";
 import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { GenCard, GenList } from "./gen-card";
-import { ToolLayout } from "./tool-layout";
+import { ToolFormGrid, ToolLayout } from "./tool-layout";
 import { useLang, useT } from "@/i18n";
 import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
 import { isOwnId } from "@/owngpu/catalog";
@@ -197,6 +197,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 		: { ...request, speaker: value, ...(styled && { style }) };
 	const savedTake = useGenerateStore((state) => !!findVoiceResult(state.results, projectId, body));
 	const running = useGenerateStore((state) => !!state.running.voice);
+	const hasResults = useGenerateStore((state) => state.results.some((result) => result.kind === "voice" && result.projectId === projectId && !result.hidden));
 	const estimate = words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : "";
 	const label = savedTake ? t("Show saved voice-over") : estimate ? t("Create · from {price}", { price: estimate }) : t("Create");
 	const voiceName = cards.find((c) => c.id === value)?.name ?? "";
@@ -209,49 +210,54 @@ function VoiceForm({ projectId }: { projectId: string }) {
 		setTrend("");
 	};
 	return (
-		// One column, top to bottom, the way a person works: the words (as tall as the panel gives), how they sound, who
-		// says them, then Create — which never leaves the foot. The takes lie under the form (beside it in a wide window).
+		// The words keep the authoring space until there are real takes. Model, voice and language
+		// move beside the editor only when that form has enough room; the fields themselves stay mounted.
 		<ToolLayout
 			attrs={{ "data-voice-form": "" }}
+			adaptive="voice"
+			resultsState={hasResults ? "populated" : "empty"}
 			form={
-				<div className="flex shrink-0 grow flex-col gap-2 px-2 pt-1 pb-2">
-					{/* 1. the words: the biggest thing in the panel, because that is what a voice-over is made of; the count
-					    has its own row under the field — never over the text (WISHES 125) */}
-					<div className="flex min-h-24 flex-1 flex-col gap-1">
-						<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="field-sizing-content min-h-20 max-h-48 flex-1 resize-none text-sm" data-generate-prompt="voice" />
-						<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-between text-[11px] tabular-nums" data-voice-words data-field-foot>
-							<button type="button" className="hover:text-foreground underline-offset-2 hover:underline disabled:opacity-40" disabled={running || !(text || style || voiceLang !== "auto" || speaker || trend)} onClick={clear} data-voice-reset>
-								{t("Reset form")}
-							</button>
-							<span>{tooLong ? t("{n} characters", { n: words }) + " / " + WS_SPEECH_MAX_CHARS : words ? t("{n} characters", { n: words }) : ""}</span>
+				<ToolFormGrid
+					kind="voice"
+					input={
+						<div data-voice-editor>
+							<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="min-h-40 flex-1 resize-none text-sm" aria-label={t("Voice-over text")} data-generate-prompt="voice" />
+							<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-between text-[11px] tabular-nums" data-voice-words data-field-foot>
+								<button type="button" className="hover:text-foreground underline-offset-2 hover:underline disabled:opacity-40" disabled={running || !(text || style || voiceLang !== "auto" || speaker || trend)} onClick={clear} data-voice-reset>
+									{t("Reset form")}
+								</button>
+								<span>{tooLong ? t("{n} characters", { n: words }) + " / " + WS_SPEECH_MAX_CHARS : words ? t("{n} characters", { n: words }) : ""}</span>
+							</div>
 						</div>
-					</div>
-					{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
-					<div className="flex min-w-0 shrink-0 [&>div]:w-full" data-voice-model-row>
-						<VoiceModelSelect className="h-8 min-w-0 flex-1" />
-					</div>
-					{/* 3. how it sounds */}
-					{(styled || projectId) && (
-						<div className="flex shrink-0 items-center gap-2">
-							{styled && (
-								<input
-									value={style}
-									onChange={(e) => setStyle(e.target.value)}
-									placeholder={t("Style (optional): excited, calm, whisper…")}
-									className="border-input placeholder:text-muted-foreground h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2.5 text-xs outline-none focus:border-primary"
-									data-voice-style
-								/>
-							)}
-							{projectId && <ScriptButton className="h-8" projectId={projectId} seconds={clipLen || 15} context={clipName || "voice-over"} />}
+					}
+					controls={<>
+						{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
+						<div className="flex min-w-0 shrink-0 [&>div]:w-full" data-voice-model-row>
+							<VoiceModelSelect className="h-8 min-w-0 flex-1" />
 						</div>
-					)}
-					{/* 4. who says it: one field with the editor's own list (as the Lipsync panel), ▶ for its sample, × to remove */}
-					<div className="flex shrink-0 flex-col gap-2">
-						<VoicePicker label="tts" title="Voice" cards={cards} value={value} onPick={pick} onAdd={canAdd ? () => setAdding(true) : undefined} onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && speaker === id && setSpeaker(""))} />
-						<VoiceLanguage value={voiceLang} onChange={setVoiceLang} />
-					</div>
-					<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={pick} />
-				</div>
+						{/* 3. how it sounds */}
+						{(styled || projectId) && (
+							<div className="flex min-w-0 shrink-0 items-center gap-2" data-voice-style-row>
+								{styled && (
+									<input
+										value={style}
+										onChange={(e) => setStyle(e.target.value)}
+										placeholder={t("Style (optional): excited, calm, whisper…")}
+										className="border-input placeholder:text-muted-foreground h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2.5 text-xs outline-none focus:border-primary"
+										data-voice-style
+									/>
+								)}
+								{projectId && <ScriptButton className="h-8" projectId={projectId} seconds={clipLen || 15} context={clipName || "voice-over"} />}
+							</div>
+						)}
+						{/* 4. who says it: one field with the editor's own list (as the Lipsync panel), ▶ for its sample, × to remove */}
+						<div className="flex shrink-0 flex-col gap-2">
+							<VoicePicker label="tts" title="Voice" cards={cards} value={value} onPick={pick} onAdd={canAdd ? () => setAdding(true) : undefined} onRemove={(id) => void removeSavedVoice(id, t).then((gone) => gone && speaker === id && setSpeaker(""))} />
+							<VoiceLanguage value={voiceLang} onChange={setVoiceLang} />
+						</div>
+						<AddVoiceDialog open={adding} onOpenChange={setAdding} onAdded={pick} />
+					</>}
+				/>
 			}
 			results={
 				<div className="px-2 pb-2">

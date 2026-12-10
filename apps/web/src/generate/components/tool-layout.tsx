@@ -10,6 +10,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { createGenScope, GenScope, GenStage } from "./gen-stage";
+import styles from "./tool-layout.module.css";
 
 export const WIDE_AT = 720;
 /** From here the tool shows the chosen take big between the form and the takes. */
@@ -24,7 +25,35 @@ const ToolMode = createContext<ToolMode>("narrow");
 /** How much room the tool has (its window or a wide panel lays the model's settings out instead of folding them). */
 export const useToolMode = () => useContext(ToolMode);
 
-export function ToolLayout({ form, results, foot, attrs, className, rootRef, customResultsVisible = false }: { form: ReactNode; results?: ReactNode; customResultsVisible?: boolean; foot?: ReactNode; attrs?: Attrs; className?: string; rootRef?: RefObject<HTMLDivElement | null> }) {
+type ComposerKind = "voice" | "lipsync";
+type ResultsState = "empty" | "populated";
+type ToolLayoutProps = {
+	form: ReactNode;
+	results?: ReactNode;
+	customResultsVisible?: boolean;
+	foot?: ReactNode;
+	attrs?: Attrs;
+	className?: string;
+	rootRef?: RefObject<HTMLDivElement | null>;
+} & (
+	| { adaptive?: undefined; resultsState?: never }
+	| { adaptive: ComposerKind; resultsState: ResultsState }
+);
+
+/** Stable authoring groups: CSS moves the groups, never their fields or media nodes. */
+export function ToolFormGrid({ kind, source, input, controls, status, attrs }: { kind: ComposerKind; source?: ReactNode; input: ReactNode; controls: ReactNode; status?: ReactNode; attrs?: Attrs }) {
+	const t = useT();
+	return (
+		<div className={styles.composer} data-tool-composer={kind} {...attrs}>
+			<div data-tool-composer-status>{status}</div>
+			<section data-tool-source aria-label={t("Source")}>{source}</section>
+			<section data-tool-input aria-label={t("Voice-over text")}>{input}</section>
+			<section data-tool-controls aria-label={t("Settings")}>{controls}</section>
+		</div>
+	);
+}
+
+export function ToolLayout({ form, results, foot, attrs, className, rootRef, customResultsVisible = false, adaptive, resultsState }: ToolLayoutProps) {
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
 	const root = rootRef ?? own;
@@ -33,22 +62,27 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef, cus
 	const [short, setShort] = useState(false);
 	const [scope] = useState(createGenScope);
 	const takeCount = scope((s) => s.items.length);
-	const hasResults = results !== undefined;
+	// Legacy generators keep their existing result contract. Authoring tools distinguish an empty
+	// history component from actual content; an empty React node must not reserve most of the window.
+	const hasResults = adaptive ? resultsState === "populated" : results !== undefined;
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el) return;
 		const on = () => {
 			const r = el.getBoundingClientRect();
 			setMode(toolModeFor(r.width));
-			setShort(r.height < 420 && !el.closest("[data-tool-window]"));
+			setShort(r.height < 420 && (!!adaptive || !el.closest("[data-tool-window]")));
+			if (adaptive) el.style.setProperty("--tool-height", `${r.height}px`);
 		};
 		on();
 		const ro = new ResizeObserver(on);
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [root]);
+	}, [root, adaptive]);
 	const wide = mode !== "narrow" && hasResults;
-	const staged = mode === "stage" && takeCount > 0;
+	// Adaptive results retain a compact chosen preview below the form or next to it. Keeping this
+	// node mounted and accessible also keeps playback alive when crossing either width boundary.
+	const staged = takeCount > 0 && (adaptive ? hasResults : mode === "stage");
 	useLayoutEffect(() => {
 		scope.setState({ staged });
 	}, [scope, staged]);
@@ -59,6 +93,40 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef, cus
 			<span className="min-w-0 flex-1 truncate text-xs font-medium">{t("Takes")}</span>
 			{takeCount > 0 && <span className="text-muted-foreground text-[11px] tabular-nums">{takeCount}</span>}
 		</div>
+	);
+
+	if (adaptive) return (
+		<GenScope.Provider value={scope}>
+			<ToolMode.Provider value={mode}>
+				<div
+					ref={root}
+					className={cn(styles.adaptive, className)}
+					data-tool-layout={wide ? "wide" : "narrow"}
+					data-tool-mode={mode}
+					data-tool-short={short ? "" : undefined}
+					data-tool-adaptive={adaptive}
+					data-tool-results-state={resultsState}
+					{...attrs}
+				>
+					<section data-tool-create aria-label={t("Create")}>
+						<div className="scrollbar-hidden" data-tool-form>
+							<div data-tool-form-body>{form}</div>
+						</div>
+						<div data-tool-footer>{foot}</div>
+					</section>
+					<div data-tool-results-region data-tool-has-preview={staged ? "" : undefined}>
+						<section data-tool-stage hidden={!staged} aria-label={t("Preview")}>
+							<GenStage scope={scope} />
+						</section>
+						<section data-tool-results aria-label={t("Takes")}>
+							{heading}
+							{results}
+							{!hasResults && <p data-tool-results-empty>{t("No takes yet")}</p>}
+						</section>
+					</div>
+				</div>
+			</ToolMode.Provider>
+		</GenScope.Provider>
 	);
 
 	return (
