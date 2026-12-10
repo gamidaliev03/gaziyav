@@ -12,11 +12,13 @@ import {
 } from "@/export/build/cache-client";
 import {
 	getDownloadsSnapshot,
+	getPendingRetryIds,
 	invalidateLibraryAvailability,
 	isAutoPrefetchSuppressed,
 	prefetchInView,
 	reconcileDownloadsNow,
 	resetDownloadsForTests,
+	retryFailedDownloadsNow,
 	watchLibraryId,
 } from "@/library/downloads";
 
@@ -292,5 +294,128 @@ describe("DATA-12: invalidate library availability after manual clearing and aut
 		unwatch2();
 		await new Promise((r) => setTimeout(r, 120));
 		expect(pollsAfterUnwatch).toBe(0);
+	});
+
+	test("DATA-REVIEW-10: partial 503 / malformed JSON / network batch failure preserves unverified rows and retries only failed batch", async () => {
+		const ids = Array.from({ length: 61 }, (_, i) => `review-cache-${i}`);
+		const unsubs = ids.map((id) => watchLibraryId(id, { initiallyCached: true }));
+		try {
+			// 1. Batch 1 succeeds (ids[0] evicted, ids[1..59] retained), Batch 2 returns HTTP 503
+			let calls = 0;
+			globalThis.fetch = (async (input: string | URL | Request) => {
+				calls++;
+				const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+				if (requested.includes(ids[60])) return new Response("Injected temporary 503", { status: 503 });
+				return Response.json({
+					cached: requested.filter((id) => id !== ids[0]),
+					downloading: {},
+					offline: false,
+					generation: 0,
+				});
+			}) as typeof fetch;
+
+			await reconcileDownloadsNow();
+			expect(calls).toBe(2);
+			expect(getDownloadsSnapshot().cached.has(ids[0])).toBe(false);
+			expect(getDownloadsSnapshot().cached.has(ids[1])).toBe(true);
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+			expect([...getPendingRetryIds()]).toEqual([ids[60]]);
+
+			// 2. Targeted retry requests ONLY the failed batch (ids[60]) and reconciles it authoritatively
+			const retriedBatches: string[][] = [];
+			globalThis.fetch = (async (input: string | URL | Request) => {
+				const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+				retriedBatches.push(requested);
+				// Server confirms ids[60] was actually evicted
+				return Response.json({ cached: [], downloading: {}, offline: false, generation: 0 });
+			}) as typeof fetch;
+
+			await retryFailedDownloadsNow();
+			expect(retriedBatches).toEqual([[ids[60]]]);
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(false);
+			expect(getDownloadsSnapshot().cached.has(ids[1])).toBe(true);
+			expect(getPendingRetryIds().size).toBe(0);
+
+			// 3. Malformed JSON, invalid payload shape, and thrown network error all preserve last-known state
+			const unsubExtra = watchLibraryId("review-extra-malformed", { initiallyCached: true });
+			for (const badReply of [
+				() => Promise.resolve(new Response("not-json{", { status: 200 })),
+				() => Promise.resolve(Response.json({ cached: "not-an-array", generation: 0 })),
+				() => Promise.reject(new Error("ECONNRESET")),
+			]) {
+				// Seed ids[1] as cached and review-extra-malformed as cached (in batch 2)
+				globalThis.fetch = (async (input: string | URL | Request) => {
+					const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+					if (requested.includes("review-extra-malformed")) return badReply();
+					return Response.json({
+						cached: requested.filter((id) => id !== ids[0]),
+						downloading: {},
+						offline: false,
+						generation: 0,
+					});
+				}) as typeof fetch;
+
+				await reconcileDownloadsNow();
+				expect(getDownloadsSnapshot().cached.has("review-extra-malformed")).toBe(true);
+				expect(getPendingRetryIds().has("review-extra-malformed")).toBe(true);
+			}
+			unsubExtra();
+		} finally {
+			for (const u of unsubs) u();
+		}
+	});
+
+	test("DATA-REVIEW-10: generation skew across batches and stale generation responses never resurrect evicted rows", async () => {
+		const ids = Array.from({ length: 61 }, (_, i) => `gen-skew-${i}`);
+		const unsubs = ids.map((id) => watchLibraryId(id));
+		try {
+			// Initial baseline: all 61 cached at generation 1, ids[60] has active progress 0.4
+			globalThis.fetch = (async (input: string | URL | Request) => {
+				const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+				const downloading = requested.includes(ids[60]) ? { [ids[60]]: 0.4 } : {};
+				return Response.json({ cached: requested, downloading, offline: false, generation: 1 });
+			}) as typeof fetch;
+			await reconcileDownloadsNow();
+			expect(getDownloadsSnapshot().cached.has(ids[0])).toBe(true);
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+			expect(getDownloadsSnapshot().downloading[ids[60]]).toBe(0.4);
+
+			// Partial 503 during generation bump (batch 1 advances to gen 2 & evicts ids[0]; batch 2 hits 503):
+			// ids[0] evicted immediately, ids[60] keeps last-known cached & downloading progress
+			globalThis.fetch = (async (input: string | URL | Request) => {
+				const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+				if (requested.includes(ids[60])) return new Response("Temporary 503", { status: 503 });
+				return Response.json({
+					cached: requested.filter((id) => id !== ids[0]),
+					downloading: {},
+					offline: false,
+					generation: 2,
+				});
+			}) as typeof fetch;
+			await reconcileDownloadsNow();
+			expect(getDownloadsSnapshot().generation).toBe(2);
+			expect(getDownloadsSnapshot().cached.has(ids[0])).toBe(false);
+			expect(getDownloadsSnapshot().cached.has(ids[1])).toBe(true);
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+			expect(getDownloadsSnapshot().downloading[ids[60]]).toBe(0.4);
+
+			// Mid-poll generation skew: batch 1 returns stale gen 2 (claiming ids[0] cached again),
+			// batch 2 returns newer gen 3 -> batch 1 MUST NOT resurrect ids[0] and must be queued for retry!
+			globalThis.fetch = (async (input: string | URL | Request) => {
+				const requested = new URL(String(input), "http://review.invalid").searchParams.get("ids")!.split(",");
+				if (requested.includes(ids[60])) {
+					return Response.json({ cached: [ids[60]], downloading: {}, offline: false, generation: 3 });
+				}
+				return Response.json({ cached: requested, downloading: {}, offline: false, generation: 2 });
+			}) as typeof fetch;
+			await reconcileDownloadsNow();
+			expect(getDownloadsSnapshot().generation).toBe(3);
+			expect(getDownloadsSnapshot().cached.has(ids[0])).toBe(false);
+			expect(getDownloadsSnapshot().cached.has(ids[60])).toBe(true);
+			expect(getPendingRetryIds().has(ids[0])).toBe(true);
+			expect(getPendingRetryIds().has(ids[60])).toBe(false);
+		} finally {
+			for (const u of unsubs) u();
+		}
 	});
 });
