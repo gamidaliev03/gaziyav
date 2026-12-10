@@ -4,12 +4,11 @@
 import { EditorCore } from "@/core";
 import { renderStillFrame } from "@/export/still-frame";
 import { captionFor, isVertical, PLATFORM_LABEL, parseHashtags, type Platform, type PostText, textIssues, youtubeTitle } from "@/share/caption";
-import { mainVideoIds, needsLateKey, smmTargets, startPost, tiktokOptions, timelineSeconds, useShare } from "@/share/client";
+import { mainVideoIds, needsLateKey, smmTargets, startPost, timelineSeconds, useShare } from "@/share/client";
 import { DELIVERY, renderSpec, specLine } from "@/platforms/delivery";
 import { type PlatformId, platformSpec } from "@/platforms/table";
 import { postedDescription, tableIdOf } from "@/share/smm/rules";
 import type { SmmPlan } from "@/share/smm/types";
-import type { LateAccount, TikTokChoice } from "@/share/late";
 import type { Post } from "@/share/types";
 import { TICKS_PER_SECOND } from "@/wasm";
 
@@ -43,15 +42,6 @@ const at = (v: unknown): number | null => {
 	if (!Number.isFinite(t)) throw new Error(`at: an ISO time like 2026-11-10T18:00:00+07:00; "${String(v)}" isn't one.`);
 	return t > Date.now() + 60_000 ? t : null;
 };
-
-const TIKTOK_LEVEL: Record<string, string> = { public: "PUBLIC_TO_EVERYONE", unlisted: "MUTUAL_FOLLOW_FRIENDS", private: "SELF_ONLY" };
-
-async function tiktokChoice(account: LateAccount, privacy: string): Promise<TikTokChoice> {
-	const o = await tiktokOptions(account.id);
-	const levels = o.privacyLevels.map((l) => l.value);
-	const want = TIKTOK_LEVEL[privacy] ?? "PUBLIC_TO_EVERYONE";
-	return { privacyLevel: levels.includes(want) ? want : (levels[0] ?? want), allowComment: o.allow.comment, allowDuet: false, allowStitch: false };
-}
 
 function row(p: Post): string {
 	const who = `${PLATFORM_LABEL[p.platform]}${p.accountName ? ` (${p.accountName})` : ""}`;
@@ -128,7 +118,9 @@ export async function postTool(args: Args): Promise<string> {
 		smmLines.push(`best hour: ${new Date(best.at).toISOString()} — from ${best.posts} of the account's own posts (Late's analytics, ${PLATFORM_LABEL[best.platform]})`);
 	} else when = at(args.at);
 	const tiktok = targets.find((a) => a.platform === "tiktok");
-	const tiktokPick = tiktok ? await tiktokChoice(tiktok, privacy) : undefined;
+	if (tiktok) {
+		throw new Error("TikTok requires previewing the finalized video and confirming consent per account in Gaziyav → Share → Post. Nothing was posted to TikTok.");
+	}
 	const tags = parseHashtags(text.hashtags);
 	const caption = captionFor(text);
 	const summary = [
@@ -136,19 +128,15 @@ export async function postTool(args: Args): Promise<string> {
 		...(plan
 			? smmLines
 			: [
-					...targets.map((a) => `→ ${PLATFORM_LABEL[a.platform]} (${a.name})${a.platform === "youtube" ? ` title «${youtubeTitle(text, project.metadata.name)}»` : ""}${a.platform === "tiktok" && tiktokPick ? ` who can watch: ${tiktokPick.privacyLevel}` : ""}`),
+					...targets.map((a) => `→ ${PLATFORM_LABEL[a.platform]} (${a.name})${a.platform === "youtube" ? ` title «${youtubeTitle(text, project.metadata.name)}»` : ""}`),
 					`text (${caption.length} chars): «${caption.slice(0, 160)}${caption.length > 160 ? "…" : ""}»${tags.length ? ` · ${tags.length} hashtags` : ""}`,
 				]),
-		...(plan && tiktokPick ? [`TikTok who can watch: ${tiktokPick.privacyLevel}`] : []),
 		`privacy ${privacy} · ${when ? `scheduled ${new Date(when).toISOString()}` : "now"}${args.cover !== undefined ? ` · cover from ${String(args.cover)}` : ""}`,
 		...issues.filter((i) => !i.blocking).map((i) => `note: ${say(i)}`),
 		...(stale.length ? [`skipped (reconnect in Settings → Share): ${stale.map((a) => a.name).join(", ")}`] : []),
 	];
 	if (args.confirm !== true) {
 		return `Ready to post — nothing is posted yet:\n${summary.join("\n")}\nShow this to the user and ask once («Post it?»). After their yes call post again with the same arguments and confirm:true.`;
-	}
-	if (tiktok) {
-		throw new Error("TikTok requires previewing the finalized video and confirming consent per account in Gaziyav → Share → Post. Nothing was posted to TikTok.");
 	}
 	const cover = plan ? null : await coverImage(args.cover);
 	const made = await startPost(editor, { platforms, targets, text, privacy, at: when, vertical, ...(cover ? { cover } : {}), ...(plan ? { smm: { entries: plan.entries } } : {}) });

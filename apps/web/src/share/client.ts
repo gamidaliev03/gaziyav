@@ -414,52 +414,103 @@ export interface PostInput {
 	smm?: { entries: SmmEntry[] };
 }
 
-/** Computes a deterministic content fingerprint of the active project's timeline/media and render configuration. */
+/**
+ * Recursively canonicalizes arbitrary timeline/project data into a deterministic JSON-safe structure
+ * with sorted object keys so every render-affecting field is hashed without manual allowlist drift.
+ */
+function canonicalJsonValue(value: unknown, seen = new WeakSet<object>()): unknown {
+	if (value === null || typeof value === "boolean" || typeof value === "string") return value;
+	if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+	if (typeof value === "bigint") return `${value.toString()}n`;
+	if (typeof value === "undefined" || typeof value === "function" || typeof value === "symbol") return undefined;
+	if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : "Invalid Date";
+	if (typeof Blob !== "undefined" && value instanceof Blob) {
+		const f = value as Partial<File>;
+		return {
+			__blob: {
+				size: value.size,
+				type: value.type,
+				...(typeof f.name === "string" ? { name: f.name } : {}),
+				...(typeof f.lastModified === "number" ? { lastModified: f.lastModified } : {}),
+			},
+		};
+	}
+	if (ArrayBuffer.isView(value)) {
+		return { __typedArray: value.constructor?.name ?? "View", byteLength: value.byteLength };
+	}
+	if (value instanceof ArrayBuffer) {
+		return { __arrayBuffer: value.byteLength };
+	}
+	if (typeof value !== "object") return String(value);
+	if (seen.has(value)) return "[Circular]";
+	// Summarize decoded Web Audio AudioBuffer instances without trying to walk native methods/channel arrays.
+	const maybeAudio = value as { sampleRate?: unknown; length?: unknown; numberOfChannels?: unknown; getChannelData?: unknown };
+	if (typeof maybeAudio.getChannelData === "function" && typeof maybeAudio.sampleRate === "number" && typeof maybeAudio.length === "number") {
+		return {
+			__audioBuffer: {
+				length: maybeAudio.length,
+				sampleRate: maybeAudio.sampleRate,
+				numberOfChannels: typeof maybeAudio.numberOfChannels === "number" ? maybeAudio.numberOfChannels : 0,
+			},
+		};
+	}
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			return value.map((item) => {
+				const normalized = canonicalJsonValue(item, seen);
+				return normalized === undefined ? null : normalized;
+			});
+		}
+		if (value instanceof Map) {
+			return [...value.entries()]
+				.map(([k, v]) => [canonicalJsonValue(k, seen), canonicalJsonValue(v, seen)] as const)
+				.sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0])));
+		}
+		if (value instanceof Set) {
+			return [...value.values()]
+				.map((v) => canonicalJsonValue(v, seen))
+				.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+		}
+		const rec = value as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(rec).sort()) {
+			const normalized = canonicalJsonValue(rec[key], seen);
+			if (normalized !== undefined) out[key] = normalized;
+		}
+		return out;
+	} finally {
+		seen.delete(value);
+	}
+}
+
+/** Computes a deterministic content fingerprint of the complete active project's timeline/media/settings and render configuration. */
 export function computeProjectMediaRevision(editor: EditorCore, renderScope: string): string {
 	const project = editor.project.getActiveOrNull();
 	if (!project) return "";
 	let scenePayload: unknown = null;
+	let nestedScenesPayload: unknown[] = [];
 	try {
 		const scene = editor.scenes.getActiveScene();
-		const tracks = scene?.tracks;
-		const normalizeTrack = (tr: { id?: string; type?: string; muted?: boolean; elements?: unknown[] } | undefined) =>
-			tr
-				? {
-						id: tr.id,
-						type: tr.type,
-						muted: !!tr.muted,
-						elements: (tr.elements ?? []).map((el) => {
-							const item = el as Record<string, unknown>;
-							return {
-								id: item.id,
-								type: item.type,
-								mediaId: item.mediaId,
-								name: item.name,
-								startTime: item.startTime,
-								duration: item.duration,
-								trimStart: item.trimStart,
-								trimEnd: item.trimEnd,
-								speed: item.speed,
-								opacity: item.opacity,
-								volume: item.volume,
-								muted: item.muted,
-								hidden: item.hidden,
-								transform: item.transform,
-								content: item.content,
-								params: item.params,
-							};
-						}),
-					}
-				: null;
-		scenePayload = {
-			id: scene?.id,
-			main: normalizeTrack(tracks?.main as never),
-			overlay: (tracks?.overlay ?? []).map((tr) => normalizeTrack(tr as never)),
-			audio: (tracks?.audio ?? []).map((tr) => normalizeTrack(tr as never)),
-		};
+		scenePayload = scene
+			? {
+					id: scene.id,
+					tracks: canonicalJsonValue(scene.tracks),
+				}
+			: null;
+		const allScenes = Array.isArray(project.scenes) ? project.scenes : [];
+		nestedScenesPayload = allScenes
+			.filter((s) => s && s.id !== scene?.id && s.nested)
+			.sort((a, b) => String(a.id).localeCompare(String(b.id)))
+			.map((s) => ({
+				id: s.id,
+				tracks: canonicalJsonValue(s.tracks),
+			}));
 	} catch {
 		scenePayload = null;
+		nestedScenesPayload = [];
 	}
+	const { defaults: _serviceDefaults, ...renderSettings } = (project.settings ?? {}) as unknown as Record<string, unknown>;
 	const assets = editor.media
 		.getAssets()
 		.map((a) => ({
@@ -469,19 +520,59 @@ export function computeProjectMediaRevision(editor: EditorCore, renderScope: str
 			duration: a.duration,
 			size: a.file?.size,
 			lastModified: a.file?.lastModified,
+			width: (a as unknown as { width?: unknown }).width,
+			height: (a as unknown as { height?: unknown }).height,
+			fps: (a as unknown as { fps?: unknown }).fps,
+			motionProxy: (a as unknown as { motionProxy?: unknown }).motionProxy,
 		}))
 		.sort((a, b) => a.id.localeCompare(b.id));
 	return `revision:${sha256Hex(
-		JSON.stringify({
-			projectId: project.metadata.id,
-			canvasSize: project.settings.canvasSize,
-			fps: project.settings.fps,
-			duration: editor.timeline.getTotalDuration(),
-			renderScope,
-			scene: scenePayload,
-			assets,
-		}),
+		JSON.stringify(
+			canonicalJsonValue({
+				projectId: project.metadata.id,
+				settings: renderSettings,
+				duration: editor.timeline.getTotalDuration(),
+				renderScope,
+				scene: scenePayload,
+				nestedScenes: nestedScenesPayload,
+				assets,
+			}),
+		),
 	)}`;
+}
+
+export interface TikTokPreviewGroup {
+	artifact: StagedVideoArtifact;
+	accountIds: string[];
+	accountNames: string[];
+}
+
+/**
+ * Selects the exact finalized TikTok preview artifact(s) bound to the selected TikTok accounts,
+ * deduplicated by artifact ID. Never falls back to non-TikTok artifacts (e.g., YouTube 16:9 renders
+ * in multi-variant SMM batches).
+ */
+export function resolveTikTokPreviewArtifacts(
+	tiktokAccounts: ReadonlyArray<{ id: string; name?: string }>,
+	artifactByAccountId: Readonly<Record<string, { artifact: StagedVideoArtifact | null } | undefined>>,
+): TikTokPreviewGroup[] {
+	const groups = new Map<string, TikTokPreviewGroup>();
+	for (const acc of tiktokAccounts) {
+		const artifact = artifactByAccountId[acc.id]?.artifact ?? null;
+		if (!artifact) continue;
+		const existing = groups.get(artifact.id);
+		if (existing) {
+			existing.accountIds.push(acc.id);
+			existing.accountNames.push(acc.name || acc.id);
+		} else {
+			groups.set(artifact.id, {
+				artifact,
+				accountIds: [acc.id],
+				accountNames: [acc.name || acc.id],
+			});
+		}
+	}
+	return [...groups.values()];
 }
 
 async function stageRenderedVideo(

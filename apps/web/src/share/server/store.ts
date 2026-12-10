@@ -186,8 +186,8 @@ export function recoverPostsStore(action: "restore-backup" | "reset"): StoredPos
 
 // ───────────────────────── video staging leases ─────────────────────────
 
-const VIDEO_ID = /^[a-f0-9-]{36}$/;
-const SERVICE_MP4 = /^([a-f0-9-]{36})\.mp4$/;
+const VIDEO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SERVICE_MP4 = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.mp4$/;
 
 export type VideoLeaseStoreHealth =
 	| { status: "ok" | "missing" }

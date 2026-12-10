@@ -4,8 +4,9 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { renderSpec } from "@/platforms/delivery";
 import { captionFor } from "../caption";
-import { resolveTargetTikTok, stripTikTokConsent, usePostDraft } from "../client";
+import { computeProjectMediaRevision, resolveTargetTikTok, resolveTikTokPreviewArtifacts, type StagedVideoArtifact, stripTikTokConsent, usePostDraft } from "../client";
 import { artifactMediaRevision, lateBody, reconcileTikTokChoice, type TikTokCapabilities, tiktokConsentDigest, validateTikTokTarget } from "../late";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "gz-svc06-"));
@@ -791,5 +792,230 @@ describe("SVC-06: Validate TikTok privacy and consent separately for each accoun
 		expect(rangeRes.headers.get("cache-control")).toBe("private, no-store");
 		const sliceBytes = Buffer.from(await rangeRes.arrayBuffer());
 		expect(sliceBytes.equals(mp4.subarray(0, 16))).toBe(true);
+
+		// Strict UUID check rejects 36-hyphen synthetic video ID even if such a filename exists on disk
+		const decoyId = "-".repeat(36);
+		fs.writeFileSync(path.join(store.shareDir(), "videos", `${decoyId}.mp4`), mp4);
+		const syntheticIdRes = await GET(
+			new Request(`http://localhost/api/share/video?id=${encodeURIComponent(decoyId)}`, {
+				method: "GET",
+				headers: { Host: "localhost" },
+			}),
+			{ params: Promise.resolve({ path: ["video"] }) },
+		);
+		expect(syntheticIdRes.status).toBe(400);
+		expect((await syntheticIdRes.json()).error).toBe("Unknown video.");
+	});
+
+	test("SVC-R06: multi-variant SMM TikTok preview selects TikTok 9:16 artifact(s), NEVER YouTube 16:9 artifact", () => {
+		const proj = { canvas: { width: 1920, height: 1080 }, fps: 30, seconds: 200 };
+		const ytSpec = renderSpec("youtube", proj);
+		const tkSpec = renderSpec("tiktok", proj);
+		expect(ytSpec.key).not.toBe(tkSpec.key);
+
+		const ytArtifact: StagedVideoArtifact = {
+			id: crypto.randomUUID(),
+			checksum: "a".repeat(64),
+			bytes: 500_000,
+			mediaRevision: artifactMediaRevision("a".repeat(64), 500_000),
+			durationSec: 200,
+			renderVariant: ytSpec.key,
+			previewUrl: "/api/share/video?id=yt-16x9",
+		};
+		const tkArtifact: StagedVideoArtifact = {
+			id: crypto.randomUUID(),
+			checksum: "b".repeat(64),
+			bytes: 350_000,
+			mediaRevision: artifactMediaRevision("b".repeat(64), 350_000),
+			durationSec: 200,
+			renderVariant: tkSpec.key,
+			previewUrl: "/api/share/video?id=tk-9x16",
+		};
+		const tkArtifactAlt: StagedVideoArtifact = {
+			id: crypto.randomUUID(),
+			checksum: "c".repeat(64),
+			bytes: 320_000,
+			mediaRevision: artifactMediaRevision("c".repeat(64), 320_000),
+			durationSec: 200,
+			renderVariant: "as-is:tiktok",
+			previewUrl: "/api/share/video?id=tk-alt",
+		};
+
+		// Insert YouTube FIRST into byVariant (mirrors default LATE_PLATFORMS order)
+		const byVariant: Record<string, StagedVideoArtifact> = {
+			[ytSpec.key]: ytArtifact,
+			[tkSpec.key]: tkArtifact,
+		};
+		expect(Object.values(byVariant)[0].id).toBe(ytArtifact.id);
+
+		// Preview groups MUST return ONLY TikTok's 9:16 artifact — never YouTube's 16:9 artifact!
+		const groups = resolveTikTokPreviewArtifacts(
+			[
+				{ id: "tk-A", name: "@alpha" },
+				{ id: "tk-B", name: "@beta" },
+			],
+			{
+				"tk-A": { artifact: byVariant[tkSpec.key] },
+				"tk-B": { artifact: byVariant[tkSpec.key] },
+			},
+		);
+		expect(groups.length).toBe(1);
+		expect(groups[0].artifact.id).toBe(tkArtifact.id);
+		expect(groups[0].artifact.mediaRevision).toBe(tkArtifact.mediaRevision);
+		expect(groups[0].artifact.id).not.toBe(ytArtifact.id);
+		expect(groups[0].accountIds).toEqual(["tk-A", "tk-B"]);
+
+		// Distinct TikTok variants produce distinct preview groups (one per distinct artifact)
+		const multiGroups = resolveTikTokPreviewArtifacts(
+			[
+				{ id: "tk-A", name: "@alpha" },
+				{ id: "tk-B", name: "@beta" },
+			],
+			{
+				"tk-A": { artifact: tkArtifact },
+				"tk-B": { artifact: tkArtifactAlt },
+			},
+		);
+		expect(multiGroups.map((g) => g.artifact.id)).toEqual([tkArtifact.id, tkArtifactAlt.id]);
+
+		// Missing TikTok artifact (only YouTube staged) returns [] — NEVER falls back to YouTube artifact
+		const emptyGroups = resolveTikTokPreviewArtifacts([{ id: "tk-A", name: "@alpha" }], {
+			"tk-A": { artifact: null },
+		});
+		expect(emptyGroups).toEqual([]);
+	});
+
+	test("SVC-R06: computeProjectMediaRevision hashes ALL render-affecting scene/track/element/settings fields", () => {
+		const makeEditor = (mutate?: (state: { project: Record<string, unknown>; scene: Record<string, unknown>; nested: Record<string, unknown>; assets: Array<Record<string, unknown>> }) => void) => {
+			const nested: Record<string, unknown> = {
+				id: "scene-nested-1",
+				nested: true,
+				tracks: {
+					main: { id: "n-main", type: "video", muted: false, hidden: false, elements: [{ id: "ne1", type: "video", opacity: 1 }] },
+					overlay: [],
+					audio: [],
+				},
+			};
+			const scene: Record<string, unknown> = {
+				id: "scene-main",
+				isMain: true,
+				tracks: {
+					main: {
+						id: "tr-main",
+						type: "video",
+						muted: false,
+						hidden: false,
+						solo: false,
+						master: { gainDb: 0 },
+						mix: { gainDb: 0, pan: 0 },
+						elements: [
+							{
+								id: "vid-1",
+								type: "video",
+								mediaId: "m-1",
+								startTime: 0,
+								duration: 1000,
+								effects: [{ id: "fx-1", type: "color-grade", enabled: true, params: { contrast: 1 } }],
+								masks: [{ id: "mk-1", type: "rectangle", params: { feather: 0 } }],
+								animations: { opacity: [{ time: 0, value: 1 }] },
+								retime: { rate: 1, mode: "constant" },
+								transition: { in: { type: "fade", duration: 200 } },
+								isSourceAudioEnabled: true,
+								reversed: false,
+								aiOff: undefined,
+							},
+						],
+					},
+					overlay: [
+						{
+							id: "tr-fx",
+							type: "effect",
+							hidden: false,
+							elements: [{ id: "ef-1", type: "effect", effectType: "blur", primaryEffectEnabled: true, startTime: 0, duration: 500 }],
+						},
+						{
+							id: "tr-gfx",
+							type: "graphic",
+							hidden: false,
+							elements: [{ id: "st-1", type: "sticker", stickerId: "star", definitionId: "def-1", startTime: 0, duration: 500 }],
+						},
+					],
+					audio: [
+						{
+							id: "tr-aud",
+							type: "audio",
+							muted: false,
+							elements: [
+								{
+									id: "au-1",
+									type: "audio",
+									sourceType: "library",
+									sourceUrl: "https://lib.local/a.mp3",
+									aiOff: undefined,
+									buffer: { sampleRate: 48000, length: 48000, numberOfChannels: 2, getChannelData: () => new Float32Array(1) },
+								},
+							],
+						},
+					],
+				},
+			};
+			const project: Record<string, unknown> = {
+				metadata: { id: "proj-1", name: "Demo" },
+				settings: {
+					fps: { numerator: 30, denominator: 1 },
+					canvasSize: { width: 1080, height: 1920 },
+					background: { type: "color", color: "#000000" },
+					defaults: { image: "model-a" },
+				},
+				scenes: [scene, nested],
+			};
+			const assets: Array<Record<string, unknown>> = [{ id: "m-1", name: "a.mp4", type: "video", duration: 10, file: { size: 1000, lastModified: 100 } }];
+			mutate?.({ project, scene, nested, assets });
+			return {
+				project: { getActiveOrNull: () => project },
+				scenes: { getActiveScene: () => scene },
+				timeline: { getTotalDuration: () => 1000 },
+				media: { getAssets: () => assets },
+			} as unknown as import("@/core").EditorCore;
+		};
+
+		const baseline = computeProjectMediaRevision(makeEditor(), "project|direct");
+		expect(baseline).toMatch(/^revision:[a-f0-9]{64}$/);
+		// Identical state produces identical revision; changing non-render service defaults keeps same revision
+		expect(computeProjectMediaRevision(makeEditor(), "project|direct")).toBe(baseline);
+		expect(
+			computeProjectMediaRevision(
+				makeEditor(({ project }) => {
+					(project.settings as Record<string, unknown>).defaults = { image: "model-b" };
+				}),
+				"project|direct",
+			),
+		).toBe(baseline);
+
+		const mutations: Array<[string, (s: { project: Record<string, unknown>; scene: Record<string, unknown>; nested: Record<string, unknown>; assets: Array<Record<string, unknown>> }) => void]> = [
+			["effects param change", ({ scene }) => { (((scene.tracks as any).main.elements[0].effects[0].params)).contrast = 1.5; }],
+			["masks change", ({ scene }) => { (((scene.tracks as any).main.elements[0].masks[0].params)).feather = 25; }],
+			["animations keyframe change", ({ scene }) => { (scene.tracks as any).main.elements[0].animations.opacity.push({ time: 500, value: 0.2 }); }],
+			["retime speed ramp change", ({ scene }) => { (scene.tracks as any).main.elements[0].retime = { rate: 2, mode: "curve" }; }],
+			["transition change", ({ scene }) => { (scene.tracks as any).main.elements[0].transition = { in: { type: "wipe", duration: 300 } }; }],
+			["isSourceAudioEnabled toggle", ({ scene }) => { (scene.tracks as any).main.elements[0].isSourceAudioEnabled = false; }],
+			["reversed toggle", ({ scene }) => { (scene.tracks as any).main.elements[0].reversed = true; }],
+			["effectType change", ({ scene }) => { (scene.tracks as any).overlay[0].elements[0].effectType = "vignette"; }],
+			["primaryEffectEnabled toggle", ({ scene }) => { (scene.tracks as any).overlay[0].elements[0].primaryEffectEnabled = false; }],
+			["stickerId change", ({ scene }) => { (scene.tracks as any).overlay[1].elements[0].stickerId = "heart"; }],
+			["definitionId change", ({ scene }) => { (scene.tracks as any).overlay[1].elements[0].definitionId = "def-2"; }],
+			["audio sourceUrl change", ({ scene }) => { (scene.tracks as any).audio[0].elements[0].sourceUrl = "https://lib.local/b.mp3"; }],
+			["audio aiOff toggle", ({ scene }) => { (scene.tracks as any).audio[0].elements[0].aiOff = "denoise-v1"; }],
+			["track.hidden toggle", ({ scene }) => { (scene.tracks as any).overlay[0].hidden = true; }],
+			["track.solo toggle", ({ scene }) => { (scene.tracks as any).main.solo = true; }],
+			["track.mix change", ({ scene }) => { (scene.tracks as any).main.mix.gainDb = -6; }],
+			["project.settings.background change", ({ project }) => { (project.settings as any).background = { type: "blur", blurIntensity: 12 }; }],
+			["nested compound scene edit", ({ nested }) => { (nested.tracks as any).main.elements[0].opacity = 0.5; }],
+		];
+
+		for (const [label, fn] of mutations) {
+			const mutated = computeProjectMediaRevision(makeEditor(fn), "project|direct");
+			expect(mutated, `expected mutation "${label}" to change computeProjectMediaRevision`).not.toBe(baseline);
+		}
 	});
 });

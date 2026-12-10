@@ -25,6 +25,7 @@ import {
 	needsLateKey,
 	PostCancelled,
 	prepareStagedPostMedia,
+	resolveTikTokPreviewArtifacts,
 	shareApi,
 	type StagedVideoArtifact,
 	startPost,
@@ -315,6 +316,11 @@ function PostSheet({ close }: { close: () => void }) {
 		}
 		return map;
 	}, [tiktokAccounts, tkByAccount, tiktokByAccount, smmResolved, activeStagedByVariant, seconds, caption, vertical, makeVertical]);
+
+	const tiktokPreviewGroups = useMemo(
+		() => resolveTikTokPreviewArtifacts(tiktokAccounts, tiktokAccountStates),
+		[tiktokAccounts, tiktokAccountStates],
+	);
 
 	const tiktokBlocked = tiktokAccounts.some((acc) => {
 		const st = tiktokAccountStates[acc.id];
@@ -715,30 +721,36 @@ function PostSheet({ close }: { close: () => void }) {
 								onClick={() => void prepareTikTokPreview()}
 								data-post-tiktok-prepare
 							>
-								{activeStagedByVariant ? t("Re-render preview") : t("Prepare final preview")}
+								{tiktokPreviewGroups.length > 0 ? t("Re-render preview") : t("Prepare final preview")}
 							</Button>
 						</div>
-						{activeStagedByVariant ? (
-							(() => {
-								const firstArtifact = Object.values(activeStagedByVariant)[0];
-								return firstArtifact ? (
-									<div className="flex flex-col gap-1.5">
+						{tiktokPreviewGroups.length > 0 ? (
+							<div className="flex flex-col gap-2">
+								{tiktokPreviewGroups.map(({ artifact, accountNames }) => (
+									<div key={artifact.id} className="flex flex-col gap-1.5" data-post-tiktok-preview-group={artifact.id}>
+										{tiktokPreviewGroups.length > 1 && (
+											<span className="text-muted-foreground text-[11px] font-medium">
+												{accountNames.join(", ")} · {artifact.renderVariant}
+											</span>
+										)}
 										{/* biome-ignore lint/a11y/useMediaCaption: local user-authored video preview before TikTok consent */}
 										<video
-											key={firstArtifact.id}
-											src={firstArtifact.previewUrl}
+											key={artifact.id}
+											src={artifact.previewUrl}
 											controls
 											playsInline
 											preload="metadata"
 											className="max-h-40 w-full rounded bg-black object-contain"
 											data-post-tiktok-preview-video
+											data-post-tiktok-artifact-id={artifact.id}
+											data-post-tiktok-media-revision={artifact.mediaRevision}
 										/>
 										<span className="text-muted-foreground text-[11px] tabular-nums" data-post-tiktok-artifact-meta>
-											SHA-256: {firstArtifact.checksum.slice(0, 12)} · {Math.round((firstArtifact.durationSec ?? seconds) * 10) / 10} s
+											SHA-256: {artifact.checksum.slice(0, 12)} · {Math.round((artifact.durationSec ?? seconds) * 10) / 10} s
 										</span>
 									</div>
-								) : null;
-							})()
+								))}
+							</div>
 						) : (
 							<p className="text-muted-foreground text-xs">
 								{t("Prepare and review the finalized video before confirming TikTok consent. Any timeline edit invalidates prior approval.")}
