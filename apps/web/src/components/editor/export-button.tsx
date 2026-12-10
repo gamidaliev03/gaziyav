@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { frameRateToFloat } from "@/fps/utils";
 import { cn } from "@/utils/ui";
 import { downloadBuffer, type ExportOptions } from "@/export";
-import { Copy01Icon, Download04Icon, Edit03Icon, FolderOpenIcon, RefreshIcon, Tick02Icon, Video01Icon } from "@hugeicons/core-free-icons";
+import { Copy01Icon, Download04Icon, Edit03Icon, FolderOpenIcon, RefreshIcon, SparklesIcon, Tick02Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import type { ExportQuality } from "@/export";
 import { useEditor } from "@/editor/use-editor";
 import type { EditorCore } from "@/core";
@@ -82,7 +82,6 @@ import {
 	type ExportPrefs,
 	estimateExportBytes,
 	exportFileBase,
-	formatBytes,
 	formatLength,
 	NAME_TOKENS,
 	type PlatformIssues,
@@ -93,6 +92,13 @@ import {
 	videoBitrate,
 	writeExportPrefs,
 } from "./export-prefs";
+
+/** Localized byte size: "640 KB" / "8.2 MB" / "1.4 GB" in EN, "640 КБ" / "8.2 МБ" / "1.4 ГБ" in RU. */
+export function formatExportBytes(bytes: number, tFn: typeof t = t): string {
+	if (bytes < 1_000_000) return tFn("{n} KB", { n: Math.max(1, Math.round(bytes / 1000)) });
+	if (bytes < 1_000_000_000) return tFn("{n} MB", { n: (bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0) });
+	return tFn("{n} GB", { n: (bytes / 1_000_000_000).toFixed(1) });
+}
 
 const EXPORT_JOB = "export";
 
@@ -214,7 +220,7 @@ function exportSaved(
 		revealLabel: windows ? t("Show in Explorer") : t("Show in Finder"),
 		formatDetail: (currentJobId) => {
 			const said = fallbackSentences(currentJobId).map((note) => note.text);
-			return `${t("in {folder}", { folder: windows ? shortWindowsFolder(folderPath) : shortFolder(folderPath) })}${bytes ? ` · ${formatBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
+			return `${t("in {folder}", { folder: windows ? shortWindowsFolder(folderPath) : shortFolder(folderPath) })}${bytes ? ` · ${formatExportBytes(bytes)}` : ""}${said.length ? ` · ${said.join(" · ")}` : ""}`;
 		},
 		onVerified: ({ projectId: pid, path: verifiedPath, bytes: verifiedBytes, file }) => {
 			rememberExport(pid, verifiedPath);
@@ -316,7 +322,7 @@ function watchDownload(
 				status: "done",
 				verification: "written-unchecked",
 				message: t("Download started for {file}", { file: filename }),
-				messageDetail: formatBytes(bytes),
+				messageDetail: formatExportBytes(bytes),
 				endedAt: Date.now(),
 				progress: 1,
 				cancel: undefined,
@@ -819,7 +825,7 @@ interface Delivery {
  * Runs the export as a background job: it keeps going when the window closes and shows up in the header job chip
  * with progress, time left and Cancel.
  */
-async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal) {
+async function runExport(editor: EditorCore, options: ExportOptions, delivery: Delivery, captions = false, manifest?: ManifestDraft, journal?: Journal, coverBlob?: Blob) {
 	const project = editor.project.getActiveOrNull();
 	if (!project || editor.project.getExportState().isExporting) {
 		journalEnd(journal);
@@ -837,7 +843,7 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			jobCenter.fail(EXPORT_JOB, `Open «${name}» to export it again.`);
 			return;
 		}
-		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again), { request: videoRequest(options, delivery, withCaptions, manifest) });
+		enqueueExport(editor, name, (again) => runExport(editor, options, delivery, withCaptions, manifest, again, coverBlob), { request: videoRequest(options, delivery, withCaptions, manifest) });
 	};
 	keepFinishedExport();
 	const line = createExportRunRef(EXPORT_JOB);
@@ -961,7 +967,14 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 				: undefined;
 		const renderStarted = Date.now();
 		takeEncoderFallbacks();
-		const result = await editor.project.export({ options: alphaToFile ? { ...options, alphaToFile } : toFile ? { ...options, toFile } : options });
+		const ownedCover = coverBlob && options.cover ? await createImageBitmap(coverBlob) : null;
+		const runOptions = ownedCover && options.cover ? { ...options, cover: { ...options.cover, image: ownedCover } } : options;
+		let result: Awaited<ReturnType<typeof editor.project.export>>;
+		try {
+			result = await editor.project.export({ options: alphaToFile ? { ...runOptions, alphaToFile } : toFile ? { ...runOptions, toFile } : runOptions });
+		} finally {
+			ownedCover?.close();
+		}
 		stop();
 		if (result.cancelled || abort.signal.aborted) {
 			dropDisk();
@@ -1222,9 +1235,13 @@ export function ExportButton() {
 		if (exportOf.current && activeId && exportOf.current !== activeId) {
 			const job = useJobsStore.getState().jobs.find((candidate) => candidate.id === EXPORT_JOB);
 			if (job?.status === "error") jobCenter.remove(EXPORT_JOB);
+			releaseProjectCover(exportOf.current);
 		}
 		exportOf.current = activeId;
 	}, [activeId]);
+	useEffect(() => () => {
+		if (exportOf.current) releaseProjectCover(exportOf.current);
+	}, []);
 
 	const handleOpenChange = ({ open }: { open: boolean }) => {
 		// Closing the window never stops a running export: it continues in the job chip.
@@ -1299,10 +1316,10 @@ function filmRevision(editor: EditorCore): string {
 	}
 	return hash.toString(36);
 }
-/** CapCut's Format list: mov, then mp4 (ProRes and RLE are mov only). */
+/** CapCut's Format list: MOV, then MP4 (ProRes and RLE are MOV only). */
 const FORMATS: { value: ExportContainer; label: string }[] = [
-	{ value: "mov", label: "mov" },
-	{ value: "mp4", label: "mp4" },
+	{ value: "mov", label: "mov".toUpperCase() },
+	{ value: "mp4", label: "mp4".toUpperCase() },
 ];
 const FRAME_RATES = ["23.976", "24", "25", "29.97", "30", "50", "59.94", "60"];
 const COLOR_SPACES: { value: ExportColor; label: string }[] = [
@@ -1504,11 +1521,26 @@ function selectedClips(editor: EditorCore): TimelineElement[] {
 /** Edit cover: the chosen picture per project while the app runs (CapCut: «Select a cover»). */
 interface Cover {
 	url: string;
-	image: ImageBitmap;
+	blob: Blob;
+	image: ImageBitmap | null;
 	/** «Add video cover at the beginning». */
 	atStart: boolean;
 }
 const covers = new Map<string, Cover>();
+
+function disposeCover(cover: Cover | null | undefined, revokeUrl = true) {
+	if (!cover) return;
+	cover.image?.close();
+	cover.image = null;
+	if (revokeUrl) URL.revokeObjectURL(cover.url);
+}
+
+function releaseProjectCover(projectId: string) {
+	const existing = covers.get(projectId);
+	if (!existing) return;
+	disposeCover(existing, true);
+	covers.delete(projectId);
+}
 /** How long the cover shows at the start: a tenth of a second in whole frames of the file's exact rate, at least one. */
 const coverLead = (fps: number) => coverSeconds(exactRate(fps));
 /**
@@ -1630,25 +1662,41 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 	const frameCanvas = useRef<HTMLCanvasElement>(null);
 	const frameSize = scaledTo(size, 960);
 	const thumbSize = scaledTo(size, 160);
-	// The frames go straight onto the canvases below (stillFramePainter): one painter for the frame under the handle,
-	// one for the filmstrip, so a drag of the handle never waits for the strip.
-	const painters = useRef<{ frame: StillFramePainter; strip: StillFramePainter } | null>(null);
-	painters.current ??= { frame: stillFramePainter(editor, frameSize), strip: stillFramePainter(editor, thumbSize) };
-	useEffect(
-		() => () => {
-			painters.current?.frame.dispose();
-			painters.current?.strip.dispose();
-		},
-		[],
-	);
+	// Create painters inside useEffect so React 19 StrictMode cleanup/remount always receives live, undisposed painters.
+	const [painters, setPainters] = useState<{ frame: StillFramePainter; strip: StillFramePainter } | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: depend on scalar dimensions, not fresh size objects per render
+	useEffect(() => {
+		const next = {
+			frame: stillFramePainter(editor, frameSize),
+			strip: stillFramePainter(editor, thumbSize),
+		};
+		setPainters(next);
+		return () => {
+			next.frame.dispose();
+			next.strip.dispose();
+			setPainters(null);
+		};
+	}, [editor, frameSize.width, frameSize.height, thumbSize.width, thumbSize.height]);
+	// Revoke the local preview blob URL whenever replaced or when CoverDialog unmounts.
+	useEffect(() => {
+		const url = picture?.url;
+		return () => {
+			if (url) URL.revokeObjectURL(url);
+		};
+	}, [picture?.url]);
 	// The frame under the handle, drawn a moment after it stops moving.
 	useEffect(() => {
+		if (!painters) return;
+		let cancelled = false;
 		const id = window.setTimeout(() => {
 			const canvas = frameCanvas.current;
-			if (canvas) void painters.current?.frame.paint(canvas, at).then(() => setFrameShown(true), () => {});
+			if (canvas && !cancelled) void painters.frame.paint(canvas, at).then(() => { if (!cancelled) setFrameShown(true); }, () => {});
 		}, 120);
-		return () => window.clearTimeout(id);
-	}, [at]);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(id);
+		};
+	}, [at, painters]);
 	const timeAt = (clientX: number) => {
 		const box = strip.current?.getBoundingClientRect();
 		if (!box || box.width === 0) return at;
@@ -1656,7 +1704,6 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 	};
 	const choosePicture = (picked: File | undefined) => {
 		if (!picked || !picked.type.startsWith("image/")) return;
-		if (picture) URL.revokeObjectURL(picture.url);
 		setPicture({ file: picked, url: URL.createObjectURL(picked) });
 	};
 	const save = async () => {
@@ -1759,7 +1806,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 								if (event.key === "ArrowLeft") setAt((value) => Math.max(0, value - frame));
 							}}
 						>
-							{painters.current && <CoverStrip painter={painters.current.strip} duration={duration} size={thumbSize} />}
+							{painters && <CoverStrip painter={painters.strip} duration={duration} size={thumbSize} />}
 							<span
 								className="bg-foreground pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2"
 								style={{ left: `${duration > 0 ? (at / duration) * 100 : 0}%` }}
@@ -1887,20 +1934,56 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const projectId = activeProject.metadata.id;
 	const [transparentProject, setTransparentProject] = useState<string | null>(null);
 	const [cover, setCoverState] = useState<Cover | null>(() => covers.get(projectId) ?? null);
+	const coverRef = useRef<Cover | null>(cover);
+	coverRef.current = cover;
+	const mountedRef = useRef(true);
 	const [coverOpen, setCoverOpen] = useState(coverOpenAtStart && !clipsMode);
 	const setCover = (next: Cover | null) => {
 		if (next) covers.set(projectId, next);
 		else covers.delete(projectId);
+		coverRef.current = next;
 		setCoverState(next);
 	};
+	// Re-hydrate ImageBitmap from blob if reopening with a kept cover, and always close GPU bitmap on unmount.
+	useEffect(() => {
+		mountedRef.current = true;
+		let cancelled = false;
+		const existing = coverRef.current;
+		if (existing && !existing.image && existing.blob) {
+			void createImageBitmap(existing.blob)
+				.then((image) => {
+					if (cancelled || coverRef.current !== existing) {
+						image.close();
+						return;
+					}
+					existing.image = image;
+					setCoverState({ ...existing });
+				})
+				.catch(() => {});
+		}
+		return () => {
+			cancelled = true;
+			mountedRef.current = false;
+			if (coverRef.current) {
+				coverRef.current.image?.close();
+				coverRef.current.image = null;
+			}
+		};
+	}, [projectId]);
 	const pickCover = async (picture: Blob) => {
 		try {
 			const image = await createImageBitmap(picture);
-			if (cover) URL.revokeObjectURL(cover.url);
-			setCover({ url: URL.createObjectURL(picture), image, atStart: cover?.atStart ?? true });
+			if (!mountedRef.current) {
+				image.close();
+				return;
+			}
+			const previous = covers.get(projectId) ?? coverRef.current;
+			const atStart = previous?.atStart ?? true;
+			disposeCover(previous, true);
+			setCover({ url: URL.createObjectURL(picture), blob: picture, image, atStart });
 			setCoverOpen(false);
 		} catch {
-			toast.error("This picture can't be read. Choose a PNG or JPEG.");
+			toast.error(t("This picture can't be read. Choose a PNG or JPEG."));
 		}
 	};
 	const clipMode = mode === "clips" && clips.length > 0;
@@ -1987,7 +2070,10 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					...(smoothFps ? { smooth: { factor: Math.round((fps / projectFps) * 1000) / 1000, fps: projectFps } } : {}),
 				}
 			: undefined;
-	const resolutionItems = EXPORT_RESOLUTIONS.filter((value) => value < 4320 || isProRes(target.codec)).map((value) => ({ value: String(value), label: resolutionLabel(value) }));
+	const resolutionItems = EXPORT_RESOLUTIONS.filter((value) => value < 4320 || isProRes(target.codec)).map((value) => ({
+		value: String(value),
+		label: resolutionLabel(value).replace(/P$/, "p"),
+	}));
 	const formatItems = FORMATS.filter((item) => codecInfo.containers.includes(item.value));
 	// Export GIF: its own file at 240P / 320P / 640P (the long side), drawn small and turned into a GIF on this Mac.
 	const gifResolution = GIF_SIZES.includes(prefs.gifResolution ?? 0) ? (prefs.gifResolution as number) : 240;
@@ -2145,7 +2231,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			size: !aiUpscale && (width !== canvasSize.width || height !== canvasSize.height) ? size : undefined,
 			bitrate: customBitrate || viaServer ? master.bitrate : undefined,
 			hardwareEncoding: target.hardware,
-			...(lead > 0 && cover ? { cover: { image: cover.image, seconds: lead } } : {}),
+			...(lead > 0 && cover?.image ? { cover: { image: cover.image, seconds: lead } } : {}),
 			...(viaServer ? { master: true } : {}),
 			...(alphaCodec ? { alphaCodec } : {}),
 		};
@@ -2276,7 +2362,8 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					}
 					const delivery: Delivery = { filename: `${exportFileBase(name)}${fileExtension(target.container)}`, target, job: compactPlan ? compactJob(length, lead, shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range)) : withExactFrames(serverJob, length, lead, smoothFps ? shotCuts(editor.scenes.getActiveScene().tracks, TICKS_PER_SECOND, range.range) : []), folder, seconds, label: codecLabel, bytes: pageBytes };
 					const videoOptions = exportOptions(range.range);
-					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
+					const coverBlob = lead > 0 ? cover?.blob : undefined;
+					enqueueExport(editor, name, (journal) => runExport(editor, videoOptions, delivery, burnCaptions, manifest, journal, coverBlob), { request: videoRequest(videoOptions, delivery, burnCaptions, manifest) });
 				}
 				if (audioOn) {
 					const audioInput = { ...range, normalize: shouldNormalize, targetLufs };
@@ -2430,18 +2517,20 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								) : (
 									<HugeiconsIcon icon={TransitionTopIcon} className="text-muted-foreground size-6" />
 								)}
-								{/* CapCut: «✎ Edit cover» on the picture's top-left corner opens «Select a cover». */}
+								{/* Crisp dark frosted-glass Edit cover pill that reads cleanly over any video frame without competing with the primary Export CTA. */}
 								{!clipMode && (
-									<button
+									<Button
 										type="button"
-										className="bg-primary text-primary-foreground absolute top-1.5 left-1.5 flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium shadow disabled:opacity-50"
+										variant="ghost"
+										size="sm"
+										className="absolute top-1.5 left-1.5 h-6 gap-1 rounded-lg border border-white/15 bg-black/65 px-2 text-[11px] font-medium text-white shadow-sm backdrop-blur-md hover:bg-black/80 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-50"
 										onClick={() => setCoverOpen(true)}
 										disabled={isEmpty}
 										data-export-edit-cover
 									>
 										<HugeiconsIcon icon={Edit03Icon} className="size-3" />
-										Edit cover
-									</button>
+										{t("Edit cover")}
+									</Button>
 								)}
 							</div>
 							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
@@ -2456,22 +2545,22 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 												onCheckedChange={(checked) => setCover({ ...cover, atStart: checked === true })}
 											/>
 											<Label htmlFor="export-cover-start" className="min-w-0 text-[11px] leading-tight font-normal">
-												Add video cover at the beginning
+												{t("Add video cover at the beginning")}
 												{/* unticked, the cover changes nothing in the file — said, not left to be found out (check-export) */}
 												{!cover.atStart && <span className="text-muted-foreground block text-[10px]">{t("Unticked: the cover is not in the file.")}</span>}
 											</Label>
-											<Hint label="Remove the cover">
+											<Hint label={t("Remove the cover")}>
 												<button
 													type="button"
-													className="text-muted-foreground hover:text-foreground ml-auto shrink-0 text-xs"
-													aria-label="Remove the cover"
+													className="text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-ring ml-auto grid size-6 min-h-6 min-w-6 shrink-0 place-items-center rounded-md text-xs transition-colors outline-none focus-visible:ring-2"
+													aria-label={t("Remove the cover")}
 													data-export-cover-remove
 													onClick={() => {
-														URL.revokeObjectURL(cover.url);
+														disposeCover(cover, true);
 														setCover(null);
 													}}
 												>
-													×
+													<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" aria-hidden="true" />
 												</button>
 											</Hint>
 										</div>
@@ -2484,23 +2573,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											onClick={() => setMode(clipMode ? "video" : "clips")}
 											data-testid="export-clips-toggle"
 										>
-											{clipMode ? "Export the whole video" : `Export selected clips (${clips.length})`}
+											{clipMode ? t("Export the whole video") : t("Export selected clips ({n})", { n: clips.length })}
 										</Button>
 									)}
 								</div>
 							)}
 						</div>
 						<div className="relative flex min-w-0 flex-1 flex-col gap-3.5 @min-[38rem]/export:min-h-0" data-export-controls-col>
-							{moreBelow && (
-								<div className="from-background pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden h-10 items-end justify-center bg-gradient-to-t to-transparent pb-0.5 @min-[38rem]/export:flex" data-export-more-below>
-									<span className="text-muted-foreground flex items-center gap-1 text-[11px]">
-										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
-										{t("More below")}
-									</span>
-								</div>
-							)}
 							<div className="flex min-w-0 shrink-0 flex-col gap-3">
-								<ExportField label={clipMode ? "Title" : "Name"}>
+								<ExportField label={clipMode ? t("Title") : t("Name")}>
 									<Input
 										size="sm"
 										value={fileBase}
@@ -2510,9 +2591,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											setFileBase(value);
 											keepName(value);
 										}}
-										aria-label="File name"
+										aria-label={t("File name")}
 										data-testid="export-name"
-										className="w-full min-w-0 flex-1"
+										className="border-border/80 bg-foreground/[0.05] h-7 w-full min-w-0 flex-1 rounded-md border px-2 text-xs"
 									/>
 								</ExportField>
 								{clipMode && <p className="text-muted-foreground -mt-2 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
@@ -2529,13 +2610,13 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										</Label>
 									</div>
 								)}
-								<ExportField label="Export to">
+								<ExportField label={t("Export to")}>
 									<div className="flex min-w-0 items-center gap-1" data-export-folder={folder ?? ""}>
 										<p
-											className="bg-foreground/[0.05] text-muted-foreground h-7 min-w-0 flex-1 truncate rounded-md px-2 text-xs leading-7"
-											title={folder ?? "The Mac asks where to save when the file is ready"}
+											className="border-border/60 bg-foreground/[0.05] text-muted-foreground h-7 min-w-0 flex-1 truncate rounded-md border px-2 text-xs leading-[26px]"
+											title={folder ?? t("The Mac asks where to save when the file is ready")}
 										>
-											{folder ? shortFolder(folder) : "Asked when saving"}
+											{folder ? shortFolder(folder) : t("Asked when saving")}
 										</p>
 										{app?.pickFolder && (
 											<Hint label="Choose a folder">
@@ -2608,7 +2689,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 									<ExportSelect
 										label="Bit rate"
 										value={bitrateValue}
-										items={BITRATES.map((b) => ({ value: b.value, label: b.label }))}
+										items={BITRATES.map((b) => ({ value: b.value, label: t(b.label) }))}
 										disabled={fixedBitrate}
 										onChange={(value) => {
 											if (value === "compact") {
@@ -2717,7 +2798,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<ExportSelect
 											label="GIF resolution"
 											value={String(gifResolution)}
-											items={GIF_SIZES.map((value) => ({ value: String(value), label: `${value}P` }))}
+											items={GIF_SIZES.map((value) => ({ value: String(value), label: `${value}p` }))}
 											onChange={(value) => update({ gifResolution: Number(value) })}
 										/>
 									</ExportField>
@@ -2834,6 +2915,18 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</div>
 							)}
 						</div>
+							{moreBelow && (
+								<div className="border-foreground/[0.07] -mt-2 hidden shrink-0 items-center justify-center border-t pt-1.5 @min-[38rem]/export:flex" data-export-more-below>
+									<button
+										type="button"
+										onClick={() => scroller.current?.scrollBy({ top: 140, behavior: "smooth" })}
+										className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors outline-none focus-visible:ring-2"
+									>
+										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
+										{t("More below")}
+									</button>
+								</div>
+							)}
 						</div>
 					</div>
 					{roomError && (
@@ -2855,33 +2948,42 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						>
 							<HugeiconsIcon icon={Video01Icon} className="size-3.5 shrink-0" />
 							{t("Duration: {d}", { d: durationText(seconds) })}
-							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatBytes(bytes) })}</>}
+							{!isEmpty && bytes > 0 && !compactPlan && <> {t("| Size: about {size}", { size: formatExportBytes(bytes, t) })}</>}
 							{!isEmpty && compactPlan && (
 								<>
 									{" "}
 									{videoOn && !filmFeatures
 										? t("| Size: estimating…")
 										: compactPlan.tooSmall
-											? t("| Size: about {size}, the least this video holds · ~{wait}", { size: formatBytes(bytes), wait: formatDuration(compactPlan.waitSeconds) })
-											: t("| Size: about {size} · {quality} · ~{wait}", { size: formatBytes(bytes), quality: t(COMPACT_WORDS[compactPlan.word]), wait: formatDuration(compactPlan.waitSeconds) })}
+											? t("| Size: about {size}, the least this video holds · ~{wait}", { size: formatExportBytes(bytes, t), wait: formatDuration(compactPlan.waitSeconds) })
+											: t("| Size: about {size} · {quality} · ~{wait}", { size: formatExportBytes(bytes, t), quality: t(COMPACT_WORDS[compactPlan.word]), wait: formatDuration(compactPlan.waitSeconds) })}
 								</>
 							)}
 						</p>
 						<div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
-							{/* «Оптимизировать (Claude)»: each platform's texts and file (share/components/smm-panel.tsx) */}
-							{!clipMode && <SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />}
+							{/* «Оптимизировать с ИИ»: subtle Studio AI sparkle accent pill without competing with the primary Export CTA. */}
+							{!clipMode && (
+								<span className="relative inline-flex items-center [&_button[data-smm-open-export]]:h-8 [&_button[data-smm-open-export]]:rounded-lg [&_button[data-smm-open-export]]:border [&_button[data-smm-open-export]]:border-primary/25 [&_button[data-smm-open-export]]:bg-primary/10 [&_button[data-smm-open-export]]:pr-3 [&_button[data-smm-open-export]]:pl-7 [&_button[data-smm-open-export]]:text-xs [&_button[data-smm-open-export]]:font-medium [&_button[data-smm-open-export]]:text-primary [&_button[data-smm-open-export]]:hover:bg-primary/15">
+									<HugeiconsIcon
+										icon={SparklesIcon}
+										aria-hidden="true"
+										className={cn("text-primary pointer-events-none absolute left-2.5 z-10 size-3.5", isEmpty && "opacity-50")}
+									/>
+									<SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />
+								</span>
+							)}
 							<Button variant="ghost" onClick={() => (showSettings ? setShowSettings(false) : onClose())}>
-								Cancel
+								{t("Cancel")}
 							</Button>
 							<Button
 								onClick={handleExport}
 								className="gap-2"
 								data-testid="export-start"
 								disabled={isEmpty || (adBlocked && !clipMode) || (!!compactPlan && videoOn && !filmFeatures)}
-								title={isEmpty ? "Add a clip to the timeline first" : adBlocked ? "Enter the ad's erid token" : undefined}
+								title={isEmpty ? t("Add a clip to the timeline first") : adBlocked ? t("Enter the ad's erid token") : undefined}
 							>
 								<HugeiconsIcon icon={TransitionTopIcon} className="size-4" />
-								Export
+								{t("Export")}
 							</Button>
 						</div>
 					</DialogFooter>
