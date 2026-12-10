@@ -9,17 +9,59 @@ import * as Shapes from "@remotion/shapes";
 import { Lottie, Picture, useFont } from "./assets";
 import { E, env, mix, prog } from "./ease";
 import { emojiFont, font } from "./fonts";
-import { findForbiddenSandboxPattern, guardLoops } from "./sandbox";
+import {
+	findForbiddenSandboxPattern,
+	guardLoops,
+	instrumentComputedAccess,
+	safeKey,
+	SandboxViolationError,
+	sanitizeElementProps,
+} from "./sandbox";
 
-const KIT = { E, env, mix, prog, font, emojiFont, Lottie, Picture, useFont };
-const MODULES: Record<string, unknown> = {
-	react: React,
-	remotion: Remotion,
-	"@remotion/noise": Noise,
-	"@remotion/paths": Paths,
-	"@remotion/shapes": Shapes,
-	"./kit": KIT,
-};
+function safeCreateElement(type: any, props: any, ...children: any[]) {
+	const cleanProps = sanitizeElementProps(type, props);
+	return React.createElement(type, cleanProps, ...children);
+}
+
+function safeCloneElement(element: any, props?: any, ...children: any[]) {
+	const cleanProps = sanitizeElementProps(element?.type, props);
+	return React.cloneElement(element, cleanProps ?? undefined, ...children);
+}
+
+function safeJsx(type: any, props: any, key?: React.Key) {
+	const cleanProps = sanitizeElementProps(type, props);
+	if (key !== undefined && cleanProps) {
+		return React.createElement(type, { ...cleanProps, key });
+	}
+	return React.createElement(type, cleanProps);
+}
+
+/** Hardened React facade: enforces strict host tag allowlist & strips/rejects dangerous props and URLs. */
+const SAFE_REACT = Object.freeze({
+	...React,
+	createElement: safeCreateElement,
+	cloneElement: safeCloneElement,
+});
+
+const SAFE_JSX_RUNTIME = Object.freeze({
+	Fragment: React.Fragment,
+	jsx: safeJsx,
+	jsxs: safeJsx,
+	jsxDEV: safeJsx,
+});
+
+const KIT = Object.freeze({ E, env, mix, prog, font, emojiFont, Lottie, Picture, useFont });
+const MODULES: Record<string, unknown> = Object.freeze(
+	Object.assign(Object.create(null), {
+		react: SAFE_REACT,
+		"react/jsx-runtime": SAFE_JSX_RUNTIME,
+		remotion: Remotion,
+		"@remotion/noise": Noise,
+		"@remotion/paths": Paths,
+		"@remotion/shapes": Shapes,
+		"./kit": KIT,
+	}),
+);
 
 const cache = new Map<string, React.FC<any> | null>();
 /** Globals a layer never needs; passed as undefined parameters, so the code can't reach them by name. */
@@ -54,6 +96,7 @@ const SHADOWED = [
 	"eval",
 	"Proxy",
 	"Reflect",
+	"Symbol",
 	"postMessage",
 	"setTimeout",
 	"setInterval",
@@ -78,6 +121,24 @@ function loopGuard() {
 	};
 }
 
+function validateRenderedTree(node: unknown, seen = new WeakSet<object>(), depth = 0): void {
+	if (!node || typeof node !== "object" || depth > 64) return;
+	if (seen.has(node)) return;
+	seen.add(node);
+	if (Array.isArray(node)) {
+		for (let i = 0; i < node.length; i++) validateRenderedTree(node[i], seen, depth + 1);
+		return;
+	}
+	const rec = node as Record<string, unknown>;
+	if (React.isValidElement(node) || "$$typeof" in rec) {
+		sanitizeElementProps(rec.type, rec.props as Record<string, unknown> | null | undefined, { skipSpecialKey: true });
+		const props = rec.props as Record<string, unknown> | null | undefined;
+		if (props && "children" in props) {
+			validateRenderedTree(props.children, seen, depth + 1);
+		}
+	}
+}
+
 export function loadComponent(js: string, name: string): React.FC<any> | null {
 	const key = `${name}\u0000${js}`;
 	if (cache.has(key)) return cache.get(key) ?? null;
@@ -86,26 +147,49 @@ export function loadComponent(js: string, name: string): React.FC<any> | null {
 		const forbidden = findForbiddenSandboxPattern(js, "js");
 		if (forbidden) throw new Error(`"${forbidden}" is not allowed in components`);
 		const guarded = guardLoops(js);
+		const instrumented = instrumentComputedAccess(guarded);
 		const module = { exports: {} as Record<string, unknown> };
 		const require = (id: string) => {
 			if (typeof id !== "string" || !Object.hasOwn(MODULES, id)) throw new Error(`module ${id} is not allowed`);
 			return MODULES[id];
 		};
-		// The page's own objects are shadowed (undefined inside the component): no network, storage, app bridge or DOM,
-		// even past the compile-time word list (montage/server/plan.ts) — defence in depth for code a model wrote.
+		// The page's own objects are shadowed (undefined inside the component), computed property lookups pass
+		// through an immutable `__safeKey` guard, and React host elements/props pass through `SAFE_REACT`.
 		// Strict mode ensures `this` in plain functions is undefined rather than globalThis.
 		// eslint-disable-next-line no-new-func
-		new Function("require", "exports", "module", "React", "__loopGuard", ...SHADOWED, `(function () {\n"use strict";\n${guarded}\n}).call(undefined);`)(
-			require,
-			module.exports,
-			module,
-			React,
-			loopGuard(),
-		);
+		new Function(
+			"require",
+			"exports",
+			"module",
+			"React",
+			"__lg",
+			"__sk",
+			...SHADOWED,
+			`const __loopGuard = __lg;\nconst __safeKey = __sk;\n(function () {\n"use strict";\n${instrumented}\n}).call(undefined);`,
+		)(require, module.exports, module, SAFE_REACT, loopGuard(), safeKey);
 		const exp = module.exports;
-		const found = (Object.hasOwn(exp, name) ? exp[name] : undefined) ?? (Object.hasOwn(exp, "default") ? exp.default : undefined) ?? Object.values(exp).find((v) => typeof v === "function");
-		comp = typeof found === "function" ? (found as React.FC<any>) : null;
-		if (!comp) console.error(`[montage-error] ${name}: the code exports no component`);
+		const found =
+			(Object.hasOwn(exp, name) ? exp[name] : undefined) ??
+			(Object.hasOwn(exp, "default") ? exp.default : undefined) ??
+			Object.values(exp).find((v) => typeof v === "function");
+		if (typeof found === "function") {
+			const rawComp = found as React.FC<any>;
+			comp = function SandboxedComponent(props: any) {
+				try {
+					const out = rawComp(props);
+					validateRenderedTree(out);
+					return out;
+				} catch (error) {
+					if (error instanceof SandboxViolationError) {
+						console.error(`[montage-error] ${name} blocked: ${error.message}`);
+						return null;
+					}
+					throw error;
+				}
+			};
+		} else {
+			console.error(`[montage-error] ${name}: the code exports no component`);
+		}
 	} catch (error) {
 		console.error(`[montage-error] ${name} does not load: ${(error as Error)?.message ?? error}`);
 	}

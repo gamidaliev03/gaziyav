@@ -216,7 +216,12 @@ export function compileComponent(code: string): { js: string } | { error: string
 	const forbidden = findForbiddenSandboxPattern(code, "tsx");
 	if (forbidden) return { error: `"${forbidden}" is not allowed in components` };
 	try {
-		const rawJs = transform(code, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "classic", production: true }).code;
+		const rawJs = transform(code, {
+			transforms: ["typescript", "jsx", "imports"],
+			jsxRuntime: "classic",
+			production: true,
+			disableESTransforms: true,
+		}).code;
 		const postForbidden = findForbiddenSandboxPattern(rawJs, "js");
 		if (postForbidden) return { error: `"${postForbidden}" is not allowed in components` };
 		const js = guardLoops(rawJs);
