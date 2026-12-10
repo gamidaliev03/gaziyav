@@ -115,7 +115,7 @@ export interface SourceTransportController {
 	toggle: () => void;
 	shuttle: (direction: -1 | 0 | 1) => void;
 	step: (frames: number) => void;
-	seek: (seconds: number) => void;
+	seek: (seconds: number, options?: { preserveAutoplay?: boolean }) => void;
 	markIn: () => void;
 	markOut: () => void;
 	clearMarks: () => void;
@@ -311,7 +311,15 @@ export function createSourceTransportController(
 		duration: resolveDuration() || asset.duration,
 	});
 
-	const stop = (): void => {
+	const clearAutoplayIntent = (): void => {
+		pendingAutoplay = false;
+		consumePlayOnOpen(asset.id);
+	};
+
+	const stopInternal = ({ clearAutoplay }: { clearAutoplay: boolean }): void => {
+		if (clearAutoplay) {
+			clearAutoplayIntent();
+		}
 		playbackGeneration += 1;
 		cancelLoops();
 		mode = "stopped";
@@ -321,6 +329,10 @@ export function createSourceTransportController(
 			m.pause();
 		}
 		publish();
+	};
+
+	const stop = (): void => {
+		stopInternal({ clearAutoplay: true });
 	};
 
 	const enforceForwardSelectionBoundary = (candidateTime: number): boolean => {
@@ -563,8 +575,7 @@ export function createSourceTransportController(
 				if (disposed || reqToken !== requestToken || gen !== playbackGeneration) {
 					return;
 				}
-				pendingAutoplay = false;
-				consumePlayOnOpen(asset.id);
+				clearAutoplayIntent();
 				setDiagnosticState({
 					assetId: asset.id,
 					requestToken: reqToken,
@@ -573,11 +584,14 @@ export function createSourceTransportController(
 				if (enforceForwardSelectionBoundary(m.currentTime)) {
 					return;
 				}
+				const alreadyForward = mode === "forward";
 				mode = "forward";
 				rate = clampedRate;
 				scope = effectiveScope;
 				time = m.currentTime;
-				startForwardLoop(gen);
+				if (!alreadyForward || forwardRafId === null) {
+					startForwardLoop(gen);
+				}
 				publish();
 			},
 			(error: unknown) => {
@@ -631,6 +645,7 @@ export function createSourceTransportController(
 		const m = getMedia();
 		if (!m) return;
 
+		clearAutoplayIntent();
 		m.pause();
 		cancelLoops();
 		const gen = ++playbackGeneration;
@@ -734,10 +749,13 @@ export function createSourceTransportController(
 		publish();
 	};
 
-	const seek = (targetSeconds: number): void => {
+	const seek = (
+		targetSeconds: number,
+		seekOptions?: { preserveAutoplay?: boolean },
+	): void => {
 		if (disposed) return;
 		completedSelectionBoundary = null;
-		stop();
+		stopInternal({ clearAutoplay: !seekOptions?.preserveAutoplay });
 		const m = getMedia();
 		const maxDur = resolveDuration();
 		const clamped =
@@ -971,7 +989,11 @@ export function createSourceTransportController(
 			});
 			publish();
 		}
-		if (pendingAutoplay || peekPlayOnOpen(asset.id)) {
+		if (
+			mode === "stopped" &&
+			diagnostics.status !== "blocked" &&
+			(pendingAutoplay || peekPlayOnOpen(asset.id))
+		) {
 			pendingAutoplay = true;
 			play({ rate: 1, scope: "free", fromAutoplay: true });
 		}
@@ -984,15 +1006,38 @@ export function createSourceTransportController(
 			getMedia()?.pause();
 			return;
 		}
+		clearAutoplayIntent();
 		setDiagnosticState({
 			assetId: asset.id,
 			requestToken: token,
 			status: "ready",
 		});
+		const m = getMedia();
+		if (m && enforceForwardSelectionBoundary(m.currentTime)) {
+			return;
+		}
+		if (mode === "pending") {
+			// Native "play" event fires before HTMLMediaElement.play() resolves; keep the same
+			// playbackGeneration so the in-flight promise settles under the same ownership.
+			const gen = playbackGeneration;
+			mode = "forward";
+			rate = rate || 1;
+			if (m) {
+				time = m.currentTime;
+			}
+			if (forwardRafId === null) {
+				startForwardLoop(gen);
+			}
+			publish();
+			return;
+		}
 		if (mode !== "forward") {
 			const gen = ++playbackGeneration;
 			mode = "forward";
 			rate = rate || 1;
+			if (m) {
+				time = m.currentTime;
+			}
 			startForwardLoop(gen);
 			publish();
 		}
@@ -1147,6 +1192,7 @@ export interface SourceRangeDragSession {
 	readonly pointerId: number;
 	readonly kind: SourceDragKind;
 	readonly startClientX: number;
+	lastClientX: number;
 	readonly barRect: SourceBarRect;
 	readonly originMarks: SourceMarks | undefined;
 	readonly originRange: { start: number; end: number } | null;
@@ -1227,6 +1273,65 @@ export function createSourceRangeDragController(
 		return (clampedX / width) * Math.max(0, duration);
 	};
 
+	const resolveDragMarks = ({
+		active,
+		clientX,
+		rect,
+		duration,
+		asset,
+	}: {
+		active: SourceRangeDragSession;
+		clientX: number;
+		rect: SourceBarRect;
+		duration: number;
+		asset: Pick<MediaAsset, "id" | "type" | "duration" | "fps">;
+	}): { moved: boolean; marks: SourceMarks | undefined } => {
+		const effectiveClientX = Number.isFinite(clientX) ? clientX : active.lastClientX;
+		const dx = effectiveClientX - active.startClientX;
+		if (!active.moved && Math.abs(dx) < dragThresholdPx) {
+			return { moved: false, marks: active.previewMarks };
+		}
+		const deltaSeconds = (dx / rect.width) * duration;
+		const assetForMath = { ...asset, duration };
+
+		if (active.kind === "move-range" && active.originRange) {
+			const slid = slideSourceRange({
+				originRange: active.originRange,
+				deltaSeconds,
+				duration,
+				asset: assetForMath,
+			});
+			return { moved: true, marks: { in: slid.start, out: slid.end } };
+		}
+		if (active.kind === "trim-in") {
+			const baseIn = active.originMarks?.in ?? active.originRange?.start ?? 0;
+			return {
+				moved: true,
+				marks: adjustSourceBoundary({
+					boundary: "in",
+					marks: active.originMarks,
+					targetSeconds: baseIn + deltaSeconds,
+					duration,
+					asset: assetForMath,
+				}),
+			};
+		}
+		if (active.kind === "trim-out") {
+			const baseOut = active.originMarks?.out ?? active.originRange?.end ?? duration;
+			return {
+				moved: true,
+				marks: adjustSourceBoundary({
+					boundary: "out",
+					marks: active.originMarks,
+					targetSeconds: baseOut + deltaSeconds,
+					duration,
+					asset: assetForMath,
+				}),
+			};
+		}
+		return { moved: active.moved, marks: active.previewMarks };
+	};
+
 	const rollbackSession = (aborted: SourceRangeDragSession): void => {
 		onPreviewMarksChange?.(undefined);
 		// Defensively ensure persisted store holds exact origin marks.
@@ -1273,6 +1378,7 @@ export function createSourceRangeDragController(
 				pointerId,
 				kind: resolvedKind,
 				startClientX: clientX,
+				lastClientX: clientX,
 				barRect: { left: barRect.left, width: Math.max(1, barRect.width) },
 				originMarks: persisted,
 				originRange: activeRange ? { ...activeRange } : null,
@@ -1303,48 +1409,31 @@ export function createSourceRangeDragController(
 				: session.barRect;
 
 			if (session.kind === "scrub") {
-				if (Math.abs(clientX - session.startClientX) >= 1) {
-					session.moved = true;
+				if (Number.isFinite(clientX)) {
+					session.lastClientX = clientX;
+					if (Math.abs(clientX - session.startClientX) >= 1) {
+						session.moved = true;
+					}
+					onSeek?.(timeAtClientX(clientX, rect, duration));
 				}
-				onSeek?.(timeAtClientX(clientX, rect, duration));
 				return true;
 			}
 
-			const dx = clientX - session.startClientX;
-			if (!session.moved && Math.abs(dx) < dragThresholdPx) {
+			const resolved = resolveDragMarks({
+				active: session,
+				clientX,
+				rect,
+				duration,
+				asset,
+			});
+			if (Number.isFinite(clientX)) {
+				session.lastClientX = clientX;
+			}
+			if (!resolved.moved) {
 				return true;
 			}
 			session.moved = true;
-			const deltaSeconds = (dx / rect.width) * duration;
-			const assetForMath = { ...asset, duration };
-
-			if (session.kind === "move-range" && session.originRange) {
-				const slid = slideSourceRange({
-					originRange: session.originRange,
-					deltaSeconds,
-					duration,
-					asset: assetForMath,
-				});
-				session.previewMarks = { in: slid.start, out: slid.end };
-			} else if (session.kind === "trim-in") {
-				const baseIn = session.originMarks?.in ?? session.originRange?.start ?? 0;
-				session.previewMarks = adjustSourceBoundary({
-					boundary: "in",
-					marks: session.originMarks,
-					targetSeconds: baseIn + deltaSeconds,
-					duration,
-					asset: assetForMath,
-				});
-			} else if (session.kind === "trim-out") {
-				const baseOut = session.originMarks?.out ?? session.originRange?.end ?? duration;
-				session.previewMarks = adjustSourceBoundary({
-					boundary: "out",
-					marks: session.originMarks,
-					targetSeconds: baseOut + deltaSeconds,
-					duration,
-					asset: assetForMath,
-				});
-			}
+			session.previewMarks = resolved.marks;
 
 			onPreviewMarksChange?.(cloneMarks(session.previewMarks));
 			return true;
@@ -1367,14 +1456,27 @@ export function createSourceRangeDragController(
 				? { left: barRect.left, width: Math.max(1, barRect.width) }
 				: finished.barRect;
 
+			const effectiveClientX = Number.isFinite(clientX) ? clientX : finished.lastClientX;
+
 			if (finished.kind === "scrub") {
+				if (effectiveClientX !== finished.lastClientX) {
+					onSeek?.(timeAtClientX(effectiveClientX, rect, duration));
+				}
 				return true;
 			}
 
-			if (finished.moved && finished.previewMarks) {
-				commitMarks(finished.assetId, cloneMarks(finished.previewMarks));
-			} else if (finished.kind === "move-range" && !finished.moved) {
-				onSeek?.(timeAtClientX(clientX, rect, duration));
+			const resolved = resolveDragMarks({
+				active: finished,
+				clientX: effectiveClientX,
+				rect,
+				duration,
+				asset,
+			});
+
+			if (resolved.moved && resolved.marks) {
+				commitMarks(finished.assetId, cloneMarks(resolved.marks));
+			} else if (finished.kind === "move-range" && !resolved.moved) {
+				onSeek?.(timeAtClientX(effectiveClientX, rect, duration));
 			}
 			return true;
 		},

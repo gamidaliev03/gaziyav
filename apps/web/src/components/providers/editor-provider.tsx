@@ -16,6 +16,7 @@ import {
 	isGpuAvailable,
 } from "@/services/renderer/gpu-renderer";
 import { RecoveryDialog } from "@/reliability/recovery-dialog";
+import { RelinkReviewDialog } from "@/relink/relink-review-dialog";
 import { loadHardware } from "@/platform/hardware-client";
 import { packMainTrack } from "@/timeline/placement/main-track";
 import { mainHoles } from "@/timeline/gaps";
@@ -278,7 +279,12 @@ function EditorRuntimeBindings() {
 
 	useEditorActions();
 	useKeybindingsListener();
-	return <RecoveryDialog />;
+	return (
+		<>
+			<RecoveryDialog />
+			<RelinkReviewDialog />
+		</>
+	);
 }
 
 /** The branded screen while a project opens or closes. */

@@ -15,6 +15,8 @@ import type { CommandCommitStatus } from "@/commands/base-command";
 import { BatchCommand } from "@/commands/batch-command";
 import {
 	computePasteDestructiveRanges,
+	getActivePasteOverwriteMeta,
+	getActivePasteOverwritePreview,
 	PasteCommand,
 	type PasteMode,
 	preflightElementsPaste,
@@ -98,6 +100,7 @@ export class ClipboardManager {
 
 		this.entry = entry;
 		this.bumpRevision();
+		setActivePasteOverwritePreview(null);
 		// AI compositions travel with their inner timelines, so a paste (here or in another project) is independent.
 		rememberCompositionScenes(entry);
 		this.notify();
@@ -110,6 +113,7 @@ export class ClipboardManager {
 		if (!entry) return false;
 		this.entry = entry;
 		this.bumpRevision();
+		setActivePasteOverwritePreview(null);
 		this.notify();
 		return true;
 	}
@@ -152,14 +156,16 @@ export class ClipboardManager {
 
 	/**
 	 * Previews the hatched destructive intervals before committing an overwrite ("over") or
-	 * explicit whole-range replacement ("replace-range") paste (EDIT-20).
+	 * explicit whole-range replacement ("replace-range") paste (EDIT-20, DATA-REVIEW-09).
 	 */
 	previewOverwrite({
 		time,
 		replaceRange = false,
+		notifyLocked = false,
 	}: {
 		time?: MediaTime;
 		replaceRange?: boolean;
+		notifyLocked?: boolean;
 	} = {}): ReturnType<typeof computePasteDestructiveRanges> {
 		if (!this.entry || this.entry.type !== "elements" || this.entry.items.length === 0) {
 			setActivePasteOverwritePreview(null);
@@ -172,6 +178,22 @@ export class ClipboardManager {
 		}
 		const context = this.getPasteContext({ time });
 		const targetTrackId = context.selectedElements[0]?.trackId ?? this.entry.items[0].trackId;
+		const preflight = preflightElementsPaste({
+			tracks: activeScene.tracks,
+			clipboardItems: this.entry.items,
+			targetTrackId,
+			mode: replaceRange ? "replace-range" : "over",
+			magnet: false,
+		});
+		if (!preflight.allowed) {
+			setActivePasteOverwritePreview(null);
+			if (notifyLocked && preflight.reason === "locked-track") {
+				toast.info(translate("The track is locked: unlock it to edit its clips"), {
+					id: "locked-track",
+				});
+			}
+			return [];
+		}
 		const ranges = computePasteDestructiveRanges({
 			tracks: activeScene.tracks,
 			clipboardItems: this.entry.items,
@@ -179,8 +201,46 @@ export class ClipboardManager {
 			targetTrackId,
 			replaceRange,
 		});
-		setActivePasteOverwritePreview(ranges);
+		setActivePasteOverwritePreview(ranges, {
+			time: context.time,
+			mode: replaceRange ? "replace-range" : "over",
+			sceneId: activeScene.id,
+			clipboardRevision: this.revision,
+		});
 		return ranges;
+	}
+
+	/** Clears any active pre-commit Paste Over hatched preview (DATA-REVIEW-09). */
+	clearOverwritePreview(): void {
+		setActivePasteOverwritePreview(null);
+	}
+
+	/** Commits the currently previewed Paste Over / Replace Range edit with exact plan parity (DATA-REVIEW-09). */
+	commitActiveOverwritePreview(): CommandCommitStatus {
+		const ranges = getActivePasteOverwritePreview();
+		const meta = getActivePasteOverwriteMeta();
+		if (!ranges || ranges.length === 0 || !meta) {
+			setActivePasteOverwritePreview(null);
+			return "unchanged";
+		}
+		const activeScene = this.editor.scenes.getActiveSceneOrNull();
+		if (meta.sceneId && activeScene?.id !== meta.sceneId) {
+			setActivePasteOverwritePreview(null);
+			return "unchanged";
+		}
+		if (meta.clipboardRevision !== null && meta.clipboardRevision !== this.revision) {
+			setActivePasteOverwritePreview(null);
+			return "unchanged";
+		}
+		const status = this.pasteWithStatus({
+			time: meta.time,
+			mode: meta.mode,
+			replaceRange: meta.mode === "replace-range",
+		});
+		if (status !== "committed") {
+			setActivePasteOverwritePreview(null);
+		}
+		return status;
 	}
 
 	pasteWithStatus({
@@ -192,6 +252,7 @@ export class ClipboardManager {
 		mode?: PasteMode;
 		replaceRange?: boolean;
 	} = {}): CommandCommitStatus {
+		setActivePasteOverwritePreview(null);
 		if (!this.entry) {
 			return "unchanged";
 		}

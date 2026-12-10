@@ -38,6 +38,7 @@ import {
 import { loadFonts } from "@/fonts/google-fonts";
 import { DEFAULTS } from "@/timeline/defaults";
 import { getElementFontFamilies } from "@/timeline/element-utils";
+import { isGapClip } from "@/timeline/gaps";
 import { getRaisedProjectFpsForImportedMedia } from "@/fps/utils";
 import type { MediaAsset } from "@/media/types";
 import type { SerializedProject } from "@/services/storage/types";
@@ -900,15 +901,37 @@ export class ProjectManager {
 		}
 	}
 
-	/** Creates a new project from the pending recovery journal without replacing the active cut (DATA-02). */
-	async applyRecoveryAsNewProject(): Promise<string | null> {
+	/** Creates a new project from the pending recovery journal without replacing the active cut (DATA-02, DATA-REVIEW-07). */
+	async applyRecoveryAsNewProject({ signal }: { signal?: AbortSignal } = {}): Promise<string | null> {
 		const entry = this.recoveryEntry;
-		if (!entry) return null;
-		return this.saveSnapshotAsNewProject({
+		const initialActive = this.active;
+		if (signal?.aborted || !entry || (initialActive && entry.projectId !== initialActive.metadata.id)) {
+			return null;
+		}
+		const initialLoadRevision = this.loadRevision;
+		const initialSessionRevision = this.sessionRevision;
+		const hasDiverged = (): boolean =>
+			Boolean(signal?.aborted) ||
+			this.loadRevision !== initialLoadRevision ||
+			this.sessionRevision !== initialSessionRevision ||
+			this.recoveryEntry !== entry ||
+			(initialActive !== null && this.active?.metadata.id !== entry.projectId);
+
+		const newProjectId = await this.saveSnapshotAsNewProject({
 			sourceProjectId: entry.projectId,
 			snapshot: entry.project,
 			suffix: "recovered",
+			signal,
+			hasOwnershipDiverged: hasDiverged,
 		});
+		if (!newProjectId) return null;
+
+		if (this.recoveryEntry === entry) {
+			this.recoveryEntry = null;
+			clearRecoveryJournal({ projectId: entry.projectId, through: entry.savedAt });
+			this.notify();
+		}
+		return newProjectId;
 	}
 
 	private async findNewerRecoveryJournal({
@@ -1150,14 +1173,28 @@ export class ProjectManager {
 		}
 	}
 
-	/** Restores a saved backup version as a brand-new project without touching the existing project (DATA-02). */
-	async restoreVersionAsNewProject({ id, createdAt }: { id: string; createdAt: number }): Promise<string | null> {
+	/** Restores a saved backup version as a brand-new project without touching the existing project (DATA-02, DATA-REVIEW-07). */
+	async restoreVersionAsNewProject({
+		id,
+		createdAt,
+		signal,
+	}: {
+		id: string;
+		createdAt: number;
+		signal?: AbortSignal;
+	}): Promise<string | null> {
+		if (signal?.aborted) return null;
 		const chosen = (await this.listVersions({ id })).find((backup) => backup.createdAt === createdAt);
-		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) return null;
+		if (signal?.aborted) return null;
+		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) {
+			throw new Error(t("The selected version is damaged or no longer available."));
+		}
 		return this.saveSnapshotAsNewProject({
 			sourceProjectId: id,
 			snapshot: chosen.project,
 			suffix: "restored",
+			signal,
+			hasOwnershipDiverged: () => Boolean(signal?.aborted),
 		});
 	}
 
@@ -1165,31 +1202,165 @@ export class ProjectManager {
 		sourceProjectId,
 		snapshot,
 		suffix,
+		signal,
+		hasOwnershipDiverged,
 	}: {
 		sourceProjectId: string;
 		snapshot: SerializedProject;
 		suffix: string;
+		signal?: AbortSignal;
+		hasOwnershipDiverged?: () => boolean;
 	}): Promise<string | null> {
-		const upgraded = await upgradeProjectSnapshot(snapshot).catch(() => null);
-		if (!upgraded || !isOpenableProject(upgraded)) return null;
+		const isCancelled = () => Boolean(signal?.aborted) || Boolean(hasOwnershipDiverged?.());
+		if (isCancelled()) return null;
+
+		let upgraded: SerializedProject | null;
+		try {
+			upgraded = await upgradeProjectSnapshot(snapshot);
+		} catch (error) {
+			throw new Error(t("The selected copy is damaged and couldn't be restored."), { cause: error });
+		}
+		if (isCancelled()) return null;
+		if (!upgraded || !isProjectSnapshot(upgraded, sourceProjectId) || !isOpenableProject(upgraded)) {
+			throw new Error(t("The selected copy is damaged and couldn't be restored."));
+		}
+
+		let normalized = upgraded;
+		try {
+			const { joinedDocument } = await import("@/project/join-on-open");
+			if (isCancelled()) return null;
+			const joined = joinedDocument(upgraded);
+			if (isProjectSnapshot(joined, sourceProjectId) && isOpenableProject(joined)) {
+				normalized = joined;
+			}
+		} catch {
+			normalized = upgraded;
+		}
+
 		const newProjectId = generateUUID();
 		const now = new Date().toISOString();
+		// Strip any stored IndexedDB top-level key so the new copy never overwrites the original record.
+		const { id: _storedId, ...content } = normalized as SerializedProject & { id?: string };
 		const nextSerialized: SerializedProject = {
-			...upgraded,
+			...content,
 			metadata: {
-				...upgraded.metadata,
+				...normalized.metadata,
 				id: newProjectId,
-				name: `${upgraded.metadata.name} (${suffix})`,
+				name: `${normalized.metadata.name} (${suffix})`,
 				createdAt: now,
 				updatedAt: now,
+				renamed: true,
 			},
 		};
 		const deserialized = storageService.deserializeProject({ serializedProject: nextSerialized });
-		await storageService.saveSerializedProject({ serialized: nextSerialized });
-		const sourceMedia = await storageService.loadAllMediaAssets({ projectId: sourceProjectId }).catch(() => []);
-		for (const mediaAsset of sourceMedia) {
-			await storageService.saveMediaAsset({ projectId: newProjectId, mediaAsset }).catch(() => {});
+		const requiredMediaIds = collectReferencedMediaIds(nextSerialized);
+
+		if (sourceProjectId === this.active?.metadata.id) {
+			await flushPendingMediaWrites(sourceProjectId).catch(() => {});
 		}
+		if (isCancelled()) return null;
+
+		// 1. Load source project media FIRST — never catch loadAllMediaAssets to [].
+		let sourceMedia: MediaAsset[];
+		try {
+			sourceMedia = await storageService.loadAllMediaAssets({ projectId: sourceProjectId });
+		} catch (error) {
+			throw new Error(
+				t("Couldn't read media from the original project. {reason}", {
+					reason: describeSaveError(error),
+				}),
+				{ cause: error },
+			);
+		}
+
+		if (isCancelled()) {
+			revokeTempMediaUrls(sourceMedia);
+			return null;
+		}
+
+		const sourceMediaById = new Map(sourceMedia.map((asset) => [asset.id, asset]));
+		const missingRequiredIds = [...requiredMediaIds].filter((id) => !sourceMediaById.has(id));
+		if (missingRequiredIds.length > 0) {
+			revokeTempMediaUrls(sourceMedia);
+			throw new Error(
+				t("Couldn't copy all required media files for the restored project."),
+			);
+		}
+
+		// 2. Stage and verify ALL media into the new project storage BEFORE publishing project metadata.
+		let stagedMediaWritten = false;
+		let publishedProject = false;
+		let stagePhase: "copy-media" | "save-project" = "copy-media";
+		const copiedMediaIds = new Set<string>();
+		try {
+			for (const mediaAsset of sourceMedia) {
+				if (isCancelled()) {
+					if (stagedMediaWritten) {
+						await storageService.deleteProjectMedia({ projectId: newProjectId }).catch(() => {});
+					}
+					return null;
+				}
+				stagedMediaWritten = true;
+				await storageService.saveMediaAsset({
+					projectId: newProjectId,
+					mediaAsset,
+				});
+				copiedMediaIds.add(mediaAsset.id);
+			}
+
+			for (const requiredId of requiredMediaIds) {
+				if (!copiedMediaIds.has(requiredId)) {
+					throw new Error(
+						t("Couldn't verify all copied media files for the restored project."),
+					);
+				}
+			}
+
+			if (isCancelled()) {
+				if (stagedMediaWritten) {
+					await storageService.deleteProjectMedia({ projectId: newProjectId }).catch(() => {});
+				}
+				return null;
+			}
+
+			// 3. Publish project metadata ONLY after all required media are confirmed stored.
+			stagePhase = "save-project";
+			await storageService.saveSerializedProject({ serialized: nextSerialized });
+			publishedProject = true;
+
+			if (isCancelled()) {
+				await Promise.allSettled([
+					storageService.deleteProject({ id: newProjectId }),
+					stagedMediaWritten
+						? storageService.deleteProjectMedia({ projectId: newProjectId })
+						: Promise.resolve(),
+				]);
+				return null;
+			}
+		} catch (error) {
+			await Promise.allSettled([
+				publishedProject ? storageService.deleteProject({ id: newProjectId }) : Promise.resolve(),
+				stagedMediaWritten
+					? storageService.deleteProjectMedia({ projectId: newProjectId })
+					: Promise.resolve(),
+			]);
+			if (error instanceof Error && error.message.startsWith("Couldn't verify all copied media")) {
+				throw error;
+			}
+			const template =
+				stagePhase === "save-project"
+					? "Couldn't save the restored project. {reason}"
+					: "Couldn't copy media to the restored project. {reason}";
+			throw new Error(
+				t(template, {
+					reason: describeSaveError(error),
+				}),
+				{ cause: error },
+			);
+		} finally {
+			revokeTempMediaUrls(sourceMedia);
+		}
+
 		this.updateMetadata(deserialized);
 		return newProjectId;
 	}
@@ -2025,6 +2196,41 @@ function describeSaveError(error: unknown): string {
 		return "The disk is full. Free up some space and try again.";
 	}
 	return "Please try again. If it keeps failing, restart the app.";
+}
+
+function collectReferencedMediaIds(snapshot: SerializedProject): Set<string> {
+	const ids = new Set<string>();
+	for (const scene of snapshot.scenes ?? []) {
+		const tracks = scene?.tracks;
+		if (!tracks) continue;
+		const allTracks = [tracks.main, ...(tracks.overlay ?? []), ...(tracks.audio ?? [])];
+		for (const track of allTracks) {
+			if (!track?.elements) continue;
+			for (const element of track.elements) {
+				if (!element || typeof element !== "object") continue;
+				if (isGapClip(element as never)) continue;
+				if (
+					"mediaId" in element &&
+					typeof element.mediaId === "string" &&
+					element.mediaId.trim().length > 0
+				) {
+					ids.add(element.mediaId);
+				}
+			}
+		}
+	}
+	return ids;
+}
+
+function revokeTempMediaUrls(assets: readonly MediaAsset[]): void {
+	if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+	for (const asset of assets) {
+		if (asset.url?.startsWith("blob:")) {
+			try {
+				URL.revokeObjectURL(asset.url);
+			} catch {}
+		}
+	}
 }
 
 /** True when a canvas shows (almost) nothing: a black or empty frame. */

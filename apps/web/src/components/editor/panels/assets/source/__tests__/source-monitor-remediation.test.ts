@@ -794,4 +794,308 @@ describe("EDIT-13: Make source-range drag cancellable, single-pointer safe, and 
 		expect(runKey("out", "Backspace")).toBe(true);
 		expect(useSourceMarks.getState().marks[asset.id]).toBeUndefined();
 	});
+
+	test("DATA-REVIEW-06: pointerUp uses final release coordinates for move-range, trim-in/out, out-of-bounds clamp/snap, and preserves cancel/multi-pointer semantics", () => {
+		const asset = makeAsset({ id: "review-range", type: "video", duration: 10, fps: 25 });
+		const barRect = { left: 0, width: 500 };
+
+		// 1. Exact repro: pointerMove at x=125, pointerUp at x=150 -> commits [3, 6) once
+		let persisted: { in?: number; out?: number } | undefined = { in: 2, out: 5 };
+		let commitCount = 0;
+		let seekedTo: number | null = null;
+		const ctrl = createSourceRangeDragController({
+			getAsset: () => asset,
+			getDuration: () => 10,
+			getTime: () => 0,
+			getPersistedMarks: () => persisted,
+			commitMarks: (_, marks) => {
+				commitCount += 1;
+				persisted = marks;
+			},
+			onSeek: (t) => {
+				seekedTo = t;
+			},
+		});
+
+		expect(ctrl.pointerDown({ pointerId: 1, clientX: 100, barRect, kind: "move-range" })).toBe(true);
+		expect(ctrl.pointerMove({ pointerId: 1, clientX: 125 })).toBe(true);
+		expect(ctrl.pointerUp({ pointerId: 1, clientX: 150 })).toBe(true);
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 3, out: 6 });
+
+		// 2. PointerUp WITHOUT any prior pointerMove commits range from release coordinate
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		expect(ctrl.pointerDown({ pointerId: 2, clientX: 100, barRect, kind: "move-range" })).toBe(true);
+		expect(ctrl.pointerUp({ pointerId: 2, clientX: 150 })).toBe(true);
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 3, out: 6 });
+
+		// 3. Out-of-bounds release right (> bar width) and left (< 0) without final pointerMove clamps cleanly
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		ctrl.pointerDown({ pointerId: 3, clientX: 100, barRect, kind: "move-range" });
+		ctrl.pointerMove({ pointerId: 3, clientX: 120 });
+		ctrl.pointerUp({ pointerId: 3, clientX: 900 });
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 7, out: 10 });
+
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		ctrl.pointerDown({ pointerId: 4, clientX: 200, barRect, kind: "move-range" });
+		ctrl.pointerUp({ pointerId: 4, clientX: -300 });
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 0, out: 3 });
+
+		// 4. trim-in and trim-out use final pointerUp clientX with frame snapping (25 fps = 0.04 s/frame)
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		ctrl.pointerDown({ pointerId: 5, clientX: 100, barRect, kind: "trim-in" });
+		ctrl.pointerMove({ pointerId: 5, clientX: 110 });
+		ctrl.pointerUp({ pointerId: 5, clientX: 150 }); // +50 px = +1.0 s -> in=3.0
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 3, out: 5 });
+
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		ctrl.pointerDown({ pointerId: 6, clientX: 250, barRect, kind: "trim-out" });
+		ctrl.pointerUp({ pointerId: 6, clientX: 300 }); // +50 px = +1.0 s -> out=6.0
+		expect(commitCount).toBe(1);
+		expect(persisted).toEqual({ in: 2, out: 6 });
+
+		// 5. Scrub release at new clientX seeks to release coordinate
+		seekedTo = null;
+		ctrl.pointerDown({ pointerId: 7, clientX: 50, barRect, kind: "scrub" });
+		expect(seekedTo).toBeCloseTo(1.0, 6);
+		ctrl.pointerUp({ pointerId: 7, clientX: 250 });
+		expect(seekedTo).toBeCloseTo(5.0, 6);
+
+		// 6. Click below dragThresholdPx on move-range seeks without committing marks
+		persisted = { in: 2, out: 5 };
+		commitCount = 0;
+		seekedTo = null;
+		ctrl.pointerDown({ pointerId: 8, clientX: 150, barRect, kind: "move-range" });
+		ctrl.pointerUp({ pointerId: 8, clientX: 151 });
+		expect(commitCount).toBe(0);
+		expect(persisted).toEqual({ in: 2, out: 5 });
+		expect(seekedTo).toBeCloseTo((151 / 500) * 10, 6);
+
+		// 7. Counterexamples: cancel restores origin and second pointer cannot intercept
+		persisted = { in: 2, out: 5 };
+		ctrl.pointerDown({ pointerId: 9, clientX: 100, barRect, kind: "move-range" });
+		ctrl.pointerMove({ pointerId: 9, clientX: 150 });
+		expect(ctrl.pointerDown({ pointerId: 10, clientX: 200, barRect, kind: "move-range" })).toBe(false);
+		expect(ctrl.pointerMove({ pointerId: 10, clientX: 350 })).toBe(false);
+		expect(ctrl.pointerUp({ pointerId: 10, clientX: 350 })).toBe(false);
+		expect(ctrl.pointerCancel({ pointerId: 10 })).toBe(false);
+		expect(ctrl.pointerCancel({ pointerId: 9 })).toBe(true);
+		expect(persisted).toEqual({ in: 2, out: 5 });
+	});
+});
+
+describe("DATA-REVIEW-05: Native play event generation ownership and autoplay intent consumption", () => {
+	test("onMediaPlay before play() resolves consumes autoplay intent once; seek + canplay stays stopped", async () => {
+		const asset = makeAsset({ id: "review-source-05", type: "video", duration: 10, fps: 25 });
+		useSourceStore.getState().open(asset.id);
+		requestPlayOnOpen(asset.id);
+
+		const scheduler = new FakeRafScheduler();
+		let playCalls = 0;
+		let resolvePlay!: () => void;
+		const media = new FakeMediaElement(10);
+		media.playImpl = () => {
+			media.paused = false;
+			playCalls += 1;
+			return new Promise<void>((resolve) => {
+				resolvePlay = resolve;
+			});
+		};
+
+		const ctrl = createSourceTransportController({
+			asset,
+			hasSourceUrl: true,
+			getMedia: () => media,
+			raf: scheduler.raf,
+			caf: scheduler.caf,
+			now: scheduler.now,
+		});
+
+		ctrl.onCanPlay();
+		expect(playCalls).toBe(1);
+		// Duplicate canplay while play() is still pending must not trigger a second play()
+		ctrl.onCanPlay();
+		expect(playCalls).toBe(1);
+
+		// Native "play" event fires BEFORE play() promise resolves
+		ctrl.onMediaPlay();
+		expect(peekPlayOnOpen(asset.id)).toBe(false);
+		expect(ctrl.getSnapshot().mode).toBe("forward");
+		expect(ctrl.getSnapshot().activeLoopCount).toBe(1);
+
+		resolvePlay();
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(peekPlayOnOpen(asset.id)).toBe(false);
+		expect(ctrl.getSnapshot().mode).toBe("forward");
+		expect(ctrl.getSnapshot().activeLoopCount).toBe(1);
+
+		ctrl.seek(3);
+		expect(ctrl.getSnapshot().mode).toBe("stopped");
+		expect(ctrl.getSnapshot().activeLoopCount).toBe(0);
+
+		ctrl.onCanPlay();
+		await Promise.resolve();
+		expect(ctrl.getSnapshot().mode).toBe("stopped");
+		expect(playCalls).toBe(1);
+
+		ctrl.dispose();
+	});
+
+	test("explicit Stop or Seek before play() resolves or before first canplay prevents late autoplay restart", async () => {
+		// Case A: stop() called after onMediaPlay but BEFORE play() resolves
+		{
+			const asset = makeAsset({ id: "review-source-stop-race", type: "video", duration: 10, fps: 25 });
+			useSourceStore.getState().open(asset.id);
+			requestPlayOnOpen(asset.id);
+
+			const scheduler = new FakeRafScheduler();
+			let playCalls = 0;
+			let resolvePlay!: () => void;
+			const media = new FakeMediaElement(10);
+			media.playImpl = () => {
+				media.paused = false;
+				playCalls += 1;
+				return new Promise<void>((resolve) => {
+					resolvePlay = resolve;
+				});
+			};
+
+			const ctrl = createSourceTransportController({
+				asset,
+				hasSourceUrl: true,
+				getMedia: () => media,
+				raf: scheduler.raf,
+				caf: scheduler.caf,
+				now: scheduler.now,
+			});
+
+			ctrl.onCanPlay();
+			ctrl.onMediaPlay();
+			ctrl.stop();
+			expect(ctrl.getSnapshot().mode).toBe("stopped");
+			expect(ctrl.getSnapshot().activeLoopCount).toBe(0);
+
+			resolvePlay();
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(ctrl.getSnapshot().mode).toBe("stopped");
+			expect(ctrl.getSnapshot().activeLoopCount).toBe(0);
+
+			ctrl.onCanPlay();
+			await Promise.resolve();
+			expect(ctrl.getSnapshot().mode).toBe("stopped");
+			expect(playCalls).toBe(1);
+			ctrl.dispose();
+		}
+
+		// Case B: explicit seek() before initial canplay clears autoplay intent
+		{
+			const asset = makeAsset({ id: "review-source-early-seek", type: "video", duration: 10, fps: 25 });
+			useSourceStore.getState().open(asset.id);
+			requestPlayOnOpen(asset.id);
+
+			let playCalls = 0;
+			const media = new FakeMediaElement(10);
+			media.playImpl = () => {
+				playCalls += 1;
+				return Promise.resolve();
+			};
+
+			const ctrl = createSourceTransportController({
+				asset,
+				hasSourceUrl: true,
+				getMedia: () => media,
+			});
+
+			ctrl.seek(4);
+			expect(peekPlayOnOpen(asset.id)).toBe(false);
+			ctrl.onCanPlay();
+			await Promise.resolve();
+			expect(ctrl.getSnapshot().mode).toBe("stopped");
+			expect(playCalls).toBe(0);
+			ctrl.dispose();
+		}
+
+		// Case C: initial open-at positioning preserves autoplay intent when preserveAutoplay is set
+		{
+			const asset = makeAsset({ id: "review-source-open-at", type: "video", duration: 10, fps: 25 });
+			useSourceStore.getState().open(asset.id);
+			requestPlayOnOpen(asset.id);
+
+			let playCalls = 0;
+			const media = new FakeMediaElement(10);
+			media.playImpl = () => {
+				media.paused = false;
+				playCalls += 1;
+				return Promise.resolve();
+			};
+
+			const ctrl = createSourceTransportController({
+				asset,
+				hasSourceUrl: true,
+				getMedia: () => media,
+			});
+
+			ctrl.seek(2.5, { preserveAutoplay: true });
+			expect(peekPlayOnOpen(asset.id)).toBe(true);
+			expect(ctrl.getSnapshot().time).toBeCloseTo(2.5, 6);
+			ctrl.onCanPlay();
+			await Promise.resolve();
+			expect(playCalls).toBe(1);
+			expect(ctrl.getSnapshot().mode).toBe("forward");
+			expect(peekPlayOnOpen(asset.id)).toBe(false);
+			ctrl.dispose();
+		}
+
+		// Case D: onMediaPlay before play() rejection still honors rejection under same generation (no zombie loop)
+		{
+			const asset = makeAsset({ id: "review-source-reject-after-play", type: "video", duration: 10, fps: 25 });
+			useSourceStore.getState().open(asset.id);
+
+			const scheduler = new FakeRafScheduler();
+			let rejectPlay!: (reason?: unknown) => void;
+			const media = new FakeMediaElement(10);
+			media.playImpl = () =>
+				new Promise<void>((_, reject) => {
+					rejectPlay = reject;
+				});
+
+			const ctrl = createSourceTransportController({
+				asset,
+				hasSourceUrl: true,
+				getMedia: () => media,
+				raf: scheduler.raf,
+				caf: scheduler.caf,
+				now: scheduler.now,
+			});
+
+			ctrl.play();
+			ctrl.onMediaPlay();
+			expect(ctrl.getSnapshot().activeLoopCount).toBe(1);
+
+			const decodeErr = new Error("Decode error");
+			decodeErr.name = "EncodingError";
+			rejectPlay(decodeErr);
+			await Promise.resolve();
+			await Promise.resolve();
+
+			expect(ctrl.getSnapshot().mode).toBe("stopped");
+			expect(ctrl.getSnapshot().activeLoopCount).toBe(0);
+			expect(scheduler.pendingCount).toBe(0);
+			expect(ctrl.getSnapshot().diagnostics.status).toBe("failed");
+			expect(ctrl.getSnapshot().diagnostics.errorKind).toBe("decode");
+			ctrl.dispose();
+		}
+	});
 });

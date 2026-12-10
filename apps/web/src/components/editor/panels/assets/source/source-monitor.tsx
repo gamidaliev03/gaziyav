@@ -265,10 +265,10 @@ function Monitor({
 		};
 		sourceControls.current = controls;
 
-		// Opened by a mark on a hovered tile: open at that mark's timestamp.
+		// Opened by a mark on a hovered tile: open at that mark's timestamp without cancelling play-on-open.
 		const at = takeOpenAt(asset.id);
 		if (at !== null) {
-			ctrl.seek(at);
+			ctrl.seek(at, { preserveAutoplay: true });
 		}
 
 		return () => {

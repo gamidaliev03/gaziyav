@@ -468,6 +468,31 @@ export function ClipContextMenuContent({
 					{t("Paste")}
 				</ActionMenuItem>
 			)}
+			{editor.clipboard.getEntry()?.type === "elements" && (
+				<>
+					<ContextMenuItem
+						icon={<HugeiconsIcon icon={ClipboardIcon} />}
+						textRight={getActionShortcutLabel({ action: "paste-over" })}
+						data-clip-menu="paste-over"
+						onClick={(event) => {
+							event.stopPropagation();
+							editor.clipboard.previewOverwrite({ replaceRange: false, notifyLocked: true });
+						}}
+					>
+						{t("Paste Over…")}
+					</ContextMenuItem>
+					<ContextMenuItem
+						icon={<HugeiconsIcon icon={ClipboardIcon} />}
+						data-clip-menu="paste-replace-range"
+						onClick={(event) => {
+							event.stopPropagation();
+							editor.clipboard.previewOverwrite({ replaceRange: true, notifyLocked: true });
+						}}
+					>
+						{t("Replace Range…")}
+					</ContextMenuItem>
+				</>
+			)}
 			<ActionMenuItem
 				action="copy-attributes"
 				icon={<HugeiconsIcon icon={Copy01Icon} />}

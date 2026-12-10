@@ -21,6 +21,7 @@ let snap: DownloadsSnapshot = { downloading: {}, cached: new Set(), offline: fal
 const listeners = new Set<() => void>();
 const invalidationListeners = new Set<() => void>();
 const watched = new Map<string, number>();
+const pendingRetryIds = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let requestSeq = 0;
 let appliedSeq = 0;
@@ -45,14 +46,14 @@ function stopPollTimer() {
 	}
 }
 
-function schedulePoll(delayMs: number) {
+function schedulePoll(delayMs: number, options?: { onlyFailed?: boolean }) {
 	if (watched.size === 0) {
 		stopPollTimer();
 		return;
 	}
 	stopPollTimer();
 	timer = setTimeout(() => {
-		void poll();
+		void poll(options);
 	}, delayMs);
 }
 
@@ -83,25 +84,84 @@ function bindLifecycleEvents() {
 }
 
 /**
- * Authoritatively reconciles all currently watched cloud IDs in bounded batches.
+ * Authoritatively reconciles watched cloud IDs in bounded batches.
+ * Reconciles ONLY IDs belonging to valid successful batches; preserves last-known state for rows in failed batches
+ * and tracks failed IDs for targeted retry.
  * Discards stale/out-of-order responses so an older poll can never resurrect an evicted or cleared ID.
  */
-export async function reconcileDownloadsNow(): Promise<void> {
-	await poll();
+export async function reconcileDownloadsNow(options?: { onlyFailed?: boolean }): Promise<void> {
+	await poll(options);
 }
 
-async function poll(): Promise<void> {
-	timer = null;
-	const ids = [...watched.keys()];
-	if (!ids.length) return;
+/** Retries only watched IDs whose previous reconciliation batch failed. */
+export async function retryFailedDownloadsNow(): Promise<void> {
+	await poll({ onlyFailed: true });
+}
+
+/** Returns currently watched IDs awaiting retry after a failed reconciliation batch. */
+export function getPendingRetryIds(): ReadonlySet<string> {
+	return new Set(pendingRetryIds);
+}
+
+interface ValidBatchReply {
+	batch: string[];
+	cached: string[];
+	downloading: Record<string, number>;
+	offline: boolean;
+	generation: number | undefined;
+}
+
+function parseBatchReply(batch: string[], raw: unknown): ValidBatchReply | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const d = raw as Record<string, unknown>;
+	if (!Array.isArray(d.cached)) return null;
+	if (
+		d.downloading !== undefined &&
+		(typeof d.downloading !== "object" || d.downloading === null || Array.isArray(d.downloading))
+	) {
+		return null;
+	}
+	if (d.generation !== undefined && (typeof d.generation !== "number" || !Number.isFinite(d.generation))) {
+		return null;
+	}
+	const cached = d.cached.filter((id): id is string => typeof id === "string");
+	const downloading: Record<string, number> = {};
+	if (d.downloading && typeof d.downloading === "object") {
+		for (const [id, value] of Object.entries(d.downloading as Record<string, unknown>)) {
+			if (typeof value === "number" && Number.isFinite(value)) {
+				downloading[id] = value;
+			}
+		}
+	}
+	return {
+		batch,
+		cached,
+		downloading,
+		offline: Boolean(d.offline),
+		generation: typeof d.generation === "number" ? d.generation : undefined,
+	};
+}
+
+async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
+	stopPollTimer();
+	const onlyFailed = Boolean(options?.onlyFailed);
+	const ids = onlyFailed
+		? [...pendingRetryIds].filter((id) => watched.has(id))
+		: [...watched.keys()];
+	if (!ids.length) {
+		if (watched.size > 0 && onlyFailed) {
+			const hasActiveDownloads = Object.keys(snap.downloading).length > 0;
+			const hasUncachedWatched = [...watched.keys()].some((id) => !snap.cached.has(id));
+			schedulePoll(hasActiveDownloads ? 300 : hasUncachedWatched ? 1500 : 4000);
+		}
+		return;
+	}
 
 	const seq = ++requestSeq;
 	const startInvalidation = invalidationSeq;
-	const authoritativeCached = new Set<string>();
-	const nextDownloading: Record<string, number> = {};
+	const batchReplies: ValidBatchReply[] = [];
+	const failedBatchIds = new Set<string>();
 	let serverOffline = false;
-	let sawGeneration: number | undefined;
-	let anySuccess = false;
 
 	for (let offset = 0; offset < ids.length; offset += BATCH_SIZE) {
 		const batch = ids.slice(offset, offset + BATCH_SIZE);
@@ -109,23 +169,19 @@ async function poll(): Promise<void> {
 			const r = await fetch(`/api/library/progress?ids=${batch.map(encodeURIComponent).join(",")}`, {
 				cache: "no-store",
 			});
-			if (!r.ok) continue;
-			const d = (await r.json()) as {
-				downloading?: Record<string, number>;
-				cached?: string[];
-				offline?: boolean;
-				generation?: number;
-			};
-			anySuccess = true;
-			if (typeof d.generation === "number" && Number.isFinite(d.generation)) {
-				sawGeneration = sawGeneration === undefined ? d.generation : Math.max(sawGeneration, d.generation);
+			if (!r.ok) {
+				for (const id of batch) failedBatchIds.add(id);
+				continue;
 			}
-			for (const id of d.cached ?? []) authoritativeCached.add(id);
-			for (const [id, value] of Object.entries(d.downloading ?? {})) {
-				nextDownloading[id] = value;
+			const parsed = parseBatchReply(batch, await r.json());
+			if (!parsed) {
+				for (const id of batch) failedBatchIds.add(id);
+				continue;
 			}
-			if (d.offline) serverOffline = true;
+			batchReplies.push(parsed);
+			if (parsed.offline) serverOffline = true;
 		} catch {
+			for (const id of batch) failedBatchIds.add(id);
 			if (isNavigatorOffline()) serverOffline = true;
 		}
 	}
@@ -134,34 +190,104 @@ async function poll(): Promise<void> {
 	if (seq < appliedSeq || invalidationSeq !== startInvalidation) {
 		return;
 	}
-	if (sawGeneration !== undefined && sawGeneration < knownGeneration) {
+
+	let maxObservedGen: number | undefined;
+	for (const reply of batchReplies) {
+		if (reply.generation !== undefined) {
+			maxObservedGen =
+				maxObservedGen === undefined ? reply.generation : Math.max(maxObservedGen, reply.generation);
+		}
+	}
+
+	if (maxObservedGen !== undefined && maxObservedGen < knownGeneration) {
 		return;
 	}
 
-	if (anySuccess) {
-		appliedSeq = seq;
-		const generationChanged = sawGeneration !== undefined && sawGeneration > knownGeneration;
-		if (sawGeneration !== undefined && sawGeneration > knownGeneration) {
-			knownGeneration = sawGeneration;
+	const authoritativeGenFloor =
+		maxObservedGen !== undefined ? Math.max(knownGeneration, maxObservedGen) : knownGeneration;
+
+	const verifiedIds = new Set<string>();
+	const authoritativeCached = new Set<string>();
+	const authoritativeDownloading: Record<string, number> = {};
+	let anyAuthoritativeBatch = false;
+
+	for (const reply of batchReplies) {
+		// If a later batch in the same poll observed a newer cache generation, earlier-generation
+		// batch replies are stale and must be retried rather than applied as authoritative.
+		if (reply.generation !== undefined && reply.generation < authoritativeGenFloor) {
+			for (const id of reply.batch) failedBatchIds.add(id);
+			continue;
 		}
-		// If the server cache generation advanced (manual clear or LRU eviction), drop any unverified IDs
-		// outside the currently watched set so stale cached status never lingers.
-		const nextCached = generationChanged ? new Set<string>() : new Set<string>(snap.cached);
-		for (const id of ids) {
+		anyAuthoritativeBatch = true;
+		const batchSet = new Set(reply.batch);
+		for (const id of reply.batch) verifiedIds.add(id);
+		for (const id of reply.cached) {
+			if (batchSet.has(id)) authoritativeCached.add(id);
+		}
+		for (const [id, value] of Object.entries(reply.downloading)) {
+			if (batchSet.has(id)) authoritativeDownloading[id] = value;
+		}
+	}
+
+	// Update pending retry set: clear verified IDs, retain still-watched failed IDs.
+	for (const id of verifiedIds) pendingRetryIds.delete(id);
+	for (const id of failedBatchIds) {
+		if (watched.has(id)) pendingRetryIds.add(id);
+	}
+
+	const generationChanged = maxObservedGen !== undefined && maxObservedGen > knownGeneration;
+
+	if (anyAuthoritativeBatch) {
+		appliedSeq = seq;
+		if (generationChanged && maxObservedGen !== undefined) {
+			knownGeneration = maxObservedGen;
+		}
+
+		// Preserve last-known cached state for watched IDs that were NOT verified in this poll
+		// (e.g., rows from failed batches or outside a targeted retry). When generation advances,
+		// drop unwatched IDs so stale cached status never lingers outside the watched set.
+		const nextCached = new Set<string>();
+		for (const id of snap.cached) {
+			if (!generationChanged || watched.has(id)) {
+				nextCached.add(id);
+			}
+		}
+		for (const id of verifiedIds) {
 			if (authoritativeCached.has(id)) nextCached.add(id);
 			else nextCached.delete(id);
 		}
+
+		// Reconcile downloading progress ONLY for verified IDs; preserve in-progress state for unverified rows.
+		const nextDownloading: Record<string, number> = {};
+		for (const [id, value] of Object.entries(snap.downloading)) {
+			if (!verifiedIds.has(id) && watched.has(id)) {
+				nextDownloading[id] = value;
+			}
+		}
+		for (const [id, value] of Object.entries(authoritativeDownloading)) {
+			nextDownloading[id] = value;
+		}
+
 		emit({
 			downloading: nextDownloading,
 			cached: nextCached,
 			offline: serverOffline || isNavigatorOffline(),
 			generation: knownGeneration,
 		});
-	} else if (isNavigatorOffline() !== snap.offline) {
-		emit({ ...snap, offline: isNavigatorOffline() });
+	} else if ((serverOffline || isNavigatorOffline()) !== snap.offline) {
+		emit({ ...snap, offline: serverOffline || isNavigatorOffline() });
 	}
 
 	if (watched.size === 0) return;
+	// If a targeted retry observed a newer server generation, re-verify all other watched IDs too.
+	if (onlyFailed && generationChanged) {
+		schedulePoll(60);
+		return;
+	}
+	if (pendingRetryIds.size > 0) {
+		schedulePoll(500, { onlyFailed: true });
+		return;
+	}
 	const hasActiveDownloads = Object.keys(snap.downloading).length > 0;
 	const hasUncachedWatched = [...watched.keys()].some((id) => !snap.cached.has(id));
 	// Fast while downloading; moderate when rows remain in cloud; slow reconciliation heartbeat when all watched are cached
@@ -187,9 +313,13 @@ export function invalidateLibraryAvailability(options?: {
 	}
 	const nextCached = new Set<string>(snap.cached);
 	if (options?.ids && options.ids.length > 0) {
-		for (const id of options.ids) nextCached.delete(id);
+		for (const id of options.ids) {
+			nextCached.delete(id);
+			pendingRetryIds.delete(id);
+		}
 	} else {
 		nextCached.clear();
+		pendingRetryIds.clear();
 	}
 	emit({
 		downloading: snap.downloading,
@@ -242,7 +372,10 @@ export function watchLibraryId(id: string, options?: { initiallyCached?: boolean
 	return () => {
 		const n = (watched.get(id) ?? 1) - 1;
 		if (n > 0) watched.set(id, n);
-		else watched.delete(id);
+		else {
+			watched.delete(id);
+			pendingRetryIds.delete(id);
+		}
 		if (watched.size === 0) stopPollTimer();
 	};
 }
@@ -296,6 +429,7 @@ export function resetDownloadsForTests(): void {
 		prefetchTimer = null;
 	}
 	watched.clear();
+	pendingRetryIds.clear();
 	pending = [];
 	requestSeq = 0;
 	appliedSeq = 0;
