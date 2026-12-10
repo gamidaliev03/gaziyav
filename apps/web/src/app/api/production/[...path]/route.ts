@@ -10,6 +10,7 @@
 //   GET  project?id= · POST project {id, …patch}
 //   GET  gate?project=          → {blocked: null | "why"} for Claude's export / post
 //   POST quiet {playing, exporting}     → analysis stands still while the user plays or exports
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -87,8 +88,14 @@ export async function POST(req: Request, ctx: Ctx) {
 			if (!sourcePath(key)) {
 				if (!req.body) return json({ error: "Empty file" }, 400);
 				const file = sourceSlot(key, name);
-				await pipeline(Readable.fromWeb(req.body as never), fs.createWriteStream(file));
-				if (fs.statSync(file).size === 0) return json({ error: "Empty file" }, 400);
+				const part = `${file}.${process.pid}-${crypto.randomUUID()}.part`;
+				try {
+					await pipeline(Readable.fromWeb(req.body as never), fs.createWriteStream(part), { signal: req.signal });
+					if (fs.statSync(part).size === 0) return json({ error: "Empty file" }, 400);
+					fs.renameSync(part, file);
+				} finally {
+					fs.rmSync(part, { force: true });
+				}
 				noteSource(key, file);
 			} else await req.body?.cancel().catch(() => {});
 			requestAnalysis({ key, file: sourcePath(key)!, name, front: q.get("front") === "1" });

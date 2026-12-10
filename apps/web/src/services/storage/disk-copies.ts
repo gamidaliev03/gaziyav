@@ -614,7 +614,11 @@ export async function readDiskCopy(projectId: string, signal?: AbortSignal): Pro
 	const raw = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, { cache: "no-store", signal })
 		.then((res) => (res.ok ? res.text() : "null"))
 		.catch(() => "null");
-	return parse(raw);
+	const copy = parse(raw);
+	if (copy && typeof copy.generation === "number" && Number.isSafeInteger(copy.generation) && copy.generation > 0) {
+		generations.set(projectId, Math.max(generations.get(projectId) ?? 0, copy.generation));
+	}
+	return copy;
 }
 
 /** The projects that have a copy on disk; null when the app server can't be asked (then nothing is decided). */

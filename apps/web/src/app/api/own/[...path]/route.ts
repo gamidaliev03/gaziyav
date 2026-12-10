@@ -18,6 +18,7 @@ function forbidden(req: Request): Response | null {
 }
 
 async function tryModel(body: Record<string, unknown>, signal: AbortSignal) {
+	const crypto = await import("node:crypto");
 	const fs = await import("node:fs");
 	const os = await import("node:os");
 	const path = await import("node:path");
@@ -34,6 +35,7 @@ async function tryModel(body: Record<string, unknown>, signal: AbortSignal) {
 	const output = body.output === "image" || body.output === "audio" ? body.output : "video";
 	const started = Date.now();
 	const stages: string[] = [];
+	let directory: string | null = null;
 	try {
 		const answer = await runModal(model, input, output, {
 			signal,
@@ -42,11 +44,22 @@ async function tryModel(body: Record<string, unknown>, signal: AbortSignal) {
 			onStatus: (stage) => { if (stages.at(-1) !== stage) stages.push(stage); },
 		});
 		const urls = [answer.video?.url, answer.audio?.url, answer.image?.url, ...(answer.images ?? []).map((item) => item.url)].filter((url): url is string => !!url);
-		const directory = fs.mkdtempSync(path.join(tmp, "gz-modal-try-"));
+		directory = fs.mkdtempSync(path.join(tmp, "gz-modal-try-"));
 		const files: string[] = [];
-		for (const [index, url] of urls.entries()) files.push(await fetchModalResult(url, path.join(directory, `${index}.${output === "image" ? "png" : output === "audio" ? "wav" : "mp4"}`), signal));
+		for (const [index, url] of urls.entries()) {
+			const dest = path.join(directory, `${index}.${output === "image" ? "png" : output === "audio" ? "wav" : "mp4"}`);
+			const part = `${dest}.${process.pid}-${crypto.randomUUID()}.part`;
+			try {
+				await fetchModalResult(url, part, signal);
+				fs.renameSync(part, dest);
+			} finally {
+				fs.rmSync(part, { force: true });
+			}
+			files.push(dest);
+		}
 		return { ok: true, model, seconds: Math.round((Date.now() - started) / 1000), files, stages: stages.slice(-12), usd: answer.usd };
 	} catch (error) {
+		if (directory) fs.rmSync(directory, { recursive: true, force: true });
 		return { ok: false, model, seconds: Math.round((Date.now() - started) / 1000), error: explain(error), stages: stages.slice(-12) };
 	}
 }

@@ -476,10 +476,13 @@ async function uv(args: string[], signal: AbortSignal, timeout: number, onLine?:
 }
 
 /** True when the environment was made by this manager (its Python lives in the app's folder). */
-function envIsOurs(env: string): boolean {
+export function envIsOurs(env: string): boolean {
 	try {
 		const home = /home\s*=\s*(.*)/.exec(fs.readFileSync(path.join(env, "pyvenv.cfg"), "utf8"))?.[1]?.trim() ?? "";
-		return home.startsWith(modelDirs.python());
+		if (!home) return false;
+		const root = path.resolve(modelDirs.python());
+		const resolved = path.resolve(home);
+		return resolved === root || resolved.startsWith(root + path.sep);
 	} catch {
 		return false;
 	}

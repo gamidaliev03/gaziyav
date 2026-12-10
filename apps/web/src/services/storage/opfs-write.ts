@@ -70,7 +70,13 @@ const waiting = new Map<number, { resolve: () => void; reject: (error: Error) =>
 
 function writer(): Worker {
 	if (worker) return worker;
-	const made = new Worker(URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" })));
+	const url = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" }));
+	let made: Worker;
+	try {
+		made = new Worker(url);
+	} finally {
+		URL.revokeObjectURL(url);
+	}
 	made.onmessage = (event: MessageEvent<Answer>) => {
 		const entry = waiting.get(event.data.id);
 		if (!entry) return;

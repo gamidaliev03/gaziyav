@@ -91,21 +91,30 @@ function kadr(kind: LibraryKind, folder: string, prefix: string, out: Entry[]) {
 /** Duration from a WAV header (exact) — other formats get 0 and are probed by the browser. */
 function wavDuration(file: string): number {
 	try {
-		const fd = fs.openSync(file, "r");
 		const head = Buffer.alloc(4096);
-		fs.readSync(fd, head, 0, 4096, 0);
-		fs.closeSync(fd);
-		if (head.toString("ascii", 0, 4) !== "RIFF") return 0;
+		let read = 0;
+		const fd = fs.openSync(file, "r");
+		try {
+			read = fs.readSync(fd, head, 0, 4096, 0);
+		} finally {
+			fs.closeSync(fd);
+		}
+		if (read < 12 || head.toString("ascii", 0, 4) !== "RIFF") return 0;
 		let byteRate = 0;
-		for (let p = 12; p + 8 < head.length; ) {
+		for (let p = 12; p + 8 <= read; ) {
 			const id = head.toString("ascii", p, p + 4);
 			const size = head.readUInt32LE(p + 4);
-			if (id === "fmt ") byteRate = head.readUInt32LE(p + 16);
+			if (id === "fmt ") {
+				if (p + 20 > read) return 0;
+				byteRate = head.readUInt32LE(p + 16);
+			}
 			if (id === "data") {
-				const dataSize = Math.min(size, fs.statSync(file).size - p - 8);
+				const dataSize = Math.min(size, Math.max(0, fs.statSync(file).size - p - 8));
 				return byteRate ? dataSize / byteRate : 0;
 			}
-			p += 8 + size + (size % 2);
+			const step = 8 + size + (size % 2);
+			if (!Number.isFinite(step) || step < 8) return 0;
+			p += step;
 		}
 	} catch {}
 	return 0;
@@ -115,19 +124,26 @@ function wavDuration(file: string): number {
 function oggDuration(file: string): number {
 	try {
 		const size = fs.statSync(file).size;
-		const fd = fs.openSync(file, "r");
 		const head = Buffer.alloc(64);
-		fs.readSync(fd, head, 0, 64, 0);
 		const tailLen = Math.min(size, 65536);
 		const tail = Buffer.alloc(tailLen);
-		fs.readSync(fd, tail, 0, tailLen, size - tailLen);
-		fs.closeSync(fd);
-		const vorbis = head.indexOf("vorbis");
-		const opus = head.indexOf("OpusHead");
-		const rate = opus >= 0 ? 48000 : vorbis >= 0 ? head.readUInt32LE(vorbis + 11) : 0;
-		const last = tail.lastIndexOf("OggS");
-		if (!rate || last < 0) return 0;
-		const granule = Number(tail.readBigUInt64LE(last + 6));
+		let headRead = 0;
+		let tailRead = 0;
+		const fd = fs.openSync(file, "r");
+		try {
+			headRead = fs.readSync(fd, head, 0, 64, 0);
+			tailRead = tailLen > 0 ? fs.readSync(fd, tail, 0, tailLen, size - tailLen) : 0;
+		} finally {
+			fs.closeSync(fd);
+		}
+		const headSlice = head.subarray(0, headRead);
+		const tailSlice = tail.subarray(0, tailRead);
+		const vorbis = headSlice.indexOf("vorbis");
+		const opus = headSlice.indexOf("OpusHead");
+		const rate = opus >= 0 ? 48000 : vorbis >= 0 && vorbis + 15 <= headSlice.length ? headSlice.readUInt32LE(vorbis + 11) : 0;
+		const last = tailSlice.lastIndexOf("OggS");
+		if (!rate || last < 0 || last + 14 > tailSlice.length) return 0;
+		const granule = Number(tailSlice.readBigUInt64LE(last + 6));
 		return granule > 0 ? granule / rate : 0;
 	} catch {
 		return 0;

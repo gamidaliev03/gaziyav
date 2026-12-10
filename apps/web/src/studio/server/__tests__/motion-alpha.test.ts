@@ -20,8 +20,9 @@ try {
 } catch {}
 const filters = ffmpeg ? spawnSync(ffmpeg, ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout : "";
 const encoders = ffmpeg ? spawnSync(ffmpeg, ["-hide_banner", "-encoders"], { encoding: "utf8" }).stdout : "";
+const hevcDecoder = ffmpeg && IS_MAC ? spawnSync(ffmpeg, ["-hide_banner", "-h", "decoder=hevc"], { encoding: "utf8" }).stdout : "";
 const hasTools = !!ffmpeg && !!ffprobe && /\bvidstabtransform\b/.test(filters)
-	&& /\bprores_ks\b/.test(encoders) && (IS_MAC ? /\bhevc_videotoolbox\b/.test(encoders) : /\blibvpx-vp9\b/.test(encoders));
+	&& /\bprores_ks\b/.test(encoders) && (IS_MAC ? /\bhevc_videotoolbox\b/.test(encoders) && /\bview_ids\b/.test(hevcDecoder) : /\blibvpx-vp9\b/.test(encoders));
 
 beforeAll(() => { process.env.STUDIO_DATA_DIR = scratch; });
 afterAll(() => {
