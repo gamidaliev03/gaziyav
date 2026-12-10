@@ -47,11 +47,13 @@ import {
 	encodedInPage,
 	ffmpegRate,
 	fileExtension,
+	gifFps,
 	isProRes,
 	masterBitrate,
 	normalizeTarget,
 	outputSize,
 	pageEncode,
+	planGifExport,
 	resolutionLabel,
 	resolutionOf,
 } from "@/export/target";
@@ -75,7 +77,7 @@ import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
 import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
-import { createExportRunRef, type ExportRunRef, onceClose, runExportRoomGuard, verifySavedExport } from "./export/lifecycle";
+import { buildDeliveryExpectation, createExportRunRef, type ExportRunRef, onceClose, runExportStartWithRoomCheck, verifySavedExport } from "./export/lifecycle";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
@@ -806,6 +808,8 @@ interface Delivery {
 	job?: TranscodeJob;
 	folder?: string;
 	seconds: number;
+	/** Exact planned frame count (passed into post-write verification, e.g. for GIF coverage). */
+	expectedFrames?: number;
 	label: string;
 	/** About how large the file the page writes will be (its own file, or the master of the server's part). */
 	bytes?: number;
@@ -982,23 +986,16 @@ async function runExport(editor: EditorCore, options: ExportOptions, delivery: D
 			const renderedManifest = manifest && result.expectedAudio !== undefined
 				? { ...manifest, audio: result.expectedAudio, loudness_lufs: result.expectedAudio ? manifest.loudness_lufs : null }
 				: manifest;
-			const isGifTarget = delivery.target.container === "gif";
-			const sameRateAsOptions = options.fps && Math.abs(frameRateToFloat(options.fps) - delivery.target.fps) < 0.05;
-			const expect: WrittenExportExpectation = {
-				kind: isGifTarget ? "gif" : "video",
-				format: delivery.target.container,
-				codec: isGifTarget ? "gif" : delivery.target.codec,
-				width: delivery.target.width,
-				height: delivery.target.height,
-				fps: delivery.target.fps,
-				...(sameRateAsOptions && options.fps ? { fpsNum: options.fps.numerator, fpsDen: options.fps.denominator } : {}),
+			const expect: WrittenExportExpectation = buildDeliveryExpectation({
+				target: delivery.target,
 				seconds: delivery.seconds,
-				audio: isGifTarget ? false : (result.expectedAudio ?? !!options.includeAudio),
-				video: true,
-				...(isGifTarget ? { animated: true } : {}),
-				...(alphaCodec ? { alpha: true } : {}),
+				expectedFrames: delivery.expectedFrames,
+				optionsFps: options.fps,
+				includeAudio: options.includeAudio,
+				resultExpectedAudio: result.expectedAudio,
+				alpha: Boolean(alphaCodec),
 				artifactId: line.artifactId,
-			};
+			});
 			try {
 				if (share > 0) {
 					await transcodeAndSave({
@@ -1995,7 +1992,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	// Export GIF: its own file at 240P / 320P / 640P (the long side), drawn small and turned into a GIF on this Mac.
 	const gifResolution = GIF_SIZES.includes(prefs.gifResolution ?? 0) ? (prefs.gifResolution as number) : 240;
 	const gifSize = outputSize(canvasSize, Math.round((gifResolution * Math.min(canvasSize.width, canvasSize.height)) / Math.max(canvasSize.width, canvasSize.height)));
-	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height });
+	const gifTarget = normalizeTarget({ ...target, container: "gif", width: gifSize.width, height: gifSize.height, fps: gifFps(target.fps) });
 	const chooseContainer = (value: ExportContainer) => {
 		if (value !== "mov") setTransparentProject(null);
 		update({ container: value, format: value === "mov" ? "mov" : "mp4", platform: "custom" });
@@ -2210,6 +2207,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const checkingRoom = useRef(false);
 	const [roomError, setRoomError] = useState<string | null>(null);
+	const [roomNotice, setRoomNotice] = useState<string | null>(null);
 	const handleExport = async () => {
 		if (!activeProject || checkingRoom.current) return;
 		if (clipMode) {
@@ -2217,7 +2215,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			return;
 		}
 		const roomFn = studioApp()?.exportFile?.room;
-		await runExportRoomGuard({
+		await runExportStartWithRoomCheck({
 			inFlightRef: checkingRoom,
 			getContext: () => {
 				const current = editor.project.getActiveOrNull();
@@ -2230,6 +2228,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				: null,
 			formatInsufficientSpace: (room) => noRoomText(room as Parameters<typeof noRoomText>[0], bytes),
 			onRoomError: (error) => setRoomError(error),
+			onRoomNotice: (notice) => setRoomNotice(notice),
+			onNotifyUnmeasurable: (notice) => toast(notice, { id: "export-space-unmeasurable" }),
+			translate: t,
 			onProceed: () => {
 				const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
 				const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
@@ -2286,7 +2287,21 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					});
 				}
 				if (gifOn) {
-					const gifDelivery: Delivery = { filename: `${exportFileBase(name)}.gif`, target: gifTarget, job: { target: gifTarget }, folder, seconds, label: "GIF" };
+					const gifPlan = planGifExport({
+						durationTicks: length,
+						ticksPerSecond: TICKS_PER_SECOND,
+						fps: gifTarget.fps,
+						masterFps: activeProject.settings.fps,
+					});
+					const gifDelivery: Delivery = {
+						filename: `${exportFileBase(name)}.gif`,
+						target: gifTarget,
+						job: { target: gifTarget },
+						folder,
+						seconds: gifPlan.seconds,
+						expectedFrames: gifPlan.expectedFrames,
+						label: "GIF",
+					};
 					const gifRender = gifOptions(range.range);
 					const gifManifest: ManifestDraft = {
 						project: activeProject.metadata.name,
@@ -2295,7 +2310,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						width: gifTarget.width,
 						height: gifTarget.height,
 						fps: gifTarget.fps,
-						seconds: Math.round(seconds * 100) / 100,
+						seconds: Math.round(gifPlan.seconds * 100) / 100,
 						quality: null,
 						video_kbps: null,
 						audio: false,
@@ -2367,6 +2382,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{t("Your export will continue in the background, so you can keep editing.")}
 							{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
 						</p>
+						{roomNotice && <ExportRoomNotice notice={roomNotice} />}
 					</div>
 					<div className="flex gap-2">
 						<Button variant="outline" className="flex-1 rounded-md" onClick={() => job?.cancel?.()} data-testid="export-cancel">
@@ -2829,6 +2845,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</Button>
 						</div>
 					)}
+					{!roomError && roomNotice && <ExportRoomNotice notice={roomNotice} />}
 					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2" data-export-footer>
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
 						<p
@@ -2871,6 +2888,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				</>
 			)}
 		</DialogContent>
+	);
+}
+
+/** Non-blocking status notice shown when free disk space could not be measured before starting export (UX-FX-SVC-R04). */
+export function ExportRoomNotice({ notice }: { notice: string }) {
+	return (
+		<div className="text-muted-foreground flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs" role="status" data-testid="export-room-notice">
+			<p className="min-w-0 flex-1">{notice}</p>
+		</div>
 	);
 }
 

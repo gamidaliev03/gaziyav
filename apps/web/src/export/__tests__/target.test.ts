@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EXPORT_CODECS, encodedInPage, ffmpegRate, gifFilter, normalizeTarget, outputSize, pageEncode, resolutionOf, transcodeArgs } from "../target";
+import { EXPORT_CODECS, encodedInPage, expectedGifFrames, ffmpegRate, gifFilter, gifFps, normalizeTarget, outputSize, pageEncode, planGifExport, resolutionOf, transcodeArgs } from "../target";
 
 const base = { container: "mp4", codec: "h264", width: 1080, height: 1920, fps: 30, bitrate: 8_000_000, color: "sdr", bitDepth: 8, hardware: true } as const;
 
@@ -65,5 +65,48 @@ describe("export target", () => {
 		expect(rle).toContain("format=rgb24");
 		expect(normalizeTarget({ ...base, codec: "rle", color: "hlg" })).toMatchObject({ codec: "rle", container: "mov", color: "sdr", bitDepth: 8 });
 		expect(encodedInPage(normalizeTarget({ ...base, codec: "rle" }))).toBe(false);
+	});
+	test("GIF export plan caps fps to 15 and computes exact expected frame counts including 1-frame, non-aligned master spans, and rational rates", () => {
+		expect(gifFps(30)).toBe(15);
+		expect(gifFps(10)).toBe(10);
+		expect(gifFilter({ width: 1080, height: 1920, fps: 30 })).toContain("eof_action=pass");
+		expect(gifFilter({ width: 1080, height: 1920, fps: 30 })).toContain("fps=15,scale=360");
+		expect(expectedGifFrames({ durationTicks: 12_000, ticksPerSecond: 1000, fps: 10 })).toBe(120);
+		expect(expectedGifFrames({ durationTicks: 10_000, ticksPerSecond: 1000, fps: 30 })).toBe(150);
+		expect(expectedGifFrames({ seconds: 1.1, fps: 15 })).toBe(17);
+		expect(expectedGifFrames({ seconds: 0.05, fps: 15 })).toBe(1);
+		expect(expectedGifFrames({ seconds: 10, fps: 12, fpsNum: 12000, fpsDen: 1001 })).toBe(120);
+		expect(expectedGifFrames({ seconds: 0, fps: 10 })).toBe(0);
+
+		// Master-aligned GIF export plans (matching scene-exporter exportedFrameCount + fps=eof_action=pass)
+		const tps = 120_000;
+		expect(planGifExport({ durationTicks: Math.round(5.75 * tps), ticksPerSecond: tps, fps: 15, masterFps: { numerator: 30, denominator: 1 } })).toEqual({
+			fps: 15,
+			masterFrames: 173,
+			seconds: 173 / 30,
+			expectedFrames: 87,
+		});
+		expect(planGifExport({ durationTicks: Math.round(1.01 * tps), ticksPerSecond: tps, fps: 15, masterFps: { numerator: 24, denominator: 1 } })).toMatchObject({
+			masterFrames: 25,
+			expectedFrames: 16,
+		});
+		expect(planGifExport({ durationTicks: Math.round(1.01 * tps), ticksPerSecond: tps, fps: 10, masterFps: { numerator: 10, denominator: 1 } })).toMatchObject({
+			masterFrames: 11,
+			expectedFrames: 11,
+		});
+		expect(planGifExport({ durationTicks: Math.round(0.067 * tps), ticksPerSecond: tps, fps: 15, masterFps: { numerator: 30, denominator: 1 } })).toMatchObject({
+			masterFrames: 3,
+			expectedFrames: 2,
+		});
+		expect(planGifExport({ durationTicks: 2000, ticksPerSecond: tps, fps: 15, masterFps: { numerator: 60, denominator: 1 } })).toMatchObject({
+			masterFrames: 1,
+			expectedFrames: 1,
+		});
+		expect(planGifExport({ durationTicks: 10 * tps, ticksPerSecond: tps, fps: 15, masterFps: { numerator: 30000, denominator: 1001 } })).toEqual({
+			fps: 15,
+			masterFrames: 300,
+			seconds: (300 * 1001) / 30000,
+			expectedFrames: 151,
+		});
 	});
 });

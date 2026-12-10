@@ -2,7 +2,7 @@
 import path from "node:path";
 import { rejectForeign } from "@/export/server/guard";
 import { captureProvenIdentity, invalidateProven, noteProven } from "@/export/server/proven";
-import { verifyExport, type VerifyExpect } from "@/export/server/verify";
+import { verifyExport, type StreamContract, type VerifyExpect } from "@/export/server/verify";
 
 export const runtime = "nodejs";
 
@@ -19,6 +19,12 @@ function optionalKind(value: unknown): VerifyExpect["kind"] {
 	return value === "video" || value === "audio" || value === "gif" || value === "still" ? value : undefined;
 }
 
+function optionalStreamContract(value: unknown): StreamContract | undefined {
+	if (typeof value === "boolean") return value;
+	if (value === "require" || value === "forbid" || value === "unspecified") return value;
+	return undefined;
+}
+
 export async function POST(request: Request) {
 	const foreign = rejectForeign(request);
 	if (foreign) return foreign;
@@ -31,13 +37,16 @@ export async function POST(request: Request) {
 	if (!path.isAbsolute(file)) return Response.json({ error: "Expected the exported file's path." }, { status: 400 });
 
 	const e = body?.expect ?? {};
+	const audioContract = optionalStreamContract(e.audio);
+	const videoContract = optionalStreamContract(e.video);
 	const expectSpec: VerifyExpect = {
 		seconds: Number(e.seconds) || 0,
 		fps: optionalPositiveNumber(e.fps),
 		fpsNum: optionalPositiveNumber(e.fpsNum),
 		fpsDen: optionalPositiveNumber(e.fpsDen),
-		audio: e.audio === true,
-		video: e.video !== false,
+		...(typeof e.cfr === "boolean" ? { cfr: e.cfr } : {}),
+		...(audioContract !== undefined ? { audio: audioContract } : {}),
+		...(videoContract !== undefined ? { video: videoContract } : {}),
 		alpha: e.alpha === true,
 		kind: optionalKind(e.kind),
 		format: optionalString(e.format),
