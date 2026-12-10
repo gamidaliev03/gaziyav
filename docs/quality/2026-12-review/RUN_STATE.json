@@ -1,0 +1,67 @@
+{
+  "coordinator_run_id": "root-20261210-audit-and-batch01",
+  "state": "active",
+  "heartbeat_utc": "2026-12-10T12:55:54.234762+00:00",
+  "lease_until_utc": "2026-12-10T13:35:54.234762+00:00",
+  "coordinator": "ChatGPT current conversation",
+  "phase": "Canonical R5 accepted: root11 and independent189 suites pass. Two additional confirmed reliability followups before108: clock-behind rename/edit (root patch red2→green2), and Retry metadata/flush (render isolated fix). Gemini RF01/RF02 in isolated work-render-strict. UI3branches ready for109 native acceptance.",
+  "product_writer": "Root main clock-floor followup/version/release; no other main writer",
+  "writer_scope": [
+    "project-manager.ts accepted revision floor",
+    "b01-r5-rollback-mirror-integration.test.ts regressions",
+    "version/release108 after combined acceptance",
+    "coordination docs"
+  ],
+  "instructions": "Do not start another writer while active lease and observed agent activity exist. Expired lease alone is not permission to overwrite ongoing Gemini changes; check HANDOFF/current UI and git status first.",
+  "parallel_work": [
+    {
+      "owner": "render",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-ui-adaptive",
+      "branch": "dev/polish-ui-adaptive-review",
+      "scope": "Lipsync/Voice actual adaptive layouts, then read-only media content race test",
+      "state": "480 mounted states pass; finalizing commit"
+    },
+    {
+      "owner": "services",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-ui-source",
+      "branch": "dev/polish-ui-source-review",
+      "commit": "1e5c646f9489bde1897e82472d8ea60ae81dc37e",
+      "state": "ready for native integration; reviewing final DATA tests and version surfaces"
+    },
+    {
+      "owner": "data",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-ui-color",
+      "branch": "dev/polish-ui-color-review",
+      "commit": "9fd95d354cfbca6cc3462c8464808cce003bf51c",
+      "state": "ready for native integration; reviewing R5 then isolated SVC-R02/R03 fixes"
+    },
+    {
+      "owner": "Gemini",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-render-strict",
+      "branch": "dev/polish-render-strict-review",
+      "scope": "RF01/RF02 LUT strict render; no main edits",
+      "state": "message delivered and visually confirmed reading repro logs"
+    },
+    {
+      "owner": "render",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-media-retry-final",
+      "branch": "dev/polish-media-retry-final",
+      "scope": "confirmed late Retry metadata/flush serialization",
+      "state": "implementing isolated; main not touched"
+    },
+    {
+      "owner": "data",
+      "path": "/Users/comp/Development/gaziyav-review-107/work-service-durability",
+      "branch": "dev/polish-service-durability-review",
+      "scope": "SVC-R02/R03 receipts/leases",
+      "state": "baseline confirmed; isolated implementation"
+    }
+  ],
+  "schedule_state": "paused_requires_user_action; cause unavailable; current interactive run remains active",
+  "release_plan": {
+    "installed": "1.0.107",
+    "next": "1.0.108 DATA reliability",
+    "following": "1.0.109 adaptive UI",
+    "policy": "every accepted stage gets a fresh version, full build, local backup/install, verification, GitHub record"
+  }
+}
