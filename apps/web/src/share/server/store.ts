@@ -55,9 +55,14 @@ const leasesFile = () => path.join(shareDir(), "video-leases.json");
 function writeJsonAtomic(file: string, data: unknown) {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
-	fs.renameSync(tmp, file);
-	fs.chmodSync(file, 0o600);
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+		fs.renameSync(tmp, file);
+		fs.chmodSync(file, 0o600);
+	} catch (error) {
+		try { fs.rmSync(tmp, { force: true }); } catch {}
+		throw error;
+	}
 }
 
 /** True only for confirmed terminal history entries (never active, paused, cancelling, retryable, or unconfirmed posts). */
@@ -182,16 +187,145 @@ export function recoverPostsStore(action: "restore-backup" | "reset"): StoredPos
 const VIDEO_ID = /^[a-f0-9-]{36}$/;
 const SERVICE_MP4 = /^([a-f0-9-]{36})\.mp4$/;
 
-function readLeases(): Record<string, VideoLease> {
+export type VideoLeaseStoreHealth =
+	| { status: "ok" | "missing" }
+	| { status: "corrupt" | "unreadable"; error: string };
+
+interface LeaseFileRead {
+	leases: Record<string, VideoLease>;
+	health: VideoLeaseStoreHealth;
+	raw?: Buffer;
+}
+
+function validVideoLease(id: string, value: unknown): value is VideoLease {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const lease = value as Record<string, unknown>;
+	return VIDEO_ID.test(id) && lease.videoId === id
+		&& typeof lease.leaseId === "string" && lease.leaseId.length > 0
+		&& ["createdAt", "renewedAt", "expiresAt"].every((key) =>
+			typeof lease[key] === "number" && Number.isFinite(lease[key]) && (lease[key] as number) >= 0)
+		&& ["writing", "staged", "committed", "released"].includes(String(lease.state))
+		&& (lease.intentId === undefined || typeof lease.intentId === "string")
+		&& (lease.checksum === undefined || typeof lease.checksum === "string");
+}
+
+function readLeaseFile(file: string): LeaseFileRead {
+	let raw: Buffer;
 	try {
-		const parsed: unknown = JSON.parse(fs.readFileSync(leasesFile(), "utf8"));
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, VideoLease>;
-	} catch {}
-	return {};
+		raw = fs.readFileSync(file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { leases: {}, health: { status: "missing" } };
+		return { leases: {}, health: { status: "unreadable", error: String(error) } };
+	}
+	let value: unknown;
+	try {
+		value = JSON.parse(raw.toString("utf8"));
+	} catch {
+		return { leases: {}, health: { status: "corrupt", error: "Invalid lease JSON" }, raw };
+	}
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return { leases: {}, health: { status: "corrupt", error: "Invalid lease registry" }, raw };
+	}
+	const leases: Record<string, VideoLease> = {};
+	let invalid = false;
+	for (const [id, item] of Object.entries(value)) {
+		if (validVideoLease(id, item)) leases[id] = item;
+		else invalid = true;
+	}
+	return { leases, health: invalid ? { status: "corrupt", error: "Invalid lease record" } : { status: "ok" }, raw };
+}
+
+/** A copy keyed by its original bytes is safe to retry after ENOSPC without growing a new file each time. */
+function preserveBrokenLeaseFile(file: string, raw: Buffer): void {
+	const hash = crypto.createHash("sha256").update(raw).digest("hex");
+	const preserved = `${file}.corrupt-${hash}.json`;
+	const tmp = `${preserved}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+	try {
+		// Publish a complete diagnostic copy exclusively. A partial ENOSPC write is only
+		// a disposable temp file, never the content-addressed quarantine needed on retry.
+		fs.writeFileSync(tmp, raw, { flag: "wx", mode: 0o600 });
+		try {
+			fs.linkSync(tmp, preserved);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (!fs.readFileSync(preserved).equals(raw)) throw new Error("Lease quarantine does not match the damaged bytes");
+		}
+	} finally {
+		try { fs.rmSync(tmp, { force: true }); } catch {}
+	}
+}
+
+const leasesBackupFile = () => `${leasesFile()}.bak`;
+
+/** Read health without replacing or hiding damaged data. */
+export function getVideoLeaseStoreHealth(): VideoLeaseStoreHealth {
+	return readLeaseFile(leasesFile()).health;
 }
 
 function writeLeases(leases: Record<string, VideoLease>) {
 	writeJsonAtomic(leasesFile(), leases);
+	// A failed backup must not invalidate the successful primary commit. Recovery can still
+	// protect every service-owned artifact even when a backup is missing or older.
+	try {
+		const backup = readLeaseFile(leasesBackupFile());
+		if (backup.health.status === "corrupt" && backup.raw) preserveBrokenLeaseFile(leasesBackupFile(), backup.raw);
+		if (backup.health.status !== "unreadable") writeJsonAtomic(leasesBackupFile(), leases);
+	} catch {}
+}
+
+/**
+ * All callers complete read/repair/mutate/write synchronously in the one local backend.
+ * Never insert an await into this boundary: asynchronous export streams use fresh reads on renewal/finalization.
+ */
+function readLeases(): Record<string, VideoLease> {
+	const current = readLeaseFile(leasesFile());
+	if (current.health.status === "ok") return current.leases;
+	if (current.health.status === "unreadable") {
+		throw new StudioError("Staged video records cannot be read. The video files were kept. Retry when storage is available.");
+	}
+
+	let names: string[];
+	try {
+		names = fs.readdirSync(videosDir());
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		names = [];
+	}
+	const artifacts = names.flatMap((name) => {
+		const match = name.match(/^([a-f0-9-]{36})\.mp4(\.part)?$/);
+		return match ? [{ id: match[1], writing: Boolean(match[2]) }] : [];
+	});
+	const backup = readLeaseFile(leasesBackupFile());
+	if (current.health.status === "missing" && !artifacts.length && backup.health.status === "missing") return {};
+
+	// Preserve unknown bytes BEFORE replacing the registry. If either this copy or the
+	// replacement fails, the caller cannot proceed with destructive cleanup.
+	if (current.raw) preserveBrokenLeaseFile(leasesFile(), current.raw);
+	if (backup.health.status === "corrupt" && backup.raw) preserveBrokenLeaseFile(leasesBackupFile(), backup.raw);
+
+	const now = storeClock();
+	const leases: Record<string, VideoLease> = { ...backup.leases, ...current.leases };
+	for (const [id, lease] of Object.entries(leases)) {
+		if (lease.state === "writing" || lease.state === "staged") {
+			leases[id] = { ...lease, renewedAt: now, expiresAt: Math.max(lease.expiresAt, now + STAGING_LEASE_TTL_MS) };
+		}
+	}
+	for (const artifact of artifacts) {
+		if (!leases[artifact.id]) {
+			leases[artifact.id] = {
+				videoId: artifact.id,
+				leaseId: crypto.randomUUID(),
+				createdAt: now,
+				renewedAt: now,
+				expiresAt: now + STAGING_LEASE_TTL_MS,
+				state: artifact.writing ? "writing" : "staged",
+			};
+		}
+	}
+	// This one-time grace is persisted, not recalculated on each prune/read. Released/committed
+	// records keep their terminal meaning; live post references still guard all required files.
+	writeLeases(leases);
+	return leases;
 }
 
 export function getVideoLease(videoId: string): VideoLease | undefined {
@@ -361,7 +495,14 @@ export function pruneVideos(posts: StoredPost[]) {
 	if (health.status === "corrupt" || health.status === "unreadable") return;
 	const now = storeClock();
 	const needed = new Set(posts.filter((p) => !isTerminalHistory(p)).map((p) => p.video));
-	const leases = readLeases();
+	let leases: Record<string, VideoLease>;
+	try {
+		leases = readLeases();
+	} catch {
+		// Unreadable registry or failed quarantine/rebuild: do not guess which files are abandoned.
+		// A later prune retries once storage is accessible/writable again.
+		return;
+	}
 	let leasesChanged = false;
 	const inRestartGrace = now < bootTime + RESTART_GRACE_MS;
 

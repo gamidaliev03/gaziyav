@@ -564,7 +564,7 @@ export interface WavespeedSpendReceipt {
 }
 
 export interface LocalSpend {
-	/** Confirmed total when the primary ledger is readable; null when primary history is corrupt or unreadable. */
+	/** Confirmed total only when primary and recovery history are readable; null while either has unknown receipts. */
 	total: number | null;
 	/** Sum of all currently readable / queued / in-memory receipts. */
 	knownTotal: number;
@@ -714,6 +714,25 @@ function readRecoveryQueue(file: string): { receipts: WavespeedSpendReceipt[]; p
 	return { receipts: [...byKey.values()], parseErrors, unreadable: false };
 }
 
+function recoveryQueueIssue(recovery: ReturnType<typeof readRecoveryQueue>): {
+	health: "corrupt" | "unreadable";
+	warning: string;
+} | null {
+	if (recovery.unreadable) {
+		return {
+			health: "unreadable",
+			warning: "WaveSpeed spend recovery queue is unreadable. The file was preserved; the confirmed total is unknown until it can be read.",
+		};
+	}
+	if (recovery.parseErrors) {
+		return {
+			health: "corrupt",
+			warning: "WaveSpeed spend recovery queue contains damaged receipts. Original bytes were preserved; inspect and repair them before trusting the confirmed total.",
+		};
+	}
+	return null;
+}
+
 function unsavedMap(home: string): Map<string, WavespeedSpendReceipt> {
 	let map = unsavedReceiptsByHome.get(home);
 	if (!map) {
@@ -763,7 +782,16 @@ function writePrimaryAtomically(file: string, data: PrimaryLedgerData): void {
 
 function appendRecoveryReceipt(file: string, receipt: WavespeedSpendReceipt): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.appendFileSync(file, `${JSON.stringify(receipt)}\n`, { encoding: "utf8", mode: 0o600 });
+	let separator = "";
+	try {
+		const raw = fs.readFileSync(file);
+		// A failed append may have left a partial final receipt. Keep every original byte,
+		// but start the next valid receipt on its own line so it can still be recovered.
+		if (raw.length && raw[raw.length - 1] !== 0x0a) separator = "\n";
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	fs.appendFileSync(file, `${separator}${JSON.stringify(receipt)}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
 export function reconcileWavespeedSpend(): LocalSpend {
@@ -772,6 +800,7 @@ export function reconcileWavespeedSpend(): LocalSpend {
 	const recoveryFile = recoverySpendPath();
 	const primary = readPrimarySpendFile(primaryFile);
 	const recovery = readRecoveryQueue(recoveryFile);
+	const recoveryIssue = recoveryQueueIssue(recovery);
 	const unsaved = [...(unsavedReceiptsByHome.get(home)?.values() ?? [])];
 
 	if (primary.state === "corrupt" || primary.state === "unreadable") {
@@ -789,68 +818,50 @@ export function reconcileWavespeedSpend(): LocalSpend {
 		};
 	}
 
-	const merged = mergeReceipts(primary.data, [...recovery.receipts, ...unsaved]);
-	const hasPending = recovery.receipts.length > 0 || unsaved.length > 0;
-	if (hasPending) {
-		try {
+	const pending = recovery.receipts.filter((receipt) =>
+		!hasRecordedReceipt(primary.data.jobs, primary.data.receipts, receipt.account, receipt.job),
+	);
+	const merged = mergeReceipts(primary.data, [...pending, ...unsaved]);
+	let health: SpendLedgerHealth = recoveryIssue?.health ?? primary.state;
+	let warning = recoveryIssue?.warning;
+	let pendingRecoveryCount = pending.length;
+	let unsavedReceiptCount = unsaved.length;
+
+	try {
+		if (pending.length || unsaved.length) {
+			// The durable receipt IDs make replay safe if the process stops after this write,
+			// before cleanup. Never discard unknown journal bytes merely because valid rows merged.
 			writePrimaryAtomically(primaryFile, merged);
-			try { fs.rmSync(recoveryFile, { force: true }); } catch {}
 			unsavedReceiptsByHome.delete(home);
 			writeErrorsByHome.delete(home);
-			return {
-				total: merged.total,
-				knownTotal: merged.total,
-				byTask: merged.byTask,
-				jobs: merged.jobs,
-				health: "healthy",
-				needsReconciliation: false,
-				pendingRecoveryCount: 0,
-				unsavedReceiptCount: 0,
-			};
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : "disk write failed";
-			writeErrorsByHome.set(home, detail);
-			return {
-				total: merged.total,
-				knownTotal: merged.total,
-				byTask: merged.byTask,
-				jobs: merged.jobs,
-				health: "write_failed",
-				needsReconciliation: true,
-				warning: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.",
-				pendingRecoveryCount: recovery.receipts.length,
-				unsavedReceiptCount: unsaved.length,
-			};
+			pendingRecoveryCount = 0;
+			unsavedReceiptCount = 0;
+			health = recoveryIssue?.health ?? "healthy";
 		}
+		if (!recoveryIssue && recovery.receipts.length) {
+			fs.rmSync(recoveryFile, { force: true });
+			writeErrorsByHome.delete(home);
+		}
+	} catch (error) {
+		writeErrorsByHome.set(home, error instanceof Error ? error.message : "disk write failed");
 	}
 
-	const writeError = writeErrorsByHome.get(home);
-	if (writeError) {
-		return {
-			total: merged.total,
-			knownTotal: merged.total,
-			byTask: merged.byTask,
-			jobs: merged.jobs,
-			health: "write_failed",
-			needsReconciliation: true,
-			warning: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.",
-			pendingRecoveryCount: recovery.receipts.length,
-			unsavedReceiptCount: unsaved.length,
-		};
+	if (writeErrorsByHome.has(home)) {
+		health = "write_failed";
+		warning = recoveryIssue
+			? `${recoveryIssue.warning} Recent receipts could not be fully persisted to disk.`
+			: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.";
 	}
-
 	return {
-		total: merged.total,
+		total: recoveryIssue ? null : merged.total,
 		knownTotal: merged.total,
 		byTask: merged.byTask,
 		jobs: merged.jobs,
-		health: primary.state,
-		needsReconciliation: recovery.parseErrors > 0 || recovery.unreadable,
-		...(recovery.parseErrors > 0 || recovery.unreadable
-			? { warning: "WaveSpeed spend recovery queue needs inspection." }
-			: {}),
-		pendingRecoveryCount: recovery.receipts.length,
-		unsavedReceiptCount: 0,
+		health,
+		needsReconciliation: Boolean(recoveryIssue) || health === "write_failed",
+		...(warning ? { warning } : {}),
+		pendingRecoveryCount,
+		unsavedReceiptCount,
 	};
 }
 
@@ -870,6 +881,7 @@ export function addWavespeedSpend(task: string, usd: number, job?: string): Wave
 	const receipt: WavespeedSpendReceipt = { account, job, task, usd: roundUsd(usd), at: Date.now() };
 	const primary = readPrimarySpendFile(primaryFile);
 	const recovery = readRecoveryQueue(recoveryFile);
+	const recoveryIssue = recoveryQueueIssue(recovery);
 	const unsaved = unsavedMap(home);
 
 	const alreadyQueued =
@@ -910,16 +922,30 @@ export function addWavespeedSpend(task: string, usd: number, job?: string): Wave
 	}
 
 	if (hasRecordedReceipt(primary.data.jobs, primary.data.receipts, account, job) || alreadyQueued) {
-		return { recorded: false, persisted: !unsaved.has(key), queued: alreadyQueued, health: primary.state };
+		return {
+			recorded: false,
+			persisted: !unsaved.has(key),
+			queued: alreadyQueued,
+			health: recoveryIssue?.health ?? primary.state,
+			...(recoveryIssue ? { warning: recoveryIssue.warning } : {}),
+		};
 	}
 
 	const merged = mergeReceipts(primary.data, [...recovery.receipts, ...unsaved.values(), receipt]);
 	try {
 		writePrimaryAtomically(primaryFile, merged);
-		try { fs.rmSync(recoveryFile, { force: true }); } catch {}
+		if (!recoveryIssue) {
+			try { fs.rmSync(recoveryFile, { force: true }); } catch {}
+		}
 		unsavedReceiptsByHome.delete(home);
 		writeErrorsByHome.delete(home);
-		return { recorded: true, persisted: true, queued: false, health: "healthy" };
+		return {
+			recorded: true,
+			persisted: true,
+			queued: false,
+			health: recoveryIssue?.health ?? "healthy",
+			...(recoveryIssue ? { warning: recoveryIssue.warning } : {}),
+		};
 	} catch (primaryError) {
 		// Primary write failed (e.g. read-only directory or full disk). Fall back to durable recovery append queue.
 		try {
