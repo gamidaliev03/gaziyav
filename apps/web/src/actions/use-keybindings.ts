@@ -18,6 +18,7 @@ import {
 	isTextEntryElement,
 	leaveTiles,
 	isFocusFromTab,
+	isWrappedTabContainerElement,
 	noteFocusInput,
 	spacePressesFocused,
 	tabStaysInPanelControls,
@@ -193,14 +194,26 @@ export function useKeybindingsListener() {
 			// Esc inside a floating tool window (grading, mixer…) is the window's own «close»: it must not also clear the
 			// timeline's selection (this listener runs first, in capture) — 1.0.74, the grading window reopened on nothing
 			if (normalizedKey === "escape" && activeElement instanceof HTMLElement && activeElement.closest("[data-tool-window]")) return;
+			// Tab / ⇧Tab inside a floating tool window (or fullscreen Source Monitor) stays and wraps inside it —
+			// even from text inputs or when Tab is rebound — so focus never escapes onto occluded editor panels behind it.
+			if (
+				ev.key === "Tab" &&
+				!ev.ctrlKey &&
+				!ev.metaKey &&
+				!ev.altKey &&
+				isWrappedTabContainerElement(activeElement) &&
+				tabStaysInPanelControls(ev)
+			) {
+				return;
+			}
 			if (!binding) return;
 			if (!boundAction) return;
 			// keys pressed inside a floating window (the mixer, grading, an AI tool) are the window's own: the timeline's
 			// edits stay out — ⌫ on a mixer insert slot also deleted the selected clip, and its strip with it (layout 28.11)
 			if (WINDOW_OWNED.has(boundAction) && activeElement instanceof HTMLElement && activeElement.closest("[data-tool-window]")) return;
 
-			if (isTextInput && !FIELD_SAFE_ACTIONS.has(boundAction)) return;
 			if ((boundAction === "focus-next-panel" || boundAction === "focus-previous-panel") && tabStaysInPanelControls(ev)) return;
+			if (isTextInput && !FIELD_SAFE_ACTIONS.has(boundAction)) return;
 			const role = activeElement instanceof HTMLElement ? activeElement.getAttribute("role") : null;
 			if (role && OWN_ARROW_ROLES.has(role) && NAV_KEYS.has(ev.key)) return;
 			if (ev.repeat && !REPEATABLE_ACTIONS.has(boundAction)) {

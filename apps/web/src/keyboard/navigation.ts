@@ -412,22 +412,111 @@ export function tabStaysInList({ index, count, backwards }: { index: number; cou
 	return backwards ? index > 0 : index < count - 1;
 }
 
-const FOCUSABLE = 'input, button, select, textarea, a[href], [tabindex]';
+const FOCUSABLE = 'input, button, select, textarea, a[href], audio[controls], video[controls], [tabindex]';
+const FORM_CONTROL_SELECTOR = "button, input, select, textarea";
+
+function isControlDisabled(control: HTMLElement): boolean {
+	if (control.hasAttribute("disabled")) return true;
+	if ("disabled" in control && Boolean((control as HTMLButtonElement).disabled)) return true;
+	if (control.closest?.("[inert]")) return true;
+	if (control.matches?.(FORM_CONTROL_SELECTOR)) {
+		const fieldset = control.closest?.("fieldset[disabled]");
+		if (fieldset) {
+			const firstLegend = [...(fieldset.children ?? [])].find((child) => child.tagName === "LEGEND");
+			if (!firstLegend || !firstLegend.contains(control)) return true;
+		}
+	}
+	return false;
+}
+
+function isTabbableControl(control: HTMLElement): boolean {
+	if (control.tabIndex < 0 || isControlDisabled(control) || !isVisible(control)) return false;
+	if (typeof getComputedStyle === "function" && getComputedStyle(control).visibility === "hidden") return false;
+	return true;
+}
+
+function focusControl(control: HTMLElement) {
+	control.focus();
+	control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+function nextControlFromUnfocusedAnchor(
+	container: HTMLElement,
+	active: HTMLElement,
+	controls: HTMLElement[],
+	backwards: boolean,
+): HTMLElement {
+	if (active !== container && typeof Node !== "undefined" && typeof active.compareDocumentPosition === "function") {
+		if (backwards) {
+			for (let i = controls.length - 1; i >= 0; i--) {
+				if ((active.compareDocumentPosition(controls[i]) & Node.DOCUMENT_POSITION_PRECEDING) !== 0) {
+					return controls[i];
+				}
+			}
+		} else {
+			for (let i = 0; i < controls.length; i++) {
+				if ((active.compareDocumentPosition(controls[i]) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
+					return controls[i];
+				}
+			}
+		}
+	}
+	return backwards ? controls[controls.length - 1] : controls[0];
+}
+
+/** True when `element` sits inside a floating/fullscreen overlay that must wrap Tab instead of escaping to occluded panels. */
+export function isWrappedTabContainerElement(element: Element | null): boolean {
+	if (!(element instanceof HTMLElement)) return false;
+	if (element.closest("[data-tool-window]")) return true;
+	const monitor = element.closest("[data-source-monitor]");
+	return Boolean(monitor?.closest('[data-preview-fullscreen="true"]'));
+}
 
 /**
- * Tab in the inspector walks its controls (fields, ◆, switches, buttons) the browser's way; only from the last one
- * (⇧Tab: the first) it jumps to the next panel. The global Tab = next panel made the ◆ unreachable.
+ * Tab inside floating tool windows (`[data-tool-window]`), the Source Monitor (`[data-source-monitor]`),
+ * docked AI tool forms (`[data-tool-layout]`), inspector tabs (`[data-inspector-tab]`), and timeline
+ * track selects walks their controls instead of letting the global Tab panel-switcher hijack focus.
+ * Floating tool windows and fullscreen Source Monitor wrap cleanly inside themselves so Tab never
+ * escapes onto occluded background panels; docked panels leave to the next/previous editor panel
+ * from their last/first control.
  */
 export function tabStaysInPanelControls(ev: KeyboardEvent): boolean {
 	const active = document.activeElement;
 	if (!(active instanceof HTMLElement)) return false;
+
+	const toolWindow = active.closest<HTMLElement>("[data-tool-window]");
+	const sourceMonitor = toolWindow ? null : active.closest<HTMLElement>("[data-source-monitor]");
+	const fullscreenSource = sourceMonitor?.closest?.('[data-preview-fullscreen="true"]') ? sourceMonitor : null;
+	const wrappedContainer = toolWindow ?? fullscreenSource;
+	if (wrappedContainer) {
+		const controls = [...wrappedContainer.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isTabbableControl);
+		if (controls.length === 0) {
+			ev.preventDefault();
+			return true;
+		}
+		const index = controls.indexOf(active);
+		if (index < 0) {
+			ev.preventDefault();
+			focusControl(nextControlFromUnfocusedAnchor(wrappedContainer, active, controls, ev.shiftKey));
+			return true;
+		}
+		if (!tabStaysInList({ index, count: controls.length, backwards: ev.shiftKey })) {
+			ev.preventDefault();
+			focusControl(ev.shiftKey ? controls[controls.length - 1] : controls[0]);
+			return true;
+		}
+		return true;
+	}
+
 	const inspector = active.closest<HTMLElement>("[data-inspector-tab]");
+	const toolLayout = active.closest<HTMLElement>("[data-tool-layout]");
 	const tracks = active.matches("[data-timeline-track-select]") ? active.closest<HTMLElement>("[data-timeline-tracks-scroll]") : null;
-	const panel = inspector ?? tracks;
+	const panel = sourceMonitor ?? inspector ?? toolLayout ?? tracks;
 	if (!panel) return false;
-	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(
-		(control) => control.tabIndex >= 0 && !control.hasAttribute("disabled") && isVisible(control),
-	);
+	const controls = [...panel.querySelectorAll<HTMLElement>(tracks ? "[data-timeline-track-select]" : FOCUSABLE)].filter(isTabbableControl);
+	if (sourceMonitor && active === sourceMonitor) {
+		return !ev.shiftKey && controls.length > 0;
+	}
 	const index = controls.indexOf(active);
 	if (!tabStaysInList({ index, count: controls.length, backwards: ev.shiftKey })) return false;
 	if (tracks) {
