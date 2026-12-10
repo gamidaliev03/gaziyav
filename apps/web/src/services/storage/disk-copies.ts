@@ -157,34 +157,90 @@ type WriteOutcome =
 	| { kind: "cancelled" }
 	| { kind: "deleted" };
 
-async function parseReceipt(response: Response): Promise<{ receipt: ServerWriteReceipt | null; rawText: string }> {
-	const rawText = await response.text().catch(() => "");
-	const trimmed = rawText.trim();
-	if (!trimmed) return { receipt: null, rawText };
+async function readResponseTextBounded(
+	response: Response,
+	deadlineMs: number,
+	controller: AbortController,
+): Promise<string> {
+	const cancelBody = (reason: unknown) => {
+		try {
+			void response.body?.cancel(reason).catch(() => {});
+		} catch {}
+	};
+	if (controller.signal.aborted) {
+		cancelBody(controller.signal.reason);
+		throw controller.signal.reason ?? new Error("Project backup cancelled");
+	}
+	const initialRemaining = deadlineMs - Date.now();
+	if (initialRemaining <= 0) {
+		const err = new Error(`Project backup timed out after ${timeouts.writeTimeoutMs}ms`);
+		controller.abort(err);
+		cancelBody(err);
+		throw err;
+	}
+	if (!response.body) {
+		return raceBounded(response.text(), initialRemaining, controller, "Project backup receipt");
+	}
+
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	const chunks: string[] = [];
+	let cancelled = false;
+	const cancelReader = (reason: unknown) => {
+		if (cancelled) return;
+		cancelled = true;
+		try {
+			void reader.cancel(reason).catch(() => {});
+		} catch {}
+	};
+	const onAbort = () => {
+		cancelReader(controller.signal.reason);
+	};
+	controller.signal.addEventListener("abort", onAbort, { once: true });
 	try {
-		const parsed: unknown = JSON.parse(trimmed);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			return { receipt: parsed as ServerWriteReceipt, rawText };
+		for (;;) {
+			const remaining = deadlineMs - Date.now();
+			if (remaining <= 0) {
+				const err = new Error(`Project backup timed out after ${timeouts.writeTimeoutMs}ms`);
+				controller.abort(err);
+				cancelReader(err);
+				throw err;
+			}
+			const { done, value } = await raceBounded(
+				reader.read(),
+				remaining,
+				controller,
+				"Project backup receipt",
+			);
+			if (done) break;
+			if (value) chunks.push(decoder.decode(value, { stream: true }));
 		}
-		return { receipt: null, rawText };
-	} catch {
-		const contentType = response.headers.get("content-type") ?? "";
-		if (contentType.includes("application/json") || trimmed.startsWith("{")) {
-			throw new Error("Project backup returned malformed JSON receipt");
-		}
-		return { receipt: null, rawText };
+		chunks.push(decoder.decode());
+		return chunks.join("");
+	} catch (error) {
+		cancelReader(error);
+		throw error;
+	} finally {
+		controller.signal.removeEventListener("abort", onAbort);
+		try {
+			reader.releaseLock();
+		} catch {}
 	}
 }
 
-function isProtocolReceipt(receipt: ServerWriteReceipt): boolean {
-	return (
-		receipt.status !== undefined ||
-		receipt.generation !== undefined ||
-		receipt.editedAt !== undefined ||
-		receipt.writeId !== undefined ||
-		receipt.currentGeneration !== undefined ||
-		receipt.currentEditedAt !== undefined
-	);
+function parseReceiptJson(rawText: string): ServerWriteReceipt | null {
+	const trimmed = rawText.trim();
+	if (!trimmed) return null;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(trimmed);
+	} catch {
+		throw new Error("Project backup returned malformed JSON receipt");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("Project backup returned invalid receipt payload");
+	}
+	return parsed as ServerWriteReceipt;
 }
 
 function markProjectDeletedLocally(projectId: string): void {
@@ -223,6 +279,8 @@ async function write(
 		const body = JSON.stringify(payload);
 		lastBytes.set(projectId, body.length);
 
+		// Bound the ENTIRE HTTP exchange — headers AND receipt body consumption — by writeTimeoutMs (B01-R2).
+		const attemptDeadline = Date.now() + timeouts.writeTimeoutMs;
 		const response = await raceBounded(
 			fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
 				method: "POST",
@@ -235,13 +293,40 @@ async function write(
 			"Project backup",
 		);
 		if (gone.has(projectId) || generations.get(projectId) !== sentGeneration) {
+			try {
+				void response.body?.cancel().catch(() => {});
+			} catch {}
 			return { kind: "cancelled" };
 		}
 
-		const { receipt } = await parseReceipt(response);
+		// DATA-REVIEW-02: HTTP 410 is an authoritative permanent deletion tombstone even if body is empty/unreadable.
+		if (response.status === 410) {
+			try {
+				void response.body?.cancel().catch(() => {});
+			} catch {}
+			markProjectDeletedLocally(projectId);
+			return { kind: "deleted" };
+		}
+
+		// Read and validate the response body strictly inside the same write deadline (B01-R1, B01-R2).
+		const rawText = await readResponseTextBounded(response, attemptDeadline, controller);
+		if (gone.has(projectId) || generations.get(projectId) !== sentGeneration) {
+			return { kind: "cancelled" };
+		}
+
+		let receipt: ServerWriteReceipt | null = null;
+		if (response.status === 409 || response.ok) {
+			receipt = parseReceiptJson(rawText);
+		} else {
+			try {
+				receipt = parseReceiptJson(rawText);
+			} catch {
+				receipt = null;
+			}
+		}
 
 		// DATA-REVIEW-02: Permanent deletion tombstone on server — never retry or claim success.
-		if (response.status === 410 || receipt?.status === "deleted") {
+		if (receipt?.status === "deleted") {
 			markProjectDeletedLocally(projectId);
 			return { kind: "deleted" };
 		}
@@ -304,25 +389,32 @@ async function write(
 			throw new Error(`Project backup: HTTP ${response.status}`);
 		}
 
-		if (receipt) {
-			if (receipt.ok === false) {
-				throw new Error(receipt.error ?? "Project backup rejected");
-			}
-			if (isProtocolReceipt(receipt)) {
-				const validStatus = receipt.ok === true && receipt.status === "written";
-				const validGen = receipt.generation === sentGeneration;
-				const validWriteId = receipt.writeId === sentWriteId;
-				const validEditedAt = !Number.isFinite(sentEditedAt) || receipt.editedAt === sentEditedAt;
-				if (!validStatus || !validGen || !validWriteId || !validEditedAt) {
-					throw new Error("Project backup receipt did not confirm the saved revision");
-				}
-			}
+		// B01-R1: Production success requires a complete, matching protocol receipt — never accept
+		// empty 200/204, bare {ok:true}, unread bodies, or mismatched generation/writeId/editedAt.
+		if (!receipt) {
+			throw new Error("Project backup returned empty or missing receipt");
+		}
+		if (receipt.ok === false) {
+			throw new Error(receipt.error ?? "Project backup rejected");
+		}
+		if (!Number.isFinite(sentEditedAt)) {
+			throw new Error("Project backup snapshot is missing a valid edit timestamp");
+		}
+		const validStatus = receipt.ok === true && receipt.status === "written";
+		const validGen = typeof receipt.generation === "number" && receipt.generation === sentGeneration;
+		const validWriteId = typeof receipt.writeId === "string" && receipt.writeId === sentWriteId;
+		const validEditedAt =
+			typeof receipt.editedAt === "number" &&
+			Number.isFinite(receipt.editedAt) &&
+			receipt.editedAt === sentEditedAt;
+		if (!validStatus || !validGen || !validWriteId || !validEditedAt) {
+			throw new Error("Project backup receipt did not confirm the saved revision");
 		}
 
 		return {
 			kind: "written",
 			generation: sentGeneration,
-			...(Number.isFinite(sentEditedAt) ? { editedAt: sentEditedAt } : {}),
+			editedAt: sentEditedAt,
 		};
 	}
 }
@@ -401,8 +493,12 @@ function flush(projectId: string): Promise<boolean> {
 	}).finally(() => {
 		if (inFlightControllers.get(projectId) === controller) inFlightControllers.delete(projectId);
 		if (writing.get(projectId) === saving) writing.delete(projectId);
-		if (!gone.has(projectId) && (retryAfter !== undefined || !failures.has(projectId) || (isStaleConflict && pending.has(projectId)))) {
-			schedule(projectId, retryAfter);
+		const hasNewerPending = pending.has(projectId) && pending.get(projectId) !== read;
+		if (
+			!gone.has(projectId) &&
+			(retryAfter !== undefined || !failures.has(projectId) || hasNewerPending || (isStaleConflict && pending.has(projectId)))
+		) {
+			schedule(projectId, retryAfter ?? (hasNewerPending ? 0 : undefined));
 		}
 	});
 	writing.set(projectId, saving);

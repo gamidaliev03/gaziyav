@@ -6,23 +6,34 @@ import {
 	removeDiskCopy,
 	type ProjectDiskCopy,
 } from "../disk-copies";
+import { projectEditTime } from "../project-copy";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 const writes: number[] = [];
 let id: string;
-let reply: (revision: number) => Response | Promise<Response>;
+let reply: (copy: ProjectDiskCopy) => Response | Promise<Response>;
+
+function receiptFor(copy: ProjectDiskCopy): Response {
+	return Response.json({
+		ok: true,
+		status: "written",
+		generation: copy.generation,
+		editedAt: projectEditTime(copy.project),
+		writeId: copy.writeId,
+	});
+}
 
 beforeEach(() => {
 	id = crypto.randomUUID();
 	writes.length = 0;
-	reply = () => new Response();
+	reply = (copy) => receiptFor(copy);
 	Object.defineProperty(globalThis, "window", { configurable: true, value: { studioApp: {} } });
 	globalThis.fetch = (async (_input: string | URL | Request, request?: RequestInit) => {
-		if (request?.method !== "POST") return new Response();
+		if (request?.method !== "POST") return Response.json({ ok: true });
 		const copy = JSON.parse(String(request.body)) as ProjectDiskCopy;
 		writes.push(copy.savedAt);
-		return reply(copy.savedAt);
+		return reply(copy);
 	}) as typeof fetch;
 });
 
@@ -35,18 +46,35 @@ afterEach(async () => {
 });
 
 function queue(revision: number): void {
-	copyToDiskSoon(id, async () => ({ v: 1, savedAt: revision, project: {} as ProjectDiskCopy["project"], media: [] }));
+	copyToDiskSoon(id, async () => ({
+		v: 1,
+		savedAt: revision,
+		project: {
+			metadata: {
+				id,
+				name: `Rev ${revision}`,
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: new Date(1767225600000 + revision * 1000).toISOString(),
+			},
+		} as ProjectDiskCopy["project"],
+		media: [],
+	}));
 }
 
 function holdFirstWrite() {
 	const started = Promise.withResolvers<void>();
+	let firstCopy: ProjectDiskCopy | null = null;
 	const response = Promise.withResolvers<Response>();
-	reply = (revision) => {
-		if (revision !== 1) return new Response();
+	reply = (copy) => {
+		if (copy.savedAt !== 1) return receiptFor(copy);
+		firstCopy = copy;
 		started.resolve();
 		return response.promise;
 	};
-	return { started: started.promise, release: () => response.resolve(new Response()) };
+	return {
+		started: started.promise,
+		release: () => response.resolve(firstCopy ? receiptFor(firstCopy) : new Response()),
+	};
 }
 
 test("an explicit checkpoint writes the latest queued copy before the debounce ends", async () => {
@@ -86,7 +114,7 @@ test("a timed-out caller leaves writes in their original order", async () => {
 });
 
 test("after a failed write an explicit retry uses the newest queued state", async () => {
-	reply = (revision) => new Response(null, { status: revision === 1 ? 503 : 204 });
+	reply = (copy) => (copy.savedAt === 1 ? new Response(null, { status: 503 }) : receiptFor(copy));
 	queue(1);
 	expect(await flushPendingDiskCopy(id)).toBe(false);
 	queue(2);

@@ -593,13 +593,29 @@ describe("DATA-04: recover disk mirror queue after a stalled write", () => {
 					// Deliberately ignore abort signal to verify hard deadline recovery!
 					return rev1Deferred.promise;
 				}
-				projectFiles.writeProjectFile(idA, body);
-				return Response.json({ ok: true });
+				const resA = projectFiles.writeProjectFile(idA, body);
+				return resA.written
+					? Response.json({
+							ok: true,
+							status: "written",
+							generation: resA.generation,
+							editedAt: resA.editedAt,
+							writeId: resA.writeId,
+						})
+					: Response.json({ ok: false, ...resA }, { status: resA.status === "deleted" ? 410 : 409 });
 			}
 			if (id === idB) {
 				writesB.push(copy.savedAt);
-				projectFiles.writeProjectFile(idB, body);
-				return Response.json({ ok: true });
+				const resB = projectFiles.writeProjectFile(idB, body);
+				return resB.written
+					? Response.json({
+							ok: true,
+							status: "written",
+							generation: resB.generation,
+							editedAt: resB.editedAt,
+							writeId: resB.writeId,
+						})
+					: Response.json({ ok: false, ...resB }, { status: resB.status === "deleted" ? 410 : 409 });
 			}
 			return Response.json({ ok: true });
 		}) as typeof fetch;
