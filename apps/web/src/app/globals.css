@@ -274,24 +274,28 @@
   --color-sidebar-ring: var(--sidebar-ring);
 
   /* Animations */
-  --animate-accordion-down: accordion-down 0.2s ease-out;
-  --animate-accordion-up: accordion-up 0.2s ease-out;
+  --animate-accordion-down: accordion-down var(--gz-dur-base) var(--gz-ease-out);
+  --animate-accordion-up: accordion-up var(--gz-dur-fast) var(--gz-ease-in);
 
   @keyframes accordion-down {
     from {
       height: 0;
+      opacity: 0;
     }
     to {
       height: var(--radix-accordion-content-height);
+      opacity: 1;
     }
   }
 
   @keyframes accordion-up {
     from {
       height: var(--radix-accordion-content-height);
+      opacity: 1;
     }
     to {
       height: 0;
+      opacity: 0;
     }
   }
 }
@@ -458,8 +462,10 @@ html.studio-desktop .select-text {
 }
 
 /* Dialogs stay readable over a colourful video: nearly opaque, still a touch of depth. */
-.bg-popover[role="dialog"] { background-color: rgb(255 255 255 / 0.97); }
-.dark .bg-popover[role="dialog"] { background-color: rgb(18 18 21 / 0.96); }
+.bg-popover[role="dialog"],
+.bg-popover[role="alertdialog"] { background-color: rgb(255 255 255 / 0.97); }
+.dark .bg-popover[role="dialog"],
+.dark .bg-popover[role="alertdialog"] { background-color: rgb(18 18 21 / 0.96); }
 
 /* Glass chip / bar used on the start page and over video. */
 .pc-glass {
@@ -474,12 +480,13 @@ html.studio-desktop .select-text {
    long button) slid them out from under the pointer, so a click on a marker landed on the strip and did
    nothing, and a long clip's thumbnails jumped while it was held. Opt out with data-no-press; everything
    inside the tracks area is exempt (the second rule has the same weight and comes later, so it wins). */
+[data-timeline-tracks-scroll] button { transition: none; }
 @media (prefers-reduced-motion: no-preference) {
   button:not(:disabled):not([draggable="true"]):not([role="slider"]):not([data-no-press]):active { transform: scale(0.98); }
   [data-timeline-tracks-scroll] button:not(:disabled):not([draggable="true"]):not([role="slider"]):active { transform: none; }
-  .pc-rise { animation: pc-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: var(--pc-delay, 0ms); }
+  .pc-rise { animation: pc-rise 220ms var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
   /* something you click (Home's tiles): it fades in where it stays — it never slides under the pointer (R5) */
-  .pc-appear { animation: pc-appear 320ms ease-out both; animation-delay: var(--pc-delay, 0ms); }
+  .pc-appear { animation: pc-appear var(--gz-dur-base) var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
 }
 @keyframes pc-appear {
   from { opacity: 0; }
@@ -500,18 +507,32 @@ html.studio-desktop .select-text {
 }
 .pa-eyes-busy { animation: pa-look 1.4s ease-in-out infinite; }
 @keyframes pa-pop {
-  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
-.pa-pop { animation: pa-pop 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1); transform-origin: bottom right; }
+.pa-pop { animation: pa-pop var(--gz-dur-base) var(--gz-ease-out) backwards; transform-origin: bottom right; }
 @keyframes pa-ring {
-  0% { box-shadow: 0 0 0 0 rgb(232 163 61 / 0.45); }
-  100% { box-shadow: 0 0 0 10px rgb(232 163 61 / 0); }
+  0% { opacity: 0.6; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.6); }
 }
-.pa-ring { animation: pa-ring 1.6s ease-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .pa-blink, .pa-eyes-busy, .pa-pop, .pa-ring { animation: none; }
+.pa-ring { position: relative; }
+.pa-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid rgb(232 163 61 / 0.55);
+  pointer-events: none;
+  animation: pa-ring 1.6s var(--gz-ease-out) infinite;
 }
+
+/* AgentView pill & breathing indicator (moved out of inline <style> in agent-view.tsx). */
+.studio-titlebar:has([data-agent-pill]) [data-assemble-button] { display: none; }
+@keyframes agentview-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.agentview-breathe { animation: agentview-breathe 1600ms ease-in-out infinite; }
 
 /* A notice with no button of its own (a plain «Effect applied») never takes the click meant for what it covers: it sits
    over the player's top edge and a click through it lands on the player, the way the toast is not there. One with Undo,
@@ -563,13 +584,125 @@ html.studio-desktop .select-text {
 .tl-trim:hover + .tl-trim-bar,
 .tl-trim[data-dragging] + .tl-trim-bar { opacity: 1; }
 
-/* The language of processes (docs/CRAFT.md §8): three durations, one easing; only transform, opacity and filter move. */
+/* Unified 60fps laconic motion system (docs/CRAFT.md §8): single source of truth for durations & easings.
+   Only GPU-composited properties (opacity, transform, scale, translate, filter) animate. */
 :root {
-  --gz-t1: 120ms;
-  --gz-t2: 200ms;
+  --gz-dur-micro: 100ms;
+  --gz-dur-fast: 140ms;
+  --gz-dur-base: 180ms;
+  --gz-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --gz-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --gz-t1: var(--gz-dur-fast);
+  --gz-t2: var(--gz-dur-base);
   --gz-t3: 320ms;
-  --gz-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --gz-ease: var(--gz-ease-out);
 }
+
+/* Directional offsets for popovers, menus, selects, and tooltips (Radix data-side). */
+[data-gz-surface="popover"] {
+  --gz-pop-x: 0px;
+  --gz-pop-y: -4px;
+  transform-origin: top center;
+}
+[data-gz-surface="popover"][data-side="bottom"] { --gz-pop-x: 0px; --gz-pop-y: -4px; transform-origin: top center; }
+[data-gz-surface="popover"][data-side="top"] { --gz-pop-x: 0px; --gz-pop-y: 4px; transform-origin: bottom center; }
+[data-gz-surface="popover"][data-side="right"] { --gz-pop-x: -4px; --gz-pop-y: 0px; transform-origin: left center; }
+[data-gz-surface="popover"][data-side="left"] { --gz-pop-x: 4px; --gz-pop-y: 0px; transform-origin: right center; }
+
+[data-gz-surface="tooltip"] {
+  --gz-tip-x: 0px;
+  --gz-tip-y: -3px;
+}
+[data-gz-surface="tooltip"][data-side="bottom"] { --gz-tip-x: 0px; --gz-tip-y: -3px; }
+[data-gz-surface="tooltip"][data-side="top"] { --gz-tip-x: 0px; --gz-tip-y: 3px; }
+[data-gz-surface="tooltip"][data-side="right"] { --gz-tip-x: -3px; --gz-tip-y: 0px; }
+[data-gz-surface="tooltip"][data-side="left"] { --gz-tip-x: 3px; --gz-tip-y: 0px; }
+
+@keyframes gz-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes gz-scrim-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+/* Dialogs & AlertDialogs use individual `scale` so translate-x-[-50%] translate-y-[-50%] centering never collides. */
+@keyframes gz-dialog-in {
+  from { opacity: 0; scale: 0.975; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes gz-dialog-out {
+  from { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: 0.975; }
+}
+@keyframes gz-popover-in {
+  from { opacity: 0; scale: 0.97; translate: var(--gz-pop-x, 0px) var(--gz-pop-y, -4px); }
+  to { opacity: 1; scale: 1; translate: 0 0; }
+}
+@keyframes gz-popover-out {
+  from { opacity: 1; scale: 1; translate: 0 0; }
+  to { opacity: 0; scale: 0.97; translate: var(--gz-pop-x, 0px) var(--gz-pop-y, -4px); }
+}
+@keyframes gz-tooltip-in {
+  from { opacity: 0; scale: 0.97; translate: var(--gz-tip-x, 0px) var(--gz-tip-y, -3px); }
+  to { opacity: 1; scale: 1; translate: 0 0; }
+}
+@keyframes gz-tooltip-out {
+  from { opacity: 1; scale: 1; translate: 0 0; }
+  to { opacity: 0; scale: 0.97; translate: var(--gz-tip-x, 0px) var(--gz-tip-y, -3px); }
+}
+@keyframes gz-window-in {
+  from { opacity: 0; scale: 0.985; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes gz-tab-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-gz-scrim]:not([data-state]),
+  [data-gz-scrim][data-state="open"] {
+    animation: gz-scrim-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  }
+  [data-gz-scrim][data-state="closed"] {
+    animation: gz-scrim-out 120ms var(--gz-ease-in) both;
+  }
+  [data-gz-surface="dialog"][data-state="open"] {
+    animation: gz-dialog-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  }
+  [data-gz-surface="dialog"][data-state="closed"] {
+    animation: gz-dialog-out 120ms var(--gz-ease-in) both;
+  }
+  [data-gz-surface="popover"][data-state="open"] {
+    animation: gz-popover-in var(--gz-dur-fast) var(--gz-ease-out) backwards;
+  }
+  [data-gz-surface="popover"][data-state="closed"] {
+    animation: gz-popover-out var(--gz-dur-micro) var(--gz-ease-in) both;
+  }
+  [data-gz-surface="tooltip"][data-state="delayed-open"],
+  [data-gz-surface="tooltip"][data-state="instant-open"],
+  [data-gz-surface="tooltip"][data-state="open"] {
+    animation: gz-tooltip-in 110ms var(--gz-ease-out) backwards;
+  }
+  [data-gz-surface="tooltip"][data-state="closed"] {
+    animation: gz-tooltip-out 80ms var(--gz-ease-in) both;
+  }
+  [data-gz-surface="window"] {
+    animation: gz-window-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  }
+  [data-gz-surface="window"][data-dragging] {
+    animation: none;
+  }
+  [data-gz-tab-panel][data-state="active"],
+  [data-gz-tab-panel]:not([data-state]) {
+    animation: gz-tab-in var(--gz-dur-fast) var(--gz-ease-out) backwards;
+  }
+  [data-gz-empty] {
+    animation: gz-tab-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  }
+}
+
 /* Completion is one quiet moment (CRAFT.md §4): one soft highlight sweeps the object once. */
 @keyframes gz-sweep {
   from { transform: translateX(-100%); }
@@ -605,11 +738,45 @@ html.studio-desktop .select-text {
   from { filter: grayscale(1); opacity: 0.6; }
   to { filter: none; opacity: 1; }
 }
+
+/* Universal reduced-motion contract: disables decorative motion and tactile press scale while preserving
+   functional loading spinners (.animate-spin). */
 @media (prefers-reduced-motion: reduce) {
-  [class*="gz-breathe"], [class*="gz-colour-in"] { animation: none !important; }
-  /* Reduce Motion: cross-fades only — no sweep, no scale. */
-  .gz-landed [draggable="true"]::after, .gz-sweep::after { display: none; }
-  .gz-landed { --tw-enter-scale: 1 !important; }
+  [data-gz-surface],
+  [data-gz-scrim],
+  [data-gz-tab-panel],
+  [data-gz-empty],
+  .animate-in,
+  .animate-out,
+  .animate-pulse,
+  .animate-accordion-down,
+  .animate-accordion-up,
+  .pa-blink,
+  .pa-eyes-busy,
+  .pa-pop,
+  .pa-ring,
+  .pa-ring::after,
+  .pc-rise,
+  .pc-appear,
+  .agentview-breathe,
+  [class*="gz-breathe"],
+  [class*="gz-colour-in"],
+  .gaziyav-progress-wait {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  /* Reduce Motion: no sweep, no scale, no tactile bounce. */
+  .gz-landed [draggable="true"]::after,
+  .gz-sweep::after {
+    display: none !important;
+    animation: none !important;
+  }
+  .gz-landed {
+    --tw-enter-scale: 1 !important;
+  }
+  button:active {
+    transform: none !important;
+  }
 }
 
 /*

@@ -302,6 +302,8 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 			role="dialog"
 			aria-label={title}
 			tabIndex={-1}
+			data-gz-surface="window"
+			data-dragging={moving ? "" : undefined}
 			data-tool-window={id}
 			data-tool-window-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
 			className={cn(

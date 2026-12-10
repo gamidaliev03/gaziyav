@@ -145,6 +145,7 @@ const SelectContent = React.forwardRef<
 	<SelectPortalHere>
 		<SelectPrimitive.Content
 			ref={ref}
+			data-gz-surface="popover"
 			collisionPadding={withChatPadding(collisionPadding, chat)}
 			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
 			sticky={chat ? "always" : undefined}

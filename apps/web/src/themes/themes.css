@@ -17,10 +17,9 @@ html[data-gz-theme] {
 	/* the Mac's own type: SF Pro Text / Display chosen by size (system-ui), hierarchy by weight */
 	--font-golos: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
 	--font-unbounded: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
-	/* one motion: 160 ms, ease-out */
-	--default-transition-duration: 160ms;
-	--default-transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
-	--gz-ease: cubic-bezier(0, 0, 0.2, 1);
+	/* unified motion tokens from globals.css */
+	--default-transition-duration: var(--gz-dur-fast);
+	--default-transition-timing-function: var(--gz-ease-out);
 	-webkit-font-smoothing: antialiased;
 }
 /* three sizes in the editor's chrome — 11 (secondary), 12 (body), 13 (titles, values) — instead of eight */
@@ -224,7 +223,8 @@ html[data-gz-theme] .bg-popover {
 	-webkit-backdrop-filter: var(--gz-float-filter);
 	backdrop-filter: var(--gz-float-filter);
 }
-html[data-gz-theme] .bg-popover[role="dialog"] {
+html[data-gz-theme] .bg-popover[role="dialog"],
+html[data-gz-theme] .bg-popover[role="alertdialog"] {
 	--background: var(--gz-float-matte);
 	background-color: var(--gz-dialog);
 	border-radius: var(--gz-r-dialog);
@@ -251,7 +251,7 @@ html[data-gz-theme] .bg-popover input.bg-background {
 	border-color: transparent;
 	box-shadow: none;
 }
-html[data-gz-theme] .fixed.inset-0.z-250.backdrop-blur-sm {
+html[data-gz-theme] [data-gz-scrim] {
 	background-color: var(--gz-veil);
 	-webkit-backdrop-filter: var(--gz-veil-filter);
 	backdrop-filter: var(--gz-veil-filter);
@@ -297,39 +297,35 @@ html[data-gz-material="minimal"] :is(.panel, .bg-popover) button.border:is(.bg-b
 		background-color: var(--gz-panel-matte);
 	}
 	html[data-gz-theme] .bg-popover,
-	html[data-gz-theme] .bg-popover[role="dialog"] {
+	html[data-gz-theme] .bg-popover[role="dialog"],
+	html[data-gz-theme] .bg-popover[role="alertdialog"] {
 		background-color: var(--gz-float-matte);
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
 	html[data-gz-theme] .pc-glass,
-	html[data-gz-theme] .fixed.inset-0.z-250.backdrop-blur-sm {
+	html[data-gz-theme] [data-gz-scrim] {
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
 }
 
-/* ───────────────────────── 9. Motion: 150–200 ms, ease-out, opacity and transform only ───────────────────────── */
+/* ───────────────────────── 9. Motion: unified tokens, opacity and transform only ───────────────────────── */
 html[data-gz-theme] :is(.duration-300, .duration-500, .duration-700, .duration-1000) {
-	--tw-duration: 200ms;
-	transition-duration: 200ms;
+	--tw-duration: var(--gz-dur-base);
+	transition-duration: var(--gz-dur-base);
 }
 html[data-gz-theme] :is(.ease-in, .ease-in-out) {
-	--tw-ease: cubic-bezier(0, 0, 0.2, 1);
-	transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+	--tw-ease: var(--gz-ease-out);
+	transition-timing-function: var(--gz-ease-out);
 }
 @media (prefers-reduced-motion: no-preference) {
-	html[data-gz-theme] [role="dialog"].bg-popover[data-state="open"] {
-		animation: gz-sheet 180ms cubic-bezier(0, 0, 0.2, 1) both;
-	}
-	html[data-gz-theme] [role="menu"][data-state="open"],
-	html[data-gz-theme] [role="listbox"][data-state="open"],
-	html[data-gz-theme] [data-radix-popper-content-wrapper] > [role="dialog"][data-state="open"] {
-		animation: gz-pop 160ms cubic-bezier(0, 0, 0.2, 1) both;
+	html[data-gz-theme] [data-project-view-open] > .panel.absolute {
+		animation: gz-fade var(--gz-dur-fast) var(--gz-ease-out) backwards;
 	}
 	html[data-gz-theme] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl,
 	html[data-gz-theme] .pc-canvas a.rounded-lg {
-		transition: transform 160ms cubic-bezier(0, 0, 0.2, 1), background-color 160ms cubic-bezier(0, 0, 0.2, 1);
+		transition: transform var(--gz-dur-fast) var(--gz-ease-out), background-color var(--gz-dur-fast) var(--gz-ease-out);
 	}
 	html[data-gz-theme] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl:hover,
 	html[data-gz-theme] .pc-canvas a.rounded-lg:hover {
@@ -343,7 +339,7 @@ html[data-gz-theme] :is(.ease-in, .ease-in-out) {
    smallest step; these rules only say which level each thing is. */
 
 /* L3: menus, popovers, tooltips — a hairline and a shadow */
-html[data-gz-theme] .bg-popover.border:not([role="dialog"]) {
+html[data-gz-theme] .bg-popover.border:not([role="dialog"], [role="alertdialog"]) {
 	border-color: var(--gz-line-float);
 	box-shadow: var(--gz-shadow-float);
 }
@@ -353,7 +349,7 @@ html[data-gz-theme] :is([role="menu"], [role="listbox"]).bg-popover.p-1 :is([rol
 }
 
 /* L4: a sheet (Settings, Export…) — its edge, its shadow; the scrim under it is --gz-veil (= --gz-scrim, ≥ 35 % dimmer) */
-html[data-gz-theme] .bg-popover[role="dialog"].border,
+html[data-gz-theme] .bg-popover:is([role="dialog"], [role="alertdialog"]).border,
 html[data-gz-theme] [data-settings].bg-popover {
 	border-color: var(--gz-line-float);
 	box-shadow: var(--gz-shadow-modal);

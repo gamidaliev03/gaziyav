@@ -43,6 +43,7 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
 	<DialogPrimitive.Overlay
 		ref={ref}
+		data-gz-scrim=""
 		className={cn(
 			// the editor's room only: the chat column (chat-inset.ts) is never under the veil
 			"fixed inset-y-0 left-0 right-[var(--gz-chat-w,0px)] z-250 backdrop-blur-sm bg-black/10",
@@ -73,12 +74,13 @@ const DialogContent = React.forwardRef<
 		<DialogOverlay />
 		<DialogPrimitive.Content
 			ref={ref}
+			data-gz-surface="dialog"
 			data-dialog-inset={inset}
 			data-dialog-layout={parts ? "parts" : loose ? "body" : "custom"}
 			style={{ "--dialog-inset": `${DIALOG_INSET_PX[inset]}px`, ...style } as React.CSSProperties}
 			className={cn(
 				// centred on the editor's room (the window less the chat column)
-				"bg-popover fixed top-[50%] left-[calc((100%-var(--gz-chat-w,0px))/2)] z-250 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-var(--gz-chat-w,0px)-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-lg border shadow-lg duration-200",
+				"bg-popover fixed top-[50%] left-[calc((100%-var(--gz-chat-w,0px))/2)] z-250 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-var(--gz-chat-w,0px)-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-lg border shadow-lg",
 				loose && "gap-4",
 				loose ? withoutPadding(className) : className,
 				// the first line (the title) keeps room for the ×

@@ -290,7 +290,7 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	return createPortal(
 		<>
 			{/* the editor under the workspace: veiled, and no press reaches it (the app's title bar stays free) */}
-			{!host && <div aria-hidden data-workspace-veil={id} className="fixed bottom-0 left-0 right-[var(--gz-chat-w,0px)] z-[118] bg-[var(--gz-veil,rgb(0_0_0/0.35))]" style={{ top: room.top }} />}
+			{!host && <div aria-hidden data-workspace-veil={id} data-gz-scrim="" className="fixed bottom-0 left-0 right-[var(--gz-chat-w,0px)] z-[118] bg-[var(--gz-veil,rgb(0_0_0/0.35))]" style={{ top: room.top }} />}
 			<div
 				ref={(el) => {
 					rootRef.current = el;
@@ -300,6 +300,8 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 				aria-modal={false}
 				aria-label={title}
 				tabIndex={-1}
+				data-gz-surface="window"
+				data-dragging={moving ? "" : undefined}
 				data-workspace={id}
 				// (the editor's key listener leaves Esc to a window marked so)
 				data-tool-window="workspace"
