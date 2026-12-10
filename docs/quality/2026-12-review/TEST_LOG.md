@@ -169,3 +169,15 @@
     - Wave C (Data/Source/Library/Relink/Clipboard/Media/Storage/Managers/Project): 366 pass, 0 fail (75 files, 9,983 expects)
     - Wave D (Export + `frame-encoder.test.ts` standalone): 152 pass, 0 fail (26 files, 2,175 expects)
     - Wave E (`fx-07-08-transitions-retime-keyframes.test.ts` standalone): 7 pass, 0 fail (1 file, 19 expects)
+
+- **Официальная сборка macOS arm64 (`1.0.109`, source `d06c7ee6ec9e8ca00b237c1e7c1fa30c3bdf6443`):**
+  - Артефакт: `/Users/comp/Development/gaziyav-review-107/builds/1.0.109-final/artifact/Gaziyav.app` (`116s`, Next BUILD_ID `OinHYEvKVlt1Tq709PxDj`, binary SHA-256 `ba88bb19f4adccb2aa03a75eabaa0b04be7436958695357262061740c5d781a1`, bundled WASM SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`).
+  - `codesign --verify --deep --strict`: **PASS** (exit 0, 32,356 sealed files).
+- **Финальная независимая native-приёмка собранного `1.0.109` (`VERDICT: PASS`):**
+  - Official smoke (`STUDIO_PORT=3595`): **7/7 PASS**
+  - Comprehensive Native Electron + CDP Acceptance Suite (`STUDIO_PORT=3596`): **32/32 PASS** (DEF-109-01 0px overflow @ 125%/150% EN/RU, DEF-109-02 Tab/Shift+Tab wrapping inside Lipsync 20/20 & Voice-over 12/12 & Source Monitor traversal, RU Export 184===184px wrap, Paste Over Sparse/Replace Range hatched overlay + Esc, Source 9:16 RU, Color + Grade LUT `clean` 0 issues, Settings RU, live Edit/Undo/Redo + Save + cold restart + reopen byte-exact fixture parity, real H.264 MP4 `1920×1080` 105f `verified`, real GIF `240×136` `53/53f` `verified`, 0 page errors/rejections/crashes).
+  - 8 живых скриншотов проверены визуально: `/Users/comp/Development/gaziyav-review-107/qa-runs/1.0.109-final-native/`.
+- **Безопасная установка в `/Applications/Gaziyav.app` и post-install smoke:**
+  - Backup `1.0.108`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.108-20261210T155033Z.app`.
+  - Installed `/Applications/Gaziyav.app` verified (`1.0.109`, `OinHYEvKVlt1Tq709PxDj`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
+  - Isolated post-install smoke (`STUDIO_PORT=3598`): **7/7 PASS**, 0 page errors.
