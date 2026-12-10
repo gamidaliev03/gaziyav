@@ -388,12 +388,12 @@ export function VideoTranslator() {
 							<span className="text-muted-foreground text-[11px] font-medium">{t("Translate into")}</span>
 							<Select value={language} onValueChange={pick} disabled={busy}>
 								<SelectTrigger aria-label={t("Language")} className="h-9 w-full min-w-0 rounded-lg text-xs" data-translator-language>
-									<SelectValue>{target?.name}</SelectValue>
+									<SelectValue>{target ? t(target.name) : undefined}</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
 									{LANGUAGES.map((l) => (
 										<SelectItem key={l.code} value={l.code} className="text-xs">
-											{l.name}
+											{t(l.name)}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -622,7 +622,7 @@ export function VideoTranslator() {
 									>
 										<span className="flex items-center gap-1.5">
 											{dubbing && <Spinner className="size-3.5" />}
-											{t(`Dub into ${target?.name ?? "the language"}`)}
+											{t("Dub into {lang}", { lang: target ? t(target.name) : t("the language") })}
 										</span>
 										<span className="shrink-0 rounded-md bg-black/15 px-1.5 py-0.5 text-[11px] tabular-nums dark:bg-black/25" data-translator-price={totalUsd.toFixed(4)}>
 											{t("from {price}", { price: usd(totalUsd) })}

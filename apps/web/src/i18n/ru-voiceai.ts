@@ -68,4 +68,6 @@ export const RU_VOICEAI: Record<string, string> = {
 	"Original speech": "Оригинальная речь",
 	"Sync mouth movement to the translated speech": "Синхронизировать движение губ с переведённой речью",
 	"Mute the clip's original audio track": "Выключить исходную звуковую дорожку клипа",
+	"Dub into {lang}": "Дублировать на {lang}",
+	"the language": "выбранный язык",
 };
