@@ -161,12 +161,13 @@ const API = {
 
 function hydrateMedia(root = document) {
   if (!root) return;
+  const hydrateRevision = connectionController.getRevision();
   $$("[data-media-rel]", root).forEach((el) => {
     const rel = el.dataset.mediaRel;
     if (!rel) return;
     if (!el.getAttribute("src")) {
       API.resolveMedia({ rel }, "view").then((url) => {
-        if (url && el.isConnected && el.dataset.mediaRel === rel) {
+        if (url && el.isConnected && el.dataset.mediaRel === rel && connectionController.getRevision() === hydrateRevision) {
           el.setAttribute("src", url);
         }
       }).catch(() => {});
@@ -176,9 +177,11 @@ function hydrateMedia(root = document) {
       el.addEventListener("error", () => {
         if (el.dataset.retry) return;
         el.dataset.retry = "1";
+        const retryRevision = connectionController.getRevision();
         setTimeout(() => {
+          if (connectionController.getRevision() !== retryRevision) return;
           API.resolveMedia({ rel }, "view", { forceRefresh: true }).then((url) => {
-            if (url && el.isConnected && el.dataset.mediaRel === rel) {
+            if (url && el.isConnected && el.dataset.mediaRel === rel && connectionController.getRevision() === retryRevision) {
               el.setAttribute("src", url);
             }
           }).catch(() => {});
@@ -194,9 +197,10 @@ function hydrateMedia(root = document) {
     link.addEventListener("click", async (event) => {
       event.preventDefault();
       event.stopPropagation();
+      const clickRevision = connectionController.getRevision();
       try {
         const url = await API.resolveMedia({ rel }, "download", { forceRefresh: true });
-        if (!url) return;
+        if (!url || connectionController.getRevision() !== clickRevision) return;
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = filename;
