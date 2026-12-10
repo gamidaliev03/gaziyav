@@ -5,7 +5,8 @@
 // app (a plain browser and Web Lite have no app server).
 import { toast } from "sonner";
 import { t } from "@/i18n";
-import type { ProjectDiskCopy } from "./project-copy";
+import { generateUUID } from "@/utils/id";
+import { projectEditTime, type ProjectDiskCopy } from "./project-copy";
 import { getKnownDeletedProjectIds } from "./tombstones";
 
 export type { ProjectDiskCopy } from "./project-copy";
@@ -42,8 +43,20 @@ export interface DiskCopyHealth {
 	status: "idle" | "pending" | "writing" | "stale";
 	failedAttempts: number;
 	lastSuccessAt?: number;
+	lastConfirmedGeneration?: number;
+	lastConfirmedEditedAt?: number;
 	lastError?: string;
 }
+
+class DiskCopyStaleError extends Error {
+	readonly stale = true;
+	constructor(message: string) {
+		super(message);
+		this.name = "DiskCopyStaleError";
+	}
+}
+
+let clientSessionId = generateUUID();
 
 function enabled(): boolean {
 	return typeof window !== "undefined" && typeof fetch === "function" && "studioApp" in window;
@@ -125,31 +138,193 @@ function raceBounded<T>(
 	});
 }
 
+interface ServerWriteReceipt {
+	ok?: boolean;
+	status?: string;
+	reason?: string;
+	generation?: number;
+	editedAt?: number;
+	writeId?: string;
+	currentGeneration?: number;
+	currentEditedAt?: number;
+	currentSessionId?: string;
+	deletedAt?: number;
+	error?: string;
+}
+
+type WriteOutcome =
+	| { kind: "written"; generation: number; editedAt?: number }
+	| { kind: "cancelled" }
+	| { kind: "deleted" };
+
+async function parseReceipt(response: Response): Promise<{ receipt: ServerWriteReceipt | null; rawText: string }> {
+	const rawText = await response.text().catch(() => "");
+	const trimmed = rawText.trim();
+	if (!trimmed) return { receipt: null, rawText };
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			return { receipt: parsed as ServerWriteReceipt, rawText };
+		}
+		return { receipt: null, rawText };
+	} catch {
+		const contentType = response.headers.get("content-type") ?? "";
+		if (contentType.includes("application/json") || trimmed.startsWith("{")) {
+			throw new Error("Project backup returned malformed JSON receipt");
+		}
+		return { receipt: null, rawText };
+	}
+}
+
+function isProtocolReceipt(receipt: ServerWriteReceipt): boolean {
+	return (
+		receipt.status !== undefined ||
+		receipt.generation !== undefined ||
+		receipt.editedAt !== undefined ||
+		receipt.writeId !== undefined ||
+		receipt.currentGeneration !== undefined ||
+		receipt.currentEditedAt !== undefined
+	);
+}
+
+function markProjectDeletedLocally(projectId: string): void {
+	gone.add(projectId);
+	clearScheduled(projectId);
+	pending.delete(projectId);
+	failures.delete(projectId);
+	healthMap.delete(projectId);
+	toast.dismiss(backupNotice(projectId));
+}
+
 async function write(
 	projectId: string,
-	read: ReadCopy,
-	generation: number,
+	initialRead: ReadCopy,
+	activeGen: { current: number },
 	controller: AbortController,
-): Promise<void> {
+): Promise<WriteOutcome> {
 	lastAt.set(projectId, Date.now());
-	const copy = await raceBounded(read(), timeouts.snapshotTimeoutMs, controller, "Project snapshot");
-	if (!copy || gone.has(projectId) || generations.get(projectId) !== generation) return;
-	const payload: ProjectDiskCopy = { ...copy, generation };
-	const body = JSON.stringify(payload);
-	lastBytes.set(projectId, body.length);
-	const response = await raceBounded(
-		fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
-			method: "POST",
-			headers: { "X-Studio": "1", "Content-Type": "text/plain" },
-			body,
-			signal: controller.signal,
-		}),
-		timeouts.writeTimeoutMs,
-		controller,
-		"Project backup",
-	);
-	if (gone.has(projectId) || generations.get(projectId) !== generation) return;
-	if (!response.ok) throw new Error(`Project backup: HTTP ${response.status}`);
+	let read = initialRead;
+	let copy = await raceBounded(read(), timeouts.snapshotTimeoutMs, controller, "Project snapshot");
+	if (!copy || gone.has(projectId) || generations.get(projectId) !== activeGen.current) {
+		return { kind: "cancelled" };
+	}
+
+	let rebased = false;
+	for (;;) {
+		const sentGeneration = activeGen.current;
+		const sentWriteId = generateUUID();
+		const sentEditedAt = copy.project?.metadata ? projectEditTime(copy.project) : NaN;
+		const payload: ProjectDiskCopy = {
+			...copy,
+			generation: sentGeneration,
+			sessionId: clientSessionId,
+			writeId: sentWriteId,
+		};
+		const body = JSON.stringify(payload);
+		lastBytes.set(projectId, body.length);
+
+		const response = await raceBounded(
+			fetch(`${BASE}/${encodeURIComponent(projectId)}`, {
+				method: "POST",
+				headers: { "X-Studio": "1", "Content-Type": "text/plain" },
+				body,
+				signal: controller.signal,
+			}),
+			timeouts.writeTimeoutMs,
+			controller,
+			"Project backup",
+		);
+		if (gone.has(projectId) || generations.get(projectId) !== sentGeneration) {
+			return { kind: "cancelled" };
+		}
+
+		const { receipt } = await parseReceipt(response);
+
+		// DATA-REVIEW-02: Permanent deletion tombstone on server — never retry or claim success.
+		if (response.status === 410 || receipt?.status === "deleted") {
+			markProjectDeletedLocally(projectId);
+			return { kind: "deleted" };
+		}
+
+		// DATA-REVIEW-01: Explicit stale/conflict reply from server.
+		if (response.status === 409 || receipt?.status === "stale") {
+			const serverGen =
+				typeof receipt?.currentGeneration === "number" && Number.isSafeInteger(receipt.currentGeneration)
+					? receipt.currentGeneration
+					: undefined;
+			const serverEditedAt =
+				typeof receipt?.currentEditedAt === "number" && Number.isFinite(receipt.currentEditedAt)
+					? receipt.currentEditedAt
+					: NaN;
+
+			// Advance our local generation floor so subsequent genuinely newer edits exceed the disk copy.
+			if (serverGen !== undefined) {
+				const floored = Math.max(generations.get(projectId) ?? 0, serverGen);
+				generations.set(projectId, floored);
+				activeGen.current = floored;
+			}
+
+			// If this fresh session genuinely holds a newer edit than disk (e.g. after renderer restart),
+			// rebase generation above the server's persisted generation and retry once with an explicit receipt.
+			const canRebaseNewerEdit =
+				!rebased &&
+				serverGen !== undefined &&
+				Number.isFinite(sentEditedAt) &&
+				Number.isFinite(serverEditedAt) &&
+				sentEditedAt > serverEditedAt;
+
+			if (canRebaseNewerEdit) {
+				rebased = true;
+				if (gone.has(projectId)) return { kind: "cancelled" };
+				const nextGen = Math.max(generations.get(projectId) ?? 0, serverGen) + 1;
+				generations.set(projectId, nextGen);
+				activeGen.current = nextGen;
+				// If an even newer snapshot queued while we waited for the 409, pick it up now.
+				const newerRead = pending.get(projectId);
+				if (newerRead) {
+					pending.delete(projectId);
+					read = newerRead;
+					const fresh = await raceBounded(read(), timeouts.snapshotTimeoutMs, controller, "Project snapshot");
+					if (!fresh || gone.has(projectId) || generations.get(projectId) !== nextGen) {
+						return { kind: "cancelled" };
+					}
+					copy = fresh;
+				}
+				continue;
+			}
+
+			throw new DiskCopyStaleError(
+				receipt?.reason
+					? `Project backup rejected as stale (${receipt.reason})`
+					: "Project backup rejected as stale",
+			);
+		}
+
+		if (!response.ok) {
+			throw new Error(`Project backup: HTTP ${response.status}`);
+		}
+
+		if (receipt) {
+			if (receipt.ok === false) {
+				throw new Error(receipt.error ?? "Project backup rejected");
+			}
+			if (isProtocolReceipt(receipt)) {
+				const validStatus = receipt.ok === true && receipt.status === "written";
+				const validGen = receipt.generation === sentGeneration;
+				const validWriteId = receipt.writeId === sentWriteId;
+				const validEditedAt = !Number.isFinite(sentEditedAt) || receipt.editedAt === sentEditedAt;
+				if (!validStatus || !validGen || !validWriteId || !validEditedAt) {
+					throw new Error("Project backup receipt did not confirm the saved revision");
+				}
+			}
+		}
+
+		return {
+			kind: "written",
+			generation: sentGeneration,
+			...(Number.isFinite(sentEditedAt) ? { editedAt: sentEditedAt } : {}),
+		};
+	}
 }
 
 function schedule(projectId: string, wait?: number): void {
@@ -167,7 +342,7 @@ function flush(projectId: string): Promise<boolean> {
 	const read = pending.get(projectId);
 	if (!read || gone.has(projectId)) return Promise.resolve(true);
 	pending.delete(projectId);
-	const generation = nextGeneration(projectId);
+	const activeGen = { current: nextGeneration(projectId) };
 	const controller = new AbortController();
 	inFlightControllers.set(projectId, controller);
 	const prevHealth = getDiskCopyHealth(projectId);
@@ -177,30 +352,41 @@ function flush(projectId: string): Promise<boolean> {
 	});
 
 	let retryAfter: number | undefined;
-	const saving = write(projectId, read, generation, controller).then(() => {
+	let isStaleConflict = false;
+	const saving = write(projectId, read, activeGen, controller).then((outcome) => {
+		if (outcome.kind === "deleted") return false;
 		if (gone.has(projectId)) return true;
+		if (outcome.kind === "cancelled") return true;
+		if (generations.get(projectId) !== activeGen.current) return true;
 		if (failures.delete(projectId)) toast.dismiss(backupNotice(projectId));
 		setHealth(projectId, {
 			status: pending.has(projectId) ? "pending" : "idle",
 			failedAttempts: 0,
 			lastSuccessAt: Date.now(),
+			lastConfirmedGeneration: outcome.generation,
+			...(outcome.editedAt !== undefined ? { lastConfirmedEditedAt: outcome.editedAt } : {}),
 		});
 		return true;
 	}).catch((error) => {
 		// Deletion during a stall cancels retries and warnings for that generation.
-		if (gone.has(projectId) || generations.get(projectId) !== generation) return true;
-		// Coalesce into the newest pending revision if one arrived while this write was stalled.
-		if (!pending.has(projectId)) pending.set(projectId, read);
+		if (gone.has(projectId) || generations.get(projectId) !== activeGen.current) return true;
+		isStaleConflict = error instanceof DiskCopyStaleError;
 		const tries = failures.get(projectId) ?? 0;
-		retryAfter = timeouts.retryDelaysMs[tries];
+		if (!isStaleConflict) {
+			// Coalesce into the newest pending revision if one arrived while this write was stalled.
+			if (!pending.has(projectId)) pending.set(projectId, read);
+			retryAfter = timeouts.retryDelaysMs[tries];
+		}
 		failures.set(projectId, tries + 1);
 		setHealth(projectId, {
 			status: "stale",
 			failedAttempts: tries + 1,
 			lastSuccessAt: prevHealth.lastSuccessAt,
+			lastConfirmedGeneration: prevHealth.lastConfirmedGeneration,
+			lastConfirmedEditedAt: prevHealth.lastConfirmedEditedAt,
 			lastError: error instanceof Error ? error.message : String(error),
 		});
-		if (tries === 0) toast.warning(t("The project backup could not be updated. Gaziyav will try again."), {
+		if (tries === 0 && !isStaleConflict) toast.warning(t("The project backup could not be updated. Gaziyav will try again."), {
 			id: backupNotice(projectId),
 			duration: Infinity,
 			action: { label: t("Retry"), onClick: () => {
@@ -215,7 +401,7 @@ function flush(projectId: string): Promise<boolean> {
 	}).finally(() => {
 		if (inFlightControllers.get(projectId) === controller) inFlightControllers.delete(projectId);
 		if (writing.get(projectId) === saving) writing.delete(projectId);
-		if (!gone.has(projectId) && (retryAfter !== undefined || !failures.has(projectId))) {
+		if (!gone.has(projectId) && (retryAfter !== undefined || !failures.has(projectId) || (isStaleConflict && pending.has(projectId)))) {
 			schedule(projectId, retryAfter);
 		}
 	});
@@ -261,8 +447,7 @@ export async function flushPendingDiskCopies(preferred?: string): Promise<boolea
 
 /** After a save, coalesce disk writes while keeping the most recent snapshot. */
 export function copyToDiskSoon(projectId: string, read: ReadCopy): void {
-	if (!enabled()) return;
-	gone.delete(projectId);
+	if (!enabled() || gone.has(projectId) || getKnownDeletedProjectIds().has(projectId)) return;
 	pending.set(projectId, read);
 	const currentHealth = getDiskCopyHealth(projectId);
 	if (currentHealth.status === "idle") {
@@ -349,7 +534,26 @@ export async function listDiskCopies(): Promise<Set<string> | null> {
 
 /** A copy written now (a project from an older version that has none yet). */
 export async function writeDiskCopyNow(projectId: string, read: ReadCopy): Promise<void> {
-	if (!enabled() || timers.has(projectId) || gone.has(projectId)) return;
+	if (!enabled() || timers.has(projectId) || gone.has(projectId) || getKnownDeletedProjectIds().has(projectId)) return;
 	pending.set(projectId, read);
 	await flush(projectId);
+}
+
+/** Test helper: reset all in-memory mirror state (simulates a cold renderer restart). */
+export function resetDiskCopiesForTests(): void {
+	for (const timer of timers.values()) clearTimeout(timer);
+	timers.clear();
+	for (const controller of inFlightControllers.values()) {
+		try { controller.abort(new Error("Renderer restarted")); } catch {}
+	}
+	inFlightControllers.clear();
+	lastAt.clear();
+	lastBytes.clear();
+	gone.clear();
+	pending.clear();
+	writing.clear();
+	generations.clear();
+	failures.clear();
+	healthMap.clear();
+	clientSessionId = generateUUID();
 }

@@ -242,7 +242,8 @@ export async function POST(req: Request, ctx: Ctx) {
 
 		if (parts[0] === "journal" && parts[1]) {
 			// Raw JSON body: the serialized project can be large, keep it as text.
-			writeJournal(parts[1], await req.text());
+			const written = writeJournal(parts[1], await req.text());
+			if (!written) return json({ ok: false, status: "deleted" }, 410);
 			return json({ ok: true });
 		}
 

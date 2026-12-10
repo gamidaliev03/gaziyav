@@ -4,6 +4,7 @@
 // lose it. Here every write is fsync'ed and renamed into place.
 import fs from "node:fs";
 import path from "node:path";
+import { isProjectFileDeleted } from "@/services/storage/server/project-files";
 import { StudioError } from "./errors";
 import { dataDir } from "./files";
 
@@ -26,12 +27,14 @@ function snapshotTime(raw: string | null): number {
 	}
 }
 
-export function writeJournal(projectId: string, raw: string) {
+export function writeJournal(projectId: string, raw: string): boolean {
 	if (raw.length > MAX_BYTES) throw new StudioError("The recovery copy is too large");
 	const file = journalPath(projectId);
 	const at = snapshotTime(raw);
 	if (!at) throw new StudioError("Invalid project recovery snapshot");
-	if (snapshotTime(readIfPresent(file)) > at) return;
+	// DATA-REVIEW-02: A permanently deleted project never creates a recovery candidate.
+	if (isProjectFileDeleted(projectId)) return false;
+	if (snapshotTime(readIfPresent(file)) > at) return true;
 	const tmp = `${file}.${process.pid}.tmp`;
 	const fd = fs.openSync(tmp, "w");
 	try {
@@ -41,10 +44,13 @@ export function writeJournal(projectId: string, raw: string) {
 		fs.closeSync(fd);
 	}
 	fs.renameSync(tmp, file);
+	return true;
 }
 
 export function readJournal(projectId: string): string | null {
-	return readIfPresent(journalPath(projectId));
+	const file = journalPath(projectId);
+	if (isProjectFileDeleted(projectId)) return null;
+	return readIfPresent(file);
 }
 
 function readIfPresent(file: string): string | null {
