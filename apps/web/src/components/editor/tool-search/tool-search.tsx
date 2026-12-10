@@ -179,8 +179,8 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 		if (runTool(tool)) onDone();
 	};
 	return (
-		<div className="flex flex-col">
-			<div className="flex items-center gap-2 border-b px-3">
+		<div className="flex w-full min-w-0 flex-col">
+			<div className="flex min-w-0 items-center gap-2 border-b px-3">
 				<HugeiconsIcon icon={Search01Icon} className="text-muted-foreground size-4 shrink-0" />
 				<input
 					autoFocus
@@ -204,10 +204,10 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 				/>
 				<kbd className="border-border/80 bg-muted/60 text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none" data-no-translate="">Esc</kbd>
 			</div>
-			<div ref={listRef} className="max-h-[50vh] overflow-y-auto py-1.5" role="listbox" aria-label={t("Tools")} data-tool-results={results.length}>
+			<div ref={listRef} className="max-h-[50vh] min-w-0 overflow-y-auto py-1.5" role="listbox" aria-label={t("Tools")} data-tool-results={results.length}>
 				{hasQuery && results.length === 0 && <p className="text-muted-foreground px-3 py-3 text-xs">{t("Nothing with that name")}</p>}
 				{!hasQuery && (
-					<div className="flex items-center justify-between gap-3 px-3 pt-1 pb-1.5">
+					<div className="flex min-w-0 items-center justify-between gap-3 px-3 pt-1 pb-1.5">
 						<span className="text-muted-foreground shrink-0 whitespace-nowrap text-[11px] font-medium" data-tool-quick-heading="">
 							{t("Quick actions")}
 						</span>
@@ -236,7 +236,7 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 							onMouseMove={() => setActive(index)}
 							onClick={() => pick(tool)}
 							className={cn(
-								"flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm transition-colors duration-100",
+								"flex w-full min-w-0 items-center justify-between gap-3 px-3 py-1.5 text-left text-sm transition-colors duration-100",
 								index === active && "bg-accent",
 								why && "text-muted-foreground",
 							)}

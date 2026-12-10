@@ -457,7 +457,9 @@ describe("ECO-04: App Settings, Shortcuts Dialog, Cmd+K Command Palette & Agent 
 		expect(src).toContain(">Esc</kbd>");
 		expect(src).not.toContain(">esc</kbd>");
 		expect(src).toContain("font-mono");
-		// DEF-QA-04: "Быстрые действия" never wraps into 2 lines beside the helper description
+		// DEF-QA-04 & DEF-QA-R2-01: "Быстрые действия" never wraps into 2 lines AND SearchBody/listRef carry min-w-0 so CSS Grid DialogContent never inflates past max-w-lg
+		expect(src).toContain('<div className="flex w-full min-w-0 flex-col">');
+		expect(src).toContain('<div ref={listRef} className="max-h-[50vh] min-w-0 overflow-y-auto py-1.5"');
 		expect(src).toContain('className="text-muted-foreground shrink-0 whitespace-nowrap text-[11px] font-medium" data-tool-quick-heading=""');
 		expect(src).toContain("min-w-0 truncate");
 	});
