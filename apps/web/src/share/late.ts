@@ -291,7 +291,7 @@ export function lateBody(t: LateTarget, mediaUrl: string, intent: PublishIntent)
 			throw new Error("YouTube: choose the audience (Made for kids or Not made for kids).");
 		}
 		const artwork = t.artwork ?? x.artwork;
-		const requiresThumb = artwork?.kind === "custom" || (artwork?.kind === "frame" && Boolean(artwork.coverImage));
+		const requiresThumb = artwork?.kind === "custom" || artwork?.kind === "frame";
 		if (requiresThumb && !t.thumbnail) {
 			throw new Error("YouTube: selected cover thumbnail is missing.");
 		}

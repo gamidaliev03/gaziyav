@@ -176,17 +176,19 @@ function cleanExtra(x: PostExtra, platform: Platform): PostExtra {
 	if (x.artwork && typeof x.artwork === "object") {
 		if (x.artwork.kind === "auto") {
 			out.artwork = { kind: "auto" };
-		} else if (x.artwork.kind === "frame" && Number.isFinite(x.artwork.frameMs)) {
+		} else if (x.artwork.kind === "frame") {
+			const frameMs = Number.isFinite(x.artwork.frameMs) ? Math.max(0, Math.round(x.artwork.frameMs)) : 0;
 			out.artwork = {
 				kind: "frame",
-				frameMs: Math.max(0, Math.round(x.artwork.frameMs)),
+				frameMs,
 				...(typeof x.artwork.coverImage === "string" && x.artwork.coverImage.trim() ? { coverImage: x.artwork.coverImage.trim() } : {}),
 				...(typeof x.artwork.checksum === "string" && x.artwork.checksum ? { checksum: x.artwork.checksum } : {}),
+				...(typeof x.artwork.error === "string" && x.artwork.error.trim() ? { error: x.artwork.error.trim().slice(0, 300) } : {}),
 			};
-		} else if (x.artwork.kind === "custom" && typeof x.artwork.coverImage === "string" && x.artwork.coverImage.trim()) {
+		} else if (x.artwork.kind === "custom") {
 			out.artwork = {
 				kind: "custom",
-				coverImage: x.artwork.coverImage.trim(),
+				coverImage: typeof x.artwork.coverImage === "string" ? x.artwork.coverImage.trim() : "",
 				...(typeof x.artwork.checksum === "string" && x.artwork.checksum ? { checksum: x.artwork.checksum } : {}),
 			};
 		}
@@ -631,12 +633,19 @@ async function runGroup(ids: string[]) {
 	}
 }
 
-function youtubeNeedsCover(p: Stored): { required: boolean; coverId?: string; expectedChecksum?: string } {
+function youtubeNeedsCover(p: Stored): { required: boolean; coverId?: string; expectedChecksum?: string; preparationError?: string } {
 	if (p.platform !== "youtube") return { required: false };
 	const artwork = p.extra?.artwork;
 	if (artwork?.kind === "auto") return { required: false };
-	if (artwork?.kind === "custom") return { required: true, coverId: artwork.coverImage, expectedChecksum: artwork.checksum };
-	if (artwork?.kind === "frame" && artwork.coverImage) return { required: true, coverId: artwork.coverImage, expectedChecksum: artwork.checksum };
+	if (artwork?.kind === "custom") return { required: true, coverId: artwork.coverImage || p.extra?.coverImage, expectedChecksum: artwork.checksum };
+	if (artwork?.kind === "frame") {
+		return {
+			required: true,
+			coverId: artwork.coverImage || p.extra?.coverImage,
+			expectedChecksum: artwork.checksum,
+			preparationError: artwork.error,
+		};
+	}
 	if (p.extra?.coverImage) return { required: true, coverId: p.extra.coverImage };
 	return { required: false };
 }
@@ -672,6 +681,7 @@ async function publish(id: string, mediaUrl: string, opId?: string) {
 					error: checksumMismatch
 						? "Selected YouTube cover checksum did not match. Retry cover or continue without cover."
 						: "Selected YouTube cover is missing or unreadable. Retry cover or continue without cover.",
+					...(coverReq.preparationError ? { errorDetail: coverReq.preparationError } : {}),
 					cancellable: false,
 				},
 				opId ? { expectedOpId: opId } : undefined,
@@ -956,7 +966,10 @@ export async function retryCoverLate(id: string, coverImage?: string) {
 		const cleanId = coverImage.trim();
 		const info = coverInfo(cleanId);
 		nextExtra.coverImage = cleanId;
-		nextExtra.artwork = { kind: "custom", coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) };
+		nextExtra.artwork =
+			p.extra?.artwork?.kind === "frame"
+				? { kind: "frame", frameMs: p.extra.artwork.frameMs, coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) }
+				: { kind: "custom", coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) };
 	}
 	patch(id, {
 		state: "uploading",

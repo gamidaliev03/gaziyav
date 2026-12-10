@@ -404,6 +404,40 @@ function resolveTargetTikTok(
 	};
 }
 
+/**
+ * Prepares a YouTube frame cover without ever silently downgrading explicit `kind: "frame"` intent to `"auto"`.
+ * On frame capture or upload failure, returns a `frame` intent carrying the error so the server pauses the target
+ * (`pauseReason: "cover_failed"`) with zero publish requests until Retry or explicit Continue without cover.
+ */
+export async function prepareYouTubeFrameArtwork(opts: {
+	frameMs: number;
+	captureFrame: () => Promise<Blob>;
+	uploadFrameCover: (blob: Blob) => Promise<{ id: string; checksum?: string }>;
+}): Promise<Extract<ArtworkIntent, { kind: "frame" }>> {
+	const frameMs = Number.isFinite(opts.frameMs) ? Math.max(0, Math.round(opts.frameMs)) : 0;
+	let blob: Blob;
+	try {
+		blob = await opts.captureFrame();
+		if (!blob || blob.size <= 0) throw new Error("Captured cover frame was empty.");
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error || "Frame capture failed");
+		return { kind: "frame", frameMs, error: `Frame capture failed: ${msg}` };
+	}
+	try {
+		const uploaded = await opts.uploadFrameCover(blob);
+		if (!uploaded?.id) throw new Error("Cover upload returned no image ID.");
+		return {
+			kind: "frame",
+			frameMs,
+			coverImage: uploaded.id,
+			...(uploaded.checksum ? { checksum: uploaded.checksum } : {}),
+		};
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error || "Cover upload failed");
+		return { kind: "frame", frameMs, error: `Cover upload failed: ${msg}` };
+	}
+}
+
 /** The SMM way: one render per distinct file, each handed over once; each account with its own text and fields. */
 async function smmHandOver(
 	editor: EditorCore,
@@ -413,7 +447,7 @@ async function smmHandOver(
 	abort: AbortController,
 	progress: (p: number, stage: string) => void,
 ) {
-	const { renderFor, frameJpeg, uploadCover } = await import("./smm/client");
+	const { renderFor, frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
 	const seconds = timelineSeconds(editor);
 	const list = smmTargets(editor, input.targets, input.smm?.entries ?? [], !!input.vertical);
 	const blocked = list.find((x) => x.spec.blocked);
@@ -428,7 +462,7 @@ async function smmHandOver(
 			void shareApi.renewVideoLeases(stagedVideoIds).catch(() => {});
 		}
 		const stage = group[0].spec.vertical ? t("Making it vertical…") : t("Exporting the video");
-		const covers = new Map<string, string>();
+		const frameArtworks = new Map<string, Extract<ArtworkIntent, { kind: "frame" }>>();
 		const file = await renderFor(
 			editor,
 			group[0].spec,
@@ -437,11 +471,30 @@ async function smmHandOver(
 			async () => {
 				// YouTube's cover: a picture of the posted frame (TikTok and Instagram take the frame's time instead)
 				for (const x of group) {
-					if (x.account.platform !== "youtube" || x.entry?.cover === null || x.entry?.cover === undefined || covers.has(x.account.id)) continue;
-					if (input.youtubeArtwork?.kind === "custom") continue;
-					const blob = await frameJpeg(editor, x.entry.cover, editor.project.getActive().settings.canvasSize).catch(() => null);
-					const id = blob ? await uploadCover(blob).catch(() => null) : null;
-					if (id) covers.set(x.account.id, id);
+					if (x.account.platform !== "youtube" || frameArtworks.has(x.account.id)) continue;
+					if (input.youtubeArtwork?.kind === "custom" || input.youtubeArtwork?.kind === "auto") continue;
+					if (input.youtubeArtwork?.kind === "frame") {
+						if (input.youtubeArtwork.coverImage) {
+							frameArtworks.set(x.account.id, input.youtubeArtwork);
+						} else {
+							const frameMs = input.youtubeArtwork.frameMs;
+							const art = await prepareYouTubeFrameArtwork({
+								frameMs,
+								captureFrame: () => frameJpeg(editor, frameMs / 1000, editor.project.getActive().settings.canvasSize),
+								uploadFrameCover: uploadCoverWithChecksum,
+							});
+							frameArtworks.set(x.account.id, art);
+						}
+						continue;
+					}
+					if (x.entry?.cover === null || x.entry?.cover === undefined) continue;
+					const coverSeconds = x.entry.cover;
+					const art = await prepareYouTubeFrameArtwork({
+						frameMs: Math.round(coverSeconds * 1000),
+						captureFrame: () => frameJpeg(editor, coverSeconds, editor.project.getActive().settings.canvasSize),
+						uploadFrameCover: uploadCoverWithChecksum,
+					});
+					frameArtworks.set(x.account.id, art);
 				}
 			},
 		);
@@ -458,11 +511,14 @@ async function smmHandOver(
 			const e = x.entry;
 			const targetText = e ? { title: e.title, description: postedDescription(e, seconds), hashtags: e.hashtags.join(" "), tags: e.tags } : undefined;
 			const targetCaption = captionFor(targetText ?? input.text);
-			const coverId = input.youtubeArtwork?.kind === "custom" ? input.youtubeArtwork.coverImage : covers.get(x.account.id);
+			const preparedFrame = frameArtworks.get(x.account.id);
 			const ytArtwork: ArtworkIntent | undefined =
 				x.account.platform === "youtube"
-					? input.youtubeArtwork ?? (e && e.cover !== null ? { kind: "frame", frameMs: Math.round(e.cover * 1000), ...(coverId ? { coverImage: coverId } : {}) } : { kind: "auto" })
+					? input.youtubeArtwork?.kind === "custom" || input.youtubeArtwork?.kind === "auto"
+						? input.youtubeArtwork
+						: preparedFrame ?? (input.youtubeArtwork?.kind === "frame" ? input.youtubeArtwork : e && e.cover !== null ? { kind: "frame", frameMs: Math.round(e.cover * 1000) } : { kind: "auto" })
 					: undefined;
+			const coverId = ytArtwork && ytArtwork.kind !== "auto" ? ytArtwork.coverImage : undefined;
 			const extra: PostExtra | undefined =
 				e || ytArtwork || input.madeForKids !== undefined
 					? {
@@ -555,10 +611,24 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 		}
 		let rendered: ArrayBuffer | DiskExport;
 		let restore: (() => void) | null = null;
+		let resolvedYoutubeArtwork: ArtworkIntent | undefined = input.youtubeArtwork;
 		try {
 			if (input.vertical) {
 				input.onProgress?.(0, first);
 				restore = await verticalForExport(editor, stopped);
+			}
+			if (
+				resolvedYoutubeArtwork?.kind === "frame" &&
+				!resolvedYoutubeArtwork.coverImage &&
+				input.targets.some((a) => a.platform === "youtube")
+			) {
+				const { frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
+				const frameMs = resolvedYoutubeArtwork.frameMs;
+				resolvedYoutubeArtwork = await prepareYouTubeFrameArtwork({
+					frameMs,
+					captureFrame: () => frameJpeg(editor, frameMs / 1000, editor.project.getActive().settings.canvasSize),
+					uploadFrameCover: uploadCoverWithChecksum,
+				});
 			}
 			jobCenter.update(POST_JOB, { stage: t("Exporting the video") });
 			input.onProgress?.(0, t("Exporting the video"));
@@ -592,8 +662,8 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 			const ytExtra: PostExtra | undefined =
 				a.platform === "youtube"
 					? {
-							...(input.youtubeArtwork ? { artwork: input.youtubeArtwork } : { artwork: { kind: "auto" } }),
-							...(input.youtubeArtwork && input.youtubeArtwork.kind !== "auto" && input.youtubeArtwork.coverImage ? { coverImage: input.youtubeArtwork.coverImage } : {}),
+							...(resolvedYoutubeArtwork ? { artwork: resolvedYoutubeArtwork } : { artwork: { kind: "auto" } }),
+							...(resolvedYoutubeArtwork && resolvedYoutubeArtwork.kind !== "auto" && resolvedYoutubeArtwork.coverImage ? { coverImage: resolvedYoutubeArtwork.coverImage } : {}),
 							...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
 						}
 					: undefined;

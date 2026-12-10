@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { lateBody } from "../late";
+import { prepareYouTubeFrameArtwork } from "../client";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "gz-svc07-"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -305,5 +306,197 @@ describe("SVC-07: Honor selected YouTube artwork and audience metadata", () => {
 			{ kind: "now" },
 		);
 		expect((igBody.platforms as Array<{ platformSpecificData: Record<string, unknown> }>)[0].platformSpecificData).toEqual({ thumbOffset: 2500 });
+	});
+
+	test("SVC-R10: artwork.kind='frame' enforces strict thumbnail requirement across lateBody, SMM/API capture/upload failures, and server pause/recovery", async () => {
+		// 1. Pure adapter rejects frame intent without thumbnail identically to custom intent, while auto succeeds
+		expect(() =>
+			lateBody(
+				{
+					platform: "youtube",
+					accountId: "yt-1",
+					title: "Frame without thumb",
+					caption: "c",
+					tags: [],
+					privacy: "private",
+					madeForKids: false,
+					artwork: { kind: "frame", frameMs: 2000 },
+				},
+				"https://media.zernio.com/v.mp4",
+				{ kind: "now" },
+			),
+		).toThrow(/cover thumbnail/i);
+
+		const frameWithThumb = lateBody(
+			{
+				platform: "youtube",
+				accountId: "yt-1",
+				title: "Frame with thumb",
+				caption: "c",
+				tags: [],
+				privacy: "private",
+				madeForKids: false,
+				artwork: { kind: "frame", frameMs: 2000 },
+				thumbnail: "https://media.zernio.com/frame-cover.jpg",
+			},
+			"https://media.zernio.com/v.mp4",
+			{ kind: "now" },
+		);
+		expect((frameWithThumb.mediaItems as Array<Record<string, unknown>>)[0].thumbnail).toBe("https://media.zernio.com/frame-cover.jpg");
+
+		const autoBody = lateBody(
+			{
+				platform: "youtube",
+				accountId: "yt-1",
+				title: "Auto mode",
+				caption: "c",
+				tags: [],
+				privacy: "private",
+				madeForKids: false,
+				artwork: { kind: "auto" },
+			},
+			"https://media.zernio.com/v.mp4",
+			{ kind: "now" },
+		);
+		expect((autoBody.mediaItems as Array<Record<string, unknown>>)[0].thumbnail).toBeUndefined();
+
+		// 2. Negative fixture: client frame capture failure -> preserves frame intent with error -> server pauses with 0 creates
+		const failedCapture = await prepareYouTubeFrameArtwork({
+			frameMs: 2000,
+			captureFrame: async () => {
+				throw new Error("canvas frame decoder failed");
+			},
+			uploadFrameCover: async () => {
+				throw new Error("must not upload when capture failed");
+			},
+		});
+		expect(failedCapture.kind).toBe("frame");
+		expect(failedCapture.frameMs).toBe(2000);
+		expect(failedCapture.coverImage).toBeUndefined();
+		expect(failedCapture.error).toMatch(/Frame capture failed.*canvas frame decoder failed/);
+
+		const [rowCaptureFail] = runner.createLate({
+			video: stageVideo(),
+			project: "Frame capture failure",
+			targets: [
+				{
+					platform: "youtube",
+					accountId: "yt-1",
+					madeForKids: false,
+					extra: { artwork: failedCapture, coverMs: 2000 },
+				},
+			],
+			text,
+			intent: { kind: "now" },
+		});
+		const pausedCapture = await waitForSettled(rowCaptureFail.id);
+		expect(pausedCapture?.state).toBe("paused");
+		expect(pausedCapture?.pauseReason).toBe("cover_failed");
+		expect(pausedCapture?.errorDetail).toMatch(/Frame capture failed/);
+		expect(createdPosts.length).toBe(0);
+
+		// 3. Negative fixture: client cover upload failure -> preserves frame intent with error -> server pauses with 0 creates
+		const failedUpload = await prepareYouTubeFrameArtwork({
+			frameMs: 3500,
+			captureFrame: async () => new Blob([VALID_JPEG], { type: "image/jpeg" }),
+			uploadFrameCover: async () => {
+				throw new Error("local cover endpoint returned 500");
+			},
+		});
+		expect(failedUpload.kind).toBe("frame");
+		expect(failedUpload.coverImage).toBeUndefined();
+		expect(failedUpload.error).toMatch(/Cover upload failed.*500/);
+
+		const [rowUploadFail] = runner.createLate({
+			video: stageVideo(),
+			project: "Frame upload failure",
+			targets: [
+				{
+					platform: "youtube",
+					accountId: "yt-1",
+					madeForKids: false,
+					extra: { artwork: failedUpload, coverMs: 3500 },
+				},
+			],
+			text,
+			intent: { kind: "now" },
+		});
+		const pausedUpload = await waitForSettled(rowUploadFail.id);
+		expect(pausedUpload?.state).toBe("paused");
+		expect(pausedUpload?.pauseReason).toBe("cover_failed");
+		expect(pausedUpload?.errorDetail).toMatch(/Cover upload failed/);
+		expect(createdPosts.length).toBe(0);
+
+		// 4. Negative fixture: API caller submits { kind: "frame", frameMs: 2000 } with no coverImage at all -> pauses with 0 creates
+		videoUploads = 0;
+		const [rowMissingFrameAsset] = runner.createLate({
+			video: stageVideo(),
+			project: "Missing frame asset",
+			targets: [
+				{
+					platform: "youtube",
+					accountId: "yt-1",
+					madeForKids: false,
+					extra: { artwork: { kind: "frame", frameMs: 2000 } },
+				},
+			],
+			text,
+			intent: { kind: "now" },
+		});
+		const pausedMissing = await waitForSettled(rowMissingFrameAsset.id);
+		expect(pausedMissing?.state).toBe("paused");
+		expect(pausedMissing?.pauseReason).toBe("cover_failed");
+		expect(videoUploads).toBe(1);
+		expect(createdPosts.length).toBe(0);
+
+		// Retrying with a recovered frame cover reuses retained video upload and publishes WITH thumbnail
+		const recovered = await smmServer.saveCoverWithChecksum(
+			VALID_JPEG.buffer.slice(VALID_JPEG.byteOffset, VALID_JPEG.byteOffset + VALID_JPEG.byteLength),
+		);
+		await runner.retryCoverLate(rowMissingFrameAsset.id, recovered.id);
+		const doneAfterRetry = await waitForSettled(rowMissingFrameAsset.id);
+		expect(doneAfterRetry?.state).toBe("done");
+		expect(doneAfterRetry?.extra?.artwork).toMatchObject({ kind: "frame", frameMs: 2000, coverImage: recovered.id });
+		expect(videoUploads).toBe(1);
+		expect(createdPosts.length).toBe(1);
+		expect(String((createdPosts[0].mediaItems as Array<Record<string, unknown>>)[0].thumbnail)).toMatch(/cover\.jpg$/);
+
+		// Explicit Continue without cover on a frame-paused post requires confirm=true and proceeds without thumbnail
+		await expect(runner.continueWithoutCoverLate(rowCaptureFail.id, false)).rejects.toThrow(/Explicit confirmation/i);
+		expect(createdPosts.length).toBe(1);
+		await runner.continueWithoutCoverLate(rowCaptureFail.id, true);
+		const doneFallback = await waitForSettled(rowCaptureFail.id);
+		expect(doneFallback?.state).toBe("done");
+		expect(createdPosts.length).toBe(2);
+		expect((createdPosts[1].mediaItems as Array<Record<string, unknown>>)[0].thumbnail).toBeUndefined();
+
+		// 5. Positive fixture: successful frame capture + upload publishes WITH thumbnail
+		const savedGoodFrame = await prepareYouTubeFrameArtwork({
+			frameMs: 1500,
+			captureFrame: async () => new Blob([VALID_JPEG], { type: "image/jpeg" }),
+			uploadFrameCover: async (blob) => smmServer.saveCoverWithChecksum(await blob.arrayBuffer()),
+		});
+		expect(savedGoodFrame.kind).toBe("frame");
+		expect(savedGoodFrame.coverImage).toBeTruthy();
+		expect(savedGoodFrame.checksum).toBeTruthy();
+
+		const [rowGoodFrame] = runner.createLate({
+			video: stageVideo(),
+			project: "Good frame cover",
+			targets: [
+				{
+					platform: "youtube",
+					accountId: "yt-1",
+					madeForKids: true,
+					extra: { artwork: savedGoodFrame, coverImage: savedGoodFrame.coverImage, coverMs: 1500 },
+				},
+			],
+			text,
+			intent: { kind: "now" },
+		});
+		const doneGood = await waitForSettled(rowGoodFrame.id);
+		expect(doneGood?.state).toBe("done");
+		expect(createdPosts.length).toBe(3);
+		expect(String((createdPosts[2].mediaItems as Array<Record<string, unknown>>)[0].thumbnail)).toMatch(/cover\.jpg$/);
 	});
 });
