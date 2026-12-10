@@ -495,6 +495,114 @@ describe("SVC-14: Require evidence before answering a visual AI task", () => {
 		assert.equal(blocked.code, "images-invalid");
 		assert.equal(promptCalls, 0);
 	});
+
+	test("SVC-R04: rejects corrupt VP8/VP8L WebP, corrupt GIF LZW, and JPEG undefined DQT/DHT table IDs while accepting real animated WebP/GIF and progressive JPEG", async () => {
+		const { spawnSync } = require("node:child_process");
+		const makeWebp = (fourcc, chunkData) => {
+			const header = Buffer.alloc(20);
+			header.write("RIFF", 0, "ascii");
+			header.writeUInt32LE(4 + 8 + chunkData.length, 4);
+			header.write("WEBP", 8, "ascii");
+			header.write(fourcc, 12, "ascii");
+			header.writeUInt32LE(chunkData.length, 16);
+			return Buffer.concat([header, chunkData]);
+		};
+		const buildCraftedJpeg = ({ width, height, scanBytes, sofDqtRef = 0, sosHuffRef = 0x00 }) => {
+			const soi = Buffer.from([0xff, 0xd8]);
+			const dqt = Buffer.concat([Buffer.from([0xff, 0xdb, 0x00, 67, 0x00]), Buffer.alloc(64, 1)]);
+			const dhtDc = Buffer.from([0xff, 0xc4, 0x00, 20, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]);
+			const dhtAc = Buffer.from([0xff, 0xc4, 0x00, 20, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]);
+			const sof = Buffer.alloc(13);
+			sof[0] = 0xff; sof[1] = 0xc0; sof.writeUInt16BE(11, 2);
+			sof[4] = 8; sof.writeUInt16BE(height, 5); sof.writeUInt16BE(width, 7);
+			sof[9] = 1; sof[10] = 1; sof[11] = 0x11; sof[12] = sofDqtRef;
+			const sos = Buffer.from([0xff, 0xda, 0x00, 8, 1, 1, sosHuffRef, 0, 63, 0]);
+			const eoi = Buffer.from([0xff, 0xd9]);
+			return Buffer.concat([soi, dqt, dhtDc, dhtAc, sof, sos, scanBytes, eoi]);
+		};
+
+		const corruptVp8l = makeWebp("VP8L", Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x00, 0xff]));
+		const corruptVp8 = makeWebp("VP8 ", Buffer.from([0x30, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x04, 0x00, 0x04, 0x00, 0xff, 0xff]));
+		const corruptGifLzw = Buffer.from([
+			0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x10, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00,
+			0xff, 0x00, 0x00, 0x00, 0xff, 0x00,
+			0x2c, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00, 0x00,
+			0x08, 0x01, 0xff, 0x00, 0x3b,
+		]);
+		// 16x16 GIF whose LZW stream sends Clear + EOI immediately (0 decoded pixels instead of 256)
+		const emptyPixelsGif = Buffer.from([
+			0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x10, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00,
+			0xff, 0x00, 0x00, 0x00, 0xff, 0x00,
+			0x2c, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00, 0x00,
+			0x02, 0x01, 0x2c, 0x00, 0x3b, // clear=4 (100), eoi=5 (101) -> 0b00101100 = 0x2c
+		]);
+		// 1x1 GIF whose first code is invalid (>= clearCode)
+		const badFirstCodeGif = Buffer.from([
+			0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
+			0xff, 0x00, 0x00, 0x00, 0xff, 0x00,
+			0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+			0x02, 0x01, 0x3f, 0x00, 0x3b, // code=7 (>= clear=4)
+		]);
+		const jpegBadDqt = buildCraftedJpeg({ width: 8, height: 8, scanBytes: Buffer.from([0x00]), sofDqtRef: 3, sosHuffRef: 0x00 });
+		const jpegBadDht = buildCraftedJpeg({ width: 8, height: 8, scanBytes: Buffer.from([0x00]), sofDqtRef: 0, sosHuffRef: 0x33 });
+		const jpegBadScan = buildCraftedJpeg({ width: 8, height: 8, scanBytes: Buffer.from([0xfe, 0xfe]), sofDqtRef: 0, sosHuffRef: 0x00 });
+
+		let promptCalls = 0;
+		agentHost._testing.setHost({
+			agents: {
+				AgentSession: class FakeSession {
+					constructor(cfg) { this.cfg = cfg; }
+					async start() { return { promptCapabilities: { image: true }, configOptions: [] }; }
+					async prompt() {
+						promptCalls++;
+						this.cfg.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+					}
+					close() {}
+				},
+			},
+		});
+
+		const bypassCases = [
+			["corrupt-vp8l-26b", corruptVp8l, "image/webp"],
+			["corrupt-vp8-32b", corruptVp8, "image/webp"],
+			["corrupt-gif-lzw-35b", corruptGifLzw, "image/gif"],
+			["empty-pixels-gif", emptyPixelsGif, "image/gif"],
+			["bad-first-code-gif", badFirstCodeGif, "image/gif"],
+			["jpeg-undefined-dqt-table", jpegBadDqt, "image/jpeg"],
+			["jpeg-undefined-dht-table", jpegBadDht, "image/jpeg"],
+			["jpeg-corrupt-entropy-scan", jpegBadScan, "image/jpeg"],
+		];
+		for (const [label, buf, mime] of bypassCases) {
+			assert.equal(agentHost._testing.verifyDecodableImage(buf, mime), null, `verifyDecodableImage should reject ${label}`);
+			const ans = await agentHost._testing.oneShotOn({
+				agent: "claude",
+				task: "required-frame",
+				prompt: "Describe frame",
+				requireImages: true,
+				expectedImages: 1,
+				images: [{ data: buf.toString("base64"), mime }],
+			});
+			assert.equal(ans.ok, false, `oneShotOn should reject ${label}`);
+			assert.equal(ans.code, "images-invalid", `expected images-invalid for ${label}`);
+		}
+		assert.equal(promptCalls, 0);
+
+		// Positive counterexamples: minimal 1x1 GIF, animated GIF, animated VP8X WebP, and optimal-Huffman JPEG must pass
+		const minimal1x1Gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+		assert.deepEqual(agentHost._testing.verifyDecodableImage(minimal1x1Gif, "image/gif"), { width: 1, height: 1 });
+
+		const gen = (args) => {
+			const r = spawnSync("ffmpeg", ["-nostdin", "-v", "error", ...args, "pipe:1"], { maxBuffer: 16 * 1024 * 1024 });
+			assert.equal(r.status, 0, `ffmpeg gen failed: ${String(r.stderr)}`);
+			return r.stdout;
+		};
+		const animWebp = gen(["-f", "lavfi", "-i", "testsrc=size=16x16:rate=2", "-frames:v", "2", "-c:v", "libwebp_anim", "-f", "webp"]);
+		const animGif = gen(["-f", "lavfi", "-i", "testsrc=size=16x16:rate=2", "-frames:v", "2", "-f", "gif"]);
+		const optJpg = gen(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=1", "-frames:v", "1", "-huffman", "optimal", "-f", "mjpeg"]);
+		assert.deepEqual(agentHost._testing.verifyDecodableImage(animWebp, "image/webp"), { width: 16, height: 16 });
+		assert.deepEqual(agentHost._testing.verifyDecodableImage(animGif, "image/gif"), { width: 16, height: 16 });
+		assert.deepEqual(agentHost._testing.verifyDecodableImage(optJpg, "image/jpeg"), { width: 32, height: 24 });
+	});
 });
 
 describe("SVC-15: Share the model-call ceiling across retries, fallback, JSON repair and reconnects", () => {

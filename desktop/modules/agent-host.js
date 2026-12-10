@@ -11,6 +11,7 @@
 // never touched (it reserves room for the native column when it is shown).
 "use strict";
 const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme, BrowserWindow, nativeImage } = require("electron");
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -1088,11 +1089,12 @@ function verifyJpegPayload(bytes) {
 	if (bytes.length < 20 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
 	let pos = 2;
 	let sof = null;
-	let sawDqt = false;
-	let sawDht = false;
+	const definedDqt = new Set();
+	const definedDhtDc = new Set();
+	const definedDhtAc = new Set();
 	let sawSos = false;
 	let sawEoi = false;
-	const sofComponentIds = new Set();
+	const sofComponents = new Map();
 
 	while (pos < bytes.length) {
 		if (bytes[pos] !== 0xff) return null;
@@ -1121,26 +1123,32 @@ function verifyJpegPayload(bytes) {
 			const height = bytes.readUInt16BE(segStart + 1);
 			const width = bytes.readUInt16BE(segStart + 3);
 			const numComp = bytes[segStart + 5];
+			const isLossless = marker === 0xc3 || marker === 0xc7 || marker === 0xcb || marker === 0xcf;
+			const isProgressive = marker === 0xc2 || marker === 0xc6 || marker === 0xca || marker === 0xce;
 			if (marker === 0xc0 && precision !== 8) return null;
 			if (precision !== 8 && precision !== 12 && precision !== 16) return null;
 			if (!validDimensions(width, height)) return null;
 			if (numComp < 1 || numComp > 4 || len !== 8 + numComp * 3) return null;
-			sofComponentIds.clear();
+			sofComponents.clear();
 			for (let i = 0; i < numComp; i++) {
 				const base = segStart + 6 + i * 3;
 				const compId = bytes[base];
 				const sampling = bytes[base + 1];
+				const tq = bytes[base + 2];
 				const h = sampling >> 4;
 				const v = sampling & 0x0f;
 				if (h < 1 || h > 4 || v < 1 || v > 4) return null;
-				sofComponentIds.add(compId);
+				if (!isLossless && tq > 3) return null;
+				if (sofComponents.has(compId)) return null;
+				sofComponents.set(compId, { tq });
 			}
 			sof = {
 				width,
 				height,
 				numComp,
 				marker,
-				isLossless: marker === 0xc3 || marker === 0xc7 || marker === 0xcb || marker === 0xcf,
+				isLossless,
+				isProgressive,
 				isArithmetic: marker >= 0xc9,
 			};
 			pos = segEnd;
@@ -1157,10 +1165,10 @@ function verifyJpegPayload(bytes) {
 				if ((pq !== 0 && pq !== 1) || tq > 3) return null;
 				const tableSize = pq === 0 ? 64 : 128;
 				if (p + tableSize > segEnd) return null;
+				definedDqt.add(tq);
 				p += tableSize;
 			}
 			if (p !== segEnd) return null;
-			sawDqt = true;
 			pos = segEnd;
 			continue;
 		}
@@ -1182,11 +1190,12 @@ function verifyJpegPayload(bytes) {
 					codeSpace = (codeSpace << 1) + count;
 					if (codeSpace > (1 << bits)) return null;
 				}
-				if (symCount > 256 || p + 16 + symCount > segEnd) return null;
+				if (symCount === 0 || symCount > 256 || p + 16 + symCount > segEnd) return null;
+				if (tc === 0) definedDhtDc.add(th);
+				else definedDhtAc.add(th);
 				p += 16 + symCount;
 			}
 			if (p !== segEnd) return null;
-			sawDht = true;
 			pos = segEnd;
 			continue;
 		}
@@ -1195,11 +1204,23 @@ function verifyJpegPayload(bytes) {
 			if (!sof || len < 6) return null;
 			const ns = bytes[segStart];
 			if (ns < 1 || ns > sof.numComp || len !== 6 + ns * 2) return null;
+			const ss = bytes[segStart + 1 + ns * 2];
+			const se = bytes[segStart + 2 + ns * 2];
+			const ah = bytes[segStart + 3 + ns * 2] >> 4;
+			if (!sof.isLossless && (ss > se || se > 63)) return null;
+			const needsDc = !sof.isArithmetic && (sof.isLossless || !sof.isProgressive || (ss === 0 && ah === 0));
+			const needsAc = !sof.isArithmetic && !sof.isLossless && (!sof.isProgressive || se > 0);
 			for (let i = 0; i < ns; i++) {
 				const compId = bytes[segStart + 1 + i * 2];
 				const tbl = bytes[segStart + 2 + i * 2];
-				if (!sofComponentIds.has(compId)) return null;
-				if ((tbl >> 4) > 3 || (tbl & 0x0f) > 3) return null;
+				const comp = sofComponents.get(compId);
+				if (!comp) return null;
+				if (!sof.isLossless && !definedDqt.has(comp.tq)) return null;
+				const td = tbl >> 4;
+				const ta = tbl & 0x0f;
+				if (td > 3 || ta > 3) return null;
+				if (needsDc && !definedDhtDc.has(td)) return null;
+				if (needsAc && !definedDhtAc.has(ta)) return null;
 			}
 			pos = segEnd;
 			let scanBytes = 0;
@@ -1235,9 +1256,17 @@ function verifyJpegPayload(bytes) {
 	}
 
 	if (!sof || !sawSos || !sawEoi) return null;
-	if (!sof.isLossless && !sawDqt) return null;
-	if (!sof.isArithmetic && !sawDht) return null;
+	if (!sof.isLossless && definedDqt.size === 0) return null;
+	if (!sof.isArithmetic && definedDhtDc.size === 0 && definedDhtAc.size === 0) return null;
 	return { width: sof.width, height: sof.height };
+}
+
+function wrapStandaloneWebpChunk(chunk) {
+	const riff = Buffer.alloc(12);
+	riff.write("RIFF", 0, "ascii");
+	riff.writeUInt32LE(4 + chunk.length, 4);
+	riff.write("WEBP", 8, "ascii");
+	return Buffer.concat([riff, chunk]);
 }
 
 function verifyWebpSubchunks(buf) {
@@ -1247,6 +1276,7 @@ function verifyWebpSubchunks(buf) {
 		const fourcc = buf.subarray(offset, offset + 4).toString("ascii");
 		const size = buf.readUInt32LE(offset + 4);
 		if (offset + 8 + size > buf.length) return null;
+		const padded = size + (size & 1);
 		const data = buf.subarray(offset + 8, offset + 8 + size);
 		if (fourcc === "VP8 ") {
 			if (size <= 10) return null;
@@ -1259,7 +1289,8 @@ function verifyWebpSubchunks(buf) {
 			const width = data.readUInt16LE(6) & 0x3fff;
 			const height = data.readUInt16LE(8) & 0x3fff;
 			if (!validDimensions(width, height)) return null;
-			frame = { width, height };
+			const chunkEnd = Math.min(buf.length, offset + 8 + padded);
+			frame = { width, height, chunk: buf.subarray(offset, chunkEnd) };
 		} else if (fourcc === "VP8L") {
 			if (size <= 5 || data[0] !== 0x2f) return null;
 			const bits = data.readUInt32LE(1);
@@ -1267,9 +1298,10 @@ function verifyWebpSubchunks(buf) {
 			const height = ((bits >>> 14) & 0x3fff) + 1;
 			const version = (bits >>> 29) & 0x7;
 			if (version !== 0 || !validDimensions(width, height)) return null;
-			frame = { width, height };
+			const chunkEnd = Math.min(buf.length, offset + 8 + padded);
+			frame = { width, height, chunk: buf.subarray(offset, chunkEnd) };
 		}
-		offset += 8 + size + (size & 1);
+		offset += 8 + padded;
 	}
 	return frame;
 }
@@ -1283,6 +1315,7 @@ function verifyWebpPayload(bytes) {
 	let offset = 12;
 	let vp8x = null;
 	let decoded = null;
+	let firstAnimDecodeBuf = null;
 
 	while (offset + 8 <= end) {
 		const fourcc = bytes.subarray(offset, offset + 4).toString("ascii");
@@ -1302,12 +1335,87 @@ function verifyWebpPayload(bytes) {
 		} else if (fourcc === "ANMF" && vp8x) {
 			if (size <= 16) return null;
 			const animFrame = verifyWebpSubchunks(data.subarray(16));
-			if (animFrame) decoded = animFrame;
+			if (!animFrame) return null;
+			if (!firstAnimDecodeBuf && animFrame.chunk) {
+				firstAnimDecodeBuf = wrapStandaloneWebpChunk(animFrame.chunk);
+			}
+			decoded = animFrame;
 		}
 		offset += 8 + size + (size & 1);
 	}
 	if (!decoded) return null;
-	return vp8x ?? decoded;
+	const dims = vp8x ?? decoded;
+	return { width: dims.width, height: dims.height, decodeBuf: firstAnimDecodeBuf ?? bytes };
+}
+
+/**
+ * Bounded pure-Node GIF LZW bitstream verifier: validates code table transitions and ensures
+ * the frame decodes cleanly to the exact expected pixel count (`imgW * imgH`).
+ */
+function verifyGifLzwStream(chunks, lzwMin, expectedPixels) {
+	if (!Array.isArray(chunks) || chunks.length === 0 || !Number.isFinite(expectedPixels) || expectedPixels <= 0 || expectedPixels > MAX_IMAGE_PIXELS) {
+		return false;
+	}
+	const stream = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+	if (stream.length === 0) return false;
+	const clearCode = 1 << lzwMin;
+	const eoiCode = clearCode + 1;
+	let codeSize = lzwMin + 1;
+	let nextCode = eoiCode + 1;
+	let prevCode = -1;
+	const codeLen = new Uint32Array(4096);
+	for (let i = 0; i < clearCode; i++) codeLen[i] = 1;
+
+	let byteIdx = 0;
+	let bitBuf = 0;
+	let bitCount = 0;
+	let decodedPixels = 0;
+
+	while (true) {
+		while (bitCount < codeSize) {
+			if (byteIdx >= stream.length) {
+				return decodedPixels === expectedPixels;
+			}
+			bitBuf |= stream[byteIdx++] << bitCount;
+			bitCount += 8;
+		}
+		const code = bitBuf & ((1 << codeSize) - 1);
+		bitBuf >>>= codeSize;
+		bitCount -= codeSize;
+
+		if (code === clearCode) {
+			codeSize = lzwMin + 1;
+			nextCode = eoiCode + 1;
+			prevCode = -1;
+			continue;
+		}
+		if (code === eoiCode) {
+			return decodedPixels === expectedPixels;
+		}
+		if (prevCode === -1) {
+			if (code >= clearCode) return false;
+			decodedPixels += 1;
+			if (decodedPixels > expectedPixels) return false;
+			prevCode = code;
+			continue;
+		}
+		let runLen;
+		if (code < nextCode) {
+			runLen = codeLen[code];
+		} else if (code === nextCode && nextCode < 4096) {
+			runLen = codeLen[prevCode] + 1;
+		} else {
+			return false;
+		}
+		decodedPixels += runLen;
+		if (decodedPixels > expectedPixels) return false;
+		if (nextCode < 4096) {
+			codeLen[nextCode] = codeLen[prevCode] + 1;
+			nextCode++;
+			if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+		}
+		prevCode = code;
+	}
 }
 
 function verifyGifPayload(bytes) {
@@ -1326,6 +1434,7 @@ function verifyGifPayload(bytes) {
 	}
 	let sawFrame = false;
 	let sawTrailer = false;
+	let totalDecodedPixels = 0;
 	while (pos < bytes.length) {
 		const intro = bytes[pos++];
 		if (intro === 0x3b) {
@@ -1358,6 +1467,7 @@ function verifyGifPayload(bytes) {
 			if (pos >= bytes.length) return null;
 			const lzwMin = bytes[pos++];
 			if (lzwMin < 2 || lzwMin > 8) return null;
+			const lzwChunks = [];
 			let lzwBytes = 0;
 			let terminated = false;
 			while (pos < bytes.length) {
@@ -1367,10 +1477,16 @@ function verifyGifPayload(bytes) {
 					break;
 				}
 				if (pos + subLen > bytes.length) return null;
+				lzwChunks.push(bytes.subarray(pos, pos + subLen));
 				lzwBytes += subLen;
 				pos += subLen;
 			}
 			if (!terminated || lzwBytes === 0) return null;
+			const framePixels = imgW * imgH;
+			if (!sawFrame || totalDecodedPixels + framePixels <= MAX_IMAGE_PIXELS) {
+				if (!verifyGifLzwStream(lzwChunks, lzwMin, framePixels)) return null;
+				totalDecodedPixels += framePixels;
+			}
 			sawFrame = true;
 			continue;
 		}
@@ -1379,9 +1495,53 @@ function verifyGifPayload(bytes) {
 	return sawFrame && sawTrailer ? { width, height } : null;
 }
 
+let cachedFfmpegPath;
+function resolveFfmpegBinary() {
+	if (cachedFfmpegPath !== undefined) return cachedFfmpegPath;
+	const exe = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+	const candidates = [];
+	if (process.env.STUDIO_BIN_DIR) candidates.push(path.join(process.env.STUDIO_BIN_DIR, exe));
+	try {
+		const resDir = resources();
+		if (resDir) candidates.push(path.join(resDir, "bin", exe));
+	} catch {}
+	candidates.push(path.resolve(__dirname, "..", "vendor", process.arch, "bin", exe));
+	candidates.push(path.resolve(__dirname, "..", "vendor", "bin", exe));
+	for (const candidate of candidates) {
+		try {
+			if (candidate && fs.existsSync(candidate)) {
+				cachedFfmpegPath = candidate;
+				return cachedFfmpegPath;
+			}
+		} catch {}
+	}
+	const probe = spawnSync(exe, ["-version"], { timeout: 2000, stdio: ["ignore", "ignore", "ignore"] });
+	cachedFfmpegPath = probe && !probe.error && probe.status === 0 ? exe : null;
+	return cachedFfmpegPath;
+}
+
+/**
+ * Decodes at least one frame through bundled/system ffmpeg in strict error-exploding mode
+ * (`-xerror -err_detect explode`) to guarantee compressed pixel payloads are genuinely decodable.
+ * Returns `true` on clean decode, `false` on decode error/timeout, or `null` if ffmpeg is unavailable.
+ */
+function verifyPixelsWithFfmpeg(buf, format) {
+	const bin = resolveFfmpegBinary();
+	if (!bin) return null;
+	const res = spawnSync(
+		bin,
+		["-v", "error", "-xerror", "-err_detect", "explode", "-f", format, "-i", "pipe:0", "-frames:v", "1", "-f", "null", "-"],
+		{ input: buf, maxBuffer: 1024 * 1024, timeout: 4000, encoding: "utf8" },
+	);
+	if (!res || res.error || res.signal) return false;
+	if (res.status !== 0) return false;
+	if (res.stderr && res.stderr.trim().length > 0) return false;
+	return true;
+}
+
 /**
  * Performs structural and payload decode verification (dimensions + pixel stream integrity),
- * plus Electron nativeImage verification when running in the desktop runtime.
+ * plus Electron nativeImage / bundled ffmpeg real pixel decode verification.
  */
 function verifyDecodableImage(bytes, mime) {
 	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return null;
@@ -1392,7 +1552,8 @@ function verifyDecodableImage(bytes, mime) {
 	else if (mime === "image/gif") parsed = verifyGifPayload(bytes);
 	if (!parsed) return null;
 
-	if (nativeImage && typeof nativeImage.createFromBuffer === "function" && (mime === "image/png" || mime === "image/jpeg")) {
+	const hasNativeImage = !!(nativeImage && typeof nativeImage.createFromBuffer === "function");
+	if (hasNativeImage && (mime === "image/png" || mime === "image/jpeg")) {
 		try {
 			const img = nativeImage.createFromBuffer(bytes);
 			if (!img || img.isEmpty()) return null;
@@ -1404,7 +1565,17 @@ function verifyDecodableImage(bytes, mime) {
 			return null;
 		}
 	}
-	return parsed;
+
+	if (mime === "image/webp") {
+		// Fail closed unless real VP8/VP8L pixel decoding succeeds.
+		if (verifyPixelsWithFfmpeg(parsed.decodeBuf, "webp_pipe") !== true) return null;
+	} else if (mime === "image/jpeg" && !hasNativeImage) {
+		// Outside Electron (no nativeImage), cross-check JPEG entropy stream with ffmpeg when available.
+		const ffOk = verifyPixelsWithFfmpeg(bytes, "jpeg_pipe");
+		if (ffOk === false) return null;
+	}
+
+	return { width: parsed.width, height: parsed.height };
 }
 
 /**
