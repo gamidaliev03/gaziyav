@@ -1212,14 +1212,14 @@ export class ProjectManager {
 		const isCancelled = () => Boolean(signal?.aborted) || Boolean(hasOwnershipDiverged?.());
 		if (isCancelled()) return null;
 
-		let upgraded: SerializedProject;
+		let upgraded: SerializedProject | null;
 		try {
 			upgraded = await upgradeProjectSnapshot(snapshot);
 		} catch (error) {
 			throw new Error(t("The selected copy is damaged and couldn't be restored."), { cause: error });
 		}
 		if (isCancelled()) return null;
-		if (!isProjectSnapshot(upgraded, sourceProjectId) || !isOpenableProject(upgraded)) {
+		if (!upgraded || !isProjectSnapshot(upgraded, sourceProjectId) || !isOpenableProject(upgraded)) {
 			throw new Error(t("The selected copy is damaged and couldn't be restored."));
 		}
 

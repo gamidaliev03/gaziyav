@@ -263,17 +263,19 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 
 		// Fail copying the 2nd asset
 		let saveAttempt = 0;
-		saveMediaSpy.mockImplementation(async ({ projectId, mediaAsset }) => {
-			saveAttempt++;
-			opsLog.push(`saveMediaAsset:${projectId}:${mediaAsset.id}`);
-			if (saveAttempt === 2) {
-				throw new Error("Disk write error on m-2");
-			}
-			const bucket = storedMedia.get(projectId) ?? new Map<string, MediaAsset>();
-			bucket.set(mediaAsset.id, mediaAsset);
-			storedMedia.set(projectId, bucket);
-			return { inPlace: false };
-		});
+		saveMediaSpy.mockImplementation(
+			async ({ projectId, mediaAsset }: { projectId: string; mediaAsset: MediaAsset }) => {
+				saveAttempt++;
+				opsLog.push(`saveMediaAsset:${projectId}:${mediaAsset.id}`);
+				if (saveAttempt === 2) {
+					throw new Error("Disk write error on m-2");
+				}
+				const bucket = storedMedia.get(projectId) ?? new Map<string, MediaAsset>();
+				bucket.set(mediaAsset.id, mediaAsset);
+				storedMedia.set(projectId, bucket);
+				return { inPlace: false };
+			},
+		);
 
 		await expect(editor.project.applyRecoveryAsNewProject()).rejects.toThrow(/copy media/i);
 
@@ -343,19 +345,21 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 		const entry: RecoveryJournalEntry = {
 			projectId: origId,
 			savedAt: Date.now() + 20_000,
-			reason: "crash",
+			reason: "unload",
 			project: recoverySnap,
 		};
 		(editor.project as unknown as { recoveryEntry: RecoveryJournalEntry | null }).recoveryEntry = entry;
 
 		// Switch active project to B while m-1 is being staged
-		saveMediaSpy.mockImplementationOnce(async ({ projectId, mediaAsset }) => {
-			const bucket = storedMedia.get(projectId) ?? new Map<string, MediaAsset>();
-			bucket.set(mediaAsset.id, mediaAsset);
-			storedMedia.set(projectId, bucket);
-			editor.project.setActiveProject({ project: projB });
-			return { inPlace: false };
-		});
+		saveMediaSpy.mockImplementationOnce(
+			async ({ projectId, mediaAsset }: { projectId: string; mediaAsset: MediaAsset }) => {
+				const bucket = storedMedia.get(projectId) ?? new Map<string, MediaAsset>();
+				bucket.set(mediaAsset.id, mediaAsset);
+				storedMedia.set(projectId, bucket);
+				editor.project.setActiveProject({ project: projB });
+				return { inPlace: false };
+			},
+		);
 
 		const result = await editor.project.applyRecoveryAsNewProject();
 		expect(result).toBeNull();
