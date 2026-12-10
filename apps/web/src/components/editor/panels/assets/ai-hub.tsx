@@ -62,6 +62,26 @@ export function toolAccentStyle(accent?: ToolAccent) {
 	return TOOL_ACCENT_STYLES[accent ?? "amber"];
 }
 
+export function resolveAiEngineStatus(
+	keys: ReturnType<typeof useKeys>,
+	point: ReturnType<typeof usePoint.getState>["status"],
+): { service: "WaveSpeed" | "Modal" | null; connected: boolean } {
+	if (keys?.backend === "wavespeed") {
+		const connected = Boolean(keys.wavespeed || (point?.connected && point.backend === "wavespeed"));
+		return connected ? { service: "WaveSpeed", connected: true } : { service: null, connected: false };
+	}
+	if (keys?.backend === "modal") {
+		const connected = Boolean(keys.modal || (point?.connected && point.backend === "modal"));
+		return connected ? { service: "Modal", connected: true } : { service: null, connected: false };
+	}
+	// Fallback only when no active backend is explicitly selected yet.
+	if (point?.connected && point.backend === "wavespeed") return { service: "WaveSpeed", connected: true };
+	if (point?.connected && point.backend === "modal") return { service: "Modal", connected: true };
+	if (keys?.wavespeed) return { service: "WaveSpeed", connected: true };
+	if (keys?.modal) return { service: "Modal", connected: true };
+	return { service: null, connected: false };
+}
+
 function useAiEngineStatus(): { service: "WaveSpeed" | "Modal" | null; connected: boolean } {
 	const keys = useKeys();
 	const point = usePoint((s) => s.status);
@@ -70,13 +90,7 @@ function useAiEngineStatus(): { service: "WaveSpeed" | "Modal" | null; connected
 			void useFal.getState().refresh();
 		}
 	}, []);
-	if (point?.connected && point.backend === "wavespeed") return { service: "WaveSpeed", connected: true };
-	if (point?.connected && point.backend === "modal") return { service: "Modal", connected: true };
-	if (keys?.backend === "wavespeed" && keys.wavespeed) return { service: "WaveSpeed", connected: true };
-	if (keys?.backend === "modal" && keys.modal) return { service: "Modal", connected: true };
-	if (keys?.wavespeed) return { service: "WaveSpeed", connected: true };
-	if (keys?.modal) return { service: "Modal", connected: true };
-	return { service: null, connected: false };
+	return resolveAiEngineStatus(keys, point);
 }
 
 /** «Canvas» (wish 108): the node canvas over the editor, its empty board starting with the tool open here. Not in the browser edition (no app server to run nodes). */

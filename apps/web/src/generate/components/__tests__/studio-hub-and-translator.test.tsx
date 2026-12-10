@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { usePoint } from "@/cloud/client";
-import { ToolHub } from "@/components/editor/panels/assets/ai-hub";
+import { resolveAiEngineStatus, ToolHub } from "@/components/editor/panels/assets/ai-hub";
 import { useAiWindows } from "@/components/editor/panels/assets/ai-windows-store";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { AI_TOOLS } from "@/components/editor/panels/assets/capcut-tabs";
@@ -98,15 +98,37 @@ describe("Studio AI Redesign Dept B — layout & container contracts", () => {
 		expect(src).toContain("data-ai-window-canvas");
 	});
 
-	test("capcut-tabs.tsx lets VideoTranslator fill its container and defines studio tool accents & chips", () => {
+	test("capcut-tabs.tsx lets VideoTranslator fill its container and defines studio tool accents & backend-agnostic chips", () => {
 		const src = readSrc("../../../components/editor/panels/assets/capcut-tabs.tsx");
 		expect(src).not.toContain('className="min-h-0 flex-1 overflow-y-auto" data-avatar-section="translator"');
 		expect(src).toContain('data-avatar-section="translator"');
 		expect(AI_TOOLS).toHaveLength(5);
+		const videoTool = AI_TOOLS.find((t) => t.key === "ai-video");
+		expect(videoTool?.chip).toBe("Video Studio");
 		for (const tool of AI_TOOLS) {
 			expect(tool.chip).toBeTruthy();
 			expect(tool.accent).toBeTruthy();
 		}
+	});
+
+	test("video-translator.tsx manages fallback blob URL safely for StrictMode, resets playing on clip change, and places error by stage", () => {
+		const src = readSrc("../video-translator.tsx");
+		expect(src).not.toContain("useMemo(() => (clip?.asset.file ? URL.createObjectURL");
+		expect(src).toContain("clip?.asset.url");
+		expect(src).toContain("setPlaying(false)");
+		expect(src).toContain('t("Source language")');
+		expect(src).toContain("!heard && error");
+		expect(src).toContain("heard && error");
+		// Verify error renders inside source column when !heard and inside footer when heard (never duplicated)
+		const sourceStart = src.indexOf("data-translator-source");
+		const studioStart = src.indexOf("data-translator-studio");
+		const footerStart = src.indexOf("data-translator-footer");
+		const preErrIdx = src.indexOf("!heard && error");
+		const postErrIdx = src.indexOf("heard && error", studioStart);
+		expect(preErrIdx).toBeGreaterThan(sourceStart);
+		expect(preErrIdx).toBeLessThan(studioStart);
+		expect(postErrIdx).toBeGreaterThan(footerStart);
+		expect(src.match(/data-translator-error/g)?.length).toBe(2);
 	});
 
 	test("tool-layout.module.css preserves all adaptive rem breakpoints and adds responsive translator split", () => {
@@ -167,6 +189,57 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		expect(offHtml).toContain("data-hub-key");
 	});
 
+	test("mixed-backend counterexamples: unconfigured active backend never displays the other stored backend as connected", () => {
+		// Active backend is Modal (unconfigured), while an old WaveSpeed key is stored
+		const modalUnconfigured: FalStatus = {
+			...makeFalStatus("modal"),
+			key: false,
+			backend: "modal",
+			modal: false,
+			wavespeed: true,
+		};
+		setFalStatus(modalUnconfigured);
+		setPointStatus({ connected: false, backend: "modal" });
+		const modalOff = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
+		expect(modalOff).toContain("Connect AI");
+		expect(modalOff).not.toContain(">WaveSpeed<");
+
+		// Even with a stale connected WaveSpeed point snapshot, explicit backend="modal" must stay disconnected
+		setPointStatus({ connected: true, backend: "wavespeed" });
+		const modalStalePoint = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
+		expect(modalStalePoint).toContain("Connect AI");
+		expect(modalStalePoint).not.toContain(">WaveSpeed<");
+
+		// Symmetric case: active backend is WaveSpeed (unconfigured), while Modal is configured
+		const wsUnconfigured: FalStatus = {
+			...makeFalStatus("wavespeed"),
+			key: false,
+			backend: "wavespeed",
+			wavespeed: false,
+			modal: true,
+		};
+		setFalStatus(wsUnconfigured);
+		setPointStatus({ connected: false, backend: "wavespeed" });
+		const wsOff = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
+		expect(wsOff).toContain("Connect AI");
+		expect(wsOff).not.toContain(">Modal<");
+
+		// Even with a stale connected Modal point snapshot, explicit backend="wavespeed" must stay disconnected
+		setPointStatus({ connected: true, backend: "modal" });
+		const wsStalePoint = renderToStaticMarkup(<ToolHub tab="avatar" tools={AI_TOOLS} render={() => <div />} />);
+		expect(wsStalePoint).toContain("Connect AI");
+		expect(wsStalePoint).not.toContain(">Modal<");
+
+		// Direct pure-function matrix including undefined-backend fallback
+		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: false, backend: "modal" })).toEqual({ service: null, connected: false });
+		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: true, backend: "wavespeed" })).toEqual({ service: null, connected: false });
+		expect(resolveAiEngineStatus({ backend: "modal", modal: false, wavespeed: true, kie: false }, { connected: true, backend: "modal" })).toEqual({ service: "Modal", connected: true });
+		expect(resolveAiEngineStatus({ backend: "wavespeed", wavespeed: false, modal: true, kie: false }, { connected: true, backend: "modal" })).toEqual({ service: null, connected: false });
+		expect(resolveAiEngineStatus({ backend: "wavespeed", wavespeed: false, modal: true, kie: false }, { connected: true, backend: "wavespeed" })).toEqual({ service: "WaveSpeed", connected: true });
+		expect(resolveAiEngineStatus(undefined, { connected: true, backend: "wavespeed" })).toEqual({ service: "WaveSpeed", connected: true });
+		expect(resolveAiEngineStatus({ wavespeed: true, kie: false }, null)).toEqual({ service: "WaveSpeed", connected: true });
+	});
+
 	test("preserves OpenTool header and windowed state selectors", () => {
 		setAvatarSection("translator");
 		const openHtml = renderToStaticMarkup(
@@ -200,6 +273,7 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 		expect(ruHtml).toContain("ИИ-студия");
 		expect(ruHtml).toContain("Подключить ИИ");
 		expect(ruHtml).toContain("Сценарий");
+		expect(ruHtml).toContain("Видео-студия");
 		expect(ruHtml).toContain("Автодубляж");
 
 		const clipSpy = spyOn(editorBridge, "currentClip").mockReturnValue(null);
@@ -209,6 +283,7 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 			expect(trRu).toContain("1. Клип и язык");
 			expect(trRu).toContain("2. Проверка перевода");
 			expect(trRu).toContain("3. Голос и дубляж");
+			expect(trRu).toContain("Исходный язык");
 			expect(trRu).toContain("Как работает дубляж");
 			expect(trRu).toContain("Текущие параметры дубляжа");
 		} finally {
@@ -253,8 +328,15 @@ describe("Video Translator full responsive studio (video-translator.tsx)", () =>
 			start: 0,
 			at: 0,
 			length: 12.5,
-			asset: { id: "asset-1", name: "interview-take.mp4", url: "blob:fake-video", thumbnailUrl: "blob:fake-thumb" },
+			asset: {
+				id: "asset-1",
+				name: "interview-take.mp4",
+				url: "blob:canonical-asset-url",
+				file: new File(["bytes"], "interview-take.mp4", { type: "video/mp4" }),
+				thumbnailUrl: "blob:fake-thumb",
+			},
 		} as unknown as editorBridge.ClipRef;
+		const blobSpy = spyOn(URL, "createObjectURL");
 		const clipSpy = spyOn(editorBridge, "currentClip").mockReturnValue(fakeClip);
 		const idSpy = spyOn(editorBridge, "selectedVideoId").mockReturnValue("el-1");
 		const draftSpy = spyOn(runMod, "useDraft").mockImplementation(((name: string, initial: unknown) => {
@@ -266,6 +348,8 @@ describe("Video Translator full responsive studio (video-translator.tsx)", () =>
 		}) as typeof runMod.useDraft);
 		try {
 			const html = renderToStaticMarkup(<VideoTranslator />);
+			expect(blobSpy).not.toHaveBeenCalled();
+			expect(html).toContain('src="blob:canonical-asset-url"');
 			expect(html).toContain("<video");
 			expect(html).toContain("object-contain");
 			expect(html).toContain("interview-take.mp4");
@@ -280,6 +364,7 @@ describe("Video Translator full responsive studio (video-translator.tsx)", () =>
 			expect(html).toContain('data-studio-engine="modal"');
 			expect(html).toContain("Modal");
 		} finally {
+			blobSpy.mockRestore();
 			draftSpy.mockRestore();
 			clipSpy.mockRestore();
 			idSpy.mockRestore();

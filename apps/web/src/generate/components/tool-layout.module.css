@@ -351,7 +351,7 @@
 
 .translator [data-translator-video] {
 	width: 100%;
-	height: clamp(8.5rem, 24vh, 13rem);
+	height: clamp(7rem, 42cqi, 9rem);
 	object-fit: contain;
 }
 

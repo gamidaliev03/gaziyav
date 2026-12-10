@@ -37,7 +37,7 @@ const AUDIO_TOOLS: Tool[] = AUDIO_NAV.map((item): Tool => {
 
 export const AI_TOOLS: Tool[] = [
 	{ key: "ai-image", label: "AI image", chip: "Photos & Edit", accent: "amber", icon: Image01Icon, line: "Create a picture or edit a reference", keywords: "photo still thumbnail обложка картинка изображение фото" },
-	{ key: "ai-video", label: "AI video", chip: "8 Video Modes", accent: "violet", icon: Video01Icon, line: "Make a clip from text, a picture or a reference", keywords: "animate h3 minimax видео анимация продолжить кадр" },
+	{ key: "ai-video", label: "AI video", chip: "Video Studio", accent: "violet", icon: Video01Icon, line: "Make a clip from text, a picture or a reference", keywords: "animate h3 minimax видео анимация продолжить кадр" },
 	{ key: "voice", label: "Voice-over", chip: "TTS & Clone", accent: "emerald", icon: VoiceIcon, line: "Turn text into a voice track", keywords: "tts speech narrator clone озвучка диктор речь клонирование голос" },
 	{ key: "photo", label: "Lipsync", chip: "Face Sync", accent: "rose", icon: Mic01Icon, line: "Match the mouth to a voice track", keywords: "avatar talk dub mouth звук губы липсинк говорящая голова синхронизация" },
 	{ key: "translator", label: "Translator", chip: "Auto Dub", accent: "sky", icon: TranslateIcon, line: "Translate and dub the speech in a clip", keywords: "translation language subtitle дубляж перевод язык иностранный" },

@@ -73,6 +73,10 @@ export function VideoTranslator() {
 	const [language, setLanguage] = useDraft("translator.language", savedLanguage());
 	const [stage, setStage] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const errorRef = useRef<HTMLParagraphElement | null>(null);
+	useEffect(() => {
+		if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+	}, [error]);
 	const [heard, setHeard] = useDraft<DubText | null>("translator.heard", null);
 	const [text, setText] = useDraft("translator.text", "");
 	// The voice of the dub: a ready voice of the picked voice model, or one added for it; "" = the model's first ready voice.
@@ -81,8 +85,21 @@ export function VideoTranslator() {
 	const saved = useSavedVoices();
 	const [adding, setAdding] = useState(false);
 	const lang = useVoiceLang();
-	const own = useMemo(() => (clip?.asset.file ? URL.createObjectURL(clip.asset.file) : null), [clip]);
-	useEffect(() => () => (own ? URL.revokeObjectURL(own) : undefined), [own]);
+	// Prefer the asset's canonical URL; only allocate a fallback object URL inside useEffect (StrictMode-safe)
+	// keyed on the File reference so timeline moves/trims never revoke or tear down active playback.
+	const fallbackFile = !clip?.asset.url ? (clip?.asset.file ?? null) : null;
+	const [fallback, setFallback] = useState<{ file: File; url: string } | null>(null);
+	useEffect(() => {
+		if (!fallbackFile) {
+			setFallback(null);
+			return;
+		}
+		const url = URL.createObjectURL(fallbackFile);
+		setFallback({ file: fallbackFile, url });
+		return () => {
+			URL.revokeObjectURL(url);
+		};
+	}, [fallbackFile]);
 	// one picker everywhere: the voices he added for this model, then the model's own (as Voice-over)
 	const library = useLibraryCards(lang.ui);
 	const cards = useMemo<VoiceCard[]>(
@@ -241,7 +258,7 @@ export function VideoTranslator() {
 	const running = isRunning(lipRun) ? lipRun : isRunning(voiceRun) ? voiceRun : undefined;
 	const service = ttsModel.api === "wavespeed" ? "WaveSpeed" : "Modal";
 	const hasVoiceKey = useApiKey("tts");
-	const previewUrl = own ?? clip?.asset.url ?? null;
+	const previewUrl = clip?.asset.url || (fallback?.file === fallbackFile ? fallback.url : null);
 	const languageChanged = !!heard && heard.language !== language;
 	const step1Done = !!clip && (!!heard || !!stage);
 	const step2Done = !!heard && !languageChanged && !!text.trim();
@@ -361,7 +378,7 @@ export function VideoTranslator() {
 						<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
 							<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
 								<HugeiconsIcon icon={Globe02Icon} className="size-3.5 shrink-0" />
-								<span>{t("From")}:</span>
+								<span>{t("Source language")}:</span>
 							</span>
 							<span className="bg-accent/80 text-foreground border-border/70 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium">
 								{t("Auto-detect")}
@@ -407,6 +424,11 @@ export function VideoTranslator() {
 									{t("Cancel")}
 								</Button>
 							</div>
+						)}
+						{!heard && error && (
+							<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+								{error}
+							</p>
 						)}
 					</div>
 				</section>
@@ -580,11 +602,11 @@ export function VideoTranslator() {
 					</div>
 
 					{/* Pinned studio dubbing footer */}
-					{(heard || running || error) && (
+					{(heard || running) && (
 						<div className="bg-card/85 border-border/80 flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs @[45rem]/translator:px-4" data-translator-footer>
 							{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
-							{error && (
-								<p className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+							{heard && error && (
+								<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
 									{error}
 								</p>
 							)}
@@ -625,6 +647,7 @@ function TranslatorClipPreview({ url, poster, start, length }: { url: string; po
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new length reloads the preview
 	useEffect(() => {
 		const v = video.current;
+		setPlaying(false);
 		if (!v || !url) return;
 		v.pause();
 		const seek = () => {
