@@ -209,6 +209,7 @@ describe("RF-04: unknown active transitions rejected in strict mode and diagnose
 				playing: false,
 				scrubbing: false,
 			}),
+			onCompositorAvailable: () => () => {},
 			onPresented: (_snap, { issues }) => {
 				surfacedIssues = [...issues];
 			},

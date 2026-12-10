@@ -510,8 +510,10 @@ describe("FX-04: animation-aware Color reset", () => {
 
 		const expPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "exposure" });
 		const lookPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "lookIntensity" });
-		const kExp = { ...clipRef, propertyPath: expPath, keyframeId: readClip(clipRef).animations![expPath]!.keys[0].id };
-		const kLook = { ...clipRef, propertyPath: lookPath, keyframeId: readClip(clipRef).animations![lookPath]!.keys[0].id };
+		const expChannel = readClip(clipRef).animations![expPath] as { keys: Array<{ id: string }> };
+		const lookChannel = readClip(clipRef).animations![lookPath] as { keys: Array<{ id: string }> };
+		const kExp = { ...clipRef, propertyPath: expPath, keyframeId: expChannel.keys[0].id };
+		const kLook = { ...clipRef, propertyPath: lookPath, keyframeId: lookChannel.keys[0].id };
 
 		// Case 1: anchor sits on deleted Basic key (exposure)
 		editor.selection.setSelectedKeyframes({ keyframes: [kExp, kLook], anchorKeyframe: kExp });
