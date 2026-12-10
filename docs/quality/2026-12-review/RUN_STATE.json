@@ -1,15 +1,14 @@
 {
   "coordinator_run_id": "root-20261210-audit-and-batch01",
   "state": "active",
-  "heartbeat_utc": "2026-12-10T12:55:54.234762+00:00",
-  "lease_until_utc": "2026-12-10T13:35:54.234762+00:00",
+  "heartbeat_utc": "2026-12-10T13:39:37.243781+00:00",
+  "lease_until_utc": "2026-12-10T14:24:37.243781+00:00",
   "coordinator": "ChatGPT current conversation",
-  "phase": "Canonical R5 accepted: root11 and independent189 suites pass. Two additional confirmed reliability followups before108: clock-behind rename/edit (root patch red2→green2), and Retry metadata/flush (render isolated fix). Gemini RF01/RF02 in isolated work-render-strict. UI3branches ready for109 native acceptance.",
-  "product_writer": "Root main clock-floor followup/version/release; no other main writer",
+  "phase": "1.0.108 installed and GitHub source release verified. Root integrates UI109; Source/Color native QA assigned to services, Lipsync/Voice to root.",
+  "product_writer": "Root main integration/version109; all contributor branches handed off",
   "writer_scope": [
-    "project-manager.ts accepted revision floor",
-    "b01-r5-rollback-mirror-integration.test.ts regressions",
-    "version/release108 after combined acceptance",
+    "UI109 cherry-picks",
+    "version/release109",
     "coordination docs"
   ],
   "instructions": "Do not start another writer while active lease and observed agent activity exist. Expired lease alone is not permission to overwrite ongoing Gemini changes; check HANDOFF/current UI and git status first.",
@@ -59,9 +58,9 @@
   ],
   "schedule_state": "paused_requires_user_action; cause unavailable; current interactive run remains active",
   "release_plan": {
-    "installed": "1.0.107",
-    "next": "1.0.108 DATA reliability",
-    "following": "1.0.109 adaptive UI",
-    "policy": "every accepted stage gets a fresh version, full build, local backup/install, verification, GitHub record"
+    "installed": "1.0.108",
+    "github": "v1.0.108",
+    "next": "1.0.109 adaptive UI",
+    "following": "later separate accepted durability/render stages"
   }
 }

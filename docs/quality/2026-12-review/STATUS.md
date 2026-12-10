@@ -4,11 +4,11 @@
 
 ## Установленная версия и порядок выпусков
 
-- Сейчас в /Applications/Gaziyav.app стоит **1.0.107**, прежняя сборка на основе680cc968.
+- Сейчас в /Applications/Gaziyav.app установлена **1.0.108**, source f20565e; живой API и повторный installed smoke подтверждены.
 - **1.0.108** — ближайший выпуск: сохранение, восстановление и повторный импорт, включая подтверждённые остаточные ошибки R1–R5.
 - **1.0.109** — следующий отдельный выпуск: адаптивные Lipsync/Voice, Source и Color.
 - Каждый принятый этап получает следующий номер, полную сборку, проверку, резервную копию предыдущего приложения и установку в «Приложения». GitHub обновляется после проверок. Подробности: RELEASE_POLICY.md.
-- В этом цикле новая установка, push, tag или release пока **не выполнены**. Номер цели не означает успешный выпуск.
+- **1.0.108 установлена; ветка, tag и запись выпуска на GitHub проверены.** Следующие номера остаются целями до фактической приёмки. См.RELEASES.md.
 
 ## Текущий кандидат DATA
 
@@ -65,3 +65,7 @@ JSON:/Users/comp/Development/gaziyav-review-107/final/combined-findings.json
 ## Кандидат1.0.108 подготовлен
 
 Clock follow-up0e3093c независимо принят:9/9 targeted tests,125assertions,0 drift. DATA04 final01627d5 независимо принят и cherry-picked;46 media tests PASS, services4 original probes+22 media tests PASS. desktop/package.json теперь1.0.108. Установленная версия всё ещё1.0.107 до package/native gate.
+
+## Продолжение после1.0.108
+
+1.0.108 завершена:199 tests,37 native checks,8 installed smoke; GitHub release создан. Root объединяет UI в1.0.109. SVC-R02/R03 commitadc190ab независимо принят в scope и ожидает своего следующего этапа. RF01/RF02 commit1c21978f прошёл independent JS и native Metal; packaged gate ещё впереди, перед Next нужно обновить file-dependency opencut-wasm.
