@@ -16,6 +16,16 @@ const VIEW_SAVE_MS = 30_000;
 export type SavePauseScope = {
 	projectId?: string;
 	sessionRevision?: number;
+	/**
+	 * When true, genuine same-session edits still mark the session dirty (preserving emergency recovery
+	 * and arming autosave upon resume), while autosave writes stay deferred until resume (B01-R3).
+	 */
+	deferDirty?: boolean;
+};
+
+type DirtySessionOwner = {
+	projectId: string;
+	sessionRevision: number;
 };
 
 export class SaveManager {
@@ -24,6 +34,7 @@ export class SaveManager {
 	private maxWaitMs: number;
 	private globalPauseDepth = 0;
 	private scopedPauses = new Set<SavePauseScope>();
+	private dirtyOwner: DirtySessionOwner | null = null;
 	private isSaving = false;
 	private hasPendingSave = false;
 	private dirtySince: number | null = null;
@@ -94,15 +105,67 @@ export class SaveManager {
 		this.viewPending = false;
 	}
 
+	private currentSessionOwner(): DirtySessionOwner | null {
+		const active = this.editor.project.getActiveOrNull();
+		if (!active) return null;
+		return {
+			projectId: active.metadata.id,
+			sessionRevision: this.editor.project.getSessionRevision(),
+		};
+	}
+
+	private isDirtyOwnedByActiveSession(): boolean {
+		if (!this.dirtyOwner) return true;
+		const active = this.currentSessionOwner();
+		return (
+			active !== null &&
+			active.projectId === this.dirtyOwner.projectId &&
+			active.sessionRevision === this.dirtyOwner.sessionRevision
+		);
+	}
+
+	private dropForeignDirtyState(): void {
+		if (!this.dirtyOwner || this.isDirtyOwnedByActiveSession()) return;
+		this.hasPendingSave = false;
+		this.dirtySince = null;
+		this.soon = false;
+		this.viewPending = false;
+		this.dirtyOwner = null;
+		this.clearTimer();
+		this.clearViewTimer();
+		this.tellDirty();
+	}
+
+	private getPauseMode(): "none" | "drop" | "defer" {
+		if (this.globalPauseDepth > 0) return "drop";
+		if (this.scopedPauses.size === 0) return "none";
+		const active = this.editor.project.getActiveOrNull();
+		if (!active) return "none";
+		const currentSession = this.editor.project.getSessionRevision();
+		let hasDefer = false;
+		for (const scope of this.scopedPauses) {
+			const projectMatches = scope.projectId === undefined || scope.projectId === active.metadata.id;
+			const sessionMatches = scope.sessionRevision === undefined || scope.sessionRevision === currentSession;
+			if (!projectMatches || !sessionMatches) continue;
+			if (!scope.deferDirty) return "drop";
+			hasDefer = true;
+		}
+		return hasDefer ? "defer" : "none";
+	}
+
 	/**
 	 * perf, 13.11: the timeline's zoom, scroll or playhead moved (ProjectManager.setTimelineViewState). Three numbers:
 	 * they go with the next save, a flush (leaving the editor, quitting, an export) or, with no edit at all, after
 	 * VIEW_SAVE_MS — not a write of the whole project each (a scroll, a zoom, a play wrote 724 KB + a disk copy).
 	 */
 	markViewDirty(): void {
-		if (this.getIsPaused()) return;
+		const mode = this.getPauseMode();
+		if (mode === "drop") return;
+		this.dropForeignDirtyState();
 		this.viewPending = true;
-		if (this.viewTimer) return;
+		const owner = this.currentSessionOwner();
+		if (owner) this.dirtyOwner = owner;
+		if (mode === "defer" || this.viewTimer) return;
 		this.viewTimer = setTimeout(() => {
 			this.viewTimer = null;
 			if (this.viewPending) this.markDirty();
@@ -111,25 +174,15 @@ export class SaveManager {
 
 	/** The view (zoom, scroll, playhead) moved since the last save: a quit should still save it. */
 	hasViewPending(): boolean {
-		return this.viewPending;
+		return this.viewPending && this.isDirtyOwnedByActiveSession();
 	}
 
 	/**
-	 * Whether autosave dirty tracking is currently paused for the active editor session.
-	 * Scoped pauses apply only while the owning project/session remains active (DATA-REVIEW-03).
+	 * Whether autosave is currently paused for the active editor session.
+	 * Scoped pauses apply only while the owning project/session remains active (DATA-REVIEW-03, B01-R3).
 	 */
 	getIsPaused(): boolean {
-		if (this.globalPauseDepth > 0) return true;
-		if (this.scopedPauses.size === 0) return false;
-		const active = this.editor.project.getActiveOrNull();
-		if (!active) return false;
-		const currentSession = this.editor.project.getSessionRevision();
-		for (const scope of this.scopedPauses) {
-			const projectMatches = scope.projectId === undefined || scope.projectId === active.metadata.id;
-			const sessionMatches = scope.sessionRevision === undefined || scope.sessionRevision === currentSession;
-			if (projectMatches && sessionMatches) return true;
-		}
-		return false;
+		return this.getPauseMode() !== "none";
 	}
 
 	pause(scope?: SavePauseScope): SavePauseScope | undefined {
@@ -148,8 +201,17 @@ export class SaveManager {
 		} else if (this.globalPauseDepth > 0) {
 			this.globalPauseDepth -= 1;
 		}
-		if (!this.getIsPaused() && this.hasPendingSave) {
-			this.queueSave();
+		this.dropForeignDirtyState();
+		if (this.getPauseMode() === "none") {
+			if (this.hasPendingSave) {
+				this.queueSave();
+			}
+			if (this.viewPending && !this.viewTimer) {
+				this.viewTimer = setTimeout(() => {
+					this.viewTimer = null;
+					if (this.viewPending) this.markDirty();
+				}, this.viewSaveMs);
+			}
 		}
 	}
 
@@ -181,13 +243,19 @@ export class SaveManager {
 	}
 
 	markDirty({ force = false, soon = false }: { force?: boolean; soon?: boolean } = {}): void {
-		if (this.getIsPaused() && !force) return;
+		const mode = this.getPauseMode();
+		if (mode === "drop" && !force) return;
+		this.dropForeignDirtyState();
+		const owner = this.currentSessionOwner();
+		if (owner) this.dirtyOwner = owner;
 		if (soon) this.soon = true;
 		this.hasPendingSave = true;
 		if (this.dirtySince === null) {
 			this.dirtySince = Date.now();
 		}
-		this.queueSave();
+		if (mode === "none" || force) {
+			this.queueSave();
+		}
 		this.tellDirty();
 	}
 
@@ -198,6 +266,9 @@ export class SaveManager {
 	 */
 	async flush(): Promise<boolean> {
 		this.includePendingBoards();
+		this.dropForeignDirtyState();
+		const owner = this.currentSessionOwner();
+		if (owner) this.dirtyOwner = owner;
 		this.hasPendingSave = true;
 		if (this.currentSave) {
 			await this.currentSave;
@@ -206,13 +277,16 @@ export class SaveManager {
 	}
 
 	getIsDirty(): boolean {
-		return this.hasPendingSave || this.isSaving;
+		if (this.isSaving) return true;
+		if (!this.hasPendingSave) return false;
+		return this.isDirtyOwnedByActiveSession();
 	}
 
 	/** Clears pending dirty flags when switching/closing projects so a prior project's dirty flag never leaks. */
 	clearDirty(): void {
 		this.hasPendingSave = false;
 		this.dirtySince = null;
+		this.dirtyOwner = null;
 		this.soon = false;
 		this.viewPending = false;
 		this.typedKey = "";
@@ -267,6 +341,7 @@ export class SaveManager {
 
 	private saveNow(): Promise<boolean> {
 		if (this.isSaving) return this.currentSave ?? Promise.resolve(false);
+		this.dropForeignDirtyState();
 		if (!this.hasPendingSave) return Promise.resolve(true);
 
 		const activeProject = this.editor.project.getActiveOrNull();
@@ -274,6 +349,7 @@ export class SaveManager {
 			// The project was closed: what was pending belonged to it (flushed on exit), not to the next one opened.
 			this.hasPendingSave = false;
 			this.dirtySince = null;
+			this.dirtyOwner = null;
 			this.clearTimer();
 			this.tellDirty();
 			return Promise.resolve(true);
@@ -283,10 +359,12 @@ export class SaveManager {
 			return Promise.resolve(false);
 		}
 
+		const saveOwner = this.currentSessionOwner();
 		this.isSaving = true;
 		this.soon = false;
 		this.hasPendingSave = false;
 		this.dirtySince = null;
+		this.dirtyOwner = null;
 		this.clearTimer();
 		// the save writes the view as it is now
 		this.viewPending = false;
@@ -302,15 +380,25 @@ export class SaveManager {
 				// ProjectManager already told the user (in Russian) and wrote the
 				// recovery journal. Keep the edits marked dirty and retry later.
 				console.error("[save] autosave failed", error);
-				this.hasPendingSave = true;
-				this.dirtySince ??= Date.now();
+				const currentOwner = this.currentSessionOwner();
+				if (
+					saveOwner &&
+					currentOwner &&
+					currentOwner.projectId === saveOwner.projectId &&
+					currentOwner.sessionRevision === saveOwner.sessionRevision
+				) {
+					this.hasPendingSave = true;
+					this.dirtySince ??= Date.now();
+					this.dirtyOwner = saveOwner;
+				}
 				this.failedAttempts += 1;
 			} finally {
 				this.isSaving = false;
 				this.currentSave = null;
 				this.tellDirty();
 			}
-			if (this.hasPendingSave) {
+			this.dropForeignDirtyState();
+			if (this.hasPendingSave && this.getPauseMode() === "none") {
 				const retryDelay = ok
 					? undefined
 					: RETRY_DELAYS_MS[

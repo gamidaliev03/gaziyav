@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { toast } from "sonner";
 import { DELETE as projectFilesDelete, GET as projectFilesGet, POST as projectFilesPost } from "@/app/api/project-files/[[...path]]/route";
+import { UpdateProjectSettingsCommand } from "@/commands/project/update-project-settings";
 import { EditorCore } from "@/core";
 import {
 	configureDiskCopyTimeouts,
@@ -12,7 +13,7 @@ import {
 	getDiskCopyHealth,
 	resetDiskCopiesForTests,
 } from "@/services/storage/disk-copies";
-import { projectBackups, type RecoveryJournalEntry } from "@/services/storage/recovery";
+import { projectBackups, readRecoveryJournal, type RecoveryJournalEntry } from "@/services/storage/recovery";
 import {
 	isProjectFileDeleted,
 	listProjectFiles,
@@ -285,6 +286,164 @@ describe("DATA-REVIEW-01: restart generation protocol and receipt verification",
 		expect(await flushPendingDiskCopy(idTimeout, 500)).toBe(false);
 		expect(getDiskCopyHealth(idTimeout).status).toBe("stale");
 	});
+
+	test("B01-R1: empty 200, 204, bare {ok:true}, partial receipt, and body-read failure never produce false backup success", async () => {
+		configureDiskCopyTimeouts({
+			snapshotTimeoutMs: 40,
+			writeTimeoutMs: 40,
+			deleteTimeoutMs: 40,
+			retryDelaysMs: [],
+		});
+		const variants: Array<[string, () => Response]> = [
+			["empty200", () => new Response()],
+			["empty204", () => new Response(null, { status: 204 })],
+			["okOnly", () => Response.json({ ok: true })],
+			["missingWriteId", () => Response.json({ ok: true, status: "written", generation: 1, editedAt: 1767225630000 })],
+			[
+				"bodyError",
+				() =>
+					new Response(
+						new ReadableStream({
+							start(controller) {
+								controller.error(new Error("synthetic receipt body failure"));
+							},
+						}),
+						{ headers: { "content-type": "application/json" } },
+					),
+			],
+		];
+
+		for (const [label, makeResponse] of variants) {
+			resetDiskCopiesForTests();
+			const id = `b01r1-${label}-${crypto.randomUUID()}`;
+			writeProjectFile(
+				id,
+				JSON.stringify({
+					v: 1,
+					savedAt: 1000,
+					generation: 20,
+					project: makeSerialized(id, "BEFORE", 20),
+					media: [],
+				}),
+			);
+			globalThis.fetch = (async () => makeResponse()) as unknown as typeof fetch;
+			copyToDiskSoon(id, async () => ({
+				v: 1,
+				savedAt: 2000,
+				project: makeSerialized(id, "MUST_NOT_ACK", 30),
+				media: [],
+			}));
+			const ack = await flushPendingDiskCopy(id, 200);
+			const health = getDiskCopyHealth(id);
+			const onDisk = JSON.parse(readProjectFile(id) ?? "null");
+			expect(ack).toBe(false);
+			expect(health.status).toBe("stale");
+			expect(health.lastConfirmedGeneration).toBeUndefined();
+			expect(health.lastConfirmedEditedAt).toBeUndefined();
+			expect(onDisk?.project?.metadata?.name).toBe("BEFORE");
+		}
+	});
+
+	test("B01-R2: stalled receipt body respects writeTimeoutMs, releases writer, allows healthy retry, and ignores late old stream", async () => {
+		configureDiskCopyTimeouts({
+			snapshotTimeoutMs: 25,
+			writeTimeoutMs: 25,
+			deleteTimeoutMs: 25,
+			retryDelaysMs: [],
+		});
+		const id = `b01r2-stall-${crypto.randomUUID()}`;
+		let heldController: ReadableStreamDefaultController<Uint8Array> | undefined;
+		let streamCancelled = false;
+		let calls = 0;
+
+		try {
+			globalThis.fetch = (async () => {
+				calls += 1;
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							heldController = controller;
+							controller.enqueue(new TextEncoder().encode('{"ok":true,'));
+						},
+						cancel() {
+							streamCancelled = true;
+						},
+					}),
+					{ headers: { "content-type": "application/json" } },
+				);
+			}) as unknown as typeof fetch;
+
+			copyToDiskSoon(id, async () => ({
+				v: 1,
+				savedAt: 1000,
+				project: makeSerialized(id, "FIRST_STALLED", 30),
+				media: [],
+			}));
+			const firstAck = await flushPendingDiskCopy(id, 100);
+			const firstHealth = getDiskCopyHealth(id);
+			expect(firstAck).toBe(false);
+			expect(firstHealth.status).toBe("stale");
+			expect(streamCancelled).toBe(true);
+
+			// Subsequent healthy backup proceeds immediately and persists SECOND
+			const realFetch = makeServerFetch();
+			globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+				calls += 1;
+				return realFetch(...args);
+			}) as unknown as typeof fetch;
+
+			copyToDiskSoon(id, async () => ({
+				v: 1,
+				savedAt: 2000,
+				project: makeSerialized(id, "SECOND_HEALTHY", 31),
+				media: [],
+			}));
+			const secondAck = await flushPendingDiskCopy(id, 150);
+			const secondHealth = getDiskCopyHealth(id);
+			expect(secondAck).toBe(true);
+			expect(secondHealth.status).toBe("idle");
+			expect(secondHealth.lastConfirmedGeneration).toBe(2);
+			expect(calls).toBe(2);
+			expect(JSON.parse(readProjectFile(id) ?? "null")?.project?.metadata?.name).toBe("SECOND_HEALTHY");
+
+			// Idempotent retry after a write where the server actually committed gen 3 before response stalled
+			const idIdem = `b01r2-idem-${crypto.randomUUID()}`;
+			let firstAttempt = true;
+			globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+				if (firstAttempt) {
+					firstAttempt = false;
+					// Server writes gen 1, but response body stalls before client receives receipt!
+					await realFetch(...args);
+					return new Response(
+						new ReadableStream<Uint8Array>({
+							start(controller) {
+								controller.enqueue(new TextEncoder().encode('{"ok":true,'));
+							},
+						}),
+						{ headers: { "content-type": "application/json" } },
+					);
+				}
+				return realFetch(...args);
+			}) as unknown as typeof fetch;
+
+			copyToDiskSoon(idIdem, async () => ({
+				v: 1,
+				savedAt: 3000,
+				project: makeSerialized(idIdem, "SAME_SNAPSHOT", 40),
+				media: [],
+			}));
+			expect(await flushPendingDiskCopy(idIdem, 100)).toBe(false);
+			expect(getDiskCopyHealth(idIdem).status).toBe("stale");
+			// Explicit retry of the SAME snapshot succeeds cleanly with generation 2 and verified receipt
+			expect(await flushPendingDiskCopy(idIdem, 150)).toBe(true);
+			expect(getDiskCopyHealth(idIdem).status).toBe("idle");
+			expect(getDiskCopyHealth(idIdem).lastConfirmedGeneration).toBe(2);
+		} finally {
+			try {
+				heldController?.close();
+			} catch {}
+		}
+	});
 });
 
 describe("DATA-REVIEW-02: permanent deletion tombstone cannot be cleared by delayed POSTs", () => {
@@ -531,6 +690,7 @@ describe("DATA-REVIEW-03: restoreVersion and applyRecovery enforce session/revis
 			spyOn(projectBackups, "list").mockImplementation(async ({ projectId }) => {
 				return [...(backups.get(projectId) ?? [])].sort((a, b) => b.createdAt - a.createdAt) as never;
 			}),
+			spyOn(projectBackups, "add").mockResolvedValue(undefined),
 			spyOn(projectBackups, "addVerified").mockImplementation(async ({ serialized, reason }) => {
 				const list = backups.get(serialized.metadata.id) ?? [];
 				const entry = {
@@ -550,7 +710,7 @@ describe("DATA-REVIEW-03: restoreVersion and applyRecovery enforce session/revis
 		const editor = EditorCore.getInstance();
 		editor.save.stop();
 		editor.project.closeProject();
-		for (const spy of spies) spy.mockRestore();
+		for (const spy of spies.reverse()) spy.mockRestore();
 	});
 
 	test("restoreVersion from Home never overwrites a session opened during replaceProjectIf, and conditional CAS rollback never overwrites a newer saved revision", async () => {
@@ -819,5 +979,200 @@ describe("DATA-REVIEW-03: restoreVersion and applyRecovery enforce session/revis
 		expect(editor.project.getRecoveryCandidate()).toBeNull();
 		expect(editor.save.getIsPaused()).toBe(false);
 		expect(editor.save.getIsDirty()).toBe(false);
+	});
+
+	test("B01-R3: cancelled or diverged restore preserves dirty, emergency journal, and autosave for accepted same-session edits without leaking across sessions", async () => {
+		const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+		const localStore = new Map<string, string>();
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: {
+				getItem: (k: string) => localStore.get(k) ?? null,
+				setItem: (k: string, v: string) => localStore.set(k, v),
+				removeItem: (k: string) => localStore.delete(k),
+			},
+		});
+
+		try {
+			const editor = EditorCore.getInstance();
+			for (const mode of ["version", "recovery"] as const) {
+				localStore.clear();
+				const id = `b01r3-${mode}-${crypto.randomUUID()}`;
+				const current = makeSerialized(id, "CURRENT_SAVED", 20);
+				const prior = makeSerialized(id, "OLDER_VERSION", 10);
+				const recovery = makeSerialized(id, "RECOVERY_COPY", 30);
+				store.set(id, structuredClone(current));
+				backups.set(id, [{ projectId: id, createdAt: 500, reason: "save", project: prior }]);
+
+				const live = storageService.deserializeProject({ serializedProject: current });
+				editor.project.setActiveProject({ project: live });
+				editor.scenes.initializeScenes({ scenes: live.scenes, currentSceneId: live.currentSceneId });
+				(editor.project as unknown as { isLoading: boolean }).isLoading = false;
+				(editor.project as unknown as { recoveryEntry: RecoveryJournalEntry | null }).recoveryEntry = {
+					projectId: id,
+					savedAt: Date.now() + 1000,
+					reason: "unload",
+					project: recovery,
+				};
+				editor.save.clearDirty();
+				editor.save.start();
+
+				const reached = Promise.withResolvers<void>();
+				const gate = Promise.withResolvers<void>();
+				let calls = 0;
+				const replaceSpy = spyOn(storageService, "replaceProjectIf").mockImplementation(
+					async ({ id: targetId, expectedUpdatedAt, serialized }) => {
+						calls += 1;
+						const cur = store.get(targetId);
+						if (!cur || cur.metadata.updatedAt !== expectedUpdatedAt) {
+							return { replaced: false, conflict: !!cur, missing: !cur };
+						}
+						store.set(targetId, structuredClone(serialized));
+						if (calls === 1) {
+							reached.resolve();
+							await gate.promise;
+						}
+						return { replaced: true, conflict: false, missing: false };
+					},
+				);
+				spies.push(replaceSpy);
+
+				const controller = new AbortController();
+				const pending =
+					mode === "version"
+						? editor.project.restoreVersion({ id, createdAt: 500, signal: controller.signal })
+						: editor.project.applyRecovery({ signal: controller.signal });
+				await reached.promise;
+				expect(editor.save.getIsPaused()).toBe(true);
+
+				// Cancel and perform a genuine same-session edit via UpdateProjectSettingsCommand
+				controller.abort();
+				editor.command.execute({
+					command: new UpdateProjectSettingsCommand({
+						background: { type: "color", color: "#234567" },
+					}),
+				});
+				expect(editor.save.getIsDirty()).toBe(true);
+
+				gate.resolve();
+				expect(await pending).toBe(false);
+				expect(editor.save.getIsPaused()).toBe(false);
+				expect(editor.save.getIsDirty()).toBe(true);
+				expect(editor.command.depth()).toBe(1);
+				expect(editor.project.getActive().settings.background).toEqual({ type: "color", color: "#234567" });
+
+				// Emergency journal immediately captures the accepted unsaved edit
+				expect(editor.save.writeEmergencyJournal()).toBe(true);
+				const journalEntry = readRecoveryJournal({ projectId: id });
+				expect(journalEntry?.project.settings.background).toEqual({ type: "color", color: "#234567" });
+
+				// Wait past SaveManager's 250ms autosave debounce -> autosave persists #234567 automatically!
+				await new Promise((r) => setTimeout(r, 320));
+				expect(store.get(id)?.settings.background).toEqual({ type: "color", color: "#234567" });
+				expect(editor.save.getIsDirty()).toBe(false);
+
+				editor.save.stop();
+				editor.project.closeProject();
+			}
+
+			// Session switch isolation: deferred dirty edit on Project A must NEVER save into Project B!
+			const idA = `b01r3-iso-A-${crypto.randomUUID()}`;
+			const idB = `b01r3-iso-B-${crypto.randomUUID()}`;
+			const projA = makeSerialized(idA, "PROJ_A", 20);
+			const projB = makeSerialized(idB, "PROJ_B", 20);
+			store.set(idA, structuredClone(projA));
+			store.set(idB, structuredClone(projB));
+			backups.set(idA, [{ projectId: idA, createdAt: 500, reason: "save", project: makeSerialized(idA, "OLD_A", 10) }]);
+
+			const liveA = storageService.deserializeProject({ serializedProject: projA });
+			editor.project.setActiveProject({ project: liveA });
+			editor.scenes.initializeScenes({ scenes: liveA.scenes, currentSceneId: liveA.currentSceneId });
+			(editor.project as unknown as { isLoading: boolean }).isLoading = false;
+			editor.save.clearDirty();
+			editor.save.start();
+
+			const reachedIso = Promise.withResolvers<void>();
+			const gateIso = Promise.withResolvers<void>();
+			let isoCalls = 0;
+			const isoReplaceSpy = spyOn(storageService, "replaceProjectIf").mockImplementation(
+				async ({ id: targetId, expectedUpdatedAt, serialized }) => {
+					isoCalls += 1;
+					const cur = store.get(targetId);
+					if (!cur || cur.metadata.updatedAt !== expectedUpdatedAt) {
+						return { replaced: false, conflict: !!cur, missing: !cur };
+					}
+					store.set(targetId, structuredClone(serialized));
+					if (isoCalls === 1) {
+						reachedIso.resolve();
+						await gateIso.promise;
+					}
+					return { replaced: true, conflict: false, missing: false };
+				},
+			);
+			spies.push(isoReplaceSpy);
+
+			const pendingIso = editor.project.restoreVersion({ id: idA, createdAt: 500 });
+			await reachedIso.promise;
+			// Edit A while A is deferred-paused, then switch directly to B without clearing dirty
+			editor.command.execute({
+				command: new UpdateProjectSettingsCommand({
+					background: { type: "color", color: "#AAAAAA" },
+				}),
+			});
+			expect(editor.save.getIsDirty()).toBe(true);
+			const liveB = storageService.deserializeProject({ serializedProject: projB });
+			editor.project.setActiveProject({ project: liveB });
+			// Foreign dirty owner (Project A) must not mark Project B dirty or save into Project B!
+			expect(editor.save.getIsDirty()).toBe(false);
+
+			gateIso.resolve();
+			expect(await pendingIso).toBe(false);
+			await new Promise((r) => setTimeout(r, 320));
+			expect(store.get(idB)?.settings.background).toEqual({ type: "color", color: "#000000" });
+			expect(editor.save.getIsPaused()).toBe(false);
+			expect(editor.save.getIsDirty()).toBe(false);
+
+			// Cancelled restore WITHOUT any edits stays clean (dirty=false)
+			editor.save.stop();
+			editor.project.closeProject();
+			const idClean = `b01r3-clean-cancel-${crypto.randomUUID()}`;
+			const projClean = makeSerialized(idClean, "CLEAN_A", 20);
+			store.set(idClean, structuredClone(projClean));
+			backups.set(idClean, [{ projectId: idClean, createdAt: 500, reason: "save", project: makeSerialized(idClean, "OLD_CLEAN", 10) }]);
+			const liveClean = storageService.deserializeProject({ serializedProject: projClean });
+			editor.project.setActiveProject({ project: liveClean });
+			editor.scenes.initializeScenes({ scenes: liveClean.scenes, currentSceneId: liveClean.currentSceneId });
+			(editor.project as unknown as { isLoading: boolean }).isLoading = false;
+			editor.save.clearDirty();
+			editor.save.start();
+
+			const reachedClean = Promise.withResolvers<void>();
+			const gateClean = Promise.withResolvers<void>();
+			let cleanCalls = 0;
+			isoReplaceSpy.mockImplementation(async ({ id: targetId, expectedUpdatedAt, serialized }) => {
+				cleanCalls += 1;
+				const cur = store.get(targetId);
+				if (!cur || cur.metadata.updatedAt !== expectedUpdatedAt) {
+					return { replaced: false, conflict: !!cur, missing: !cur };
+				}
+				store.set(targetId, structuredClone(serialized));
+				if (cleanCalls === 1) {
+					reachedClean.resolve();
+					await gateClean.promise;
+				}
+				return { replaced: true, conflict: false, missing: false };
+			});
+			const cleanCtrl = new AbortController();
+			const pendingClean = editor.project.restoreVersion({ id: idClean, createdAt: 500, signal: cleanCtrl.signal });
+			await reachedClean.promise;
+			cleanCtrl.abort();
+			gateClean.resolve();
+			expect(await pendingClean).toBe(false);
+			expect(editor.save.getIsPaused()).toBe(false);
+			expect(editor.save.getIsDirty()).toBe(false);
+		} finally {
+			if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+			else Reflect.deleteProperty(globalThis, "localStorage");
+		}
 	});
 });

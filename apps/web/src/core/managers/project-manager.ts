@@ -664,6 +664,7 @@ export class ProjectManager {
 		const pauseToken = this.editor.save.pause({
 			projectId,
 			sessionRevision: initialSessionRevision,
+			deferDirty: true,
 		});
 		try {
 			if (hasPrePauseDiverged()) {
@@ -806,11 +807,16 @@ export class ProjectManager {
 			this.bumpProjectActivity(projectId);
 			this.recoveryEntry = null;
 			this.editor.command.clear();
-			this.editor.save.clearDirty();
-			this.editor.scenes.initializeScenes({
-				scenes: committed.scenes,
-				currentSceneId: committed.currentSceneId,
-			});
+			this.editor.save.pause();
+			try {
+				this.editor.scenes.initializeScenes({
+					scenes: committed.scenes,
+					currentSceneId: committed.currentSceneId,
+				});
+				this.editor.save.clearDirty();
+			} finally {
+				this.editor.save.resume();
+			}
 			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
 			this.savedBoards = committed.boards;
 			this.updateMetadata(committed);
@@ -955,6 +961,7 @@ export class ProjectManager {
 			? this.editor.save.pause({
 					projectId: id,
 					sessionRevision: initialSessionRevision,
+					deferDirty: true,
 				})
 			: undefined;
 
@@ -1062,11 +1069,16 @@ export class ProjectManager {
 				this.activeStateRevision++;
 				this.bumpProjectActivity(id);
 				this.editor.command.clear();
-				this.editor.save.clearDirty();
-				this.editor.scenes.initializeScenes({
-					scenes: committed.scenes,
-					currentSceneId: committed.currentSceneId,
-				});
+				this.editor.save.pause();
+				try {
+					this.editor.scenes.initializeScenes({
+						scenes: committed.scenes,
+						currentSceneId: committed.currentSceneId,
+					});
+					this.editor.save.clearDirty();
+				} finally {
+					this.editor.save.resume();
+				}
 				this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
 				this.savedBoards = committed.boards;
 				this.updateMetadata(committed);
