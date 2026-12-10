@@ -9,6 +9,7 @@ import * as Shapes from "@remotion/shapes";
 import { Lottie, Picture, useFont } from "./assets";
 import { E, env, mix, prog } from "./ease";
 import { emojiFont, font } from "./fonts";
+import { findForbiddenSandboxPattern, guardLoops } from "./sandbox";
 
 const KIT = { E, env, mix, prog, font, emojiFont, Lottie, Picture, useFont };
 const MODULES: Record<string, unknown> = {
@@ -22,7 +23,43 @@ const MODULES: Record<string, unknown> = {
 
 const cache = new Map<string, React.FC<any> | null>();
 /** Globals a layer never needs; passed as undefined parameters, so the code can't reach them by name. */
-const SHADOWED = ["window", "self", "globalThis", "document", "top", "parent", "frames", "opener", "location", "navigator", "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "localStorage", "sessionStorage", "indexedDB", "caches", "importScripts", "Worker", "SharedWorker", "studioApp"];
+const SHADOWED = [
+	"window",
+	"self",
+	"globalThis",
+	"global",
+	"document",
+	"top",
+	"parent",
+	"frames",
+	"opener",
+	"location",
+	"navigator",
+	"fetch",
+	"XMLHttpRequest",
+	"WebSocket",
+	"EventSource",
+	"localStorage",
+	"sessionStorage",
+	"indexedDB",
+	"caches",
+	"importScripts",
+	"Worker",
+	"SharedWorker",
+	"studioApp",
+	"gaziyavAI",
+	"openfilmNative",
+	"process",
+	"Function",
+	"eval",
+	"Proxy",
+	"Reflect",
+	"postMessage",
+	"setTimeout",
+	"setInterval",
+	"setImmediate",
+	"requestAnimationFrame",
+];
 
 /** Throws when a component's loops spin more than ~3 M times within a second (a runaway loop), never otherwise. */
 function loopGuard() {
@@ -46,18 +83,27 @@ export function loadComponent(js: string, name: string): React.FC<any> | null {
 	if (cache.has(key)) return cache.get(key) ?? null;
 	let comp: React.FC<any> | null = null;
 	try {
+		const forbidden = findForbiddenSandboxPattern(js, "js");
+		if (forbidden) throw new Error(`"${forbidden}" is not allowed in components`);
+		const guarded = guardLoops(js);
 		const module = { exports: {} as Record<string, unknown> };
 		const require = (id: string) => {
-			if (!(id in MODULES)) throw new Error(`module ${id} is not allowed`);
+			if (typeof id !== "string" || !Object.hasOwn(MODULES, id)) throw new Error(`module ${id} is not allowed`);
 			return MODULES[id];
 		};
 		// The page's own objects are shadowed (undefined inside the component): no network, storage, app bridge or DOM,
 		// even past the compile-time word list (montage/server/plan.ts) — defence in depth for code a model wrote.
+		// Strict mode ensures `this` in plain functions is undefined rather than globalThis.
 		// eslint-disable-next-line no-new-func
-		// (in an inner function: the component's own `const frames = …` or `const top = …` stays legal)
-		new Function("require", "exports", "module", "React", "__loopGuard", ...SHADOWED, `(function () {\n${js}\n}).call(undefined);`)(require, module.exports, module, React, loopGuard());
+		new Function("require", "exports", "module", "React", "__loopGuard", ...SHADOWED, `(function () {\n"use strict";\n${guarded}\n}).call(undefined);`)(
+			require,
+			module.exports,
+			module,
+			React,
+			loopGuard(),
+		);
 		const exp = module.exports;
-		const found = exp[name] ?? exp.default ?? Object.values(exp).find((v) => typeof v === "function");
+		const found = (Object.hasOwn(exp, name) ? exp[name] : undefined) ?? (Object.hasOwn(exp, "default") ? exp.default : undefined) ?? Object.values(exp).find((v) => typeof v === "function");
 		comp = typeof found === "function" ? (found as React.FC<any>) : null;
 		if (!comp) console.error(`[montage-error] ${name}: the code exports no component`);
 	} catch (error) {
