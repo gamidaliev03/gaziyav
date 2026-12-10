@@ -1,6 +1,28 @@
 # Выпуски и установленное приложение
 
-## 1.0.110 — установлен и записан на GitHub (студийный редизайн ИИ-инструментов и Холста нод)
+## 1.0.111 — установлен и записан на GitHub (единая студийная экосистема, 60fps микроанимации и усиление безопасности)
+
+- **Source HEAD (сборка и тег):** `bfa059a05a03e2dbd00c6794981447d9adf2b794`
+- **Tag:** `v1.0.111` (аннотированный тег на `bfa059a05a03e2dbd00c6794981447d9adf2b794`; публикация исходников, без загрузки DMG и без web deployment)
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, 04:55 Asia/Saigon (`2026-12-10T21:55:14Z`)
+- **Backup предыдущей 1.0.110:** `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`
+- **Next BUILD_ID:** `ICItYqMCcqnUplhKGD47e`
+- **Binary SHA-256 (`Contents/MacOS/Gaziyav`):** `57432f32c277e7e9ef6ef7c1a9f74d0296a010028ef52f08a39f65da7a8e35cd`
+- **Bundled WASM SHA-256 (`opencut_wasm_bg.wasm`):** `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`
+- **Официальная сборка:** `desktop/build.sh` arm64, `116s`, `codesign --verify --deep --strict` **PASS**
+- **Независимые QA-проверки всех 4 отделов (все PASS):**
+  - Dept 1 (`3f79021f`, Security, Electron IPC, Acorn AST Remotion Sandbox & Stability): Round-4 PASS — 25/25 adversarial security probes, 48/48 desktop tests, 305/305 web tests, browser bundle PASS, 0 tsc errors
+  - Dept 2 (`f5b46020`, Editor Scaling 125–150%, StrictMode Object URLs & Core Fixes): Round-2 PASS — 1,055/1,055 web tests, 1,539/1,539 adaptive browser checks, 6/6 fresh Chromium PNGs verified
+  - Dept 3 (`5f7017a2`, Ecosystem UI Unification: Projects, Export, Settings, Shortcuts, Cmd+K, AI Chat): Round-3 PASS — 251/251 web tests, 20/20 desktop chat tests, all Chromium PNGs verified
+  - Dept 4 (`c7c60d55`, Unified 60fps Laconic Motion System & Global RU i18n): Round-2 PASS — 285/285 tests, 1,539/1,539 adaptive browser checks, 14/14 Dark/Light/Drag Chromium PNGs verified
+- **Единый интеграционный прогон:** 2,429/2,429 web tests (375 файлов), Desktop Node 48/48, Adaptive Browser 1,539/1,539, `i18n-missing.mjs --strict` **0 missing**, fresh `tsc --noEmit` **0 errors**
+- **Финальная независимая native-приёмка собранного `1.0.111` (`VERDICT: PASS`):**
+  - Official smoke: **7/7 PASS**
+  - Live Native Electron + CDP Acceptance Suite: **ALL PASS** (все 21 дефектов `DEF-01..DEF-21` закрыты вживую, 0 JS errors / rejections / crashes, 0 HTTP 409/400/failed network requests, реальный H.264 MP4 `1920×1080` `240f` `verified`, реальный `gaziyav-chat://` WebContentsView verified, 16/16 живых PNG визуально проверены QA и куратором)
+- **Повторный smoke установленного `/Applications/Gaziyav.app`:** **7/7 PASS**, пользовательские проекты/настройки/Keychain не изменялись
+- **Provenance:** `/Users/comp/Development/gaziyav-review-107/builds/1.0.111/evidence/{build-record,install-receipt,github-receipt}.json`, `/Users/comp/Development/gaziyav-review-107/qa-runs/1.0.111-final-native/VERDICT.md`, `GEMINI_111_HANDOFF_FOR_CHATGPT.md`
+
+## 1.0.110 — предыдущий установленный выпуск (сохранён в backup)
 
 - **Source HEAD (сборка и тег):** `f1ad052805d90a60c9c330e2d0bfa065759c812c`
 - **Tag:** `v1.0.110` (аннотированный тег на `f1ad052805d90a60c9c330e2d0bfa065759c812c`; публикация исходников, без загрузки DMG и без web deployment)

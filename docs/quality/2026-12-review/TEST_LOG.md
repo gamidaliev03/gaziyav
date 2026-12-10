@@ -206,3 +206,29 @@
   - Backup `1.0.109`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.109-20261210T172915Z.app`.
   - Installed `/Applications/Gaziyav.app` verified (`1.0.110`, `aQxOsMueIHXtKbWQlY6iN`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
   - Isolated post-install smoke (`STUDIO_PORT=3598`): **7/7 PASS**, 0 page errors.
+
+## 2026-12-11 — Ночной слепой аудит, 4 QA-принятых отдела и выпуск `1.0.111` (Gemini)
+
+- **Слепой аудит `1.0.110`:**
+  - Живой обход `/Applications/Gaziyav.app` (`1.0.110`, 52 PNG, `1440×900`, `1024×600`, `1280×800 @ 150%`): `/Users/comp/Development/gaziyav-review-107/qa-runs/blind-audit-111/LIVE_UI_AUDIT.md` (21 подтверждённый дефект `DEF-01..DEF-21`).
+  - Глубокий аудит безопасности Electron IPC + 43 API-маршрутов + песочницы Remotion + аудит утечек/анимаций/тестов.
+- **Независимые QA-отчёты 4 отделов (все PASS):**
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/111-dept-1-qa/VERDICT.md` (Round-4 PASS @ `3f79021f`: 25/25 adversarial security probes, 48/48 desktop tests, 305/305 web tests, browser bundle PASS, 0 tsc errors)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/111-dept-2-qa/VERDICT.md` (Round-2 PASS @ `f5b46020`: 1,055/1,055 web tests, 1,539/1,539 adaptive browser, 6/6 fresh Chromium PNGs)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/111-dept-3-qa/VERDICT.md` (Round-3 PASS @ `5f7017a2`: 251/251 web tests, 20/20 desktop chat tests, all Chromium PNGs verified)
+  - `/Users/comp/Development/gaziyav-review-107/qa-runs/111-dept-4-qa/VERDICT.md` (Round-2 PASS @ `c7c60d55`: 285/285 tests, 1,539/1,539 adaptive browser, 14/14 Dark/Light/Drag Chromium PNGs)
+- **Единый интеграционный прогон (`b7c9e0e`):**
+  - `bun scripts/i18n-missing.mjs --strict`: **PASS (`0 places, 0 strings without Russian`)**
+  - Fresh `tsc --noEmit --incremental false --pretty false`: **PASS (`exit 0`, 0 errors)**
+  - Desktop Node (`STUDIO_BIN_DIR=/Applications/Gaziyav.app/Contents/Resources/bin node --test desktop/test/*.test.cjs`): **48 passed, 0 failed, 0 skipped**
+  - Integrated Web Bun suites (375 files, включая `place.test.ts`, `voiceover-chain.test.ts`, `motion-alpha.test.ts`, `verify-and-proven.test.ts`, `monitor-splitter-wiring.test.ts`, `frame-encoder.test.ts` standalone и 4 пакета `audit-111-*`): **2,429 passed, 0 failed**
+  - Adaptive Browser Contract (real Chromium): **1,539 passed, 0 failed** (656 matrix rows)
+- **Официальная сборка macOS arm64 (`1.0.111`, source `bfa059a05a03e2dbd00c6794981447d9adf2b794`):**
+  - Артефакт: `/Users/comp/Development/gaziyav-review-107/builds/1.0.111/artifact/Gaziyav.app` (`116s`, Next BUILD_ID `ICItYqMCcqnUplhKGD47e`, binary SHA-256 `57432f32c277e7e9ef6ef7c1a9f74d0296a010028ef52f08a39f65da7a8e35cd`, bundled WASM SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`, `codesign --verify --deep --strict` PASS).
+- **Финальная независимая native-приёмка собранного `1.0.111` (`VERDICT: PASS`):**
+  - Official smoke (`STUDIO_PORT=3625`): **7/7 PASS**
+  - Live Native Electron + CDP Acceptance (`STUDIO_PORT=3626`): **ALL PASS** (DEF-01..DEF-21 verified live, 0 JS/network/409/400 errors, real H.264 MP4 `1920×1080` `240f` `verified`, real `gaziyav-chat://` WebContentsView verified, 16/16 PNGs visually audited: `/Users/comp/Development/gaziyav-review-107/qa-runs/1.0.111-final-native/shots/`).
+- **Безопасная установка в `/Applications/Gaziyav.app` и post-install smoke:**
+  - Backup `1.0.110`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`.
+  - Installed `/Applications/Gaziyav.app` verified (`1.0.111`, `ICItYqMCcqnUplhKGD47e`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
+  - Isolated post-install smoke (`STUDIO_PORT=3628`): **7/7 PASS**, 0 page errors.
