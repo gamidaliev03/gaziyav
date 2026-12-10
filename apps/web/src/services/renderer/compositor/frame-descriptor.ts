@@ -23,15 +23,19 @@ import { VideoNode } from "../nodes/video-node";
 import { TransitionNode } from "../nodes/transition-node";
 import type { ResolvedVisualSourceNodeState } from "../nodes/visual-node";
 import {
+	getPassGroupOwner,
 	IncompleteRenderError,
+	setFrameShaderOwners,
 	type FrameDescriptor,
 	type FrameItemDescriptor,
 	type LayerMaskDescriptor,
+	type PassOwnerInfo,
 	type QuadTransformDescriptor,
 	type RenderIssue,
 	type TextureCanvasDrawFn,
 	type TextureUploadDescriptor,
 } from "./types";
+import { visitFrameItems } from "./visit-items";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
 import { cropFillScale } from "@/timeline/crop";
 import { collectAuxTextures, type MissingAuxTexture } from "./aux-textures";
@@ -86,16 +90,41 @@ export async function buildFrameDescriptor({
 	incrementCounter({ name: "frameItems", by: items.length });
 	incrementCounter({ name: "frameTextures", by: textures.size });
 
-	return {
-		frame: {
-			width: renderer.width,
-			height: renderer.height,
-			clear: {
-				color: [0, 0, 0, 1],
-			},
-			items,
-			strict,
+	const frame: FrameDescriptor = {
+		width: renderer.width,
+		height: renderer.height,
+		clear: {
+			color: [0, 0, 0, 1],
 		},
+		items,
+		strict,
+	};
+
+	// Record shader -> effect/clip provenance so shader compile failures identify the affected effect & clip (RF-05).
+	const shaderOwners = new Map<string, PassOwnerInfo>();
+	const recordGroups = (groups: import("@/effects/types").EffectPass[][]) => {
+		for (const group of groups) {
+			const owner = getPassGroupOwner(group);
+			if (!owner) continue;
+			for (const pass of group) {
+				if (!shaderOwners.has(pass.shader)) {
+					shaderOwners.set(pass.shader, owner);
+				}
+			}
+		}
+	};
+	visitFrameItems(items, {
+		visitLayerPassGroups(groups) {
+			recordGroups(groups);
+		},
+		visitScenePassGroups(groups) {
+			recordGroups(groups);
+		},
+	});
+	setFrameShaderOwners(frame, shaderOwners);
+
+	return {
+		frame,
 		textures: [...textures.values()],
 		missingAuxTextures,
 	};

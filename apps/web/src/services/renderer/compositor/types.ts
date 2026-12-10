@@ -46,6 +46,40 @@ export class IncompleteRenderError extends Error {
 	}
 }
 
+export interface PassOwnerInfo {
+	effectType?: string;
+	effectId?: string;
+	clipId?: string;
+}
+
+const passGroupOwners = new WeakMap<EffectPass[], PassOwnerInfo>();
+const frameShaderOwners = new WeakMap<FrameDescriptor, Map<string, PassOwnerInfo>>();
+
+/** Attaches effect/clip ownership metadata to a pass group without polluting WASM serialization (RF-05). */
+export function attachPassGroupOwner(group: EffectPass[], owner: PassOwnerInfo): void {
+	if (group.length === 0) return;
+	passGroupOwners.set(group, owner);
+}
+
+export function getPassGroupOwner(group: EffectPass[]): PassOwnerInfo | undefined {
+	return passGroupOwners.get(group);
+}
+
+export function setFrameShaderOwners(
+	frame: FrameDescriptor,
+	owners: Map<string, PassOwnerInfo>,
+): void {
+	if (owners.size === 0) return;
+	frameShaderOwners.set(frame, owners);
+}
+
+export function getFrameShaderOwner(
+	frame: FrameDescriptor,
+	shader: string,
+): PassOwnerInfo | undefined {
+	return frameShaderOwners.get(frame)?.get(shader);
+}
+
 export type FrameItemDescriptor =
 	| ({ type: "layer" } & LayerDescriptor)
 	| {

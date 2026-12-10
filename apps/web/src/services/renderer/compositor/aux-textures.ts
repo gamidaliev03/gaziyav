@@ -5,7 +5,15 @@ import {
 	rehydrateLutStrip,
 } from "@/effects/luts/looks";
 import type { EffectPass, EffectPassTextureSlot } from "@/effects/types";
-import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, RenderedTextureDescriptor, TextureUploadDescriptor } from "./types";
+import {
+	attachPassGroupOwner,
+	getPassGroupOwner,
+	type FrameItemDescriptor,
+	type LayerDescriptor,
+	type QuadTransformDescriptor,
+	type RenderedTextureDescriptor,
+	type TextureUploadDescriptor,
+} from "./types";
 import { visitFrameItems } from "./visit-items";
 
 /**
@@ -125,6 +133,8 @@ export function collectAuxTextures({
 			});
 			if (!groupChanged) return group;
 			changed = true;
+			const owner = getPassGroupOwner(group);
+			if (owner) attachPassGroupOwner(passes, owner);
 			return passes;
 		});
 		return changed ? out : groups;

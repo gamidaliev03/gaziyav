@@ -246,6 +246,18 @@ export class CanvasRenderer {
 				// The export draws every pass; the player's frames don't wait for a compile.
 				fn: () => compositor.render(frame, { complete: strict }),
 			});
+			// Surface compositor shader compile/registration failures to preview diagnostics (RF-05).
+			if (compositor.lastFrameShaderIssues.length > 0) {
+				for (const issue of compositor.lastFrameShaderIssues) {
+					if (
+						!this.lastFrameIssues.some(
+							(existing) => existing.kind === issue.kind && existing.shader === issue.shader,
+						)
+					) {
+						this.lastFrameIssues.push(issue);
+					}
+				}
+			}
 			if (frameTaps.size > 0) {
 				const drawn: CompositorFrame = { canvas: compositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
 				for (const tap of frameTaps) {
@@ -283,6 +295,14 @@ export class CanvasRenderer {
 
 	releaseAlphaFrames() {
 		this.compositor().releaseAlphaFrames();
+	}
+
+	retryFailedShaders(shaderIds?: readonly string[]) {
+		return this.compositor().retryFailedShaders(shaderIds);
+	}
+
+	getFailedShaderRetryState(shaderIds?: readonly string[]) {
+		return this.compositor().getFailedShaderRetryState(shaderIds);
 	}
 
 	private async prepareFrame(

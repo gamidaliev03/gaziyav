@@ -39,6 +39,13 @@ export function resetShaderRegistrationState(): void {
 	failed.clear();
 }
 
+/** Clears cached registration failures for explicit bounded user retry (RF-05). */
+export function clearFailedShaderRegistration(shaderIds: readonly string[]): void {
+	for (const id of shaderIds) {
+		failed.delete(id);
+	}
+}
+
 export function getShaderRegistrationFailure(id: string): ShaderRegistrationFailure | null {
 	const source = getShaderSource(id);
 	if (!source) {

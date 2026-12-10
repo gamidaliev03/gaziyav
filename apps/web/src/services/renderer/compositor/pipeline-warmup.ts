@@ -40,9 +40,18 @@ type DeviceShaderEntry = {
 	error?: unknown;
 };
 
+export const MAX_SHADER_COMPILE_RETRIES = 3;
+
+export interface ShaderRetryState {
+	canRetry: boolean;
+	attemptsUsed: number;
+	maxRetries: number;
+}
+
 const devices: GpuDevice[] = [];
 const lostDevices = new WeakSet<GpuDevice>();
 const deviceStates = new WeakMap<GpuDevice, Map<string, DeviceShaderEntry>>();
+const deviceRetries = new WeakMap<GpuDevice, Map<string, { source: string; attempts: number }>>();
 const kits = new WeakMap<GpuDevice, { layout: object; vertex: object }>();
 export type ShaderReadyEvent = {
 	device: GpuDevice;
@@ -96,6 +105,7 @@ export function unregisterCompositorDevice(device: GpuDevice): void {
 		primaryEngineDevice = devices.find((d) => !lostDevices.has(d)) ?? null;
 	}
 	deviceStates.delete(device);
+	deviceRetries.delete(device);
 	kits.delete(device);
 	for (const listener of deviceLossListeners) {
 		try {
@@ -303,6 +313,7 @@ function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Prom
 				return { id, state: "unavailable" };
 			}
 			entry.state = "ready";
+			deviceRetries.get(device)?.delete(id);
 			notifyReadyListeners({ device, id, state: "ready" });
 			return { id, state: "ready" };
 		},
@@ -320,6 +331,95 @@ function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Prom
 	entry = { source, state: "warming", promise };
 	map.set(id, entry);
 	return promise;
+}
+
+function retryMapFor(device: GpuDevice): Map<string, { source: string; attempts: number }> {
+	let map = deviceRetries.get(device);
+	if (!map) {
+		map = new Map();
+		deviceRetries.set(device, map);
+	}
+	return map;
+}
+
+function retryAttemptsFor(device: GpuDevice, id: string, source: string): number {
+	const rec = deviceRetries.get(device)?.get(id);
+	return rec && rec.source === source ? rec.attempts : 0;
+}
+
+/** Returns the human-readable failure reason for a failed shader warmup on `device`. */
+export function getShaderFailureError(id: string, device?: GpuDevice | null): string | undefined {
+	const status = getShaderWarmupStatus(id, device);
+	if (status.state !== "failed" || status.error === undefined) return undefined;
+	return status.error instanceof Error ? status.error.message : String(status.error);
+}
+
+/** Reports whether explicit user retry is still available (within bounded retry limit) for failed shaders (RF-05). */
+export function getShaderRetryState(
+	shaderIds: readonly string[],
+	device?: GpuDevice | null,
+	maxRetries = MAX_SHADER_COMPILE_RETRIES,
+): ShaderRetryState {
+	const targets = targetDevices(device);
+	const unique = [...new Set(shaderIds)];
+	if (targets.length === 0 || unique.length === 0) {
+		return { canRetry: false, attemptsUsed: 0, maxRetries };
+	}
+	let maxAttemptsUsed = 0;
+	let anyRetryable = false;
+	for (const dev of targets) {
+		const map = deviceStates.get(dev);
+		for (const id of unique) {
+			const source = getShaderSource(id);
+			if (!source) continue;
+			const entry = map?.get(id);
+			if (!entry || entry.source !== source || entry.state !== "failed") continue;
+			const used = retryAttemptsFor(dev, id, source);
+			if (used > maxAttemptsUsed) maxAttemptsUsed = used;
+			if (used < maxRetries) anyRetryable = true;
+		}
+	}
+	return { canRetry: anyRetryable, attemptsUsed: maxAttemptsUsed, maxRetries };
+}
+
+/**
+ * Explicitly clears cached failed compile entries for `shaderIds` on `device` and starts
+ * a fresh compile attempt, bounded by `maxRetries` per (device, shader, source) so retries
+ * can never spin infinitely (RF-05).
+ */
+export function retryFailedShaders(
+	shaderIds: readonly string[],
+	device?: GpuDevice | null,
+	options: { maxRetries?: number } = {},
+): { retried: string[]; exhausted: string[] } {
+	const maxRetries = options.maxRetries ?? MAX_SHADER_COMPILE_RETRIES;
+	const targets = targetDevices(device);
+	const unique = [...new Set(shaderIds)];
+	const retried = new Set<string>();
+	const exhausted = new Set<string>();
+
+	for (const dev of targets) {
+		const states = deviceStates.get(dev);
+		if (!states) continue;
+		const retries = retryMapFor(dev);
+		for (const id of unique) {
+			const source = getShaderSource(id);
+			if (!source) continue;
+			const entry = states.get(id);
+			if (!entry || entry.source !== source || entry.state !== "failed") continue;
+			const used = retryAttemptsFor(dev, id, source);
+			if (used >= maxRetries) {
+				exhausted.add(id);
+				continue;
+			}
+			retries.set(id, { source, attempts: used + 1 });
+			states.delete(id);
+			retried.add(id);
+			void warmShaderOnDevice(dev, id, source);
+		}
+	}
+
+	return { retried: [...retried], exhausted: [...exhausted] };
 }
 
 /** Starts (or reuses) the background compile of `id` on `device` (or all active registered devices). */

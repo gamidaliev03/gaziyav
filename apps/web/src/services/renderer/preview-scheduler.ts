@@ -51,8 +51,9 @@ export interface PreviewSchedulerOptions {
 	onBeforeRender?: (snapshot: PreviewSnapshot, renderer: PreviewRendererLike) => void;
 	onPresented?: (
 		snapshot: PreviewSnapshot,
-		info: { late: Promise<void> | null; incomplete: boolean; issues: RenderIssue[] },
+		info: { late: Promise<void> | null; incomplete: boolean; degraded: boolean; issues: RenderIssue[] },
 	) => void;
+	onRetryShaderFailures?: () => void;
 	isLastFrameIncomplete?: () => boolean;
 	isWarmingShaders?: () => boolean;
 	onPersistentFailure?: (failure: PreviewPersistentFailure | null) => void;
@@ -96,6 +97,7 @@ export class PreviewFrameScheduler {
 	private inFlightKey: PreviewFrameKey | null = null;
 	private presentedKey: PreviewFrameKey | null = null;
 	private incomplete = false;
+	private hasShaderFailure = false;
 	private pendingAfterInFlight = false;
 
 	private failedKey: PreviewFrameKey | null = null;
@@ -196,9 +198,17 @@ export class PreviewFrameScheduler {
 		this.schedule();
 	}
 
-	/** Called when a background shader compile finishes. */
+	/** Explicit user-initiated retry for degraded frames caused by failed shader compilation (RF-05). */
+	retryShaderFailures(): void {
+		if (this.stopped) return;
+		this.options.onRetryShaderFailures?.();
+		this.presentedKey = null;
+		this.schedule();
+	}
+
+	/** Called when a background shader compile finishes or a retried shader settles. */
 	onShaderReady(): void {
-		if (!this.incomplete) return;
+		if (!this.incomplete && !this.hasShaderFailure) return;
 		this.presentedKey = null;
 		this.schedule();
 	}
@@ -316,9 +326,13 @@ export class PreviewFrameScheduler {
 				}
 
 				const missingLayers = renderer.lastFrameMissingLayers ?? [];
+				const issues = renderer.lastFrameIssues ?? [];
+				const hasShaderFailure = issues.some((issue) => issue.kind === "shader-compile-failed");
 				const late = renderer.lastFrameLate;
 				const isIncomplete = Boolean(this.options.isLastFrameIncomplete?.());
+				const isDegraded = isIncomplete || hasShaderFailure || missingLayers.length > 0;
 				this.incomplete = isIncomplete;
+				this.hasShaderFailure = hasShaderFailure;
 
 				// Check if a newer frame/scene has already been requested while this draw was in flight.
 				const latest = this.options.getSnapshot();
@@ -327,11 +341,11 @@ export class PreviewFrameScheduler {
 					: null;
 				const superseded = latestKey !== null && !keysEqual(latestKey, key);
 
-				// EDIT-14 + FX-12: Publish presentedKey ONLY after a clean draw for the current key
-				// with no missing decoded layers and no superseded playhead.
-				if (!superseded && missingLayers.length === 0) {
+				// EDIT-14 + FX-12 + RF-05: Publish presentedKey ONLY after a clean draw for the current key
+				// with no missing decoded layers, no cold/incomplete passes, and no shader compile failures.
+				if (!superseded && !isDegraded) {
 					this.presentedKey = key;
-				} else if (missingLayers.length > 0) {
+				} else if (isDegraded) {
 					this.presentedKey = null;
 				}
 
@@ -345,7 +359,8 @@ export class PreviewFrameScheduler {
 				this.options.onPresented?.(snapshot, {
 					late,
 					incomplete: isIncomplete,
-					issues: renderer.lastFrameIssues ?? [],
+					degraded: isDegraded,
+					issues,
 				});
 
 				if (late) {

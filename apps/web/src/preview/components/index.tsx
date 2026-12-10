@@ -199,6 +199,11 @@ function PreviewCanvas({
 	const schedulerRef = useRef<PreviewFrameScheduler | null>(null);
 	const [previewFailure, setPreviewFailure] = useState<PreviewPersistentFailure | null>(null);
 	const [previewIssues, setPreviewIssues] = useState<RenderIssue[]>([]);
+	const [shaderRetryState, setShaderRetryState] = useState({
+		canRetry: false,
+		attemptsUsed: 0,
+		maxRetries: 3,
+	});
 	const previewIssuesSigRef = useRef("");
 	const { width: nativeWidth, height: nativeHeight } = usePreviewSize();
 	const viewportSize = useContainerSize({ containerRef: viewportRef });
@@ -329,10 +334,15 @@ function PreviewCanvas({
 				}
 			},
 			onPresented: (snapshot, { late, issues }) => {
-				const nextSig = previewIssuesSignature(issues);
+				const failedShaderIds = issues
+					.filter((issue) => issue.kind === "shader-compile-failed" && issue.shader)
+					.map((issue) => issue.shader!);
+				const retry = renderer.getFailedShaderRetryState(failedShaderIds);
+				const nextSig = `${previewIssuesSignature(issues)}|retry:${retry.canRetry}:${retry.attemptsUsed}/${retry.maxRetries}`;
 				if (nextSig !== previewIssuesSigRef.current) {
 					previewIssuesSigRef.current = nextSig;
 					setPreviewIssues(issues.length > 0 ? [...issues] : []);
+					setShaderRetryState(retry);
 				}
 				// Speed tests (perf-core.mjs) count the frames the player really shows; nothing happens unless they ask.
 				const stats = (
@@ -345,6 +355,9 @@ function PreviewCanvas({
 					// a layer still showed its last frame (scrubbing)
 					if (late) stats.partial = (stats.partial ?? 0) + 1;
 				}
+			},
+			onRetryShaderFailures: () => {
+				renderer.retryFailedShaders();
 			},
 			isLastFrameIncomplete: () => wasmCompositor.lastFrameIncomplete,
 			isWarmingShaders: () => isWarming(wasmCompositor.getOwnerDevice()),
@@ -523,7 +536,13 @@ function PreviewCanvas({
 									plane="over-interaction"
 								/>
 								{!previewFailure && previewIssues.length > 0 && (
-									<PreviewRenderIssuesNotice issues={previewIssues} />
+									<PreviewRenderIssuesNotice
+										issues={previewIssues}
+										onRetry={() => schedulerRef.current?.retryShaderFailures()}
+										canRetry={shaderRetryState.canRetry}
+										retryAttempts={shaderRetryState.attemptsUsed}
+										maxRetries={shaderRetryState.maxRetries}
+									/>
 								)}
 								{previewFailure && (
 									<div

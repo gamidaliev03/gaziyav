@@ -37,7 +37,7 @@ import {
 import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import type { CanvasRenderer } from "./canvas-renderer";
-import { IncompleteRenderError, type RenderIssue } from "./compositor/types";
+import { attachPassGroupOwner, IncompleteRenderError, type RenderIssue } from "./compositor/types";
 import type { AnyBaseNode } from "./nodes/base-node";
 import {
 	BlurBackgroundNode,
@@ -531,6 +531,11 @@ function resolveEffectPassGroups({
 			});
 		});
 		if (passes.length > 0) {
+			attachPassGroupOwner(passes, {
+				effectType: effect.type,
+				effectId: effect.id,
+				...(clipId ? { clipId } : {}),
+			});
 			groups.push(passes);
 		}
 	}
@@ -1235,6 +1240,12 @@ function resolveEffectLayerNode({
 		return null;
 	}
 
+	attachPassGroupOwner(passes, {
+		effectType: node.params.effectType,
+		...(effectId ? { effectId } : {}),
+		...(node.params.elementId ? { clipId: node.params.elementId } : {}),
+	});
+
 	return {
 		passes,
 	};
@@ -1271,19 +1282,23 @@ function resolveTransitionNode({
 		localTicks: context.time - start,
 		durationTicks: duration,
 	});
-	return {
-		passes: [
-			{
-				shader: definition.type,
-				uniforms: {
-					u_time: time.time,
-					u_progress: time.progress,
-					u_frame: time.frame,
-					u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
-				},
+	const passes: EffectPass[] = [
+		{
+			shader: definition.type,
+			uniforms: {
+				u_time: time.time,
+				u_progress: time.progress,
+				u_frame: time.frame,
+				u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
 			},
-		],
-	};
+		},
+	];
+	attachPassGroupOwner(passes, {
+		effectType: transitionType,
+		...(transitionId ? { effectId: transitionId } : {}),
+		...(fromElementId ? { clipId: fromElementId } : {}),
+	});
+	return { passes };
 }
 
 function resolveLayerTransitionNode({
@@ -1320,17 +1335,21 @@ function resolveLayerTransitionNode({
 		localTicks: progress * duration,
 		durationTicks: duration,
 	});
-	return {
-		passes: [
-			{
-				shader: definition.type,
-				uniforms: {
-					u_time: time.time,
-					u_progress: progress,
-					u_frame: time.frame,
-					u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
-				},
+	const passes: EffectPass[] = [
+		{
+			shader: definition.type,
+			uniforms: {
+				u_time: time.time,
+				u_progress: progress,
+				u_frame: time.frame,
+				u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
 			},
-		],
-	};
+		},
+	];
+	attachPassGroupOwner(passes, {
+		effectType: transitionType,
+		...(transitionId ? { effectId: transitionId } : {}),
+		...(elementId ? { clipId: elementId } : {}),
+	});
+	return { passes };
 }
