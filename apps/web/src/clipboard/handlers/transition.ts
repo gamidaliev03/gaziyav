@@ -1,5 +1,6 @@
 import { buildTransitionPasteCommand } from "@/commands/timeline/clipboard/paste-transition";
 import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
+import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import type { SceneTracks, VideoTrack } from "@/timeline";
 import { getTransitions, useSelectedCut } from "@/transitions/commands";
 import type { TimelineTransition } from "@/transitions/types";
@@ -44,7 +45,7 @@ export const TransitionClipboardHandler = {
 			selectedCut: useSelectedCut.getState().cut,
 		});
 		// the player compiles the effect now: it shows the plain cut until it is ready, never a frozen frame
-		if (command) warmShader(entry.transition.type);
+		if (command) warmShader(entry.transition.type, wasmCompositor.getOwnerDevice());
 		return command;
 	},
 } satisfies ClipboardHandler<"transition">;

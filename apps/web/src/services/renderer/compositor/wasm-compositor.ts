@@ -17,7 +17,15 @@ import {
 	isRenderPerfEnabled,
 	recordWasmFrameProfile,
 } from "@/diagnostics/render-perf";
-import { frameWithoutColdShaders, onGpuDeviceLost } from "./pipeline-warmup";
+import {
+	captureDeviceDuring,
+	engineGpuDevice,
+	frameWithoutColdShaders,
+	type GpuDevice,
+	onGpuDeviceLost,
+	registerCompositorDevice,
+	unregisterCompositorDevice,
+} from "./pipeline-warmup";
 import {
 	ensurePassShadersRegistered,
 	resetShaderRegistrationState,
@@ -66,15 +74,94 @@ type ExternalCacheEntry = {
 	height: number;
 };
 
-class WasmCompositor {
+export interface WasmCompositorBackend {
+	renderFrame?: (frame: FrameDescriptor, background?: boolean) => void;
+	registerShader?: (id: string) => boolean;
+}
+
+export class WasmCompositor {
 	private canvas: HTMLCanvasElement | null = null;
 	private initializedSize: { width: number; height: number } | null = null;
 	private cache = new Map<string, RenderedCacheEntry | ExternalCacheEntry>();
+	private ownerDevice: GpuDevice | null = null;
+	private ownsExplicitDevice = false;
+	private dedicatedExportDevice = false;
+	private ownerGeneration = 0;
+	private readonly backend: WasmCompositorBackend;
 
-	constructor(private readonly background = false) {}
+	constructor(
+		private readonly background = false,
+		backend: WasmCompositorBackend = {},
+	) {
+		this.backend = backend;
+	}
 
-	prepareForExport() {
-		return prepareExportCompositor();
+	/** Explicitly binds this compositor to its owning GPUDevice and advances its owner generation (RF-06). */
+	setOwnerDevice(device: GpuDevice | null, options: { dedicated?: boolean } = {}): number {
+		if (device && device === this.ownerDevice && this.ownsExplicitDevice) {
+			return this.ownerGeneration;
+		}
+		this.ownerDevice = device;
+		this.ownsExplicitDevice = true;
+		this.dedicatedExportDevice = Boolean(options.dedicated && device);
+		this.ownerGeneration += 1;
+		if (device) {
+			registerCompositorDevice(device);
+		}
+		return this.ownerGeneration;
+	}
+
+	/** Clears explicit owner binding so the compositor falls back to default primary-device resolution. */
+	clearOwnerDevice(): void {
+		const previous = this.ownerDevice;
+		const wasDedicated = this.dedicatedExportDevice;
+		this.ownerDevice = null;
+		this.ownsExplicitDevice = false;
+		this.dedicatedExportDevice = false;
+		this.ownerGeneration += 1;
+		if (wasDedicated && previous) {
+			unregisterCompositorDevice(previous);
+		}
+	}
+
+	/** Returns the GPUDevice that actually draws frames for this compositor (never another compositor's device). */
+	getOwnerDevice(): GpuDevice | null {
+		if (this.ownsExplicitDevice) {
+			return this.ownerDevice;
+		}
+		return this.background ? this.ownerDevice : engineGpuDevice();
+	}
+
+	getOwnerGeneration(): number {
+		return this.ownerGeneration;
+	}
+
+	/** Only resets this compositor when the lost device is actually the device owning THIS compositor (RF-06). */
+	handleDeviceLost(lostDevice: GpuDevice): boolean {
+		const currentOwner = this.getOwnerDevice();
+		if (currentOwner !== lostDevice && this.ownerDevice !== lostDevice) {
+			return false;
+		}
+		if (this.ownerDevice === lostDevice) {
+			this.ownerDevice = null;
+			this.dedicatedExportDevice = false;
+		}
+		this.ownerGeneration += 1;
+		this.resetDeviceState();
+		return true;
+	}
+
+	async prepareForExport() {
+		const { result, device } = await captureDeviceDuring(() => prepareExportCompositor());
+		if (device) {
+			this.setOwnerDevice(device, { dedicated: true });
+		} else {
+			const shared = wasmCompositor.getOwnerDevice();
+			if (shared) {
+				this.setOwnerDevice(shared, { dedicated: false });
+			}
+		}
+		return result;
 	}
 
 	disposeExport() {
@@ -82,6 +169,7 @@ class WasmCompositor {
 		this.cache.clear();
 		this.canvas = null;
 		this.initializedSize = null;
+		this.clearOwnerDevice();
 	}
 
 	ensureInitialized({ width, height }: { width: number; height: number }) {
@@ -167,18 +255,22 @@ class WasmCompositor {
 
 	/** `complete`: draw every pass even if the GPU must compile it first (export); else cold ones wait (preview). */
 	render(input: FrameDescriptor, { complete = true }: { complete?: boolean } = {}) {
+		const ownerDevice = this.getOwnerDevice();
 		const gated = complete
 			? { frame: input, incomplete: false, failedShaders: [] as string[] }
-			: frameWithoutColdShaders(input);
+			: frameWithoutColdShaders(input, ownerDevice);
 		this.lastFrameIncomplete = gated.incomplete;
 		const frame: FrameDescriptor = complete
 			? { ...gated.frame, strict: true }
 			: { ...gated.frame, strict: false };
-		const registrationFailures = registerItemShaders(frame.items, { strict: complete });
+		const registrationFailures = registerItemShaders(frame.items, {
+			strict: complete,
+			register: this.backend.registerShader,
+		});
 		this.lastFrameFailedShaders = [
 			...new Set([...gated.failedShaders, ...registrationFailures.map((f) => f.shader)]),
 		];
-		renderFrame(frame, this.background);
+		(this.backend.renderFrame ?? renderFrame)(frame, this.background);
 		renderStats.frames += 1;
 		if (isRenderPerfEnabled()) {
 			recordWasmFrameProfile(
@@ -319,8 +411,9 @@ export function registerItemShaders(
 export const wasmCompositor = new WasmCompositor();
 export const exportCompositor = new WasmCompositor(true);
 
-onGpuDeviceLost(() => {
-	wasmCompositor.resetDeviceState();
+onGpuDeviceLost((lostDevice) => {
+	wasmCompositor.handleDeviceLost(lostDevice);
+	exportCompositor.handleDeviceLost(lostDevice);
 });
 
 /** Frames composited so far (read by the app's self-tests to measure fps). */

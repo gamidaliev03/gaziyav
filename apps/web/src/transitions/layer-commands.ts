@@ -4,6 +4,7 @@ import { TracksSnapshotCommand } from "@/commands/timeline/tracks-snapshot";
 import type { EffectElement, SceneTracks } from "@/timeline";
 import { generateUUID } from "@/utils/id";
 import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
+import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition } from "./definitions";
 import type { LayerTransition } from "./types";
 
@@ -64,7 +65,7 @@ function activeTracks(): SceneTracks | null {
 
 /** Drops (or swaps) a transition onto an adjustment layer. One ⌘Z. */
 export function applyLayerTransition({ layer, type, params }: { layer: LayerRef; type: string; params?: LayerTransition["params"] }): boolean {
-	warmShader(type);
+	warmShader(type, wasmCompositor.getOwnerDevice());
 	const tracks = activeTracks();
 	const element = tracks ? findLayer(tracks, layer) : null;
 	const transition = layerTransitionFor({ type, params, existing: element?.transition });

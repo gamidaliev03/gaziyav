@@ -347,7 +347,7 @@ function PreviewCanvas({
 				}
 			},
 			isLastFrameIncomplete: () => wasmCompositor.lastFrameIncomplete,
-			isWarmingShaders: () => isWarming(),
+			isWarmingShaders: () => isWarming(wasmCompositor.getOwnerDevice()),
 			onPersistentFailure: (failure) => setPreviewFailure(failure),
 			onError: (error) => console.error("Preview frame failed", error),
 			scrubBudgetMs: SCRUB_LAYER_BUDGET_MS,
@@ -370,7 +370,11 @@ function PreviewCanvas({
 				scheduler.invalidatePresented();
 				schedule();
 			}),
-			onShaderReady(() => scheduler.onShaderReady()),
+			onShaderReady((event) => {
+				const owner = wasmCompositor.getOwnerDevice();
+				if (owner && event && event.device !== owner) return;
+				scheduler.onShaderReady();
+			}),
 		];
 		return () => {
 			scheduler.dispose();
