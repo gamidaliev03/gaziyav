@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
+import { EditorCore } from "@/core";
 import { usePoint } from "@/cloud/client";
 import { resolveAiEngineStatus, ToolHub } from "@/components/editor/panels/assets/ai-hub";
 import { useAiWindows } from "@/components/editor/panels/assets/ai-windows-store";
@@ -32,6 +33,10 @@ const origSections = { ...panelInit.sections };
 const origOpenWindows = [...winInit.open];
 const origDrafts = { ...studioInit.drafts };
 const origLang = langInit.lang;
+
+beforeEach(() => {
+	EditorCore.reset();
+});
 
 function setFalStatus(status: FalStatus | null) {
 	falInit.status = status;
