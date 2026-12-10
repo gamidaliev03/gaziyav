@@ -3,8 +3,23 @@
 // ⌘K «Find a tool» (docs/EDITOR-MAP.md): type a name in Russian or English — blur, размытие, маска, трекинг, хромакей,
 // удалить фон, мерцание… — and Enter opens it where it lives: the section of the selected clip's inspector (the clip
 // under the playhead when nothing is selected), the Media tab and section, or applies the effect.
-import { Search01Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@/components/ui/icon";
+import {
+	ClosedCaptionIcon,
+	Folder01Icon,
+	KeyboardIcon,
+	MagicWand01Icon,
+	MusicNote01Icon,
+	PlayIcon,
+	Scissor01Icon,
+	Search01Icon,
+	Settings01Icon,
+	SlidersHorizontalIcon,
+	SparklesIcon,
+	TextIcon,
+	TransitionTopIcon,
+	WorkflowSquare01Icon,
+} from "@hugeicons/core-free-icons";
+import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
@@ -25,7 +40,24 @@ import { buildEffectElement, getElementsAtTime } from "@/timeline/element-utils"
 import type { TimelineElement } from "@/timeline";
 import { cn } from "@/utils/ui";
 import { create } from "zustand";
-import { findTools, type Tool } from "./tools";
+import { findTools, quickTools, type Tool } from "./tools";
+
+function iconForTool(tool: Tool): IconSvgElement {
+	if (tool.id === "action:export-project") return TransitionTopIcon;
+	if (tool.id === "canvas-open") return WorkflowSquare01Icon;
+	if (tool.id === "action:show-captions" || tool.id === "text.captions") return ClosedCaptionIcon;
+	if (tool.id === "app-settings" || tool.id === "action:project-settings") return Settings01Icon;
+	if (tool.id === "action:show-shortcuts") return KeyboardIcon;
+	if (tool.where.startsWith("AI") || tool.where.includes("Editing assistant")) return SparklesIcon;
+	if (tool.where.startsWith("Effects") || tool.target.kind === "effect") return MagicWand01Icon;
+	if (tool.where.startsWith("Inspector")) return SlidersHorizontalIcon;
+	if (tool.where.startsWith("Player")) return PlayIcon;
+	if (tool.where.startsWith("Timeline") || tool.where.startsWith("Keyframes")) return Scissor01Icon;
+	if (tool.where.startsWith("Audio")) return MusicNote01Icon;
+	if (tool.where.startsWith("Text")) return TextIcon;
+	if (tool.where.startsWith("Media")) return Folder01Icon;
+	return Search01Icon;
+}
 
 export const useToolSearch = create<{ open: boolean; setOpen: (open: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }));
 
@@ -135,7 +167,8 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 	const [query, setQuery] = useState("");
 	const [active, setActive] = useState(0);
 	const listRef = useRef<HTMLDivElement>(null);
-	const results = useMemo(() => (query.trim() ? findTools(query) : []), [query]);
+	const hasQuery = query.trim().length > 0;
+	const results = useMemo(() => (hasQuery ? findTools(query) : quickTools()), [hasQuery, query]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the best hit
 	useEffect(() => setActive(0), [query]);
 	useEffect(() => {
@@ -157,7 +190,7 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 					onKeyDown={(event) => {
 						if (event.key === "ArrowDown") {
 							event.preventDefault();
-							setActive((i) => Math.min(results.length - 1, i + 1));
+							setActive((i) => Math.min(Math.max(0, results.length - 1), i + 1));
 						} else if (event.key === "ArrowUp") {
 							event.preventDefault();
 							setActive((i) => Math.max(0, i - 1));
@@ -169,16 +202,26 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 					placeholder={t("Find a tool: blur, mask, tracking, chroma key…")}
 					className="placeholder:text-muted-foreground h-11 min-w-0 flex-1 bg-transparent text-sm outline-none"
 				/>
-				<kbd className="text-muted-foreground shrink-0 text-[10px]">esc</kbd>
+				<kbd className="border-border/80 bg-muted/60 text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none" data-no-translate="">Esc</kbd>
 			</div>
-			<div ref={listRef} className="max-h-[50vh] overflow-y-auto py-1" role="listbox" aria-label={t("Tools")} data-tool-results={results.length}>
-				{query.trim() && results.length === 0 && <p className="text-muted-foreground px-3 py-3 text-xs">{t("Nothing with that name")}</p>}
-				{!query.trim() && <p className="text-muted-foreground px-3 py-3 text-xs">{t("Every tool, effect and template by name, in Russian or English.")}</p>}
+			<div ref={listRef} className="max-h-[50vh] overflow-y-auto py-1.5" role="listbox" aria-label={t("Tools")} data-tool-results={results.length}>
+				{hasQuery && results.length === 0 && <p className="text-muted-foreground px-3 py-3 text-xs">{t("Nothing with that name")}</p>}
+				{!hasQuery && (
+					<div className="flex items-center justify-between px-3 pt-1 pb-1.5">
+						<span className="text-muted-foreground text-[11px] font-medium" data-tool-quick-heading="">
+							{t("Quick actions")}
+						</span>
+						<span className="text-muted-foreground/75 hidden text-[11px] sm:inline">
+							{t("Every tool, effect and template by name, in Russian or English.")}
+						</span>
+					</div>
+				)}
 				{results.map((tool, index) => {
 					// a command: its one name, its key, greyed with the reason when it can't run now (actions/preconditions.ts)
 					const action = tool.target.kind === "action" ? (tool.target.action as TAction) : null;
 					const why = action ? whyNot(action) : null;
-					const key = action ? getActionShortcutLabel({ action: action as TActionWithOptionalArgs }) : "";
+					const key = action ? getActionShortcutLabel({ action: action as TActionWithOptionalArgs }) : (tool.shortcut ?? "");
+					const icon = iconForTool(tool);
 					return (
 						<button
 							key={tool.id}
@@ -192,12 +235,25 @@ function SearchBody({ onDone }: { onDone: () => void }) {
 							data-tool-action={action ?? undefined}
 							onMouseMove={() => setActive(index)}
 							onClick={() => pick(tool)}
-							className={cn("flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm", index === active && "bg-accent", why && "text-muted-foreground")}
+							className={cn(
+								"flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm transition-colors duration-100",
+								index === active && "bg-accent",
+								why && "text-muted-foreground",
+							)}
 						>
-							<span className="min-w-0 truncate">{action ? withoutNote(t(tool.title)) : t(tool.title)}</span>
-							<span className="text-muted-foreground shrink-0 text-[11px]">
-								{t(tool.where)}
-								{key && <kbd className="ml-2 font-sans">{key}</kbd>}
+							<span className="flex min-w-0 items-center gap-2.5">
+								<span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", index === active ? "bg-foreground/10 text-foreground" : "bg-foreground/[0.05] text-muted-foreground")}>
+									<HugeiconsIcon icon={icon} className="size-3.5" aria-hidden="true" />
+								</span>
+								<span className="min-w-0 truncate">{action ? withoutNote(t(tool.title)) : t(tool.title)}</span>
+							</span>
+							<span className="text-muted-foreground flex shrink-0 items-center gap-2 text-[11px]">
+								<span>{t(tool.where)}</span>
+								{key && (
+									<kbd className="border-border/80 bg-muted/60 text-foreground/85 rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium" data-no-translate="">
+										{key}
+									</kbd>
+								)}
 							</span>
 						</button>
 					);

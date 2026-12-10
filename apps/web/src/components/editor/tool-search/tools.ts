@@ -11,6 +11,7 @@ import { COLOUR_TOOLS } from "@/colour/tools";
 import { SOUND_TOOLS } from "@/sound/tools";
 import { THEME_TOOLS } from "@/themes/tools";
 import { NODE_TOOLS } from "@/nodes/components/tools";
+import { openSettings } from "@/settings/settings-store";
 import { ACTIONS } from "@/actions/definitions";
 import { withoutNote } from "@/actions/names";
 import { actionTools } from "./action-tools";
@@ -35,6 +36,8 @@ export interface Tool {
 	/** Other words people type for it, both languages. */
 	words: string[];
 	primary?: string[];
+	/** Optional display shortcut for non-action commands (e.g. App Settings ⌘,). */
+	shortcut?: string;
 	target: ToolTarget;
 }
 
@@ -220,9 +223,47 @@ export function scoreTool(tool: Tool, query: string, ruTitle = ru(tool.title)): 
 	return 0;
 }
 
+/** App Settings command for ⌘K quick actions and search. */
+const APP_SETTINGS_TOOL: Tool = {
+	id: "app-settings",
+	title: "Settings",
+	where: "App",
+	words: ["settings", "preferences", "options", "настройки", "параметры"],
+	shortcut: "⌘,",
+	target: {
+		kind: "run",
+		run: () => {
+			openSettings();
+			return true;
+		},
+	},
+};
+
+const QUICK_TOOL_IDS = [
+	"action:export-project",
+	"canvas-open",
+	"action:show-captions",
+	"action:split",
+	"app-settings",
+	"action:show-shortcuts",
+] as const;
+
+/** Six curated quick actions shown immediately when ⌘K opens with an empty query. */
+export function quickTools(): Tool[] {
+	const byId = new Map<string, Tool>([
+		...COMMANDS.map((tool): [string, Tool] => [tool.id, tool]),
+		...PLACES.map((tool): [string, Tool] => [tool.id, tool]),
+		[APP_SETTINGS_TOOL.id, APP_SETTINGS_TOOL],
+	]);
+	return QUICK_TOOL_IDS.flatMap((id) => {
+		const tool = byId.get(id);
+		return tool ? [tool] : [];
+	});
+}
+
 /** The tools that answer a query, best first (clip tools before the library, ties by name). */
 export function findTools(query: string, limit = 12): Tool[] {
-	const all = [...CLIP_TOOLS, ...PLACES, ...COMMANDS, ...libraryTools()];
+	const all = [...CLIP_TOOLS, ...PLACES, ...COMMANDS, APP_SETTINGS_TOOL, ...libraryTools()];
 	const kindRank = (tool: Tool) => (tool.target.kind === "section" ? 0 : tool.target.kind === "media" || tool.target.kind === "action" || tool.target.kind === "run" ? 1 : 2);
 	return all
 		.map((tool) => ({ tool, score: scoreTool(tool, query) }))
