@@ -570,6 +570,117 @@ describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
 		expect(readClip(clipA).effects![0].params.lutName).toBe("Invert");
 	});
 
+	test("RF-08: per-target and session revision guards block overlapping [A] vs [A,B], [A,B] vs [B]/[B,C], sync edits, and scene/session switches while allowing non-overlapping imports", () => {
+		const { editor, addClip, readClip } = createEditorFixture("proj-rf08");
+		const clipA = addClip("A", 0);
+		const clipB = addClip("B", 4);
+		const clipC = addClip("C", 8);
+
+		// 1. Overlapping [A] -> [A, B]: newer [A,B] wins, stale [A] adds zero history step
+		const opA = adjustmentView.beginAsyncLookOperation([clipA]);
+		const opAB = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA, clipB], selection: { kind: "builtin", lookId: "night" }, asyncContext: opAB }).status,
+		).toBe("applied");
+		const depthAfterAB = editor.command.depth();
+		const staleA = adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "warmPhone" }, asyncContext: opA });
+		expect(staleA.status).toBe("stale");
+		expect(staleA.changed).toBe(0);
+		expect(staleA.staleRefs?.map((r) => r.elementId)).toEqual([clipA.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterAB);
+		expect(readClip(clipA).effects![0].params.look).toBe("night");
+		expect(readClip(clipB).effects![0].params.look).toBe("night");
+
+		// 2. Partially stale [A, B] -> [B]: B keeps newer look, stale [A, B] rejected cleanly without spurious history step
+		const opAB2 = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		const opBOnly = adjustmentView.beginAsyncLookOperation([clipB]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipB], selection: { kind: "builtin", lookId: "clean" }, asyncContext: opBOnly }).status,
+		).toBe("applied");
+		const depthAfterBOnly = editor.command.depth();
+		const staleAB2 = adjustmentView.applyLookTransaction({
+			targetRefs: [clipA, clipB],
+			selection: { kind: "builtin", lookId: "pastel" },
+			asyncContext: opAB2,
+		});
+		expect(staleAB2.status).toBe("stale");
+		expect(staleAB2.changed).toBe(0);
+		expect(staleAB2.staleRefs?.map((r) => r.elementId)).toEqual([clipB.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterBOnly);
+		expect(readClip(clipA).effects![0].params.look).toBe("night");
+		expect(readClip(clipB).effects![0].params.look).toBe("clean");
+
+		// 3. Partially overlapping [A, B] -> [B, C]: B & C keep newer look, stale [A, B] rejected
+		const opAB3 = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		const opBC = adjustmentView.beginAsyncLookOperation([clipB, clipC]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipB, clipC], selection: { kind: "builtin", lookId: "tealOrange" }, asyncContext: opBC }).status,
+		).toBe("applied");
+		const depthAfterBC = editor.command.depth();
+		const staleAB3 = adjustmentView.applyLookTransaction({
+			targetRefs: [clipA, clipB],
+			selection: { kind: "builtin", lookId: "film90s" },
+			asyncContext: opAB3,
+		});
+		expect(staleAB3.status).toBe("stale");
+		expect(staleAB3.staleRefs?.map((r) => r.elementId)).toEqual([clipB.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterBC);
+		expect(readClip(clipB).effects![0].params.look).toBe("tealOrange");
+		expect(readClip(clipC).effects![0].params.look).toBe("tealOrange");
+
+		// 4. Non-overlapping [A] and [C]: BOTH succeed in reverse settlement order!
+		const opOnlyA = adjustmentView.beginAsyncLookOperation([clipA]);
+		const opOnlyC = adjustmentView.beginAsyncLookOperation([clipC]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipC], selection: { kind: "builtin", lookId: "juicy" }, asyncContext: opOnlyC }).status,
+		).toBe("applied");
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "coolTech" }, asyncContext: opOnlyA }).status,
+		).toBe("applied");
+		expect(readClip(clipA).effects![0].params.look).toBe("coolTech");
+		expect(readClip(clipC).effects![0].params.look).toBe("juicy");
+
+		// 5. Synchronous built-in Apply during pending async import supersedes the pending import
+		const pendingA = adjustmentView.beginAsyncLookOperation([clipA]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "bwContrast" } }).status,
+		).toBe("applied");
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "warmPhone" }, asyncContext: pendingA }).status,
+		).toBe("stale");
+		expect(readClip(clipA).effects![0].params.look).toBe("bwContrast");
+
+		// 6. Scene switch within same project -> context-changed
+		const pendingBeforeSceneSwitch = adjustmentView.beginAsyncLookOperation([clipA]);
+		const { buildDefaultScene } = require("@/timeline/scenes") as typeof import("@/timeline/scenes");
+		const secondScene = buildDefaultScene({ name: "Scene 2", isMain: false });
+		editor.scenes.setScenes({
+			scenes: [...editor.scenes.getScenes(), secondScene],
+			activeSceneId: secondScene.id,
+		});
+		expect(
+			adjustmentView.applyLookTransaction({
+				targetRefs: [clipA],
+				selection: { kind: "builtin", lookId: "warmPhone" },
+				asyncContext: pendingBeforeSceneSwitch,
+			}).status,
+		).toBe("context-changed");
+
+		// 7. Closing & reopening the SAME project ID advances sessionRevision -> context-changed
+		const activeProject = editor.project.getActive();
+		const pendingBeforeClose = adjustmentView.beginAsyncLookOperation([clipA]);
+		editor.project.closeProject();
+		editor.project.setActiveProject({ project: activeProject });
+		editor.scenes.setScenes({ scenes: activeProject.scenes, activeSceneId: secondScene.id });
+		expect(
+			adjustmentView.applyLookTransaction({
+				targetRefs: [clipA],
+				selection: { kind: "builtin", lookId: "warmPhone" },
+				asyncContext: pendingBeforeClose,
+			}).status,
+		).toBe("context-changed");
+	});
+
 	test("project switch, deleted target, and locked track produce zero mutation and zero history step", () => {
 		const { editor, addClip } = createEditorFixture("proj-A");
 		const clipA = addClip("A", 0);

@@ -70,6 +70,8 @@ export type Target =
 export interface AsyncTargetContext {
 	projectId: string | null;
 	sceneId: string | null;
+	sessionRevision: number;
+	editorInstanceId: number;
 	targetRefs: ElementRef[];
 	opSeq: number;
 	opKey: string;
@@ -82,36 +84,132 @@ export interface LookApplyTransactionResult {
 	rejected: number;
 	appliedRefs: ElementRef[];
 	skippedNames: string[];
+	staleRefs?: ElementRef[];
 }
 
-const operationSequences = new Map<string, number>();
+const NEW_LAYER_TARGET_ID = "__new-layer__";
+const editorInstanceIds = new WeakMap<EditorCore, number>();
+let nextEditorInstanceId = 1;
+let nextOperationSeq = 0;
+const targetRevisions = new Map<string, number>();
 
-export function beginAsyncLookOperation(targetRefs: readonly ElementRef[]): AsyncTargetContext {
-	const editor = EditorCore.getInstance();
+function getEditorInstanceId(editor: EditorCore): number {
+	let id = editorInstanceIds.get(editor);
+	if (id === undefined) {
+		id = nextEditorInstanceId++;
+		editorInstanceIds.set(editor, id);
+	}
+	return id;
+}
+
+function sessionPrefix(editor: EditorCore): {
+	projectId: string | null;
+	sceneId: string | null;
+	sessionRevision: number;
+	editorInstanceId: number;
+	key: string;
+} {
 	const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
 	const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-	const sortedTargets = [...targetRefs]
-		.map((ref) => `${ref.trackId}:${ref.elementId}`)
-		.sort()
-		.join(",");
-	const opKey = `${projectId ?? ""}|${sceneId ?? ""}|${sortedTargets || "new-layer"}`;
-	const opSeq = (operationSequences.get(opKey) ?? 0) + 1;
-	operationSequences.set(opKey, opSeq);
+	const sessionRevision = editor.project.getSessionRevision();
+	const editorInstanceId = getEditorInstanceId(editor);
 	return {
 		projectId,
 		sceneId,
-		targetRefs: targetRefs.map((ref) => ({ trackId: ref.trackId, elementId: ref.elementId })),
+		sessionRevision,
+		editorInstanceId,
+		key: `${editorInstanceId}|${sessionRevision}|${projectId ?? ""}|${sceneId ?? ""}`,
+	};
+}
+
+function targetRevKey(sessionKey: string, targetId: string): string {
+	return `${sessionKey}|${targetId}`;
+}
+
+/**
+ * Advances per-target look revision for every affected element in the active project/scene session.
+ * Called by both async operation starts and synchronous look/reset commits so an older pending
+ * async import can never overwrite a target that received any newer edit (RF-08).
+ */
+export function markLookTargetsMutated(targetRefs: readonly ElementRef[]): number {
+	const editor = EditorCore.getInstance();
+	const session = sessionPrefix(editor);
+	const seq = ++nextOperationSeq;
+	if (targetRefs.length === 0) {
+		targetRevisions.set(targetRevKey(session.key, NEW_LAYER_TARGET_ID), seq);
+		return seq;
+	}
+	for (const ref of targetRefs) {
+		targetRevisions.set(targetRevKey(session.key, ref.elementId), seq);
+	}
+	return seq;
+}
+
+export function beginAsyncLookOperation(targetRefs: readonly ElementRef[]): AsyncTargetContext {
+	const editor = EditorCore.getInstance();
+	const session = sessionPrefix(editor);
+	const normalizedRefs = targetRefs.map((ref) => ({ trackId: ref.trackId, elementId: ref.elementId }));
+	const opSeq = markLookTargetsMutated(normalizedRefs);
+	const sortedTargets = [...normalizedRefs]
+		.map((ref) => `${ref.trackId}:${ref.elementId}`)
+		.sort()
+		.join(",");
+	const opKey = `${session.key}|${sortedTargets || NEW_LAYER_TARGET_ID}`;
+	return {
+		projectId: session.projectId,
+		sceneId: session.sceneId,
+		sessionRevision: session.sessionRevision,
+		editorInstanceId: session.editorInstanceId,
+		targetRefs: normalizedRefs,
 		opSeq,
 		opKey,
 	};
 }
 
-export function isAsyncLookOperationCurrent(ctx: AsyncTargetContext): boolean {
-	if (operationSequences.get(ctx.opKey) !== ctx.opSeq) return false;
+function validateAsyncLookContext(
+	ctx: AsyncTargetContext,
+	extraRefs: readonly ElementRef[] = [],
+): { status: "current" | "stale" | "context-changed"; staleRefs: ElementRef[] } {
 	const editor = EditorCore.getInstance();
-	const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
-	const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-	return projectId === ctx.projectId && sceneId === ctx.sceneId;
+	const session = sessionPrefix(editor);
+	if (
+		session.editorInstanceId !== ctx.editorInstanceId ||
+		session.sessionRevision !== ctx.sessionRevision ||
+		session.projectId !== ctx.projectId ||
+		session.sceneId !== ctx.sceneId
+	) {
+		return { status: "context-changed", staleRefs: [] };
+	}
+
+	const refsToCheck: ElementRef[] = [];
+	const seenIds = new Set<string>();
+	for (const ref of [...ctx.targetRefs, ...extraRefs]) {
+		if (!seenIds.has(ref.elementId)) {
+			seenIds.add(ref.elementId);
+			refsToCheck.push(ref);
+		}
+	}
+
+	if (refsToCheck.length === 0) {
+		const currentSeq = targetRevisions.get(targetRevKey(session.key, NEW_LAYER_TARGET_ID));
+		return currentSeq === ctx.opSeq
+			? { status: "current", staleRefs: [] }
+			: { status: "stale", staleRefs: [] };
+	}
+
+	const staleRefs: ElementRef[] = [];
+	for (const ref of refsToCheck) {
+		if (targetRevisions.get(targetRevKey(session.key, ref.elementId)) !== ctx.opSeq) {
+			staleRefs.push(ref);
+		}
+	}
+	return staleRefs.length > 0
+		? { status: "stale", staleRefs }
+		: { status: "current", staleRefs: [] };
+}
+
+export function isAsyncLookOperationCurrent(ctx: AsyncTargetContext): boolean {
+	return validateAsyncLookContext(ctx).status === "current";
 }
 
 export function tracksNow(): SceneTracks | null {
@@ -179,14 +277,15 @@ export function applyLookTransaction({
 }): LookApplyTransactionResult {
 	const editor = EditorCore.getInstance();
 	if (asyncContext) {
-		if (operationSequences.get(asyncContext.opKey) !== asyncContext.opSeq) {
-			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		const check = validateAsyncLookContext(asyncContext, targetRefs);
+		if (check.status === "context-changed") {
+			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [], staleRefs: [] };
 		}
-		const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
-		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-		if (projectId !== asyncContext.projectId || sceneId !== asyncContext.sceneId) {
-			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		if (check.status === "stale") {
+			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [], staleRefs: check.staleRefs };
 		}
+	} else {
+		markLookTargetsMutated(targetRefs);
 	}
 
 	const scene = editor.scenes.getActiveSceneOrNull();
@@ -342,6 +441,7 @@ export function resetColorTarget({
 				: undefined,
 		}),
 	});
+	markLookTargetsMutated([{ trackId, elementId }]);
 	return true;
 }
 
@@ -1207,14 +1307,15 @@ export function applyLookStackTransaction({
 }): LookApplyTransactionResult {
 	const editor = EditorCore.getInstance();
 	if (asyncContext) {
-		if (operationSequences.get(asyncContext.opKey) !== asyncContext.opSeq) {
-			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		const check = validateAsyncLookContext(asyncContext, [targetRef]);
+		if (check.status === "context-changed") {
+			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [], staleRefs: [] };
 		}
-		const projectId = editor.project.getActiveOrNull()?.metadata.id ?? null;
-		const sceneId = editor.scenes.getActiveSceneOrNull()?.id ?? null;
-		if (projectId !== asyncContext.projectId || sceneId !== asyncContext.sceneId) {
-			return { status: "context-changed", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [] };
+		if (check.status === "stale") {
+			return { status: "stale", changed: 0, skipped: 0, rejected: 0, appliedRefs: [], skippedNames: [], staleRefs: check.staleRefs };
 		}
+	} else {
+		markLookTargetsMutated([targetRef]);
 	}
 
 	const supported = look.effects.filter((e) => effectsRegistry.has(e.type));
