@@ -4,6 +4,10 @@ import type { MediaTime } from "@/wasm";
 
 import { stopTileDoubleClick, tileActivation } from "@/components/editor/panels/assets/tile-activation";
 import { useEffect, useRef, useState } from "react";
+import { ArrowTurnBackwardIcon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@/components/ui/icon";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Hint } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { EditorCore } from "@/core";
 import { registerCanceller } from "@/editor/cancel-interaction";
@@ -410,6 +414,8 @@ const GROUPS: GroupSpec[] = [
 	{ id: "look", title: "LUT and looks" },
 ];
 
+const COLOR_ACTION_BUTTON = "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] focus-visible:ring-ring inline-flex min-h-7 min-w-7 items-center rounded-sm px-2 text-left text-xs whitespace-normal outline-none focus-visible:ring-1";
+
 const NEUTRAL = (): ParamValues => buildDefaultEffectInstance({ effectType: COLOR_EFFECT_TYPE }).params;
 
 export function ColorControls({ target }: { target: Target }) {
@@ -563,11 +569,11 @@ export function ColorControls({ target }: { target: Target }) {
 		wheels: <WheelsControls params={params} edit={edit} />,
 		look: (
 			<div className="flex flex-col gap-2 px-4 pb-2">
-				<div className="flex gap-3">
-					<button type="button" className="text-primary text-xs" onClick={() => fileRef.current?.click()}>
+				<div className="flex flex-wrap gap-1">
+					<button type="button" className={cn(COLOR_ACTION_BUTTON, "text-primary")} onClick={() => fileRef.current?.click()}>
 						{t("Import .cube")}
 					</button>
-					<button type="button" className="text-primary text-xs" onClick={() => presetRef.current?.click()}>
+					<button type="button" className={cn(COLOR_ACTION_BUTTON, "text-primary")} onClick={() => presetRef.current?.click()}>
 						{t("Import look")}
 					</button>
 					<input
@@ -631,7 +637,7 @@ export function ColorControls({ target }: { target: Target }) {
 	const lookIntensityValue = Number(params.lookIntensity ?? 100);
 	return (
 		<div className="flex flex-col pb-4" data-color-section>
-			<div className="flex flex-wrap items-center gap-2 px-4 pb-2">
+			<div className="flex min-w-0 items-center gap-1 px-4 pb-1" data-color-toolbar>
 				<button
 					type="button"
 					data-color-before
@@ -645,50 +651,68 @@ export function ColorControls({ target }: { target: Target }) {
 					onPointerCancel={releaseBefore}
 					onLostPointerCapture={releaseBefore}
 					onKeyDown={(event) => {
-						if (event.key === " " || event.key === "Enter") holdBefore();
+						if (event.key === " " || event.key === "Enter") {
+							event.preventDefault();
+							holdBefore();
+						}
 					}}
 					onKeyUp={releaseBefore}
 					onBlur={releaseBefore}
-					className="bg-foreground/[0.07] hover:bg-foreground/[0.1] active:bg-primary/30 h-7 rounded-full px-3 text-xs font-medium"
+					className="bg-foreground/[0.07] hover:bg-foreground/[0.1] active:bg-primary/30 focus-visible:ring-ring min-h-7 min-w-0 flex-1 rounded-sm px-2 text-xs font-medium outline-none focus-visible:ring-1"
 				>
 					{t("Before / after")}
 				</button>
-				{/* the colour scopes under the player (src/colour/scopes) */}
-				<ScopesButton />
-				{/* the grading window (colour/grade) on this clip or layer */}
-				<GradingButton />
-				<span className="min-w-0 flex-1" />
 				{canRemoveAdjustment && (
-					<div className="flex items-center gap-2" data-color-adjustment-controls="">
+					<div className="flex shrink-0 items-center [&_button]:min-h-7" data-color-adjustment-controls="">
 						<FxSwitch on={enabled && colorComponentEnabled(params, "adjustment")} name={t("Color adjustment")} onToggle={() => toggleColor("adjustment")} />
-						<button type="button" data-color-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("adjustment")}>
-							{t("Remove adjustment")}
-						</button>
 					</div>
 				)}
-				{dirty && (
-					<button
-						type="button"
-						data-color-reset-all
-						data-color-reset-keys={anyAnimated ? "true" : undefined}
-						title={anyAnimated ? t("Reset all color values and remove their keyframes") : t("Reset all color values")}
-						className="text-muted-foreground hover:text-foreground text-xs"
-						onClick={() => resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: "all", clearKeyframes: true })}
-					>
-						{anyAnimated ? t("Reset all & clear keys") : t("Reset all")}
-					</button>
-				)}
+				<Popover>
+					<PopoverTrigger asChild>
+						<button type="button" data-color-more aria-label={t("Color adjustment") + ": " + t("More")} title={t("More")} className="hover:bg-foreground/[0.07] focus-visible:ring-ring flex size-7 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1">
+							<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
+						</button>
+					</PopoverTrigger>
+					<PopoverContent align="end" aria-label={t("Color adjustment")} className="w-60 max-w-[calc(100vw-2rem)] p-1" data-color-actions>
+						<div className="flex flex-col gap-1">
+							<ScopesButton className="focus-visible:ring-ring h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-1" />
+							<GradingButton className="focus-visible:ring-ring h-auto min-h-7 justify-start rounded-sm px-2 text-left whitespace-normal outline-none focus-visible:ring-1" />
+							{(canRemoveAdjustment || dirty) && <div className="border-t border-white/[0.07]" />}
+							{canRemoveAdjustment && (
+								<PopoverClose asChild>
+									<button type="button" data-color-remove className={COLOR_ACTION_BUTTON} onClick={() => removeColor("adjustment")}>
+										{t("Remove adjustment")}
+									</button>
+								</PopoverClose>
+							)}
+							{dirty && (
+								<PopoverClose asChild>
+									<button
+										type="button"
+										data-color-reset-all
+										data-color-reset-keys={anyAnimated ? "true" : undefined}
+										title={anyAnimated ? t("Reset all color values and remove their keyframes") : t("Reset all color values")}
+										className={COLOR_ACTION_BUTTON}
+										onClick={() => resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: "all", clearKeyframes: true })}
+									>
+										{anyAnimated ? t("Reset all & clear keys") : t("Reset all")}
+									</button>
+								</PopoverClose>
+							)}
+						</div>
+					</PopoverContent>
+				</Popover>
 			</div>
 			{/* The filter on this clip, where it is edited: its name, its strength, «Remove» (the owner, 14.11: «куда
 			    фильтры применяются при перетаскивании и редачатся» — it sat in the closed last group of this section). */}
 			{look !== "none" && (
 				<div className="pb-1" data-applied-filter={look}>
-					<div className="flex items-center gap-2 px-4 pb-1">
+					<div className="flex items-center gap-2 px-4 pb-1 [&_button]:min-h-7">
 						<FxSwitch on={enabled && colorComponentEnabled(params, "filter")} name={t("Filter")} onToggle={() => toggleColor("filter")} />
 						<span className="min-w-0 flex-1 truncate text-xs font-medium">
 							{t("Filter")} · {look === "custom" ? customLutName : t(LOOKS.find((item) => item.id === look)?.name ?? look)}
 						</span>
-						<button type="button" data-filter-remove className="text-muted-foreground hover:text-foreground text-xs" onClick={() => removeColor("filter")}>
+						<button type="button" data-filter-remove className={COLOR_ACTION_BUTTON} onClick={() => removeColor("filter")}>
 							{t("Remove")}
 						</button>
 					</div>
@@ -703,6 +727,7 @@ export function ColorControls({ target }: { target: Target }) {
 			{GROUPS.map((group) => {
 				const groupAnimated = isColorGroupAnimated(group.id, animScope);
 				const changed = isColorGroupDirty(group.id, params, animScope);
+				const resetLabel = groupAnimated ? t("Reset values and remove keyframes in this section") : t("Reset values in this section");
 				return (
 					<InspectorGroup
 						key={group.id}
@@ -715,19 +740,22 @@ export function ColorControls({ target }: { target: Target }) {
 							<span className="flex items-center gap-2" data-color-group={group.id}>
 								<ChangedDot on={changed} />
 								{changed && (
-									<button
-										type="button"
-										data-color-reset={group.id}
-										data-color-reset-keys={groupAnimated ? "true" : undefined}
-										title={groupAnimated ? t("Reset values and remove keyframes in this section") : t("Reset values in this section")}
-										className="text-muted-foreground hover:text-foreground text-xs"
-										onClick={(event) => {
-											event.stopPropagation();
-											resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: group.id, clearKeyframes: true });
-										}}
-									>
-										{groupAnimated ? t("Reset & clear keys") : t("Reset")}
-									</button>
+									<Hint label={resetLabel}>
+										<button
+											type="button"
+											data-color-reset={group.id}
+											data-color-reset-keys={groupAnimated ? "true" : undefined}
+											aria-label={t(group.title) + ": " + resetLabel}
+											className="text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07] focus-visible:ring-ring relative flex size-7 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1"
+											onClick={(event) => {
+												event.stopPropagation();
+												resetColorTarget({ trackId: target.trackId, elementId: target.element.id, scope: group.id, clearKeyframes: true });
+											}}
+										>
+											<HugeiconsIcon icon={ArrowTurnBackwardIcon} className="size-3.5" />
+											{groupAnimated && <span aria-hidden className="bg-primary absolute top-0.5 right-0.5 size-1.5 rotate-45 rounded-[1px]" />}
+										</button>
+									</Hint>
 								)}
 							</span>
 						}
