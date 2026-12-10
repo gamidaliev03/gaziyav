@@ -3,7 +3,7 @@
 // Home → a project's menu → «Restore previous version»: the project's saved versions (opened, ⌘S, every 2 minutes of
 // editing — the last 10), newest first; Restore makes the chosen one the project again, and what it was a moment ago
 // becomes a version of its own (nothing is lost by restoring).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,8 +30,25 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 	const [busy, setBusy] = useState(false);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [attempt, retry] = useState(0);
+	const restoreAbortRef = useRef<AbortController | null>(null);
+	const mountedRef = useRef(true);
+
 	useEffect(() => {
-		if (!isOpen) return;
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!isOpen) {
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+			setBusy(false);
+			return;
+		}
 		let current = true;
 		setVersions(null);
 		setChosen(null);
@@ -43,20 +60,47 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 				setVersions(list);
 				setChosen(list[0]?.createdAt ?? null);
 			}, () => { if (current) setLoadFailed(true); });
-		return () => { current = false; };
+		return () => {
+			current = false;
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+		};
 	}, [isOpen, projectId, attempt]);
+
+	const handleOpenChange = (open: boolean) => {
+		if (!open) {
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+		}
+		onOpenChange(open);
+	};
+
 	const restore = async () => {
-		if (chosen === null) return;
+		if (busy || chosen === null) return;
+		const selectedVersion = chosen;
+		const controller = new AbortController();
+		restoreAbortRef.current = controller;
 		setBusy(true);
-		const ok = await EditorCore.getInstance().project.restoreVersion({ id: projectId, createdAt: chosen }).catch(() => false);
+		const ok = await EditorCore.getInstance()
+			.project.restoreVersion({
+				id: projectId,
+				createdAt: selectedVersion,
+				signal: controller.signal,
+			})
+			.catch(() => false);
+		if (restoreAbortRef.current === controller) {
+			restoreAbortRef.current = null;
+		}
+		if (!mountedRef.current) return;
 		setBusy(false);
+		if (controller.signal.aborted) return;
 		if (ok) {
-			toast.success(`«${projectName}» is back to ${when(chosen)}`);
+			toast.success(`«${projectName}» is back to ${when(selectedVersion)}`);
 			onOpenChange(false);
 		} else toast.error("Couldn't restore this version");
 	};
 	return (
-		<Dialog open={isOpen} onOpenChange={onOpenChange}>
+		<Dialog open={isOpen} onOpenChange={handleOpenChange}>
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Restore previous version</DialogTitle>
@@ -76,6 +120,7 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 							<button
 								key={version.createdAt}
 								type="button"
+								disabled={busy}
 								data-version={version.createdAt}
 								aria-pressed={chosen === version.createdAt}
 								onClick={() => setChosen(version.createdAt)}
@@ -88,11 +133,11 @@ export function RestoreVersionDialog({ isOpen, onOpenChange, projectId, projectN
 					)}
 				</DialogBody>
 				<DialogFooter>
-					<Button variant="outline" onClick={() => onOpenChange(false)}>
+					<Button variant="outline" onClick={() => handleOpenChange(false)}>
 						Cancel
 					</Button>
 					<Button onClick={restore} disabled={busy || chosen === null} data-restore-version>
-						Restore
+						{busy ? "Restoring…" : "Restore"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

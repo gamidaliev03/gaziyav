@@ -71,6 +71,22 @@ export interface MigrationState {
 	projectName: string | null;
 }
 
+interface RestoreOwnershipSnapshot {
+	projectId: string;
+	wasActive: boolean;
+	loadRevision: number;
+	sessionRevision: number;
+	activeStateRevision: number;
+	projectActivityRevision: number;
+	activeName: string | null;
+	commandRevision: number;
+	commandDepth: number;
+	boardsRef: TProject["boards"];
+	updatedAtMs: number | null;
+	contentSignature: string | null;
+	recoveryEntry: RecoveryJournalEntry | null;
+}
+
 export class ProjectManager {
 	private active: TProject | null = null;
 	private savedProjects: TProjectMetadata[] = [];
@@ -81,6 +97,12 @@ export class ProjectManager {
 	private storageMigrationPromise: Promise<void> | null = null;
 	private projectLoads = Promise.resolve();
 	private loadRevision = 0;
+	/** Monotonic editor session counter bumped on create, open, close, and switching projects (DATA-REVIEW-03/04). */
+	private sessionRevision = 0;
+	/** Monotonic active-project mutation counter bumped whenever active state or session changes. */
+	private activeStateRevision = 0;
+	/** Per-project activity counter tracking open/close/switch/state mutations for any project id. */
+	private projectActivityRevisions = new Map<string, number>();
 	private blankDraftId: string | null = null;
 	private listeners = new Set<() => void>();
 	private migrationState: MigrationState = {
@@ -102,6 +124,118 @@ export class ProjectManager {
 	private latestSaveFailureRevision = 0;
 
 	constructor(private editor: EditorCore) {}
+
+	/** Current editor session revision (changes on project create, open, switch, or close). */
+	getSessionRevision(): number {
+		return this.sessionRevision;
+	}
+
+	private bumpProjectActivity(projectId: string | null | undefined): void {
+		if (!projectId) return;
+		this.projectActivityRevisions.set(
+			projectId,
+			(this.projectActivityRevisions.get(projectId) ?? 0) + 1,
+		);
+	}
+
+	private captureRestoreOwnership({
+		projectId,
+		recoveryEntry = null,
+		liveSnapshot,
+	}: {
+		projectId: string;
+		recoveryEntry?: RecoveryJournalEntry | null;
+		liveSnapshot?: { project: TProject; signature: string } | null;
+	}): RestoreOwnershipSnapshot {
+		const active = this.active;
+		const wasActive = active?.metadata.id === projectId;
+		return {
+			projectId,
+			wasActive,
+			loadRevision: this.loadRevision,
+			sessionRevision: this.sessionRevision,
+			activeStateRevision: this.activeStateRevision,
+			projectActivityRevision: this.projectActivityRevisions.get(projectId) ?? 0,
+			activeName: wasActive ? active.metadata.name : null,
+			commandRevision: wasActive ? this.editor.command.getRevision() : 0,
+			commandDepth: wasActive ? this.editor.command.depth() : 0,
+			boardsRef: wasActive ? active.boards : undefined,
+			updatedAtMs: wasActive ? active.metadata.updatedAt.getTime() : null,
+			contentSignature: wasActive
+				? (liveSnapshot?.signature ?? this.signatureOf(this.scenesForSave(), active.settings))
+				: null,
+			recoveryEntry,
+		};
+	}
+
+	private hasRestoreOwnershipDiverged(
+		ownership: RestoreOwnershipSnapshot,
+		signal?: AbortSignal,
+	): boolean {
+		if (signal?.aborted) return true;
+		if (!ownership.wasActive) {
+			if (this.active?.metadata.id === ownership.projectId) return true;
+			if (
+				(this.projectActivityRevisions.get(ownership.projectId) ?? 0) !==
+				ownership.projectActivityRevision
+			) {
+				return true;
+			}
+			return false;
+		}
+		const active = this.active;
+		if (!active || active.metadata.id !== ownership.projectId) return true;
+		if (this.loadRevision !== ownership.loadRevision) return true;
+		if (this.sessionRevision !== ownership.sessionRevision) return true;
+		if (this.activeStateRevision !== ownership.activeStateRevision) return true;
+		if (
+			(this.projectActivityRevisions.get(ownership.projectId) ?? 0) !==
+			ownership.projectActivityRevision
+		) {
+			return true;
+		}
+		if (active.metadata.name !== ownership.activeName) return true;
+		if (ownership.recoveryEntry !== null && this.recoveryEntry !== ownership.recoveryEntry) {
+			return true;
+		}
+		if (this.editor.command.getRevision() !== ownership.commandRevision) return true;
+		if (this.editor.command.depth() !== ownership.commandDepth) return true;
+		if (active.boards !== ownership.boardsRef) return true;
+		if (
+			ownership.updatedAtMs !== null &&
+			active.metadata.updatedAt.getTime() !== ownership.updatedAtMs
+		) {
+			return true;
+		}
+		if (ownership.contentSignature !== null) {
+			const currentSignature = this.signatureOf(this.scenesForSave(), active.settings);
+			if (currentSignature !== ownership.contentSignature) return true;
+		}
+		return false;
+	}
+
+	private async revertStorageIfUnchanged({
+		id,
+		committedUpdatedAt,
+		previousStored,
+	}: {
+		id: string;
+		committedUpdatedAt: string;
+		previousStored: SerializedProject | null;
+	}): Promise<void> {
+		if (!previousStored) return;
+		try {
+			// Strictly compare-and-swap against the revision we just wrote: if a newer save
+			// landed in storage meanwhile, this sees a conflict and leaves the newer save untouched.
+			await storageService.replaceProjectIf({
+				id,
+				expectedUpdatedAt: committedUpdatedAt,
+				serialized: previousStored,
+			});
+		} catch (error) {
+			console.warn("[recovery] conditional rollback after restore conflict failed", error);
+		}
+	}
 
 	private async ensureStorageMigrations(): Promise<void> {
 		const current = (this.storageMigrationPromise ??= runStorageMigrations({
@@ -129,7 +263,10 @@ export class ProjectManager {
 		canvasSize?: { width: number; height: number };
 		discardBlankOnClose?: boolean;
 	}): Promise<string> {
+		this.bumpProjectActivity(this.active?.metadata.id);
 		this.loadRevision++;
+		this.sessionRevision++;
+		this.activeStateRevision++;
 		const mainScene = buildDefaultScene({ name: "Main scene", isMain: true });
 		const newProject: TProject = {
 			metadata: {
@@ -161,7 +298,9 @@ export class ProjectManager {
 		this.editor.command.clear();
 		this.editor.save.clearDirty();
 		this.blankDraftId = null;
+		this.recoveryEntry = null;
 		this.active = newProject;
+		this.bumpProjectActivity(newProject.metadata.id);
 		this.notify();
 
 		this.editor.media.clearAllAssets();
@@ -186,6 +325,7 @@ export class ProjectManager {
 
 	loadProject({ id, signal }: { id: string; signal?: AbortSignal }): Promise<void> {
 		const revision = ++this.loadRevision;
+		this.bumpProjectActivity(id);
 		const current = () => this.loadRevision === revision && !signal?.aborted;
 		// Scene/media initialization and the autosave pause are shared with the editor.
 		const loading = this.projectLoads.then(() => this.openProject(id, current));
@@ -227,7 +367,11 @@ export class ProjectManager {
 			this.editor.media.clearAllAssets();
 			this.editor.scenes.clearScenes();
 			if (this.blankDraftId !== id) this.blankDraftId = null;
+			this.bumpProjectActivity(this.active?.metadata.id);
+			this.sessionRevision++;
+			this.activeStateRevision++;
 			this.active = project;
+			this.bumpProjectActivity(project.metadata.id);
 			this.recoveryEntry = recovery;
 			this.notify();
 			this.backupInBackground({ project, reason: "open" });
@@ -425,6 +569,8 @@ export class ProjectManager {
 						? this.active.metadata.updatedAt : updatedProject.metadata.updatedAt,
 				},
 			};
+			this.activeStateRevision++;
+			this.bumpProjectActivity(projectId);
 		}
 		this.updateMetadata(updatedProject);
 		if (Date.now() - this.lastBackupAt >= BACKUP_INTERVAL_MS) {
@@ -470,20 +616,31 @@ export class ProjectManager {
 		this.notify();
 	}
 
-	/** Replaces the open project with the journal copy; requires a verified safety checkpoint first (DATA-02). */
-	async applyRecovery(): Promise<boolean> {
+	/** Replaces the open project with the journal copy; requires a verified safety checkpoint first (DATA-02, DATA-REVIEW-03). */
+	async applyRecovery({ signal }: { signal?: AbortSignal } = {}): Promise<boolean> {
 		const entry = this.recoveryEntry;
 		const initialActive = this.active;
-		if (!entry || !initialActive || entry.projectId !== initialActive.metadata.id) {
+		if (signal?.aborted || !entry || !initialActive || entry.projectId !== initialActive.metadata.id) {
 			return false;
 		}
 		const projectId = entry.projectId;
+		const initialLoadRevision = this.loadRevision;
+		const initialSessionRevision = this.sessionRevision;
+		const initialCommandRevision = this.editor.command.getRevision();
+		const hasPrePauseDiverged = (): boolean =>
+			Boolean(signal?.aborted) ||
+			this.loadRevision !== initialLoadRevision ||
+			this.sessionRevision !== initialSessionRevision ||
+			this.active?.metadata.id !== projectId ||
+			this.recoveryEntry !== entry ||
+			this.editor.command.getRevision() !== initialCommandRevision;
 
 		// 1. Stage and validate the recovery candidate separately before mutating anything.
 		let joined: SerializedProject;
 		let stagedProject: TProject;
 		try {
 			const { joinedDocument } = await import("@/project/join-on-open");
+			if (hasPrePauseDiverged()) return false;
 			joined = joinedDocument(entry.project);
 			if (!isProjectSnapshot(joined, projectId) || !isOpenableProject(joined)) {
 				return false;
@@ -494,29 +651,45 @@ export class ProjectManager {
 			return false;
 		}
 
-		// 2. Serialize against any in-flight save for this project and pause autosave during replacement.
+		// 2. Serialize against any in-flight save for this project and pause autosave scoped to this session.
 		const inFlightWrite = this.projectWrites.get(projectId);
 		if (inFlightWrite) await inFlightWrite.catch(() => {});
+		if (hasPrePauseDiverged()) {
+			if (!signal?.aborted) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			}
+			return false;
+		}
 
-		this.editor.save.pause();
+		const pauseToken = this.editor.save.pause({
+			projectId,
+			sessionRevision: initialSessionRevision,
+		});
 		try {
-			if (this.active?.metadata.id !== projectId || this.recoveryEntry !== entry) {
+			if (hasPrePauseDiverged()) {
 				return false;
 			}
-			const beforeLoadRevision = this.loadRevision;
-			const beforeCommandDepth = this.editor.command.depth();
 			const beforeSnapshot = this.buildProjectForSave();
 			if (!beforeSnapshot) return false;
-			const beforeActive = this.active;
-			const beforeSignature = beforeSnapshot.signature;
-			const beforeBoards = beforeActive.boards;
-			const beforeUpdatedAtMs = beforeActive.metadata.updatedAt.getTime();
+			const ownership = this.captureRestoreOwnership({
+				projectId,
+				recoveryEntry: entry,
+				liveSnapshot: beforeSnapshot,
+			});
+			const beforeUpdatedAtMs = ownership.updatedAtMs ?? 0;
 			const beforeSerialized = storageService.serializeProject({ project: beforeSnapshot.project });
 
 			// Read the stored record so we can perform a revision-checked replacement (fail closed on read error).
 			let expectedUpdatedAt: string | null = null;
+			let previousStored: SerializedProject | null = null;
 			try {
 				const stored = await storageService.readStoredProject({ id: projectId });
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+					if (!signal?.aborted) {
+						toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+					}
+					return false;
+				}
 				if (stored !== null && stored !== undefined) {
 					if (!isProjectSnapshot(stored, projectId)) {
 						toast.error(t("Couldn't safely back up the current project before restoring."), {
@@ -524,9 +697,11 @@ export class ProjectManager {
 						});
 						return false;
 					}
+					previousStored = stored;
 					expectedUpdatedAt = stored.metadata.updatedAt;
 				}
 			} catch (error) {
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) return false;
 				console.warn("[recovery] reading current project before restore failed", error);
 				toast.error(t("Couldn't safely back up the current project before restoring."), {
 					description: t("You can restore the recovery copy as a new project instead."),
@@ -541,6 +716,7 @@ export class ProjectManager {
 					reason: "before-restore",
 				});
 			} catch (error) {
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) return false;
 				console.warn("[recovery] verified backup before restore failed", error);
 				toast.error(t("Couldn't save a safety backup before restoring."), {
 					description: t("Your current cut was kept. You can restore as a new project instead."),
@@ -548,31 +724,31 @@ export class ProjectManager {
 				return false;
 			}
 
-			// 4. Reject if a competing edit or navigation occurred while the checkpoint was writing.
-			const hasConcurrentInMemoryEdit = (): boolean => {
-				if (this.loadRevision !== beforeLoadRevision) return true;
-				if (this.active?.metadata.id !== projectId || this.recoveryEntry !== entry) return true;
-				if (this.editor.command.depth() !== beforeCommandDepth) return true;
-				if (this.active.boards !== beforeBoards) return true;
-				if (this.active.metadata.updatedAt.getTime() !== beforeUpdatedAtMs) return true;
-				const currentSignature = this.signatureOf(this.scenesForSave(), this.active.settings);
-				return currentSignature !== beforeSignature;
-			};
-			if (hasConcurrentInMemoryEdit()) {
-				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			// 4. Reject if a competing edit, navigation, reopen, or cancellation occurred while checkpointing.
+			if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+				if (!signal?.aborted) {
+					toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				}
 				return false;
 			}
 
-			if (
-				joined !== entry.project &&
-				!(await projectBackups.list({ projectId }).catch(() => [])).some((b) => b.reason === "before-join")
-			) {
-				await projectBackups.add({ serialized: entry.project, reason: "before-join" }).catch(() => {});
-			}
-
-			if (hasConcurrentInMemoryEdit()) {
-				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
-				return false;
+			if (joined !== entry.project) {
+				const existingBackups = await projectBackups.list({ projectId }).catch(() => []);
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+					if (!signal?.aborted) {
+						toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+					}
+					return false;
+				}
+				if (!existingBackups.some((b) => b.reason === "before-join")) {
+					await projectBackups.add({ serialized: entry.project, reason: "before-join" }).catch(() => {});
+					if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+						if (!signal?.aborted) {
+							toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+						}
+						return false;
+					}
+				}
 			}
 
 			// 5. Commit to storage with revision-checked replacement before mutating active editor state.
@@ -599,18 +775,38 @@ export class ProjectManager {
 					serialized: nextSerialized,
 				});
 				if (!result.replaced) {
-					toast.warning(t("Restore cancelled because a newer save landed while backing up."));
+					if (!this.hasRestoreOwnershipDiverged(ownership, signal)) {
+						toast.warning(t("Restore cancelled because a newer save landed while backing up."));
+					}
 					return false;
 				}
 			} else {
 				await storageService.saveSerializedProject({ serialized: nextSerialized });
 			}
 
-			// 6. Storage commit succeeded; now switch active editor state, clear undo history & recovery offer.
+			// 5b. Re-verify session ownership AFTER storage commit (DATA-REVIEW-03).
+			// If the user switched projects, reopened, edited, or cancelled while storage commit was pending,
+			// never touch the new live session/history/journal and conditionally revert storage only if unchanged.
+			if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+				await this.revertStorageIfUnchanged({
+					id: projectId,
+					committedUpdatedAt: nextSerialized.metadata.updatedAt,
+					previousStored,
+				});
+				if (!signal?.aborted) {
+					toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				}
+				return false;
+			}
+
+			// 6. Storage commit succeeded and session is still owned; switch active editor state, clear undo history & recovery offer.
 			const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
 			this.active = committed;
+			this.activeStateRevision++;
+			this.bumpProjectActivity(projectId);
 			this.recoveryEntry = null;
 			this.editor.command.clear();
+			this.editor.save.clearDirty();
 			this.editor.scenes.initializeScenes({
 				scenes: committed.scenes,
 				currentSceneId: committed.currentSceneId,
@@ -637,7 +833,7 @@ export class ProjectManager {
 			console.error("[recovery] failed to apply recovery", error);
 			return false;
 		} finally {
-			this.editor.save.resume();
+			this.editor.save.resume(pauseToken);
 		}
 	}
 
@@ -690,12 +886,54 @@ export class ProjectManager {
 		return projectBackups.list({ projectId: id });
 	}
 
-	/** Makes a saved version the project again; requires a verified before-restore checkpoint first (DATA-02). */
-	async restoreVersion({ id, createdAt }: { id: string; createdAt: number }): Promise<boolean> {
+	/** Makes a saved version the project again; requires a verified before-restore checkpoint first (DATA-02, DATA-REVIEW-03). */
+	async restoreVersion({
+		id,
+		createdAt,
+		signal,
+	}: {
+		id: string;
+		createdAt: number;
+		signal?: AbortSignal;
+	}): Promise<boolean> {
+		if (signal?.aborted) return false;
+		const initialWasActive = this.active?.metadata.id === id;
+		const initialLoadRevision = this.loadRevision;
+		const initialSessionRevision = this.sessionRevision;
+		const initialCommandRevision = initialWasActive ? this.editor.command.getRevision() : 0;
+		const initialProjectActivity = this.projectActivityRevisions.get(id) ?? 0;
+		const hasPrePauseDiverged = (): boolean => {
+			if (signal?.aborted) return true;
+			if (!initialWasActive) {
+				return (
+					this.active?.metadata.id === id ||
+					(this.projectActivityRevisions.get(id) ?? 0) !== initialProjectActivity
+				);
+			}
+			return (
+				this.active?.metadata.id !== id ||
+				this.loadRevision !== initialLoadRevision ||
+				this.sessionRevision !== initialSessionRevision ||
+				this.editor.command.getRevision() !== initialCommandRevision
+			);
+		};
+
 		// 1. Stage and validate candidate before reading or modifying the active/stored project.
 		const chosen = (await this.listVersions({ id })).find((backup) => backup.createdAt === createdAt);
+		if (hasPrePauseDiverged()) {
+			if (!signal?.aborted) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			}
+			return false;
+		}
 		if (!chosen || !isOpenableProject(chosen.project) || chosen.project.metadata.id !== id) return false;
 		const restored = await upgradeProjectSnapshot(chosen.project);
+		if (hasPrePauseDiverged()) {
+			if (!signal?.aborted) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			}
+			return false;
+		}
 		if (!isProjectSnapshot(restored, id) || !isOpenableProject(restored)) return false;
 		try {
 			storageService.deserializeProject({ serializedProject: restored });
@@ -706,93 +944,139 @@ export class ProjectManager {
 		// 2. Serialize against in-flight saves for `id`.
 		const inFlightWrite = this.projectWrites.get(id);
 		if (inFlightWrite) await inFlightWrite.catch(() => {});
+		if (hasPrePauseDiverged()) {
+			if (!signal?.aborted) {
+				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			}
+			return false;
+		}
 
-		const isActive = this.active?.metadata.id === id;
-		const beforeLoadRevision = this.loadRevision;
-		const beforeCommandDepth = isActive ? this.editor.command.depth() : 0;
-		const beforeLiveSnapshot = isActive ? this.buildProjectForSave() : null;
-		const beforeActive = isActive ? this.active : null;
+		const pauseToken = initialWasActive
+			? this.editor.save.pause({
+					projectId: id,
+					sessionRevision: initialSessionRevision,
+				})
+			: undefined;
 
-		// 3. Read current stored record — fail closed if unreadable or malformed.
-		let currentStored: SerializedProject;
 		try {
-			const raw = await storageService.readStoredProject({ id });
-			if (!isProjectSnapshot(raw, id)) {
+			if (hasPrePauseDiverged()) {
+				if (!signal?.aborted) {
+					toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				}
+				return false;
+			}
+			const beforeLiveSnapshot = initialWasActive ? this.buildProjectForSave() : null;
+			if (initialWasActive && !beforeLiveSnapshot) return false;
+			const ownership = this.captureRestoreOwnership({
+				projectId: id,
+				liveSnapshot: beforeLiveSnapshot,
+			});
+
+			// 3. Read current stored record — fail closed if unreadable or malformed.
+			let currentStored: SerializedProject;
+			try {
+				const raw = await storageService.readStoredProject({ id });
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+					if (!signal?.aborted) {
+						toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+					}
+					return false;
+				}
+				if (!isProjectSnapshot(raw, id)) {
+					toast.error(t("Couldn't read the current project to create a safety backup."), {
+						description: t("You can restore this version as a new project instead."),
+					});
+					return false;
+				}
+				currentStored = raw;
+			} catch (error) {
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) return false;
+				console.warn("[recovery] reading current project before version restore failed", error);
 				toast.error(t("Couldn't read the current project to create a safety backup."), {
 					description: t("You can restore this version as a new project instead."),
 				});
 				return false;
 			}
-			currentStored = raw;
-		} catch (error) {
-			console.warn("[recovery] reading current project before version restore failed", error);
-			toast.error(t("Couldn't read the current project to create a safety backup."), {
-				description: t("You can restore this version as a new project instead."),
-			});
-			return false;
-		}
 
-		// 4. Persist and verify the before-restore safety checkpoint. Never proceed on failure.
-		const safetySnapshot = beforeLiveSnapshot
-			? storageService.serializeProject({ project: beforeLiveSnapshot.project })
-			: currentStored;
-		try {
-			await projectBackups.addVerified({ serialized: safetySnapshot, reason: "before-restore" });
-		} catch (error) {
-			console.warn("[recovery] verified backup before version restore failed", error);
-			toast.error(t("Couldn't save a safety backup before restoring."), {
-				description: t("Your current cut was kept. You can restore this version as a new project instead."),
-			});
-			return false;
-		}
-
-		// 5. Reject if a competing edit happened while checkpointing.
-		if (isActive && beforeActive && beforeLiveSnapshot) {
-			if (
-				this.loadRevision !== beforeLoadRevision ||
-				this.active?.metadata.id !== id ||
-				this.editor.command.depth() !== beforeCommandDepth ||
-				this.active.boards !== beforeActive.boards ||
-				this.active.metadata.updatedAt.getTime() !== beforeActive.metadata.updatedAt.getTime() ||
-				this.signatureOf(this.scenesForSave(), this.active.settings) !== beforeLiveSnapshot.signature
-			) {
-				toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+			// 4. Persist and verify the before-restore safety checkpoint. Never proceed on failure.
+			const safetySnapshot = beforeLiveSnapshot
+				? storageService.serializeProject({ project: beforeLiveSnapshot.project })
+				: currentStored;
+			try {
+				await projectBackups.addVerified({ serialized: safetySnapshot, reason: "before-restore" });
+			} catch (error) {
+				if (this.hasRestoreOwnershipDiverged(ownership, signal)) return false;
+				console.warn("[recovery] verified backup before version restore failed", error);
+				toast.error(t("Couldn't save a safety backup before restoring."), {
+					description: t("Your current cut was kept. You can restore this version as a new project instead."),
+				});
 				return false;
 			}
-		}
 
-		// 6. Revision-checked replacement so a concurrent storage save causes a conflict instead of being overwritten.
-		const expectedUpdatedAt = currentStored.metadata.updatedAt;
-		const expectedMs = Date.parse(expectedUpdatedAt);
-		const now = new Date(Math.max(Date.now(), Number.isFinite(expectedMs) ? expectedMs + 1 : 0)).toISOString();
-		const nextSerialized: SerializedProject = {
-			...restored,
-			metadata: { ...restored.metadata, updatedAt: now },
-		};
-		const replaced = await storageService.replaceProjectIf({
-			id,
-			expectedUpdatedAt,
-			serialized: nextSerialized,
-		});
-		if (!replaced.replaced) {
-			toast.warning(t("Restore cancelled because a newer save landed while backing up."));
-			return false;
-		}
+			// 5. Reject if a competing edit, open/reopen, navigation, or cancellation happened while checkpointing.
+			if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+				if (!signal?.aborted) {
+					toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				}
+				return false;
+			}
 
-		if (this.active?.metadata.id === id) {
-			const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
-			this.active = committed;
-			this.editor.command.clear();
-			this.editor.scenes.initializeScenes({
-				scenes: committed.scenes,
-				currentSceneId: committed.currentSceneId,
+			// 6. Revision-checked replacement so a concurrent storage save causes a conflict instead of being overwritten.
+			const expectedUpdatedAt = currentStored.metadata.updatedAt;
+			const expectedMs = Date.parse(expectedUpdatedAt);
+			const now = new Date(Math.max(Date.now(), Number.isFinite(expectedMs) ? expectedMs + 1 : 0)).toISOString();
+			const nextSerialized: SerializedProject = {
+				...restored,
+				metadata: { ...restored.metadata, updatedAt: now },
+			};
+			const replaced = await storageService.replaceProjectIf({
+				id,
+				expectedUpdatedAt,
+				serialized: nextSerialized,
 			});
-			this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
-			this.savedBoards = committed.boards;
-			this.notify();
+			if (!replaced.replaced) {
+				if (!this.hasRestoreOwnershipDiverged(ownership, signal)) {
+					toast.warning(t("Restore cancelled because a newer save landed while backing up."));
+				}
+				return false;
+			}
+
+			// 6b. Re-verify ownership AFTER storage commit (DATA-REVIEW-03).
+			// If the project was opened, edited, switched, reopened, or cancelled while storage commit was pending,
+			// never overwrite the live session or clear its history; conditionally revert storage only if unchanged.
+			if (this.hasRestoreOwnershipDiverged(ownership, signal)) {
+				await this.revertStorageIfUnchanged({
+					id,
+					committedUpdatedAt: nextSerialized.metadata.updatedAt,
+					previousStored: currentStored,
+				});
+				if (!signal?.aborted) {
+					toast.warning(t("Restore cancelled because the project changed while saving the backup."));
+				}
+				return false;
+			}
+
+			if (ownership.wasActive && this.active?.metadata.id === id) {
+				const committed = storageService.deserializeProject({ serializedProject: nextSerialized });
+				this.active = committed;
+				this.activeStateRevision++;
+				this.bumpProjectActivity(id);
+				this.editor.command.clear();
+				this.editor.save.clearDirty();
+				this.editor.scenes.initializeScenes({
+					scenes: committed.scenes,
+					currentSceneId: committed.currentSceneId,
+				});
+				this.contentSignature = this.signatureOf(this.editor.scenes.getScenes(), committed.settings);
+				this.savedBoards = committed.boards;
+				this.updateMetadata(committed);
+				this.notify();
+			}
+			await this.loadAllProjects();
+			return true;
+		} finally {
+			if (pauseToken) this.editor.save.resume(pauseToken);
 		}
-		await this.loadAllProjects();
-		return true;
 	}
 
 	/** Restores a saved backup version as a brand-new project without touching the existing project (DATA-02). */
@@ -1070,7 +1354,11 @@ export class ProjectManager {
 				const project: TProject = { ...result.project, metadata: trashedAt ? { ...metadata, trashedAt } : metadata };
 				await storageService.saveProject({ project });
 				// The open copy carries the mark too, so a save that slips in before closing can't undo it.
-				if (this.active?.metadata.id === id) this.active = { ...this.active, metadata: project.metadata };
+				if (this.active?.metadata.id === id) {
+					this.active = { ...this.active, metadata: project.metadata };
+					this.activeStateRevision++;
+					this.bumpProjectActivity(id);
+				}
 				this.updateMetadata(project);
 			}),
 		);
@@ -1085,8 +1373,12 @@ export class ProjectManager {
 	}
 
 	closeProject(): void {
+		this.bumpProjectActivity(this.active?.metadata.id);
 		this.loadRevision++;
+		this.sessionRevision++;
+		this.activeStateRevision++;
 		this.active = null;
+		this.recoveryEntry = null;
 		this.blankDraftId = null;
 		this.savedBoards = undefined;
 		this.saveFailing = false;
@@ -1116,6 +1408,8 @@ export class ProjectManager {
 			const previous = active.metadata.updatedAt.getTime();
 			const time = Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now();
 			this.active = { ...active, metadata: { ...active.metadata, name: trimmedName, renamed: true, updatedAt: new Date(time) } };
+			this.activeStateRevision++;
+			this.bumpProjectActivity(active.metadata.id);
 			this.notify();
 			if (!(await this.editor.save.flush())) throw new Error(t("Couldn't save the project"));
 		};
@@ -1315,6 +1609,8 @@ export class ProjectManager {
 			metadata: { ...this.active.metadata, thumbnail, thumbnailAt: new Date() },
 		};
 		this.active = updatedProject;
+		this.activeStateRevision++;
+		this.bumpProjectActivity(updatedProject.metadata.id);
 		this.notify();
 		this.updateMetadata(updatedProject);
 		this.editor.save.markDirty();
@@ -1490,7 +1786,20 @@ export class ProjectManager {
 	}
 
 	setActiveProject({ project }: { project: TProject }): void {
-		if (this.blankDraftId !== project.metadata.id) this.blankDraftId = null;
+		const previousId = this.active?.metadata.id ?? null;
+		const nextId = project.metadata.id;
+		const switchedSession = previousId === null || previousId !== nextId;
+		if (switchedSession) {
+			this.bumpProjectActivity(previousId);
+			this.loadRevision++;
+			this.sessionRevision++;
+			if (this.recoveryEntry && this.recoveryEntry.projectId !== nextId) {
+				this.recoveryEntry = null;
+			}
+		}
+		this.activeStateRevision++;
+		this.bumpProjectActivity(nextId);
+		if (this.blankDraftId !== nextId) this.blankDraftId = null;
 		this.active = project;
 		this.notify();
 	}

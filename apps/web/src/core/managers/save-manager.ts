@@ -13,11 +13,17 @@ const RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
 /** A view change (zoom, scroll, playhead) with no edit after it is saved this long after it (perf, 13.11). */
 const VIEW_SAVE_MS = 30_000;
 
+export type SavePauseScope = {
+	projectId?: string;
+	sessionRevision?: number;
+};
+
 export class SaveManager {
 	private debounceMs: number;
 	private viewSaveMs: number;
 	private maxWaitMs: number;
-	private isPaused = false;
+	private globalPauseDepth = 0;
+	private scopedPauses = new Set<SavePauseScope>();
 	private isSaving = false;
 	private hasPendingSave = false;
 	private dirtySince: number | null = null;
@@ -94,7 +100,7 @@ export class SaveManager {
 	 * VIEW_SAVE_MS — not a write of the whole project each (a scroll, a zoom, a play wrote 724 KB + a disk copy).
 	 */
 	markViewDirty(): void {
-		if (this.isPaused) return;
+		if (this.getIsPaused()) return;
 		this.viewPending = true;
 		if (this.viewTimer) return;
 		this.viewTimer = setTimeout(() => {
@@ -108,13 +114,41 @@ export class SaveManager {
 		return this.viewPending;
 	}
 
-	pause(): void {
-		this.isPaused = true;
+	/**
+	 * Whether autosave dirty tracking is currently paused for the active editor session.
+	 * Scoped pauses apply only while the owning project/session remains active (DATA-REVIEW-03).
+	 */
+	getIsPaused(): boolean {
+		if (this.globalPauseDepth > 0) return true;
+		if (this.scopedPauses.size === 0) return false;
+		const active = this.editor.project.getActiveOrNull();
+		if (!active) return false;
+		const currentSession = this.editor.project.getSessionRevision();
+		for (const scope of this.scopedPauses) {
+			const projectMatches = scope.projectId === undefined || scope.projectId === active.metadata.id;
+			const sessionMatches = scope.sessionRevision === undefined || scope.sessionRevision === currentSession;
+			if (projectMatches && sessionMatches) return true;
+		}
+		return false;
 	}
 
-	resume(): void {
-		this.isPaused = false;
-		if (this.hasPendingSave) {
+	pause(scope?: SavePauseScope): SavePauseScope | undefined {
+		if (scope) {
+			const token: SavePauseScope = { ...scope };
+			this.scopedPauses.add(token);
+			return token;
+		}
+		this.globalPauseDepth += 1;
+		return undefined;
+	}
+
+	resume(token?: SavePauseScope): void {
+		if (token) {
+			this.scopedPauses.delete(token);
+		} else if (this.globalPauseDepth > 0) {
+			this.globalPauseDepth -= 1;
+		}
+		if (!this.getIsPaused() && this.hasPendingSave) {
 			this.queueSave();
 		}
 	}
@@ -147,7 +181,7 @@ export class SaveManager {
 	}
 
 	markDirty({ force = false, soon = false }: { force?: boolean; soon?: boolean } = {}): void {
-		if (this.isPaused && !force) return;
+		if (this.getIsPaused() && !force) return;
 		if (soon) this.soon = true;
 		this.hasPendingSave = true;
 		if (this.dirtySince === null) {

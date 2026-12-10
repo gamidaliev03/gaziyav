@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -26,22 +26,44 @@ function formatTime(timestamp: number): string {
 /** "Restore unsaved changes?" — one click brings back edits lost to a crash. */
 export function RecoveryDialog() {
 	const editor = useEditor();
-	const savedAt = useEditor(
-		(e) => e.project.getRecoveryCandidate()?.savedAt ?? null,
-	);
-	const reason = useEditor(
-		(e) => e.project.getRecoveryCandidate()?.reason ?? null,
-	);
+	const candidate = useEditor((e) => e.project.getRecoveryCandidate());
+	const savedAt = candidate?.savedAt ?? null;
+	const reason = candidate?.reason ?? null;
+	const candidateProjectId = candidate?.projectId ?? null;
 	const [isRestoring, setIsRestoring] = useState(false);
+	const restoreAbortRef = useRef<AbortController | null>(null);
+	const mountedRef = useRef(true);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+		};
+	}, []);
+
+	useEffect(() => {
+		return () => {
+			restoreAbortRef.current?.abort();
+			restoreAbortRef.current = null;
+		};
+	}, [candidateProjectId, savedAt]);
 
 	if (savedAt === null) return null;
 
 	const restore = async () => {
+		if (isRestoring) return;
+		const controller = new AbortController();
+		restoreAbortRef.current = controller;
 		setIsRestoring(true);
 		try {
-			await editor.project.applyRecovery();
+			await editor.project.applyRecovery({ signal: controller.signal });
 		} finally {
-			setIsRestoring(false);
+			if (restoreAbortRef.current === controller) {
+				restoreAbortRef.current = null;
+			}
+			if (mountedRef.current) setIsRestoring(false);
 		}
 	};
 
