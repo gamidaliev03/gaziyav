@@ -23,6 +23,7 @@ import {
 	useConnection,
 	useReactFlow,
 	useStore,
+	useStoreApi,
 } from "@xyflow/react";
 import { type CSSProperties, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -30,29 +31,103 @@ import { EditorCore } from "@/core";
 import { useLang, useT } from "@/i18n";
 import { importToMedia } from "@/studio/client/editor-bridge";
 import { cn } from "@/utils/ui";
-import { canConnect, type Board as BoardDoc, inPort, type NodeKind, nodeById, type PortRef, portsOf } from "../model";
+import { canConnect, type Board as BoardDoc, inPort, type NodeKind, nodeById, OUT_TYPE, type PortRef, type PortType, portsOf } from "../model";
 import { kindOfMedia } from "../params";
 import { shownBoard, useNodesStore } from "../store";
 import { AddMenu, type AddMenuState } from "./add-menu";
 import { useWireHover, type WireHover } from "./canvas-state";
 import { handleType, kindsFeeding, kindsTaking, NODE_W, OUT, sayWhy, type WireChoice, type WireEnd, type WireVerdict, wireFor, wireVerdict } from "./flow";
-import { kindName } from "./kinds";
+import { kindName, wireColorForType } from "./kinds";
 import { NodeCard } from "./node-card";
 import { ReadyChains } from "./ready-chains";
 
 const NODE_TYPES = { card: NodeCard };
 
-function Wire({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected }: EdgeProps) {
+export interface WireVisuals {
+	stroke: string;
+	strokeWidth: number;
+	strokeDasharray?: string;
+	opacity: number;
+	glow: boolean;
+	flowing: boolean;
+}
+
+/** Pure wire styling by source output type and interaction/runtime state (tested directly). */
+export function wireVisuals({
+	outType,
+	selected,
+	leaving,
+	active,
+}: {
+	outType?: PortType;
+	selected?: boolean;
+	leaving?: boolean;
+	active?: boolean;
+}): WireVisuals {
+	if (leaving) {
+		return {
+			stroke: "var(--destructive)",
+			strokeWidth: 2.6,
+			strokeDasharray: "5 4",
+			opacity: 1,
+			glow: false,
+			flowing: false,
+		};
+	}
+	return {
+		stroke: wireColorForType(outType),
+		strokeWidth: selected ? 2.8 : 2.1,
+		opacity: selected || active ? 1 : 0.86,
+		glow: !!selected || !!active,
+		flowing: !!active,
+	};
+}
+
+function Wire({ id, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected, data }: EdgeProps) {
 	const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
 	// the wire a pulled one would replace: dashed in the refusal colour until the hand moves on
 	const leaving = useWireHover((s) => s.ok && s.replaces.includes(id));
+	const active = useNodesStore((s) => s.runs[target]?.status === "running");
+	const outType = (data as { outType?: PortType } | undefined)?.outType;
+	const v = wireVisuals({ outType, selected, leaving, active });
 	return (
-		<BaseEdge
-			id={id}
-			path={path}
-			interactionWidth={16}
-			style={{ stroke: leaving ? "var(--destructive)" : selected ? "var(--primary)" : "color-mix(in oklab, var(--foreground) 35%, transparent)", strokeWidth: selected || leaving ? 2 : 1.5, strokeDasharray: leaving ? "4 4" : undefined }}
-		/>
+		<g data-canvas-wire-type={outType ?? ""}>
+			{v.glow && (
+				<path
+					d={path}
+					fill="none"
+					stroke={v.stroke}
+					strokeWidth={selected ? 7 : 6}
+					strokeOpacity={selected ? 0.24 : 0.18}
+					strokeLinecap="round"
+					className="pointer-events-none"
+				/>
+			)}
+			<BaseEdge
+				id={id}
+				path={path}
+				interactionWidth={18}
+				style={{
+					stroke: v.stroke,
+					strokeWidth: v.strokeWidth,
+					strokeOpacity: v.opacity,
+					strokeDasharray: v.strokeDasharray,
+					strokeLinecap: "round",
+				}}
+			/>
+			{v.flowing && (
+				<path
+					d={path}
+					fill="none"
+					stroke="var(--foreground)"
+					strokeWidth={1.6}
+					strokeOpacity={0.7}
+					strokeDasharray="6 10"
+					strokeLinecap="round"
+					className="gz-wire-flow pointer-events-none"
+				/>
+			)}
+		</g>
 	);
 }
 const EDGE_TYPES = { wire: Wire };
@@ -61,8 +136,34 @@ function PulledWire({ fromX, fromY, toX, toY, fromPosition, toPosition, connecti
 	const [path] = getBezierPath({ sourceX: fromX, sourceY: fromY, targetX: toX, targetY: toY, sourcePosition: fromPosition, targetPosition: toPosition });
 	// over a card the hand's verdict decides (a card takes a wire anywhere on it); elsewhere the port in reach does
 	const hover = useWireHover();
+	const conn = useConnection();
+	const board = useNodesStore(shownBoard);
+	const fromNode = conn.inProgress && conn.fromHandle && board ? nodeById(board, conn.fromHandle.nodeId) : undefined;
+	const pulledType = fromNode && conn.fromHandle ? handleType(fromNode, conn.fromHandle.id) : null;
 	const refused = hover.over ? !hover.ok : connectionStatus === "invalid";
-	return <path d={path} fill="none" strokeWidth={2} strokeDasharray={refused ? "4 4" : undefined} style={{ stroke: refused ? "var(--destructive)" : "var(--primary)" }} />;
+	const stroke = refused ? "var(--destructive)" : wireColorForType(pulledType);
+	return (
+		<g>
+			{!refused && (
+				<path
+					d={path}
+					fill="none"
+					stroke={stroke}
+					strokeWidth={6}
+					strokeOpacity={0.22}
+					strokeLinecap="round"
+				/>
+			)}
+			<path
+				d={path}
+				fill="none"
+				strokeWidth={2.4}
+				strokeLinecap="round"
+				strokeDasharray={refused ? "5 4" : undefined}
+				style={{ stroke }}
+			/>
+		</g>
+	);
 }
 
 const toRef = (node: string, handle: string | null | undefined, fallback: string): PortRef => ({ node, port: handle ?? fallback });
@@ -114,7 +215,10 @@ function WireHint({ said }: { said: { text: string; x: number; y: number } | nul
 	const refused = pt && text ? !ok : true;
 	return (
 		<div
-			className={cn("pointer-events-none fixed z-50 max-w-72 rounded-md border px-2 py-1 text-[11px] leading-snug shadow-md", refused ? "border-destructive/40 bg-popover text-destructive" : "bg-popover text-popover-foreground")}
+			className={cn(
+				"pointer-events-none fixed z-50 max-w-72 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug font-medium shadow-xl backdrop-blur-md",
+				refused ? "border-destructive/45 bg-popover/95 text-destructive" : "border-border/80 bg-popover/95 text-popover-foreground",
+			)}
 			style={{ left: at.x + 14, top: at.y + 18 }}
 			{...(refused ? { "data-canvas-wire-why": "" } : { "data-canvas-wire-to": "" })}
 		>
@@ -148,17 +252,43 @@ function flowNodes(board: BoardDoc, selected: string[], prev: Node[], holding: M
  * pressable at every zoom («Fit» of a full board included) — the card's layout makes room for them (1.0.74).
  */
 export const CONTROLS_ZOOM = 0.875;
-const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(button, select, a[href], [role=button], [role=tab], [role=menuitem], [role=checkbox]) { min-height: var(--gz-hit); min-width: var(--gz-hit); }`;
+const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(button, select, a[href], [role=button], [role=tab], [role=menuitem], [role=checkbox]) { min-height: var(--gz-hit); min-width: var(--gz-hit); }
+@keyframes gz-wire-flow { to { stroke-dashoffset: -32; } }
+@keyframes gz-node-running-pulse { 0%, 100% { box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 30%, transparent), 0 12px 32px -12px rgb(0 0 0 / 0.55); } 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 45%, transparent), 0 12px 32px -12px rgb(0 0 0 / 0.55); } }
+.gz-wire-flow { animation: gz-wire-flow 0.9s linear infinite; }
+.gz-node-running { animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .gz-wire-flow, .gz-node-running { animation: none; } }`;
+
+/**
+ * Skip committing node dimensions into the board store while zoomed below CONTROLS_ZOOM or while a wire drag is in
+ * progress (progressive port auto-expansion during wire drag is transient and must never reflow cards below or mutate
+ * undo history).
+ */
+export function shouldMeasureBoard({
+	hasMeasured,
+	smallZoom,
+	pullingWire,
+}: {
+	hasMeasured: boolean;
+	smallZoom: boolean;
+	pullingWire: boolean;
+}): boolean {
+	return hasMeasured && !smallZoom && !pullingWire;
+}
 
 export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (open: (state: AddMenuState) => void) => void }) {
 	const t = useT();
 	const rf = useReactFlow();
+	const rfStore = useStoreApi();
 	const zoom = useStore((s) => s.transform[2]);
 	const hit = zoom < CONTROLS_ZOOM ? Math.ceil(21 / Math.max(0.05, zoom)) : 0;
 	// under CONTROLS_ZOOM the cards' controls grow by as much as the board shrinks: those sizes are not the cards' own,
 	// so they are not measured (a card that only looks taller at a small zoom never moves the cards under it)
 	const smallZoom = useRef(false);
 	smallZoom.current = hit > 0;
+	// while pulling a wire, compatible optional ports expand transiently: never feed that temporary height into measure()
+	const pullingWire = useRef(false);
+	pullingWire.current = useConnection((c) => c.inProgress);
 	const selection = useNodesStore((s) => s.selection);
 	const [nodes, setNodes] = useState<Node[]>([]);
 	const holding = useRef(new Map<string, { x: number; y: number }>());
@@ -177,16 +307,20 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 			const n = nodeById(board, id);
 			return n ? n.title || t(kindName(n.kind)) : "";
 		};
-		return board.edges.map((e) => ({
-			id: e.id,
-			source: e.from.node,
-			sourceHandle: e.from.port,
-			target: e.to.node,
-			targetHandle: e.to.port,
-			type: "wire",
-			selected: sel.has(e.id),
-			ariaLabel: t("Wire from «{from}» to «{to}»", { from: name(e.from.node), to: name(e.to.node) }),
-		}));
+		return board.edges.map((e) => {
+			const fromNode = nodeById(board, e.from.node);
+			return {
+				id: e.id,
+				source: e.from.node,
+				sourceHandle: e.from.port,
+				target: e.to.node,
+				targetHandle: e.to.port,
+				type: "wire",
+				selected: sel.has(e.id),
+				data: { outType: fromNode ? OUT_TYPE[fromNode.kind] : undefined },
+				ariaLabel: t("Wire from «{from}» to «{to}»", { from: name(e.from.node), to: name(e.to.node) }),
+			};
+		});
 		// biome-ignore lint/correctness/useExhaustiveDependencies: the names follow the cards and the language
 	}, [board.edges, board.nodes, selection.edges, lang]);
 	// React Flow's own hidden descriptions and labels, in the interface's words
@@ -218,7 +352,10 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 			} else if (c.type === "select") selectionChanged = true;
 			else if (c.type === "dimensions" && c.dimensions) measured[c.id] = { w: Math.round(c.dimensions.width), h: Math.round(c.dimensions.height) };
 		}
-		if (Object.keys(measured).length && !smallZoom.current) useNodesStore.getState().measure(measured);
+		const activeDrag = pullingWire.current || !!rfStore.getState().connection.inProgress;
+		if (shouldMeasureBoard({ hasMeasured: Object.keys(measured).length > 0, smallZoom: smallZoom.current, pullingWire: activeDrag })) {
+			useNodesStore.getState().measure(measured);
+		}
 		if (Object.keys(moved).length) useNodesStore.getState().moveNodes(moved);
 		if (selectionChanged) {
 			const s = useNodesStore.getState();
@@ -226,7 +363,7 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 			for (const c of changes) if (c.type === "select") c.selected ? next.add(c.id) : next.delete(c.id);
 			s.select({ nodes: [...next] });
 		}
-	}, []);
+	}, [rfStore]);
 
 	const onEdgesChange = useCallback((changes: Array<{ type: string; id?: string; selected?: boolean }>) => {
 		const s = useNodesStore.getState();
@@ -399,7 +536,7 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 				proOptions={{ hideAttribution: true }}
 				className="[&_.react-flow__pane]:cursor-grab [&_.react-flow__pane.dragging]:cursor-grabbing"
 			>
-				<Background variant={BackgroundVariant.Dots} gap={16} size={1} color="color-mix(in oklab, var(--foreground) 16%, transparent)" />
+				<Background variant={BackgroundVariant.Dots} gap={20} size={1.25} color="color-mix(in oklab, var(--foreground) 17%, transparent)" />
 				<WireHint said={said} />
 			</ReactFlow>
 			<style>{HIT_CSS}</style>

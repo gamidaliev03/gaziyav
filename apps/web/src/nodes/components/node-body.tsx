@@ -5,12 +5,15 @@ import { isMediaPoolAsset } from "@/media/visibility";
 // generator's settings — the SAME lists the left panel uses (pointModels for pictures and video, the voice model and
 // voice picker of the Voice panel, the lipsync models of the Lipsync window, the Translator's languages). Every value
 // lives in the node's params (params.ts), so it is saved with the board and undone with it.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown01Icon, ArrowUp01Icon, AspectRatioIcon, Clock01Icon, MaximizeScreenIcon, SlidersHorizontalIcon, SparklesIcon, Upload04Icon } from "@hugeicons/core-free-icons";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DUB_LANGUAGES } from "@/assist/languages";
 import { type Kind, type PointModel, usePoint } from "@/cloud/client";
 import { Choice } from "@/cloud/components/source-pick";
+import { useAssetUrl } from "@/components/editor/panels/assets/source/tile-media";
 import { Button } from "@/components/ui/button";
+import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -28,6 +31,8 @@ import { useDesignedVoiceCards } from "@/generate/voice-design";
 import { useStudioStore } from "@/studio/client/studio-store";
 import { platformOf, sharesVoices } from "@/wavespeed/voice-platforms";
 import { useLang, useT } from "@/i18n";
+import { mediaTypeFromExtension } from "@/media/convert";
+import { getMediaTypeFromFile } from "@/media/media-utils";
 import { modalParam } from "@/modal/models";
 import { generationInput } from "../generation";
 import { modelInMode, modelsFor as nodeModelList } from "../run/cloud";
@@ -38,7 +43,8 @@ import { type Board, type BoardNode, edgesInto, modeOf } from "../model";
 import { nodeLipModel, nodeLipModels, nodeVoiceId, nodeVoiceModel, nodeVoiceModels, obj, PARAM, str, unsupportedNodeModel, videoModeOf } from "../params";
 import { useNodesStore } from "../store";
 import { selectedClipFor } from "./clip-source";
-import { NodeModelSelect } from "./model-select";
+import { KIND_ACCENT, KIND_ICON } from "./kinds";
+import { NodeModelSelect, providerBadge } from "./model-select";
 
 /** Everything inside a card that takes the pointer is «nodrag nowheel»: the board does not move under a press there. */
 export const FIELD = "nodrag nowheel";
@@ -49,9 +55,44 @@ const ACCEPT: Record<string, string> = {
 	video: "video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm",
 };
 
+const UPLOAD_EXTS: Record<string, string> = {
+	audio: "MP3 · WAV · M4A",
+	picture: "PNG · JPG · WebP",
+	video: "MP4 · MOV · WebM",
+};
+
+/** Micro-label & icon for primary model parameters so users never stare at unlabeled 16:9 / 1k / 5 s boxes. */
+function paramMeta(role: WsField["role"] | "quality" | undefined, fallback: string): { icon: IconSvgElement; label: string } {
+	switch (role) {
+		case "aspect":
+			return { icon: AspectRatioIcon, label: "Aspect" };
+		case "duration":
+			return { icon: Clock01Icon, label: "Duration" };
+		case "resolution":
+			return { icon: SparklesIcon, label: "Resolution" };
+		case "quality":
+			return { icon: SparklesIcon, label: "Quality" };
+		case "size":
+			return { icon: MaximizeScreenIcon, label: "Size" };
+		default:
+			return { icon: SlidersHorizontalIcon, label: fallback };
+	}
+}
+
 /** Media items a kind can be (a sound may be a video's own sound). */
 export const mediaFits = (kind: BoardNode["kind"], type: string) =>
 	kind === "picture" ? type === "image" : kind === "video" ? type === "video" : kind === "audio" ? type === "audio" || type === "video" : false;
+
+/** Detects a local file's media type via MIME with extension fallback (e.g. macOS HEIC or empty-MIME drops). */
+export function detectUploadMediaType(file: File): ReturnType<typeof getMediaTypeFromFile> {
+	return getMediaTypeFromFile({ file }) ?? mediaTypeFromExtension(file.name);
+}
+
+/** Whether a local file matches the node's kind before importing it into the Media pool. */
+export function fileFitsNodeKind(kind: BoardNode["kind"], file: File): boolean {
+	const detected = detectUploadMediaType(file);
+	return !!detected && mediaFits(kind, detected);
+}
 
 const setParams = (id: string, patch: Record<string, unknown>) => useNodesStore.getState().setParams(id, patch);
 
@@ -64,49 +105,149 @@ function Words({ node, name, placeholder, rows = 3, maxLength = 5000 }: { node: 
 			placeholder={t(placeholder)}
 			rows={rows}
 			maxLength={maxLength}
-			className={cn(FIELD, "min-h-16 resize-none text-xs")}
+			className={cn(
+				FIELD,
+				"border-border/80 bg-background/60 placeholder:text-muted-foreground/60 focus-visible:border-primary/60 focus-visible:ring-primary/30 min-h-[4.25rem] resize-none rounded-lg px-2.5 py-2 text-xs leading-relaxed transition-colors",
+			)}
 			data-node-field={name}
 		/>
 	);
 }
 
-/** Upload: the file goes into Media at once (an upload is a Media item like any other) and the node shows it. */
+/** Upload: compact visual drag-and-drop preview card; files import straight into Media. */
 function UploadPick({ node }: { node: BoardNode }) {
 	const t = useT();
 	const input = useRef<HTMLInputElement>(null);
+	const busyRef = useRef(false);
 	const [busy, setBusy] = useState(false);
-	const name = useEditor((e) => (node.source?.from === "media" ? (e.media.getAssets().find((a) => a.id === (node.source as { id: string }).id)?.name ?? "") : ""), ["media"]);
+	const [dragOver, setDragOver] = useState(false);
+	const asset = useEditor(
+		(e) => (node.source?.from === "media" ? (e.media.getAssets().find((a) => a.id === (node.source as { id: string }).id) ?? null) : null),
+		["media"],
+	);
+	const imageUrl = useAssetUrl(asset?.type === "image" ? asset : null);
+	const previewSrc = asset?.type === "image" ? imageUrl : asset?.type === "video" ? (asset.thumbnailUrl ?? null) : null;
+	const name = asset?.name ?? "";
+	const accent = KIND_ACCENT[node.kind];
+
 	const pick = async (file: File) => {
+		if (busyRef.current) return;
+		if (!fileFitsNodeKind(node.kind, file)) {
+			toast.error(t("Choose a file that matches this node."));
+			return;
+		}
 		const editor = EditorCore.getInstance();
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const boardId = useNodesStore.getState().doc?.shown;
 		if (!projectId || !boardId) return;
+		busyRef.current = true;
 		setBusy(true);
 		try {
-			const asset = await importToMedia(editor, file, projectId, "source");
+			const imported = await importToMedia(editor, file, projectId, "source");
+			if (!mediaFits(node.kind, imported.type)) {
+				toast.error(t("Choose a file that matches this node."));
+				return;
+			}
 			const canvas = useNodesStore.getState();
-			if (canvas.projectId === projectId && canvas.doc?.shown === boardId) canvas.setSource(node.id, { from: "media", id: asset.id });
+			if (canvas.projectId === projectId && canvas.doc?.shown === boardId) canvas.setSource(node.id, { from: "media", id: imported.id });
 		} catch (e) {
 			toast.error(t((e as Error).message));
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
+
+	const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+		if (busyRef.current || busy || !e.dataTransfer.types.includes("Files")) return;
+		e.preventDefault();
+		e.stopPropagation();
+		e.dataTransfer.dropEffect = "copy";
+		setDragOver(true);
+	};
+
+	const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+		if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragOver(false);
+	};
+
+	const onDrop = (e: DragEvent<HTMLDivElement>) => {
+		setDragOver(false);
+		const file = e.dataTransfer.files?.[0];
+		if (!file) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (busyRef.current || busy) return;
+		void pick(file);
+	};
+
 	return (
-		<div className="flex min-w-0 items-center gap-1.5">
-			<button
-				type="button"
-				disabled={busy}
-				onClick={() => input.current?.click()}
-				className={cn(FIELD, "border-input hover:bg-accent h-8 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:opacity-50")}
-				data-node-upload
-			>
-				{t(busy ? "Adding…" : name ? "Another file…" : "Choose a file…")}
-			</button>
-			{name && (
-				<span className="text-muted-foreground min-w-0 truncate text-[11px]" title={name} data-no-translate>
-					{name}
-				</span>
+		<div
+			className={cn(
+				FIELD,
+				"rounded-xl transition-colors",
+				dragOver && "ring-primary/50 ring-2",
+			)}
+			onDragOver={onDragOver}
+			onDragLeave={onDragLeave}
+			onDrop={onDrop}
+			data-node-dropzone={dragOver ? "active" : "idle"}
+		>
+			{name ? (
+				<div className={cn("border-border/80 bg-accent/30 flex min-w-0 items-center gap-2 rounded-xl border p-2", dragOver && "border-primary/70 bg-primary/10")}>
+					<span className="bg-background/70 border-border/60 grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg border">
+						{previewSrc ? (
+							<img src={previewSrc} alt="" draggable={false} className="size-full object-cover" />
+						) : (
+							<span className={cn("grid size-6 place-items-center rounded-md", accent.icon)}>
+								<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3.5" />
+							</span>
+						)}
+					</span>
+					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span className="text-foreground truncate text-xs font-medium" title={name} data-no-translate>
+							{name}
+						</span>
+						<span className="text-muted-foreground text-[10px]" data-no-translate>
+							{UPLOAD_EXTS[node.kind]}
+						</span>
+					</div>
+					<button
+						type="button"
+						disabled={busy}
+						onClick={() => input.current?.click()}
+						className={cn(FIELD, "border-border/80 bg-background/70 hover:bg-accent h-7 shrink-0 rounded-lg border px-2 text-[11px] font-medium transition-colors disabled:opacity-50")}
+						data-node-upload
+					>
+						{t(busy ? "Adding…" : "Replace")}
+					</button>
+				</div>
+			) : (
+				<button
+					type="button"
+					disabled={busy}
+					onClick={() => input.current?.click()}
+					className={cn(
+						FIELD,
+						"border-border/90 bg-muted/20 hover:border-primary/50 hover:bg-accent/45 flex w-full min-w-0 items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors disabled:opacity-50",
+						dragOver && "border-primary bg-primary/10",
+					)}
+					data-node-upload
+				>
+					<span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", accent.icon)}>
+						<HugeiconsIcon icon={dragOver ? Upload04Icon : KIND_ICON[node.kind]} className="size-4" />
+					</span>
+					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span className="text-foreground truncate text-xs font-medium">
+							{t(busy ? "Adding…" : dragOver ? "Drop to attach" : "Drop a file or browse")}
+						</span>
+						{UPLOAD_EXTS[node.kind] && (
+							<span className="text-muted-foreground/80 truncate text-[10px]" data-no-translate>
+								{UPLOAD_EXTS[node.kind]}
+							</span>
+						)}
+					</span>
+					<HugeiconsIcon icon={Upload04Icon} className="text-muted-foreground/70 size-3.5 shrink-0" />
+				</button>
 			)}
 			<input
 				ref={input}
@@ -130,7 +271,7 @@ function MediaPick({ node }: { node: BoardNode }) {
 	const value = node.source?.from === "media" ? node.source.id : "";
 	return (
 		<Select value={assets.some((a) => a.id === value) ? value : undefined} onValueChange={(id) => useNodesStore.getState().setSource(node.id, { from: "media", id })}>
-			<SelectTrigger className={cn(FIELD, "h-8 w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate")} data-node-media-pick aria-label={t("From Media")}>
+			<SelectTrigger className={cn(FIELD, "border-border/80 bg-accent/35 hover:bg-accent/65 h-8.5 w-full min-w-0 rounded-lg text-xs transition-colors [&>span]:min-w-0 [&>span]:truncate")} data-node-media-pick aria-label={t("From Media")}>
 				<SelectValue placeholder={t(assets.length ? "Pick from Media" : "Media is empty")} />
 			</SelectTrigger>
 			<SelectContent>
@@ -156,19 +297,19 @@ function TimelinePick({ node }: { node: BoardNode }) {
 		if (ref) useNodesStore.getState().setSource(node.id, ref);
 	};
 	return (
-		<div className="flex min-w-0 flex-col gap-1">
+		<div className="flex min-w-0 flex-col gap-1.5">
 			<button
 				type="button"
 				disabled={!can}
 				onClick={take}
 				title={can ? undefined : t("Select a clip on the timeline first")}
-				className={cn(FIELD, "border-input hover:bg-accent h-8 rounded-md border px-2.5 text-left text-xs font-medium transition-colors disabled:opacity-50")}
+				className={cn(FIELD, "border-border/80 bg-accent/35 hover:bg-accent/65 h-8.5 rounded-lg border px-2.5 text-left text-xs font-medium transition-colors disabled:opacity-50")}
 				data-node-take-clip
 			>
 				{t(src ? "Take the selected clip again" : "Take the selected clip")}
 			</button>
 			{src && (
-				<span className="text-muted-foreground flex min-w-0 gap-1.5 text-[11px]" data-node-clip={src.elementId}>
+				<span className="text-muted-foreground flex min-w-0 gap-1.5 px-0.5 text-[11px]" data-node-clip={src.elementId}>
 					<span className="min-w-0 truncate" data-no-translate>
 						{src.name}
 					</span>
@@ -282,22 +423,43 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 	const values = model ? generationInput(node, kind, model.id, "", mode, portrait, model).fields ?? {} : currentFields;
 	const setField = (name: string, v: unknown) => setParams(node.id, { [PARAM.fields]: { ...currentFields, [name]: v } });
 
-	const choice = (f: WsField) => {
+	const choice = (f: WsField, labeled = false) => {
 		if (f.role === "size" && !f.options?.length) return null;
 		const options = f.options?.map(String) ?? rangeOf(f)?.map(String);
 		if (!options?.length) return null;
 		const numeric = f.type === "integer" || f.type === "number";
+		const title = t(wsLabel(f, ws as WsGenModel));
+		const control = (
+			<Choice
+				field={f.name}
+				title={title}
+				value={String(values[f.name] ?? "")}
+				options={options}
+				label={f.role === "duration" ? (v) => t("{s} s", { s: v }) : f.role === "aspect" ? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v) : undefined}
+				onChange={(v) => setField(f.name, numeric ? Number(v) : v)}
+			/>
+		);
+		if (!labeled) {
+			return (
+				<span key={f.name} className={cn(FIELD, "flex min-w-0 [&_button]:h-7.5 [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80")} title={title}>
+					{control}
+				</span>
+			);
+		}
+		const meta = paramMeta(f.role, wsLabel(f, ws as WsGenModel));
 		return (
-			<span key={f.name} className={cn(FIELD, "flex min-w-0")} title={t(wsLabel(f, ws as WsGenModel))}>
-				<Choice
-					field={f.name}
-					title={t(wsLabel(f, ws as WsGenModel))}
-					value={String(values[f.name] ?? "")}
-					options={options}
-					label={f.role === "duration" ? (v) => t("{s} s", { s: v }) : f.role === "aspect" ? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v) : undefined}
-					onChange={(v) => setField(f.name, numeric ? Number(v) : v)}
-				/>
-			</span>
+			<div
+				key={f.name}
+				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80 [&_button]:text-[11px]")}
+				title={title}
+				data-node-param-pill={f.name}
+			>
+				<span className="text-muted-foreground/85 flex items-center gap-1 px-0.5 text-[10px] leading-none font-medium">
+					<HugeiconsIcon icon={meta.icon} className="size-3 shrink-0 opacity-75" />
+					<span className="truncate">{t(meta.label)}</span>
+				</span>
+				{control}
+			</div>
 		);
 	};
 	const toggle = (f: WsField) => {
@@ -319,9 +481,19 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 
 	// A row without a schema can still expose its shape, length and quality limits.
 	const limits = !ws ? model?.limits : undefined;
-	const fixed = (name: string, title: string, options: Array<string | number> | undefined, fallback: string) =>
-		options?.length ? (
-			<span key={name} className={cn(FIELD, "flex min-w-0")}>
+	const fixed = (name: string, title: string, role: "aspect" | "duration" | "quality", options: Array<string | number> | undefined, fallback: string) => {
+		if (!options?.length) return null;
+		const meta = paramMeta(role, title);
+		return (
+			<div
+				key={name}
+				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80 [&_button]:text-[11px]")}
+				data-node-param-pill={name}
+			>
+				<span className="text-muted-foreground/85 flex items-center gap-1 px-0.5 text-[10px] leading-none font-medium">
+					<HugeiconsIcon icon={meta.icon} className="size-3 shrink-0 opacity-75" />
+					<span className="truncate">{t(meta.label)}</span>
+				</span>
 				<Choice
 					field={name}
 					title={t(title)}
@@ -330,17 +502,18 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 					label={name === PARAM.duration ? (v) => t("{s} s", { s: v }) : undefined}
 					onChange={(v) => setParams(node.id, { [name]: name === PARAM.duration ? Number(v) : v })}
 				/>
-			</span>
-		) : null;
+			</div>
+		);
+	};
 	const aspects = limits?.supported_aspect_ratios;
 	const fallbackShape = aspects?.includes(portrait ? "9:16" : "16:9") ? (portrait ? "9:16" : "16:9") : (aspects?.[0] ?? "");
 	const durations = limits?.supported_durations_seconds;
 
 	return (
-		<div className="flex flex-col gap-1.5">
+		<div className="flex flex-col gap-2">
 			<ModelLine />
 			{offerReference && (
-				<div className="flex flex-col gap-1.5">
+				<div className="border-border/70 bg-muted/25 flex flex-col gap-1.5 rounded-lg border p-2">
 					<p className="text-muted-foreground text-[11px]">
 						{t(mode === "avatar" ? "Use a Lipsync node to match speech to a face. References guide a new video generation." : "References use your inputs to guide a new video.")}
 					</p>
@@ -358,6 +531,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 					id: m.id,
 					title: m.title,
 					maker: m.maker,
+					provider: providerBadge(m.api, backend),
 					note: noteOf(m.note),
 					price: typeof m.usd === "number" && m.usd > 0 ? (m.unit === "second" ? t("{price}/s", { price: usd(m.usd) }) : usd(m.usd)) : undefined,
 				}))}
@@ -367,19 +541,28 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 			{!promptWired && (!ws || ws.fields.some((f) => f.role === "prompt")) && <Words node={node} name={PARAM.prompt} maxLength={model?.limits?.max_prompt_characters ?? modalParam("prompt").max_length} placeholder={kind === "image" ? "Describe the picture: subject, setting, light, style…" : "What happens in the shot: subject, action, camera, light, style…"} />}
 			{ws ? (
 				<>
-					{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map(choice)}</div>}
-					{switches.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{switches.map(toggle)}</div>}
+					{main.length > 0 && <div className="flex flex-wrap gap-2">{main.map((f) => choice(f, true))}</div>}
+					{switches.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">{switches.map(toggle)}</div>}
 					{rest.length + free.length > 0 && (
-						<>
-							<button type="button" className={cn(FIELD, "text-muted-foreground hover:text-foreground -my-0.5 h-6 self-start rounded px-1 text-[11px]")} onClick={() => setMore((v) => !v)}>
-								{t(more ? "Fewer settings" : "More settings")}
+						<div className="flex flex-col gap-1.5">
+							<button
+								type="button"
+								className={cn(
+									FIELD,
+									"border-border/70 bg-muted/25 text-muted-foreground hover:bg-accent/70 hover:text-foreground inline-flex h-6.5 items-center gap-1.5 self-start rounded-lg border px-2 text-[11px] font-medium transition-colors",
+								)}
+								onClick={() => setMore((v) => !v)}
+							>
+								<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
+								<span>{t(more ? "Fewer settings" : "More settings")}</span>
+								<HugeiconsIcon icon={more ? ArrowUp01Icon : ArrowDown01Icon} className="size-3 shrink-0 opacity-75" />
 							</button>
 							{more && (
-								<div className="flex flex-col gap-1.5">
+								<div className="border-border/60 bg-muted/20 flex flex-col gap-2 rounded-lg border p-2.5">
 									{rest.map((f) => (
 										<span key={f.name} className="flex min-w-0 items-center gap-2 text-xs">
 											<span className="text-muted-foreground min-w-0 flex-1 truncate">{t(wsLabel(f, ws))}</span>
-											{choice(f)}
+											{choice(f, false)}
 										</span>
 									))}
 									{free.map((f) => (
@@ -387,15 +570,15 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 									))}
 								</div>
 							)}
-						</>
+						</div>
 					)}
 				</>
 			) : (
 				limits && (
-					<div className="flex flex-wrap gap-1.5">
-						{fixed(PARAM.aspect, "Frame shape", aspects?.length ? aspects : kind === "image" ? SHAPES : undefined, fallbackShape)}
-						{kind === "video" && fixed(PARAM.duration, "Length", durations, String(durations?.includes(5) ? 5 : (durations?.[0] ?? "")))}
-						{kind === "video" && fixed(PARAM.quality, "Quality", limits.supported_qualities, limits.supported_qualities?.[0] ?? "")}
+					<div className="flex flex-wrap gap-2">
+						{fixed(PARAM.aspect, "Frame shape", "aspect", aspects?.length ? aspects : kind === "image" ? SHAPES : undefined, fallbackShape)}
+						{kind === "video" && fixed(PARAM.duration, "Length", "duration", durations, String(durations?.includes(5) ? 5 : (durations?.[0] ?? "")))}
+						{kind === "video" && fixed(PARAM.quality, "Quality", "quality", limits.supported_qualities, limits.supported_qualities?.[0] ?? "")}
 					</div>
 				)
 			)}
@@ -480,7 +663,7 @@ function NodeVoiceModelSelect({ node, models, value }: { node: BoardNode; models
 				placeholder={t("Model")}
 				value={value.id}
 				unsupported={unsupported ? picked : undefined}
-				models={models.map((m) => ({ id: m.id, title: m.title, price: priceLine(m, unitPrice(m), t) }))}
+				models={models.map((m) => ({ id: m.id, title: m.title, provider: providerBadge(m.api), price: priceLine(m, unitPrice(m), t) }))}
 				onChange={(id) => setParams(node.id, { [PARAM.model]: id })}
 			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(picked))}</span>}
@@ -492,8 +675,8 @@ function NodeVoiceModelSelect({ node, models, value }: { node: BoardNode; models
 function ModelLine() {
 	const t = useT();
 	return (
-		<div className={cn(FIELD, "flex h-6 items-center gap-1")}>
-			<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
+		<div className={cn(FIELD, "flex h-4 items-center gap-1 px-0.5")}>
+			<span className="text-muted-foreground/80 min-w-0 flex-1 truncate text-[10px] font-medium tracking-wider uppercase">{t("Model")}</span>
 		</div>
 	);
 }
@@ -506,9 +689,9 @@ function ModelLine() {
 function FixedServiceLine({ name }: { name: string }) {
 	const t = useT();
 	return (
-		<div className={cn(FIELD, "flex h-6 items-center gap-1")} data-node-service-line title={t("As in Settings → Services")}>
-			<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t("Model")}</span>
-			<span className="text-muted-foreground flex h-6 max-w-44 shrink-0 items-center gap-1 truncate px-1 text-xs" data-node-service={name}>
+		<div className={cn(FIELD, "flex h-5 items-center gap-1 px-0.5")} data-node-service-line title={t("As in Settings → Services")}>
+			<span className="text-muted-foreground/80 min-w-0 flex-1 truncate text-[10px] font-medium tracking-wider uppercase">{t("Model")}</span>
+			<span className="border-border/70 bg-accent/40 text-muted-foreground flex h-5 max-w-44 shrink-0 items-center gap-1 truncate rounded-md border px-1.5 text-[10px] font-medium" data-node-service={name}>
 				<span className="truncate">{t(name)}</span>
 			</span>
 		</div>
@@ -531,7 +714,7 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 	const current = unsupported ? value : value || chosen.id;
 	if (!models.length && !unsupported) {
 		return (
-			<div className="flex flex-col gap-1">
+			<div className="flex flex-col gap-1.5">
 				<ModelLine />
 				<span className="text-muted-foreground flex h-8 items-center text-xs" data-node-model-none="">
 					{t("No models")}
@@ -540,14 +723,14 @@ function LipsyncControls({ node }: { node: BoardNode }) {
 		);
 	}
 	return (
-		<div className="flex flex-col gap-1">
+		<div className="flex flex-col gap-1.5">
 			<ModelLine />
 			<NodeModelSelect
 				label={t("Lipsync model")}
 				placeholder={t("Model")}
 				value={current}
 				unsupported={unsupported ? value : undefined}
-				models={models.map((m) => ({ id: m.id, title: m.title, price: priceLine(m, unitPrice(m), t) }))}
+				models={models.map((m) => ({ id: m.id, title: m.title, provider: providerBadge(m.api), price: priceLine(m, unitPrice(m), t) }))}
 				onChange={(id) => setParams(node.id, { [PARAM.model]: id })}
 			/>
 			{unsupported && <span className="text-destructive text-[11px]">{t(unsupportedNodeModel(value))}</span>}
@@ -561,12 +744,12 @@ function DubControls({ node }: { node: BoardNode }) {
 	const langs = DUB_LANGUAGES.filter((l) => l.local);
 	const value = str(node.params[PARAM.language]) || "en";
 	return (
-		<div className="flex flex-col gap-1.5">
+		<div className="flex flex-col gap-2">
 			<LipsyncControls node={node} />
 			<div className="flex items-center gap-2">
-				<span className="text-muted-foreground shrink-0 text-[11px]">{t("Translate into")}</span>
+				<span className="text-muted-foreground shrink-0 text-[11px] font-medium">{t("Translate into")}</span>
 				<Select value={value} onValueChange={(code) => setParams(node.id, { [PARAM.language]: code })}>
-					<SelectTrigger className={cn(FIELD, "h-8 min-w-0 flex-1 text-xs")} aria-label={t("Language")} data-node-language>
+					<SelectTrigger className={cn(FIELD, "border-border/80 bg-accent/35 hover:bg-accent/65 h-8 min-w-0 flex-1 rounded-lg text-xs transition-colors")} aria-label={t("Language")} data-node-language>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
