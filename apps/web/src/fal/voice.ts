@@ -165,7 +165,7 @@ export async function speak(s: SpeakInput, o: RunOptions & { assertConnection?: 
 		expectSeconds: req.expectSeconds, ...o, approvedMaxUsd, expectedAccount, resumeOnly, resumeJobId, ...(resumeKey ? { resumeKey } : {}),
 	});
 	const cost = r.usd ?? liveUsd ?? speechUsd(model, Array.from(text).length);
-	api.spend("tts", cost, r.job);
+	api.spend("tts", cost, r.job, r.account ?? expectedAccount);
 	const raw = `${s.out}.download`;
 	try {
 		await api.save(r.audio?.url, raw, o.signal);

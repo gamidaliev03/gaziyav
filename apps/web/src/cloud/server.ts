@@ -400,7 +400,7 @@ export function jobKey(endpoint: string, input: Record<string, unknown>, assetOf
 type SavedFile = { filename: string; name: string; kind: Kind };
 type JobMeta = {
 	kind: Kind; model: string; api: AiApi; task: "image" | "video"; cost: number; spent: boolean;
-	note?: string | null; job?: string; at?: number; state?: "pending" | "succeeded" | "failed";
+	account?: string; note?: string | null; job?: string; at?: number; state?: "pending" | "succeeded" | "failed";
 	files?: SavedFile[]; error?: string; take?: string; rejected?: boolean; canResume?: boolean; terminal?: boolean;
 };
 const metaFile = (jobId: string) => path.join(resultsDir(), `${jobId}.json`);
@@ -796,7 +796,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 	const { id } = o;
 	const view: JobView = { id, backend, kind: g.kind, model: job.title, state: "queued", progress: 0, cost, error: null, files: [] };
 	const abort = new AbortController();
-	const record: JobMeta = { kind: g.kind, model: job.title, api: api.id, task: job.task, cost, spent: false, job: o.prior?.job, at: o.prior?.at ?? Date.now(), state: "pending", take: o.take };
+	const record: JobMeta = { kind: g.kind, model: job.title, api: api.id, task: job.task, account: o.prior?.account ?? expectedAccount, cost, spent: false, job: o.prior?.job, at: o.prior?.at ?? Date.now(), state: "pending", take: o.take };
 	const receipt = { jobId: id, backend, cost, take: o.take };
 	// Keep the association before contacting the provider. After a server restart a Stop can still return the receipt.
 	if (o.dispatch) writeGenerationJson(dispatchFile(o.dispatch.id), receipt);
@@ -812,13 +812,14 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			expectSeconds: job.expect,
 			timeoutSeconds: limitSeconds(job.task, job.mode),
 			resumeKey: o.attempt,
-			expectedAccount,
+			expectedAccount: record.account ?? expectedAccount,
 			approvedMaxUsd: o.approvedMaxUsd,
 			separateAttempt: true,
 			resumeJobId: o.prior?.job,
 			resumeOnly: o.resumeOnly || (backend === "wavespeed" && o.resuming),
-			onSubmitted: ({ requestId }) => {
+			onSubmitted: ({ requestId, account }) => {
 				record.job = requestId;
+				if (account) record.account = account;
 				try { writeMeta(id, record); } catch { /* Keep following the accepted job if local storage is temporarily unavailable. */ }
 			},
 			onStatus: (text) => {
@@ -842,6 +843,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 				r = await runOnce((await buildRequest(g, (ref) => refUrl(ref, api, expectedAccount))).input);
 			}
 			record.job = r.job ?? record.job;
+			record.account = r.account ?? record.account;
 			view.state = "running";
 			view.progress = 99;
 			view.stage = "Saving the result to this Mac…";
@@ -863,7 +865,7 @@ async function start(g: GenerateInput, o: StartOptions): Promise<Started> {
 			writeMeta(id, completed);
 			// The job's id goes with the spend: the same generation handed back again is counted once.
 			try {
-				api.spend(job.task, view.cost, record.job);
+				api.spend(job.task, view.cost, record.job, record.account);
 				writeMeta(id, { ...completed, spent: true });
 			} catch { /* A restart can safely reconcile this receipt again. */ }
 			view.files = savedFiles(id, files);
@@ -909,7 +911,7 @@ export function job(jobId: string): JobView {
 			const done = meta.state === "succeeded" && files.length > 0 && files.length === meta.files?.length;
 			if (done && !meta.spent) {
 				try {
-					provider(meta.api).spend(meta.task, meta.cost, meta.job);
+					provider(meta.api).spend(meta.task, meta.cost, meta.job, meta.account);
 					writeMeta(jobId, { ...meta, spent: true });
 				} catch { /* A later read can reconcile the receipt for this same provider ID. */ }
 			}
@@ -928,7 +930,7 @@ export function job(jobId: string): JobView {
 		if (files.length) {
 			const meta = /^[\w-]{4,100}$/.test(jobId) ? readMeta(jobId) : null;
 			if (meta && !meta.spent) {
-				provider(meta.api).spend(meta.task, meta.cost, meta.job);
+				provider(meta.api).spend(meta.task, meta.cost, meta.job, meta.account);
 				writeMeta(jobId, { ...meta, spent: true });
 			}
 			return { id: jobId, backend: meta?.api === "wavespeed" ? "wavespeed" : "modal", kind: meta?.kind ?? files[0].kind, model: meta?.model ?? "", state: "succeeded", progress: 100, cost: meta?.cost ?? 0, error: null, files, note: meta?.note ?? null };

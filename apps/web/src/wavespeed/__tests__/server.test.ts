@@ -52,7 +52,7 @@ test("only an explicit WaveSpeed selection switches away from Modal", async () =
 	expect(provider("kie")).toBe(modalProvider);
 	expect(provider(undefined)).toBe(modalProvider);
 	expect(await provider("wavespeed").run(model, { prompt: "cloud" }, "image", { resumeKey: "image-job" }))
-		.toEqual({ images: [{ url: output }], job: "image-1" });
+		.toEqual({ images: [{ url: output }], job: "image-1", account: wavespeedAccountMark()! });
 });
 
 test("valid credentials read credits without inventing a separate amount due", async () => {
@@ -107,7 +107,7 @@ test("same paid attempt submits once and retries only the documented result GET"
 	const options = { resumeKey: "same-attempt" };
 	const first = runWavespeed(model, { prompt: "cloud" }, options);
 	const second = runWavespeed(model, { prompt: "cloud" }, options);
-	const expected = { job: "paid", urls: [output] };
+	const expected = { job: "paid", urls: [output], account: wavespeedAccountMark()! };
 	expect(await first).toEqual(expected);
 	expect(await second).toEqual(expected);
 	expect(await runWavespeed(model, { prompt: "cloud" }, options)).toEqual(expected);
@@ -161,7 +161,7 @@ test("a lost result poll keeps the ID and never posts again", async () => {
 		jobs.push(new URL(request.url).pathname);
 		return response({ id: "paid", status: "completed", outputs: [output] });
 	};
-	expect(await runWavespeed(model, { prompt: "cloud" }, options)).toEqual({ job: "paid", urls: [output] });
+	expect(await runWavespeed(model, { prompt: "cloud" }, options)).toEqual({ job: "paid", urls: [output], account: wavespeedAccountMark()! });
 	expect(posts).toBe(1);
 	expect(jobs).toHaveLength(2);
 });
@@ -186,7 +186,7 @@ test("a long queue does not use up the processing allowance and polls faster whe
 		if (reads.length === 2) return response({ status: "processing" });
 		return response({ status: "completed", outputs: [output] });
 	};
-	expect(await runWavespeed(model, { prompt: "wait in queue" }, { resumeKey: "slow-queue", onStatus: (stage) => stages.push(stage) })).toEqual({ job: "slow-queue", urls: [output] });
+	expect(await runWavespeed(model, { prompt: "wait in queue" }, { resumeKey: "slow-queue", onStatus: (stage) => stages.push(stage) })).toEqual({ job: "slow-queue", urls: [output], account: wavespeedAccountMark()! });
 	expect(stages).toEqual(["Submitting to WaveSpeed", "Waiting in the WaveSpeed queue", "Generating on WaveSpeed"]);
 	expect(submits).toBe(1);
 	expect(reads).toHaveLength(3);
@@ -212,7 +212,7 @@ test("queue wait stays bounded and a new watch resumes the same accepted predict
 	await expect(runWavespeed(model, { prompt: "queue" }, options)).rejects.toThrow("may still be in the queue");
 	expect(reads).toBeGreaterThan(1);
 	complete = true;
-	expect(await runWavespeed(model, { prompt: "queue" }, { ...options, resumeOnly: true })).toEqual({ job: "still-queued", urls: [output] });
+	expect(await runWavespeed(model, { prompt: "queue" }, { ...options, resumeOnly: true })).toEqual({ job: "still-queued", urls: [output], account: wavespeedAccountMark()! });
 	expect(submits).toBe(1);
 });
 
@@ -250,7 +250,7 @@ test("the accepted prediction and a dated Retry-After survive a server restart",
 	const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
 	expect(stderr).toBe("");
 	expect(status).toBe(0);
-	expect(JSON.parse(stdout)).toEqual({ job: "restart-rate-limit", urls: [output] });
+	expect(JSON.parse(stdout)).toEqual({ job: "restart-rate-limit", urls: [output], account: wavespeedAccountMark()! });
 	expect({ posts, reads }).toEqual({ posts: 1, reads: 2 });
 });
 
@@ -281,7 +281,7 @@ test("local abort during a paid POST preserves its eventual ID and never claims 
 	expect(await runWavespeed(model, { prompt: "cloud" }, { ...options, onSubmitted: (job) => {
 		acceptances.push(job.requestId);
 		expect(job.cancelUrl).toBe("");
-	} })).toEqual({ job: "already-accepted", urls: [output] });
+	} })).toEqual({ job: "already-accepted", urls: [output], account: wavespeedAccountMark()! });
 	expect(posts).toBe(1);
 	expect(acceptances).toEqual(["already-accepted"]);
 });
@@ -360,7 +360,7 @@ test("an existing paid prediction resumes with GET only after key rotation", asy
 		expect(new URL(request.url).pathname).toEndWith("/predictions/paid-before-rotation/result");
 		return response({ id: "paid-before-rotation", status: "completed", outputs: [output] });
 	};
-	expect(await runWavespeed(model, input, options)).toEqual({ job: "paid-before-rotation", urls: [output] });
+	expect(await runWavespeed(model, input, options)).toEqual({ job: "paid-before-rotation", urls: [output], account: expectedAccount });
 	expect(submits).toBe(1);
 });
 

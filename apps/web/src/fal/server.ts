@@ -77,6 +77,7 @@ export interface FalRequest {
 	statusUrl: string;
 	responseUrl: string;
 	cancelUrl: string;
+	account?: string;
 }
 
 export interface RunOptions {

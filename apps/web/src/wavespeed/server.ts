@@ -215,8 +215,8 @@ export async function uploadToWavespeed(file: string, signal?: AbortSignal, expe
 }
 
 type Prediction = { id?: string; status?: string; outputs?: unknown[]; error?: string };
-export type WsResult = { urls: string[]; job: string; usd?: number };
-type Attempt = { submitted?: true; prediction?: Prediction };
+export type WsResult = { urls: string[]; job: string; account?: string; usd?: number };
+type Attempt = { submitted?: true; account?: string; prediction?: Prediction };
 const submitting = new Map<string, Promise<Prediction>>();
 const observed = new Map<string, Attempt>();
 const attemptPath = (model: string, identity: string) => path.join(studioHome(), "wavespeed-attempts", `${hash(`${model}\n${identity}`)}.json`);
@@ -261,11 +261,11 @@ function syncAttemptDirectory(file: string): void {
 	}
 }
 
-function claimAttempt(file: string): boolean {
+function claimAttempt(file: string, account: string): boolean {
 	try {
 		const createdDirectory = fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		if (createdDirectory) syncAttemptDirectory(createdDirectory);
-		writeRecord(file, { submitted: true });
+		writeRecord(file, { submitted: true, account });
 		syncAttemptDirectory(file);
 		return true;
 	} catch (error) {
@@ -285,8 +285,8 @@ function replaceRecord(file: string, record: object): void {
 	}
 }
 
-function rememberPrediction(file: string, prediction: Prediction) {
-	const record = { prediction };
+function rememberPrediction(file: string, prediction: Prediction, account?: string) {
+	const record: Attempt = { ...(account ? { account } : {}), prediction };
 	try {
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		replaceRecord(file, record);
@@ -331,12 +331,12 @@ function deferRequests(scope: string, until: number): void {
 	}
 }
 
-function submit(model: string, input: Record<string, unknown>, key: string, file: string): Promise<Prediction> {
+function submit(model: string, input: Record<string, unknown>, key: string, file: string, account: string): Promise<Prediction> {
 	const pending = request<Prediction>(model, { key, body: input, timeout: 45_000 }).then((prediction) => {
 		if (typeof prediction.id !== "string" || !prediction.id.trim()) {
 			throw message("WaveSpeed did not return a prediction ID. Check your WaveSpeed history before starting another generation.");
 		}
-		rememberPrediction(file, prediction);
+		rememberPrediction(file, prediction, account);
 		return prediction;
 	}, (error: unknown) => {
 		if (error instanceof WaveSpeedError && error.status === 429) {
@@ -462,6 +462,7 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	throwIfAborted(options.signal);
 	const model = modelPath(modelId);
 	const key = await accountKey();
+	const currentAccount = accountMark(key);
 	throwIfAborted(options.signal);
 	const file = attemptPath(model, options.resumeKey ?? inputAttemptKey(key, input));
 	const attempt = readAttempt(file);
@@ -470,23 +471,28 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 	const resumeId = options.resumeJobId ?? (options.resumeOnly ? attempt?.prediction?.id : undefined);
 	let predicted: Prediction | undefined = resumeId ? { id: resumeId } : attempt?.prediction;
 	let pending = submitting.get(file);
+	let submissionAccount = attempt?.account ?? options.expectedAccount ?? currentAccount;
 	if (!predicted && !pending && !attempt) {
 		if (options.resumeOnly) throw message("The previous WaveSpeed job could not be matched. Nothing new was submitted.");
 		verifyAccount(key, options.expectedAccount);
 		const wait = Math.ceil((cooldown(accountScope(key)) - Date.now()) / 1000);
 		if (wait > 0) throw message(`WaveSpeed reached its request limit. Try again in ${wait} s. Nothing new was submitted.`);
-		if (claimAttempt(file)) {
-			pending = submit(model, input, key, file);
+		if (claimAttempt(file, currentAccount)) {
+			submissionAccount = currentAccount;
+			pending = submit(model, input, key, file, currentAccount);
 			options.onStatus?.("Submitting to WaveSpeed");
+		} else {
+			submissionAccount = readAttempt(file)?.account ?? submissionAccount;
 		}
 	}
 	if (!predicted && pending) predicted = await follow(pending, options.signal);
 	const job = predicted?.id;
 	if (!predicted || !job) throw message("The previous WaveSpeed submission is unconfirmed. Check your WaveSpeed history before starting another generation.");
+	submissionAccount = readAttempt(file)?.account ?? submissionAccount;
 
 	const resultPath = `predictions/${encodeURIComponent(job)}/result`;
 	const resultUrl = `${API}/${resultPath}`;
-	options.onSubmitted?.({ endpoint: model, requestId: job, statusUrl: resultUrl, responseUrl: resultUrl, cancelUrl: "" });
+	options.onSubmitted?.({ endpoint: model, requestId: job, statusUrl: resultUrl, responseUrl: resultUrl, cancelUrl: "", account: submissionAccount });
 	const timeout = Number(options.timeoutSeconds ?? 1800);
 	const testLimit = testing() && Number(process.env.STUDIO_TEST_WS_LIMIT);
 	const executionLimit = testLimit || Math.round(1000 * (Number.isFinite(timeout) ? Math.min(1800, Math.max(1, timeout)) : 1800));
@@ -507,12 +513,12 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 			if (status === "completed") {
 				const urls = urlsOf(predicted.outputs);
 				if (!urls.length) throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job} completed without a downloadable file.`);
-				rememberPrediction(file, predicted);
+				rememberPrediction(file, predicted, submissionAccount);
 				options.onProgress?.(1);
-				return { urls, job };
+				return { urls, job, account: submissionAccount };
 			}
 			if (done.has(status)) {
-				rememberPrediction(file, predicted);
+				rememberPrediction(file, predicted, submissionAccount);
 				throw new WaveSpeedTerminalError(`WaveSpeed prediction ${job}: ${status}.${typeof predicted.error === "string" && predicted.error ? ` ${predicted.error.replaceAll(key, "[redacted]").slice(0, 300)}` : ""}`);
 			}
 			const stage = processingAt === undefined ? "Waiting in the WaveSpeed queue"
@@ -536,7 +542,7 @@ export async function runWavespeed(modelId: string, input: Record<string, unknow
 			predicted = result.prediction;
 			if (processingAt === undefined && statusOf(predicted) === "processing") {
 				processingAt = result.at;
-				rememberPrediction(file, predicted);
+				rememberPrediction(file, predicted, submissionAccount);
 			}
 		}
 	} catch (error) {
@@ -553,7 +559,7 @@ export async function fetchWavespeedResult(url: unknown, dest: string, signal?: 
 	return dest;
 }
 
-export type SpendLedgerHealth = "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed";
+export type SpendLedgerHealth = "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed" | "needs_reconciliation";
 
 export interface WavespeedSpendReceipt {
 	account: string;
@@ -563,10 +569,20 @@ export interface WavespeedSpendReceipt {
 	at: number;
 }
 
+interface UnattributedWavespeedSpendReceipt {
+	account: null;
+	unattributed: true;
+	job: string;
+	task: string;
+	usd: number;
+	at: number;
+	reason: string;
+}
+
 export interface LocalSpend {
-	/** Confirmed total only when primary and recovery history are readable; null while either has unknown receipts. */
+	/** Confirmed total only when primary and recovery history are readable and attributed; null while either has unknown receipts. */
 	total: number | null;
-	/** Sum of all currently readable / queued / in-memory receipts. */
+	/** Sum of all currently readable / queued / in-memory attributed receipts. */
 	knownTotal: number;
 	byTask: Record<string, number>;
 	jobs?: Record<string, number>;
@@ -603,10 +619,22 @@ const spendPath = () => path.join(studioHome(), "wavespeed-spend.json");
 const recoverySpendPath = () => path.join(studioHome(), "wavespeed-spend-recovery.ndjson");
 
 const unsavedReceiptsByHome = new Map<string, Map<string, WavespeedSpendReceipt>>();
+const unsavedUnattributedByHome = new Map<string, Map<string, UnattributedWavespeedSpendReceipt>>();
 const writeErrorsByHome = new Map<string, string>();
 
 const roundUsd = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 const receiptKey = (account: string, job: string) => `${account}:${job}`;
+
+function safeWavespeedAccountMark(): { account: string | null; lookupError?: string } {
+	try {
+		return { account: wavespeedAccountMark() };
+	} catch (error) {
+		return {
+			account: null,
+			lookupError: error instanceof Error ? error.message : "WaveSpeed account key lookup failed.",
+		};
+	}
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -671,16 +699,22 @@ function readPrimarySpendFile(file: string): PrimaryReadResult {
 	}
 }
 
-function readRecoveryQueue(file: string): { receipts: WavespeedSpendReceipt[]; parseErrors: number; unreadable: boolean } {
+function readRecoveryQueue(file: string): {
+	receipts: WavespeedSpendReceipt[];
+	unattributed: UnattributedWavespeedSpendReceipt[];
+	parseErrors: number;
+	unreadable: boolean;
+} {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(file, "utf8");
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException | null)?.code;
-		if (code === "ENOENT") return { receipts: [], parseErrors: 0, unreadable: false };
-		return { receipts: [], parseErrors: 0, unreadable: true };
+		if (code === "ENOENT") return { receipts: [], unattributed: [], parseErrors: 0, unreadable: false };
+		return { receipts: [], unattributed: [], parseErrors: 0, unreadable: true };
 	}
 	const byKey = new Map<string, WavespeedSpendReceipt>();
+	const unattributedByJob = new Map<string, UnattributedWavespeedSpendReceipt>();
 	let parseErrors = 0;
 	for (const line of raw.split(/\r?\n/)) {
 		const trimmed = line.trim();
@@ -689,11 +723,28 @@ function readRecoveryQueue(file: string): { receipts: WavespeedSpendReceipt[]; p
 			const item = JSON.parse(trimmed) as Record<string, unknown>;
 			if (
 				!isPlainRecord(item) ||
-				typeof item.account !== "string" || !item.account ||
 				typeof item.job !== "string" || !item.job ||
 				typeof item.task !== "string" || !item.task ||
 				typeof item.usd !== "number" || !Number.isFinite(item.usd) || item.usd <= 0
 			) {
+				parseErrors++;
+				continue;
+			}
+			if (item.unattributed === true && item.account === null) {
+				if (!unattributedByJob.has(item.job)) {
+					unattributedByJob.set(item.job, {
+						account: null,
+						unattributed: true,
+						job: item.job,
+						task: item.task,
+						usd: item.usd,
+						at: typeof item.at === "number" && Number.isFinite(item.at) ? item.at : 0,
+						reason: typeof item.reason === "string" && item.reason ? item.reason : "WaveSpeed account identity unavailable",
+					});
+				}
+				continue;
+			}
+			if (typeof item.account !== "string" || !item.account) {
 				parseErrors++;
 				continue;
 			}
@@ -711,7 +762,12 @@ function readRecoveryQueue(file: string): { receipts: WavespeedSpendReceipt[]; p
 			parseErrors++;
 		}
 	}
-	return { receipts: [...byKey.values()], parseErrors, unreadable: false };
+	return {
+		receipts: [...byKey.values()],
+		unattributed: [...unattributedByJob.values()],
+		parseErrors,
+		unreadable: false,
+	};
 }
 
 function recoveryQueueIssue(recovery: ReturnType<typeof readRecoveryQueue>): {
@@ -742,6 +798,15 @@ function unsavedMap(home: string): Map<string, WavespeedSpendReceipt> {
 	return map;
 }
 
+function unsavedUnattributedMap(home: string): Map<string, UnattributedWavespeedSpendReceipt> {
+	let map = unsavedUnattributedByHome.get(home);
+	if (!map) {
+		map = new Map<string, UnattributedWavespeedSpendReceipt>();
+		unsavedUnattributedByHome.set(home, map);
+	}
+	return map;
+}
+
 function hasRecordedReceipt(
 	jobs: Record<string, number>,
 	receipts: Record<string, WavespeedSpendReceipt>,
@@ -750,6 +815,24 @@ function hasRecordedReceipt(
 ): boolean {
 	const scoped = receiptKey(account, job);
 	return Object.hasOwn(receipts, scoped) || Object.hasOwn(jobs, scoped) || Object.hasOwn(jobs, job);
+}
+
+function findRecordedAccountForJob(
+	jobs: Record<string, number>,
+	receipts: Record<string, WavespeedSpendReceipt>,
+	job: string,
+): string | null {
+	for (const receipt of Object.values(receipts)) {
+		if (receipt.job === job) return receipt.account;
+	}
+	if (Object.hasOwn(jobs, job)) return "";
+	const suffix = `:${job}`;
+	for (const key of Object.keys(jobs)) {
+		if (key.endsWith(suffix) && key.length > suffix.length) {
+			return key.slice(0, key.length - suffix.length);
+		}
+	}
+	return null;
 }
 
 function mergeReceipts(base: PrimaryLedgerData, extras: WavespeedSpendReceipt[]): PrimaryLedgerData {
@@ -780,7 +863,7 @@ function writePrimaryAtomically(file: string, data: PrimaryLedgerData): void {
 	}
 }
 
-function appendRecoveryReceipt(file: string, receipt: WavespeedSpendReceipt): void {
+function appendRecoveryEntry(file: string, entry: WavespeedSpendReceipt | UnattributedWavespeedSpendReceipt): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	let separator = "";
 	try {
@@ -791,8 +874,11 @@ function appendRecoveryReceipt(file: string, receipt: WavespeedSpendReceipt): vo
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
-	fs.appendFileSync(file, `${separator}${JSON.stringify(receipt)}\n`, { encoding: "utf8", mode: 0o600 });
+	fs.appendFileSync(file, `${separator}${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
 }
+
+const UNATTRIBUTED_WARNING =
+	"WaveSpeed spend history includes receipt(s) recorded without a confirmed account identity. Original records were preserved; reconcile before trusting the confirmed total.";
 
 export function reconcileWavespeedSpend(): LocalSpend {
 	const home = studioHome();
@@ -802,9 +888,18 @@ export function reconcileWavespeedSpend(): LocalSpend {
 	const recovery = readRecoveryQueue(recoveryFile);
 	const recoveryIssue = recoveryQueueIssue(recovery);
 	const unsaved = [...(unsavedReceiptsByHome.get(home)?.values() ?? [])];
+	const unsavedUnattributed = [...(unsavedUnattributedByHome.get(home)?.values() ?? [])];
 
 	if (primary.state === "corrupt" || primary.state === "unreadable") {
 		const known = mergeReceipts({ version: 2, total: 0, byTask: {}, jobs: {}, receipts: {} }, [...recovery.receipts, ...unsaved]);
+		const unresolvedOnDisk = recovery.unattributed.filter(
+			(item) => findRecordedAccountForJob(known.jobs, known.receipts, item.job) === null,
+		);
+		const unresolvedInMem = unsavedUnattributed.filter(
+			(item) =>
+				findRecordedAccountForJob(known.jobs, known.receipts, item.job) === null &&
+				!unresolvedOnDisk.some((diskItem) => diskItem.job === item.job),
+		);
 		return {
 			total: null,
 			knownTotal: known.total,
@@ -813,8 +908,8 @@ export function reconcileWavespeedSpend(): LocalSpend {
 			health: primary.state,
 			needsReconciliation: true,
 			warning: `WaveSpeed spend history is ${primary.state} (${primary.error}). Original file was preserved; new receipts are queued for reconciliation.`,
-			pendingRecoveryCount: recovery.receipts.length,
-			unsavedReceiptCount: unsaved.length,
+			pendingRecoveryCount: recovery.receipts.length + unresolvedOnDisk.length,
+			unsavedReceiptCount: unsaved.length + unresolvedInMem.length,
 		};
 	}
 
@@ -822,10 +917,30 @@ export function reconcileWavespeedSpend(): LocalSpend {
 		!hasRecordedReceipt(primary.data.jobs, primary.data.receipts, receipt.account, receipt.job),
 	);
 	const merged = mergeReceipts(primary.data, [...pending, ...unsaved]);
+	const unresolvedOnDisk = recovery.unattributed.filter(
+		(item) => findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) === null,
+	);
+	let unresolvedInMem = unsavedUnattributed.filter(
+		(item) =>
+			findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) === null &&
+			!unresolvedOnDisk.some((diskItem) => diskItem.job === item.job),
+	);
+
+	// Drop in-memory unattributed entries that are now recorded in primary.
+	const inMemUnattrMap = unsavedUnattributedByHome.get(home);
+	if (inMemUnattrMap) {
+		for (const item of unsavedUnattributed) {
+			if (findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) !== null) {
+				inMemUnattrMap.delete(item.job);
+			}
+		}
+		if (inMemUnattrMap.size === 0) unsavedUnattributedByHome.delete(home);
+	}
+
 	let health: SpendLedgerHealth = recoveryIssue?.health ?? primary.state;
 	let warning = recoveryIssue?.warning;
-	let pendingRecoveryCount = pending.length;
-	let unsavedReceiptCount = unsaved.length;
+	let pendingRecoveryCount = pending.length + unresolvedOnDisk.length;
+	let unsavedReceiptCount = unsaved.length + unresolvedInMem.length;
 
 	try {
 		if (pending.length || unsaved.length) {
@@ -834,11 +949,25 @@ export function reconcileWavespeedSpend(): LocalSpend {
 			writePrimaryAtomically(primaryFile, merged);
 			unsavedReceiptsByHome.delete(home);
 			writeErrorsByHome.delete(home);
-			pendingRecoveryCount = 0;
-			unsavedReceiptCount = 0;
+			pendingRecoveryCount = unresolvedOnDisk.length;
+			unsavedReceiptCount = unresolvedInMem.length;
 			health = recoveryIssue?.health ?? "healthy";
 		}
-		if (!recoveryIssue && recovery.receipts.length) {
+		if (unresolvedInMem.length) {
+			for (const entry of unresolvedInMem) {
+				appendRecoveryEntry(recoveryFile, entry);
+				unresolvedOnDisk.push(entry);
+				unsavedUnattributedByHome.get(home)?.delete(entry.job);
+			}
+			if ((unsavedUnattributedByHome.get(home)?.size ?? 0) === 0) {
+				unsavedUnattributedByHome.delete(home);
+			}
+			unresolvedInMem = [];
+			pendingRecoveryCount = unresolvedOnDisk.length;
+			unsavedReceiptCount = 0;
+			writeErrorsByHome.delete(home);
+		}
+		if (!recoveryIssue && unresolvedOnDisk.length === 0 && (recovery.receipts.length || recovery.unattributed.length)) {
 			fs.rmSync(recoveryFile, { force: true });
 			writeErrorsByHome.delete(home);
 		}
@@ -846,19 +975,27 @@ export function reconcileWavespeedSpend(): LocalSpend {
 		writeErrorsByHome.set(home, error instanceof Error ? error.message : "disk write failed");
 	}
 
+	const hasUnattributed = unresolvedOnDisk.length > 0 || unresolvedInMem.length > 0;
+	if (hasUnattributed && !recoveryIssue) {
+		health = "needs_reconciliation";
+		warning = UNATTRIBUTED_WARNING;
+	} else if (hasUnattributed && recoveryIssue) {
+		warning = `${recoveryIssue.warning} ${UNATTRIBUTED_WARNING}`;
+	}
+
 	if (writeErrorsByHome.has(home)) {
 		health = "write_failed";
-		warning = recoveryIssue
-			? `${recoveryIssue.warning} Recent receipts could not be fully persisted to disk.`
+		warning = warning
+			? `${warning} Recent receipts could not be fully persisted to disk.`
 			: "Recent WaveSpeed spend receipts could not be persisted to disk. Paid media remains available.";
 	}
 	return {
-		total: recoveryIssue ? null : merged.total,
+		total: recoveryIssue || hasUnattributed ? null : merged.total,
 		knownTotal: merged.total,
 		byTask: merged.byTask,
 		jobs: merged.jobs,
 		health,
-		needsReconciliation: Boolean(recoveryIssue) || health === "write_failed",
+		needsReconciliation: Boolean(recoveryIssue) || hasUnattributed || health === "write_failed",
 		...(warning ? { warning } : {}),
 		pendingRecoveryCount,
 		unsavedReceiptCount,
@@ -869,21 +1006,108 @@ export function wavespeedSpent(): LocalSpend {
 	return reconcileWavespeedSpend();
 }
 
-export function addWavespeedSpend(task: string, usd: number, job?: string): WavespeedSpendWriteResult {
+export function addWavespeedSpend(task: string, usd: number, job?: string, explicitAccount?: string): WavespeedSpendWriteResult {
 	if (!job || !Number.isFinite(usd) || usd <= 0) {
 		return { recorded: false, persisted: true, queued: false, health: "healthy" };
 	}
 	const home = studioHome();
 	const primaryFile = spendPath();
 	const recoveryFile = recoverySpendPath();
-	const account = wavespeedAccountMark() ?? "default";
-	const key = receiptKey(account, job);
-	const receipt: WavespeedSpendReceipt = { account, job, task, usd: roundUsd(usd), at: Date.now() };
 	const primary = readPrimarySpendFile(primaryFile);
 	const recovery = readRecoveryQueue(recoveryFile);
 	const recoveryIssue = recoveryQueueIssue(recovery);
 	const unsaved = unsavedMap(home);
+	const unsavedUnattributed = unsavedUnattributedMap(home);
 
+	const pinnedAccount = typeof explicitAccount === "string" ? explicitAccount.trim() : "";
+	let account: string | null = pinnedAccount || null;
+	let lookupError: string | undefined;
+
+	if (!account) {
+		// Without an explicit submission account, never double-count an already-recorded provider job
+		// if the active API key was rotated, cleared, or failed to load.
+		const existingPrimary = primary.state === "healthy" || primary.state === "first_use"
+			? findRecordedAccountForJob(primary.data.jobs, primary.data.receipts, job)
+			: null;
+		const existingRecovery = recovery.receipts.find((item) => item.job === job)?.account ?? null;
+		const existingUnsaved = [...unsaved.values()].find((item) => item.job === job)?.account ?? null;
+		if (existingPrimary !== null || existingRecovery !== null || existingUnsaved !== null) {
+			const alreadyQueued = existingRecovery !== null || existingUnsaved !== null;
+			const unresolvedUnattributed = primary.state === "healthy" || primary.state === "first_use"
+				? recovery.unattributed.some((item) => findRecordedAccountForJob(primary.data.jobs, primary.data.receipts, item.job) === null) ||
+					[...unsavedUnattributed.values()].some((item) => findRecordedAccountForJob(primary.data.jobs, primary.data.receipts, item.job) === null)
+				: false;
+			const health: SpendLedgerHealth = primary.state === "corrupt" || primary.state === "unreadable"
+				? primary.state
+				: recoveryIssue?.health ?? (unresolvedUnattributed ? "needs_reconciliation" : primary.state);
+			const warning = primary.state === "corrupt" || primary.state === "unreadable"
+				? "WaveSpeed spend history is unreadable; receipt is already queued for reconciliation."
+				: recoveryIssue?.warning ?? (unresolvedUnattributed ? UNATTRIBUTED_WARNING : undefined);
+			return {
+				recorded: false,
+				persisted: existingUnsaved === null,
+				queued: alreadyQueued,
+				health,
+				...(warning ? { warning } : {}),
+			};
+		}
+		const resolved = safeWavespeedAccountMark();
+		account = resolved.account;
+		lookupError = resolved.lookupError;
+	}
+
+	if (!account) {
+		// Never synthesize a "default" account when account identity is unknown.
+		// Preserve an unattributed reconciliation entry durably so needsReconciliation stays visible.
+		const alreadyQueuedUnattributed =
+			unsavedUnattributed.has(job) ||
+			recovery.unattributed.some((item) => item.job === job);
+		const targetHealth: SpendLedgerHealth =
+			primary.state === "corrupt" || primary.state === "unreadable"
+				? primary.state
+				: recoveryIssue?.health ?? "needs_reconciliation";
+		if (alreadyQueuedUnattributed) {
+			return {
+				recorded: false,
+				persisted: !unsavedUnattributed.has(job),
+				queued: true,
+				health: targetHealth,
+				warning: UNATTRIBUTED_WARNING,
+			};
+		}
+		const unattributedEntry: UnattributedWavespeedSpendReceipt = {
+			account: null,
+			unattributed: true,
+			job,
+			task,
+			usd: roundUsd(usd),
+			at: Date.now(),
+			reason: lookupError ?? "WaveSpeed account identity unavailable",
+		};
+		try {
+			appendRecoveryEntry(recoveryFile, unattributedEntry);
+			return {
+				recorded: false,
+				persisted: true,
+				queued: true,
+				health: targetHealth,
+				warning: UNATTRIBUTED_WARNING,
+			};
+		} catch (queueError) {
+			unsavedUnattributed.set(job, unattributedEntry);
+			writeErrorsByHome.set(home, queueError instanceof Error ? queueError.message : "write failed");
+			return {
+				recorded: false,
+				persisted: false,
+				queued: false,
+				health: primary.state === "corrupt" || primary.state === "unreadable" ? primary.state : "write_failed",
+				warning: `${UNATTRIBUTED_WARNING} The recovery queue could not be written.`,
+			};
+		}
+	}
+
+	const key = receiptKey(account, job);
+	const receipt: WavespeedSpendReceipt = { account, job, task, usd: roundUsd(usd), at: Date.now() };
 	const alreadyQueued =
 		unsaved.has(key) ||
 		recovery.receipts.some((item) => receiptKey(item.account, item.job) === key);
@@ -900,7 +1124,9 @@ export function addWavespeedSpend(task: string, usd: number, job?: string): Wave
 			};
 		}
 		try {
-			appendRecoveryReceipt(recoveryFile, receipt);
+			appendRecoveryEntry(recoveryFile, receipt);
+			unsavedUnattributed.delete(job);
+			if (unsavedUnattributed.size === 0) unsavedUnattributedByHome.delete(home);
 			return {
 				recorded: true,
 				persisted: true,
@@ -922,34 +1148,56 @@ export function addWavespeedSpend(task: string, usd: number, job?: string): Wave
 	}
 
 	if (hasRecordedReceipt(primary.data.jobs, primary.data.receipts, account, job) || alreadyQueued) {
+		const unresolvedUnattributed =
+			recovery.unattributed.some((item) => findRecordedAccountForJob(primary.data.jobs, primary.data.receipts, item.job) === null) ||
+			[...unsavedUnattributed.values()].some((item) => findRecordedAccountForJob(primary.data.jobs, primary.data.receipts, item.job) === null);
+		const health: SpendLedgerHealth = recoveryIssue?.health ?? (unresolvedUnattributed ? "needs_reconciliation" : primary.state);
+		const warning = recoveryIssue?.warning ?? (unresolvedUnattributed ? UNATTRIBUTED_WARNING : undefined);
 		return {
 			recorded: false,
 			persisted: !unsaved.has(key),
 			queued: alreadyQueued,
-			health: recoveryIssue?.health ?? primary.state,
-			...(recoveryIssue ? { warning: recoveryIssue.warning } : {}),
+			health,
+			...(warning ? { warning } : {}),
 		};
 	}
 
 	const merged = mergeReceipts(primary.data, [...recovery.receipts, ...unsaved.values(), receipt]);
+	const remainingOnDiskUnattributed = recovery.unattributed.filter(
+		(item) => findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) === null,
+	);
+	const remainingInMemUnattributed = [...unsavedUnattributed.values()].filter(
+		(item) => findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) === null,
+	);
+	const hasUnattributed = remainingOnDiskUnattributed.length > 0 || remainingInMemUnattributed.length > 0;
 	try {
 		writePrimaryAtomically(primaryFile, merged);
-		if (!recoveryIssue) {
+		for (const item of [...unsavedUnattributed.values()]) {
+			if (findRecordedAccountForJob(merged.jobs, merged.receipts, item.job) !== null) {
+				unsavedUnattributed.delete(item.job);
+			}
+		}
+		if (unsavedUnattributed.size === 0) unsavedUnattributedByHome.delete(home);
+		if (!recoveryIssue && remainingOnDiskUnattributed.length === 0) {
 			try { fs.rmSync(recoveryFile, { force: true }); } catch {}
 		}
 		unsavedReceiptsByHome.delete(home);
 		writeErrorsByHome.delete(home);
+		const health: SpendLedgerHealth = recoveryIssue?.health ?? (hasUnattributed ? "needs_reconciliation" : "healthy");
+		const warning = recoveryIssue
+			? (hasUnattributed ? `${recoveryIssue.warning} ${UNATTRIBUTED_WARNING}` : recoveryIssue.warning)
+			: (hasUnattributed ? UNATTRIBUTED_WARNING : undefined);
 		return {
 			recorded: true,
 			persisted: true,
 			queued: false,
-			health: recoveryIssue?.health ?? "healthy",
-			...(recoveryIssue ? { warning: recoveryIssue.warning } : {}),
+			health,
+			...(warning ? { warning } : {}),
 		};
 	} catch (primaryError) {
 		// Primary write failed (e.g. read-only directory or full disk). Fall back to durable recovery append queue.
 		try {
-			appendRecoveryReceipt(recoveryFile, receipt);
+			appendRecoveryEntry(recoveryFile, receipt);
 			writeErrorsByHome.set(home, primaryError instanceof Error ? primaryError.message : "write failed");
 			return {
 				recorded: true,
