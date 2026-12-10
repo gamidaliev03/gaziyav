@@ -403,16 +403,16 @@ html[data-gz-theme] :is([data-asset-tile]:not(.h-8), [data-gz-tile])::after {
 	z-index: 1;
 }
 /* Home has no panels: its tiles lie on the frame, so they are one level up from it (the panel's colour) */
-html[data-gz-theme] .group:not(:hover) > [data-project-card] > .aspect-square.ring-1 {
+html[data-gz-theme] .group:not(:hover) > [data-project-card] > :is(.aspect-square, .aspect-video).ring-1 {
 	background-color: var(--gz-s1);
 	/* the floating things' line (≥ 1.35 : 1 over the room too) */
 	--tw-ring-color: var(--gz-line-float);
 }
 /* the dark variant: over the room's glows a panel sits under 4 L* off the frame (des2 D1), so Home's tile takes the
    object level, a step above the panel */
-html.dark[data-gz-material="glass"] .group:not(:hover) > [data-project-card] > .aspect-square.ring-1 {
+html.dark[data-gz-material="glass"] .group:not(:hover) > [data-project-card] > :is(.aspect-square, .aspect-video).ring-1 {
 	background-color: var(--gz-s2);
 }
-html[data-gz-theme] [data-project-card] > .aspect-square {
+html[data-gz-theme] [data-project-card] > :is(.aspect-square, .aspect-video) {
 	background-color: var(--gz-s1);
 }
