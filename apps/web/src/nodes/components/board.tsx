@@ -254,10 +254,11 @@ function flowNodes(board: BoardDoc, selected: string[], prev: Node[], holding: M
 export const CONTROLS_ZOOM = 0.875;
 const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(button, select, a[href], [role=button], [role=tab], [role=menuitem], [role=checkbox]) { min-height: var(--gz-hit); min-width: var(--gz-hit); }
 @keyframes gz-wire-flow { to { stroke-dashoffset: -32; } }
-@keyframes gz-node-running-pulse { 0%, 100% { box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 30%, transparent), 0 12px 32px -12px rgb(0 0 0 / 0.55); } 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 45%, transparent), 0 12px 32px -12px rgb(0 0 0 / 0.55); } }
+@keyframes gz-node-running-pulse { 0%, 100% { opacity: 0.45; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.012); } }
 .gz-wire-flow { animation: gz-wire-flow 0.9s linear infinite; }
-.gz-node-running { animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .gz-wire-flow, .gz-node-running { animation: none; } }`;
+.gz-node-running { position: relative; }
+.gz-node-running::after { content: ""; position: absolute; inset: -3px; border-radius: inherit; border: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); pointer-events: none; will-change: transform, opacity; animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .gz-wire-flow, .gz-node-running, .gz-node-running::after { animation: none !important; } }`;
 
 /**
  * Skip committing node dimensions into the board store while zoomed below CONTROLS_ZOOM or while a wire drag is in
