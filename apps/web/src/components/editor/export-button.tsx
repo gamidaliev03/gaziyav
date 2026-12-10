@@ -45,7 +45,6 @@ import {
 	type ExportTarget,
 	contentBits,
 	encodedInPage,
-	expectedGifFrames,
 	ffmpegRate,
 	fileExtension,
 	gifFps,
@@ -54,6 +53,7 @@ import {
 	normalizeTarget,
 	outputSize,
 	pageEncode,
+	planGifExport,
 	resolutionLabel,
 	resolutionOf,
 } from "@/export/target";
@@ -2287,19 +2287,19 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 					});
 				}
 				if (gifOn) {
-					const gifSeconds = length / TICKS_PER_SECOND;
-					const gifExpectedFrames = expectedGifFrames({
+					const gifPlan = planGifExport({
 						durationTicks: length,
 						ticksPerSecond: TICKS_PER_SECOND,
 						fps: gifTarget.fps,
+						masterFps: activeProject.settings.fps,
 					});
 					const gifDelivery: Delivery = {
 						filename: `${exportFileBase(name)}.gif`,
 						target: gifTarget,
 						job: { target: gifTarget },
 						folder,
-						seconds: gifSeconds,
-						expectedFrames: gifExpectedFrames,
+						seconds: gifPlan.seconds,
+						expectedFrames: gifPlan.expectedFrames,
 						label: "GIF",
 					};
 					const gifRender = gifOptions(range.range);
@@ -2310,7 +2310,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						width: gifTarget.width,
 						height: gifTarget.height,
 						fps: gifTarget.fps,
-						seconds: Math.round(gifSeconds * 100) / 100,
+						seconds: Math.round(gifPlan.seconds * 100) / 100,
 						quality: null,
 						video_kbps: null,
 						audio: false,

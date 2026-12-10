@@ -4,7 +4,7 @@
 //   no-reencode verification retry and single-emission proof announcement.
 // - Exception- and absence-safe room check re-entry guard for mounted browser/desktop export controls.
 import { exactRate } from "@/export/frame-count";
-import { expectedGifFrames, gifFps, type ExportTarget } from "@/export/target";
+import { gifFps, planGifExport, type ExportTarget } from "@/export/target";
 import { frameRateToFloat } from "@/fps/utils";
 import { t } from "@/i18n";
 import { jobCenter, useJobsStore } from "@/jobs/store";
@@ -43,16 +43,40 @@ export function buildDeliveryExpectation({
 		: isGifTarget
 			? null
 			: exactRate(effectiveFps);
-	const resolvedExpectedFrames = isGifTarget
-		? (expectedFrames && expectedFrames > 0
-				? Math.round(expectedFrames)
-				: expectedGifFrames({
-						seconds,
-						fps: effectiveFps,
-						fpsNum: rationalRate?.numerator,
-						fpsDen: rationalRate?.denominator,
-					}))
-		: (expectedFrames && expectedFrames > 0 ? Math.round(expectedFrames) : undefined);
+
+	let resolvedSeconds = seconds;
+	let resolvedExpectedFrames: number | undefined;
+	if (isGifTarget) {
+		const rawPlan = planGifExport({
+			seconds,
+			fps: effectiveFps,
+			fpsNum: rationalRate?.numerator,
+			fpsDen: rationalRate?.denominator,
+		});
+		const masterPlan = optionsFps && optionsFps.numerator > 0 && optionsFps.denominator > 0
+			? planGifExport({
+					seconds,
+					fps: effectiveFps,
+					fpsNum: rationalRate?.numerator,
+					fpsDen: rationalRate?.denominator,
+					masterFps: optionsFps,
+				})
+			: rawPlan;
+		if (expectedFrames && expectedFrames > 0) {
+			const rounded = Math.round(expectedFrames);
+			if (rounded === rawPlan.expectedFrames && masterPlan.expectedFrames > 0) {
+				resolvedExpectedFrames = masterPlan.expectedFrames;
+				resolvedSeconds = masterPlan.seconds;
+			} else {
+				resolvedExpectedFrames = rounded;
+			}
+		} else {
+			resolvedExpectedFrames = masterPlan.expectedFrames;
+			resolvedSeconds = masterPlan.seconds;
+		}
+	} else if (expectedFrames && expectedFrames > 0) {
+		resolvedExpectedFrames = Math.round(expectedFrames);
+	}
 
 	return {
 		kind: isGifTarget ? "gif" : "video",
@@ -62,7 +86,7 @@ export function buildDeliveryExpectation({
 		height: target.height,
 		fps: effectiveFps,
 		...(rationalRate ? { fpsNum: rationalRate.numerator, fpsDen: rationalRate.denominator } : {}),
-		seconds,
+		seconds: resolvedSeconds,
 		audio: isGifTarget ? false : (resultExpectedAudio ?? Boolean(includeAudio)),
 		video: true,
 		...(isGifTarget ? { animated: true } : {}),

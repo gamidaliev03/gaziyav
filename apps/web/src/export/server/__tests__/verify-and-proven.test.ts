@@ -7,7 +7,8 @@ import { GET as getProven } from "@/app/api/export/proven/route";
 import { POST as postVerify } from "@/app/api/export/verify/route";
 import { lookAtWrittenExport } from "@/components/editor/export/check-written";
 import { buildDeliveryExpectation } from "@/components/editor/export/lifecycle";
-import { expectedGifFrames, gifFps, normalizeTarget, transcodeArgs } from "@/export/target";
+import { exactRate, exportedFrameCount } from "@/export/frame-count";
+import { expectedGifFrames, gifFps, normalizeTarget, planGifExport, transcodeArgs } from "@/export/target";
 import { isProven, invalidateProven } from "@/export/server/proven";
 import { verifyExport } from "@/export/server/verify";
 import { findTool } from "@/studio/server/tools";
@@ -309,6 +310,83 @@ describe("FX-17: verify animated GIF contents and genuine stills", () => {
 			expect(res.ok).toBe(true);
 			expect(res.status).toBe("verified");
 			expect(res.actual?.frames).toBe(exp.expectedFrames ?? undefined);
+		}
+	});
+
+	test.skipIf(!ffmpeg)("FX-SVC-R02 master-plan alignment: non-frame-aligned durations, NTSC rates, and 1-frame 50/59.94/60fps masters transcode & verify cleanly while 1-frame truncation still fails", async () => {
+		const TPS = 120_000;
+		const cases: Array<{ label: string; projFps: number; seconds: number }> = [
+			{ label: "30fps-0.75s", projFps: 30, seconds: 0.75 },
+			{ label: "30fps-5.75s", projFps: 30, seconds: 5.75 },
+			{ label: "29.97fps-5.75s", projFps: 29.97, seconds: 5.75 },
+			{ label: "29.97fps-10.0s", projFps: 29.97, seconds: 10.0 },
+			{ label: "23.976fps-5.0s", projFps: 23.976, seconds: 5.0 },
+			{ label: "24fps-1.01s", projFps: 24, seconds: 1.01 },
+			{ label: "25fps-1.01s", projFps: 25, seconds: 1.01 },
+			{ label: "29.97fps-1.01s", projFps: 29.97, seconds: 1.01 },
+			{ label: "30fps-1.01s", projFps: 30, seconds: 1.01 },
+			{ label: "10fps-1.01s", projFps: 10, seconds: 1.01 },
+			{ label: "12fps-1.01s", projFps: 12, seconds: 1.01 },
+			{ label: "30fps-0.067s", projFps: 30, seconds: 0.067 },
+			{ label: "50fps-1frame", projFps: 50, seconds: 1 / 50 },
+			{ label: "59.94fps-1frame", projFps: 59.94, seconds: 1001 / 60000 },
+			{ label: "60fps-1frame", projFps: 60, seconds: 1 / 60 },
+		];
+
+		for (const c of cases) {
+			const rate = exactRate(c.projFps);
+			const fpsFloat = rate.numerator / rate.denominator;
+			const ticksPerFrame = Math.max(1, Math.round(TPS / fpsFloat));
+			const durationTicks = Math.round(c.seconds * TPS);
+			const masterFrames = exportedFrameCount({ durationTicks, ticksPerFrame });
+			const master = path.join(workDir, `r02-align-m-${c.label}.mp4`);
+			const gifOut = path.join(workDir, `r02-align-o-${c.label}.gif`);
+
+			runFfmpeg([
+				"-f", "lavfi", "-i", `testsrc=size=32x24:rate=${rate.numerator}/${rate.denominator}`,
+				"-frames:v", String(masterFrames),
+				"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+				master,
+			]);
+
+			const target = normalizeTarget({
+				container: "gif", codec: "h264", width: 32, height: 24,
+				fps: gifFps(c.projFps), bitrate: 1_000_000, color: "sdr", bitDepth: 8, hardware: false,
+			});
+			const tr = spawnSync(ffmpeg!, transcodeArgs(target, master, gifOut), { encoding: "utf8" });
+			expect(tr.status).toBe(0);
+
+			// Production path: planGifExport(durationTicks, masterFps) -> buildDeliveryExpectation
+			const plan = planGifExport({ durationTicks, ticksPerSecond: TPS, fps: target.fps, masterFps: rate });
+			const prodExpect = buildDeliveryExpectation({
+				target,
+				seconds: plan.seconds,
+				expectedFrames: plan.expectedFrames,
+				optionsFps: rate,
+				includeAudio: false,
+			});
+			const prodRes = await verifyExport(gifOut, prodExpect);
+			expect(prodRes.ok).toBe(true);
+			expect(prodRes.status).toBe("verified");
+			expect(prodRes.actual?.frames).toBe(plan.expectedFrames);
+
+			// Counterexample on 5.75s @ 30fps (87 frames): dropping 1 frame (86) or adding 1 frame (88) MUST still fail
+			if (c.label === "30fps-5.75s") {
+				expect(plan.expectedFrames).toBe(87);
+				const shortGif = path.join(workDir, "r02-align-short-86.gif");
+				const longGif = path.join(workDir, "r02-align-long-88.gif");
+				runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=15", "-frames:v", "86", "-loop", "0", shortGif]);
+				runFfmpeg(["-f", "lavfi", "-i", "testsrc=size=32x24:rate=15", "-frames:v", "88", "-loop", "0", longGif]);
+				const rShort = await verifyExport(shortGif, prodExpect);
+				expect(rShort.ok).toBe(false);
+				expect(rShort.status).toBe("invalid");
+				expect(rShort.discrepancies?.some((d) => d.field === "frames")).toBe(true);
+				expect(rShort.discrepancies?.some((d) => d.field === "duration")).toBe(true);
+				const rLong = await verifyExport(longGif, prodExpect);
+				expect(rLong.ok).toBe(false);
+				expect(rLong.status).toBe("invalid");
+				expect(rLong.discrepancies?.some((d) => d.field === "frames")).toBe(true);
+			}
 		}
 	});
 });

@@ -4,6 +4,7 @@
  * AV1, Apple ProRes), GIF and HDR / 10-bit are made from an H.264 master at a much higher bit rate by the ffmpeg
  * inside the app (export/server/transcode.ts), so the second encode starts from near-lossless frames.
  */
+import { exactRate, framesAt } from "./frame-count";
 import type { ExportFormat } from "./index";
 
 export type ExportCodec =
@@ -155,17 +156,35 @@ export function gifFps(fps: number): number {
 	return Math.min(GIF_MAX_FPS, fps);
 }
 
+export interface GifRateFraction {
+	numerator: number;
+	denominator: number;
+}
+
+export interface GifExportPlan {
+	fps: number;
+	/** Master duration in seconds (aligned to whole frames of masterFps when masterFps is provided). */
+	seconds: number;
+	/** Whole frame count rendered into the intermediate H.264 master when masterFps is provided. */
+	masterFrames?: number;
+	/** Exact GIF frame count produced by `gifFilter` (`fps=eof_action=pass:fps=<gifFps>`). */
+	expectedFrames: number;
+}
+
 /**
- * Expected frame count of a GIF export for a given timeline span and GIF frame rate.
- * Matches FFmpeg's `fps=` filter (round-to-nearest EOF boundary, at least 1 frame for any positive duration).
+ * Authoritative GIF export plan matching Gaziyav's H.264 master (`exportedFrameCount` / `framesAt`)
+ * and FFmpeg's `gifFilter` (`fps=eof_action=pass:fps=<gifFps>`).
+ * Preserves the full master span (including partial tail frames and ultra-short 1-frame 50/59.94/60 fps
+ * timelines) without ever relaxing missing-frame verification.
  */
-export function expectedGifFrames({
+export function planGifExport({
 	durationTicks,
 	ticksPerSecond,
 	seconds,
 	fps,
 	fpsNum,
 	fpsDen,
+	masterFps,
 }: {
 	durationTicks?: number;
 	ticksPerSecond?: number;
@@ -173,29 +192,71 @@ export function expectedGifFrames({
 	fps: number;
 	fpsNum?: number | null;
 	fpsDen?: number | null;
-}): number {
+	masterFps?: GifRateFraction | number | null;
+}): GifExportPlan {
 	const hasRational = Boolean(fpsNum && fpsDen && fpsNum > 0 && fpsDen > 0);
 	const effectiveRate = hasRational ? Math.min(GIF_MAX_FPS, fpsNum! / fpsDen!) : gifFps(fps);
-	if (!(effectiveRate > 0)) return 0;
-	if (durationTicks !== undefined && ticksPerSecond && ticksPerSecond > 0) {
-		if (!(durationTicks > 0)) return 0;
-		const exactCount = hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
-			? (Math.round(durationTicks) * fpsNum!) / (ticksPerSecond * fpsDen!)
-			: (Math.round(durationTicks) * effectiveRate) / ticksPerSecond;
-		return Math.max(1, Math.round(exactCount));
+	const hasTicks = durationTicks !== undefined && Boolean(ticksPerSecond && ticksPerSecond > 0);
+	const rawSeconds = hasTicks ? durationTicks! / ticksPerSecond! : (seconds ?? 0);
+	if (!(effectiveRate > 0) || !(rawSeconds > 0)) {
+		return { fps: effectiveRate > 0 ? effectiveRate : gifFps(fps), seconds: 0, expectedFrames: 0 };
 	}
-	if (!(seconds && seconds > 0)) return 0;
-	const exactCount = hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
-		? (seconds * fpsNum!) / fpsDen!
-		: seconds * effectiveRate;
-	return Math.max(1, Math.round(exactCount));
+
+	const masterRate =
+		masterFps == null
+			? null
+			: typeof masterFps === "number"
+				? masterFps > 0
+					? exactRate(masterFps)
+					: null
+				: masterFps.numerator > 0 && masterFps.denominator > 0
+					? masterFps
+					: null;
+
+	if (masterRate) {
+		const masterFrames = hasTicks
+			? framesAt({ durationTicks: durationTicks!, rate: masterRate, ticksPerSecond: ticksPerSecond! })
+			: Math.max(1, Math.ceil((rawSeconds * masterRate.numerator) / masterRate.denominator - 1e-9));
+		const masterSeconds = (masterFrames * masterRate.denominator) / masterRate.numerator;
+		const exactGifFrames = hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
+			? (masterFrames * masterRate.denominator * fpsNum!) / (masterRate.numerator * fpsDen!)
+			: (masterFrames * masterRate.denominator * effectiveRate) / masterRate.numerator;
+		return {
+			fps: effectiveRate,
+			seconds: masterSeconds,
+			masterFrames,
+			expectedFrames: Math.max(1, Math.ceil(exactGifFrames - 1e-6)),
+		};
+	}
+
+	const exactGifFrames = hasTicks
+		? hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
+			? (Math.round(durationTicks!) * fpsNum!) / (ticksPerSecond! * fpsDen!)
+			: (Math.round(durationTicks!) * effectiveRate) / ticksPerSecond!
+		: hasRational && fpsNum! / fpsDen! <= GIF_MAX_FPS
+			? (rawSeconds * fpsNum!) / fpsDen!
+			: rawSeconds * effectiveRate;
+	return {
+		fps: effectiveRate,
+		seconds: rawSeconds,
+		expectedFrames: Math.max(1, Math.ceil(exactGifFrames - 1e-6)),
+	};
+}
+
+/**
+ * Expected frame count of a GIF export for a given timeline span, GIF frame rate, and optional master rate.
+ * Matches FFmpeg's `fps=eof_action=pass:fps=<gifFps>` filter (ceiling to full frame coverage, >= 1 frame).
+ */
+export function expectedGifFrames(params: Parameters<typeof planGifExport>[0]): number {
+	return planGifExport(params).expectedFrames;
 }
 
 /** GIF: at most 640 px on the long side (CapCut: 320P, or 640P) and 15 frames a second, with its own palette. */
 export function gifFilter(target: Pick<ExportTarget, "width" | "height" | "fps">): string {
 	const fps = gifFps(target.fps);
 	const width = Math.min(target.width, target.width >= target.height ? 640 : Math.round((640 * target.width) / target.height));
-	return `fps=${fps},scale=${Math.max(2, Math.round(width / 2) * 2)}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a`;
+	// eof_action=pass guarantees every partial tail frame (and 1-frame 50/59.94/60 fps masters) is emitted.
+	return `fps=eof_action=pass:fps=${fps},scale=${Math.max(2, Math.round(width / 2) * 2)}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a`;
 }
 
 /**
