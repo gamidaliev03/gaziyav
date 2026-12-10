@@ -441,13 +441,97 @@ test("SEC-10: export-ipc.js cleans up open handles and temp files on render-proc
 	}
 });
 
-test("SEC-08 / SEC-09: desktop/main.js enforces fromApp+hasOwn on studio:haptic, realpath ai-results on studio:start-drag, and external window nav guards", () => {
+test("SEC-08 / SEC-09: desktop/main.js enforces fromApp+hasOwn on studio:haptic, realpath ai-results on studio:start-drag, IPv6-mapped loopback & APFS case-insensitive guards", (t) => {
 	const mainSrc = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
 	assert.match(mainSrc, /ipcMain\.on\("studio:haptic",\s*\(event,\s*kind\)\s*=>\s*\{[\s\S]*?!fromApp\(event\)[\s\S]*?Object\.hasOwn\(HAPTIC_PATTERN,\s*kind\)/);
-	assert.match(mainSrc, /ipcMain\.on\("studio:start-drag",\s*\(event,\s*file\)\s*=>\s*\{[\s\S]*?fs\.realpathSync\(path\.join\(process\.env\.LIPSYNC_HOME \|\| app\.getPath\("userData"\), "ai-results"\)\)[\s\S]*?fs\.realpathSync\(file\)/);
+	assert.match(mainSrc, /ipcMain\.on\("studio:start-drag",\s*\(event,\s*file\)\s*=>\s*\{[\s\S]*?fs\.realpathSync\.native[\s\S]*?path\.join\(process\.env\.LIPSYNC_HOME \|\| app\.getPath\("userData"\), "ai-results"\)[\s\S]*?realpath\(file\)/);
 	assert.match(mainSrc, /function guardExternalWindow\(wc,/);
 	assert.match(mainSrc, /will-navigate/);
 	assert.match(mainSrc, /will-redirect/);
 	assert.match(mainSrc, /setWindowOpenHandler/);
-	assert.match(mainSrc, /function isLoopbackHost\(/);
+
+	// Verify IPv4-mapped IPv6, unspecified, RFC1918, ULA, link-local, CGNAT are all blocked by isSafeExternalWindowUrl
+	const mUrl = mainSrc.match(/(function isLoopbackHost[\s\S]*?^function isSafeExternalWindowUrl[\s\S]*?^\})/m);
+	assert.ok(mUrl);
+	const { isSafeExternalWindowUrl } = new Function("ORIGIN", "TEST", `${mUrl[1]}; return { isLoopbackHost, isSafeExternalWindowUrl };`)("http://127.0.0.1:47831", false);
+	for (const bad of [
+		"https://[::ffff:127.0.0.1]:8443/secret",
+		"https://[::ffff:7f00:1]:8443/secret",
+		"https://[::]:8443/secret",
+		"https://[::1]:8443/secret",
+		"https://[::ffff:0.0.0.0]/secret",
+		"https://[::ffff:169.254.169.254]/latest",
+		"https://[::ffff:10.0.0.1]/admin",
+		"https://[fc00::1]/internal",
+		"https://[fe80::1]/link",
+		"https://127.0.0.1/",
+		"https://2130706433/",
+		"https://10.0.0.1/",
+		"https://172.16.0.1/",
+		"https://192.168.1.1/",
+		"https://100.64.0.1/",
+		"https://169.254.169.254/",
+		"file:///etc/hosts",
+		"http://example.com/",
+	]) {
+		assert.equal(isSafeExternalWindowUrl(bad), false, `must reject ${bad}`);
+	}
+	assert.equal(isSafeExternalWindowUrl("https://accounts.google.com/o/oauth2/auth"), true);
+	assert.equal(isSafeExternalWindowUrl("https://[2606:2800:220:1:248:1893:25c8:1946]/"), true);
+	assert.equal(isSafeExternalWindowUrl("http://127.0.0.1:47831/api/share/late/done?connected=1", { allowLateDone: true }), true);
+
+	// Verify insideSpace blocks APFS case-insensitive bypasses
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "gz-apfs-space-"));
+	const space = path.join(root, "appSpace");
+	fs.mkdirSync(space, { recursive: true });
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const secret = path.join(space, "secret.mp4");
+	fs.writeFileSync(secret, "x");
+	const mSpace = mainSrc.match(/(function insideSpace\(file\)[\s\S]*?^\})/m);
+	assert.ok(mSpace);
+	const insideSpace = new Function("workspace", "fs", "path", `${mSpace[1]}; return insideSpace;`)({ isUnlocked: () => true, dataRoot: () => space }, fs, path);
+	const upperSecret = path.join(root, "APPSPACE", "secret.mp4");
+	if (fs.existsSync(upperSecret)) {
+		assert.equal(insideSpace(upperSecret), true, "insideSpace must catch uppercase APFS path");
+	}
+});
+
+test("SEC-01 / SEC-02 QA regressions: displays.js blocks APFS case-insensitive userData LUT and originals.js rejects dir/FIFO named *.mp4", (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "gz-qa-apfs-"));
+	const userData = path.join(root, "userData");
+	const placeDir = path.join(root, "place");
+	fs.mkdirSync(userData, { recursive: true });
+	fs.mkdirSync(placeDir, { recursive: true });
+	const prevTest = process.env.STUDIO_TEST;
+	const prevPlace = process.env.STUDIO_TEST_PLACE_ROOT;
+	process.env.STUDIO_TEST = "1";
+	process.env.STUDIO_TEST_PLACE_ROOT = placeDir;
+	t.after(() => {
+		if (prevTest === undefined) delete process.env.STUDIO_TEST;
+		else process.env.STUDIO_TEST = prevTest;
+		if (prevPlace === undefined) delete process.env.STUDIO_TEST_PLACE_ROOT;
+		else process.env.STUDIO_TEST_PLACE_ROOT = prevPlace;
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	// displays.js APFS case-insensitive userData bypass
+	const displays = loadWithMockElectron("../modules/displays.js", {
+		app: { getPath: () => userData, on: () => {}, isPackaged: false, getAppPath: () => root },
+		ipcMain: { handle: () => {}, on: () => {} },
+		screen: { getAllDisplays: () => [], on: () => {} },
+		dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+		BrowserWindow: class {},
+	});
+	const insideCube = path.join(userData, "inside.cube");
+	fs.writeFileSync(insideCube, "LUT_3D_SIZE 2\n0 0 0\n");
+	const upperCube = path.join(root, "USERDATA", "inside.cube");
+	if (fs.existsSync(upperCube)) {
+		assert.equal(displays.resolveSafeLutPath(upperCube), null);
+	}
+
+	// originals.js rejects directories named *.mp4 in allowedOriginalPath directly
+	const originals = require("../modules/originals.js");
+	const dirMp4 = path.join(placeDir, "folder.mp4");
+	fs.mkdirSync(dirMp4);
+	assert.equal(originals.allowedOriginalPath(dirMp4), null);
 });

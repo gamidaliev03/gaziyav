@@ -22,7 +22,7 @@ import { compileComponent } from "@/montage/server/plan";
 import { envIsOurs } from "@/ondevice/server";
 import { originalFor } from "@/production/server/originals";
 import { sourceSlot } from "@/production/server/store";
-import { readDiskCopy, resetDiskCopiesForTests, writeDiskCopyNow } from "@/services/storage/disk-copies";
+import { getDiskCopyHealth, readDiskCopy, resetDiskCopiesForTests, writeDiskCopyNow } from "@/services/storage/disk-copies";
 import { VOICE_FILTERS } from "@/studio/server/audio-ai";
 import { safeDragName, writeDragCopy } from "@/studio/server/drag-copy";
 import { newFile, removeFile } from "@/studio/server/files";
@@ -761,5 +761,234 @@ describe("STAB-03: Preflight estimate fallback, prefix + path.sep checks, hear k
 	test("montage storeRef rejects graphic traversal outside assets directory", async () => {
 		const res = await storeRef("graphic:../../etc/passwd", new ImageFinds());
 		expect(res).toBeNull();
+	});
+
+	test("SEC-06 QA regressions: blocks computed constructor/DOM escapes, preserves optional chaining & legacy _optionalChain, and keeps string literals intact in guardLoops", () => {
+		// 1. Computed string concatenation, comma operator, destructuring, and stateful toString TOCTOU escapes all blocked
+		const escapePayloads = [
+			`import React from "react";
+			 export default function E1() {
+				const c = "con" + "structor";
+				const g = ((() => {}) as any)[c]("return this")();
+				return <div data-x={String(Boolean(g))} />;
+			 }`,
+			`import React from "react";
+			 export default function E2() {
+				const g = ((() => {}) as any)[0, "con" + "structor"]("return this")();
+				return <div data-x={String(Boolean(g))} />;
+			 }`,
+			`import React from "react";
+			 export default function E3() {
+				const c = "con" + "structor";
+				const { [c]: F } = (() => {}) as any;
+				return <div data-x={String(typeof F)} />;
+			 }`,
+		];
+		for (const tsx of escapePayloads) {
+			const compiled = compileComponent(tsx);
+			if ("js" in compiled) {
+				const Comp = loadComponent(compiled.js, "EscapeTest");
+				if (Comp) {
+					const el = Comp({});
+					expect(el).toBeNull();
+				}
+			}
+		}
+
+		// Stateful toString() TOCTOU key: __safeKey evaluates String(k) once to primitive "safe", never reaching constructor!
+		const toctouTsx = `
+			import React from "react";
+			export default function E4() {
+				let n = 0;
+				const k: any = { toString() { return n++ === 0 ? "safe" : "constructor"; } };
+				const F = ((() => {}) as any)[k];
+				return <div data-x={String(typeof F)} data-calls={n} />;
+			}
+		`;
+		const toctouCompiled = compileComponent(toctouTsx);
+		expect("js" in toctouCompiled).toBe(true);
+		if ("js" in toctouCompiled) {
+			const Comp = loadComponent(toctouCompiled.js, "E4");
+			const el = Comp?.({}) as { props?: Record<string, unknown> } | null;
+			expect(el?.props?.["data-x"]).toBe("undefined");
+			expect(el?.props?.["data-calls"]).toBe(1);
+		}
+
+		// 2. Dynamic JSX tag ("if"+"rame"), Object.fromEntries spread onLoad/dangerouslySetInnerHTML, ref, and javascript: URL blocked by SAFE_REACT
+		const domExploits = [
+			`import React from "react";
+			 export default function D1() {
+				const Tag: any = "if" + "rame";
+				return <Tag />;
+			 }`,
+			`import React from "react";
+			 export default function D2() {
+				const p = Object.fromEntries([["on" + "Load", () => {}]]);
+				return <div {...p} />;
+			 }`,
+			`import React from "react";
+			 export default function D3() {
+				const p = Object.fromEntries([["dangerouslySet" + "InnerHTML", { __html: "<img src=x>" }]]);
+				return <div {...p} />;
+			 }`,
+			`import React from "react";
+			 export default function D4() {
+				return <div ref={() => {}} />;
+			 }`,
+			`import React from "react";
+			 export default function D5() {
+				const u = "java" + "script:alert(1)";
+				return <img src={u} />;
+			 }`,
+		];
+		for (const tsx of domExploits) {
+			const compiled = compileComponent(tsx);
+			if ("js" in compiled) {
+				const Comp = loadComponent(compiled.js, "DomExploit");
+				if (Comp) {
+					expect(Comp({})).toBeNull();
+				}
+			}
+		}
+
+		// 3. Optional chaining (?.) and nullish coalescing (??) compile cleanly natively
+		const optChainTsx = `
+			import React from "react";
+			export default function LogoCard({ assets }: { assets?: { logo?: { url?: string } } }) {
+				const url = assets?.logo?.url ?? "fallback";
+				return <div>{url}</div>;
+			}
+		`;
+		const optCompiled = compileComponent(optChainTsx);
+		expect("js" in optCompiled).toBe(true);
+		if ("js" in optCompiled) {
+			const Comp = loadComponent(optCompiled.js, "LogoCard");
+			expect(typeof Comp).toBe("function");
+			expect((Comp!({ assets: { logo: { url: "/a.png" } } }) as { props?: { children?: unknown } } | null)?.props?.children).toBe("/a.png");
+			expect((Comp!({}) as { props?: { children?: unknown } } | null)?.props?.children).toBe("fallback");
+		}
+
+		// 4. Legacy persisted props.js containing Sucrase _optionalChain / _nullishCoalesce still loads cleanly
+		const legacyOptionalChainJs = `"use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { default: obj }; } function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { __loopGuard(); const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }var _react = require('react'); var _react2 = _interopRequireDefault(_react); function Legacy({ a }) { return _react2.default.createElement('div', null, _nullishCoalesce(_optionalChain([a, 'optionalAccess', _ => _.b]), () => "ok")); } exports.default = Legacy;`;
+		const LegacyComp = loadComponent(legacyOptionalChainJs, "Legacy");
+		expect(typeof LegacyComp).toBe("function");
+		expect((LegacyComp!({ a: { b: "hi" } }) as { props?: { children?: unknown } } | null)?.props?.children).toBe("hi");
+
+		// 5. guardLoops never corrupts string literals, template literals, or comments containing 'for (...)'
+		const strCases = [
+			`const a = "Made for (creators) { now }";`,
+			`const b = "Made for (creators)";`,
+			`const c = \`Built for (everyone) { today }\`;`,
+			`// for (let i = 0; i < 10; i++) doNothing()`,
+		];
+		for (const sample of strCases) {
+			expect(guardLoops(sample)).toBe(sample);
+		}
+	});
+
+	test("STAB-01 QA regression: concurrent readDiskCopy during in-flight write does not drop write or wedge health, and mismatched project ID does not seed generation", async () => {
+		const prevWin = (globalThis as Record<string, unknown>).window;
+		(globalThis as Record<string, unknown>).window = { location: { origin: "http://127.0.0.1:47831" }, studioApp: {} };
+
+		let resolvePost!: (res: Response) => void;
+		const postPromise = new Promise<Response>((r) => {
+			resolvePost = r;
+		});
+		let postCount = 0;
+		let readId = "proj-concurrent";
+
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (_url: RequestInfo | URL, init?: RequestInit) => {
+			if (!init?.method || init.method === "GET") {
+				return new Response(
+					JSON.stringify({
+						v: 1,
+						savedAt: Date.now() - 1000,
+						generation: 7,
+						project: { metadata: { id: readId, name: "Race", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:01.000Z" }, scenes: [] },
+						media: [],
+					}),
+					{ status: 200 },
+				);
+			}
+			postCount++;
+			const body = JSON.parse(String(init.body)) as { generation: number; writeId: string; project: { metadata: { updatedAt: string } } };
+			if (postCount === 1) return postPromise;
+			return Response.json({
+				ok: true,
+				status: "written",
+				generation: body.generation,
+				writeId: body.writeId,
+				editedAt: Date.parse(body.project.metadata.updatedAt),
+			});
+		}) as unknown as typeof fetch);
+
+		try {
+			// Mismatched project metadata ID must not seed generation for proj-other
+			readId = "wrong-id";
+			await readDiskCopy("proj-other");
+
+			readId = "proj-concurrent";
+			const writeTask = writeDiskCopyNow("proj-concurrent", async () => ({
+				v: 1,
+				savedAt: Date.now(),
+				project: { metadata: { id: "proj-concurrent", name: "Race", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:10.000Z" }, scenes: [] } as never,
+				media: [],
+			}));
+			await new Promise((r) => setTimeout(r, 15));
+			expect(postCount).toBe(1);
+			await readDiskCopy("proj-concurrent");
+			resolvePost(
+				Response.json(
+					{
+						ok: false,
+						status: "stale",
+						reason: "older-generation",
+						currentGeneration: 7,
+						currentEditedAt: Date.parse("2026-01-01T00:00:01.000Z"),
+					},
+					{ status: 409 },
+				),
+			);
+			await writeTask;
+			const health = getDiskCopyHealth("proj-concurrent");
+			expect(postCount).toBe(2);
+			expect(health.status).toBe("idle");
+			expect(health.lastConfirmedGeneration).toBe(8);
+		} finally {
+			fetchSpy.mockRestore();
+			if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+			else (globalThis as Record<string, unknown>).window = prevWin;
+		}
+	});
+
+	test("STAB-03 QA nit: api/audio WAV parser advances past valid 0-byte subchunks (size=0, step=8)", async () => {
+		// RIFF/WAVE + 0-byte JUNK chunk (8 bytes) + valid 16-byte fmt chunk (24 bytes) + 8-byte data header + 16 bytes PCM = 68 bytes
+		const buf = Buffer.alloc(68);
+		buf.write("RIFF", 0, "ascii");
+		buf.writeUInt32LE(60, 4);
+		buf.write("WAVE", 8, "ascii");
+		buf.write("JUNK", 12, "ascii");
+		buf.writeUInt32LE(0, 16); // valid 0-byte chunk -> step === 8
+		buf.write("fmt ", 20, "ascii");
+		buf.writeUInt32LE(16, 24);
+		buf.writeUInt16LE(1, 28); // PCM
+		buf.writeUInt16LE(2, 30); // channels
+		buf.writeUInt32LE(48000, 32); // rate
+		buf.writeUInt32LE(192000, 36); // byteRate
+		buf.writeUInt16LE(4, 40); // blockAlign
+		buf.writeUInt16LE(16, 42); // bitsPerSample
+		buf.write("data", 44, "ascii");
+		buf.writeUInt32LE(16, 48);
+		const req = new Request("http://127.0.0.1:47831/api/audio/fx?chain=clean", {
+			method: "POST",
+			headers: { host: "127.0.0.1:47831", origin: "http://127.0.0.1:47831", "x-studio": "1" },
+			body: buf,
+		});
+		const res = await audioPost(req, { params: Promise.resolve({ path: ["fx"] }) });
+		// Should NOT fail with "broken WAV" 400 (0-byte chunk must advance cleanly to fmt + data)
+		if (res.status === 400) {
+			const txt = await res.text();
+			expect(txt).not.toContain("broken WAV");
+		}
 	});
 });
