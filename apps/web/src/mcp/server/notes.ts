@@ -2,6 +2,7 @@
 // this project's Media items are the pictures of each cast character (the library itself is cross-project:
 // mcp/server/memory.ts). One small file per project in the app's folder (mcp/projects/<id>.json): a new Claude chat
 // reads it at the top of the project digest and goes on where the last one stopped.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mcpDir } from "./hub";
@@ -32,8 +33,13 @@ export function readNotes(projectId: string): ProjectNotes {
 
 function write(projectId: string, n: ProjectNotes) {
 	const out = file(projectId);
-	fs.writeFileSync(`${out}.tmp`, JSON.stringify({ ...n, updatedAt: Date.now() }), { mode: 0o600 });
-	fs.renameSync(`${out}.tmp`, out);
+	const tmp = `${out}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	try {
+		fs.writeFileSync(tmp, JSON.stringify({ ...n, updatedAt: Date.now() }), { mode: 0o600 });
+		fs.renameSync(tmp, out);
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
 }
 
 export function saveNotes(projectId: string, change: { notes?: unknown; name?: unknown; castMedia?: { name: string; ids: string[] } }): ProjectNotes {

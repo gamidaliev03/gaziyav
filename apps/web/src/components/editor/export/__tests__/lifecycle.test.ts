@@ -670,7 +670,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 				const response = await postManifest(
 					new Request("http://localhost/api/export/manifest", {
 						method: "POST",
-						headers: { "content-type": "application/json" },
+						headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 						body: JSON.stringify({ file: targetPath, manifest, artifactId: opts?.artifactId, attempt: opts?.attempt }),
 					}),
 				);
@@ -804,7 +804,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 					const res = await postManifest(
 						new Request("http://localhost/api/export/manifest", {
 							method: "POST",
-							headers: { "content-type": "application/json" },
+							headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 							body: JSON.stringify({ file: p, manifest: m, artifactId: opts?.artifactId, attempt: opts?.attempt }),
 						}),
 					);
@@ -838,7 +838,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 			const staleVerified = await postManifest(
 				new Request("http://localhost/api/export/manifest", {
 					method: "POST",
-					headers: { "content-type": "application/json" },
+					headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 					body: JSON.stringify({
 						file: fileA,
 						artifactId: lineFail.artifactId,
@@ -870,16 +870,20 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 				bytes: 100,
 			};
 			// Concurrent commits for two independent artifacts in the same folder serialize cleanly without duplicate CSV headers
+			const withLocalHost = (init?: RequestInit): RequestInit => ({
+				...init,
+				headers: { host: "localhost", ...(init?.headers as Record<string, string> | undefined) },
+			});
 			const [okB, okAReexport] = await Promise.all([
 				saveManifest(
 					fileB,
 					{ ...baseManifest, file: "clip-b.mp4", exported_at: "2026-12-10T10:02:00.000Z", verification: "verified", artifact_id: artB, verification_attempt: 1 },
-					{ fetchImpl: ((_url, init) => postManifest(new Request("http://localhost/api/export/manifest", init))) as typeof fetch },
+					{ fetchImpl: ((_url, init) => postManifest(new Request("http://localhost/api/export/manifest", withLocalHost(init)))) as typeof fetch },
 				),
 				saveManifest(
 					fileA,
 					{ ...baseManifest, file: "clip-a.mp4", exported_at: "2026-12-10T10:03:00.000Z", verification: "verified", artifact_id: artAReexport, verification_attempt: 1 },
-					{ fetchImpl: ((_url, init) => postManifest(new Request("http://localhost/api/export/manifest", init))) as typeof fetch },
+					{ fetchImpl: ((_url, init) => postManifest(new Request("http://localhost/api/export/manifest", withLocalHost(init)))) as typeof fetch },
 				),
 			]);
 			expect(okB).toBe(true);
@@ -898,7 +902,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 			const staleOlderExport = await postManifest(
 				new Request("http://localhost/api/export/manifest", {
 					method: "POST",
-					headers: { "content-type": "application/json" },
+					headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 					body: JSON.stringify({
 						file: fileA,
 						artifactId: artOld,
@@ -941,7 +945,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 			};
 			const r1 = await postManifest(new Request("http://localhost/api/export/manifest", {
 				method: "POST",
-				headers: { "content-type": "application/json" },
+				headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 				body: JSON.stringify({ file: filePath, artifactId: art, attempt: 1, manifest: { ...base, verification: "inconclusive", verification_attempt: 1 } }),
 			}));
 			expect(r1.status).toBe(200);
@@ -949,7 +953,7 @@ describe("FX-19: inconclusive delivery keeps file, offers Retry verification, em
 
 			const r2 = await postManifest(new Request("http://localhost/api/export/manifest", {
 				method: "POST",
-				headers: { "content-type": "application/json" },
+				headers: { host: "localhost", "x-studio": "1", "content-type": "application/json" },
 				body: JSON.stringify({ file: filePath, artifactId: art, attempt: 2, manifest: { ...base, verification: "verified", verification_attempt: 2 } }),
 			}));
 			expect(r2.status).toBe(200);

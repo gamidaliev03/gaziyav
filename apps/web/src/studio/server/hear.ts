@@ -254,7 +254,14 @@ function remember(a: Analysis) {
 	while (memory.size > 6) memory.delete(memory.keys().next().value as string);
 }
 
+const HEAR_KEY = /^[0-9a-f]{32}$/;
+
 function save(a: Analysis) {
+	if (!HEAR_KEY.test(a.key)) return;
+	const binFile = path.join(cacheDir(), `${a.key}.bin`);
+	const jsonFile = path.join(cacheDir(), `${a.key}.json`);
+	const binTmp = `${binFile}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	const jsonTmp = `${jsonFile}.${process.pid}-${crypto.randomUUID()}.tmp`;
 	try {
 		const { frames, ...rest } = a;
 		const parts = FRAME_KEYS.map((k) => frames[k]);
@@ -264,14 +271,20 @@ function save(a: Analysis) {
 			Buffer.from(p.buffer, p.byteOffset, p.byteLength).copy(bin, at);
 			at += p.byteLength;
 		}
-		fs.writeFileSync(path.join(cacheDir(), `${a.key}.bin`), bin);
-		fs.writeFileSync(path.join(cacheDir(), `${a.key}.json`), JSON.stringify({ ...rest, n: frames.n }));
+		fs.writeFileSync(binTmp, bin);
+		fs.renameSync(binTmp, binFile);
+		fs.writeFileSync(jsonTmp, JSON.stringify({ ...rest, n: frames.n }));
+		fs.renameSync(jsonTmp, jsonFile);
 	} catch {
 		// A cache miss later only costs the analysis again.
+	} finally {
+		fs.rmSync(binTmp, { force: true });
+		fs.rmSync(jsonTmp, { force: true });
 	}
 }
 
 function load(key: string): Analysis | null {
+	if (!HEAR_KEY.test(key)) return null;
 	const hit = memory.get(key);
 	if (hit) return hit;
 	try {
@@ -428,7 +441,9 @@ function musicOnlyIn(frames: Frames, levels: Levels, s: number, e: number): bool
 }
 
 function need(key: unknown): Analysis {
-	const a = load(String(key ?? ""));
+	const raw = String(key ?? "");
+	if (!HEAR_KEY.test(raw)) throw new StudioError("Invalid sound key.");
+	const a = load(raw);
 	if (!a) throw new StudioError("This sound hasn't been listened to yet (or the app restarted). Listen to it again.");
 	return a;
 }

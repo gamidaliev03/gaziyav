@@ -142,8 +142,35 @@ const PRORES_PROFILE: Record<string, { ks: number; vt: string }> = {
 	prores_4444xq: { ks: 5, vt: "xq" },
 };
 
+const VALID_CONTAINERS = new Set<ExportContainer>(["mp4", "mov", "webm", "gif"]);
+const VALID_CODECS = new Set<ExportCodec>(EXPORT_CODECS.map((c) => c.value));
+const VALID_COLORS = new Set<ExportColor>(["sdr", "hlg", "pq"]);
+const VALID_AUDIO_FORMATS = new Set<Exclude<AudioFileFormat, "wav">>(["mp3", "aac", "flac"]);
+
+const isFiniteIntIn = (v: unknown, min: number, max: number): v is number =>
+	typeof v === "number" && Number.isInteger(v) && Number.isFinite(v) && v >= min && v <= max;
+const isFiniteNumIn = (v: unknown, min: number, max: number): v is number =>
+	typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+
+export function assertValidTarget(target: ExportTarget): ExportTarget {
+	if (!target || typeof target !== "object") throw new RangeError("Invalid export target.");
+	if (!VALID_CONTAINERS.has(target.container)) throw new RangeError("Invalid export container.");
+	if (target.container !== "gif" && !VALID_CODECS.has(target.codec)) throw new RangeError("Invalid export codec.");
+	if (target.codec !== undefined && !VALID_CODECS.has(target.codec)) throw new RangeError("Invalid export codec.");
+	if (!isFiniteIntIn(target.width, 2, 16384) || !isFiniteIntIn(target.height, 2, 16384)) {
+		throw new RangeError("Invalid export dimensions.");
+	}
+	if (!isFiniteNumIn(target.fps, 1, 240)) throw new RangeError("Invalid export frame rate.");
+	if (!isFiniteNumIn(target.bitrate, 0, 2_000_000_000)) throw new RangeError("Invalid export bitrate.");
+	if (!VALID_COLORS.has(target.color)) throw new RangeError("Invalid export color space.");
+	if (target.bitDepth !== 8 && target.bitDepth !== 10) throw new RangeError("Invalid export bit depth.");
+	if (typeof target.hardware !== "boolean") throw new RangeError("Invalid export hardware flag.");
+	return target;
+}
+
 /** 29.97 → "30000/1001": ffmpeg reads «29.97» as 2997/100, which is not NTSC (the file then says 2997/100). */
 export function ffmpegRate(fps: number): string {
+	if (!isFiniteNumIn(fps, 1, 240)) throw new RangeError("Invalid frame rate.");
 	const ntsc = [23.976, 29.97, 59.94].find((rate) => Math.abs(rate - fps) < 0.01);
 	return ntsc ? `${Math.round(ntsc * 1.001) * 1000}/1001` : String(fps);
 }
@@ -253,6 +280,9 @@ export function expectedGifFrames(params: Parameters<typeof planGifExport>[0]): 
 
 /** GIF: at most 640 px on the long side (CapCut: 320P, or 640P) and 15 frames a second, with its own palette. */
 export function gifFilter(target: Pick<ExportTarget, "width" | "height" | "fps">): string {
+	if (!isFiniteIntIn(target.width, 2, 16384) || !isFiniteIntIn(target.height, 2, 16384) || !isFiniteNumIn(target.fps, 1, 240)) {
+		throw new RangeError("Invalid GIF target.");
+	}
 	const fps = gifFps(target.fps);
 	const width = Math.min(target.width, target.width >= target.height ? 640 : Math.round((640 * target.width) / target.height));
 	// eof_action=pass guarantees every partial tail frame (and 1-frame 50/59.94/60 fps masters) is emitted.
@@ -289,6 +319,9 @@ export interface TranscodeExtras {
 
 /** ffmpeg arguments that turn the H.264 master into the target file. */
 export function transcodeArgs(target: ExportTarget, input: string, output: string, extras: TranscodeExtras = {}): string[] {
+	assertValidTarget(target);
+	if (extras.slow !== undefined && !isFiniteNumIn(extras.slow, 1, 16)) throw new RangeError("Invalid slow factor.");
+	if (extras.frames !== undefined && !isFiniteNumIn(extras.frames, 0, 100_000_000)) throw new RangeError("Invalid frame count.");
 	const t = normalizeTarget(target);
 	// A damaged AVC master can decode with concealed or missing frames and still produce a successful MOV.
 	const strictDecode = isProRes(t.codec) || t.codec === "rle";
@@ -360,6 +393,7 @@ export function transcodeArgs(target: ExportTarget, input: string, output: strin
 
 /** ffmpeg arguments for the sound alone from the timeline's WAV mix. */
 export function audioArgs(format: Exclude<AudioFileFormat, "wav">, input: string, output: string): string[] {
+	if (!VALID_AUDIO_FORMATS.has(format)) throw new RangeError("Invalid audio format.");
 	const codec =
 		format === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "320k"] : format === "aac" ? ["-c:a", "aac", "-b:a", "256k"] : ["-c:a", "flac"];
 	return ["-hide_banner", "-nostdin", "-y", "-i", input, "-vn", ...codec, output];

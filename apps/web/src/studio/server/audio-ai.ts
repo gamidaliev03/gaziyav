@@ -146,7 +146,7 @@ function targetRecording(voice: string): string {
 async function changeVoice(r: AiRun, dir: string, frames: number): Promise<{ wav: string; engine: string }> {
 	const voice = String(r.params.voice ?? "");
 	const wav = path.join(dir, "changed.wav");
-	if (VOICE_FILTERS[voice]) {
+	if (Object.hasOwn(VOICE_FILTERS, voice)) {
 		r.job.detail("process", "Changing the voice");
 		await toWav(r.source, null, frames, wav, r.signal, `aresample=${RATE},${VOICE_FILTERS[voice]}`);
 		return { wav, engine: "Voice effect" };

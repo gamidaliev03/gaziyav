@@ -11,15 +11,18 @@ import type { PlanRequest } from "@/montage/server/plan";
 import { startComposite, startLayerProxy, startLayerRender } from "@/montage/server/render";
 import { renderStills } from "@/montage/server/still";
 import type { MontageInput } from "@/montage/types";
+import { readLimitedBytes, RequestBodyTooLarge } from "@/utils/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ path: string[] }> };
+const MAX_MEDIA_BYTES = 300 * 1024 * 1024;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 function fail(error: unknown) {
+	if (error instanceof RequestBodyTooLarge) return json({ error: "The file is larger than 300 MB." }, 413);
 	if (error instanceof TypeError) return json({ error: "Bad request to the app. Reload the window (⌘⇧P) and try again." }, 400);
 	return json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
 }
@@ -61,8 +64,11 @@ function asset(req: Request, name: string): Response {
 		if (start >= size || start > end) return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
 		const fd = fs.openSync(file, "r");
 		const buf = Buffer.alloc(end - start + 1);
-		fs.readSync(fd, buf, 0, buf.length, start);
-		fs.closeSync(fd);
+		try {
+			fs.readSync(fd, buf, 0, buf.length, start);
+		} finally {
+			fs.closeSync(fd);
+		}
 		return new Response(buf, { status: 206, headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(buf.length) } });
 	}
 	return new Response(fs.readFileSync(file), { headers: { ...headers, "Content-Length": String(size) } });
@@ -70,7 +76,15 @@ function asset(req: Request, name: string): Response {
 
 export async function GET(req: Request, ctx: Ctx) {
 	const [head, id] = (await ctx.params).path;
-	if (head === "asset") return asset(req, decodeURIComponent(id ?? ""));
+	if (head === "asset") {
+		let decoded: string;
+		try {
+			decoded = decodeURIComponent(id ?? "");
+		} catch {
+			return json({ error: "Invalid asset name" }, 400);
+		}
+		return asset(req, decoded);
+	}
 	const denied = forbidden(req);
 	if (denied) return denied;
 	if (head === "runs") {
@@ -100,7 +114,8 @@ export async function POST(req: Request, ctx: Ctx) {
 	try {
 		// The user's own photo, logo or clip (or a picture picked to replace one): stored and described for the agent.
 		if (route === "media") {
-			const bytes = Buffer.from(await req.arrayBuffer());
+			const raw = await readLimitedBytes(req, MAX_MEDIA_BYTES);
+			const bytes = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
 			if (!bytes.length) return json({ error: "The file is empty." }, 400);
 			return json(await putMedia(bytes).catch((e) => Promise.reject(new StudioError(`Gaziyav AI can't use this file: ${(e as Error).message}.`))));
 		}

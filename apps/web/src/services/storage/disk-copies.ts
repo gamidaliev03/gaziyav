@@ -70,6 +70,7 @@ const pending = new Map<string, ReadCopy>();
 const writing = new Map<string, Promise<boolean>>();
 const inFlightControllers = new Map<string, AbortController>();
 const generations = new Map<string, number>();
+const seededGenerationFloors = new Map<string, number>();
 const failures = new Map<string, number>();
 const healthMap = new Map<string, DiskCopyHealth>();
 const healthListeners = new Set<(projectId: string, health: DiskCopyHealth) => void>();
@@ -77,8 +78,10 @@ type ReadCopy = () => Promise<ProjectDiskCopy | null>;
 const backupNotice = (id: string) => `project-disk-copy:${id}`;
 
 function nextGeneration(projectId: string): number {
-	const next = (generations.get(projectId) ?? 0) + 1;
+	const floor = Math.max(generations.get(projectId) ?? 0, seededGenerationFloors.get(projectId) ?? 0);
+	const next = floor + 1;
 	generations.set(projectId, next);
+	seededGenerationFloors.delete(projectId);
 	return next;
 }
 
@@ -559,6 +562,7 @@ export function copyToDiskSoon(projectId: string, read: ReadCopy): void {
  */
 export async function removeDiskCopy(projectId: string): Promise<boolean> {
 	gone.add(projectId);
+	seededGenerationFloors.delete(projectId);
 	nextGeneration(projectId);
 	clearScheduled(projectId);
 	pending.delete(projectId);
@@ -614,7 +618,21 @@ export async function readDiskCopy(projectId: string, signal?: AbortSignal): Pro
 	const raw = await fetch(`${BASE}/${encodeURIComponent(projectId)}`, { cache: "no-store", signal })
 		.then((res) => (res.ok ? res.text() : "null"))
 		.catch(() => "null");
-	return parse(raw);
+	const copy = parse(raw);
+	if (
+		copy &&
+		copy.project?.metadata?.id === projectId &&
+		typeof copy.generation === "number" &&
+		Number.isSafeInteger(copy.generation) &&
+		copy.generation > 0
+	) {
+		if (writing.has(projectId)) {
+			seededGenerationFloors.set(projectId, Math.max(seededGenerationFloors.get(projectId) ?? 0, copy.generation));
+		} else {
+			generations.set(projectId, Math.max(generations.get(projectId) ?? 0, copy.generation));
+		}
+	}
+	return copy;
 }
 
 /** The projects that have a copy on disk; null when the app server can't be asked (then nothing is decided). */
@@ -649,6 +667,7 @@ export function resetDiskCopiesForTests(): void {
 	pending.clear();
 	writing.clear();
 	generations.clear();
+	seededGenerationFloors.clear();
 	failures.clear();
 	healthMap.clear();
 	clientSessionId = generateUUID();

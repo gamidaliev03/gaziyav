@@ -636,6 +636,30 @@ function loadHost() {
 }
 
 const trusted = (event) => Boolean(view && !view.webContents.isDestroyed() && event.sender === view.webContents);
+function fromApp(event) {
+	if (typeof opts?.fromApp === "function") return !!opts.fromApp(event);
+	const raw = event?.senderFrame?.url ?? "";
+	if (!raw || !opts?.origin) return false;
+	try {
+		return new URL(raw).origin === opts.origin;
+	} catch {
+		return false;
+	}
+}
+function safeReveal(p) {
+	if (typeof p !== "string" || !path.isAbsolute(p)) return false;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
+	let real;
+	try {
+		if (!fs.existsSync(p)) return false;
+		real = realpath(p);
+	} catch {
+		return false;
+	}
+	if (opts?.insideSpace?.(real)) return false;
+	shell.showItemInFolder(real);
+	return true;
+}
 const knownProjects = async () => {
 	try {
 		return fs.readdirSync(projectsDir()).map((n) => path.join(projectsDir(), n));
@@ -734,7 +758,7 @@ function registerHostIpc() {
 		trusted,
 		projects: knownProjects,
 		dataDir: dataDir(),
-		reveal: (p) => shell.showItemInFolder(p),
+		reveal: (p) => safeReveal(p),
 		trash: (p) => shell.trashItem(p),
 		tell,
 		log: (line) => log(String(line).trim()),
@@ -876,7 +900,7 @@ function registerPageIpc() {
 		};
 	});
 	ipcMain.handle("desktop:reveal", (event, p) => {
-		if (trusted(event) && typeof p === "string") shell.showItemInFolder(p);
+		if (trusted(event)) safeReveal(p);
 	});
 	ipcMain.handle("desktop:pick-folder", async (event, o) => {
 		if (!trusted(event)) return null;
@@ -1991,15 +2015,27 @@ function register(o) {
 	readLook();
 	nativeTheme.on("updated", paintView);
 	protocol.handle(SCHEME, (req) => {
-		const u = new URL(req.url);
-		const rel = decodeURIComponent(u.pathname).replace(/^\/+/, "") || "index.html";
+		let u;
+		let rel;
+		try {
+			u = new URL(req.url);
+			rel = decodeURIComponent(u.pathname).replace(/^\/+/, "") || "index.html";
+		} catch {
+			return new Response("Bad Request", { status: 400 });
+		}
 		const file = path.resolve(PAGE_DIR, rel);
 		if (!file.startsWith(PAGE_DIR + path.sep)) return new Response("", { status: 404 });
 		return net.fetch(pathToFileURL(file).href);
 	});
 	registerPageIpc();
-	ipcMain.handle("gaziyav-ai:text", async (event, a) => oneShot(a ?? {}));
-	ipcMain.handle("gaziyav-ai:status", async () => oneShotStatus());
+	ipcMain.handle("gaziyav-ai:text", async (event, a) => {
+		if (!fromApp(event)) return { ok: false, error: "Refused" };
+		return oneShot(a ?? {});
+	});
+	ipcMain.handle("gaziyav-ai:status", async (event) => {
+		if (!fromApp(event)) return null;
+		return oneShotStatus();
+	});
 	setImmediate(place);
 }
 
@@ -2051,6 +2087,7 @@ module.exports = {
 		oneShotOn,
 		plainError,
 		words,
+		safeReveal,
 		setHost: (h) => { host = h; hostLoading = null; },
 		setOpts: (o) => { opts = o; },
 		setClock: (fn) => { clockNow = typeof fn === "function" ? fn : () => Date.now(); },

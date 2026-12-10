@@ -22,7 +22,7 @@ import { lipOptions, lipOptionsKey } from "@/fal/wire";
 import { lipSettings, piecesVariant, preflightExtras, quoteModalLipsyncPlan, runPieces } from "./lip-run";
 import { lipsyncPlanPrice, PLAN_RULES, planLipsync, wholePlan } from "./lip-plan";
 import { judgeFaces, ladder, recommendedModel } from "./lip-ladder";
-import { voiceQuote } from "@/fal/voice";
+import { speechModel, voiceQuote } from "@/fal/voice";
 import { modalPairingMark } from "@/modal/connection";
 import { wavespeedAccountMark } from "@/wavespeed/server";
 
@@ -184,6 +184,10 @@ export interface Preflight {
 	total?: number;
 	/** The voice is not made yet: the lipsync is priced on its estimated length, spoken all along (the run plans the real one). */
 	estimated?: boolean;
+	/** True when this response is an estimate (not a committed reservation quote). */
+	estimate?: boolean;
+	/** True when remote reservation quoting failed in estimate mode and local estimate pricing was returned. */
+	quoteUnavailable?: boolean;
 }
 
 /** What a lipsync result is cached under besides its files (":fal": made on fal.ai; ":tail": with room after the last
@@ -236,15 +240,28 @@ export async function preflight({
 	const count = Number(voice?.chars);
 	const chars = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
 	const voiceModel = typeof voice?.model === "string" ? voice.model : undefined;
+	const isEstimateMode = Boolean(estimate && !video && !audioFileId && voiceOnly !== true);
+	const modalEstimateVoice = isEstimateMode && speechModel(voiceModel).api === "modal";
+	let speechQuoteUnavailable = false;
 	const speechQuote: Awaited<ReturnType<typeof quoteVoiceoverJob>> | undefined = voice && chars > 0
 		? (typeof voice.text === "string" && voice.text.trim()
-			? await quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal })
+			? await (modalEstimateVoice
+				? quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal }).catch((error) => {
+					if (signal?.aborted) throw error;
+					speechQuoteUnavailable = true;
+					return voiceQuote(chars, voiceModel);
+				})
+				: quoteVoiceoverJob({ model: voiceModel, text: voice.text.trim(), voiceId: voice.voiceId, language: voice.language, signal }))
 			: voiceQuote(chars, voiceModel))
 		: undefined;
 	const voiceUsd = speechQuote?.usd ?? 0;
 	if (voice) out.voiceUsd = voiceUsd;
 	if (speechQuote?.account) out.voiceAccount = speechQuote.account;
 	if (speechQuote?.estimated) out.voiceEstimated = true;
+	if (speechQuoteUnavailable) {
+		out.estimate = true;
+		out.quoteUnavailable = true;
+	}
 	if (voiceOnly === true) {
 		out.total = voiceUsd;
 		return out;
@@ -383,6 +400,7 @@ export async function preflight({
  */
 async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit: LengthFit; seconds: number; length: number; side: number; fps: number; voiceUsd: number; signal?: AbortSignal }): Promise<Preflight> {
 	out.estimated = true;
+	out.estimate = true;
 	let fal = lipsyncModel(o.model);
 	const api = provider(fal.api);
 	const length = Math.max(0, o.length);
@@ -404,7 +422,15 @@ async function estimatePreflight(out: Preflight, o: { model: LipsyncModelId; fit
 	const s = lipSettings();
 	const input = { duration: wanted, fps: Math.min(120, Math.max(1, o.fps)), speech: [{ start: 0, end: voiced }], cuts: [], model: fal, rules: { pack: s.pack, tail: TAIL_SECONDS } };
 	const plan = s.pieces ? planLipsync(input) : wholePlan(input);
-	const budget = fal.api === "modal" ? await quoteModalLipsyncPlan(plan, fal, o.signal) : null;
+	let budget: Awaited<ReturnType<typeof quoteModalLipsyncPlan>> | null = null;
+	if (fal.api === "modal") {
+		try {
+			budget = await quoteModalLipsyncPlan(plan, fal, o.signal);
+		} catch (error) {
+			if (o.signal?.aborted) throw error;
+			out.quoteUnavailable = true;
+		}
+	}
 	out.usd = budget?.usd ?? plan.usd;
 	if (budget) out.lipsyncAccount = budget.pieces.find(Boolean)?.account;
 	// every fal model's price for the same estimate (the model list compares them; lipb's ladder, the same plan)

@@ -79,7 +79,7 @@ export async function saveManifest(path: string, manifest: ExportManifest, optio
 		const attempt = options?.attempt ?? manifest.verification_attempt;
 		const response = await fetchFn("/api/export/manifest", {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: { "content-type": "application/json", "X-Studio": "1" },
 			body: JSON.stringify({
 				file: path,
 				manifest,

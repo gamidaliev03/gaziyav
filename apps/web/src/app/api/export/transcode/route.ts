@@ -2,7 +2,7 @@
 // ?job=<json>&name=…&seconds=…[&folder=…]; the answer streams JSON lines: {"progress":0.4} …, then {"done":true,
 // "path","id"} or {"error"}.
 import type { KeptFile } from "@/export/deliver";
-import { sweepOldWork, type TranscodeJob, transcode } from "@/export/server/files";
+import { sweepOldWork, type TranscodeJob, transcode, validateTranscodeJob } from "@/export/server/files";
 import { rejectForeign } from "@/export/server/guard";
 import { isRenderedFile } from "@/export/server/rendered-file";
 
@@ -15,14 +15,17 @@ export async function POST(req: Request) {
 	const url = new URL(req.url);
 	let job: TranscodeJob;
 	try {
-		job = JSON.parse(url.searchParams.get("job") ?? "");
-		if (!job || (!("target" in job) && !("audio" in job))) throw new Error();
+		job = validateTranscodeJob(JSON.parse(url.searchParams.get("job") ?? ""));
 	} catch {
 		return Response.json({ error: "Unknown export settings." }, { status: 400 });
 	}
 	const name = url.searchParams.get("name") ?? "Export";
 	const folder = url.searchParams.get("folder") || undefined;
-	const seconds = Number(url.searchParams.get("seconds")) || 0;
+	const rawSeconds = url.searchParams.get("seconds");
+	const seconds = rawSeconds !== null && rawSeconds !== "" ? Number(rawSeconds) : 0;
+	if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400 * 7) {
+		return Response.json({ error: "Invalid export duration." }, { status: 400 });
+	}
 	// A long master is already on disk (the app's export file): read from there, not through the page's memory.
 	const from = url.searchParams.get("from");
 	if (from && !isRenderedFile(from)) {

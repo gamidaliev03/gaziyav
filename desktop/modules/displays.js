@@ -36,9 +36,12 @@ const STANDARDS = ["auto", "srgb", "rec709", "p3d65", "pq1000", "hlg"];
 const GUIDES = ["off", "broadcast", "social"];
 const DEFAULT_SETTINGS = { standard: "auto", lut: null, guides: "off", falseColor: false, zebra: 0, timecode: false, scopes: false };
 const PREFIX = "gz-display:";
+const MAX_LUT_BYTES = 40_000_000;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const isSafeKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 256 && !FORBIDDEN_KEYS.has(key);
 
 let opts = null; // { getMain, test, log, language, rebuildMenu, origin }
-let prefs = { displays: {} };
+let prefs = { displays: Object.create(null) };
 let injected = null; // test: a synthetic list of displays
 let nativeById = new Map();
 let state = null;
@@ -46,7 +49,7 @@ let timer = null;
 let seenKeys = null; // keys present at the last refresh (connect / disconnect)
 const children = new Map(); // key → BrowserWindow
 const wanted = new Map(); // key → the rectangle asked for
-const reports = {}; // key → what the page placed there (src/displays/bridge.tsx)
+const reports = Object.create(null); // key → what the page placed there (src/displays/bridge.tsx)
 const paused = new Set(); // keys whose window the person closed: «not now», until the display comes again or a mode is chosen
 let mainAt = null; // { key, bounds } — where the main window lies now
 /** Where the main window lay when a display went (macOS moves it away before the refresh runs). */
@@ -64,7 +67,13 @@ const stateFile = () => path.join(dir(), "state.json");
 function loadPrefs() {
 	try {
 		const raw = JSON.parse(fs.readFileSync(prefsFile(), "utf8"));
-		if (raw && typeof raw.displays === "object") prefs = { displays: raw.displays };
+		if (raw && typeof raw.displays === "object" && raw.displays !== null) {
+			const clean = Object.create(null);
+			for (const [key, val] of Object.entries(raw.displays)) {
+				if (isSafeKey(key) && val && typeof val === "object") clean[key] = val;
+			}
+			prefs = { displays: clean };
+		}
 	} catch {}
 }
 function savePrefs() {
@@ -219,11 +228,47 @@ function autoStandard(d) {
 	return d.kind === "tv" || (d.kind === "reference" && d.hdr.potential < 8) ? "rec709" : "srgb";
 }
 
-function cleanSettings(s) {
+function resolveSafeLutPath(rawPath) {
+	if (typeof rawPath !== "string" || !rawPath || !path.isAbsolute(rawPath)) return null;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
+	let real;
+	try {
+		real = realpath(rawPath);
+	} catch {
+		return null;
+	}
+	if (!real.toLowerCase().endsWith(".cube")) return null;
+	let userDataReal = null;
+	try {
+		userDataReal = realpath(app.getPath("userData"));
+	} catch {
+		try {
+			userDataReal = path.resolve(app.getPath("userData"));
+		} catch {}
+	}
+	if (userDataReal) {
+		const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+		const udCmp = norm(userDataReal);
+		const realCmp = norm(real);
+		const prefix = udCmp.endsWith(path.sep) ? udCmp : udCmp + path.sep;
+		if (realCmp === udCmp || realCmp.startsWith(prefix)) return null;
+	}
+	try {
+		const st = fs.statSync(real);
+		if (!st.isFile() || st.size > MAX_LUT_BYTES) return null;
+	} catch {
+		return null;
+	}
+	return real;
+}
+
+function cleanSettings(s, { allowLutPath = false } = {}) {
 	const out = { ...DEFAULT_SETTINGS };
 	if (!s || typeof s !== "object") return out;
 	if (STANDARDS.includes(s.standard)) out.standard = s.standard;
-	if (s.lut && typeof s.lut === "object" && typeof s.lut.path === "string") out.lut = { path: s.lut.path, name: String(s.lut.name ?? path.basename(s.lut.path)) };
+	if (allowLutPath && s.lut && typeof s.lut === "object" && typeof s.lut.path === "string" && s.lut.path) {
+		out.lut = { path: s.lut.path, name: String(s.lut.name ?? path.basename(s.lut.path)) };
+	}
 	if (GUIDES.includes(s.guides)) out.guides = s.guides;
 	out.falseColor = s.falseColor === true;
 	out.zebra = [0, 90, 95, 100].includes(Number(s.zebra)) ? Number(s.zebra) : 0;
@@ -265,7 +310,7 @@ function compute(reason) {
 	const others = displays.filter((d) => !d.main).sort((a, b) => sizeOf(b) - sizeOf(a));
 	const taken = new Set();
 	const placements = others.map((d) => {
-		const saved = prefs.displays[d.key] ?? {};
+		const saved = isSafeKey(d.key) && Object.hasOwn(prefs.displays, d.key) ? prefs.displays[d.key] : {};
 		const smart = smartMode(d, main);
 		const chosen = MODES.includes(saved.mode);
 		let mode = chosen ? saved.mode : smart.mode;
@@ -287,7 +332,7 @@ function compute(reason) {
 			chosen,
 			suggested: smart.mode,
 			reason: why,
-			settings: cleanSettings(saved.settings),
+			settings: cleanSettings(saved.settings, { allowLutPath: true }),
 			autoStandard: autoStandard(d),
 			window: open ? "open" : "none",
 			paused: paused.has(d.key),
@@ -416,7 +461,7 @@ async function refresh(reason) {
 	// the main window goes back where it was on a display that is here (it came again — or it was already there when
 	// the app started): the first refresh knows of no «added» display, and the window must still find its place
 	for (const d of state.displays) {
-		const back = prefs.displays[d.key]?.mainBounds;
+		const back = isSafeKey(d.key) && Object.hasOwn(prefs.displays, d.key) ? prefs.displays[d.key]?.mainBounds : undefined;
 		const w = opts.getMain?.();
 		if (!back || !w || w.isDestroyed()) continue;
 		try {
@@ -430,8 +475,8 @@ async function refresh(reason) {
 	const at = mainBeforeRemoval ?? mainAt;
 	mainBeforeRemoval = null;
 	for (const key of goneKeys) {
-		if (at?.key !== key) continue;
-		prefs.displays[key] = { ...(prefs.displays[key] ?? {}), mainBounds: at.bounds };
+		if (at?.key !== key || !isSafeKey(key)) continue;
+		prefs.displays[key] = { ...(Object.hasOwn(prefs.displays, key) ? prefs.displays[key] : {}), mainBounds: at.bounds };
 		savePrefs();
 		// The editor lay on the display that went (the MacBook's lid closed: the external one is the only screen now):
 		// it takes the same share of the remaining main display — the whole editor laid out for that screen's size —
@@ -509,8 +554,8 @@ function menuItem() {
 }
 
 async function setMode(key, mode) {
-	if (!MODES.includes(mode)) return state;
-	prefs.displays[key] = { ...(prefs.displays[key] ?? {}), mode };
+	if (!isSafeKey(key) || !MODES.includes(mode)) return state;
+	prefs.displays[key] = { ...(Object.hasOwn(prefs.displays, key) ? prefs.displays[key] : {}), mode };
 	paused.delete(key);
 	savePrefs();
 	return refresh("mode");
@@ -591,7 +636,12 @@ async function editTarget() {
 
 function trusted(event) {
 	const url = event?.senderFrame?.url ?? "";
-	return !!opts?.origin && url.startsWith(opts.origin);
+	if (!opts?.origin || typeof url !== "string" || !url) return false;
+	try {
+		return new URL(url).origin === opts.origin;
+	} catch {
+		return false;
+	}
 }
 
 function register(o) {
@@ -612,11 +662,16 @@ function register(o) {
 		return state ?? (await refresh("start"));
 	});
 	ipcMain.handle("gz:displays-set", async (event, a) => {
-		if (!trusted(event) || !a || typeof a.key !== "string") return state;
+		if (!trusted(event) || !a || !isSafeKey(a.key)) return state;
 		const key = a.key;
 		if (a.settings && typeof a.settings === "object") {
-			const cur = prefs.displays[key] ?? {};
-			prefs.displays[key] = { ...cur, settings: cleanSettings({ ...cleanSettings(cur.settings), ...a.settings }) };
+			const cur = Object.hasOwn(prefs.displays, key) ? prefs.displays[key] : {};
+			const curSettings = cleanSettings(cur.settings, { allowLutPath: true });
+			const incoming = { ...a.settings };
+			delete incoming.lut;
+			const nextSettings = cleanSettings({ ...curSettings, ...incoming }, { allowLutPath: false });
+			nextSettings.lut = a.settings.lut === null ? null : curSettings.lut;
+			prefs.displays[key] = { ...cur, settings: nextSettings };
 			savePrefs();
 		}
 		if (typeof a.mode === "string") return setMode(key, a.mode);
@@ -624,26 +679,29 @@ function register(o) {
 		return refresh("settings");
 	});
 	ipcMain.handle("gz:displays-report", (event, a) => {
-		if (!trusted(event) || !a || typeof a.key !== "string") return false;
+		if (!trusted(event) || !a || !isSafeKey(a.key)) return false;
 		reports[a.key] = { ...a, at: Date.now() };
 		writeState();
 		return true;
 	});
 	// the calibration LUT of a display: a .cube file chosen in the Mac's own dialog; its text read for the page
 	ipcMain.handle("gz:displays-lut", async (event, a) => {
-		if (!trusted(event) || !a || typeof a.key !== "string") return null;
+		if (!trusted(event) || !a || !isSafeKey(a.key)) return null;
+		const key = a.key;
 		if (a.op === "read") {
-			const file = cleanSettings(prefs.displays[a.key]?.settings).lut?.path;
-			if (!file) return null;
+			const file = cleanSettings(Object.hasOwn(prefs.displays, key) ? prefs.displays[key]?.settings : undefined, { allowLutPath: true }).lut?.path;
+			const real = resolveSafeLutPath(file);
+			if (!real) return null;
 			try {
-				return { name: path.basename(file), text: fs.readFileSync(file, "utf8").slice(0, 40_000_000) };
+				const text = await fs.promises.readFile(real, "utf8");
+				return { name: path.basename(real), text: text.slice(0, MAX_LUT_BYTES) };
 			} catch {
 				return null;
 			}
 		}
 		if (a.op === "clear") {
-			const cur = prefs.displays[a.key] ?? {};
-			prefs.displays[a.key] = { ...cur, settings: { ...cleanSettings(cur.settings), lut: null } };
+			const cur = Object.hasOwn(prefs.displays, key) ? prefs.displays[key] : {};
+			prefs.displays[key] = { ...cur, settings: { ...cleanSettings(cur.settings, { allowLutPath: true }), lut: null } };
 			savePrefs();
 			await refresh("settings");
 			return null;
@@ -656,11 +714,13 @@ function register(o) {
 			if (r.canceled || !r.filePaths[0]) return null;
 			chosen = r.filePaths[0];
 		}
-		const cur = prefs.displays[a.key] ?? {};
-		prefs.displays[a.key] = { ...cur, settings: { ...cleanSettings(cur.settings), lut: { path: chosen, name: path.basename(chosen) } } };
+		const real = resolveSafeLutPath(chosen);
+		if (!real) return null;
+		const cur = Object.hasOwn(prefs.displays, key) ? prefs.displays[key] : {};
+		prefs.displays[key] = { ...cur, settings: { ...cleanSettings(cur.settings, { allowLutPath: true }), lut: { path: real, name: path.basename(real) } } };
 		savePrefs();
 		await refresh("settings");
-		return { name: path.basename(chosen) };
+		return { name: path.basename(real) };
 	});
 	if (opts.test) {
 		ipcMain.handle("gz:displays-test", async (event, a) => {
@@ -677,7 +737,7 @@ function register(o) {
 				return refresh("test");
 			}
 			if (op === "forget") {
-				prefs = { displays: {} };
+				prefs = { displays: Object.create(null) };
 				paused.clear();
 				savePrefs();
 				return refresh("test");
@@ -742,4 +802,4 @@ function attach(win) {
 	});
 }
 
-module.exports = { register, attach, openHandler, adopt, menuItem, editTarget, smartMode, autoStandard, factsOf, lines, MODES };
+module.exports = { register, attach, openHandler, adopt, menuItem, editTarget, smartMode, autoStandard, factsOf, lines, MODES, cleanSettings, resolveSafeLutPath, trusted, isSafeKey };
