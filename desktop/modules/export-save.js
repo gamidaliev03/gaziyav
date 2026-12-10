@@ -105,11 +105,20 @@ async function placeFile(from, target, io = fs.promises) {
 	await io.rm(from, { force: true }).catch(() => {});
 }
 
+function assertContained(folder, target) {
+	const root = path.resolve(folder);
+	const resolved = path.resolve(target);
+	const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+	if (!resolved.startsWith(prefix)) throw new Error("Invalid export filename.");
+	return resolved;
+}
+
 /** «Video.mp4», then «Video (1).mp4» …: an export never lands over a file that is there. */
 function freeTarget(folder, name) {
-	const { name: base, ext } = path.parse(name);
-	let target = path.join(folder, name);
-	for (let n = 1; fs.existsSync(target); n++) target = path.join(folder, `${base} (${n})${ext}`);
+	const safe = cleanName(name);
+	const { name: base, ext } = path.parse(safe);
+	let target = assertContained(folder, path.join(folder, safe));
+	for (let n = 1; fs.existsSync(target); n++) target = assertContained(folder, path.join(folder, `${base} (${n})${ext}`));
 	return target;
 }
 
@@ -132,12 +141,15 @@ async function moveExclusive(from, target) {
 const linkUnavailable = (error) => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"].includes(error?.code);
 
 async function placeFileFree(from, folder, name, io = fs.promises, move = moveExclusive) {
+	if (typeof name !== "string" || !name || /[/:\\\0]/.test(name) || /^\.+$/.test(name) || path.basename(name) !== name) {
+		throw new Error("Invalid export filename.");
+	}
 	const { name: base, ext } = path.parse(name);
 	let part;
 	try {
 		let n = 0;
 		while (n < 1000) {
-			const target = path.join(folder, n === 0 ? name : `${base} (${n})${ext}`);
+			const target = assertContained(folder, path.join(folder, n === 0 ? name : `${base} (${n})${ext}`));
 			const source = part ?? from;
 			try {
 				try {
@@ -171,9 +183,12 @@ async function placeFileFree(from, folder, name, io = fs.promises, move = moveEx
 	}
 }
 
-/** What macOS and Windows take as a file name: no folders, no ":" "/" "\". */
+/** What macOS and Windows take as a file name: no folders, no ":" "/" "\", never "." / ".." / dot-only. */
 function cleanName(filename, fallback = "Export.mp4") {
-	return path.basename(String(filename || fallback)).replace(/[/:\\]/g, ".") || fallback;
+	const raw = String(filename ?? "").replace(/[\0\r\n]/g, "").trim();
+	const base = path.basename(raw).replace(/[/:\\]/g, ".").replace(/^\.+/, "");
+	if (!base || /^\.+$/.test(base)) return fallback;
+	return base;
 }
 
 /** Free bytes for the user on the volume of `dir` (the nearest folder that exists), or null when it can't be asked. */
@@ -251,7 +266,7 @@ function openJournal(file, { pid = process.pid, now = () => Date.now() } = {}) {
 		}
 	};
 	const write = (data) => {
-		const tmp = `${file}.${pid}.tmp`;
+		const tmp = `${file}.${pid}-${crypto.randomUUID()}.tmp`;
 		try {
 			fs.mkdirSync(path.dirname(file), { recursive: true });
 			const fd = fs.openSync(tmp, "w");

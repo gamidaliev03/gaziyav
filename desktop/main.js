@@ -1239,6 +1239,57 @@ ipcMain.handle("gaziyav:late-key-clear", (event) => {
 // Connect (Settings → Share): Late's connect URL — the platform's own sign-in and permission screen — in a Gaziyav
 // window; Late sends it back to ${ORIGIN}/api/share/late/done?connected=…|error=…, and the window closes by itself.
 // Self-tests: the platform's page comes from the stand-in (STUDIO_FAKE_NET serves /<host>/<path>).
+function isLoopbackHost(hostname) {
+	const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+	return h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0" || h === "0" || /^127\./.test(h) || /^::ffff:127\./.test(h);
+}
+function isSafeExternalWindowUrl(rawUrl, { allowLateDone = false, testOrigin = "", allowAboutBlank = false } = {}) {
+	if (typeof rawUrl !== "string" || !rawUrl) return false;
+	if (allowAboutBlank && rawUrl === "about:blank") return true;
+	let parsed;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		return false;
+	}
+	if (allowLateDone && parsed.origin === ORIGIN && parsed.pathname === "/api/share/late/done") return true;
+	if (TEST && testOrigin) {
+		try {
+			if (parsed.origin === new URL(testOrigin).origin) return true;
+		} catch {}
+	}
+	if (parsed.protocol !== "https:") return false;
+	if (isLoopbackHost(parsed.hostname)) return false;
+	return true;
+}
+function guardExternalWindow(wc, { partition, allowLateDone = false, testOrigin = "", onUrl } = {}) {
+	const allowNav = (u) => isSafeExternalWindowUrl(u, { allowLateDone, testOrigin, allowAboutBlank: false });
+	const allowPopup = (u) => isSafeExternalWindowUrl(u, { allowLateDone, testOrigin, allowAboutBlank: true });
+	wc.setWindowOpenHandler(({ url: targetUrl }) => {
+		if (!allowPopup(targetUrl)) return { action: "deny" };
+		return {
+			action: "allow",
+			overrideBrowserWindowOptions: {
+				show: !TEST,
+				webPreferences: { partition, contextIsolation: true, sandbox: true, nodeIntegration: false },
+			},
+		};
+	});
+	wc.on("will-navigate", (e, targetUrl) => {
+		const next = e?.url || targetUrl;
+		onUrl?.(next);
+		if (!allowNav(next)) e.preventDefault();
+	});
+	wc.on("will-redirect", (e, targetUrl) => {
+		const next = e?.url || targetUrl;
+		onUrl?.(next);
+		if (!allowNav(next)) e.preventDefault();
+	});
+	wc.on("did-create-window", (child) => {
+		if (child && !child.isDestroyed()) guardExternalWindow(child.webContents, { partition, allowLateDone, testOrigin, onUrl });
+	});
+}
+
 const LATE_PARTITION = "persist:late-connect";
 let lateConnectWindow = null;
 ipcMain.handle("gaziyav:late-connect", async (event, value) => {
@@ -1247,8 +1298,15 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 	if (!/^https:\/\//.test(start)) return { ok: false, error: "Late didn't give a sign-in page. Try again." };
 	const fakeNet = TEST ? (process.env.STUDIO_FAKE_NET || "").replace(/\/$/, "") : "";
 	if (fakeNet) {
-		const u = new URL(start);
+		let u;
+		try {
+			u = new URL(start);
+		} catch {
+			return { ok: false, error: "Late didn't give a sign-in page. Try again." };
+		}
 		start = `${fakeNet}/${u.host}${u.pathname}${u.search}`;
+	} else if (!isSafeExternalWindowUrl(start, { allowLateDone: false })) {
+		return { ok: false, error: "Late didn't give a sign-in page. Try again." };
 	}
 	if (lateConnectWindow && !lateConnectWindow.isDestroyed()) lateConnectWindow.close();
 	const ses = session.fromPartition(LATE_PARTITION);
@@ -1264,8 +1322,6 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 		webPreferences: { partition: LATE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
 	});
 	lateConnectWindow = win;
-	win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { show: !TEST, webPreferences: { partition: LATE_PARTITION, contextIsolation: true, sandbox: true } } }));
-	const done = `${ORIGIN}/api/share/late/done`;
 	return new Promise((resolve) => {
 		let settled = false;
 		const finish = (result) => {
@@ -1277,15 +1333,21 @@ ipcMain.handle("gaziyav:late-connect", async (event, value) => {
 				if (!win.isDestroyed()) win.close();
 			}, 50);
 		};
-		const check = (url) => {
-			if (typeof url !== "string" || !url.startsWith(done)) return;
-			const q = new URL(url).searchParams;
+		const check = (targetUrl) => {
+			if (typeof targetUrl !== "string") return;
+			let parsed;
+			try {
+				parsed = new URL(targetUrl);
+			} catch {
+				return;
+			}
+			if (parsed.origin !== ORIGIN || parsed.pathname !== "/api/share/late/done") return;
+			const q = parsed.searchParams;
 			const error = q.get("error");
 			finish(error ? { ok: false, error, message: (q.get("error_message") || "").slice(0, 300) } : { ok: true, platform: q.get("connected") || "", username: (q.get("username") || "").slice(0, 120) });
 		};
-		win.webContents.on("will-redirect", (e, url) => check(e?.url || url));
-		win.webContents.on("will-navigate", (e, url) => check(e?.url || url));
-		win.webContents.on("did-navigate", (_e, url) => check(url));
+		guardExternalWindow(win.webContents, { partition: LATE_PARTITION, allowLateDone: true, testOrigin: fakeNet, onUrl: check });
+		win.webContents.on("did-navigate", (_e, targetUrl) => check(targetUrl));
 		win.on("closed", () => {
 			if (lateConnectWindow === win) lateConnectWindow = null;
 			if (!settled) {
@@ -1454,8 +1516,8 @@ function openShareWindow(key, title) {
 		parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
 		webPreferences: { partition: SHARE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
 	});
-	// Sign-in pop-ups (Google, «Continue with…») open as windows of the same session.
-	win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { show: !TEST, webPreferences: { partition: SHARE_PARTITION, contextIsolation: true, sandbox: true } } }));
+	// Sign-in pop-ups (Google, «Continue with…») open as windows of the same session, restricted to safe https: / test origins.
+	guardExternalWindow(win.webContents, { partition: SHARE_PARTITION, allowLateDone: false, testOrigin: SHARE_SITES });
 	shareWindows.set(key, win);
 	win.on("closed", () => {
 		if (shareWindows.get(key) === win) shareWindows.delete(key);
@@ -1828,9 +1890,22 @@ ipcMain.handle("studio:capture", async (event, rect) => {
 // A finished AI generation dragged out of Media → Generate like a file from Finder: dropped on the timeline or into
 // Media it is imported the usual way. Only files the app saved itself (…/ai-results/) can be dragged.
 ipcMain.on("studio:start-drag", (event, file) => {
-	if (!fromApp(event) || typeof file !== "string") return;
-	const real = path.resolve(file);
-	if (!real.includes(`${path.sep}ai-results${path.sep}`) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real) || !fs.existsSync(real)) return;
+	if (!fromApp(event) || typeof file !== "string" || !path.isAbsolute(file)) return;
+	let root;
+	let real;
+	try {
+		root = fs.realpathSync(path.join(process.env.LIPSYNC_HOME || app.getPath("userData"), "ai-results"));
+		real = fs.realpathSync(file);
+	} catch {
+		return;
+	}
+	const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+	if (!real.startsWith(prefix) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real)) return;
+	try {
+		if (!fs.statSync(real).isFile()) return;
+	} catch {
+		return;
+	}
 	let icon = /\.(png|jpe?g|webp|gif)$/i.test(real) ? nativeImage.createFromPath(real) : nativeImage.createEmpty();
 	if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(process.resourcesPath, "electron.icns"));
 	if (icon.isEmpty()) icon = nativeImage.createFromNamedImage("NSImageNameMultipleDocuments");
@@ -1941,8 +2016,17 @@ function handleDownloads() {
 }
 function insideSpace(file) {
 	if (!workspace.isUnlocked()) return false;
-	const root = `${path.resolve(workspace.dataRoot())}${path.sep}`;
-	return path.resolve(String(file || "")).startsWith(root);
+	const resolveReal = (p) => {
+		try {
+			return fs.realpathSync(p);
+		} catch {
+			return path.resolve(p);
+		}
+	};
+	const rootDir = resolveReal(workspace.dataRoot());
+	const root = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
+	const target = resolveReal(String(file || ""));
+	return target === rootDir || target.startsWith(root);
 }
 
 /**
@@ -2170,9 +2254,9 @@ function startHaptic() {
 	} catch {}
 	return hapticChild;
 }
-ipcMain.on("studio:haptic", (_event, kind) => {
+ipcMain.on("studio:haptic", (event, kind) => {
+	if (!fromApp(event) || typeof kind !== "string" || !Object.hasOwn(HAPTIC_PATTERN, kind)) return;
 	const pattern = HAPTIC_PATTERN[kind];
-	if (!pattern) return;
 	if (TEST) (testState.haptics ??= []).push({ kind, at: Date.now() });
 	startHaptic()?.stdin.write(`${pattern} ${kind}\n`);
 });
@@ -2231,7 +2315,7 @@ app.whenReady().then(async () => {
 	createWindow();
 	// the Claude chat column (modules/agent-host.js): nothing of it starts before the column is first shown
 	try {
-		agentHost.register({ getWindow: () => mainWindow, origin: ORIGIN, test: TEST, log: studioLog, language: menuCode });
+		agentHost.register({ getWindow: () => mainWindow, origin: ORIGIN, test: TEST, log: studioLog, language: menuCode, fromApp, insideSpace });
 		agentHost.onOpen((open) => {
 			const it = Menu.getApplicationMenu()?.getMenuItemById("chat");
 			if (it) it.checked = open;
@@ -2246,7 +2330,7 @@ app.whenReady().then(async () => {
 		studioLog(`[displays] not started: ${error?.message ?? error}`);
 	}
 	// the user's media used where they are, handed to the window as files when a project opens (modules/originals.js)
-	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData")], fromApp });
+	require("./modules/originals").register({ log: studioLog, own: [app.getPath("userData"), SUPPORT_DIR, path.join(app.getPath("userData"), "Studio")], fromApp });
 	// «ТВ и кино»: a channel's official page in Safari when it can't play inside Gaziyav (modules/tv.js)
 	// edition never loads it (its files stay on disk untouched: modules/edition.js WORKSPACE)
 	try {

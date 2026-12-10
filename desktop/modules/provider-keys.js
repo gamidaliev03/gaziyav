@@ -25,7 +25,11 @@ let server = null;
 let options = { fromApp: () => false, test: false };
 let registered = false;
 
-const keyFile = (id) => path.join(app.getPath("userData"), `${PROVIDERS[id].file}${options.test ? ".test.txt" : ".bin"}`);
+const hasProvider = (id) => typeof id === "string" && Object.hasOwn(PROVIDERS, id);
+const keyFile = (id) => {
+	if (!hasProvider(id)) throw new Error("Unknown provider");
+	return path.join(app.getPath("userData"), `${PROVIDERS[id].file}${options.test ? ".test.txt" : ".bin"}`);
+};
 
 // Sealed with modules/seal.js (not the Mac's Keychain): no password prompt on launch, and the keys survive updates.
 function read(id) {
@@ -97,7 +101,7 @@ function register() {
 		return { ok: true };
 	});
 	ipcMain.handle("gz:keys:set", (event, id, value) => {
-		if (!options.fromApp(event) || !PROVIDERS[id]) return { ok: false, error: "Refused" };
+		if (!options.fromApp(event) || !hasProvider(id)) return { ok: false, error: "Refused" };
 		const key = String(value ?? "").trim().replace(/^Bearer\s+/i, "");
 		if (!key || /\s/.test(key) || key.length < (PROVIDERS[id].min ?? 16) || key.length > 400) return { ok: false, error: `That doesn't look like a whole ${PROVIDERS[id].name} key. Copy it again.` };
 		try {
@@ -111,7 +115,7 @@ function register() {
 		return { ok: true };
 	});
 	ipcMain.handle("gz:keys:clear", (event, id) => {
-		if (!options.fromApp(event) || !PROVIDERS[id]) return { ok: false };
+		if (!options.fromApp(event) || !hasProvider(id)) return { ok: false };
 		fs.rmSync(keyFile(id), { force: true });
 		send(id);
 		return { ok: true };
@@ -127,7 +131,7 @@ function attachServer(next, opts) {
 		if (m?.type === "modal-pair-promoted" && typeof m.pending === "string") {
 			try {
 				const store = JSON.parse(pairingData() ?? "{}");
-				if (store.pending === m.pending && store.pairs?.[m.pending]) {
+				if (store.pending === m.pending && store.pairs && Object.hasOwn(store.pairs, m.pending)) {
 					store.pairs = { [m.pending]: store.pairs[m.pending] };
 					delete store.pending;
 					sealed.write(pairingFile(), JSON.stringify(store));
@@ -139,7 +143,7 @@ function attachServer(next, opts) {
 				}
 			} catch { /* The committed pointer already selects the correct pair. */ }
 		}
-		if (m?.type === "provider-key-request" && (PROVIDERS[m.provider] || m.provider === "modal-pairing")) send(m.provider);
+		if (m?.type === "provider-key-request" && (hasProvider(m.provider) || m.provider === "modal-pairing")) send(m.provider);
 	});
 	for (const id of [...Object.keys(PROVIDERS), "modal-pairing"]) send(id);
 }
