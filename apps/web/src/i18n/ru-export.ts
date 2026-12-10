@@ -107,4 +107,5 @@ export const RU_EXPORT: Record<string, string> = {
 	"One section stays on: turn another on first.": "Один раздел остаётся включённым: сначала включите другой.",
 	"More below": "Ниже ещё",
 	"Unticked: the cover is not in the file.": "Без галки обложка в файл не попадает.",
+	"Free disk space couldn't be checked — continuing export.": "Не удалось проверить свободное место на диске — экспорт продолжается.",
 };

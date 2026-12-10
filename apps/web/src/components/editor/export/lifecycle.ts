@@ -440,3 +440,54 @@ export async function runExportRoomGuard<TRoom extends { ok: boolean } = RoomRep
 		inFlightRef.current = false;
 	}
 }
+
+export const SPACE_UNMEASURABLE_NOTICE = "Free disk space couldn't be checked — continuing export.";
+
+/**
+ * UI-ready export-start orchestrator over `runExportRoomGuard` (FX-16 / UX-FX-SVC-R04):
+ * surfaces a short non-blocking notice when free disk space cannot be measured (absent desktop API,
+ * synchronous throw, rejection, or null reply), clears the notice once space is measured cleanly,
+ * and keeps blocking errors strictly for genuinely insufficient disk space.
+ */
+export async function runExportStartWithRoomCheck<TRoom extends { ok: boolean } = RoomReply>({
+	inFlightRef,
+	getContext,
+	checkRoom,
+	formatInsufficientSpace,
+	onRoomError,
+	onRoomNotice,
+	onNotifyUnmeasurable,
+	translate = t,
+	onProceed,
+}: {
+	inFlightRef: { current: boolean };
+	getContext: () => ExportContextIdentity | null;
+	checkRoom?: (() => Promise<TRoom | null | undefined> | TRoom | null | undefined) | null;
+	formatInsufficientSpace: (room: TRoom) => string;
+	onRoomError: (error: string | null) => void;
+	onRoomNotice: (notice: string | null) => void;
+	onNotifyUnmeasurable?: (notice: string) => void;
+	translate?: (key: string) => string;
+	onProceed: () => void | Promise<void>;
+}): Promise<RoomGuardOutcome> {
+	const outcome = await runExportRoomGuard({
+		inFlightRef,
+		getContext,
+		checkRoom,
+		formatInsufficientSpace,
+		onRoomError: (error) => {
+			onRoomError(error);
+			if (error) onRoomNotice(null);
+		},
+		onSpaceUnmeasurable: () => {
+			const notice = translate(SPACE_UNMEASURABLE_NOTICE);
+			onRoomNotice(notice);
+			onNotifyUnmeasurable?.(notice);
+		},
+		onProceed,
+	});
+	if (outcome.proceeded && !outcome.spaceUnmeasurable) {
+		onRoomNotice(null);
+	}
+	return outcome;
+}

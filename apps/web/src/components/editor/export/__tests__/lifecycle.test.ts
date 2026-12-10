@@ -2,10 +2,19 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { POST as postManifest } from "@/app/api/export/manifest/route";
+import { RU_EXPORT } from "@/i18n/ru-export";
 import { jobCenter, useJobsStore } from "@/jobs/store";
 import type { WrittenExportResult } from "../check-written";
-import { createExportRunRef, runExportRoomGuard, verifySavedExport } from "../lifecycle";
+import {
+	createExportRunRef,
+	runExportRoomGuard,
+	runExportStartWithRoomCheck,
+	SPACE_UNMEASURABLE_NOTICE,
+	verifySavedExport,
+} from "../lifecycle";
 import { saveManifest, type ExportManifest } from "../manifest";
 
 function deferred<T>() {
@@ -380,6 +389,184 @@ describe("FX-16: safe export re-entry without desktop room API", () => {
 		expect(ok.proceeded).toBe(true);
 		expect(lastError).toBeNull();
 		expect(enqueued).toBe(3);
+	});
+
+	test("UX-FX-SVC-R04: surfaces non-blocking notice on absent/throwing/rejecting room check while keeping export unblocked and genuine disk-full blocking", async () => {
+		const inFlightRef = { current: false };
+		let roomError: string | null = null;
+		let roomNotice: string | null = null;
+		const toasts: string[] = [];
+		let enqueued = 0;
+
+		// 1. Browser mode (no room API): two sequential exports both succeed and surface the non-blocking notice
+		for (let i = 0; i < 2; i++) {
+			const res = await runExportStartWithRoomCheck({
+				inFlightRef,
+				getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+				checkRoom: null,
+				formatInsufficientSpace: () => "Not enough disk space",
+				onRoomError: (err) => {
+					roomError = err;
+				},
+				onRoomNotice: (notice) => {
+					roomNotice = notice;
+				},
+				onNotifyUnmeasurable: (notice) => {
+					toasts.push(notice);
+				},
+				translate: (key) => key,
+				onProceed: () => {
+					enqueued++;
+				},
+			});
+			expect(res.proceeded).toBe(true);
+			expect(res.spaceUnmeasurable).toBe(true);
+			expect(roomError).toBeNull();
+			expect(roomNotice as string | null).toBe(SPACE_UNMEASURABLE_NOTICE);
+			expect(inFlightRef.current).toBe(false);
+		}
+		expect(enqueued).toBe(2);
+		expect(toasts).toEqual([SPACE_UNMEASURABLE_NOTICE, SPACE_UNMEASURABLE_NOTICE]);
+
+		// 2. Two rapid clicks while awaiting pending room check enqueue once
+		const pendingRoom = deferred<{ ok: boolean }>();
+		const click1 = runExportStartWithRoomCheck({
+			inFlightRef,
+			getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+			checkRoom: () => pendingRoom.promise,
+			formatInsufficientSpace: () => "Not enough disk space",
+			onRoomError: (err) => {
+				roomError = err;
+			},
+			onRoomNotice: (notice) => {
+				roomNotice = notice;
+			},
+			onNotifyUnmeasurable: (notice) => toasts.push(notice),
+			translate: (key) => key,
+			onProceed: () => {
+				enqueued++;
+			},
+		});
+		const click2 = runExportStartWithRoomCheck({
+			inFlightRef,
+			getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+			checkRoom: () => pendingRoom.promise,
+			formatInsufficientSpace: () => "Not enough disk space",
+			onRoomError: (err) => {
+				roomError = err;
+			},
+			onRoomNotice: (notice) => {
+				roomNotice = notice;
+			},
+			onNotifyUnmeasurable: (notice) => toasts.push(notice),
+			translate: (key) => key,
+			onProceed: () => {
+				enqueued++;
+			},
+		});
+		expect((await click2).reason).toBe("in-flight");
+		pendingRoom.resolve({ ok: true });
+		const r1 = await click1;
+		expect(r1.proceeded).toBe(true);
+		expect(r1.spaceUnmeasurable).toBe(false);
+		expect(enqueued).toBe(3);
+		// Measured success clears the previous unmeasurable notice without emitting a toast
+		expect(roomNotice).toBeNull();
+		expect(toasts).toHaveLength(2);
+
+		// 3. Synchronous throw and rejected promise both show Russian/English notice and proceed unblocked
+		const ruText = RU_EXPORT[SPACE_UNMEASURABLE_NOTICE];
+		expect(ruText).toBeTruthy();
+
+		const syncThrow = await runExportStartWithRoomCheck({
+			inFlightRef,
+			getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+			checkRoom: () => {
+				throw new Error("desktop bridge threw");
+			},
+			formatInsufficientSpace: () => "Not enough disk space",
+			onRoomError: (err) => {
+				roomError = err;
+			},
+			onRoomNotice: (notice) => {
+				roomNotice = notice;
+			},
+			onNotifyUnmeasurable: (notice) => toasts.push(notice),
+			translate: (key) => RU_EXPORT[key] ?? key,
+			onProceed: () => {
+				enqueued++;
+			},
+		});
+		expect(syncThrow.proceeded).toBe(true);
+		expect(syncThrow.spaceUnmeasurable).toBe(true);
+		expect(roomNotice as string | null).toBe(ruText);
+		expect(toasts.at(-1)).toBe(ruText);
+		expect(enqueued).toBe(4);
+
+		const rejected = await runExportStartWithRoomCheck({
+			inFlightRef,
+			getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+			checkRoom: async () => {
+				throw new Error("IPC rejected");
+			},
+			formatInsufficientSpace: () => "Not enough disk space",
+			onRoomError: (err) => {
+				roomError = err;
+			},
+			onRoomNotice: (notice) => {
+				roomNotice = notice;
+			},
+			onNotifyUnmeasurable: (notice) => toasts.push(notice),
+			translate: (key) => key,
+			onProceed: () => {
+				enqueued++;
+			},
+		});
+		expect(rejected.proceeded).toBe(true);
+		expect(rejected.spaceUnmeasurable).toBe(true);
+		expect(roomNotice as string | null).toBe(SPACE_UNMEASURABLE_NOTICE);
+		expect(enqueued).toBe(5);
+
+		// 4. Genuine insufficient space blocks export, sets blocking roomError, clears non-blocking notice, does not enqueue
+		const toastsBeforeFull = toasts.length;
+		const full = await runExportStartWithRoomCheck({
+			inFlightRef,
+			getContext: () => ({ projectId: "p1", sceneId: "s1" }),
+			checkRoom: async () => ({ ok: false, freeBytes: 128, needBytes: 9999 }),
+			formatInsufficientSpace: () => "Not enough space on the disk",
+			onRoomError: (err) => {
+				roomError = err;
+			},
+			onRoomNotice: (notice) => {
+				roomNotice = notice;
+			},
+			onNotifyUnmeasurable: (notice) => toasts.push(notice),
+			translate: (key) => key,
+			onProceed: () => {
+				enqueued++;
+			},
+		});
+		expect(full.proceeded).toBe(false);
+		expect(full.reason).toBe("insufficient-space");
+		expect(roomError as string | null).toBe("Not enough space on the disk");
+		expect(roomNotice).toBeNull();
+		expect(toasts).toHaveLength(toastsBeforeFull);
+		expect(enqueued).toBe(5);
+
+		// 5. Verify production wiring in export-button.tsx and ExportRoomNotice accessible status markup
+		const exportButtonSrc = fs.readFileSync(path.resolve(import.meta.dir, "../../export-button.tsx"), "utf8");
+		expect(exportButtonSrc).toContain("runExportStartWithRoomCheck");
+		expect(exportButtonSrc).toContain("onRoomNotice");
+		expect(exportButtonSrc).toContain("onNotifyUnmeasurable");
+		expect(exportButtonSrc).toContain("<ExportRoomNotice notice={roomNotice} />");
+		expect(exportButtonSrc).toContain('data-testid="export-room"');
+		expect(exportButtonSrc).toContain('data-testid="export-room-notice"');
+
+		const { ExportRoomNotice } = await import("../../export-button");
+		const html = renderToStaticMarkup(React.createElement(ExportRoomNotice, { notice: SPACE_UNMEASURABLE_NOTICE }));
+		expect(html).toContain('role="status"');
+		expect(html).toContain('data-testid="export-room-notice"');
+		expect(html).toContain("Free disk space couldn&#x27;t be checked — continuing export.");
 	});
 });
 

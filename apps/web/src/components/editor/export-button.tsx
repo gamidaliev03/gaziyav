@@ -77,7 +77,7 @@ import { type ExportManifest, saveManifest } from "./export/manifest";
 import { rememberExport } from "./share-button";
 import { useShellStore } from "./shell-store";
 import { lookAtWrittenExport, type WrittenExportExpectation } from "./export/check-written";
-import { buildDeliveryExpectation, createExportRunRef, type ExportRunRef, onceClose, runExportRoomGuard, verifySavedExport } from "./export/lifecycle";
+import { buildDeliveryExpectation, createExportRunRef, type ExportRunRef, onceClose, runExportStartWithRoomCheck, verifySavedExport } from "./export/lifecycle";
 import {
 	type ExportPrefs,
 	estimateExportBytes,
@@ -2207,6 +2207,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const checkingRoom = useRef(false);
 	const [roomError, setRoomError] = useState<string | null>(null);
+	const [roomNotice, setRoomNotice] = useState<string | null>(null);
 	const handleExport = async () => {
 		if (!activeProject || checkingRoom.current) return;
 		if (clipMode) {
@@ -2214,7 +2215,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			return;
 		}
 		const roomFn = studioApp()?.exportFile?.room;
-		await runExportRoomGuard({
+		await runExportStartWithRoomCheck({
 			inFlightRef: checkingRoom,
 			getContext: () => {
 				const current = editor.project.getActiveOrNull();
@@ -2227,6 +2228,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				: null,
 			formatInsufficientSpace: (room) => noRoomText(room as Parameters<typeof noRoomText>[0], bytes),
 			onRoomError: (error) => setRoomError(error),
+			onRoomNotice: (notice) => setRoomNotice(notice),
+			onNotifyUnmeasurable: (notice) => toast(notice, { id: "export-space-unmeasurable" }),
+			translate: t,
 			onProceed: () => {
 				const name = resolveFileName(fileBase, { ...nameValues, now: new Date() });
 				const range = exportRangeOnly && inOutRange ? { range: inOutRange } : {};
@@ -2378,6 +2382,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{t("Your export will continue in the background, so you can keep editing.")}
 							{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
 						</p>
+						{roomNotice && <ExportRoomNotice notice={roomNotice} />}
 					</div>
 					<div className="flex gap-2">
 						<Button variant="outline" className="flex-1 rounded-md" onClick={() => job?.cancel?.()} data-testid="export-cancel">
@@ -2840,6 +2845,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</Button>
 						</div>
 					)}
+					{!roomError && roomNotice && <ExportRoomNotice notice={roomNotice} />}
 					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2" data-export-footer>
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
 						<p
@@ -2882,6 +2888,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 				</>
 			)}
 		</DialogContent>
+	);
+}
+
+/** Non-blocking status notice shown when free disk space could not be measured before starting export (UX-FX-SVC-R04). */
+export function ExportRoomNotice({ notice }: { notice: string }) {
+	return (
+		<div className="text-muted-foreground flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs" role="status" data-testid="export-room-notice">
+			<p className="min-w-0 flex-1">{notice}</p>
+		</div>
 	);
 }
 
