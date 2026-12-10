@@ -35,6 +35,8 @@ export interface SchemaRun {
 	/** The model's file inputs (above the model row, where every form has them) and its description and settings (below it). */
 	inputs: ReactNode;
 	body: ReactNode;
+	/** Whether this model's schema accepts a text prompt (controls starter prompt suggestions). */
+	hasPrompt: boolean;
 	/** What is missing, already in the app's language; null when the run can start. */
 	problem: string | null;
 	missingReference: boolean;
@@ -49,6 +51,18 @@ export interface SchemaRun {
 }
 
 const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
+
+/** Categorises main schema dropdown controls so resolution/size (`1k`, `2k`, `1280*720`) never duplicates `Ratio`. */
+export function schemaChoiceKind(f: WsField): "ratio" | "size" | "duration" | "resolution" | null {
+	if (f.role === "aspect") return "ratio";
+	if (f.role === "size") {
+		if (!f.options?.length) return "ratio";
+		return f.options.every((opt) => /^\d+:\d+$/.test(String(opt).trim())) ? "ratio" : "size";
+	}
+	if (f.role === "duration") return "duration";
+	if (f.role === "resolution") return "resolution";
+	return null;
+}
 const range = (f: WsField): number[] | null => (f.min !== undefined && f.max !== undefined && Number.isInteger(f.min) && Number.isInteger(f.max) && f.max - f.min <= 60 ? Array.from({ length: f.max - f.min + 1 }, (_, i) => (f.min as number) + i) : null);
 
 /**
@@ -329,24 +343,25 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				</span>
 			);
 		}
-		const icon = labeled
-			? f.role === "aspect" || f.role === "size"
+		const choiceKind = labeled ? schemaChoiceKind(f) : null;
+		const icon =
+			choiceKind === "ratio"
 				? AspectRatioIcon
-				: f.role === "duration"
+				: choiceKind === "duration"
 					? Clock01Icon
-					: f.role === "resolution"
+					: choiceKind === "size" || choiceKind === "resolution"
 						? FullScreenIcon
-						: undefined
-			: undefined;
-		const caption = labeled
-			? f.role === "aspect" || f.role === "size"
+						: undefined;
+		const caption =
+			choiceKind === "ratio"
 				? t("Ratio")
-				: f.role === "duration"
-					? t("Length")
-					: f.role === "resolution"
-						? t("Quality")
-						: undefined
-			: undefined;
+				: choiceKind === "size"
+					? t("Size")
+					: choiceKind === "duration"
+						? t("Length")
+						: choiceKind === "resolution"
+							? t("Quality")
+							: undefined;
 		if (f.role === "size" && !f.options?.length) {
 			const cur = SHAPES.find((s) => wsSizeFor(f, s) === values[f.name]) ?? "";
 			return <Choice key={f.name} field={f.name} title={t("Frame shape")} icon={icon} caption={caption} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
@@ -545,7 +560,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 	const problemVars = problem?.vars && Object.fromEntries(Object.entries(problem.vars).map(([key, value]) =>
 		[key, typeof value === "string" && (key === "group" || key === "field") ? t(value) : value]));
-	return { inputs, body, problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown?.account), generate: () => void generate(), reset };
+	return { inputs, body, hasPrompt: Boolean(promptField), problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown?.account), generate: () => void generate(), reset };
 }
 
 /** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */

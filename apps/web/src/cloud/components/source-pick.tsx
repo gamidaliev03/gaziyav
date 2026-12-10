@@ -416,20 +416,22 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 							{placeholder}
 						</span>
 						<div className="flex shrink-0 items-center gap-1">
-							<button
-								type="button"
-								aria-expanded={showReplace}
-								data-replace-reference
-								onClick={() => setReplacing((cur) => !cur)}
-								className={cn(
-									"inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",
-									showReplace ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-								)}
-								title={t("Replace")}
-							>
-								<HugeiconsIcon icon={Refresh01Icon} className="size-3 shrink-0" />
-								<span className="hidden @min-[14rem]/sp:inline">{t("Replace")}</span>
-							</button>
+							{chosen && (
+								<button
+									type="button"
+									aria-expanded={showReplace}
+									data-replace-reference
+									onClick={() => setReplacing((cur) => !cur)}
+									className={cn(
+										"inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",
+										showReplace ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+									)}
+									title={t("Replace")}
+								>
+									<HugeiconsIcon icon={Refresh01Icon} className="size-3 shrink-0" />
+									<span className="hidden @min-[14rem]/sp:inline">{t("Replace")}</span>
+								</button>
+							)}
 							<Button
 								variant="ghost"
 								size="icon"

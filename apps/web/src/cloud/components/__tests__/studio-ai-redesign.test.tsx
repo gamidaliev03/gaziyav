@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AspectRatioIcon } from "@hugeicons/core-free-icons";
@@ -7,10 +8,11 @@ import { smartFilter } from "@/search/smart";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
-import { usePoint, type PointStatus } from "../../client";
-import { appendPromptChip, EnginePill, GenerationProblem, PromptComposer, StudioWelcome } from "../generation-actions";
+import { usePoint, type PointModel, type PointStatus } from "../../client";
+import { appendPromptChip, EnginePill, GenerationActions, GenerationProblem, PromptComposer, StudioWelcome } from "../generation-actions";
 import { ModelPicker, providerBadgeLabel, type ModelOption } from "../model-picker";
 import { PointView } from "../point-view";
+import { schemaChoiceKind, useSchemaRun } from "../schema-form";
 import { SchemaRows, type WsRowDraft } from "../schema-rows";
 import { Choice, MISSING_REFERENCE, SourcePick, type Source } from "../source-pick";
 import { VideoComposer } from "../video-composer";
@@ -95,7 +97,7 @@ describe("SourcePick visual dropzone & populated media card", () => {
 		expect(html).not.toContain('data-reference-timeline="video"');
 	});
 
-	test("missing serialized File renders data-reference-missing enclosing data-remove-reference and exposes recovery pickers immediately", () => {
+	test("missing serialized File renders data-reference-missing enclosing data-remove-reference, hides no-op Replace toggle, and exposes recovery pickers immediately", () => {
 		const broken = JSON.parse(
 			JSON.stringify({ from: "file", file: new File(["x"], "old.png", { type: "image/png" }) }),
 		) as Source;
@@ -110,6 +112,7 @@ describe("SourcePick visual dropzone & populated media card", () => {
 		);
 		expect(html).toContain('data-reference-missing=""');
 		expect(html).toContain(MISSING_REFERENCE);
+		expect(html).not.toContain("data-replace-reference");
 		expect(html).toContain("data-remove-reference");
 		expect(html).toContain('data-video-field="start"');
 		expect(html).toContain('data-reference-timeline="start"');
@@ -421,5 +424,136 @@ describe("VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contract
 		expect(runningCardHtml).toContain("data-point-fill");
 		expect(runningCardHtml).toContain("data-point-percent");
 		expect(runningCardHtml).toContain("42%");
+	});
+});
+
+describe("QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish)", () => {
+	test("StudioWelcome avoids top-clipping justify-center, uses overflow-x-clip shrink-0 + my-auto, and tailors step 01 copy for AI Image", () => {
+		const imageEn = renderToStaticMarkup(
+			<StudioWelcome kind="image" modelTitle="Qwen-Image 2.1" provider="modal" onPickPrompt={() => {}} />,
+		);
+		expect(imageEn).toContain("overflow-x-clip");
+		expect(imageEn).toContain("shrink-0");
+		expect(imageEn).toContain("my-auto");
+		expect(imageEn).not.toContain("justify-center");
+		expect(imageEn).toContain("Drop a reference or start fresh");
+		expect(imageEn).not.toContain("Drop media or pick mode");
+
+		setLanguage("ru");
+		const imageRu = renderToStaticMarkup(
+			<StudioWelcome kind="image" modelTitle="Qwen-Image 2.1" provider="modal" onPickPrompt={() => {}} />,
+		);
+		expect(imageRu).toContain("Добавьте референс или начните с нуля");
+	});
+
+	test("VideoComposer scopes @container/vc to [data-video-form] rather than outer ToolLayout", () => {
+		withPointState({ status: { connected: true, configured: true, backend: "modal" }, video: { mode: "image" } });
+		const html = renderToStaticMarkup(
+			<VideoComposer onStart={async () => ({ id: "job-1" }) as never} results={null} />,
+		);
+		const layoutTag = html.match(/<div[^>]*data-tool-layout="[^"]*"[^>]*>/)?.[0] ?? "";
+		const formTag = html.match(/<div[^>]*data-video-form[^>]*>/)?.[0] ?? "";
+		expect(layoutTag).not.toContain("@container/vc");
+		expect(formTag).toContain("@container/vc");
+	});
+
+	test("schemaChoiceKind and useSchemaRun distinguish Ratio (aspect / shapes) from Size (1k/2k/4k/pixels)", () => {
+		expect(schemaChoiceKind({ name: "aspect", role: "aspect", type: "string", required: false, options: ["9:16", "16:9"] })).toBe("ratio");
+		expect(schemaChoiceKind({ name: "size", role: "size", type: "string", required: false })).toBe("ratio");
+		expect(schemaChoiceKind({ name: "size", role: "size", type: "string", required: false, options: ["16:9", "9:16"] })).toBe("ratio");
+		expect(schemaChoiceKind({ name: "size_hd", role: "size", type: "string", required: false, options: ["1k", "2k"] })).toBe("size");
+		expect(schemaChoiceKind({ name: "size", role: "size", type: "string", required: false, options: ["1280*720", "720*1280"] })).toBe("size");
+
+		const modalImageModel: PointModel = {
+			id: "modal/qwen-image-2.1",
+			title: "Qwen-Image 2.1 · 2K",
+			kind: "image",
+			api: "modal",
+			usd: 0.02,
+			unit: "run",
+			fields: [
+				{ name: "prompt", role: "prompt", type: "string", required: true },
+				{ name: "aspect", role: "aspect", type: "string", required: false, default: "9:16", options: ["9:16", "16:9"] },
+				{ name: "size_hd", role: "size", type: "string", required: false, default: "2k", options: ["1k", "2k"] },
+			],
+		};
+		function Probe({ model }: { model: PointModel }) {
+			const run = useSchemaRun(model, {
+				kind: "image",
+				prompt: "",
+				setPrompt: () => {},
+				placeholder: "Describe",
+				portrait: true,
+				onStart: async () => ({ id: "x" }) as never,
+			});
+			return <div data-has-prompt={String(run?.hasPrompt)}>{run?.body}</div>;
+		}
+		const enHtml = renderToStaticMarkup(<Probe model={modalImageModel} />);
+		expect(enHtml).toContain('data-has-prompt="true"');
+		expect(enHtml).toContain(">Ratio<");
+		expect(enHtml).toContain(">Size<");
+		expect(enHtml.match(/>Ratio</g)?.length).toBe(1);
+
+		setLanguage("ru");
+		const ruHtml = renderToStaticMarkup(<Probe model={modalImageModel} />);
+		expect(ruHtml).toContain(">Формат<");
+		expect(ruHtml).toContain(">Размер<");
+		expect(ruHtml.match(/>Формат</g)?.length).toBe(1);
+	});
+
+	test("noPrompt models report hasPrompt=false and StudioWelcome hides starter prompt recipes when !hasPrompt", () => {
+		const noPromptModel: PointModel = {
+			id: "wavespeed-ai/ai-talking-photos",
+			title: "AI Talking Photos",
+			kind: "video",
+			mode: "avatar",
+			api: "wavespeed",
+			usd: 0.05,
+			unit: "second",
+			fields: [
+				{ name: "image", role: "image", type: "string", required: true, media: "image" },
+				{ name: "audio", role: "audio", type: "string", required: true, media: "audio" },
+			],
+		};
+		let reportedHasPrompt: boolean | undefined;
+		function NoPromptProbe() {
+			const run = useSchemaRun(noPromptModel, {
+				kind: "video",
+				mode: "avatar",
+				prompt: "",
+				setPrompt: () => {},
+				placeholder: "Optional",
+				portrait: true,
+				onStart: async () => ({ id: "x" }) as never,
+			});
+			reportedHasPrompt = run?.hasPrompt;
+			return <StudioWelcome kind="video" modelTitle={noPromptModel.title} provider="wavespeed" hasPrompt={run?.hasPrompt} onPickPrompt={() => {}} />;
+		}
+		const html = renderToStaticMarkup(<NoPromptProbe />);
+		expect(reportedHasPrompt).toBe(false);
+		expect(html).toContain('data-studio-welcome="video"');
+		expect(html).not.toContain("Try a starter prompt");
+		expect(html).not.toContain("data-studio-recipe");
+	});
+
+	test("ModelPicker option note clamps cleanly without block overriding line-clamp-2", () => {
+		const pickerSource = readFileSync(new URL("../model-picker.tsx", import.meta.url), "utf8");
+		expect(pickerSource).toContain("line-clamp-2");
+		expect(pickerSource).not.toContain("line-clamp-2 block");
+		expect(pickerSource).not.toContain("block line-clamp-2");
+	});
+
+	test("EnginePill carries data-ai-open-settings and GenerationActions keeps compact footer basis", () => {
+		const pillHtml = renderToStaticMarkup(<EnginePill provider="modal" onClick={() => {}} />);
+		expect(pillHtml).toContain("data-ai-open-settings");
+		expect(pillHtml).toContain('data-ai-engine="modal"');
+
+		const actionsHtml = renderToStaticMarkup(
+			<GenerationActions onReset={() => {}} busy={false}>
+				<button type="button">Generate</button>
+			</GenerationActions>,
+		);
+		expect(actionsHtml).toContain("basis-32");
+		expect(actionsHtml).toContain("px-2.5");
 	});
 });

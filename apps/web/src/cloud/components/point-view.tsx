@@ -367,6 +367,7 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 					kind={kind === "video" ? "video" : "image"}
 					modelTitle={model?.title}
 					provider={activeProvider}
+					hasPrompt={run ? run.hasPrompt : true}
 					onPickPrompt={applyStarterPrompt}
 				/>
 			}

@@ -787,6 +787,7 @@ export const RU_GAZIYAV: Record<string, string> = {
 	"Pick a mode, drop media or type a prompt, and your generated takes will land here.": "Выберите режим, добавьте файл или опишите сцену — готовые дубли появятся здесь.",
 	"Describe a scene or attach a reference picture — every take appears here ready for your timeline.": "Опишите сцену или прикрепите референс — все дубли появятся здесь, готовые для таймлайна.",
 	"Drop media or pick mode": "Добавьте файл или режим",
+	"Drop a reference or start fresh": "Добавьте референс или начните с нуля",
 	"Attach from Media, Timeline or Finder": "Из Медиа, с таймлайна или с диска",
 	"Describe your shot": "Опишите сцену",
 	"Shape lighting, lens & camera motion": "Задайте свет, оптику и движение",

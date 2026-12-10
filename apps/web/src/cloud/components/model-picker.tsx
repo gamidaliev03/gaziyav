@@ -207,7 +207,7 @@ export function ModelPicker({
 										</span>
 									)}
 									{row.note && (
-										<span className="text-muted-foreground mt-1 line-clamp-2 block text-[11px] leading-snug">
+										<span className="text-muted-foreground mt-1 line-clamp-2 text-[11px] leading-snug">
 											{t(row.note)}
 										</span>
 									)}

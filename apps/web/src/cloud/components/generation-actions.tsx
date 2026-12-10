@@ -97,6 +97,7 @@ export function EnginePill({ provider, onClick }: { provider: string | undefined
 			onClick={onClick}
 			title={t("Models and API keys")}
 			data-ai-engine={provider ?? "modal"}
+			data-ai-open-settings
 			className={cn(
 				"inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors",
 				isWaveSpeed
@@ -210,6 +211,7 @@ export function StudioWelcome({
 	modeNote,
 	modelTitle,
 	provider,
+	hasPrompt = true,
 	onPickPrompt,
 }: {
 	kind: "video" | "image";
@@ -217,26 +219,32 @@ export function StudioWelcome({
 	modeNote?: string;
 	modelTitle?: string;
 	provider?: string;
-	onPickPrompt: (prompt: string) => void;
+	hasPrompt?: boolean;
+	onPickPrompt?: (prompt: string) => void;
 }) {
 	const t = useT();
 	const recipes = STUDIO_RECIPES[kind];
 	const providerName = provider === "wavespeed" ? "WaveSpeed" : provider === "own" ? t("On this Mac") : "Modal";
 	const steps = [
-		{ num: "01", title: t("Drop media or pick mode"), sub: t("Attach from Media, Timeline or Finder") },
+		{
+			num: "01",
+			title: t(kind === "image" ? "Drop a reference or start fresh" : "Drop media or pick mode"),
+			sub: t("Attach from Media, Timeline or Finder"),
+		},
 		{ num: "02", title: t("Describe your shot"), sub: t("Shape lighting, lens & camera motion") },
 		{ num: "03", title: t("Generate & edit"), sub: t("Drag finished takes straight to timeline") },
 	];
+	const showStarterPrompts = hasPrompt && !!onPickPrompt;
 	return (
 		<div
-			className="@container/welcome relative flex min-h-full w-full min-w-0 flex-col items-center justify-center overflow-x-hidden p-5 @min-[36rem]/welcome:p-8"
+			className="@container/welcome relative flex min-h-full w-full min-w-0 shrink-0 flex-col items-center overflow-x-clip p-5 @min-[36rem]/welcome:p-8"
 			data-studio-welcome={kind}
 		>
 			<div
 				aria-hidden="true"
 				className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--primary)_11%,transparent),transparent_62%)]"
 			/>
-			<div className="relative z-10 flex w-full max-w-2xl min-w-0 flex-col gap-5">
+			<div className="relative z-10 my-auto flex w-full max-w-2xl min-w-0 flex-col gap-5">
 				<div className="border-border/75 bg-card/80 flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-xs backdrop-blur-xs">
 					<div className="flex flex-wrap items-center gap-1.5">
 						<span className="bg-primary/12 text-primary inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold">
@@ -278,42 +286,44 @@ export function StudioWelcome({
 					</div>
 				</div>
 
-				<div className="flex min-w-0 flex-col gap-2.5">
-					<div className="flex items-center gap-1.5 px-0.5">
-						<HugeiconsIcon icon={SparklesIcon} className="text-primary size-3.5 shrink-0" />
-						<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
-							{t("Try a starter prompt")}
-						</span>
-					</div>
-					<div className="grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]/welcome:grid-cols-2">
-						{recipes.map((recipe) => {
-							const localizedPrompt = t(recipe.prompt);
-							return (
-								<button
-									key={recipe.id}
-									type="button"
-									data-studio-recipe={recipe.id}
-									onClick={() => onPickPrompt(localizedPrompt)}
-									className="group border-border/75 bg-card/75 hover:border-primary/50 hover:bg-accent/60 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left shadow-2xs transition-all hover:shadow-xs focus-visible:ring-2 outline-none"
-								>
-									<div className="flex min-w-0 items-center justify-between gap-2">
-										<span className="text-foreground truncate text-xs font-semibold">{t(recipe.title)}</span>
-										<span className="bg-primary/10 text-primary shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium">
-											{t(recipe.tag)}
+				{showStarterPrompts && (
+					<div className="flex min-w-0 flex-col gap-2.5">
+						<div className="flex items-center gap-1.5 px-0.5">
+							<HugeiconsIcon icon={SparklesIcon} className="text-primary size-3.5 shrink-0" />
+							<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+								{t("Try a starter prompt")}
+							</span>
+						</div>
+						<div className="grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]/welcome:grid-cols-2">
+							{recipes.map((recipe) => {
+								const localizedPrompt = t(recipe.prompt);
+								return (
+									<button
+										key={recipe.id}
+										type="button"
+										data-studio-recipe={recipe.id}
+										onClick={() => onPickPrompt(localizedPrompt)}
+										className="group border-border/75 bg-card/75 hover:border-primary/50 hover:bg-accent/60 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left shadow-2xs transition-all hover:shadow-xs focus-visible:ring-2 outline-none"
+									>
+										<div className="flex min-w-0 items-center justify-between gap-2">
+											<span className="text-foreground truncate text-xs font-semibold">{t(recipe.title)}</span>
+											<span className="bg-primary/10 text-primary shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium">
+												{t(recipe.tag)}
+											</span>
+										</div>
+										<p className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">
+											{localizedPrompt}
+										</p>
+										<span className="text-primary mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium opacity-80 transition-opacity group-hover:opacity-100">
+											<span>{t("Use prompt")}</span>
+											<HugeiconsIcon icon={ArrowRight01Icon} className="size-3 transition-transform group-hover:translate-x-0.5" />
 										</span>
-									</div>
-									<p className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">
-										{localizedPrompt}
-									</p>
-									<span className="text-primary mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium opacity-80 transition-opacity group-hover:opacity-100">
-										<span>{t("Use prompt")}</span>
-										<HugeiconsIcon icon={ArrowRight01Icon} className="size-3 transition-transform group-hover:translate-x-0.5" />
-									</span>
-								</button>
-							);
-						})}
+									</button>
+								);
+							})}
+						</div>
 					</div>
-				</div>
+				)}
 			</div>
 		</div>
 	);
@@ -323,7 +333,7 @@ export function GenerationActions({ onReset, busy, compact, children }: { onRese
 	const t = useT();
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			<div className={compact ? "min-w-0 flex-1 basis-28" : "min-w-0 flex-1 basis-40"}>{children}</div>
+			<div className={compact ? "min-w-0 flex-1 basis-28" : "min-w-0 flex-1 basis-32"}>{children}</div>
 			<Button
 				type="button"
 				variant="outline"
@@ -331,7 +341,7 @@ export function GenerationActions({ onReset, busy, compact, children }: { onRese
 				disabled={busy}
 				onClick={onReset}
 				data-point-reset
-				className="border-border/80 bg-card/80 hover:bg-accent h-10 shrink-0 gap-1.5 rounded-xl px-3 text-xs font-medium"
+				className="border-border/80 bg-card/80 hover:bg-accent h-10 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium"
 			>
 				<HugeiconsIcon icon={RotateLeft01Icon} className="size-3.5 shrink-0" />
 				<span>{t("Reset form")}</span>

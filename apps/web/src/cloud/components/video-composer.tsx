@@ -392,7 +392,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		// space it has: the form scrolls inside it and the problem + Generate sit under the form, always in view and never
 		// over a control (a sticky footer covered the fields the browser had just scrolled to).
 		<ToolLayout
-			className="@container/vc shrink-0"
+			className="shrink-0"
 			attrs={{ "data-video-composer": "", "data-video-mode-now": mode, "data-video-model-now": wsRow?.id ?? model.id, "data-video-models": String(servedRows.length || rows.length), "data-video-served": servedRows.length ? mode : "" }}
 			results={results}
 			emptyStage={
@@ -402,11 +402,12 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 					modeNote={activeMode ? t(activeMode.note) : undefined}
 					modelTitle={wsRow?.title ?? model.title}
 					provider={activeProvider}
+					hasPrompt={run ? run.hasPrompt : withPrompt}
 					onPickPrompt={applyStarterPrompt}
 				/>
 			}
 			form={
-			<div ref={form} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
+			<div ref={form} className="@container/vc flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
 			<div className="flex min-w-0 flex-col gap-1.5">
 				<div className="hidden @max-[17rem]/vc:flex">
 					<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
