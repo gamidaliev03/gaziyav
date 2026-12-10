@@ -2464,7 +2464,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<Button
 											variant="ghost"
 											size="sm"
-											className="h-7 w-full min-w-0 truncate text-xs"
+											className="h-auto min-h-7 w-full min-w-0 max-w-full py-1 text-center text-xs leading-snug whitespace-normal"
 											onClick={() => setMode(clipMode ? "video" : "clips")}
 											data-testid="export-clips-toggle"
 										>
