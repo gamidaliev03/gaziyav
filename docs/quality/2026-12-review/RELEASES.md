@@ -1,6 +1,28 @@
 # Выпуски и установленное приложение
 
-## 1.0.109 — установлен и записан на GitHub (полное закрытие аудита 39/39 + адаптивный UI)
+## 1.0.110 — установлен и записан на GitHub (студийный редизайн ИИ-инструментов и Холста нод)
+
+- **Source HEAD (сборка и тег):** `f1ad052805d90a60c9c330e2d0bfa065759c812c`
+- **Tag:** `v1.0.110` (аннотированный тег на `f1ad052805d90a60c9c330e2d0bfa065759c812c`; публикация исходников, без загрузки DMG и без web deployment)
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, 00:30 Asia/Saigon (`2026-12-10T17:30:00Z`)
+- **Backup предыдущей 1.0.109:** `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.109-20261210T172915Z.app` (резервные копии `1.0.108` и `1.0.107` также сохранены в `installed-backups/`)
+- **Next BUILD_ID:** `aQxOsMueIHXtKbWQlY6iN`
+- **Binary SHA-256 (`Contents/MacOS/Gaziyav`):** `e1be87e9d075848d2f49df136873868bc5347e8dd9cc70c3581619d0c41c103c`
+- **Bundled WASM SHA-256 (`opencut_wasm_bg.wasm`):** `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675` (точное совпадение в SSR и клиентских чанках)
+- **Официальная сборка:** `desktop/build.sh` arm64, `122s`, `codesign --verify --deep --strict` **PASS**
+- **Независимые QA-проверки всех 3 отделов редизайна (Round-2 PASS):**
+  - Dept A (`e3df5d60`, Studio AI Video/Image & WaveSpeed/Modal UX): 243/243 tests, 1,539/1,539 adaptive browser checks, 0 missing RU, 0 tsc errors, 9 real-Chromium PNGs visually inspected
+  - Dept B (`de7051b0`, AI Hub, Video Translator & Unified Studio UI): 110/110 tests, 1,539/1,539 adaptive browser checks, 0 missing RU, 0 tsc errors, 17 real-Chromium StrictMode+MP4 PNGs visually inspected
+  - Dept C (`2351c01d`, Node Canvas Anti-Cockpit UX): 147/147 tests + 5/5 audit probes, 0 missing RU, 0 tsc errors
+- **Единый интеграционный прогон:** 1,027/1,027 web tests (165 файлов, 114,973 assertions), Adaptive Browser Contract 1,539/1,539, Desktop Node 36/36 (0 fail), `i18n-missing.mjs --strict` **0 missing**, fresh `tsc --noEmit` **0 errors**
+- **Финальная независимая native-приёмка собранного `1.0.110` (`Round-2 VERDICT: PASS`, после правки `DEF-110-01`):**
+  - Official smoke: **7/7 PASS**
+  - Live Native Electron + CDP Studio AI & Node Canvas Suite: **29/29 PASS** (AI Hub, AI Video узкий/широкий RU/EN + ModelPicker + StudioWelcome, AI Image + Edit dropzone + раздельные ФОРМАТ/РАЗМЕР, Переводчик узкий и 2-колоночный с живым `<video>` и русскими языками, Озвучка, Липсинк `1280×800 @ 150%` 0px overflow + Tab-ловушка, Холст нод галерея + 4-нодный граф с цветными проводами и одиночным `+` на свёрнутых доп. входах + меню «+ Добавить шаг», 0 page errors/rejections/crashes, 0 платных ИИ-вызовов)
+  - Все 15/15 живых скриншотов визуально проверены QA и куратором
+- **Повторный smoke установленного `/Applications/Gaziyav.app`:** **7/7 PASS**, `Info.plist` / `app/package.json` = `1.0.110`, пользовательские проекты/настройки/Keychain не изменялись
+- **Provenance:** `/Users/comp/Development/gaziyav-review-107/builds/1.0.110-final/evidence/{build-record,install-receipt,github-receipt}.json` и `/Users/comp/Development/gaziyav-review-107/qa-runs/1.0.110-final-native/VERDICT.md`
+
+## 1.0.109 — предыдущий установленный выпуск (сохранён в backup)
 
 - **Source HEAD (сборка и тег):** `d06c7ee6ec9e8ca00b237c1e7c1fa30c3bdf6443`
 - **Tag:** `v1.0.109` (аннотированный тег на `d06c7ee6ec9e8ca00b237c1e7c1fa30c3bdf6443`; публикация исходников, без загрузки DMG и без web deployment)

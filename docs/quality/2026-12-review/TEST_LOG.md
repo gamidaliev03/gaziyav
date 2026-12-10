@@ -195,3 +195,14 @@
   - Integrated web Bun suite (cloud, generate, nodes, fal, wavespeed, i18n, assets, renderer, effects, storage, settings, keyboard, actions, share, studio client): **1,027 passed, 0 failed (114,973 assertions across 165 files)**
   - Adaptive Browser Contract (real headless Chromium): **1,539 passed, 0 failed (656 matrix rows, 0 failures)**
   - Desktop Node unit suite: **36 passed, 0 failed** (4 prores/native-IPC skipped without native ffmpeg in PATH)
+- **Официальная финальная сборка macOS arm64 (`1.0.110`, source `f1ad052805d90a60c9c330e2d0bfa065759c812c`, включая фикс `DEF-110-01`):**
+  - Артефакт: `/Users/comp/Development/gaziyav-review-107/builds/1.0.110-final/artifact/Gaziyav.app` (`122s`, Next BUILD_ID `aQxOsMueIHXtKbWQlY6iN`, binary SHA-256 `e1be87e9d075848d2f49df136873868bc5347e8dd9cc70c3581619d0c41c103c`, bundled WASM SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`).
+  - `codesign --verify --deep --strict`: **PASS** (exit 0).
+  - Регрессия `DEF-110-01` (`node-card.tsx` + `ru-1127-canvas.ts` + `node-canvas-redesign.test.tsx`): `i18n-missing --strict` **0 missing**, `bun test src/nodes src/i18n` **147/147 PASS**, fresh `tsc --noEmit` **0 errors**.
+- **Финальная независимая native-приёмка собранного `1.0.110` (`Round-2 VERDICT: PASS`):**
+  - Official smoke (`STUDIO_PORT=3595`): **7/7 PASS**
+  - Live Native Electron + CDP Acceptance Suite (`STUDIO_PORT=3596`, `/Users/comp/Development/gaziyav-review-107/qa-runs/1.0.110-final-native/r2/`): **29/29 PASS** (0 page errors/rejections/crashes, 0 horizontal overflow, DEF-109-01/02 & DEF-110-01 verified, 0 paid AI jobs, 15/15 скриншотов проверены визуально).
+- **Безопасная установка в `/Applications/Gaziyav.app` и post-install smoke:**
+  - Backup `1.0.109`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.109-20261210T172915Z.app`.
+  - Installed `/Applications/Gaziyav.app` verified (`1.0.110`, `aQxOsMueIHXtKbWQlY6iN`, `codesign --verify --deep --strict` PASS, пользовательские данные не затронуты).
+  - Isolated post-install smoke (`STUDIO_PORT=3598`): **7/7 PASS**, 0 page errors.
