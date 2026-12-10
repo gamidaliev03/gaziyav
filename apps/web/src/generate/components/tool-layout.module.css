@@ -179,8 +179,9 @@
 	flex-direction: column;
 	gap: 0.75rem;
 	align-self: start;
-	border: 1px solid var(--border);
-	border-radius: 0.5rem;
+	border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+	border-radius: 0.75rem;
+	background: color-mix(in srgb, var(--card) 72%, transparent);
 	padding: 0.75rem;
 }
 
@@ -210,6 +211,7 @@
 	resize: none;
 	field-sizing: fixed;
 	line-height: 1.6;
+	border-radius: 0.75rem;
 }
 
 .composer[data-tool-composer="voice"] {
@@ -299,4 +301,92 @@
 
 .adaptive[data-tool-short] [data-tool-stage] {
 	height: 10rem;
+}
+
+/* Video translator: container-driven rem breakpoints so docked panels, floating windows,
+   maximized screens, and 125%/150% UI scale all adapt with zero overflow and zero dead void. */
+.translator {
+	display: flex;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--background);
+	container-type: inline-size;
+}
+
+.translator [data-translator-workspace] {
+	display: flex;
+	min-height: 0;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.translator [data-translator-source],
+.translator [data-translator-studio] {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+}
+
+.translator [data-translator-studio-body] {
+	display: flex;
+	min-width: 0;
+	flex: 1 0 auto;
+	flex-direction: column;
+}
+
+.translator [data-translator-footer] {
+	position: sticky;
+	bottom: 0;
+	z-index: 10;
+	min-width: 0;
+	flex: none;
+}
+
+.translator [data-translator-video] {
+	width: 100%;
+	height: clamp(8.5rem, 24vh, 13rem);
+	object-fit: contain;
+}
+
+@container (min-width: 45rem) {
+	.translator [data-translator-workspace] {
+		display: grid;
+		grid-template-columns: minmax(19rem, 0.92fr) minmax(22rem, 1.08fr);
+		grid-template-rows: minmax(0, 1fr);
+		overflow: hidden;
+	}
+
+	.translator [data-translator-source] {
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		border-right: 1px solid var(--border);
+	}
+
+	.translator [data-translator-studio] {
+		min-height: 0;
+		overflow: hidden;
+	}
+
+	.translator [data-translator-studio-body] {
+		min-height: 0;
+		flex: 1;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.translator [data-translator-footer] {
+		position: static;
+	}
+
+	.translator [data-translator-video] {
+		height: clamp(13rem, 36vh, 24rem);
+	}
 }
