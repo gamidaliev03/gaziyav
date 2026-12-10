@@ -50,12 +50,33 @@ const SAFE_JSX_RUNTIME = Object.freeze({
 	jsxDEV: safeJsx,
 });
 
+/** Explicit frozen allowlist of safe Remotion APIs (omits IFrame, prefetch, Internals, Video/Audio, watchStaticFile). */
+const SAFE_REMOTION = Object.freeze({
+	AbsoluteFill: Remotion.AbsoluteFill,
+	Sequence: Remotion.Sequence,
+	Series: Remotion.Series,
+	Loop: Remotion.Loop,
+	Freeze: Remotion.Freeze,
+	Img: Remotion.Img,
+	useCurrentFrame: Remotion.useCurrentFrame,
+	useVideoConfig: Remotion.useVideoConfig,
+	interpolate: Remotion.interpolate,
+	interpolateColors: Remotion.interpolateColors,
+	spring: Remotion.spring,
+	measureSpring: Remotion.measureSpring,
+	Easing: Remotion.Easing,
+	random: Remotion.random,
+	delayRender: Remotion.delayRender,
+	continueRender: Remotion.continueRender,
+	cancelRender: Remotion.cancelRender,
+});
+
 const KIT = Object.freeze({ E, env, mix, prog, font, emojiFont, Lottie, Picture, useFont });
 const MODULES: Record<string, unknown> = Object.freeze(
 	Object.assign(Object.create(null), {
 		react: SAFE_REACT,
 		"react/jsx-runtime": SAFE_JSX_RUNTIME,
-		remotion: Remotion,
+		remotion: SAFE_REMOTION,
 		"@remotion/noise": Noise,
 		"@remotion/paths": Paths,
 		"@remotion/shapes": Shapes,
@@ -131,10 +152,18 @@ function validateRenderedTree(node: unknown, seen = new WeakSet<object>(), depth
 	}
 	const rec = node as Record<string, unknown>;
 	if (React.isValidElement(node) || "$$typeof" in rec) {
+		const refDesc = Object.getOwnPropertyDescriptor(rec, "ref");
+		if (refDesc && !refDesc.get && refDesc.value != null) {
+			throw new SandboxViolationError('prop "ref" is not allowed in components');
+		}
 		sanitizeElementProps(rec.type, rec.props as Record<string, unknown> | null | undefined, { skipSpecialKey: true });
 		const props = rec.props as Record<string, unknown> | null | undefined;
-		if (props && "children" in props) {
-			validateRenderedTree(props.children, seen, depth + 1);
+		if (props && typeof props === "object") {
+			for (const k of Object.getOwnPropertyNames(props)) {
+				if (k === "key") continue;
+				const v = props[k];
+				if (v && typeof v === "object") validateRenderedTree(v, seen, depth + 1);
+			}
 		}
 	}
 }

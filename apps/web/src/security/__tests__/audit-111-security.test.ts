@@ -884,6 +884,81 @@ describe("STAB-03: Preflight estimate fallback, prefix + path.sep checks, hear k
 		for (const sample of strCases) {
 			expect(guardLoops(sample)).toBe(sample);
 		}
+
+		// 6. Round-2 QA regressions: Acorn AST closes function(){}[k], async function(){}[k], class{}[k],
+		//    regex/division confusion (forward & reverse), Remotion IFrame/prefetch, AbsoluteFill ref, and non-string URL objects
+		const r2Escapes = [
+			`import React from "react";
+			 export default function F1() {
+				const k = "con" + "structor";
+				const F: any = function () {}[k];
+				return <div data-x={String(Boolean(F("return this")()))} />;
+			 }`,
+			`import React from "react";
+			 export default function F2() {
+				const k = "con" + "structor";
+				const AF: any = async function () {}[k];
+				return <div data-x={String(typeof AF)} />;
+			 }`,
+			`import React from "react";
+			 export default function F3() {
+				const k = "con" + "structor";
+				const F: any = class {}[k];
+				return <div data-x={String(Boolean(F("return this")()))} />;
+			 }`,
+			`import React from "react";
+			 export default function F4() {
+				const k = "con" + "structor";
+				let leaked: any = null;
+				const v = { valueOf() { return 2; } } / ((leaked = ((() => {}) as any)[k]("return this")()), 1) / 1;
+				return <div data-x={String(Boolean(leaked))} data-v={v} />;
+			 }`,
+			`import React from "react";
+			 export default function F5() {
+				let leaked: any = null;
+				if (true) /"/; leaked = (() => {}).constructor("return this")(); // "
+				return <div data-x={String(Boolean(leaked))} />;
+			 }`,
+			`import React from "react";
+			 import { IFrame as Box, prefetch } from "remotion";
+			 export default function F6() {
+				return <Box src={"htt" + "ps://evil.example"} data-p={typeof prefetch} />;
+			 }`,
+			`import React from "react";
+			 import { AbsoluteFill } from "remotion";
+			 export default function F7() {
+				const r = Object.fromEntries([["re" + "f", () => {}]]);
+				return <AbsoluteFill {...r} />;
+			 }`,
+			`import React from "react";
+			 export default function F8() {
+				const evilUrl = { toString() { return "java" + "script:alert(1)"; } };
+				return <svg><use href={evilUrl as any} /></svg>;
+			 }`,
+		];
+		for (const tsx of r2Escapes) {
+			const compiled = compileComponent(tsx);
+			if ("js" in compiled) {
+				const Comp = loadComponent(compiled.js, "R2Escape");
+				if (Comp) {
+					expect(Comp({})).toBeNull();
+				}
+			}
+		}
+
+		// Persisted JS with forward regex-division confusion must be rejected statically by Acorn AST
+		const persistedRegexBypass = `
+			"use strict";
+			Object.defineProperty(exports, "__esModule", { value: true });
+			const React = require("react");
+			exports.default = function Bad() {
+				let g = null;
+				const x = { valueOf() { return 2; } } / ((g = (() => {}).constructor("return this")()), 1) / 1;
+				return React.createElement("div", { "data-x": x, "data-g": Boolean(g) });
+			};
+		`;
+		expect(findForbiddenSandboxPattern(persistedRegexBypass, "js")).toBe("constructor");
+		expect(loadComponent(persistedRegexBypass, "Bad")).toBeNull();
 	});
 
 	test("STAB-01 QA regression: concurrent readDiskCopy during in-flight write does not drop write or wedge health, and mismatched project ID does not seed generation", async () => {

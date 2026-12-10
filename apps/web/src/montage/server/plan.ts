@@ -213,8 +213,6 @@ export function compileComponent(code: string): { js: string } | { error: string
 	const imports = [...code.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
 	const bad = imports.find((i) => !ALLOWED_SANDBOX_MODULES.has(i));
 	if (bad) return { error: `import "${bad}" is not allowed` };
-	const forbidden = findForbiddenSandboxPattern(code, "tsx");
-	if (forbidden) return { error: `"${forbidden}" is not allowed in components` };
 	try {
 		const rawJs = transform(code, {
 			transforms: ["typescript", "jsx", "imports"],
@@ -222,6 +220,7 @@ export function compileComponent(code: string): { js: string } | { error: string
 			production: true,
 			disableESTransforms: true,
 		}).code;
+		// Validate compiled JS using spec-compliant Acorn AST (immune to regex/division/TSX syntax tricks).
 		const postForbidden = findForbiddenSandboxPattern(rawJs, "js");
 		if (postForbidden) return { error: `"${postForbidden}" is not allowed in components` };
 		const js = guardLoops(rawJs);
