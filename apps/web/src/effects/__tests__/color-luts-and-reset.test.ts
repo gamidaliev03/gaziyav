@@ -768,4 +768,117 @@ describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
 		editor.command.undo();
 		expect(readClip(clipA).effects ?? []).toHaveLength(0);
 	});
+
+	test("RF-09: mixed Grade + Grain + unknown preset via applyLookStack and applyGradeLook preserves all supported effects, reports exact EN/RU counts, and undoes atomically", async () => {
+		const { editor, addClip, readClip } = createEditorFixture("proj-rf09");
+		const clipA = addClip("Clip-Mixed", 0);
+
+		// Pre-existing Color + Vignette stack on clipA
+		editor.timeline.addClipEffect({ ...clipA, effectType: colorDef.COLOR_EFFECT_TYPE, params: { look: "night" } });
+		editor.timeline.addClipEffect({ ...clipA, effectType: "studio.vignette", params: { amount: 0.4 } });
+		const beforeTypes = readClip(clipA).effects!.map((e) => e.type);
+		expect(beforeTypes).toEqual(["studio.color", "studio.vignette"]);
+
+		const mixedPreset: StudioLook = {
+			id: "mixed-grade-grain",
+			name: "Cinema Mixed",
+			effects: [
+				{ type: "studio.grade", params: { gainM: 1.25 } },
+				{ type: "studio.grain", params: { amount: 0.35 } },
+				{ type: "removed.legacy.fx", params: { x: 1 } },
+			],
+			skipped: ["legacyGlow"],
+		};
+
+		const target = {
+			kind: "clip" as const,
+			trackId: clipA.trackId,
+			element: readClip(clipA),
+			effect: readClip(clipA).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE) ?? null,
+		};
+
+		// Go through the real UI action `applyLookStack` (which routes Grade-containing presets to applyGradeLook)
+		const result = await adjustmentView.applyLookStack(target, mixedPreset);
+		expect(result).not.toBeNull();
+		expect(result!.status).toBe("applied");
+		expect(result!.changed).toBe(2);
+		expect(result!.skipped).toBe(2);
+		expect(result!.skippedNames).toEqual(["legacyGlow", "removed.legacy.fx"]);
+
+		// Existing non-grade effect (vignette) stayed, Grade replaced old Color, and Grain was preserved!
+		const afterEffects = readClip(clipA).effects!;
+		expect(afterEffects.map((e) => e.type)).toEqual(["studio.vignette", "studio.grade", "studio.grain"]);
+		expect(afterEffects.find((e) => e.type === "studio.grade")!.params.gainM).toBe(1.25);
+		expect(afterEffects.find((e) => e.type === "studio.grain")!.params.amount).toBe(0.35);
+
+		// Accurate EN & RU diagnostics name every skipped item and exact applied count
+		const enMsg = adjustmentView.formatLookStackApplyToast(mixedPreset.name, result!.changed, result!.skippedNames, "en");
+		const ruMsg = adjustmentView.formatLookStackApplyToast(mixedPreset.name, result!.changed, result!.skippedNames, "ru");
+		expect(enMsg).toContain("2 effects");
+		expect(enMsg).toContain("skipped 2: legacyGlow, removed.legacy.fx");
+		expect(ruMsg).toContain("применено: 2");
+		expect(ruMsg).toContain("пропущено: 2 (legacyGlow, removed.legacy.fx)");
+
+		// Single Undo restores the EXACT original stack atomically (including Color, removing Grade & Grain)
+		editor.command.undo();
+		expect(readClip(clipA).effects!.map((e) => e.type)).toEqual(beforeTypes);
+		// Redo brings back Grade + Grain cleanly
+		editor.command.redo();
+		expect(readClip(clipA).effects!.map((e) => e.type)).toEqual(["studio.vignette", "studio.grade", "studio.grain"]);
+
+		// Counterexample: Color + Grade + Grain + unknown on a clip applies all 3 supported effects
+		const { applyGradeLook } = await import("@/colour/grade/gallery/actions");
+		const clipB = addClip("Clip-FullMix", 4);
+		const targetB = { kind: "clip" as const, trackId: clipB.trackId, element: readClip(clipB), effect: null };
+		const fullMixRes = applyGradeLook(
+			targetB,
+			{
+				id: "full-mix",
+				name: "Full Mix",
+				effects: [
+					{ type: colorDef.COLOR_EFFECT_TYPE, params: { exposure: 0.5 } },
+					{ type: "studio.grade", params: { contrast: 1.15 } },
+					{ type: "studio.grain", params: { amount: 0.25 } },
+					{ type: "unknown.plugin", params: {} },
+				],
+				skipped: [],
+			},
+			{ silent: true },
+		);
+		expect(fullMixRes.status).toBe("applied");
+		expect(fullMixRes.changed).toBe(3);
+		expect(fullMixRes.skipped).toBe(1);
+		expect(fullMixRes.skippedNames).toEqual(["unknown.plugin"]);
+		expect(readClip(clipB).effects!.map((e) => e.type)).toEqual(["studio.color", "studio.grade", "studio.grain"]);
+
+		// Counterexample: stale asyncContext is rejected without mutating clipB
+		const staleCtx = adjustmentView.beginAsyncLookOperation([clipB]);
+		adjustmentView.beginAsyncLookOperation([clipB]);
+		const staleRes = applyGradeLook(targetB, mixedPreset, { asyncContext: staleCtx, silent: true });
+		expect(staleRes.status).toBe("stale");
+		expect(staleRes.changed).toBe(0);
+		expect(readClip(clipB).effects!.map((e) => e.type)).toEqual(["studio.color", "studio.grade", "studio.grain"]);
+
+		// Counterexample: adjustment layer with mixed Grade + Grain + unknown
+		const layerEl = elements.buildEffectElement({
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			startTime: 0 as never,
+		});
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: layerEl,
+		});
+		const overlayTrack = editor.scenes.getActiveScene().tracks.overlay[0];
+		const liveLayer = overlayTrack.elements[0] as EffectElement;
+		const layerRes = applyGradeLook(
+			{ kind: "layer", trackId: overlayTrack.id, element: liveLayer },
+			mixedPreset,
+			{ silent: true },
+		);
+		expect(layerRes.status).toBe("applied");
+		expect(layerRes.changed).toBe(2);
+		expect(layerRes.skipped).toBe(2);
+		const updatedLayer = editor.scenes.getActiveScene().tracks.overlay[0].elements[0] as EffectElement;
+		expect((updatedLayer.effects ?? []).map((e) => e.type)).toEqual(["studio.grade", "studio.grain"]);
+	});
 });

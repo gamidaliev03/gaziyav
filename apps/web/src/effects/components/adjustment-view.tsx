@@ -1361,23 +1361,23 @@ export function applyLookStackTransaction({
 	};
 }
 
-/** Adds a saved look (an effect stack) to the selected clip — one ⌘Z. */
-function applyLookStack(target: Target, look: StudioLook, asyncContext?: AsyncTargetContext) {
-	// a look saved from the grading window («Save as look») replaces the grade, on a clip or a layer
+/** Adds a saved look (an effect stack or mixed Grade + effects preset) to the target — one ⌘Z. */
+export function applyLookStack(
+	target: Target,
+	look: StudioLook,
+	asyncContext?: AsyncTargetContext,
+): Promise<LookApplyTransactionResult | null> {
+	// a look saved from the grading window («Save as look») or a mixed preset with Grade replaces the grade
+	// AND preserves all additional supported effects (e.g. Grain) with exact applied/skipped counts (RF-09).
 	if (look.effects.some((e) => e.type === GRADE_EFFECT_TYPE)) {
 		const ctx = asyncContext ?? beginAsyncLookOperation([{ trackId: target.trackId, elementId: target.element.id }]);
-		void import("@/colour/grade/gallery/actions").then((m) => {
-			if (!isAsyncLookOperationCurrent(ctx)) return;
-			const before = tracksNow();
-			const found = before ? findElementOnTrack({ tracks: before, trackId: target.trackId, elementId: target.element.id }) : null;
-			if (!found || isTrackLocked(found.track)) return;
-			m.applyGradeLook(target, look);
-		});
-		return;
+		return import("@/colour/grade/gallery/actions").then((m) =>
+			m.applyGradeLook(target, look, { asyncContext: ctx }),
+		);
 	}
 	if (target.kind !== "clip") {
 		toast.info(t("Select a clip to apply a look stack."));
-		return;
+		return Promise.resolve(null);
 	}
 	const result = applyLookStackTransaction({
 		targetRef: { trackId: target.trackId, elementId: target.element.id },
@@ -1393,6 +1393,7 @@ function applyLookStack(target: Target, look: StudioLook, asyncContext?: AsyncTa
 			toast.error(t("“{name}” has no effects we support ({skipped}).", { name: look.name, skipped: result.skippedNames.join(", ") || "empty" }));
 		}
 	}
+	return Promise.resolve(result);
 }
 
 function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {
