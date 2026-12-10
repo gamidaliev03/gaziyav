@@ -2,15 +2,11 @@
 
 ## Точка продолжения
 
-Ветка `dev/polish-107-review` (исходный кандидат `a7f27c2`, получено `CHANGES REQUESTED` по `BATCH_01_REVIEW_CHANGES_REQUESTED.md`).
-Статус Пакета 01 (ревизия `B01-R1..R4` для `DATA-REVIEW-01..04`): **`GEMINI_BATCH_01_REVISION_READY` / `needs-review`**.
-Продуктовые и тестовые коммиты ревизии поверх `a7f27c2`:
-- `7fc8e01` — `fix(storage): require strict backup receipts and bound receipt body reads (B01-R1, B01-R2)`
-- `9fccffd` — `fix(save): defer dirty edits across scoped restore pauses with session ownership (B01-R3)`
-- `8b49101` — `fix(media): serialize failed import retry through per-asset ledger across Undo/Redo/reopen (B01-R4)`
-
-Отчёт ревизии: `docs/quality/2026-12-review/GEMINI_BATCH_01_REVISION_RESULT.md`; журнал проверок: `docs/quality/2026-12-review/TEST_LOG.md`.
-Gemini остановил продуктовые правки и ждёт независимую приёмку ChatGPT (`BATCH_01_VERIFIED <HEAD>`). Push в GitHub, обновление `/Applications/Gaziyav.app` и переход к следующему этапу (адаптивный дизайн окон по `ROADMAP.md`) не выполнялись.
+Ветка `dev/polish-107-review`: **GEMINI_BATCH_01_FINAL_READY** (статус: `needs-review`).
+Продуктовый коммит `B01-R5` / `DATA-REVIEW-03-R2`: `335bda62a467f1a14fba3e3bf0365e5d4a30e0c0` (`335bda6`) поверх `aa17d82`; следующий коммит в ветке — фиксация отчётов/документации ревью.
+Активный писатель: **нет** (Gemini завершил `B01-R5`, подтвердил все 7 независимых repro-файлов **17 pass / 0 fail**, все 43 регрессионных тест-файла **189 pass / 0 fail**, и `tsc --noEmit` **0 errors**, остановил продуктовые записи и передал ветку на финальную приёмку ChatGPT).
+Повторный `next build` намеренно не запускался по указанию координатора (полный package/live gate выполняет root). GitHub push, обновление `/Applications/Gaziyav.app` и изменения UI-веток не выполнялись.
+Следующий шаг: независимая приёмка ChatGPT финального HEAD `dev/polish-107-review` по `BATCH_01_REVISION_REVIEW_R5.md` и полный package/live gate на стороне root. Отчёт: `docs/quality/2026-12-review/GEMINI_BATCH_01_FINAL_RESULT.md`.
 
 ## При старте следующего исполнителя
 

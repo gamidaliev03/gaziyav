@@ -107,3 +107,40 @@
   - Expected: exit 0
   - Actual: **PASS, exit 0** (Next.js 16.2.4 Turbopack; compile 21.2s, TS 39.3s, 8/8 static pages; сохранены 17 предсуществующих Turbopack/NFT tracing warnings в логе — не являются продуктовой регрессией DATA и не маскировались; это тайминги сборки, не бенчмарки производительности приложения)
   - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/evidence/rev-next-build.log`
+
+---
+
+## 2026-12-10 — Batch 01 R5 (`B01-R5` / `DATA-REVIEW-03-R2`, Gemini, ветка `dev/polish-107-review`)
+
+### 1. Воспроизведение интеграционного дефекта до правок (baseline RED на `aa17d82`)
+
+- **Профиль:** синтетический (`STUDIO_TEST=1`, свежие `STUDIO_DATA_DIR` / `STUDIO_SUPPORT_DIR` / `LIPSYNC_HOME` в `mktemp -d /tmp/...`).
+- **Команда:** `STUDIO_TEST=1 STUDIO_DATA_DIR="$TMP/data" STUDIO_SUPPORT_DIR="$TMP/support" LIPSYNC_HOME="$TMP/lipsync" bun test /Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/tests/rollback-mirror-integration-v2.test.ts` (cwd `apps/web`, Bun 1.2.18; файл — адаптация только пути импортов от `/Users/comp/Development/gaziyav-review-107/batch01-revision-review/root/rollback-mirror-integration-v2.test.ts` без изменения assertions).
+- **Expected:** контроль (`overlap=false`) проходит, overlap (`overlap=true`) воспроизводит `B01-R5`.
+- **Actual:** **1 pass, 1 fail (7 expect() calls)** — точное совпадение с отчётом ревьюера:
+  - `overlap=false`: PASS (`local="KEPT_CURRENT"`, `disk="KEPT_CURRENT"`, `reopened="KEPT_CURRENT"`, `fromBackup=false`).
+  - `overlap=true`: FAIL — первый POST записал `CANCELLED_OLD_VERSION` (gen 1, `2026-12-10T12:15:32.333Z`), компенсирующий откат отправил `KEPT_CURRENT` со старым `updatedAt="2026-01-01T00:00:20.000Z"` и получил HTTP `409 { ok: false, status: "stale", reason: "older-edit" }`; в итоге `localBeforeReopen="KEPT_CURRENT"`, `disk="CANCELLED_OLD_VERSION"`, `reopened="CANCELLED_OLD_VERSION"`, `fromBackup=true`, `health.status="stale"`.
+- **Evidence:** `/Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/evidence/r5-baseline-red.log`
+
+### 2. Проверка после исправления `B01-R5` (candidate GREEN на `335bda6`)
+
+- **Product commit:** `335bda62a467f1a14fba3e3bf0365e5d4a30e0c0` (`335bda6`)
+- **Профиль:** синтетический (`STUDIO_TEST=1`, свежие `STUDIO_DATA_DIR` / `STUDIO_SUPPORT_DIR` / `LIPSYNC_HOME` в `mktemp -d /tmp/gaziyav-b01r5-gate-XXXXXX`).
+- **Все 7 независимых repro-файлов (R5 + 3 ревизионных `B01-R1..R4` + 3 исходных Batch 01, assertions не ослаблялись):**
+  - Команда: `STUDIO_TEST=1 STUDIO_DATA_DIR="$TMP_PROFILE/data1" STUDIO_SUPPORT_DIR="$TMP_PROFILE/support1" LIPSYNC_HOME="$TMP_PROFILE/lipsync1" bun test /Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/tests/rollback-mirror-integration-v2.test.ts /Users/comp/Development/gaziyav-agy-lab/batch01-rev-repro/tests/*.test.ts /Users/comp/Development/gaziyav-agy-lab/batch01-repro/tests/*.test.ts` (cwd `apps/web`, Bun 1.2.18)
+  - Expected: 17 pass, 0 fail
+  - Actual: **17 pass, 0 fail (73 expect() calls, 7 files, 818ms)**
+    - `rollback-mirror-integration-v2` (`overlap=true`): `restored=false`, `firstAck=true` (`CANCELLED_OLD_VERSION`, gen 1, `2026-12-10T12:31:48.307Z`), `finalAck=true` (`KEPT_CURRENT`, gen 2, `2026-12-10T12:31:48.308Z`, HTTP 200), `localBeforeReopen="KEPT_CURRENT"`, `disk="KEPT_CURRENT"`, `reopened="KEPT_CURRENT"`, `fromBackup=false`, `health.status="idle"`.
+    - Все 15 тестов по `B01-R1..R4` и `DATA-REVIEW-01..04` — PASS без регрессий.
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/evidence/r5-all-repros-after.log`
+- **Все затронутые существующие и новые регрессии репозитория (43 файла, включая новый `b01-r5-rollback-mirror-integration.test.ts`):**
+  - Команда: `STUDIO_TEST=1 STUDIO_DATA_DIR="$TMP_PROFILE/data2" STUDIO_SUPPORT_DIR="$TMP_PROFILE/support2" LIPSYNC_HOME="$TMP_PROFILE/lipsync2" bun test src/services/storage/__tests__ src/commands/media/__tests__ src/core/managers/__tests__ src/project/__tests__ src/commands/__tests__ src/commands/timeline/clipboard/__tests__ src/i18n/__tests__/toast-length.test.ts` (cwd `apps/web`, Bun 1.2.18)
+  - Expected: 189 pass, 0 fail (184 существующих + 5 новых интеграционных тестов `B01-R5`)
+  - Actual: **189 pass, 0 fail (5,645 expect() calls, 43 files, 9.69s)**
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/evidence/r5-repo-suites.log`
+- **TypeScript typecheck gate:**
+  - Команда: `NODE_OPTIONS="--max-old-space-size=6100" node ../../node_modules/typescript/bin/tsc --noEmit --incremental false --pretty false` (cwd `apps/web`)
+  - Expected: 0 errors, exit 0
+  - Actual: **PASS, 0 errors, exit 0** (0 bytes output)
+  - Evidence: `/Users/comp/Development/gaziyav-agy-lab/batch01-r5-repro/evidence/r5-tsc-after.log`
+- **Next.js production build:** намеренно не запускался повторно по прямому указанию координатора в `BATCH_01_REVISION_REVIEW_R5.md` (полный package/live gate выполняет root после приёмки).
