@@ -2,6 +2,7 @@
 // the taste profile, each project's plan / review / provenance record, and the uploaded sources the analysis reads.
 // Plus the «quiet» switch: the window says when it plays or exports, and every analysis process stands still then.
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDir } from "@/studio/server/files";
@@ -16,7 +17,10 @@ export function prodDir(...parts: string[]): string {
 	return dir;
 }
 
-const safeKey = (key: string) => key.replace(/[^a-z0-9_-]/gi, "_").slice(0, 120);
+const safeKey = (key: string) => {
+	const cleaned = String(key || "").replace(/[^a-z0-9_-]/gi, "_").slice(0, 120);
+	return cleaned && !/^\.+$/.test(cleaned) ? cleaned : "none";
+};
 
 function readJson<T>(file: string): T | null {
 	try {
@@ -27,9 +31,15 @@ function readJson<T>(file: string): T | null {
 }
 
 function writeJson(file: string, data: unknown) {
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(data));
-	fs.renameSync(tmp, file);
+	const tmp = `${file}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	let renamed = false;
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(data));
+		fs.renameSync(tmp, file);
+		renamed = true;
+	} finally {
+		if (!renamed) fs.rmSync(tmp, { force: true });
+	}
 }
 
 // ───────────────────────── briefs ─────────────────────────
@@ -69,9 +79,17 @@ export function noteSource(key: string, file: string) {
 
 /** Where an uploaded source goes: its own folder under production/sources, kept while it is used. */
 export function sourceSlot(key: string, name: string): string {
-	const dir = prodDir("sources", safeKey(key));
-	const base = path.basename(name || "media").replace(/[^\p{L}\p{N}._ -]+/gu, "_").slice(-100) || "media";
-	return path.join(dir, base);
+	const dir = path.resolve(prodDir("sources", safeKey(key)));
+	const base = path
+		.basename(String(name || "media"))
+		.replace(/[^\p{L}\p{N}._ -]+/gu, "_")
+		.trim()
+		.replace(/^\.+/, "")
+		.slice(-100);
+	const safe = base && !/^\.+$/.test(base) ? base : "media";
+	const full = path.resolve(dir, safe);
+	if (!full.startsWith(`${dir}${path.sep}`)) throw new Error("Invalid source file name");
+	return full;
 }
 
 /** Sources not used for 3 days go (their briefs stay). */

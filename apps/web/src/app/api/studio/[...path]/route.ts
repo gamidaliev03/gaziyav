@@ -31,15 +31,20 @@ import { allowedFile, searchLocalFiles } from "@/studio/server/local-files";
 import { webSearch } from "@/studio/server/web-search";
 import { cached as neuralCached, cachedPath as neuralPath, caps as neuralCaps, parseOp, startNeural, validKey } from "@/studio/server/neural";
 import { motionCapabilities, startMotionRender, startTrack } from "@/studio/server/motion";
+import { readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ path: string[] }> };
+const MAX_JOURNAL_CHARS = 200 * 1024 * 1024;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 function fail(error: unknown) {
+	if (error instanceof RequestBodyTooLarge) {
+		return json({ error: "The request body is too large." }, 413);
+	}
 	if (error instanceof TypeError) {
 		return json({ error: "Invalid request to the app. Reload the window and retry." }, 400);
 	}
@@ -211,13 +216,16 @@ export async function POST(req: Request, ctx: Ctx) {
 			const name = new URL(req.url).searchParams.get("name") || "clip.mp4";
 			if (!req.body) throw new StudioError("Empty file");
 			const slot = newFile(name);
+			const part = `${slot.path}.part`;
 			try {
-				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(slot.path));
-				const info = await probe(slot.path);
+				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(part), { signal: req.signal });
+				fs.renameSync(part, slot.path);
+				const info = await probe(slot.path, req.signal);
 				// Editor files are stored under ids with no extension; Apple's frameworks (tracker, AI effects) need one.
 				const named = withExtension(slot, info);
 				return json({ fileId: named.id, name: named.name, duration: info.duration, hasAudio: info.hasAudio, hasVideo: info.hasVideo });
 			} catch (error) {
+				fs.rmSync(part, { force: true });
 				removeFile(slot.id);
 				throw error;
 			}
@@ -230,19 +238,20 @@ export async function POST(req: Request, ctx: Ctx) {
 			try {
 				params = JSON.parse(q.get("params") || "{}");
 			} catch {}
-			const file = await photoMatte({ body: req.body as ReadableStream | null, key: q.get("key") || "", params });
+			const file = await photoMatte({ body: req.body as ReadableStream | null, key: q.get("key") || "", params, signal: req.signal });
 			return new Response(fs.readFileSync(file), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
 		}
 
 		if (route === "drag-copy") {
 			// A Media item dragged out to Finder: its file as the raw body, kept as a copy the Mac app can drag.
 			const q = new URL(req.url).searchParams;
-			return json(await writeDragCopy({ body: req.body as ReadableStream | null, key: q.get("key") || "", name: q.get("name") || "media", size: Number(q.get("size") || 0), mime: q.get("type") || "" }));
+			return json(await writeDragCopy({ body: req.body as ReadableStream | null, key: q.get("key") || "", name: q.get("name") || "media", size: Number(q.get("size") || 0), mime: q.get("type") || "", signal: req.signal }));
 		}
 
 		if (parts[0] === "journal" && parts[1]) {
-			// Raw JSON body: the serialized project can be large, keep it as text.
-			const written = writeJournal(parts[1], await req.text());
+			// Raw JSON body: bounded streaming read prevents OOM when Content-Length is missing or spoofed.
+			const raw = await readLimitedText(req, MAX_JOURNAL_CHARS);
+			const written = writeJournal(parts[1], raw);
 			if (!written) return json({ ok: false, status: "deleted" }, 410);
 			return json({ ok: true });
 		}
@@ -254,9 +263,12 @@ export async function POST(req: Request, ctx: Ctx) {
 			const name = params.get("name") || "media";
 			if (!req.body) throw new StudioError("Empty file");
 			const slot = newFile(name);
+			const part = `${slot.path}.part`;
 			try {
-				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(slot.path));
+				await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(part), { signal: req.signal });
+				fs.renameSync(part, slot.path);
 			} catch (error) {
+				fs.rmSync(part, { force: true });
 				removeFile(slot.id);
 				throw error;
 			}
@@ -275,9 +287,12 @@ export async function POST(req: Request, ctx: Ctx) {
 				slot = getFile(sourceId);
 			} else if (req.body && !neuralCached(key)) {
 				slot = newFile(q.get("name") || "clip.mp4");
+				const part = `${slot.path}.part`;
 				try {
-					await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(slot.path));
+					await pipeline(Readable.fromWeb(req.body as any), fs.createWriteStream(part), { signal: req.signal });
+					fs.renameSync(part, slot.path);
 				} catch (error) {
+					fs.rmSync(part, { force: true });
 					removeFile(slot.id);
 					throw error;
 				}

@@ -19,6 +19,7 @@ import { isVideoMode } from "@/fal/video";
 import { explain, StudioError } from "@/studio/server/errors";
 import { getFile } from "@/studio/server/files";
 import { stopModalJobsOnClose } from "@/modal/provider";
+import { readLimitedBytes, readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,16 @@ function forbidden(req: Request): Response | null {
 	return null;
 }
 
-const fail = (error: unknown) => json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
+const MAX_JSON_CHARS = 2 * 1024 * 1024;
+const REF_LIMITS: Record<Kind, number> = { image: 30e6, video: 1e9, audio: 200e6 };
+const fail = (error: unknown) => {
+	if (error instanceof RequestBodyTooLarge) return json({ error: "Request body is too large." }, 413);
+	return json({ error: error instanceof StudioError ? error.message : explain(error) }, 400);
+};
+async function readJsonBody<T>(req: Request): Promise<T> {
+	const raw = await readLimitedText(req, MAX_JSON_CHARS);
+	return JSON.parse(raw) as T;
+}
 const kindOf = (k: string | undefined): Kind => (k === "image" || k === "audio" ? k : "video");
 const isDispatchId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
@@ -94,7 +104,7 @@ export async function POST(req: Request, ctx: Ctx) {
 			case "estimate": {
 				// a price that can't be given yet (no words typed, no key, a request refused) is an answer, not a failed
 				// request: the windows ask while the person types, and each 400 was a red line in the console (walks f1)
-				const input = (await req.json()) as GenerateInput;
+				const input = await readJsonBody<GenerateInput>(req);
 				try {
 					return json(head === "estimate-variant" ? await estimateVariant(input) : await estimate(input));
 				} catch (error) {
@@ -102,7 +112,7 @@ export async function POST(req: Request, ctx: Ctx) {
 				}
 			}
 			case "generate": {
-				const { allowed, once, again, retry, resumeOnly, retryStopped, scope, take, variantAccount, confirmModal, approvalAccount, dispatchId, ...g } = (await req.json()) as GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; retryStopped?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string; dispatchId?: string };
+				const { allowed, once, again, retry, resumeOnly, retryStopped, scope, take, variantAccount, confirmModal, approvalAccount, dispatchId, ...g } = await readJsonBody<GenerateInput & { allowed?: number; once?: boolean; again?: boolean; retry?: boolean; resumeOnly?: boolean; retryStopped?: boolean; scope?: string; take?: string; variantAccount?: string; confirmModal?: boolean; approvalAccount?: string; dispatchId?: string }>(req);
 				if (dispatchId !== undefined && !isDispatchId(dispatchId)) throw new StudioError("Invalid generation request.");
 				if (variantAccount !== undefined && (again !== true || typeof variantAccount !== "string" ||
 					!/^[a-f0-9]{64}$/.test(variantAccount) || typeof take !== "string" || !/^[a-f0-9-]{36}$/.test(take))) {
@@ -142,10 +152,26 @@ export async function POST(req: Request, ctx: Ctx) {
 				// A clip or sound that was sent by the streaming upload (/api/studio/upload): the piece is cut from the stored file.
 				const fileId = u.searchParams.get("fileId");
 				if (fileId) return json(await uploadReference(kind, type, { file: getFile(fileId).path }, trim));
-				// A body is read into memory: a refusal comes before the first byte of one that is too big.
-				const declared = Number(req.headers.get("content-length") ?? 0);
-				if (declared > 1e9) throw new StudioError(kind === "image" ? "The reference picture is too big (30 MB at most)." : "This file is too big to send. Trim it on the timeline and pick the selected clip.");
-				const bytes = Buffer.from(await req.arrayBuffer());
+				// A body is read into memory with a strict streaming cap before full allocation.
+				const limit = REF_LIMITS[kind];
+				let rawBytes: Uint8Array;
+				try {
+					rawBytes = await readLimitedBytes(req, limit);
+				} catch (error) {
+					if (error instanceof RequestBodyTooLarge) {
+						return json(
+							{
+								error:
+									kind === "image"
+										? "The reference picture is too big (30 MB at most)."
+										: "This file is too big to send. Trim it on the timeline and pick the selected clip.",
+							},
+							413,
+						);
+					}
+					throw error;
+				}
+				const bytes = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
 				return json(await uploadReference(kind, type, bytes, trim));
 			}
 		}

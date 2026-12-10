@@ -11,6 +11,7 @@ import {
 	manifestCsvHeader,
 	manifestCsvRow,
 } from "@/components/editor/export/manifest";
+import { rejectForeign } from "@/export/server/guard";
 
 export const runtime = "nodejs";
 
@@ -56,6 +57,8 @@ function optionalAttempt(body: { attempt?: unknown; manifest?: ExportManifest })
 }
 
 export async function POST(request: Request) {
+	const blocked = rejectForeign(request);
+	if (blocked) return blocked;
 	const body = (await request.json().catch(() => null)) as {
 		file?: unknown;
 		manifest?: ExportManifest;

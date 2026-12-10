@@ -4,9 +4,11 @@
 // key is pasted (Settings → Services), the free web behind it as the fallback. Pixabay and Pexels give pictures and
 // clips only (their APIs have no music or sounds: pixabay.com/api/docs, 21.11), so music and sounds come from the
 // library and the free web (Openverse: Jamendo, ccMixter, Freesound, Wikimedia), never «from Pixabay».
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { routed } from "../http";
+import { fetchPublicWithRedirects, readResponseBytesLimited, ResponseTooLargeError } from "../safe-fetch";
 import { StudioError } from "../errors";
 import { studioHome } from "../settings";
 import { chosen, keysReady, serviceKey } from "./services";
@@ -67,9 +69,15 @@ export function setPick(kind: SearchKind, pick: SourcePick) {
 	if (pick !== "all" && pick !== "web" && pick !== "library" && !KEYED_FOR[kind].includes(pick)) throw new StudioError("This source isn't offered for that.");
 	const next = { ...readPicks(), [kind]: pick };
 	fs.mkdirSync(studioHome(), { recursive: true });
-	const tmp = `${file()}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
-	fs.renameSync(tmp, file());
+	const tmp = `${file()}.${process.pid}-${crypto.randomUUID()}.tmp`;
+	let renamed = false;
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+		fs.renameSync(tmp, file());
+		renamed = true;
+	} finally {
+		if (!renamed) fs.rmSync(tmp, { force: true });
+	}
 }
 
 /** The keyed services with a key, in the order they are asked: the one picked in Settings → Services first. */
@@ -176,6 +184,8 @@ export async function searchWebAudio(query: string, kind: "music" | "sound", pag
 	return { items, searched: FREE_FOR[kind].map((s) => SOURCE_NAME[s]), ...(plan.note ? { note: plan.note } : {}) };
 }
 
+const MAX_AUDIO_BYTES = 60 * 1024 * 1024;
+
 /** One found music or sound file (only from an address a search here answered), 1 kB … 60 MB. */
 export async function downloadWebAudio(url: string): Promise<{ bytes: ArrayBuffer; type: string }> {
 	let u: URL;
@@ -185,11 +195,24 @@ export async function downloadWebAudio(url: string): Promise<{ bytes: ArrayBuffe
 		throw new StudioError("Not a sound link.");
 	}
 	if (u.protocol !== "https:" || !foundUrl(url)) throw new StudioError("Only sounds a search found can be added.");
-	const res = await fetch(routed(url), { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(120_000) }).catch(() => null);
+	const res = await fetchPublicWithRedirects(
+		url,
+		{ headers: { "User-Agent": UA }, signal: AbortSignal.timeout(120_000) },
+		{ maxHops: 5, useRouted: true },
+	).catch(() => null);
 	if (!res?.ok) throw new StudioError("The sound didn't download: check the internet connection.");
 	const type = (res.headers.get("content-type") ?? "audio/mpeg").split(";")[0];
-	if (!/^audio\/|^application\/ogg/.test(type)) throw new StudioError("That file is not a sound.");
-	const bytes = await res.arrayBuffer();
-	if (bytes.byteLength < 1024 || bytes.byteLength > 60 * 1024 * 1024) throw new StudioError("The sound is empty or too large (over 60 MB).");
+	if (!/^audio\/|^application\/ogg/.test(type)) {
+		void res.body?.cancel().catch(() => {});
+		throw new StudioError("That file is not a sound.");
+	}
+	let bytes: ArrayBuffer;
+	try {
+		bytes = await readResponseBytesLimited(res, MAX_AUDIO_BYTES);
+	} catch (error) {
+		if (error instanceof ResponseTooLargeError) throw new StudioError("The sound is empty or too large (over 60 MB).");
+		throw new StudioError("The sound didn't download: check the internet connection.");
+	}
+	if (bytes.byteLength < 1024 || bytes.byteLength > MAX_AUDIO_BYTES) throw new StudioError("The sound is empty or too large (over 60 MB).");
 	return { bytes, type: type === "audio/mp3" ? "audio/mpeg" : type };
 }

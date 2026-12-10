@@ -6,7 +6,10 @@
 // bounded pieces, which are served at full speed, so playback and seeking are real time.
 //
 // POST { urls: string[] } (app window only, X-Studio header) → { ids }, then GET ?id=… streams one.
-// Only https addresses on public hosts are accepted; ids are random and expire.
+// Only https addresses on public hosts are accepted; every redirect hop is validated against DNS/IP SSRF rules;
+// ids are random and expire.
+import { fetchPublicWithRedirects, isPublicHttps } from "@/studio/server/safe-fetch";
+import { readLimitedText, RequestBodyTooLarge } from "@/utils/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,11 +23,26 @@ interface Entry {
 
 const MAX_ENTRIES = 40;
 const TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_POST_CHARS = 64 * 1024;
 /** Bytes per request to the site: small first piece (fast start), then bigger ones. */
 const FIRST_PIECE = 512 * 1024;
 const PIECE = 4 * 1024 * 1024;
 const UA =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+
+const ALLOWED_MEDIA_TYPES = new Set([
+	"video/mp4",
+	"video/webm",
+	"audio/mp4",
+	"audio/webm",
+	"audio/mpeg",
+	"audio/ogg",
+]);
+
+function safeMediaType(raw: string | null): string {
+	const base = String(raw ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+	return ALLOWED_MEDIA_TYPES.has(base) ? base : "application/octet-stream";
+}
 
 const entries: Map<string, Entry> =
 	((globalThis as Record<string, unknown>).__studioLinkPreview as Map<string, Entry>) ??
@@ -40,27 +58,6 @@ function localOnly(req: Request): Response | null {
 	return null;
 }
 
-/** https on a public host name (no local or private network addresses). */
-function isPublicHttps(raw: string): boolean {
-	let u: URL;
-	try {
-		u = new URL(raw);
-	} catch {
-		return false;
-	}
-	if (u.protocol !== "https:" || u.username || u.password) return false;
-	const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-	if (!host.includes(".") || host.endsWith(".local") || host.endsWith(".localhost") || host.endsWith(".internal")) return false;
-	if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-		const [a, b] = host.split(".").map(Number);
-		if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224) {
-			return false;
-		}
-	}
-	if (host.includes(":")) return false; // literal IPv6
-	return true;
-}
-
 function prune() {
 	const now = Date.now();
 	for (const [id, entry] of entries) if (now - entry.created > TTL_MS) entries.delete(id);
@@ -73,8 +70,10 @@ export async function POST(req: Request) {
 	if (req.headers.get("x-studio") !== "1") return json({ error: "Request rejected" }, 403);
 	let urls: unknown;
 	try {
-		urls = (await req.json())?.urls;
-	} catch {
+		const raw = await readLimitedText(req, MAX_POST_CHARS);
+		urls = (JSON.parse(raw) as { urls?: unknown } | null)?.urls;
+	} catch (error) {
+		if (error instanceof RequestBodyTooLarge) return json({ error: "Request too large" }, 413);
 		return json({ error: "Invalid request" }, 400);
 	}
 	if (!Array.isArray(urls) || urls.length === 0 || urls.length > 4) return json({ error: "Invalid request" }, 400);
@@ -89,11 +88,14 @@ export async function POST(req: Request) {
 }
 
 async function fetchPiece(url: string, start: number, end: number, signal: AbortSignal): Promise<Response> {
-	return fetch(url, {
-		headers: { Range: `bytes=${start}-${end}`, "User-Agent": UA, Accept: "*/*" },
-		signal,
-		redirect: "follow",
-	});
+	return fetchPublicWithRedirects(
+		url,
+		{
+			headers: { Range: `bytes=${start}-${end}`, "User-Agent": UA, Accept: "*/*" },
+			signal,
+		},
+		{ maxHops: 5 },
+	);
 }
 
 /** Total size and type of the stream (one tiny request, remembered). */
@@ -104,7 +106,7 @@ async function describe(entry: Entry, signal: AbortSignal): Promise<boolean> {
 	await res.body?.cancel().catch(() => {});
 	if (!res.ok || !Number.isFinite(total) || total <= 0) return false;
 	entry.size = total;
-	entry.type = res.headers.get("content-type");
+	entry.type = safeMediaType(res.headers.get("content-type"));
 	return true;
 }
 
@@ -170,11 +172,13 @@ export async function GET(req: Request) {
 	return new Response(body, {
 		status: 206,
 		headers: {
-			"Content-Type": entry.type ?? "application/octet-stream",
+			"Content-Type": safeMediaType(entry.type),
 			"Content-Length": String(end - start + 1),
 			"Content-Range": `bytes ${start}-${end}/${size}`,
 			"Accept-Ranges": "bytes",
 			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "default-src 'none'; sandbox",
 		},
 	});
 }

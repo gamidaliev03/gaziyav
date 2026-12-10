@@ -4,6 +4,8 @@
 // a processed copy of the clip through the AI-effect cache (neural.ts); the sound is copied as it is. ⌘Z or "Use
 // original" brings the original back (neural/apply.ts). And Adjust → Color match: the clip's colours brought to a
 // reference picture or clip (its histogram comes from the editor) by matching the histograms channel by channel.
+import crypto from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { IS_WINDOWS } from "@/platform/os";
@@ -11,7 +13,6 @@ import type { AiRun, AiRunResult } from "./audio-ai";
 import { CancelledError, StudioError } from "./errors";
 import { colourTags, matchColour, probe } from "./media";
 import { findTool, reason, run } from "./tools";
-import fs from "node:fs";
 
 export const VIDEO_OPS = ["deflicker", "autocolor", "colormatch"] as const;
 export type VideoOp = (typeof VIDEO_OPS)[number];
@@ -90,7 +91,11 @@ export function matchLut(clip: number[][], reference: number[][], strength: numb
 
 function graphFor(op: VideoOp, params: Record<string, string | number>, lut = ""): string {
 	if (op === "colormatch") return `lut1d=file=${lut}`;
-	if (op === "deflicker") return `deflicker=size=${FLICKER_FRAMES[String(params.amount)] ?? FLICKER_FRAMES.medium}:mode=am`;
+	if (op === "deflicker") {
+		const amountKey = String(params.amount ?? "");
+		const size = Object.hasOwn(FLICKER_FRAMES, amountKey) ? FLICKER_FRAMES[amountKey] : FLICKER_FRAMES.medium;
+		return `deflicker=size=${size}:mode=am`;
+	}
 	// White balance mixed in at Strength (grey world can over-correct a scene of one colour), then levels.
 	const s = amount(params, 0.6);
 	return `split=2[o][w];[w]grayworld[g];[o][g]blend=all_mode=normal:all_opacity=${s.toFixed(2)},normalize=smoothing=30:independence=0.4:strength=${(s * 0.8).toFixed(2)}`;
@@ -102,42 +107,51 @@ export async function runVideoOp(op: VideoOp, r: AiRun): Promise<AiRunResult> {
 	const colour = await colourTags(r.source, r.signal);
 	const start = r.start ?? 0;
 	const length = r.duration ?? Math.max(0.1, info.duration - start);
-	const out = `${r.out}.part.mov`;
+	const out = `${r.out}.${process.pid}-${crypto.randomUUID()}.part.mov`;
 	let lut = "";
-	if (op === "colormatch") {
-		const reference = parseHistogram(String(r.params.ref ?? ""));
-		r.job.detail("process", "Measuring the colours");
-		// The LUT file sits in a temporary folder: a filter graph can't take every path (spaces, colons) as it is.
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-lut-"));
-		lut = path.join(dir, "match.cube");
-		fs.writeFileSync(lut, matchLut(await clipHistogram(r.source, start, length, r.signal), reference, amount(r.params, 0.8)));
+	let renamed = false;
+	try {
+		if (op === "colormatch") {
+			const reference = parseHistogram(String(r.params.ref ?? ""));
+			r.job.detail("process", "Measuring the colours");
+			// The LUT file sits in a temporary folder: a filter graph can't take every path (spaces, colons) as it is.
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gaziyav-lut-"));
+			lut = path.join(dir, "match.cube");
+			fs.writeFileSync(lut, matchLut(await clipHistogram(r.source, start, length, r.signal), reference, amount(r.params, 0.8)));
+		}
+		const rate = Math.max(8, Math.min(40, Math.round((info.width * info.height * 30) / 1e6 * 0.25)));
+		const encoder = IS_WINDOWS ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"] : ["-c:v", "h264_videotoolbox", "-b:v", `${rate}M`, "-allow_sw", "1"];
+		const args = [
+			"-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats",
+			...(start > 0 ? ["-ss", start.toFixed(3)] : []), "-i", r.source, ...(r.duration != null ? ["-t", length.toFixed(3)] : []),
+			"-filter_complex", `[0:v:0]${graphFor(op, r.params, lut)},format=yuv420p[v]`, "-map", "[v]", "-map", "0:a:0?",
+			...encoder, "-c:a", "copy", "-movflags", "+faststart", "-f", "mov", out,
+		];
+		r.job.detail("process", op === "deflicker" ? "Evening out the flicker" : op === "colormatch" ? "Matching the colours" : "Correcting the colour");
+		const res = await run(findTool("ffmpeg"), args, {
+			timeout: Math.max(600, length * 20),
+			signal: r.signal,
+			onLine: (line) => {
+				const us = /^out_time_us=(\d+)/.exec(line);
+				if (us) r.job.progress("process", Math.min(0.97, Number(us[1]) / 1e6 / length));
+			},
+		});
+		if (r.signal.aborted) throw new CancelledError();
+		if (res.status !== 0 || !fs.existsSync(out)) {
+			throw new StudioError(`${op === "deflicker" ? "Remove flickers" : op === "colormatch" ? "Color match" : "AI color correction"} stopped: ${reason(res)}`);
+		}
+		if (await matchColour(out, colour, r.out, r.signal)) {
+			fs.rmSync(out, { force: true });
+			renamed = true;
+		} else {
+			fs.renameSync(out, r.out);
+			renamed = true;
+		}
+		const done = await probe(r.out, r.signal);
+		const engine = op === "deflicker" ? "ffmpeg deflicker" : op === "colormatch" ? "histogram match" : "grey world + levels";
+		return { engine, seconds: done.duration, width: done.width, height: done.height };
+	} finally {
+		if (lut) fs.rmSync(path.dirname(lut), { recursive: true, force: true });
+		if (!renamed) fs.rmSync(out, { force: true });
 	}
-	const rate = Math.max(8, Math.min(40, Math.round((info.width * info.height * 30) / 1e6 * 0.25)));
-	const encoder = IS_WINDOWS ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"] : ["-c:v", "h264_videotoolbox", "-b:v", `${rate}M`, "-allow_sw", "1"];
-	const args = [
-		"-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats",
-		...(start > 0 ? ["-ss", start.toFixed(3)] : []), "-i", r.source, ...(r.duration != null ? ["-t", length.toFixed(3)] : []),
-		"-filter_complex", `[0:v:0]${graphFor(op, r.params, lut)},format=yuv420p[v]`, "-map", "[v]", "-map", "0:a:0?",
-		...encoder, "-c:a", "copy", "-movflags", "+faststart", "-f", "mov", out,
-	];
-	r.job.detail("process", op === "deflicker" ? "Evening out the flicker" : op === "colormatch" ? "Matching the colours" : "Correcting the colour");
-	const res = await run(findTool("ffmpeg"), args, {
-		timeout: Math.max(600, length * 20),
-		signal: r.signal,
-		onLine: (line) => {
-			const us = /^out_time_us=(\d+)/.exec(line);
-			if (us) r.job.progress("process", Math.min(0.97, Number(us[1]) / 1e6 / length));
-		},
-	});
-	if (lut) fs.rmSync(path.dirname(lut), { recursive: true, force: true });
-	if (r.signal.aborted) throw new CancelledError();
-	if (res.status !== 0 || !fs.existsSync(out)) {
-		fs.rmSync(out, { force: true });
-		throw new StudioError(`${op === "deflicker" ? "Remove flickers" : op === "colormatch" ? "Color match" : "AI color correction"} stopped: ${reason(res)}`);
-	}
-	if (await matchColour(out, colour, r.out, r.signal)) fs.rmSync(out, { force: true });
-	else fs.renameSync(out, r.out);
-	const done = await probe(r.out, r.signal);
-	const engine = op === "deflicker" ? "ffmpeg deflicker" : op === "colormatch" ? "histogram match" : "grey world + levels";
-	return { engine, seconds: done.duration, width: done.width, height: done.height };
 }

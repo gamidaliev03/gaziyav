@@ -5,11 +5,17 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import { findTool, run } from "@/studio/server/tools";
-import { type AudioFileFormat, audioArgs, type ExportTarget, type TranscodeExtras, transcodeArgs } from "../target";
+import {
+	assertValidTarget,
+	type AudioFileFormat,
+	audioArgs,
+	type ExportTarget,
+	type TranscodeExtras,
+	transcodeArgs,
+} from "../target";
+import { isValidCompactRate } from "../compact";
 import { exactRate, rateValue } from "../frame-count";
 import { endSoundAt, findMoov } from "../mp4-edit-list";
 import { partPath, placeFile } from "./place";
@@ -47,6 +53,147 @@ export type TranscodeJob =
  */
 export type ExportFallback = "smooth" | "upscale" | "hardware";
 const forced = (job: TranscodeJob, step: ExportFallback) => process.env.STUDIO_TEST === "1" && "target" in job && !!job.force?.includes(step);
+
+const AUDIO_FORMATS = new Set<Exclude<AudioFileFormat, "wav">>(["mp3", "aac", "flac"]);
+const FALLBACK_STEPS = new Set<ExportFallback>(["smooth", "upscale", "hardware"]);
+const MAX_DURATION_S = 86400 * 7;
+
+const finiteIntIn = (v: unknown, min: number, max: number): v is number =>
+	typeof v === "number" && Number.isInteger(v) && Number.isFinite(v) && v >= min && v <= max;
+const finiteNumIn = (v: unknown, min: number, max: number): v is number =>
+	typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+
+/** Strictly validates and normalizes a client-supplied transcode job before any ffmpeg/helper invocation. */
+export function validateTranscodeJob(raw: unknown): TranscodeJob {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new RangeError("Unknown export settings.");
+	const obj = raw as Record<string, unknown>;
+	const hasAudio = "audio" in obj && obj.audio !== undefined;
+	const hasTarget = "target" in obj && obj.target !== undefined;
+	if (hasAudio === hasTarget) throw new RangeError("Unknown export settings.");
+	if (hasAudio) {
+		if (typeof obj.audio !== "string" || !AUDIO_FORMATS.has(obj.audio as Exclude<AudioFileFormat, "wav">)) {
+			throw new RangeError("Invalid audio export format.");
+		}
+		return { audio: obj.audio as Exclude<AudioFileFormat, "wav"> };
+	}
+	const rawTarget = obj.target;
+	if (!rawTarget || typeof rawTarget !== "object" || Array.isArray(rawTarget)) {
+		throw new RangeError("Invalid export target.");
+	}
+	const t = rawTarget as Record<string, unknown>;
+	const target: ExportTarget = assertValidTarget({
+		container: t.container as ExportTarget["container"],
+		codec: (t.container === "gif" && t.codec === undefined ? "h264" : t.codec) as ExportTarget["codec"],
+		width: t.width as number,
+		height: t.height as number,
+		fps: t.fps as number,
+		bitrate: t.bitrate as number,
+		color: t.color as ExportTarget["color"],
+		bitDepth: t.bitDepth as ExportTarget["bitDepth"],
+		hardware: Boolean(t.hardware),
+	});
+
+	let upscale: { scale: 2 | 4 } | undefined;
+	if (obj.upscale !== undefined) {
+		if (!obj.upscale || typeof obj.upscale !== "object" || Array.isArray(obj.upscale)) {
+			throw new RangeError("Invalid upscale settings.");
+		}
+		const scale = (obj.upscale as Record<string, unknown>).scale;
+		if (scale !== 2 && scale !== 4) throw new RangeError("Invalid upscale scale.");
+		upscale = { scale };
+	}
+
+	let smooth: { factor: number; fps: number; frames?: number; cut?: number; cuts?: number[] } | undefined;
+	if (obj.smooth !== undefined) {
+		if (!obj.smooth || typeof obj.smooth !== "object" || Array.isArray(obj.smooth)) {
+			throw new RangeError("Invalid smooth settings.");
+		}
+		const s = obj.smooth as Record<string, unknown>;
+		if (!finiteNumIn(s.factor, 1, 16) || !finiteNumIn(s.fps, 1, 240)) {
+			throw new RangeError("Invalid smooth frame rate or factor.");
+		}
+		let frames: number | undefined;
+		if (s.frames !== undefined) {
+			if (!finiteIntIn(s.frames, 0, 100_000_000)) throw new RangeError("Invalid smooth frame count.");
+			frames = s.frames;
+		}
+		let cut: number | undefined;
+		if (s.cut !== undefined) {
+			if (!finiteNumIn(s.cut, 0, MAX_DURATION_S)) throw new RangeError("Invalid smooth cut.");
+			cut = s.cut;
+		}
+		let cuts: number[] | undefined;
+		if (s.cuts !== undefined) {
+			if (!Array.isArray(s.cuts) || s.cuts.length > 50_000 || s.cuts.some((c) => !finiteNumIn(c, 0, MAX_DURATION_S))) {
+				throw new RangeError("Invalid smooth cuts.");
+			}
+			cuts = s.cuts as number[];
+		}
+		smooth = { factor: s.factor, fps: s.fps, ...(frames !== undefined ? { frames } : {}), ...(cut !== undefined ? { cut } : {}), ...(cuts !== undefined ? { cuts } : {}) };
+	}
+
+	let force: ExportFallback[] | undefined;
+	if (obj.force !== undefined) {
+		if (!Array.isArray(obj.force) || obj.force.some((x) => typeof x !== "string" || !FALLBACK_STEPS.has(x as ExportFallback))) {
+			throw new RangeError("Invalid force fallback list.");
+		}
+		force = obj.force as ExportFallback[];
+	}
+
+	let compact: CompactJob | undefined;
+	if (obj.compact !== undefined) {
+		if (!obj.compact || typeof obj.compact !== "object" || Array.isArray(obj.compact)) {
+			throw new RangeError("Invalid compact settings.");
+		}
+		const c = obj.compact as Record<string, unknown>;
+		if (
+			!finiteNumIn(c.bytes, 1, 1e12) ||
+			!finiteIntIn(c.width, 2, 16384) ||
+			!finiteIntIn(c.height, 2, 16384) ||
+			!isValidCompactRate(c.rate) ||
+			typeof c.audio !== "boolean"
+		) {
+			throw new RangeError("Invalid compact settings.");
+		}
+		let frames: number | undefined;
+		if (c.frames !== undefined) {
+			if (!finiteIntIn(c.frames, 0, 100_000_000)) throw new RangeError("Invalid compact frames.");
+			frames = c.frames;
+		}
+		let cuts: number[] | undefined;
+		if (c.cuts !== undefined) {
+			if (!Array.isArray(c.cuts) || c.cuts.length > 50_000 || c.cuts.some((x) => !finiteNumIn(x, 0, MAX_DURATION_S))) {
+				throw new RangeError("Invalid compact cuts.");
+			}
+			cuts = c.cuts as number[];
+		}
+		let master: { width: number; height: number } | undefined;
+		if (c.master !== undefined) {
+			if (!c.master || typeof c.master !== "object" || Array.isArray(c.master)) throw new RangeError("Invalid compact master size.");
+			const m = c.master as Record<string, unknown>;
+			if (!finiteIntIn(m.width, 2, 16384) || !finiteIntIn(m.height, 2, 16384)) throw new RangeError("Invalid compact master size.");
+			master = { width: m.width, height: m.height };
+		}
+		compact = {
+			bytes: c.bytes,
+			width: c.width,
+			height: c.height,
+			rate: c.rate,
+			audio: c.audio,
+			...(frames !== undefined ? { frames } : {}),
+			...(cuts !== undefined ? { cuts } : {}),
+			...(master !== undefined ? { master } : {}),
+		};
+	}
+
+	return {
+		target,
+		...(upscale ? { upscale } : {}),
+		...(smooth ? { smooth } : {}),
+		...(force ? { force } : {}),
+		...(compact ? { compact } : {}),
+	};
+}
 
 /**
  * Stops `child` when `signal` aborts — also when it has aborted already: a Cancel that lands between the check and the
@@ -113,13 +260,23 @@ const WORK = path.join(os.tmpdir(), "Gaziyav-export-work");
 const ready = new Map<string, string>();
 const placing = new Set<string>();
 
-/** What macOS and Windows take as a file name: no folders, no ":" "/" "\", never empty. */
+function assertContained(folder: string, target: string): string {
+	const root = path.resolve(folder);
+	const resolved = path.resolve(target);
+	const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+	if (!resolved.startsWith(prefix)) throw new Error("Invalid export filename.");
+	return resolved;
+}
+
+/** What macOS and Windows take as a file name: no folders, no ":" "/" "\", never "." / ".." / dot-only. */
 export function safeName(name: string): string {
-	const base = [...path.basename(String(name)).replace(/[/:\\]/g, ".")]
+	const base = [...path.basename(String(name ?? "")).replace(/[/:\\]/g, ".")]
 		.filter((char) => char.charCodeAt(0) >= 32)
 		.join("")
-		.trim();
-	return (base || "Export").slice(0, 200);
+		.trim()
+		.replace(/^\.+/, "");
+	if (!base || /^\.+$/.test(base)) return "Export";
+	return base.slice(0, 200);
 }
 
 /** The «Export to» folder the user picked: absolute, there, a folder. */
@@ -137,7 +294,91 @@ export function checkFolder(folder: string): string {
 
 async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, signal?: AbortSignal): Promise<number> {
 	if (!body) throw new Error("Nothing was sent to save.");
-	await pipeline(Readable.fromWeb(body as unknown as import("node:stream/web").ReadableStream<Uint8Array>), fs.createWriteStream(file), { signal });
+	signal?.throwIfAborted();
+	const out = fs.createWriteStream(file);
+	const reader = body.getReader();
+	let streamError: Error | null = null;
+	const onError = (err: Error) => {
+		streamError = err;
+	};
+	out.on("error", onError);
+	const onAbort = () => {
+		const abortErr = new DOMException("Cancelled", "AbortError");
+		out.destroy(abortErr);
+		void reader.cancel(abortErr).catch(() => {});
+	};
+	signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		for (;;) {
+			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+			if (streamError) throw streamError;
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+			if (streamError) throw streamError;
+			if (!value || value.byteLength === 0) continue;
+			if (!out.write(value)) {
+				await new Promise<void>((resolve, reject) => {
+					const cleanup = () => {
+						out.off("drain", onDrain);
+						out.off("error", onDrainError);
+						out.off("close", onClose);
+						signal?.removeEventListener("abort", onDrainAbort);
+					};
+					const onDrain = () => {
+						cleanup();
+						resolve();
+					};
+					const onDrainError = (err: Error) => {
+						cleanup();
+						reject(err);
+					};
+					const onClose = () => {
+						cleanup();
+						reject(streamError ?? new Error("Write stream closed prematurely."));
+					};
+					const onDrainAbort = () => {
+						cleanup();
+						reject(new DOMException("Cancelled", "AbortError"));
+					};
+					out.once("drain", onDrain);
+					out.once("error", onDrainError);
+					out.once("close", onClose);
+					signal?.addEventListener("abort", onDrainAbort, { once: true });
+				});
+			}
+		}
+		if (streamError) throw streamError;
+		await new Promise<void>((resolve, reject) => {
+			const cleanup = () => {
+				out.off("finish", onFinish);
+				out.off("error", onEndError);
+			};
+			const onFinish = () => {
+				cleanup();
+				resolve();
+			};
+			const onEndError = (err: Error) => {
+				cleanup();
+				reject(err);
+			};
+			out.once("finish", onFinish);
+			out.once("error", onEndError);
+			out.end();
+		});
+	} catch (error) {
+		void reader.cancel().catch(() => {});
+		if (!out.destroyed) out.destroy();
+		await new Promise<void>((resolve) => {
+			if (out.closed) return resolve();
+			out.once("close", () => resolve());
+		});
+		throw error;
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
+		out.off("error", onError);
+		reader.releaseLock();
+	}
 	// on the disk before it gets its name (a power cut after the rename must not leave a file of nothing)
 	const fd = fs.openSync(file, "r+");
 	try {
@@ -151,7 +392,7 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 /** Saves the request body as `name` in `folder` (a free name), returns the path. */
 export async function saveToFolder({ body, folder, name, signal }: { body: ReadableStream<Uint8Array> | null; folder: string; name: string; signal?: AbortSignal }) {
 	const dir = checkFolder(folder);
-	const target = path.join(dir, safeName(name));
+	const target = assertContained(dir, path.join(dir, safeName(name)));
 	const part = partPath(target);
 	try {
 		await writeBody(body, part, signal);
@@ -224,6 +465,8 @@ export async function transcode({
 	onStage?: (stage: string) => void;
 	signal?: AbortSignal;
 }): Promise<{ path: string; id?: string; bytes: number; fallbacks?: { step: ExportFallback; reason: string }[]; compact?: CompactResult }> {
+	const validJob = validateTranscodeJob(job);
+	job = validJob;
 	const fallbacks: { step: ExportFallback; reason: string }[] = [];
 	let compact: CompactResult | undefined;
 	const fellBack = (step: ExportFallback, error: unknown) => fallbacks.push({ step, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
@@ -233,10 +476,11 @@ export async function transcode({
 	const id = `${process.pid}-${randomUUID()}`;
 	const workspace = path.join(WORK, id);
 	const dir = path.join(workspace, "work");
+	const resultDir = path.join(workspace, "result");
 	// A master the app already has on disk is read where it is: no second copy of gigabytes, no time spent copying.
 	const input = inputFile ?? path.join(dir, "audio" in job ? "mix.wav" : "master.mp4");
 	const file = safeName(name);
-	const output = path.join(workspace, "result", file);
+	const output = assertContained(resultDir, path.join(resultDir, file));
 	try {
 		fs.mkdirSync(dir, { recursive: true });
 		fs.mkdirSync(path.dirname(output));
@@ -359,7 +603,9 @@ export async function placeReady(id: string, folder: string, name?: string, sign
 	if (placing.has(id)) throw new Error("This export is already being saved.");
 	placing.add(id);
 	try {
-		const saved = await placeFile(file, path.join(checkFolder(folder), safeName(name || path.basename(file))), signal);
+		const targetDir = checkFolder(folder);
+		const target = assertContained(targetDir, path.join(targetDir, safeName(name || path.basename(file))));
+		const saved = await placeFile(file, target, signal);
 		ready.delete(id);
 		fs.rmSync(path.join(WORK, id), { recursive: true, force: true });
 		return saved;
