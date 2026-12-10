@@ -4,6 +4,7 @@ import type { RenderIssue } from "./compositor/types";
 export interface PreviewRendererLike {
 	fps: { numerator: number; denominator: number };
 	lastFrameLate: Promise<void> | null;
+	lastFrameIssues?: RenderIssue[];
 	lastFrameMissingLayers?: RenderIssue[];
 	showsOwnFrame(): boolean;
 	isCompositorBlocked(): boolean;
@@ -48,7 +49,10 @@ export interface PreviewSchedulerOptions {
 	getSnapshot: () => PreviewSnapshot | null;
 	onCompositorAvailable: (listener: () => void) => () => void;
 	onBeforeRender?: (snapshot: PreviewSnapshot, renderer: PreviewRendererLike) => void;
-	onPresented?: (snapshot: PreviewSnapshot, info: { late: Promise<void> | null; incomplete: boolean }) => void;
+	onPresented?: (
+		snapshot: PreviewSnapshot,
+		info: { late: Promise<void> | null; incomplete: boolean; issues: RenderIssue[] },
+	) => void;
 	isLastFrameIncomplete?: () => boolean;
 	isWarmingShaders?: () => boolean;
 	onPersistentFailure?: (failure: PreviewPersistentFailure | null) => void;
@@ -338,7 +342,11 @@ export class PreviewFrameScheduler {
 				}
 				this.setPersistentFailure(null);
 				this.metrics.presentedFrames += 1;
-				this.options.onPresented?.(snapshot, { late, incomplete: isIncomplete });
+				this.options.onPresented?.(snapshot, {
+					late,
+					incomplete: isIncomplete,
+					issues: renderer.lastFrameIssues ?? [],
+				});
 
 				if (late) {
 					void late.then(() => {

@@ -18,6 +18,7 @@ export type RenderIssueKind =
 	| "missing-transition"
 	| "shader-compile-failed"
 	| "missing-aux-texture"
+	| "invalid-effect-resource"
 	| "missing-video-frame";
 
 export type RenderIssue = {
@@ -29,6 +30,8 @@ export type RenderIssue = {
 	mediaId?: string;
 	shader?: string;
 	textureId?: string;
+	resource?: string;
+	reason?: string;
 	sourceSeconds?: number;
 	frame?: number;
 };

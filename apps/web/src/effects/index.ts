@@ -6,6 +6,7 @@ import type {
 	Effect,
 	EffectDefinition,
 	EffectPass,
+	EffectResourceIssue,
 	EffectTimeContext,
 } from "@/effects/types";
 import { VISUAL_ELEMENT_TYPES } from "@/timeline";
@@ -47,6 +48,24 @@ export function resolveEffectPasses({
 	}));
 	cache?.set(originalParams, passes);
 	return passes;
+}
+
+/**
+ * Validates required serialized resources on an active effect before pass generation can collapse
+ * invalid payloads into zero passes (RF-02).
+ */
+export function validateEffectResources({
+	definition,
+	effectParams,
+}: {
+	definition: EffectDefinition;
+	effectParams: ParamValues;
+}): EffectResourceIssue[] {
+	if (!definition.validateResources) return [];
+	const params = definition.params.some((param) => !(param.key in effectParams))
+		? { ...buildDefaultParamValues(definition.params), ...effectParams }
+		: effectParams;
+	return definition.validateResources(params);
 }
 
 /** Builds the element-local time context from timeline ticks. */

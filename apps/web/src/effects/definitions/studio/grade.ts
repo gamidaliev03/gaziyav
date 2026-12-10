@@ -20,7 +20,7 @@ import { buildGaussianBlurPasses } from "@/effects/definitions/blur";
 import { IDENTITY_CURVE } from "@/colour/grade/spline";
 import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
-import type { EffectDefinition, EffectPass, EffectPassTextureSlot, EffectRenderParams } from "@/effects/types";
+import type { EffectDefinition, EffectPass, EffectPassTextureSlot, EffectRenderParams, EffectResourceIssue } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
 import { registerAuxTextureProvider } from "@/services/renderer/compositor/aux-textures";
 import { numberParam } from "./shader-effect";
@@ -277,6 +277,37 @@ export function gradeLutTextureId(p: ParamValues): string | null {
 	return lookTextureId(lut);
 }
 
+/**
+ * Validates required custom LUT data on an active Grade node before pass generation can
+ * collapse an invalid custom LUT into zero passes (RF-02).
+ * Mix at 0 (intentionally bypassed node) and `lut !== "custom"` are valid.
+ */
+export function validateGradeResources(p: ParamValues): EffectResourceIssue[] {
+	if (nodeNumber(p, "mix") <= 0) return [];
+	const lut = typeof p.lut === "string" ? p.lut : "none";
+	if (lut !== "custom") return [];
+	const lutName = typeof p.lutName === "string" && p.lutName.trim() ? ` «${p.lutName.trim()}»` : "";
+	if (typeof p.lutData !== "string" || p.lutData.trim().length === 0) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "missing-lut-data",
+				message: `Custom LUT${lutName} in Grade is missing its LUT data. Re-import the .cube file or set LUT to None.`,
+			},
+		];
+	}
+	if (customLutTextureId(p.lutData) === null) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "corrupt-lut-data",
+				message: `Custom LUT${lutName} in Grade has damaged or invalid LUT data. Re-import the .cube file or set LUT to None.`,
+			},
+		];
+	}
+	return [];
+}
+
 const LABELS: Record<string, string> = {
 	contrast: "Contrast",
 	pivot: "Pivot",
@@ -383,5 +414,6 @@ export const gradeEffect: EffectDefinition = {
 	hidden: true,
 	params,
 	shaders: SHADERS,
+	validateResources: validateGradeResources,
 	renderer: { passes: [], buildPasses },
 };

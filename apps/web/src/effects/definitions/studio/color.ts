@@ -2,7 +2,7 @@ import { buildEffectParamPaths, hasEffectParamAnimation } from "@/animation/effe
 import type { EffectParamPath, ElementAnimations } from "@/animation/types";
 import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
-import type { ColorComponent, EffectDefinition, EffectPass, EffectRenderParams } from "@/effects/types";
+import type { ColorComponent, EffectDefinition, EffectPass, EffectRenderParams, EffectResourceIssue } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
 import { num, numberParam } from "./shader-effect";
 
@@ -325,6 +325,37 @@ export function colorLutTextureId(p: ParamValues): string | null {
 	return lookTextureId(look);
 }
 
+/**
+ * Validates required custom LUT data on an active Color effect before pass generation can
+ * collapse an invalid custom look into zero passes (RF-02).
+ * Intentionally bypassed filter (`filterEnabled: false`) and `look !== "custom"` are valid.
+ */
+export function validateColorResources(p: ParamValues): EffectResourceIssue[] {
+	if (!colorComponentEnabled(p, "filter")) return [];
+	const look = typeof p.look === "string" ? p.look : "none";
+	if (look !== "custom") return [];
+	const lutName = typeof p.lutName === "string" && p.lutName.trim() ? ` «${p.lutName.trim()}»` : "";
+	if (typeof p.lutData !== "string" || p.lutData.trim().length === 0) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "missing-lut-data",
+				message: `Custom LUT${lutName} in Color is missing its LUT data. Re-import the .cube file or set Look to None.`,
+			},
+		];
+	}
+	if (customLutTextureId(p.lutData) === null) {
+		return [
+			{
+				resource: "custom-lut",
+				reason: "corrupt-lut-data",
+				message: `Custom LUT${lutName} in Color has damaged or invalid LUT data. Re-import the .cube file or set Look to None.`,
+			},
+		];
+	}
+	return [];
+}
+
 /** Curve channels and the five points of each (output %, at input 0, 25, 50, 75, 100 %). */
 export const CURVE_CHANNELS = ["m", "r", "g", "b"] as const;
 export type CurveChannel = (typeof CURVE_CHANNELS)[number];
@@ -523,5 +554,6 @@ export const colorEffect: EffectDefinition = {
 	hidden: true,
 	params,
 	shaders: SHADERS,
+	validateResources: validateColorResources,
 	renderer: { passes: [], buildPasses, staticPasses: true },
 };

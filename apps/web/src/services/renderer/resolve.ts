@@ -16,8 +16,10 @@ import {
 	buildEffectTimeContext,
 	effectsRegistry,
 	resolveEffectPasses,
+	validateEffectResources,
 } from "@/effects";
-import type { Effect, EffectPass, EffectTimeContext } from "@/effects/types";
+import type { Effect, EffectDefinition, EffectPass, EffectTimeContext } from "@/effects/types";
+import type { ParamValues } from "@/params";
 import { getSourceTimeAtClipTime } from "@/retime";
 import { applyTrackerFx, hasActiveFx } from "@/motion/region-fx";
 import { pickSmoothProxy } from "@/motion/smooth";
@@ -141,10 +143,51 @@ function fileIdentity(file: unknown): number {
 }
 
 function recordIssue(context: ResolveContext, issue: RenderIssue): void {
-	const key = `${issue.kind}|${issue.effectType ?? ""}|${issue.effectId ?? ""}|${issue.clipId ?? ""}|${issue.mediaId ?? ""}|${issue.shader ?? ""}`;
+	const key = `${issue.kind}|${issue.effectType ?? ""}|${issue.effectId ?? ""}|${issue.clipId ?? ""}|${issue.mediaId ?? ""}|${issue.shader ?? ""}|${issue.resource ?? ""}|${issue.reason ?? ""}`;
 	if (context.seenIssues.has(key)) return;
 	context.seenIssues.add(key);
 	context.issues.push(issue);
+}
+
+/**
+ * Validates required serialized resources on an active effect BEFORE `resolveEffectPasses`
+ * can collapse an invalid payload into 0 passes (RF-02). Records typed issues carrying clip &
+ * effect IDs for preview diagnosis, and throws `IncompleteRenderError` in strict/export mode.
+ */
+function checkEffectResources({
+	definition,
+	effectParams,
+	effectType,
+	effectId,
+	clipId,
+	context,
+}: {
+	definition: EffectDefinition;
+	effectParams: ParamValues;
+	effectType: string;
+	effectId?: string;
+	clipId?: string;
+	context: ResolveContext;
+}): void {
+	const resourceIssues = validateEffectResources({ definition, effectParams });
+	if (resourceIssues.length === 0) return;
+	const targetParts: string[] = [];
+	if (clipId) targetParts.push(`clip: ${clipId}`);
+	if (effectId) targetParts.push(`effect: ${effectId}`);
+	const targetSuffix = targetParts.length > 0 ? ` (${targetParts.join(", ")})` : "";
+	const issues: RenderIssue[] = resourceIssues.map((item) => ({
+		kind: "invalid-effect-resource",
+		effectType,
+		...(effectId ? { effectId } : {}),
+		...(clipId ? { clipId } : {}),
+		resource: item.resource,
+		reason: item.reason,
+		message: `${item.message}${targetSuffix}`,
+	}));
+	for (const issue of issues) recordIssue(context, issue);
+	if (context.strict) {
+		throw new IncompleteRenderError(issues[0].message, issues);
+	}
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -464,6 +507,14 @@ function resolveEffectPassGroups({
 			localTime,
 		});
 		const definition = effectsRegistry.get(effect.type);
+		checkEffectResources({
+			definition,
+			effectParams: resolvedParams,
+			effectType: effect.type,
+			effectId: effect.id,
+			clipId,
+			context,
+		});
 		const passes = resolveEffectPasses({
 			definition,
 			effectParams: resolvedParams,
@@ -807,6 +858,7 @@ async function resolveImageNode({
 		context,
 		sourceWidth: source.width,
 		sourceHeight: source.height,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -841,6 +893,7 @@ async function resolveStickerNode({
 		context,
 		sourceWidth,
 		sourceHeight,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -866,6 +919,7 @@ function resolveGraphicNode({
 		context,
 		sourceWidth: DEFAULT_GRAPHIC_SOURCE_SIZE,
 		sourceHeight: DEFAULT_GRAPHIC_SOURCE_SIZE,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -1116,11 +1170,12 @@ function resolveEffectLayerNode({
 		return null;
 	}
 
+	const effectId = node.params.effectId ?? node.params.animation?.effectId;
 	if (!effectsRegistry.has(node.params.effectType)) {
 		const issue: RenderIssue = {
 			kind: "missing-effect",
 			effectType: node.params.effectType,
-			effectId: node.params.animation?.effectId,
+			effectId,
 			clipId: node.params.elementId,
 			message: `Active adjustment-layer effect «${node.params.effectType}» is unavailable`,
 		};
@@ -1139,16 +1194,25 @@ function resolveEffectLayerNode({
 		elementDuration: authoredDuration,
 	});
 	const animation = node.params.animation;
+	const resolvedParams = animation
+		? resolveEffectParamsAtTime({
+				effectId: animation.effectId,
+				params: node.params.effectParams,
+				animations: animation.channels,
+				localTime: localTicks,
+			})
+		: node.params.effectParams;
+	checkEffectResources({
+		definition,
+		effectParams: resolvedParams,
+		effectType: node.params.effectType,
+		effectId,
+		clipId: node.params.elementId,
+		context,
+	});
 	const passes = resolveEffectPasses({
 		definition,
-		effectParams: animation
-			? resolveEffectParamsAtTime({
-					effectId: animation.effectId,
-					params: node.params.effectParams,
-					animations: animation.channels,
-					localTime: localTicks,
-				})
-			: node.params.effectParams,
+		effectParams: resolvedParams,
 		width: context.renderer.width,
 		height: context.renderer.height,
 		time: effectTimeFor({

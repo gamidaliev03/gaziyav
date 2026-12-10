@@ -67,6 +67,16 @@ export interface EffectShaderSource {
 	wgsl: string;
 }
 
+/** A missing or invalid required serialized resource on an active effect (RF-02). */
+export interface EffectResourceIssue {
+	/** Machine-readable resource kind (e.g. "custom-lut"). */
+	resource: string;
+	/** Machine-readable failure reason (e.g. "missing-lut-data" | "corrupt-lut-data"). */
+	reason: string;
+	/** Human-readable diagnosis shown in preview and strict export errors. */
+	message: string;
+}
+
 export interface EffectDefinition {
 	type: string;
 	name: string;
@@ -77,6 +87,11 @@ export interface EffectDefinition {
 	category?: string;
 	/** Runtime shaders this effect needs; registered lazily with the engine. */
 	shaders?: EffectShaderSource[];
+	/**
+	 * Validates required serialized resources for an active (non-bypassed) effect instance
+	 * before pass generation can fold it to 0 passes (RF-02).
+	 */
+	validateResources?: (params: ParamValues) => EffectResourceIssue[];
 	/** Hidden from the Effects grid (e.g. color correction lives in «Цвет»). */
 	hidden?: boolean;
 	/** Parameter overrides for the tile preview only (effects that are neutral by default). */

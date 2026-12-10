@@ -269,6 +269,7 @@ function buildElementNode({
 						timeOffset: element.startTime,
 						duration: element.duration,
 						elementId: element.id,
+						effectId: element.id,
 						animation: element.animations ? { effectId: element.id, channels: element.animations } : undefined,
 					}));
 				}
@@ -282,6 +283,7 @@ function buildElementNode({
 							timeOffset: element.startTime,
 							duration: element.duration,
 							elementId: element.id,
+							effectId: node.id,
 							animation: element.animations ? { effectId: node.id, channels: element.animations } : undefined,
 						}),
 					);
@@ -301,6 +303,7 @@ function buildElementNode({
 				if (element.type === "video" && mediaAsset.type === "video") {
 					nodes.push(
 						new VideoNode({
+							elementId: element.id,
 							mediaId: mediaAsset.id,
 							url: mediaAsset.url,
 							file: mediaAsset.file,
@@ -325,6 +328,7 @@ function buildElementNode({
 				if (element.type === "image" && mediaAsset.type === "image") {
 					nodes.push(
 						new ImageNode({
+							elementId: element.id,
 							url: mediaAsset.url,
 							duration: element.duration,
 							timeOffset: element.startTime,
@@ -365,6 +369,7 @@ function buildElementNode({
 			if (element.type === "sticker") {
 				nodes.push(
 					new StickerNode({
+						elementId: element.id,
 						stickerId: element.stickerId,
 						intrinsicWidth: element.intrinsicWidth,
 						intrinsicHeight: element.intrinsicHeight,
@@ -386,6 +391,7 @@ function buildElementNode({
 			if (element.type === "graphic") {
 				nodes.push(
 					new GraphicNode({
+						elementId: element.id,
 						definitionId: effectiveGraphicDefinitionId(element),
 						params: element.params,
 						canvasSize,

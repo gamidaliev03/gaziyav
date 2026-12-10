@@ -23,6 +23,11 @@ import {
 	PreviewFrameScheduler,
 	type PreviewPersistentFailure,
 } from "@/services/renderer/preview-scheduler";
+import type { RenderIssue } from "@/services/renderer/compositor/types";
+import {
+	PreviewRenderIssuesNotice,
+	previewIssuesSignature,
+} from "./render-issues-notice";
 import { setThumbnailsPaused } from "@/services/video-cache/thumbnails";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { buildScene } from "@/services/renderer/scene-builder";
@@ -193,6 +198,8 @@ function PreviewCanvas({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const schedulerRef = useRef<PreviewFrameScheduler | null>(null);
 	const [previewFailure, setPreviewFailure] = useState<PreviewPersistentFailure | null>(null);
+	const [previewIssues, setPreviewIssues] = useState<RenderIssue[]>([]);
+	const previewIssuesSigRef = useRef("");
 	const { width: nativeWidth, height: nativeHeight } = usePreviewSize();
 	const viewportSize = useContainerSize({ containerRef: viewportRef });
 	const editor = useEditor();
@@ -321,7 +328,12 @@ function PreviewCanvas({
 					});
 				}
 			},
-			onPresented: (snapshot, { late }) => {
+			onPresented: (snapshot, { late, issues }) => {
+				const nextSig = previewIssuesSignature(issues);
+				if (nextSig !== previewIssuesSigRef.current) {
+					previewIssuesSigRef.current = nextSig;
+					setPreviewIssues(issues.length > 0 ? [...issues] : []);
+				}
 				// Speed tests (perf-core.mjs) count the frames the player really shows; nothing happens unless they ask.
 				const stats = (
 					window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }
@@ -506,6 +518,9 @@ function PreviewCanvas({
 									instances={overlayInstances}
 									plane="over-interaction"
 								/>
+								{!previewFailure && previewIssues.length > 0 && (
+									<PreviewRenderIssuesNotice issues={previewIssues} />
+								)}
 								{previewFailure && (
 									<div
 										role="alert"
