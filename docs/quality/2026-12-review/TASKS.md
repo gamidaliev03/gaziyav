@@ -4,15 +4,16 @@
 
 ## Пакет 01 — надёжность проекта и Undo/Redo
 
-Владелец реализации: Gemini. Пока queued, передачу подтвердить по чату.
-Источник: `/Users/comp/Development/gaziyav-review-107/data/findings-data-edit-v1.md`.
+Владелец реализации: Gemini (ветка `dev/polish-107-review`, продуктовые коммиты `ffc3857`, `bfa527a`, `a4c4c44`; продуктовые правки остановлены до независимой приёмки).
+Источник: `/Users/comp/Development/gaziyav-review-107/data/findings-data-edit-v1.md`, `/Users/comp/Development/gaziyav-review-107/data/GEMINI_BATCH_01.md`.
+Отчёт пакета: `docs/quality/2026-12-review/GEMINI_BATCH_01_RESULT.md`.
 
 | ID | Приоритет | Задача | Статус |
 |---|---|---|---|
-| DATA-REVIEW-01 | P1 | После restart disk mirror не должен молча оставаться старым при успешном ack | queued |
-| DATA-REVIEW-02 | P1 | Поздний save не должен снимать permanent-deletion tombstone | queued |
-| DATA-REVIEW-03 | P1 | Recovery/Restore не может заменить новую live session после await | queued |
-| DATA-REVIEW-04 | P1 | Старый rollback вставки не удаляет успешно повторённый Redo | queued |
+| DATA-REVIEW-01 | P1 | После restart disk mirror не должен молча оставаться старым при успешном ack | needs-review |
+| DATA-REVIEW-02 | P1 | Поздний save не должен снимать permanent-deletion tombstone | needs-review |
+| DATA-REVIEW-03 | P1 | Recovery/Restore не может заменить новую live session после await | needs-review |
+| DATA-REVIEW-04 | P1 | Старый rollback вставки не удаляет успешно повторённый Redo | needs-review |
 
 ## Следующие пакеты
 
