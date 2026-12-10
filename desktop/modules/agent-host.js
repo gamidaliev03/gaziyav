@@ -648,10 +648,11 @@ function fromApp(event) {
 }
 function safeReveal(p) {
 	if (typeof p !== "string" || !path.isAbsolute(p)) return false;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
 	let real;
 	try {
 		if (!fs.existsSync(p)) return false;
-		real = fs.realpathSync(p);
+		real = realpath(p);
 	} catch {
 		return false;
 	}

@@ -230,24 +230,28 @@ function autoStandard(d) {
 
 function resolveSafeLutPath(rawPath) {
 	if (typeof rawPath !== "string" || !rawPath || !path.isAbsolute(rawPath)) return null;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
 	let real;
 	try {
-		real = fs.realpathSync(rawPath);
+		real = realpath(rawPath);
 	} catch {
 		return null;
 	}
 	if (!real.toLowerCase().endsWith(".cube")) return null;
 	let userDataReal = null;
 	try {
-		userDataReal = fs.realpathSync(app.getPath("userData"));
+		userDataReal = realpath(app.getPath("userData"));
 	} catch {
 		try {
 			userDataReal = path.resolve(app.getPath("userData"));
 		} catch {}
 	}
 	if (userDataReal) {
-		const prefix = userDataReal.endsWith(path.sep) ? userDataReal : userDataReal + path.sep;
-		if (real === userDataReal || real.startsWith(prefix)) return null;
+		const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+		const udCmp = norm(userDataReal);
+		const realCmp = norm(real);
+		const prefix = udCmp.endsWith(path.sep) ? udCmp : udCmp + path.sep;
+		if (realCmp === udCmp || realCmp.startsWith(prefix)) return null;
 	}
 	try {
 		const st = fs.statSync(real);

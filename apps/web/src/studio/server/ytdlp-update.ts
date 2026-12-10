@@ -91,9 +91,12 @@ function isInsideHome(exe: unknown): exe is string {
 	const resolved = path.resolve(exe);
 	if (!resolved.startsWith(root + path.sep) || !fs.existsSync(resolved)) return false;
 	try {
-		const realRoot = fs.realpathSync(root);
-		const realExe = fs.realpathSync(resolved);
-		return realExe.startsWith(realRoot + path.sep) && fs.statSync(realExe).isFile();
+		const realpath = fs.realpathSync.native ?? fs.realpathSync;
+		const realRoot = realpath(root);
+		const realExe = realpath(resolved);
+		const norm = (p: string) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+		const nr = norm(realRoot);
+		return norm(realExe).startsWith(nr + path.sep) && fs.statSync(realExe).isFile();
 	} catch {
 		return false;
 	}

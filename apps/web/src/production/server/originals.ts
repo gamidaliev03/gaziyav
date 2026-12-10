@@ -11,10 +11,13 @@ const MEDIA =
 	/\.(mp4|m4v|mov|qt|webm|mkv|avi|mxf|mts|m2ts|m2t|ts|dv|vob|3gp|3g2|mpg|mpeg|wmv|flv|ogv|mp3|wav|m4a|aac|flac|ogg|oga|opus|aif|aiff|caf|wma|amr|png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|dng)$/i;
 const VOLFS_PATH = /^\/\.vol\/\d+\/\d+$/;
 
+const realpathNative = fs.realpathSync.native ?? fs.realpathSync;
+const normPath = (p: string) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+
 function resolveAncestor(p: string): string {
 	const abs = path.resolve(p);
 	try {
-		return fs.realpathSync(abs);
+		return realpathNative(abs);
 	} catch {
 		const parent = path.dirname(abs);
 		if (parent === abs) return abs;
@@ -23,9 +26,10 @@ function resolveAncestor(p: string): string {
 }
 
 function insideRoot(target: string, root: string): boolean {
-	const r = resolveAncestor(root);
+	const r = normPath(resolveAncestor(root));
+	const t = normPath(target);
 	const prefix = r.endsWith(path.sep) ? r : `${r}${path.sep}`;
-	return target === r || target.startsWith(prefix);
+	return t === r || t.startsWith(prefix);
 }
 
 function defaultAppSupportDir(): string {
@@ -69,7 +73,7 @@ export function originalFor(source: unknown): string | null {
 	}
 	let real: string;
 	try {
-		real = fs.realpathSync(at);
+		real = realpathNative(at);
 	} catch {
 		return null;
 	}

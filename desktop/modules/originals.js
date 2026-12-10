@@ -24,9 +24,11 @@ const real = (p) => {
 		return path.join(real(parent), path.basename(abs));
 	}
 };
+const normPath = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
 const inside = (p, root) => {
-	const r = real(root);
-	return p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+	const r = normPath(real(root));
+	const t = normPath(p);
+	return t === r || t.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
 };
 // the app's own folders (its profile: results, uploads, caches) count as temporary: what it keeps there may be cleared
 let ownRoots = [];
@@ -43,6 +45,7 @@ function allowedOriginalPath(filePath) {
 	let resolved;
 	try {
 		resolved = fs.realpathSync.native(filePath);
+		if (!fs.statSync(resolved).isFile()) return null;
 	} catch {
 		return null;
 	}

@@ -1240,8 +1240,73 @@ ipcMain.handle("gaziyav:late-key-clear", (event) => {
 // window; Late sends it back to ${ORIGIN}/api/share/late/done?connected=…|error=…, and the window closes by itself.
 // Self-tests: the platform's page comes from the stand-in (STUDIO_FAKE_NET serves /<host>/<path>).
 function isLoopbackHost(hostname) {
-	const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-	return h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0" || h === "0" || /^127\./.test(h) || /^::ffff:127\./.test(h);
+	const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "").split("%")[0];
+	if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h === "0") {
+		return true;
+	}
+	const isBlockedIpv4 = (a, b, c, d) => {
+		if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+		if (a === 0 || a === 10 || a === 127) return true;
+		if (a === 100 && b >= 64 && b <= 127) return true;
+		if (a === 169 && b === 254) return true;
+		if (a === 172 && b >= 16 && b <= 31) return true;
+		if (a === 192 && b === 168) return true;
+		if (a >= 224) return true;
+		return false;
+	};
+	const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+	if (v4) return isBlockedIpv4(Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4]));
+	if (h.includes(":")) {
+		const expandIpv6 = (raw) => {
+			let s = raw;
+			const v4Tail = /:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+			if (v4Tail) {
+				const octs = v4Tail.slice(1).map(Number);
+				if (octs.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+				const hi = ((octs[0] << 8) | octs[1]).toString(16);
+				const lo = ((octs[2] << 8) | octs[3]).toString(16);
+				s = s.slice(0, v4Tail.index) + `:${hi}:${lo}`;
+			}
+			const halves = s.split("::");
+			if (halves.length > 2) return null;
+			const left = halves[0] ? halves[0].split(":") : [];
+			const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+			const missing = 8 - (left.length + right.length);
+			if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+			const parts = [...left, ...Array(Math.max(0, missing)).fill("0"), ...right];
+			if (parts.length !== 8) return null;
+			const groups = [];
+			for (const p of parts) {
+				if (!/^[0-9a-f]{1,4}$/.test(p)) return null;
+				groups.push(Number.parseInt(p, 16));
+			}
+			return groups;
+		};
+		const g = expandIpv6(h);
+		if (!g) return true;
+		const allZero = g.every((x) => x === 0);
+		if (allZero) return true;
+		const firstSevenZero = g.slice(0, 7).every((x) => x === 0);
+		if (firstSevenZero && g[7] === 1) return true;
+		// IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96)
+		const firstFiveZero = g.slice(0, 5).every((x) => x === 0);
+		if (firstFiveZero && (g[5] === 0xffff || g[5] === 0)) {
+			return isBlockedIpv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+		}
+		// NAT64 (64:ff9b::/96)
+		if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+			return isBlockedIpv4(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+		}
+		// 6to4 (2002::/16)
+		if (g[0] === 0x2002) {
+			return isBlockedIpv4(g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff);
+		}
+		// ULA (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8)
+		if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00) {
+			return true;
+		}
+	}
+	return false;
 }
 function isSafeExternalWindowUrl(rawUrl, { allowLateDone = false, testOrigin = "", allowAboutBlank = false } = {}) {
 	if (typeof rawUrl !== "string" || !rawUrl) return false;
@@ -1891,16 +1956,19 @@ ipcMain.handle("studio:capture", async (event, rect) => {
 // Media it is imported the usual way. Only files the app saved itself (…/ai-results/) can be dragged.
 ipcMain.on("studio:start-drag", (event, file) => {
 	if (!fromApp(event) || typeof file !== "string" || !path.isAbsolute(file)) return;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
 	let root;
 	let real;
 	try {
-		root = fs.realpathSync(path.join(process.env.LIPSYNC_HOME || app.getPath("userData"), "ai-results"));
-		real = fs.realpathSync(file);
+		root = realpath(path.join(process.env.LIPSYNC_HOME || app.getPath("userData"), "ai-results"));
+		real = realpath(file);
 	} catch {
 		return;
 	}
-	const prefix = root.endsWith(path.sep) ? root : root + path.sep;
-	if (!real.startsWith(prefix) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real)) return;
+	const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+	const rootCmp = norm(root);
+	const prefix = rootCmp.endsWith(path.sep) ? rootCmp : rootCmp + path.sep;
+	if (!norm(real).startsWith(prefix) || !/\.(mp4|mov|webm|png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i.test(real)) return;
 	try {
 		if (!fs.statSync(real).isFile()) return;
 	} catch {
@@ -2016,16 +2084,18 @@ function handleDownloads() {
 }
 function insideSpace(file) {
 	if (!workspace.isUnlocked()) return false;
+	const realpath = fs.realpathSync.native || fs.realpathSync;
 	const resolveReal = (p) => {
 		try {
-			return fs.realpathSync(p);
+			return realpath(p);
 		} catch {
 			return path.resolve(p);
 		}
 	};
-	const rootDir = resolveReal(workspace.dataRoot());
+	const norm = (p) => (process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p);
+	const rootDir = norm(resolveReal(workspace.dataRoot()));
 	const root = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
-	const target = resolveReal(String(file || ""));
+	const target = norm(resolveReal(String(file || "")));
 	return target === rootDir || target.startsWith(root);
 }
 

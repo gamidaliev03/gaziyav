@@ -74,7 +74,7 @@ function wavFormat(buf: Buffer): { rate: number; channels: number } {
 			return { channels: buf.readUInt16LE(pos + 10), rate: buf.readUInt32LE(pos + 12) };
 		}
 		const step = 8 + size + (size % 2);
-		if (step <= 8) break;
+		if (!Number.isFinite(step) || step < 8) break;
 		pos += step;
 	}
 	return { channels: 2, rate: 48000 };
@@ -99,7 +99,7 @@ function wavFrames(buf: Buffer): number {
 			return Math.floor(Math.min(size, buf.length - pos - 8) / blockAlign);
 		}
 		const step = 8 + size + (size % 2);
-		if (step <= 8) break;
+		if (!Number.isFinite(step) || step < 8) break;
 		pos += step;
 	}
 	throw new StudioError("The audio could not be read (broken WAV). Reload the window and try again.");
