@@ -59,15 +59,41 @@ export interface DestructiveTrackRange {
 	mode: "over" | "replace-range";
 }
 
+export interface PasteOverwritePreviewMeta {
+	time: MediaTime;
+	mode: "over" | "replace-range";
+	sceneId: string | null;
+	clipboardRevision: number | null;
+}
+
 let activeDestructivePastePreview: DestructiveTrackRange[] | null = null;
+let activePasteOverwriteMeta: PasteOverwritePreviewMeta | null = null;
 const destructivePreviewListeners = new Set<() => void>();
 
 export function getActivePasteOverwritePreview(): ReadonlyArray<DestructiveTrackRange> | null {
 	return activeDestructivePastePreview;
 }
 
-export function setActivePasteOverwritePreview(ranges: DestructiveTrackRange[] | null): void {
-	activeDestructivePastePreview = ranges && ranges.length > 0 ? [...ranges] : null;
+export function getActivePasteOverwriteMeta(): PasteOverwritePreviewMeta | null {
+	return activePasteOverwriteMeta;
+}
+
+export function setActivePasteOverwritePreview(
+	ranges: DestructiveTrackRange[] | null,
+	meta?: Partial<PasteOverwritePreviewMeta> | null,
+): void {
+	if (ranges && ranges.length > 0) {
+		activeDestructivePastePreview = [...ranges];
+		activePasteOverwriteMeta = {
+			time: meta?.time ?? ranges[0].start,
+			mode: meta?.mode ?? ranges[0].mode,
+			sceneId: meta?.sceneId ?? null,
+			clipboardRevision: meta?.clipboardRevision ?? null,
+		};
+	} else {
+		activeDestructivePastePreview = null;
+		activePasteOverwriteMeta = null;
+	}
 	for (const listener of destructivePreviewListeners) {
 		listener();
 	}

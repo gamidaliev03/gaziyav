@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/context-menu";
 import { closeAllGaps, closeGapAt, closeTrackGapAt, closeTrackGaps } from "@/timeline/gaps";
 import { TimelineClipToolWindows } from "@/extend/on-clip";
+import { PasteOverwritePreviewBar, PasteOverwriteTrackOverlay } from "./paste-over-preview";
 import { getLivePixelsPerSecond } from "@/timeline/live-pps";
 import { useTimelineZoom } from "@/timeline/hooks/use-timeline-zoom";
 import { fitZoomFor, useTimelineZoomActions } from "@/actions/use-timeline-zoom-actions";
@@ -852,6 +853,7 @@ export function Timeline() {
 				minZoom={minZoomLevel}
 				setZoomLevel={setToolbarZoom}
 			/>
+			<PasteOverwritePreviewBar />
 
 			<div className="relative flex flex-1 overflow-hidden" ref={timelineRef}>
 				<TrackLabelsPanel
@@ -1010,6 +1012,11 @@ export function Timeline() {
 										rowTop={getRowTopPx}
 									/>
 								)}
+								<PasteOverwriteTrackOverlay
+									tracks={tracks}
+									zoomLevel={zoomLevel}
+									rowTop={getRowTopPx}
+								/>
 							</div>
 							</ContextMenuTrigger>
 							{contextTarget?.kind === "keyframe" && (
@@ -1504,6 +1511,27 @@ function TrackGapMenuItems({ trackId, time }: { trackId: string; time: number })
 				}}
 			>
 				Paste
+			</ContextMenuItem>
+			<ContextMenuItem
+				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				textRight={getDisplayShortcut({ action: "paste-over" })}
+				data-track-menu="paste-over"
+				onClick={(event: React.MouseEvent) => {
+					event.stopPropagation();
+					editor.clipboard.previewOverwrite({ replaceRange: false, notifyLocked: true });
+				}}
+			>
+				Paste Over…
+			</ContextMenuItem>
+			<ContextMenuItem
+				disabled={editor.clipboard.getEntry()?.type !== "elements"}
+				data-track-menu="paste-replace-range"
+				onClick={(event: React.MouseEvent) => {
+					event.stopPropagation();
+					editor.clipboard.previewOverwrite({ replaceRange: true, notifyLocked: true });
+				}}
+			>
+				Replace Range…
 			</ContextMenuItem>
 		</>
 	);
