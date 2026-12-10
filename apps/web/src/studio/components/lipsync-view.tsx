@@ -322,7 +322,17 @@ export function LipsyncView() {
 	// Pre-flight: re-checked whenever the clip, the words, the speech or the model changes. It holds THE price: the voice
 	// still to make (typed words) and the lipsync of what goes — the run's own plan (only the speech, in pieces).
 	// «estimate»: the words are not voiced yet; «voice»: the voice under the clip only; «real»: the sound exists.
-	const checkMode: "real" | "estimate" | "voice" | null = heldLip || !projectId || !clip || waitingRecording ? null : needVoice ? (audioOnly ? (text ? "voice" : null) : "estimate") : speech && current && !audioOnly ? "real" : null;
+	// Skip firing /api/studio/preflight when no words/speech exist and the model ladder is closed so opening Lipsync emits zero HTTP 400 noise.
+	const [ladderOpen, setLadderOpen] = useState(false);
+	const hasPreflightInput = Boolean(text.trim() || draft.speech || ladderOpen);
+	const checkMode: "real" | "estimate" | "voice" | null =
+		heldLip || !projectId || !clip || waitingRecording || !hasPreflightInput
+			? null
+			: needVoice
+				? (audioOnly ? (text ? "voice" : null) : "estimate")
+				: speech && current && !audioOnly
+					? "real"
+					: null;
 	const [check, setCheck] = useState<{ loading: boolean; result?: Preflight | null; error?: string; for?: string }>({ loading: false });
 	const voiceAsk = needVoice && text ? { ...selectedVoice, chars: Array.from(text).length } : undefined;
 	// no words yet: every model's price for the whole clip (the list compares them); the button stays without a price
@@ -379,7 +389,6 @@ export function LipsyncView() {
 	const latestPress = useRef(pressKey);
 	useLayoutEffect(() => { latestPress.current = pressKey; }, [pressKey]);
 	const confirmation = confirm?.key === pressKey ? confirm : null;
-	const [ladderOpen, setLadderOpen] = useState(false);
 	const [fitting, setFitting] = useState(false);
 
 	// The versions of this piece (the clip's original media and where the piece starts in it).

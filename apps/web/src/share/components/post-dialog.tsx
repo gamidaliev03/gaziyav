@@ -105,9 +105,10 @@ function PostSheet({ close }: { close: () => void }) {
 		setMadeForKidsState(value);
 		usePostDraft.getState().setYoutubeMadeForKids(value);
 	};
-	// Explicit YouTube artwork intent (auto | frame | custom) + local preview URL for the review panel.
+	// Explicit YouTube artwork intent (auto | frame | custom) + local preview URL allocated strictly inside useEffect.
 	const [artworkMode, setArtworkMode] = useState<"auto" | "custom">("auto");
-	const [customCover, setCustomCover] = useState<{ id: string; previewUrl: string; name: string } | null>(null);
+	const [customCover, setCustomCover] = useState<{ id: string; file: File; name: string } | null>(null);
+	const [customCoverPreviewUrl, setCustomCoverPreviewUrl] = useState<string | null>(null);
 	const [coverUploading, setCoverUploading] = useState(false);
 	const [mode, setMode] = useState<"now" | "schedule">("now");
 	const [at, setAt] = useState(inAnHour);
@@ -133,11 +134,27 @@ function PostSheet({ close }: { close: () => void }) {
 		return stop;
 	}, []);
 
+	const mountedRef = useRef(true);
 	useEffect(() => {
+		mountedRef.current = true;
 		return () => {
-			if (customCover?.previewUrl) URL.revokeObjectURL(customCover.previewUrl);
+			mountedRef.current = false;
 		};
-	}, [customCover]);
+	}, []);
+
+	useEffect(() => {
+		const file = customCover?.file;
+		if (!file) {
+			setCustomCoverPreviewUrl(null);
+			return;
+		}
+		const next = URL.createObjectURL(file);
+		setCustomCoverPreviewUrl(next);
+		return () => {
+			URL.revokeObjectURL(next);
+			setCustomCoverPreviewUrl((current) => (current === next ? null : current));
+		};
+	}, [customCover?.file]);
 
 	const setText = (patch: Partial<PostText>) =>
 		setTextState((prev) => {
@@ -395,16 +412,13 @@ function PostSheet({ close }: { close: () => void }) {
 		setCoverUploading(true);
 		try {
 			const id = await uploadCover(file);
-			const previewUrl = URL.createObjectURL(file);
-			setCustomCover((prev) => {
-				if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-				return { id, previewUrl, name: file.name };
-			});
+			if (!mountedRef.current) return;
+			setCustomCover({ id, file, name: file.name });
 			setArtworkMode("custom");
 		} catch (error) {
-			toast.error((error as Error).message);
+			if (mountedRef.current) toast.error((error as Error).message);
 		} finally {
-			setCoverUploading(false);
+			if (mountedRef.current) setCoverUploading(false);
 		}
 	};
 
@@ -691,9 +705,9 @@ function PostSheet({ close }: { close: () => void }) {
 							<p className="text-destructive text-xs">{t("Choose a JPEG cover image or switch artwork to Automatic.")}</p>
 						)}
 						<div className="bg-foreground/[0.03] flex items-center gap-3 rounded-md px-2.5 py-2 text-[11px]" data-post-youtube-review>
-							{artworkMode === "custom" && customCover?.previewUrl && (
+							{artworkMode === "custom" && customCoverPreviewUrl && (
 								// biome-ignore lint/performance/noImgElement: local object URL preview of selected JPEG cover
-								<img src={customCover.previewUrl} alt="" className="h-12 w-9 shrink-0 rounded border object-cover" data-post-youtube-cover-preview />
+								<img src={customCoverPreviewUrl} alt="" className="h-12 w-9 shrink-0 rounded border object-cover" data-post-youtube-cover-preview />
 							)}
 							<div className="flex flex-col gap-0.5">
 								<span className="font-medium">{t("YouTube review")}</span>

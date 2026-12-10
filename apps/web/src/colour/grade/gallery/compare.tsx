@@ -41,6 +41,7 @@ export const useCompare = create<CompareState>()(
 
 /** «Original»: the paused frame drawn without the target's grade, again after every change (a little after). */
 function useOriginal(target: GradeTarget | null, wanted: boolean): string | null {
+	const [blob, setBlob] = useState<Blob | null>(null);
 	const [url, setUrl] = useState<string | null>(null);
 	const playing = useEditor((e) => e.playback.getIsPlaying(), ["playback"]);
 	const key = useEditor((e) => (wanted && target ? `${e.playback.getCurrentTime()}` : ""), ["playback"]);
@@ -53,25 +54,25 @@ function useOriginal(target: GradeTarget | null, wanted: boolean): string | null
 		const timer = setTimeout(async () => {
 			const frame = await renderFrame(withoutGrade(tracks, target)).catch(() => null);
 			if (cancelled || !frame) return;
-			setUrl((old) => {
-				if (old) URL.revokeObjectURL(old);
-				return URL.createObjectURL(frame.blob);
-			});
+			setBlob(frame.blob);
 		}, 140);
 		return () => {
 			cancelled = true;
 			clearTimeout(timer);
 		};
 	}, [wanted, elementId, playing, key, tracks]);
-	useEffect(
-		() => () => {
-			setUrl((old) => {
-				if (old) URL.revokeObjectURL(old);
-				return null;
-			});
-		},
-		[],
-	);
+	useEffect(() => {
+		if (!wanted || playing || !blob) {
+			setUrl(null);
+			return;
+		}
+		const next = URL.createObjectURL(blob);
+		setUrl(next);
+		return () => {
+			URL.revokeObjectURL(next);
+			setUrl((current) => (current === next ? null : current));
+		};
+	}, [wanted, playing, blob]);
 	return wanted && !playing ? url : null;
 }
 

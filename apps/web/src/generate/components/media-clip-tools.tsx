@@ -29,23 +29,38 @@ import { useDraft } from "../run";
 
 const LANGUAGES = DUB_LANGUAGES.filter((l) => l.local);
 
+function useMediaObjectUrl(asset: MediaAsset): string | null {
+	const [objectUrl, setObjectUrl] = useState<string | null>(null);
+	const externalUrl = asset.url ?? null;
+	const file = asset.file ?? null;
+	useEffect(() => {
+		if (externalUrl || !file) {
+			setObjectUrl(null);
+			return;
+		}
+		const next = URL.createObjectURL(file);
+		setObjectUrl(next);
+		return () => {
+			URL.revokeObjectURL(next);
+			setObjectUrl((current) => (current === next ? null : current));
+		};
+	}, [externalUrl, file]);
+	return externalUrl ?? objectUrl;
+}
+
 function MediaTake({ made, model, onReveal, onRemove }: { made: MediaAsset; model: string; onReveal: () => void; onRemove: () => void }) {
 	const editor = useEditor();
-	const url = useMemo(() => made.url ?? URL.createObjectURL(made.file), [made]);
-	useEffect(() => {
-		if (made.url) return;
-		return () => URL.revokeObjectURL(url);
-	}, [made.url, url]);
+	const url = useMediaObjectUrl(made);
 	return (
 		<GenCard
 			kind={made.type === "audio" ? "audio" : "video"}
 			state="done"
 			name={made.name}
 			meta={[model]}
-			url={url}
+			url={url ?? undefined}
 			onAdd={() => placeOnTimeline(editor, made, editor.playback.getCurrentTime() / TICKS_PER_SECOND)}
 			onReveal={onReveal}
-			download={{ url, name: made.name }}
+			download={url ? { url, name: made.name } : undefined}
 			onRemove={onRemove}
 			dragData={{ id: made.id, type: "media", name: made.name, mediaType: made.type }}
 			hand={made.type !== "audio" ? async () => made : undefined}
@@ -88,11 +103,7 @@ export function MediaClipToolDialog({ asset, kind, onClose }: { asset: MediaAsse
 				: !models.length
 					? t("This clip is too long for the available lipsync models ({seconds} s; the longest takes {max} s).", { seconds: Math.round(seconds), max: Math.round(longest) })
 					: "";
-	const sourceUrl = useMemo(() => asset.url ?? URL.createObjectURL(asset.file), [asset]);
-	useEffect(() => {
-		if (asset.url) return;
-		return () => URL.revokeObjectURL(sourceUrl);
-	}, [asset.url, sourceUrl]);
+	const sourceUrl = useMediaObjectUrl(asset);
 
 	const go = async () => {
 		if (busy || problem || (kind === "lipsync" && !text.trim())) return;
@@ -132,10 +143,10 @@ export function MediaClipToolDialog({ asset, kind, onClose }: { asset: MediaAsse
 									<div className="bg-muted overflow-hidden rounded-lg border">
 										{asset.type === "video" ? (
 											// biome-ignore lint/a11y/useMediaCaption: source preview of the user's own clip
-											<video src={sourceUrl} poster={asset.thumbnailUrl} controls playsInline preload="metadata" className="aspect-video max-h-48 w-full object-contain" data-media-clip-preview><track kind="captions" /></video>
+											<video src={sourceUrl ?? undefined} poster={asset.thumbnailUrl} controls playsInline preload="metadata" className="aspect-video max-h-48 w-full object-contain" data-media-clip-preview><track kind="captions" /></video>
 										) : (
 											// biome-ignore lint/a11y/useMediaCaption: source preview of the user's own sound
-											<audio src={sourceUrl} controls preload="metadata" className="h-9 w-full" data-media-clip-preview><track kind="captions" /></audio>
+											<audio src={sourceUrl ?? undefined} controls preload="metadata" className="h-9 w-full" data-media-clip-preview><track kind="captions" /></audio>
 										)}
 									</div>
 									<span className="text-muted-foreground truncate text-[11px]" data-no-translate>{asset.name}</span>

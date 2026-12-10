@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MediaAsset } from "@/media/types";
 import { useSourceMarks, type SourceMarks } from "@/media/source-marks";
 import { buildWaveformSourceKey } from "@/media/waveform-summary";
@@ -8,13 +8,24 @@ import { waveformCache } from "@/services/waveform-cache/service";
 import { createSourceRangeDragController, type SourceRangeDragController } from "./source-controller";
 import { clearSkim, setSkim, useSourceStore } from "./source-store";
 
-/** A playable URL for a media item (its own blob URL, else one made from the file). */
+/** A playable URL for a media item (its own blob URL, else one allocated & revoked strictly inside useEffect for React 19 StrictMode safety). */
 export function useAssetUrl(asset: MediaAsset | null | undefined): string | null {
-	const made = useMemo(() => (asset && !asset.url && asset.file ? URL.createObjectURL(asset.file) : null), [asset]);
-	useEffect(() => () => {
-		if (made) URL.revokeObjectURL(made);
-	}, [made]);
-	return asset?.url ?? made;
+	const [made, setMade] = useState<string | null>(null);
+	const externalUrl = asset?.url ?? null;
+	const file = asset?.file ?? null;
+	useEffect(() => {
+		if (externalUrl || !file) {
+			setMade(null);
+			return;
+		}
+		const next = URL.createObjectURL(file);
+		setMade(next);
+		return () => {
+			URL.revokeObjectURL(next);
+			setMade((current) => (current === next ? null : current));
+		};
+	}, [externalUrl, file]);
+	return externalUrl ?? made;
 }
 
 /** Peaks (0..1) of a media item's sound, `count` bars. */
