@@ -718,6 +718,12 @@ export async function relinkFromFiles(
 
 		try {
 			const [processed] = await processMediaAssets({ files: [matchResult.match] });
+			if (options.signal?.aborted) {
+				if (processed?.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
+				incomplete.push({ ...matchResult, status: "incomplete", match: null });
+				missing.push(want.name);
+				continue;
+			}
 			if (!processed) throw new Error("unreadable");
 			const incompatibility = verifyProcessedCompatibility(processed, want);
 			if (incompatibility) {
@@ -748,6 +754,11 @@ export async function relinkFromFiles(
 			if (copyBehind) copiesBehind.push(matchResult.mediaId);
 			relinked.push(matchResult.mediaId);
 		} catch (error) {
+			if (options.signal?.aborted) {
+				incomplete.push({ ...matchResult, status: "incomplete", match: null });
+				missing.push(want.name);
+				continue;
+			}
 			console.error("[relink] could not store", want.name, error);
 			missing.push(want.name);
 			missingItems.push({

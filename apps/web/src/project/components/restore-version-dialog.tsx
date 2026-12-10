@@ -100,13 +100,17 @@ export function RestoreVersionDialog({
 		restoreAbortRef.current = controller;
 		setPendingAction("restore");
 		setErrorMessage(null);
+		let threw = false;
 		const ok = await EditorCore.getInstance()
 			.project.restoreVersion({
 				id: projectId,
 				createdAt: selectedVersion,
 				signal: controller.signal,
 			})
-			.catch(() => false);
+			.catch(() => {
+				threw = true;
+				return false;
+			});
 		if (restoreAbortRef.current === controller) {
 			restoreAbortRef.current = null;
 		}
@@ -120,7 +124,11 @@ export function RestoreVersionDialog({
 			setErrorMessage(
 				t("Couldn't restore this version in place. You can restore it as a new project instead."),
 			);
-			toast.error(t("Couldn't restore this version"));
+			// ProjectManager.restoreVersion already emits a detailed toast for backup/read/conflict failures;
+			// only emit a fallback toast when restoreVersion rejected unexpectedly.
+			if (threw) {
+				toast.error(t("Couldn't restore this version"));
+			}
 		}
 	};
 

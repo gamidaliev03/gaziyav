@@ -1,16 +1,19 @@
 import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
 import { toast } from "sonner";
 import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import { EditorCore } from "@/core";
 import * as processing from "@/media/processing";
 import type { MediaProbe } from "@/media/probe";
 import type { MediaAsset } from "@/media/types";
+import { relinkFromFiles } from "@/relink/offline";
 import {
 	formatCandidateMetadata,
 	formatRelinkDuration,
 	formatRelinkFileSize,
+	RelinkReviewBodyContent,
 } from "@/relink/relink-review-dialog";
 import {
 	applyRelinkCandidate,
@@ -316,9 +319,76 @@ describe("DATA-REVIEW-08: Persistent Relink Review dialog, progress/cancel, manu
 		expect(afterCancel.open).toBe(true);
 		expect(afterCancel.phase).toBe("review");
 		expect(afterCancel.cancelled).toBe(true);
+		expect(afterCancel.relinkedIds).toEqual([]);
+		expect(afterCancel.failedProbes).toEqual([]);
 		expect(afterCancel.reviewItems).toHaveLength(1);
 		expect(afterCancel.reviewItems[0].status).toBe("incomplete");
+
+		// D-QA-01: SSR rendered output in cancelled state (0 relinked, 0 failedProbes) MUST render
+		// data-relink-retry-failed both when partial candidates exist and when 0 candidates were found before cancel.
+		const renderedPartialHtml = renderToStaticMarkup(
+			<RelinkReviewBodyContent state={afterCancel} editor={editor} />,
+		);
+		expect(renderedPartialHtml).toContain("data-relink-retry-failed");
+		expect(renderedPartialHtml).toContain("Reel/1.mov");
+
+		const zeroCandidateCancelledState = {
+			...afterCancel,
+			reviewItems: afterCancel.reviewItems.map((item) => ({ ...item, candidates: [] })),
+		};
+		const renderedEmptyIncompleteHtml = renderToStaticMarkup(
+			<RelinkReviewBodyContent state={zeroCandidateCancelledState} editor={editor} />,
+		);
+		expect(renderedEmptyIncompleteHtml).toContain("data-relink-retry-failed");
+		expect(renderedEmptyIncompleteHtml).toContain(
+			"Scan was incomplete; retry remaining files to finish searching.",
+		);
+		expect(renderedEmptyIncompleteHtml).not.toContain(
+			"No matching file was found in the chosen folder.",
+		);
 		closeRelinkReview();
+	});
+
+	test("D-QA-02: AbortSignal fired mid-processMediaAssets revokes temporary blob URL, marks incomplete, and writes zero storage records", async () => {
+		const editor = openProjectWithOfflineClips("proj-abort-proc", [
+			{ mediaId: "m-abort", name: "take.mov" },
+		]);
+		const file = makeFile("take.mov", 5_000, "video/quicktime", "Card/take.mov");
+		spyOn(storageService, "loadMediaMetadata").mockResolvedValue({
+			id: "m-abort",
+			name: "take.mov",
+			type: "video",
+			size: 5_000,
+			lastModified: 1,
+			duration: 15,
+		});
+
+		const abort = new AbortController();
+		const revokeSpy = spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const saveSpy = spyOn(storageService, "saveMediaAsset").mockResolvedValue({ inPlace: false });
+		spyOn(processing, "processMediaAssets").mockImplementation(async ({ files }) => {
+			abort.abort();
+			return [
+				{
+					name: files[0].name,
+					type: "video",
+					file: files[0],
+					duration: 15,
+					width: 1920,
+					height: 1080,
+					fps: 25,
+					url: "blob:abort-temp-url",
+				} as never,
+			];
+		});
+
+		const res = await relinkFromFiles(editor, [file], { signal: abort.signal });
+		expect(res.cancelled).toBe(true);
+		expect(res.relinked).toEqual([]);
+		expect(res.incomplete).toHaveLength(1);
+		expect(res.incomplete[0].mediaId).toBe("m-abort");
+		expect(saveSpy).not.toHaveBeenCalled();
+		expect(revokeSpy).toHaveBeenCalledWith("blob:abort-temp-url");
 	});
 
 	test("Retry failed probes reuses scoped cache without re-probing already-succeeded files (>400 files)", async () => {

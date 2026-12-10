@@ -319,7 +319,7 @@ describe("DATA-REVIEW-07: Restore as New Project atomic media-first copy & UI wi
 
 		await expect(
 			editor.project.restoreVersionAsNewProject({ id: origId, createdAt: 555 }),
-		).rejects.toThrow();
+		).rejects.toThrow(/save the restored project/i);
 
 		expect(deleteProjectMediaSpy).toHaveBeenCalledTimes(1);
 		const cleanedId = deleteProjectMediaSpy.mock.calls[0][0].projectId;

@@ -336,11 +336,14 @@ describe("DATA-12: invalidate library availability after manual clearing and aut
 			expect(getDownloadsSnapshot().cached.has(ids[1])).toBe(true);
 			expect(getPendingRetryIds().size).toBe(0);
 
-			// 3. Malformed JSON, invalid payload shape, and thrown network error all preserve last-known state
+			// 3. Malformed JSON, invalid payload shape, missing `cached` array (D-QA-03), and thrown network error all preserve last-known state
 			const unsubExtra = watchLibraryId("review-extra-malformed", { initiallyCached: true });
 			for (const badReply of [
 				() => Promise.resolve(new Response("not-json{", { status: 200 })),
 				() => Promise.resolve(Response.json({ cached: "not-an-array", generation: 0 })),
+				() => Promise.resolve(Response.json({}, { status: 200 })),
+				() => Promise.resolve(Response.json({ error: "unexpected gateway body" }, { status: 200 })),
+				() => Promise.resolve(Response.json({ generation: 0, offline: false }, { status: 200 })),
 				() => Promise.reject(new Error("ECONNRESET")),
 			]) {
 				// Seed ids[1] as cached and review-extra-malformed as cached (in batch 2)

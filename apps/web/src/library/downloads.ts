@@ -114,7 +114,7 @@ interface ValidBatchReply {
 function parseBatchReply(batch: string[], raw: unknown): ValidBatchReply | null {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const d = raw as Record<string, unknown>;
-	if (d.cached !== undefined && !Array.isArray(d.cached)) return null;
+	if (!Array.isArray(d.cached)) return null;
 	if (
 		d.downloading !== undefined &&
 		(typeof d.downloading !== "object" || d.downloading === null || Array.isArray(d.downloading))
@@ -124,9 +124,7 @@ function parseBatchReply(batch: string[], raw: unknown): ValidBatchReply | null 
 	if (d.generation !== undefined && (typeof d.generation !== "number" || !Number.isFinite(d.generation))) {
 		return null;
 	}
-	const cached = Array.isArray(d.cached)
-		? d.cached.filter((id): id is string => typeof id === "string")
-		: [];
+	const cached = d.cached.filter((id): id is string => typeof id === "string");
 	const downloading: Record<string, number> = {};
 	if (d.downloading && typeof d.downloading === "object") {
 		for (const [id, value] of Object.entries(d.downloading as Record<string, unknown>)) {
@@ -145,7 +143,7 @@ function parseBatchReply(batch: string[], raw: unknown): ValidBatchReply | null 
 }
 
 async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
-	timer = null;
+	stopPollTimer();
 	const onlyFailed = Boolean(options?.onlyFailed);
 	const ids = onlyFailed
 		? [...pendingRetryIds].filter((id) => watched.has(id))

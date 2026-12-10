@@ -1288,6 +1288,7 @@ export class ProjectManager {
 		// 2. Stage and verify ALL media into the new project storage BEFORE publishing project metadata.
 		let stagedMediaWritten = false;
 		let publishedProject = false;
+		let stagePhase: "copy-media" | "save-project" = "copy-media";
 		const copiedMediaIds = new Set<string>();
 		try {
 			for (const mediaAsset of sourceMedia) {
@@ -1321,6 +1322,7 @@ export class ProjectManager {
 			}
 
 			// 3. Publish project metadata ONLY after all required media are confirmed stored.
+			stagePhase = "save-project";
 			await storageService.saveSerializedProject({ serialized: nextSerialized });
 			publishedProject = true;
 
@@ -1343,8 +1345,12 @@ export class ProjectManager {
 			if (error instanceof Error && error.message.startsWith("Couldn't verify all copied media")) {
 				throw error;
 			}
+			const template =
+				stagePhase === "save-project"
+					? "Couldn't save the restored project. {reason}"
+					: "Couldn't copy media to the restored project. {reason}";
 			throw new Error(
-				t("Couldn't copy media to the restored project. {reason}", {
+				t(template, {
 					reason: describeSaveError(error),
 				}),
 				{ cause: error },
