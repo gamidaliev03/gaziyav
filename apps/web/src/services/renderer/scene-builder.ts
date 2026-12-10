@@ -187,10 +187,13 @@ function wrapInLayerTransition({
 	build: TrackBuild;
 }) {
 	const transition = element.transition;
-	if (!transition || !getTransitionDefinition(transition.type) || element.duration <= 0) return;
+	if (!transition || transition.enabled === false || element.duration <= 0) return;
+	const hasDefinition = Boolean(getTransitionDefinition(transition.type));
 	const window = layerTransitionWindow({ layer: element, tracksBelow: below });
-	const mode = layerTransitionMode(transition.type);
+	const mode = hasDefinition ? layerTransitionMode(transition.type) : "single";
 	const node = new LayerTransitionNode({
+		transitionId: transition.id,
+		elementId: element.id,
 		transitionType: transition.type,
 		transitionParams: transition.params ?? {},
 		start: window.start,
@@ -201,7 +204,7 @@ function wrapInLayerTransition({
 	const live = new RootNode({ duration: 0 });
 	live.children = nodes.splice(0, nodes.length);
 	node.add(live);
-	if (mode === "pair" && window.cut !== null) {
+	if (hasDefinition && mode === "pair" && window.cut !== null) {
 		for (const side of ["A", "B"] as const) {
 			const group = new RootNode({ duration: 0 });
 			group.children = buildTrackNodes({ ...build, tracks: below, side: { window, side } });

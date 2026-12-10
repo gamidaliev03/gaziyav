@@ -5,6 +5,8 @@ export interface LayerTransition {
 	id: string;
 	type: string;
 	params: ParamValues;
+	/** Explicit bypass/disable flag; when false, the layer transition is skipped without error. */
+	enabled?: boolean;
 }
 
 /** A transition on the cut between two adjacent clips of one video track. */
@@ -17,6 +19,8 @@ export interface TimelineTransition {
 	/** Total length in ticks, centered on the cut. */
 	duration: number;
 	params: ParamValues;
+	/** Explicit bypass/disable flag; when false, the cut renders as a normal edit without error. */
+	enabled?: boolean;
 }
 
 export interface TransitionDefinition {

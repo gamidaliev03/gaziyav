@@ -1247,7 +1247,7 @@ function resolveTransitionNode({
 	node: TransitionNode;
 	context: ResolveContext;
 }): ResolvedTransitionNodeState | null {
-	const { start, duration, transitionType, transitionParams } = node.params;
+	const { start, duration, transitionType, transitionParams, transitionId, fromElementId } = node.params;
 	if (!isInHalfOpenInterval(context.time, start, duration)) {
 		return null;
 	}
@@ -1256,6 +1256,8 @@ function resolveTransitionNode({
 		const issue: RenderIssue = {
 			kind: "missing-transition",
 			effectType: transitionType,
+			...(transitionId ? { effectId: transitionId } : {}),
+			...(fromElementId ? { clipId: fromElementId } : {}),
 			message: `Active transition «${transitionType}» is unavailable`,
 		};
 		recordIssue(context, issue);
@@ -1291,7 +1293,7 @@ function resolveLayerTransitionNode({
 	node: LayerTransitionNode;
 	context: ResolveContext;
 }): ResolvedLayerTransitionNodeState | null {
-	const { start, end, cut, transitionType, transitionParams } = node.params;
+	const { start, end, cut, transitionType, transitionParams, transitionId, elementId } = node.params;
 	if (!isInHalfOpenBounds(context.time, start, end)) {
 		return null;
 	}
@@ -1300,6 +1302,8 @@ function resolveLayerTransitionNode({
 		const issue: RenderIssue = {
 			kind: "missing-transition",
 			effectType: transitionType,
+			...(transitionId ? { effectId: transitionId } : {}),
+			...(elementId ? { clipId: elementId } : {}),
 			message: `Active layer transition «${transitionType}» is unavailable`,
 		};
 		recordIssue(context, issue);
