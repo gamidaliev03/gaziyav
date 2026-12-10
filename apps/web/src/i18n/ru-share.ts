@@ -124,4 +124,11 @@ export const RU_SHARE: Record<string, string> = {
 	"Max {max} s": "Макс. {max} с",
 	"Your previously selected privacy option is no longer available for this account. Choose a new option.": "Ранее выбранный параметр приватности больше недоступен для этого аккаунта. Выберите другой вариант.",
 	"I reviewed this video, caption and audience for {name} and agree to TikTok's Music Usage Confirmation.": "Я проверил(а) это видео, подпись и аудиторию для {name} и принимаю подтверждение использования музыки TikTok (Music Usage Confirmation).",
+	// Finalized TikTok artifact preview (SVC-R06)
+	"Preparing preview…": "Готовим предпросмотр…",
+	"Preview ready": "Предпросмотр готов",
+	"Finalized TikTok video preview": "Предпросмотр итогового видео для TikTok",
+	"Re-render preview": "Пересобрать предпросмотр",
+	"Prepare final preview": "Подготовить предпросмотр",
+	"Prepare and review the finalized video before confirming TikTok consent. Any timeline edit invalidates prior approval.": "Подготовьте и просмотрите итоговое видео перед подтверждением согласия TikTok. Любая правка на таймлайне сбрасывает прежнее согласие.",
 };

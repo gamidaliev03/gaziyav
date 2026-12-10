@@ -141,7 +141,8 @@ describe("FX-08: anchor transform, opacity, and effect keyframes to authored cli
 
 	test("keyframed X (0 -> 200 over first second), opacity, and effect key at +0.25 s stay anchored to authored cut time across dissolve lengths", async () => {
 		const fxType = "test.fx08.anchored";
-		if (!effectsRegistry.has(fxType)) {
+		const registeredHere = !effectsRegistry.has(fxType);
+		if (registeredHere) {
 			effectsRegistry.register({
 				key: fxType,
 				definition: {
@@ -158,6 +159,7 @@ describe("FX-08: anchor transform, opacity, and effect keyframes to authored cli
 				},
 			});
 		}
+		try {
 
 		const animations: ElementAnimations = {
 			"transform.positionX": {
@@ -218,6 +220,9 @@ describe("FX-08: anchor transform, opacity, and effect keyframes to authored cli
 			await resolveRenderTree({ node: root, renderer, time: sec(4) });
 			expect(cloned.resolved?.transform.position.x).toBeCloseTo(200, 4);
 			expect(cloned.resolved?.opacity).toBeCloseTo(1.0, 4);
+		}
+		} finally {
+			if (registeredHere) effectsRegistry.unregister(fxType);
 		}
 	});
 
