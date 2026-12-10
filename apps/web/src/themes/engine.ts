@@ -341,7 +341,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 		"--gz-key": P.key,
 		"--gz-key-fg": fg,
 		"--gz-key-shadow": keyShadow,
-		"--gz-ease": "cubic-bezier(0, 0, 0.2, 1)",
+		"--gz-ease": "cubic-bezier(0.22, 1, 0.36, 1)",
 		"--gz-room": P.room,
 		"--gz-room-image": roomImage,
 		"--gz-stage": P.stage,

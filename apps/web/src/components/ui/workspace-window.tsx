@@ -204,6 +204,9 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	const stored = useWorkspaceWindows((s) => s.rects[id]);
 	const max = useWorkspaceWindows((s) => s.maximised[id] ?? false);
 	const [moving, setMoving] = useState<WorkspaceRect | null>(null);
+	// Strictly one-way per-mount enter flag: cleared permanently on animationend, drag/resize start, or fallback timer
+	// so dropping/releasing the window never replays gz-window-in from opacity: 0.
+	const [entering, setEntering] = useState(true);
 	const [root, setRoot] = useState<HTMLDivElement | null>(null);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const rect = max || host ? maximisedWorkspaceRect(room) : fitWorkspaceRect(moving ?? stored ?? defaultWorkspaceRect(room), room, minSize);
@@ -212,6 +215,12 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	closeRef.current = onClose;
 	const escapeRef = useRef(onEscape);
 	escapeRef.current = onEscape;
+
+	useEffect(() => {
+		if (!entering) return;
+		const timer = setTimeout(() => setEntering(false), 250);
+		return () => clearTimeout(timer);
+	}, [entering]);
 
 	// opens with the keys inside it; on close the focus goes back where it was in the editor
 	useEffect(() => {
@@ -248,6 +257,7 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 		if (edge === "move" && (event.target as HTMLElement).closest("button, input, a, [role=menu]")) return;
 		event.preventDefault();
 		event.stopPropagation();
+		setEntering(false);
 		const from = { x: event.clientX, y: event.clientY, rect };
 		const handle = event.currentTarget as HTMLElement;
 		handle.setPointerCapture(event.pointerId);
@@ -301,7 +311,7 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 				aria-label={title}
 				tabIndex={-1}
 				data-gz-surface="window"
-				data-dragging={moving ? "" : undefined}
+				data-gz-entering={entering ? "" : undefined}
 				data-workspace={id}
 				// (the editor's key listener leaves Esc to a window marked so)
 				data-tool-window="workspace"
@@ -311,6 +321,9 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 				// (no overflow-hidden here: the edges lie outside; the frame's own clip is the inner box)
 				className={cn("bg-popover text-popover-foreground fixed z-[120] flex flex-col border outline-hidden select-none", className)}
 				style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, ...(max || host ? { borderRadius: 0, ...(host ? { borderWidth: 0 } : null) } : null) }}
+				onAnimationEnd={(event) => {
+					if (event.target === event.currentTarget && event.animationName === "gz-window-in") setEntering(false);
+				}}
 			>
 				<WorkspaceBoundary.Provider value={root}>
 					<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">

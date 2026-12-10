@@ -688,11 +688,8 @@ html.studio-desktop .select-text {
   [data-gz-surface="tooltip"][data-state="closed"] {
     animation: gz-tooltip-out 80ms var(--gz-ease-in) both;
   }
-  [data-gz-surface="window"] {
+  [data-gz-surface="window"][data-gz-entering] {
     animation: gz-window-in var(--gz-dur-base) var(--gz-ease-out) backwards;
-  }
-  [data-gz-surface="window"][data-dragging] {
-    animation: none;
   }
   [data-gz-tab-panel][data-state="active"],
   [data-gz-tab-panel]:not([data-state]) {

@@ -66,9 +66,11 @@ describe("MOT-01: single source of truth motion tokens", () => {
 		expect(globals).toMatch(/--gz-ease:\s*var\(--gz-ease-out\);/);
 	});
 
-	test("skin.css and themes.css do not declare conflicting --gz-ease overrides", () => {
+	test("skin.css and themes.css do not declare conflicting --gz-ease overrides and theme engine matches --gz-ease-out", () => {
+		const engine = read("themes/engine.ts");
 		expect(skin).not.toMatch(/--gz-ease\s*:/);
 		expect(themes).not.toMatch(/--gz-ease\s*:/);
+		expect(engine).toContain('"--gz-ease": "cubic-bezier(0.22, 1, 0.36, 1)"');
 	});
 });
 
@@ -128,12 +130,29 @@ describe("MOT-02: semantic data-gz-surface & data-gz-scrim enter/exit GPU animat
 		}
 	});
 
-	test("ToolWindow and WorkspaceWindow carry data-gz-surface=\"window\" and disable animation while dragging", () => {
-		expect(toolWindow).toContain('data-gz-surface="window"');
-		expect(toolWindow).toContain("data-dragging=");
-		expect(workspaceWindow).toContain('data-gz-surface="window"');
-		expect(workspaceWindow).toContain("data-dragging=");
-		expect(globals).toMatch(/\[data-gz-surface="window"\]\[data-dragging\]\s*\{[^}]*animation:\s*none/);
+	test("ToolWindow and WorkspaceWindow animate mount-only via one-way data-gz-entering (never replaying on drag/resize release)", () => {
+		for (const [name, src] of [
+			["tool-window.tsx", toolWindow],
+			["workspace-window.tsx", workspaceWindow],
+		] as const) {
+			expect({ name, hasSurface: src.includes('data-gz-surface="window"') }).toEqual({ name, hasSurface: true });
+			expect({ name, hasEnteringAttr: src.includes("data-gz-entering={entering ?") }).toEqual({ name, hasEnteringAttr: true });
+			expect({ name, clearsOnAnimEnd: src.includes('animationName === "gz-window-in"') }).toEqual({ name, clearsOnAnimEnd: true });
+			expect({ name, clearsOnDragStart: /const startDrag[\s\S]*?setEntering\(false\)/.test(src) }).toEqual({
+				name,
+				clearsOnDragStart: true,
+			});
+			expect({ name, hasFallbackTimer: /setTimeout\(\(\) => setEntering\(false\),\s*250\)/.test(src) }).toEqual({
+				name,
+				hasFallbackTimer: true,
+			});
+			// Strictly one-way: entering must never be reset back to true after mount
+			expect({ name, resetsToTrue: src.includes("setEntering(true)") }).toEqual({ name, resetsToTrue: false });
+		}
+		// CSS must animate ONLY [data-gz-surface="window"][data-gz-entering], never bare [data-gz-surface="window"] + reversible [data-dragging] toggle
+		expect(globals).toMatch(/\[data-gz-surface="window"\]\[data-gz-entering\]\s*\{[^}]*animation:\s*gz-window-in/);
+		expect(globals).not.toMatch(/\[data-gz-surface="window"\]\s*\{[^}]*animation:/);
+		expect(globals).not.toMatch(/\[data-gz-surface="window"\]\[data-dragging\]/);
 	});
 
 	test("globals.css defines GPU enter & exit animations for dialog (individual scale), directional popovers, tooltips, scrims, and mount-only windows", () => {
