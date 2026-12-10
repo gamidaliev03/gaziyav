@@ -13,13 +13,16 @@ export interface WrittenExportDiscrepancy {
 	message: string;
 }
 
+export type StreamContract = boolean | "require" | "forbid" | "unspecified";
+
 export type WrittenExportExpectation = {
 	seconds?: number;
 	fps?: number | null;
 	fpsNum?: number | null;
 	fpsDen?: number | null;
-	audio?: boolean;
-	video?: boolean;
+	cfr?: boolean;
+	audio?: StreamContract;
+	video?: StreamContract;
 	format?: string;
 	codec?: string;
 	width?: number | null;
@@ -51,8 +54,11 @@ export async function checkWrittenExport(file: string, expect: WrittenExportExpe
 }
 
 function buildVerifyPayload(file: string, expect: WrittenExportExpectation | undefined) {
-	const isAudioOnly = expect?.kind === "audio" || expect?.video === false || Boolean(expect && (AUDIO.test(expect.format ?? "") || (expect.width == null && expect.fps == null && expect.audio && expect.kind !== "gif" && expect.kind !== "still")));
+	const audioRequired = expect?.audio === true || expect?.audio === "require";
+	const isAudioOnly = expect?.kind === "audio" || expect?.video === false || expect?.video === "forbid" || Boolean(expect && (AUDIO.test(expect.format ?? "") || (expect.width == null && expect.fps == null && audioRequired && expect.kind !== "gif" && expect.kind !== "still")));
 	const isGif = expect?.kind === "gif" || expect?.format?.toLowerCase() === "gif" || /\.gif$/i.test(file);
+	const audioContract = expect?.audio !== undefined ? expect.audio : (isGif ? false : undefined);
+	const videoContract = expect?.video !== undefined ? expect.video : !isAudioOnly;
 	return {
 		file,
 		...(expect?.artifactId ? { artifactId: expect.artifactId } : {}),
@@ -60,8 +66,9 @@ function buildVerifyPayload(file: string, expect: WrittenExportExpectation | und
 			seconds: expect?.seconds ?? 0,
 			fps: expect?.fps ?? null,
 			...(expect?.fpsNum && expect?.fpsDen ? { fpsNum: expect.fpsNum, fpsDen: expect.fpsDen } : {}),
-			audio: expect?.audio === true,
-			video: !isAudioOnly,
+			...(typeof expect?.cfr === "boolean" ? { cfr: expect.cfr } : {}),
+			...(audioContract !== undefined ? { audio: audioContract } : {}),
+			video: videoContract,
 			...(expect?.alpha ? { alpha: true } : {}),
 			...(expect?.kind ? { kind: expect.kind } : isGif ? { kind: "gif" as const } : isAudioOnly ? { kind: "audio" as const } : {}),
 			...(expect?.format ? { format: expect.format } : {}),

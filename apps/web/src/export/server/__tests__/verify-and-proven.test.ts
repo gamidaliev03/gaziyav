@@ -433,6 +433,162 @@ describe("FX-18: compare delivered stream properties with output contract", () =
 		expect(res.status).toBe("invalid");
 		expect(res.discrepancies?.some((d) => d.field === "integrity")).toBe(true);
 	});
+
+	test.skipIf(!ffmpeg)("FX-SVC-R03: distinguishes 30/1 vs 30000/1001, 24/1 vs 24000/1001, 60/1 vs 60000/1001, accepts container rounding, and catches VFR PTS", async () => {
+		// 1. Exact rational NTSC vs integer substitutions
+		const pairs: Array<{ name: string; num: number; den: number; intFps: number; decimal: number; frames: number }> = [
+			{ name: "ntsc30", num: 30000, den: 1001, intFps: 30, decimal: 29.97, frames: 30 },
+			{ name: "ntsc24", num: 24000, den: 1001, intFps: 24, decimal: 23.976, frames: 24 },
+			{ name: "ntsc60", num: 60000, den: 1001, intFps: 60, decimal: 59.94, frames: 60 },
+		];
+		for (const p of pairs) {
+			const exactFile = path.join(workDir, `r03-${p.name}-exact.mp4`);
+			const intFile = path.join(workDir, `r03-${p.name}-int.mp4`);
+			const exactSec = (p.frames * p.den) / p.num;
+			runFfmpeg(["-f", "lavfi", "-i", `color=blue:size=32x24:rate=${p.num}/${p.den}`, "-frames:v", String(p.frames), "-c:v", "libx264", "-pix_fmt", "yuv420p", exactFile]);
+			runFfmpeg(["-f", "lavfi", "-i", `color=blue:size=32x24:rate=${p.intFps}`, "-frames:v", String(p.frames), "-c:v", "libx264", "-pix_fmt", "yuv420p", intFile]);
+
+			// Exact rational passes exact rational, equivalent unreduced fraction, and NTSC decimal shorthand
+			expect((await verifyExport(exactFile, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fpsNum: p.num, fpsDen: p.den, seconds: exactSec, video: true, audio: false })).ok).toBe(true);
+			expect((await verifyExport(exactFile, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fpsNum: p.num * 2, fpsDen: p.den * 2, seconds: exactSec, video: true, audio: false })).ok).toBe(true);
+			expect((await verifyExport(exactFile, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: p.decimal, seconds: exactSec, video: true, audio: false })).ok).toBe(true);
+
+			// Integer rate substituted for rational NTSC MUST FAIL
+			const subRes = await verifyExport(intFile, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fpsNum: p.num, fpsDen: p.den, seconds: 1, video: true, audio: false });
+			expect(subRes.ok).toBe(false);
+			expect(subRes.status).toBe("invalid");
+			expect(subRes.discrepancies?.some((d) => d.field === "fps")).toBe(true);
+
+			// Rational NTSC substituted for integer rate MUST FAIL
+			const revRes = await verifyExport(exactFile, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fpsNum: p.intFps, fpsDen: 1, seconds: exactSec, video: true, audio: false });
+			expect(revRes.ok).toBe(false);
+			expect(revRes.status).toBe("invalid");
+			expect(revRes.discrepancies?.some((d) => d.field === "fps")).toBe(true);
+		}
+
+		// 2. Documented container timescale rounding (MP4 90000Hz, MP4 1000Hz, WebM 1000Hz) passes for true CFR 30000/1001
+		const dur2s = (60 * 1001) / 30000;
+		const tb90k = path.join(workDir, "r03-tb90k.mp4");
+		const tb1000 = path.join(workDir, "r03-tb1000.mp4");
+		const webm1000 = path.join(workDir, "r03-tb1000.webm");
+		runFfmpeg(["-f", "lavfi", "-i", "color=blue:size=32x24:rate=30000/1001", "-frames:v", "60", "-video_track_timescale", "90000", "-c:v", "libx264", "-pix_fmt", "yuv420p", tb90k]);
+		runFfmpeg(["-f", "lavfi", "-i", "color=blue:size=32x24:rate=30000/1001", "-frames:v", "60", "-video_track_timescale", "1000", "-c:v", "libx264", "-pix_fmt", "yuv420p", tb1000]);
+		runFfmpeg(["-f", "lavfi", "-i", "color=blue:size=32x24:rate=30000/1001", "-frames:v", "60", "-c:v", "libvpx-vp9", "-b:v", "100k", webm1000]);
+
+		expect((await verifyExport(tb90k, { kind: "video", format: "mp4", codec: "h264", fpsNum: 30000, fpsDen: 1001, seconds: dur2s, video: true, audio: false })).ok).toBe(true);
+		expect((await verifyExport(tb1000, { kind: "video", format: "mp4", codec: "h264", fpsNum: 30000, fpsDen: 1001, seconds: dur2s, video: true, audio: false })).ok).toBe(true);
+		expect((await verifyExport(webm1000, { kind: "video", format: "webm", codec: "vp9", fpsNum: 30000, fpsDen: 1001, seconds: dur2s, video: true, audio: false })).ok).toBe(true);
+
+		// 3. VFR PTS check catches variable-frame-rate video even when average frame rate is ~30 fps
+		const vfrFile = path.join(workDir, "r03-vfr-avg30.mp4");
+		// 60 frames alternating 2000 ticks (22.22 ms) and 4000 ticks (44.44 ms) at 90kHz timebase (~30 fps average, non-CFR)
+		runFfmpeg([
+			"-f", "lavfi", "-i", "testsrc=size=32x24:rate=30",
+			"-frames:v", "60",
+			"-vf", "settb=1/90000,setpts='floor(N/2)*6000+mod(N,2)*2000'",
+			"-fps_mode", "vfr", "-enc_time_base", "1/90000", "-video_track_timescale", "90000",
+			"-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p",
+			vfrFile,
+		]);
+		const vfrRes = await verifyExport(vfrFile, { kind: "video", format: "mp4", codec: "h264", fps: 30, seconds: 2, video: true, audio: false });
+		expect(vfrRes.ok).toBe(false);
+		expect(vfrRes.status).toBe("invalid");
+		expect(vfrRes.discrepancies?.some((d) => d.field === "fps_cfr")).toBe(true);
+
+		// Also construct a VFR file whose avg_frame_rate is 30/1 exact (60 frames in 2.000s: 29×2000 + 29×4000 + last=3000?
+		// Better: 60 frames alternating 1500/4500 ticks ending at 177000 + last 3000 -> verify fps_cfr catches it even when avg rate passes!)
+		const vfrExactAvg = path.join(workDir, "r03-vfr-exact-avg30.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "testsrc=size=32x24:rate=30",
+			"-frames:v", "60",
+			"-vf", "settb=1/90000,setpts='if(eq(N,59),177000,floor(N/2)*6000+mod(N,2)*1500)'",
+			"-fps_mode", "vfr", "-enc_time_base", "1/90000", "-video_track_timescale", "90000",
+			"-c:v", "libx264", "-bf", "0", "-pix_fmt", "yuv420p",
+			vfrExactAvg,
+		]);
+		const vfrExactRes = await verifyExport(vfrExactAvg, { kind: "video", format: "mp4", codec: "h264", fps: 30, seconds: 2, video: true, audio: false });
+		expect(vfrExactRes.ok).toBe(false);
+		expect(vfrExactRes.status).toBe("invalid");
+		expect(vfrExactRes.discrepancies?.some((d) => d.field === "fps_cfr")).toBe(true);
+
+		// 4. UI buildDeliveryExpectation does not conflate project 30/1 with target 29.97
+		const uiNtsc = buildDeliveryExpectation({
+			target: normalizeTarget({ container: "mp4", codec: "h264", width: 32, height: 24, fps: 29.97, bitrate: 1_000_000, color: "sdr", bitDepth: 8, hardware: false }),
+			seconds: 1,
+			optionsFps: { numerator: 30, denominator: 1 },
+			includeAudio: false,
+		});
+		expect(uiNtsc.fpsNum).toBe(30000);
+		expect(uiNtsc.fpsDen).toBe(1001);
+		expect(uiNtsc.audio).toBe(false);
+	});
+
+	test.skipIf(!ffmpeg)("FX-SVC-R03: enforces explicit audio/video stream contracts (require / forbid / unspecified) across verifyExport and /api/export/verify", async () => {
+		const videoWithAudio = path.join(workDir, "r03-with-aac.mp4");
+		const videoSilent = path.join(workDir, "r03-silent.mp4");
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=blue:size=32x24:rate=30:duration=1",
+			"-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+			videoWithAudio,
+		]);
+		runFfmpeg([
+			"-f", "lavfi", "-i", "color=blue:size=32x24:rate=30:duration=1",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p",
+			videoSilent,
+		]);
+
+		// Explicit audio:false and audio:"forbid" MUST reject unexpected AAC audio
+		for (const audioContract of [false, "forbid"] as const) {
+			const res = await verifyExport(videoWithAudio, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: audioContract });
+			expect(res.ok).toBe(false);
+			expect(res.status).toBe("invalid");
+			expect(res.streams.audio).toBe(true);
+			expect(res.discrepancies?.some((d) => d.field === "audio")).toBe(true);
+		}
+		// HTTP API route also enforces audio:false / audio:"forbid"
+		const apiForbid = await (await verifyReq(videoWithAudio, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: false })).json();
+		expect(apiForbid.ok).toBe(false);
+		expect(apiForbid.discrepancies?.some((d: { field: string }) => d.field === "audio")).toBe(true);
+
+		// Omitted audio or audio:"unspecified" preserves API compatibility for both audio-bearing and silent videos
+		const apiUnspecifiedWithAudio = await (await verifyReq(videoWithAudio, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true })).json();
+		expect(apiUnspecifiedWithAudio.ok).toBe(true);
+		expect(apiUnspecifiedWithAudio.status).toBe("verified");
+
+		const apiExplicitUnspecified = await (await verifyReq(videoWithAudio, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: "unspecified" })).json();
+		expect(apiExplicitUnspecified.ok).toBe(true);
+
+		const apiUnspecifiedSilent = await (await verifyReq(videoSilent, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true })).json();
+		expect(apiUnspecifiedSilent.ok).toBe(true);
+
+		// Requested silent output passes when file is actually silent; audio:true/"require" requires audio
+		expect((await verifyExport(videoSilent, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: false })).ok).toBe(true);
+		expect((await verifyExport(videoWithAudio, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: "require" })).ok).toBe(true);
+		expect((await verifyExport(videoSilent, { kind: "video", format: "mp4", codec: "h264", width: 32, height: 24, fps: 30, seconds: 1, video: true, audio: "require" })).ok).toBe(false);
+
+		// Audio-only contract (video:false / kind:"audio") rejects unexpected timed video stream,
+		// while still accepting an MP3 with attached_pic cover art
+		const unexpectedVideo = await verifyExport(videoWithAudio, { kind: "audio", video: false, audio: true, seconds: 1 });
+		expect(unexpectedVideo.ok).toBe(false);
+		expect(unexpectedVideo.discrepancies?.some((d) => d.field === "video")).toBe(true);
+
+		const coverPng = path.join(workDir, "r03-cover.png");
+		const mp3WithCover = path.join(workDir, "r03-cover.mp3");
+		runFfmpeg(["-f", "lavfi", "-i", "color=yellow:size=32x32:duration=0.1", "-frames:v", "1", coverPng]);
+		runFfmpeg([
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+			"-i", coverPng,
+			"-map", "0:a", "-map", "1:v",
+			"-c:a", "libmp3lame", "-c:v", "png",
+			"-disposition:v:0", "attached_pic",
+			mp3WithCover,
+		]);
+		const mp3Ok = await verifyExport(mp3WithCover, { kind: "audio", format: "mp3", codec: "mp3", video: false, audio: true, seconds: 1 });
+		expect(mp3Ok.ok).toBe(true);
+		expect(mp3Ok.streams.video).toBe(false);
+		expect(mp3Ok.streams.audio).toBe(true);
+	});
 });
 
 describe("FX-19: distinguish saved, verified, invalid, and inconclusive deliveries", () => {

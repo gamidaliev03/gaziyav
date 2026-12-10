@@ -7,6 +7,9 @@ import { findTool, run } from "@/studio/server/tools";
 
 export type VerifyStatus = "verified" | "invalid" | "inconclusive";
 
+/** Explicit stream presence contract: true/"require" requires stream, false/"forbid" rejects unexpected stream, "unspecified" allows either. */
+export type StreamContract = boolean | "require" | "forbid" | "unspecified";
+
 export interface VerifyExpect {
 	/** the timeline's (or the range's) length in seconds; 0 = unknown */
 	seconds?: number;
@@ -14,10 +17,12 @@ export interface VerifyExpect {
 	/** exact rational frame rate numerator/denominator (e.g. 30000 / 1001) */
 	fpsNum?: number | null;
 	fpsDen?: number | null;
-	/** the export carries sound */
-	audio?: boolean;
-	/** the export carries picture (false: an audio file) */
-	video?: boolean;
+	/** constant frame rate cadence verification when fps/fpsNum+fpsDen is expected (defaults to true) */
+	cfr?: boolean;
+	/** audio stream contract: true/"require" requires audio, false/"forbid" forbids unexpected audio, omitted/"unspecified" leaves unconstrained */
+	audio?: StreamContract;
+	/** video stream contract: true/"require" requires timed video, false/"forbid" forbids timed video (e.g. audio-only), "unspecified" leaves unconstrained */
+	video?: StreamContract;
 	/** the delivered video is expected to carry an alpha channel */
 	alpha?: boolean;
 	/** explicit output kind */
@@ -93,6 +98,7 @@ interface ProbeStream {
 	pix_fmt?: string;
 	avg_frame_rate?: string;
 	r_frame_rate?: string;
+	time_base?: string;
 	duration?: string;
 	nb_frames?: string;
 	nb_read_frames?: string;
@@ -131,14 +137,61 @@ function parseRational(text?: string): Rational | null {
 	return null;
 }
 
-function matchesFps(actual: Rational, expect: { fps?: number | null; fpsNum?: number | null; fpsDen?: number | null }): boolean {
+type ResolvedStreamMode = "require" | "forbid" | "unspecified";
+
+function resolveStreamMode(value: StreamContract | undefined, fallback: ResolvedStreamMode): ResolvedStreamMode {
+	if (value === true || value === "require") return "require";
+	if (value === false || value === "forbid") return "forbid";
+	if (value === "unspecified") return "unspecified";
+	return fallback;
+}
+
+const NTSC_RATIONALS: ReadonlyArray<readonly [number, number]> = [
+	[24_000, 1_001],
+	[30_000, 1_001],
+	[48_000, 1_001],
+	[60_000, 1_001],
+	[120_000, 1_001],
+];
+
+// Container timebase rounding tolerance: at least 50 ppm (covers decimal shorthand like 29.97 vs 30000/1001 = 1 ppm)
+// and up to 1 container time_base tick over the stream duration, strictly capped at 400 ppm (0.04%) so the 1000 ppm
+// (0.1%) NTSC 1000/1001 pulldown factor (30/1 vs 30000/1001, 24/1 vs 24000/1001, 60/1 vs 60000/1001) is never masked.
+const BASE_CFR_RATE_REL_TOL = 5e-5;
+const MAX_CFR_RATE_REL_TOL = 4e-4;
+
+function containerRateRelTolerance(timeBase: Rational | null, durationSeconds: number | null): number {
+	const tbSeconds = timeBase ? timeBase.num / timeBase.den : 0;
+	const bound = tbSeconds > 0 && durationSeconds && durationSeconds > 0 ? tbSeconds / durationSeconds : 0;
+	return Math.min(MAX_CFR_RATE_REL_TOL, Math.max(BASE_CFR_RATE_REL_TOL, bound));
+}
+
+function canonicalFramePeriodSeconds(expect: { fps?: number | null; fpsNum?: number | null; fpsDen?: number | null }): number | null {
+	if (expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0) {
+		return expect.fpsDen / expect.fpsNum;
+	}
+	if (expect.fps && expect.fps > 0) {
+		const ntsc = NTSC_RATIONALS.find(([n, d]) => Math.abs(expect.fps! - n / d) / (n / d) <= BASE_CFR_RATE_REL_TOL);
+		if (ntsc) return ntsc[1] / ntsc[0];
+		return 1 / expect.fps;
+	}
+	return null;
+}
+
+function matchesFps(
+	actual: Rational,
+	expect: { fps?: number | null; fpsNum?: number | null; fpsDen?: number | null },
+	timeBase: Rational | null = null,
+	durationSeconds: number | null = null,
+): boolean {
+	const relTol = containerRateRelTolerance(timeBase, durationSeconds);
 	if (expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0) {
 		if (actual.num * expect.fpsDen === expect.fpsNum * actual.den) return true;
 		const target = expect.fpsNum / expect.fpsDen;
-		return Math.abs(actual.value - target) / target <= 0.005;
+		return Math.abs(actual.value - target) / target <= relTol;
 	}
 	if (expect.fps && expect.fps > 0) {
-		return Math.abs(actual.value - expect.fps) / expect.fps <= 0.005;
+		return Math.abs(actual.value - expect.fps) / expect.fps <= relTol;
 	}
 	return true;
 }
@@ -394,7 +447,7 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 		"error",
 		...(isGif || isStill ? ["-count_frames"] : []),
 		"-show_entries",
-		"format=format_name,duration:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,r_frame_rate,duration,nb_frames,nb_read_frames,sample_rate,channels:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation",
+		"format=format_name,duration:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,r_frame_rate,time_base,duration,nb_frames,nb_read_frames,sample_rate,channels:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation",
 		"-of",
 		"json",
 		file,
@@ -436,6 +489,7 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 
 	const dims = video ? displayDimensions(video) : null;
 	const actualRate = video ? (parseRational(video.avg_frame_rate) ?? parseRational(video.r_frame_rate)) : null;
+	const videoTimeBase = video ? parseRational(video.time_base) : null;
 	const readFrames = Number.parseInt(video?.nb_read_frames ?? video?.nb_frames ?? "", 10);
 	const frameCount = isGif && gifInfo ? gifInfo.frames : (Number.isFinite(readFrames) && readFrames > 0 ? readFrames : undefined);
 
@@ -460,11 +514,18 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 		return { ok: false, status: "invalid", problems, discrepancies, seconds, streams, actual, bytes };
 	}
 
-	// Required stream presence
-	if (expect.video !== false && !streams.video) {
+	// Stream presence contract (require / forbid / unspecified)
+	const videoMode = resolveStreamMode(expect.video, expect.kind === "audio" ? "forbid" : "require");
+	const audioMode = resolveStreamMode(expect.audio, "unspecified");
+	if (videoMode === "require" && !streams.video) {
 		addProblem(
 			{ text: "it has no picture" },
 			{ field: "video", expected: true, actual: false, message: "missing timed video stream" },
+		);
+	} else if (videoMode === "forbid" && streams.video) {
+		addProblem(
+			{ text: "it has an unexpected video stream" },
+			{ field: "video", expected: false, actual: true, message: "unexpected timed video stream present" },
 		);
 	}
 	if (expect.alpha && !streams.alpha) {
@@ -473,10 +534,15 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 			{ field: "alpha", expected: true, actual: video?.pix_fmt ?? "none", message: "video pixel format carries no alpha channel" },
 		);
 	}
-	if (expect.audio && !streams.audio) {
+	if (audioMode === "require" && !streams.audio) {
 		addProblem(
 			{ text: "it has no sound, but the timeline has sound" },
 			{ field: "audio", expected: true, actual: false, message: "missing required audio stream" },
+		);
+	} else if (audioMode === "forbid" && streams.audio) {
+		addProblem(
+			{ text: "it has unexpected sound" },
+			{ field: "audio", expected: false, actual: true, message: "unexpected audio stream present" },
 		);
 	}
 
@@ -488,7 +554,7 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 		);
 	}
 	if (expect.codec) {
-		const primaryCodec = expect.video === false ? audio?.codec_name : video?.codec_name;
+		const primaryCodec = videoMode === "forbid" || expect.kind === "audio" ? audio?.codec_name : video?.codec_name;
 		if (!matchesCodec(primaryCodec, expect.codec)) {
 			addProblem(
 				{ text: "its codec is {got} instead of {want}", vars: { got: primaryCodec ?? "unknown", want: expect.codec } },
@@ -511,12 +577,14 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 		}
 	}
 
-	// Frame rate check (video only, excluding stills and GIFs where per-frame delays govern timing)
+	// Frame rate & CFR PTS cadence check (video only, excluding stills and GIFs where per-frame delays govern timing)
 	const expectedFps = expect.fpsNum && expect.fpsDen && expect.fpsNum > 0 && expect.fpsDen > 0
 		? expect.fpsNum / expect.fpsDen
 		: (expect.fps && expect.fps > 0 ? expect.fps : null);
 	if (streams.video && !isStill && !isGif && expectedFps) {
-		if (!actualRate || !matchesFps(actualRate, expect)) {
+		const rateDuration = videoDuration ?? formatDuration ?? (expect.seconds && expect.seconds > 0 ? expect.seconds : null);
+		const fpsMatched = Boolean(actualRate && matchesFps(actualRate, expect, videoTimeBase, rateDuration));
+		if (!fpsMatched) {
 			addProblem(
 				{
 					text: "its frame rate is {got} fps instead of {want} fps",
@@ -529,6 +597,77 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 					message: "video frame rate mismatch",
 				},
 			);
+		}
+		// Verify packet PTS cadence for CFR expectations so VFR streams with a matching average frame rate are caught
+		// while legitimate container timescale quantization (e.g., 1/1000 WebM or 1/90000 MP4) is accepted.
+		const targetPeriod = canonicalFramePeriodSeconds(expect);
+		if (expect.cfr !== false && targetPeriod) {
+			const cfrLen = rateDuration ?? 0;
+			const ptsArgs = [
+				"-v",
+				"error",
+				"-select_streams",
+				"v:0",
+				...(cfrLen > FULL_DECODE_MAX_SECONDS && expect.fullDecode !== true ? ["-read_intervals", "0%+5"] : []),
+				"-show_entries",
+				"packet=pts_time",
+				"-of",
+				"csv=p=0",
+				file,
+			];
+			const ptsProbe = await runTool(ffprobe, ptsArgs, deadline, 30);
+			if (ptsProbe.ok && ptsProbe.status === 0) {
+				const pts = ptsProbe.stdout
+					.split(/\r?\n/)
+					.map((line) => Number.parseFloat(line.trim()))
+					.filter((v) => Number.isFinite(v))
+					.sort((a, b) => a - b);
+				if (pts.length >= 2) {
+					const dt = videoTimeBase ? videoTimeBase.num / videoTimeBase.den : 0;
+					const deltaTol = Math.max(dt * 1.5 + 2e-4, 0.001);
+					const gridTol = Math.max(dt * 1.5 + 2e-4, 0.0005);
+					let minDelta = Number.POSITIVE_INFINITY;
+					let maxDelta = Number.NEGATIVE_INFINITY;
+					let maxDeltaError = 0;
+					let maxGridError = 0;
+					const origin = pts[0];
+					for (let i = 1; i < pts.length; i++) {
+						const delta = pts[i] - pts[i - 1];
+						if (delta < minDelta) minDelta = delta;
+						if (delta > maxDelta) maxDelta = delta;
+						const deltaErr = Math.abs(delta - targetPeriod);
+						if (deltaErr > maxDeltaError) maxDeltaError = deltaErr;
+						const gridErr = Math.abs(pts[i] - (origin + i * targetPeriod));
+						if (gridErr > maxGridError) maxGridError = gridErr;
+					}
+					const spread = maxDelta - minDelta;
+					const variableSpacing = spread > Math.max(dt * 2 + 4e-4, 0.002);
+					if (variableSpacing || (fpsMatched && (maxDeltaError > deltaTol || maxGridError > gridTol))) {
+						addProblem(
+							{ text: "its frame timing is variable instead of constant frame rate" },
+							{
+								field: "fps_cfr",
+								expected: {
+									fps: expect.fpsNum && expect.fpsDen ? `${expect.fpsNum}/${expect.fpsDen}` : expectedFps,
+									periodSeconds: Number(targetPeriod.toFixed(6)),
+									deltaTolSeconds: Number(deltaTol.toFixed(6)),
+									gridTolSeconds: Number(gridTol.toFixed(6)),
+								},
+								actual: {
+									framesChecked: pts.length,
+									minDeltaSeconds: Number(minDelta.toFixed(6)),
+									maxDeltaSeconds: Number(maxDelta.toFixed(6)),
+									maxDeltaErrorSeconds: Number(maxDeltaError.toFixed(6)),
+									maxGridErrorSeconds: Number(maxGridError.toFixed(6)),
+									rFrameRate: video?.r_frame_rate ?? null,
+									avgFrameRate: video?.avg_frame_rate ?? null,
+								},
+								message: "video packet timestamps deviate from constant frame rate cadence",
+							},
+						);
+					}
+				}
+			}
 		}
 	}
 
@@ -703,8 +842,8 @@ export async function verifyExport(file: string, expect: VerifyExpect = {}): Pro
 	// Boundary decode checks for BOTH required streams (video and audio).
 	const len = seconds ?? expect.seconds ?? 0;
 	const streamsToCheck: Array<{ spec: string; kind: "video" | "audio" }> = [];
-	if (streams.video && expect.video !== false) streamsToCheck.push({ spec: "v:0", kind: "video" });
-	if (streams.audio && (expect.audio || expect.video === false)) streamsToCheck.push({ spec: "a:0", kind: "audio" });
+	if (streams.video && videoMode !== "forbid") streamsToCheck.push({ spec: "v:0", kind: "video" });
+	if (streams.audio && (audioMode === "require" || videoMode === "forbid")) streamsToCheck.push({ spec: "a:0", kind: "audio" });
 	if (streamsToCheck.length === 0) {
 		if (streams.video) streamsToCheck.push({ spec: "v:0", kind: "video" });
 		else if (streams.audio) streamsToCheck.push({ spec: "a:0", kind: "audio" });
