@@ -1,20 +1,21 @@
 "use client";
 import { isMediaPoolAsset } from "@/media/visibility";
 
-// What an empty board shows: the ready chains (recipes.ts), one press each — the chain comes wired and laid out, the
-// view frames it and the first field to fill takes the focus; then the person's own saved chains (my-chains.ts), each
-// with its ×. Under them, one quiet line for the other way in.
-import { ArrowRight01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
+// What an empty board shows: a Flora/Higgsfield-style studio workflow gallery — visual cards with colored node-type
+// mini-pills connected by arrows, one press to build & lay out the full chain, plus saved «My chains» and a quiet
+// shortcut tip at the bottom.
+import { ArrowRight01Icon, Cancel01Icon, WorkflowSquare01Icon } from "@hugeicons/core-free-icons";
 import { useReactFlow } from "@xyflow/react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { EditorCore } from "@/core";
 import { useT } from "@/i18n";
+import { cn } from "@/utils/ui";
 import type { NodeKind } from "../model";
 import { mediaFits } from "./node-body";
 import { buildRecipe, RECIPES, type Recipe } from "../recipes";
 import { useNodesStore } from "../store";
 import { useCanvasFocus } from "./canvas-state";
-import { KIND_ICON } from "./kinds";
+import { KIND_ACCENT, KIND_ICON, kindName } from "./kinds";
 import { buildSaved, removeChain, type SavedChain, useMyChains } from "./my-chains";
 
 /** Builds a chain in the middle of the view, frames it, and puts the cursor in its first field. */
@@ -49,53 +50,84 @@ export function ReadyChains() {
 		window.setTimeout(() => window.dispatchEvent(new Event("gz-canvas-fit")), 120);
 	};
 	return (
-		<div className="pointer-events-none absolute inset-0 grid place-items-center p-6" data-canvas-ready>
-			<div className="pointer-events-auto flex w-full max-w-xl flex-col gap-3">
-				<p className="text-[15px] leading-6 font-semibold">{t("Start with a ready chain")}</p>
-				<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-					{RECIPES.map((r) => (
-						<button
-							key={r.id}
-							type="button"
-							onClick={() => press(r)}
-							className="bg-card hover:bg-accent focus-visible:ring-ring flex min-w-0 flex-col items-start gap-2 rounded-xl border p-3 text-left shadow-[var(--pc-card-shadow)] transition-colors outline-none focus-visible:ring-2"
-							data-canvas-recipe={r.id}
-						>
-							<span className="flex items-center gap-1" aria-hidden="true">
-								{r.nodes.map((n, i) => (
-									<span key={n.key} className="flex items-center gap-1">
-										{i > 0 && <HugeiconsIcon icon={ArrowRight01Icon} className="text-muted-foreground size-3" />}
-										<span className="bg-primary/15 text-primary grid size-6 place-items-center rounded">
-											<HugeiconsIcon icon={KIND_ICON[n.kind]} className="size-3.5" />
-										</span>
+		<div className="pointer-events-none absolute inset-0 grid place-items-center overflow-y-auto p-6" data-canvas-ready>
+			<div className="pointer-events-auto flex w-full max-w-2xl flex-col gap-4">
+				<div className="flex flex-col gap-1">
+					<span className="text-muted-foreground inline-flex items-center gap-1.5 text-[11px] font-medium tracking-wider uppercase">
+						<HugeiconsIcon icon={WorkflowSquare01Icon} className="text-primary size-3.5" />
+						{t("Workflows")}
+					</span>
+					<p className="text-foreground text-[17px] leading-6 font-semibold tracking-[-0.015em]">
+						{t("Start with a ready workflow")}
+					</p>
+				</div>
+				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+					{RECIPES.map((r) => {
+						const count = r.nodes.length;
+						return (
+							<button
+								key={r.id}
+								type="button"
+								onClick={() => press(r)}
+								className="group border-border/80 bg-card/90 hover:border-primary/50 hover:bg-card focus-visible:ring-ring flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-4 text-left shadow-lg backdrop-blur-md transition-all outline-none hover:-translate-y-0.5 hover:shadow-xl focus-visible:ring-2"
+								data-canvas-recipe={r.id}
+							>
+								<div className="flex w-full items-start justify-between gap-2">
+									<span className="flex flex-wrap items-center gap-1" aria-hidden="true">
+										{r.nodes.map((n, i) => {
+											const accent = KIND_ACCENT[n.kind];
+											return (
+												<span key={n.key} className="flex items-center gap-1">
+													{i > 0 && <HugeiconsIcon icon={ArrowRight01Icon} className="text-muted-foreground/60 size-3 shrink-0" />}
+													<span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] leading-tight font-medium", accent.pill)}>
+														<HugeiconsIcon icon={KIND_ICON[n.kind]} className="size-3 shrink-0" />
+														<span>{t(kindName(n.kind))}</span>
+													</span>
+												</span>
+											);
+										})}
 									</span>
-								))}
-							</span>
-							<span className="flex min-w-0 flex-col gap-0.5">
-								<span className="truncate text-[13px] font-semibold">{t(r.title)}</span>
-								<span className="text-muted-foreground text-xs leading-snug">{t(r.line)}</span>
-							</span>
-						</button>
-					))}
+									<span className="bg-muted/50 text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums">
+										{count === 1 ? t("1 step") : t("{n} steps", { n: count })}
+									</span>
+								</div>
+								<span className="flex min-w-0 flex-col gap-0.5">
+									<span className="text-foreground group-hover:text-primary truncate text-[13.5px] font-semibold transition-colors">
+										{t(r.title)}
+									</span>
+									<span className="text-muted-foreground text-xs leading-relaxed">{t(r.line)}</span>
+								</span>
+							</button>
+						);
+					})}
 				</div>
 				{mine.length > 0 && (
-					<>
-						<p className="mt-1 text-[13px] leading-5 font-semibold">{t("My chains")}</p>
+					<div className="flex flex-col gap-2 pt-1">
+						<p className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">{t("My chains")}</p>
 						<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
 							{mine.map((c) => (
-								<div key={c.id} className="bg-card flex min-w-0 items-center gap-1 rounded-xl border p-1 pl-3 shadow-[var(--pc-card-shadow)]">
-									<button type="button" onClick={() => pressMine(c)} className="hover:text-primary min-w-0 flex-1 truncate py-2 text-left text-[13px] font-medium" title={c.name} data-canvas-my-chain={c.id}>
+								<div key={c.id} className="border-border/80 bg-card/85 hover:border-border flex min-w-0 items-center gap-2 rounded-xl border p-1.5 pl-3 shadow-sm backdrop-blur-md transition-colors">
+									<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+										{c.nodes.slice(0, 4).map((n) => (
+											<span key={n.key} className={cn("size-2 rounded-full", KIND_ACCENT[n.kind].dot)} />
+										))}
+									</span>
+									<button type="button" onClick={() => pressMine(c)} className="hover:text-primary min-w-0 flex-1 truncate py-1.5 text-left text-[13px] font-medium transition-colors" title={c.name} data-canvas-my-chain={c.id}>
 										{c.name}
 									</button>
-									<button type="button" onClick={() => removeChain(c.id)} aria-label={t("Remove from my chains")} title={t("Remove from my chains")} className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md" data-canvas-my-chain-remove={c.id}>
-										<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+									<button type="button" onClick={() => removeChain(c.id)} aria-label={t("Remove from my chains")} title={t("Remove from my chains")} className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-lg transition-colors" data-canvas-my-chain-remove={c.id}>
+										<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 									</button>
 								</div>
 							))}
 						</div>
-					</>
+					</div>
 				)}
-				<p className="text-muted-foreground text-xs">{t("Or double-click the board to add one step")}</p>
+				<div className="flex items-center justify-center pt-1">
+					<p className="border-border/60 bg-card/70 text-muted-foreground rounded-full border px-3 py-1 text-[11px] backdrop-blur-sm">
+						{t("Double-click canvas or press + to add a node")}
+					</p>
+				</div>
 			</div>
 		</div>
 	);
