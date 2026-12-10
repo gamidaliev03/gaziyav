@@ -7,7 +7,7 @@ import type { MediaAsset } from "@/media/types";
 import { VideoNode } from "@/services/renderer/nodes/video-node";
 import type { ElementAnimations } from "@/animation/types";
 import { mediaTime } from "@/wasm";
-import { effectsRegistry } from "@/effects";
+import { effectsRegistry, registerDefaultEffects } from "@/effects";
 import { RootNode } from "@/services/renderer/nodes/root-node";
 import { LayerTransitionNode } from "@/services/renderer/nodes/layer-transition-node";
 import type { CanvasRenderer } from "@/services/renderer/canvas-renderer";
@@ -21,6 +21,7 @@ const sec = (n: number) => Math.round(n * T);
 
 beforeAll(async () => {
 	await installOpenCutWasm();
+	registerDefaultEffects();
 	T = (await import("@/wasm")).TICKS_PER_SECOND;
 });
 
