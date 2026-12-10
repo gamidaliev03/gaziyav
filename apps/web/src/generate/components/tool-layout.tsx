@@ -30,6 +30,7 @@ type ResultsState = "empty" | "populated";
 type ToolLayoutProps = {
 	form: ReactNode;
 	results?: ReactNode;
+	emptyStage?: ReactNode;
 	customResultsVisible?: boolean;
 	foot?: ReactNode;
 	attrs?: Attrs;
@@ -53,7 +54,7 @@ export function ToolFormGrid({ kind, source, input, controls, status, attrs }: {
 	);
 }
 
-export function ToolLayout({ form, results, foot, attrs, className, rootRef, customResultsVisible = false, adaptive, resultsState }: ToolLayoutProps) {
+export function ToolLayout({ form, results, emptyStage, foot, attrs, className, rootRef, customResultsVisible = false, adaptive, resultsState }: ToolLayoutProps) {
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
 	const root = rootRef ?? own;
@@ -89,9 +90,13 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef, cus
 
 	const heading = (
 		<div className="flex h-9 shrink-0 items-center gap-2 border-b px-3" data-tool-results-heading>
-			<HugeiconsIcon icon={Album02Icon} className="text-muted-foreground size-4" />
-			<span className="min-w-0 flex-1 truncate text-xs font-medium">{t("Takes")}</span>
-			{takeCount > 0 && <span className="text-muted-foreground text-[11px] tabular-nums">{takeCount}</span>}
+			<HugeiconsIcon icon={Album02Icon} className="text-primary/80 size-4" />
+			<span className="min-w-0 flex-1 truncate text-xs font-semibold">{t("Takes")}</span>
+			{takeCount > 0 && (
+				<span className="bg-primary/12 text-primary rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums">
+					{takeCount}
+				</span>
+			)}
 		</div>
 	);
 
@@ -165,12 +170,22 @@ export function ToolLayout({ form, results, foot, attrs, className, rootRef, cus
 					{wide && (
 						<section className={cn("group/results scrollbar-hidden relative flex min-h-0 min-w-0 flex-col overflow-y-auto", staged ? "w-[clamp(17rem,26%,22rem)] shrink-0" : "flex-1")} data-tool-results aria-label={t("Takes")}>
 							{heading}
-							<div className="min-h-0 flex-1">{results}</div>
-							{!customResultsVisible && <div className="text-muted-foreground pointer-events-none absolute inset-x-0 top-9 bottom-0 flex flex-col items-center justify-center gap-2 px-6 text-center group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
-								<HugeiconsIcon icon={Album02Icon} className="size-12 opacity-40" strokeWidth={1.5} />
-								<span className="text-xs font-medium">{t("No takes yet")}</span>
-								<span className="max-w-56 text-[11px] leading-4">{t("Your results and history will appear here")}</span>
-							</div>}
+							<div className={cn("min-h-0", !customResultsVisible && emptyStage ? "hidden group-has-[[data-gen-card]]/results:block group-has-[[data-gen-card]]/results:flex-1" : "flex-1")}>
+								{results}
+							</div>
+							{!customResultsVisible && (
+								emptyStage ? (
+									<div className="flex min-h-0 flex-1 flex-col overflow-y-auto group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
+										{emptyStage}
+									</div>
+								) : (
+									<div className="text-muted-foreground pointer-events-none absolute inset-x-0 top-9 bottom-0 flex flex-col items-center justify-center gap-2 px-6 text-center group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
+										<HugeiconsIcon icon={Album02Icon} className="size-12 opacity-40" strokeWidth={1.5} />
+										<span className="text-xs font-medium">{t("No takes yet")}</span>
+										<span className="max-w-56 text-[11px] leading-4">{t("Your results and history will appear here")}</span>
+									</div>
+								)
+							)}
 						</section>
 					)}
 				</div>

@@ -133,7 +133,7 @@ function RowButton({ label, icon, onClick, disabled, attrs, children }: { label:
 					onClick?.();
 				}}
 				onDoubleClick={(e) => e.stopPropagation()}
-				className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
+				className="border-border/80 bg-background/70 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
 				{...attrs}
 			>
 				{icon ? <HugeiconsIcon icon={icon} className="size-4" /> : children}
@@ -258,7 +258,7 @@ export function GenCard(props: GenCardProps) {
 	// ── 1. the preview: a sound's wave is a strip; a picture and a clip a box of one shape per kind
 	const box = kind === "audio" ? "h-8" : kind === "video" ? "aspect-video" : "aspect-[4/3]";
 	const preview = (
-		<div className={cn("bg-muted relative w-full shrink-0 overflow-hidden rounded-md", box)} data-gen-preview>
+		<div className={cn("border-border/50 bg-muted/75 relative w-full shrink-0 overflow-hidden rounded-lg border", box)} data-gen-preview>
 			{done && url && kind === "audio" && <WaveStrip peaks={peaks} progress={at} playing={playing} onSeek={seek} onAdd={onAdd} className="absolute inset-0 h-full max-w-none px-1" />}
 			{done && url && kind === "image" && (
 				// biome-ignore lint/performance/noImgElement: a local preview served by the app
@@ -277,24 +277,31 @@ export function GenCard(props: GenCardProps) {
 			{(state === "queued" || state === "running") && (
 				<>
 					{state === "queued" ? (
-						<div className="bg-accent absolute inset-0 animate-[gz-breathe_1.6s_ease-in-out_infinite]" data-point-wait />
+						<div className="bg-accent/90 absolute inset-0 animate-[gz-breathe_1.6s_ease-in-out_infinite]" data-point-wait />
 					) : (
-						<div className="bg-primary/15 absolute inset-y-0 left-0" style={{ width: `${Math.max(0, Math.min(100, progress))}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} data-point-fill />
+						<>
+							<div className="bg-primary/18 absolute inset-y-0 left-0" style={{ width: `${Math.max(0, Math.min(100, progress))}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} data-point-fill />
+							<div className="bg-foreground/10 pointer-events-none absolute inset-x-0 bottom-0 h-1">
+								<div className="bg-primary h-full" style={{ width: `${Math.max(4, Math.min(100, progress))}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} />
+							</div>
+						</>
 					)}
 					{state === "running" && (
-						<span className="text-muted-foreground absolute inset-0 grid place-items-center text-xs tabular-nums" data-point-percent>
-							{progress >= 99 ? t("Finishing") : `${Math.round(progress)}%`}
-						</span>
+						<div className="absolute inset-0 grid place-items-center">
+							<span className="border-border/70 bg-background/85 text-foreground rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums shadow-xs backdrop-blur-xs" data-point-percent>
+								{progress >= 99 ? t("Finishing") : `${Math.round(progress)}%`}
+							</span>
+						</div>
 					)}
 				</>
 			)}
 			{state === "failed" && (
-				<div className="text-muted-foreground absolute inset-0 grid place-items-center">
-					<HugeiconsIcon icon={Alert02Icon} className="size-4" aria-hidden />
+				<div className="text-destructive/80 absolute inset-0 grid place-items-center">
+					<HugeiconsIcon icon={Alert02Icon} className="size-5" aria-hidden />
 				</div>
 			)}
 			{busy && (
-				<div className="bg-muted absolute inset-0 grid place-items-center">
+				<div className="bg-muted/90 absolute inset-0 grid place-items-center backdrop-blur-[1px]">
 					<Spinner className="size-4" />
 				</div>
 			)}
@@ -315,7 +322,7 @@ export function GenCard(props: GenCardProps) {
 						aria-label={t("More")}
 						data-gen-action="more"
 						onDoubleClick={(e) => e.stopPropagation()}
-						className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2"
+						className="border-border/80 bg-background/70 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2"
 					>
 						<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 					</button>
@@ -394,7 +401,7 @@ export function GenCard(props: GenCardProps) {
 				<Hint label={t(props.addTitle ?? props.addLabel ?? "Add to timeline")}>
 					<Button
 						size="sm"
-						className="h-7 min-w-0 flex-1 gap-1 px-2 text-xs"
+						className="h-7 min-w-0 flex-1 gap-1 rounded-lg px-2 text-xs font-medium"
 						disabled={!done || busy}
 						onClick={(e) => {
 							e.stopPropagation();
@@ -485,7 +492,7 @@ export function GenCard(props: GenCardProps) {
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: a drag to the timeline and a double-click are pointer shortcuts of «Add to timeline»
 		<div
-			className={cn("@container/card bg-card flex min-w-0 flex-col gap-2 rounded-lg border p-2", done && dragData && "cursor-grab active:cursor-grabbing", (onStage.chosen || onStage.selected) && "border-primary ring-primary ring-1", className)}
+			className={cn("@container/card border-border/80 bg-card/90 hover:border-primary/40 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5 shadow-2xs transition-all", done && dragData && "cursor-grab active:cursor-grabbing", (onStage.chosen || onStage.selected) && "border-primary ring-primary/60 ring-1 shadow-xs", className)}
 			data-gen-selected={onStage.selected ? "" : undefined}
 			aria-current={onStage.chosen ? "true" : undefined}
 			data-gen-take={done && url ? url : undefined}
