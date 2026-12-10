@@ -1,4 +1,9 @@
-import { getLutStrip } from "@/effects/luts/looks";
+import {
+	copyAttachedCustomLutPayloads,
+	getAttachedCustomLutPayload,
+	getLutStrip,
+	rehydrateLutStrip,
+} from "@/effects/luts/looks";
 import type { EffectPass, EffectPassTextureSlot } from "@/effects/types";
 import type { FrameItemDescriptor, LayerDescriptor, QuadTransformDescriptor, RenderedTextureDescriptor, TextureUploadDescriptor } from "./types";
 import { visitFrameItems } from "./visit-items";
@@ -43,8 +48,14 @@ function fromProviders(id: string, ctx: AuxTextureContext): TextureUploadDescrip
 
 const lutDescriptors = new WeakMap<NonNullable<ReturnType<typeof getLutStrip>>, RenderedTextureDescriptor>();
 
-function lutDescriptor(id: string): RenderedTextureDescriptor | null {
-	const strip = getLutStrip(id);
+function lutDescriptor(id: string, pass?: EffectPass): RenderedTextureDescriptor | null {
+	let strip = getLutStrip(id);
+	if (!strip && pass && id.startsWith("lut:custom:")) {
+		const encoded = getAttachedCustomLutPayload(pass, id);
+		if (encoded) {
+			strip = rehydrateLutStrip(id, encoded);
+		}
+	}
 	if (!strip) return null;
 	const cached = lutDescriptors.get(strip);
 	if (cached) return cached;
@@ -90,7 +101,7 @@ export function collectAuxTextures({
 					// any non-null string (including empty or unknown placeholder ids) is required.
 					if (id === null || id === undefined) return;
 					if (id.length > 0 && textures.has(id)) return;
-					const provided = id.length > 0 ? (lutDescriptor(id) ?? fromProviders(id, ctx)) : null;
+					const provided = id.length > 0 ? (lutDescriptor(id, pass) ?? fromProviders(id, ctx)) : null;
 					if (!provided) {
 						const key = `${pass.shader}\0${id}\0${ctx.owner}`;
 						if (!seenMissing.has(key)) {
@@ -108,7 +119,9 @@ export function collectAuxTextures({
 				if (!ids) return pass;
 				groupChanged = true;
 				// a copy: the pass may be held elsewhere
-				return { ...pass, textures: ids };
+				const cloned = { ...pass, textures: ids };
+				copyAttachedCustomLutPayloads(pass, cloned);
+				return cloned;
 			});
 			if (!groupChanged) return group;
 			changed = true;

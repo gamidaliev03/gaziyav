@@ -18,6 +18,7 @@ import {
 	resolveEffectPasses,
 	validateEffectResources,
 } from "@/effects";
+import { runWithLutLease, type LutLease } from "@/effects/luts/looks";
 import type { Effect, EffectDefinition, EffectPass, EffectTimeContext } from "@/effects/types";
 import type { ParamValues } from "@/params";
 import { getSourceTimeAtClipTime } from "@/retime";
@@ -120,6 +121,7 @@ type ResolveContext = {
 	budget?: FrameBudget;
 	strict: boolean;
 	signal?: AbortSignal;
+	lutLease?: LutLease;
 	issues: RenderIssue[];
 	seenIssues: Set<string>;
 	missingLayers: RenderIssue[];
@@ -205,6 +207,7 @@ export async function resolveRenderTree({
 	budget,
 	strict,
 	signal,
+	lutLease,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
@@ -213,6 +216,8 @@ export async function resolveRenderTree({
 	/** Fail loudly on unavailable active effects or unrecoverable missing video samples (default: export cache). */
 	strict?: boolean;
 	signal?: AbortSignal;
+	/** Optional frame-scoped LUT lease keeping active frame LUTs pinned through GPU upload (RF-03). */
+	lutLease?: LutLease;
 }): Promise<ResolveTreeResult> {
 	throwIfAborted(signal);
 	const normalizedTime = normalizeTick(time);
@@ -226,6 +231,7 @@ export async function resolveRenderTree({
 		budget,
 		strict: isStrict,
 		signal,
+		lutLease,
 		issues: [],
 		seenIssues: new Set(),
 		missingLayers: [],
@@ -507,20 +513,22 @@ function resolveEffectPassGroups({
 			localTime,
 		});
 		const definition = effectsRegistry.get(effect.type);
-		checkEffectResources({
-			definition,
-			effectParams: resolvedParams,
-			effectType: effect.type,
-			effectId: effect.id,
-			clipId,
-			context,
-		});
-		const passes = resolveEffectPasses({
-			definition,
-			effectParams: resolvedParams,
-			width,
-			height,
-			time,
+		const passes = runWithLutLease(context.lutLease, () => {
+			checkEffectResources({
+				definition,
+				effectParams: resolvedParams,
+				effectType: effect.type,
+				effectId: effect.id,
+				clipId,
+				context,
+			});
+			return resolveEffectPasses({
+				definition,
+				effectParams: resolvedParams,
+				width,
+				height,
+				time,
+			});
 		});
 		if (passes.length > 0) {
 			groups.push(passes);
@@ -1202,24 +1210,26 @@ function resolveEffectLayerNode({
 				localTime: localTicks,
 			})
 		: node.params.effectParams;
-	checkEffectResources({
-		definition,
-		effectParams: resolvedParams,
-		effectType: node.params.effectType,
-		effectId,
-		clipId: node.params.elementId,
-		context,
-	});
-	const passes = resolveEffectPasses({
-		definition,
-		effectParams: resolvedParams,
-		width: context.renderer.width,
-		height: context.renderer.height,
-		time: effectTimeFor({
-			renderer: context.renderer,
-			localTicks,
-			durationTicks: authoredDuration,
-		}),
+	const passes = runWithLutLease(context.lutLease, () => {
+		checkEffectResources({
+			definition,
+			effectParams: resolvedParams,
+			effectType: node.params.effectType,
+			effectId,
+			clipId: node.params.elementId,
+			context,
+		});
+		return resolveEffectPasses({
+			definition,
+			effectParams: resolvedParams,
+			width: context.renderer.width,
+			height: context.renderer.height,
+			time: effectTimeFor({
+				renderer: context.renderer,
+				localTicks,
+				durationTicks: authoredDuration,
+			}),
+		});
 	});
 	if (passes.length === 0) {
 		return null;

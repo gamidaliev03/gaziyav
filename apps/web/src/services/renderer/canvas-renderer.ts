@@ -3,6 +3,7 @@ import type { AnyBaseNode } from "./nodes/base-node";
 import { buildFrameDescriptor } from "./compositor/frame-descriptor";
 import type { RenderIssue } from "./compositor/types";
 import { exportCompositor, wasmCompositor } from "./compositor/wasm-compositor";
+import { createLutLease, type LutLease } from "@/effects/luts/looks";
 import { VideoCache, videoCache as sharedVideoCache } from "@/services/video-cache/service";
 import { type FrameBudget, resolveRenderTree } from "./resolve";
 import {
@@ -226,48 +227,58 @@ export class CanvasRenderer {
 			scrubBudgetMs && !strict
 				? { ms: scrubBudgetMs, deadlineMs: performance.now() + scrubBudgetMs, late: [] }
 				: undefined;
-		const { frame, textures } = await this.prepareFrame(node, time, budget, strict, signal);
-		// An export may have started while this frame was being resolved.
-		if (this.isBlocked()) return false;
-		const compositor = this.compositor();
-		compositor.ensureInitialized({
-			width: this.width,
-			height: this.height,
-		});
-		measureSpanSync({
-			name: "syncTextures",
-			fn: () => compositor.syncTextures(textures),
-		});
-		measureSpanSync({
-			name: "renderFrame",
-			// The export draws every pass; the player's frames don't wait for a compile.
-			fn: () => compositor.render(frame, { complete: strict }),
-		});
-		if (frameTaps.size > 0) {
-			const drawn: CompositorFrame = { canvas: compositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
-			for (const tap of frameTaps) {
-				try {
-					tap(drawn);
-				} catch {}
+		const lutLease = createLutLease();
+		try {
+			const { frame, textures } = await this.prepareFrame(node, time, budget, strict, signal, lutLease);
+			// An export may have started while this frame was being resolved.
+			if (this.isBlocked()) return false;
+			const compositor = this.compositor();
+			compositor.ensureInitialized({
+				width: this.width,
+				height: this.height,
+			});
+			measureSpanSync({
+				name: "syncTextures",
+				fn: () => compositor.syncTextures(textures),
+			});
+			measureSpanSync({
+				name: "renderFrame",
+				// The export draws every pass; the player's frames don't wait for a compile.
+				fn: () => compositor.render(frame, { complete: strict }),
+			});
+			if (frameTaps.size > 0) {
+				const drawn: CompositorFrame = { canvas: compositor.getCanvas(), width: this.width, height: this.height, exporting: exclusiveRenderer === this };
+				for (const tap of frameTaps) {
+					try {
+						tap(drawn);
+					} catch {}
+				}
 			}
+			if (this.background) return true;
+			const previousRenderer = lastRenderer;
+			lastRenderer = this;
+			if (previousRenderer !== this) {
+				for (const listener of takeoverListeners) listener();
+			}
+			return true;
+		} finally {
+			lutLease.release();
 		}
-		if (this.background) return true;
-		const previousRenderer = lastRenderer;
-		lastRenderer = this;
-		if (previousRenderer !== this) {
-			for (const listener of takeoverListeners) listener();
-		}
-		return true;
 	}
 
 	/** Reads the same compositing result before the preview's opaque surface is presented. */
 	async renderWithAlpha(node: AnyBaseNode, time: number, width: number, height: number, signal?: AbortSignal) {
 		if (exclusiveRenderer !== this) throw new Error("Transparent export needs the compositor.");
-		const { frame, textures } = await this.prepareFrame(node, time, undefined, true, signal);
-		const compositor = this.compositor();
-		compositor.ensureInitialized({ width: this.width, height: this.height });
-		compositor.syncTextures(textures);
-		return compositor.renderWithAlpha(frame, width, height);
+		const lutLease = createLutLease();
+		try {
+			const { frame, textures } = await this.prepareFrame(node, time, undefined, true, signal, lutLease);
+			const compositor = this.compositor();
+			compositor.ensureInitialized({ width: this.width, height: this.height });
+			compositor.syncTextures(textures);
+			return compositor.renderWithAlpha(frame, width, height);
+		} finally {
+			lutLease.release();
+		}
 	}
 
 	releaseAlphaFrames() {
@@ -280,20 +291,21 @@ export class CanvasRenderer {
 		budget?: FrameBudget,
 		strict = false,
 		signal?: AbortSignal,
+		lutLease?: LutLease,
 	) {
 		this.lastFrameLate = null;
 		this.lastFrameIssues = [];
 		this.lastFrameMissingLayers = [];
 		const resolved = await measureSpanAsync({
 			name: "resolve",
-			fn: () => resolveRenderTree({ node, renderer: this, time, budget, strict, signal }),
+			fn: () => resolveRenderTree({ node, renderer: this, time, budget, strict, signal, lutLease }),
 		});
 		this.lastFrameIssues = resolved.issues;
 		this.lastFrameMissingLayers = resolved.missingLayers;
 		if (budget?.late.length) this.lastFrameLate = Promise.allSettled(budget.late).then(() => {});
 		const built = await measureSpanAsync({
 			name: "buildFrame",
-			fn: () => buildFrameDescriptor({ node, renderer: this, strict }),
+			fn: () => buildFrameDescriptor({ node, renderer: this, strict, lutLease }),
 		});
 		if (built.missingAuxTextures.length > 0) {
 			for (const m of built.missingAuxTextures) {

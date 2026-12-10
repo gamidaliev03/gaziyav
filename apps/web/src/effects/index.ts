@@ -1,6 +1,7 @@
 import { generateUUID } from "@/utils/id";
 import { buildDefaultParamValues } from "@/params/registry";
 import { effectsRegistry } from "./registry";
+import { pinPassLuts } from "./luts/looks";
 import type { ParamValues } from "@/params";
 import type {
 	Effect,
@@ -37,7 +38,10 @@ export function resolveEffectPasses({
 		staticPasses.set(definition, cache);
 	}
 	const cached = cache?.get(originalParams);
-	if (cached) return cached;
+	if (cached) {
+		pinPassLuts(cached);
+		return cached;
+	}
 	// a setting the effect has and the saved layer doesn't (a retired twin's layer, a setting added later): its default
 	if (definition.params.some((param) => !(param.key in effectParams))) {
 		effectParams = { ...buildDefaultParamValues(definition.params), ...effectParams };
@@ -46,6 +50,7 @@ export function resolveEffectPasses({
 		shader: pass.shader,
 		uniforms: pass.uniforms({ effectParams, width, height, time }),
 	}));
+	pinPassLuts(passes);
 	cache?.set(originalParams, passes);
 	return passes;
 }

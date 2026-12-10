@@ -18,7 +18,7 @@ import { CHROMA_FULL } from "@/colour/grade/secondaries/hue";
 import { parseWindows, windowsTextureId } from "@/colour/grade/secondaries/windows";
 import { buildGaussianBlurPasses } from "@/effects/definitions/blur";
 import { IDENTITY_CURVE } from "@/colour/grade/spline";
-import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
+import { attachCustomLutPayload, customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
 import type { EffectDefinition, EffectPass, EffectPassTextureSlot, EffectRenderParams, EffectResourceIssue } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
@@ -399,6 +399,9 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	u[22] = u[22] | (hueCurvesNeutral(p) ? 0 : FLAG_HUE_CURVES) | (keyed ? FLAG_KEYED : 0);
 	u[23] = view;
 	const main: EffectPass = { shader: GRADE_EFFECT_TYPE, uniforms: { ...time, u_params: u }, ...(textures.length > 0 ? { textures } : {}) };
+	if (lut && p.lut === "custom" && typeof p.lutData === "string" && p.lutData.length > 0) {
+		attachCustomLutPayload(main, lut, p.lutData);
+	}
 	if (!keyed) return [main];
 	const matte: EffectPass = { shader: GRADE_MATTE_SHADER, uniforms: { ...time, u_params: matteUniforms(p, windows !== null) }, ...(windows ? { textures: [windows] } : {}) };
 	// the matte blur: ‰ of the picture's height

@@ -1,6 +1,6 @@
 import { buildEffectParamPaths, hasEffectParamAnimation } from "@/animation/effect-param-channel";
 import type { EffectParamPath, ElementAnimations } from "@/animation/types";
-import { customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
+import { attachCustomLutPayload, customLutTextureId, LOOKS, lookTextureId, LUT_SIZE } from "@/effects/luts/looks";
 import { defineShaderSource } from "@/effects/shader-sources";
 import type { ColorComponent, EffectDefinition, EffectPass, EffectRenderParams, EffectResourceIssue } from "@/effects/types";
 import type { ParamDefinition, ParamValues } from "@/params";
@@ -535,13 +535,15 @@ function buildPasses(ctx: EffectRenderParams): EffectPass[] {
 	const lut = colorLutTextureId(p);
 	const vignette = adjustment ? num(p, "vignette", 0) / 100 : 0;
 	if (lut || vignette > 0) {
-		passes.push(
-			pass(
-				`${COLOR_EFFECT_TYPE}.look`,
-				[vignette, num(p, "lookIntensity", 100) / 100, LUT_SIZE, lut ? 1 : 0],
-				lut ? [lut] : undefined,
-			),
+		const lookPass = pass(
+			`${COLOR_EFFECT_TYPE}.look`,
+			[vignette, num(p, "lookIntensity", 100) / 100, LUT_SIZE, lut ? 1 : 0],
+			lut ? [lut] : undefined,
 		);
+		if (lut && p.look === "custom" && typeof p.lutData === "string" && p.lutData.length > 0) {
+			attachCustomLutPayload(lookPass, lut, p.lutData);
+		}
+		passes.push(lookPass);
 	}
 	return passes;
 }

@@ -35,6 +35,7 @@ import {
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
 import { cropFillScale } from "@/timeline/crop";
 import { collectAuxTextures, type MissingAuxTexture } from "./aux-textures";
+import { runWithLutLease, type LutLease } from "@/effects/luts/looks";
 import { shadowPassGroups } from "@/shadow/layer-shadow";
 import { getSceneRootIndex } from "../scene-intervals";
 
@@ -42,10 +43,12 @@ export async function buildFrameDescriptor({
 	node,
 	renderer,
 	strict = false,
+	lutLease,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
 	strict?: boolean;
+	lutLease?: LutLease;
 }): Promise<{
 	frame: FrameDescriptor;
 	textures: TextureUploadDescriptor[];
@@ -62,11 +65,13 @@ export async function buildFrameDescriptor({
 		textures,
 	});
 
-	const missingAuxTextures = collectAuxTextures({
-		items,
-		textures,
-		canvas: { width: renderer.width, height: renderer.height },
-	});
+	const missingAuxTextures = runWithLutLease(lutLease, () =>
+		collectAuxTextures({
+			items,
+			textures,
+			canvas: { width: renderer.width, height: renderer.height },
+		}),
+	);
 
 	if (strict && missingAuxTextures.length > 0) {
 		const issues: RenderIssue[] = missingAuxTextures.map((m) => ({
