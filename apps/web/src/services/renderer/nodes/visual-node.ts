@@ -8,6 +8,8 @@ import type { RetimeConfig, VisualElement } from "@/timeline";
 import type { LayerShadow } from "@/shadow/layer-shadow";
 
 export interface VisualNodeParams {
+	/** Optional timeline element id for diagnostics / strict render errors. */
+	elementId?: string;
 	duration: number;
 	timeOffset: number;
 	trimStart: number;

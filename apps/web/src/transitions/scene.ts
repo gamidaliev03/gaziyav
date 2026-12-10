@@ -53,7 +53,7 @@ export function applyTrackTransitions({
 	nodeByElementId: Map<string, AnyBaseNode>;
 }): void {
 	for (const transition of getTrackTransitions(track)) {
-		if (!getTransitionDefinition(transition.type)) continue;
+		if (transition.enabled === false) continue;
 		const found = findCut({ track, transition });
 		if (!found) continue;
 		const { from, to, cut } = found;
@@ -65,6 +65,24 @@ export function applyTrackTransitions({
 		const start = cut - half;
 		const end = cut + half;
 
+		if (!getTransitionDefinition(transition.type)) {
+			// Preserve unavailable active transitions as diagnostic TransitionNodes so strict
+			// renders reject them with IncompleteRenderError while preview warns without
+			// excluding the underlying clips (RF-04).
+			const transitionNode = new TransitionNode({
+				transitionId: transition.id,
+				fromElementId: from.id,
+				toElementId: to.id,
+				transitionType: transition.type,
+				transitionParams: transition.params ?? {},
+				start,
+				duration: end - start,
+			});
+			const index = nodes.indexOf(toNode);
+			nodes.splice(index >= 0 ? index + 1 : nodes.length, 0, transitionNode);
+			continue;
+		}
+
 		const outgoing = cloneOutgoing(fromNode, half);
 		const incoming = cloneIncoming(toNode, half, outgoing instanceof VideoNode ? (outgoing.params.decoderKey ?? outgoing.params.mediaId) : null);
 		if (!outgoing || !incoming) continue;
@@ -73,6 +91,9 @@ export function applyTrackTransitions({
 		excludeRange(toNode, start, end);
 
 		const transitionNode = new TransitionNode({
+			transitionId: transition.id,
+			fromElementId: from.id,
+			toElementId: to.id,
 			transitionType: transition.type,
 			transitionParams: transition.params ?? {},
 			start,

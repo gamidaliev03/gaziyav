@@ -76,11 +76,15 @@ pub fn validate_strict_passes(
                 shader: pass.shader.clone(),
             });
         }
-        for texture_id in pass.textures.iter().take(2) {
-            if !has_texture(texture_id) {
+        for slot in pass.textures.iter().take(2) {
+            let Some(texture_id) = slot.as_deref() else {
+                // Explicitly unbound optional aux slot (`None`): allowed in strict mode (RF-01).
+                continue;
+            };
+            if texture_id.is_empty() || !has_texture(texture_id) {
                 return Err(EffectsError::MissingAuxTexture {
                     shader: pass.shader.clone(),
-                    texture_id: texture_id.clone(),
+                    texture_id: texture_id.to_string(),
                 });
             }
         }
@@ -287,7 +291,17 @@ impl EffectPipeline {
             };
             let mut aux: Vec<wgpu::Texture> = Vec::with_capacity(2);
             for index in 0..2 {
-                if let Some(id) = pass.textures.get(index) {
+                if let Some(Some(id)) = pass.textures.get(index) {
+                    if id.is_empty() {
+                        if strict {
+                            return Err(EffectsError::MissingAuxTexture {
+                                shader: pass.shader.clone(),
+                                texture_id: String::new(),
+                            });
+                        }
+                        aux.push(self.dummy_texture.clone());
+                        continue;
+                    }
                     match textures(id) {
                         Some(tex) => aux.push(tex),
                         None if strict => {
@@ -462,7 +476,7 @@ mod tests {
         let missing_lut_pass = EffectPass {
             shader: "gaussian-blur".to_string(),
             uniforms: HashMap::new(),
-            textures: vec!["lut:custom:deadbeef".to_string()],
+            textures: vec![Some("lut:custom:deadbeef".to_string())],
         };
         let err = validate_strict_passes(
             &[missing_lut_pass],
@@ -481,7 +495,7 @@ mod tests {
         let valid_pass = EffectPass {
             shader: "gaussian-blur".to_string(),
             uniforms: HashMap::new(),
-            textures: vec!["lut:present".to_string()],
+            textures: vec![Some("lut:present".to_string())],
         };
         assert!(
             validate_strict_passes(
@@ -490,6 +504,324 @@ mod tests {
                 &|id| id == "lut:present",
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn strict_validation_allows_unbound_optional_slot_and_still_rejects_missing_lut_or_placeholder() {
+        // RF-01: Grade LUT on aux1 with neutral curves (`None` on aux0) passes strict validation.
+        let grade_neutral_curves = EffectPass {
+            shader: "studio.grade".to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![None, Some("lut:look:clean".to_string())],
+        };
+        assert!(
+            validate_strict_passes(
+                &[grade_neutral_curves],
+                &|id| id == "studio.grade",
+                &|id| id == "lut:look:clean",
+            )
+            .is_ok()
+        );
+
+        // Real missing LUT on aux1 MUST still fail strict validation even when aux0 is `None`.
+        let grade_missing_lut = EffectPass {
+            shader: "studio.grade".to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![None, Some("lut:custom:missing".to_string())],
+        };
+        assert_eq!(
+            validate_strict_passes(
+                &[grade_missing_lut],
+                &|id| id == "studio.grade",
+                &|id| id == "lut:look:clean",
+            )
+            .unwrap_err(),
+            EffectsError::MissingAuxTexture {
+                shader: "studio.grade".to_string(),
+                texture_id: "lut:custom:missing".to_string(),
+            }
+        );
+
+        // Legacy placeholder string ("grade:none") and empty string ("") are NOT special-cased:
+        // both remain rejected as missing required textures in strict mode.
+        for bad_id in ["grade:none", ""] {
+            let legacy_placeholder = EffectPass {
+                shader: "studio.grade".to_string(),
+                uniforms: HashMap::new(),
+                textures: vec![Some(bad_id.to_string()), Some("lut:look:clean".to_string())],
+            };
+            assert_eq!(
+                validate_strict_passes(
+                    &[legacy_placeholder],
+                    &|id| id == "studio.grade",
+                    &|id| id == "lut:look:clean",
+                )
+                .unwrap_err(),
+                EffectsError::MissingAuxTexture {
+                    shader: "studio.grade".to_string(),
+                    texture_id: bad_id.to_string(),
+                }
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn gpu_strict_and_preview_match_with_unbound_aux0_and_lut_on_aux1() {
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct ThreadWaker(Mutex<bool>, Condvar);
+        impl Wake for ThreadWaker {
+            fn wake(self: Arc<Self>) {
+                *self.0.lock().unwrap() = true;
+                self.1.notify_one();
+            }
+        }
+        fn block_on<F: Future>(fut: F) -> F::Output {
+            let mut fut = Pin::from(Box::new(fut));
+            let state = Arc::new(ThreadWaker(Mutex::new(false), Condvar::new()));
+            let waker = Waker::from(state.clone());
+            let mut cx = Context::from_waker(&waker);
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(val) => return val,
+                    Poll::Pending => {
+                        let mut ready = state.0.lock().unwrap();
+                        while !*ready {
+                            ready = state.1.wait(ready).unwrap();
+                        }
+                        *ready = false;
+                    }
+                }
+            }
+        }
+
+        let Ok(context) = block_on(GpuContext::new()) else {
+            // Headless environment without a GPU adapter: unit strict validation above still ran.
+            return;
+        };
+
+        // Register a shader matching Grade's aux1 LUT sampling contract (aux0 untouched when neutral).
+        let shader_id = "test.rf01.grade_lut_aux1";
+        crate::registry::register_effect_shader(
+            shader_id,
+            r#"
+fn effect(uv: vec2f) -> vec4f {
+    let c = clamp(src(uv).rgb, vec3f(0.0), vec3f(1.0));
+    let r = i32(round(c.r));
+    let g = i32(round(c.g));
+    let b = i32(round(c.b));
+    let mapped = textureLoad(aux1_tex, vec2i(b * 2 + r, g), 0).rgb;
+    return vec4f(mapped, 1.0);
+}
+"#,
+        )
+        .expect("register test LUT shader");
+
+        let pipeline = EffectPipeline::new(&context);
+
+        // Source 4x4 red image (in context.texture_format(): Bgra8Unorm on Metal, Rgba8Unorm on GL).
+        let is_bgra = context.texture_format() == wgpu::TextureFormat::Bgra8Unorm;
+        let source = context.create_render_texture(4, 4, "rf01-src");
+        let mut src_pixels = vec![0u8; 4 * 4 * 4];
+        for px in src_pixels.chunks_exact_mut(4) {
+            if is_bgra {
+                px.copy_from_slice(&[0, 0, 255, 255]); // B=0, G=0, R=255, A=255
+            } else {
+                px.copy_from_slice(&[255, 0, 0, 255]); // R=255, G=0, B=0, A=255
+            }
+        }
+        context.queue().write_texture(
+            source.as_image_copy(),
+            &src_pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * 4),
+                rows_per_image: Some(4),
+            },
+            wgpu::Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        // 2x2x2 red-blue swap LUT strip (width = 4, height = 2, Rgba8Unorm):
+        // texel (b*2 + r, g) stores (b*255, g*255, r*255, 255).
+        let lut_tex = context.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("rf01-lut-swap"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut lut_pixels = vec![0u8; 4 * 2 * 4];
+        for b in 0..2u8 {
+            for g in 0..2u8 {
+                for r in 0..2u8 {
+                    let dst = ((g as usize) * 4 + (b as usize) * 2 + (r as usize)) * 4;
+                    lut_pixels[dst] = b * 255;
+                    lut_pixels[dst + 1] = g * 255;
+                    lut_pixels[dst + 2] = r * 255;
+                    lut_pixels[dst + 3] = 255;
+                }
+            }
+        }
+        context.queue().write_texture(
+            lut_tex.as_image_copy(),
+            &lut_pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * 4),
+                rows_per_image: Some(2),
+            },
+            wgpu::Extent3d {
+                width: 4,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let readback = |tex: &wgpu::Texture| -> Vec<u8> {
+            let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rf01-readback"),
+                size: 256 * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: Some(4),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 4,
+                    height: 4,
+                    depth_or_array_layers: 1,
+                },
+            );
+            context.queue().submit([enc.finish()]);
+            let slice = buffer.slice(..);
+            let done = Arc::new((Mutex::new(false), Condvar::new()));
+            let done_cb = done.clone();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                res.expect("map_async readback");
+                *done_cb.0.lock().unwrap() = true;
+                done_cb.1.notify_one();
+            });
+            let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
+            let mut finished = done.0.lock().unwrap();
+            while !*finished {
+                finished = done.1.wait(finished).unwrap();
+            }
+            let view = slice.get_mapped_range();
+            let mut out = Vec::with_capacity(4 * 4 * 4);
+            for row in 0..4 {
+                out.extend_from_slice(&view[row * 256..row * 256 + 16]);
+            }
+            drop(view);
+            buffer.unmap();
+            out
+        };
+
+        let resolve_lut = |id: &str| {
+            if id == "lut:custom:swap" {
+                Some(lut_tex.clone())
+            } else {
+                None
+            }
+        };
+
+        let pass = EffectPass {
+            shader: shader_id.to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![None, Some("lut:custom:swap".to_string())],
+        };
+
+        let run_once = |strict: bool, pass_slice: &[EffectPass]| {
+            let mut encoder = context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let out = pipeline.apply_with_encoder(
+                &context,
+                &mut encoder,
+                &mut FreshTextures,
+                ApplyEffectsOptions {
+                    source: &source,
+                    orig: None,
+                    width: 4,
+                    height: 4,
+                    passes: pass_slice,
+                    textures: &resolve_lut,
+                    strict,
+                },
+            );
+            match out {
+                Ok(Some(tex)) => {
+                    context.queue().submit([encoder.finish()]);
+                    Ok(readback(&tex))
+                }
+                Ok(None) => panic!("expected effect pass to execute"),
+                Err(err) => Err(err),
+            }
+        };
+
+        // Both preview (`strict: false`) and export (`strict: true`) succeed and match bit-for-bit,
+        // transforming input red -> output blue via aux1 LUT while aux0 is unbound (`None`).
+        let preview_bytes = run_once(false, &[pass.clone()]).expect("preview GPU render");
+        let strict_bytes = run_once(true, &[pass]).expect("strict GPU render");
+        assert_eq!(preview_bytes, strict_bytes);
+        let expected_px = if is_bgra { [255u8, 0, 0, 255] } else { [0u8, 0, 255, 255] };
+        assert_eq!(&strict_bytes[0..4], &expected_px);
+
+        // Missing real LUT on aux1 MUST still fail in strict GPU execution.
+        let missing_lut_pass = EffectPass {
+            shader: shader_id.to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![None, Some("lut:custom:missing".to_string())],
+        };
+        assert_eq!(
+            run_once(true, &[missing_lut_pass]).unwrap_err(),
+            EffectsError::MissingAuxTexture {
+                shader: shader_id.to_string(),
+                texture_id: "lut:custom:missing".to_string(),
+            }
+        );
+
+        // Legacy placeholder string ("grade:none") MUST still fail in strict GPU execution.
+        let placeholder_pass = EffectPass {
+            shader: shader_id.to_string(),
+            uniforms: HashMap::new(),
+            textures: vec![
+                Some("grade:none".to_string()),
+                Some("lut:custom:swap".to_string()),
+            ],
+        };
+        assert_eq!(
+            run_once(true, &[placeholder_pass]).unwrap_err(),
+            EffectsError::MissingAuxTexture {
+                shader: shader_id.to_string(),
+                texture_id: "grade:none".to_string(),
+            }
         );
     }
 }

@@ -16,8 +16,11 @@ import {
 	buildEffectTimeContext,
 	effectsRegistry,
 	resolveEffectPasses,
+	validateEffectResources,
 } from "@/effects";
-import type { Effect, EffectPass, EffectTimeContext } from "@/effects/types";
+import { runWithLutLease, type LutLease } from "@/effects/luts/looks";
+import type { Effect, EffectDefinition, EffectPass, EffectTimeContext } from "@/effects/types";
+import type { ParamValues } from "@/params";
 import { getSourceTimeAtClipTime } from "@/retime";
 import { applyTrackerFx, hasActiveFx } from "@/motion/region-fx";
 import { pickSmoothProxy } from "@/motion/smooth";
@@ -34,7 +37,7 @@ import {
 import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import type { CanvasRenderer } from "./canvas-renderer";
-import { IncompleteRenderError, type RenderIssue } from "./compositor/types";
+import { attachPassGroupOwner, IncompleteRenderError, type RenderIssue } from "./compositor/types";
 import type { AnyBaseNode } from "./nodes/base-node";
 import {
 	BlurBackgroundNode,
@@ -118,6 +121,7 @@ type ResolveContext = {
 	budget?: FrameBudget;
 	strict: boolean;
 	signal?: AbortSignal;
+	lutLease?: LutLease;
 	issues: RenderIssue[];
 	seenIssues: Set<string>;
 	missingLayers: RenderIssue[];
@@ -141,10 +145,51 @@ function fileIdentity(file: unknown): number {
 }
 
 function recordIssue(context: ResolveContext, issue: RenderIssue): void {
-	const key = `${issue.kind}|${issue.effectType ?? ""}|${issue.effectId ?? ""}|${issue.clipId ?? ""}|${issue.mediaId ?? ""}|${issue.shader ?? ""}`;
+	const key = `${issue.kind}|${issue.effectType ?? ""}|${issue.effectId ?? ""}|${issue.clipId ?? ""}|${issue.mediaId ?? ""}|${issue.shader ?? ""}|${issue.resource ?? ""}|${issue.reason ?? ""}`;
 	if (context.seenIssues.has(key)) return;
 	context.seenIssues.add(key);
 	context.issues.push(issue);
+}
+
+/**
+ * Validates required serialized resources on an active effect BEFORE `resolveEffectPasses`
+ * can collapse an invalid payload into 0 passes (RF-02). Records typed issues carrying clip &
+ * effect IDs for preview diagnosis, and throws `IncompleteRenderError` in strict/export mode.
+ */
+function checkEffectResources({
+	definition,
+	effectParams,
+	effectType,
+	effectId,
+	clipId,
+	context,
+}: {
+	definition: EffectDefinition;
+	effectParams: ParamValues;
+	effectType: string;
+	effectId?: string;
+	clipId?: string;
+	context: ResolveContext;
+}): void {
+	const resourceIssues = validateEffectResources({ definition, effectParams });
+	if (resourceIssues.length === 0) return;
+	const targetParts: string[] = [];
+	if (clipId) targetParts.push(`clip: ${clipId}`);
+	if (effectId) targetParts.push(`effect: ${effectId}`);
+	const targetSuffix = targetParts.length > 0 ? ` (${targetParts.join(", ")})` : "";
+	const issues: RenderIssue[] = resourceIssues.map((item) => ({
+		kind: "invalid-effect-resource",
+		effectType,
+		...(effectId ? { effectId } : {}),
+		...(clipId ? { clipId } : {}),
+		resource: item.resource,
+		reason: item.reason,
+		message: `${item.message}${targetSuffix}`,
+	}));
+	for (const issue of issues) recordIssue(context, issue);
+	if (context.strict) {
+		throw new IncompleteRenderError(issues[0].message, issues);
+	}
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -162,6 +207,7 @@ export async function resolveRenderTree({
 	budget,
 	strict,
 	signal,
+	lutLease,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
@@ -170,6 +216,8 @@ export async function resolveRenderTree({
 	/** Fail loudly on unavailable active effects or unrecoverable missing video samples (default: export cache). */
 	strict?: boolean;
 	signal?: AbortSignal;
+	/** Optional frame-scoped LUT lease keeping active frame LUTs pinned through GPU upload (RF-03). */
+	lutLease?: LutLease;
 }): Promise<ResolveTreeResult> {
 	throwIfAborted(signal);
 	const normalizedTime = normalizeTick(time);
@@ -183,6 +231,7 @@ export async function resolveRenderTree({
 		budget,
 		strict: isStrict,
 		signal,
+		lutLease,
 		issues: [],
 		seenIssues: new Set(),
 		missingLayers: [],
@@ -464,14 +513,29 @@ function resolveEffectPassGroups({
 			localTime,
 		});
 		const definition = effectsRegistry.get(effect.type);
-		const passes = resolveEffectPasses({
-			definition,
-			effectParams: resolvedParams,
-			width,
-			height,
-			time,
+		const passes = runWithLutLease(context.lutLease, () => {
+			checkEffectResources({
+				definition,
+				effectParams: resolvedParams,
+				effectType: effect.type,
+				effectId: effect.id,
+				clipId,
+				context,
+			});
+			return resolveEffectPasses({
+				definition,
+				effectParams: resolvedParams,
+				width,
+				height,
+				time,
+			});
 		});
 		if (passes.length > 0) {
+			attachPassGroupOwner(passes, {
+				effectType: effect.type,
+				effectId: effect.id,
+				...(clipId ? { clipId } : {}),
+			});
 			groups.push(passes);
 		}
 	}
@@ -807,6 +871,7 @@ async function resolveImageNode({
 		context,
 		sourceWidth: source.width,
 		sourceHeight: source.height,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -841,6 +906,7 @@ async function resolveStickerNode({
 		context,
 		sourceWidth,
 		sourceHeight,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -866,6 +932,7 @@ function resolveGraphicNode({
 		context,
 		sourceWidth: DEFAULT_GRAPHIC_SOURCE_SIZE,
 		sourceHeight: DEFAULT_GRAPHIC_SOURCE_SIZE,
+		clipId: node.params.elementId,
 	});
 	if (!visualState) {
 		return null;
@@ -1116,11 +1183,12 @@ function resolveEffectLayerNode({
 		return null;
 	}
 
+	const effectId = node.params.effectId ?? node.params.animation?.effectId;
 	if (!effectsRegistry.has(node.params.effectType)) {
 		const issue: RenderIssue = {
 			kind: "missing-effect",
 			effectType: node.params.effectType,
-			effectId: node.params.animation?.effectId,
+			effectId,
 			clipId: node.params.elementId,
 			message: `Active adjustment-layer effect «${node.params.effectType}» is unavailable`,
 		};
@@ -1139,27 +1207,44 @@ function resolveEffectLayerNode({
 		elementDuration: authoredDuration,
 	});
 	const animation = node.params.animation;
-	const passes = resolveEffectPasses({
-		definition,
-		effectParams: animation
-			? resolveEffectParamsAtTime({
-					effectId: animation.effectId,
-					params: node.params.effectParams,
-					animations: animation.channels,
-					localTime: localTicks,
-				})
-			: node.params.effectParams,
-		width: context.renderer.width,
-		height: context.renderer.height,
-		time: effectTimeFor({
-			renderer: context.renderer,
-			localTicks,
-			durationTicks: authoredDuration,
-		}),
+	const resolvedParams = animation
+		? resolveEffectParamsAtTime({
+				effectId: animation.effectId,
+				params: node.params.effectParams,
+				animations: animation.channels,
+				localTime: localTicks,
+			})
+		: node.params.effectParams;
+	const passes = runWithLutLease(context.lutLease, () => {
+		checkEffectResources({
+			definition,
+			effectParams: resolvedParams,
+			effectType: node.params.effectType,
+			effectId,
+			clipId: node.params.elementId,
+			context,
+		});
+		return resolveEffectPasses({
+			definition,
+			effectParams: resolvedParams,
+			width: context.renderer.width,
+			height: context.renderer.height,
+			time: effectTimeFor({
+				renderer: context.renderer,
+				localTicks,
+				durationTicks: authoredDuration,
+			}),
+		});
 	});
 	if (passes.length === 0) {
 		return null;
 	}
+
+	attachPassGroupOwner(passes, {
+		effectType: node.params.effectType,
+		...(effectId ? { effectId } : {}),
+		...(node.params.elementId ? { clipId: node.params.elementId } : {}),
+	});
 
 	return {
 		passes,
@@ -1173,7 +1258,7 @@ function resolveTransitionNode({
 	node: TransitionNode;
 	context: ResolveContext;
 }): ResolvedTransitionNodeState | null {
-	const { start, duration, transitionType, transitionParams } = node.params;
+	const { start, duration, transitionType, transitionParams, transitionId, fromElementId } = node.params;
 	if (!isInHalfOpenInterval(context.time, start, duration)) {
 		return null;
 	}
@@ -1182,6 +1267,8 @@ function resolveTransitionNode({
 		const issue: RenderIssue = {
 			kind: "missing-transition",
 			effectType: transitionType,
+			...(transitionId ? { effectId: transitionId } : {}),
+			...(fromElementId ? { clipId: fromElementId } : {}),
 			message: `Active transition «${transitionType}» is unavailable`,
 		};
 		recordIssue(context, issue);
@@ -1195,19 +1282,23 @@ function resolveTransitionNode({
 		localTicks: context.time - start,
 		durationTicks: duration,
 	});
-	return {
-		passes: [
-			{
-				shader: definition.type,
-				uniforms: {
-					u_time: time.time,
-					u_progress: time.progress,
-					u_frame: time.frame,
-					u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
-				},
+	const passes: EffectPass[] = [
+		{
+			shader: definition.type,
+			uniforms: {
+				u_time: time.time,
+				u_progress: time.progress,
+				u_frame: time.frame,
+				u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
 			},
-		],
-	};
+		},
+	];
+	attachPassGroupOwner(passes, {
+		effectType: transitionType,
+		...(transitionId ? { effectId: transitionId } : {}),
+		...(fromElementId ? { clipId: fromElementId } : {}),
+	});
+	return { passes };
 }
 
 function resolveLayerTransitionNode({
@@ -1217,7 +1308,7 @@ function resolveLayerTransitionNode({
 	node: LayerTransitionNode;
 	context: ResolveContext;
 }): ResolvedLayerTransitionNodeState | null {
-	const { start, end, cut, transitionType, transitionParams } = node.params;
+	const { start, end, cut, transitionType, transitionParams, transitionId, elementId } = node.params;
 	if (!isInHalfOpenBounds(context.time, start, end)) {
 		return null;
 	}
@@ -1226,6 +1317,8 @@ function resolveLayerTransitionNode({
 		const issue: RenderIssue = {
 			kind: "missing-transition",
 			effectType: transitionType,
+			...(transitionId ? { effectId: transitionId } : {}),
+			...(elementId ? { clipId: elementId } : {}),
 			message: `Active layer transition «${transitionType}» is unavailable`,
 		};
 		recordIssue(context, issue);
@@ -1242,17 +1335,21 @@ function resolveLayerTransitionNode({
 		localTicks: progress * duration,
 		durationTicks: duration,
 	});
-	return {
-		passes: [
-			{
-				shader: definition.type,
-				uniforms: {
-					u_time: time.time,
-					u_progress: progress,
-					u_frame: time.frame,
-					u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
-				},
+	const passes: EffectPass[] = [
+		{
+			shader: definition.type,
+			uniforms: {
+				u_time: time.time,
+				u_progress: progress,
+				u_frame: time.frame,
+				u_params: (definition.pack?.(transitionParams) ?? [0]).slice(0, 32),
 			},
-		],
-	};
+		},
+	];
+	attachPassGroupOwner(passes, {
+		effectType: transitionType,
+		...(transitionId ? { effectId: transitionId } : {}),
+		...(elementId ? { clipId: elementId } : {}),
+	});
+	return { passes };
 }

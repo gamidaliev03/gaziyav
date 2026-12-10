@@ -16,6 +16,8 @@ import { useKeyframedParamProperty } from "@/components/editor/panels/properties
 import { keyStepper } from "@/components/editor/panels/properties/hooks/apply-params";
 import { removeAnimationPaths } from "@/components/editor/panels/properties/hooks/reset-params";
 import { EditorCore } from "@/core";
+import { TracksSnapshotCommand } from "@/commands/timeline";
+import { updateElementInSceneTracks } from "@/timeline";
 import type { ParamDefinition } from "@/params";
 import { toast } from "sonner";
 import { applyEffect } from "@/actions/apply-to-all";
@@ -232,18 +234,19 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 		const definition = effectsRegistry.get(effect.type);
 		const defaults = Object.fromEntries(definition.params.map((param) => [param.key, param.default]));
 		const paths = definition.params.map((param) => buildEffectParamPath({ effectId: effect.id, paramKey: param.key }));
-		editor.timeline.updateElements({
-			updates: [
-				{
-					trackId,
-					elementId: element.id,
-					patch: {
-						effects: effects.map((existing) => (existing.id === effect.id ? { ...existing, params: { ...existing.params, ...defaults } } : existing)),
-						animations: removeAnimationPaths({ animations: element.animations, paths }),
-					},
-				},
-			],
+		const before = editor.scenes.getActiveSceneOrNull()?.tracks;
+		if (!before) return;
+		const after = updateElementInSceneTracks({
+			tracks: before,
+			trackId,
+			elementId: element.id,
+			update: (current) => ({
+				...current,
+				effects: effects.map((existing) => (existing.id === effect.id ? { ...existing, params: { ...existing.params, ...defaults } } : existing)),
+				animations: removeAnimationPaths({ animations: current.animations, paths }),
+			}),
 		});
+		if (after === before) return;
 		const pruned = filterSelectedKeyframesForRemovedPaths({
 			selectedKeyframes: editor.selection.getSelectedKeyframes(),
 			anchorKeyframe: editor.selection.getKeyframeSelectionAnchor(),
@@ -251,12 +254,18 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 			elementId: element.id,
 			removedPaths: paths,
 		});
-		if (pruned.changed) {
-			editor.selection.setSelectedKeyframes({
-				keyframes: pruned.selectedKeyframes,
-				anchorKeyframe: pruned.anchorKeyframe,
-			});
-		}
+		editor.command.execute({
+			command: new TracksSnapshotCommand({
+				before,
+				after,
+				selectionPatch: pruned.changed
+					? {
+							selectedKeyframes: pruned.selectedKeyframes,
+							keyframeSelectionAnchor: pruned.anchorKeyframe,
+						}
+					: undefined,
+			}),
+		});
 	};
 	const isEffectAnimated = (effect: Effect) => {
 		const definition = effectsRegistry.get(effect.type);

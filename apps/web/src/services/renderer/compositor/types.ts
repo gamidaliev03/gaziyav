@@ -18,6 +18,7 @@ export type RenderIssueKind =
 	| "missing-transition"
 	| "shader-compile-failed"
 	| "missing-aux-texture"
+	| "invalid-effect-resource"
 	| "missing-video-frame";
 
 export type RenderIssue = {
@@ -29,6 +30,8 @@ export type RenderIssue = {
 	mediaId?: string;
 	shader?: string;
 	textureId?: string;
+	resource?: string;
+	reason?: string;
 	sourceSeconds?: number;
 	frame?: number;
 };
@@ -41,6 +44,40 @@ export class IncompleteRenderError extends Error {
 		this.name = "IncompleteRenderError";
 		this.issues = issues;
 	}
+}
+
+export interface PassOwnerInfo {
+	effectType?: string;
+	effectId?: string;
+	clipId?: string;
+}
+
+const passGroupOwners = new WeakMap<EffectPass[], PassOwnerInfo>();
+const frameShaderOwners = new WeakMap<FrameDescriptor, Map<string, PassOwnerInfo>>();
+
+/** Attaches effect/clip ownership metadata to a pass group without polluting WASM serialization (RF-05). */
+export function attachPassGroupOwner(group: EffectPass[], owner: PassOwnerInfo): void {
+	if (group.length === 0) return;
+	passGroupOwners.set(group, owner);
+}
+
+export function getPassGroupOwner(group: EffectPass[]): PassOwnerInfo | undefined {
+	return passGroupOwners.get(group);
+}
+
+export function setFrameShaderOwners(
+	frame: FrameDescriptor,
+	owners: Map<string, PassOwnerInfo>,
+): void {
+	if (owners.size === 0) return;
+	frameShaderOwners.set(frame, owners);
+}
+
+export function getFrameShaderOwner(
+	frame: FrameDescriptor,
+	shader: string,
+): PassOwnerInfo | undefined {
+	return frameShaderOwners.get(frame)?.get(shader);
 }
 
 export type FrameItemDescriptor =

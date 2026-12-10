@@ -14,6 +14,8 @@ export type EffectLayerNodeParams = {
 	authoredDuration?: number;
 	/** Optional timeline element id for diagnostics / strict render errors. */
 	elementId?: string;
+	/** Optional effect instance id (primary layer id or grade-node effect id) for diagnostics. */
+	effectId?: string;
 	animation?: { effectId: string; channels: ElementAnimations };
 };
 

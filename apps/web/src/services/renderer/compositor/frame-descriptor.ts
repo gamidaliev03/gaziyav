@@ -23,18 +23,23 @@ import { VideoNode } from "../nodes/video-node";
 import { TransitionNode } from "../nodes/transition-node";
 import type { ResolvedVisualSourceNodeState } from "../nodes/visual-node";
 import {
+	getPassGroupOwner,
 	IncompleteRenderError,
+	setFrameShaderOwners,
 	type FrameDescriptor,
 	type FrameItemDescriptor,
 	type LayerMaskDescriptor,
+	type PassOwnerInfo,
 	type QuadTransformDescriptor,
 	type RenderIssue,
 	type TextureCanvasDrawFn,
 	type TextureUploadDescriptor,
 } from "./types";
+import { visitFrameItems } from "./visit-items";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
 import { cropFillScale } from "@/timeline/crop";
 import { collectAuxTextures, type MissingAuxTexture } from "./aux-textures";
+import { runWithLutLease, type LutLease } from "@/effects/luts/looks";
 import { shadowPassGroups } from "@/shadow/layer-shadow";
 import { getSceneRootIndex } from "../scene-intervals";
 
@@ -42,10 +47,12 @@ export async function buildFrameDescriptor({
 	node,
 	renderer,
 	strict = false,
+	lutLease,
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
 	strict?: boolean;
+	lutLease?: LutLease;
 }): Promise<{
 	frame: FrameDescriptor;
 	textures: TextureUploadDescriptor[];
@@ -62,11 +69,13 @@ export async function buildFrameDescriptor({
 		textures,
 	});
 
-	const missingAuxTextures = collectAuxTextures({
-		items,
-		textures,
-		canvas: { width: renderer.width, height: renderer.height },
-	});
+	const missingAuxTextures = runWithLutLease(lutLease, () =>
+		collectAuxTextures({
+			items,
+			textures,
+			canvas: { width: renderer.width, height: renderer.height },
+		}),
+	);
 
 	if (strict && missingAuxTextures.length > 0) {
 		const issues: RenderIssue[] = missingAuxTextures.map((m) => ({
@@ -81,16 +90,41 @@ export async function buildFrameDescriptor({
 	incrementCounter({ name: "frameItems", by: items.length });
 	incrementCounter({ name: "frameTextures", by: textures.size });
 
-	return {
-		frame: {
-			width: renderer.width,
-			height: renderer.height,
-			clear: {
-				color: [0, 0, 0, 1],
-			},
-			items,
-			strict,
+	const frame: FrameDescriptor = {
+		width: renderer.width,
+		height: renderer.height,
+		clear: {
+			color: [0, 0, 0, 1],
 		},
+		items,
+		strict,
+	};
+
+	// Record shader -> effect/clip provenance so shader compile failures identify the affected effect & clip (RF-05).
+	const shaderOwners = new Map<string, PassOwnerInfo>();
+	const recordGroups = (groups: import("@/effects/types").EffectPass[][]) => {
+		for (const group of groups) {
+			const owner = getPassGroupOwner(group);
+			if (!owner) continue;
+			for (const pass of group) {
+				if (!shaderOwners.has(pass.shader)) {
+					shaderOwners.set(pass.shader, owner);
+				}
+			}
+		}
+	};
+	visitFrameItems(items, {
+		visitLayerPassGroups(groups) {
+			recordGroups(groups);
+		},
+		visitScenePassGroups(groups) {
+			recordGroups(groups);
+		},
+	});
+	setFrameShaderOwners(frame, shaderOwners);
+
+	return {
+		frame,
 		textures: [...textures.values()],
 		missingAuxTextures,
 	};

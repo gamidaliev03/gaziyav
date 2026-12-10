@@ -5,7 +5,7 @@ import type { EffectPass, EffectTimeContext } from "@/effects/types";
 import { gpuRenderer, isGpuAvailable } from "@/services/renderer/gpu-renderer";
 import { defineShaderSource } from "@/effects/shader-sources";
 import { useJobsStore } from "@/jobs/store";
-import { whenShadersReady } from "@/services/renderer/compositor/pipeline-warmup";
+import { engineGpuDevice, whenShadersReady } from "@/services/renderer/compositor/pipeline-warmup";
 import { onMemoryPressure } from "@/platform/memory-pressure";
 import { byTier } from "@/platform/hardware-client";
 
@@ -172,7 +172,7 @@ async function renderBitmap({
 		// The GPU compiles a shader's pipeline in the background first: compiled in the draw, it held up every frame
 		// of the page for 100–250 ms (a hovered tile, the stills of a newly opened list).
 		const all = [...passes, { shader: THUMB_MATTE, uniforms: {} }];
-		await whenShadersReady(all.map((pass) => pass.shader));
+		await whenShadersReady(all.map((pass) => pass.shader), engineGpuDevice());
 		const canvas = gpuRenderer.applyEffect({
 			source: sources.a,
 			orig: twoInputs ? sources.b : undefined,

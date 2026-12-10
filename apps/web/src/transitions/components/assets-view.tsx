@@ -38,6 +38,7 @@ import { applyLayerTransition } from "../layer-commands";
 import { transitionPasteLayers } from "@/commands/timeline/clipboard/paste-transition";
 import { applyTransitionToCuts } from "@/actions/apply-to-all";
 import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
+import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { topicSearchWords } from "@/components/editor/panels/assets/topics";
 import { themeName } from "@/montage/mograph";
 import { previewPhotoFor, type Theme, THEMES, themesOf } from "@/effects/themes";
@@ -176,7 +177,7 @@ const TransitionTile = memo(function TransitionTile({
 				onDragStart={(event) => {
 					event.dataTransfer.setData(TRANSITION_DRAG_MIME, definition.type);
 					event.dataTransfer.effectAllowed = "copy";
-					warmShader(definition.type);
+					warmShader(definition.type, wasmCompositor.getOwnerDevice());
 				}}
 				{...tileActivation(() => {
 					if (!useSelectedCut.getState().cut) applyTransitionFromPanel(definition.type);
@@ -189,7 +190,7 @@ const TransitionTile = memo(function TransitionTile({
 				// Hovered or dragged, its shader starts compiling in the background: by the drop it is ready.
 				onMouseEnter={() => {
 					setHovered(true);
-					warmShader(definition.type);
+					warmShader(definition.type, wasmCompositor.getOwnerDevice());
 				}}
 				onMouseLeave={() => setHovered(false)}
 				aria-label={`Apply ${definition.name}`}

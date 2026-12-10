@@ -27,6 +27,7 @@ import { buildDefaultScene, getProjectDurationFromScenes } from "@/timeline/scen
 import { cardIsOld, firstClipPicture } from "@/project/card-picture";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
+import { releaseUnpinnedCustomLuts } from "@/effects/luts/looks";
 import {
 	CURRENT_PROJECT_VERSION,
 	migrations,
@@ -409,6 +410,7 @@ export class ProjectManager {
 			this.editor.save.clearDirty();
 			this.editor.media.clearAllAssets();
 			this.editor.scenes.clearScenes();
+			releaseUnpinnedCustomLuts();
 			if (this.blankDraftId !== id) this.blankDraftId = null;
 			this.bumpProjectActivity(this.active?.metadata.id);
 			this.sessionRevision++;
@@ -1459,6 +1461,7 @@ export class ProjectManager {
 
 		this.editor.media.clearAllAssets();
 		this.editor.scenes.clearScenes();
+		releaseUnpinnedCustomLuts();
 	}
 
 	async renameProject({
@@ -1862,6 +1865,9 @@ export class ProjectManager {
 			this.bumpProjectActivity(previousId);
 			this.loadRevision++;
 			this.sessionRevision++;
+			if (previousId !== null) {
+				releaseUnpinnedCustomLuts();
+			}
 			if (this.recoveryEntry && this.recoveryEntry.projectId !== nextId) {
 				this.recoveryEntry = null;
 			}

@@ -4,7 +4,12 @@ import {
 	initializeGpu,
 } from "opencut-wasm";
 import type { EffectPass, EffectUniformValue } from "@/effects/types";
-import { captureGpuDevices } from "./compositor/pipeline-warmup";
+import {
+	captureDeviceDuring,
+	captureGpuDevices,
+	setPrimaryEngineDevice,
+} from "./compositor/pipeline-warmup";
+import { wasmCompositor } from "./compositor/wasm-compositor";
 import { ensurePassShadersRegistered } from "./compositor/shader-registration";
 
 let gpuAvailable = false;
@@ -14,9 +19,13 @@ export function initializeGpuRenderer(): Promise<void> {
 	if (!initPromise) {
 		// Keeps the engine's device for compiling shaders in the background (pipeline-warmup.ts).
 		captureGpuDevices();
-		initPromise = initializeGpu()
-			.then(() => {
+		initPromise = captureDeviceDuring(() => initializeGpu())
+			.then(({ device }) => {
 				gpuAvailable = true;
+				if (device) {
+					setPrimaryEngineDevice(device);
+					wasmCompositor.setOwnerDevice(device);
+				}
 			})
 			.catch((error: unknown) => {
 				gpuAvailable = false;

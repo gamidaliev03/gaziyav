@@ -486,9 +486,65 @@ describe("FX-04: animation-aware Color reset", () => {
 			}).exposure,
 		).toBe(1.2);
 
-		// Redo reproduces reset state
+		// Redo reproduces reset state (model + pruned selection & anchor, RF-07)
 		editor.command.redo();
 		expect(readClip(clipRef).animations?.[expPath]).toBeUndefined();
+		expect(readClip(clipRef).animations?.[lookIntPath]).toBeDefined();
+		expect(editor.selection.getSelectedKeyframes().map((k) => k.propertyPath)).toEqual([lookIntPath]);
+		expect(editor.selection.getKeyframeSelectionAnchor()).toBeNull();
+	});
+
+	test("RF-07: repeated Undo/Redo of Color Reset keeps selection and anchor synchronized with deleted/restored keyframes", () => {
+		const { editor, addClip, readClip } = createEditorFixture();
+		const clipRef = addClip("Clip-RF07", 0);
+
+		const res = adjustmentView.applyLookTransaction({
+			targetRefs: [clipRef],
+			selection: { kind: "builtin", lookId: "night" },
+		});
+		expect(res.status).toBe("applied");
+
+		const colorId = readClip(clipRef).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE)!.id;
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "exposure", time: 0 as never, value: 1.5 });
+		editor.timeline.upsertEffectParamKeyframe({ ...clipRef, effectId: colorId, paramKey: "lookIntensity", time: 0 as never, value: 55 });
+
+		const expPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "exposure" });
+		const lookPath = animation.buildEffectParamPath({ effectId: colorId, paramKey: "lookIntensity" });
+		const expChannel = readClip(clipRef).animations![expPath] as { keys: Array<{ id: string }> };
+		const lookChannel = readClip(clipRef).animations![lookPath] as { keys: Array<{ id: string }> };
+		const kExp = { ...clipRef, propertyPath: expPath, keyframeId: expChannel.keys[0].id };
+		const kLook = { ...clipRef, propertyPath: lookPath, keyframeId: lookChannel.keys[0].id };
+
+		// Case 1: anchor sits on deleted Basic key (exposure)
+		editor.selection.setSelectedKeyframes({ keyframes: [kExp, kLook], anchorKeyframe: kExp });
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "basic" })).toBe(true);
+
+		const snapshotState = () => ({
+			hasExp: Boolean(readClip(clipRef).animations?.[expPath]),
+			hasLook: Boolean(readClip(clipRef).animations?.[lookPath]),
+			selected: editor.selection.getSelectedKeyframes().map((k) => k.propertyPath),
+			anchor: editor.selection.getKeyframeSelectionAnchor()?.propertyPath ?? null,
+		});
+
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: null });
+
+		// Three full Undo/Redo cycles must preserve exact model, selection, and anchor every time
+		for (let cycle = 0; cycle < 3; cycle++) {
+			editor.command.undo();
+			expect(snapshotState()).toEqual({ hasExp: true, hasLook: true, selected: [expPath, lookPath], anchor: expPath });
+			editor.command.redo();
+			expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: null });
+		}
+
+		// Case 2: anchor sits on kept LUT key (lookIntensity) -> Reset Basic keeps anchor intact through Undo/Redo
+		editor.command.undo();
+		editor.selection.setSelectedKeyframes({ keyframes: [kExp, kLook], anchorKeyframe: kLook });
+		expect(adjustmentView.resetColorTarget({ ...clipRef, scope: "basic" })).toBe(true);
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: lookPath });
+		editor.command.undo();
+		expect(snapshotState()).toEqual({ hasExp: true, hasLook: true, selected: [expPath, lookPath], anchor: lookPath });
+		editor.command.redo();
+		expect(snapshotState()).toEqual({ hasExp: false, hasLook: true, selected: [lookPath], anchor: lookPath });
 	});
 });
 
@@ -514,6 +570,117 @@ describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
 		expect(resA.status).toBe("stale");
 		expect(resA.changed).toBe(0);
 		expect(readClip(clipA).effects![0].params.lutName).toBe("Invert");
+	});
+
+	test("RF-08: per-target and session revision guards block overlapping [A] vs [A,B], [A,B] vs [B]/[B,C], sync edits, and scene/session switches while allowing non-overlapping imports", () => {
+		const { editor, addClip, readClip } = createEditorFixture("proj-rf08");
+		const clipA = addClip("A", 0);
+		const clipB = addClip("B", 4);
+		const clipC = addClip("C", 8);
+
+		// 1. Overlapping [A] -> [A, B]: newer [A,B] wins, stale [A] adds zero history step
+		const opA = adjustmentView.beginAsyncLookOperation([clipA]);
+		const opAB = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA, clipB], selection: { kind: "builtin", lookId: "night" }, asyncContext: opAB }).status,
+		).toBe("applied");
+		const depthAfterAB = editor.command.depth();
+		const staleA = adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "warmPhone" }, asyncContext: opA });
+		expect(staleA.status).toBe("stale");
+		expect(staleA.changed).toBe(0);
+		expect(staleA.staleRefs?.map((r) => r.elementId)).toEqual([clipA.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterAB);
+		expect(readClip(clipA).effects![0].params.look).toBe("night");
+		expect(readClip(clipB).effects![0].params.look).toBe("night");
+
+		// 2. Partially stale [A, B] -> [B]: B keeps newer look, stale [A, B] rejected cleanly without spurious history step
+		const opAB2 = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		const opBOnly = adjustmentView.beginAsyncLookOperation([clipB]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipB], selection: { kind: "builtin", lookId: "clean" }, asyncContext: opBOnly }).status,
+		).toBe("applied");
+		const depthAfterBOnly = editor.command.depth();
+		const staleAB2 = adjustmentView.applyLookTransaction({
+			targetRefs: [clipA, clipB],
+			selection: { kind: "builtin", lookId: "pastel" },
+			asyncContext: opAB2,
+		});
+		expect(staleAB2.status).toBe("stale");
+		expect(staleAB2.changed).toBe(0);
+		expect(staleAB2.staleRefs?.map((r) => r.elementId)).toEqual([clipB.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterBOnly);
+		expect(readClip(clipA).effects![0].params.look).toBe("night");
+		expect(readClip(clipB).effects![0].params.look).toBe("clean");
+
+		// 3. Partially overlapping [A, B] -> [B, C]: B & C keep newer look, stale [A, B] rejected
+		const opAB3 = adjustmentView.beginAsyncLookOperation([clipA, clipB]);
+		const opBC = adjustmentView.beginAsyncLookOperation([clipB, clipC]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipB, clipC], selection: { kind: "builtin", lookId: "tealOrange" }, asyncContext: opBC }).status,
+		).toBe("applied");
+		const depthAfterBC = editor.command.depth();
+		const staleAB3 = adjustmentView.applyLookTransaction({
+			targetRefs: [clipA, clipB],
+			selection: { kind: "builtin", lookId: "film90s" },
+			asyncContext: opAB3,
+		});
+		expect(staleAB3.status).toBe("stale");
+		expect(staleAB3.staleRefs?.map((r) => r.elementId)).toEqual([clipB.elementId]);
+		expect(editor.command.depth()).toBe(depthAfterBC);
+		expect(readClip(clipB).effects![0].params.look).toBe("tealOrange");
+		expect(readClip(clipC).effects![0].params.look).toBe("tealOrange");
+
+		// 4. Non-overlapping [A] and [C]: BOTH succeed in reverse settlement order!
+		const opOnlyA = adjustmentView.beginAsyncLookOperation([clipA]);
+		const opOnlyC = adjustmentView.beginAsyncLookOperation([clipC]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipC], selection: { kind: "builtin", lookId: "juicy" }, asyncContext: opOnlyC }).status,
+		).toBe("applied");
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "coolTech" }, asyncContext: opOnlyA }).status,
+		).toBe("applied");
+		expect(readClip(clipA).effects![0].params.look).toBe("coolTech");
+		expect(readClip(clipC).effects![0].params.look).toBe("juicy");
+
+		// 5. Synchronous built-in Apply during pending async import supersedes the pending import
+		const pendingA = adjustmentView.beginAsyncLookOperation([clipA]);
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "bwContrast" } }).status,
+		).toBe("applied");
+		expect(
+			adjustmentView.applyLookTransaction({ targetRefs: [clipA], selection: { kind: "builtin", lookId: "warmPhone" }, asyncContext: pendingA }).status,
+		).toBe("stale");
+		expect(readClip(clipA).effects![0].params.look).toBe("bwContrast");
+
+		// 6. Scene switch within same project -> context-changed
+		const pendingBeforeSceneSwitch = adjustmentView.beginAsyncLookOperation([clipA]);
+		const { buildDefaultScene } = require("@/timeline/scenes") as typeof import("@/timeline/scenes");
+		const secondScene = buildDefaultScene({ name: "Scene 2", isMain: false });
+		editor.scenes.setScenes({
+			scenes: [...editor.scenes.getScenes(), secondScene],
+			activeSceneId: secondScene.id,
+		});
+		expect(
+			adjustmentView.applyLookTransaction({
+				targetRefs: [clipA],
+				selection: { kind: "builtin", lookId: "warmPhone" },
+				asyncContext: pendingBeforeSceneSwitch,
+			}).status,
+		).toBe("context-changed");
+
+		// 7. Closing & reopening the SAME project ID advances sessionRevision -> context-changed
+		const activeProject = editor.project.getActive();
+		const pendingBeforeClose = adjustmentView.beginAsyncLookOperation([clipA]);
+		editor.project.closeProject();
+		editor.project.setActiveProject({ project: activeProject });
+		editor.scenes.setScenes({ scenes: activeProject.scenes, activeSceneId: secondScene.id });
+		expect(
+			adjustmentView.applyLookTransaction({
+				targetRefs: [clipA],
+				selection: { kind: "builtin", lookId: "warmPhone" },
+				asyncContext: pendingBeforeClose,
+			}).status,
+		).toBe("context-changed");
 	});
 
 	test("project switch, deleted target, and locked track produce zero mutation and zero history step", () => {
@@ -602,5 +769,118 @@ describe("FX-05: avoid applying stale asynchronous LUT or preset", () => {
 		// Single undo removes `partialLook` immediately, proving emptyResult pushed zero history steps
 		editor.command.undo();
 		expect(readClip(clipA).effects ?? []).toHaveLength(0);
+	});
+
+	test("RF-09: mixed Grade + Grain + unknown preset via applyLookStack and applyGradeLook preserves all supported effects, reports exact EN/RU counts, and undoes atomically", async () => {
+		const { editor, addClip, readClip } = createEditorFixture("proj-rf09");
+		const clipA = addClip("Clip-Mixed", 0);
+
+		// Pre-existing Color + Vignette stack on clipA
+		editor.timeline.addClipEffect({ ...clipA, effectType: colorDef.COLOR_EFFECT_TYPE, params: { look: "night" } });
+		editor.timeline.addClipEffect({ ...clipA, effectType: "studio.vignette", params: { amount: 0.4 } });
+		const beforeTypes = readClip(clipA).effects!.map((e) => e.type);
+		expect(beforeTypes).toEqual(["studio.color", "studio.vignette"]);
+
+		const mixedPreset: StudioLook = {
+			id: "mixed-grade-grain",
+			name: "Cinema Mixed",
+			effects: [
+				{ type: "studio.grade", params: { gainM: 1.25 } },
+				{ type: "studio.grain", params: { amount: 0.35 } },
+				{ type: "removed.legacy.fx", params: { x: 1 } },
+			],
+			skipped: ["legacyGlow"],
+		};
+
+		const target = {
+			kind: "clip" as const,
+			trackId: clipA.trackId,
+			element: readClip(clipA),
+			effect: readClip(clipA).effects!.find((e) => e.type === colorDef.COLOR_EFFECT_TYPE) ?? null,
+		};
+
+		// Go through the real UI action `applyLookStack` (which routes Grade-containing presets to applyGradeLook)
+		const result = await adjustmentView.applyLookStack(target, mixedPreset);
+		expect(result).not.toBeNull();
+		expect(result!.status).toBe("applied");
+		expect(result!.changed).toBe(2);
+		expect(result!.skipped).toBe(2);
+		expect(result!.skippedNames).toEqual(["legacyGlow", "removed.legacy.fx"]);
+
+		// Existing non-grade effect (vignette) stayed, Grade replaced old Color, and Grain was preserved!
+		const afterEffects = readClip(clipA).effects!;
+		expect(afterEffects.map((e) => e.type)).toEqual(["studio.vignette", "studio.grade", "studio.grain"]);
+		expect(afterEffects.find((e) => e.type === "studio.grade")!.params.gainM).toBe(1.25);
+		expect(afterEffects.find((e) => e.type === "studio.grain")!.params.amount).toBe(0.35);
+
+		// Accurate EN & RU diagnostics name every skipped item and exact applied count
+		const enMsg = adjustmentView.formatLookStackApplyToast(mixedPreset.name, result!.changed, result!.skippedNames, "en");
+		const ruMsg = adjustmentView.formatLookStackApplyToast(mixedPreset.name, result!.changed, result!.skippedNames, "ru");
+		expect(enMsg).toContain("2 effects");
+		expect(enMsg).toContain("skipped 2: legacyGlow, removed.legacy.fx");
+		expect(ruMsg).toContain("применено: 2");
+		expect(ruMsg).toContain("пропущено: 2 (legacyGlow, removed.legacy.fx)");
+
+		// Single Undo restores the EXACT original stack atomically (including Color, removing Grade & Grain)
+		editor.command.undo();
+		expect(readClip(clipA).effects!.map((e) => e.type)).toEqual(beforeTypes);
+		// Redo brings back Grade + Grain cleanly
+		editor.command.redo();
+		expect(readClip(clipA).effects!.map((e) => e.type)).toEqual(["studio.vignette", "studio.grade", "studio.grain"]);
+
+		// Counterexample: Color + Grade + Grain + unknown on a clip applies all 3 supported effects
+		const { applyGradeLook } = await import("@/colour/grade/gallery/actions");
+		const clipB = addClip("Clip-FullMix", 4);
+		const targetB = { kind: "clip" as const, trackId: clipB.trackId, element: readClip(clipB), effect: null };
+		const fullMixRes = applyGradeLook(
+			targetB,
+			{
+				id: "full-mix",
+				name: "Full Mix",
+				effects: [
+					{ type: colorDef.COLOR_EFFECT_TYPE, params: { exposure: 0.5 } },
+					{ type: "studio.grade", params: { contrast: 1.15 } },
+					{ type: "studio.grain", params: { amount: 0.25 } },
+					{ type: "unknown.plugin", params: {} },
+				],
+				skipped: [],
+			},
+			{ silent: true },
+		);
+		expect(fullMixRes.status).toBe("applied");
+		expect(fullMixRes.changed).toBe(3);
+		expect(fullMixRes.skipped).toBe(1);
+		expect(fullMixRes.skippedNames).toEqual(["unknown.plugin"]);
+		expect(readClip(clipB).effects!.map((e) => e.type)).toEqual(["studio.color", "studio.grade", "studio.grain"]);
+
+		// Counterexample: stale asyncContext is rejected without mutating clipB
+		const staleCtx = adjustmentView.beginAsyncLookOperation([clipB]);
+		adjustmentView.beginAsyncLookOperation([clipB]);
+		const staleRes = applyGradeLook(targetB, mixedPreset, { asyncContext: staleCtx, silent: true });
+		expect(staleRes.status).toBe("stale");
+		expect(staleRes.changed).toBe(0);
+		expect(readClip(clipB).effects!.map((e) => e.type)).toEqual(["studio.color", "studio.grade", "studio.grain"]);
+
+		// Counterexample: adjustment layer with mixed Grade + Grain + unknown
+		const layerEl = elements.buildEffectElement({
+			effectType: colorDef.COLOR_EFFECT_TYPE,
+			startTime: 0 as never,
+		});
+		editor.timeline.insertElement({
+			placement: { mode: "auto", trackType: "effect", newTrack: true },
+			element: layerEl,
+		});
+		const overlayTrack = editor.scenes.getActiveScene().tracks.overlay[0];
+		const liveLayer = overlayTrack.elements[0] as EffectElement;
+		const layerRes = applyGradeLook(
+			{ kind: "layer", trackId: overlayTrack.id, element: liveLayer },
+			mixedPreset,
+			{ silent: true },
+		);
+		expect(layerRes.status).toBe("applied");
+		expect(layerRes.changed).toBe(2);
+		expect(layerRes.skipped).toBe(2);
+		const updatedLayer = editor.scenes.getActiveScene().tracks.overlay[0].elements[0] as EffectElement;
+		expect((updatedLayer.effects ?? []).map((e) => e.type)).toEqual(["studio.grade", "studio.grain"]);
 	});
 });

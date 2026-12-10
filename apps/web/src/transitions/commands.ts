@@ -7,6 +7,7 @@ import type { SceneTracks, TimelineElement, VideoTrack } from "@/timeline";
 import { generateUUID } from "@/utils/id";
 import { addMediaTime } from "@/wasm";
 import { warmShader } from "@/services/renderer/compositor/pipeline-warmup";
+import { wasmCompositor } from "@/services/renderer/compositor/wasm-compositor";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { DEFAULT_TRANSITION_PARAMS, getTransitionDefinition } from "./definitions";
 import type { TimelineTransition } from "./types";
@@ -139,7 +140,7 @@ function commit(before: SceneTracks, after: SceneTracks) {
 /** Applies (or replaces) a transition on a cut. One ⌘Z. */
 export function applyTransition({ cut, type }: { cut: CutRef; type: string }): boolean {
 	// Starts its compile now (the player shows the plain cut until it is ready, never a frozen frame).
-	warmShader(type);
+	warmShader(type, wasmCompositor.getOwnerDevice());
 	const tracks = getTracks();
 	const definition = getTransitionDefinition(type);
 	const info = findCut(cut);

@@ -40,22 +40,51 @@ type DeviceShaderEntry = {
 	error?: unknown;
 };
 
+export const MAX_SHADER_COMPILE_RETRIES = 3;
+
+export interface ShaderRetryState {
+	canRetry: boolean;
+	attemptsUsed: number;
+	maxRetries: number;
+}
+
 const devices: GpuDevice[] = [];
 const lostDevices = new WeakSet<GpuDevice>();
 const deviceStates = new WeakMap<GpuDevice, Map<string, DeviceShaderEntry>>();
+const deviceRetries = new WeakMap<GpuDevice, Map<string, { source: string; attempts: number }>>();
 const kits = new WeakMap<GpuDevice, { layout: object; vertex: object }>();
-const readyListeners = new Set<() => void>();
+export type ShaderReadyEvent = {
+	device: GpuDevice;
+	id: string;
+	state: "ready" | "failed";
+};
+const readyListeners = new Set<(event: ShaderReadyEvent) => void>();
 const deviceLossListeners = new Set<(device: GpuDevice) => void>();
+const deviceCaptureListeners = new Set<(device: GpuDevice) => void>();
+let primaryEngineDevice: GpuDevice | null = null;
 let capturing = false;
 
-function notifyReadyListeners(): void {
-	for (const listener of readyListeners) listener();
+function notifyReadyListeners(event: ShaderReadyEvent): void {
+	for (const listener of readyListeners) listener(event);
+}
+
+/** Sets the explicit primary engine GPUDevice used by default warmup/thumbnail callers (RF-06). */
+export function setPrimaryEngineDevice(device: GpuDevice | null): void {
+	if (!device) {
+		primaryEngineDevice = null;
+		return;
+	}
+	registerCompositorDevice(device);
+	primaryEngineDevice = device;
 }
 
 /** Explicitly registers an owning compositor GPUDevice and invalidates it on device loss. */
 export function registerCompositorDevice(device: GpuDevice): () => void {
 	if (!devices.includes(device)) {
 		devices.push(device);
+	}
+	if (!primaryEngineDevice || lostDevices.has(primaryEngineDevice)) {
+		primaryEngineDevice = device;
 	}
 	device.lost
 		.then(() => {
@@ -72,7 +101,11 @@ export function unregisterCompositorDevice(device: GpuDevice): void {
 	lostDevices.add(device);
 	const at = devices.indexOf(device);
 	if (at >= 0) devices.splice(at, 1);
+	if (primaryEngineDevice === device) {
+		primaryEngineDevice = devices.find((d) => !lostDevices.has(d)) ?? null;
+	}
 	deviceStates.delete(device);
+	deviceRetries.delete(device);
 	kits.delete(device);
 	for (const listener of deviceLossListeners) {
 		try {
@@ -97,21 +130,65 @@ export function captureGpuDevices(): void {
 	const original = adapterClass.prototype.requestDevice;
 	adapterClass.prototype.requestDevice = async function requestDevice(this: unknown, ...args: unknown[]) {
 		const device = await original.apply(this, args);
-		registerCompositorDevice(device);
+		if (deviceCaptureListeners.size > 0) {
+			for (const listener of deviceCaptureListeners) {
+				try {
+					listener(device);
+				} catch {}
+			}
+		} else if (!primaryEngineDevice || lostDevices.has(primaryEngineDevice)) {
+			// Legacy/default path when a caller initializes WebGPU without captureDeviceDuring:
+			// only bind the first engine device; never overwrite it with secondary display devices.
+			registerCompositorDevice(device);
+		}
 		return device;
 	};
 }
 
-/** The compositor's active WebGPU device, or null (WebGL, or not started): the colour scopes run on it (src/colour/scopes). */
-export function engineGpuDevice(): GpuDevice | null {
-	return devices[0] ?? null;
+/**
+ * Captures the GPUDevice created while an async engine/compositor initializer runs so each
+ * compositor binds its own explicit GPUDevice owner without leaking into other compositors (RF-06).
+ */
+export async function captureDeviceDuring<T>(
+	fn: () => Promise<T>,
+): Promise<{ result: T; device: GpuDevice | null }> {
+	captureGpuDevices();
+	let captured: GpuDevice | null = null;
+	const listener = (device: GpuDevice) => {
+		if (!captured) captured = device;
+	};
+	deviceCaptureListeners.add(listener);
+	try {
+		const result = await fn();
+		return { result, device: captured };
+	} finally {
+		deviceCaptureListeners.delete(listener);
+	}
 }
 
+/** The compositor's active primary WebGPU device, or null (WebGL, or not started): the colour scopes run on it (src/colour/scopes). */
+export function engineGpuDevice(): GpuDevice | null {
+	if (primaryEngineDevice && !lostDevices.has(primaryEngineDevice)) {
+		return primaryEngineDevice;
+	}
+	return devices.find((d) => !lostDevices.has(d)) ?? null;
+}
+
+/**
+ * Resolves the single owning GPUDevice to consult for readiness/warmup:
+ * - explicit `device` -> strictly `[device]` (or `[]` if lost)
+ * - explicit `null`   -> `[]` (caller explicitly has no WebGPU device)
+ * - omitted (`undefined`) -> `[engineGpuDevice()]` (never aggregates unrelated foreign devices, RF-06)
+ */
 function targetDevices(device?: GpuDevice | null): GpuDevice[] {
-	if (device) {
+	if (device === null) {
+		return [];
+	}
+	if (device !== undefined) {
 		return lostDevices.has(device) ? [] : [device];
 	}
-	return devices.filter((d) => !lostDevices.has(d));
+	const primary = engineGpuDevice();
+	return primary ? [primary] : [];
 }
 
 function stateMapFor(device: GpuDevice): Map<string, DeviceShaderEntry> {
@@ -164,7 +241,7 @@ function compileAsync(device: GpuDevice, code: string): Promise<unknown> {
 }
 
 /** Called when a background compile finished or settled (the player draws the frame again with that pass). */
-export function onShaderReady(listener: () => void): () => void {
+export function onShaderReady(listener: (event: ShaderReadyEvent) => void): () => void {
 	readyListeners.add(listener);
 	return () => {
 		readyListeners.delete(listener);
@@ -236,7 +313,8 @@ function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Prom
 				return { id, state: "unavailable" };
 			}
 			entry.state = "ready";
-			notifyReadyListeners();
+			deviceRetries.get(device)?.delete(id);
+			notifyReadyListeners({ device, id, state: "ready" });
 			return { id, state: "ready" };
 		},
 		(error): ShaderWarmupOutcome => {
@@ -245,7 +323,7 @@ function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Prom
 			}
 			entry.state = "failed";
 			entry.error = error;
-			notifyReadyListeners();
+			notifyReadyListeners({ device, id, state: "failed" });
 			return { id, state: "failed", error };
 		},
 	);
@@ -253,6 +331,95 @@ function warmShaderOnDevice(device: GpuDevice, id: string, source: string): Prom
 	entry = { source, state: "warming", promise };
 	map.set(id, entry);
 	return promise;
+}
+
+function retryMapFor(device: GpuDevice): Map<string, { source: string; attempts: number }> {
+	let map = deviceRetries.get(device);
+	if (!map) {
+		map = new Map();
+		deviceRetries.set(device, map);
+	}
+	return map;
+}
+
+function retryAttemptsFor(device: GpuDevice, id: string, source: string): number {
+	const rec = deviceRetries.get(device)?.get(id);
+	return rec && rec.source === source ? rec.attempts : 0;
+}
+
+/** Returns the human-readable failure reason for a failed shader warmup on `device`. */
+export function getShaderFailureError(id: string, device?: GpuDevice | null): string | undefined {
+	const status = getShaderWarmupStatus(id, device);
+	if (status.state !== "failed" || status.error === undefined) return undefined;
+	return status.error instanceof Error ? status.error.message : String(status.error);
+}
+
+/** Reports whether explicit user retry is still available (within bounded retry limit) for failed shaders (RF-05). */
+export function getShaderRetryState(
+	shaderIds: readonly string[],
+	device?: GpuDevice | null,
+	maxRetries = MAX_SHADER_COMPILE_RETRIES,
+): ShaderRetryState {
+	const targets = targetDevices(device);
+	const unique = [...new Set(shaderIds)];
+	if (targets.length === 0 || unique.length === 0) {
+		return { canRetry: false, attemptsUsed: 0, maxRetries };
+	}
+	let maxAttemptsUsed = 0;
+	let anyRetryable = false;
+	for (const dev of targets) {
+		const map = deviceStates.get(dev);
+		for (const id of unique) {
+			const source = getShaderSource(id);
+			if (!source) continue;
+			const entry = map?.get(id);
+			if (!entry || entry.source !== source || entry.state !== "failed") continue;
+			const used = retryAttemptsFor(dev, id, source);
+			if (used > maxAttemptsUsed) maxAttemptsUsed = used;
+			if (used < maxRetries) anyRetryable = true;
+		}
+	}
+	return { canRetry: anyRetryable, attemptsUsed: maxAttemptsUsed, maxRetries };
+}
+
+/**
+ * Explicitly clears cached failed compile entries for `shaderIds` on `device` and starts
+ * a fresh compile attempt, bounded by `maxRetries` per (device, shader, source) so retries
+ * can never spin infinitely (RF-05).
+ */
+export function retryFailedShaders(
+	shaderIds: readonly string[],
+	device?: GpuDevice | null,
+	options: { maxRetries?: number } = {},
+): { retried: string[]; exhausted: string[] } {
+	const maxRetries = options.maxRetries ?? MAX_SHADER_COMPILE_RETRIES;
+	const targets = targetDevices(device);
+	const unique = [...new Set(shaderIds)];
+	const retried = new Set<string>();
+	const exhausted = new Set<string>();
+
+	for (const dev of targets) {
+		const states = deviceStates.get(dev);
+		if (!states) continue;
+		const retries = retryMapFor(dev);
+		for (const id of unique) {
+			const source = getShaderSource(id);
+			if (!source) continue;
+			const entry = states.get(id);
+			if (!entry || entry.source !== source || entry.state !== "failed") continue;
+			const used = retryAttemptsFor(dev, id, source);
+			if (used >= maxRetries) {
+				exhausted.add(id);
+				continue;
+			}
+			retries.set(id, { source, attempts: used + 1 });
+			states.delete(id);
+			retried.add(id);
+			void warmShaderOnDevice(dev, id, source);
+		}
+	}
+
+	return { retried: [...retried], exhausted: [...exhausted] };
 }
 
 /** Starts (or reuses) the background compile of `id` on `device` (or all active registered devices). */

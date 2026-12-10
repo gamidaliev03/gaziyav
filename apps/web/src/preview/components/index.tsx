@@ -23,6 +23,11 @@ import {
 	PreviewFrameScheduler,
 	type PreviewPersistentFailure,
 } from "@/services/renderer/preview-scheduler";
+import type { RenderIssue } from "@/services/renderer/compositor/types";
+import {
+	PreviewRenderIssuesNotice,
+	previewIssuesSignature,
+} from "./render-issues-notice";
 import { setThumbnailsPaused } from "@/services/video-cache/thumbnails";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { buildScene } from "@/services/renderer/scene-builder";
@@ -193,6 +198,13 @@ function PreviewCanvas({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const schedulerRef = useRef<PreviewFrameScheduler | null>(null);
 	const [previewFailure, setPreviewFailure] = useState<PreviewPersistentFailure | null>(null);
+	const [previewIssues, setPreviewIssues] = useState<RenderIssue[]>([]);
+	const [shaderRetryState, setShaderRetryState] = useState({
+		canRetry: false,
+		attemptsUsed: 0,
+		maxRetries: 3,
+	});
+	const previewIssuesSigRef = useRef("");
 	const { width: nativeWidth, height: nativeHeight } = usePreviewSize();
 	const viewportSize = useContainerSize({ containerRef: viewportRef });
 	const editor = useEditor();
@@ -321,7 +333,17 @@ function PreviewCanvas({
 					});
 				}
 			},
-			onPresented: (snapshot, { late }) => {
+			onPresented: (snapshot, { late, issues }) => {
+				const failedShaderIds = issues
+					.filter((issue) => issue.kind === "shader-compile-failed" && issue.shader)
+					.map((issue) => issue.shader!);
+				const retry = renderer.getFailedShaderRetryState(failedShaderIds);
+				const nextSig = `${previewIssuesSignature(issues)}|retry:${retry.canRetry}:${retry.attemptsUsed}/${retry.maxRetries}`;
+				if (nextSig !== previewIssuesSigRef.current) {
+					previewIssuesSigRef.current = nextSig;
+					setPreviewIssues(issues.length > 0 ? [...issues] : []);
+					setShaderRetryState(retry);
+				}
 				// Speed tests (perf-core.mjs) count the frames the player really shows; nothing happens unless they ask.
 				const stats = (
 					window as { __previewStats?: { frames: number; frame: number; at: number; partial?: number } }
@@ -334,8 +356,11 @@ function PreviewCanvas({
 					if (late) stats.partial = (stats.partial ?? 0) + 1;
 				}
 			},
+			onRetryShaderFailures: () => {
+				renderer.retryFailedShaders();
+			},
 			isLastFrameIncomplete: () => wasmCompositor.lastFrameIncomplete,
-			isWarmingShaders: () => isWarming(),
+			isWarmingShaders: () => isWarming(wasmCompositor.getOwnerDevice()),
 			onPersistentFailure: (failure) => setPreviewFailure(failure),
 			onError: (error) => console.error("Preview frame failed", error),
 			scrubBudgetMs: SCRUB_LAYER_BUDGET_MS,
@@ -358,7 +383,11 @@ function PreviewCanvas({
 				scheduler.invalidatePresented();
 				schedule();
 			}),
-			onShaderReady(() => scheduler.onShaderReady()),
+			onShaderReady((event) => {
+				const owner = wasmCompositor.getOwnerDevice();
+				if (owner && event && event.device !== owner) return;
+				scheduler.onShaderReady();
+			}),
 		];
 		return () => {
 			scheduler.dispose();
@@ -506,6 +535,15 @@ function PreviewCanvas({
 									instances={overlayInstances}
 									plane="over-interaction"
 								/>
+								{!previewFailure && previewIssues.length > 0 && (
+									<PreviewRenderIssuesNotice
+										issues={previewIssues}
+										onRetry={() => schedulerRef.current?.retryShaderFailures()}
+										canRetry={shaderRetryState.canRetry}
+										retryAttempts={shaderRetryState.attemptsUsed}
+										maxRetries={shaderRetryState.maxRetries}
+									/>
+								)}
 								{previewFailure && (
 									<div
 										role="alert"
