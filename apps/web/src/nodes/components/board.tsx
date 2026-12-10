@@ -23,6 +23,7 @@ import {
 	useConnection,
 	useReactFlow,
 	useStore,
+	useStoreApi,
 } from "@xyflow/react";
 import { type CSSProperties, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -258,15 +259,36 @@ const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(butt
 .gz-node-running { animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .gz-wire-flow, .gz-node-running { animation: none; } }`;
 
+/**
+ * Skip committing node dimensions into the board store while zoomed below CONTROLS_ZOOM or while a wire drag is in
+ * progress (progressive port auto-expansion during wire drag is transient and must never reflow cards below or mutate
+ * undo history).
+ */
+export function shouldMeasureBoard({
+	hasMeasured,
+	smallZoom,
+	pullingWire,
+}: {
+	hasMeasured: boolean;
+	smallZoom: boolean;
+	pullingWire: boolean;
+}): boolean {
+	return hasMeasured && !smallZoom && !pullingWire;
+}
+
 export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (open: (state: AddMenuState) => void) => void }) {
 	const t = useT();
 	const rf = useReactFlow();
+	const rfStore = useStoreApi();
 	const zoom = useStore((s) => s.transform[2]);
 	const hit = zoom < CONTROLS_ZOOM ? Math.ceil(21 / Math.max(0.05, zoom)) : 0;
 	// under CONTROLS_ZOOM the cards' controls grow by as much as the board shrinks: those sizes are not the cards' own,
 	// so they are not measured (a card that only looks taller at a small zoom never moves the cards under it)
 	const smallZoom = useRef(false);
 	smallZoom.current = hit > 0;
+	// while pulling a wire, compatible optional ports expand transiently: never feed that temporary height into measure()
+	const pullingWire = useRef(false);
+	pullingWire.current = useConnection((c) => c.inProgress);
 	const selection = useNodesStore((s) => s.selection);
 	const [nodes, setNodes] = useState<Node[]>([]);
 	const holding = useRef(new Map<string, { x: number; y: number }>());
@@ -330,7 +352,10 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 			} else if (c.type === "select") selectionChanged = true;
 			else if (c.type === "dimensions" && c.dimensions) measured[c.id] = { w: Math.round(c.dimensions.width), h: Math.round(c.dimensions.height) };
 		}
-		if (Object.keys(measured).length && !smallZoom.current) useNodesStore.getState().measure(measured);
+		const activeDrag = pullingWire.current || !!rfStore.getState().connection.inProgress;
+		if (shouldMeasureBoard({ hasMeasured: Object.keys(measured).length > 0, smallZoom: smallZoom.current, pullingWire: activeDrag })) {
+			useNodesStore.getState().measure(measured);
+		}
 		if (Object.keys(moved).length) useNodesStore.getState().moveNodes(moved);
 		if (selectionChanged) {
 			const s = useNodesStore.getState();
@@ -338,7 +363,7 @@ export function BoardCanvas({ board, onAddAt }: { board: BoardDoc; onAddAt: (ope
 			for (const c of changes) if (c.type === "select") c.selected ? next.add(c.id) : next.delete(c.id);
 			s.select({ nodes: [...next] });
 		}
-	}, []);
+	}, [rfStore]);
 
 	const onEdgesChange = useCallback((changes: Array<{ type: string; id?: string; selected?: boolean }>) => {
 		const s = useNodesStore.getState();

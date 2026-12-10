@@ -5,14 +5,15 @@ import { installOpenCutWasm } from "@/commands/__tests__/wasm-setup";
 import { ru } from "@/i18n/ru";
 import { emptyBoard, makeEdge, makeNode, NODE_KINDS, OUT_TYPE, portsOf } from "../../model";
 import { RECIPES } from "../../recipes";
-import { useNodesStore } from "../../store";
+import { shownBoard, useNodesStore } from "../../store";
 import { BLOCK_TEXT } from "../../types";
 import { AddMenu, menuSections, rowName, rowSubtitle } from "../add-menu";
-import { wireVisuals } from "../board";
+import { shouldMeasureBoard, wireVisuals } from "../board";
 import { CanvasWindow } from "../canvas-window";
 import { wireVerdict } from "../flow";
 import { KIND_ACCENT, PORT_WIRE_COLOR, TYPE_DOT, wireColorForKind, wireColorForType } from "../kinds";
 import { NodeModelSelect, providerBadge } from "../model-select";
+import { detectUploadMediaType, fileFitsNodeKind, mediaFits } from "../node-body";
 import { NodeCard, partitionPorts, resolveCardNotice, shouldShowBlockedBelow, StateLine } from "../node-card";
 import { ReadyChains } from "../ready-chains";
 
@@ -404,6 +405,12 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 		expect(html).toContain("bg-violet-500/12");
 		expect(html).toContain("bg-amber-500/12");
 		expect(html).toContain("bg-rose-500/12");
+		// Valid HTML5 phrasing content: no <div> nested inside any recipe <button>
+		const recipeButtons = html.match(/<button[^>]*data-canvas-recipe="[^"]+"[\s\S]*?<\/button>/g) ?? [];
+		expect(recipeButtons.length).toBe(RECIPES.length);
+		for (const buttonHtml of recipeButtons) {
+			expect(buttonHtml).not.toContain("<div");
+		}
 	});
 
 	test("AddMenu groups into AI Generation & Bring your own media when opened cleanly, and After / Not connected when a card is selected", () => {
@@ -503,5 +510,80 @@ describe("ReadyChains gallery and grouped AddMenu contracts", () => {
 		expect(html).toContain("Add step");
 		expect(html).toContain("data-canvas-run");
 		expect(html).toContain("Run chain");
+	});
+});
+
+describe("QA regression guards: upload validation and wire-drag layout stability", () => {
+	test("UploadPick validation accepts matching MIME/extension files and rejects cross-kind or non-media files", () => {
+		const png = new File(["img"], "photo.png", { type: "image/png" });
+		const heicNoMime = new File(["img"], "IMG_001.HEIC", { type: "" });
+		const mp4 = new File(["vid"], "clip.mp4", { type: "video/mp4" });
+		const mkvNoMime = new File(["vid"], "camera.mkv", { type: "" });
+		const mp3 = new File(["aud"], "voice.mp3", { type: "audio/mpeg" });
+		const txt = new File(["hello"], "notes.txt", { type: "text/plain" });
+		const pdf = new File(["%PDF"], "brief.pdf", { type: "application/pdf" });
+
+		expect(detectUploadMediaType(heicNoMime)).toBe("image");
+		expect(detectUploadMediaType(mkvNoMime)).toBe("video");
+		expect(detectUploadMediaType(txt)).toBeNull();
+		expect(detectUploadMediaType(pdf)).toBeNull();
+
+		// Picture node accepts images only
+		expect(fileFitsNodeKind("picture", png)).toBe(true);
+		expect(fileFitsNodeKind("picture", heicNoMime)).toBe(true);
+		expect(fileFitsNodeKind("picture", mp4)).toBe(false);
+		expect(fileFitsNodeKind("picture", mp3)).toBe(false);
+		expect(fileFitsNodeKind("picture", txt)).toBe(false);
+		expect(fileFitsNodeKind("picture", pdf)).toBe(false);
+
+		// Video node accepts video only (rejects image, audio, non-media, and post-import audio-only mp4)
+		expect(fileFitsNodeKind("video", mp4)).toBe(true);
+		expect(fileFitsNodeKind("video", mkvNoMime)).toBe(true);
+		expect(fileFitsNodeKind("video", png)).toBe(false);
+		expect(fileFitsNodeKind("video", mp3)).toBe(false);
+		expect(fileFitsNodeKind("video", txt)).toBe(false);
+		expect(mediaFits("video", "audio")).toBe(false);
+
+		// Audio node accepts audio and video (clip's own sound), rejects image and non-media
+		expect(fileFitsNodeKind("audio", mp3)).toBe(true);
+		expect(fileFitsNodeKind("audio", mp4)).toBe(true);
+		expect(fileFitsNodeKind("audio", png)).toBe(false);
+		expect(fileFitsNodeKind("audio", txt)).toBe(false);
+
+		// Rejection toast string is localized in Russian
+		expect(ru("Choose a file that matches this node.")).not.toBe("Choose a file that matches this node.");
+	});
+
+	test("transient port auto-expansion while pulling a wire is never committed via measure() and never shifts stacked cards or mutates undo history", () => {
+		expect(shouldMeasureBoard({ hasMeasured: true, smallZoom: false, pullingWire: false })).toBe(true);
+		expect(shouldMeasureBoard({ hasMeasured: true, smallZoom: false, pullingWire: true })).toBe(false);
+		expect(shouldMeasureBoard({ hasMeasured: true, smallZoom: true, pullingWire: false })).toBe(false);
+		expect(shouldMeasureBoard({ hasMeasured: false, smallZoom: false, pullingWire: false })).toBe(false);
+
+		const s = useNodesStore.getState();
+		s.openFor("p-drag-stability", undefined);
+		const picId = s.addNode("picture", { x: 0, y: 0 }, { mode: "generate" });
+		const { id: vid1Id } = s.addAfter(picId, "video", "start", { mode: "generate" });
+		const vid2Id = s.branchNode(vid1Id) as string;
+
+		s.measure({ [picId]: { w: 288, h: 320 }, [vid1Id]: { w: 288, h: 340 }, [vid2Id]: { w: 288, h: 340 } });
+		s.tidy();
+
+		const beforeBoard = shownBoard(useNodesStore.getState())!;
+		const [topVid, bottomVid] = [vid1Id, vid2Id]
+			.map((id) => beforeBoard.nodes.find((n) => n.id === id)!)
+			.sort((a, b) => a.y - b.y);
+		const beforeHistory = JSON.stringify(useNodesStore.getState().history[beforeBoard.id]);
+
+		// Simulate BoardCanvas receiving transient expanded dimensions (+56px) while pullingWire === true:
+		const transientMeasured = { [topVid.id]: { w: 288, h: 396 } };
+		if (shouldMeasureBoard({ hasMeasured: true, smallZoom: false, pullingWire: true })) {
+			useNodesStore.getState().measure(transientMeasured);
+		}
+
+		// Stacked bottom card position and undo history remain completely untouched
+		const afterBoard = shownBoard(useNodesStore.getState())!;
+		expect(afterBoard.nodes.find((n) => n.id === bottomVid.id)?.y).toBe(bottomVid.y);
+		expect(JSON.stringify(useNodesStore.getState().history[afterBoard.id])).toBe(beforeHistory);
 	});
 });

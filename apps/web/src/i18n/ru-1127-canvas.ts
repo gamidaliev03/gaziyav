@@ -195,6 +195,7 @@ export const RU_1127_CANVAS: Record<string, string> = {
 	"Hide optional inputs": "Скрыть доп. входы",
 	"Drop a file or browse": "Перетащите файл или выберите",
 	"Drop to attach": "Отпустите, чтобы прикрепить",
+	"Choose a file that matches this node.": "Выберите файл, подходящий для этой ноды.",
 	Workflows: "Сценарии",
 	"Start with a ready workflow": "Начните с готового сценария",
 	"1 step": "1 шаг",

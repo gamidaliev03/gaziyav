@@ -72,7 +72,7 @@ export function ReadyChains() {
 								className="group border-border/80 bg-card/90 hover:border-primary/50 hover:bg-card focus-visible:ring-ring flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-4 text-left shadow-lg backdrop-blur-md transition-all outline-none hover:-translate-y-0.5 hover:shadow-xl focus-visible:ring-2"
 								data-canvas-recipe={r.id}
 							>
-								<div className="flex w-full items-start justify-between gap-2">
+								<span className="flex w-full items-start justify-between gap-2">
 									<span className="flex flex-wrap items-center gap-1" aria-hidden="true">
 										{r.nodes.map((n, i) => {
 											const accent = KIND_ACCENT[n.kind];
@@ -90,7 +90,7 @@ export function ReadyChains() {
 									<span className="bg-muted/50 text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums">
 										{count === 1 ? t("1 step") : t("{n} steps", { n: count })}
 									</span>
-								</div>
+								</span>
 								<span className="flex min-w-0 flex-col gap-0.5">
 									<span className="text-foreground group-hover:text-primary truncate text-[13.5px] font-semibold transition-colors">
 										{t(r.title)}

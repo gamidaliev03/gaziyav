@@ -31,6 +31,8 @@ import { useDesignedVoiceCards } from "@/generate/voice-design";
 import { useStudioStore } from "@/studio/client/studio-store";
 import { platformOf, sharesVoices } from "@/wavespeed/voice-platforms";
 import { useLang, useT } from "@/i18n";
+import { mediaTypeFromExtension } from "@/media/convert";
+import { getMediaTypeFromFile } from "@/media/media-utils";
 import { modalParam } from "@/modal/models";
 import { generationInput } from "../generation";
 import { modelInMode, modelsFor as nodeModelList } from "../run/cloud";
@@ -81,6 +83,17 @@ function paramMeta(role: WsField["role"] | "quality" | undefined, fallback: stri
 export const mediaFits = (kind: BoardNode["kind"], type: string) =>
 	kind === "picture" ? type === "image" : kind === "video" ? type === "video" : kind === "audio" ? type === "audio" || type === "video" : false;
 
+/** Detects a local file's media type via MIME with extension fallback (e.g. macOS HEIC or empty-MIME drops). */
+export function detectUploadMediaType(file: File): ReturnType<typeof getMediaTypeFromFile> {
+	return getMediaTypeFromFile({ file }) ?? mediaTypeFromExtension(file.name);
+}
+
+/** Whether a local file matches the node's kind before importing it into the Media pool. */
+export function fileFitsNodeKind(kind: BoardNode["kind"], file: File): boolean {
+	const detected = detectUploadMediaType(file);
+	return !!detected && mediaFits(kind, detected);
+}
+
 const setParams = (id: string, patch: Record<string, unknown>) => useNodesStore.getState().setParams(id, patch);
 
 function Words({ node, name, placeholder, rows = 3, maxLength = 5000 }: { node: BoardNode; name: string; placeholder: string; rows?: number; maxLength?: number }) {
@@ -105,6 +118,7 @@ function Words({ node, name, placeholder, rows = 3, maxLength = 5000 }: { node: 
 function UploadPick({ node }: { node: BoardNode }) {
 	const t = useT();
 	const input = useRef<HTMLInputElement>(null);
+	const busyRef = useRef(false);
 	const [busy, setBusy] = useState(false);
 	const [dragOver, setDragOver] = useState(false);
 	const asset = useEditor(
@@ -117,24 +131,35 @@ function UploadPick({ node }: { node: BoardNode }) {
 	const accent = KIND_ACCENT[node.kind];
 
 	const pick = async (file: File) => {
+		if (busyRef.current) return;
+		if (!fileFitsNodeKind(node.kind, file)) {
+			toast.error(t("Choose a file that matches this node."));
+			return;
+		}
 		const editor = EditorCore.getInstance();
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const boardId = useNodesStore.getState().doc?.shown;
 		if (!projectId || !boardId) return;
+		busyRef.current = true;
 		setBusy(true);
 		try {
 			const imported = await importToMedia(editor, file, projectId, "source");
+			if (!mediaFits(node.kind, imported.type)) {
+				toast.error(t("Choose a file that matches this node."));
+				return;
+			}
 			const canvas = useNodesStore.getState();
 			if (canvas.projectId === projectId && canvas.doc?.shown === boardId) canvas.setSource(node.id, { from: "media", id: imported.id });
 		} catch (e) {
 			toast.error(t((e as Error).message));
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	};
 
 	const onDragOver = (e: DragEvent<HTMLDivElement>) => {
-		if (!e.dataTransfer.types.includes("Files")) return;
+		if (busyRef.current || busy || !e.dataTransfer.types.includes("Files")) return;
 		e.preventDefault();
 		e.stopPropagation();
 		e.dataTransfer.dropEffect = "copy";
@@ -151,6 +176,7 @@ function UploadPick({ node }: { node: BoardNode }) {
 		if (!file) return;
 		e.preventDefault();
 		e.stopPropagation();
+		if (busyRef.current || busy) return;
 		void pick(file);
 	};
 
