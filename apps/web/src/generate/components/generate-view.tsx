@@ -34,6 +34,7 @@ import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
 import { isOwnId } from "@/owngpu/catalog";
 import { OwnStartRing, useOwnStart } from "@/owngpu/components/start-ring";
 import { myCards, useVoiceLang, VoicePicker } from "./voice-picker";
+import { cn } from "@/utils/ui";
 
 export { VOICES } from "../voices";
 
@@ -65,7 +66,7 @@ function RunOrProgress({ kind, disabled, onRun, label, saved }: { kind: Generato
 		);
 	}
 	return (
-		<Button className="h-auto min-h-9 w-full gap-1.5 whitespace-normal py-1.5" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
+		<Button className="h-auto min-h-9 w-full gap-1.5 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
 			<HugeiconsIcon icon={AiMagicIcon} className="size-4" />
 			{label}
 		</Button>
@@ -142,6 +143,8 @@ function VoiceForm({ projectId }: { projectId: string }) {
 	const t = useT();
 	// the voices, the languages and the price on «Create» follow the voice model picked above
 	const tts = useChoice("tts");
+	const hasVoiceKey = useApiKey("tts");
+	const service = tts.api === "wavespeed" ? "WaveSpeed" : "Modal";
 	useFal((s) => s.status?.models);
 	const platform = useVoicePlatform();
 	const canAdd = useCanAddVoice();
@@ -221,7 +224,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 					kind="voice"
 					input={
 						<div data-voice-editor>
-							<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="min-h-40 flex-1 resize-none text-sm" aria-label={t("Voice-over text")} data-generate-prompt="voice" />
+							<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="border-border/80 bg-card/75 focus-visible:border-primary/60 focus-visible:ring-primary/20 min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors" aria-label={t("Voice-over text")} data-generate-prompt="voice" />
 							<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-between text-[11px] tabular-nums" data-voice-words data-field-foot>
 								<button type="button" className="hover:text-foreground underline-offset-2 hover:underline disabled:opacity-40" disabled={running || !(text || style || voiceLang !== "auto" || speaker || trend)} onClick={clear} data-voice-reset>
 									{t("Reset form")}
@@ -231,6 +234,31 @@ function VoiceForm({ projectId }: { projectId: string }) {
 						</div>
 					}
 					controls={<>
+						<div className="flex min-w-0 items-center justify-between gap-2">
+							<span className="text-muted-foreground truncate text-[11px] font-semibold tracking-tight">{t("Voice & settings")}</span>
+							<button
+								type="button"
+								onClick={openFalSettings}
+								data-studio-engine={service.toLowerCase()}
+								title={t("AI service settings")}
+								className={cn(
+									"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
+									hasVoiceKey === false
+										? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+										: service === "WaveSpeed"
+											? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
+											: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400",
+								)}
+							>
+								<span
+									className={cn(
+										"size-1.5 shrink-0 rounded-full",
+										hasVoiceKey === false ? "bg-amber-500" : service === "WaveSpeed" ? "bg-emerald-500" : "bg-violet-500",
+									)}
+								/>
+								<span>{hasVoiceKey === false ? t("Connect AI") : service}</span>
+							</button>
+						</div>
 						{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
 						<div className="flex min-w-0 shrink-0 [&>div]:w-full" data-voice-model-row>
 							<VoiceModelSelect className="h-8 min-w-0 flex-1" />
@@ -243,7 +271,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 										value={style}
 										onChange={(e) => setStyle(e.target.value)}
 										placeholder={t("Style (optional): excited, calm, whisper…")}
-										className="border-input placeholder:text-muted-foreground h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2.5 text-xs outline-none focus:border-primary"
+										className="border-border/80 bg-background/60 placeholder:text-muted-foreground focus:border-primary/60 h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs outline-none transition-colors"
 										data-voice-style
 									/>
 								)}
@@ -266,7 +294,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			}
 			foot={
 				// 4. Create: the foot, always
-				<div className="bg-background flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2" data-voice-create>
+				<div className="bg-card/55 border-border/80 flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2 backdrop-blur-xs" data-voice-create>
 					<RunButton kind="voice" disabled={!text.trim() || tooLong} onRun={run} label={label} saved={savedTake} />
 				</div>
 			}

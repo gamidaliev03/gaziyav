@@ -55,7 +55,7 @@ import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/s
 import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "@/generate/components/my-voices";
 import { VoiceModelSelect } from "@/fal/components/voice-model-select";
 import { t as tr, useLang, useT } from "@/i18n";
-import { keysOf, useChoice, useFal } from "@/fal/client";
+import { keysOf, openFalSettings, useApiKey, useChoice, useFal } from "@/fal/client";
 import { falModel, modelsFor, usd } from "@/fal/models";
 import type { GenerationConnection } from "@/ai/generation-backend";
 import type { SpendAccount, SpendAllowance } from "@/cloud/allowance";
@@ -619,6 +619,9 @@ export function LipsyncView() {
 	const confirmationVoiceOnly = audioOnly || confirmation?.press.voiceOnly;
 	const confirmationApi = falModel(confirmationVoiceOnly ? tts.id : confirmationModel)?.api;
 	const confirmationService = confirmationApi && confirmationApi !== "own" ? CONFIRMATION_SERVICES[confirmationApi] : undefined;
+	const activeServiceApi = falModel(audioOnly ? tts.id : model.id)?.api;
+	const studioService = activeServiceApi === "wavespeed" ? "WaveSpeed" : "Modal";
+	const hasServiceKey = useApiKey(audioOnly ? "tts" : "lipsync");
 	const confirmationAudio = source === "timeline" ? t("Sound from timeline")
 		: source === "file" ? fileName
 		: voiceCards.find((voice) => voice.id === voiceNow)?.name || draft.voiceName || t("Selected voice");
@@ -691,7 +694,7 @@ export function LipsyncView() {
 								<div data-lipsync-words>
 									<Textarea
 										rows={3}
-										className="min-h-40 flex-1 resize-none text-sm"
+										className="border-border/80 bg-card/75 focus-visible:border-primary/60 focus-visible:ring-primary/20 min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors"
 										aria-label={t("Voice-over text")}
 										placeholder={t("What they say")}
 										data-lipsync-text
@@ -759,6 +762,31 @@ export function LipsyncView() {
 					}
 					controls={
 						<fieldset className="flex flex-col gap-2" disabled={running} data-lipsync-settings>
+							<div className="flex min-w-0 items-center justify-between gap-2">
+								<span className="text-muted-foreground truncate text-[11px] font-semibold tracking-tight">{t("Voice & sync")}</span>
+								<button
+									type="button"
+									onClick={openFalSettings}
+									data-studio-engine={studioService.toLowerCase()}
+									title={t("AI service settings")}
+									className={cn(
+										"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
+										hasServiceKey === false
+											? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+											: studioService === "WaveSpeed"
+												? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
+												: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400",
+									)}
+								>
+									<span
+										className={cn(
+											"size-1.5 shrink-0 rounded-full",
+											hasServiceKey === false ? "bg-amber-500" : studioService === "WaveSpeed" ? "bg-emerald-500" : "bg-violet-500",
+										)}
+									/>
+									<span>{hasServiceKey === false ? t("Connect AI") : studioService}</span>
+								</button>
+							</div>
 							{/* 3 · the voice: the voice model, then the one shared picker (with «＋ Add voice» where the platform clones) */}
 							{mode === "words" && (
 								<>
@@ -963,7 +991,7 @@ export function LipsyncView() {
 				</div>
 			)}
 			{/* the foot: the problem in one line, the one button with its price, the quiet second actions */}
-			<div className={cn("bg-background shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5", running ? "hidden" : "flex")} data-lipsync-footer>
+			<div className={cn("bg-card/55 border-border/80 shrink-0 flex-col gap-2 border-t px-2 pt-2 pb-2.5 backdrop-blur-xs", running ? "hidden" : "flex")} data-lipsync-footer>
 				{problem && !heldLip && !reasonOnButton && (
 					<p className="text-[11px] leading-snug text-amber-500" data-testid="footer-hint">
 						{t(problem)}
@@ -972,7 +1000,7 @@ export function LipsyncView() {
 				{recordingPending && <span role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs" data-lipsync-recording-progress><Spinner className="size-3.5" />{t("Preparing the recording…")}</span>}
 				{!busy && (
 					<>
-						<Button data-testid="lipsync-go" data-lipsync-go title="⌘↵" className="h-auto min-h-9 w-full justify-between gap-2 whitespace-normal py-1.5" disabled={!ready && !(checkMode && !checked && !problem)} onClick={() => go()}>
+						<Button data-testid="lipsync-go" data-lipsync-go title="⌘↵" className="h-auto min-h-9 w-full justify-between gap-2 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs" disabled={!ready && !(checkMode && !checked && !problem)} onClick={() => go()}>
 							<span className="min-w-0 text-left leading-tight" data-lipsync-reason={reasonOnButton ? "" : undefined}>
 								{t(reasonOnButton && problem ? problem : label)}
 							</span>
@@ -1094,13 +1122,13 @@ function ClipLine({ clip, piece, empty }: { clip: ClipRef | null; piece: string;
 	const t = useT();
 	if (!clip) {
 		return (
-			<div className="text-muted-foreground rounded-md border border-dashed px-3 py-3 text-center text-xs" data-testid="clip-empty">
+			<div className="text-muted-foreground border-border/80 bg-card/35 rounded-xl border border-dashed px-3 py-3 text-center text-xs" data-testid="clip-empty">
 				{t(empty)}
 			</div>
 		);
 	}
 	return (
-		<div className="bg-card flex min-w-0 items-center gap-2.5 rounded-lg border p-2 [[data-tool-short]_&]:gap-2 [[data-tool-short]_&]:p-1" data-testid="clip-card">
+		<div className="bg-card/80 border-border/80 flex min-w-0 items-center gap-2.5 rounded-xl border p-2 [[data-tool-short]_&]:gap-2 [[data-tool-short]_&]:p-1" data-testid="clip-card">
 			<div className="w-24 shrink-0 [[data-tool-short]_&]:w-12" data-lipsync-clip-preview>
 				<ClipPreview url={clip.asset.url} poster={clip.asset.thumbnailUrl} start={clip.start} length={clip.length} />
 			</div>
@@ -1200,7 +1228,7 @@ function ClipPreview({ url, poster, start, length }: { url?: string; poster?: st
 /** A quiet segmented control (same look as the editor's toggles). */
 function Segmented({ id, value, options, onChange }: { id?: string; value: string; options: Array<{ value: string; label: string }>; onChange: (v: string) => void }) {
 	return (
-		<div className="bg-accent flex flex-wrap gap-0.5 rounded-md p-0.5" role="radiogroup" data-segmented={id}>
+		<div className="bg-accent/80 flex flex-wrap gap-0.5 rounded-lg p-0.5" role="radiogroup" data-segmented={id}>
 			{options.map((o) => (
 				<button
 					key={o.value}
@@ -1209,7 +1237,7 @@ function Segmented({ id, value, options, onChange }: { id?: string; value: strin
 					aria-checked={value === o.value}
 					data-option={o.value}
 					className={cn(
-						"flex min-h-7 min-w-fit flex-1 items-center justify-center rounded-sm px-1.5 py-1 text-center text-xs leading-tight transition-colors",
+						"flex min-h-7 min-w-fit flex-1 items-center justify-center rounded-md px-1.5 py-1 text-center text-xs leading-tight transition-colors",
 						value === o.value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
 					)}
 					onClick={() => onChange(o.value)}
@@ -1253,7 +1281,7 @@ function LengthBars({
 	const cut = longer && fit === "cut";
 	const lit = Math.min(sentSeconds, clipSeconds);
 	return (
-		<div className="flex flex-col gap-1.5 rounded-md border px-2.5 py-2" data-testid="length-bars">
+		<div className="border-border/75 bg-background/50 flex flex-col gap-1.5 rounded-xl border px-2.5 py-2" data-testid="length-bars">
 			<div className="grid grid-cols-[3rem_minmax(0,1fr)_3.25rem] items-center gap-2 text-[11px]">
 				<span className="text-muted-foreground">{t("Clip")}</span>
 				<div className="bg-accent/50 relative h-3 overflow-hidden rounded-sm">
