@@ -46,6 +46,7 @@ function setModalDraft(label: string) {
 const MODAL_CONNECT_CODE = extract(MODAL_SRC, "\tconst connect = async () => {", "\n\tconst finishPairing =");
 const MODAL_DISCONNECT_CODE = extract(MODAL_SRC, "\tconst disconnect = async () => {", "\n\tconst saveLimit =");
 const GENERATION_RUN_CODE = extract(GENERATION_SRC, "\tconst run = async (", "\n\tuseEffect(() => { void run(load, true);");
+const GENERATION_SELECT_CODE = extract(GENERATION_SRC, "\tconst select = (backend: GenerationBackend) =>", "\n\tconst saveKey =");
 const GENERATION_SAVE_CODE = extract(GENERATION_SRC, "\tconst saveKey = (remove = false) =>", "\n\treturn (");
 
 function createModalConnectHarness(stagePromise: Promise<{ ok: boolean; pending?: string; error?: string }>) {
@@ -457,3 +458,271 @@ describe("QA-REVIEW-01: Credential draft session/revision ownership", () => {
 		expect(useCredentialDrafts.getState().waveSpeedKey).toBe("ws-SYNTHETIC-AFTER-REMOVE");
 	});
 });
+
+function createProviderSwitchHarness(options: {
+	lang?: "en" | "ru";
+	initialView?: { backend: "modal" | "wavespeed"; waveSpeedKeyHint: string | null };
+	servicesCall: (route: string, body?: unknown) => Promise<unknown>;
+	refreshViews?: () => Promise<void>;
+}) {
+	const alive = { current: true };
+	const opSeq = { current: 0 };
+	let view: { backend: "modal" | "wavespeed"; waveSpeedKeyHint: string | null } | null = options.initialView ?? {
+		backend: "modal",
+		waveSpeedKeyHint: null,
+	};
+	let busy = false;
+	let error = "";
+	let providerError = false;
+	let providerNotice = "";
+	let keyNotice = "";
+	const providerName = (backend: "modal" | "wavespeed") => (backend === "wavespeed" ? "WaveSpeed" : "Modal");
+
+	const compiled = compileCallback<{
+		select: (backend: "modal" | "wavespeed") => void;
+		saveKey: (remove?: boolean) => void;
+	}>(
+		`${GENERATION_RUN_CODE}\n${GENERATION_SELECT_CODE}\n${GENERATION_SAVE_CODE}\nconst __api = { select, saveKey };`,
+		"__api",
+		{
+			useCredentialDrafts,
+			serviceCredential,
+			alive,
+			opSeq,
+			lang: options.lang ?? "en",
+			t: (s: string) => s,
+			providerName,
+			setView: (next: { backend: "modal" | "wavespeed"; waveSpeedKeyHint: string | null }) => {
+				view = next;
+			},
+			setBusy: (v: boolean) => {
+				busy = v;
+			},
+			setError: (v: string) => {
+				error = v;
+			},
+			setProviderError: (v: boolean) => {
+				providerError = v;
+			},
+			setProviderNotice: (v: string) => {
+				providerNotice = v;
+			},
+			setKeyNotice: (v: string) => {
+				keyNotice = v;
+			},
+			setBalanceQuery: noop,
+			bridge: () => ({ invoke: async () => ({ ok: true }) }),
+			servicesCall: options.servicesCall,
+			fetchMode: async () => view ?? { backend: "modal", waveSpeedKeyHint: null },
+			load: async () => {},
+			refreshViews: options.refreshViews ?? (async () => {}),
+		},
+	);
+
+	const providerStatusGate = GENERATION_SRC.match(/\{(providerNotice && !providerError) && \(/)?.[1];
+	const providerErrorGate = GENERATION_SRC.match(/\{(providerError && error) && <div role="alert"/)?.[1];
+	const keyStatusGate = GENERATION_SRC.match(/\{(keyNotice && !keyError) && \(/)?.[1];
+	if (!providerStatusGate || !providerErrorGate || !keyStatusGate) {
+		throw new Error("Expected GenerationSettings feedback render gates not found");
+	}
+
+	const snapshot = () => {
+		const keyError = !providerError ? error : "";
+		return {
+			view,
+			busy,
+			error,
+			providerError,
+			providerNotice,
+			keyNotice,
+			keyError,
+			rendersProviderStatus: Boolean(
+				new Function("providerNotice", "providerError", `return ${providerStatusGate}`)(providerNotice, providerError),
+			),
+			rendersProviderAlert: Boolean(
+				new Function("providerError", "error", `return ${providerErrorGate}`)(providerError, error),
+			),
+			rendersKeyStatus: Boolean(new Function("keyNotice", "keyError", `return ${keyStatusGate}`)(keyNotice, keyError)),
+		};
+	};
+
+	return {
+		...compiled,
+		alive,
+		opSeq,
+		snapshot,
+	};
+}
+
+describe("QA-REVIEW-02: AI provider switch feedback separates section scope from error state", () => {
+	test("successful switch to WaveSpeed and Modal renders role=status confirmation in both EN and RU without error state", async () => {
+		for (const [lang, expectedWs, expectedModal] of [
+			["en", "Using WaveSpeed — applied now.", "Using Modal — applied now."],
+			["ru", "Выбран WaveSpeed — применено сразу.", "Выбран Modal — применено сразу."],
+		] as const) {
+			const h = createProviderSwitchHarness({
+				lang,
+				servicesCall: async (_route, body) => ({
+					backend: (body as { backend: "modal" | "wavespeed" }).backend,
+					waveSpeedKeyHint: null,
+				}),
+				// Even if secondary refreshViews rejects after POST /generation succeeded, confirmation must stay green
+				refreshViews: async () => {
+					throw new Error("transient refresh hiccup");
+				},
+			});
+
+			h.select("wavespeed");
+			await flush();
+			let s = h.snapshot();
+			expect(s.view?.backend).toBe("wavespeed");
+			expect(s.providerError).toBe(false);
+			expect(s.error).toBe("");
+			expect(s.providerNotice).toBe(expectedWs);
+			expect(s.rendersProviderStatus).toBe(true);
+			expect(s.rendersProviderAlert).toBe(false);
+			expect(s.busy).toBe(false);
+
+			h.select("modal");
+			await flush();
+			s = h.snapshot();
+			expect(s.view?.backend).toBe("modal");
+			expect(s.providerError).toBe(false);
+			expect(s.error).toBe("");
+			expect(s.providerNotice).toBe(expectedModal);
+			expect(s.rendersProviderStatus).toBe(true);
+			expect(s.rendersProviderAlert).toBe(false);
+		}
+	});
+
+	test("503 failure clears prior success notice, renders role=alert error without optimistic backend change, and recovers cleanly on next success", async () => {
+		let shouldFail = false;
+		const h = createProviderSwitchHarness({
+			lang: "en",
+			servicesCall: async (_route, body) => {
+				if (shouldFail) throw new Error("503 Service Unavailable");
+				return { backend: (body as { backend: "modal" | "wavespeed" }).backend, waveSpeedKeyHint: null };
+			},
+		});
+
+		// First switch succeeds
+		h.select("wavespeed");
+		await flush();
+		expect(h.snapshot().view?.backend).toBe("wavespeed");
+		expect(h.snapshot().rendersProviderStatus).toBe(true);
+
+		// Next switch fails with 503
+		shouldFail = true;
+		h.select("modal");
+		await flush();
+		const failed = h.snapshot();
+		expect(failed.view?.backend).toBe("wavespeed");
+		expect(failed.providerNotice).toBe("");
+		expect(failed.providerError).toBe(true);
+		expect(failed.error).toBe("503 Service Unavailable");
+		expect(failed.rendersProviderStatus).toBe(false);
+		expect(failed.rendersProviderAlert).toBe(true);
+		// Provider 503 must not bleed into WaveSpeed key error state
+		expect(failed.keyError).toBe("");
+
+		// Recovery switch succeeds and restores role=status without error styling
+		shouldFail = false;
+		h.select("modal");
+		await flush();
+		const recovered = h.snapshot();
+		expect(recovered.view?.backend).toBe("modal");
+		expect(recovered.providerError).toBe(false);
+		expect(recovered.error).toBe("");
+		expect(recovered.providerNotice).toBe("Using Modal — applied now.");
+		expect(recovered.rendersProviderStatus).toBe(true);
+		expect(recovered.rendersProviderAlert).toBe(false);
+	});
+
+	test("WaveSpeed key error stays scoped to WaveSpeed and never flips provider section into error state", async () => {
+		const h = createProviderSwitchHarness({
+			lang: "en",
+			servicesCall: async (route, body) => {
+				if (route === "/generation") {
+					return { backend: (body as { backend: "modal" | "wavespeed" }).backend, waveSpeedKeyHint: null };
+				}
+				throw new Error("Invalid WaveSpeed key");
+			},
+		});
+
+		h.select("wavespeed");
+		await flush();
+		expect(h.snapshot().rendersProviderStatus).toBe(true);
+
+		// Saving an invalid WaveSpeed key fails inside WaveSpeed section only
+		useCredentialDrafts.getState().setWaveSpeedKey("short");
+		h.saveKey(false);
+		await flush();
+
+		const afterKeyErr = h.snapshot();
+		expect(afterKeyErr.providerError).toBe(false);
+		expect(afterKeyErr.rendersProviderAlert).toBe(false);
+		expect(afterKeyErr.rendersProviderStatus).toBe(true);
+		expect(afterKeyErr.keyError).toContain("whole key");
+		expect(afterKeyErr.rendersKeyStatus).toBe(false);
+	});
+
+	test("reordered and post-close provider responses are ignored and never corrupt newer state", async () => {
+		const first = deferred<{ backend: "wavespeed"; waveSpeedKeyHint: null }>();
+		const second = deferred<{ backend: "modal"; waveSpeedKeyHint: null }>();
+		let calls = 0;
+		const h = createProviderSwitchHarness({
+			lang: "en",
+			servicesCall: () => {
+				calls += 1;
+				return calls === 1 ? first.promise : second.promise;
+			},
+		});
+
+		h.select("wavespeed");
+		h.select("modal");
+		second.resolve({ backend: "modal", waveSpeedKeyHint: null });
+		await flush();
+		expect(h.snapshot().view?.backend).toBe("modal");
+		expect(h.snapshot().providerNotice).toBe("Using Modal — applied now.");
+		expect(h.snapshot().rendersProviderStatus).toBe(true);
+
+		// Late stale rejection from request 1 must not clobber request 2's confirmed success
+		first.reject(new Error("503 stale failure"));
+		await flush();
+		const afterLateReject = h.snapshot();
+		expect(afterLateReject.view?.backend).toBe("modal");
+		expect(afterLateReject.providerError).toBe(false);
+		expect(afterLateReject.error).toBe("");
+		expect(afterLateReject.providerNotice).toBe("Using Modal — applied now.");
+		expect(afterLateReject.rendersProviderStatus).toBe(true);
+
+		// Post-close completion never emits a success notice or mutates view
+		const closedReq = deferred<{ backend: "wavespeed"; waveSpeedKeyHint: null }>();
+		const hClosed = createProviderSwitchHarness({
+			lang: "ru",
+			servicesCall: () => closedReq.promise,
+		});
+		hClosed.select("wavespeed");
+		hClosed.alive.current = false;
+		hClosed.opSeq.current += 1;
+		closedReq.resolve({ backend: "wavespeed", waveSpeedKeyHint: null });
+		await flush();
+
+		const closedState = hClosed.snapshot();
+		expect(closedState.view?.backend).toBe("modal");
+		expect(closedState.providerNotice).toBe("");
+		expect(closedState.rendersProviderStatus).toBe(false);
+		expect(closedState.rendersProviderAlert).toBe(false);
+	});
+
+	test("wires accessible role=status for success notices and role=alert for real errors in GenerationSettings", () => {
+		expect(GENERATION_SRC).toContain('role="status"');
+		expect(GENERATION_SRC).toContain("data-generation-status");
+		expect(GENERATION_SRC).toContain('role="alert"');
+		expect(GENERATION_SRC).toContain("data-generation-error");
+		expect(GENERATION_SRC).toContain("data-wavespeed-status");
+		expect(GENERATION_SRC).toContain('role={keyError ? "alert" : "status"}');
+		expect(GENERATION_SRC).toContain('data-wavespeed-error={keyError ? "" : undefined}');
+	});
+});
+

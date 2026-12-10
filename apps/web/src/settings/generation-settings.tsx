@@ -42,6 +42,7 @@ export function GenerationSettings({ view, setView, providers }: {
 	const [providerError, setProviderError] = useState(false);
 	const [providerNotice, setProviderNotice] = useState("");
 	const [keyNotice, setKeyNotice] = useState("");
+	const keyError = !providerError ? error : "";
 
 	useEffect(() => {
 		alive.current = true;
@@ -72,7 +73,7 @@ export function GenerationSettings({ view, setView, providers }: {
 
 	const run = async (action: (seq: number) => Promise<void>, provider = false) => {
 		const seq = ++opSeq.current;
-		setProviderError(provider);
+		setProviderError(false);
 		if (provider) setProviderNotice("");
 		else setKeyNotice("");
 		setBusy(true);
@@ -81,6 +82,7 @@ export function GenerationSettings({ view, setView, providers }: {
 			await action(seq);
 		} catch (error) {
 			if (!alive.current || seq !== opSeq.current) return;
+			setProviderError(provider);
 			if (provider) setProviderNotice("");
 			else setKeyNotice("");
 			setError(error instanceof Error ? error.message : String(error));
@@ -107,7 +109,7 @@ export function GenerationSettings({ view, setView, providers }: {
 				? `Выбран ${providerName(updated.backend)} — применено сразу.`
 				: `Using ${providerName(updated.backend)} — applied now.`,
 		);
-		await refreshViews();
+		await refreshViews().catch(() => {});
 	}, true);
 
 	const saveKey = (remove = false) => void run(async (seq) => {
@@ -195,12 +197,20 @@ export function GenerationSettings({ view, setView, providers }: {
 							<a className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline" href="https://wavespeed.ai/top-up" target="_blank" rel="noreferrer">{t("Invoices and payments")}</a>
 							<Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(load)}>{t("Refresh")}</Button>
 						</div>
-						{keyNotice && !error && (
+						{keyNotice && !keyError && (
 							<p role="status" className="text-xs text-emerald-600 dark:text-emerald-400" data-wavespeed-status>
 								{keyNotice}
 							</p>
 						)}
-						{((!providerError && error) || account?.error) && <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t((!providerError && error) || account?.error || "")}</p>}
+						{(keyError || account?.error) && (
+							<p
+								role={keyError ? "alert" : "status"}
+								data-wavespeed-error={keyError ? "" : undefined}
+								className="text-xs text-amber-600 dark:text-amber-400"
+							>
+								{t(keyError || account?.error || "")}
+							</p>
+						)}
 					</div>
 				</Group>
 			))}
