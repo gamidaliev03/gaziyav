@@ -37,7 +37,6 @@ export function GenerationSettings({ view, setView, providers }: {
 	const account = balanceQuery && balanceResult?.query === balanceQuery ? balanceResult.account : null;
 	const key = useCredentialDrafts((s) => s.waveSpeedKey);
 	const setKey = useCredentialDrafts((s) => s.setWaveSpeedKey);
-	const clearWaveSpeedDraft = useCredentialDrafts((s) => s.clearWaveSpeed);
 	const [busy, setBusy] = useState(true);
 	const [error, setError] = useState("");
 	const [providerError, setProviderError] = useState(false);
@@ -115,15 +114,22 @@ export function GenerationSettings({ view, setView, providers }: {
 		const mac = bridge();
 		if (!mac) throw new Error(t("The key can only be saved in the Mac app."));
 		const currentKey = useCredentialDrafts.getState().waveSpeedKey;
+		const draftToken = {
+			session: useCredentialDrafts.getState().session,
+			revision: useCredentialDrafts.getState().waveSpeedRevision,
+		};
 		const candidate = remove ? "" : serviceCredential(currentKey);
 		if (candidate === null) throw new Error(t("That doesn't look like a whole key. Copy it again."));
-		if (candidate) await servicesCall("/wavespeed-account", { key: candidate });
+		if (candidate) {
+			await servicesCall("/wavespeed-account", { key: candidate });
+			if (!alive.current || seq !== opSeq.current) return;
+		}
 		const result = candidate
 			? await mac.invoke("gz:keys:set", "wavespeed", candidate)
 			: await mac.invoke("gz:keys:clear", "wavespeed");
-		if (!result.ok) throw new Error(result.error || t("The key couldn't be saved."));
-		clearWaveSpeedDraft();
 		if (!alive.current || seq !== opSeq.current) return;
+		if (!result.ok) throw new Error(result.error || t("The key couldn't be saved."));
+		useCredentialDrafts.getState().clearWaveSpeed(draftToken);
 		setBalanceQuery(null);
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const current = await fetchMode();
@@ -131,7 +137,10 @@ export function GenerationSettings({ view, setView, providers }: {
 			if (remove ? !current.waveSpeedKeyHint : current.waveSpeedKeyHint?.endsWith(candidate.slice(-4))) break;
 			await new Promise((resolve) => window.setTimeout(resolve, 150));
 		}
-		if (!remove) await servicesCall("/generation", { action: "first-wavespeed-key" });
+		if (!remove) {
+			await servicesCall("/generation", { action: "first-wavespeed-key" });
+			if (!alive.current || seq !== opSeq.current) return;
+		}
 		await load(seq);
 		if (!alive.current || seq !== opSeq.current) return;
 		setKeyNotice(

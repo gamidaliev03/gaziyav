@@ -74,7 +74,6 @@ export function ModalConnection() {
 	const tokenSecret = useCredentialDrafts((s) => s.modalTokenSecret);
 	const setTokenId = useCredentialDrafts((s) => s.setModalTokenId);
 	const setTokenSecret = useCredentialDrafts((s) => s.setModalTokenSecret);
-	const clearModalDrafts = useCredentialDrafts((s) => s.clearModal);
 	const [limit, setLimit] = useState(String(DEFAULT_MODAL_DAILY_LIMIT));
 	const [billingResult, setBillingResult] = useState<ModalBilling | null>(null);
 	const billingAccount = view?.billingAccount;
@@ -108,6 +107,7 @@ export function ModalConnection() {
 		alive.current = true;
 		return () => {
 			alive.current = false;
+			opSeq.current += 1;
 		};
 	}, []);
 
@@ -199,6 +199,7 @@ export function ModalConnection() {
 	const connect = async () => {
 		const dailyLimit = parseModalDailyLimit(limit);
 		const drafts = useCredentialDrafts.getState();
+		const draftToken = { session: drafts.session, revision: drafts.modalRevision };
 		const id = serviceCredential(drafts.modalTokenId);
 		const secret = serviceCredential(drafts.modalTokenSecret);
 		if (!id || !secret) return setError(t("That doesn't look like a whole key. Copy it again."));
@@ -214,9 +215,9 @@ export function ModalConnection() {
 		setPhase("deploying");
 		try {
 			const staged = await bridge.invoke("gz:modal:stage", id, secret, dailyLimit);
-			if (!staged.ok || !staged.pending) throw new Error(t("Modal setup could not be saved. Try again."));
-			clearModalDrafts();
 			if (!alive.current || seq !== opSeq.current) return;
+			if (!staged.ok || !staged.pending) throw new Error(t("Modal setup could not be saved. Try again."));
+			useCredentialDrafts.getState().clearModal(draftToken);
 			const pendingPairing = staged.pending;
 			setView(current => ({
 				...(current ?? { configured: false, credentials: false, ready: false, spent: null, limit: DEFAULT_MODAL_DAILY_LIMIT }),
@@ -224,7 +225,7 @@ export function ModalConnection() {
 			}));
 			await finishPairing(pendingPairing, dailyLimit, true, seq);
 		} catch (cause) {
-			if (seq !== opSeq.current) return;
+			if (!alive.current || seq !== opSeq.current) return;
 			fail(cause);
 		}
 	};
@@ -263,13 +264,17 @@ export function ModalConnection() {
 		if (!bridge)
 			return fail(new Error(t("The key can only be saved in the Mac app.")));
 		const seq = ++opSeq.current;
+		const drafts = useCredentialDrafts.getState();
+		const draftToken = { session: drafts.session, revision: drafts.modalRevision };
 		setPhase("checking");
 		setError("");
 		setNotice("");
 		try {
-			if (!(await clearTokens(bridge)))
+			const cleared = await clearTokens(bridge);
+			if (!alive.current || seq !== opSeq.current) return;
+			if (!cleared)
 				throw new Error(t("Modal could not be disconnected. Try again."));
-			clearModalDrafts();
+			useCredentialDrafts.getState().clearModal(draftToken);
 			const next = await servicesCall<ModalView>("/modal", {
 				action: "disconnect",
 			});
@@ -290,7 +295,7 @@ export function ModalConnection() {
 			setPhase("disconnected");
 			setNotice(lang === "ru" ? "Modal отключён — применено сразу." : "Modal disconnected — applied now.");
 		} catch (cause) {
-			if (seq !== opSeq.current) return;
+			if (!alive.current || seq !== opSeq.current) return;
 			fail(cause);
 		}
 	};
