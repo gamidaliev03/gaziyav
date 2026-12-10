@@ -69,7 +69,7 @@ const KEEP = new Set([
 	"ElevenLabs Turbo v2.5", "ElevenLabs Multilingual v2", "ElevenLabs v3", "ElevenLabs · fal.ai",
 	"Hormozi", "Y2K", "Super 8", "Gold 200", "End", "PgUp", "PgDn", "Esc", "Space",
 	"Marble", "Data Buddy", "Square Plus", "Lisbon, Portugal", "Summer 1979", "THE END?", "PLAYER 1", "HIGH SCORE", "SYSTEM BREACH",
-	"ERROR", "SIGNAL LOST · RECONNECTING · DATA CORRUPTED · RETRYING", "NO SIGNAL", "GLITCH", "TikTok ≈", "Reels ≈", "Shorts ≈",
+	"ERROR", "SIGNAL LOST · RECONNECTING · DATA CORRUPTED · RETRYING", "NO SIGNAL", "GLITCH", "TikTok ≈", "TikTok ·", "Reels ≈", "Shorts ≈",
 	// fal.ai's models by their own names (Gaziyav's Settings → AI and the pickers), and the clone call's sample text.
 	"LatentSync", "VEED Lipsync", "Sync 1.9", "Sync lipsync-2", "Sync lipsync-2 Pro", "Kling LipSync", "Qwen3 TTS 1.7B",
 	"MiniMax Speech 2.8 Turbo", "MiniMax Speech 2.8 HD", "MiniMax Speech-02 Turbo", "MiniMax Speech-02 HD", "MiniMax Voice Clone",
@@ -123,7 +123,7 @@ function looksLikeUiText(s, kind) {
 
 const STRING = `${String.raw`"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`}\`((?:\\\\.|[^\`\\\\$])*)\``;
 const RE = {
-	t: new RegExp(String.raw`(?<![\w.$])(?:t|ru)\(\s*(?:${STRING})`, "g"),
+	t: new RegExp(String.raw`(?<![\w.$])(?:t|tr|ru)\(\s*(?:${STRING})`, "g"),
 	toast: new RegExp(String.raw`\btoast(?:\.(?:success|error|info|warning|message|loading))?\(\s*(?:${STRING})`, "g"),
 	attr: new RegExp(String.raw`\b(?:aria-label|title|placeholder|alt|aria-description|label|hint|tooltip|description|heading|subtitle|[a-z]+(?:Label|Title|Text|Placeholder|Hint|Description|Tooltip|Message))=(?:\{\s*)?(?:${STRING})`, "g"),
 	prop: new RegExp(String.raw`(?<![\w$])(?:label|title|description|hint|tooltip|placeholder|heading|subtitle|summary|caption|help|detail|message|tip|note|text|name|group|category|section|empty|[a-z]+(?:Label|Title|Text|Placeholder|Hint|Description|Tooltip|Message|Name|Caption|Summary|Note))\s*:\s*(?:${STRING})`, "g"),

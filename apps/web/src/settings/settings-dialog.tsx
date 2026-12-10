@@ -160,6 +160,9 @@ export function SettingsDialog() {
 
 	useEffect(() => {
 		if (open) {
+			if (!wasOpenRef.current) {
+				useCredentialDrafts.getState().startSession();
+			}
 			wasOpenRef.current = true;
 			savingRef.current = false;
 			setSaving(false);
