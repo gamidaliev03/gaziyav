@@ -19,7 +19,16 @@ import type { VideoElement } from "@/timeline";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { captionFor, PLATFORM_LABEL, type Platform, type PostText } from "./caption";
 import { cancelHandoffPosts as cancelHandoffPostsCore } from "./cancel-handoff";
-import { KEY_REFUSED, type LateAccount, resolvePublishIntent, type TikTokChoice, tiktokConsentDigest } from "./late";
+import {
+	artifactMediaRevision,
+	isValidMediaRevision,
+	KEY_REFUSED,
+	type LateAccount,
+	resolvePublishIntent,
+	sha256Hex,
+	type TikTokChoice,
+	tiktokConsentDigest,
+} from "./late";
 import { postJob, scheduledTime } from "./post-job";
 import { renderSpec, type RenderSpec } from "@/platforms/delivery";
 import type { PlatformId } from "@/platforms/table";
@@ -96,6 +105,16 @@ export const useShare = create<Store>()((set, get) => ({
 	},
 }));
 
+/** Strips TikTok preview/express consent before saving or restoring draft preferences (consent is never persisted in drafts). */
+export function stripTikTokConsent(choice: TikTokChoice): TikTokChoice {
+	return {
+		privacyLevel: choice.privacyLevel,
+		allowComment: !!choice.allowComment,
+		allowDuet: !!choice.allowDuet,
+		allowStitch: !!choice.allowStitch,
+	};
+}
+
 /** What the sheet remembers: the platforms ticked last time and each project's text. */
 export const usePostDraft = create<{
 	platforms: Platform[];
@@ -104,7 +123,7 @@ export const usePostDraft = create<{
 	accounts: string[] | null;
 	/** Legacy single TikTok choice (migrated per-account; never silently widened or copied across accounts). */
 	tiktok: TikTokChoice | null;
-	/** Per-account TikTok choices indexed strictly by account ID. */
+	/** Per-account TikTok choices indexed strictly by account ID (consent is NEVER persisted). */
 	tiktokByAccount: Record<string, TikTokChoice>;
 	/** Explicit YouTube audience choice (null: not chosen yet; never silently defaulted). */
 	youtubeMadeForKids: boolean | null;
@@ -126,11 +145,36 @@ export const usePostDraft = create<{
 			setPlatforms: (platforms) => set({ platforms }),
 			setText: (projectId, text) => set((s) => ({ texts: { ...s.texts, [projectId]: text } })),
 			setAccounts: (accounts) => set({ accounts }),
-			setTiktok: (tiktok) => set({ tiktok }),
-			setTiktokFor: (accountId, choice) => set((s) => ({ tiktokByAccount: { ...s.tiktokByAccount, [accountId]: choice } })),
+			setTiktok: (tiktok) => set({ tiktok: stripTikTokConsent(tiktok) }),
+			setTiktokFor: (accountId, choice) =>
+				set((s) => ({ tiktokByAccount: { ...s.tiktokByAccount, [accountId]: stripTikTokConsent(choice) } })),
 			setYoutubeMadeForKids: (youtubeMadeForKids) => set({ youtubeMadeForKids }),
 		}),
-		{ name: "gaziyav-post-draft" },
+		{
+			name: "gaziyav-post-draft",
+			partialize: (s) => ({
+				platforms: s.platforms,
+				texts: s.texts,
+				accounts: s.accounts,
+				tiktok: s.tiktok ? stripTikTokConsent(s.tiktok) : null,
+				tiktokByAccount: Object.fromEntries(
+					Object.entries(s.tiktokByAccount).map(([id, choice]) => [id, stripTikTokConsent(choice)]),
+				),
+				youtubeMadeForKids: s.youtubeMadeForKids,
+			}),
+			merge: (persisted, current) => {
+				const raw = (persisted ?? {}) as Partial<typeof current>;
+				const rawByAccount = raw.tiktokByAccount && typeof raw.tiktokByAccount === "object" ? raw.tiktokByAccount : {};
+				return {
+					...current,
+					...raw,
+					tiktok: raw.tiktok ? stripTikTokConsent(raw.tiktok) : null,
+					tiktokByAccount: Object.fromEntries(
+						Object.entries(rawByAccount).map(([id, choice]) => [id, stripTikTokConsent(choice)]),
+					),
+				};
+			},
+		},
 	),
 );
 
@@ -326,15 +370,26 @@ async function renderVideo(editor: EditorCore, onProgress: (p: number) => void, 
 
 const POST_JOB = "post-export";
 
+export interface StagedVideoArtifact {
+	id: string;
+	checksum: string;
+	bytes: number;
+	mediaRevision: string;
+	durationSec?: number;
+	renderVariant: string;
+	previewUrl: string;
+	frameArtworks?: Record<string, Extract<ArtworkIntent, { kind: "frame" }>>;
+}
+
 export interface PostInput {
 	/** Where the sheet shows the export's progress (0..1) and stage. */
 	onProgress?: (progress: number, stage: string) => void;
 	platforms: Platform[];
 	/** The ticked Late accounts (`platforms` is only what they are). */
 	targets: LateAccount[];
-	/** Legacy single TikTok choice fallback (e.g. MCP tool); prefer `tiktokByAccount`. */
+	/** Legacy single TikTok choice fallback; per-account `tiktokByAccount` takes precedence and consent is never synthesized. */
 	tiktok?: TikTokChoice;
-	/** Per-account TikTok selections & consent indexed by account ID. */
+	/** Per-account TikTok selections & artifact-bound consent indexed by account ID. */
 	tiktokByAccount?: Record<string, TikTokChoice>;
 	/** Explicit YouTube audience choice (Made for kids vs Not made for kids). */
 	madeForKids?: boolean;
@@ -347,6 +402,8 @@ export interface PostInput {
 	at: number | null;
 	/** Persistent client intent ID issued before export to deduplicate retries safely. */
 	clientIntentId?: string;
+	/** Pre-staged final video artifacts keyed by renderVariant (reused so TikTok consent binds to the exact previewed bytes). */
+	stagedVideos?: Record<string, StagedVideoArtifact>;
 	/** Not 9:16 and «Make it vertical» ticked: the posted file is vertical, the project stays as it is. */
 	vertical?: boolean;
 	/** Cancel in the sheet. */
@@ -355,6 +412,314 @@ export interface PostInput {
 	cover?: { image: CanvasImageSource & { width: number; height: number }; seconds: number };
 	/** «Оптимизировать (Claude)»: each platform's own text, AI label, cover and file (one render per distinct file). */
 	smm?: { entries: SmmEntry[] };
+}
+
+/**
+ * Recursively canonicalizes arbitrary timeline/project data into a deterministic JSON-safe structure
+ * with sorted object keys so every render-affecting field is hashed without manual allowlist drift.
+ */
+function canonicalJsonValue(value: unknown, seen = new WeakSet<object>()): unknown {
+	if (value === null || typeof value === "boolean" || typeof value === "string") return value;
+	if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+	if (typeof value === "bigint") return `${value.toString()}n`;
+	if (typeof value === "undefined" || typeof value === "function" || typeof value === "symbol") return undefined;
+	if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : "Invalid Date";
+	if (typeof Blob !== "undefined" && value instanceof Blob) {
+		const f = value as Partial<File>;
+		return {
+			__blob: {
+				size: value.size,
+				type: value.type,
+				...(typeof f.name === "string" ? { name: f.name } : {}),
+				...(typeof f.lastModified === "number" ? { lastModified: f.lastModified } : {}),
+			},
+		};
+	}
+	if (ArrayBuffer.isView(value)) {
+		return { __typedArray: value.constructor?.name ?? "View", byteLength: value.byteLength };
+	}
+	if (value instanceof ArrayBuffer) {
+		return { __arrayBuffer: value.byteLength };
+	}
+	if (typeof value !== "object") return String(value);
+	if (seen.has(value)) return "[Circular]";
+	// Summarize decoded Web Audio AudioBuffer instances without trying to walk native methods/channel arrays.
+	const maybeAudio = value as { sampleRate?: unknown; length?: unknown; numberOfChannels?: unknown; getChannelData?: unknown };
+	if (typeof maybeAudio.getChannelData === "function" && typeof maybeAudio.sampleRate === "number" && typeof maybeAudio.length === "number") {
+		return {
+			__audioBuffer: {
+				length: maybeAudio.length,
+				sampleRate: maybeAudio.sampleRate,
+				numberOfChannels: typeof maybeAudio.numberOfChannels === "number" ? maybeAudio.numberOfChannels : 0,
+			},
+		};
+	}
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			return value.map((item) => {
+				const normalized = canonicalJsonValue(item, seen);
+				return normalized === undefined ? null : normalized;
+			});
+		}
+		if (value instanceof Map) {
+			return [...value.entries()]
+				.map(([k, v]) => [canonicalJsonValue(k, seen), canonicalJsonValue(v, seen)] as const)
+				.sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0])));
+		}
+		if (value instanceof Set) {
+			return [...value.values()]
+				.map((v) => canonicalJsonValue(v, seen))
+				.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+		}
+		const rec = value as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(rec).sort()) {
+			const normalized = canonicalJsonValue(rec[key], seen);
+			if (normalized !== undefined) out[key] = normalized;
+		}
+		return out;
+	} finally {
+		seen.delete(value);
+	}
+}
+
+/** Computes a deterministic content fingerprint of the complete active project's timeline/media/settings and render configuration. */
+export function computeProjectMediaRevision(editor: EditorCore, renderScope: string): string {
+	const project = editor.project.getActiveOrNull();
+	if (!project) return "";
+	let scenePayload: unknown = null;
+	let nestedScenesPayload: unknown[] = [];
+	try {
+		const scene = editor.scenes.getActiveScene();
+		scenePayload = scene
+			? {
+					id: scene.id,
+					tracks: canonicalJsonValue(scene.tracks),
+				}
+			: null;
+		const allScenes = Array.isArray(project.scenes) ? project.scenes : [];
+		nestedScenesPayload = allScenes
+			.filter((s) => s && s.id !== scene?.id && s.nested)
+			.sort((a, b) => String(a.id).localeCompare(String(b.id)))
+			.map((s) => ({
+				id: s.id,
+				tracks: canonicalJsonValue(s.tracks),
+			}));
+	} catch {
+		scenePayload = null;
+		nestedScenesPayload = [];
+	}
+	const { defaults: _serviceDefaults, ...renderSettings } = (project.settings ?? {}) as unknown as Record<string, unknown>;
+	const assets = editor.media
+		.getAssets()
+		.map((a) => ({
+			id: a.id,
+			name: a.name,
+			type: a.type,
+			duration: a.duration,
+			size: a.file?.size,
+			lastModified: a.file?.lastModified,
+			width: (a as unknown as { width?: unknown }).width,
+			height: (a as unknown as { height?: unknown }).height,
+			fps: (a as unknown as { fps?: unknown }).fps,
+			motionProxy: (a as unknown as { motionProxy?: unknown }).motionProxy,
+		}))
+		.sort((a, b) => a.id.localeCompare(b.id));
+	return `revision:${sha256Hex(
+		JSON.stringify(
+			canonicalJsonValue({
+				projectId: project.metadata.id,
+				settings: renderSettings,
+				duration: editor.timeline.getTotalDuration(),
+				renderScope,
+				scene: scenePayload,
+				nestedScenes: nestedScenesPayload,
+				assets,
+			}),
+		),
+	)}`;
+}
+
+export interface TikTokPreviewGroup {
+	artifact: StagedVideoArtifact;
+	accountIds: string[];
+	accountNames: string[];
+}
+
+/**
+ * Selects the exact finalized TikTok preview artifact(s) bound to the selected TikTok accounts,
+ * deduplicated by artifact ID. Never falls back to non-TikTok artifacts (e.g., YouTube 16:9 renders
+ * in multi-variant SMM batches).
+ */
+export function resolveTikTokPreviewArtifacts(
+	tiktokAccounts: ReadonlyArray<{ id: string; name?: string }>,
+	artifactByAccountId: Readonly<Record<string, { artifact: StagedVideoArtifact | null } | undefined>>,
+): TikTokPreviewGroup[] {
+	const groups = new Map<string, TikTokPreviewGroup>();
+	for (const acc of tiktokAccounts) {
+		const artifact = artifactByAccountId[acc.id]?.artifact ?? null;
+		if (!artifact) continue;
+		const existing = groups.get(artifact.id);
+		if (existing) {
+			existing.accountIds.push(acc.id);
+			existing.accountNames.push(acc.name || acc.id);
+		} else {
+			groups.set(artifact.id, {
+				artifact,
+				accountIds: [acc.id],
+				accountNames: [acc.name || acc.id],
+			});
+		}
+	}
+	return [...groups.values()];
+}
+
+async function stageRenderedVideo(
+	rendered: { buffer?: ArrayBuffer | null; disk?: DiskExport | null },
+	clientIntentId: string,
+	renderVariant: string,
+	signal: AbortSignal,
+): Promise<StagedVideoArtifact> {
+	const intentParam = `intentId=${encodeURIComponent(clientIntentId)}`;
+	const saved = await (rendered.disk
+		? call<{ id: string; checksum: string; bytes?: number; mediaRevision?: string; durationSec?: number }>(
+				`video?from=${encodeURIComponent(await rendered.disk.path())}&${intentParam}`,
+				{ method: "POST", signal },
+			)
+		: call<{ id: string; checksum: string; bytes?: number; mediaRevision?: string; durationSec?: number }>(
+				`video?${intentParam}`,
+				{ method: "POST", headers: { "Content-Type": "video/mp4" }, body: rendered.buffer as ArrayBuffer, signal },
+			)
+	).finally(() => rendered.disk?.discard());
+	const bytes = typeof saved.bytes === "number" ? saved.bytes : rendered.buffer?.byteLength ?? 0;
+	const mediaRevision = saved.mediaRevision || artifactMediaRevision(saved.checksum, bytes);
+	return {
+		id: saved.id,
+		checksum: saved.checksum,
+		bytes,
+		mediaRevision,
+		...(typeof saved.durationSec === "number" && Number.isFinite(saved.durationSec) ? { durationSec: saved.durationSec } : {}),
+		renderVariant,
+		previewUrl: `/api/share/video?id=${encodeURIComponent(saved.id)}`,
+	};
+}
+
+/**
+ * Renders and stages the final video artifact(s) ahead of publish so TikTok preview & express consent can be
+ * cryptographically bound to the exact immutable artifact bytes before handoff.
+ */
+export async function prepareStagedPostMedia(
+	editor: EditorCore,
+	opts: {
+		targets: LateAccount[];
+		vertical?: boolean;
+		youtubeArtwork?: ArtworkIntent;
+		smm?: { entries: SmmEntry[] };
+		cover?: PostInput["cover"];
+		clientIntentId?: string;
+		signal?: AbortSignal;
+		onProgress?: (progress: number, stage: string) => void;
+	},
+): Promise<{ clientIntentId: string; byVariant: Record<string, StagedVideoArtifact> }> {
+	if (editor.project.getExportState().isExporting) throw new Error(t("An export is running. Wait for it to finish, then post."));
+	const clientIntentId =
+		opts.clientIntentId ?? (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `intent-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	const abort = new AbortController();
+	const cancel = () => abort.abort();
+	if (opts.signal?.aborted) cancel();
+	opts.signal?.addEventListener("abort", cancel, { once: true });
+	const stagedIds: string[] = [];
+	const byVariant: Record<string, StagedVideoArtifact> = {};
+	try {
+		if (opts.smm?.entries.length) {
+			const { renderFor, frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
+			const list = smmTargets(editor, opts.targets, opts.smm.entries, !!opts.vertical);
+			const blocked = list.find((x) => x.spec.blocked);
+			if (blocked?.spec.blocked) throw new Error(t(blocked.spec.blocked.text, blocked.spec.blocked.vars));
+			const groups = new Map<string, typeof list>();
+			for (const x of list) groups.set(x.spec.key, [...(groups.get(x.spec.key) ?? []), x]);
+			let n = 0;
+			for (const [specKey, group] of groups.entries()) {
+				if (stagedIds.length) void shareApi.renewVideoLeases(stagedIds).catch(() => {});
+				const stage = group[0].spec.vertical ? t("Making it vertical…") : t("Exporting the video");
+				const frameArtworks: Record<string, Extract<ArtworkIntent, { kind: "frame" }>> = {};
+				const file = await renderFor(
+					editor,
+					group[0].spec,
+					(p) => opts.onProgress?.(((n + p) / groups.size) * 0.9, stage),
+					abort.signal,
+					async () => {
+						for (const x of group) {
+							if (x.account.platform !== "youtube" || frameArtworks[x.account.id]) continue;
+							if (opts.youtubeArtwork?.kind === "custom" || opts.youtubeArtwork?.kind === "auto") continue;
+							if (opts.youtubeArtwork?.kind === "frame") {
+								frameArtworks[x.account.id] = opts.youtubeArtwork.coverImage
+									? opts.youtubeArtwork
+									: await prepareYouTubeFrameArtwork({
+											frameMs: opts.youtubeArtwork.frameMs,
+											captureFrame: () => frameJpeg(editor, opts.youtubeArtwork!.kind === "frame" ? opts.youtubeArtwork!.frameMs / 1000 : 0, editor.project.getActive().settings.canvasSize),
+											uploadFrameCover: uploadCoverWithChecksum,
+										});
+								continue;
+							}
+							if (x.entry?.cover === null || x.entry?.cover === undefined) continue;
+							const coverSeconds = x.entry.cover;
+							frameArtworks[x.account.id] = await prepareYouTubeFrameArtwork({
+								frameMs: Math.round(coverSeconds * 1000),
+								captureFrame: () => frameJpeg(editor, coverSeconds, editor.project.getActive().settings.canvasSize),
+								uploadFrameCover: uploadCoverWithChecksum,
+							});
+						}
+					},
+				);
+				n++;
+				if (abort.signal.aborted) throw new PostCancelled();
+				opts.onProgress?.(Math.min(0.95, (n / groups.size) * 0.92), t("Preparing preview…"));
+				const artifact = await stageRenderedVideo(file, clientIntentId, specKey, abort.signal);
+				if (Object.keys(frameArtworks).length) artifact.frameArtworks = frameArtworks;
+				stagedIds.push(artifact.id);
+				byVariant[specKey] = artifact;
+			}
+		} else {
+			let rendered: ArrayBuffer | DiskExport;
+			let restore: (() => void) | null = null;
+			const renderVariant = opts.vertical ? "vertical-9:16" : "project";
+			try {
+				if (opts.vertical) {
+					opts.onProgress?.(0, t("Making it vertical…"));
+					restore = await verticalForExport(editor, () => abort.signal.aborted);
+				}
+				opts.onProgress?.(0, t("Exporting the video"));
+				rendered = await renderVideo(
+					editor,
+					(p) => opts.onProgress?.(p * 0.9, t("Exporting the video")),
+					abort.signal,
+					opts.cover,
+				);
+			} finally {
+				restore?.();
+			}
+			opts.onProgress?.(0.95, t("Preparing preview…"));
+			const disk = rendered instanceof ArrayBuffer ? null : rendered;
+			const artifact = await stageRenderedVideo(
+				disk ? { disk } : { buffer: rendered as ArrayBuffer },
+				clientIntentId,
+				renderVariant,
+				abort.signal,
+			);
+			stagedIds.push(artifact.id);
+			byVariant[renderVariant] = artifact;
+		}
+		opts.onProgress?.(1, t("Preview ready"));
+		return { clientIntentId, byVariant };
+	} catch (error) {
+		if (stagedIds.length) void shareApi.releaseVideoLeases(stagedIds).catch(() => {});
+		if (abort.signal.aborted && !(error instanceof PostCancelled)) throw new PostCancelled();
+		throw error;
+	} finally {
+		opts.signal?.removeEventListener("abort", cancel);
+	}
 }
 
 /** The ticked accounts with their platform's entry and file (the table platform: Shorts, Reels, TikTok, YouTube…). */
@@ -376,32 +741,91 @@ export function smmTargets(editor: EditorCore, targets: LateAccount[], entries: 
 
 const isVerticalCanvas = (size: { width: number; height: number }) => size.height > size.width && Math.abs(size.width / size.height - 9 / 16) < 0.02;
 
-function resolveTargetTikTok(
+/**
+ * Resolves and validates per-account TikTok consent against the exact immutable staged artifact revision.
+ * NEVER synthesizes `contentPreviewConfirmed` or `expressConsentGiven` when consent is missing or stale.
+ */
+export function resolveTargetTikTok(
 	accountId: string,
-	input: PostInput,
+	input: Pick<PostInput, "tiktok" | "tiktokByAccount">,
 	caption: string,
 	renderVariant: string,
-): TikTokChoice | undefined {
+	mediaRevision: string,
+): TikTokChoice {
 	const raw = input.tiktokByAccount?.[accountId] ?? input.tiktok;
-	if (!raw) return undefined;
-	if (raw.consent) return raw;
-	// Legacy callers (e.g. MCP tool with explicit user confirm:true) bind consent digest to the target parameters.
+	if (!raw || !raw.privacyLevel) {
+		throw new Error("TikTok: choose who can watch.");
+	}
+	const consent = raw.consent;
+	if (
+		!consent ||
+		consent.contentPreviewConfirmed !== true ||
+		consent.expressConsentGiven !== true ||
+		!isValidMediaRevision(mediaRevision) ||
+		!isValidMediaRevision(consent.mediaRevision) ||
+		consent.mediaRevision.trim() !== mediaRevision.trim()
+	) {
+		throw new Error("TikTok: preview and confirm consent for this account.");
+	}
+	const expected = tiktokConsentDigest({
+		accountId,
+		mediaRevision: mediaRevision.trim(),
+		renderVariant,
+		caption,
+		privacyLevel: raw.privacyLevel,
+		allowComment: raw.allowComment,
+		allowDuet: raw.allowDuet,
+		allowStitch: raw.allowStitch,
+	});
+	if (consent.digest !== expected) {
+		throw new Error("TikTok: preview and confirm consent for this account.");
+	}
 	return {
-		...raw,
+		privacyLevel: raw.privacyLevel,
+		allowComment: !!raw.allowComment,
+		allowDuet: !!raw.allowDuet,
+		allowStitch: !!raw.allowStitch,
 		consent: {
 			contentPreviewConfirmed: true,
 			expressConsentGiven: true,
-			digest: tiktokConsentDigest({
-				accountId,
-				renderVariant,
-				caption,
-				privacyLevel: raw.privacyLevel,
-				allowComment: raw.allowComment,
-				allowDuet: raw.allowDuet,
-				allowStitch: raw.allowStitch,
-			}),
+			mediaRevision: mediaRevision.trim(),
+			digest: expected,
 		},
 	};
+}
+
+/**
+ * Prepares a YouTube frame cover without ever silently downgrading explicit `kind: "frame"` intent to `"auto"`.
+ * On frame capture or upload failure, returns a `frame` intent carrying the error so the server pauses the target
+ * (`pauseReason: "cover_failed"`) with zero publish requests until Retry or explicit Continue without cover.
+ */
+export async function prepareYouTubeFrameArtwork(opts: {
+	frameMs: number;
+	captureFrame: () => Promise<Blob>;
+	uploadFrameCover: (blob: Blob) => Promise<{ id: string; checksum?: string }>;
+}): Promise<Extract<ArtworkIntent, { kind: "frame" }>> {
+	const frameMs = Number.isFinite(opts.frameMs) ? Math.max(0, Math.round(opts.frameMs)) : 0;
+	let blob: Blob;
+	try {
+		blob = await opts.captureFrame();
+		if (!blob || blob.size <= 0) throw new Error("Captured cover frame was empty.");
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error || "Frame capture failed");
+		return { kind: "frame", frameMs, error: `Frame capture failed: ${msg}` };
+	}
+	try {
+		const uploaded = await opts.uploadFrameCover(blob);
+		if (!uploaded?.id) throw new Error("Cover upload returned no image ID.");
+		return {
+			kind: "frame",
+			frameMs,
+			coverImage: uploaded.id,
+			...(uploaded.checksum ? { checksum: uploaded.checksum } : {}),
+		};
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error || "Cover upload failed");
+		return { kind: "frame", frameMs, error: `Cover upload failed: ${msg}` };
+	}
 }
 
 /** The SMM way: one render per distinct file, each handed over once; each account with its own text and fields. */
@@ -413,7 +837,7 @@ async function smmHandOver(
 	abort: AbortController,
 	progress: (p: number, stage: string) => void,
 ) {
-	const { renderFor, frameJpeg, uploadCover } = await import("./smm/client");
+	const { renderFor, frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
 	const seconds = timelineSeconds(editor);
 	const list = smmTargets(editor, input.targets, input.smm?.entries ?? [], !!input.vertical);
 	const blocked = list.find((x) => x.spec.blocked);
@@ -427,42 +851,72 @@ async function smmHandOver(
 		if (stagedVideoIds.length) {
 			void shareApi.renewVideoLeases(stagedVideoIds).catch(() => {});
 		}
+		const specKey = group[0].spec.key;
+		const preStaged = input.stagedVideos?.[specKey];
 		const stage = group[0].spec.vertical ? t("Making it vertical…") : t("Exporting the video");
-		const covers = new Map<string, string>();
-		const file = await renderFor(
-			editor,
-			group[0].spec,
-			(p) => progress(((n + p) / groups.size) * 0.9, stage),
-			abort.signal,
-			async () => {
-				// YouTube's cover: a picture of the posted frame (TikTok and Instagram take the frame's time instead)
-				for (const x of group) {
-					if (x.account.platform !== "youtube" || x.entry?.cover === null || x.entry?.cover === undefined || covers.has(x.account.id)) continue;
-					if (input.youtubeArtwork?.kind === "custom") continue;
-					const blob = await frameJpeg(editor, x.entry.cover, editor.project.getActive().settings.canvasSize).catch(() => null);
-					const id = blob ? await uploadCover(blob).catch(() => null) : null;
-					if (id) covers.set(x.account.id, id);
-				}
-			},
+		const frameArtworks = new Map<string, Extract<ArtworkIntent, { kind: "frame" }>>(
+			Object.entries(preStaged?.frameArtworks ?? {}),
 		);
-		n++;
-		if (abort.signal.aborted) throw new PostCancelled();
-		progress(Math.min(0.92, (n / groups.size) * 0.9), t("Handing the video over"));
-		const intentParam = `intentId=${encodeURIComponent(clientIntentId)}`;
-		const { id } = await (file.disk
-			? call<{ id: string }>(`video?from=${encodeURIComponent(await file.disk.path())}&${intentParam}`, { method: "POST", signal: abort.signal })
-			: call<{ id: string }>(`video?${intentParam}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: file.buffer as ArrayBuffer, signal: abort.signal })
-		).finally(() => file.disk?.discard());
-		stagedVideoIds.push(id);
+		let artifact: StagedVideoArtifact;
+		if (preStaged) {
+			await shareApi.renewVideoLeases([preStaged.id]);
+			artifact = preStaged;
+			n++;
+			progress(Math.min(0.92, (n / groups.size) * 0.9), t("Handing the video over"));
+		} else {
+			const file = await renderFor(
+				editor,
+				group[0].spec,
+				(p) => progress(((n + p) / groups.size) * 0.9, stage),
+				abort.signal,
+				async () => {
+					// YouTube's cover: a picture of the posted frame (TikTok and Instagram take the frame's time instead)
+					for (const x of group) {
+						if (x.account.platform !== "youtube" || frameArtworks.has(x.account.id)) continue;
+						if (input.youtubeArtwork?.kind === "custom" || input.youtubeArtwork?.kind === "auto") continue;
+						if (input.youtubeArtwork?.kind === "frame") {
+							if (input.youtubeArtwork.coverImage) {
+								frameArtworks.set(x.account.id, input.youtubeArtwork);
+							} else {
+								const frameMs = input.youtubeArtwork.frameMs;
+								const art = await prepareYouTubeFrameArtwork({
+									frameMs,
+									captureFrame: () => frameJpeg(editor, frameMs / 1000, editor.project.getActive().settings.canvasSize),
+									uploadFrameCover: uploadCoverWithChecksum,
+								});
+								frameArtworks.set(x.account.id, art);
+							}
+							continue;
+						}
+						if (x.entry?.cover === null || x.entry?.cover === undefined) continue;
+						const coverSeconds = x.entry.cover;
+						const art = await prepareYouTubeFrameArtwork({
+							frameMs: Math.round(coverSeconds * 1000),
+							captureFrame: () => frameJpeg(editor, coverSeconds, editor.project.getActive().settings.canvasSize),
+							uploadFrameCover: uploadCoverWithChecksum,
+						});
+						frameArtworks.set(x.account.id, art);
+					}
+				},
+			);
+			n++;
+			if (abort.signal.aborted) throw new PostCancelled();
+			progress(Math.min(0.92, (n / groups.size) * 0.9), t("Handing the video over"));
+			artifact = await stageRenderedVideo(file, clientIntentId, specKey, abort.signal);
+			stagedVideoIds.push(artifact.id);
+		}
 		for (const x of group) {
 			const e = x.entry;
 			const targetText = e ? { title: e.title, description: postedDescription(e, seconds), hashtags: e.hashtags.join(" "), tags: e.tags } : undefined;
 			const targetCaption = captionFor(targetText ?? input.text);
-			const coverId = input.youtubeArtwork?.kind === "custom" ? input.youtubeArtwork.coverImage : covers.get(x.account.id);
+			const preparedFrame = frameArtworks.get(x.account.id);
 			const ytArtwork: ArtworkIntent | undefined =
 				x.account.platform === "youtube"
-					? input.youtubeArtwork ?? (e && e.cover !== null ? { kind: "frame", frameMs: Math.round(e.cover * 1000), ...(coverId ? { coverImage: coverId } : {}) } : { kind: "auto" })
+					? input.youtubeArtwork?.kind === "custom" || input.youtubeArtwork?.kind === "auto"
+						? input.youtubeArtwork
+						: preparedFrame ?? (input.youtubeArtwork?.kind === "frame" ? input.youtubeArtwork : e && e.cover !== null ? { kind: "frame", frameMs: Math.round(e.cover * 1000) } : { kind: "auto" })
 					: undefined;
+			const coverId = ytArtwork && ytArtwork.kind !== "auto" ? ytArtwork.coverImage : undefined;
 			const extra: PostExtra | undefined =
 				e || ytArtwork || input.madeForKids !== undefined
 					? {
@@ -476,14 +930,14 @@ async function smmHandOver(
 							...(e?.audioLanguage ? { audioLanguage: e.audioLanguage } : {}),
 						}
 					: undefined;
-			const tkChoice = x.account.platform === "tiktok" ? resolveTargetTikTok(x.account.id, input, targetCaption, x.spec.key) : undefined;
+			const tkChoice = x.account.platform === "tiktok" ? resolveTargetTikTok(x.account.id, input, targetCaption, specKey, artifact.mediaRevision) : undefined;
 			out.push({
 				platform: x.account.platform,
 				accountId: x.account.id,
 				accountName: x.account.name,
-				video: id,
-				mediaDurationSec: seconds,
-				renderVariant: x.spec.key,
+				video: artifact.id,
+				mediaDurationSec: artifact.durationSec ?? seconds,
+				renderVariant: specKey,
 				...(targetText ? { text: targetText } : {}),
 				...(extra ? { extra } : {}),
 				...(tkChoice ? { tiktok: tkChoice } : {}),
@@ -538,7 +992,6 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 				intent,
 				at: intent.kind === "schedule" ? intent.scheduledFor : null,
 				targets: handed.targets,
-				tiktok: input.tiktok,
 				...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
 				clientIntentId,
 			});
@@ -553,47 +1006,88 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 			await useShare.getState().refresh();
 			return posts;
 		}
-		let rendered: ArrayBuffer | DiskExport;
-		let restore: (() => void) | null = null;
-		try {
-			if (input.vertical) {
-				input.onProgress?.(0, first);
-				restore = await verticalForExport(editor, stopped);
-			}
-			jobCenter.update(POST_JOB, { stage: t("Exporting the video") });
-			input.onProgress?.(0, t("Exporting the video"));
-			rendered = await renderVideo(
-				editor,
-				(p) => {
-					jobCenter.update(POST_JOB, { progress: p * 0.9 });
-					input.onProgress?.(p * 0.9, t("Exporting the video"));
-				},
-				abort.signal,
-				input.cover,
-			);
-		} finally {
-			// The project exactly as it was before Post: its size, the clips, their keyframes; the history never had it.
-			restore?.();
-		}
-		jobCenter.update(POST_JOB, { stage: t("Handing the video over"), progress: 0.92 });
-		input.onProgress?.(0.95, t("Handing the video over"));
-		const disk = rendered instanceof ArrayBuffer ? null : rendered;
-		const intentParam = `intentId=${encodeURIComponent(clientIntentId)}`;
-		const { id } = await (disk
-			? call<{ id: string }>(`video?from=${encodeURIComponent(await disk.path())}&${intentParam}`, { method: "POST", signal: abort.signal })
-			: call<{ id: string }>(`video?${intentParam}`, { method: "POST", headers: { "Content-Type": "video/mp4" }, body: rendered as ArrayBuffer, signal: abort.signal })
-		).finally(() => disk?.discard());
-		stagedVideoIds.push(id);
-		if (stopped()) throw new PostCancelled();
 		const renderVariant = input.vertical ? "vertical-9:16" : "project";
+		const preStaged = input.stagedVideos?.[renderVariant];
+		let resolvedYoutubeArtwork: ArtworkIntent | undefined = input.youtubeArtwork;
+		let artifact: StagedVideoArtifact;
+		if (preStaged) {
+			if (
+				resolvedYoutubeArtwork?.kind === "frame" &&
+				!resolvedYoutubeArtwork.coverImage &&
+				input.targets.some((a) => a.platform === "youtube")
+			) {
+				let restore: (() => void) | null = null;
+				try {
+					if (input.vertical) restore = await verticalForExport(editor, stopped);
+					const { frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
+					const frameMs = resolvedYoutubeArtwork.frameMs;
+					resolvedYoutubeArtwork = await prepareYouTubeFrameArtwork({
+						frameMs,
+						captureFrame: () => frameJpeg(editor, frameMs / 1000, editor.project.getActive().settings.canvasSize),
+						uploadFrameCover: uploadCoverWithChecksum,
+					});
+				} finally {
+					restore?.();
+				}
+			}
+			await shareApi.renewVideoLeases([preStaged.id]);
+			artifact = preStaged;
+		} else {
+			let rendered: ArrayBuffer | DiskExport;
+			let restore: (() => void) | null = null;
+			try {
+				if (input.vertical) {
+					input.onProgress?.(0, first);
+					restore = await verticalForExport(editor, stopped);
+				}
+				if (
+					resolvedYoutubeArtwork?.kind === "frame" &&
+					!resolvedYoutubeArtwork.coverImage &&
+					input.targets.some((a) => a.platform === "youtube")
+				) {
+					const { frameJpeg, uploadCoverWithChecksum } = await import("./smm/client");
+					const frameMs = resolvedYoutubeArtwork.frameMs;
+					resolvedYoutubeArtwork = await prepareYouTubeFrameArtwork({
+						frameMs,
+						captureFrame: () => frameJpeg(editor, frameMs / 1000, editor.project.getActive().settings.canvasSize),
+						uploadFrameCover: uploadCoverWithChecksum,
+					});
+				}
+				jobCenter.update(POST_JOB, { stage: t("Exporting the video") });
+				input.onProgress?.(0, t("Exporting the video"));
+				rendered = await renderVideo(
+					editor,
+					(p) => {
+						jobCenter.update(POST_JOB, { progress: p * 0.9 });
+						input.onProgress?.(p * 0.9, t("Exporting the video"));
+					},
+					abort.signal,
+					input.cover,
+				);
+			} finally {
+				// The project exactly as it was before Post: its size, the clips, their keyframes; the history never had it.
+				restore?.();
+			}
+			jobCenter.update(POST_JOB, { stage: t("Handing the video over"), progress: 0.92 });
+			input.onProgress?.(0.95, t("Handing the video over"));
+			const disk = rendered instanceof ArrayBuffer ? null : rendered;
+			artifact = await stageRenderedVideo(
+				disk ? { disk } : { buffer: rendered as ArrayBuffer },
+				clientIntentId,
+				renderVariant,
+				abort.signal,
+			);
+			stagedVideoIds.push(artifact.id);
+		}
+		if (stopped()) throw new PostCancelled();
 		const sharedCaption = captionFor(input.text);
 		const targets = input.targets.map((a) => {
-			const tkChoice = a.platform === "tiktok" ? resolveTargetTikTok(a.id, input, sharedCaption, renderVariant) : undefined;
+			const tkChoice = a.platform === "tiktok" ? resolveTargetTikTok(a.id, input, sharedCaption, renderVariant, artifact.mediaRevision) : undefined;
 			const ytExtra: PostExtra | undefined =
 				a.platform === "youtube"
 					? {
-							...(input.youtubeArtwork ? { artwork: input.youtubeArtwork } : { artwork: { kind: "auto" } }),
-							...(input.youtubeArtwork && input.youtubeArtwork.kind !== "auto" && input.youtubeArtwork.coverImage ? { coverImage: input.youtubeArtwork.coverImage } : {}),
+							...(resolvedYoutubeArtwork ? { artwork: resolvedYoutubeArtwork } : { artwork: { kind: "auto" } }),
+							...(resolvedYoutubeArtwork && resolvedYoutubeArtwork.kind !== "auto" && resolvedYoutubeArtwork.coverImage ? { coverImage: resolvedYoutubeArtwork.coverImage } : {}),
 							...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
 						}
 					: undefined;
@@ -601,7 +1095,7 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 				platform: a.platform,
 				accountId: a.id,
 				accountName: a.name,
-				mediaDurationSec: seconds,
+				mediaDurationSec: artifact.durationSec ?? seconds,
 				renderVariant,
 				...(tkChoice ? { tiktok: tkChoice } : {}),
 				...(ytExtra ? { extra: ytExtra } : {}),
@@ -610,7 +1104,7 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 		});
 		// Not aborted halfway: the server would have the rows without the page knowing. A Cancel meanwhile cancels them.
 		const { posts } = await post<{ posts: Post[] }>("post", {
-			video: id,
+			video: artifact.id,
 			project: project.metadata.name,
 			platforms: input.platforms,
 			text: input.text,
@@ -618,7 +1112,6 @@ export async function startPost(editor: EditorCore, input: PostInput): Promise<P
 			intent,
 			at: intent.kind === "schedule" ? intent.scheduledFor : null,
 			targets,
-			tiktok: input.tiktok,
 			...(typeof input.madeForKids === "boolean" ? { madeForKids: input.madeForKids } : {}),
 			clientIntentId,
 		});

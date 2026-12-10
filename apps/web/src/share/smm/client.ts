@@ -240,12 +240,17 @@ export async function optimize(editor: EditorCore, platforms: PlatformId[], onSt
 /** The best hour of each ticked account from its own posts (Late's analytics). */
 export const smmTiming = (accounts: Array<{ id: string; platform: "youtube" | "instagram" | "tiktok" }>) => call<{ timing: SmmTiming[] }>("smm/timing", { accounts }).then((r) => r.timing);
 
+/** A cover picture for a post (YouTube's thumbnail), kept by the server; its id and checksum. */
+export async function uploadCoverWithChecksum(blob: Blob): Promise<{ id: string; checksum?: string }> {
+	const res = await fetch("/api/share/cover", { method: "POST", headers: { "X-Studio": "1", "Content-Type": "image/jpeg" }, body: blob });
+	const data = (await res.json().catch(() => ({}))) as { id?: string; checksum?: string; error?: string };
+	if (!res.ok || !data.id) throw new Error(data.error ? t(data.error) : t("Couldn't make the picture."));
+	return { id: data.id, ...(typeof data.checksum === "string" && data.checksum ? { checksum: data.checksum } : {}) };
+}
+
 /** A cover picture for a post (YouTube's thumbnail), kept by the server; its id. */
 export async function uploadCover(blob: Blob): Promise<string> {
-	const res = await fetch("/api/share/cover", { method: "POST", headers: { "X-Studio": "1", "Content-Type": "image/jpeg" }, body: blob });
-	const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-	if (!data.id) throw new Error(data.error ? t(data.error) : t("Couldn't make the picture."));
-	return data.id;
+	return (await uploadCoverWithChecksum(blob)).id;
 }
 
 // ───────────────────────── one render per platform file ─────────────────────────

@@ -25,7 +25,7 @@ export interface FalStatus {
 		knownTotal?: number;
 		byTask: Record<string, number>;
 		tokens?: number;
-		health?: "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed";
+		health?: "first_use" | "healthy" | "corrupt" | "unreadable" | "write_failed" | "needs_reconciliation";
 		needsReconciliation?: boolean;
 		warning?: string;
 		pendingRecoveryCount?: number;

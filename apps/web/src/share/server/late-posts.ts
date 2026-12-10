@@ -7,12 +7,14 @@ import { StudioError } from "@/studio/server/errors";
 import { captionFor, type Platform, type PostText, youtubeTags, youtubeTitle } from "../caption";
 import {
 	evaluateScheduleLeadTime,
+	isValidMediaRevision,
 	lateBody,
 	type LateOutcome,
 	lateOutcome,
 	resolvePublishIntent,
 	sha256Hex,
 	type TikTokChoice,
+	tiktokConsentDigest,
 	validateTikTokTarget,
 } from "../late";
 import type { ArtworkIntent, PostExtra } from "../smm/types";
@@ -32,7 +34,18 @@ import {
 	uploadVideo,
 } from "./late";
 import { coverInfo } from "./smm";
-import { assertVideoLeasesValid, commitVideoLeases, pruneVideos, readPosts, readPostsSafe, type StoredPost, videoPath, writePosts } from "./store";
+import {
+	assertVideoLeasesValid,
+	commitVideoLeases,
+	probeVideoArtifactDurationSec,
+	pruneVideos,
+	readPosts,
+	readPostsSafe,
+	type StoredPost,
+	videoArtifactInfo,
+	videoPath,
+	writePosts,
+} from "./store";
 
 type Stored = StoredPost & {
 	mediaUrl?: string;
@@ -50,6 +63,8 @@ type Stored = StoredPost & {
 	mediaDurationSec?: number;
 	/** Render variant key bound into TikTok consent digest. */
 	renderVariant?: string;
+	/** Authoritative saved artifact revision identity (sha256 + bytes) verified at handoff & upload. */
+	mediaRevision?: string;
 };
 
 export interface LateTargetRequest {
@@ -176,17 +191,19 @@ function cleanExtra(x: PostExtra, platform: Platform): PostExtra {
 	if (x.artwork && typeof x.artwork === "object") {
 		if (x.artwork.kind === "auto") {
 			out.artwork = { kind: "auto" };
-		} else if (x.artwork.kind === "frame" && Number.isFinite(x.artwork.frameMs)) {
+		} else if (x.artwork.kind === "frame") {
+			const frameMs = Number.isFinite(x.artwork.frameMs) ? Math.max(0, Math.round(x.artwork.frameMs)) : 0;
 			out.artwork = {
 				kind: "frame",
-				frameMs: Math.max(0, Math.round(x.artwork.frameMs)),
+				frameMs,
 				...(typeof x.artwork.coverImage === "string" && x.artwork.coverImage.trim() ? { coverImage: x.artwork.coverImage.trim() } : {}),
 				...(typeof x.artwork.checksum === "string" && x.artwork.checksum ? { checksum: x.artwork.checksum } : {}),
+				...(typeof x.artwork.error === "string" && x.artwork.error.trim() ? { error: x.artwork.error.trim().slice(0, 300) } : {}),
 			};
-		} else if (x.artwork.kind === "custom" && typeof x.artwork.coverImage === "string" && x.artwork.coverImage.trim()) {
+		} else if (x.artwork.kind === "custom") {
 			out.artwork = {
 				kind: "custom",
-				coverImage: x.artwork.coverImage.trim(),
+				coverImage: typeof x.artwork.coverImage === "string" ? x.artwork.coverImage.trim() : "",
 				...(typeof x.artwork.checksum === "string" && x.artwork.checksum ? { checksum: x.artwork.checksum } : {}),
 			};
 		}
@@ -205,6 +222,7 @@ function targetPayloadHash(input: {
 	platform: Platform;
 	accountId: string;
 	video: string;
+	mediaRevision?: string;
 	title: string;
 	caption: string;
 	tags: string[];
@@ -219,6 +237,7 @@ function targetPayloadHash(input: {
 			platform: input.platform,
 			accountId: input.accountId,
 			video: input.video,
+			mediaRevision: input.mediaRevision ?? null,
 			title: input.title,
 			caption: input.caption,
 			tags: input.tags,
@@ -230,6 +249,8 @@ function targetPayloadHash(input: {
 						allowComment: input.tiktok.allowComment,
 						allowDuet: input.tiktok.allowDuet,
 						allowStitch: input.tiktok.allowStitch,
+						consentDigest: input.tiktok.consent?.digest ?? null,
+						consentMediaRevision: input.tiktok.consent?.mediaRevision ?? null,
 					}
 				: null,
 			extra: input.extra ?? null,
@@ -267,6 +288,17 @@ export function createLate(req: LatePostRequest): Post[] {
 	const returned: Stored[] = [];
 	const clientIntentId = typeof req.clientIntentId === "string" && req.clientIntentId.trim() ? req.clientIntentId.trim() : undefined;
 
+	const tiktokTargetCount = targets.filter((t) => t.platform === "tiktok").length;
+	const artifactCache = new Map<string, ReturnType<typeof videoArtifactInfo>>();
+	const artifactFor = (videoId: string) => {
+		let info = artifactCache.get(videoId);
+		if (!info) {
+			info = videoArtifactInfo(videoId);
+			artifactCache.set(videoId, info);
+		}
+		return info;
+	};
+
 	for (const t of targets) {
 		const videoId = t.video || req.video;
 		const title = t.platform === "youtube" ? youtubeTitle(t.text ?? req.text, req.project) : "";
@@ -274,6 +306,7 @@ export function createLate(req: LatePostRequest): Post[] {
 		const tags = t.platform === "youtube" ? (t.text?.tags?.length ? ownTags(t.text.tags) : youtubeTags(t.text ?? req.text)) : [];
 		const privacy = req.privacy ?? "public";
 		const extra = t.extra ? cleanExtra(t.extra, t.platform) : t.platform === "youtube" ? { artwork: { kind: "auto" } as ArtworkIntent } : undefined;
+		const renderVariant = t.renderVariant ?? videoId;
 
 		let madeForKids: boolean | undefined;
 		if (t.platform === "youtube") {
@@ -285,22 +318,52 @@ export function createLate(req: LatePostRequest): Post[] {
 		}
 
 		let tiktok: TikTokChoice | undefined;
+		let mediaRevision: string | undefined;
+		let effectiveDurationSec = Number.isFinite(t.mediaDurationSec) ? t.mediaDurationSec : undefined;
 		if (t.platform === "tiktok") {
-			const rawChoice = t.tiktok ?? req.tiktok;
+			// Multi-account batches must supply explicit per-account choices; never fall back to a shared req.tiktok.
+			const rawChoice = t.tiktok ?? (tiktokTargetCount === 1 ? req.tiktok : undefined);
 			if (!rawChoice?.privacyLevel) throw new StudioError("TikTok: choose who can watch.");
+			const artifact = artifactFor(videoId);
+			mediaRevision = artifact.mediaRevision;
+			if (artifact.durationSec !== null) {
+				effectiveDurationSec = effectiveDurationSec !== undefined ? Math.max(artifact.durationSec, effectiveDurationSec) : artifact.durationSec;
+			}
 			const consent = rawChoice.consent;
-			if (!consent || consent.contentPreviewConfirmed !== true || consent.expressConsentGiven !== true || !consent.digest) {
+			const privacyLevel = String(rawChoice.privacyLevel);
+			const allowComment = !!rawChoice.allowComment;
+			const allowDuet = !!rawChoice.allowDuet;
+			const allowStitch = !!rawChoice.allowStitch;
+			const expectedDigest = tiktokConsentDigest({
+				accountId: t.accountId,
+				mediaRevision: artifact.mediaRevision,
+				renderVariant,
+				caption,
+				privacyLevel,
+				allowComment,
+				allowDuet,
+				allowStitch,
+			});
+			if (
+				!consent ||
+				consent.contentPreviewConfirmed !== true ||
+				consent.expressConsentGiven !== true ||
+				!isValidMediaRevision(consent.mediaRevision) ||
+				consent.mediaRevision.trim() !== artifact.mediaRevision ||
+				consent.digest !== expectedDigest
+			) {
 				throw new StudioError("TikTok: preview and confirm consent for this account.");
 			}
 			tiktok = {
-				privacyLevel: String(rawChoice.privacyLevel),
-				allowComment: !!rawChoice.allowComment,
-				allowDuet: !!rawChoice.allowDuet,
-				allowStitch: !!rawChoice.allowStitch,
+				privacyLevel,
+				allowComment,
+				allowDuet,
+				allowStitch,
 				consent: {
 					contentPreviewConfirmed: true,
 					expressConsentGiven: true,
-					digest: String(consent.digest),
+					mediaRevision: artifact.mediaRevision,
+					digest: expectedDigest,
 				},
 			};
 		}
@@ -309,6 +372,7 @@ export function createLate(req: LatePostRequest): Post[] {
 			platform: t.platform,
 			accountId: t.accountId,
 			video: videoId,
+			mediaRevision,
 			title,
 			caption,
 			tags,
@@ -358,8 +422,9 @@ export function createLate(req: LatePostRequest): Post[] {
 			opId: crypto.randomUUID(),
 			...(clientIntentId ? { clientIntentId } : {}),
 			payloadHash: hash,
-			...(Number.isFinite(t.mediaDurationSec) ? { mediaDurationSec: t.mediaDurationSec } : {}),
-			...(t.renderVariant ? { renderVariant: t.renderVariant } : {}),
+			...(effectiveDurationSec !== undefined ? { mediaDurationSec: effectiveDurationSec } : {}),
+			renderVariant,
+			...(mediaRevision ? { mediaRevision } : {}),
 			createdAt: now(),
 		};
 		created.push(row);
@@ -533,9 +598,10 @@ function apply(id: string, o: LateOutcome, guard?: PatchGuard) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Validates each TikTok target server-side against live account capabilities, duration, and consent digest BEFORE uploading. */
+/** Validates each TikTok target server-side against live account capabilities, saved artifact identity, actual duration, and consent digest BEFORE uploading. */
 async function validateTikTokTargetsBeforeUpload(ids: string[], opById: Map<string, string>): Promise<string[]> {
 	const ready: string[] = [];
+	const artifactCache = new Map<string, { info: ReturnType<typeof videoArtifactInfo>; durationSec: number | null }>();
 	for (const id of ids) {
 		const p = find(id);
 		const opId = opById.get(id);
@@ -549,9 +615,29 @@ async function validateTikTokTargetsBeforeUpload(ids: string[], opById: Map<stri
 			continue;
 		}
 		try {
+			let cached = artifactCache.get(p.video);
+			if (!cached) {
+				const info = videoArtifactInfo(p.video);
+				const durationSec = await probeVideoArtifactDurationSec(info.path);
+				cached = { info, durationSec };
+				artifactCache.set(p.video, cached);
+			}
 			const caps = await tiktokInfo(p.accountId);
-			const check = validateTikTokTarget(p.tiktok, caps, p.mediaDurationSec ?? null, {
+			let effectiveDurationSec: number | null;
+			if (cached.durationSec !== null) {
+				effectiveDurationSec =
+					p.mediaDurationSec !== undefined && Number.isFinite(p.mediaDurationSec)
+						? Math.max(cached.durationSec, p.mediaDurationSec)
+						: cached.durationSec;
+			} else if (process.env.STUDIO_TEST !== "1" && caps.maxSeconds != null) {
+				failed(id, new StudioError("TikTok: could not verify the saved video duration."), { opId, beforeCreate: true });
+				continue;
+			} else {
+				effectiveDurationSec = p.mediaDurationSec ?? null;
+			}
+			const check = validateTikTokTarget(p.tiktok, caps, effectiveDurationSec, {
 				accountId: p.accountId,
+				mediaRevision: cached.info.mediaRevision,
 				renderVariant: p.renderVariant ?? p.video,
 				caption: p.caption,
 			});
@@ -631,12 +717,19 @@ async function runGroup(ids: string[]) {
 	}
 }
 
-function youtubeNeedsCover(p: Stored): { required: boolean; coverId?: string; expectedChecksum?: string } {
+function youtubeNeedsCover(p: Stored): { required: boolean; coverId?: string; expectedChecksum?: string; preparationError?: string } {
 	if (p.platform !== "youtube") return { required: false };
 	const artwork = p.extra?.artwork;
 	if (artwork?.kind === "auto") return { required: false };
-	if (artwork?.kind === "custom") return { required: true, coverId: artwork.coverImage, expectedChecksum: artwork.checksum };
-	if (artwork?.kind === "frame" && artwork.coverImage) return { required: true, coverId: artwork.coverImage, expectedChecksum: artwork.checksum };
+	if (artwork?.kind === "custom") return { required: true, coverId: artwork.coverImage || p.extra?.coverImage, expectedChecksum: artwork.checksum };
+	if (artwork?.kind === "frame") {
+		return {
+			required: true,
+			coverId: artwork.coverImage || p.extra?.coverImage,
+			expectedChecksum: artwork.checksum,
+			preparationError: artwork.error,
+		};
+	}
 	if (p.extra?.coverImage) return { required: true, coverId: p.extra.coverImage };
 	return { required: false };
 }
@@ -672,6 +765,7 @@ async function publish(id: string, mediaUrl: string, opId?: string) {
 					error: checksumMismatch
 						? "Selected YouTube cover checksum did not match. Retry cover or continue without cover."
 						: "Selected YouTube cover is missing or unreadable. Retry cover or continue without cover.",
+					...(coverReq.preparationError ? { errorDetail: coverReq.preparationError } : {}),
 					cancellable: false,
 				},
 				opId ? { expectedOpId: opId } : undefined,
@@ -956,7 +1050,10 @@ export async function retryCoverLate(id: string, coverImage?: string) {
 		const cleanId = coverImage.trim();
 		const info = coverInfo(cleanId);
 		nextExtra.coverImage = cleanId;
-		nextExtra.artwork = { kind: "custom", coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) };
+		nextExtra.artwork =
+			p.extra?.artwork?.kind === "frame"
+				? { kind: "frame", frameMs: p.extra.artwork.frameMs, coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) }
+				: { kind: "custom", coverImage: cleanId, ...(info ? { checksum: info.checksum } : {}) };
 	}
 	patch(id, {
 		state: "uploading",

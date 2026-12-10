@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderGroups, renderSpec } from "@/platforms/delivery";
-import { lateBody, tiktokConsentDigest } from "../late";
+import { artifactMediaRevision, lateBody, tiktokConsentDigest } from "../late";
 import { bestSlot, isAiMade, parseSmm, postedDescription, tableIdOf, validChapters } from "../smm/rules";
 
 const NO_AI = { pictures: 0, videos: 0, sounds: 0, names: [] };
@@ -107,8 +107,9 @@ describe("SMM: AI parts and the platforms' own AI fields", () => {
 		expect(b.mediaItems[0].thumbnail).toBe("https://media.zernio.com/c.jpg");
 	});
 	test("TikTok videoMadeWithAi + cover time; Instagram isAiGenerated + thumbOffset", () => {
-		const digest = tiktokConsentDigest({ accountId: "a", renderVariant: "project", caption: "c", privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false });
-		const tk = lateBody({ ...t, platform: "tiktok", tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false, consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest } } }, "u", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
+		const mediaRevision = artifactMediaRevision("b".repeat(64), 2048);
+		const digest = tiktokConsentDigest({ accountId: "a", mediaRevision, renderVariant: "project", caption: "c", privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false });
+		const tk = lateBody({ ...t, platform: "tiktok", tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false, consent: { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision, digest } } }, "u", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
 		expect(tk.platforms[0].platformSpecificData).toMatchObject({ videoMadeWithAi: true, videoCoverTimestampMs: 3200 });
 		const ig = lateBody({ ...t, platform: "instagram" }, "u", NOW) as { platforms: Array<{ platformSpecificData: Record<string, unknown> }> };
 		expect(ig.platforms[0].platformSpecificData).toEqual({ isAiGenerated: true, thumbOffset: 3200 });

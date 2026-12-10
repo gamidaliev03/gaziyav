@@ -36,9 +36,10 @@ interface WebDraftResult {
 
 interface WebConnectionController {
 	getSettings: () => { base: string; key: string };
+	getRevision: () => number;
 	activeClient: () => WebConnectionClient;
 	cachedMediaUrl: (asset: { rel?: string; url?: string }, action?: string) => string;
-	resolveMediaUrl: (asset: { rel?: string; url?: string }, action?: string) => Promise<string>;
+	resolveMediaUrl: (asset: { rel?: string; url?: string }, action?: string, opts?: { forceRefresh?: boolean; signal?: AbortSignal }) => Promise<string>;
 	revokeGrants: (opts?: { grantId?: string | null; all?: boolean }) => Promise<unknown>;
 	testDraft: (draft: { base: string; key: string }, opts?: { confirmKeyOnOriginChange?: boolean }) => Promise<WebDraftResult>;
 	saveDraft: (draft: { base: string; key: string }, opts?: { confirmKeyOnOriginChange?: boolean }) => Promise<WebDraftResult>;
@@ -387,6 +388,133 @@ describe("SVC-10 & SVC-11: Modal Studio web client credential hygiene and isolat
 		expect(resC.stale).toBe(true);
 		expect(controller.getSettings()).toEqual({ base: "https://workspace-d.example", key: "key-d" });
 		expect(committedCatalogs).toEqual(["model-a", "model-d"]);
+	});
+
+	test("SVC-R07: stale workspace-A media grant is aborted and discarded after workspace-B save (never combined with B origin)", async () => {
+		const web = await loadWebConnection();
+		const storage = new MemoryStorage();
+		let deliverGrantA!: () => void;
+		let grantASignal: AbortSignal | undefined;
+		let bGrantCalls = 0;
+
+		const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "https://workspace-a.invalid/api/media-grant") {
+				grantASignal = init?.signal ?? undefined;
+				// Intentionally ignore abort signal to test post-await staleness discard too
+				return await new Promise<Response>((resolve) => {
+					deliverGrantA = () =>
+						resolve(
+							Response.json({
+								url: "/api/files/uploads/test.png?grant=synthetic-A-grant",
+								grant_id: "gid-A",
+								expires_at: Math.floor(Date.now() / 1000) + 300,
+							}),
+						);
+				});
+			}
+			if (url === "https://workspace-b.invalid/api/media-grant") {
+				bGrantCalls++;
+				return Response.json({
+					url: "/api/files/uploads/test.png?grant=synthetic-B-grant",
+					grant_id: "gid-B",
+					expires_at: Math.floor(Date.now() / 1000) + 300,
+				});
+			}
+			if (url.endsWith("/api/catalog")) return Response.json({ models: [], gpus: {} });
+			if (url.endsWith("/api/health") || url.endsWith("/api/connection")) return Response.json({ ok: true });
+			return Response.json({ ok: true });
+		};
+
+		const controller = web.createConnectionController({
+			initialSettings: { base: "https://workspace-a.invalid", key: SENTINEL_A },
+			storage,
+			fetchImpl: fetchImpl as unknown as typeof fetch,
+		});
+		const rev0 = controller.getRevision();
+
+		// 1. Begin grant on workspace A, switch to workspace B while in flight, then deliver late A response
+		const pendingA = controller.resolveMediaUrl({ rel: "uploads/test.png" }, "view");
+		await Promise.resolve();
+		const savedB = await controller.saveDraft({ base: "https://workspace-b.invalid", key: SENTINEL_B });
+		expect(savedB.ok).toBe(true);
+		expect(controller.getRevision()).toBe(rev0 + 1);
+		expect(grantASignal?.aborted).toBe(true);
+
+		deliverGrantA();
+		const staleResult = await pendingA;
+		expect(staleResult).toBe("");
+		expect(staleResult).not.toContain("workspace-b.invalid");
+		expect(staleResult).not.toContain("synthetic-A-grant");
+		// Cache must remain clean for workspace B
+		expect(controller.cachedMediaUrl({ rel: "uploads/test.png" }, "view")).toBe("");
+
+		// 2. Resolving on active workspace B issues and caches B's own grant on origin B
+		const bUrl = await controller.resolveMediaUrl({ rel: "uploads/test.png" }, "view");
+		expect(bUrl).toBe("https://workspace-b.invalid/api/files/uploads/test.png?grant=synthetic-B-grant");
+		expect(bGrantCalls).toBe(1);
+		expect(controller.cachedMediaUrl({ rel: "uploads/test.png" }, "view")).toBe(bUrl);
+	});
+
+	test("SVC-R07: failed save keeps A grant valid, while A->B->A revision bump, revoke race, and cross-origin URL are rejected", async () => {
+		const web = await loadWebConnection();
+		const storage = new MemoryStorage();
+		let deliverGrant!: (resp: Response) => void;
+		let rejectB = true;
+
+		const fetchImpl = async (input: string | URL | Request) => {
+			const url = String(input);
+			if (url === "https://workspace-a.invalid/api/media-grant") {
+				return await new Promise<Response>((resolve) => {
+					deliverGrant = resolve;
+				});
+			}
+			if (url.startsWith("https://workspace-b.invalid/") && rejectB) {
+				if (url.endsWith("/api/health")) return Response.json({ ok: true });
+				return new Response("unauthorized", { status: 401 });
+			}
+			if (url.endsWith("/api/catalog")) return Response.json({ models: [], gpus: {} });
+			return Response.json({ ok: true });
+		};
+
+		const controller = web.createConnectionController({
+			initialSettings: { base: "https://workspace-a.invalid", key: SENTINEL_A },
+			storage,
+			fetchImpl: fetchImpl as unknown as typeof fetch,
+		});
+
+		// 1. Failed saveDraft(B) must NOT invalidate in-flight grant on active workspace A
+		const pKeepA = controller.resolveMediaUrl({ rel: "uploads/keep.png" }, "view");
+		await Promise.resolve();
+		const failedSave = await controller.saveDraft({ base: "https://workspace-b.invalid", key: SENTINEL_B });
+		expect(failedSave.ok).toBe(false);
+		deliverGrant(Response.json({ url: "/api/files/uploads/keep.png?grant=valid-A", expires_at: Math.floor(Date.now() / 1000) + 300 }));
+		expect(await pKeepA).toBe("https://workspace-a.invalid/api/files/uploads/keep.png?grant=valid-A");
+
+		// 2. Switching A -> B -> back to A increments revision so pre-switch in-flight grant from A is still discarded
+		rejectB = false;
+		const pStaleABA = controller.resolveMediaUrl({ rel: "uploads/aba.png" }, "view");
+		await Promise.resolve();
+		expect((await controller.saveDraft({ base: "https://workspace-b.invalid", key: SENTINEL_B })).ok).toBe(true);
+		expect((await controller.saveDraft({ base: "https://workspace-a.invalid", key: SENTINEL_A })).ok).toBe(true);
+		deliverGrant(Response.json({ url: "/api/files/uploads/aba.png?grant=old-rev-A", expires_at: Math.floor(Date.now() / 1000) + 300 }));
+		expect(await pStaleABA).toBe("");
+		expect(controller.cachedMediaUrl({ rel: "uploads/aba.png" }, "view")).toBe("");
+
+		// 3. Revoking grants while a grant is in flight discards the pre-revoke response
+		const pPreRevoke = controller.resolveMediaUrl({ rel: "uploads/rev.png" }, "view");
+		await Promise.resolve();
+		const revokePromise = controller.revokeGrants({ all: true });
+		deliverGrant(Response.json({ url: "/api/files/uploads/rev.png?grant=pre-revoke", expires_at: Math.floor(Date.now() / 1000) + 300 }));
+		await revokePromise;
+		expect(await pPreRevoke).toBe("");
+		expect(controller.cachedMediaUrl({ rel: "uploads/rev.png" }, "view")).toBe("");
+
+		// 4. Cross-origin absolute URL in grant response is rejected
+		const pEvil = controller.resolveMediaUrl({ rel: "uploads/evil.png" }, "view");
+		await Promise.resolve();
+		deliverGrant(Response.json({ url: "https://evil.invalid/api/files/uploads/evil.png?grant=leak", expires_at: Math.floor(Date.now() / 1000) + 300 }));
+		expect(await pEvil).toBe("");
 	});
 });
 

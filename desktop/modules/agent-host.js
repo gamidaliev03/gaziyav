@@ -10,11 +10,13 @@
 // opened. Claude missing, slow or failing never reaches the editor: every call here is caught, and the editor page is
 // never touched (it reserves room for the native column when it is shown).
 "use strict";
-const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme, BrowserWindow } = require("electron");
+const { app, ipcMain, WebContentsView, shell, dialog, protocol, net, nativeTheme, BrowserWindow, nativeImage } = require("electron");
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const zlib = require("node:zlib");
 const { isBillingRejection, billingMessage } = require("./assistant-billing");
 
 const SCHEME = "gaziyav-chat";
@@ -940,7 +942,44 @@ function registerPageIpc() {
 const MAX_IMAGE_COUNT = 6;
 const MAX_IMAGE_BASE64_LEN = 11_000_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 16_384;
+const MAX_IMAGE_PIXELS = 64_000_000;
 const ALLOWED_IMAGE_MIME = /^image\/(png|jpe?g|webp|gif)$/i;
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_ADAM7 = [
+	[0, 8, 0, 8],
+	[4, 8, 0, 8],
+	[0, 4, 4, 8],
+	[2, 4, 0, 4],
+	[0, 2, 2, 4],
+	[1, 2, 0, 2],
+	[0, 1, 1, 2],
+];
+
+const CRC32_TABLE = (() => {
+	const table = new Uint32Array(256);
+	for (let i = 0; i < 256; i++) {
+		let c = i;
+		for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+		table[i] = c >>> 0;
+	}
+	return table;
+})();
+
+function crc32(buf) {
+	if (typeof zlib.crc32 === "function") return zlib.crc32(buf) >>> 0;
+	let c = 0xffffffff;
+	for (let i = 0; i < buf.length; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+}
+
+function validDimensions(width, height) {
+	return Number.isInteger(width) && Number.isInteger(height)
+		&& width >= 1 && height >= 1
+		&& width <= MAX_IMAGE_DIMENSION && height <= MAX_IMAGE_DIMENSION
+		&& width * height <= MAX_IMAGE_PIXELS;
+}
 
 function normalizeImageMime(mime) {
 	const m = String(mime ?? "").trim().toLowerCase();
@@ -948,31 +987,600 @@ function normalizeImageMime(mime) {
 	return m === "image/jpg" ? "image/jpeg" : m;
 }
 
-function matchesImageMagic(bytes, mime) {
-	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return false;
-	if (mime === "image/png") {
-		return bytes.length >= 8
-			&& bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-			&& bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+function verifyPngPayload(bytes) {
+	if (bytes.length < 33 || !bytes.subarray(0, 8).equals(PNG_SIG)) return null;
+	let offset = 8;
+	let ihdr = null;
+	let hasPlte = false;
+	let idatEnded = false;
+	let sawIend = false;
+	const idatChunks = [];
+
+	while (offset + 12 <= bytes.length) {
+		const len = bytes.readUInt32BE(offset);
+		if (len > 0x7fffffff || offset + 12 + len > bytes.length) return null;
+		const typeBuf = bytes.subarray(offset + 4, offset + 8);
+		const type = typeBuf.toString("ascii");
+		if (!/^[A-Za-z]{4}$/.test(type)) return null;
+		const expectedCrc = bytes.readUInt32BE(offset + 8 + len);
+		if (crc32(bytes.subarray(offset + 4, offset + 8 + len)) !== expectedCrc) return null;
+		const data = bytes.subarray(offset + 8, offset + 8 + len);
+		offset += 12 + len;
+
+		if (!ihdr) {
+			if (type !== "IHDR" || len !== 13) return null;
+			const width = data.readUInt32BE(0);
+			const height = data.readUInt32BE(4);
+			const bitDepth = data[8];
+			const colorType = data[9];
+			const compression = data[10];
+			const filter = data[11];
+			const interlace = data[12];
+			if (!validDimensions(width, height)) return null;
+			if (compression !== 0 || filter !== 0 || (interlace !== 0 && interlace !== 1)) return null;
+			let channels = 0;
+			let allowedDepths = null;
+			if (colorType === 0) { channels = 1; allowedDepths = [1, 2, 4, 8, 16]; }
+			else if (colorType === 2) { channels = 3; allowedDepths = [8, 16]; }
+			else if (colorType === 3) { channels = 1; allowedDepths = [1, 2, 4, 8]; }
+			else if (colorType === 4) { channels = 2; allowedDepths = [8, 16]; }
+			else if (colorType === 6) { channels = 4; allowedDepths = [8, 16]; }
+			else return null;
+			if (!allowedDepths.includes(bitDepth)) return null;
+			ihdr = { width, height, bitDepth, colorType, channels, interlace };
+			continue;
+		}
+
+		if (type === "IHDR") return null;
+		if (type === "PLTE") {
+			if (len < 3 || len > 768 || len % 3 !== 0) return null;
+			hasPlte = true;
+		}
+		if (type === "IDAT") {
+			if (idatEnded) return null;
+			idatChunks.push(data);
+		} else if (idatChunks.length > 0) {
+			idatEnded = true;
+		}
+		if (type === "IEND") {
+			if (len !== 0) return null;
+			sawIend = true;
+			break;
+		}
 	}
-	if (mime === "image/jpeg") {
-		return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+	if (!ihdr || !sawIend || idatChunks.length === 0) return null;
+	if (ihdr.colorType === 3 && !hasPlte) return null;
+
+	const passes = ihdr.interlace === 0
+		? [{ width: ihdr.width, height: ihdr.height }]
+		: PNG_ADAM7.map(([sx, dx, sy, dy]) => ({
+			width: ihdr.width > sx ? Math.floor((ihdr.width - sx - 1) / dx) + 1 : 0,
+			height: ihdr.height > sy ? Math.floor((ihdr.height - sy - 1) / dy) + 1 : 0,
+		})).filter((p) => p.width > 0 && p.height > 0);
+
+	let expectedRawLen = 0;
+	for (const pass of passes) {
+		const rowBytes = Math.ceil((pass.width * ihdr.channels * ihdr.bitDepth) / 8);
+		expectedRawLen += pass.height * (1 + rowBytes);
 	}
-	if (mime === "image/gif") {
-		if (bytes.length < 6) return false;
-		const head = bytes.subarray(0, 6).toString("ascii");
-		return head === "GIF87a" || head === "GIF89a";
+	if (expectedRawLen <= 0 || expectedRawLen > MAX_IMAGE_PIXELS * 8) return null;
+
+	let inflated;
+	try {
+		inflated = zlib.inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedRawLen + 1 });
+	} catch {
+		return null;
 	}
+	if (!inflated || inflated.length !== expectedRawLen) return null;
+
+	let cursor = 0;
+	for (const pass of passes) {
+		const stride = 1 + Math.ceil((pass.width * ihdr.channels * ihdr.bitDepth) / 8);
+		for (let y = 0; y < pass.height; y++) {
+			if (inflated[cursor] > 4) return null;
+			cursor += stride;
+		}
+	}
+	return { width: ihdr.width, height: ihdr.height };
+}
+
+function verifyJpegPayload(bytes) {
+	if (bytes.length < 20 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+	let pos = 2;
+	let sof = null;
+	const definedDqt = new Set();
+	const definedDhtDc = new Set();
+	const definedDhtAc = new Set();
+	let sawSos = false;
+	let sawEoi = false;
+	const sofComponents = new Map();
+
+	while (pos < bytes.length) {
+		if (bytes[pos] !== 0xff) return null;
+		while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+		if (pos >= bytes.length) return null;
+		const marker = bytes[pos++];
+		if (marker === 0x00 || marker === 0xd8) return null;
+		if (marker === 0xd9) {
+			sawEoi = true;
+			break;
+		}
+		if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+		if (pos + 2 > bytes.length) return null;
+		const len = bytes.readUInt16BE(pos);
+		if (len < 2 || pos + len > bytes.length) return null;
+		const segStart = pos + 2;
+		const segEnd = pos + len;
+
+		const isSof = (marker >= 0xc0 && marker <= 0xc3)
+			|| (marker >= 0xc5 && marker <= 0xc7)
+			|| (marker >= 0xc9 && marker <= 0xcb)
+			|| (marker >= 0xcd && marker <= 0xcf);
+		if (isSof) {
+			if (len < 8) return null;
+			const precision = bytes[segStart];
+			const height = bytes.readUInt16BE(segStart + 1);
+			const width = bytes.readUInt16BE(segStart + 3);
+			const numComp = bytes[segStart + 5];
+			const isLossless = marker === 0xc3 || marker === 0xc7 || marker === 0xcb || marker === 0xcf;
+			const isProgressive = marker === 0xc2 || marker === 0xc6 || marker === 0xca || marker === 0xce;
+			if (marker === 0xc0 && precision !== 8) return null;
+			if (precision !== 8 && precision !== 12 && precision !== 16) return null;
+			if (!validDimensions(width, height)) return null;
+			if (numComp < 1 || numComp > 4 || len !== 8 + numComp * 3) return null;
+			sofComponents.clear();
+			for (let i = 0; i < numComp; i++) {
+				const base = segStart + 6 + i * 3;
+				const compId = bytes[base];
+				const sampling = bytes[base + 1];
+				const tq = bytes[base + 2];
+				const h = sampling >> 4;
+				const v = sampling & 0x0f;
+				if (h < 1 || h > 4 || v < 1 || v > 4) return null;
+				if (!isLossless && tq > 3) return null;
+				if (sofComponents.has(compId)) return null;
+				sofComponents.set(compId, { tq });
+			}
+			sof = {
+				width,
+				height,
+				numComp,
+				marker,
+				isLossless,
+				isProgressive,
+				isArithmetic: marker >= 0xc9,
+			};
+			pos = segEnd;
+			continue;
+		}
+
+		if (marker === 0xdb) {
+			let p = segStart;
+			if (p >= segEnd) return null;
+			while (p < segEnd) {
+				const info = bytes[p++];
+				const pq = info >> 4;
+				const tq = info & 0x0f;
+				if ((pq !== 0 && pq !== 1) || tq > 3) return null;
+				const tableSize = pq === 0 ? 64 : 128;
+				if (p + tableSize > segEnd) return null;
+				definedDqt.add(tq);
+				p += tableSize;
+			}
+			if (p !== segEnd) return null;
+			pos = segEnd;
+			continue;
+		}
+
+		if (marker === 0xc4) {
+			let p = segStart;
+			if (p >= segEnd) return null;
+			while (p < segEnd) {
+				if (p + 17 > segEnd) return null;
+				const info = bytes[p++];
+				const tc = info >> 4;
+				const th = info & 0x0f;
+				if ((tc !== 0 && tc !== 1) || th > 3) return null;
+				let symCount = 0;
+				let codeSpace = 0;
+				for (let bits = 1; bits <= 16; bits++) {
+					const count = bytes[p + bits - 1];
+					symCount += count;
+					codeSpace = (codeSpace << 1) + count;
+					if (codeSpace > (1 << bits)) return null;
+				}
+				if (symCount === 0 || symCount > 256 || p + 16 + symCount > segEnd) return null;
+				if (tc === 0) definedDhtDc.add(th);
+				else definedDhtAc.add(th);
+				p += 16 + symCount;
+			}
+			if (p !== segEnd) return null;
+			pos = segEnd;
+			continue;
+		}
+
+		if (marker === 0xda) {
+			if (!sof || len < 6) return null;
+			const ns = bytes[segStart];
+			if (ns < 1 || ns > sof.numComp || len !== 6 + ns * 2) return null;
+			const ss = bytes[segStart + 1 + ns * 2];
+			const se = bytes[segStart + 2 + ns * 2];
+			const ah = bytes[segStart + 3 + ns * 2] >> 4;
+			if (!sof.isLossless && (ss > se || se > 63)) return null;
+			const needsDc = !sof.isArithmetic && (sof.isLossless || !sof.isProgressive || (ss === 0 && ah === 0));
+			const needsAc = !sof.isArithmetic && !sof.isLossless && (!sof.isProgressive || se > 0);
+			for (let i = 0; i < ns; i++) {
+				const compId = bytes[segStart + 1 + i * 2];
+				const tbl = bytes[segStart + 2 + i * 2];
+				const comp = sofComponents.get(compId);
+				if (!comp) return null;
+				if (!sof.isLossless && !definedDqt.has(comp.tq)) return null;
+				const td = tbl >> 4;
+				const ta = tbl & 0x0f;
+				if (td > 3 || ta > 3) return null;
+				if (needsDc && !definedDhtDc.has(td)) return null;
+				if (needsAc && !definedDhtAc.has(ta)) return null;
+			}
+			pos = segEnd;
+			let scanBytes = 0;
+			let endedByMarker = false;
+			while (pos < bytes.length) {
+				if (bytes[pos] !== 0xff) {
+					scanBytes++;
+					pos++;
+					continue;
+				}
+				while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+				if (pos >= bytes.length) return null;
+				const next = bytes[pos];
+				if (next === 0x00) {
+					scanBytes++;
+					pos++;
+					continue;
+				}
+				if (next >= 0xd0 && next <= 0xd7) {
+					pos++;
+					continue;
+				}
+				pos -= 1;
+				endedByMarker = true;
+				break;
+			}
+			if (!endedByMarker || scanBytes === 0) return null;
+			sawSos = true;
+			continue;
+		}
+
+		pos = segEnd;
+	}
+
+	if (!sof || !sawSos || !sawEoi) return null;
+	if (!sof.isLossless && definedDqt.size === 0) return null;
+	if (!sof.isArithmetic && definedDhtDc.size === 0 && definedDhtAc.size === 0) return null;
+	return { width: sof.width, height: sof.height };
+}
+
+function wrapStandaloneWebpChunk(chunk) {
+	const riff = Buffer.alloc(12);
+	riff.write("RIFF", 0, "ascii");
+	riff.writeUInt32LE(4 + chunk.length, 4);
+	riff.write("WEBP", 8, "ascii");
+	return Buffer.concat([riff, chunk]);
+}
+
+function verifyWebpSubchunks(buf) {
+	let offset = 0;
+	let frame = null;
+	while (offset + 8 <= buf.length) {
+		const fourcc = buf.subarray(offset, offset + 4).toString("ascii");
+		const size = buf.readUInt32LE(offset + 4);
+		if (offset + 8 + size > buf.length) return null;
+		const padded = size + (size & 1);
+		const data = buf.subarray(offset + 8, offset + 8 + size);
+		if (fourcc === "VP8 ") {
+			if (size <= 10) return null;
+			const frameTag = data[0] | (data[1] << 8) | (data[2] << 16);
+			const keyframe = (frameTag & 1) === 0;
+			const version = (frameTag >> 1) & 7;
+			const firstPartitionLen = frameTag >>> 5;
+			if (!keyframe || version > 3 || 10 + firstPartitionLen > size) return null;
+			if (data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) return null;
+			const width = data.readUInt16LE(6) & 0x3fff;
+			const height = data.readUInt16LE(8) & 0x3fff;
+			if (!validDimensions(width, height)) return null;
+			const chunkEnd = Math.min(buf.length, offset + 8 + padded);
+			frame = { width, height, chunk: buf.subarray(offset, chunkEnd) };
+		} else if (fourcc === "VP8L") {
+			if (size <= 5 || data[0] !== 0x2f) return null;
+			const bits = data.readUInt32LE(1);
+			const width = (bits & 0x3fff) + 1;
+			const height = ((bits >>> 14) & 0x3fff) + 1;
+			const version = (bits >>> 29) & 0x7;
+			if (version !== 0 || !validDimensions(width, height)) return null;
+			const chunkEnd = Math.min(buf.length, offset + 8 + padded);
+			frame = { width, height, chunk: buf.subarray(offset, chunkEnd) };
+		}
+		offset += 8 + padded;
+	}
+	return frame;
+}
+
+function verifyWebpPayload(bytes) {
+	if (bytes.length < 20) return null;
+	if (bytes.subarray(0, 4).toString("ascii") !== "RIFF" || bytes.subarray(8, 12).toString("ascii") !== "WEBP") return null;
+	const riffSize = bytes.readUInt32LE(4);
+	if (riffSize < 12 || 8 + riffSize > bytes.length) return null;
+	const end = 8 + riffSize;
+	let offset = 12;
+	let vp8x = null;
+	let decoded = null;
+	let firstAnimDecodeBuf = null;
+
+	while (offset + 8 <= end) {
+		const fourcc = bytes.subarray(offset, offset + 4).toString("ascii");
+		const size = bytes.readUInt32LE(offset + 4);
+		if (offset + 8 + size > end) return null;
+		const data = bytes.subarray(offset + 8, offset + 8 + size);
+		if (fourcc === "VP8 " || fourcc === "VP8L") {
+			const chunkResult = verifyWebpSubchunks(bytes.subarray(offset, offset + 8 + size));
+			if (!chunkResult) return null;
+			decoded = chunkResult;
+		} else if (fourcc === "VP8X") {
+			if (size !== 10) return null;
+			const width = (data[4] | (data[5] << 8) | (data[6] << 16)) + 1;
+			const height = (data[7] | (data[8] << 8) | (data[9] << 16)) + 1;
+			if (!validDimensions(width, height)) return null;
+			vp8x = { width, height };
+		} else if (fourcc === "ANMF" && vp8x) {
+			if (size <= 16) return null;
+			const animFrame = verifyWebpSubchunks(data.subarray(16));
+			if (!animFrame) return null;
+			if (!firstAnimDecodeBuf && animFrame.chunk) {
+				firstAnimDecodeBuf = wrapStandaloneWebpChunk(animFrame.chunk);
+			}
+			decoded = animFrame;
+		}
+		offset += 8 + size + (size & 1);
+	}
+	if (!decoded) return null;
+	const dims = vp8x ?? decoded;
+	return { width: dims.width, height: dims.height, decodeBuf: firstAnimDecodeBuf ?? bytes };
+}
+
+/**
+ * Bounded pure-Node GIF LZW bitstream verifier: validates code table transitions and ensures
+ * the frame decodes cleanly to the exact expected pixel count (`imgW * imgH`).
+ */
+function verifyGifLzwStream(chunks, lzwMin, expectedPixels) {
+	if (!Array.isArray(chunks) || chunks.length === 0 || !Number.isFinite(expectedPixels) || expectedPixels <= 0 || expectedPixels > MAX_IMAGE_PIXELS) {
+		return false;
+	}
+	const stream = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+	if (stream.length === 0) return false;
+	const clearCode = 1 << lzwMin;
+	const eoiCode = clearCode + 1;
+	let codeSize = lzwMin + 1;
+	let nextCode = eoiCode + 1;
+	let prevCode = -1;
+	const codeLen = new Uint32Array(4096);
+	for (let i = 0; i < clearCode; i++) codeLen[i] = 1;
+
+	let byteIdx = 0;
+	let bitBuf = 0;
+	let bitCount = 0;
+	let decodedPixels = 0;
+
+	while (true) {
+		while (bitCount < codeSize) {
+			if (byteIdx >= stream.length) {
+				return decodedPixels === expectedPixels;
+			}
+			bitBuf |= stream[byteIdx++] << bitCount;
+			bitCount += 8;
+		}
+		const code = bitBuf & ((1 << codeSize) - 1);
+		bitBuf >>>= codeSize;
+		bitCount -= codeSize;
+
+		if (code === clearCode) {
+			codeSize = lzwMin + 1;
+			nextCode = eoiCode + 1;
+			prevCode = -1;
+			continue;
+		}
+		if (code === eoiCode) {
+			return decodedPixels === expectedPixels;
+		}
+		if (prevCode === -1) {
+			if (code >= clearCode) return false;
+			decodedPixels += 1;
+			if (decodedPixels > expectedPixels) return false;
+			prevCode = code;
+			continue;
+		}
+		let runLen;
+		if (code < nextCode) {
+			runLen = codeLen[code];
+		} else if (code === nextCode && nextCode < 4096) {
+			runLen = codeLen[prevCode] + 1;
+		} else {
+			return false;
+		}
+		decodedPixels += runLen;
+		if (decodedPixels > expectedPixels) return false;
+		if (nextCode < 4096) {
+			codeLen[nextCode] = codeLen[prevCode] + 1;
+			nextCode++;
+			if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+		}
+		prevCode = code;
+	}
+}
+
+function verifyGifPayload(bytes) {
+	if (bytes.length < 14) return null;
+	const head = bytes.subarray(0, 6).toString("ascii");
+	if (head !== "GIF87a" && head !== "GIF89a") return null;
+	const width = bytes.readUInt16LE(6);
+	const height = bytes.readUInt16LE(8);
+	if (!validDimensions(width, height)) return null;
+	const packed = bytes[10];
+	let pos = 13;
+	if (packed & 0x80) {
+		const gctSize = 3 * (1 << ((packed & 0x07) + 1));
+		if (pos + gctSize > bytes.length) return null;
+		pos += gctSize;
+	}
+	let sawFrame = false;
+	let sawTrailer = false;
+	let totalDecodedPixels = 0;
+	while (pos < bytes.length) {
+		const intro = bytes[pos++];
+		if (intro === 0x3b) {
+			sawTrailer = true;
+			break;
+		}
+		if (intro === 0x21) {
+			if (pos >= bytes.length) return null;
+			pos++; // extension label
+			while (pos < bytes.length) {
+				const subLen = bytes[pos++];
+				if (subLen === 0) break;
+				if (pos + subLen > bytes.length) return null;
+				pos += subLen;
+			}
+			continue;
+		}
+		if (intro === 0x2c) {
+			if (pos + 9 > bytes.length) return null;
+			const imgW = bytes.readUInt16LE(pos + 4);
+			const imgH = bytes.readUInt16LE(pos + 6);
+			const imgPacked = bytes[pos + 8];
+			if (!validDimensions(imgW, imgH)) return null;
+			pos += 9;
+			if (imgPacked & 0x80) {
+				const lctSize = 3 * (1 << ((imgPacked & 0x07) + 1));
+				if (pos + lctSize > bytes.length) return null;
+				pos += lctSize;
+			}
+			if (pos >= bytes.length) return null;
+			const lzwMin = bytes[pos++];
+			if (lzwMin < 2 || lzwMin > 8) return null;
+			const lzwChunks = [];
+			let lzwBytes = 0;
+			let terminated = false;
+			while (pos < bytes.length) {
+				const subLen = bytes[pos++];
+				if (subLen === 0) {
+					terminated = true;
+					break;
+				}
+				if (pos + subLen > bytes.length) return null;
+				lzwChunks.push(bytes.subarray(pos, pos + subLen));
+				lzwBytes += subLen;
+				pos += subLen;
+			}
+			if (!terminated || lzwBytes === 0) return null;
+			const framePixels = imgW * imgH;
+			if (!sawFrame || totalDecodedPixels + framePixels <= MAX_IMAGE_PIXELS) {
+				if (!verifyGifLzwStream(lzwChunks, lzwMin, framePixels)) return null;
+				totalDecodedPixels += framePixels;
+			}
+			sawFrame = true;
+			continue;
+		}
+		return null;
+	}
+	return sawFrame && sawTrailer ? { width, height } : null;
+}
+
+let cachedFfmpegPath;
+function resolveFfmpegBinary() {
+	if (cachedFfmpegPath !== undefined) return cachedFfmpegPath;
+	const exe = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+	const candidates = [];
+	if (process.env.STUDIO_BIN_DIR) candidates.push(path.join(process.env.STUDIO_BIN_DIR, exe));
+	try {
+		const resDir = resources();
+		if (resDir) candidates.push(path.join(resDir, "bin", exe));
+	} catch {}
+	candidates.push(path.resolve(__dirname, "..", "vendor", process.arch, "bin", exe));
+	candidates.push(path.resolve(__dirname, "..", "vendor", "bin", exe));
+	for (const candidate of candidates) {
+		try {
+			if (candidate && fs.existsSync(candidate)) {
+				cachedFfmpegPath = candidate;
+				return cachedFfmpegPath;
+			}
+		} catch {}
+	}
+	const probe = spawnSync(exe, ["-version"], { timeout: 2000, stdio: ["ignore", "ignore", "ignore"] });
+	cachedFfmpegPath = probe && !probe.error && probe.status === 0 ? exe : null;
+	return cachedFfmpegPath;
+}
+
+/**
+ * Decodes at least one frame through bundled/system ffmpeg in strict error-exploding mode
+ * (`-xerror -err_detect explode`) to guarantee compressed pixel payloads are genuinely decodable.
+ * Returns `true` on clean decode, `false` on decode error/timeout, or `null` if ffmpeg is unavailable.
+ */
+function verifyPixelsWithFfmpeg(buf, format) {
+	const bin = resolveFfmpegBinary();
+	if (!bin) return null;
+	const res = spawnSync(
+		bin,
+		["-v", "error", "-xerror", "-err_detect", "explode", "-f", format, "-i", "pipe:0", "-frames:v", "1", "-f", "null", "-"],
+		{ input: buf, maxBuffer: 1024 * 1024, timeout: 4000, encoding: "utf8" },
+	);
+	if (!res || res.error || res.signal) return false;
+	if (res.status !== 0) return false;
+	if (res.stderr && res.stderr.trim().length > 0) return false;
+	return true;
+}
+
+/**
+ * Performs structural and payload decode verification (dimensions + pixel stream integrity),
+ * plus Electron nativeImage / bundled ffmpeg real pixel decode verification.
+ */
+function verifyDecodableImage(bytes, mime) {
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return null;
+	let parsed = null;
+	if (mime === "image/png") parsed = verifyPngPayload(bytes);
+	else if (mime === "image/jpeg") parsed = verifyJpegPayload(bytes);
+	else if (mime === "image/webp") parsed = verifyWebpPayload(bytes);
+	else if (mime === "image/gif") parsed = verifyGifPayload(bytes);
+	if (!parsed) return null;
+
+	const hasNativeImage = !!(nativeImage && typeof nativeImage.createFromBuffer === "function");
+	if (hasNativeImage && (mime === "image/png" || mime === "image/jpeg")) {
+		try {
+			const img = nativeImage.createFromBuffer(bytes);
+			if (!img || img.isEmpty()) return null;
+			const size = img.getSize();
+			if (!size || !validDimensions(size.width, size.height)) return null;
+			const bitmap = img.toBitmap();
+			if (!bitmap || bitmap.length < size.width * size.height * 4) return null;
+		} catch {
+			return null;
+		}
+	}
+
 	if (mime === "image/webp") {
-		if (bytes.length < 12) return false;
-		return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+		// Fail closed unless real VP8/VP8L pixel decoding succeeds.
+		if (verifyPixelsWithFfmpeg(parsed.decodeBuf, "webp_pipe") !== true) return null;
+	} else if (mime === "image/jpeg" && !hasNativeImage) {
+		// Outside Electron (no nativeImage), cross-check JPEG entropy stream with ffmpeg when available.
+		const ffOk = verifyPixelsWithFfmpeg(bytes, "jpeg_pipe");
+		if (ffOk === false) return null;
 	}
-	return false;
+
+	return { width: parsed.width, height: parsed.height };
 }
 
 /**
  * Validates pictures for a one-shot call: preserves order (up to 6), validates MIME, strict base64 syntax, size
- * bounds and magic bytes, and reports any rejected attachments rather than silently stripping them.
+ * bounds, and decodable image structure/dimensions/pixels, reporting rejected attachments rather than silently stripping them.
  */
 function validateImageBlocks(images) {
 	if (!Array.isArray(images)) return { blocks: [], rejected: [] };
@@ -1018,7 +1626,8 @@ function validateImageBlocks(images) {
 			rejected.push({ index: idx, reason: "invalid-size" });
 			continue;
 		}
-		if (!matchesImageMagic(decoded, declaredMime)) {
+		const verified = verifyDecodableImage(decoded, declaredMime);
+		if (!verified) {
 			rejected.push({ index: idx, reason: "corrupt-image" });
 			continue;
 		}
@@ -1254,7 +1863,7 @@ async function oneShot(a = {}, agent = layout.agent) {
 		const budget = debitOneShotBudget(a, agent);
 		if (!budget.ok) return { ok: false, code: budget.code, ...(budget.error ? { error: budget.error } : {}), attempts };
 		attempts += 1;
-		const r = await oneShotOn({ ...a, agent, model: "" });
+		const r = await oneShotOn({ ...a, agent, model: typeof a?.model === "string" ? a.model : "" });
 		if (r.code === "cancelled") cancelOneShotJob(a.jobId ?? a.id);
 		return { ...r, attempts };
 	}
@@ -1437,6 +2046,7 @@ module.exports = {
 	_testing: {
 		migrateOldChats,
 		validateImageBlocks,
+		verifyDecodableImage,
 		classifyOneShotError,
 		oneShotOn,
 		plainError,

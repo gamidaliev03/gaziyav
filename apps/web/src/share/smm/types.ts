@@ -66,7 +66,7 @@ export type SmmTiming =
 /** Explicit artwork intent for YouTube (auto: platform pick, frame: rendered frame JPEG, custom: user-supplied JPEG). */
 export type ArtworkIntent =
 	| { kind: "auto" }
-	| { kind: "frame"; frameMs: number; coverImage?: string; checksum?: string }
+	| { kind: "frame"; frameMs: number; coverImage?: string; checksum?: string; error?: string }
 	| { kind: "custom"; coverImage: string; checksum?: string };
 
 /** What a post carries beyond its text: set from the optimiser, sent in the platform's own fields. */

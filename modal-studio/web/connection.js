@@ -250,11 +250,14 @@ export function createConnectionController({
     base: normalizeBase(initialSettings.base),
     key: String(initialSettings.key ?? "").trim(),
   };
+  let connectionRevision = 0;
+  let grantRevision = 0;
   let testRevision = 0;
   let saveRevision = 0;
   let testAbort = null;
   let saveAbort = null;
   const grantCache = new Map();
+  const inFlightGrants = new Set();
 
   function activeClient() {
     return createDraftClient({
@@ -264,8 +267,25 @@ export function createConnectionController({
     });
   }
 
+  function abortInFlightGrants() {
+    for (const controller of inFlightGrants) {
+      try {
+        controller.abort();
+      } catch (_) {
+        /* ignore abort errors */
+      }
+    }
+    inFlightGrants.clear();
+  }
+
   function clearGrantCache() {
+    grantRevision += 1;
+    abortInFlightGrants();
     grantCache.clear();
+  }
+
+  function mediaCacheKey(rev, base, key, action, rel) {
+    return `${rev}\0${base}\0${key}\0${action}\0${rel}`;
   }
 
   function cachedMediaUrl(asset, action = "view") {
@@ -275,7 +295,7 @@ export function createConnectionController({
       const prefix = action === "download" ? "/api/download/" : "/api/files/";
       return `${activeSettings.base}${prefix}${rel}`;
     }
-    const cacheKey = `${activeSettings.base}\0${activeSettings.key}\0${action}\0${rel}`;
+    const cacheKey = mediaCacheKey(connectionRevision, activeSettings.base, activeSettings.key, action, rel);
     const entry = grantCache.get(cacheKey);
     if (entry && entry.expiresAtMs - nowFn() > 15_000) {
       return entry.url;
@@ -283,32 +303,91 @@ export function createConnectionController({
     return "";
   }
 
-  async function resolveMediaUrl(asset, action = "view", { forceRefresh = false } = {}) {
+  async function resolveMediaUrl(asset, action = "view", { forceRefresh = false, signal = undefined } = {}) {
     const rel = assetRel(asset);
     if (!rel) return "";
-    if (!activeSettings.key) {
+    const reqConnectionRevision = connectionRevision;
+    const reqGrantRevision = grantRevision;
+    const reqBase = activeSettings.base;
+    const reqKey = activeSettings.key;
+    const isStale = () =>
+      reqConnectionRevision !== connectionRevision ||
+      reqGrantRevision !== grantRevision ||
+      reqBase !== activeSettings.base ||
+      reqKey !== activeSettings.key;
+
+    if (!reqKey) {
       const prefix = action === "download" ? "/api/download/" : "/api/files/";
-      return `${activeSettings.base}${prefix}${rel}`;
+      return `${reqBase}${prefix}${rel}`;
     }
-    const cacheKey = `${activeSettings.base}\0${activeSettings.key}\0${action}\0${rel}`;
+    const cacheKey = mediaCacheKey(reqConnectionRevision, reqBase, reqKey, action, rel);
     const existing = grantCache.get(cacheKey);
     if (!forceRefresh && existing && existing.expiresAtMs - nowFn() > 15_000) {
       return existing.url;
     }
-    const client = activeClient();
-    const issued = await client.post("/api/media-grant", { rel, action });
-    const fullUrl = issued.url.startsWith("http://") || issued.url.startsWith("https://")
-      ? issued.url
-      : `${activeSettings.base}${issued.url}`;
+
+    let reqOrigin;
+    try {
+      reqOrigin = originOf(reqBase, currentOrigin);
+    } catch (_) {
+      return "";
+    }
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (controller) inFlightGrants.add(controller);
+    const onExternalAbort = () => controller?.abort?.();
+    if (signal && controller) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+
+    const client = createDraftClient({ base: reqBase, key: reqKey, fetchImpl });
+    let issued;
+    try {
+      issued = await client.post(
+        "/api/media-grant",
+        { rel, action },
+        controller ? { signal: controller.signal } : {},
+      );
+    } catch (error) {
+      if (isStale()) return "";
+      throw error;
+    } finally {
+      if (controller) inFlightGrants.delete(controller);
+      if (signal && controller) signal.removeEventListener?.("abort", onExternalAbort);
+    }
+
+    if (isStale()) {
+      return "";
+    }
+    if (!issued || typeof issued.url !== "string" || !issued.url.trim()) {
+      return "";
+    }
+    const rawUrl = issued.url.trim();
+    const fullUrl = rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+      ? rawUrl
+      : `${reqBase}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
+    try {
+      if (originOf(fullUrl, currentOrigin) !== reqOrigin) {
+        return "";
+      }
+    } catch (_) {
+      return "";
+    }
+    if (isStale()) {
+      return "";
+    }
     const expiresAtMs = issued.expires_at ? Number(issued.expires_at) * 1000 : nowFn() + 90_000;
     grantCache.set(cacheKey, { url: fullUrl, grantId: issued.grant_id || null, expiresAtMs });
     return fullUrl;
   }
 
   async function revokeGrants({ grantId = null, all = true } = {}) {
+    const reqBase = activeSettings.base;
+    const reqKey = activeSettings.key;
     clearGrantCache();
-    if (!activeSettings.key) return { ok: true };
-    const client = activeClient();
+    if (!reqKey) return { ok: true };
+    const client = createDraftClient({ base: reqBase, key: reqKey, fetchImpl });
     return client.post("/api/media-grant/revoke", grantId ? { grant_id: grantId } : { all: Boolean(all) });
   }
 
@@ -362,6 +441,7 @@ export function createConnectionController({
         return { ok: false, stale: true };
       }
       activeSettings = { base: result.base, key: result.key };
+      connectionRevision += 1;
       clearGrantCache();
       // Never persist the raw workspace secret to browser localStorage; only store non-secret base URL.
       writeStoredBase(storage, activeSettings.base);
@@ -389,6 +469,9 @@ export function createConnectionController({
   return {
     getSettings() {
       return { ...activeSettings };
+    },
+    getRevision() {
+      return connectionRevision;
     },
     activeClient,
     cachedMediaUrl,

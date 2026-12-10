@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { captionFor, youtubeTags, youtubeTitle } from "../caption";
-import { accountView, lateBody, lateHttpError, lateOutcome, type LateTarget, plainError, tiktokConsentDigest } from "../late";
+import { accountView, artifactMediaRevision, lateBody, lateHttpError, lateOutcome, type LateTarget, plainError, tiktokConsentDigest } from "../late";
 
 const text = { title: "My Short", description: "Hello there", hashtags: "travel, #Summer summer" };
 const base = (platform: LateTarget["platform"], extra: Partial<LateTarget> = {}): LateTarget => ({
@@ -36,9 +36,11 @@ describe("Late: the request a post becomes (POST /v1/posts)", () => {
 		expect(body.tags).toBeUndefined();
 		expect(body.content).toBe("Hello there\n\n#travel #Summer");
 	});
-	test("TikTok: the person's privacy and interactions, plus explicit digest-bound TikTok consent flags", () => {
+	test("TikTok: the person's privacy and interactions, plus explicit artifact-bound TikTok consent flags", () => {
+		const mediaRevision = artifactMediaRevision("a".repeat(64), 4096);
 		const digest = tiktokConsentDigest({
 			accountId: "acc-tiktok",
+			mediaRevision,
 			renderVariant: "project",
 			caption: captionFor(text),
 			privacyLevel: "SELF_ONLY",
@@ -53,7 +55,7 @@ describe("Late: the request a post becomes (POST /v1/posts)", () => {
 					allowComment: true,
 					allowDuet: false,
 					allowStitch: false,
-					consent: { contentPreviewConfirmed: true, expressConsentGiven: true, digest },
+					consent: { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision, digest },
 				},
 			}),
 			MEDIA,
@@ -66,6 +68,22 @@ describe("Late: the request a post becomes (POST /v1/posts)", () => {
 		expect(() =>
 			lateBody(
 				base("tiktok", { tiktok: { privacyLevel: "SELF_ONLY", allowComment: true, allowDuet: false, allowStitch: false } }),
+				MEDIA,
+				NOW,
+			),
+		).toThrow(/consent/);
+		// Non-cryptographic or missing mediaRevision must be rejected by lateBody too.
+		expect(() =>
+			lateBody(
+				base("tiktok", {
+					tiktok: {
+						privacyLevel: "SELF_ONLY",
+						allowComment: true,
+						allowDuet: false,
+						allowStitch: false,
+						consent: { contentPreviewConfirmed: true, expressConsentGiven: true, mediaRevision: "project", digest },
+					},
+				}),
 				MEDIA,
 				NOW,
 			),
