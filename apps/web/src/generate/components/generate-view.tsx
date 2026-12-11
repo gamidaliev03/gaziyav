@@ -75,7 +75,8 @@ function RunOrProgress({ kind, disabled, disabledReason, onRun, label, pulseSign
 		);
 	}
 	const isDisabled = disabled || (!saved && unsupported);
-	const reason = isDisabled ? ((!saved && unsupported) ? t("Add a key in Settings → Services") : (disabledReason ?? "")) : "";
+	const reason = isDisabled ? (!saved && unsupported ? "" : (disabledReason ?? "")) : "";
+	const buttonTitle = isDisabled ? (!saved && unsupported ? t("Add a key in Settings → Services") : (disabledReason ?? "")) : "";
 	const reasonId = reason ? `generate-run-reason-${kind}` : undefined;
 	return (
 		<div className="flex flex-col gap-1">
@@ -87,7 +88,7 @@ function RunOrProgress({ kind, disabled, disabledReason, onRun, label, pulseSign
 			<Button
 				className="h-auto min-h-9 w-full gap-1.5 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs"
 				disabled={isDisabled}
-				title={reason || undefined}
+				title={buttonTitle || undefined}
 				aria-describedby={reasonId}
 				onClick={onRun}
 				data-generate-run={kind}
@@ -227,8 +228,14 @@ function VoiceForm({ projectId }: { projectId: string }) {
 		? { ...request, trend: value.slice(6) }
 		: { ...request, speaker: value, ...(styled && { style }) };
 	const savedTake = useGenerateStore((state) => !!findVoiceResult(state.results, projectId, body));
-	const running = useGenerateStore((state) => !!state.running.voice);
-	const hasResults = useGenerateStore((state) => state.results.some((result) => result.kind === "voice" && result.projectId === projectId && !result.hidden));
+	const runningVoice = useGenerateStore((state) => state.running.voice);
+	const running = !!runningVoice;
+	const allResults = useGenerateStore((state) => state.results);
+	const voiceResultCount = useMemo(
+		() => allResults.filter((result) => result.kind === "voice" && result.projectId === projectId && !result.hidden).length,
+		[allResults, projectId],
+	);
+	const hasResults = voiceResultCount > 0 || running;
 	const estimate = words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : "";
 	const label = savedTake ? t("Show saved voice-over") : estimate ? t("Create · from {price}", { price: estimate }) : t("Create");
 	const voiceName = cards.find((c) => c.id === value)?.name ?? "";
@@ -246,23 +253,41 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			? t("What should the voice say?")
 			: "";
 	return (
-		// The words keep the authoring space until there are real takes. Model, voice and language
-		// move beside the editor only when that form has enough room; the fields themselves stay mounted.
+		// Full-width spacious composer before the first voice take; transitions to resizable split once a job or take exists.
+		// Risk #1: text-only TTS script box stays clean with ZERO forced file `+` trigger.
 		<ToolLayout
 			attrs={{ "data-voice-form": "" }}
-			adaptive="voice"
+			composerMode="unified"
 			resultsState={hasResults ? "populated" : "empty"}
+			resultsCount={voiceResultCount + (running ? 1 : 0)}
 			form={
 				<ToolFormGrid
 					kind="voice"
+					status={
+						hasVoiceKey === false ? (
+							<div
+								className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2 text-xs leading-snug"
+								data-generate-unsupported="voice"
+							>
+								<button
+									type="button"
+									className="text-foreground inline-flex min-h-6 cursor-pointer items-center rounded-md font-medium underline-offset-2 hover:underline"
+									onClick={openFalSettings}
+									data-ai-open-settings
+								>
+									{t("Add a key in Settings → Services")}
+								</button>
+							</div>
+						) : undefined
+					}
 					input={
-						<div data-voice-editor>
+						<div data-voice-editor className="flex-none!">
 							<Textarea
 								value={text}
 								onChange={(e) => setText(e.target.value)}
 								placeholder={t("What should the voice say?")}
 								aria-invalid={tooLong || undefined}
-								className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-visible:border-[var(--gz-ai)] focus-visible:ring-[var(--gz-ai-soft)] min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors"
+								className="scrollbar-thin border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-visible:border-[var(--gz-ai)] focus-visible:ring-[var(--gz-ai-soft)] field-sizing-content! min-h-[10rem]! max-h-[18rem]! flex-none! resize-none overflow-y-auto rounded-xl text-sm transition-colors"
 								aria-label={t("Voice-over text")}
 								data-generate-prompt="voice"
 							/>
@@ -279,28 +304,28 @@ function VoiceForm({ projectId }: { projectId: string }) {
 					controls={<>
 						<div className="flex min-w-0 items-center justify-between gap-2">
 							<span className="text-muted-foreground truncate text-[11px] font-semibold tracking-tight">{t("Voice & settings")}</span>
-							<button
-								type="button"
-								onClick={openFalSettings}
-								data-studio-engine={service.toLowerCase()}
-								title={t("AI service settings")}
-								className={cn(
-									"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
-									hasVoiceKey === false
-										? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution hover:brightness-105"
-										: service === "WaveSpeed"
+							{hasVoiceKey !== false && (
+								<button
+									type="button"
+									onClick={openFalSettings}
+									data-studio-engine={service.toLowerCase()}
+									title={t("AI service settings")}
+									className={cn(
+										"focus-visible:ring-ring inline-flex h-5 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
+										service === "WaveSpeed"
 											? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive hover:brightness-105"
 											: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105",
-								)}
-							>
-								<span
-									className={cn(
-										"size-1.5 shrink-0 rounded-full",
-										hasVoiceKey === false ? "bg-caution" : service === "WaveSpeed" ? "bg-constructive" : "bg-[var(--gz-ai)]",
 									)}
-								/>
-								<span>{hasVoiceKey === false ? t("Connect AI") : service}</span>
-							</button>
+								>
+									<span
+										className={cn(
+											"size-1.5 shrink-0 rounded-full",
+											service === "WaveSpeed" ? "bg-constructive" : "bg-[var(--gz-ai)]",
+										)}
+									/>
+									<span>{service}</span>
+								</button>
+							)}
 						</div>
 						{/* 2. the model with its service word (the tool's own name is the header's: no second title here) */}
 						<div className="flex min-w-0 shrink-0 [&>div]:w-full" data-voice-model-row>
@@ -331,7 +356,24 @@ function VoiceForm({ projectId }: { projectId: string }) {
 				/>
 			}
 			results={
-				<div className="px-2 pb-2">
+				<div className="flex flex-col gap-2 p-3 empty:hidden">
+					{runningVoice && (
+						<div
+							className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+							data-voice-active-job=""
+						>
+							<span className="text-foreground min-w-0 truncate font-medium">{runningVoice.stage}</span>
+							<button
+								type="button"
+								aria-label={t("Cancel")}
+								title={t("Cancel")}
+								onClick={() => cancelGenerate("voice")}
+								className="text-muted-foreground hover:text-foreground hover:bg-accent grid size-6 shrink-0 cursor-pointer place-items-center rounded-md"
+							>
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							</button>
+						</div>
+					)}
 					<LastResult kind="voice" />
 				</div>
 			}
@@ -355,21 +397,12 @@ function VoiceForm({ projectId }: { projectId: string }) {
 
 /** Text to speech on its own (CapCut's place: Audio → Text to speech; also a card in the AI tab), on the user's WaveSpeed key. */
 export function LocalGenerator({ kind }: { kind: "voice"; onPoint?: () => void }) {
-	const t = useT();
-	const missing = useApiKey("tts") === false;
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
 	useEffect(() => {
 		void useFal.getState().refresh();
 	}, []);
 	return (
 		<div className="flex h-full min-h-0 flex-col pt-1" data-local-generator={kind}>
-			{missing && (
-				<div className="mx-2 mb-2 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-2 text-[11px] leading-snug" data-generate-unsupported={kind}>
-					<button type="button" className="text-foreground -mx-1 inline-flex min-h-6 items-center rounded-md px-1 underline-offset-2 hover:underline" onClick={openFalSettings} data-ai-open-settings>
-						{t("Add a key in Settings → Services")}
-					</button>
-				</div>
-			)}
 			<VoiceForm projectId={projectId} />
 		</div>
 	);
