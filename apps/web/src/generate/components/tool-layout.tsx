@@ -59,6 +59,8 @@ type ToolLayoutProps = {
 	resultsCount?: number;
 	/** Keep the single active/error footer reachable from compact Results without changing the selected pane. */
 	keepFooterVisible?: boolean;
+	/** Short forms keep the one action area near their content; Results retain their own full-height column. */
+	footerPlacement?: "edge" | "content";
 } & (
 	| { adaptive?: undefined; composerMode?: undefined; resultsState?: never }
 	| { adaptive?: undefined; composerMode: "unified"; resultsState: ResultsState }
@@ -92,6 +94,7 @@ export function ToolLayout({
 	composerMode,
 	resultsCount,
 	keepFooterVisible = false,
+	footerPlacement = "edge",
 }: ToolLayoutProps) {
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
@@ -339,6 +342,7 @@ export function ToolLayout({
 					data-results-collapsed={resultsCollapsed ? "true" : undefined}
 					data-tool-pane={compactSwitchActive ? activePane : undefined}
 					data-tool-keep-footer={unified && keepFooterVisible ? "" : undefined}
+					data-tool-footer-placement={unified && footerPlacement === "content" ? "content" : undefined}
 					{...attrs}
 				>
 					{unified && (

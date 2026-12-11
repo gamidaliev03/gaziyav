@@ -811,6 +811,38 @@
 	grid-area: results;
 }
 
+/* A short Voice form and its action read as one group. The spare row is below
+   the action, while an adjacent Results column still spans all available room.
+   Compact Results deliberately keeps its existing three-row footer contract. */
+.unified[data-tool-footer-placement="content"]:not([data-tool-pane="results"]) {
+	grid-template-rows: auto minmax(0, max-content) auto minmax(0, 1fr);
+	grid-template-areas:
+		"bar"
+		"form"
+		"footer"
+		".";
+}
+
+.unified[data-tool-footer-placement="content"] .unifiedFormBody {
+	flex: 0 0 auto;
+}
+
+.unified[data-tool-footer-placement="content"][data-tool-split="true"] {
+	grid-template-areas:
+		"bar bar bar"
+		"form splitter results"
+		"footer splitter results"
+		". splitter results";
+}
+
+.unified[data-tool-footer-placement="content"][data-tool-split="true"][data-tool-staged] {
+	grid-template-areas:
+		"bar bar bar bar"
+		"form splitter stage results"
+		"footer splitter stage results"
+		". splitter stage results";
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.unified [data-tool-splitter]::before {
 		transition: none;

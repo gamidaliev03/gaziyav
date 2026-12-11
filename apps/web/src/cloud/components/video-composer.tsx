@@ -6,7 +6,7 @@
 //  - Zero stacked Reference Picture / Clip / Sound skyscraper cards or repetitive Media | Timeline | File walls
 //  - State-driven ToolLayout (composerMode="unified"): full-window 2-zone composer before 1st result → resizable split after
 //  - Zero silent loss on mode/model/provider switch; external project-scoped drafts survive panel↔window & project switches
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
@@ -217,6 +217,7 @@ export function VideoComposer({
 	resultsCount?: number;
 }) {
 	const t = useT();
+	const modePanelId = useId();
 	const editor = useEditor();
 	const prefs = usePoint((s) => s.video);
 	const setPrefs = usePoint((s) => s.setVideo);
@@ -642,7 +643,7 @@ export function VideoComposer({
 			results={results}
 			form={
 				<div ref={form} className="@container/vc flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
-					{/* Compact mode strip */}
+					{/* Full mode names: balanced rows at compact widths, one row when every label fits. */}
 					<div className="flex min-w-0 flex-col gap-1.5">
 						<div className="hidden @max-[17rem]/vc:flex">
 							<Select value={unsupportedModeMeta ? savedMode : mode} onValueChange={(v) => setMode(v as VideoMode)}>
@@ -672,9 +673,9 @@ export function VideoComposer({
 						<div
 							role="tablist"
 							aria-label={t("Video mode")}
-							className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] flex flex-wrap gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden"
+							className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1 @min-[34rem]/vc:grid-cols-4 @min-[60rem]/vc:grid-cols-8 @max-[17rem]/vc:hidden"
 						>
-							{modes.map((m) => {
+							{modes.map((m, index) => {
 								const active = !unsupportedModeMeta && mode === m.id;
 								return (
 									<button
@@ -682,18 +683,37 @@ export function VideoComposer({
 										type="button"
 										role="tab"
 										aria-selected={active}
+										id={modePanelId + "-tab-" + m.id}
+										aria-controls={modePanelId}
+										tabIndex={active || (!!unsupportedModeMeta && index === 0) ? 0 : -1}
 										title={t(m.note)}
 										onClick={() => setMode(m.id)}
+										onKeyDown={(event) => {
+											if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+											const rail = event.currentTarget.parentElement;
+											if (!rail) return;
+											const direction = getComputedStyle(rail).direction === "rtl" ? -1 : 1;
+											const next = event.key === "Home" ? 0
+												: event.key === "End" ? modes.length - 1
+													: event.key === "ArrowRight" ? (index + direction + modes.length) % modes.length
+														: event.key === "ArrowLeft" ? (index - direction + modes.length) % modes.length
+															: null;
+											if (next === null) return;
+											event.preventDefault();
+											event.stopPropagation();
+											rail.querySelectorAll<HTMLButtonElement>("[data-video-mode]")[next]?.focus({ preventScroll: true });
+											setMode(modes[next].id);
+										}}
 										data-video-mode={m.id}
 										className={cn(
-											"flex min-w-0 flex-1 basis-[4.75rem] cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+											"flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
 											active
 												? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs"
 												: "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
 										)}
 									>
 										<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-[var(--gz-ai)]" : "opacity-80")} />
-										<span className="truncate leading-tight">{t(m.label)}</span>
+										<span className="whitespace-nowrap leading-tight">{t(m.label)}</span>
 									</button>
 								);
 							})}
@@ -730,6 +750,9 @@ export function VideoComposer({
 					{/* 2-zone @container/composer workspace: Prompt + unified AttachmentComposer on left, compact Model + Key Params on right */}
 					<div
 						data-composer-grid=""
+						id={modePanelId}
+						role="tabpanel"
+						aria-labelledby={!unsupportedModeMeta ? modePanelId + "-tab-" + mode : undefined}
 						className="grid min-w-0 grid-cols-1 gap-3 @min-[50rem]/composer:grid-cols-[minmax(0,1.45fr)_minmax(18rem,23rem)] @min-[50rem]/composer:items-start"
 					>
 						<div data-composer-primary="" className="flex min-w-0 flex-col gap-2.5">

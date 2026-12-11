@@ -265,11 +265,12 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			? t("What should the voice say?")
 			: "";
 	return (
-		// Full-width spacious composer before the first voice take; transitions to resizable split once a job or take exists.
+		// Keep short authoring content and its action together; completed takes still use the resizable Results column.
 		// Risk #1: text-only TTS script box stays clean with ZERO forced file `+` trigger.
 		<ToolLayout
 			attrs={{ "data-voice-form": "" }}
 			composerMode="unified"
+			footerPlacement="content"
 			resultsState={hasResults ? "populated" : "empty"}
 			resultsCount={voiceResultCount}
 			keepFooterVisible={running}
@@ -373,8 +374,8 @@ function VoiceForm({ projectId }: { projectId: string }) {
 				</div>
 			}
 			foot={
-				// 4. Create: the foot, always
-				<div className="bg-card/85 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2 backdrop-blur-xs" data-voice-create>
+				// One action area, also kept reachable from compact Results while a run is active.
+				<div className="bg-card/85 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-1.5 border-t px-3 py-2 backdrop-blur-xs" data-voice-create>
 					<RunButton
 						kind="voice"
 						disabled={!text.trim() || tooLong}
