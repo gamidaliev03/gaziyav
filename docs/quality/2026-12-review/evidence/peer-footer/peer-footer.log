@@ -1,0 +1,19 @@
+Chrome: /Users/comp/.cache/puppeteer/chrome-headless-shell/mac_arm-159.0.8154.59/chrome-headless-shell-mac-arm64/chrome-headless-shell
+FFmpeg: /Users/comp/.local/bin/ffmpeg
+Compiling full production Tailwind CSS...
+Bundling 100% REAL production Worktree C2 components...
+{
+  "source": "f9df654518406348cc19cbee2b0f3bf5cd502388",
+  "assertions": 318,
+  "failures": [],
+  "liveStates": 32,
+  "idleStates": 7,
+  "emptyStates": 4,
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "pageErrors": []
+  },
+  "gitCleanAfter": true
+}
+
+{"command": ["/Users/comp/Development/gaziyav-agy-lab/bin/bun", "/Users/comp/Development/gaziyav-review-117/review-footer/docs/quality/2026-12-review/evidence/peer-footer/peer-footer-browser.mjs"], "source": "f9df654518406348cc19cbee2b0f3bf5cd502388", "exit": 0, "seconds": 9.021}
