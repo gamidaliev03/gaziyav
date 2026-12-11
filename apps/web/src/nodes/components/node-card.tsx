@@ -779,9 +779,9 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 			)}
 			<div className="flex flex-col gap-2.5 p-3">
 				<NodeBody node={node} board={board} />
-				<NodeResult node={node} />
+				{!(isSourceMode(mode) && !node.source) && <NodeResult node={node} />}
 				<StateLine node={node} notice={notice} fresh={fresh} />
-				<NextSteps node={node} board={board} />
+				{!(isSourceMode(mode) && !node.source) && <NextSteps node={node} board={board} />}
 				{runnable && (
 					<MakeButton
 						node={node}

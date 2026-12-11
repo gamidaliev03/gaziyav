@@ -155,23 +155,26 @@ export function formatClockTime(seconds: number): string {
 	return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-/** Formats duration succinctly (`6s`, `4.2s`, `1:05`). */
-export function formatShortDuration(seconds: number): string {
+type Tr = (key: string, vars?: Record<string, string | number>) => string;
+
+/** Formats duration succinctly (`6 s` / `6 с`, `4.2 s`, `1:05`). Uses `t("{s} s")` when provided for locale parity. */
+export function formatShortDuration(seconds: number, t?: Tr): string {
 	const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
 	if (safe >= 60) return formatClockTime(safe);
 	const rounded = Math.round(safe * 10) / 10;
-	return Number.isInteger(rounded) ? `${rounded}s` : `${rounded.toFixed(1)}s`;
+	const numText = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+	return t ? t("{s} s", { s: numText }) : `${numText} s`;
 }
 
-/** Formats a timeline trim range (`0:02–0:08 · 6s`) or fallback media duration (`6s`). */
-export function formatTrimSummary(trim?: { from: number; length: number }, fallbackDuration?: number): string | null {
+/** Formats a timeline trim range (`0:02–0:08 · 6 s`) or fallback media duration (`6 s`). */
+export function formatTrimSummary(trim?: { from: number; length: number }, fallbackDuration?: number, t?: Tr): string | null {
 	if (trim && trim.length > 0) {
 		const start = formatClockTime(trim.from);
 		const end = formatClockTime(trim.from + trim.length);
-		return `${start}–${end} · ${formatShortDuration(trim.length)}`;
+		return `${start}–${end} · ${formatShortDuration(trim.length, t)}`;
 	}
 	if (fallbackDuration && fallbackDuration > 0) {
-		return formatShortDuration(fallbackDuration);
+		return formatShortDuration(fallbackDuration, t);
 	}
 	return null;
 }
@@ -185,8 +188,9 @@ export function sourceTypeBadge(kind: BoardNode["kind"], assetType?: string): st
 }
 
 /**
- * Graph-safe source pick commit: persists ONLY JSON-serializable `SourceRef` (never raw `File`/cloud URLs)
- * and updates `mode` (`"file" | "media" | "timeline"`) only when needed so saved boards reload 100% identically.
+ * Graph-safe source pick commit: atomically persists ONLY JSON-serializable `SourceRef` (never raw `File`/cloud URLs)
+ * and updates `mode` (`"file" | "media" | "timeline"`) in ONE single undoable history step so saved boards reload
+ * identically and 1-step Undo restores the exact previous source & mode.
  */
 export function applyNodeSourcePick(
 	nodeId: string,
@@ -197,8 +201,7 @@ export function applyNodeSourcePick(
 	const board = shownBoard(state);
 	const current = board ? nodeById(board, nodeId) : undefined;
 	if (!current || !MODES[current.kind].includes(targetMode)) return false;
-	if (modeOf(current) !== targetMode) state.setMode(nodeId, targetMode);
-	useNodesStore.getState().setSource(nodeId, source);
+	state.setSourceWithMode(nodeId, targetMode, source);
 	return true;
 }
 
@@ -355,7 +358,7 @@ function WiredInputsStrip({
 				const accent = KIND_ACCENT[feeder.kind];
 				const dotClass = TYPE_DOT[OUT_TYPE[feeder.kind]];
 				const trim = feeder.output?.trim ?? (feeder.source?.from === "clip" ? feeder.source.trim : undefined);
-				const rangeSummary = formatTrimSummary(trim, feeder.output?.seconds ?? asset?.duration);
+				const rangeSummary = formatTrimSummary(trim, feeder.output?.seconds ?? asset?.duration, t);
 				const hasTake = !!feeder.output?.mediaId;
 
 				return (
@@ -488,6 +491,21 @@ interface NodeTimelineClipEntry {
 	durationSec?: number;
 }
 
+function trackTypeLabel(type: TimelineTrack["type"]): string {
+	switch (type) {
+		case "video":
+			return "Video";
+		case "audio":
+			return "Audio";
+		case "text":
+			return "Text";
+		case "effect":
+			return "Effect";
+		default:
+			return "Overlay";
+	}
+}
+
 /**
  * Unified `+` Source Picker popover for Node Canvas source nodes (`picture`, `video`, `audio`):
  * Timeline / Media pool / Upload a file, with search, cached thumbnails, trim×speed display,
@@ -518,7 +536,10 @@ function NodeSourcePopover({
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [autoSide, setAutoSide] = useState<"top" | "bottom">("bottom");
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const timelineTabRef = useRef<HTMLButtonElement>(null);
+	const mediaTabRef = useRef<HTMLButtonElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLDivElement>(null);
 
 	const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
 	const selectedElementIds = useMemo(() => new Set(selection.map((entry) => entry.elementId)), [selection]);
@@ -532,7 +553,7 @@ function NodeSourcePopover({
 		];
 		const entries: NodeTimelineClipEntry[] = [];
 		for (const { track, isMain } of orderedTracks) {
-			const trackLabel = track.label || track.name || (isMain ? t("Main") : track.type);
+			const trackLabel = track.label || track.name || t(isMain ? "Main" : trackTypeLabel(track.type));
 			for (const element of track.elements as TimelineElement[]) {
 				const ref = clipSource(element, track.id, node.kind);
 				if (!ref) continue;
@@ -600,6 +621,12 @@ function NodeSourcePopover({
 		setActiveIndex(0);
 	}, [tab, query]);
 
+	useEffect(() => {
+		if (!open) return;
+		const activeEl = listRef.current?.querySelector<HTMLElement>('[data-node-picker-active="true"]');
+		activeEl?.scrollIntoView?.({ block: "nearest" });
+	}, [open, tab, activeIndex]);
+
 	const pickTimeline = (entry: NodeTimelineClipEntry) => {
 		applyNodeSourcePick(node.id, "timeline", entry.ref);
 		onOpenChange(false);
@@ -610,25 +637,43 @@ function NodeSourcePopover({
 		onOpenChange(false);
 	};
 
+	const focusTab = (next: NodePickerTab) => {
+		setTab(next);
+		(next === "timeline" ? timelineTabRef : mediaTabRef).current?.focus();
+	};
+
 	const onContentKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.key === "Escape") return;
 		event.stopPropagation();
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
+		const target = event.target instanceof HTMLElement ? event.target : null;
 		const total = tab === "timeline" ? timelineEntries.length : filteredMedia.length;
-		if (event.key === "ArrowDown" && total > 0) {
+
+		if ((event.key === "ArrowDown" || event.key === "ArrowUp") && total > 0) {
 			event.preventDefault();
-			setActiveIndex((prev) => (prev + 1) % total);
+			const nextIndex = event.key === "ArrowDown" ? (activeIndex + 1) % total : (activeIndex - 1 + total) % total;
+			setActiveIndex(nextIndex);
+			if (target?.closest("[data-node-picker-clip], [data-node-picker-media]")) {
+				const options = listRef.current?.querySelectorAll<HTMLElement>("[data-node-picker-clip], [data-node-picker-media]");
+				options?.[nextIndex]?.focus();
+			}
 			return;
 		}
-		if (event.key === "ArrowUp" && total > 0) {
+
+		if (event.key === "Enter" && total > 0) {
+			// Keep explicit action buttons (Close, Upload a file, Clear search) and focused option buttons on native Enter.
+			if (
+				target?.closest(
+					"[data-node-picker-close], [data-node-picker-computer], [data-node-picker-search-clear], [data-node-picker-clip], [data-node-picker-media]",
+				)
+			) {
+				return;
+			}
 			event.preventDefault();
-			setActiveIndex((prev) => (prev - 1 + total) % total);
-			return;
-		}
-		if (event.key === "Enter" && event.target === searchRef.current) {
-			event.preventDefault();
-			if (tab === "media" && filteredMedia[activeIndex]) {
+			if (tab === "timeline" && timelineEntries[activeIndex]) {
+				pickTimeline(timelineEntries[activeIndex]);
+			} else if (tab === "media" && filteredMedia[activeIndex]) {
 				pickMedia(filteredMedia[activeIndex]);
 			}
 		}
@@ -638,7 +683,19 @@ function NodeSourcePopover({
 		if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
 			event.preventDefault();
 			event.stopPropagation();
-			setTab((prev) => (prev === "timeline" ? "media" : "timeline"));
+			focusTab(tab === "timeline" ? "media" : "timeline");
+			return;
+		}
+		if (event.key === "Home") {
+			event.preventDefault();
+			event.stopPropagation();
+			focusTab("timeline");
+			return;
+		}
+		if (event.key === "End") {
+			event.preventDefault();
+			event.stopPropagation();
+			focusTab("media");
 		}
 	};
 
@@ -653,6 +710,7 @@ function NodeSourcePopover({
 				sideOffset={6}
 				collisionPadding={8}
 				avoidCollisions
+				data-canvas-popup={open ? "" : undefined}
 				data-node-source-popover=""
 				aria-label={t("Source")}
 				onKeyDown={onContentKeyDown}
@@ -671,8 +729,10 @@ function NodeSourcePopover({
 							className="bg-[var(--gz-well,var(--muted))]/70 grid min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-lg p-0.5"
 						>
 							<button
+								ref={timelineTabRef}
 								type="button"
 								role="tab"
+								tabIndex={tab === "timeline" ? 0 : -1}
 								aria-selected={tab === "timeline"}
 								data-node-picker-tab="timeline"
 								onClick={() => setTab("timeline")}
@@ -686,8 +746,10 @@ function NodeSourcePopover({
 								<span className="truncate">{t("Timeline")}</span>
 							</button>
 							<button
+								ref={mediaTabRef}
 								type="button"
 								role="tab"
+								tabIndex={tab === "media" ? 0 : -1}
 								aria-selected={tab === "media"}
 								data-node-picker-tab="media"
 								onClick={() => setTab("media")}
@@ -737,6 +799,7 @@ function NodeSourcePopover({
 				{/* Timeline Tab Panel */}
 				{tab === "timeline" && (
 					<div
+						ref={listRef}
 						role="tabpanel"
 						data-node-picker-panel="timeline"
 						className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
@@ -751,7 +814,7 @@ function NodeSourcePopover({
 							</div>
 						) : (
 							timelineEntries.map((entry, idx) => {
-								const rangeText = formatTrimSummary(entry.ref.trim, entry.durationSec);
+								const rangeText = formatTrimSummary(entry.ref.trim, entry.durationSec, t);
 								const badgeText = t(sourceTypeBadge(node.kind, entry.ref.type));
 								const isCurrent = node.source?.from === "clip" && node.source.elementId === entry.ref.elementId;
 								return (
@@ -761,6 +824,7 @@ function NodeSourcePopover({
 										data-node-picker-clip={entry.ref.elementId}
 										data-node-picker-active={activeIndex === idx ? "true" : undefined}
 										onMouseEnter={() => setActiveIndex(idx)}
+										onFocus={() => setActiveIndex(idx)}
 										onClick={() => pickTimeline(entry)}
 										className={cn(
 											FIELD,
@@ -828,7 +892,7 @@ function NodeSourcePopover({
 							</div>
 						</div>
 
-						<div className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+						<div ref={listRef} className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
 							{filteredMedia.length === 0 ? (
 								query.trim().length > 0 ? (
 									<div
@@ -852,7 +916,7 @@ function NodeSourcePopover({
 									const isCurrent = node.source?.from === "media" && node.source.id === asset.id;
 									const displayName = node.kind === "audio" && asset.type === "video" ? t("Sound of {name}", { name: asset.name }) : asset.name;
 									const badgeText = t(sourceTypeBadge(node.kind, asset.type));
-									const durationText = asset.duration ? formatShortDuration(asset.duration) : null;
+									const durationText = asset.duration ? formatShortDuration(asset.duration, t) : null;
 									return (
 										<button
 											key={asset.id}
@@ -860,6 +924,7 @@ function NodeSourcePopover({
 											data-node-picker-media={asset.id}
 											data-node-picker-active={activeIndex === idx ? "true" : undefined}
 											onMouseEnter={() => setActiveIndex(idx)}
+											onFocus={() => setActiveIndex(idx)}
 											onClick={() => pickMedia(asset)}
 											className={cn(
 												FIELD,
@@ -979,8 +1044,8 @@ function NodeSourcePicker({ node }: { node: BoardNode }) {
 	const originBadge = source?.from === "clip" ? t("Timeline") : mode === "media" ? t("Media") : t("File");
 	const rangeSummary =
 		source?.from === "clip"
-			? formatTrimSummary(source.trim, asset?.duration)
-			: formatTrimSummary(undefined, asset?.duration);
+			? formatTrimSummary(source.trim, asset?.duration, t)
+			: formatTrimSummary(undefined, asset?.duration, t);
 
 	return (
 		<div
