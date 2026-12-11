@@ -35,7 +35,8 @@ if (!result.success) throw new AggregateError(result.logs, "Fixture bundling fai
 const artifacts = result.outputs.map((item) => item.path);
 const js = artifacts.find((file) => file.endsWith(".js"))!;
 const css = artifacts.filter((file) => file.endsWith(".css"));
-const baselineCss = [...new Bun.Glob("**/*.css").scanSync(path.join(web, ".next/static"))].map((file) => path.join(web, ".next/static", file));
+const baselineCssRoot = process.env.BASELINE_CSS_DIR || path.join(web, ".next/static");
+const baselineCss = [...new Bun.Glob("**/*.css").scanSync(baselineCssRoot)].map((file) => path.join(baselineCssRoot, file));
 if (!css.length || !baselineCss.length) throw new Error("Need generated CSS module and an existing compiled Tailwind stylesheet");
 for (const [name, size] of [["portrait", "36x64"], ["landscape", "128x72"]]) {
 	execFileSync(ffmpeg, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=10:duration=2`, "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(out, `${name}.mp4`)]);
