@@ -289,6 +289,7 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 	const windowed = useAiWindows((s) => s.open.includes(tool.key));
 	const canWindow = tab === "avatar" && !DEMO;
 	const style = toolAccentStyle(tool.accent);
+	const engine = useAiEngineStatus();
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab} data-materials-section={tool.key}>
 			<div className="@container/hub flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--gz-divider)] bg-[var(--gz-s1)] px-1.5" data-hub-header>
@@ -298,7 +299,7 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 						data-hub-back
 						aria-label={t("All AI tools")}
 						onClick={onBack}
-						className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+						className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 					>
 						<HugeiconsIcon icon={ArrowLeft01Icon} className="size-4" />
 						<span className="hidden @[18rem]/hub:inline">{t("All AI tools")}</span>
@@ -310,6 +311,36 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 					</span>
 					<span className="truncate" title={t(tool.label)}>{t(tool.label)}</span>
 				</span>
+				{tab === "avatar" && (
+					<Hint label={engine.service ? `${engine.service} · ${t("AI service settings")}` : t("Connect AI")} side="bottom">
+						<button
+							type="button"
+							onClick={openFalSettings}
+							data-hub-tool-engine={engine.service ? engine.service.toLowerCase() : "none"}
+							aria-label={engine.service ? `${engine.service} — ${t("AI service settings")}` : t("Connect AI")}
+							className={cn(
+								"focus-visible:ring-ring hidden h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium text-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 @[22rem]/hub:inline-flex motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+								engine.connected
+									? engine.service === "WaveSpeed"
+										? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] hover:brightness-105"
+										: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] hover:brightness-105"
+									: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] hover:brightness-105",
+							)}
+						>
+							<span
+								className={cn(
+									"size-1.5 shrink-0 rounded-full",
+									engine.connected
+										? engine.service === "WaveSpeed"
+											? "bg-constructive"
+											: "bg-[var(--gz-ai)]"
+										: "bg-caution",
+								)}
+							/>
+							<span className="truncate">{engine.service ?? t("Connect AI")}</span>
+						</button>
+					</Hint>
+				)}
 				{tab === "avatar" && <CanvasButton where="tool" />}
 				{canWindow && (
 					<Hint label={windowed ? t("Bring back") : t("Open in a window")} side="bottom">
@@ -318,7 +349,7 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 							aria-label={windowed ? t("Bring back") : t("Open in a window")}
 							data-hub-window={windowed ? "open" : ""}
 							onClick={() => (windowed ? useAiWindows.getState().close(tool.key) : openAiWindow(tool.key))}
-							className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 place-items-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+							className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 						>
 							<HugeiconsIcon icon={windowed ? ArrowShrink02Icon : SquareArrowUpRight02Icon} className="size-4" />
 						</button>
@@ -327,14 +358,28 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 			</div>
 			<div className="relative min-h-0 min-w-0 flex-1">
 				{windowed ? (
-					<div className="flex h-full flex-col items-center justify-center gap-3 px-4 py-6 text-center" data-hub-windowed={tool.key}>
-						<span className={cn("grid size-10 place-items-center rounded-xl border", style.icon)}>
-							<HugeiconsIcon icon={tool.icon} className="size-5" />
-						</span>
-						<span className="text-muted-foreground text-xs">{t("Opened in a window")}</span>
-						<Button size="sm" variant="outline" className="h-8 rounded-lg px-3 text-xs" onClick={() => useAiWindows.getState().close(tool.key)} data-hub-bring-back>
-							{t("Bring back")}
-						</Button>
+					<div className="flex h-full items-center justify-center p-4" data-hub-windowed={tool.key}>
+						<div className="border-[var(--gz-panel-edge,var(--border))] bg-[var(--gz-s2)] flex w-full max-w-xs flex-col items-center gap-3 rounded-xl border p-5 text-center shadow-2xs">
+							<span className={cn("grid size-10 place-items-center rounded-xl border", style.icon)}>
+								<HugeiconsIcon icon={tool.icon} className="size-5" />
+							</span>
+							<div className="flex flex-col gap-1">
+								<span className="text-foreground text-xs font-semibold">{t("Opened in a window")}</span>
+								<span className="text-muted-foreground text-[11px] leading-snug">
+									{t("Your draft stays synced between panel and window")}
+								</span>
+							</div>
+							<Button
+								size="sm"
+								variant="outline"
+								className="h-8 gap-1.5 rounded-lg px-3 text-xs font-medium"
+								onClick={() => useAiWindows.getState().close(tool.key)}
+								data-hub-bring-back
+							>
+								<HugeiconsIcon icon={ArrowShrink02Icon} className="size-3.5 shrink-0" />
+								<span>{t("Bring back")}</span>
+							</Button>
+						</div>
 					</div>
 				) : (
 					<div className="absolute inset-0 flex flex-col">{render(tool.key)}</div>
