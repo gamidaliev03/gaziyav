@@ -1,11 +1,10 @@
-// «Minimal» — the plain look the app had before 27.11 and its default again — and «Liquid glass», each dark and light
-// (27.11: «оставляем базовую кастомизацию ликвид глас, вариации тёмной и светлой темы»; the themed skins and the other
-// plain looks stay removed). A look is two palettes on the app's own tokens plus a material; the engine (./engine.ts)
-// turns a palette into CSS variables and makes any accent readable on it. The Claude chat column takes its colours from
-// the same palettes (./chat-look.ts).
+// Gaziyav's two looks: «Minimal» (the default Studio Obsidian / Alabaster opaque system) and «Liquid glass»,
+// each dark and light. A look is two palettes on the app's own tokens plus a material; the engine (./engine.ts)
+// turns a palette into CSS variables and makes every interactive, AI, and status colour readable on every surface.
+// The Claude chat column takes its colours from the same palettes (./chat-look.ts).
 
-/** How surfaces are made: flat and opaque, no lines, no glows (minimal), or translucent shelves over a softly lit room
- * (glass). */
+/** How surfaces are made: opaque studio panels with crisp hairlines and subtle depth (minimal), or translucent shelves
+ * over a softly lit room (glass). */
 export type Material = "minimal" | "glass";
 
 export interface Palette {
@@ -38,8 +37,10 @@ export interface Palette {
 	destructive: string;
 	constructive: string;
 	caution: string;
-	/** the look's own accent (the user may choose any other) */
+	/** the look's own primary interactive accent (the user may choose any other) */
 	accent: string;
+	/** dedicated calm accent for AI tools, badges and agent surfaces (distinct from primary and error) */
+	ai: string;
 	/** the colour of the light for highlights, as hex */
 	lamp: string;
 }
@@ -53,53 +54,58 @@ export interface Family {
 	light: Palette;
 }
 
-/** A new profile opens in Minimal; every profile was moved to it once by the engine's version 5 (./engine.ts). */
+/** A new profile opens in Minimal; legacy profiles (ev <= 4) migrate to it once (./engine.ts). */
 export const DEFAULT_FAMILY = "minimal";
 
 export const FAMILIES: Family[] = [
 	{
-		// as it was before 27.11 (snap-1127/web-src/themes/families.ts): the same colours, the engine's flat branch
+		// D1 Studio Obsidian (dark) & Crisp Alabaster (light): clear L0→L4 surface hierarchy, recessed input wells,
+		// crisp structural hairlines, neutral matte video stage, vibrant primary accent, and restrained AI indigo.
 		id: "minimal",
 		name: "Minimal look",
 		material: "minimal",
 		dark: {
-			room: "#161618",
-			panel: "#1f1f22",
-			stage: "#0b0b0c",
-			timeline: "#1c1c1f",
-			raised: "#2a2a2e",
-			muted: "#333337",
-			well: "#2a2a2e",
-			key: "#3d3d42",
-			border: "#2c2c30",
-			float: "#2a2a2d",
-			floatAlpha: 0.94,
-			fg: "#f5f5f7",
-			fgMuted: "#a1a1a6",
-			destructive: "#ff453a",
-			constructive: "#30d158",
-			caution: "#ffd60a",
-			accent: "#0a84ff",
+			room: "#0d0f14",
+			panel: "#161922",
+			stage: "#08090c",
+			timeline: "#151821",
+			raised: "#212633",
+			muted: "#262b38",
+			well: "#0e1118",
+			key: "#2b3142",
+			keyTop: "#343b50",
+			border: "#2a3040",
+			float: "#1a1e29",
+			floatAlpha: 0.96,
+			fg: "#f4f6fb",
+			fgMuted: "#9ea7ba",
+			destructive: "#f87171",
+			constructive: "#34d399",
+			caution: "#fbbf24",
+			accent: "#2e8bff",
+			ai: "#9b87f5",
 			lamp: "#ffffff",
 		},
 		light: {
-			room: "#e8e8ea",
+			room: "#e6eaf2",
 			panel: "#ffffff",
-			stage: "#f2f2f4",
-			timeline: "#fbfbfc",
-			raised: "#f0f0f2",
-			muted: "#e3e3e6",
-			well: "#ececee",
+			stage: "#eef1f6",
+			timeline: "#f7f9fc",
+			raised: "#ebeff7",
+			muted: "#e2e7f0",
+			well: "#ecf0f6",
 			key: "#ffffff",
-			border: "#e2e2e5",
-			float: "#f6f6f7",
-			floatAlpha: 0.95,
-			fg: "#1d1d1f",
-			fgMuted: "#636368",
+			keyTop: "#ffffff",
+			border: "#d3dae6",
+			float: "#ffffff",
+			floatAlpha: 0.97,
+			fg: "#141821",
+			fgMuted: "#555e70",
 			destructive: "#d70015",
-			constructive: "#1f7a36",
-			caution: "#b25000",
-			accent: "#007aff",
+			constructive: "#15803d",
+			caution: "#b45309",
+			accent: "#166ef0",
+			ai: "#6352d9",
 			lamp: "#ffffff",
 		},
 	},
@@ -107,10 +113,7 @@ export const FAMILIES: Family[] = [
 		id: "glass",
 		name: "Liquid glass",
 		material: "glass",
-		// 27.11: the dark variant went down to the darkness the chat column had (its pane L* 5, its cards L* 8; the editor's
-		// shelves were 11–19, its timeline 9): the room near black, the glows deeper, every level a few steps lower — a
-		// shelf over the plain room and the timeline now sit at L* 7–8, still ≥ 4 L* off the room. The player's surround
-		// is as it was.
+		// Translucent glass shelves over a deep studio room with subtle atmospheric glow; video stage and timeline stay opaque.
 		dark: {
 			room: "#07090d",
 			glow: ["#2a44c2", "#6d33b5"],
@@ -127,10 +130,11 @@ export const FAMILIES: Family[] = [
 			floatAlpha: 0.8,
 			fg: "#f4f6fb",
 			fgMuted: "#a9afc0",
-			destructive: "#ff453a",
-			constructive: "#30d158",
-			caution: "#ffd60a",
-			accent: "#0a84ff",
+			destructive: "#f87171",
+			constructive: "#34d399",
+			caution: "#fbbf24",
+			accent: "#2e8bff",
+			ai: "#a594ff",
 			lamp: "#ffffff",
 		},
 		light: {
@@ -143,15 +147,17 @@ export const FAMILIES: Family[] = [
 			muted: "#e1e5ef",
 			well: "#e7eaf2",
 			key: "#ffffff",
+			keyTop: "#ffffff",
 			border: "#dde2ec",
 			float: "#ffffff",
 			floatAlpha: 0.78,
 			fg: "#161a22",
 			fgMuted: "#565c69",
 			destructive: "#d70015",
-			constructive: "#1f7a36",
-			caution: "#b25000",
-			accent: "#007aff",
+			constructive: "#15803d",
+			caution: "#b45309",
+			accent: "#166ef0",
+			ai: "#6352d9",
 			lamp: "#ffffff",
 		},
 	},

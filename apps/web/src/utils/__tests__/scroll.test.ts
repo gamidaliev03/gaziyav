@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { prefersReducedMotion, scrollBehavior } from "../scroll";
 
 const originalWindow = globalThis.window;
+const originalDocument = globalThis.document;
 
 function stubWindow(matchMedia?: (query: string) => { matches: boolean }) {
 	Object.defineProperty(globalThis, "window", {
@@ -12,11 +13,26 @@ function stubWindow(matchMedia?: (query: string) => { matches: boolean }) {
 	});
 }
 
+function stubMotionAttr(value: string | null) {
+	Object.defineProperty(globalThis, "document", {
+		configurable: true,
+		writable: true,
+		value: value === null
+			? undefined
+			: { documentElement: { getAttribute: (k: string) => (k === "data-gz-motion" ? value : null) } },
+	});
+}
+
 afterEach(() => {
 	Object.defineProperty(globalThis, "window", {
 		configurable: true,
 		writable: true,
 		value: originalWindow,
+	});
+	Object.defineProperty(globalThis, "document", {
+		configurable: true,
+		writable: true,
+		value: originalDocument,
 	});
 });
 
@@ -61,6 +77,18 @@ describe("reduced-motion scroll helpers (UIST-111-C04)", () => {
 		stubWindow(() => {
 			throw new Error("matchMedia unsupported");
 		});
+		expect(prefersReducedMotion()).toBe(false);
+		expect(scrollBehavior()).toBe("smooth");
+	});
+
+	test("D1: honors in-app html[data-gz-motion='reduced'] even when OS matchMedia is false", () => {
+		stubWindow(() => ({ matches: false }));
+		stubMotionAttr("reduced");
+		expect(prefersReducedMotion()).toBe(true);
+		expect(scrollBehavior()).toBe("auto");
+		expect(scrollBehavior("smooth")).toBe("auto");
+
+		stubMotionAttr("system");
 		expect(prefersReducedMotion()).toBe(false);
 		expect(scrollBehavior()).toBe("smooth");
 	});

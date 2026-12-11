@@ -61,6 +61,17 @@
   --sidebar-border: #e4e4e8;
   --sidebar-ring: #c98a1e;
   --sidebar: #fafafb;
+  --gz-ai: #6352d9;
+  --gz-ai-fill: #5a48cf;
+  --gz-ai-fg: #ffffff;
+  --gz-ai-soft: rgb(90 72 207 / 0.1);
+  --gz-ai-border: rgb(99 82 217 / 0.28);
+  --gz-ok-soft: rgb(21 128 61 / 0.1);
+  --gz-ok-border: rgb(21 128 61 / 0.28);
+  --gz-warn-soft: rgb(180 83 9 / 0.11);
+  --gz-warn-border: rgb(180 83 9 / 0.3);
+  --gz-err-soft: rgb(215 0 21 / 0.1);
+  --gz-err-border: rgb(215 0 21 / 0.3);
 }
 
 .panel {
@@ -116,6 +127,17 @@
   --sidebar-border: #1f252e;
   --sidebar-ring: #e8a33d;
   --sidebar: #0a0d11;
+  --gz-ai: #9b87f5;
+  --gz-ai-fill: #7058e6;
+  --gz-ai-fg: #ffffff;
+  --gz-ai-soft: rgb(112 88 230 / 0.16);
+  --gz-ai-border: rgb(155 135 245 / 0.36);
+  --gz-ok-soft: rgb(52 211 153 / 0.16);
+  --gz-ok-border: rgb(52 211 153 / 0.36);
+  --gz-warn-soft: rgb(251 191 36 / 0.16);
+  --gz-warn-border: rgb(251 191 36 / 0.36);
+  --gz-err-soft: rgb(248 113 113 / 0.16);
+  --gz-err-border: rgb(248 113 113 / 0.38);
 }
 
 .dark .panel {
@@ -251,6 +273,11 @@
 
   --color-caution: var(--caution);
   --color-caution-foreground: var(--caution-foreground);
+
+  --color-ai: var(--gz-ai);
+  --color-ai-foreground: var(--gz-ai-fg);
+  --color-ai-soft: var(--gz-ai-soft);
+  --color-ai-border: var(--gz-ai-border);
 
   --color-border: var(--border);
   --color-input: var(--input);
@@ -482,11 +509,12 @@ html.studio-desktop .select-text {
    inside the tracks area is exempt (the second rule has the same weight and comes later, so it wins). */
 [data-timeline-tracks-scroll] button { transition: none; }
 @media (prefers-reduced-motion: no-preference) {
-  button:not(:disabled):not([draggable="true"]):not([role="slider"]):not([data-no-press]):active { transform: scale(0.98); }
+  html:not([data-gz-motion="reduced"]) button:not(:disabled):not([draggable="true"]):not([role="slider"]):not([data-no-press]):active { transform: scale(0.985); }
+  html:not([data-gz-motion="reduced"]) [data-timeline-tracks-scroll] button:not(:disabled):not([draggable="true"]):not([role="slider"]):active,
   [data-timeline-tracks-scroll] button:not(:disabled):not([draggable="true"]):not([role="slider"]):active { transform: none; }
-  .pc-rise { animation: pc-rise 220ms var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
+  html:not([data-gz-motion="reduced"]) .pc-rise { animation: pc-rise 220ms var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
   /* something you click (Home's tiles): it fades in where it stays — it never slides under the pointer (R5) */
-  .pc-appear { animation: pc-appear var(--gz-dur-base) var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
+  html:not([data-gz-motion="reduced"]) .pc-appear { animation: pc-appear var(--gz-dur-base) var(--gz-ease-out) backwards; animation-delay: var(--pc-delay, 0ms); }
 }
 @keyframes pc-appear {
   from { opacity: 0; }
@@ -584,12 +612,13 @@ html.studio-desktop .select-text {
 .tl-trim:hover + .tl-trim-bar,
 .tl-trim[data-dragging] + .tl-trim-bar { opacity: 1; }
 
-/* Unified 60fps laconic motion system (docs/CRAFT.md §8): single source of truth for durations & easings.
+/* Unified 60fps laconic motion system (docs/CRAFT.md §8 & DESIGN_REQUIREMENTS.md): single source of truth for durations & easings.
    Only GPU-composited properties (opacity, transform, scale, translate, filter) animate. */
 :root {
   --gz-dur-micro: 100ms;
   --gz-dur-fast: 140ms;
   --gz-dur-base: 180ms;
+  --gz-dur-panel: 200ms;
   --gz-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --gz-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --gz-t1: var(--gz-dur-fast);
@@ -659,45 +688,77 @@ html.studio-desktop .select-text {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes gz-card-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gz-confirm-flash {
+  0% { opacity: 0.72; }
+  100% { opacity: 0; }
+}
+@keyframes gz-value-pulse {
+  0% { opacity: 0.58; }
+  100% { opacity: 1; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-gz-scrim]:not([data-state]),
-  [data-gz-scrim][data-state="open"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-scrim]:not([data-state]),
+  html:not([data-gz-motion="reduced"]) [data-gz-scrim][data-state="open"] {
     animation: gz-scrim-in var(--gz-dur-base) var(--gz-ease-out) backwards;
   }
-  [data-gz-scrim][data-state="closed"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-scrim][data-state="closed"] {
     animation: gz-scrim-out 120ms var(--gz-ease-in) both;
   }
-  [data-gz-surface="dialog"][data-state="open"] {
-    animation: gz-dialog-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="dialog"][data-state="open"] {
+    animation: gz-dialog-in var(--gz-dur-panel) var(--gz-ease-out) backwards;
   }
-  [data-gz-surface="dialog"][data-state="closed"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="dialog"][data-state="closed"] {
     animation: gz-dialog-out 120ms var(--gz-ease-in) both;
   }
-  [data-gz-surface="popover"][data-state="open"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="popover"][data-state="open"] {
     animation: gz-popover-in var(--gz-dur-fast) var(--gz-ease-out) backwards;
   }
-  [data-gz-surface="popover"][data-state="closed"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="popover"][data-state="closed"] {
     animation: gz-popover-out var(--gz-dur-micro) var(--gz-ease-in) both;
   }
-  [data-gz-surface="tooltip"][data-state="delayed-open"],
-  [data-gz-surface="tooltip"][data-state="instant-open"],
-  [data-gz-surface="tooltip"][data-state="open"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="tooltip"][data-state="delayed-open"],
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="tooltip"][data-state="instant-open"],
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="tooltip"][data-state="open"] {
     animation: gz-tooltip-in 110ms var(--gz-ease-out) backwards;
   }
-  [data-gz-surface="tooltip"][data-state="closed"] {
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="tooltip"][data-state="closed"] {
     animation: gz-tooltip-out 80ms var(--gz-ease-in) both;
   }
-  [data-gz-surface="window"][data-gz-entering] {
-    animation: gz-window-in var(--gz-dur-base) var(--gz-ease-out) backwards;
+  html:not([data-gz-motion="reduced"]) [data-gz-surface="window"][data-gz-entering] {
+    animation: gz-window-in var(--gz-dur-panel) var(--gz-ease-out) backwards;
   }
-  [data-gz-tab-panel][data-state="active"],
-  [data-gz-tab-panel]:not([data-state]) {
+  html:not([data-gz-motion="reduced"]) [data-gz-tab-panel][data-state="active"],
+  html:not([data-gz-motion="reduced"]) [data-gz-tab-panel]:not([data-state]) {
     animation: gz-tab-in var(--gz-dur-fast) var(--gz-ease-out) backwards;
   }
-  [data-gz-empty] {
+  html:not([data-gz-motion="reduced"]) [data-gz-empty] {
     animation: gz-tab-in var(--gz-dur-base) var(--gz-ease-out) backwards;
   }
+  html:not([data-gz-motion="reduced"]) .gz-card-enter {
+    animation: gz-card-enter var(--gz-dur-fast) var(--gz-ease-out) backwards;
+  }
+  html:not([data-gz-motion="reduced"]) .gz-value-pulse {
+    animation: gz-value-pulse var(--gz-dur-base) var(--gz-ease-out) 1;
+  }
+}
+
+.gz-confirm-flash {
+  position: relative;
+}
+.gz-confirm-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--gz-accent-soft);
+  opacity: 0;
+  animation: gz-confirm-flash var(--gz-t3) var(--gz-ease-out) 1 forwards;
 }
 
 /* Completion is one quiet moment (CRAFT.md §4): one soft highlight sweeps the object once. */
@@ -737,7 +798,7 @@ html.studio-desktop .select-text {
 }
 
 /* Universal reduced-motion contract: disables decorative motion and tactile press scale while preserving
-   functional loading spinners (.animate-spin). */
+   functional loading spinners (.animate-spin). Honored via OS Reduce Motion AND in-app `data-gz-motion="reduced"`. */
 @media (prefers-reduced-motion: reduce) {
   [data-gz-surface],
   [data-gz-scrim],
@@ -756,15 +817,18 @@ html.studio-desktop .select-text {
   .pc-rise,
   .pc-appear,
   .agentview-breathe,
+  .gz-card-enter,
+  .gz-value-pulse,
   [class*="gz-breathe"],
   [class*="gz-colour-in"],
   .gaziyav-progress-wait {
     animation: none !important;
     transition-duration: 0.01ms !important;
   }
-  /* Reduce Motion: no sweep, no scale, no tactile bounce. */
+  /* Reduce Motion: no sweep, no flash overlay, no scale, no tactile bounce. */
   .gz-landed [draggable="true"]::after,
-  .gz-sweep::after {
+  .gz-sweep::after,
+  .gz-confirm-flash::after {
     display: none !important;
     animation: none !important;
   }
@@ -774,6 +838,51 @@ html.studio-desktop .select-text {
   button:active {
     transform: none !important;
   }
+}
+
+/* In-app reduced motion: parity with @media (prefers-reduced-motion: reduce), preserving .animate-spin.
+   Pseudo-elements (::after) MUST stay outside :is(...) per W3C Selectors Level 4 so LightningCSS never strips them. */
+html[data-gz-motion="reduced"] :is(
+  [data-gz-surface],
+  [data-gz-scrim],
+  [data-gz-tab-panel],
+  [data-gz-empty],
+  .animate-in,
+  .animate-out,
+  .animate-pulse,
+  .animate-accordion-down,
+  .animate-accordion-up,
+  .pa-blink,
+  .pa-eyes-busy,
+  .pa-pop,
+  .pa-ring,
+  .pc-rise,
+  .pc-appear,
+  .agentview-breathe,
+  .gz-card-enter,
+  .gz-value-pulse,
+  .gz-wire-flow,
+  .gz-node-running,
+  [class*="gz-breathe"],
+  [class*="gz-colour-in"],
+  .gaziyav-progress-wait
+),
+html[data-gz-motion="reduced"] .pa-ring::after,
+html[data-gz-motion="reduced"] .gz-node-running::after {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+html[data-gz-motion="reduced"] .gz-landed [draggable="true"]::after,
+html[data-gz-motion="reduced"] .gz-sweep::after,
+html[data-gz-motion="reduced"] .gz-confirm-flash::after {
+  display: none !important;
+  animation: none !important;
+}
+html[data-gz-motion="reduced"] .gz-landed {
+  --tw-enter-scale: 1 !important;
+}
+html[data-gz-motion="reduced"] button:active {
+  transform: none !important;
 }
 
 /*

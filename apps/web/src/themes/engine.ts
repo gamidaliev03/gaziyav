@@ -17,6 +17,7 @@ import {
 	over,
 	parseHex,
 	rgba,
+	shiftL,
 	tintKeepL,
 	toOklch,
 	triplet,
@@ -26,6 +27,8 @@ import { DEFAULT_FAMILY, type Family, familyById, type Material, type Palette } 
 export type Mode = "dark" | "light";
 /** the two variants of the look */
 export const MODES: Mode[] = ["dark", "light"];
+/** "system" follows OS prefers-reduced-motion; "reduced" forces reduced decorative UI motion in-app */
+export type MotionPreference = "system" | "reduced";
 
 /** What the user chose; stored as JSON in localStorage «gz-theme» (with the CSS made from it). */
 export interface ThemeState {
@@ -42,9 +45,11 @@ export interface ThemeState {
 	clarity: number;
 	/** 0–100: blur behind menus, popovers and sheets (Liquid glass only; kept while Minimal is on) */
 	blur: number;
+	/** UI motion preference: "system" (follows macOS Reduce Motion) or "reduced" (always reduced) */
+	motion?: MotionPreference;
 }
 
-export const DEFAULT_STATE: ThemeState = { v: 1, family: DEFAULT_FAMILY, accent: null, tint: null, tintAmount: 50, clarity: 50, blur: 50 };
+export const DEFAULT_STATE: ThemeState = { v: 1, family: DEFAULT_FAMILY, accent: null, tint: null, tintAmount: 50, clarity: 50, blur: 50, motion: "system" };
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : d);
@@ -54,6 +59,7 @@ const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite
 export function normalizeState(raw: unknown): ThemeState {
 	const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ThemeState>;
 	const family = familyById(s.family) ? (s.family as string) : DEFAULT_FAMILY;
+	const motion: MotionPreference = s.motion === "reduced" ? "reduced" : "system";
 	return {
 		v: 1,
 		family,
@@ -62,6 +68,7 @@ export function normalizeState(raw: unknown): ThemeState {
 		tintAmount: num(s.tintAmount, DEFAULT_STATE.tintAmount),
 		clarity: num(s.clarity, DEFAULT_STATE.clarity),
 		blur: num(s.blur, DEFAULT_STATE.blur),
+		motion,
 	};
 }
 
@@ -160,25 +167,46 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 	const floatSeen = floatAlpha >= 1 ? [P.float] : [over(P.float, floatAlpha, "#000000"), over(P.float, floatAlpha, "#ffffff")];
 	const floatMatte = floatAlpha >= 1 ? P.float : over(P.float, floatAlpha, dark ? "#000000" : "#ffffff");
 	const floatRaised = dark ? over("#ffffff", 0.08, floatMatte) : over("#000000", 0.05, floatMatte);
+	const floatInput = dark ? over("#000000", 0.28, floatMatte) : over("#e6ebf4", 0.72, floatMatte);
 
 	// ---- text: every colour readable where it is drawn
 	// the header and Home sit on the room itself: under its glows too
 	const surfaces = [...panelSeen, ...backdrops, P.timeline, P.raised, P.well];
-	const fg = ensureContrast(P.fg, [...surfaces, P.muted, P.key, P.keyTop ?? P.key, ...floatSeen], 7);
+	const fg = ensureContrast(P.fg, [...surfaces, P.muted, P.key, P.keyTop ?? P.key, ...floatSeen, floatInput], 7);
 	// secondary text is often drawn a little dimmer still (the ruler's figures at 85 %): it keeps 4.5:1 even then
 	// and APCA |Lc| ≥ 61 (T2's secondary floor 60, one point of margin for the hover and the glass's tint): 4.5 : 1 alone
 	// left light-on-dark labels at Lc 48–51 in most looks (design linter, 14.11: 36 failures per context menu)
 	const SECONDARY_LC = 61;
 	const onStage = [P.stage];
 	const fgMuted = ensureApca(ensureContrastAt(ensureContrast(P.fgMuted, [...surfaces, P.muted, ...onStage], 4.5), 0.85, [...surfaces, ...onStage], 4.5), [...panelSeen, P.raised, P.timeline], SECONDARY_LC);
-	const fgMutedFloat = ensureApca(ensureContrast(P.fgMuted, [...floatSeen, floatRaised], 4.5), [...floatSeen, floatRaised], SECONDARY_LC);
+	const fgMutedFloat = ensureApca(ensureContrast(P.fgMuted, [...floatSeen, floatRaised, floatInput], 4.5), [...floatSeen, floatRaised, floatInput], SECONDARY_LC);
 
-	// ---- the one accent: as text and lines (primary), as a fill (the one filled button), as the focus ring
+	// ---- the one primary interactive accent: as text and lines (primary), as a fill (primary CTA), as focus ring
 	const accentIn = st.accent ?? P.accent;
 	const primary = ensureContrast(accentIn, [...surfaces, ...onStage], 4.5);
 	const { fill, fg: fillFg } = fillFor(accentIn);
+	// Keep the subtle top-to-bottom CTA sheen strictly WCAG AA (≥ 4.5:1 against fillFg) on BOTH stops and midpoint:
+	// white text sits over top=fill → deeper bottom; dark ink sits over lighter top → bottom=fill.
+	const fillWhite = fillFg === WHITE;
+	const accentTop = ensureContrast(fillWhite ? fill : shiftL(fill, 0.045), [fillFg], 4.5, fillWhite ? -1 : 1);
+	const accentBottom = ensureContrast(fillWhite ? shiftL(fill, -0.05) : fill, [fillFg], 4.5, fillWhite ? -1 : 1);
+	const accentHover = shiftL(fill, dark ? 0.04 : -0.04);
+	const accentSoft = rgba(fill, dark ? 0.16 : 0.11);
+	const accentBorder = rgba(primary, dark ? 0.38 : 0.3);
 	// the focus ring is drawn whole (themes.css: `:focus-visible` outline at 100 %), a shape: 3:1 on everything it can sit on
 	const ring = ensureContrast(primary, [...surfaces, ...floatSeen, P.muted, P.key], 3);
+
+	// ---- dedicated calm AI accent (separate from primary actions and error states)
+	const ai = ensureContrast(P.ai, [...surfaces, ...floatSeen, ...onStage], 4.5);
+	const { fill: aiFill, fg: aiFg } = fillFor(P.ai);
+	const aiWhite = aiFg === WHITE;
+	const aiTop = ensureContrast(aiWhite ? aiFill : shiftL(aiFill, 0.04), [aiFg], 4.5, aiWhite ? -1 : 1);
+	const aiBottom = ensureContrast(aiWhite ? shiftL(aiFill, -0.045) : aiFill, [aiFg], 4.5, aiWhite ? -1 : 1);
+	const aiSoft = rgba(aiFill, dark ? 0.16 : 0.1);
+	const aiBorder = rgba(ai, dark ? 0.36 : 0.28);
+	const aiGlow = dark
+		? `inset 0 1px 0 rgb(255 255 255 / 0.2), 0 4px 14px -5px ${rgba(aiFill, 0.42)}`
+		: `inset 0 1px 0 rgb(255 255 255 / 0.28), 0 3px 10px -5px ${rgba(aiFill, 0.3)}`;
 
 	const red = status(P.destructive, [...surfaces, ...floatSeen]);
 	const green = status(P.constructive, [...surfaces, ...floatSeen]);
@@ -188,19 +216,27 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 	const keyTop = P.keyTop ?? P.key;
 	const hairline = P.border;
 
-	// ---- the material's shapes: Minimal's flat ones (as before 27.11: no edge, no sheen, no glow, 10 px panels), then glass
-	let edge = "transparent";
-	let sheen = "none";
-	let shadow = "none";
-	let rPanel = "10px";
-	let rDialog = "12px";
-	let rMenu = "8px";
+	// ---- the material's shapes: D1 Studio Obsidian / Alabaster opaque panels (crisp edge, subtle top rim, refined depth), then glass
+	let edge = dark ? "rgb(255 255 255 / 0.08)" : "rgb(15 23 42 / 0.09)";
+	let sheen = dark ? "linear-gradient(180deg, rgb(255 255 255 / 0.028), rgb(255 255 255 / 0) 96px)" : "none";
+	let shadow = dark
+		? "inset 0 1px 0 rgb(255 255 255 / 0.055), 0 14px 30px -22px rgb(0 0 0 / 0.78)"
+		: "inset 0 1px 0 rgb(255 255 255 / 0.85), 0 1px 3px rgb(15 23 42 / 0.06), 0 10px 26px -18px rgb(15 23 42 / 0.14)";
+	let rPanel = "12px";
+	let rDialog = "14px";
+	let rMenu = "10px";
 	let floatFilter = "blur(20px) saturate(1.5)";
-	let veil = dark ? "rgb(0 0 0 / 0.38)" : "rgb(0 0 0 / 0.16)";
+	let veil = dark ? "rgb(4 6 12 / 0.44)" : "rgb(15 23 42 / 0.2)";
 	let veilFilter = "blur(4px)";
-	let cardShadow = dark ? "none" : "0 1px 2px rgb(0 0 0 / 0.06)";
-	const accentGlow = "none";
-	let keyShadow = dark ? "none" : "0 1px 2px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06)";
+	let cardShadow = dark
+		? "inset 0 1px 0 rgb(255 255 255 / 0.05), 0 8px 20px -14px rgb(0 0 0 / 0.7)"
+		: "0 1px 2px rgb(15 23 42 / 0.06), 0 6px 16px -12px rgb(15 23 42 / 0.12)";
+	const accentGlow = dark
+		? `inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 -1px 0 rgb(0 0 0 / 0.2), 0 4px 14px -4px ${rgba(fill, 0.5)}`
+		: `inset 0 1px 0 rgb(255 255 255 / 0.34), 0 3px 10px -4px ${rgba(fill, 0.38)}`;
+	let keyShadow = dark
+		? "inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.42)"
+		: "inset 0 1px 0 #ffffff, 0 1px 2px rgb(15 23 42 / 0.12), 0 0 0 0.5px rgb(15 23 42 / 0.07)";
 	if (glassy) {
 		edge = dark ? "rgb(255 255 255 / 0.12)" : "rgb(255 255 255 / 0.7)";
 		sheen = dark
@@ -213,7 +249,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 		rDialog = "18px";
 		rMenu = "12px";
 		floatFilter = blurPx ? `blur(${blurPx}px) saturate(1.8)` : "saturate(1.4)";
-		veil = dark ? "rgb(4 6 12 / 0.32)" : "rgb(20 30 60 / 0.12)";
+		veil = dark ? "rgb(4 6 12 / 0.34)" : "rgb(20 30 60 / 0.14)";
 		veilFilter = blurPx ? `blur(${Math.min(12, Math.round(blurPx / 3))}px)` : "none";
 		cardShadow = shadow;
 		keyShadow = dark ? "inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 3px rgb(0 0 0 / 0.4)" : "inset 0 1px 0 #ffffff, 0 1px 3px rgb(30 40 90 / 0.18)";
@@ -289,12 +325,18 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 	const panelFill = glassy ? rgba(P.panel, panelAlpha) : P.panel;
 	const floatFill = floatAlpha >= 1 ? P.float : rgba(P.float, floatAlpha);
 	const dialogFill = floatAlpha >= 1 ? P.float : rgba(P.float, dialogAlpha);
-	const sliderFill = ensureContrast(fgMuted, [P.well], 3);
+	const sliderFill = ensureContrast(primary, [P.well], 3);
 	// the light variant's thumb edge: 45 % black, deeper only where a panel needs it for 3 : 1
 	let thumbA = 0.45;
 	while (!dark && thumbA < 0.8 && [...panelSeen, P.well].some((bg) => contrast(over("#000000", thumbA, bg), bg) < 3)) thumbA = Math.round((thumbA + 0.01) * 100) / 100;
 	const scroll = over(fg, dark ? 0.2 : 0.22, P.panel);
 	const scrollHover = over(fg, dark ? 0.36 : 0.4, P.panel);
+	const hoverFill = dark ? "rgb(255 255 255 / 0.065)" : "rgb(15 23 42 / 0.055)";
+	const pressedFill = dark ? "rgb(255 255 255 / 0.115)" : "rgb(15 23 42 / 0.1)";
+	const divider = dark ? "rgb(255 255 255 / 0.075)" : "rgb(15 23 42 / 0.085)";
+	const inputBorder = dark ? "rgb(255 255 255 / 0.11)" : "rgb(15 23 42 / 0.14)";
+	const inputBorderHover = dark ? "rgb(255 255 255 / 0.2)" : "rgb(15 23 42 / 0.24)";
+	const focusHalo = rgba(ring, dark ? 0.26 : 0.2);
 
 	const vars: Record<string, string> = {
 		"--background": P.room,
@@ -334,7 +376,7 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 		"--pc-card-shadow": cardShadow,
 		"--pc-card-shadow-hover": cardShadow,
 		"--pc-glass": floatFill,
-		"--pc-glass-border": dark ? "rgb(255 255 255 / 0.08)" : "rgb(0 0 0 / 0.08)",
+		"--pc-glass-border": dark ? "rgb(255 255 255 / 0.09)" : "rgb(15 23 42 / 0.09)",
 		"--gz-light": lamp,
 		"--gz-well": P.well,
 		"--gz-key-top": keyTop,
@@ -358,7 +400,32 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 		"--gz-veil": veil,
 		"--gz-veil-filter": veilFilter,
 		"--gz-accent-fill": fill,
+		"--gz-accent-top": accentTop,
+		"--gz-accent-bottom": accentBottom,
+		"--gz-accent-hover": accentHover,
+		"--gz-accent-soft": accentSoft,
+		"--gz-accent-border": accentBorder,
 		"--gz-accent-glow": accentGlow,
+		"--gz-ai": ai,
+		"--gz-ai-fill": aiFill,
+		"--gz-ai-top": aiTop,
+		"--gz-ai-bottom": aiBottom,
+		"--gz-ai-fg": aiFg,
+		"--gz-ai-soft": aiSoft,
+		"--gz-ai-border": aiBorder,
+		"--gz-ai-glow": aiGlow,
+		"--gz-ok-soft": rgba(green.text, dark ? 0.16 : 0.1),
+		"--gz-ok-border": rgba(green.text, dark ? 0.36 : 0.28),
+		"--gz-warn-soft": rgba(yellow.text, dark ? 0.16 : 0.11),
+		"--gz-warn-border": rgba(yellow.text, dark ? 0.36 : 0.3),
+		"--gz-err-soft": rgba(red.text, dark ? 0.16 : 0.1),
+		"--gz-err-border": rgba(red.text, dark ? 0.38 : 0.3),
+		"--gz-hover": hoverFill,
+		"--gz-pressed": pressedFill,
+		"--gz-divider": divider,
+		"--gz-input-border": inputBorder,
+		"--gz-input-border-hover": inputBorderHover,
+		"--gz-focus-ring-halo": focusHalo,
 		"--gz-slider-fill": sliderFill,
 		"--gz-thumb": dark ? "#f5f5f7" : "#ffffff",
 		// the light variant's white thumb on a light track: its edge carries the 3:1 of a control
@@ -407,7 +474,8 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 		"--secondary": floatRaised,
 		"--secondary-border": hairline,
 		"--border": dark ? over("#ffffff", 0.1, floatMatte) : over("#000000", 0.1, floatMatte),
-		"--input": dark ? over("#000000", 0.25, floatMatte) : over("#ffffff", 0.6, floatMatte),
+		"--input": floatInput,
+		"--gz-well": floatInput,
 		"--muted-foreground": fgMutedFloat,
 	};
 
@@ -430,11 +498,13 @@ export function resolve(family: Family, mode: Mode, raw: ThemeState): Resolved {
 	pair("text in a field", fg, [P.well], 4.5);
 	pair("placeholder in a field", fgMuted, [P.well], 4.5);
 	pair("text on the chosen key", fg, [P.key, keyTop], 4.5);
-	pair("text on a menu (worst backdrop)", fg, floatSeen, 4.5);
-	pair("secondary text on a menu (worst backdrop)", fgMutedFloat, floatSeen, 4.5);
+	pair("text on a menu (worst backdrop)", fg, [...floatSeen, floatInput], 4.5);
+	pair("secondary text on a menu (worst backdrop)", fgMutedFloat, [...floatSeen, floatInput], 4.5);
 	pair("secondary text on a menu's hover", fgMutedFloat, [floatRaised], 4.5);
 	pair("accent text and icons", primary, [...surfaces, ...onStage], 4.5);
-	pair("label on the filled button", fillFg, [fill], 4.5);
+	pair("label on the filled button (solid & gradient)", fillFg, [fill, accentTop, accentBottom, over(accentTop, 0.5, accentBottom)], 4.5);
+	pair("AI accent text and icons", ai, [...surfaces, ...floatSeen, ...onStage], 4.5);
+	pair("label on AI filled control (solid & gradient)", aiFg, [aiFill, aiTop, aiBottom, over(aiTop, 0.5, aiBottom)], 4.5);
 	pair("red text", red.text, [...surfaces, ...floatSeen], 4.5);
 	pair("label on red", red.fg, [red.text], 4.5);
 	pair("green text", green.text, [...surfaces, ...floatSeen], 4.5);
@@ -492,20 +562,18 @@ export interface ThemeRecord {
 
 // 2: the surface levels (13.11 night, docs/DESIGN.md §1); 3: the looks pack's skins (14.11, WISHES 56);
 // 4: one look, Liquid glass, darker in the dark (27.11, WISHES 96 and 99); 5: Minimal back as the default beside Liquid
-// glass (28.11, WISHES 127) — a record of an older version is never shown
-export const ENGINE_VERSION = 5;
+// glass (28.11, WISHES 127); 6: D1 expressive Studio surfaces, dedicated AI accent, crisp wells/states & motion pref.
+export const ENGINE_VERSION = 6;
 
 /**
- * The state a stored record stands for. A record of this engine is the person's own choice and is kept as it is
- * (Liquid glass picked after the update stays glass for good). A record of an older engine is moved to Minimal once:
- * 1.0.74 (version 4) put every profile on glass whatever it had chosen, so a stored «glass» there says nothing about the
- * person — its accent, tint and sliders are kept, the look becomes the default. The variant (dark / light / as the
- * system) is not in the record and is never touched.
+ * The state a stored record stands for. A record of engine v5 or v6 keeps the person's explicit choice between Minimal
+ * and Liquid glass (v5 records regenerate their v6 CSS on first start without losing the chosen look). Legacy records
+ * (ev <= 4, including 1.0.74's forced glass) move to Minimal once while keeping accent, tint and sliders.
  */
 export function stateOfRecord(record: { state?: unknown; ev?: unknown } | null | undefined): ThemeState {
 	if (!record || typeof record !== "object") return { ...DEFAULT_STATE };
 	const state = normalizeState(record.state);
-	return record.ev === ENGINE_VERSION ? state : { ...state, family: DEFAULT_FAMILY };
+	return record.ev === ENGINE_VERSION || record.ev === 5 ? state : { ...state, family: DEFAULT_FAMILY };
 }
 
 export function makeRecord(raw: ThemeState): ThemeRecord {

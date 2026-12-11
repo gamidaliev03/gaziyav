@@ -25,6 +25,9 @@ export const RU_THEMES: Record<string, string> = {
 	Strength: "Сила",
 	"Glass transparency": "Прозрачность стекла",
 	"Blur behind menus and sheets": "Размытие под меню и окнами",
+	"Interface animations": "Анимации интерфейса",
+	"Reduced motion": "Минимум",
+	"Reduces transitions and hover motion while keeping states, progress, and controls visible.": "Сокращает переходы и декоративное движение, оставляя состояния, прогресс и элементы управления видимыми.",
 	"Back to the default look": "Вернуть вид по умолчанию",
 	"Settings · Themes": "Настройки · Темы",
 };

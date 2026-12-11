@@ -1,15 +1,15 @@
 /*
-  Gaziyav's two looks, each dark and light: «Минимал» (the default, as it was before 27.11: flat, opaque, no lines, no
-  glows) and «Жидкое стекло» (28.11; the themed skins and the other plain looks stay removed).
+  Gaziyav's two looks, each dark and light: «Минимал» (the default Studio Obsidian / Alabaster opaque system: clear L0→L4
+  hierarchy, crisp structural hairlines, recessed wells, neutral matte player, expressive primary + calm AI accents) and
+  «Жидкое стекло» (translucent glass shelves over a softly lit room).
 
-  How it works: the boot script (./boot.ts) puts `data-gz-theme` and `data-gz-material` («minimal» or «glass») on <html>
-  before the first paint, and a <style id="gz-theme"> with the look's variables for both variants (./engine.ts: the app's own
-  token names, every text colour checked for AA). The rules below only READ those variables. The Claude chat column is
-  drawn from the same variables (./chat-look.ts).
+  How it works: the boot script (./boot.ts) puts `data-gz-theme`, `data-gz-material` («minimal» or «glass»), and
+  `data-gz-motion` («system» or «reduced») on <html> before the first paint, and a <style id="gz-theme"> with the look's
+  variables for both variants (./engine.ts: the app's own token names, every text & accent colour checked for WCAG AA +
+  APCA Lc ≥ 61). The rules below only READ those variables. The Claude chat column is drawn from the same variables.
 
-  Never here: a transition, shadow, gradient or blur inside the timeline's scroll area or over the player (glass is
-  chrome only: the shelves, the header, menus, popovers, sheets — the player and the timeline are always opaque); motion
-  other than 150–200 ms ease-out.
+  Never here: a transition, shadow, gradient or blur inside the timeline's scroll area or over the player (the player
+  and timeline are always opaque and zero-lag for precision editing); decorative loops in idle; motion > 240 ms.
 */
 
 /* ───────────────────────── 0. Type, icons, motion, rhythm ───────────────────────── */
@@ -43,12 +43,22 @@ html[data-gz-theme] :is(.pc-header, [data-timeline-toolbar], [data-assets-panel]
 	width: 16px;
 	height: 16px;
 }
-/* the machine's ✦ and the other decorative marks are ink like every icon: the one accent is for the next step */
-html[data-gz-theme] [data-assemble-button] svg {
-	color: inherit;
+/* Typography rhythm: crisp heading tracking and stable tabular numerals for timecodes and numeric inputs */
+html[data-gz-theme] :is(.panel, .bg-popover, [data-settings]) :is(h1, h2, h3) {
+	letter-spacing: -0.012em;
+	line-height: 1.3;
 }
-/* the focus ring is drawn whole (the base rule drew it at 50 %): 3:1 on every surface (engine.ts) */
+html[data-gz-theme] :is([data-timecode], input[type="number"]) {
+	font-variant-numeric: tabular-nums;
+}
+/* the machine's ✦ carries the restrained dedicated AI accent (distinct from primary and error) */
+html[data-gz-theme] [data-assemble-button] svg {
+	color: var(--gz-ai);
+}
+/* the keyboard focus ring is drawn whole and distinct from hover: 3:1 on every surface (engine.ts), never fades during transitions */
 html[data-gz-theme] :focus-visible:not(.focus-visible\:outline-hidden, .outline-hidden, .outline-none, .focus-visible\:outline-none, .focus\:outline-none) {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
 	outline-color: var(--ring);
 }
 /* Settings' tab row holds eight tabs in Russian at the dialog's 42 rem: a little less air beside each label */
@@ -86,22 +96,29 @@ html[data-gz-theme] .panel.rounded-sm.border {
 	background-image: var(--gz-panel-sheen);
 	box-shadow: var(--gz-panel-shadow);
 }
+html[data-gz-theme] :is([data-assets-panel], [data-inspector]).panel {
+	background-color: var(--gz-panel-fill);
+}
 html[data-gz-theme] .panel [data-panel-header].bg-background {
 	background-color: transparent;
 }
-/* the player: opaque, no sheen over the film */
+/* the player: strictly opaque matte, no sheen or drop shadow over the film */
+html[data-gz-theme] .panel.rounded-sm.border:has(> div > [data-player-title]),
 html[data-gz-theme] .panel:has(> div > [data-player-title]) {
 	background-color: var(--gz-stage);
 	background-image: none;
+	box-shadow: none;
 }
 html[data-gz-theme] [data-preview-frame] {
 	border-color: transparent;
 	box-shadow: 0 0 0 1px rgb(var(--gz-light) / 0.06);
 }
-/* the timeline: opaque, nothing translucent over its tracks */
+/* the timeline: strictly opaque, no sheen, shadow, or translucency over its tracks */
+html[data-gz-theme] section.panel.rounded-sm.border[aria-label="Timeline"],
 html[data-gz-theme] section.panel[aria-label="Timeline"] {
 	background-color: var(--gz-timeline);
 	background-image: none;
+	box-shadow: none;
 }
 /* clips: one hue per kind, deep enough for the white label in both variants (white on the light mint was 2.3:1) —
    colour only, nothing that animates or paints more inside the tracks */
@@ -142,71 +159,103 @@ html[data-gz-theme] [data-assets-panel] div.h-\[26px\].text-primary,
 html[data-gz-theme] [data-inspector] button[aria-pressed="true"].text-primary,
 html[data-gz-theme] [data-inspector-tabs] [role="tab"][aria-selected="true"] {
 	color: var(--foreground);
+	font-weight: 500;
 }
 html[data-gz-theme] [data-assets-panel] button[aria-pressed="true"].border-primary {
-	border-color: var(--gz-hairline);
-	background-color: var(--accent);
+	border-color: var(--gz-accent-border);
+	background-color: var(--gz-accent-soft);
+	color: var(--foreground);
 }
+/* Active inspector tab indicator carries the primary accent (shape + colour, unmistakable against idle tabs) */
 html[data-gz-theme] [data-inspector-tabs] [role="tab"][aria-selected="true"] > span.bg-primary {
-	background-color: var(--foreground);
+	background-color: var(--primary);
 }
 html[data-gz-theme] [data-inspector] .bg-primary.absolute.h-full {
 	background-color: var(--gz-slider-fill);
 }
-/* a switch of any make: a well with one key */
+/* a switch of any make: a recessed well with one raised machined key */
 html[data-gz-theme] [role="tablist"].bg-muted,
 html[data-gz-theme] [data-section-switch],
 html[data-gz-theme] [role="group"].bg-foreground\/\[0\.045\].p-0\.5,
 html[data-gz-theme] nav.bg-foreground\/\[0\.05\].p-0\.5,
 html[data-gz-theme] [role="radiogroup"].bg-accent.border.p-0\.5 {
-	border-color: transparent;
+	border-color: var(--gz-divider);
 	background-color: var(--gz-well);
-	box-shadow: none;
+	box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.16);
 }
 html[data-gz-theme] button.bg-secondary.border,
 html[data-gz-theme] button.border.bg-background {
-	box-shadow: none;
+	border-color: var(--gz-input-border);
+	box-shadow: inset 0 1px 0 rgb(var(--gz-light) / 0.05);
+}
+html[data-gz-theme] button.bg-secondary.border:not(:disabled):hover,
+html[data-gz-theme] button.border.bg-background:not(:disabled):hover {
+	border-color: var(--gz-input-border-hover);
 }
 
-/* ───────────────────────── 5. The one filled button: the accent ───────────────────────── */
+/* ───────────────────────── 5. The primary CTA button: expressive, tactile, clearly flat when disabled ───────────────────────── */
 html[data-gz-theme] .bg-primary {
 	background-color: var(--gz-accent-fill);
 }
-/* T4: a disabled filled button goes grey (the button's own `disabled:bg-muted`), never the accent with dim words —
-   «Сохранить ключ» with no key read as the one action to press (des2 D6) */
+/* T4: a disabled filled button goes flat grey (never looks active, never carries CTA sheen/glow) */
 html[data-gz-theme] button.bg-primary:disabled {
 	background-color: var(--muted);
+	background-image: none;
+	box-shadow: none;
+	color: var(--muted-foreground);
+	filter: none;
 }
 html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled),
 html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10) {
-	background-image: none;
+	background-image: linear-gradient(180deg, var(--gz-accent-top), var(--gz-accent-bottom));
 	box-shadow: var(--gz-accent-glow);
+	transition: filter var(--gz-dur-micro) var(--gz-ease-out), transform var(--gz-dur-micro) var(--gz-ease-out), box-shadow var(--gz-dur-micro) var(--gz-ease-out);
 }
 html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled):hover,
 html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):hover {
-	filter: brightness(1.08);
+	filter: brightness(1.07);
+}
+html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled):active,
+html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):active {
+	filter: brightness(0.95);
 }
 
 /* ───────────────────────── 6. Wells: fields, sliders, switches, scrollbars ───────────────────────── */
 html[data-gz-theme] .bg-input.border,
 html[data-gz-theme] .panel .border-border.bg-accent:is(.h-7, .h-8, .h-9),
-html[data-gz-theme] .panel [role="combobox"].bg-accent {
+html[data-gz-theme] .panel [role="combobox"].bg-accent,
+html[data-gz-theme] .panel textarea.border {
 	background-color: var(--gz-well);
-	border-color: transparent;
-	box-shadow: none;
+	border-color: var(--gz-input-border);
+	box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
+	transition: border-color var(--gz-dur-micro) var(--gz-ease-out), background-color var(--gz-dur-micro) var(--gz-ease-out), box-shadow var(--gz-dur-micro) var(--gz-ease-out);
+}
+html[data-gz-theme] .bg-input.border:hover:not(:disabled),
+html[data-gz-theme] .panel .border-border.bg-accent:is(.h-7, .h-8, .h-9):hover:not(:disabled),
+html[data-gz-theme] .panel [role="combobox"].bg-accent:hover:not(:disabled),
+html[data-gz-theme] .panel textarea.border:hover:not(:disabled) {
+	border-color: var(--gz-input-border-hover);
+}
+html[data-gz-theme] .bg-input.border:focus-visible,
+html[data-gz-theme] .bg-input.border:focus,
+html[data-gz-theme] .panel [role="combobox"].bg-accent:focus-visible,
+html[data-gz-theme] .panel textarea.border:focus-visible,
+html[data-gz-theme] .panel textarea.border:focus {
+	border-color: var(--primary);
+	box-shadow: 0 0 0 2px var(--gz-accent-soft);
 }
 html[data-gz-theme] .bg-accent.h-1\.5.rounded-full {
 	background-color: var(--gz-well);
-	box-shadow: none;
+	box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.28);
 }
 html[data-gz-theme] .size-4.rounded-full[role="slider"] {
 	background-color: var(--gz-thumb);
 	border-color: transparent;
-	box-shadow: 0 1px 3px rgb(0 0 0 / 0.3), 0 0 0 1px var(--gz-thumb-ring);
+	box-shadow: 0 1px 3px rgb(0 0 0 / 0.35), 0 0 0 1px var(--gz-thumb-ring);
 }
 html[data-gz-theme] [role="switch"][data-state="unchecked"] {
 	background-color: var(--gz-switch-off);
-	box-shadow: none;
+	box-shadow: inset 0 0 0 1px var(--gz-input-border), inset 0 1px 2px rgb(0 0 0 / 0.14);
 }
 html[data-gz-theme] [role="switch"][data-state="checked"] {
 	background-color: var(--gz-accent-fill);
@@ -231,7 +280,7 @@ html[data-gz-theme] .bg-popover[role="alertdialog"] {
 }
 html[data-gz-theme] .bg-popover.border {
 	border-color: var(--gz-panel-edge);
-	box-shadow: 0 18px 44px -14px rgb(0 0 0 / 0.5), 0 0 0 0.5px rgb(0 0 0 / 0.2);
+	box-shadow: inset 0 1px 0 rgb(var(--gz-light) / 0.08), 0 18px 44px -14px rgb(0 0 0 / 0.5), 0 0 0 0.5px rgb(0 0 0 / 0.2);
 }
 html[data-gz-theme] [role="menu"].bg-popover,
 html[data-gz-theme] [role="listbox"].bg-popover {
@@ -239,17 +288,33 @@ html[data-gz-theme] [role="listbox"].bg-popover {
 }
 html[data-gz-theme] .bg-popover button.border.bg-background:not([role]) {
 	background-color: var(--accent);
-	border-color: transparent;
+	border-color: var(--gz-input-border);
 }
-html[data-gz-theme] .bg-popover button.border.bg-background:not([role]):hover {
+html[data-gz-theme] .bg-popover button.border.bg-background:not([role]):not(:disabled):hover {
 	background-color: var(--popover-hover);
+	border-color: var(--gz-input-border-hover);
 }
 html[data-gz-theme] .bg-popover [role="combobox"].bg-accent,
 html[data-gz-theme] .bg-popover .border-border.bg-accent:is(.h-7, .h-8, .h-9),
 html[data-gz-theme] .bg-popover input.bg-background {
 	background-color: var(--input);
-	border-color: transparent;
-	box-shadow: none;
+	border-color: var(--gz-input-border);
+	box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
+}
+html[data-gz-theme] .bg-popover [role="combobox"].bg-accent:focus-visible,
+html[data-gz-theme] .bg-popover input.bg-background:focus-visible,
+html[data-gz-theme] .bg-popover input.bg-background:focus {
+	border-color: var(--primary);
+	box-shadow: 0 0 0 2px var(--gz-accent-soft);
+}
+/* Calm local validation feedback (placed after panel & popover field rules and beating hover/focus specificity; zero layout shift, no shake) */
+html[data-gz-theme] :is(.panel, .bg-popover, body) :is(.bg-input.border, .bg-background, .bg-accent, input, textarea, [role="combobox"])[aria-invalid="true"]:is(:hover, :focus, :focus-visible, :not(:disabled), :disabled) {
+	border-color: var(--destructive);
+	box-shadow: 0 0 0 2px var(--gz-err-soft);
+}
+html[data-gz-theme] :is(.panel, .bg-popover, body) :is(.bg-input.border, .bg-background, .bg-accent, input, textarea, [role="combobox"])[data-gz-valid="true"]:is(:hover, :focus, :focus-visible, :not(:disabled), :disabled) {
+	border-color: var(--constructive);
+	box-shadow: 0 0 0 2px var(--gz-ok-soft);
 }
 html[data-gz-theme] [data-gz-scrim] {
 	background-color: var(--gz-veil);
@@ -261,33 +326,45 @@ html[data-gz-theme] .pc-glass {
 	backdrop-filter: var(--gz-float-filter);
 }
 
-/* ───────────────────────── 7b. «Минимал»: no lines, quiet chrome (as before 27.11) ───────────────────────── */
-/* spacing carries the structure: the dividers inside the chrome are gone (fields and cards keep their own shape) */
-html[data-gz-material="minimal"] :is(.pc-header, [data-assets-panel], [data-inspector], section[aria-label="Timeline"] > :not(.relative)) :is(.border-b, .border-t, .border-r, .border-l):not(input, [role="combobox"], .bg-input, .bg-accent) {
-	border-color: transparent;
+/* ───────────────────────── 7b. «Минимал»: structured studio chrome with whisper hairlines ───────────────────────── */
+/* subtle structural dividers explain toolbar and panel hierarchy without adding visual clutter */
+html[data-gz-material="minimal"] :is(.pc-header, [data-assets-panel], [data-inspector], section[aria-label="Timeline"] > :not(.relative)) :is(.border-b, .border-t, .border-r, .border-l):not(input, textarea, [role="combobox"], .bg-input, .bg-accent),
+html[data-gz-material="minimal"] .panel > :is(.border-b, .border-t):not(input, textarea, [role="combobox"], .bg-input, .bg-accent) {
+	border-color: var(--gz-divider);
 }
 html[data-gz-material="minimal"] :is(.pc-header, [data-timeline-toolbar], [data-assets-panel], [data-inspector]) :is(.bg-border.w-px, .bg-border.h-px, .bg-border.h-4, .bg-border.w-full) {
-	background-color: transparent;
+	background-color: var(--gz-divider);
 }
-/* quiet buttons in the header are text and an icon until the pointer is over them */
+/* quiet buttons in the header stay calm until hovered or pressed */
 html[data-gz-material="minimal"] .pc-header button:is(.bg-secondary, .bg-foreground\/\[0\.06\]) {
 	background-color: transparent;
 	border-color: transparent;
 	box-shadow: none;
 }
-html[data-gz-material="minimal"] .pc-header button:is(.bg-secondary, .bg-foreground\/\[0\.06\]):hover {
-	background-color: var(--accent);
+html[data-gz-material="minimal"] .pc-header button:is(.bg-secondary, .bg-foreground\/\[0\.06\]):not(:disabled):hover {
+	background-color: var(--gz-hover);
+}
+html[data-gz-material="minimal"] .pc-header button:is(.bg-secondary, .bg-foreground\/\[0\.06\]):not(:disabled):active {
+	background-color: var(--gz-pressed);
 }
 html[data-gz-material="minimal"] .pc-header [data-section-switch] {
-	background-color: transparent;
+	background-color: var(--gz-well);
+	border: 1px solid var(--gz-divider);
 }
-/* a quiet button in a panel or a sheet is a soft grey key, not an outline */
+/* secondary / outline buttons in a panel or sheet: tactile raised surface with crisp hairline */
 html[data-gz-material="minimal"] :is(.panel, .bg-popover) button.border:is(.bg-background, .bg-transparent):not([role]) {
+	background-color: var(--secondary);
+	border-color: var(--gz-input-border);
+	box-shadow: inset 0 1px 0 rgb(var(--gz-light) / 0.05);
+}
+html[data-gz-material="minimal"] :is(.panel, .bg-popover) button.border:is(.bg-background, .bg-transparent):not([role]):not(:disabled):hover {
+	background-color: var(--gz-key);
+	border-color: var(--gz-input-border-hover);
+}
+html[data-gz-material="minimal"] :is(.panel, .bg-popover) button.border:is(.bg-background, .bg-transparent):not([role]):disabled {
 	background-color: var(--muted);
 	border-color: transparent;
-}
-html[data-gz-material="minimal"] :is(.panel, .bg-popover) button.border:is(.bg-background, .bg-transparent):not([role]):hover {
-	background-color: var(--gz-key);
+	box-shadow: none;
 }
 
 /* ───────────────────────── 8. macOS «Reduce transparency»: glass becomes matte ───────────────────────── */
@@ -320,17 +397,29 @@ html[data-gz-theme] :is(.ease-in, .ease-in-out) {
 	transition-timing-function: var(--gz-ease-out);
 }
 @media (prefers-reduced-motion: no-preference) {
-	html[data-gz-theme] [data-project-view-open] > .panel.absolute {
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) [data-project-view-open] > .panel.absolute {
 		animation: gz-fade var(--gz-dur-fast) var(--gz-ease-out) backwards;
 	}
-	html[data-gz-theme] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl,
-	html[data-gz-theme] .pc-canvas a.rounded-lg {
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl,
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) .pc-canvas a.rounded-lg {
 		transition: transform var(--gz-dur-fast) var(--gz-ease-out), background-color var(--gz-dur-fast) var(--gz-ease-out);
 	}
-	html[data-gz-theme] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl:hover,
-	html[data-gz-theme] .pc-canvas a.rounded-lg:hover {
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl:hover,
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) .pc-canvas a.rounded-lg:hover {
 		transform: translateY(-2px);
 	}
+}
+/* Explicit override neutralizing skin.css dark-mode overlay fade & card hover lift when in-app reduced motion is on */
+html[data-gz-motion="reduced"] [data-project-view-open] > .panel.absolute {
+	animation: none !important;
+}
+html[data-gz-motion="reduced"] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl,
+html[data-gz-motion="reduced"] .pc-canvas a.rounded-lg {
+	transition: none !important;
+}
+html[data-gz-motion="reduced"] .pc-canvas button.bg-foreground\/\[0\.045\].rounded-xl:hover,
+html[data-gz-motion="reduced"] .pc-canvas a.rounded-lg:hover {
+	transform: none !important;
 }
 /* ───────────────────────── 10. Surfaces: five levels that never merge (docs/DESIGN.md §1, S1–S5) ─────────────────────────
    L0 frame (--gz-s0) · L1 panel (--gz-s1) · L2 object (--gz-s2) · L3 floating (--gz-s3) · L4 modal (--gz-s4) + scrim;
