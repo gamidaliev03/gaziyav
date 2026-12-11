@@ -1,0 +1,209 @@
+{
+  "acceptance": {
+    "status": "PASS_IN_SCOPE",
+    "accepted_utc": "2026-12-11T06:27:39.268909+00:00",
+    "version": "1.0.116",
+    "source": "8c5e8a0fee91beb238ece23a885829bff6a89641",
+    "build_id": "kSMT1ZYlgppI_ZZ6nGrIk",
+    "closed_p2": [
+      "VOICE-115-01",
+      "UI115-FOCUS-01",
+      "D6-115-EXPORT-01"
+    ],
+    "independent_reviews": [
+      "Voice and Export cross-review PASS",
+      "Focus cross-review PASS",
+      "Package identity/resources PASS",
+      "Native evidence consistency PASS"
+    ],
+    "gates": {
+      "regression": "160 pass /0 fail /2102assertions /29files",
+      "typecheck": 0,
+      "build": 0,
+      "codesign": 0,
+      "native_smoke": "7/7pass",
+      "native_voice": "EN individual keys; RU Tab/input/Enter",
+      "native_focus": "cold+warm Mixer Escape return",
+      "native_settings": "RU/light/reduced save+reload; cancel+focus;720footer",
+      "native_export": "17s H2641920x1080 510decodedframes, AAC48k stereo,decode0",
+      "profile_preservation": "3 assets /3 timeline elements and exact track equality",
+      "playback": "6s rAF median16.7 p9517.7 both115/116,nointerval>50ms"
+    },
+    "open_p3": [
+      "PlayerTitle live language subscription: accessible title may remain RU until rerender; pre-existing; source+native verified"
+    ],
+    "limits": [
+      "Full all-AI redesign is Gemini work in progress; not part116",
+      "No paid AI calls",
+      "Browser download truthfulness covered producer+component tests, not actual browser disk-write E2E",
+      "Not every codec/effect/window or user project certified",
+      "Startup native/network log warnings retained separately; no blanket all-logs-clean claim"
+    ]
+  },
+  "gates": {
+    "source": "0cfc10909e5b7dead3983b5cca485427a3abfd83",
+    "candidate_version": "1.0.116",
+    "started": "2026-12-11T06:01:19.069453+00:00",
+    "selected_tests": [
+      "src/components/editor/export/__tests__/lifecycle.test.ts",
+      "src/components/ui/__tests__/d2-overlays.test.ts",
+      "src/components/ui/__tests__/dialog-focus.test.ts",
+      "src/components/ui/__tests__/dialog-window-focus.test.ts",
+      "src/components/ui/__tests__/number-field-scrub.test.ts",
+      "src/components/ui/__tests__/tool-window-drag.test.ts",
+      "src/export/__tests__/browser-download-state.test.ts",
+      "src/export/__tests__/compact.test.ts",
+      "src/export/__tests__/d6-export-ui.test.ts",
+      "src/export/__tests__/encoder-config.test.ts",
+      "src/export/__tests__/exact-frames.test.ts",
+      "src/export/__tests__/frame-count.test.ts",
+      "src/export/__tests__/frame-span.test.ts",
+      "src/export/__tests__/kill-when-aborted.test.ts",
+      "src/export/__tests__/mp4-edit-list.test.ts",
+      "src/export/__tests__/place.test.ts",
+      "src/export/__tests__/render-dialog-layout.test.ts",
+      "src/export/__tests__/retained-file.test.ts",
+      "src/export/__tests__/rs111-02-stream-pump.test.ts",
+      "src/export/__tests__/shot-cuts.test.ts",
+      "src/export/__tests__/smooth-probe.test.ts",
+      "src/export/__tests__/space.test.ts",
+      "src/export/__tests__/still-share.test.ts",
+      "src/export/__tests__/target.test.ts",
+      "src/generate/__tests__/voice-audition.test.ts",
+      "src/generate/__tests__/voice-picker-keyboard.browser.test.ts",
+      "src/settings/__tests__/settings-theme-and-menu-focus.test.ts",
+      "src/themes/__tests__/d1-system.test.ts",
+      "src/timeline/__tests__/d3-editing-surfaces.test.ts"
+    ],
+    "checks": [
+      {
+        "name": "targeted-regression",
+        "exit": 0,
+        "elapsed_s": 58.902,
+        "log": "/Users/comp/Development/gaziyav-review-115/integration-evidence/targeted-regression.log"
+      },
+      {
+        "name": "typecheck",
+        "exit": 0,
+        "elapsed_s": 39.522,
+        "log": "/Users/comp/Development/gaziyav-review-115/integration-evidence/typecheck.log"
+      }
+    ]
+  },
+  "build": {
+    "source": "8c5e8a0fee91beb238ece23a885829bff6a89641",
+    "version": "1.0.116",
+    "attempt": 2,
+    "exit": 0,
+    "elapsed_s": 76.794,
+    "build_id": "kSMT1ZYlgppI_ZZ6nGrIk",
+    "required_outputs": {
+      ".next/standalone": true,
+      ".next/static": true,
+      "public/montage-bundle/bundle.js": true,
+      "public/montage-bundle/bundle.js.map": true,
+      "public/montage-bundle/montage-fonts": true
+    }
+  },
+  "package": {
+    "exit": 0,
+    "elapsed_s": 30.068,
+    "source": "8c5e8a0fee91beb238ece23a885829bff6a89641",
+    "version": "1.0.116",
+    "build_id": "kSMT1ZYlgppI_ZZ6nGrIk",
+    "candidate": "/Users/comp/Development/gaziyav-review-115/candidate-116/Gaziyav.app"
+  },
+  "install": {
+    "status": "installed_verified",
+    "installed_utc": "2026-12-11T06:31:03.580175+00:00",
+    "source": "8c5e8a0fee91beb238ece23a885829bff6a89641",
+    "version": "1.0.116",
+    "before": {
+      "plist": "1.0.115",
+      "build_version": "1.0.115",
+      "package": "1.0.115",
+      "build_id": "x1M1j1mtOOaY51d1EiMjJ",
+      "agent_host": "4505eed3d942f438aeb59d0f80cb18f9f7838548f77da136eea4d5a880cffb33"
+    },
+    "after": {
+      "plist": "1.0.116",
+      "build_version": "1.0.116",
+      "package": "1.0.116",
+      "build_id": "kSMT1ZYlgppI_ZZ6nGrIk",
+      "agent_host": "4505eed3d942f438aeb59d0f80cb18f9f7838548f77da136eea4d5a880cffb33"
+    },
+    "backup": "/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.115-before-116.app",
+    "candidate": "/Users/comp/Development/gaziyav-review-115/candidate-116/Gaziyav.app",
+    "signature_exit": 0,
+    "real_user_app_closed_before_replace": true,
+    "user_profile_modified_by_installer": false,
+    "post_install_smoke": "7/7 PASS",
+    "post_install_receipt": "/Users/comp/Development/gaziyav-review-115/native116/post-install/receipt.json"
+  },
+  "export": {
+    "source": "8c5e8a0fee91beb238ece23a885829bff6a89641",
+    "version": "1.0.116",
+    "build_id": "kSMT1ZYlgppI_ZZ6nGrIk",
+    "file": "/Users/comp/Development/gaziyav-review-115/profile116/downloads/Video Dec 11, 12.32.mp4",
+    "sha256": "dc4bb32fcfda6a6344601417c04efa05f2f1ed63d3c472cf0e937a4d7132436c",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "duration": "17.000000",
+          "nb_read_frames": "510"
+        },
+        {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "17.000000",
+          "nb_read_frames": "797"
+        }
+      ],
+      "format": {
+        "duration": "17.000000",
+        "size": "10036342"
+      }
+    },
+    "decode_exit": 0,
+    "decode_log": "",
+    "ui_verified": {
+      "pass": true,
+      "elapsedMs": 14244,
+      "text": "Preparing\nWriting\nChecking\nDone\n\nExport done\n\nSaved Video Dec 11, 12.32.mp4\n\nin ~/Developmen…ofile116/downloads · 10 MB\n\nShow in Finder\nExport again",
+      "stage": "done",
+      "verified": "1",
+      "errors": [],
+      "rejections": []
+    },
+    "same_stream_metadata_as115": true,
+    "baseline_timing_not_comparable": "115 completion observed at27.24s upperbound;116 measured14.244s. No speedup claim."
+  },
+  "preservation": {
+    "pass": true,
+    "project_path": "/editor/136fc7bb-8f84-496d-994f-1e9209ab86ae",
+    "media_count": 3,
+    "timeline_elements": 3,
+    "scene_tracks_identical": true,
+    "asset_ids_types_names_durations_identical": true,
+    "comparison": "synthetic115 closed profile cloned to116 userdata, same origin3715; real user profile not used"
+  },
+  "post_install_smoke": {
+    "exit": 0,
+    "pass": true,
+    "elapsed_s": 23.694,
+    "app": "/Applications/Gaziyav.app",
+    "profile": "/Users/comp/Development/gaziyav-review-115/profile116-post-install",
+    "completed_utc": "2026-12-11T06:32:59.693368+00:00"
+  },
+  "network_event_classification": {
+    "cancelled_ERR_ABORTED": 34,
+    "HTTP_error_responses": 0
+  },
+  "design_status": "Gemini all-AI redesign implementation in progress; not accepted as part116"
+}
