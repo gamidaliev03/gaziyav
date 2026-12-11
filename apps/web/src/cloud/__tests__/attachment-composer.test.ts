@@ -1010,7 +1010,29 @@ describe("AttachmentComposer, SourcePickerPopover & Unified ToolLayout (real Hea
 
 			// Press Escape: popover closes AND focus returns to the `+` trigger button without clearing draft!
 			await pressKey("Escape", "Escape", 27);
-			await wait(80);
+			// Radix retains a closed popover during its CSS exit animation. Wait for the
+			// observable closed/focus state, not a timing guess that flakes under load.
+			const escapeWait = await evalJs(`(async () => {
+				const started = performance.now();
+				const read = () => {
+					const popover = document.querySelector("[data-source-picker-popover]");
+					return {
+						popoverGone: !popover,
+						state: popover?.getAttribute("data-state") ?? null,
+						animation: popover ? getComputedStyle(popover).animationDuration : null,
+						expanded: document.querySelector("[data-attachment-add]")?.getAttribute("aria-expanded"),
+						focusOnAdd: Boolean(document.activeElement?.hasAttribute("data-attachment-add")),
+					};
+				};
+				const initial = read();
+				let current = initial;
+				while (!(current.popoverGone && current.expanded === "false" && current.focusOnAdd) && performance.now() - started < 1000) {
+					await new Promise(requestAnimationFrame);
+					current = read();
+				}
+				return { initial, final: current, elapsed: performance.now() - started };
+			})()`);
+			console.log("ATT118 Escape bounded state", JSON.stringify(escapeWait));
 			const afterEsc = await evalJs<{
 				popoverGone: boolean;
 				focusOnAdd: boolean;

@@ -256,7 +256,7 @@ export function AttachmentComposer({
 					lastError = t("Unsupported file type for this model");
 					continue;
 				}
-				const assigned = assignRoleForMedia(type, roles, next, preferredRoleId);
+				const assigned = assignRoleForMedia(type, roles, next, preferredRoleId, resolveType);
 				if (!assigned.roleId) {
 					lastError = assigned.reason ? localizeAttachmentMessage(assigned.reason, t) : t("Unsupported file type for this model");
 					continue;
@@ -265,6 +265,7 @@ export function AttachmentComposer({
 					uid: makeAttachmentUid(),
 					source,
 					roleId: assigned.roleId,
+					needsRole: assigned.needsRole,
 					status: "ready",
 				});
 				added += 1;
@@ -310,7 +311,7 @@ export function AttachmentComposer({
 					lastError = t("Unsupported file type for this model");
 					continue;
 				}
-				const assigned = assignRoleForMedia(type, roles, next);
+				const assigned = assignRoleForMedia(type, roles, next, undefined, resolveType);
 				if (!assigned.roleId) {
 					lastError = assigned.reason ? localizeAttachmentMessage(assigned.reason, t) : t("Unsupported file type for this model");
 					continue;
@@ -319,6 +320,7 @@ export function AttachmentComposer({
 					uid: makeAttachmentUid(),
 					source,
 					roleId: assigned.roleId,
+					needsRole: assigned.needsRole,
 					status: "ready",
 				});
 				added += 1;
@@ -346,14 +348,16 @@ export function AttachmentComposer({
 			const existing = current[targetIndex];
 			const existingRole = roleById.get(existing.roleId);
 			let nextRoleId = existing.roleId;
-			if (!existingRole || !roleAcceptsType(existingRole, type) || existing.incompatibleReason) {
+			let needsRole = existing.needsRole;
+			if (!existingRole || !roleAcceptsType(existingRole, type) || existing.incompatibleReason || existing.needsRole) {
 				const withoutCurrent = current.filter((item) => item.uid !== uid);
-				const reassigned = assignRoleForMedia(type, roles, withoutCurrent, existing.roleId);
+				const reassigned = assignRoleForMedia(type, roles, withoutCurrent, existing.needsRole ? undefined : existing.roleId, resolveType);
 				if (!reassigned.roleId) {
 					setNotice(reassigned.reason ? localizeAttachmentMessage(reassigned.reason, t) : t("Unsupported file type for this model"));
 					return;
 				}
 				nextRoleId = reassigned.roleId;
+				needsRole = reassigned.needsRole;
 			}
 			setNotice(null);
 			const next = current.map((item) =>
@@ -362,6 +366,7 @@ export function AttachmentComposer({
 							...item,
 							source: replacement,
 							roleId: nextRoleId,
+							needsRole,
 							status: "ready" as const,
 							errorMessage: undefined,
 							incompatibleReason: undefined,
@@ -610,6 +615,9 @@ export function AttachmentComposer({
 										>
 											{displayName}
 										</span>
+									</div>
+
+									<div className="flex min-w-0 flex-wrap items-center gap-1">
 										{mediaType && (
 											<span
 												data-attachment-type-badge={mediaType}
@@ -621,14 +629,12 @@ export function AttachmentComposer({
 										{trimSummary && (
 											<span
 												data-attachment-duration=""
-												className="text-muted-foreground shrink-0 text-[10px] tabular-nums"
+												className="text-muted-foreground max-w-full truncate text-[10px] tabular-nums"
+												title={trimSummary}
 											>
 												{trimSummary}
 											</span>
 										)}
-									</div>
-
-									<div className="flex min-w-0 flex-wrap items-center gap-1">
 										{isUploading && (
 											<span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--gz-ai)]">
 												<Spinner className="size-3" />

@@ -228,6 +228,7 @@ export function schemaAttachmentRoles(
 			accept,
 			max: f.many ? (f.maxItems ?? 16) : 1,
 			required: f.required,
+			requiresExplicitRole: isOptionalSpecializedField(f),
 			allowPlayheadFrame: accept.includes("image"),
 			allowRecord: accept.includes("audio"),
 		};

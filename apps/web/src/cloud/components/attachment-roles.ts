@@ -10,6 +10,8 @@ export interface AttachmentRoleSpec {
 	required?: boolean;
 	allowPlayheadFrame?: boolean;
 	allowRecord?: boolean;
+	/** Optional semantic inputs such as masks need an explicit choice before sending. */
+	requiresExplicitRole?: boolean;
 	maxBytes?: number;
 	maxDurationSec?: number;
 }
@@ -23,6 +25,8 @@ export interface AttachedItem {
 	status?: AttachedItemStatus;
 	errorMessage?: string;
 	incompatibleReason?: string;
+	/** Reserves a compatible slot but cannot be sent until its role is explicitly chosen. */
+	needsRole?: boolean;
 }
 
 export interface AttachmentValidation {
@@ -203,21 +207,38 @@ export function rolesAcceptingType(
 	return specs.filter((spec) => roleAcceptsType(spec, type));
 }
 
-function countByRole(items: readonly AttachedItem[]): Map<string, number> {
+/** A missing or incompatible source never occupies an active attachment slot. */
+function occupiesRole(
+	item: AttachedItem,
+	spec: AttachmentRoleSpec | undefined,
+	resolveType?: MediaTypeResolver,
+): boolean {
+	if (!spec || item.incompatibleReason || item.status === "missing") return false;
+	if (!resolveType) return true;
+	const type = resolveType(item.source);
+	return type !== null && roleAcceptsType(spec, type);
+}
+
+function countByRole(
+	items: readonly AttachedItem[],
+	specs: readonly AttachmentRoleSpec[],
+	resolveType?: MediaTypeResolver,
+): Map<string, number> {
 	const counts = new Map<string, number>();
+	const specById = new Map(specs.map((spec) => [spec.id, spec]));
 	for (const item of items) {
-		if (item.incompatibleReason || item.status === "missing") continue;
+		if (!occupiesRole(item, specById.get(item.roleId), resolveType)) continue;
 		counts.set(item.roleId, (counts.get(item.roleId) ?? 0) + 1);
 	}
 	return counts;
 }
 
 function directRoleMatches(type: SourceType, specs: readonly AttachmentRoleSpec[]): AttachmentRoleSpec[] {
-	return specs.filter((spec) => spec.max > 0 && spec.accept.includes(type));
+	return specs.filter((spec) => !spec.requiresExplicitRole && spec.max > 0 && spec.accept.includes(type));
 }
 
 function indirectRoleMatches(type: SourceType, specs: readonly AttachmentRoleSpec[]): AttachmentRoleSpec[] {
-	return specs.filter((spec) => roleAcceptsType(spec, type) && !spec.accept.includes(type));
+	return specs.filter((spec) => !spec.requiresExplicitRole && roleAcceptsType(spec, type) && !spec.accept.includes(type));
 }
 
 /**
@@ -230,8 +251,9 @@ export function assignRoleForMedia(
 	specs: readonly AttachmentRoleSpec[],
 	existing: readonly AttachedItem[],
 	preferredRoleId?: string,
-): { roleId: string | null; reason?: string } {
-	const counts = countByRole(existing);
+	resolveType?: MediaTypeResolver,
+): { roleId: string | null; reason?: string; needsRole?: boolean } {
+	const counts = countByRole(existing, specs, resolveType);
 	if (preferredRoleId) {
 		const preferred = specs.find((spec) => spec.id === preferredRoleId);
 		if (preferred && roleAcceptsType(preferred, type)) {
@@ -256,7 +278,14 @@ export function assignRoleForMedia(
 		}
 	}
 
-	const allCompatible = [...direct, ...indirect];
+	// A normal add may reserve a specialized slot, but never silently approves its meaning.
+	// Keep the source visible and block Generate until the user chooses a role on the chip.
+	const manual = specs.find((spec) =>
+		spec.requiresExplicitRole && roleAcceptsType(spec, type) && (counts.get(spec.id) ?? 0) < spec.max,
+	);
+	if (manual) return { roleId: manual.id, needsRole: true, reason: "Choose role…" };
+
+	const allCompatible = rolesAcceptingType(type, specs);
 	if (allCompatible.length === 0) {
 		return { roleId: null, reason: "Unsupported file type for this model" };
 	}
@@ -298,6 +327,11 @@ export function reconcileAttachmentsForModel(
 			continue;
 		}
 		const spec = specById.get(item.roleId);
+		if (item.needsRole) {
+			if (spec && roleAcceptsType(spec, type)) used.set(spec.id, (used.get(spec.id) ?? 0) + 1);
+			settled[i] = item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item;
+			continue;
+		}
 		if (spec && roleAcceptsType(spec, type)) {
 			const count = used.get(spec.id) ?? 0;
 			if (count < spec.max) {
@@ -363,7 +397,7 @@ export function reassignAttachmentRole(
 	const index = items.findIndex((item) => item.uid === uid);
 	if (index < 0) return [...items];
 	const moving = items[index];
-	if (moving.roleId === targetRoleId && !moving.incompatibleReason) return [...items];
+	if (moving.roleId === targetRoleId && !moving.incompatibleReason && !moving.needsRole) return [...items];
 
 	const targetSpec = specs.find((spec) => spec.id === targetRoleId);
 	const movingType = resolveType(moving.source);
@@ -373,13 +407,13 @@ export function reassignAttachmentRole(
 
 	const next = items.map((item) => ({ ...item }));
 	const currentInTarget = next.filter(
-		(item) => item.uid !== uid && item.roleId === targetRoleId && !item.incompatibleReason && item.status !== "missing",
+		(item) => item.uid !== uid && item.roleId === targetRoleId && occupiesRole(item, targetSpec, resolveType),
 	);
 
 	const oldRoleId = moving.roleId;
 	const oldSpec = specs.find((spec) => spec.id === oldRoleId);
 
-	next[index] = { ...moving, roleId: targetRoleId, incompatibleReason: undefined };
+	next[index] = { ...moving, roleId: targetRoleId, incompatibleReason: undefined, needsRole: undefined };
 
 	if (currentInTarget.length >= targetSpec.max) {
 		// Displace the last active occupant of targetRoleId (for max=1 this is a direct 1:1 swap).
@@ -393,21 +427,20 @@ export function reassignAttachmentRole(
 					(item, idx) =>
 						idx !== displacedIndex &&
 						item.roleId === oldSpec.id &&
-						!item.incompatibleReason &&
-						item.status !== "missing",
+						occupiesRole(item, oldSpec, resolveType),
 				).length;
 				if (oldCount < oldSpec.max) {
-					next[displacedIndex] = { ...displaced, roleId: oldSpec.id, incompatibleReason: undefined };
+					next[displacedIndex] = { ...displaced, roleId: oldSpec.id, incompatibleReason: undefined, needsRole: oldSpec.requiresExplicitRole || undefined };
 					return next;
 				}
 			}
 			// Try another open compatible role; otherwise mark overflow without deleting.
 			const remainingWithoutDisplaced = next.filter((_, idx) => idx !== displacedIndex);
 			const fallback = displacedType
-				? assignRoleForMedia(displacedType, specs, remainingWithoutDisplaced)
+				? assignRoleForMedia(displacedType, specs, remainingWithoutDisplaced, undefined, resolveType)
 				: { roleId: null };
-			if (fallback.roleId) {
-				next[displacedIndex] = { ...displaced, roleId: fallback.roleId, incompatibleReason: undefined };
+			if (fallback.roleId && !fallback.needsRole) {
+				next[displacedIndex] = { ...displaced, roleId: fallback.roleId, incompatibleReason: undefined, needsRole: undefined };
 			} else {
 				next[displacedIndex] = {
 					...displaced,
@@ -458,6 +491,12 @@ export function validateAttachments(
 		if (isMissing) {
 			itemIssues[item.uid] = MISSING_REFERENCE;
 			if (spec && !firstActiveMissing) firstActiveMissing = MISSING_REFERENCE;
+			continue;
+		}
+
+		if (item.needsRole) {
+			itemIssues[item.uid] = "Choose role…";
+			if (!firstActiveConstraint) firstActiveConstraint = "Choose role…";
 			continue;
 		}
 
@@ -549,16 +588,7 @@ export function canAddMoreAttachments(
 	specs: readonly AttachmentRoleSpec[],
 	resolveType: MediaTypeResolver,
 ): boolean {
-	const counts = new Map<string, number>();
-	for (const item of items) {
-		if (item.incompatibleReason || item.status === "missing") continue;
-		const type = resolveType(item.source);
-		if (!type) continue;
-		const spec = specs.find((s) => s.id === item.roleId);
-		if (spec && roleAcceptsType(spec, type)) {
-			counts.set(spec.id, (counts.get(spec.id) ?? 0) + 1);
-		}
-	}
+	const counts = countByRole(items, specs, resolveType);
 	return specs.some((spec) => spec.max > 0 && (counts.get(spec.id) ?? 0) < spec.max);
 }
 
@@ -568,16 +598,7 @@ export function remainingSlotsForSpecs(
 	specs: readonly AttachmentRoleSpec[],
 	resolveType: MediaTypeResolver,
 ): number {
-	const counts = new Map<string, number>();
-	for (const item of items) {
-		if (item.incompatibleReason || item.status === "missing") continue;
-		const type = resolveType(item.source);
-		if (!type) continue;
-		const spec = specs.find((s) => s.id === item.roleId);
-		if (spec && roleAcceptsType(spec, type)) {
-			counts.set(spec.id, (counts.get(spec.id) ?? 0) + 1);
-		}
-	}
+	const counts = countByRole(items, specs, resolveType);
 	let total = 0;
 	for (const spec of specs) {
 		if (spec.max <= 0) continue;
