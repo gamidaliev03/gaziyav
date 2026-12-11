@@ -23,6 +23,7 @@
 	flex-direction: column;
 	overflow: auto;
 	overscroll-behavior: contain;
+	scroll-padding-bottom: var(--tool-footer-h, 0px);
 }
 
 .adaptive [data-tool-form-body] {
@@ -36,15 +37,23 @@
 .adaptive [data-tool-footer] {
 	min-width: 0;
 	flex: none;
-	max-height: 50%;
+	overflow: visible;
+}
+
+/* Cap alert/preflight banners inside any sticky tool footer so the primary CTA never clips or slides off-screen. */
+.adaptive [data-tool-footer] :is(p, [role="alert"], [data-video-problem], [data-lipsync-problem], [data-error-banner]),
+.legacy [data-tool-footer] :is(p, [role="alert"], [data-video-problem], [data-lipsync-problem], [data-error-banner]),
+.translator [data-translator-footer] :is([role="alert"], [data-translator-error]) {
+	max-height: clamp(3.25rem, 20vh, 5.75rem);
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 
 .adaptive [data-tool-results-region] {
 	min-height: 0;
 	min-width: 0;
 	overflow: auto;
-	border-top: 1px solid var(--border);
+	border-top: 1px solid var(--gz-divider, var(--border));
 	overscroll-behavior: contain;
 }
 
@@ -179,9 +188,9 @@
 	flex-direction: column;
 	gap: 0.75rem;
 	align-self: start;
-	border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+	border: 1px solid var(--gz-panel-edge, color-mix(in srgb, var(--border) 85%, transparent));
 	border-radius: 0.75rem;
-	background: color-mix(in srgb, var(--card) 72%, transparent);
+	background: var(--gz-s2, color-mix(in srgb, var(--card) 72%, transparent));
 	padding: 0.75rem;
 }
 
@@ -347,11 +356,12 @@
 	z-index: 10;
 	min-width: 0;
 	flex: none;
+	margin-top: auto;
 }
 
 .translator [data-translator-video] {
 	width: 100%;
-	height: clamp(7rem, 42cqi, 9rem);
+	height: clamp(5.5rem, min(36cqi, 28vh), 9rem);
 	object-fit: contain;
 }
 
@@ -359,18 +369,23 @@
 	.translator [data-translator-workspace] {
 		display: grid;
 		grid-template-columns: minmax(19rem, 0.92fr) minmax(22rem, 1.08fr);
-		grid-template-rows: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-areas:
+			"source studio"
+			"source footer";
 		overflow: hidden;
 	}
 
 	.translator [data-translator-source] {
+		grid-area: source;
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		border-right: 1px solid var(--border);
+		border-right: 1px solid var(--gz-divider, var(--border));
 	}
 
 	.translator [data-translator-studio] {
+		grid-area: studio;
 		min-height: 0;
 		overflow: hidden;
 	}
@@ -383,11 +398,13 @@
 	}
 
 	.translator [data-translator-footer] {
+		grid-area: footer;
 		position: static;
+		margin-top: 0;
 	}
 
 	.translator [data-translator-video] {
-		height: clamp(13rem, 36vh, 24rem);
+		height: clamp(12rem, 34vh, 24rem);
 	}
 }
 
@@ -423,11 +440,7 @@
 .legacy [data-tool-footer] {
 	min-width: 0;
 	flex: 0 0 auto;
-}
-
-.legacy[data-tool-layout="narrow"]:not([data-tool-short]) [data-tool-footer] {
-	max-height: 50%;
-	overflow-y: auto;
+	overflow: visible;
 }
 
 .legacy [data-tool-footer]:empty {
@@ -550,17 +563,17 @@
 
 .legacy[data-tool-layout="wide"] [data-tool-form] {
 	grid-area: form;
-	border-right: 1px solid var(--border);
+	border-right: 1px solid var(--gz-divider, var(--border));
 }
 
 .legacy[data-tool-layout="wide"] [data-tool-footer] {
 	grid-area: footer;
-	border-right: 1px solid var(--border);
+	border-right: 1px solid var(--gz-divider, var(--border));
 }
 
 .legacy[data-tool-layout="wide"] [data-tool-stage] {
 	grid-area: stage;
-	border-right: 1px solid var(--border);
+	border-right: 1px solid var(--gz-divider, var(--border));
 }
 
 .legacy[data-tool-layout="wide"] [data-tool-results] {

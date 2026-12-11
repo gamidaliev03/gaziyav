@@ -83,19 +83,18 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 			setMode(toolModeFor(r.width));
 			setShort(r.height < 420 && (!!adaptive || !el.closest("[data-tool-window]")));
 			if (adaptive) el.style.setProperty("--tool-height", `${r.height}px`);
-			else syncFooter();
+			syncFooter();
 		};
 		on();
 		const ro = new ResizeObserver(on);
 		ro.observe(el);
 		const f = footerRef.current;
-		if (!adaptive && f) ro.observe(f);
+		if (f) ro.observe(f);
 		return () => ro.disconnect();
 	}, [root, adaptive]);
 	// Keep --tool-footer-h synchronously up to date on React commits (e.g. when a validation banner
 	// appears inside foot) so scrollIntoView immediately reserves room above the sticky footer.
 	useLayoutEffect(() => {
-		if (adaptive) return;
 		const el = root.current;
 		const f = footerRef.current;
 		if (!el || !f) return;
@@ -113,11 +112,11 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 	}, [scope, staged]);
 
 	const heading = (
-		<div className="flex h-9 shrink-0 items-center gap-2 border-b px-3" data-tool-results-heading>
-			<HugeiconsIcon icon={Album02Icon} className="text-primary/80 size-4" />
+		<div className="border-[var(--gz-divider,var(--border))] flex h-9 shrink-0 items-center gap-2 border-b px-3" data-tool-results-heading>
+			<HugeiconsIcon icon={Album02Icon} className="size-4 text-[var(--gz-ai)]" />
 			<span className="min-w-0 flex-1 truncate text-xs font-semibold">{t("Takes")}</span>
 			{takeCount > 0 && (
-				<span className="bg-primary/12 text-primary rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums">
+				<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-px text-[10px] font-semibold text-[var(--gz-ai)] tabular-nums">
 					{takeCount}
 				</span>
 			)}
@@ -141,7 +140,7 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 						<div className="scrollbar-hidden" data-tool-form>
 							<div data-tool-form-body>{form}</div>
 						</div>
-						<div data-tool-footer>{foot}</div>
+						<div ref={footerRef} data-tool-footer>{foot}</div>
 					</section>
 					<div data-tool-results-region data-tool-has-preview={staged ? "" : undefined}>
 						<section data-tool-stage hidden={!staged} aria-label={t("Preview")}>
@@ -202,9 +201,11 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 										{emptyStage}
 									</div>
 								) : (
-									<div data-tool-results-empty="default">
-										<HugeiconsIcon icon={Album02Icon} className="size-12 opacity-40" strokeWidth={1.5} />
-										<span className="text-xs font-medium">{t("No takes yet")}</span>
+									<div data-tool-results-empty="default" data-gz-empty>
+										<span className="grid size-12 place-items-center rounded-2xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
+											<HugeiconsIcon icon={Album02Icon} className="size-6" strokeWidth={1.5} />
+										</span>
+										<span className="text-foreground text-xs font-semibold">{t("No takes yet")}</span>
 										<span className="max-w-56 text-[11px] leading-4">{t("Your results and history will appear here")}</span>
 									</div>
 								)

@@ -198,7 +198,11 @@ export function MediaClipToolDialog({ asset, kind, onClose }: { asset: MediaAsse
 										)}
 									</>
 								)}
-								{problem && <p className="text-destructive text-[11px] leading-4">{problem}</p>}
+								{problem && (
+									<p role="alert" className="text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] rounded-lg border px-2.5 py-1.5 text-[11px] leading-4">
+										{problem}
+									</p>
+								)}
 							</div>
 						}
 						results={
@@ -219,23 +223,40 @@ export function MediaClipToolDialog({ asset, kind, onClose }: { asset: MediaAsse
 								</GenList>
 							</div>
 						}
-						foot={
-							<div className="bg-background flex shrink-0 flex-wrap items-center justify-end gap-2 border-t p-3" data-media-clip-footer>
-								{busy && (
-									<span className="text-muted-foreground mr-auto flex min-w-0 items-center gap-2 text-xs">
-										<Spinner className="size-3.5 shrink-0" />
-										<span className="truncate">{busy}</span>
-									</span>
-								)}
-								<Button variant="ghost" className="h-8" disabled={!!busy} onClick={onClose}>
-									{t("Close")}
-								</Button>
-								<Button className="h-8" disabled={!!busy || !!problem || (kind === "lipsync" && !text.trim())} onClick={() => void go()} data-media-clip-tool-run>
-									{busy && <Spinner className="size-3" />}
-									{takes.length ? t("Another take") : t(kind === "lipsync" ? "Lipsync" : "Translate")}
-								</Button>
-							</div>
-						}
+						foot={(() => {
+							const disabledReason = !busy ? (problem || (kind === "lipsync" && !text.trim() ? t("What they say") : "")) : "";
+							return (
+								<div className="bg-background border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-1.5 border-t p-3" data-media-clip-footer>
+									{disabledReason && (
+										<p id="media-clip-disabled-reason" className="text-muted-foreground text-[11px] leading-snug" data-cta-disabled-reason="media-clip">
+											{disabledReason}
+										</p>
+									)}
+									<div className="flex flex-wrap items-center justify-end gap-2">
+										{busy && (
+											<span className="text-[var(--gz-ai)] mr-auto flex min-w-0 items-center gap-2 text-xs font-medium">
+												<Spinner className="size-3.5 shrink-0" />
+												<span className="truncate">{busy}</span>
+											</span>
+										)}
+										<Button variant="ghost" className="h-8" disabled={!!busy} onClick={onClose}>
+											{t("Close")}
+										</Button>
+										<Button
+											className="h-8"
+											disabled={!!busy || !!problem || (kind === "lipsync" && !text.trim())}
+											title={disabledReason || undefined}
+											aria-describedby={disabledReason ? "media-clip-disabled-reason" : undefined}
+											onClick={() => void go()}
+											data-media-clip-tool-run
+										>
+											{busy && <Spinner className="size-3" />}
+											{takes.length ? t("Another take") : t(kind === "lipsync" ? "Lipsync" : "Translate")}
+										</Button>
+									</div>
+								</div>
+							);
+						})()}
 					/>
 				</div>
 			</DialogContent>
