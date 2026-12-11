@@ -1,0 +1,92 @@
+[
+  {
+    "case": "dialog-glass-dark-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "dialog-primary": 0.0,
+      "dialog-cancel": 0.0
+    }
+  },
+  {
+    "case": "dialog-minimal-dark-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "dialog-primary": 0.0,
+      "dialog-cancel": 0.0
+    }
+  },
+  {
+    "case": "dialog-minimal-light-360-20",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "dialog-primary": 0.0,
+      "dialog-cancel": 0.0
+    }
+  },
+  {
+    "case": "tool-glass-dark-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  },
+  {
+    "case": "tool-glass-light-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  },
+  {
+    "case": "tool-minimal-dark-320-20",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  },
+  {
+    "case": "tool-minimal-dark-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  },
+  {
+    "case": "tool-minimal-light-360-24",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  },
+  {
+    "case": "workspace-minimal-light-720-16",
+    "maxDeltaCssPx": 0,
+    "deltas": {
+      "window": 0,
+      "header": 0,
+      "tool-primary": 0.0,
+      "tool-cancel": 0.0
+    }
+  }
+]

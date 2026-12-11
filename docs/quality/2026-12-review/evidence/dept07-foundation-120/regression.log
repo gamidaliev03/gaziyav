@@ -1,0 +1,68 @@
+bun test v1.2.18 (0d4089ea)
+
+src/themes/__tests__/themes.test.ts:
+(pass) contrast (WCAG AA) of both looks > minimal · dark [132.90ms]
+(pass) contrast (WCAG AA) of both looks > minimal · light [182.02ms]
+(pass) contrast (WCAG AA) of both looks > glass · dark [317.54ms]
+(pass) contrast (WCAG AA) of both looks > glass · light [401.86ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > the two looks, Minimal first and the default [4.53ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > the accent changes the variables; the same state gives the same CSS [8.05ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > Minimal uses D1 Studio Obsidian / Alabaster opaque surfaces, recessed wells, structural edge, primary & AI accents [0.92ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > Minimal's sliders and tint belong to the glass: they change nothing in Minimal (and are kept for glass) [4.47ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > the glass's dark variant is darker than it was (27.11): the panels sit where the chat's pane sat, the player as before [1.26ms]
+(pass) two looks: Minimal (the default) and Liquid glass, each dark and light > the glass's light variant keeps its colours [0.90ms]
+(pass) a stored state is made safe > junk becomes the default [0.13ms]
+(pass) a stored state is made safe > a good state is kept [0.06ms]
+(pass) a stored state is made safe > a look that is gone becomes Minimal (not glass); the accent, the tint and the sliders are kept [22.73ms]
+(pass) a stored state is made safe > the one-time move: legacy records (ev <= 4) open as Minimal; ev 5 & 6 preserve explicit family choice [2.23ms]
+(pass) the boot script > nothing stored: Minimal in either variant [4.64ms]
+(pass) the boot script > a stored look of this version comes back before the first paint, Minimal or Liquid glass, with its accent [5.52ms]
+(pass) the boot script > a stored look that is gone is never painted: the first frame is Minimal, dark as dark and light as light [45.65ms]
+(pass) the boot script > 1.0.74's glass record (version 4, the real CSS) is not painted: the first frame is Minimal, no flash of glass [7.84ms]
+(pass) the boot script > a record of this version that names a removed look, or no material, falls back to Minimal [4.75ms]
+(pass) the boot script > «As it was» stored (no CSS at all) and a broken store fall back to Minimal [6.17ms]
+(pass) the boot script > the page changes the look at once through apply() [3.01ms]
+(pass) no trace of a removed look > the files of the pack and of the skin contract are gone [0.27ms]
+(pass) no trace of a removed look > themes.css knows the two looks only, and Minimal's own rules are back [1.53ms]
+(pass) no trace of a removed look > the engine's CSS and the Settings section name no other look [3.58ms]
+
+src/themes/__tests__/d1-system.test.ts:
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > surface hierarchy separates room (L0), panel (L1), raised tile (L2), recessed input well, and floating surfaces [0.71ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > accent system provides distinct primary, restrained AI accent, and semantic status soft/border tokens — all WCAG AA [34.64ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > themes.css restores structural hairlines, input borders, accent active tabs, disabled flat CTA, and clear focus ring [0.99ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > in-app motion preference (system | reduced) integrates across state, boot, globals.css, appearance UI & Russian i18n [1.38ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > D1 regressions (BUG-01..05): timeline no-squeeze specificity, valid LightningCSS ::after reduced-motion selectors, skin.css neutralizer, and popover validation cascade [539.51ms]
+
+src/themes/__tests__/surfaces.test.ts:
+(pass) surfaces S1–S4 of Liquid glass > minimal · dark [11.71ms]
+(pass) surfaces S1–S4 of Liquid glass > minimal · light [6.41ms]
+(pass) surfaces S1–S4 of Liquid glass > glass · dark [11.38ms]
+(pass) surfaces S1–S4 of Liquid glass > glass · light [12.53ms]
+(pass) surfaces S1–S4 of Liquid glass > S1: the timeline is a panel on the frame — ≥ 4 L* from the room in both variants, at every tint [11.66ms]
+
+src/components/ui/__tests__/foundation-120.test.ts:
+(pass) 120 foundation: real Button variants keep theme identity, visible keyboard focus and precise timeline controls [4634.39ms]
+(pass) 120 foundation: actual windows retain geometry, actions and focus across compact RU and both materials [9750.82ms]
+(pass) 120 foundation: entrance is bounded, idle settles, and app reduced motion preserves visible controls [1846.71ms]
+(skip) 120 foundation: OS reduced motion suppresses entry and press effects without hiding progress
+
+src/components/ui/__tests__/tool-window-drag.test.ts:
+(pass) UX-05: floating tool-window drag/resize transactions > pointercancel followed by lostpointercapture restores the starting rect with zero persisted commits [0.90ms]
+(pass) UX-05: floating tool-window drag/resize transactions > Escape during resize cancels, stops propagation, restores start rect, and commits nothing
+(pass) UX-05: floating tool-window drag/resize transactions > unrelated second pointer cannot move, cancel, or commit the active drag; matching pointerup commits once
+(pass) UX-05: floating tool-window drag/resize transactions > unexpected lostpointercapture, window blur, and host unmount each roll back without committing [0.43ms]
+(pass) UX-05: floating tool-window drag/resize transactions > fitToolRect refits saved offscreen coordinates onto a smaller display keeping Close and Restore reachable [0.02ms]
+(pass) UIST-111-05: ToolWindow commits matching pointerup coordinates across move and all 8 resize edges > recomputes final rect from matching pointerup coords when they differ from last pointermove (all 8 edges + move) [0.19ms]
+(pass) UIST-111-05: ToolWindow commits matching pointerup coordinates across move and all 8 resize edges > control: matching pointermove and pointerup coords produce identical rect; clamping holds on overshoot pointerup
+
+src/components/ui/__tests__/dialog-focus.test.ts:
+(pass) UIST-111-C02: DialogContent restores focus to connected trigger after close animation > restores focus to connected trigger across controlled, conditional, and DialogTrigger dialogs, while respecting restoreFocus={false}, detached triggers, and chained modals [4770.73ms]
+
+1 tests skipped:
+(skip) 120 foundation: OS reduced motion suppresses entry and press effects without hiding progress
+
+ 45 pass
+ 1 skip
+ 0 fail
+ 1452 expect() calls
+Ran 46 tests across 6 files. [23.46s]

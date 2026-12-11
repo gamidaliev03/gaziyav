@@ -1,0 +1,13 @@
+bun test v1.2.18 (0d4089ea)
+
+src/components/ui/__tests__/foundation-120.test.ts:
+(skip) 120 foundation: real Button variants keep theme identity, visible keyboard focus and precise timeline controls
+(skip) 120 foundation: actual windows retain geometry, actions and focus across compact RU and both materials
+(skip) 120 foundation: entrance is bounded, idle settles, and app reduced motion preserves visible controls
+(pass) 120 foundation: OS reduced motion suppresses entry and press effects without hiding progress [2239.95ms]
+
+ 1 pass
+ 3 skip
+ 0 fail
+ 6 expect() calls
+Ran 4 tests across 1 file. [2.31s]
