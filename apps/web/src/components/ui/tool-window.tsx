@@ -354,6 +354,7 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 			data-gz-surface="window"
 			data-gz-entering={entering ? "" : undefined}
 			data-tool-window={id}
+			data-tool-window-active={active ? "true" : "false"}
 			data-tool-window-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
 			className={cn(
 				"bg-popover text-popover-foreground fixed z-[120] flex flex-col rounded-lg border shadow-[0_8px_32px_rgba(0,0,0,0.28)] outline-hidden select-none",

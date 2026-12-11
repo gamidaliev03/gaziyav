@@ -22,6 +22,13 @@ html[data-gz-theme] {
 	--default-transition-timing-function: var(--gz-ease-out);
 	-webkit-font-smoothing: antialiased;
 }
+/* Legacy panel defaults use white labels. The theme engine chooses ink for bright fills, including custom accents;
+   inherit that checked pairing instead of overriding it inside a panel. */
+html[data-gz-theme] .panel {
+	--primary-foreground: inherit;
+	--destructive-foreground: inherit;
+	--constructive-foreground: inherit;
+}
 /* three sizes in the editor's chrome — 11 (secondary), 12 (body), 13 (titles, values) — instead of eight */
 html[data-gz-theme] :is(.pc-header, .panel, .bg-popover, .pc-canvas, [data-settings]) :is(.text-\[10px\], .text-\[10\.5px\], .text-\[0\.65rem\], .text-\[11\.5px\]) {
 	font-size: 11px;
@@ -205,19 +212,35 @@ html[data-gz-theme] button.bg-primary:disabled {
 	color: var(--muted-foreground);
 	filter: none;
 }
-html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled),
-html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10) {
+/* The shared Button has a semantic marker: responsive h-auto actions get the same finish.
+   Keep the height-based fallback for existing raw buttons/links so they retain their chosen theme. */
+html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled, [aria-disabled="true"]),
+html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):not([aria-disabled="true"]),
+html[data-gz-theme] [data-gz-button][data-variant="default"].bg-primary:not(:disabled, [aria-disabled="true"]) {
 	background-image: linear-gradient(180deg, var(--gz-accent-top), var(--gz-accent-bottom));
 	box-shadow: var(--gz-accent-glow);
-	transition: filter var(--gz-dur-micro) var(--gz-ease-out), transform var(--gz-dur-micro) var(--gz-ease-out), box-shadow var(--gz-dur-micro) var(--gz-ease-out);
+	filter: none;
+	transition: transform var(--gz-dur-micro) var(--gz-ease-out), background-color var(--gz-dur-micro) var(--gz-ease-out), border-color var(--gz-dur-micro) var(--gz-ease-out), color var(--gz-dur-micro) var(--gz-ease-out), opacity var(--gz-dur-micro) var(--gz-ease-out);
 }
-html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled):hover,
-html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):hover {
-	filter: brightness(1.07);
+html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled, [aria-disabled="true"]):hover,
+html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):not([aria-disabled="true"]):hover,
+html[data-gz-theme] [data-gz-button][data-variant="default"].bg-primary:not(:disabled, [aria-disabled="true"]):hover {
+	/* Both existing gradient stops are contrast-checked; brightness() could weaken their label contrast. */
+	background-image: linear-gradient(180deg, var(--gz-accent-bottom), var(--gz-accent-top));
+	filter: none;
 }
-html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled):active,
-html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):active {
-	filter: brightness(0.95);
+html[data-gz-theme] button.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10, .h-\[22px\]):not(:disabled, [aria-disabled="true"]):active,
+html[data-gz-theme] a.bg-primary:is(.h-6, .h-7, .h-8, .h-9, .h-10):not([aria-disabled="true"]):active,
+html[data-gz-theme] [data-gz-button][data-variant="default"].bg-primary:not(:disabled, [aria-disabled="true"]):active {
+	background-image: linear-gradient(var(--gz-accent-bottom), var(--gz-accent-bottom));
+	filter: none;
+}
+html[data-gz-theme] [data-gz-button].bg-primary[aria-disabled="true"] {
+	background-color: var(--muted);
+	background-image: none;
+	box-shadow: none;
+	color: var(--muted-foreground);
+	filter: none;
 }
 
 /* ───────────────────────── 6. Wells: fields, sliders, switches, scrollbars ───────────────────────── */
@@ -504,4 +527,57 @@ html.dark[data-gz-material="glass"] .group:not(:hover) > [data-project-card] > :
 }
 html[data-gz-theme] [data-project-card] > :is(.aspect-square, .aspect-video) {
 	background-color: var(--gz-s1);
+}
+
+
+/* ───────────────────────── 11. Window finish: a lit header, quiet body and clear actions ─────────────────────────
+   Existing surface and accent tokens only. The rim and tint are static; no padding, font size or geometry changes. */
+html[data-gz-theme] .bg-popover.border:is([data-gz-surface="dialog"], [data-gz-surface="window"]) {
+	box-shadow: inset 0 1px 0 rgb(var(--gz-light) / 0.1), var(--gz-shadow-modal);
+}
+html[data-gz-theme] :is([data-dialog-header], [data-tool-window-title], [data-workspace-header]) {
+	background-color: var(--gz-s4-track);
+	background-image: linear-gradient(112deg, var(--gz-header-tint, var(--gz-accent-soft)), transparent 68%);
+	border-bottom-color: var(--gz-line-in);
+	box-shadow: inset 0 1px 0 var(--gz-accent-border);
+}
+html[data-gz-theme] [data-tool-window-active="false"] {
+	--gz-header-tint: transparent;
+}
+html[data-gz-theme] [data-tool-window-active="false"] [data-tool-window-title] {
+	box-shadow: inset 0 1px 0 var(--gz-line-in);
+}
+html[data-gz-theme] [data-dialog-footer] {
+	background-color: var(--gz-s4-track);
+	border-top-color: var(--gz-line-in);
+}
+/* An outline remains independent of a theme's raised-button shadow and appears without a transition. */
+html[data-gz-theme] [data-gz-button]:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+/* Precision editing does not inherit the raised CTA finish or its transitions. The existing active-transform
+   exemption in globals.css remains authoritative; this guard also beats the legacy dark-skin button selectors. */
+html[data-gz-theme] [data-timeline-tracks-scroll] [data-gz-button].bg-primary {
+	background-image: none !important;
+	box-shadow: none !important;
+	filter: none !important;
+	transition: none !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+	html[data-gz-theme]:not([data-gz-motion="reduced"]) :is(
+		[data-gz-surface="dialog"][data-state="open"],
+		[data-gz-surface="window"][data-gz-entering]
+	) {
+		animation-duration: var(--gz-dur-base);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html[data-gz-theme] [data-gz-button] {
+		transition: none !important;
+	}
+}
+html[data-gz-motion="reduced"] [data-gz-button],
+html[data-gz-motion="reduced"] [role="progressbar"] > [data-state] {
+	transition: none !important;
 }
