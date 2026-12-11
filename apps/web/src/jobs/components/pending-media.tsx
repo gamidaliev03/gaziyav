@@ -5,13 +5,14 @@
 // real item takes its place (same spot, a small settle). Waiting with nothing measured: the still breathes. Failed: it
 // stops, dims, a retry glyph. No words: the owner, 13.11 — state is shown by behaviour.
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { Cancel01Icon, Image02Icon, MusicNote01Icon, RefreshIcon, Video01Icon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, Cancel01Icon, Image02Icon, MusicNote01Icon, RefreshIcon, Video01Icon } from "@hugeicons/core-free-icons";
 import { useMemo } from "react";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { compareMedia, type SortableMedia } from "@/search/media-sort";
 import { type Job, type PendingMedia, type SpriteFrame, jobCenter, useJobsStore } from "../store";
+import { isAiJob } from "./activity";
 
 /** The class a just-landed Media item mounts with (tailwindcss-animate): it settles in from its placeholder. */
 export const SETTLE_CLASS = "gz-landed animate-in fade-in-50 zoom-in-95 duration-200 ease-out";
@@ -115,6 +116,7 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 	const t = useT();
 	const job = useJob(initial.id) ?? initial;
 	const media = job.place?.media as PendingMedia;
+	const ai = isAiJob(job);
 	const failed = job.status === "error";
 	const known = job.progress != null && job.status === "running";
 	const p = failed ? 0 : Math.max(0, Math.min(1, job.progress ?? 0));
@@ -140,7 +142,7 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					aria-label={t("Retry")}
 					title={job.message ? `${t("Retry")} — ${job.message}` : t("Retry")}
 					className={cn(
-						"grid place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/85",
+						"focus-visible:ring-ring grid place-items-center rounded-full bg-black/70 text-white transition-colors hover:bg-black/85 focus-visible:ring-2 focus-visible:outline-hidden",
 						compact ? "size-5 shrink-0" : "absolute top-1/2 left-1/2 z-10 size-7 -translate-x-1/2 -translate-y-1/2",
 					)}
 					onClick={(e) => {
@@ -151,6 +153,18 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					<HugeiconsIcon icon={RefreshIcon} className="size-3.5" />
 				</button>
 			)}
+			{failed && !job.retry && (
+				<span
+					data-pending-error-badge
+					aria-label={t("Failed")}
+					className={cn(
+						"text-destructive grid place-items-center rounded-full bg-[var(--gz-err-soft)]",
+						compact ? "size-5 shrink-0" : "pointer-events-none absolute top-1/2 left-1/2 z-10 size-7 -translate-x-1/2 -translate-y-1/2 border border-[var(--gz-err-border)]",
+					)}
+				>
+					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+				</span>
+			)}
 			{(failed || job.cancel) && (
 				<button
 					type="button"
@@ -158,7 +172,7 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					aria-label={failed ? t("Remove") : t("Cancel")}
 					title={failed ? t("Remove") : t("Cancel")}
 					className={cn(
-						"grid place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85 focus-visible:opacity-100",
+						"focus-visible:ring-ring grid place-items-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/85 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden",
 						compact ? "size-5 shrink-0" : "absolute top-0.5 right-0.5 size-5",
 					)}
 					onClick={(e) => {
@@ -173,7 +187,13 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 	);
 	const stillBox = (
 		<div
-			className={cn("absolute inset-0", !known && !failed && "animate-[gz-breathe_1.6s_ease-in-out_infinite]", failed && "opacity-40")}
+			className={cn(
+				"absolute inset-0 motion-reduce:transition-none! [[data-gz-motion=reduced]_&]:transition-none!",
+				!known &&
+					!failed &&
+					"animate-[gz-breathe_1.6s_ease-in-out_infinite] motion-reduce:animate-none! [[data-gz-motion=reduced]_&]:animate-none!",
+				failed && "opacity-40",
+			)}
 			style={look}
 		>
 			<Still still={media.still} type={media.type} />
@@ -182,6 +202,7 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 	const attrs = {
 		"data-pending-media": media.assetId,
 		"data-pending-status": job.status,
+		"data-pending-tone": failed ? "error" : ai ? "ai" : "primary",
 		"data-pending-progress": known ? String(Math.round(p * 1000) / 1000) : "",
 		title: failed && job.message ? job.message : `${media.name}${job.by === "claude" ? ` · ${t("by Claude")}` : ""}`,
 		...(job.by === "claude" ? { "data-job-by": "claude" } : {}),
@@ -189,12 +210,12 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 	if (variant === "compact") {
 		return (
 			<div {...attrs} className="group relative flex h-8 w-full items-center gap-3 px-1">
-				<div className="relative size-6 shrink-0 overflow-hidden rounded-sm bg-accent">{stillBox}</div>
-				<span className={cn("w-full flex-1 truncate text-left text-sm", failed && "text-muted-foreground")}>
+				<div className={cn("relative size-6 shrink-0 overflow-hidden rounded-sm bg-accent", failed && "ring-1 ring-[var(--gz-err-border)]")}>{stillBox}</div>
+				<span className={cn("w-full flex-1 truncate text-left text-sm", failed && "text-destructive")}>
 					{media.name}
-					{job.by === "claude" && <span className="text-muted-foreground ml-1.5 text-xs">· {t("by Claude")}</span>}
+					{job.by === "claude" && <span className="ml-1.5 text-xs text-[var(--gz-ai)]">· {t("by Claude")}</span>}
 				</span>
-				{known && <span className="text-muted-foreground text-[11px] tabular-nums">{percent}%</span>}
+				{known && <span className={cn("text-[11px] font-medium tabular-nums", ai ? "text-[var(--gz-ai)]" : "text-muted-foreground")}>{percent}%</span>}
 				<div className="flex shrink-0 items-center gap-1">{controls}</div>
 			</div>
 		);
@@ -202,10 +223,10 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 	return (
 		<div {...attrs} className="group relative w-full">
 			<div className="relative flex h-auto w-full cursor-default flex-col gap-1">
-				<AspectRatio ratio={1} className="bg-accent relative overflow-hidden">
+				<AspectRatio ratio={1} className={cn("bg-accent relative overflow-hidden rounded-md", failed && "ring-1 ring-[var(--gz-err-border)]")}>
 					{stillBox}
 					{known && (
-						<div className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-xs text-white tabular-nums" data-pending-percent>
+						<div className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-xs font-medium text-white tabular-nums" data-pending-percent>
 							{percent}%
 						</div>
 					)}
@@ -213,7 +234,10 @@ export function PendingMediaTile({ job: initial, variant = "grid" }: { job: Job;
 					{known && (
 						<div
 							data-pending-edge
-							className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary"
+							className={cn(
+								"absolute inset-x-0 bottom-0 h-0.5 origin-left motion-reduce:transition-none! [[data-gz-motion=reduced]_&]:transition-none!",
+								ai ? "bg-[var(--gz-ai)]" : "bg-primary",
+							)}
 							style={{ transform: `scaleX(${p})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
 						/>
 					)}

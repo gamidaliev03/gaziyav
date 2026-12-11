@@ -4,14 +4,17 @@
 // line, Post now or Schedule, and the list of posts (progress, link, Retry, Cancel). The ticked accounts get the video
 // through Late's API — no window, nothing to press on a site. Without a Late key the sheet's one step is pasting it
 // (checked with Late, then the accounts appear in place): no site window to post through any more (docs/SHARE.md).
+import { Alert02Icon, Cancel01Icon, SparklesIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -558,9 +561,9 @@ function PostSheet({ close }: { close: () => void }) {
 				{lateOn && <LateWhere accounts={lateAccounts} picked={pickedIds} pick={pick} busy={busy} connectTo={(p, reconnect) => void connectTo(p, reconnect)} />}
 
 				{!vertical && (
-					<div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs" data-post-not-vertical>
+					<div className="flex items-start gap-2.5 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2.5 text-xs" data-post-not-vertical>
 						<Checkbox id="post-make-vertical" checked={makeVertical} onCheckedChange={(v) => setMakeVertical(!!v)} className="mt-0.5" data-post-make-vertical />
-						<label htmlFor="post-make-vertical">
+						<label htmlFor="post-make-vertical" className="min-w-0 leading-relaxed break-words">
 							{makeVertical
 								? t("Make it vertical (9:16) when posting: this project is {w}×{h}. Only the posted video is made vertical, the face or subject kept in the frame; the project stays as it is.", { w: shownCanvas.width, h: shownCanvas.height })
 								: t("Posting as it is ({w}×{h}): Shorts, Reels and TikTok will show it with bars.", { w: shownCanvas.width, h: shownCanvas.height })}
@@ -570,11 +573,20 @@ function PostSheet({ close }: { close: () => void }) {
 
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<span className="text-muted-foreground text-xs">{smmOn ? t("Each platform's own post") : t("Title, description, hashtags (for every site)")}</span>
-					<span className="flex items-center gap-2">
+					<span className="flex flex-wrap items-center gap-2">
 						<SmmButton platforms={tableIds} disabled={!!busy} />
 						{!smmOn && (
-							<Button size="sm" variant="secondary" className="h-7 gap-1 px-2 text-xs" disabled={!!busy} onClick={() => void write()} data-post-write title={t("Gaziyav AI writes them from the project: its speech, the text on screen, the clips")}>
-								{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI")}
+							<Button
+								size="sm"
+								variant="secondary"
+								className="h-7 gap-1 border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-2 text-xs text-[var(--gz-ai)] hover:opacity-90"
+								disabled={!!busy}
+								onClick={() => void write()}
+								data-post-write
+								title={t("Gaziyav AI writes them from the project: its speech, the text on screen, the clips")}
+							>
+								<HugeiconsIcon icon={SparklesIcon} className="size-3.5" aria-hidden="true" />
+								{busy === "write" ? t("Writing…") : t("✨ Write with Gaziyav AI").replace(/^✨\s*/, "")}
 							</Button>
 						)}
 					</span>
@@ -631,7 +643,7 @@ function PostSheet({ close }: { close: () => void }) {
 				</section>
 
 				{youtubeSelected && (
-					<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-youtube-settings>
+					<section className="flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3.5 py-3" data-post-youtube-settings>
 						<div className="flex flex-wrap items-center gap-3">
 							<div className="flex items-center gap-2">
 								<span className="text-muted-foreground text-xs">{t("Visibility (YouTube)")}</span>
@@ -667,13 +679,14 @@ function PostSheet({ close }: { close: () => void }) {
 							</div>
 						</div>
 						{youtubeAudienceMissing && (
-							<p className="text-destructive text-xs" data-post-youtube-audience-required>
-								{t("YouTube: choose the audience (Made for kids or Not made for kids).")}
+							<p className="text-destructive flex items-start gap-1.5 text-xs" role="alert" data-post-youtube-audience-required>
+								<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+								<span className="min-w-0 break-words">{t("YouTube: choose the audience (Made for kids or Not made for kids).")}</span>
 							</p>
 						)}
 						<div className="flex flex-wrap items-center gap-2 text-xs" data-post-youtube-artwork>
 							<span className="text-muted-foreground">{t("YouTube artwork")}</span>
-							<div className="bg-foreground/[0.05] flex gap-0.5 rounded-lg p-0.5">
+							<div className="flex gap-0.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5">
 								{(["auto", "custom"] as const).map((k) => (
 									<button
 										key={k}
@@ -681,19 +694,22 @@ function PostSheet({ close }: { close: () => void }) {
 										onClick={() => setArtworkMode(k)}
 										aria-pressed={artworkMode === k}
 										data-post-youtube-artwork-mode={k}
-										className={cn("h-6 rounded-md px-2 text-xs", artworkMode === k ? "bg-background font-medium shadow-sm" : "text-muted-foreground")}
+										className={cn(
+											"focus-visible:ring-ring h-6 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+											artworkMode === k ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+										)}
 									>
 										{k === "auto" ? t("Automatic") : t("Custom JPEG")}
 									</button>
 								))}
 							</div>
 							{artworkMode === "custom" && (
-								<label className="text-primary cursor-pointer text-xs underline">
+								<label className="text-primary focus-within:ring-ring cursor-pointer rounded-sm text-xs underline focus-within:ring-2">
 									{coverUploading ? t("Uploading cover…") : customCover ? t("Replace JPEG") : t("Choose JPEG…")}
 									<input
 										type="file"
 										accept="image/jpeg,.jpg,.jpeg"
-										className="hidden"
+										className="sr-only"
 										disabled={coverUploading}
 										onChange={(e) => void onPickCustomCover(e.target.files?.[0])}
 										data-post-youtube-cover-input
@@ -702,20 +718,23 @@ function PostSheet({ close }: { close: () => void }) {
 							)}
 						</div>
 						{youtubeCustomCoverMissing && (
-							<p className="text-destructive text-xs">{t("Choose a JPEG cover image or switch artwork to Automatic.")}</p>
+							<p className="text-destructive flex items-start gap-1.5 text-xs" role="alert">
+								<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+								<span className="min-w-0 break-words">{t("Choose a JPEG cover image or switch artwork to Automatic.")}</span>
+							</p>
 						)}
-						<div className="bg-foreground/[0.03] flex items-center gap-3 rounded-md px-2.5 py-2 text-[11px]" data-post-youtube-review>
+						<div className="flex items-center gap-3 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] px-2.5 py-2 text-[11px]" data-post-youtube-review>
 							{artworkMode === "custom" && customCoverPreviewUrl && (
 								// biome-ignore lint/performance/noImgElement: local object URL preview of selected JPEG cover
-								<img src={customCoverPreviewUrl} alt="" className="h-12 w-9 shrink-0 rounded border object-cover" data-post-youtube-cover-preview />
+								<img src={customCoverPreviewUrl} alt="" className="h-12 w-9 shrink-0 rounded border border-[var(--gz-line-in)] object-cover" data-post-youtube-cover-preview />
 							)}
-							<div className="flex flex-col gap-0.5">
+							<div className="flex min-w-0 flex-col gap-0.5">
 								<span className="font-medium">{t("YouTube review")}</span>
-								<span className="text-muted-foreground">
+								<span className="text-muted-foreground break-words">
 									{t("Visibility")}: {privacy} · {t("Audience")}:{" "}
 									{madeForKids === null ? t("Not chosen") : madeForKids ? t("Made for kids") : t("Not made for kids")}
 								</span>
-								<span className="text-muted-foreground">
+								<span className="text-muted-foreground break-words">
 									{t("Artwork")}: {artworkMode === "custom" ? (customCover?.name ?? t("Custom JPEG required")) : t("Automatic")}
 								</span>
 							</div>
@@ -724,7 +743,7 @@ function PostSheet({ close }: { close: () => void }) {
 				)}
 
 				{tiktokAccounts.length > 0 && (
-					<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-tiktok-artifact>
+					<section className="flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3.5 py-3" data-post-tiktok-artifact>
 						<div className="flex items-center justify-between gap-2">
 							<span className="text-xs font-medium">{t("Finalized TikTok video preview")}</span>
 							<Button
@@ -792,17 +811,32 @@ function PostSheet({ close }: { close: () => void }) {
 				})}
 
 				<section className="flex flex-col gap-2" data-post-when>
-					<div className="bg-foreground/[0.05] flex w-fit gap-0.5 rounded-lg p-0.5">
+					<div className="flex w-fit gap-0.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5">
 						{(["now", "schedule"] as const).map((m) => (
-							<button key={m} type="button" onClick={() => setMode(m)} data-post-mode={m} aria-pressed={mode === m} className={cn("h-7 rounded-md px-3 text-xs", mode === m ? "bg-background font-medium shadow-sm" : "text-muted-foreground")}>
+							<button
+								key={m}
+								type="button"
+								onClick={() => setMode(m)}
+								data-post-mode={m}
+								aria-pressed={mode === m}
+								className={cn(
+									"focus-visible:ring-ring h-7 rounded-md px-3 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+									mode === m ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+								)}
+							>
 								{m === "now" ? t("Now") : t("Schedule")}
 							</button>
 						))}
 					</div>
 					{mode === "schedule" && (
 						<>
-							<Input type="datetime-local" className="h-8 w-56 text-sm" value={localValue(at)} min={localValue(Date.now() + 2 * 60_000)} onChange={(e) => e.target.value && setAt(new Date(e.target.value).getTime())} data-post-at />
-							{tooSoon && <p className="text-destructive text-xs">{t("Pick a time at least 2 minutes from now.")}</p>}
+							<Input type="datetime-local" className="h-8 w-56 text-sm tabular-nums" value={localValue(at)} min={localValue(Date.now() + 2 * 60_000)} onChange={(e) => e.target.value && setAt(new Date(e.target.value).getTime())} data-post-at />
+							{tooSoon && (
+								<p className="text-destructive flex items-start gap-1.5 text-xs" role="alert">
+									<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+									<span>{t("Pick a time at least 2 minutes from now.")}</span>
+								</p>
+							)}
 							<p className="text-muted-foreground text-[11px] leading-snug" data-post-local-note>
 								{t("Late posts it at that time, even while Gaziyav is closed.")}
 							</p>
@@ -821,20 +855,21 @@ function PostSheet({ close }: { close: () => void }) {
 
 				{posts.length > 0 && <PostList posts={posts} />}
 			</DialogBody>
-			<DialogFooter className="shrink-0 gap-3">
+			<DialogFooter className="shrink-0 flex-wrap gap-3 border-t border-[var(--gz-divider)]">
 			{progress && (
-				<div className="flex basis-full flex-col gap-1" data-post-progress>
+				<div className="flex basis-full flex-col gap-1.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-2.5" data-post-progress>
 					<div className="text-muted-foreground flex items-center gap-2 text-xs">
-						<span className="min-w-0 flex-1 truncate" data-post-progress-stage>
+						<Spinner className="text-primary size-3.5 shrink-0" />
+						<span className="text-foreground min-w-0 flex-1 truncate font-medium" data-post-progress-stage>
 							{cancelling ? t("Cancelling…") : progress.stage}
 						</span>
-						<span className="tabular-nums">{Math.round(progress.value * 100)}%</span>
+						<span className="text-foreground shrink-0 font-medium tabular-nums">{Math.min(99, Math.round(progress.value * 100))}%</span>
 						{/* Stops the export (or the hand-over); nothing is posted. */}
 						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={cancelling} onClick={cancelRun} data-post-cancel-run="export">
 							{t("Cancel")}
 						</Button>
 					</div>
-					<Progress value={progress.value * 100} className="h-1" />
+					<Progress value={Math.min(99, progress.value * 100)} className="h-1.5" />
 				</div>
 			)}
 				<p className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{keyStep ? t("Paste your Late key first") : lateTargets.length ? lateTargets.map((a) => a.name).join(" · ") : t("Tick where to post")}</p>
@@ -864,11 +899,14 @@ function StorageRecoveryBanner({ health }: { health: StoreHealth }) {
 		}
 	};
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2.5 text-xs" data-post-storage-recovery>
-			<div className="font-medium text-amber-600 dark:text-amber-400">
-				{t("Post queue storage needs recovery (automatic cleanup is paused so no media is deleted)")}
+		<section className="flex flex-col gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3.5 py-3 text-xs" role="alert" data-post-storage-recovery>
+			<div className="text-caution flex items-start gap-2 font-medium">
+				<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+				<span className="min-w-0 break-words">
+					{t("Post queue storage needs recovery (automatic cleanup is paused so no media is deleted)")}
+				</span>
 			</div>
-			{"error" in health && <p className="text-muted-foreground">{health.error}</p>}
+			{"error" in health && <p className="text-muted-foreground break-words">{health.error}</p>}
 			<div className="flex flex-wrap gap-2">
 				{health.status === "corrupt" && health.backupAvailable && (
 					<Button size="sm" variant="secondary" className="h-7 text-xs" disabled={recovering} onClick={() => void restore("restore-backup")} data-post-restore-backup>
@@ -925,86 +963,120 @@ function PostList({ posts }: { posts: Post[] }) {
 	const scheduled = posts.filter(isConfirmedScheduled);
 	const paused = posts.filter((p) => p.state === "paused");
 	const rest = posts.filter((p) => !isConfirmedScheduled(p) && p.state !== "paused").slice(0, 12);
-	const row = (p: Post) => (
-		<div key={p.id} className="bg-foreground/[0.04] flex flex-col gap-1 rounded-lg px-3 py-2" data-post-row={p.id} data-post-state={p.state} data-post-row-platform={p.platform}>
-			<div className="flex items-center gap-2">
-				<span className="text-xs font-medium">{PLATFORM_LABEL[p.platform]}</span>
-				{p.accountName && (
-					<span className="text-muted-foreground max-w-[9rem] truncate text-xs" data-no-translate data-post-row-account>
-						{p.accountName}
+	const row = (p: Post) => {
+		const isErr = p.state === "failed" || p.state === "paused";
+		const isDone = p.state === "done";
+		const isBusy = p.state === "uploading" || p.state === "cancelling";
+		return (
+			<div
+				key={p.id}
+				className={cn(
+					"flex flex-col gap-1.5 rounded-xl border bg-[var(--gz-s4-card)] px-3 py-2.5",
+					isErr ? "border-[var(--gz-err-border)]" : isDone ? "border-[var(--gz-ok-border)]" : "border-[var(--gz-line-in)]",
+				)}
+				data-post-row={p.id}
+				data-post-state={p.state}
+				data-post-row-platform={p.platform}
+			>
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="text-xs font-medium">{PLATFORM_LABEL[p.platform]}</span>
+					{p.accountName && (
+						<span className="text-muted-foreground max-w-[9rem] truncate text-xs" data-no-translate data-post-row-account>
+							{p.accountName}
+						</span>
+					)}
+					<span className="text-muted-foreground min-w-0 flex-1 truncate text-xs" data-no-translate>
+						{p.title || p.project}
 					</span>
-				)}
-				<span className="text-muted-foreground min-w-0 flex-1 truncate text-xs" data-no-translate>
-					{p.title || p.project}
-				</span>
-				{p.url && (
-					<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => window.open(p.url, "_blank")} data-post-open>
-						{t("Open the post")}
-					</Button>
-				)}
-				{p.state === "failed" && (
-					<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.retry(p.id))} data-post-retry>
-						{t("Retry")}
-					</Button>
-				)}
-				{p.state === "paused" && p.pauseReason === "cover_failed" && (
-					<>
-						<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.retryCover(p.id))} data-post-retry-cover>
-							{t("Retry cover")}
+					{p.url && (
+						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => window.open(p.url, "_blank")} data-post-open>
+							{t("Open the post")}
 						</Button>
-						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.continueWithoutCover(p.id, true))} data-post-continue-no-cover>
-							{t("Continue without cover")}
+					)}
+					{p.state === "failed" && (
+						<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.retry(p.id))} data-post-retry>
+							{t("Retry")}
 						</Button>
-					</>
-				)}
-				{p.state === "manual" && (
-					<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.show(p.id))} data-post-show>
-						{t("Show the window")}
-					</Button>
-				)}
-				{(p.state === "scheduled" || p.state === "queued" || p.state === "paused" || (p.state === "cancelling" && p.cancelState === "confirmation_unknown")) && (
-					<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel>
-						{p.state === "cancelling" ? t("Retry cancel") : t("Cancel")}
-					</Button>
-				)}
-				{/* While its video or cover is still going up to Late: Cancel stops it, nothing is posted. */}
-				{p.state === "uploading" && p.cancellable && (
-					<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel-run={p.id}>
-						{t("Cancel")}
-					</Button>
-				)}
-				{(p.state === "done" || p.state === "failed" || p.state === "cancelled") && (
-					<button type="button" className="text-muted-foreground hover:text-foreground px-1 text-xs" aria-label={t("Remove from the list")} title={t("Remove from the list")} onClick={() => apply(shareApi.remove(p.id))} data-post-remove>
-						×
-					</button>
-				)}
-			</div>
-			<div className={cn("text-xs", p.state === "failed" || p.state === "paused" ? "text-destructive whitespace-pre-line" : "text-muted-foreground")} data-post-status>
-				{p.state === "scheduled" && (p.confirmedScheduledFor ?? p.at) ? `${t("Posts at")} ${when((p.confirmedScheduledFor ?? p.at) as number)}` : null}
-				{p.state === "queued" ? t("Opening the site") : null}
-				{p.state === "uploading" ? (p.stage ? t(p.stage) : t("Uploading")) : null}
-				{p.state === "cancelling" ? (p.stage ? t(p.stage) : t("Cancelling")) : null}
-				{p.state === "paused" ? (p.error ? t(p.error) : p.stage ? t(p.stage) : t("Action required")) : null}
-				{p.state === "manual" ? p.stage : null}
-				{p.state === "done" ? t("Posted") : null}
-				{p.state === "cancelled" ? t("Cancelled") : null}
-				{p.state === "failed" ? (p.error ? t(p.error) : t("The post failed.")) : null}
-			</div>
-			{p.cancelWarning && (
-				<div className="text-xs text-amber-600 dark:text-amber-400" data-post-cancel-warning>
-					{t(p.cancelWarning)}
+					)}
+					{p.state === "paused" && p.pauseReason === "cover_failed" && (
+						<>
+							<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.retryCover(p.id))} data-post-retry-cover>
+								{t("Retry cover")}
+							</Button>
+							<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.continueWithoutCover(p.id, true))} data-post-continue-no-cover>
+								{t("Continue without cover")}
+							</Button>
+						</>
+					)}
+					{p.state === "manual" && (
+						<Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.show(p.id))} data-post-show>
+							{t("Show the window")}
+						</Button>
+					)}
+					{(p.state === "scheduled" || p.state === "queued" || p.state === "paused" || (p.state === "cancelling" && p.cancelState === "confirmation_unknown")) && (
+						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel>
+							{p.state === "cancelling" ? t("Retry cancel") : t("Cancel")}
+						</Button>
+					)}
+					{/* While its video or cover is still going up to Late: Cancel stops it, nothing is posted. */}
+					{p.state === "uploading" && p.cancellable && (
+						<Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => apply(shareApi.cancel(p.id))} data-post-cancel-run={p.id}>
+							{t("Cancel")}
+						</Button>
+					)}
+					{(p.state === "done" || p.state === "failed" || p.state === "cancelled") && (
+						<button
+							type="button"
+							className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md text-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:outline-hidden"
+							aria-label={t("Remove from the list")}
+							title={t("Remove from the list")}
+							onClick={() => apply(shareApi.remove(p.id))}
+							data-post-remove
+						>
+							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" aria-hidden="true" />
+						</button>
+					)}
 				</div>
-			)}
-			{p.state === "paused" && p.pauseReason === "schedule_lead_time" && <PausedScheduleActions post={p} />}
-			{(p.state === "failed" || p.state === "paused") && p.errorDetail && (
-				<div className="text-muted-foreground text-[11px] break-words" data-no-translate data-post-error-detail>
-					{p.errorDetail}
+				<div
+					className={cn(
+						"flex items-start gap-1.5 text-xs tabular-nums",
+						isErr ? "text-destructive whitespace-pre-line" : isDone ? "text-constructive font-medium" : "text-muted-foreground",
+					)}
+					data-post-status
+				>
+					{isDone && <HugeiconsIcon icon={Tick02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+					{isErr && <HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+					{isBusy && <Spinner className="text-primary mt-0.5 size-3 shrink-0" />}
+					{p.state === "cancelled" && <HugeiconsIcon icon={Cancel01Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+					<span className="min-w-0 flex-1 break-words">
+						{p.state === "scheduled" && (p.confirmedScheduledFor ?? p.at) ? `${t("Posts at")} ${when((p.confirmedScheduledFor ?? p.at) as number)}` : null}
+						{p.state === "queued" ? t("Opening the site") : null}
+						{p.state === "uploading" ? `${p.stage ? t(p.stage) : t("Uploading")}${p.progress > 0 ? ` · ${Math.min(99, Math.round(p.progress * 100))}%` : ""}` : null}
+						{p.state === "cancelling" ? (p.stage ? t(p.stage) : t("Cancelling")) : null}
+						{p.state === "paused" ? (p.error ? t(p.error) : p.stage ? t(p.stage) : t("Action required")) : null}
+						{p.state === "manual" ? p.stage : null}
+						{p.state === "done" ? t("Posted") : null}
+						{p.state === "cancelled" ? t("Cancelled") : null}
+						{p.state === "failed" ? (p.error ? t(p.error) : t("The post failed.")) : null}
+					</span>
 				</div>
-			)}
-			{p.state === "uploading" && <Progress value={p.progress * 100} className="h-1" />}
-			{p.stage && p.state === "done" && <div className="text-muted-foreground text-[11px]">{t(p.stage)}</div>}
-		</div>
-	);
+				{p.cancelWarning && (
+					<div className="text-caution flex items-start gap-1.5 text-xs" data-post-cancel-warning>
+						<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<span className="min-w-0 break-words">{t(p.cancelWarning)}</span>
+					</div>
+				)}
+				{p.state === "paused" && p.pauseReason === "schedule_lead_time" && <PausedScheduleActions post={p} />}
+				{(p.state === "failed" || p.state === "paused") && p.errorDetail && (
+					<div className="text-muted-foreground text-[11px] break-words" data-no-translate data-post-error-detail>
+						{p.errorDetail}
+					</div>
+				)}
+				{p.state === "uploading" && <Progress value={Math.min(99, p.progress * 100)} className="h-1" />}
+				{p.stage && p.state === "done" && <div className="text-muted-foreground text-[11px]">{t(p.stage)}</div>}
+			</div>
+		);
+	};
 	return (
 		<section className="flex flex-col gap-1.5" data-post-list>
 			{paused.length > 0 && <div className="text-destructive text-xs font-medium">{t("Needs attention")}</div>}
@@ -1027,7 +1099,7 @@ function LateWhere({ accounts, picked, pick, busy, connectTo }: { accounts: Late
 				const mine = accounts.filter((a) => a.platform === p);
 				if (!mine.length)
 					return (
-						<div key={p} className="bg-foreground/[0.04] flex items-center gap-2.5 rounded-lg px-3 py-2" data-post-platform={p} data-post-ready="0">
+						<div key={p} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2" data-post-platform={p} data-post-ready="0">
 							<Avatar platform={p} size="size-6" />
 							<span className="min-w-0 flex-1">
 								<span className="block text-sm font-medium">{PLATFORM_LABEL[p]}</span>
@@ -1041,14 +1113,24 @@ function LateWhere({ accounts, picked, pick, busy, connectTo }: { accounts: Late
 						</div>
 					);
 				return mine.map((a) => (
-					<div key={a.id} className="bg-foreground/[0.04] flex items-center gap-2.5 rounded-lg px-3 py-2" data-post-platform={p} data-post-account-row={a.id} data-post-ready={a.reconnect ? "0" : "1"}>
+					<div
+						key={a.id}
+						className={cn(
+							"flex flex-wrap items-center gap-2.5 rounded-xl border px-3 py-2",
+							a.reconnect ? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]/70" : "border-[var(--gz-line-in)] bg-[var(--gz-s4-card)]",
+						)}
+						data-post-platform={p}
+						data-post-account-row={a.id}
+						data-post-ready={a.reconnect ? "0" : "1"}
+					>
 						<Checkbox id={`post-acc-${a.id}`} checked={!a.reconnect && picked.includes(a.id)} disabled={!!a.reconnect} onCheckedChange={(v) => pick(a.id, !!v)} data-post-check={p} data-post-check-account={a.id} />
 						<label htmlFor={`post-acc-${a.id}`} className="flex min-w-0 flex-1 items-center gap-2">
 							<Avatar platform={p} src={a.avatar} size="size-6" />
 							<span className="min-w-0">
 								<span className="block text-sm font-medium">{PLATFORM_LABEL[p]}</span>
-								<span className={a.reconnect ? "block truncate text-xs text-amber-500" : "text-muted-foreground block truncate text-xs"} data-post-account={p}>
-									{a.reconnect ? t("The sign-in has expired: connect it again.") : a.name}
+								<span className={cn("flex items-center gap-1 text-xs", a.reconnect ? "text-caution" : "text-muted-foreground")} data-post-account={p}>
+									{a.reconnect && <HugeiconsIcon icon={Alert02Icon} className="size-3 shrink-0" aria-hidden="true" />}
+									<span className="min-w-0 truncate">{a.reconnect ? t("The sign-in has expired: connect it again.") : a.name}</span>
 								</span>
 							</span>
 						</label>
@@ -1062,7 +1144,12 @@ function LateWhere({ accounts, picked, pick, busy, connectTo }: { accounts: Late
 				));
 			})}
 			{!accounts.length && (
-				<button type="button" className="text-primary w-fit text-xs underline" onClick={() => openSettings("share")} data-post-open-settings>
+				<button
+					type="button"
+					className="text-primary focus-visible:ring-ring w-fit rounded-sm text-xs underline focus-visible:ring-2 focus-visible:outline-hidden"
+					onClick={() => openSettings("share")}
+					data-post-open-settings
+				>
 					{t("Settings → Share")}
 				</button>
 			)}
@@ -1075,16 +1162,22 @@ function LateWhere({ accounts, picked, pick, busy, connectTo }: { accounts: Late
 function LateKeyStep({ refused }: { refused: boolean }) {
 	const t = useT();
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border px-3 py-3" data-post-key-step>
+		<section className="flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3.5 py-3" data-post-key-step>
 			<span className="text-sm font-medium">{t("Connect your accounts once: paste your Late key")}</span>
 			<p className="text-muted-foreground text-xs leading-relaxed">{t("Late posts to YouTube, Instagram and TikTok through their official APIs. After the key, connect each account with the platform's own sign-in; then one press posts.")}</p>
 			{refused && (
-				<p className="text-xs text-amber-500" data-post-key-refused>
-					{t(KEY_REFUSED)}
-				</p>
+				<div className="text-caution flex items-start gap-1.5 rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-1.5 text-xs" role="alert" data-post-key-refused>
+					<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span className="min-w-0 break-words">{t(KEY_REFUSED)}</span>
+				</div>
 			)}
 			<LateKeyForm replacing={refused} />
-			<button type="button" className="relative text-primary after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] w-fit text-xs underline" onClick={() => window.open(LATE_KEYS_URL, "_blank")} data-late-get-key>
+			<button
+				type="button"
+				className="text-primary focus-visible:ring-ring relative w-fit rounded-sm text-xs underline after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] focus-visible:ring-2 focus-visible:outline-hidden"
+				onClick={() => window.open(LATE_KEYS_URL, "_blank")}
+				data-late-get-key
+			>
 				{t("Get a key at zernio.com")}
 			</button>
 		</section>
@@ -1141,7 +1234,7 @@ function TikTokOptionsBox({
 		choice.consent?.digest === digest;
 	const consentId = `post-tiktok-consent-${account.id}`;
 	return (
-		<section className="flex flex-col gap-2 rounded-lg border px-3 py-2.5" data-post-tiktok={account.id}>
+		<section className="flex flex-col gap-2 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3.5 py-3" data-post-tiktok={account.id}>
 			<div className="flex items-center justify-between gap-2">
 				<span className="text-xs font-medium" data-no-translate>
 					TikTok · {account.name}

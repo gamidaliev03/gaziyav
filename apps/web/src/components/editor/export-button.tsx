@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { resolveInOutRange, useInOutStore } from "@/in-out/store";
 import { TICKS_PER_SECOND } from "@/wasm";
-import { ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, ArrowDown01Icon, Cancel01Icon, TransitionTopIcon } from "@hugeicons/core-free-icons";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,8 +16,17 @@ import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { frameRateToFloat } from "@/fps/utils";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { downloadBuffer, type ExportOptions } from "@/export";
+import {
+	exportProgressPercent,
+	exportStepStates,
+	isExportVerifiedDone,
+	resolveExportStage,
+	type ExportStageInfo,
+	type ExportStepItem,
+} from "@/export/stage";
 import { Copy01Icon, Download04Icon, Edit03Icon, FolderOpenIcon, RefreshIcon, SparklesIcon, Tick02Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import type { ExportQuality } from "@/export";
 import { useEditor } from "@/editor/use-editor";
@@ -681,10 +690,10 @@ const COVER_JPEG_FALLBACKS: ReadonlyArray<{ maxDim: number; quality: number }> =
 	{ maxDim: 960, quality: 0.7 },
 ];
 
-/** Respects system Reduce Motion so programmatic scroll hints never animate smoothly when motion is reduced. */
+/** Respects both in-app `html[data-gz-motion="reduced"]` and OS `prefers-reduced-motion: reduce`. */
 export function exportScrollBehavior(): ScrollBehavior {
 	if (typeof window === "undefined") return "auto";
-	return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth";
+	return prefersReducedMotion() ? "auto" : "smooth";
 }
 
 /**
@@ -1294,24 +1303,33 @@ export function openExportCover() {
 let openWithCover = false;
 
 /** A running export fills the Export button from the left (its own progress; it breathes while nothing is measured). */
-function ExportFill() {
-	const p = useJobsStore((s) => {
-		const job = s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "running");
-		return job ? (job.progress ?? -1) : null;
-	});
-	// The moment it ends: one soft sweep over the button (CRAFT.md §4), once per export.
+export function ExportFill() {
+	const running = useJobsStore((s) => s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "running"));
+	// The moment a verified export ends: one soft sweep over the button (CRAFT.md §4), once per export — never before verification succeeds.
 	const ended = useJobsStore((s) => {
-		const job = s.jobs.find((j) => j.id === EXPORT_JOB && j.status === "done");
+		const job = s.jobs.find((j) => j.id === EXPORT_JOB && isExportVerifiedDone(j));
 		return job?.endedAt && Date.now() - job.endedAt < 1500 ? job.endedAt : null;
 	});
-	if (p === null) return ended ? <span key={ended} aria-hidden data-export-done className="gz-sweep pointer-events-none absolute inset-0 -z-10 overflow-hidden" /> : null;
+	if (!running) {
+		return ended ? <span key={ended} aria-hidden data-export-done className="gz-sweep pointer-events-none absolute inset-0 -z-10 overflow-hidden" /> : null;
+	}
+	const stage = resolveExportStage({ job: running });
+	const rawProgress = running.progress;
+	const p =
+		stage.kind === "verifying" || rawProgress == null || !Number.isFinite(rawProgress)
+			? -1
+			: Math.max(0, Math.min(1, rawProgress));
 	return (
 		<span
 			aria-hidden
 			data-export-fill={p < 0 ? "" : Math.round(p * 1000) / 1000}
-			className={cn("pointer-events-none absolute inset-0 -z-10 origin-left bg-white/30", p < 0 && "animate-[gz-breathe_1.6s_ease-in-out_infinite]")}
+			data-export-phase={stage.kind}
+			className={cn(
+				"pointer-events-none absolute inset-0 -z-10 origin-left bg-white/30 motion-reduce:transition-none! [[data-gz-motion=reduced]_&]:transition-none!",
+				p < 0 && "animate-[gz-breathe_1.6s_ease-in-out_infinite] motion-reduce:animate-none! [[data-gz-motion=reduced]_&]:animate-none!",
+			)}
 			// transform only (CRAFT.md §8): no layout while it fills
-			style={{ transform: `scaleX(${p < 0 ? 1 : Math.max(0, Math.min(1, p))})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
+			style={{ transform: `scaleX(${p < 0 ? 1 : p})`, transition: "transform var(--gz-t3) var(--gz-ease)" }}
 		/>
 	);
 }
@@ -1487,6 +1505,7 @@ function CompactSizeInput({ mb, onMb }: { mb: number; onMb: (mb: number) => void
 			onBlur={() => setDraft(null)}
 			aria-label="File size in MB"
 			data-testid="export-compact-size"
+			className="tabular-nums"
 		/>
 	);
 }
@@ -1556,7 +1575,14 @@ function ExportSection({
 	const t = useT();
 	const [open, setOpen] = useState(true);
 	return (
-		<section className="border-foreground/[0.07] flex flex-col gap-2.5 border-t pt-3.5 first:border-t-0 first:pt-0" aria-labelledby={`export-section-${id}`}>
+		<section
+			className={cn(
+				"flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2.5 transition-colors",
+				!checked && "opacity-80",
+			)}
+			aria-labelledby={`export-section-${id}`}
+			data-export-card={id}
+		>
 			<div className="flex items-center gap-2">
 				<Checkbox
 					id={`export-section-${id}-box`}
@@ -1571,7 +1597,7 @@ function ExportSection({
 				</Label>
 				<button
 					type="button"
-					className="text-muted-foreground hover:text-foreground -ml-1.5 flex size-6 items-center justify-center rounded-sm"
+					className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 flex size-6 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
 					aria-label={open ? t("Fold {section}", { section: t(label) }) : t("Unfold {section}", { section: t(label) })}
 					aria-expanded={open}
 					data-export-fold={id}
@@ -1586,7 +1612,7 @@ function ExportSection({
 				)}
 			</div>
 			{open && (
-				<fieldset disabled={!checked} data-export-fields={id} className={cn("m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0", !checked && "opacity-45")}>
+				<fieldset disabled={!checked} data-export-fields={id} className={cn("m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0", !checked && "opacity-50")}>
 					{children}
 				</fieldset>
 			)}
@@ -1827,7 +1853,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					<DialogTitle>Select a cover</DialogTitle>
 				</DialogHeader>
 				<div className="flex flex-col items-center gap-3">
-					<div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden rounded-md bg-black/40">
+					<div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-well)]">
 						{/* kept while «Local» is shown: the frame is there again when the video side comes back */}
 						<canvas
 							ref={frameCanvas}
@@ -1852,7 +1878,10 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 									setOver(false);
 									choosePicture(event.dataTransfer.files[0]);
 								}}
-								className={cn("bg-foreground/[0.05] flex h-[150px] w-[226px] flex-col items-center justify-center gap-2 rounded-lg", over && "ring-primary ring-2")}
+								className={cn(
+									"flex h-[150px] w-[226px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--gz-input-border)] bg-[var(--gz-s4-card)] transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-hidden",
+									over && "border-primary bg-[var(--gz-accent-soft)] ring-primary ring-2",
+								)}
 								data-export-cover-drop
 							>
 								<span className="bg-primary text-primary-foreground grid size-6 place-items-center rounded-full text-lg leading-none">+</span>
@@ -1864,7 +1893,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 							<img src={picture.url} alt="Cover" className="max-h-full max-w-full object-contain" data-export-cover-preview />
 						)}
 					</div>
-					<div className="bg-foreground/[0.06] flex rounded-md p-0.5 text-xs">
+					<div className="flex rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5 text-xs">
 						{(["video", "local"] as const).map((value) => (
 							<button
 								key={value}
@@ -1872,7 +1901,10 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 								data-export-cover-from={value}
 								aria-pressed={from === value}
 								onClick={() => setFrom(value)}
-								className={cn("h-6 rounded px-3", from === value ? "bg-background font-medium shadow-sm" : "text-muted-foreground")}
+								className={cn(
+									"focus-visible:ring-ring h-6 rounded-md px-3 transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+									from === value ? "bg-background text-foreground font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+								)}
 							>
 								{value === "video" ? "Select from video" : "Local"}
 							</button>
@@ -1881,7 +1913,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					{from === "video" ? (
 						<div
 							ref={strip}
-							className="relative flex h-12 w-full cursor-pointer touch-none overflow-hidden rounded-md bg-black/40 select-none"
+							className="focus-visible:ring-ring relative flex h-12 w-full cursor-pointer touch-none overflow-hidden rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] select-none focus-visible:ring-2 focus-visible:outline-hidden"
 							role="slider"
 							tabIndex={0}
 							aria-label="Cover frame"
@@ -1905,7 +1937,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 						>
 							{painters && <CoverStrip painter={painters.strip} duration={duration} size={thumbSize} />}
 							<span
-								className="bg-foreground pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2"
+								className="bg-primary pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 shadow-[0_0_0_1px_rgb(0_0_0/0.45)]"
 								style={{ left: `${duration > 0 ? (at / duration) * 100 : 0}%` }}
 								data-export-cover-handle
 							/>
@@ -1913,7 +1945,7 @@ function CoverDialog({ editor, size, onClose, onPick, preserveAlpha }: { editor:
 					) : (
 						<div className="flex w-full items-center gap-2">
 							<span className="text-muted-foreground text-xs">From</span>
-							<p className="bg-foreground/[0.05] h-7 min-w-0 flex-1 truncate rounded-md px-2 text-xs leading-7">{picture?.file.name ?? "…"}</p>
+							<p className="h-7 min-w-0 flex-1 truncate rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs leading-[26px]">{picture?.file.name ?? "…"}</p>
 							<Button variant="outline" size="icon" className="size-7" onClick={() => file.current?.click()} aria-label="Choose a picture" data-export-cover-local>
 								<HugeiconsIcon icon={FolderOpenIcon} className="size-3.5" />
 							</Button>
@@ -2378,8 +2410,13 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	const checkingRoom = useRef(false);
 	const [roomError, setRoomError] = useState<string | null>(null);
 	const [roomNotice, setRoomNotice] = useState<string | null>(null);
+	const [cancelledNotice, setCancelledNotice] = useState(false);
+	useEffect(() => {
+		if (exportResult?.cancelled) setCancelledNotice(true);
+	}, [exportResult?.cancelled]);
 	const handleExport = async () => {
 		if (!activeProject || checkingRoom.current) return;
+		setCancelledNotice(false);
 		if (clipMode) {
 			void handleExportClips();
 			return;
@@ -2518,76 +2555,53 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 
 	const exportAgain = () => {
 		dismissedAt = Date.now();
+		setCancelledNotice(false);
 		setShown((n) => n + 1);
 	};
 
-	// The job chip's progress (it includes the ffmpeg pass); the renderer's own while the job has none yet.
-	const barProgress = job?.progress ?? (isExporting ? progress : 0);
+	const handleCancelExport = () => {
+		setCancelledNotice(true);
+		if (job?.cancel) job.cancel();
+		else if (isExporting) editor.project.cancelExport();
+	};
+
+	// Keep unmeasured progress (`undefined`) distinct from measured `0%` during disk-space wait or unmeasured mixing.
+	const barProgress: number | undefined =
+		job?.progress != null && Number.isFinite(job.progress)
+			? job.progress
+			: isExporting && Number.isFinite(progress) && (!job || progress > 0)
+				? progress
+				: undefined;
+	const activeStage = resolveExportStage({ job, isExporting });
 
 	return (
 		<DialogContent inset="compact" className="@container/export left-[var(--gz-export-x)] flex max-h-[min(92vh,700px)] w-[var(--gz-export-w)] max-w-[calc(100vw-16px)] flex-col gap-0 overflow-hidden" data-testid="export-dialog" data-export-mode={clipMode ? "clips" : "video"}>
 			<DialogHeader className="shrink-0">
-				<DialogTitle>{busy ? "Exporting" : clipMode ? "Export clips" : "Export"}</DialogTitle>
+				<DialogTitle>{busy ? t("Exporting") : clipMode ? t("Export clips") : t("Export")}</DialogTitle>
 			</DialogHeader>
 			{!showSettings && exportResult && !exportResult.success && !exportResult.cancelled ? (
 				<ExportError error={exportErrorText(exportResult.error)} onRetry={handleExport} />
 			) : finished && job && !finishedEarlier ? (
 				<ExportFinished job={job} onExportAgain={exportAgain} />
 			) : busy ? (
-				<div className="space-y-4">
-					<div className="flex flex-col gap-2">
-						<div className="flex items-center justify-between gap-2">
-							<p className="text-sm tabular-nums" data-export-stage>
-								{job?.stage ?? "Rendering frames"}
-								{barProgress > 0 && ` · ${Math.round(barProgress * 100)}%`}
-							</p>
-							<p className="text-muted-foreground text-xs tabular-nums">
-								{job && etaSeconds(job) != null
-									? t(job.eta?.atLeast ? "at least {time} left" : "{time} left", { time: formatDuration(etaSeconds(job) ?? 0) })
-									: job?.progress != null
-										? "Estimating…"
-										: ""}
-							</p>
-						</div>
-						<Progress value={barProgress * 100} className="w-full" />
-						<p className="text-muted-foreground text-xs">
-							{t("Your export will continue in the background, so you can keep editing.")}
-							{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
-						</p>
-						{roomNotice && <ExportRoomNotice notice={roomNotice} />}
-					</div>
-					<div className="flex gap-2">
-						<Button variant="outline" className="flex-1 rounded-md" onClick={() => job?.cancel?.()} data-testid="export-cancel">
-							Cancel
-						</Button>
-						<Button variant="outline" className="flex-1 rounded-md" onClick={() => setShowSettings(true)} data-testid="export-another">
-							Export another
-						</Button>
-					</div>
-				</div>
+				<ExportProgressCard
+					job={job}
+					stage={activeStage}
+					progress={barProgress}
+					estimatedBytes={!isEmpty && bytes > 0 ? bytes : undefined}
+					queued={queued}
+					roomNotice={roomNotice}
+					onCancel={handleCancelExport}
+					onExportAnother={() => setShowSettings(true)}
+				/>
 			) : (
 				<>
-					{finishedEarlier && job && (
-						<div className="bg-constructive/10 text-constructive flex items-center gap-2 rounded-md px-3 py-1 text-xs" data-export-done-bar>
-							<HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" />
-							<p className="text-foreground min-w-0 flex-1 truncate" title={job.messageTitle}>
-								<span className="font-medium">{t("Export done")}</span>
-								{job.message && ` · ${job.message}`}
-							</p>
-							{job.reveal && (
-								<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.reveal} data-testid="export-reveal">
-									{job.revealLabel ?? "Show"}
-								</Button>
-							)}
-							<button type="button" className="text-muted-foreground hover:text-foreground grid size-6 shrink-0 place-items-center rounded-md" aria-label={t("Hide")} title={t("Hide")} onClick={exportAgain}>
-								<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
-							</button>
-						</div>
-					)}
+					{finishedEarlier && job && <ExportDoneBar job={job} onDismiss={exportAgain} />}
+					{!finishedEarlier && cancelledNotice && <ExportCancelledBanner onDismiss={() => setCancelledNotice(false)} />}
 					<div className="scrollbar-thin flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-0.5 @min-[38rem]/export:flex-row @min-[38rem]/export:gap-5 @min-[38rem]/export:overflow-hidden @min-[38rem]/export:pr-0" data-export-layout>
-						<div className="border-foreground/[0.07] flex w-full min-w-0 shrink-0 flex-row items-center gap-3 border-b pb-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5 @min-[38rem]/export:border-b-0 @min-[38rem]/export:pb-0" data-export-preview-col>
+						<div className="flex w-full min-w-0 shrink-0 flex-row items-center gap-3 border-b border-[var(--gz-divider)] pb-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5 @min-[38rem]/export:border-b-0 @min-[38rem]/export:pb-0" data-export-preview-col>
 							<div
-								className="bg-foreground/[0.04] relative flex max-h-28 w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
+								className="relative flex max-h-28 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-well)] @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
 								style={{
 									aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
 									...(alphaCodec && { backgroundImage: "repeating-conic-gradient(rgb(127 127 127 / 22%) 0 25%, transparent 0 50%)", backgroundSize: "16px 16px" }),
@@ -2619,6 +2633,15 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								)}
 							</div>
 							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
+							{videoOn && (
+								<div className="text-muted-foreground hidden w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-2 py-1 text-[11px] tabular-nums @min-[38rem]/export:flex" data-export-spec>
+									<span>{`${width}×${height}`}</span>
+									<span aria-hidden="true">·</span>
+									<span>{`${fps} fps`}</span>
+									<span aria-hidden="true">·</span>
+									<span className="uppercase">{target.container}</span>
+								</div>
+							)}
 							{((!clipMode && cover) || clips.length > 0) && (
 								<div className="flex min-w-0 flex-1 flex-col items-start gap-2 @min-[38rem]/export:w-full @min-[38rem]/export:flex-none @min-[38rem]/export:items-stretch" data-export-preview-actions>
 									{!clipMode && cover && (
@@ -2664,8 +2687,8 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								</div>
 							)}
 						</div>
-						<div className="relative flex min-w-0 flex-1 flex-col gap-3.5 @min-[38rem]/export:min-h-0" data-export-controls-col>
-							<div className="flex min-w-0 shrink-0 flex-col gap-3">
+						<div className="relative flex min-w-0 flex-1 flex-col gap-3 @min-[38rem]/export:min-h-0" data-export-controls-col>
+							<div className="flex min-w-0 shrink-0 flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-3" data-export-destination-card>
 								<ExportField label={clipMode ? t("Title") : t("Name")}>
 									<Input
 										size="sm"
@@ -2678,12 +2701,12 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										}}
 										aria-label={t("File name")}
 										data-testid="export-name"
-										className="border-border/80 bg-foreground/[0.05] h-7 w-full min-w-0 flex-1 rounded-md border px-2 text-xs"
+										className="h-7 w-full min-w-0 flex-1 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs hover:border-[var(--gz-input-border-hover)]"
 									/>
 								</ExportField>
-								{clipMode && <p className="text-muted-foreground -mt-2 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
+								{clipMode && <p className="text-muted-foreground -mt-1.5 text-right text-[11px]">The exported file will be named with this title followed by a sequential number.</p>}
 								{fileBase.includes("{") && (
-									<p className="text-muted-foreground -mt-2 truncate text-right text-[11px]" data-export-resolved-name title={resolvedName}>
+									<p className="text-muted-foreground -mt-1.5 truncate text-right text-[11px]" data-export-resolved-name title={resolvedName}>
 										→ {resolvedName}
 									</p>
 								)}
@@ -2698,7 +2721,10 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								<ExportField label={t("Export to")}>
 									<div className="flex min-w-0 items-center gap-1" data-export-folder={folder ?? ""}>
 										<p
-											className="border-border/60 bg-foreground/[0.05] text-muted-foreground h-7 min-w-0 flex-1 truncate rounded-md border px-2 text-xs leading-[26px]"
+											className={cn(
+												"h-7 min-w-0 flex-1 truncate rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 text-xs leading-[26px]",
+												folder ? "text-foreground/90" : "text-muted-foreground",
+											)}
 											title={folder ?? t("The Mac asks where to save when the file is ready")}
 										>
 											{folder ? shortFolder(folder) : t("Asked when saving")}
@@ -2722,7 +2748,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</div>
 							{/* Sections keep their height in the scroller (as flex items they were squeezed and the last, Captions, came out
 							    cut at the bottom: design review 05.11), and the end has room below it. */}
-							<div ref={watchScroller} className="scrollbar-thin border-foreground/[0.07] flex min-w-0 flex-col gap-3 border-t pt-3 pb-4 @min-[38rem]/export:min-h-0 @min-[38rem]/export:flex-1 @min-[38rem]/export:overflow-y-auto @min-[38rem]/export:pr-1 [&>*]:shrink-0" data-export-sections>
+							<div ref={watchScroller} className="scrollbar-thin flex min-w-0 flex-col gap-2.5 pb-4 @min-[38rem]/export:min-h-0 @min-[38rem]/export:flex-1 @min-[38rem]/export:overflow-y-auto @min-[38rem]/export:pr-1 [&>*]:shrink-0" data-export-sections>
 							{clipMode && (
 								<div className="flex flex-col gap-2" data-export-clips>
 									<p className="text-xs">
@@ -2811,6 +2837,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 											}}
 											aria-label="Bit rate in Mbit/s"
 											data-testid="export-custom-bitrate"
+											className="tabular-nums"
 										/>
 									</ExportField>
 								)}
@@ -2849,7 +2876,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<ExportSelect label="Color space" value={target.color} items={COLOR_SPACES} onChange={(value) => chooseColor(value as ExportColor)} />
 									) : (
 										// A fixed field, drawn like the selects above it (disabled) so the row lines up with theirs.
-										<p className="border-border bg-accent/50 text-muted-foreground flex h-7 items-center rounded-sm border px-2.5 text-sm opacity-70" data-export-color-space aria-disabled="true">
+										<p className="text-muted-foreground flex h-7 items-center rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2.5 text-xs opacity-75" data-export-color-space aria-disabled="true">
 											Rec. 709 SDR
 										</p>
 									)}
@@ -2860,7 +2887,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							{!clipMode && (
 								<button
 									type="button"
-									className="text-muted-foreground hover:text-foreground border-foreground/[0.07] flex items-center justify-between border-t pt-3 text-left text-xs"
+									className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex items-center justify-between rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] px-3 py-2 text-left text-xs font-medium transition-colors hover:border-[var(--gz-input-border-hover)] focus-visible:ring-2 focus-visible:outline-hidden"
 									onClick={() => setMoreOpen((open) => !open)}
 									aria-expanded={moreOpen}
 									data-testid="export-more"
@@ -3001,7 +3028,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							)}
 						</div>
 							{moreBelow && (
-								<div className="border-foreground/[0.07] -mt-2 hidden shrink-0 items-center justify-center border-t pt-1.5 @min-[38rem]/export:flex" data-export-more-below>
+								<div className="-mt-1.5 hidden shrink-0 items-center justify-center border-t border-[var(--gz-divider)] pt-1.5 @min-[38rem]/export:flex" data-export-more-below>
 									<button
 										type="button"
 										onClick={() => scroller.current?.scrollBy({ top: 140, behavior: exportScrollBehavior() })}
@@ -3015,16 +3042,17 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						</div>
 					</div>
 					{roomError && (
-						<div className="text-destructive bg-destructive/10 flex items-center gap-3 rounded-md px-3 py-1 text-xs" role="alert" data-testid="export-room">
-							<p className="min-w-0 flex-1">{roomError}</p>
+						<div className="text-destructive flex items-center gap-2.5 rounded-xl border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] px-3 py-2 text-xs" role="alert" data-testid="export-room">
+							<HugeiconsIcon icon={Alert02Icon} className="size-4 shrink-0" aria-hidden="true" />
+							<p className="min-w-0 flex-1 break-words">{roomError}</p>
 							<Button variant="outline" size="sm" className="h-7 shrink-0 text-xs" onClick={() => void handleExport()}>
 								<HugeiconsIcon icon={RefreshIcon} />
-								Try again
+								{t("Try again")}
 							</Button>
 						</div>
 					)}
 					{!roomError && roomNotice && <ExportRoomNotice notice={roomNotice} />}
-					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2" data-export-footer>
+					<DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--gz-divider)]" data-export-footer>
 						{/* CapCut: «🎞 Duration: 10s | Size: about 15 MB». */}
 						<p
 							className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1.5 text-xs tabular-nums"
@@ -3046,13 +3074,13 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							)}
 						</p>
 						<div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
-							{/* «Оптимизировать с ИИ»: subtle Studio AI sparkle accent pill without competing with the primary Export CTA. */}
+							{/* «Оптимизировать с ИИ»: calm Studio AI accent pill (--gz-ai-*) separate from the primary Export CTA. */}
 							{!clipMode && (
-								<span className="relative inline-flex items-center [&_button[data-smm-open-export]]:h-8 [&_button[data-smm-open-export]]:rounded-lg [&_button[data-smm-open-export]]:border [&_button[data-smm-open-export]]:border-primary/25 [&_button[data-smm-open-export]]:bg-primary/10 [&_button[data-smm-open-export]]:pr-3 [&_button[data-smm-open-export]]:pl-7 [&_button[data-smm-open-export]]:text-xs [&_button[data-smm-open-export]]:font-medium [&_button[data-smm-open-export]]:text-primary [&_button[data-smm-open-export]]:hover:bg-primary/15">
+								<span className="relative inline-flex items-center [&_button[data-smm-open-export]]:h-8 [&_button[data-smm-open-export]]:rounded-lg [&_button[data-smm-open-export]]:border [&_button[data-smm-open-export]]:border-[var(--gz-ai-border)] [&_button[data-smm-open-export]]:bg-[var(--gz-ai-soft)] [&_button[data-smm-open-export]]:pr-3 [&_button[data-smm-open-export]]:pl-7 [&_button[data-smm-open-export]]:text-xs [&_button[data-smm-open-export]]:font-medium [&_button[data-smm-open-export]]:text-[var(--gz-ai)] [&_button[data-smm-open-export]]:hover:opacity-90">
 									<HugeiconsIcon
 										icon={SparklesIcon}
 										aria-hidden="true"
-										className={cn("text-primary pointer-events-none absolute left-2.5 z-10 size-3.5", isEmpty && "opacity-50")}
+										className={cn("pointer-events-none absolute left-2.5 z-10 size-3.5 text-[var(--gz-ai)]", isEmpty && "opacity-50")}
 									/>
 									<SmmExportButton platform={platform === "custom" ? undefined : platform} disabled={isEmpty} />
 								</span>
@@ -3078,11 +3106,277 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 	);
 }
 
+const STAGE_CARD_TONE: Record<ExportStageInfo["tone"], string> = {
+	primary: "border-[var(--gz-line-in)] bg-[var(--gz-s4-card)]",
+	constructive: "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)]",
+	caution: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]",
+	destructive: "border-[var(--gz-err-border)] bg-[var(--gz-err-soft)]",
+};
+
+const STAGE_BADGE_TONE: Record<ExportStageInfo["tone"], string> = {
+	primary: "border border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+	constructive: "border border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive",
+	caution: "border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+	destructive: "border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive",
+};
+
+/** 4-milestone Export stage rail: Preparing → Writing → Checking → Done (explicit icons + labels, never color alone). */
+export function ExportStageRail({ stage }: { stage: ExportStageInfo }) {
+	const t = useT();
+	const steps = exportStepStates(stage);
+	return (
+		<ol
+			className="grid grid-cols-4 gap-1.5 @max-[24rem]/export:grid-cols-2"
+			aria-label={t("Export")}
+			data-export-stage-rail={stage.kind}
+		>
+			{steps.map((step: ExportStepItem, index: number) => {
+				const isDone = step.status === "done";
+				const isActive = step.status === "active";
+				const isWarn = step.status === "warning" || step.status === "cancelled";
+				const isErr = step.status === "error";
+				const isVerifyingActive = isActive && step.id === "verifying";
+				return (
+					<li
+						key={step.id}
+						data-export-step={step.id}
+						data-export-step-status={step.status}
+						aria-current={isActive ? "step" : undefined}
+						className={cn(
+							"flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors",
+							isDone && "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive",
+							isActive && !isVerifyingActive && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+							isVerifyingActive && "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+							isWarn && "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution",
+							isErr && "border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive",
+							step.status === "pending" && "border-[var(--gz-line-in)] bg-[var(--gz-well)] text-muted-foreground",
+						)}
+					>
+						<span className="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+							{isDone ? (
+								<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+							) : isActive ? (
+								<Spinner className="size-3" />
+							) : isErr ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : step.status === "cancelled" ? (
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							) : isWarn ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : (
+								<span className="text-[10px] tabular-nums opacity-75">{index + 1}</span>
+							)}
+						</span>
+						<span className="min-w-0 truncate">{t(step.labelKey)}</span>
+					</li>
+				);
+			})}
+		</ol>
+	);
+}
+
+/** Active export progress card with stage rail, tabular-nums progress/ETA/size, and immediate Cancel control. */
+export function ExportProgressCard({
+	job,
+	stage,
+	progress,
+	estimatedBytes,
+	queued = 0,
+	roomNotice = null,
+	onCancel,
+	onExportAnother,
+}: {
+	job?: Job | null;
+	stage: ExportStageInfo;
+	progress?: number | null;
+	estimatedBytes?: number;
+	queued?: number;
+	roomNotice?: string | null;
+	onCancel: () => void;
+	onExportAnother: () => void;
+}) {
+	const t = useT();
+	const percent = exportProgressPercent(job, progress, stage);
+	const eta = job && stage.kind !== "verifying" ? etaSeconds(job) : null;
+	const isVerifying = stage.kind === "verifying";
+	const progressValue =
+		isVerifying || progress == null || !Number.isFinite(progress)
+			? null
+			: Math.min(99, Math.max(0, progress * 100));
+
+	return (
+		<div className="flex flex-col gap-3.5" data-export-progress-card data-export-stage-kind={stage.kind}>
+			<ExportStageRail stage={stage} />
+			<div className={cn("flex flex-col gap-2.5 rounded-xl border p-3.5", STAGE_CARD_TONE[stage.tone])}>
+				<div className="flex items-start justify-between gap-3">
+					<div className="flex min-w-0 items-center gap-2.5">
+						<span className={cn("grid size-7 shrink-0 place-items-center rounded-full", STAGE_BADGE_TONE[stage.tone])} aria-hidden="true">
+							{stage.waitingForSpace ? (
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							) : (
+								<Spinner className="size-3.5" />
+							)}
+						</span>
+						<div className="flex min-w-0 flex-col gap-0.5">
+							<p className="text-sm font-medium break-words" data-export-stage>
+								{t(stage.labelKey)}
+							</p>
+							<p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums" data-export-eta>
+								{eta != null ? (
+									<span>{t(job?.eta?.atLeast ? "at least {time} left" : "{time} left", { time: formatDuration(eta) })}</span>
+								) : isVerifying ? (
+									<span>{t("Checking")}</span>
+								) : job?.progress != null ? (
+									<span>{t("Estimating…")}</span>
+								) : null}
+								{estimatedBytes != null && estimatedBytes > 0 && (
+									<span data-export-estimated-size>· {formatExportBytes(estimatedBytes, t)}</span>
+								)}
+							</p>
+						</div>
+					</div>
+					{percent != null && (
+						<span className="text-foreground shrink-0 text-sm font-semibold tabular-nums" data-export-percent>
+							{percent}%
+						</span>
+					)}
+				</div>
+				<Progress
+					value={progressValue}
+					className={cn(
+						"h-2 w-full",
+						(isVerifying || stage.waitingForSpace) && "[&>div]:from-caution/80 [&>div]:via-caution [&>div]:to-caution",
+					)}
+				/>
+				<p className="text-muted-foreground text-xs leading-relaxed">
+					{t("Your export will continue in the background, so you can keep editing.")}
+					{queued > 0 && ` ${t("{n} more waiting to export.", { n: queued })}`}
+				</p>
+				{roomNotice && <ExportRoomNotice notice={roomNotice} />}
+			</div>
+			<div className="flex flex-wrap gap-2">
+				<Button
+					variant="outline"
+					className="min-w-[8rem] flex-1 rounded-lg"
+					onClick={onCancel}
+					disabled={!stage.canCancel}
+					data-testid="export-cancel"
+					data-export-cancel-ready={stage.canCancel ? "1" : "0"}
+				>
+					<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+					{t("Cancel")}
+				</Button>
+				<Button variant="outline" className="min-w-[8rem] flex-1 rounded-lg" onClick={onExportAnother} data-testid="export-another">
+					{t("Export another")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** Truthful compact banner over Settings for an export that ended while the dialog was closed (never false green "Done"). */
+export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+	const t = useT();
+	const stage = resolveExportStage({ job });
+	const bannerKind =
+		stage.kind === "done"
+			? "verified"
+			: stage.kind === "inconclusive"
+				? "inconclusive"
+				: stage.kind === "saving"
+					? "saving"
+					: stage.kind === "verifying"
+						? "verifying"
+						: stage.kind === "cancelled"
+							? "cancelled"
+							: "error";
+	const textTone =
+		stage.tone === "constructive"
+			? "text-constructive"
+			: stage.tone === "destructive"
+				? "text-destructive"
+				: stage.tone === "caution"
+					? "text-caution"
+					: "text-primary";
+
+	return (
+		<div
+			className={cn("mb-2 flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs", STAGE_CARD_TONE[stage.tone])}
+			role={stage.kind === "error" ? "alert" : "status"}
+			data-export-done-bar={bannerKind}
+			data-export-stage-kind={stage.kind}
+		>
+			<span className={cn("shrink-0", textTone)} aria-hidden="true">
+				{stage.kind === "done" ? (
+					<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+				) : stage.kind === "saving" ? (
+					<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+				) : stage.kind === "verifying" ? (
+					<Spinner className="size-3.5" />
+				) : stage.kind === "cancelled" ? (
+					<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+				) : (
+					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+				)}
+			</span>
+			<p className="text-foreground min-w-0 flex-1 truncate" title={job.messageTitle}>
+				<span className={cn("font-medium", textTone)}>{t(stage.labelKey)}</span>
+				{job.message && ` · ${job.message}`}
+			</p>
+			{stage.kind === "inconclusive" && job.retry && (
+				<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.retry} data-testid="export-retry-verify">
+					{job.retryLabel ?? t("Retry verification")}
+				</Button>
+			)}
+			{job.reveal && (
+				<Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" onClick={job.reveal} data-testid="export-reveal">
+					{job.revealLabel ?? t("Show")}
+				</Button>
+			)}
+			<button
+				type="button"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
+				aria-label={t("Hide")}
+				title={t("Hide")}
+				onClick={onDismiss}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+			</button>
+		</div>
+	);
+}
+
+/** Explicit confirmation banner shown after the user cancels an active export (never silently swallows cancel). */
+export function ExportCancelledBanner({ onDismiss }: { onDismiss: () => void }) {
+	const t = useT();
+	return (
+		<div
+			className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-1.5 text-xs"
+			role="status"
+			data-export-cancelled-banner
+			data-export-stage-kind="cancelled"
+		>
+			<HugeiconsIcon icon={Cancel01Icon} className="text-caution size-3.5 shrink-0" aria-hidden="true" />
+			<p className="text-foreground min-w-0 flex-1 font-medium">{t("Cancelled")}</p>
+			<button
+				type="button"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 place-items-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
+				aria-label={t("Hide")}
+				title={t("Hide")}
+				onClick={onDismiss}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+			</button>
+		</div>
+	);
+}
+
 /** Non-blocking status notice shown when free disk space could not be measured before starting export (UX-FX-SVC-R04). */
 export function ExportRoomNotice({ notice }: { notice: string }) {
 	return (
-		<div className="text-muted-foreground flex items-center gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs" role="status" data-testid="export-room-notice">
-			<p className="min-w-0 flex-1">{notice}</p>
+		<div className="text-foreground/90 flex items-center gap-2 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2 text-xs" role="status" data-testid="export-room-notice">
+			<HugeiconsIcon icon={Alert02Icon} className="text-caution size-3.5 shrink-0" aria-hidden="true" />
+			<p className="min-w-0 flex-1 break-words">{notice}</p>
 		</div>
 	);
 }
@@ -3091,7 +3385,7 @@ export function ExportRoomNotice({ notice }: { notice: string }) {
 function PlatformGrid({ value, onChange }: { value: PlatformChoice; onChange: (value: PlatformChoice) => void }) {
 	const lang = useLang((s) => s.lang);
 	return (
-		<fieldset className="bg-muted m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-md border-0 p-0.5 @max-[24rem]/export:grid-cols-2" aria-label="Platform">
+		<fieldset className="m-0 grid min-w-0 grid-cols-4 gap-0.5 rounded-lg border border-[var(--gz-line-in)] bg-[var(--gz-well)] p-0.5 @max-[26rem]/export:grid-cols-2" aria-label="Platform">
 			{platformItems(lang, value).map((item) => {
 				const active = item.value === value;
 				return (
@@ -3099,12 +3393,12 @@ function PlatformGrid({ value, onChange }: { value: PlatformChoice; onChange: (v
 						key={item.value}
 						type="button"
 						aria-pressed={active}
-						title={item.title}
+						title={item.title ?? item.label}
 						data-export-platform={item.value}
 						onClick={() => onChange(item.value)}
 						className={cn(
-							"focus-visible:ring-ring h-7 min-w-0 cursor-pointer truncate rounded-[5px] px-1.5 text-[13px] font-medium transition-colors focus-visible:ring-1 focus-visible:outline-hidden",
-							active ? "bg-background text-foreground shadow-sm" : "text-foreground/65 hover:text-foreground",
+							"focus-visible:ring-ring h-7 min-w-0 cursor-pointer truncate rounded-md px-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-hidden",
+							active ? "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-[var(--gz-accent-border)]" : "text-foreground/75 hover:bg-[var(--gz-hover)] hover:text-foreground",
 						)}
 					>
 						{item.label}
@@ -3131,11 +3425,14 @@ function PlatformWarnings({
 }) {
 	const t = useT();
 	return (
-		<div className="flex flex-col gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-xs" data-export-warning>
+		<div className="flex flex-col gap-1.5 rounded-xl border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-3 py-2 text-xs" data-export-warning>
 			{issues.aspect && (
-				<div className="flex items-center justify-between gap-2">
-					<span>
-						{t("{platform} plays {aspect}. This video shows with bars.", { platform: label, aspect: issues.aspect ?? "" })}
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<span className="flex min-w-0 flex-1 items-start gap-1.5">
+						<HugeiconsIcon icon={Alert02Icon} className="text-caution mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<span className="min-w-0 break-words">
+							{t("{platform} plays {aspect}. This video shows with bars.", { platform: label, aspect: issues.aspect ?? "" })}
+						</span>
 					</span>
 					<Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => issues.aspect && onFix(issues.aspect)}>
 						{t("Make {aspect}", { aspect: issues.aspect ?? "" })}
@@ -3143,9 +3440,12 @@ function PlatformWarnings({
 				</div>
 			)}
 			{issues.tooLong && (
-				<span>
-					{label} takes up to {formatLength(issues.tooLong * TICKS_PER_SECOND)}; this is {formatLength(length)}.
-					{hasInOut ? " Export only In→Out, or trim it." : " Trim it, or set In/Out (I, O)."}
+				<span className="flex items-start gap-1.5">
+					<HugeiconsIcon icon={Alert02Icon} className="text-caution mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span className="min-w-0 break-words">
+						{label} takes up to {formatLength(issues.tooLong * TICKS_PER_SECOND)}; this is {formatLength(length)}.
+						{hasInOut ? " Export only In→Out, or trim it." : " Trim it, or set In/Out (I, O)."}
+					</span>
 				</span>
 			)}
 			{issues.lowRes && <span className="text-muted-foreground">{t("Under 1080p: {platform} shows it soft.", { platform: label })}</span>}
@@ -3153,110 +3453,186 @@ function PlatformWarnings({
 	);
 }
 
-/** Done: where the file went, Show in Finder, Export again; a closed save dialog offers Save again (no re-render). */
-function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () => void }) {
-	const failed = job.status === "error";
-	const inconclusive = !failed && job.verification === "inconclusive";
-	// A render that failed is exported again; a made video that was not saved (a closed Save dialog, a folder gone) is
-	// saved again.
-	const renderFailed = failed && /^(Couldn't render|No captions|The disk is full)/.test(job.message ?? "");
-	// the Save dialog is still open: nothing to show yet and no size line (a saved file has one or the other)
-	const waiting = !failed && !job.reveal && !job.messageDetail;
+/** Done / Inconclusive / Saving / Error result card: truthful semantic status, stage rail, non-clipping filenames, clear CTAs. */
+export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain: () => void }) {
+	const t = useT();
+	const stage = resolveExportStage({ job });
+	const failed = stage.kind === "error";
+	const cancelled = stage.kind === "cancelled";
+	const verifying = stage.kind === "verifying";
+	const inconclusive = stage.kind === "inconclusive";
+	const renderFailed = failed && stage.errorKind !== "unsaved";
+	const waiting = stage.kind === "saving";
+	const verifiedDone = stage.kind === "done";
+	const notes = fallbackSentences(job.id);
+	const detailLine = job.messageDetail
+		? job.messageDetail
+				.split(" · ")
+				.filter((part) => !notes.some((note) => note.text === part))
+				.join(" · ")
+		: "";
+	const doneAttr = failed
+		? "unsaved"
+		: cancelled
+			? "cancelled"
+			: verifying
+				? "verifying"
+				: waiting
+					? "saving"
+					: inconclusive
+						? "inconclusive"
+						: "saved";
+	const headingTone =
+		stage.tone === "constructive"
+			? "text-constructive"
+			: stage.tone === "destructive"
+				? "text-destructive"
+				: stage.tone === "caution"
+					? "text-caution"
+					: "text-primary";
+
 	return (
-		<div className="flex flex-col gap-3" data-export-done={failed ? "unsaved" : waiting ? "saving" : inconclusive ? "inconclusive" : "saved"}>
-			<div className="flex items-start gap-2.5">
+		<div
+			className="flex flex-col gap-3.5"
+			data-export-done={doneAttr}
+			data-export-stage-kind={stage.kind}
+			data-export-verified={stage.verified ? "1" : "0"}
+		>
+			<ExportStageRail stage={stage} />
+			<div
+				className={cn(
+					"flex items-start gap-3 rounded-xl border p-3.5",
+					STAGE_CARD_TONE[stage.tone],
+					verifiedDone && "gz-confirm-flash",
+				)}
+				role={failed ? "alert" : "status"}
+			>
 				<span
-					className={cn(
-						"mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full",
-						failed || inconclusive ? "bg-amber-500/15 text-amber-500" : "bg-constructive/15 text-constructive",
-					)}
+					className={cn("mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full", STAGE_BADGE_TONE[stage.tone])}
+					aria-hidden="true"
 				>
-					{failed || inconclusive ? <HugeiconsIcon icon={RefreshIcon} className="size-3.5" /> : <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />}
+					{verifiedDone ? (
+						<HugeiconsIcon icon={Tick02Icon} className="size-4" />
+					) : waiting ? (
+						<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
+					) : verifying ? (
+						<Spinner className="size-3.5" />
+					) : cancelled ? (
+						<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+					) : (
+						<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+					)}
 				</span>
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<p className="text-sm font-medium">{renderFailed ? "Export failed" : failed ? "Not saved yet" : waiting ? "Rendered" : inconclusive ? "Saved (not verified)" : "Export done"}</p>
-					<p className="text-muted-foreground truncate text-xs" title={job.messageTitle}>
-						{job.message}
-					</p>
-					{job.messageDetail && <p className="text-muted-foreground truncate text-xs tabular-nums">{job.messageDetail.split(" · ").filter((part) => !fallbackSentences(job.id).some((note) => note.text === part)).join(" · ")}</p>}
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					<p className={cn("text-sm font-medium", headingTone)}>{t(stage.labelKey)}</p>
+					{job.message && (
+						<p className="text-foreground/90 text-xs leading-snug break-words" title={job.messageTitle}>
+							{job.message}
+						</p>
+					)}
+					{detailLine && (
+						<p className="text-muted-foreground text-xs leading-snug break-words tabular-nums" data-export-result-detail>
+							{detailLine}
+						</p>
+					)}
 					{!renderFailed &&
-						fallbackSentences(job.id).map((note) => (
-							<p key={note.step} className="text-xs text-amber-500" data-export-fallback={note.step}>
-								{note.text}
+						notes.map((note) => (
+							<p key={note.step} className="text-caution flex items-start gap-1.5 text-xs" data-export-fallback={note.step}>
+								<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+								<span className="min-w-0 break-words">{note.text}</span>
 							</p>
 						))}
 				</div>
 			</div>
-			<div className="flex gap-2">
+			<div className="flex flex-wrap gap-2">
 				{failed && job.retry ? (
-					<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.retry} data-testid="export-save-again">
+					<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.retry} data-testid="export-save-again">
 						{renderFailed || job.retryLabel ? <HugeiconsIcon icon={RefreshIcon} /> : <HugeiconsIcon icon={Download04Icon} />}
-						{job.retryLabel ?? (renderFailed ? "Try again" : "Save again")}
+						{job.retryLabel ?? (renderFailed ? t("Try again") : t("Save again"))}
 					</Button>
 				) : (
 					<>
 						{inconclusive && job.retry && (
-							<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.retry} data-testid="export-retry-verify">
+							<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.retry} data-testid="export-retry-verify">
 								<HugeiconsIcon icon={RefreshIcon} />
-								{job.retryLabel ?? "Retry verification"}
+								{job.retryLabel ?? t("Retry verification")}
 							</Button>
 						)}
 						{job.reveal && (
-							<Button size="sm" className="h-8 flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
-								{job.revealLabel ?? "Show"}
+							<Button size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={job.reveal} data-testid="export-reveal">
+								{job.revealLabel ?? t("Show")}
 							</Button>
 						)}
 					</>
 				)}
-				<Button variant="outline" size="sm" className="h-8 flex-1 text-xs" onClick={onExportAgain} data-testid="export-again">
+				<Button variant="outline" size="sm" className="h-8 min-w-[8rem] flex-1 text-xs" onClick={onExportAgain} data-testid="export-again">
 					<HugeiconsIcon icon={RefreshIcon} />
-					Export again
+					{t("Export again")}
 				</Button>
 			</div>
 		</div>
 	);
 }
 
-function ExportError({
+export function ExportError({
 	error,
 	onRetry,
 }: {
 	error: string;
 	onRetry: () => void;
 }) {
+	const t = useT();
 	const [copied, setCopied] = useState(false);
+	const copyTimerRef = useRef<number | null>(null);
+	useEffect(
+		() => () => {
+			if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+		},
+		[],
+	);
 
 	const handleCopy = async () => {
-		await navigator.clipboard.writeText(error);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1000);
+		try {
+			await navigator.clipboard.writeText(error);
+			setCopied(true);
+			if (copyTimerRef.current != null) window.clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = window.setTimeout(() => setCopied(false), 1000);
+		} catch {}
 	};
 
+	const stage = resolveExportStage({ errorText: error });
+
 	return (
-		<div className="space-y-4">
-			<div className="flex flex-col gap-1.5">
-				<p className="text-destructive text-sm font-medium">Export failed</p>
-				<p className="text-muted-foreground text-xs">{error}</p>
+		<div className="flex flex-col gap-3.5" data-export-stage-kind="error">
+			<ExportStageRail stage={stage} />
+			<div className="flex items-start gap-3 rounded-xl border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] p-3.5" role="alert">
+				<span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] text-destructive" aria-hidden="true">
+					<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+				</span>
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					<p className="text-destructive text-sm font-medium">{t("Export failed")}</p>
+					<p className="text-foreground/90 text-xs leading-relaxed break-words">{error}</p>
+				</div>
 			</div>
 
-			<div className="flex gap-2">
+			<div className="flex flex-wrap gap-2">
 				<Button
 					variant="outline"
 					size="sm"
-					className="h-8 flex-1 text-xs"
-					onClick={handleCopy}
+					className="h-8 min-w-[8rem] flex-1 text-xs"
+					onClick={() => void handleCopy()}
 				>
 					{copied ? <HugeiconsIcon icon={Tick02Icon} className="text-constructive" /> : <HugeiconsIcon icon={Copy01Icon} />}
-					Copy
+					{t("Copy")}
 				</Button>
 				<Button
 					variant="outline"
 					size="sm"
-					className="h-8 flex-1 text-xs"
+					className="h-8 min-w-[8rem] flex-1 text-xs"
 					onClick={onRetry}
 				>
 					<HugeiconsIcon icon={RefreshIcon} />
-					Retry
+					{t("Retry")}
 				</Button>
 			</div>
 		</div>

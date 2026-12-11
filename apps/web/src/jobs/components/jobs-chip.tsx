@@ -4,17 +4,15 @@ import { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Alert02Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { cn } from "@/utils/ui";
 import { t as translate, useT } from "@/i18n";
+import { isExportVerifiedDone } from "@/export/stage";
 import { isHotLevel, useThermal } from "@/ondevice/thermal-client";
 import { etaSeconds, formatDuration, type Job, jobCenter, signalFor, useJobsStore } from "../store";
 import { startStudioJobSource } from "../studio-source";
 import { connectSpeechJobs } from "@/transcribe/runs";
-import { ActivityRing, JobObjectRow } from "./activity";
+import { ActivityRing, isAiJob, JobObjectRow } from "./activity";
 import { useClaudeActivity } from "@/agentview/components/agent-view";
 
 /** How long a finished task stays «unseen» (the tab dots, the Dock) — the jobs model's own rhythm, kept as it was. */
@@ -37,8 +35,8 @@ function useNow(active: boolean) {
 	useEffect(() => {
 		if (!active) return;
 		setNow(Date.now());
-		const t = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(t);
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
 	}, [active]);
 	return now;
 }
@@ -56,6 +54,7 @@ function timeLine(job: Job, now: number): string {
 
 /** Header chip: the one place that shows every background task, with progress, time left, cancel and errors. */
 export function JobsChip() {
+	const t = useT();
 	useEffect(() => startStudioJobSource(), []);
 	// Local Whisper (captions, remove pauses) also reports into the job center.
 	useEffect(() => connectSpeechJobs(jobCenter), []);
@@ -68,9 +67,9 @@ export function JobsChip() {
 	const claudeShown = claude.kind !== "none";
 	const signal = claudeBusy ? "running" : signalFor(jobs) ?? (claude.kind === "error" ? "error" : null);
 	const now = useNow(running.length > 0);
-	// A finished task flashes the icon once, then it settles to the quiet dot (the task stays unseen inside for the
-	// tab dots and the Dock; the model is not touched).
-	const doneAt = newest(jobs.filter((j) => j.status === "done" && !j.seen))?.endedAt ?? 0;
+	// A verified finished task flashes the icon once, then it settles to the quiet dot — never false green on unverified exports.
+	const doneAt =
+		newest(jobs.filter((j) => j.status === "done" && !j.seen && (j.kind !== "export" || isExportVerifiedDone(j))))?.endedAt ?? 0;
 	const [, settle] = useState(0);
 	useEffect(() => {
 		const left = doneAt + FLASH_MS - Date.now();
@@ -95,6 +94,7 @@ export function JobsChip() {
 
 	const lead = running[0] ?? newest(jobs.filter((j) => j.status === "error" && !j.seen)) ?? newest(jobs.filter((j) => !j.seen)) ?? newest(jobs);
 	const more = running.length > 1 ? running.length - 1 : 0;
+	const allRunningAi = (running.length > 0 || claudeBusy) && running.every(isAiJob);
 
 	const handleOpenChange = (next: boolean) => {
 		setOpen(next);
@@ -106,64 +106,94 @@ export function JobsChip() {
 			<PopoverTrigger asChild>
 				{/*
 				    while anything runs (captions, exports, Claude…), one flash when something finishes, then a quiet dot;
-				    a red dot on a failure until it is looked at. The words are inside. */}
+				    a clear error icon on failure until it is looked at. Zero decorative infinite motion in idle. */}
 				<button
 					type="button"
 					data-testid="jobs-chip"
 					data-activity={shown}
-					aria-label={translate("Background tasks")}
-					title={claudeBusy ? claude.spoken : lead ? `${translate(lead.title)}${lead.status === "running" && lead.progress != null && lead.progress > 0 ? ` · ${Math.round(lead.progress * 100)}%` : ""}${more > 0 ? ` +${more}` : ""}` : translate("Background tasks")}
-					className="text-muted-foreground flex size-6 items-center justify-center rounded-[5px] transition-colors hover:bg-accent"
+					aria-label={t("Background tasks")}
+					title={
+						claudeBusy
+							? claude.spoken
+							: lead
+								? `${translate(lead.title)}${
+										lead.status === "running"
+											? lead.verification === "verifying" || lead.stage === "Checking the file"
+												? ` · ${t(lead.stage || "Checking the file")}`
+												: lead.progress != null && Number.isFinite(lead.progress) && lead.progress > 0
+													? ` · ${Math.min(99, Math.round(lead.progress * 100))}%`
+													: ""
+											: ""
+									}${more > 0 ? ` +${more}` : ""}`
+								: t("Background tasks")
+					}
+					className="text-muted-foreground focus-visible:ring-ring flex size-6 items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:outline-hidden"
 				>
 					{shown === "running" ? (
 						// CRAFT.md §9: a ring of the running jobs' aggregate progress (the Dock's figure), breathing when unmeasured
-						<ActivityRing busy failed={false} idle={null} />
+						<ActivityRing busy failed={false} idle={null} tone={allRunningAi ? "ai" : "primary"} />
 					) : shown === "done" ? (
-						<HugeiconsIcon key={doneAt} icon={Tick02Icon} className="animate-in fade-in zoom-in-50 size-4 text-emerald-500 duration-300" />
-					) : (
-						<span
-							key={shown}
-							className={cn("animate-in fade-in rounded-full duration-500", shown === "error" ? "bg-destructive size-2" : "bg-muted-foreground/60 size-1.5")}
+						<HugeiconsIcon
+							key={doneAt}
+							icon={Tick02Icon}
+							className="animate-in fade-in zoom-in-50 text-constructive size-4 duration-300"
 						/>
+					) : shown === "error" ? (
+						<HugeiconsIcon
+							key={shown}
+							icon={Alert02Icon}
+							className="animate-in fade-in text-destructive size-3.5 duration-200"
+							data-activity-error-icon
+						/>
+					) : (
+						<span key={shown} className="bg-muted-foreground/60 size-1.5 rounded-full" />
 					)}
 				</button>
 			</PopoverTrigger>
-			<PopoverContent align="end" className="w-80 p-0">
-				<div className="flex items-center justify-between border-b px-3 py-2.5">
-					<span className="text-sm font-medium">Background tasks</span>
+			<PopoverContent align="end" className="w-80 overflow-hidden p-0">
+				<div className="flex items-center justify-between border-b border-[var(--gz-divider)] px-3 py-2.5">
+					<span className="text-sm font-medium">{t("Background tasks")}</span>
 					{jobs.some((j) => j.status !== "running") && (
 						<button
 							type="button"
-							className="text-muted-foreground hover:text-foreground text-xs"
+							className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded-sm px-1 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
 							onClick={() => jobCenter.clearFinished()}
 						>
-							Clear finished
+							{t("Clear finished")}
 						</button>
 					)}
 				</div>
-				<div className="flex max-h-96 flex-col divide-y overflow-y-auto">
+				<div className="flex max-h-96 flex-col divide-y divide-[var(--gz-divider)] overflow-y-auto">
 					{claudeShown && (
 						<button
 							type="button"
 							data-job="claude"
-							className="hover:bg-accent flex items-center gap-2 px-3 py-2.5 text-left text-sm"
+							data-job-tone={claude.kind === "error" ? "error" : claudeBusy ? "ai" : "done"}
+							className="focus-visible:ring-ring flex items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors hover:bg-[var(--gz-hover)] focus-visible:ring-2 focus-visible:outline-hidden"
 							onClick={() => {
 								setOpen(false);
 								claude.toggle();
 							}}
 						>
-							<SignalIcon status={claudeBusy ? "running" : claude.kind === "error" ? "error" : "done"} />
+							<SignalIcon status={claudeBusy ? "running" : claude.kind === "error" ? "error" : "done"} ai />
 							<span className="flex-1 truncate font-medium" data-no-translate>
 								{claude.spoken}
 							</span>
 						</button>
 					)}
-					{jobs.length === 0 && !claudeShown && <p className="text-muted-foreground p-3 text-sm" data-empty-line>
-							Nothing is running
-						</p>}
+					{jobs.length === 0 && !claudeShown && (
+						<p className="text-muted-foreground p-3.5 text-center text-xs" data-empty-line>
+							{t("Nothing is running")}
+						</p>
+					)}
 					{/* each job as its object (CRAFT.md §9): a mini tile with its own progress; a click reveals it */}
 					{jobs.map((job) => (
 						<JobObjectRow key={job.id} job={job} onReveal={() => setOpen(false)}>
+							{job.status === "running" && job.verification !== "verifying" && (
+								<span className="text-muted-foreground pl-9.5 text-[11px] tabular-nums" data-job-time>
+									{timeLine(job, now)}
+								</span>
+							)}
 							<ThermalLine job={job} now={now} />
 						</JobObjectRow>
 					))}
@@ -184,20 +214,29 @@ function ThermalLine({ job, now }: { job: Job; now: number }) {
 	if (isHotLevel(level)) {
 		if (job.kind === "export") {
 			return (
-				<span className="pl-5.5 text-xs text-amber-600 dark:text-amber-400" data-thermal-line="export">
+				<span
+					className="text-caution ml-9.5 rounded-md border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2 py-0.5 text-[11px]"
+					data-thermal-line="export"
+				>
 					{t("The Mac got hot — the export goes on (hardware codec), just slower")}
 				</span>
 			);
 		}
 		return (
-			<span className="pl-5.5 text-xs text-amber-600 tabular-nums dark:text-amber-400" data-thermal-line="paused">
+			<span
+				className="text-caution ml-9.5 rounded-md border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2 py-0.5 text-[11px] tabular-nums"
+				data-thermal-line="paused"
+			>
 				{t("The Mac got hot — paused until it cools down · {time}", { time: formatDuration((now - since) / 1000) })}
 			</span>
 		);
 	}
 	if (job.kind !== "export" && cooledAt && now - cooledAt < 10_000 && job.startedAt < cooledAt) {
 		return (
-			<span className="pl-5.5 text-xs text-emerald-600 dark:text-emerald-400" data-thermal-line="resumed">
+			<span
+				className="text-constructive ml-9.5 rounded-md border border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] px-2 py-0.5 text-[11px]"
+				data-thermal-line="resumed"
+			>
 				{t("Cooled down — continuing")}
 			</span>
 		);
@@ -205,8 +244,10 @@ function ThermalLine({ job, now }: { job: Job; now: number }) {
 	return null;
 }
 
-function SignalIcon({ status }: { status: Job["status"] }) {
-	if (status === "running") return <Spinner className="size-3.5 shrink-0 text-sky-500" />;
+function SignalIcon({ status, ai = false }: { status: Job["status"]; ai?: boolean }) {
+	if (status === "running") {
+		return <Spinner className={cn("size-3.5 shrink-0", ai ? "text-[var(--gz-ai)]" : "text-primary")} />;
+	}
 	if (status === "error") return <HugeiconsIcon icon={Alert02Icon} className="text-destructive size-3.5 shrink-0" />;
-	return <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0 text-emerald-500" />;
+	return <HugeiconsIcon icon={Tick02Icon} className="text-constructive size-3.5 shrink-0" />;
 }
