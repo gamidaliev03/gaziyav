@@ -27,10 +27,31 @@ import { chainOf, saveChain } from "./my-chains";
 import { nodeEngine } from "./engine-slot";
 import { copyInit, isRunnable, makeLabel, type Need, NODE_W, needOf, nextSteps, OUT, sayNeed, wireVerdict } from "./flow";
 import { KIND_ACCENT, KIND_ICON, kindName, MODE_LABEL, TYPE_DOT, TYPE_LABEL } from "./kinds";
-import { FIELD, NodeBody } from "./node-body";
+import { CachedMediaThumb, feederMediaId, FIELD, isMediaSourceKind, isSourceMode, NodeBody } from "./node-body";
 import { NodeResult } from "./node-result";
 
 // ─── pure helpers (tested directly) ───────────────────────────────────────────────────────────────────────────────
+
+export type CardModeSwitch =
+	| { kind: "binary"; value: "source" | "generate" }
+	| { kind: "modes"; modes: readonly NodeMode[]; value: NodeMode };
+
+/**
+ * Resolves the top mode toggle of a card:
+ * - `picture` / `video`: clean 2-way `Source | AI` switch (all 3 source modes share the unified `+` source chip/picker)
+ * - `audio`: hidden (all modes are source picks unified into one `+` picker)
+ * - `text`: 3-way `Write | Timeline | AI` switch
+ * - transform kinds (`voice`, `lipsync`, `dub`): hidden
+ */
+export function cardModeSwitch(kind: BoardNode["kind"], mode: NodeMode | undefined): CardModeSwitch | null {
+	const modes = MODES[kind];
+	if (modes.length <= 1) return null;
+	if (isMediaSourceKind(kind)) {
+		if (!modes.includes("generate")) return null;
+		return { kind: "binary", value: mode === "generate" ? "generate" : "source" };
+	}
+	return { kind: "modes", modes, value: (mode ?? modes[0]) as NodeMode };
+}
 
 export interface PortPartition {
 	/** Shown directly on the card: connected, required, needed, manually expanded, or compatible during drag. */
@@ -199,12 +220,14 @@ function Port({ type, id, side, portType, connected, lit, dim, title }: { type: 
 
 function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; board: Board; port: InPort; lit: boolean; dim: boolean; needed: boolean }) {
 	const t = useT();
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	const feeders = edgesInto(board, node.id)
 		.filter((e) => e.to.port === port.id)
 		.map((e) => nodeById(board, e.from.node))
 		.filter((n): n is BoardNode => !!n);
 	const connected = feeders.length > 0;
 	const primaryType = port.accepts[0];
+	const portTitle = port.many && feeders.length > 1 ? `${t(port.label)} (${feeders.length})` : t(port.label);
 	return (
 		<div
 			className={cn(
@@ -225,17 +248,25 @@ function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; boa
 				dim={dim}
 				title={t("This port takes {type}", { type: port.accepts.map((a) => t(TYPE_LABEL[a])).join(" / ") })}
 			/>
-			<span className={cn("shrink-0 font-medium", connected || lit ? "text-foreground/90" : "text-muted-foreground")}>{t(port.label)}</span>
+			<span className={cn("shrink-0 font-medium", connected || lit ? "text-foreground/90" : "text-muted-foreground")}>{portTitle}</span>
 			<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1">
 				{connected ? (
 					feeders.map((from) => {
 						const accent = KIND_ACCENT[from.kind];
+						const mediaId = feederMediaId(from);
+						const asset = mediaId ? (assets.find((a) => a.id === mediaId) ?? null) : null;
+						const hasThumb = !!(asset && (asset.type === "image" || (asset.type === "video" && asset.thumbnailUrl)));
 						return (
 							<span
 								key={from.id}
-								className={cn("inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] leading-tight font-medium", accent.pill)}
+								className={cn("inline-flex max-w-full items-center gap-1 rounded-full border py-0.5 pr-2 text-[10px] leading-tight font-medium", hasThumb ? "pl-0.5" : "pl-2", accent.pill)}
+								data-node-port-feeder={from.id}
 							>
-								<span className={cn("size-1.5 shrink-0 rounded-full", accent.dot)} />
+								{hasThumb ? (
+									<CachedMediaThumb asset={asset} kind={from.kind} size="xs" className="rounded-full border-0" />
+								) : (
+									<span className={cn("size-1.5 shrink-0 rounded-full", accent.dot)} />
+								)}
 								<span className="truncate">{from.title || t(kindName(from.kind))}</span>
 							</span>
 						);
@@ -630,7 +661,7 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 
 	if (!board || !node) return null;
 
-	const modes = MODES[node.kind];
+	const modeSwitch = cardModeSwitch(node.kind, mode);
 	const outType = OUT_TYPE[node.kind];
 	const fresh = freshness(board, node.id);
 	const accent = KIND_ACCENT[node.kind];
@@ -639,7 +670,8 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 	const goneName = gone === "pick" ? (node.source?.from === "clip" ? node.source.name : "") : (node.output?.name ?? "");
 	const held = pricing?.preview?.held[node.id];
 	const ownBlocking = held ?? price?.perNode[node.id]?.blocking;
-	const notice = resolveCardNotice({ t, gone, goneName, need, ownBlocking });
+	const effectiveNeed = isMediaSourceKind(node.kind) && isSourceMode(mode) && !node.source ? { text: "Pick a source first" } : need;
+	const notice = resolveCardNotice({ t, gone, goneName, need: effectiveNeed, ownBlocking });
 
 	const running = run?.status === "running";
 	const queued = run?.status === "waiting";
@@ -678,15 +710,33 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 					/>
 				</span>
 			</div>
-			{modes.length > 1 && (
+			{modeSwitch?.kind === "binary" && (
+				<div className="px-3 pt-2.5">
+					<Segmented<"source" | "generate">
+						aria-label={t("Source")}
+						value={modeSwitch.value}
+						onValueChange={(next) => {
+							if (next === "generate" && mode !== "generate") useNodesStore.getState().setMode(node.id, "generate");
+							else if (next === "source" && mode === "generate") useNodesStore.getState().setMode(node.id, "file");
+						}}
+						className={cn(FIELD, "grid w-full grid-cols-2 [&>button]:px-2")}
+						items={[
+							{ value: "source", label: t("Source"), title: t("Bring your own media") },
+							{ value: "generate", label: t("AI"), title: t("Generate") },
+						]}
+						itemProps={(m) => ({ "data-node-mode-pick": m })}
+					/>
+				</div>
+			)}
+			{modeSwitch?.kind === "modes" && (
 				<div className="@container/source px-3 pt-2.5">
 					<Segmented<NodeMode>
 						multiline
 						aria-label={t("Source")}
-						value={mode as NodeMode}
+						value={modeSwitch.value}
 						onValueChange={(m) => useNodesStore.getState().setMode(node.id, m)}
 						className={cn(FIELD, "grid w-full grid-flow-col auto-cols-fr @max-[17.5rem]/source:grid-flow-row @max-[17.5rem]/source:grid-cols-2 [&>button]:px-1")}
-						items={modes.map((m) => ({ value: m, label: t(MODE_LABEL[m].short), title: t(MODE_LABEL[m].long) }))}
+						items={modeSwitch.modes.map((m) => ({ value: m, label: t(MODE_LABEL[m].short), title: t(MODE_LABEL[m].long) }))}
 						itemProps={(m) => ({ "data-node-mode-pick": m })}
 					/>
 				</div>
@@ -729,9 +779,9 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 			)}
 			<div className="flex flex-col gap-2.5 p-3">
 				<NodeBody node={node} board={board} />
-				<NodeResult node={node} />
+				{!(isSourceMode(mode) && !node.source) && <NodeResult node={node} />}
 				<StateLine node={node} notice={notice} fresh={fresh} />
-				<NextSteps node={node} board={board} />
+				{!(isSourceMode(mode) && !node.source) && <NextSteps node={node} board={board} />}
 				{runnable && (
 					<MakeButton
 						node={node}
