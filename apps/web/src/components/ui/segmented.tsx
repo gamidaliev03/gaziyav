@@ -70,6 +70,17 @@ export function segmentsThatFit(widths: readonly number[], room: number, chosen:
 	return shown;
 }
 
+function findSegmentButton(container: HTMLElement | null, segment: string): HTMLButtonElement | null {
+	if (!container) return null;
+	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+		return container.querySelector<HTMLButtonElement>(`[data-segment="${CSS.escape(segment)}"]`);
+	}
+	for (const button of container.querySelectorAll<HTMLButtonElement>("button[data-segment]")) {
+		if (button.dataset.segment === segment) return button;
+	}
+	return null;
+}
+
 /**
  * The one tab style of the editor: a segmented control. Section switches at the top of a panel (Text |
  * Captions, Sounds | Music…), choices in forms (MP4 | WebM). Categories that filter a list are chips, not this.
@@ -93,6 +104,8 @@ export function Segmented<T extends string>({
 	const [shownIdx, setShownIdx] = React.useState<number[] | null>(null);
 	const shown = React.useRef<number[] | null>(null);
 	shown.current = shownIdx;
+	const pendingFocusRef = React.useRef<T | null>(null);
+	const menuOpenRef = React.useRef(false);
 	const chosen = items.findIndex((item) => item.value === value);
 	const labels = items.map((item) => (typeof item.label === "string" ? item.label : item.value)).join("\u0000");
 	React.useLayoutEffect(() => {
@@ -104,23 +117,46 @@ export function Segmented<T extends string>({
 			const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
 			// a row that is already folded may have shrunk to what it shows: a little slack, so it never folds further by rounding
 			const next = segmentsThatFit(widths, room + (shown.current ? 1.5 : 0), chosen);
+			if (next.length === items.length) menuOpenRef.current = false;
+			const active = document.activeElement;
+			if (active instanceof HTMLElement && el.contains(active)) {
+				const activeSeg = active.dataset.segment;
+				const activeIndex = activeSeg !== undefined ? items.findIndex((item) => item.value === activeSeg) : -1;
+				const focusedControlUnmounting =
+					(activeIndex >= 0 && next.length < items.length && !next.includes(activeIndex)) ||
+					(active.hasAttribute("data-segment-more") && next.length === items.length);
+				if (focusedControlUnmounting) pendingFocusRef.current = value;
+			}
 			setShownIdx((old) => (next.length === items.length ? null : old && old.join() === next.join() ? old : next));
 		};
 		fit();
 		const watch = new ResizeObserver(fit);
 		watch.observe(el);
 		return () => watch.disconnect();
-	}, [labels, chosen, size, items.length, multiline]);
+	}, [labels, chosen, size, items.length, multiline, value]);
+	React.useLayoutEffect(() => {
+		if (pendingFocusRef.current !== value || menuOpenRef.current) return;
+		const button = findSegmentButton(row.current, value);
+		if (!button?.isConnected) return;
+		button.focus();
+		if (document.activeElement === button) pendingFocusRef.current = null;
+	}, [value, shownIdx]);
 	const folded = !multiline && shownIdx ? items.filter((_, i) => !shownIdx.includes(i)) : [];
 	const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		if (menuOpenRef.current) return;
+		if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const next = stepSegment(items, value, event.key === "ArrowRight" ? 1 : -1);
 		if (next === null) return;
+		pendingFocusRef.current = next;
 		onValueChange(next);
-		const button = event.currentTarget.querySelector<HTMLButtonElement>(`[data-segment="${next}"]`);
-		button?.focus();
+		const button = findSegmentButton(event.currentTarget, next);
+		if (button?.isConnected) {
+			button.focus();
+			pendingFocusRef.current = null;
+		}
 	};
 	return (
 		<div
@@ -152,7 +188,10 @@ export function Segmented<T extends string>({
 						title={item.title ?? (typeof item.label === "string" ? item.label : undefined)}
 						disabled={item.disabled}
 						data-segment={item.value}
-						onClick={() => onValueChange(item.value)}
+						onClick={() => {
+							pendingFocusRef.current = null;
+							onValueChange(item.value);
+						}}
 						{...itemProps?.(item.value)}
 						className={cn(
 							// flex-auto: a long label («Transitions») takes the room a short one («Color») doesn't need
@@ -172,23 +211,49 @@ export function Segmented<T extends string>({
 				);
 			})}
 			{folded.length > 0 && (
-				<DropdownMenu>
+				<DropdownMenu
+					onOpenChange={(open) => {
+						menuOpenRef.current = open;
+					}}
+				>
 					<DropdownMenuTrigger asChild>
 						<button
 							type="button"
 							aria-label={t("More")}
 							title={t("More")}
 							data-segment-more=""
-							className={cn("text-foreground/65 hover:text-foreground grid shrink-0 cursor-pointer place-items-center rounded-[5px] transition-[background-color,color] duration-140 ease-out", size === "sm" ? "h-6" : "h-7")}
+							className={cn("text-foreground/65 hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center rounded-[5px] transition-[background-color,color] duration-140 ease-out focus-visible:ring-1 focus-visible:outline-hidden", size === "sm" ? "h-6" : "h-7")}
 							style={{ width: FOLD_SEGMENT_PX - 4 }}
 						>
 							<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 						</button>
 					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end">
+					<DropdownMenuContent
+						align="end"
+						onCloseAutoFocus={(event) => {
+							event.preventDefault();
+							event.stopPropagation();
+							const target = pendingFocusRef.current;
+							if (!target) return;
+							const button = findSegmentButton(row.current, target);
+							if (button?.isConnected) {
+								button.focus();
+								if (document.activeElement === button) pendingFocusRef.current = null;
+							}
+						}}
+					>
 						{folded.map((item) => (
 							// a folded item says what its button said on hover (e.g. «needs a Pexels key» for a greyed service)
-							<DropdownMenuItem key={item.value} disabled={item.disabled} title={item.title} onSelect={() => onValueChange(item.value)} {...(itemProps?.(item.value) as Record<string, string>)}>
+							<DropdownMenuItem
+								key={item.value}
+								disabled={item.disabled}
+								title={item.title}
+								onSelect={() => {
+									pendingFocusRef.current = item.value;
+									onValueChange(item.value);
+								}}
+								{...(itemProps?.(item.value) as Record<string, string>)}
+							>
 								{item.label}
 							</DropdownMenuItem>
 						))}
