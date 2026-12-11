@@ -52,7 +52,7 @@ export function ActiveJobLine({ kind }: { kind?: Kind }) {
 	return (
 		<div
 			className={cn(
-				"flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11px]",
+				"flex items-start gap-2 rounded-xl border px-2.5 py-1.5 text-[11px]",
 				isQueued
 					? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]"
 					: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]",
@@ -69,7 +69,12 @@ export function ActiveJobLine({ kind }: { kind?: Kind }) {
 				<div className="text-muted-foreground truncate" title={model}>{model}</div>
 				{counts && <div className="text-muted-foreground tabular-nums" data-point-active-counts>{counts}</div>}
 			</div>
-			<button type="button" className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer font-medium underline underline-offset-2 transition-colors" onClick={stop} data-point-active-stop>
+			<button
+				type="button"
+				className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer rounded px-1 font-medium underline underline-offset-2 transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none"
+				onClick={stop}
+				data-point-active-stop
+			>
 				{t("Stop")}
 			</button>
 		</div>

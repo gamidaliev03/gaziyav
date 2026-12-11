@@ -1,10 +1,9 @@
 "use client";
-import { isMediaPoolAsset } from "@/media/visibility";
 
-// AI image / AI video (Media → Generate): pictures and clips from WaveSpeed's models (and kie.ai's, the cheap
-// alternative) on the user's own keys, the price on the button before anything runs. Finished results stay on their
-// cards until taken: into Media, or dragged onto the timeline like files.
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+// AI image / AI video (Media → Generate): pictures and clips from Modal & WaveSpeed models on the user's own keys,
+// with unified single-'+' attachments inside PromptComposer, state-driven full-window → resizable-split layout,
+// compact primary parameters, and truthful project-scoped results state.
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
@@ -15,9 +14,24 @@ import { useEditor } from "@/editor/use-editor";
 import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { AspectRatioIcon, Clock01Icon, FullScreenIcon, Image01Icon, Settings01Icon, SlidersHorizontalIcon, SparklesIcon, Video01Icon } from "@hugeicons/core-free-icons";
+import { AspectRatioIcon, Clock01Icon, FullScreenIcon, Image01Icon, Settings01Icon, SparklesIcon, Video01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
-import { estimatePoint, jobModelId, type Kind, modelName, newPointVariant, type PointInput, type PointJob, type PointModel, pointJobPrice, pointModels, pointReference, resultToMedia, resultToTimeline, usePoint } from "../client";
+import {
+	estimatePoint,
+	jobModelId,
+	type Kind,
+	modelName,
+	newPointVariant,
+	type PointInput,
+	type PointJob,
+	type PointModel,
+	pointJobPrice,
+	pointModels,
+	pointReference,
+	resultToMedia,
+	resultToTimeline,
+	usePoint,
+} from "../client";
 import { useT } from "@/i18n";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
@@ -26,11 +40,23 @@ import { useDraft } from "@/generate/run";
 import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
 import { ActiveJobLine, pointJobActivity } from "./active-job";
+import { AttachmentComposer } from "./attachment-composer";
+import {
+	type AttachedItem,
+	type AttachmentRoleSpec,
+	localizeAttachmentMessage,
+	makeAttachmentUid,
+	mediaTypeOfSource,
+	reconcileAttachmentsForModel,
+	sourceMetadataOf,
+	validateAttachments,
+} from "./attachment-roles";
 import { useSchemaRun } from "./schema-form";
 import { ModelPicker, type ModelOption } from "./model-picker";
+import { MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, sourceSig } from "./source-pick";
 import { VideoComposer } from "./video-composer";
 import { chooseHere } from "@/settings/project-defaults";
-import { EnginePill, GenerationActions, GenerationProblem, PromptComposer, revealGeneration, StudioWelcome } from "./generation-actions";
+import { EnginePill, GenerationActions, GenerationProblem, PromptComposer, revealGeneration } from "./generation-actions";
 
 /** A refusal for an empty balance (WaveSpeed, kie.ai, a service): the card offers the same words free. */
 const EMPTY_BALANCE = /balance|баланс|exhausted|top (it )?up|пополн|no money|нет денег/i;
@@ -45,19 +71,55 @@ const fromPrice = (m: PointModel): number | null => (typeof m.usd === "number" ?
 
 const bolt = (n: number | null | undefined) => (n == null ? "" : usd(n));
 
+/** Semantic AttachmentRoleSpec[] for non-schema fallback Image/Video models (replaces legacy Media-only MediaPick). */
+export function fixedImageAttachmentRoles(kind: Kind, model: PointModel | undefined): AttachmentRoleSpec[] {
+	if (kind === "video") {
+		return [
+			{
+				id: "first_frame",
+				label: "First frame",
+				accept: ["image"],
+				max: 1,
+				required: Boolean(model?.needsImage),
+				allowPlayheadFrame: true,
+			},
+		];
+	}
+	if (kind === "image") {
+		const maxPictures = model?.limits?.max_reference_images ?? 4;
+		if (maxPictures <= 0) return [];
+		return [
+			{
+				id: "ref_image",
+				label: model?.needsImage ? "Source image" : "Reference",
+				accept: ["image"],
+				max: maxPictures,
+				required: Boolean(model?.needsImage),
+				allowPlayheadFrame: true,
+			},
+		];
+	}
+	return [];
+}
+
 /** The generator. Placed where CapCut has its cloud AI (Media → Generate → AI image / AI video): `kind` fixes the
- * mode there and `title` names the place; without a fal key it says where the key goes. */
+ * mode there and `title` names the place; without a key it says where the key goes while keeping saved history visible. */
 export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string } = {}) {
 	const { status, checkingConnection, jobs: allJobs, refresh, start } = usePoint();
 	const t = useT();
-	// Each project sees only the generations made in it (the owner, 16.11: no list of other projects' results).
+	// Each project sees only the generations made in it.
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
-	const jobs = useMemo(() => allJobs.filter((j) => j.projectId === projectId && (!kind || j.kind === kind)), [allJobs, kind, projectId]);
-	// Settings is a dialog over this panel: a key saved there fires no window focus, the panel follows the key itself.
+	const jobs = useMemo(
+		() => allJobs.filter((j) => j.projectId === projectId && (!kind || j.kind === kind)),
+		[allJobs, kind, projectId],
+	);
+	// Truthful state derived from real project jobs & history (queued, running, failed, done, saved history) — NEVER GenStage.takeCount.
+	const resultsState: "empty" | "populated" = jobs.length > 0 ? "populated" : "empty";
+	const resultsCount = jobs.length;
+
 	const keySet = useAnyKey();
 	const keys = useKeys();
 	const keysSig = keys ? [keys.backend, keys.wavespeed, keys.kie].join(":") : "";
-	// read the keys each time the panel opens: a key saved outside Settings (the connector, another window) changes the tabs
 	useEffect(() => {
 		void useFal.getState().refresh();
 	}, []);
@@ -102,20 +164,29 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 
 	if (status.problem === "missing" || status.problem === "deploy") {
 		return (
-			<PanelView title={title}>
-				<div className="p-4" data-ai-nokey={status.problem === "missing" ? "" : undefined} data-gz-empty>
-					<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/85 flex flex-col items-center gap-3 rounded-2xl border p-6 text-center shadow-xs">
-						<span className="grid size-10 place-items-center rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
-							<HugeiconsIcon icon={SparklesIcon} className="size-5" />
-						</span>
-						<p className="text-foreground text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
-						<Button className="gap-1.5 rounded-xl px-4" onClick={openFalSettings} data-ai-open-settings>
-							<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
-							{t(status.problem === "deploy" ? "Open Settings" : "Add a key")}
-						</Button>
-					</div>
-				</div>
-				<Results jobs={jobs} kind={kind ?? "image"} />
+			<PanelView title={title} contentClassName="flex h-full flex-col" hideHeader>
+				<ToolLayout
+					composerMode="unified"
+					resultsState={resultsState}
+					resultsCount={resultsCount}
+					form={
+						<div className="p-4" data-ai-nokey={status.problem === "missing" ? "" : undefined} data-gz-empty>
+							<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/85 mx-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border p-6 text-center shadow-xs">
+								<span className="grid size-10 place-items-center rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
+									<HugeiconsIcon icon={SparklesIcon} className="size-5" />
+								</span>
+								<p className="text-foreground text-sm font-semibold">
+									{status.error ? t(status.error) : t("Pictures and clips from text")}
+								</p>
+								<Button className="gap-1.5 rounded-xl px-4" onClick={openFalSettings} data-ai-open-settings>
+									<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+									{t(status.problem === "deploy" ? "Open Settings" : "Add a key")}
+								</Button>
+							</div>
+						</div>
+					}
+					results={<Results jobs={jobs} kind={kind ?? "image"} />}
+				/>
 			</PanelView>
 		);
 	}
@@ -128,65 +199,73 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	};
 	const checking = status.problem === "offline" && checkingConnection;
 	return (
-		<PanelView
-			title={title}
-			// the video form is as tall as the panel (its form scrolls inside, Generate stays under it); Results lie below
-			contentClassName="flex h-full flex-col"
-			// No header row of its own: it held one small word («Models»), and it stood as an empty band above the form
-			// (the owner, 17.11: «зазор для надписи Models слишком большой»). The gear sits on the model row instead.
-			hideHeader
-		>
+		<PanelView title={title} contentClassName="flex h-full flex-col" hideHeader>
 			{(status.problem === "offline" || status.problem === "auth") && (
-				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2", checking ? "border-border bg-muted/30" : "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
-					<span className="text-xs text-muted-foreground">{t(checking ? "Checking the server connection…" : status.error ?? "Could not check the connection. Try again.")}</span>
-					<Button size="sm" variant="ghost" className="shrink-0 rounded-lg" disabled={checking} onClick={() => {
-						if (status.problem === "auth") return openFalSettings();
-						void refresh(true);
-					}} data-ai-check-connection>
+				<div
+					className={cn(
+						"mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2",
+						checking ? "border-border bg-muted/30" : "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]",
+					)}
+					role="status"
+					data-ai-connection-problem={status.problem}
+					data-ai-connection-checking={checking ? "" : undefined}
+				>
+					<span className="text-xs text-muted-foreground">
+						{t(checking ? "Checking the server connection…" : status.error ?? "Could not check the connection. Try again.")}
+					</span>
+					<Button
+						size="sm"
+						variant="ghost"
+						className="shrink-0 rounded-lg"
+						disabled={checking}
+						onClick={() => {
+							if (status.problem === "auth") return openFalSettings();
+							void refresh(true);
+						}}
+						data-ai-check-connection
+					>
 						{t(status.problem === "auth" ? "Open Settings" : "Retry")}
 					</Button>
 				</div>
 			)}
-			{/* Video: the results live inside the form's scroller (one scroller under the pinned Generate bar). */}
 			{kind === "video" ? (
-				<VideoComposer onStart={startAndReveal} results={<Results jobs={jobs} kind="video" />} />
+				<VideoComposer
+					onStart={startAndReveal}
+					results={<Results jobs={jobs} kind="video" />}
+					resultsState={resultsState}
+					resultsCount={resultsCount}
+				/>
 			) : (
-				<Composer onStart={startAndReveal} kind={kind} results={<Results jobs={jobs} kind={kind ?? "image"} scrollToNew />} />
+				<Composer
+					onStart={startAndReveal}
+					kind={kind}
+					results={<Results jobs={jobs} kind={kind ?? "image"} scrollToNew />}
+					resultsState={resultsState}
+					resultsCount={resultsCount}
+				/>
 			)}
 		</PanelView>
 	);
 }
 
-/** A picture, clip or sound from Media chosen as a reference (sent when Generate is pressed). */
-function MediaPick({ type, value, onChange, placeholder, exclude = [], field }: { type: "image" | "video" | "audio"; value: string; onChange: (id: string) => void; placeholder: string; exclude?: string[]; field: string }) {
-	const assets = useEditor((e) => e.media.getAssets().filter((a) => a.type === type && isMediaPoolAsset(a)), ["media"]);
-	const list = assets.filter((a) => a.id === value || !exclude.includes(a.id));
-	return (
-		<Select value={value || "none"} onValueChange={(v) => onChange(v === "none" ? "" : v)}>
-			<SelectTrigger
-				variant="outline"
-				icon={<HugeiconsIcon icon={type === "video" ? Video01Icon : Image01Icon} className="size-3.5 text-[var(--gz-ai)]" />}
-				className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 h-9 w-full min-w-0 rounded-xl px-2.5 text-xs shadow-2xs transition-colors"
-				data-point-field={field}
-			>
-				<SelectValue placeholder={placeholder} />
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value="none" className="text-xs">
-					{list.length ? placeholder : `${placeholder} — add one to Media first`}
-				</SelectItem>
-				{list.map((a) => (
-					<SelectItem key={a.id} value={a.id} className="text-xs">
-						{a.name}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
-}
-
-function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeof usePoint.getState>["start"]; kind?: Kind; results: ReactNode }) {
+function Composer({
+	onStart,
+	kind: fixed,
+	results,
+	resultsState,
+	resultsCount,
+}: {
+	onStart: ReturnType<typeof usePoint.getState>["start"];
+	kind?: Kind;
+	results: ReactNode;
+	resultsState: "empty" | "populated";
+	resultsCount: number;
+}) {
 	const t = useT();
+	const editor = useEditor();
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const tracks = useEditor((e) => e.scenes.getActiveSceneOrNull()?.tracks ?? null, ["scenes", "timeline"]);
+
 	// A request started on the home page (AI tiles) opens here in its mode, already typed.
 	const [draft] = useState(() => usePoint.getState().draft);
 	const [kindPick, setKind] = useDraft<Kind>("point.kind", draft?.kind ?? "video");
@@ -202,20 +281,18 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 	const [aspect, setAspect] = useDraft(`point.${kind}.aspect`, "");
 	const [duration, setDuration] = useDraft(`point.${kind}.duration`, 0);
 	const [quality, setQuality] = useDraft(`point.${kind}.quality`, "");
-	// References from Media: the video's start frame, pictures an image model follows, a clip and a sound for video.
-	const [startFrame, setStartFrame] = useDraft(`point.${kind}.start`, "");
-	const [pictures, setPictures] = useDraft<string[]>(`point.${kind}.pictures`, []);
+	// Shared unified project-scoped attachments draft with `useSchemaRun` (so catalog load never drops attachments).
+	const [legacyStart, setLegacyStart] = useDraft(`point.${kind}.start`, "");
+	const [legacyPictures, setLegacyPictures] = useDraft<string[]>(`point.${kind}.pictures`, []);
+	const [storedFixedAttachments, setStoredFixedAttachments] = useDraft<AttachedItem[]>(`ws.${kind}.attachments`, []);
 	const [price, setPrice] = useState<number | null>(null);
 	const [busy, setBusy] = useState(false);
-	/** Set at once on press (state is async: a fast double click would start two paid jobs). */
 	const running = useRef(false);
-	/** When the last job was started: the second click of a double click (even after an instant answer) is ignored. */
 	const lastStart = useRef(0);
-	/** What that last press asked for: only the same request again within the second is a double click. */
 	const lastSig = useRef("");
 	const canvas = useEditor((e) => e.project.getActiveOrNull()?.settings.canvasSize ?? null, ["project"]);
 	const portrait = !canvas || canvas.height >= canvas.width;
-	/** References already sent to fal, by Media id: pressing Generate again doesn't upload them again. */
+	/** References already sent, by sourceKey: pressing Generate again doesn't upload them again. */
 	const uploaded = useRef(new Map<string, string>());
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the home page's request is taken once
@@ -243,21 +320,67 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 	const aspects = model?.limits?.supported_aspect_ratios ?? [];
 	const durations = model?.limits?.supported_durations_seconds ?? [];
 	const qualities = model?.limits?.supported_qualities ?? [];
-	const maxPictures = model?.limits?.max_reference_images ?? (kind === "image" ? 4 : 0);
 	const maxChars = model?.limits?.max_prompt_characters ?? model?.limits?.max_simple_prompt_characters ?? 5000;
 
-	// Sensible defaults per model: the project's own shape, a short take, the lowest quality (cheapest). Choices the
-	// new model also offers are kept.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the defaults are picked when the model or the project shape changes, not when the lists are rebuilt
+	const resolveType = useCallback(
+		(source: Source) => mediaTypeOfSource(source, assets, tracks),
+		[assets, tracks],
+	);
+	const resolveMeta = useCallback((source: Source) => sourceMetadataOf(source, assets), [assets]);
+
+	const fixedRoles = useMemo(() => fixedImageAttachmentRoles(kind, model), [kind, model]);
+
+	// One-time migration view for pre-redesign Media-ID drafts so no saved work is dropped.
+	const rawFixedAttachments = useMemo((): AttachedItem[] => {
+		if (storedFixedAttachments.length > 0) return storedFixedAttachments;
+		const migrated: AttachedItem[] = [];
+		if (kind === "video" && legacyStart) {
+			migrated.push({ uid: makeAttachmentUid(), source: { from: "media", id: legacyStart }, roleId: "first_frame", status: "ready" });
+		}
+		if (kind === "image" && legacyPictures.length > 0) {
+			for (const id of legacyPictures) {
+				if (id) migrated.push({ uid: makeAttachmentUid(), source: { from: "media", id }, roleId: "ref_image", status: "ready" });
+			}
+		}
+		return migrated;
+	}, [storedFixedAttachments, kind, legacyStart, legacyPictures]);
+
+	const reconciledFixed = useMemo(
+		() => reconcileAttachmentsForModel(rawFixedAttachments, fixedRoles, resolveType),
+		[rawFixedAttachments, fixedRoles, resolveType],
+	);
+	const fixedValidation = useMemo(
+		() => validateAttachments(reconciledFixed, fixedRoles, resolveType, { getMetadata: resolveMeta }),
+		[reconciledFixed, fixedRoles, resolveType, resolveMeta],
+	);
+	const fixedRoleById = useMemo(() => new Map(fixedRoles.map((r) => [r.id, r])), [fixedRoles]);
+	const fixedMissingReference = reconciledFixed.some(
+		(item) => fixedRoleById.has(item.roleId) && (item.status === "missing" || resolveType(item.source) === null),
+	);
+	const handleFixedAttachmentsChange = useCallback(
+		(next: AttachedItem[]) => {
+			setStoredFixedAttachments(next.map(({ incompatibleReason: _reason, ...rest }) => rest));
+			if (legacyStart) setLegacyStart("");
+			if (legacyPictures.length > 0) setLegacyPictures([]);
+		},
+		[legacyPictures.length, legacyStart, setLegacyPictures, setLegacyStart, setStoredFixedAttachments],
+	);
+
+	// Sensible defaults per model: project shape, short take, cheapest quality. Never silently deletes attachments.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: defaults are picked when model or project shape changes
 	useEffect(() => {
 		if (!model) return;
 		setAspect((cur) => (aspects.includes(cur) ? cur : aspects.includes(portrait ? "9:16" : "16:9") ? (portrait ? "9:16" : "16:9") : (aspects[0] ?? "")));
 		setDuration((cur) => (durations.includes(cur) ? cur : durations.includes(5) ? 5 : (durations[0] ?? 0)));
 		setQuality((cur) => (qualities.includes(cur) ? cur : (qualities[0] ?? "")));
-		setPictures((cur) => cur.slice(0, Math.max(0, maxPictures)));
 	}, [model, portrait]);
 
-	const refs = kind === "video" ? (startFrame ? [startFrame] : []) : kind === "image" ? pictures : [];
+	const sendableFixedItems = kind === "video"
+		? (fixedValidation.sendableByRole.first_frame ?? [])
+		: kind === "image"
+			? (fixedValidation.sendableByRole.ref_image ?? [])
+			: [];
+
 	const input: PointInput = {
 		kind,
 		backend,
@@ -266,14 +389,13 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		...(aspect ? { aspect_ratio: aspect } : {}),
 		...(kind === "video" && duration ? { duration_seconds: duration } : {}),
 		...(kind === "video" && quality ? { quality } : {}),
-		...(refs.length ? { reference_count: refs.length } : {}),
+		...(sendableFixedItems.length ? { reference_count: sendableFixedItems.length } : {}),
 	};
 	const key = JSON.stringify(input);
 	const timer = useRef<number | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: key is the request itself (JSON)
 	useEffect(() => {
 		setPrice(null);
-		// (a WaveSpeed model prices its own form's request: schema-form.tsx)
 		if (!input.prompt || !input.model || model?.fields?.length) return;
 		if (timer.current) window.clearTimeout(timer.current);
 		timer.current = window.setTimeout(() => {
@@ -284,28 +406,36 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		};
 	}, [key]);
 
-	/** fal's ids of the chosen Media files (uploaded once). */
-	const upload = async (ids: string[], as: Kind): Promise<string[]> => {
-		const assets = EditorCore.getInstance().media.getAssets();
+	/** Uploads any of the 4 Source variants (Media, Timeline clip, Playhead frame, OS File) once per sourceKey. */
+	const uploadFixedSources = async (items: AttachedItem[], as: Kind): Promise<string[]> => {
 		const out: string[] = [];
-		for (const id of ids) {
-			const asset = assets.find((a) => a.id === id);
-			if (!asset) throw new Error("A reference was removed from Media. Pick it again.");
-			let pointId = uploaded.current.get(id);
+		for (const item of items) {
+			const cacheKey = `${as}|${sourceKey(item.source)}`;
+			let pointId = uploaded.current.get(cacheKey);
 			if (!pointId) {
-				pointId = await pointReference(asset.file, as);
-				uploaded.current.set(id, pointId);
+				const { file } = await resolveSourceUpload(editor, item.source, t(MISSING_REFERENCE));
+				pointId = await pointReference(file, as);
+				uploaded.current.set(cacheKey, pointId);
 			}
 			out.push(pointId);
 		}
 		return out;
 	};
 
+	const fixedAttachmentBlocker = !fixedValidation.canSend && fixedValidation.blockingReason
+		? localizeAttachmentMessage(fixedValidation.blockingReason, t)
+		: null;
+	const fixedReady = backend !== "wavespeed" && Boolean(input.prompt && input.model) && fixedValidation.canSend && !fixedMissingReference;
+
 	const generate = async () => {
-		// A double click is the same request twice within a second: dropped. New words or settings pressed right after a run
-		// are a new request and go (ai-matrix on v63k: a new prompt pressed 0.7 s after the last run did nothing at all).
-		const sig = JSON.stringify([input, pictures, startFrame]);
-		if (backend === "wavespeed" || running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		const sig = JSON.stringify([input, sendableFixedItems.map((item) => sourceSig(item.source))]);
+		if (
+			!fixedReady ||
+			running.current ||
+			(sig === lastSig.current && Date.now() - lastStart.current < 1000)
+		) {
+			return;
+		}
 		const { project, scenes } = EditorCore.getInstance();
 		const projectId = project.getActiveOrNull()?.metadata.id;
 		const sceneId = scenes.getActiveSceneOrNull()?.id;
@@ -315,18 +445,15 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		setBusy(true);
 		try {
 			const { reference_count: _count, ...request } = input;
-			if (kind === "video") {
-				if (startFrame) request.image_asset_ids = await upload([startFrame], "image");
-			} else if (kind === "image" && pictures.length) {
-				request.image_asset_ids = await upload(pictures, "image");
+			if (sendableFixedItems.length > 0) {
+				request.image_asset_ids = await uploadFixedSources(sendableFixedItems, "image");
 			}
-			// Everything stays as it is: the same settings can be generated again or changed a little.
 			if (project.getActiveOrNull()?.metadata.id !== projectId || scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			await onStart(request, { projectId, sceneId });
 		} catch (e) {
 			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
-			if (/key/i.test(message)) toast.error(message, { action: { label: "Settings", onClick: openFalSettings } });
+			if (/key/i.test(message)) toast.error(message, { action: { label: t("Settings"), onClick: openFalSettings } });
 			else toast.error(message);
 		} finally {
 			running.current = false;
@@ -336,19 +463,21 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 
 	const placeholder = KINDS.find((k) => k.id === kind)?.placeholder;
 	const formRef = useRef<HTMLDivElement>(null);
-	// A WaveSpeed model draws its own inputs and settings from its schema (null for a kie.ai model: the fixed form below).
-	const run = useSchemaRun(model?.fields?.length ? model : undefined, { kind, prompt, setPrompt, placeholder: placeholder ?? "", portrait, onStart });
+	const run = useSchemaRun(model?.fields?.length ? model : undefined, {
+		kind,
+		prompt,
+		setPrompt,
+		placeholder: placeholder ?? "",
+		portrait,
+		onStart,
+	});
 	const activeProvider = model?.api ?? backend;
-	const applyStarterPrompt = (text: string) => {
-		setPrompt(text);
-		window.requestAnimationFrame(() => {
-			formRef.current?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]")?.focus();
-		});
-	};
+
 	const reset = () => {
 		setPrompt("");
-		setStartFrame("");
-		setPictures([]);
+		setStoredFixedAttachments([]);
+		setLegacyStart("");
+		setLegacyPictures([]);
 		const shape = portrait ? "9:16" : "16:9";
 		setAspect(aspects.includes(shape) ? shape : (aspects[0] ?? ""));
 		setDuration(durations.includes(5) ? 5 : (durations[0] ?? 0));
@@ -356,7 +485,6 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		setPrice(null);
 		run?.reset();
 	};
-	// a model picked here is the open project's pick of the job (Settings' outside a project): the next form starts on it
 	const pickModel = (id: string) => {
 		setModelId(id);
 		void chooseHere(job, id).catch(() => {});
@@ -369,171 +497,199 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			: t("Generate");
 	const pricePulse = useChangePulse(model?.id ? `${model.id}|${ctaLabel}` : "");
 	const showRunProblem = Boolean(run?.problem && (run.missingReference || prompt.trim()));
-	const isDisabled = run ? (run.busy || !run.ready) : (backend === "wavespeed" || busy || !input.prompt || !input.model);
-	const disabledReason = isDisabled && !busy && !run?.busy && !showRunProblem
-		? (run?.problem ?? (backend === "wavespeed" ? t("Loading models…") : !input.model ? t("Loading models…") : !input.prompt ? t("Describe what to generate.") : ""))
+	const showFixedProblem = Boolean(!run && (fixedMissingReference || (fixedAttachmentBlocker && prompt.trim())));
+	const isDisabled = run ? (run.busy || !run.ready) : (busy || !fixedReady);
+	const disabledReason = isDisabled && !busy && !run?.busy && !showRunProblem && !showFixedProblem
+		? (
+			run?.problem ??
+			fixedAttachmentBlocker ??
+			(backend === "wavespeed"
+				? t("Loading models…")
+				: !input.model
+					? t("Loading models…")
+					: !input.prompt
+						? t("Describe what to generate.")
+						: "")
+		)
 		: "";
+
+	const showFixedAttachments = fixedRoles.length > 0 || reconciledFixed.length > 0;
+	const fixedAttachmentStrip = showFixedAttachments ? (
+		<AttachmentComposer
+			roles={fixedRoles}
+			items={reconciledFixed}
+			onChange={handleFixedAttachmentsChange}
+			disabled={busy}
+			collapseAfter={6}
+		/>
+	) : null;
+
+	const hasFixedOutputSettings = aspects.length > 1 || (kind === "video" && durations.length > 1) || (kind === "video" && qualities.length > 1);
 
 	return (
 		<ToolLayout
-			emptyStage={
-				<StudioWelcome
-					kind={kind === "video" ? "video" : "image"}
-					modelTitle={model?.title}
-					provider={activeProvider}
-					hasPrompt={run ? run.hasPrompt : true}
-					onPickPrompt={applyStarterPrompt}
-				/>
-			}
+			composerMode="unified"
+			resultsState={resultsState}
+			resultsCount={resultsCount}
 			form={
-			<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
-			{!fixed && <div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1">
-				{KINDS.map((k) => {
-					const active = kind === k.id;
-					return (
-						<button
-							key={k.id}
-							type="button"
-							onClick={() => setKind(k.id)}
-							className={cn(
-								"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
-								active ? "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs" : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-							)}
-						>
-							<HugeiconsIcon icon={k.id === "video" ? Video01Icon : Image01Icon} className={cn("size-3.5 shrink-0", active && "text-[var(--gz-ai)]")} />
-							<span>{t(k.label)}</span>
-						</button>
-					);
-				})}
-			</div>}
-			{/* the one order of every generator's form: what goes in → the model with its service → its own controls → the button */}
-			{run?.inputs}
-			<div className="flex flex-col gap-1.5" data-model-block>
-				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
-				<div className="flex h-6 items-center gap-1.5">
-					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">{t("Model")}</span>
-					<EnginePill provider={activeProvider} onClick={openFalSettings} />
-					<button
-						type="button"
-						onClick={openFalSettings}
-						title={t("Models and API keys")}
-						aria-label={t("Models and API keys")}
-						data-ai-open-settings
-						className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
+				<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
+					{!fixed && (
+						<div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1">
+							{KINDS.map((k) => {
+								const active = kind === k.id;
+								return (
+									<button
+										key={k.id}
+										type="button"
+										onClick={() => setKind(k.id)}
+										className={cn(
+											"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors motion-reduce:transition-none",
+											active
+												? "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs"
+												: "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+										)}
+									>
+										<HugeiconsIcon icon={k.id === "video" ? Video01Icon : Image01Icon} className={cn("size-3.5 shrink-0", active && "text-[var(--gz-ai)]")} />
+										<span>{t(k.label)}</span>
+									</button>
+								);
+							})}
+						</div>
+					)}
+
+					<div
+						data-composer-grid=""
+						className="grid min-w-0 grid-cols-1 gap-3 @min-[50rem]/composer:grid-cols-[minmax(0,1.45fr)_minmax(18rem,23rem)] @min-[50rem]/composer:items-start"
 					>
-						<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
-					</button>
-				</div>
-				<ModelPicker
-					kind={kind === "video" ? "video" : "image"}
-					value={model?.id}
-					onChange={pickModel}
-					models={shown.map((row): ModelOption => {
-						const unitPrice = fromPrice(row) ? bolt(fromPrice(row)) : "";
-						return {
-							id: row.id,
-							title: row.title,
-							note: row.note,
-							provider: row.api ?? "modal",
-							usd: row.usd,
-							maker: row.maker,
-							priceLabel: unitPrice,
-							detail: [row.maker, unitPrice].filter(Boolean).join(" · "),
-							recommended: row.default,
-						};
-					})}
-				/>
-			</div>
-			{run && (
-				<>
-					{run.body}
-				</>
-			)}
-			{!run && (
-			<>
-			{kind === "video" && (
-				<div className="flex flex-col gap-1.5" data-studio-section="inputs">
-					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
-					<MediaPick field="start-frame" type="image" value={startFrame} onChange={setStartFrame} placeholder={model?.needsImage ? "Start frame (needed)" : "Start frame: none (from text)"} />
-				</div>
-			)}
-			{kind === "image" && maxPictures > 0 && (
-				<div className="flex flex-col gap-1.5" data-studio-section="inputs">
-					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
-					{[...pictures, ""].slice(0, maxPictures).map((id, i) => (
-						<MediaPick
-							key={id || "add"}
-							field={`picture-${i}`}
-							type="image"
-							value={id}
-							exclude={pictures}
-							placeholder={i === 0 ? `Reference picture: none (up to ${maxPictures})` : "Another reference picture"}
-							onChange={(v) => setPictures((cur) => (v ? [...cur.slice(0, i), v, ...cur.slice(i + 1)] : cur.filter((_, j) => j !== i)))}
-						/>
-					))}
-				</div>
-			)}
-			<PromptComposer
-				kind={kind === "video" ? "video" : "image"}
-				value={prompt}
-				onChange={setPrompt}
-				placeholder={t(placeholder ?? "")}
-				maxLength={maxChars}
-			/>
-			{(aspects.length > 1 || (kind === "video" && durations.length > 1) || (kind === "video" && qualities.length > 1)) && (
-				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5" data-studio-section="settings">
-					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
-						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
-						<span>{t("Output settings")}</span>
-					</span>
-					<div className="flex flex-wrap gap-1.5">
-						{aspects.length > 1 && <Options field="aspect" icon={AspectRatioIcon} caption={t("Ratio")} value={aspect} options={aspects} onChange={setAspect} />}
-						{kind === "video" && durations.length > 1 && <Options field="duration" icon={Clock01Icon} caption={t("Length")} value={String(duration)} options={durations.map(String)} label={(v) => t("{s} s", { s: v })} onChange={(v) => setDuration(Number(v))} />}
-						{kind === "video" && qualities.length > 1 && <Options field="quality" icon={FullScreenIcon} caption={t("Quality")} value={quality} options={qualities} onChange={setQuality} />}
+						<div data-composer-primary="" className="flex min-w-0 flex-col gap-2.5">
+							{run ? (
+								run.primary
+							) : (
+								<PromptComposer
+									kind={kind === "video" ? "video" : "image"}
+									value={prompt}
+									onChange={setPrompt}
+									placeholder={t(placeholder ?? "")}
+									maxLength={maxChars}
+									attachments={fixedAttachmentStrip}
+									onSubmit={fixedReady && !busy ? () => void generate() : undefined}
+								/>
+							)}
+						</div>
+
+						<div data-composer-sidebar="" className="flex min-w-0 flex-col gap-2.5">
+							<div className="flex flex-col gap-1.5" data-model-block>
+								<div className="flex h-6 items-center gap-1.5">
+									<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">
+										{t("Model")}
+									</span>
+									<EnginePill provider={activeProvider} onClick={openFalSettings} />
+									<button
+										type="button"
+										onClick={openFalSettings}
+										title={t("Models and API keys")}
+										aria-label={t("Models and API keys")}
+										data-ai-open-settings
+										className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+									>
+										<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+									</button>
+								</div>
+								<ModelPicker
+									kind={kind === "video" ? "video" : "image"}
+									value={model?.id}
+									onChange={pickModel}
+									models={shown.map((row): ModelOption => {
+										const unitPrice = fromPrice(row) ? bolt(fromPrice(row)) : "";
+										return {
+											id: row.id,
+											title: row.title,
+											note: row.note,
+											provider: row.api ?? "modal",
+											usd: row.usd,
+											maker: row.maker,
+											priceLabel: unitPrice,
+											detail: [row.maker, unitPrice].filter(Boolean).join(" · "),
+											recommended: row.default,
+										};
+									})}
+								/>
+							</div>
+
+							{run ? (
+								run.controls
+							) : (
+								hasFixedOutputSettings && (
+									<div className="flex min-w-0 flex-wrap gap-1.5" data-studio-section="settings" data-primary-params="">
+										{aspects.length > 1 && <Options field="aspect" icon={AspectRatioIcon} caption={t("Ratio")} value={aspect} options={aspects} onChange={setAspect} />}
+										{kind === "video" && durations.length > 1 && (
+											<Options
+												field="duration"
+												icon={Clock01Icon}
+												caption={t("Length")}
+												value={String(duration)}
+												options={durations.map(String)}
+												label={(v) => t("{s} s", { s: v })}
+												onChange={(v) => setDuration(Number(v))}
+											/>
+										)}
+										{kind === "video" && qualities.length > 1 && (
+											<Options field="quality" icon={FullScreenIcon} caption={t("Quality")} value={quality} options={qualities} onChange={setQuality} />
+										)}
+									</div>
+								)
+							)}
+						</div>
 					</div>
 				</div>
-			)}
-			</>
-			)}
-			</div>
 			}
 			results={results}
 			foot={
 				<div className="bg-background/95 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-point-footer>
 					{showRunProblem && run?.problem && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
+					{showFixedProblem && (
+						<GenerationProblem
+							message={fixedMissingReference ? t(MISSING_REFERENCE) : (fixedAttachmentBlocker ?? "")}
+							missingReference={fixedMissingReference}
+						/>
+					)}
 					{disabledReason && (
 						<p id="point-generate-reason" className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason="point">
 							{disabledReason}
 						</p>
 					)}
-					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
-					{run ? (
-						<Button
-							className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
-							disabled={run.busy || !run.ready}
-							title={disabledReason || undefined}
-							aria-describedby={disabledReason ? "point-generate-reason" : undefined}
-							onClick={run.generate}
-							data-point-generate
-							data-price={run.price ?? ""}
-							data-price-exact={run.exact ? "1" : "0"}
-						>
-							{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-							<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{run.label}</span>
-						</Button>
-					) : (
-						<Button
-							className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
-							disabled={backend === "wavespeed" || busy || !input.prompt || !input.model}
-							title={disabledReason || undefined}
-							aria-describedby={disabledReason ? "point-generate-reason" : undefined}
-							onClick={generate}
-							data-point-generate
-						>
-							{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-							<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{ctaLabel}</span>
-						</Button>
-					)}
+					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference || fixedMissingReference}>
+						{run ? (
+							<Button
+								className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+								disabled={run.busy || !run.ready}
+								title={disabledReason || undefined}
+								aria-describedby={disabledReason ? "point-generate-reason" : undefined}
+								onClick={run.generate}
+								data-point-generate
+								data-price={run.price ?? ""}
+								data-price-exact={run.exact ? "1" : "0"}
+							>
+								{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+								<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+									{run.label}
+								</span>
+							</Button>
+						) : (
+							<Button
+								className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+								disabled={busy || !fixedReady}
+								title={disabledReason || undefined}
+								aria-describedby={disabledReason ? "point-generate-reason" : undefined}
+								onClick={() => void generate()}
+								data-point-generate
+							>
+								{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+								<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+									{ctaLabel}
+								</span>
+							</Button>
+						)}
 					</GenerationActions>
 					<ActiveJobLine kind={kind} />
 				</div>
@@ -573,7 +729,9 @@ function Options({
 				{caption ? (
 					<div className="flex min-w-0 flex-col items-start text-left leading-tight">
 						<span className="text-muted-foreground max-w-full truncate text-[9px] font-medium tracking-wide uppercase">{caption}</span>
-						<span className="text-foreground max-w-full truncate text-xs font-medium"><SelectValue /></span>
+						<span className="text-foreground max-w-full truncate text-xs font-medium">
+							<SelectValue />
+						</span>
 					</div>
 				) : (
 					<SelectValue />
@@ -591,7 +749,6 @@ function Options({
 }
 
 function Results({ jobs, kind, scrollToNew = false }: { jobs: PointJob[]; kind: Kind; scrollToNew?: boolean }) {
-	// A new job's card comes into view (it lies under the form, often below the panel's edge: check-ai D6 / check-flow A5, 06.11).
 	const box = useRef<HTMLDivElement>(null);
 	const newest = jobs[0]?.id;
 	useEffect(() => {
@@ -599,7 +756,7 @@ function Results({ jobs, kind, scrollToNew = false }: { jobs: PointJob[]; kind: 
 	}, [newest, scrollToNew]);
 	if (!jobs.length) return null;
 	return (
-		<div ref={box} className="px-2 pt-1 pb-3" data-point-results>
+		<div ref={box} className="px-2 pt-2 pb-3" data-point-results>
 			<GenList kind={kind === "audio" ? "audio" : kind === "video" ? "video" : "image"}>
 				{jobs.map((j) => (
 					<ResultCard key={j.id} job={j} />
@@ -642,7 +799,6 @@ function ResultCard({ job }: { job: PointJob }) {
 	const [submitting, setSubmitting] = useState(false);
 	const action = useRef(false);
 	const ready = job.state === "succeeded" && job.files.length > 0;
-	// The model's title on the card, its id in the tooltip.
 	const modelId = jobModelId(job);
 	const title = modelName(modelId, job.title);
 	const src = ready ? `/api/cloud/file/${job.id}/0` : null;
@@ -680,7 +836,10 @@ function ResultCard({ job }: { job: PointJob }) {
 	};
 	const activity = active ? pointJobActivity(job, t) : null;
 	const state = job.state === "succeeded" ? "done" : activity?.queued ? "queued" : job.state;
-	const error = job.state === "failed" ? t((job.error ?? "Failed").split("\n\nDetails:")[0].split("\n")[0]).replace(/,? then press Retry\./, ".") : undefined;
+	const error =
+		job.state === "failed"
+			? t((job.error ?? "Failed").split("\n\nDetails:")[0].split("\n")[0]).replace(/,? then press Retry\./, ".")
+			: undefined;
 	const price = pointJobPrice(job, t);
 	const showCharge = job.state === "failed" && (job.backend ?? job.input?.backend) === "modal" && !modelId.startsWith("own/");
 	return (
@@ -702,8 +861,11 @@ function ResultCard({ job }: { job: PointJob }) {
 			busy={adding || submitting}
 			extra={
 				<>
-					{showCharge && <p className="text-muted-foreground text-[11px] leading-4" data-point-charged>{t("Charged {amount}", { amount: price })}</p>}
-					{/* made another way than asked (kie.ai instead of an empty WaveSpeed): its one line */}
+					{showCharge && (
+						<p className="text-muted-foreground text-[11px] leading-4" data-point-charged>
+							{t("Charged {amount}", { amount: price })}
+						</p>
+					)}
 					{job.note && (
 						<p className="text-muted-foreground text-[11px] leading-4" data-point-note>
 							{t(job.note)}
@@ -713,11 +875,24 @@ function ResultCard({ job }: { job: PointJob }) {
 			}
 			failedAction={
 				EMPTY_BALANCE.test(job.error ?? "") && job.prompt?.trim() ? (
-					<Button size="sm" variant="outline" className="h-7 min-w-0 px-2.5 text-xs" title={t("Find it free on the web")} onClick={() => useAssetsPanelStore.getState().searchMedia(job.prompt)} data-point-free>
+					<Button
+						size="sm"
+						variant="outline"
+						className="h-7 min-w-0 px-2.5 text-xs"
+						title={t("Find it free on the web")}
+						onClick={() => useAssetsPanelStore.getState().searchMedia(job.prompt)}
+						data-point-free
+					>
 						<span className="truncate">{t("Find it free on the web")}</span>
 					</Button>
 				) : job.input ? (
-					<Button size="sm" variant="outline" disabled={submitting} onClick={job.terminal ? another : () => void runAction(() => usePoint.getState().retry(job.id))} data-point-retry>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={submitting}
+						onClick={job.terminal ? another : () => void runAction(() => usePoint.getState().retry(job.id))}
+						data-point-retry
+					>
 						{t(job.terminal ? "New variant" : "Retry")}
 					</Button>
 				) : null
@@ -737,7 +912,18 @@ function ResultCard({ job }: { job: PointJob }) {
 			}}
 			removeLabel="Hide result"
 			onStop={stop}
-			dragData={ready ? { id: job.id, type: "source-file", name: job.prompt.slice(0, 40) || title, mediaType: job.kind, dur: job.kind === "image" ? 0 : (job.duration ?? 5), take: () => resultToMedia(job) } : undefined}
+			dragData={
+				ready
+					? {
+							id: job.id,
+							type: "source-file",
+							name: job.prompt.slice(0, 40) || title,
+							mediaType: job.kind,
+							dur: job.kind === "image" ? 0 : (job.duration ?? 5),
+							take: () => resultToMedia(job),
+						}
+					: undefined
+			}
 			attrs={{ "data-point-result": job.id, "data-point-state": job.state, title: undefined }}
 			addAttrs={{ "data-point-to-timeline": "" }}
 			revealAttrs={{ "data-point-to-media": "" }}

@@ -107,10 +107,10 @@ export function ModelPicker({
 					data-video-field={kind === "video" ? "model" : undefined}
 					data-point-field="model"
 					data-point-models={models.length}
-					className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 h-auto min-h-11 w-full min-w-0 justify-between gap-2 rounded-xl px-3 py-2 text-left shadow-2xs transition-colors"
+					className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 h-auto min-h-10 w-full min-w-0 justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left shadow-2xs transition-colors motion-reduce:transition-none"
 				>
 					<span key={selectionPulse} className={cn("flex min-w-0 flex-1 flex-col gap-0.5", selectionPulse > 0 && "gz-value-pulse")}>
-						<span className="text-foreground line-clamp-2 text-[13px] leading-tight font-semibold whitespace-normal">
+						<span className="text-foreground line-clamp-2 text-xs leading-snug font-semibold whitespace-normal">
 							{picked?.title ?? t("Select model")}
 						</span>
 						{(pickedProvider || pickedMeta.maker) && (
@@ -148,13 +148,14 @@ export function ModelPicker({
 						)}
 						<HugeiconsIcon
 							icon={ArrowDown01Icon}
-							className={cn("text-muted-foreground size-4 shrink-0 transition-transform duration-150", open && "rotate-180")}
+							className={cn("text-muted-foreground size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-180")}
 						/>
 					</span>
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent
 				align="start"
+				collisionPadding={8}
 				className="border-border/80 flex w-[max(var(--radix-popover-trigger-width),min(22rem,84vw))] flex-col gap-2 overflow-hidden rounded-xl p-2 shadow-xl"
 				onKeyDown={move}
 			>
