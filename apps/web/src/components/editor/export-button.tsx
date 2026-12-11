@@ -3278,18 +3278,7 @@ export function ExportProgressCard({
 export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
 	const t = useT();
 	const stage = resolveExportStage({ job });
-	const bannerKind =
-		stage.kind === "done"
-			? "verified"
-			: stage.kind === "inconclusive"
-				? "inconclusive"
-				: stage.kind === "saving"
-					? "saving"
-					: stage.kind === "verifying"
-						? "verifying"
-						: stage.kind === "cancelled"
-							? "cancelled"
-							: "error";
+	const bannerKind = stage.kind === "done" ? "verified" : stage.kind;
 	const textTone =
 		stage.tone === "constructive"
 			? "text-constructive"
@@ -3309,7 +3298,7 @@ export function ExportDoneBar({ job, onDismiss }: { job: Job; onDismiss: () => v
 			<span className={cn("shrink-0", textTone)} aria-hidden="true">
 				{stage.kind === "done" ? (
 					<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
-				) : stage.kind === "saving" ? (
+				) : stage.kind === "saving" || stage.kind === "download-started" ? (
 					<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
 				) : stage.kind === "verifying" ? (
 					<Spinner className="size-3.5" />
@@ -3463,7 +3452,8 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 	const inconclusive = stage.kind === "inconclusive";
 	const renderFailed = failed && stage.errorKind !== "unsaved";
 	const waiting = stage.kind === "saving";
-	const verifiedDone = stage.kind === "done";
+	const downloadStarted = stage.kind === "download-started";
+	const verifiedDone = stage.verified;
 	const notes = fallbackSentences(job.id);
 	const detailLine = job.messageDetail
 		? job.messageDetail
@@ -3471,17 +3461,7 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 				.filter((part) => !notes.some((note) => note.text === part))
 				.join(" · ")
 		: "";
-	const doneAttr = failed
-		? "unsaved"
-		: cancelled
-			? "cancelled"
-			: verifying
-				? "verifying"
-				: waiting
-					? "saving"
-					: inconclusive
-						? "inconclusive"
-						: "saved";
+	const doneAttr = failed ? "unsaved" : verifiedDone ? "saved" : stage.kind;
 	const headingTone =
 		stage.tone === "constructive"
 			? "text-constructive"
@@ -3513,7 +3493,7 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 				>
 					{verifiedDone ? (
 						<HugeiconsIcon icon={Tick02Icon} className="size-4" />
-					) : waiting ? (
+					) : waiting || downloadStarted ? (
 						<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
 					) : verifying ? (
 						<Spinner className="size-3.5" />
@@ -3528,6 +3508,11 @@ export function ExportFinished({ job, onExportAgain }: { job: Job; onExportAgain
 					{job.message && (
 						<p className="text-foreground/90 text-xs leading-snug break-words" title={job.messageTitle}>
 							{job.message}
+						</p>
+					)}
+					{downloadStarted && (
+						<p className="text-muted-foreground text-xs leading-snug break-words" data-export-download-hint>
+							{t("Check your browser's downloads to confirm the file was saved.")}
 						</p>
 					)}
 					{detailLine && (

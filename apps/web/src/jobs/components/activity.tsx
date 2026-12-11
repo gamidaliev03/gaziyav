@@ -21,7 +21,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { Spinner } from "@/components/ui/spinner";
-import { isExportVerifiedDone } from "@/export/stage";
+import { isExportVerifiedDone, resolveExportStage } from "@/export/stage";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { aggregateProgress, type Job, jobCenter, useJobsStore } from "../store";
@@ -180,7 +180,10 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 		(running && (job.verification === "verifying" || job.stage === "Checking the file")) ||
 		(job.status === "done" && job.verification === "verifying");
 	const inconclusive = job.status === "done" && job.verification === "inconclusive";
-	const saving = job.status === "done" && job.verification === "written-unchecked" && !job.reveal && !job.messageDetail;
+	const exportStage = job.kind === "export" ? resolveExportStage({ job }) : null;
+	const saving = exportStage?.kind === "saving";
+	const downloadStarted = exportStage?.kind === "download-started";
+	const unverified = exportStage?.kind === "unverified";
 	const verifiedDone = isTruthfulDone(job);
 	const known = running && !verifying && job.progress != null && Number.isFinite(job.progress);
 	const p = verifiedDone ? 1 : failed ? 0 : known ? Math.max(0, Math.min(1, job.progress as number)) : 0;
@@ -194,7 +197,7 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 
 	const tone = failed
 		? "error"
-		: inconclusive || verifying || cancelled
+		: inconclusive || unverified || verifying || cancelled
 			? "caution"
 			: verifiedDone
 				? "done"
@@ -293,7 +296,7 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 						)}
 						{!running && !verifying && !failed && job.message && (
 							<span
-								className={cn("truncate text-xs leading-snug tabular-nums", inconclusive ? "text-caution font-medium" : "text-muted-foreground")}
+								className={cn("truncate text-xs leading-snug tabular-nums", inconclusive || unverified ? "text-caution font-medium" : "text-muted-foreground")}
 								data-job-message
 							>
 								{job.message}
@@ -322,11 +325,11 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 							<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
 						</span>
 					)}
-					{inconclusive && (
+					{(inconclusive || unverified) && (
 						<span
 							className="text-caution grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-warn-soft)]"
 							data-job-warn-badge
-							aria-label={t("Saved (not verified)")}
+							aria-label={t(unverified ? "Not verified" : "Saved (not verified)")}
 						>
 							<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
 						</span>
@@ -340,11 +343,12 @@ export function JobObjectRow({ job, onReveal, children }: { job: Job; onReveal: 
 							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 						</span>
 					)}
-					{saving && (
+					{(saving || downloadStarted) && (
 						<span
 							className="text-primary grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-accent-soft)]"
-							data-job-saving-badge
-							aria-label={t("Rendered")}
+							data-job-saving-badge={saving ? "" : undefined}
+							data-job-download-badge={downloadStarted ? "" : undefined}
+							aria-label={t(downloadStarted ? "Download started" : "Rendered")}
 						>
 							<HugeiconsIcon icon={Download04Icon} className="size-3.5" />
 						</span>

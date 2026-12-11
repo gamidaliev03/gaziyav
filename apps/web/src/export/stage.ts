@@ -8,6 +8,8 @@ export type ExportStageKind =
 	| "writing"
 	| "verifying"
 	| "saving"
+	| "download-started"
+	| "unverified"
 	| "done"
 	| "inconclusive"
 	| "cancelled"
@@ -167,13 +169,25 @@ export function resolveExportStage({
 				canCancel: false,
 			};
 		}
-		// Desktop Save dialog is still open (written-unchecked with no saved path/size detail yet): NOT Done!
-		const waitingForSaveDialog = !job.reveal && !job.messageDetail;
-		if (waitingForSaveDialog) {
+		if (job.verification === "written-unchecked") {
+			// watchDownload keeps the desktop Save dialog pending without detail. The browser branch adds the
+			// rendered byte count after handing off the download, but cannot observe a saved or verified file.
+			const waitingForSaveDialog = !job.reveal && !job.messageDetail;
 			return {
-				kind: "saving",
+				kind: waitingForSaveDialog ? "saving" : "download-started",
 				tone: "primary",
-				labelKey: "Rendered",
+				labelKey: waitingForSaveDialog ? "Rendered" : "Download started",
+				verified: false,
+				waitingForSpace: false,
+				canCancel: false,
+			};
+		}
+		if (job.verification !== "verified") {
+			// A missing/unknown verification value is not proof, including older completed job records.
+			return {
+				kind: "unverified",
+				tone: "caution",
+				labelKey: "Not verified",
 				verified: false,
 				waitingForSpace: false,
 				canCancel: false,
@@ -183,7 +197,7 @@ export function resolveExportStage({
 			kind: "done",
 			tone: "constructive",
 			labelKey: "Export done",
-			verified: job.verification === "verified" || job.verification === undefined,
+			verified: true,
 			waitingForSpace: false,
 			canCancel: false,
 		};
@@ -237,6 +251,8 @@ export function exportStepStates(stage: ExportStageInfo): ExportStepItem[] {
 				{ id: "verifying", labelKey: "Checking", status: "done" },
 				{ id: "done", labelKey: "Done", status: "done" },
 			];
+		case "download-started":
+		case "unverified":
 		case "inconclusive":
 			return [
 				{ id: "preparing", labelKey: "Preparing", status: "done" },
@@ -280,7 +296,7 @@ export function exportProgressPercent(
 	fallbackProgress: number | null | undefined,
 	stage: ExportStageInfo,
 ): number | null {
-	if (stage.kind === "verifying") return null;
+	if (stage.kind === "verifying" || stage.kind === "download-started" || stage.kind === "unverified") return null;
 	if (stage.kind === "done") return 100;
 	const raw = job?.progress ?? fallbackProgress;
 	if (raw == null || !Number.isFinite(raw) || raw < 0) return null;
@@ -289,13 +305,7 @@ export function exportProgressPercent(
 	return Math.min(99, pct);
 }
 
-/**
- * True only when an export job genuinely finished saving/verifying — never while the desktop Save dialog is still
- * open (`written-unchecked` without detail), while `verifying`, or when `inconclusive` / `invalid`.
- */
+/** Only an explicit verification result may trigger a successful-verification badge or animation. */
 export function isExportVerifiedDone(job: Job | null | undefined): boolean {
-	if (!job || job.status !== "done") return false;
-	if (job.verification === "verifying" || job.verification === "inconclusive" || job.verification === "invalid") return false;
-	if (job.verification === "written-unchecked" && !job.reveal && !job.messageDetail) return false;
-	return true;
+	return job?.status === "done" && job.verification === "verified";
 }
