@@ -3,8 +3,8 @@ import { isMediaPoolAsset } from "@/media/visibility";
 
 // The inputs of a generation, picked the same way in every form (the fixed kie.ai forms and the forms built from a
 // WaveSpeed model's schema): the selected timeline clip (its piece), a file in Media, or a file from the Mac.
-import { type DragEvent, useEffect, useRef, useState } from "react";
-import { Cancel01Icon, Film01Icon, Folder01Icon, Image01Icon, Refresh01Icon, Upload04Icon, Video01Icon, VolumeHighIcon } from "@hugeicons/core-free-icons";
+import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
+import { Add01Icon, Cancel01Icon, Film01Icon, Folder01Icon, Image01Icon, Refresh01Icon, Upload04Icon, Video01Icon, VolumeHighIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import type { MediaAsset } from "@/media/types";
@@ -19,10 +19,11 @@ import type { TimelineElement } from "@/timeline";
 import { timelineDragInHand } from "@/timeline/drag-source";
 import { cn } from "@/utils/ui";
 import { TICKS_PER_SECOND } from "@/wasm";
+import { formatFrameTimestamp, formatTrimSummary, SourcePickerPopover } from "./source-picker-popover";
 
 export type SourceType = "image" | "video" | "audio";
 
-type TimelineFrame = { from: "frame"; mediaId: string; name: string; at: number };
+export type TimelineFrame = { from: "frame"; mediaId: string; name: string; at: number };
 
 /** An input of a generation: a Media file, the selected timeline clip (its piece, taken when picked) or a file from the Mac. */
 export type Source =
@@ -65,7 +66,9 @@ function timelineClips(editor: EditorCore, type: SourceType): TimelineClip[] {
 }
 
 /** Whether a source of `type` can be taken from a file of `kind` (a sound also comes from a clip's own sound). */
-export const fits = (type: SourceType, kind: string) => kind === type || (type === "audio" && kind === "video");
+export function fits(type: SourceType, kind: string): boolean {
+	return kind === type || (type === "audio" && kind === "video");
+}
 
 /** A source's name and seconds now (the price before anything is uploaded). */
 export function describe(editor: EditorCore, s: Source | null, type: SourceType): { name: string; seconds?: number } | null {
@@ -82,7 +85,10 @@ export function describe(editor: EditorCore, s: Source | null, type: SourceType)
 }
 
 /** Reads duration without uploading the file. */
-function fileSeconds(file: File): Promise<number | undefined> {
+export function fileSeconds(file: File): Promise<number | undefined> {
+	if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+		return Promise.resolve(undefined);
+	}
 	return new Promise((resolve) => {
 		const element = document.createElement(file.type.startsWith("audio/") ? "audio" : "video");
 		const url = URL.createObjectURL(file);
@@ -117,6 +123,73 @@ const DROP_HINT: Record<SourceType, string> = {
 	audio: "Drop audio or click to browse",
 };
 
+function CompactSourceThumbnail({
+	type,
+	asset,
+	file,
+}: {
+	type: SourceType;
+	asset?: MediaAsset;
+	file?: File;
+}) {
+	const [objectUrl, setObjectUrl] = useState<{ file: File; url: string } | null>(null);
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+	// Prefer explicit image File (OS image upload or decoded playhead frame PNG), else cached thumbnail/image URL.
+	// Strictly ZERO <video> elements and strict URL.revokeObjectURL cleanup on unmount/change!
+	const provided =
+		type === "audio"
+			? undefined
+			: asset?.thumbnailUrl ?? (type === "image" ? asset?.url : undefined);
+	const objectFile =
+		type === "image"
+			? (file ?? (!provided ? asset?.file : undefined))
+			: undefined;
+
+	useEffect(() => {
+		if (!objectFile || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+			setObjectUrl(null);
+			return;
+		}
+		const url = URL.createObjectURL(objectFile);
+		setObjectUrl({ file: objectFile, url });
+		return () => {
+			URL.revokeObjectURL(url);
+		};
+	}, [objectFile]);
+
+	const activeObjectUrl = objectUrl && objectUrl.file === objectFile ? objectUrl.url : undefined;
+	const src =
+		type === "audio"
+			? undefined
+			: activeObjectUrl && activeObjectUrl !== failedSrc
+				? activeObjectUrl
+				: provided && provided !== failedSrc
+					? provided
+					: undefined;
+
+	return (
+		<span
+			aria-hidden="true"
+			className="border-border/60 bg-muted/40 grid size-9 shrink-0 place-items-center overflow-hidden rounded-md border"
+		>
+			{src ? (
+				// eslint-disable-next-line @next/next/no-img-element
+				<img
+					alt=""
+					data-reference-thumbnail=""
+					className="size-full object-cover"
+					src={src}
+					draggable={false}
+					onError={() => setFailedSrc(src)}
+				/>
+			) : (
+				<HugeiconsIcon className="size-4 text-[var(--gz-ai)]" icon={TYPE_ICON[type]} />
+			)}
+		</span>
+	);
+}
+
 function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: MediaAsset; file?: File }) {
 	const [local, setLocal] = useState<{ file: File; url: string }>();
 	const [failed, setFailed] = useState<string>();
@@ -144,7 +217,7 @@ function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: Medi
 	);
 }
 
-function captureFrame(editor: EditorCore, clip: TimelineClip, asset: MediaAsset): TimelineFrame {
+export function captureTimelineFrame(editor: EditorCore, clip: { element: TimelineElement }, asset: MediaAsset): TimelineFrame {
 	const { element } = clip;
 	const elapsed = editor.playback.getCurrentTime() - element.startTime;
 	const relative = elapsed > 0 && elapsed < element.duration ? elapsed : 0;
@@ -155,7 +228,7 @@ function captureFrame(editor: EditorCore, clip: TimelineClip, asset: MediaAsset)
 	return { from: "frame", mediaId: asset.id, at, name: `${asset.name.replace(/\.[^.]+$/, "")} · ${at.toFixed(2)}s.png` };
 }
 
-function frameAsset(editor: EditorCore, source: TimelineFrame): MediaAsset | undefined {
+export function frameAsset(editor: EditorCore, source: TimelineFrame): MediaAsset | undefined {
 	if (!Number.isFinite(source.at) || source.at < 0) return undefined;
 	return editor.media.getAssets().find((asset) => asset.id === source.mediaId && asset.type === "video" && (!asset.duration || source.at < asset.duration));
 }
@@ -179,7 +252,7 @@ async function readFrame(source: TimelineFrame, asset: MediaAsset, fallback: str
 
 const frameFiles = new WeakMap<TimelineFrame, { original: File; frame: Promise<File> }>();
 
-function frameFile(source: TimelineFrame, asset: MediaAsset, fallback: string): Promise<File> {
+export function frameFile(source: TimelineFrame, asset: MediaAsset, fallback: string): Promise<File> {
 	const saved = frameFiles.get(source);
 	if (saved?.original === asset.file) return saved.frame;
 	const frame = readFrame(source, asset, fallback).catch((error: unknown) => {
@@ -208,7 +281,23 @@ export async function resolveSourceUpload(editor: EditorCore, source: Source, fa
 }
 
 /** The same reference picker for fixed and model-defined generation forms. */
-export function SourcePick({ type, value, onChange, placeholder, field, optional = false }: { type: SourceType; value: Source | null; onChange: (s: Source | null) => void; placeholder: string; field: string; optional?: boolean }) {
+export function SourcePick({
+	type,
+	value,
+	onChange,
+	placeholder,
+	field,
+	optional = false,
+	variant = "classic",
+}: {
+	type: SourceType;
+	value: Source | null;
+	onChange: (s: Source | null) => void;
+	placeholder: string;
+	field: string;
+	optional?: boolean;
+	variant?: "classic" | "compact";
+}) {
 	const t = useT();
 	const editor = useEditor();
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
@@ -226,12 +315,17 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 	const [replacing, setReplacing] = useState(false);
 	const [framePreview, setFramePreview] = useState<{ source: TimelineFrame; original: File; file?: File }>();
 	useEffect(() => () => { operation.current++; }, []);
-	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" ? value.mediaId : undefined;
+	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" || value?.from === "frame" ? value.mediaId : undefined;
 	const asset = assets.find((item) => item.id === sourceId);
 	const captured = value?.from === "frame" ? value : null;
 	const original = captured ? frameAsset(editor, captured) : undefined;
 	const currentFrame = framePreview && framePreview.source === captured && framePreview.original === original?.file ? framePreview : undefined;
-	const chosen = currentFrame && !currentFrame.file ? null : describe(editor, value, type);
+	// In compact mode, a valid timeline frame with its backing video asset stays chosen even if optional frame decode is unavailable (falling back to original.thumbnailUrl).
+	const chosen = variant === "compact"
+		? describe(editor, value, type)
+		: currentFrame && !currentFrame.file
+			? null
+			: describe(editor, value, type);
 	const sourceLabel = value?.from === "media" ? t("Media pool") : value?.from === "clip" ? t("Timeline") : value?.from === "frame" || value?.timelineFrame ? t("Timeline frame") : t("File");
 	const frameUnavailable = t("The frame can't be taken");
 	useEffect(() => {
@@ -293,6 +387,16 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 		else refuseFile();
 	}
 
+	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
+		const files = Array.from(event.clipboardData?.files ?? []);
+		if (!files.length) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const file = files.find((candidate) => acceptsFile(type, candidate));
+		if (file) void selectFile(file);
+		else refuseFile();
+	}
+
 	async function selectTimeline(id: string) {
 		const clip = clips.find(({ element }) => element.id === id);
 		if (!clip) return;
@@ -303,7 +407,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 			setBusy(true);
 			setError("");
 			try {
-				const frame = captureFrame(editor, clip, media);
+				const frame = captureTimelineFrame(editor, clip, media);
 				await frameFile(frame, media, frameUnavailable);
 				if (operation.current === request) selectSource(frame);
 			} catch {
@@ -317,6 +421,142 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 		if (ref && ref.type !== "text") selectSource({ ...ref, type: ref.type });
 	}
 
+	if (variant === "compact") {
+		const singleRole = [{ id: field, label: placeholder, accept: [type], max: 1, required: !optional, allowPlayheadFrame: type === "image" }];
+		const compactTiming =
+			value?.from === "frame"
+				? t("Frame {time}", { time: formatFrameTimestamp(value.at) })
+				: value?.from === "clip" || value?.from === "media"
+					? formatTrimSummary(value.trim, chosen?.seconds, t)
+					: chosen?.seconds != null
+						? t("{s} s", { s: chosen.seconds.toFixed(1) })
+						: null;
+		const compactThumbFile =
+			chosen && value?.from === "file" && value.file instanceof File
+				? value.file
+				: chosen && value?.from === "frame"
+					? currentFrame?.file
+					: undefined;
+		const compactThumbAsset = chosen ? (value?.from === "frame" ? (original ?? asset) : asset) : undefined;
+		return (
+			<div
+				className={cn(
+					"relative flex min-w-0 flex-col gap-1 rounded-lg transition-colors duration-[var(--gz-dur-micro)] motion-reduce:transition-none",
+					draggingOver && "bg-[var(--gz-ai-soft)] ring-2 ring-[var(--gz-ai-border)]",
+				)}
+				data-source-pick={field}
+				data-reference-field={field}
+				aria-busy={busy}
+				onDragOver={(event) => {
+					if (!draggedMedia() && !event.dataTransfer.types.includes("Files")) return;
+					event.preventDefault();
+					event.stopPropagation();
+					event.dataTransfer.dropEffect = "copy";
+					setDraggingOver(true);
+				}}
+				onDragLeave={(event) => {
+					if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggingOver(false);
+				}}
+				onDrop={onDrop}
+				onPaste={onPaste}
+			>
+				{value ? (
+					<div
+						className={cn(
+							"flex min-h-[46px] min-w-0 items-center gap-2 rounded-lg border px-1.5 py-1",
+							chosen
+								? "border-[var(--gz-panel-edge,var(--border))] bg-[var(--gz-well,var(--card))]"
+								: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]",
+						)}
+						data-reference-preview={chosen ? "" : undefined}
+						data-reference-missing={!chosen ? "" : undefined}
+					>
+						<CompactSourceThumbnail type={type} asset={compactThumbAsset} file={compactThumbFile} />
+						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+							{chosen ? (
+								<>
+									<span className="text-foreground truncate text-xs font-medium" title={chosen.name}>{chosen.name}</span>
+									<div className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+										<span className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] truncate rounded border px-1 py-px font-medium text-[var(--gz-ai)]">{placeholder}</span>
+										<span className="truncate">{sourceLabel}</span>
+										{compactTiming && <span className="shrink-0 tabular-nums" data-source-timing="">{compactTiming}</span>}
+									</div>
+								</>
+							) : (
+								<p className="text-caution text-[11px] leading-snug font-medium">{t(MISSING_REFERENCE)}</p>
+							)}
+						</div>
+						<div className="flex shrink-0 items-center gap-0.5">
+							<SourcePickerPopover
+								roles={singleRole}
+								accept={[type]}
+								allowBatch={false}
+								remainingSlots={1}
+								allowPlayheadFrame={type === "image"}
+								fileInputField={field}
+								onPick={(picked) => { if (picked[0]) selectSource(picked[0]); }}
+								onError={(msg) => setError(msg)}
+								trigger={
+									<button
+										type="button"
+										data-replace-reference=""
+										data-source-replace={field}
+										aria-label={t("Replace")}
+										title={t("Replace")}
+										className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+									>
+										<HugeiconsIcon icon={Refresh01Icon} className="size-3.5" />
+									</button>
+								}
+							/>
+							<button
+								type="button"
+								aria-label={t("Remove reference")}
+								title={t("Remove reference")}
+								data-remove-reference=""
+								onClick={() => selectSource(null)}
+								className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+							>
+								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+							</button>
+						</div>
+					</div>
+				) : (
+					<div className="flex min-w-0 items-center gap-2">
+						<SourcePickerPopover
+							roles={singleRole}
+							accept={[type]}
+							allowBatch={false}
+							remainingSlots={1}
+							allowPlayheadFrame={type === "image"}
+							fileInputField={field}
+							onPick={(picked) => { if (picked[0]) selectSource(picked[0]); }}
+							onError={(msg) => setError(msg)}
+							trigger={
+								<button
+									type="button"
+									data-attachment-add=""
+									className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] text-foreground hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)] hover:text-[var(--gz-ai)] inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-[var(--gz-dur-micro)] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none"
+								>
+									<HugeiconsIcon icon={Add01Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
+									<span className="truncate">{placeholder}</span>
+								</button>
+							}
+						/>
+						<span className={cn(
+							"shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+							optional ? "bg-accent/85 text-muted-foreground" : "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
+						)}>
+							{t(optional ? "Optional" : "Required")}
+						</span>
+					</div>
+				)}
+				{error && <p role="alert" className="text-destructive text-xs">{error}</p>}
+				{busy && <p role="status" className="text-muted-foreground text-xs">{t("Preparing reference…")}</p>}
+			</div>
+		);
+	}
+
 	const quickSources = (
 		<div className="border-border/50 bg-accent/25 grid min-w-0 grid-cols-2 gap-1.5 border-t px-2.5 py-2 @min-[19rem]/sp:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
 			<Select value="" onValueChange={(id) => selectSource({ from: "media", id })}>
@@ -326,6 +566,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 					aria-label={`${placeholder} — ${t("Media pool")}`}
 					className="border-border/70 bg-background/80 hover:bg-accent h-7 w-full min-w-0 rounded-lg px-2 text-[11px]"
 					data-video-field={field}
+					data-source-media={field}
 					title={t("Media pool")}
 				>
 					<SelectValue placeholder={t("Media")} />
@@ -346,6 +587,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 					aria-label={`${placeholder} — ${t("Timeline")}`}
 					className="border-border/70 bg-background/80 hover:bg-accent h-7 w-full min-w-0 rounded-lg px-2 text-[11px]"
 					data-reference-timeline={field}
+					data-source-timeline={field}
 					title={t("Timeline")}
 				>
 					<SelectValue placeholder={t("Timeline")} />
@@ -364,6 +606,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 				size="sm"
 				className="border-border/70 bg-background/80 hover:bg-accent col-span-2 h-7 gap-1 rounded-lg px-2 text-[11px] font-medium @min-[19rem]/sp:col-span-1"
 				data-video-option="file"
+				data-source-file={field}
 				onClick={() => fileInput.current?.click()}
 			>
 				<HugeiconsIcon icon={Upload04Icon} className="size-3 shrink-0" />
@@ -383,6 +626,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 					: "border-dashed border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/40",
 				draggingOver && "border-solid border-[var(--gz-ai)] bg-[var(--gz-ai-soft)] ring-[var(--gz-ai-border)] ring-2",
 			)}
+			data-source-pick={field}
 			data-reference-field={field}
 			aria-busy={busy}
 			onDragOver={(event) => {
@@ -396,6 +640,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 				if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggingOver(false);
 			}}
 			onDrop={onDrop}
+			onPaste={onPaste}
 		>
 			{draggingOver && (
 				<div className="bg-background/85 pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-xl backdrop-blur-[2px]" data-reference-drop-overlay>
@@ -421,6 +666,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 									type="button"
 									aria-expanded={showReplace}
 									data-replace-reference
+									data-source-replace={field}
 									onClick={() => setReplacing((cur) => !cur)}
 									className={cn(
 										"inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",

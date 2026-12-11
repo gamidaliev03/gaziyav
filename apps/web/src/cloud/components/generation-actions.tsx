@@ -122,6 +122,9 @@ export function PromptComposer({
 	fieldName,
 	videoField = false,
 	hint,
+	attachments,
+	hideChips = false,
+	onSubmit,
 }: {
 	kind: "video" | "image";
 	value: string;
@@ -132,6 +135,9 @@ export function PromptComposer({
 	fieldName?: string;
 	videoField?: boolean;
 	hint?: string;
+	attachments?: ReactNode;
+	hideChips?: boolean;
+	onSubmit?: () => void;
 }) {
 	const t = useT();
 	const chips = PROMPT_CHIPS[kind];
@@ -141,6 +147,14 @@ export function PromptComposer({
 			className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-within:border-[var(--gz-ai)] focus-within:ring-[var(--gz-ai-soft)] flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-2xs transition-colors focus-within:ring-2"
 			data-prompt-composer={kind}
 		>
+			{attachments && (
+				<div
+					data-prompt-attachments=""
+					className="border-[var(--gz-divider,var(--border))] border-b px-2.5 py-2"
+				>
+					{attachments}
+				</div>
+			)}
 			<div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-2 pb-1">
 				<span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
 					<HugeiconsIcon icon={SparklesIcon} className="size-3 shrink-0 text-[var(--gz-ai)]" />
@@ -156,7 +170,7 @@ export function PromptComposer({
 						<button
 							type="button"
 							onClick={() => onChange("")}
-							className="text-muted-foreground hover:text-foreground cursor-pointer text-[10px] font-medium transition-colors"
+							className="text-muted-foreground hover:text-foreground cursor-pointer text-[10px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 							data-prompt-clear
 						>
 							{t("Clear")}
@@ -167,10 +181,17 @@ export function PromptComposer({
 			<Textarea
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
+				onKeyDown={(e) => {
+					if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+					if (onSubmit && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+						e.preventDefault();
+						onSubmit();
+					}
+				}}
 				placeholder={placeholder}
 				className={cn(
-					"field-sizing-content shrink-0 resize-none border-0 bg-transparent px-3 py-1.5 text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent",
-					roomy ? "min-h-32 max-h-80" : "min-h-20 max-h-48",
+					"scrollbar-thin field-sizing-content shrink-0 resize-none overflow-y-auto border-0 bg-transparent px-3 py-1.5 text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent",
+					roomy ? "min-h-28 max-h-[220px]" : "min-h-[80px] max-h-[220px]",
 				)}
 				maxLength={maxLength}
 				data-point-field="prompt"
@@ -180,28 +201,30 @@ export function PromptComposer({
 			{hint && (
 				<p className="text-muted-foreground px-3 pb-1.5 text-[11px] leading-snug">{hint}</p>
 			)}
-			<div className="border-[var(--gz-divider,var(--border))] bg-card/55 flex flex-wrap items-center gap-1 border-t px-2.5 py-2">
-				{chips.map((chip) => {
-					const label = t(chip);
-					const active = value.toLowerCase().includes(label.toLowerCase());
-					return (
-						<button
-							key={chip}
-							type="button"
-							data-prompt-chip={chip}
-							onClick={() => onChange(appendPromptChip(value, label, maxLength))}
-							className={cn(
-								"inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
-								active
-									? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
-									: "border-border/70 bg-background/75 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)] hover:text-foreground",
-							)}
-						>
-							<span className="truncate">+ {label}</span>
-						</button>
-					);
-				})}
-			</div>
+			{!hideChips && (
+				<div className="border-[var(--gz-divider,var(--border))] bg-card/55 flex flex-wrap items-center gap-1 border-t px-2.5 py-2">
+					{chips.map((chip) => {
+						const label = t(chip);
+						const active = value.toLowerCase().includes(label.toLowerCase());
+						return (
+							<button
+								key={chip}
+								type="button"
+								data-prompt-chip={chip}
+								onClick={() => onChange(appendPromptChip(value, label, maxLength))}
+								className={cn(
+									"inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+									active
+										? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
+										: "border-border/70 bg-background/75 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)] hover:text-foreground",
+								)}
+							>
+								<span className="truncate">+ {label}</span>
+							</button>
+						);
+					})}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -331,23 +354,49 @@ export function StudioWelcome({
 	);
 }
 
-export function GenerationActions({ onReset, busy, compact, children }: { onReset: () => void; busy: boolean; compact?: boolean; children: ReactNode }) {
+export function GenerationActions({
+	onReset,
+	busy,
+	compact,
+	disabledReason,
+	disabledReasonId,
+	children,
+}: {
+	onReset: () => void;
+	busy: boolean;
+	compact?: boolean;
+	disabledReason?: string | null;
+	disabledReasonId?: string;
+	children: ReactNode;
+}) {
 	const t = useT();
 	return (
-		<div className="flex flex-wrap items-center gap-2">
-			<div className={compact ? "min-w-0 flex-1 basis-28" : "min-w-0 flex-1 basis-32"}>{children}</div>
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				disabled={busy}
-				onClick={onReset}
-				data-point-reset
-				className="border-border/80 bg-card/80 hover:bg-accent h-10 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium"
-			>
-				<HugeiconsIcon icon={RotateLeft01Icon} className="size-3.5 shrink-0" />
-				<span>{t("Reset form")}</span>
-			</Button>
+		<div className="flex min-w-0 flex-col gap-1.5">
+			<div className="flex flex-wrap items-center gap-2">
+				<div className={compact ? "min-w-0 flex-1 basis-28" : "min-w-0 flex-1 basis-32"}>{children}</div>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={busy}
+					onClick={onReset}
+					data-point-reset
+					className="border-border/80 bg-card/80 hover:bg-accent h-10 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium"
+				>
+					<HugeiconsIcon icon={RotateLeft01Icon} className="size-3.5 shrink-0" />
+					<span>{t("Reset form")}</span>
+				</Button>
+			</div>
+			{disabledReason && (
+				<p
+					id={disabledReasonId}
+					data-cta-disabled-reason="composer"
+					className="text-muted-foreground truncate px-0.5 text-[11px] leading-snug"
+					title={disabledReason}
+				>
+					{disabledReason}
+				</p>
+			)}
 		</div>
 	);
 }

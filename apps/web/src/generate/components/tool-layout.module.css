@@ -617,3 +617,201 @@
 .legacy[data-tool-layout="wide"] [data-tool-results]:has([data-gen-card]) [data-tool-results-empty] {
 	display: none;
 }
+
+/* State-driven unified AI composer layout (composerMode="unified"):
+   - empty: results collapse to 0px; composer expands cleanly up to 64rem with @container/composer
+   - populated + wide (>=52rem x >=480px): user-resizable split + Hide/Show results toggle
+   - populated + narrow/short: single column + Create / Results segmented switch (zero unmount) */
+.unified {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		"bar"
+		"form"
+		"footer";
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	background: var(--background);
+}
+
+.unified [data-tool-unified-bar] {
+	grid-area: bar;
+	min-width: 0;
+}
+
+.unified [data-tool-unified-bar][hidden] {
+	display: none;
+}
+
+.unified [data-tool-form] {
+	grid-area: form;
+	display: flex;
+	min-height: 0;
+	min-width: 0;
+	flex-direction: column;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	scroll-padding-bottom: var(--tool-footer-h, 0px);
+}
+
+.unifiedFormBody {
+	display: flex;
+	width: 100%;
+	max-width: 64rem;
+	min-width: 0;
+	flex: 1 0 auto;
+	flex-direction: column;
+	margin-inline: auto;
+	container-type: inline-size;
+	container-name: composer;
+}
+
+.unified[data-tool-split="true"] .unifiedFormBody {
+	max-width: none;
+	margin-inline: 0;
+}
+
+.unified [data-tool-footer] {
+	grid-area: footer;
+	min-width: 0;
+	flex: none;
+	overflow: visible;
+	background: var(--background);
+}
+
+.unified [data-tool-footer]:empty {
+	display: none;
+}
+
+.unified[data-results-collapsed="true"] [data-tool-footer] > * {
+	width: 100%;
+	max-width: 64rem;
+	margin-inline: auto;
+}
+
+.unified [data-tool-footer] :is(p, [role="alert"], [data-video-problem], [data-lipsync-problem], [data-error-banner]) {
+	max-height: clamp(3.25rem, 20vh, 5.75rem);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.unified [data-tool-splitter] {
+	grid-area: splitter;
+	position: relative;
+	width: 8px;
+	min-height: 0;
+	cursor: col-resize;
+	touch-action: none;
+	user-select: none;
+	outline: none;
+}
+
+.unified [data-tool-splitter]::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 50%;
+	width: 1px;
+	transform: translateX(-50%);
+	background: var(--gz-divider, var(--border));
+	transition:
+		background-color var(--gz-dur-micro, 100ms) var(--gz-ease-out, ease-out),
+		width var(--gz-dur-micro, 100ms) var(--gz-ease-out, ease-out);
+}
+
+.unified [data-tool-splitter]:hover::before,
+.unified [data-tool-splitter]:focus-visible::before,
+.unified [data-tool-splitter][data-dragging="true"]::before {
+	width: 3px;
+	background: var(--gz-ai);
+}
+
+.unified [data-tool-splitter][hidden] {
+	display: none;
+}
+
+.unified [data-tool-stage] {
+	grid-area: stage;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	border-right: 1px solid var(--gz-divider, var(--border));
+}
+
+.unified [data-tool-stage][hidden] {
+	display: none;
+}
+
+.unified [data-tool-stage] [data-gen-stage-actions] > * {
+	min-width: 0;
+	max-width: 100%;
+	height: auto;
+	min-height: 2rem;
+	padding-block: 0.25rem;
+	white-space: normal;
+	line-height: 1.25;
+	text-align: center;
+}
+
+.unified [data-tool-results] {
+	display: flex;
+	min-height: 0;
+	min-width: 0;
+	flex-direction: column;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+}
+
+.unified [data-tool-results][data-results-collapsed="true"] {
+	display: none;
+}
+
+.unified [data-tool-results-body] {
+	min-height: 0;
+	min-width: 0;
+	flex: 1 0 auto;
+}
+
+.unified [data-pane-hidden="true"] {
+	display: none !important;
+}
+
+.unified[data-tool-pane="results"] [data-tool-results] {
+	grid-column: 1;
+	grid-row: 2 / 4;
+}
+
+.unified[data-tool-split="true"] {
+	grid-template-columns: var(--tool-split-form, clamp(22.5rem, 48%, 36rem)) 8px minmax(20rem, 1fr);
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		"bar bar bar"
+		"form splitter results"
+		"footer splitter results";
+}
+
+.unified[data-tool-split="true"][data-tool-staged] {
+	grid-template-columns: var(--tool-split-form, clamp(22.5rem, 38%, 30rem)) 8px minmax(20rem, 1.1fr) minmax(20rem, 0.9fr);
+	grid-template-areas:
+		"bar bar bar bar"
+		"form splitter stage results"
+		"footer splitter stage results";
+}
+
+.unified[data-tool-split="true"] [data-tool-results] {
+	grid-area: results;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.unified [data-tool-splitter]::before {
+		transition: none;
+	}
+}
+
+:global(html[data-gz-motion="reduced"]) .unified [data-tool-splitter]::before {
+	transition: none;
+}

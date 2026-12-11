@@ -68,6 +68,9 @@ import { RU_1127_OWNGPU, RU_1127_OWNGPU_PATTERNS } from "./ru-1127-owngpu";
 import { RU_1127_ENGINE, RU_1127_ENGINE_PATTERNS } from "./ru-1127-engine";
 import { RU_1128_COMPLETE, RU_1128_COMPLETE_PATTERNS } from "./ru-1128-complete";
 import { RU_1127_SMM, RU_1127_SMM_PATTERNS } from "./ru-1127-smm";
+import { RU_AI_COMPOSER, RU_AI_COMPOSER_PATTERNS } from "./ru-ai-composer";
+import { RU_AI_COMPOSER_IV } from "./ru-ai-composer-iv";
+import { RU_AI_COMPOSER_TOOLS } from "./ru-ai-composer-tools";
 
 /** Strings with a number or a name in them: English pattern → Russian ($1, $2 … are the parts in brackets). */
 type Replace = string | ((match: string, ...groups: string[]) => string);
@@ -99,6 +102,8 @@ export const RU_PATTERNS: Array<[RegExp, Replace]> = [
 	...(RU_1127_ENGINE_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_1128_COMPLETE_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_1127_SMM_PATTERNS as Array<[RegExp, Replace]>),
+	...(RU_AI_COMPOSER_PATTERNS as Array<[RegExp, Replace]>),
+	[/^Add required: (.+)$/, (_m, a) => `Добавьте обязательный материал: ${ru(a)}`],
 	...(RU_SERVICES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_SOURCES_PATTERNS as Array<[RegExp, Replace]>),
 	...(RU_GAZIYAV_PATTERNS as Array<[RegExp, Replace]>),
@@ -154,6 +159,9 @@ export const RU: Record<string, string> = {
 	// The family sections' words come FIRST, so they never change a word of the editor (integrator, 11.11): a key the
 	// editor already has keeps the editor's Russian; a family section that needs another word uses a key of its own.
 	...RU_AI,
+	...RU_AI_COMPOSER,
+	...RU_AI_COMPOSER_IV,
+	...RU_AI_COMPOSER_TOOLS,
 	...RU_HOME,
 	...RU_EXPORT,
 	...RU_TEXT,
