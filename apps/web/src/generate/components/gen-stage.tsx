@@ -190,7 +190,7 @@ function OneStage({ item, active = true }: { item: StageItem | null; active?: bo
 	};
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col gap-2.5 p-3" data-gen-stage={item.id}>
-			<div className="border-border/80 bg-card/70 relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border shadow-2xs">
+			<div className="border-[var(--gz-panel-edge,var(--border))] bg-[var(--gz-stage,var(--card))] relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border shadow-2xs">
 				{item.kind === "image" && (
 					// biome-ignore lint/performance/noImgElement: a local preview served by the app
 					// eslint-disable-next-line @next/next/no-img-element -- generated local media is already in its final size.

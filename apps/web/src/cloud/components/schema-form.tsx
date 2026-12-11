@@ -397,8 +397,8 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 					className={cn(
 						"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
 						checked
-							? "border-primary/35 bg-primary/8 text-foreground"
-							: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+							? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
+							: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
 					)}
 				>
 					<span className="min-w-0 truncate">{name(f)}</span>
@@ -523,7 +523,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				<div className="flex min-w-0 flex-col gap-2">
 					<button
 						type="button"
-						className="border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						className="border-[var(--gz-input-border,var(--border))] bg-card/55 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
 						onClick={() => setMore((v) => !v)}
 						data-video-more
 						data-ws-more

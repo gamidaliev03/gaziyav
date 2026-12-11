@@ -32,6 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { ToolLayout } from "@/generate/components/tool-layout";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { useDraft } from "@/generate/run";
 import { useHandover } from "@/generate/handover";
 import { useEditor } from "@/editor/use-editor";
@@ -385,6 +386,21 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		model.sound ||
 		model.keepSound,
 	);
+	const priceSignature = run
+		? `${wsRow?.id ?? model.id}|${run.label}`
+		: `${model.id}|${options.duration ?? ""}|${options.resolution ?? ""}|${cost.total.toFixed(4)}`;
+	const pricePulse = useChangePulse(priceSignature);
+	const showRunProblem = Boolean(run?.problem && (run.missingReference || prompt.trim() || mode !== "text"));
+	const showFixedProblem = Boolean(!run && problem && ((withPrompt && prompt.trim()) || mode !== "text"));
+	const disabledReason = !busy && !run?.busy && !showRunProblem && !showFixedProblem
+		? run
+			? (!run.ready ? (run.problem ?? t("Describe what happens in the shot.")) : "")
+			: backend === "wavespeed"
+				? t("Loading models…")
+				: problem
+					? t(problem.text, problem.vars)
+					: ""
+		: "";
 
 	return (
 		// @container: in a narrow panel (a 1024 px window leaves ~150 px) the modes wrap as chips with their whole names
@@ -413,8 +429,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 					<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
 						<SelectTrigger
 							variant="outline"
-							icon={<HugeiconsIcon icon={MODE_ICON[mode]} className="text-primary size-3.5" />}
-							className="border-border/80 bg-card/85 h-9 w-full rounded-xl text-xs font-medium"
+							icon={<HugeiconsIcon icon={MODE_ICON[mode]} className="size-3.5 text-[var(--gz-ai)]" />}
+							className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] h-9 w-full rounded-xl text-xs font-medium"
 							aria-label={t("Video mode")}
 							data-video-mode-trigger
 						>
@@ -429,7 +445,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 						</SelectContent>
 					</Select>
 				</div>
-				<div role="tablist" aria-label={t("Video mode")} className="border-border/75 bg-accent/45 grid grid-cols-2 gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden @min-[23rem]/vc:grid-cols-4">
+				<div role="tablist" aria-label={t("Video mode")} className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden @min-[23rem]/vc:grid-cols-4">
 					{modes.map((m) => {
 						const active = mode === m.id;
 						return (
@@ -442,21 +458,21 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 								onClick={() => setMode(m.id)}
 								data-video-mode={m.id}
 								className={cn(
-									"flex min-w-0 cursor-pointer flex-row items-center justify-start gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-all @min-[23rem]/vc:flex-col @min-[23rem]/vc:justify-center @min-[23rem]/vc:gap-0.5 @min-[23rem]/vc:px-1.5",
+									"flex min-w-0 cursor-pointer flex-row items-center justify-start gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors @min-[23rem]/vc:flex-col @min-[23rem]/vc:justify-center @min-[23rem]/vc:gap-0.5 @min-[23rem]/vc:px-1.5",
 									active
-										? "bg-primary/15 text-foreground ring-primary/40 shadow-2xs ring-1"
-										: "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+										? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs"
+										: "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
 								)}
 							>
-								<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-primary" : "opacity-80")} />
+								<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-[var(--gz-ai)]" : "opacity-80")} />
 								<span className="max-w-full truncate leading-tight">{t(m.label)}</span>
 							</button>
 						);
 					})}
 				</div>
 				{activeMode && (
-					<div className="border-border/65 bg-card/65 text-muted-foreground flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug" data-video-mode-guide>
-						<HugeiconsIcon icon={InformationCircleIcon} className="text-primary mt-0.5 size-3.5 shrink-0" />
+					<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]/50 text-muted-foreground flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug" data-video-mode-guide>
+						<HugeiconsIcon icon={InformationCircleIcon} className="mt-0.5 size-3.5 shrink-0 text-[var(--gz-ai)]" />
 						<span className="min-w-0 break-words">{t(activeMode.note)}</span>
 					</div>
 				)}
@@ -604,8 +620,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 									className={cn(
 										"flex min-w-0 flex-1 basis-36 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
 										options.audio
-											? "border-primary/35 bg-primary/8 text-foreground"
-											: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+											? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
+											: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
 									)}
 								>
 									<span className="truncate">{t("Sound")}</span>
@@ -618,8 +634,8 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 									className={cn(
 										"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
 										(options.keepSound ?? true)
-											? "border-primary/35 bg-primary/8 text-foreground"
-											: "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/40 hover:bg-accent/50",
+											? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
+											: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
 									)}
 								>
 									<span className="truncate">{t("Keep the clip's sound")}</span>
@@ -653,7 +669,7 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 				</div>
 			)}
 
-			<div className="border-border/60 bg-accent/25 text-muted-foreground flex items-baseline justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums" data-video-price={cost.total.toFixed(4)}>
+			<div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] text-muted-foreground flex items-baseline justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums" data-video-price={cost.total.toFixed(4)}>
 				<span className="truncate">
 					{model.priceOf
 						? t("Priced per clip")
@@ -662,7 +678,9 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 						: t("{rate}/s × {s} s", { rate: perSecond(cost.rate), s: cost.seconds })}
 					{cost.extra > 0 ? ` + ${usd(cost.extra)}` : ""}
 				</span>
-				<span className="text-foreground shrink-0 font-semibold">{t("from {price}", { price: usd(cost.total) })}</span>
+				<span key={pricePulse} className={cn("text-foreground shrink-0 font-semibold tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+					{t("from {price}", { price: usd(cost.total) })}
+				</span>
 			</div>
 			</>
 			)}
@@ -670,23 +688,46 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			}
 			foot={
 			// The problem and Generate stay under the form: the button is always in reach.
-			<div className="bg-background/95 flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-video-footer>
-			{run?.problem && (run.missingReference || prompt.trim() || mode !== "text") && (
+			<div className="bg-background/95 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-video-footer>
+			{showRunProblem && run?.problem && (
 				<GenerationProblem message={run.problem} missingReference={run.missingReference} />
 			)}
-			{!run && problem && ((withPrompt && prompt.trim()) || mode !== "text") && (
+			{showFixedProblem && problem && (
 				<GenerationProblem message={t(problem.text, problem.vars)} />
+			)}
+			{disabledReason && (
+				<p id="video-generate-reason" className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason="video">
+					{disabledReason}
+				</p>
 			)}
 			<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 			{run ? (
-				<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+				<Button
+					className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+					disabled={run.busy || !run.ready}
+					title={disabledReason || undefined}
+					aria-describedby={disabledReason ? "video-generate-reason" : undefined}
+					onClick={run.generate}
+					data-point-generate
+					data-price={run.price ?? ""}
+					data-price-exact={run.exact ? "1" : "0"}
+				>
 					{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-					<span>{run.label}</span>
+					<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{run.label}</span>
 				</Button>
 			) : (
-				<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={backend === "wavespeed" || busy || !!problem} onClick={() => void generate()} data-point-generate>
+				<Button
+					className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+					disabled={backend === "wavespeed" || busy || !!problem}
+					title={disabledReason || undefined}
+					aria-describedby={disabledReason ? "video-generate-reason" : undefined}
+					onClick={() => void generate()}
+					data-point-generate
+				>
 					{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-					<span>{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}</span>
+					<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+						{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}
+					</span>
 				</Button>
 			)}
 			</GenerationActions>

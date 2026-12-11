@@ -32,7 +32,7 @@ export function SchemaRows({ field, spec, rows, onChange }: {
 				<div className="border-border/80 bg-card/75 grid min-w-0 gap-2 rounded-xl border p-2.5 shadow-2xs" key={row.id} data-ws-row={index}>
 					<div className="border-border/50 flex min-w-0 items-center justify-between gap-2 border-b pb-1.5">
 						<div className="flex min-w-0 items-center gap-1.5">
-							<span className="bg-primary/12 text-primary inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+							<span className="inline-flex shrink-0 items-center rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gz-ai)] tabular-nums">
 								#{String(index + 1).padStart(2, "0")}
 							</span>
 							<span className="text-foreground/90 truncate text-xs font-medium">
@@ -84,11 +84,11 @@ export function SchemaRows({ field, spec, rows, onChange }: {
 					type="button"
 					variant="outline"
 					size="sm"
-					className="border-border/80 bg-card/60 hover:border-primary/50 hover:bg-primary/5 h-8 gap-1.5 justify-self-start rounded-lg border-dashed px-2.5 text-xs font-medium"
+					className="border-[var(--gz-input-border,var(--border))] bg-card/60 hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)]/50 h-8 gap-1.5 justify-self-start rounded-lg border-dashed px-2.5 text-xs font-medium"
 					data-ws-row-add
 					onClick={() => onChange([...rows, { id: generateUUID(), values: {}, sources: {} }])}
 				>
-					<HugeiconsIcon icon={Add01Icon} className="text-primary size-3.5 shrink-0" />
+					<HugeiconsIcon icon={Add01Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 					<span>{t(spec.add)}</span>
 				</Button>
 			)}

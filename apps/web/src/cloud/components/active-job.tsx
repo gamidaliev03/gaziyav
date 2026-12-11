@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { modelPreparationStage } from "@/modal/preparation-stage";
+import { cn } from "@/utils/ui";
 import { jobModelId, type Kind, modelName, type PointJob, usePoint } from "../client";
 
 export function preparationStatus(stage: string | undefined, t: ReturnType<typeof useT>) {
@@ -42,22 +43,31 @@ export function ActiveJobLine({ kind }: { kind?: Kind }) {
 	const jobs = usePoint((s) => s.jobs);
 	const { lead, running, queued } = pointProjectActivity(jobs, projectId, kind, t);
 	if (!lead) return null;
-	const { job, label, detail } = lead;
+	const { job, label, detail, queued: isQueued } = lead;
 	const stop = () => void usePoint.getState().cancel(job.id).catch((e) => toast.error((e as Error).message));
 	const counts = running + queued > 1
 		? [running ? t("{count} generating", { count: running }) : "", queued ? t("{count} queued", { count: queued }) : ""].filter(Boolean).join(" · ")
 		: "";
 	const model = modelName(jobModelId(job));
 	return (
-		<div className="border-primary/25 bg-primary/8 flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11px]" data-point-active={job.id}>
-			<Spinner className="text-primary mt-0.5 size-3.5 shrink-0" />
+		<div
+			className={cn(
+				"flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[11px]",
+				isQueued
+					? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]"
+					: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]",
+			)}
+			data-point-active={job.id}
+			data-point-active-state={isQueued ? "queued" : "running"}
+		>
+			<Spinner className={cn("mt-0.5 size-3.5 shrink-0", isQueued ? "text-caution" : "text-[var(--gz-ai)]")} />
 			<div className="min-w-0 flex-1">
 				<div role="status" className="flex flex-wrap items-baseline gap-x-1.5 leading-4" data-point-active-progress data-point-active-stage={job.stage ?? ""}>
 					<span className="text-foreground min-w-0 font-medium break-words">{label}</span>
-					{detail && <span className="text-primary font-medium whitespace-nowrap tabular-nums">{detail}</span>}
+					{detail && <span className={cn("font-medium whitespace-nowrap tabular-nums", isQueued ? "text-caution" : "text-[var(--gz-ai)]")}>{detail}</span>}
 				</div>
 				<div className="text-muted-foreground truncate" title={model}>{model}</div>
-				{counts && <div className="text-muted-foreground" data-point-active-counts>{counts}</div>}
+				{counts && <div className="text-muted-foreground tabular-nums" data-point-active-counts>{counts}</div>}
 			</div>
 			<button type="button" className="text-muted-foreground hover:text-destructive shrink-0 cursor-pointer font-medium underline underline-offset-2 transition-colors" onClick={stop} data-point-active-stop>
 				{t("Stop")}

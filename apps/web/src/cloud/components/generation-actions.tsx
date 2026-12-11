@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
+import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 
 const PROMPT_CHIPS: Record<"video" | "image", readonly string[]> = {
@@ -101,8 +102,8 @@ export function EnginePill({ provider, onClick }: { provider: string | undefined
 			className={cn(
 				"inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors",
 				isWaveSpeed
-					? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
-					: "border-border/80 bg-accent/70 text-foreground/80 hover:border-primary/40 hover:text-foreground",
+					? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive hover:brightness-105"
+					: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105",
 			)}
 		>
 			<HugeiconsIcon icon={isWaveSpeed ? FlashIcon : CloudIcon} className="size-2.5 shrink-0" />
@@ -137,12 +138,12 @@ export function PromptComposer({
 	const nearLimit = value.length > maxLength * 0.8;
 	return (
 		<div
-			className="border-border/80 bg-card/75 focus-within:border-primary/60 focus-within:ring-primary/15 flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-2xs transition-all focus-within:ring-2"
+			className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-within:border-[var(--gz-ai)] focus-within:ring-[var(--gz-ai-soft)] flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-2xs transition-colors focus-within:ring-2"
 			data-prompt-composer={kind}
 		>
 			<div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-2 pb-1">
 				<span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
-					<HugeiconsIcon icon={SparklesIcon} className="text-primary size-3 shrink-0" />
+					<HugeiconsIcon icon={SparklesIcon} className="size-3 shrink-0 text-[var(--gz-ai)]" />
 					<span className="truncate">{t("Prompt")}</span>
 				</span>
 				<div className="flex shrink-0 items-center gap-2">
@@ -179,7 +180,7 @@ export function PromptComposer({
 			{hint && (
 				<p className="text-muted-foreground px-3 pb-1.5 text-[11px] leading-snug">{hint}</p>
 			)}
-			<div className="border-border/50 bg-accent/20 flex flex-wrap items-center gap-1 border-t px-2.5 py-2">
+			<div className="border-[var(--gz-divider,var(--border))] bg-card/55 flex flex-wrap items-center gap-1 border-t px-2.5 py-2">
 				{chips.map((chip) => {
 					const label = t(chip);
 					const active = value.toLowerCase().includes(label.toLowerCase());
@@ -192,8 +193,8 @@ export function PromptComposer({
 							className={cn(
 								"inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
 								active
-									? "border-primary/40 bg-primary/12 text-primary"
-									: "border-border/70 bg-background/75 text-muted-foreground hover:border-primary/45 hover:bg-primary/10 hover:text-foreground",
+									? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
+									: "border-border/70 bg-background/75 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)] hover:text-foreground",
 							)}
 						>
 							<span className="truncate">+ {label}</span>
@@ -239,20 +240,21 @@ export function StudioWelcome({
 		<div
 			className="@container/welcome relative flex min-h-full w-full min-w-0 shrink-0 flex-col items-center overflow-x-clip p-5 @min-[36rem]/welcome:p-8"
 			data-studio-welcome={kind}
+			data-gz-empty
 		>
 			<div
 				aria-hidden="true"
-				className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--primary)_11%,transparent),transparent_62%)]"
+				className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,var(--gz-ai-soft),transparent_62%)]"
 			/>
 			<div className="relative z-10 my-auto flex w-full max-w-2xl min-w-0 flex-col gap-5">
-				<div className="border-border/75 bg-card/80 flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-xs backdrop-blur-xs">
+				<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/85 flex min-w-0 flex-col gap-3 rounded-2xl border p-5 shadow-xs backdrop-blur-xs">
 					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="bg-primary/12 text-primary inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold">
+						<span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--gz-ai)]">
 							<HugeiconsIcon icon={kind === "video" ? Video01Icon : Image01Icon} className="size-3.5 shrink-0" />
 							<span>{modeLabel ?? t(kind === "video" ? "AI video" : "AI image")}</span>
 						</span>
 						{modelTitle && (
-							<span className="border-border/80 bg-background/75 text-foreground/85 inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-2.5 py-1 text-[11px] font-medium">
+							<span className="border-border/80 bg-[var(--gz-well,var(--background))] text-foreground/85 inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-2.5 py-1 text-[11px] font-medium">
 								<span className="truncate">{modelTitle}</span>
 								<span className="text-muted-foreground">·</span>
 								<span className="text-muted-foreground shrink-0">{providerName}</span>
@@ -275,8 +277,8 @@ export function StudioWelcome({
 					</div>
 					<div className="grid min-w-0 grid-cols-1 gap-2 pt-1 @min-[28rem]/welcome:grid-cols-3">
 						{steps.map((step) => (
-							<div key={step.num} className="border-border/65 bg-background/60 flex min-w-0 flex-col gap-1 rounded-xl border p-2.5">
-								<span className="bg-primary/12 text-primary w-fit rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+							<div key={step.num} className="border-border/65 bg-[var(--gz-well,var(--background))] flex min-w-0 flex-col gap-1 rounded-xl border p-2.5">
+								<span className="w-fit rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gz-ai)] tabular-nums">
 									{step.num}
 								</span>
 								<span className="text-foreground text-xs font-medium">{step.title}</span>
@@ -289,7 +291,7 @@ export function StudioWelcome({
 				{showStarterPrompts && (
 					<div className="flex min-w-0 flex-col gap-2.5">
 						<div className="flex items-center gap-1.5 px-0.5">
-							<HugeiconsIcon icon={SparklesIcon} className="text-primary size-3.5 shrink-0" />
+							<HugeiconsIcon icon={SparklesIcon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 							<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
 								{t("Try a starter prompt")}
 							</span>
@@ -303,18 +305,18 @@ export function StudioWelcome({
 										type="button"
 										data-studio-recipe={recipe.id}
 										onClick={() => onPickPrompt(localizedPrompt)}
-										className="group border-border/75 bg-card/75 hover:border-primary/50 hover:bg-accent/60 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left shadow-2xs transition-all hover:shadow-xs focus-visible:ring-2 outline-none"
+										className="group border-[var(--gz-panel-edge,var(--border))] bg-card/80 hover:border-[var(--gz-ai-border)] hover:bg-accent/60 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left shadow-2xs transition-colors hover:shadow-xs focus-visible:ring-2 outline-none"
 									>
 										<div className="flex min-w-0 items-center justify-between gap-2">
 											<span className="text-foreground truncate text-xs font-semibold">{t(recipe.title)}</span>
-											<span className="bg-primary/10 text-primary shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium">
+											<span className="shrink-0 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--gz-ai)]">
 												{t(recipe.tag)}
 											</span>
 										</div>
 										<p className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">
 											{localizedPrompt}
 										</p>
-										<span className="text-primary mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium opacity-80 transition-opacity group-hover:opacity-100">
+										<span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--gz-ai)] opacity-85 transition-opacity group-hover:opacity-100">
 											<span>{t("Use prompt")}</span>
 											<HugeiconsIcon icon={ArrowRight01Icon} className="size-3 transition-transform group-hover:translate-x-0.5" />
 										</span>
@@ -354,7 +356,7 @@ export function GenerationProblem({ message, missingReference }: { message: stri
 	const t = useT();
 	if (!missingReference) {
 		return (
-			<p className="border-caution/30 bg-caution/10 text-caution rounded-lg border px-2.5 py-1.5 text-[11px] leading-4" data-video-problem>
+			<p className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution max-h-24 overflow-y-auto rounded-lg border px-2.5 py-1.5 text-[11px] leading-4" data-video-problem>
 				{message}
 			</p>
 		);
@@ -362,7 +364,7 @@ export function GenerationProblem({ message, missingReference }: { message: stri
 	return (
 		<button
 			type="button"
-			className="border-caution/30 bg-caution/10 text-caution hover:bg-caution/15 min-h-7 w-full cursor-pointer rounded-lg border px-2.5 py-1.5 text-left text-[11px] leading-4 font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+			className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution hover:brightness-105 min-h-7 w-full cursor-pointer rounded-lg border px-2.5 py-1.5 text-left text-[11px] leading-4 font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
 			title={message}
 			data-video-problem
 			data-show-missing-reference
@@ -380,6 +382,6 @@ export function GenerationProblem({ message, missingReference }: { message: stri
 export function revealGeneration(id: string) {
 	requestAnimationFrame(() => {
 		const card = [...document.querySelectorAll<HTMLElement>("[data-point-result]")].find((el) => el.dataset.pointResult === id && el.getClientRects().length);
-		card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		card?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
 	});
 }

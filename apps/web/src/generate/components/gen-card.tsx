@@ -133,7 +133,7 @@ function RowButton({ label, icon, onClick, disabled, attrs, children }: { label:
 					onClick?.();
 				}}
 				onDoubleClick={(e) => e.stopPropagation()}
-				className="border-border/80 bg-background/70 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
+				className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--background))] text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
 				{...attrs}
 			>
 				{icon ? <HugeiconsIcon icon={icon} className="size-4" /> : children}
@@ -256,9 +256,24 @@ export function GenCard(props: GenCardProps) {
 	};
 
 	// ── 1. the preview: a sound's wave is a strip; a picture and a clip a box of one shape per kind
+	const hasRealProgress = Number.isFinite(progress) && progress > 0;
+	const clampedProgress = hasRealProgress ? Math.max(0, Math.min(100, progress)) : 0;
 	const box = kind === "audio" ? "h-8" : kind === "video" ? "aspect-video" : "aspect-[4/3]";
 	const preview = (
-		<div className={cn("border-border/50 bg-muted/75 relative w-full shrink-0 overflow-hidden rounded-lg border", box)} data-gen-preview>
+		<div
+			className={cn(
+				"relative w-full shrink-0 overflow-hidden rounded-lg border",
+				state === "queued"
+					? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]"
+					: state === "running"
+						? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]"
+						: state === "failed"
+							? "border-[var(--gz-err-border)] bg-[var(--gz-err-soft)]"
+							: "border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--muted))]",
+				box,
+			)}
+			data-gen-preview
+		>
 			{done && url && kind === "audio" && <WaveStrip peaks={peaks} progress={at} playing={playing} onSeek={seek} onAdd={onAdd} className="absolute inset-0 h-full max-w-none px-1" />}
 			{done && url && kind === "image" && (
 				// biome-ignore lint/performance/noImgElement: a local preview served by the app
@@ -271,33 +286,54 @@ export function GenCard(props: GenCardProps) {
 			)}
 			{done && kind === "video" && (
 				<div className="bg-foreground/10 pointer-events-none absolute inset-x-0 bottom-0 h-0.5">
-					<div className="bg-primary h-full" style={{ width: `${Math.round(at * 100)}%` }} />
+					<div className="bg-[var(--gz-ai)] h-full" style={{ width: `${Math.round(at * 100)}%` }} />
 				</div>
 			)}
-			{(state === "queued" || state === "running") && (
+			{state === "queued" && (
 				<>
-					{state === "queued" ? (
-						<div className="bg-accent/90 absolute inset-0 animate-[gz-breathe_1.6s_ease-in-out_infinite]" data-point-wait />
+					<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite]" data-point-wait />
+					<div className="absolute inset-0 grid place-items-center">
+						<span className="border-[var(--gz-warn-border)] bg-background/90 text-caution inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-xs" data-gen-status="queued">
+							<span className="bg-caution size-1.5 rounded-full" aria-hidden />
+							{t("Queued")}
+						</span>
+					</div>
+				</>
+			)}
+			{state === "running" && (
+				<>
+					{hasRealProgress ? (
+						<>
+							<div className="bg-[var(--gz-ai-fill)]/22 absolute inset-y-0 left-0" style={{ width: `${clampedProgress}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} data-point-fill />
+							<div className="bg-foreground/10 pointer-events-none absolute inset-x-0 bottom-0 h-1">
+								<div className="bg-[var(--gz-ai-fill)] h-full" style={{ width: `${clampedProgress}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} />
+							</div>
+						</>
 					) : (
 						<>
-							<div className="bg-primary/18 absolute inset-y-0 left-0" style={{ width: `${Math.max(0, Math.min(100, progress))}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} data-point-fill />
-							<div className="bg-foreground/10 pointer-events-none absolute inset-x-0 bottom-0 h-1">
-								<div className="bg-primary h-full" style={{ width: `${Math.max(4, Math.min(100, progress))}%`, transition: "width var(--gz-t3) var(--gz-ease)" }} />
+							<div className="absolute inset-y-0 left-0 w-0" data-point-fill />
+							<div className="bg-foreground/10 pointer-events-none absolute inset-x-0 bottom-0 h-1 overflow-hidden">
+								<div className="gaziyav-progress-wait h-full w-1/3 rounded-full bg-[var(--gz-ai-fill)]" data-indeterminate-progress />
 							</div>
 						</>
 					)}
-					{state === "running" && (
-						<div className="absolute inset-0 grid place-items-center">
-							<span className="border-border/70 bg-background/85 text-foreground rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums shadow-xs backdrop-blur-xs" data-point-percent>
-								{progress >= 99 ? t("Finishing") : `${Math.round(progress)}%`}
-							</span>
-						</div>
-					)}
+					<div className="absolute inset-0 grid place-items-center">
+						<span
+							className="border-[var(--gz-ai-border)] bg-background/90 text-foreground inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums shadow-xs"
+							data-point-percent
+							data-gen-status="running"
+						>
+							{!hasRealProgress && <Spinner className="size-3 text-[var(--gz-ai)]" />}
+							{hasRealProgress ? (clampedProgress >= 99 ? t("Finishing") : `${Math.round(clampedProgress)}%`) : t("Generating")}
+						</span>
+					</div>
 				</>
 			)}
 			{state === "failed" && (
-				<div className="text-destructive/80 absolute inset-0 grid place-items-center">
-					<HugeiconsIcon icon={Alert02Icon} className="size-5" aria-hidden />
+				<div className="text-destructive absolute inset-0 grid place-items-center" data-gen-status="failed">
+					<span className="border-[var(--gz-err-border)] bg-background/85 grid size-9 place-items-center rounded-full border shadow-xs">
+						<HugeiconsIcon icon={Alert02Icon} className="size-4.5" aria-hidden />
+					</span>
 				</div>
 			)}
 			{busy && (
@@ -322,7 +358,7 @@ export function GenCard(props: GenCardProps) {
 						aria-label={t("More")}
 						data-gen-action="more"
 						onDoubleClick={(e) => e.stopPropagation()}
-						className="border-border/80 bg-background/70 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2"
+						className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--background))] text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border transition-colors outline-none focus-visible:ring-2"
 					>
 						<HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 					</button>
@@ -441,7 +477,21 @@ export function GenCard(props: GenCardProps) {
 		))}</span> : null;
 		return (
 			// biome-ignore lint/a11y/useKeyWithClickEvents: choosing a take for the large preview is a pointer shortcut; its ▶ plays it in place
-			<div className={cn("min-w-0 rounded-md", onStage.chosen && "ring-primary ring-2", className)} data-gen-card={state} data-gen-kind="audio" data-gen-layout="row" aria-current={onStage.chosen ? "true" : undefined} data-gen-take={done && url ? url : undefined} onClick={choose} {...attrs}>
+			<div
+				className={cn(
+					"min-w-0 rounded-md",
+					done && "gz-card-enter",
+					onStage.chosen && "ring-[var(--gz-ai)] ring-2",
+					className,
+				)}
+				data-gen-card={state}
+				data-gen-kind="audio"
+				data-gen-layout="row"
+				aria-current={onStage.chosen ? "true" : undefined}
+				data-gen-take={done && url ? url : undefined}
+				onClick={choose}
+				{...attrs}
+			>
 				<SoundRowView
 					name={<span data-gen-name>{name}</span>}
 					sub={sub}
@@ -454,8 +504,22 @@ export function GenCard(props: GenCardProps) {
 					onSeek={done ? seek : undefined}
 					wave={
 						making ? (
-							<div className="bg-muted relative h-6 max-w-[45%] min-w-10 flex-1 basis-0 overflow-hidden rounded-md" data-gen-preview>
-								<div className="bg-primary/25 absolute inset-y-0 left-0" style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} data-point-fill />
+							<div
+								className={cn(
+									"relative h-6 max-w-[45%] min-w-10 flex-1 basis-0 overflow-hidden rounded-md border",
+									state === "queued"
+										? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]"
+										: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]",
+								)}
+								data-gen-preview
+							>
+								{state === "queued" ? (
+									<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite]" data-point-wait />
+								) : hasRealProgress ? (
+									<div className="bg-[var(--gz-ai-fill)]/35 absolute inset-y-0 left-0" style={{ width: `${clampedProgress}%` }} data-point-fill />
+								) : (
+									<div className="gaziyav-progress-wait absolute inset-y-0 w-1/3 bg-[var(--gz-ai-fill)]/40" data-point-fill data-indeterminate-progress />
+								)}
 							</div>
 						) : undefined
 					}
@@ -492,7 +556,20 @@ export function GenCard(props: GenCardProps) {
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: a drag to the timeline and a double-click are pointer shortcuts of «Add to timeline»
 		<div
-			className={cn("@container/card border-border/80 bg-card/90 hover:border-primary/40 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5 shadow-2xs transition-all", done && dragData && "cursor-grab active:cursor-grabbing", (onStage.chosen || onStage.selected) && "border-primary ring-primary/60 ring-1 shadow-xs", className)}
+			className={cn(
+				"@container/card bg-card/95 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5 shadow-2xs transition-[border-color,box-shadow,background-color]",
+				done && "gz-card-enter",
+				state === "failed"
+					? "border-[var(--gz-err-border)]"
+					: state === "running"
+						? "border-[var(--gz-ai-border)]"
+						: state === "queued"
+							? "border-[var(--gz-warn-border)]"
+							: "border-[var(--gz-panel-edge,var(--border))] hover:border-[var(--gz-ai-border)]",
+				done && dragData && "cursor-grab active:cursor-grabbing",
+				(onStage.chosen || onStage.selected) && "border-[var(--gz-ai)] ring-[var(--gz-ai-border)] ring-2 shadow-xs",
+				className,
+			)}
 			data-gen-selected={onStage.selected ? "" : undefined}
 			aria-current={onStage.chosen ? "true" : undefined}
 			data-gen-take={done && url ? url : undefined}
