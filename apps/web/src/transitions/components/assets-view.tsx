@@ -1,7 +1,7 @@
 "use client";
 
 import { TILE_LABEL, TileAddButton } from "@/components/editor/panels/assets/material-grid";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { Button } from "@/components/ui/button";
@@ -156,7 +156,52 @@ function transitionPasses(definition: TransitionDefinition, time: EffectTimeCont
 	];
 }
 
-const TransitionTile = memo(function TransitionTile({
+function readReducedMotion(): boolean {
+	if (typeof document !== "undefined" && document.documentElement.getAttribute("data-gz-motion") === "reduced") return true;
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+		return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	}
+	return false;
+}
+
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionTeardown: (() => void) | null = null;
+
+function subscribeReducedMotion(listener: () => void): () => void {
+	reducedMotionListeners.add(listener);
+	if (!reducedMotionTeardown) {
+		const notify = () => {
+			for (const fn of reducedMotionListeners) fn();
+		};
+		const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(prefers-reduced-motion: reduce)")
+			: null;
+		mq?.addEventListener?.("change", notify);
+		const obs = typeof MutationObserver !== "undefined" && typeof document !== "undefined"
+			? new MutationObserver(notify)
+			: null;
+		if (obs && typeof document !== "undefined") {
+			obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-gz-motion"] });
+		}
+		reducedMotionTeardown = () => {
+			mq?.removeEventListener?.("change", notify);
+			obs?.disconnect();
+		};
+	}
+	return () => {
+		reducedMotionListeners.delete(listener);
+		if (reducedMotionListeners.size === 0 && reducedMotionTeardown) {
+			reducedMotionTeardown();
+			reducedMotionTeardown = null;
+		}
+	};
+}
+
+function useReducedMotion(): boolean {
+	return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
+}
+
+export const TransitionTile = memo(function TransitionTile({
 	definition,
 	active,
 	photo,
@@ -167,6 +212,7 @@ const TransitionTile = memo(function TransitionTile({
 }) {
 	const t = useT();
 	const [hovered, setHovered] = useState(false);
+	const reducedMotion = useReducedMotion();
 	const buildPasses = useCallback((time: EffectTimeContext) => transitionPasses(definition, time), [definition]);
 
 	const label = t(definition.name);
@@ -214,7 +260,7 @@ const TransitionTile = memo(function TransitionTile({
 					twoInputs
 					restTime={definition.defaultDuration * (definition.previewProgress ?? (definition.numberParams?.some((p) => p.type === "color") ? 0.25 : 0.45))}
 					loopSeconds={definition.defaultDuration}
-					hovered={hovered}
+					hovered={!reducedMotion && hovered}
 					photo={photo}
 				/>
 				{active && (

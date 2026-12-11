@@ -43,7 +43,7 @@ import { smartFilter, smartScore } from "@/search/smart";
 import type { TimelineElement } from "@/timeline";
 import type { LibraryAudioDragData } from "@/timeline/drag";
 import { cn } from "@/utils/ui";
-import { useT } from "@/i18n";
+import { useLang, useT } from "@/i18n";
 import { preview, usePreviewId, usePreviewProgress } from "@/sounds/preview";
 import { SourceSwitch, useSearchSource } from "@/components/editor/panels/assets/source-switch";
 import { WaveStrip } from "./wave-strip";
@@ -69,7 +69,7 @@ export const formatSoundDuration = (
 		: `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Purpose filters (what the sound is for), never pack names. Matched on name, category and tags. */
-interface Purpose {
+export interface Purpose {
 	label: string;
 	words: string[];
 }
@@ -584,9 +584,9 @@ function SoundRow({ entry, onAdd }: { entry: LibraryEntry & { remote?: boolean; 
 
 /**
  * One row of purpose chips that never clips: chips that do not fit the panel width move
- * into «More ▾» (widths are measured once, the row re-fits on resize).
+ * into «More ▾» (widths re-measure on resize, language changes, and active overflow label changes).
  */
-function PurposeChips({
+export function PurposeChips({
 	main,
 	more,
 	purpose,
@@ -598,24 +598,38 @@ function PurposeChips({
 	onPick: (p: Purpose | null) => void;
 }) {
 	const t = useT();
+	const langCode = useLang((s) => s.code);
+	const langRev = useLang((s) => s.rev);
 	const rowRef = useRef<HTMLDivElement | null>(null);
 	const chipRefs = useRef<Array<HTMLButtonElement | null>>([]);
 	const moreRef = useRef<HTMLButtonElement | null>(null);
 	const widths = useRef<number[]>([]);
 	const [fit, setFit] = useState(main.length + 1);
 	const chips = [null, ...main];
+	const overflow = main.slice(Math.max(0, fit - 1));
+	const menu = [...overflow, ...more];
+	const menuActive = !!purpose && menu.includes(purpose);
+	const moreLabel = menuActive ? t(purpose?.label ?? "") : t("More");
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: chips derive from main
+	// biome-ignore lint/correctness/useExhaustiveDependencies: chips derive from main; langCode/langRev/moreLabel re-measure after localized text commits
 	useLayoutEffect(() => {
 		const row = rowRef.current;
 		if (!row) return;
+		widths.current = [];
 		const GAP = 4;
+		const measureWidth = (el: HTMLElement | null) => {
+			if (!el) return 0;
+			const rectW = el.getBoundingClientRect().width;
+			return Math.ceil(rectW > 0 ? rectW : el.offsetWidth);
+		};
 		const measure = () => {
+			if (row.clientWidth <= 0) return;
 			chips.forEach((_, i) => {
-				const el = chipRefs.current[i];
-				if (el && el.offsetWidth > 0) widths.current[i] = el.offsetWidth;
+				const w = measureWidth(chipRefs.current[i]);
+				if (w > 0) widths.current[i] = w;
 			});
-			const room = row.clientWidth - (moreRef.current?.offsetWidth ?? 60) - GAP;
+			const moreW = measureWidth(moreRef.current) || 60;
+			const room = row.clientWidth - moreW - GAP;
 			let used = 0;
 			let count = 0;
 			for (let i = 0; i < chips.length; i++) {
@@ -630,14 +644,10 @@ function PurposeChips({
 		const ro = new ResizeObserver(measure);
 		ro.observe(row);
 		return () => ro.disconnect();
-	}, [main]);
-
-	const overflow = main.slice(Math.max(0, fit - 1));
-	const menu = [...overflow, ...more];
-	const menuActive = !!purpose && menu.includes(purpose);
+	}, [main, langCode, langRev, moreLabel]);
 
 	return (
-		<div ref={rowRef} className="relative flex shrink-0 items-center gap-1 overflow-hidden">
+		<div ref={rowRef} data-purpose-chips="" className="relative flex shrink-0 items-center gap-1 overflow-hidden">
 			{chips.map((p, i) => (
 				<button
 					key={p?.label ?? "all"}
@@ -646,7 +656,7 @@ function PurposeChips({
 					}}
 					type="button"
 					aria-pressed={purpose === p}
-					className={cn(chipClass(purpose === p), "focus-visible:ring-[var(--ring)] outline-none focus-visible:ring-2", i >= fit && "pointer-events-none invisible absolute")}
+					className={cn(chipClass(purpose === p), "focus-visible:ring-[var(--ring)] outline-none focus-visible:ring-2", i >= fit && "pointer-events-none invisible absolute left-0")}
 					aria-hidden={i >= fit}
 					tabIndex={i >= fit ? -1 : 0}
 					onClick={() => onPick(p)}
@@ -657,7 +667,7 @@ function PurposeChips({
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<button ref={moreRef} type="button" className={cn(chipClass(menuActive), "focus-visible:ring-[var(--ring)] flex items-center gap-0.5 outline-none focus-visible:ring-2")}>
-						{menuActive ? t(purpose?.label ?? "") : t("More")} <HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
+						{moreLabel} <HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />
 					</button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end">

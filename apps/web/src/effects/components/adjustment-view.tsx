@@ -3,7 +3,7 @@ import { materialGrid, TILE_LABEL, TileAddButton } from "@/components/editor/pan
 import type { MediaTime } from "@/wasm";
 
 import { stopTileDoubleClick, tileActivation } from "@/components/editor/panels/assets/tile-activation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowTurnBackwardIcon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -472,12 +472,16 @@ export function applyParams(target: Target, params: ParamValues) {
 }
 
 /** Hold a comparison frame without writing the project or restoring a stale scene on release. */
-export function holdColorPreview(before: SceneTracks, tracks: SceneTracks): () => void {
+export function holdColorPreview(before: SceneTracks, tracks: SceneTracks, onRelease?: () => void): () => void {
 	const { timeline } = EditorCore.getInstance();
 	timeline.previewTrackLayout({ before, tracks });
+	let released = false;
 	const release = () => {
+		if (released) return;
+		released = true;
 		unregister();
 		if (timeline.getPreviewTrackLayout() === tracks) timeline.discardPreview();
+		onRelease?.();
 	};
 	const unregister = registerCanceller({ fn: release });
 	return release;
@@ -560,22 +564,44 @@ export function ColorControls({ target }: { target: Target }) {
 		apply: (patch) => applyParams(target, { ...latest.current, ...patch }),
 	};
 	const releaseHeld = useRef<(() => void) | null>(null);
+	const mounted = useRef(true);
 	const [holdingBefore, setHoldingBefore] = useState(false);
 	const holdBefore = () => {
 		if (releaseHeld.current) return;
 		const before = tracksNow();
-		if (before) {
-			releaseHeld.current = holdColorPreview(before, withColorBypassed(before, target));
-			setHoldingBefore(true);
-		}
+		if (!before) return;
+		const onWindowBlur = () => releaseBefore();
+		const onVisibilityChange = () => {
+			if (document.visibilityState !== "visible") releaseBefore();
+		};
+		const detach = () => {
+			window.removeEventListener("blur", onWindowBlur);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+		let release: (() => void) | null = null;
+		release = holdColorPreview(before, withColorBypassed(before, target), () => {
+			detach();
+			if (releaseHeld.current === release) releaseHeld.current = null;
+			if (mounted.current) setHoldingBefore(false);
+		});
+		releaseHeld.current = release;
+		window.addEventListener("blur", onWindowBlur);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		setHoldingBefore(true);
 	};
 	const releaseBefore = () => {
-		if (!releaseHeld.current) return;
-		releaseHeld.current();
+		const release = releaseHeld.current;
+		if (!release) return;
 		releaseHeld.current = null;
-		setHoldingBefore(false);
+		release();
 	};
-	useEffect(() => () => releaseHeld.current?.(), []);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			releaseHeld.current?.();
+		};
+	}, []);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const look = String(params.look ?? "none");
 	const adjustmentId = target.kind === "layer"
@@ -773,7 +799,9 @@ export function ColorControls({ target }: { target: Target }) {
 							holdBefore();
 						}
 					}}
-					onKeyUp={releaseBefore}
+					onKeyUp={(event) => {
+						if (event.key === " " || event.key === "Enter") releaseBefore();
+					}}
 					onBlur={releaseBefore}
 					className={cn(
 						"focus-visible:ring-[var(--ring)] flex min-h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2",
@@ -1118,27 +1146,41 @@ function readReducedMotion(): boolean {
 	return false;
 }
 
-function useReducedMotion(): boolean {
-	const [reduced, setReduced] = useState(readReducedMotion);
-	useEffect(() => {
-		setReduced(readReducedMotion());
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionTeardown: (() => void) | null = null;
+
+function subscribeReducedMotion(listener: () => void): () => void {
+	reducedMotionListeners.add(listener);
+	if (!reducedMotionTeardown) {
+		const notify = () => {
+			for (const fn of reducedMotionListeners) fn();
+		};
 		const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
 			? window.matchMedia("(prefers-reduced-motion: reduce)")
 			: null;
-		const onChange = () => setReduced(readReducedMotion());
-		mq?.addEventListener?.("change", onChange);
+		mq?.addEventListener?.("change", notify);
 		const obs = typeof MutationObserver !== "undefined" && typeof document !== "undefined"
-			? new MutationObserver(onChange)
+			? new MutationObserver(notify)
 			: null;
 		if (obs && typeof document !== "undefined") {
 			obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-gz-motion"] });
 		}
-		return () => {
-			mq?.removeEventListener?.("change", onChange);
+		reducedMotionTeardown = () => {
+			mq?.removeEventListener?.("change", notify);
 			obs?.disconnect();
 		};
-	}, []);
-	return reduced;
+	}
+	return () => {
+		reducedMotionListeners.delete(listener);
+		if (reducedMotionListeners.size === 0 && reducedMotionTeardown) {
+			reducedMotionTeardown();
+			reducedMotionTeardown = null;
+		}
+	};
+}
+
+function useReducedMotion(): boolean {
+	return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
 }
 
 /** The look's colour table made while the pointer rests on its tile, so applying it is only the upload. */
@@ -1449,8 +1491,9 @@ export function applyLookStack(
 	return Promise.resolve(result);
 }
 
-function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {
+export function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void }) {
 	const [hovered, setHovered] = useState(false);
+	const reducedMotion = useReducedMotion();
 	const buildPasses = (time: EffectTimeContext): EffectPass[] =>
 		look.effects
 			.filter((e) => effectsRegistry.has(e.type))
@@ -1472,7 +1515,7 @@ function StackLookTile({ look, onPick }: { look: StudioLook; onPick: () => void 
 				title={look.skipped.length ? t("{name} — double-click to apply. Not supported: {list}", { name: look.name, list: look.skipped.join(", ") }) : t("{name} — double-click to apply", { name: look.name })}
 			>
 				<div className="bg-[var(--gz-s2)] border-[var(--gz-line)] group-hover:border-[var(--gz-input-border-hover)] aspect-square w-full overflow-hidden rounded-md border-2 transition-colors">
-					<FxThumbnail cacheKey={`look:${look.id}`} buildPasses={buildPasses} restTime={0.3} loopSeconds={1.5} hovered={hovered} />
+					<FxThumbnail cacheKey={`look:${look.id}`} buildPasses={buildPasses} restTime={0.3} loopSeconds={1.5} hovered={!reducedMotion && hovered} />
 				</div>
 				<span className={`min-h-[2.4em] ${LOOK_LABEL}`}>{look.name}</span>
 			</button>

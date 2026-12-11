@@ -206,7 +206,7 @@ export function LoudnessBar({ top, bottom }: { top: number; bottom: number }) {
 	return (
 		<div aria-hidden data-loudness-bar="" className="pointer-events-none absolute right-[3px] w-[3px]" style={{ top, bottom }}>
 			<div className="bg-foreground/[0.07] absolute inset-0 rounded-[1.5px]" />
-			<div ref={fillRef} className="bg-foreground/60 absolute inset-0 origin-bottom rounded-[1.5px] transition-transform duration-100 ease-linear motion-reduce:transition-none" style={{ transform: "scaleY(0)" }} />
+			<div ref={fillRef} className="bg-foreground/60 absolute inset-0 origin-bottom rounded-[1.5px] transition-transform duration-100 ease-linear motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none" style={{ transform: "scaleY(0)" }} />
 			{/* the target: where the bar should sit */}
 			<div data-loudness-target-tick="" className="bg-foreground absolute -left-[2px] h-px w-[7px]" style={{ bottom: `${meterFraction(target) * 100}%` }} />
 		</div>

@@ -143,7 +143,6 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 									aria-label={label}
 									className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
 									data-text-preset={preset.id}
-									data-asset-tile
 								>
 									<div className={`overflow-hidden border-[var(--gz-line)] bg-[radial-gradient(120%_90%_at_50%_30%,#3a3d46_0%,#1c1d22_100%)] group-hover:border-[var(--gz-input-border-hover)] ${TILE_THUMB}`}>
 										<PresetThumb preset={preset} playing={!motionReduced && hovered === preset.id} />

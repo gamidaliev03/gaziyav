@@ -189,7 +189,6 @@ function AddCaptions() {
 								}
 								onDragEnd={() => editor.timeline.dragSource.end()}
 								className="focus-visible:ring-[var(--ring)] flex w-full flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2"
-								data-asset-tile
 							>
 								<div className={`bg-[var(--gz-s2)] relative flex items-center justify-center ${TILE_THUMB}`}>
 									<span className="text-primary text-2xl font-semibold">T</span>

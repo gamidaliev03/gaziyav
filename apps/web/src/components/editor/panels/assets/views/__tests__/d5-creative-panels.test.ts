@@ -64,6 +64,7 @@ const COMMON_STUBS: Record<string, string> = {
 				selection: { getSelectedElements: () => [] },
 				timeline: {
 					dragSource: { begin: () => {}, end: () => {} },
+					getElementsWithTracks: () => [],
 					previewTrackLayout: ({ tracks: next }) => { previewLayout = next; window.__previewCalls = (window.__previewCalls || 0) + 1; },
 					getPreviewTrackLayout: () => previewLayout,
 					discardPreview: () => { previewLayout = null; window.__discardCalls = (window.__discardCalls || 0) + 1; },
@@ -233,7 +234,7 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 		}
 	});
 
-	test("source contracts: reduced-motion hooks honor html[data-gz-motion='reduced'] and audio readouts use tabular-nums", () => {
+	test("source contracts: reduced-motion hooks honor html[data-gz-motion='reduced'], audio readouts use tabular-nums, and no invalid/duplicate data-asset-tile", () => {
 		const adj = readFileSync(path.join(WEB_ROOT, "src/effects/components/adjustment-view.tsx"), "utf8");
 		expect(adj).toContain('data-gz-motion');
 		expect(adj).toContain("MutationObserver");
@@ -242,6 +243,12 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 
 		const animPreview = readFileSync(path.join(WEB_ROOT, "src/text/components/anim-preview.tsx"), "utf8");
 		expect(animPreview).toContain('data-gz-motion');
+		expect(animPreview).toContain("MutationObserver");
+		expect(animPreview).toContain('addEventListener?.("change"');
+
+		const loudness = readFileSync(path.join(WEB_ROOT, "src/sound/meter/loudness.tsx"), "utf8");
+		expect(loudness).toContain("motion-reduce:transition-none");
+		expect(loudness).toContain("[[data-gz-motion=reduced]_&]:transition-none");
 
 		const soundRow = readFileSync(path.join(WEB_ROOT, "src/sounds/components/sound-row-view.tsx"), "utf8");
 		expect(soundRow).toContain('data-playing={playing ? "true" : undefined}');
@@ -251,6 +258,19 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 		const audioFx = readFileSync(path.join(WEB_ROOT, "src/sounds/components/audio-effects.tsx"), "utf8");
 		expect(audioFx).toContain("data-compressor-readout");
 		expect(audioFx).toContain("tabular-nums");
+
+		// QA #1: no data-asset-tile on single-click onClick buttons, and no duplicate literal data-asset-tile alongside tileActivation()
+		const captionStyles = readFileSync(path.join(WEB_ROOT, "src/subtitles/components/caption-styles.tsx"), "utf8");
+		expect(captionStyles).not.toContain("data-asset-tile");
+
+		const filtersView = readFileSync(path.join(WEB_ROOT, "src/effects/components/filters-view.tsx"), "utf8");
+		expect(filtersView).not.toContain("data-asset-tile");
+
+		const textAssets = readFileSync(path.join(WEB_ROOT, "src/text/components/assets-view.tsx"), "utf8");
+		expect(textAssets).not.toContain("data-asset-tile");
+
+		const captionsTab = readFileSync(path.join(WEB_ROOT, "src/subtitles/components/captions-tab.tsx"), "utf8");
+		expect(captionsTab).not.toContain("data-asset-tile");
 	});
 
 	test.if(hasChrome)(
@@ -678,6 +698,622 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 			expect(res.findRowSameLine).toBe(true);
 			expect(res.translateRowSameLine).toBe(true);
 			expect(res.wordArtColumns).toBe(3);
+		},
+		30_000,
+	);
+
+	test.if(hasChrome)(
+		"QA #1 regression: caption-style & lut-import buttons activate cleanly on Enter without data-asset-tile interception or tile-selection stamping",
+		async () => {
+			const {
+				"@/components/editor/panels/assets/tile-activation": _omitTileAct,
+				"@/effects/components/tile-selection": _omitTileSel,
+				...baseStubs
+			} = COMMON_STUBS;
+			const res = await withBrowserFixture(
+				{
+					width: 720,
+					height: 600,
+					stubs: {
+						...baseStubs,
+						"@/text/components/preset-thumb": "export const TextTile = () => null; export const tileStillUrl = () => \"\";",
+						"../caption-tile": "export const CAPTION_SAMPLE_SECONDS = 1; export const captionStill = () => null; export const captionTileElement = () => ({});",
+						"../motion-looks": "export const CAPTION_THEMES = []; export const captionScene = () => ({}); export const captionTheme = () => \"plain\";",
+						"../template-groups": "export const TEMPLATE_GROUPS = [];",
+						"@/presets/components/create-preset": "export const CreatePresetTile = () => null;",
+						"@/presets/actions": "export const designCaptionStyle = async () => ({ id: \"u1\", name: \"User\", params: {} });",
+						"@/presets/user-presets": "export const isUserPresetId = () => false; export const useUserPresets = Object.assign((s) => s({ captions: [] }), { getState: () => ({ captions: [], addCaption: () => {}, remove: () => null, restore: () => {} }) });",
+						"../styles": `
+							export const CAPTION_STYLES = [
+								{ id: "hormozi", name: "Yellow pop", params: { color: "#ffd60a" } },
+								{ id: "clean", name: "Minimal", params: { color: "#ffffff" } },
+							];
+							export const captionStylesFor = () => CAPTION_STYLES;
+							let styleId = "hormozi";
+							const listeners = new Set();
+							export const useCaptionStyleStore = (sel) => {
+								const [, tick] = (window.__reactUseState || ((x) => [x, () => {}]))(0);
+								return sel({
+									styleId,
+									setStyleId: (next) => {
+										styleId = next;
+										window.__pickedCaptionStyles = [...(window.__pickedCaptionStyles || []), next];
+										for (const fn of listeners) fn();
+									},
+								});
+							};
+						`,
+						"@/components/editor/panels/properties/reveal": "export const revealClipColor = () => {};",
+						"./fx-browser": "export const FxBrowser = () => null;",
+					},
+					entrySource: `
+						import React from "react";
+						import { createRoot } from "react-dom/client";
+						import { CaptionStyleGallery } from "@/subtitles/components/caption-styles";
+						import { FiltersView } from "@/effects/components/filters-view";
+						import { handleTileKey, setCurrentTile } from "@/keyboard/navigation";
+						import "@/effects/components/tile-selection";
+
+						window.__setCurrentTile = setCurrentTile;
+						window.__handleTileKey = handleTileKey;
+
+						createRoot(document.getElementById("root")).render(
+							<div data-panel="" data-assets-panel="" style={{ width: 320 }}>
+								<CaptionStyleGallery />
+								<FiltersView />
+							</div>
+						);
+						window.__ready = true;
+					`,
+				},
+				async (session) => {
+					await session.wait(250);
+					return session.evaluate<{
+						captionHasAssetTile: boolean;
+						lutImportHasAssetTile: boolean;
+						adjustmentHasAssetTile: boolean;
+						captionDblClicks: number;
+						captionPickedStyles: string[];
+						captionStampedBoxShadow: string;
+						lutImportDblClicks: number;
+						lutFileInputClicks: number;
+						lutImportStampedBoxShadow: string;
+					}>(`(async () => {
+						const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+						const captionBtn = document.querySelector('[data-caption-style="clean"]');
+						const lutBtn = document.querySelector('[data-lut-import]');
+						const adjBtn = document.querySelector('[data-adjustment-tile]');
+						const fileInput = lutBtn.parentElement.querySelector('input[type="file"]');
+
+						let captionDblClicks = 0;
+						captionBtn.addEventListener("dblclick", () => { captionDblClicks++; });
+						let lutImportDblClicks = 0;
+						lutBtn.addEventListener("dblclick", () => { lutImportDblClicks++; });
+						let lutFileInputClicks = 0;
+						fileInput.click = () => { lutFileInputClicks++; };
+
+						// Verify Enter via keyboard navigation triggers onClick (NOT dblclick interception) and does not stamp box-shadow
+						window.__setCurrentTile(captionBtn);
+						window.__handleTileKey(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+						await sleep(40);
+						const captionStampedBoxShadow = captionBtn.style.boxShadow;
+
+						window.__setCurrentTile(lutBtn);
+						window.__handleTileKey(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+						await sleep(40);
+						const lutImportStampedBoxShadow = lutBtn.style.boxShadow;
+
+						return {
+							captionHasAssetTile: captionBtn.hasAttribute("data-asset-tile"),
+							lutImportHasAssetTile: lutBtn.hasAttribute("data-asset-tile"),
+							adjustmentHasAssetTile: adjBtn.hasAttribute("data-asset-tile"),
+							captionDblClicks,
+							captionPickedStyles: window.__pickedCaptionStyles || [],
+							captionStampedBoxShadow,
+							lutImportDblClicks,
+							lutFileInputClicks,
+							lutImportStampedBoxShadow,
+						};
+					})()`);
+				},
+			);
+
+			expect(res.captionHasAssetTile).toBe(false);
+			expect(res.lutImportHasAssetTile).toBe(false);
+			// Positive control: double-click tile keeps data-asset-tile via tileActivation()
+			expect(res.adjustmentHasAssetTile).toBe(true);
+			expect(res.captionDblClicks).toBe(0);
+			expect(res.captionPickedStyles).toContain("clean");
+			expect(res.captionStampedBoxShadow).toBe("");
+			expect(res.lutImportDblClicks).toBe(0);
+			expect(res.lutFileInputClicks).toBe(1);
+			expect(res.lutImportStampedBoxShadow).toBe("");
+		},
+		30_000,
+	);
+
+	test.if(hasChrome)(
+		"QA #2 regression: [data-color-before] ignores Shift keyup, cleans up on window blur & visibilitychange, and resyncs after cancelInteraction without deadlock",
+		async () => {
+			const { "@/editor/cancel-interaction": _omitCancel, ...stubsWithRealCancel } = COMMON_STUBS;
+			const res = await withBrowserFixture(
+				{
+					width: 480,
+					height: 400,
+					stubs: stubsWithRealCancel,
+					entrySource: `
+						import React from "react";
+						import { createRoot } from "react-dom/client";
+						import { ColorControls } from "@/effects/components/adjustment-view";
+						import { cancelInteraction } from "@/editor/cancel-interaction";
+
+						window.__cancelInteraction = cancelInteraction;
+						// Track active window blur & document visibilitychange listeners
+						window.__activeBlur = 0;
+						window.__activeVis = 0;
+						const origWinAdd = window.addEventListener.bind(window);
+						const origWinRem = window.removeEventListener.bind(window);
+						const origDocAdd = document.addEventListener.bind(document);
+						const origDocRem = document.removeEventListener.bind(document);
+						window.addEventListener = (type, fn, opts) => { if (type === "blur") window.__activeBlur++; return origWinAdd(type, fn, opts); };
+						window.removeEventListener = (type, fn, opts) => { if (type === "blur") window.__activeBlur--; return origWinRem(type, fn, opts); };
+						document.addEventListener = (type, fn, opts) => { if (type === "visibilitychange") window.__activeVis++; return origDocAdd(type, fn, opts); };
+						document.removeEventListener = (type, fn, opts) => { if (type === "visibilitychange") window.__activeVis--; return origDocRem(type, fn, opts); };
+
+						const colorTarget = {
+							kind: "clip",
+							trackId: "t1",
+							element: { id: "v1", type: "video", name: "Clip", startTime: 0, duration: 1000000, trimStart: 0, effects: [] },
+							effect: { id: "fx1", type: "color", enabled: true, params: { look: "tealOrange", lookIntensity: 100 } },
+						};
+						createRoot(document.getElementById("root")).render(<ColorControls target={colorTarget} />);
+						window.__ready = true;
+					`,
+				},
+				async (session) => {
+					await session.wait(200);
+					return session.evaluate<{
+						afterShift: { pressed: string | null; discards: number; blurListeners: number; visListeners: number };
+						afterWindowBlur: { pressed: string | null; discards: number; blurListeners: number; visListeners: number };
+						afterHidden: { pressed: string | null; discards: number; blurListeners: number; visListeners: number };
+						afterCancel: { pressed: string | null; discards: number; blurListeners: number; visListeners: number };
+						afterRehold: { pressed: string | null; previewCalls: number; blurListeners: number; visListeners: number };
+						afterFinalRelease: { pressed: string | null; discards: number; blurListeners: number; visListeners: number };
+					}>(`(async () => {
+						const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+						const btn = document.querySelector("[data-color-before]");
+						btn.focus();
+
+						// 1. Hold Space, release unrelated Shift -> must stay pressed and NOT discard
+						btn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+						await sleep(30);
+						btn.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+						await sleep(30);
+						const afterShift = {
+							pressed: btn.getAttribute("aria-pressed"),
+							discards: window.__discardCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+
+						// 2. window blur while holding -> must discard, reset aria-pressed, and detach listeners
+						window.dispatchEvent(new Event("blur"));
+						await sleep(30);
+						const afterWindowBlur = {
+							pressed: btn.getAttribute("aria-pressed"),
+							discards: window.__discardCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+
+						// 3. Hold Enter, then document visibilitychange -> hidden -> must discard & detach
+						btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+						await sleep(30);
+						Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+						document.dispatchEvent(new Event("visibilitychange"));
+						await sleep(30);
+						const afterHidden = {
+							pressed: btn.getAttribute("aria-pressed"),
+							discards: window.__discardCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+						Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+
+						// 4. Hold Space, trigger cancelInteraction() (Escape) -> must resync state AND allow subsequent re-hold
+						btn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+						await sleep(30);
+						window.__cancelInteraction();
+						await sleep(30);
+						const afterCancel = {
+							pressed: btn.getAttribute("aria-pressed"),
+							discards: window.__discardCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+
+						btn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+						await sleep(30);
+						const afterRehold = {
+							pressed: btn.getAttribute("aria-pressed"),
+							previewCalls: window.__previewCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+
+						btn.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+						await sleep(30);
+						const afterFinalRelease = {
+							pressed: btn.getAttribute("aria-pressed"),
+							discards: window.__discardCalls || 0,
+							blurListeners: window.__activeBlur,
+							visListeners: window.__activeVis,
+						};
+
+						return { afterShift, afterWindowBlur, afterHidden, afterCancel, afterRehold, afterFinalRelease };
+					})()`);
+				},
+			);
+
+			// Unrelated Shift keyup keeps hold active
+			expect(res.afterShift.pressed).toBe("true");
+			expect(res.afterShift.discards).toBe(0);
+			expect(res.afterShift.blurListeners).toBe(1);
+			expect(res.afterShift.visListeners).toBe(1);
+
+			// Window blur releases & removes listeners
+			expect(res.afterWindowBlur.pressed).toBe("false");
+			expect(res.afterWindowBlur.discards).toBe(1);
+			expect(res.afterWindowBlur.blurListeners).toBe(0);
+			expect(res.afterWindowBlur.visListeners).toBe(0);
+
+			// visibilitychange (hidden) releases & removes listeners
+			expect(res.afterHidden.pressed).toBe("false");
+			expect(res.afterHidden.discards).toBe(2);
+			expect(res.afterHidden.blurListeners).toBe(0);
+			expect(res.afterHidden.visListeners).toBe(0);
+
+			// cancelInteraction() resyncs state, removes listeners, and does NOT deadlock subsequent Space hold
+			expect(res.afterCancel.pressed).toBe("false");
+			expect(res.afterCancel.discards).toBe(3);
+			expect(res.afterCancel.blurListeners).toBe(0);
+			expect(res.afterCancel.visListeners).toBe(0);
+
+			expect(res.afterRehold.pressed).toBe("true");
+			expect(res.afterRehold.previewCalls).toBe(4);
+			expect(res.afterRehold.blurListeners).toBe(1);
+			expect(res.afterRehold.visListeners).toBe(1);
+
+			expect(res.afterFinalRelease.pressed).toBe("false");
+			expect(res.afterFinalRelease.discards).toBe(4);
+			expect(res.afterFinalRelease.blurListeners).toBe(0);
+			expect(res.afterFinalRelease.visListeners).toBe(0);
+		},
+		30_000,
+	);
+
+	test.if(hasChrome)(
+		"QA #3 regression: live data-gz-motion='reduced' & OS matchMedia stop AnimatedPresetLabel rAF, disable LoudnessBar transition, and gate FxThumbnail hover",
+		async () => {
+			const fxSpyStub = `
+				import React from "react";
+				export const FxThumbnail = ({ cacheKey, hovered }) =>
+					React.createElement("div", { "data-fx-thumb": cacheKey, "data-fx-hovered": String(hovered) });
+			`;
+			const res = await withBrowserFixture(
+				{
+					width: 480,
+					height: 400,
+					stubs: {
+						...COMMON_STUBS,
+						"./fx-thumbnail": fxSpyStub,
+						"@/effects/components/fx-thumbnail": fxSpyStub,
+						"@hugeicons/core-free-icons": `
+							const noop = null;
+							export const Alert02Icon=noop,MoreHorizontalIcon=noop,Cancel01Icon=noop,Maximize01Icon=noop,Minimize01Icon=noop,Tick02Icon=noop,
+							ArrowDown01Icon=noop,ArrowUp01Icon=noop,ArrowRight01Icon=noop,CircleIcon=noop,ViewIcon=noop,ViewOffSlashIcon=noop,
+							ArrowTurnBackwardIcon=noop,PauseIcon=noop,PlayIcon=noop,Add01Icon=noop,Search01Icon=noop,StarIcon=noop,
+							CheckmarkCircle02Icon=noop,ArrowLeftRightIcon=noop,Loading03Icon=noop,ColorPickerIcon=noop;
+						`,
+						"@/media/level-meter": "export const meterFraction = (v) => 0.5;",
+						"../actions": "export const isBringing = () => false; export const resetMaster = () => {}; export const runBringToTarget = () => {};",
+						"../bring": "export const cancelBringToTarget = () => {};",
+						"../live": "export const liveLoudness = () => ({ want: () => () => {}, subscribe: () => () => {}, reading: () => ({ running: false, momentary: -70 }) });",
+						"../master": "export const isNoMaster = () => true; export const masterOf = () => null;",
+						"../measure": "export const cancelMeasure = () => {}; export const freshMeasure = () => ({}); export const measureTimeline = async () => null; export const useTimelineLoudness = () => null;",
+						"../target-pref": "export const setTarget = () => {}; export const useTarget = () => -14;",
+						"../targets": "export const DESTINATIONS = []; export const TARGET_MAX = -8; export const TARGET_MIN = -24; export const ceilingFor = () => -1; export const formatDelta = () => \"\"; export const formatLufs = () => \"\"; export const formatTarget = () => \"\"; export const isDestination = () => false; export const isOnTarget = () => false;",
+						"../ui": "export const Ring = () => null; export const Seal = () => null;",
+						"../ui-store": "export const useSoundUi = () => ({});",
+						"../features": "export const SOUND_MIXER = true;",
+						"../console/store": "export const useConsole = () => ({});",
+						"../diagnostics": "",
+					},
+					entrySource: `
+						import React, { useState } from "react";
+						import { createRoot } from "react-dom/client";
+						import { AnimatedPresetLabel } from "@/text/components/anim-preview";
+						import { LoudnessBar } from "@/sound/meter/loudness";
+						import { StackLookTile } from "@/effects/components/adjustment-view";
+						import { TransitionTile } from "@/transitions/components/assets-view";
+
+						// Controllable matchMedia mock for OS prefers-reduced-motion live change testing
+						let osReduced = false;
+						const mqListeners = new Set();
+						const origMatchMedia = window.matchMedia.bind(window);
+						window.matchMedia = (q) => {
+							if (q === "(prefers-reduced-motion: reduce)") {
+								return {
+									get matches() { return osReduced; },
+									media: q,
+									addEventListener: (_e, fn) => mqListeners.add(fn),
+									removeEventListener: (_e, fn) => mqListeners.delete(fn),
+								};
+							}
+							return origMatchMedia(q);
+						};
+						window.__setOsReduced = (next) => {
+							osReduced = next;
+							for (const fn of [...mqListeners]) fn({ matches: next });
+						};
+
+						// Spy MutationObserver disconnects to verify unmount cleanup
+						window.__moCreated = 0;
+						window.__moDisconnected = 0;
+						const OrigMO = window.MutationObserver;
+						window.MutationObserver = class extends OrigMO {
+							constructor(cb) {
+								super(cb);
+								window.__moCreated++;
+							}
+							disconnect() {
+								window.__moDisconnected++;
+								return super.disconnect();
+							}
+						};
+
+						const transitionDef = { type: "crossfade", name: "Cross Dissolve", category: "Overlay", defaultDuration: 0.5, params: [] };
+						const studioLook = { id: "cine", name: "Cinema", effects: [], skipped: [] };
+
+						function Harness() {
+							const [mounted, setMounted] = useState(true);
+							window.__unmountAll = () => setMounted(false);
+							if (!mounted) return null;
+							return (
+								<div>
+									<div id="anim-wrap"><AnimatedPresetLabel slot="in" kind="fade" label="Fade" hovered={true} /></div>
+									<div id="loudness-wrap" style={{ position: "relative", height: 80, width: 20 }}><LoudnessBar top={0} bottom={0} /></div>
+									<div id="trans-wrap" style={{ width: 80 }}><TransitionTile definition={transitionDef} active={false} photo="" /></div>
+									<div id="stack-wrap" style={{ width: 80 }}><StackLookTile look={studioLook} onPick={() => {}} /></div>
+								</div>
+							);
+						}
+						createRoot(document.getElementById("root")).render(<Harness />);
+						window.__ready = true;
+					`,
+				},
+				async (session) => {
+					await session.wait(220);
+					return session.evaluate<{
+						normal: {
+							animHasInlineTransform: boolean;
+							loudnessTransition: string;
+							transHovered: string | null;
+							stackHovered: string | null;
+						};
+						afterGzMotionReduced: {
+							animInlineStyle: string | null;
+							loudnessTransition: string;
+							transHovered: string | null;
+							stackHovered: string | null;
+						};
+						afterOsReduced: {
+							animInlineStyle: string | null;
+							transHovered: string | null;
+							stackHovered: string | null;
+						};
+						afterUnmount: {
+							moCreated: number;
+							moDisconnected: number;
+						};
+					}>(`(async () => {
+						const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+						const transBtn = document.querySelector("#trans-wrap button");
+						const stackBtn = document.querySelector("#stack-wrap button");
+						// Hover TransitionTile (mouse path) and focus StackLookTile (keyboard path) simultaneously
+						transBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+						stackBtn.focus();
+						await sleep(80);
+
+						const animSpan = () => document.querySelector("#anim-wrap span");
+						const loudnessFill = () => document.querySelector("#loudness-wrap [data-loudness-bar] > div:nth-child(2)");
+						const transThumb = () => document.querySelector('[data-fx-thumb="crossfade"]');
+						const stackThumb = () => document.querySelector('[data-fx-thumb="look:cine"]');
+
+						const normal = {
+							animHasInlineTransform: Boolean(animSpan().getAttribute("style")?.includes("transform")),
+							loudnessTransition: getComputedStyle(loudnessFill()).transitionProperty,
+							transHovered: transThumb().getAttribute("data-fx-hovered"),
+							stackHovered: stackThumb().getAttribute("data-fx-hovered"),
+						};
+
+						// Toggle data-gz-motion="reduced" LIVE while hovered/focused
+						document.documentElement.setAttribute("data-gz-motion", "reduced");
+						await sleep(120);
+						const afterGzMotionReduced = {
+							animInlineStyle: animSpan().getAttribute("style"),
+							loudnessTransition: getComputedStyle(loudnessFill()).transitionProperty,
+							transHovered: transThumb().getAttribute("data-fx-hovered"),
+							stackHovered: stackThumb().getAttribute("data-fx-hovered"),
+						};
+
+						// Clear data-gz-motion, then toggle OS prefers-reduced-motion via matchMedia change
+						document.documentElement.removeAttribute("data-gz-motion");
+						await sleep(100);
+						window.__setOsReduced(true);
+						await sleep(120);
+						const afterOsReduced = {
+							animInlineStyle: animSpan().getAttribute("style"),
+							transHovered: transThumb().getAttribute("data-fx-hovered"),
+							stackHovered: stackThumb().getAttribute("data-fx-hovered"),
+						};
+
+						// Unmount and confirm every created MutationObserver was disconnected
+						window.__unmountAll();
+						await sleep(50);
+						const afterUnmount = {
+							moCreated: window.__moCreated,
+							moDisconnected: window.__moDisconnected,
+						};
+
+						return { normal, afterGzMotionReduced, afterOsReduced, afterUnmount };
+					})()`);
+				},
+			);
+
+			// Positive controls under normal motion
+			expect(res.normal.animHasInlineTransform).toBe(true);
+			expect(res.normal.loudnessTransition).toContain("transform");
+			expect(res.normal.transHovered).toBe("true");
+			expect(res.normal.stackHovered).toBe("true");
+
+			// Live html[data-gz-motion="reduced"] immediately halts all three
+			expect(res.afterGzMotionReduced.animInlineStyle ?? "").toBe("");
+			expect(res.afterGzMotionReduced.loudnessTransition).toBe("none");
+			expect(res.afterGzMotionReduced.transHovered).toBe("false");
+			expect(res.afterGzMotionReduced.stackHovered).toBe("false");
+
+			// Live OS prefers-reduced-motion change immediately halts rAF & hover shader previews
+			expect(res.afterOsReduced.animInlineStyle ?? "").toBe("");
+			expect(res.afterOsReduced.transHovered).toBe("false");
+			expect(res.afterOsReduced.stackHovered).toBe("false");
+
+			// Observer cleanup on unmount (zero leaks)
+			expect(res.afterUnmount.moCreated).toBeGreaterThanOrEqual(3);
+			expect(res.afterUnmount.moDisconnected).toBeGreaterThanOrEqual(res.afterUnmount.moCreated);
+		},
+		30_000,
+	);
+
+	test.if(hasChrome)(
+		"QA #4 regression: PurposeChips re-measures cleanly on EN -> RU switch and long overflow selection at 315px without clipping 'Ещё'",
+		async () => {
+			const res = await withBrowserFixture(
+				{
+					width: 480,
+					height: 300,
+					stubs: {
+						...COMMON_STUBS,
+						"@hugeicons/core-free-icons": `
+							const n = null;
+							export const Add01Icon=n,ArrowDown01Icon=n,ArrowLeft01Icon=n,ArrowRight01Icon=n,Cancel01Icon=n,CircleIcon=n,
+							CloudDownloadIcon=n,Loading03Icon=n,MoreHorizontalIcon=n,PauseIcon=n,PlayIcon=n,StarIcon=n,Tick02Icon=n,ViewIcon=n,ViewOffSlashIcon=n;
+						`,
+						"@/library/client": "export const buildLibraryClip = () => ({}); export const isFavourite = () => false; export const rememberRecent = () => {}; export const toggleFavourite = () => {}; export const useLibraryUserState = () => ({ favourites: [], recent: [] });",
+						"@/library/downloads": "export const isAutoPrefetchSuppressed = () => true; export const kickDownloads = () => {}; export const onLibraryAvailabilityInvalidated = () => () => {}; export const prefetchInView = () => {}; export const useRowDownload = () => ({ status: \"ready\", progress: 1 });",
+						"@/library/missing": "export const useMissingLibrary = Object.assign(() => null, { getState: () => ({ replacing: null, startReplace: () => {} }) });",
+						"@/library/peaks": "export const useRowPeaks = () => null;",
+						"@/library/types": "export const libraryFileUrl = () => \"\";",
+						"@/search/smart": "export const smartFilter = ({ items }) => items; export const smartScore = () => 1;",
+						"@/sounds/preview": "export const preview = { stop: () => {}, toggle: () => {} }; export const usePreviewId = () => null; export const usePreviewProgress = () => 0;",
+						"@/components/editor/panels/assets/source-switch": "export const SourceSwitch = () => null; export const useSearchSource = () => ({ pick: \"library\", setPick: () => {} });",
+						"./web-audio": "export const WebAudioRows = () => null;",
+					},
+					entrySource: `
+						import React, { useState } from "react";
+						import { createRoot } from "react-dom/client";
+						import { setLanguage } from "@/i18n";
+						import { PurposeChips } from "@/sounds/components/library-view";
+
+						window.__setLanguage = setLanguage;
+						const MAIN = [
+							{ label: "Whoosh", words: ["whoosh"] },
+							{ label: "Impacts", words: ["impact"] },
+							{ label: "Pops & UI", words: ["pop"] },
+							{ label: "Risers", words: ["riser"] },
+							{ label: "Glitch", words: ["glitch"] },
+							{ label: "Funny", words: ["funny"] },
+							{ label: "Ambience", words: ["ambience"] },
+						];
+						const MORE = [
+							{ label: "Musical stings", words: ["sting"] },
+							{ label: "Crowd & people", words: ["crowd"] },
+						];
+
+						function App() {
+							const [purpose, setPurpose] = useState(null);
+							window.__pickOverflow = () => setPurpose(MORE[0]);
+							return (
+								<div style={{ width: 315, padding: 0 }}>
+									<PurposeChips main={MAIN} more={MORE} purpose={purpose} onPick={setPurpose} />
+								</div>
+							);
+						}
+						createRoot(document.getElementById("root")).render(<App />);
+						window.__ready = true;
+					`,
+				},
+				async (session) => {
+					await session.wait(200);
+					return session.evaluate<{
+						en: { clientWidth: number; scrollWidth: number; moreText: string; moreRight: number; rowRight: number; visibleChips: string[] };
+						ru: { clientWidth: number; scrollWidth: number; moreText: string; moreRight: number; rowRight: number; visibleChips: string[] };
+						ruLongOverflow: { clientWidth: number; scrollWidth: number; moreText: string; moreRight: number; rowRight: number; visibleChips: string[] };
+						backToEn: { clientWidth: number; scrollWidth: number; moreText: string; moreRight: number; rowRight: number; visibleChips: string[] };
+					}>(`(async () => {
+						const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+						const read = () => {
+							const row = document.querySelector("[data-purpose-chips]");
+							const buttons = [...row.querySelectorAll("button")];
+							const moreBtn = buttons[buttons.length - 1];
+							const rRect = row.getBoundingClientRect();
+							const mRect = moreBtn.getBoundingClientRect();
+							const visibleChips = buttons.slice(0, -1).filter(b => !b.className.includes("invisible")).map(b => b.textContent?.trim() ?? "");
+							return {
+								clientWidth: row.clientWidth,
+								scrollWidth: row.scrollWidth,
+								moreText: moreBtn.textContent?.trim() ?? "",
+								moreRight: Math.ceil(mRect.right),
+								rowRight: Math.ceil(rRect.right),
+								visibleChips,
+							};
+						};
+						const en = read();
+						window.__setLanguage("ru");
+						await sleep(80);
+						const ru = read();
+						window.__pickOverflow();
+						await sleep(80);
+						const ruLongOverflow = read();
+						window.__setLanguage("en");
+						await sleep(80);
+						const backToEn = read();
+						return { en, ru, ruLongOverflow, backToEn };
+					})()`);
+				},
+			);
+
+			// Positive control in EN at 315px
+			expect(res.en.clientWidth).toBe(315);
+			expect(res.en.scrollWidth).toBeLessThanOrEqual(res.en.clientWidth);
+			expect(res.en.moreText).toBe("More");
+			expect(res.en.moreRight).toBeLessThanOrEqual(res.en.rowRight);
+
+			// Switch EN -> RU at 315px: re-measures cleanly and NEVER clips "Ещё"
+			expect(res.ru.clientWidth).toBe(315);
+			expect(res.ru.scrollWidth).toBeLessThanOrEqual(res.ru.clientWidth);
+			expect(res.ru.moreText).toBe("Ещё");
+			expect(res.ru.moreRight).toBeLessThanOrEqual(res.ru.rowRight);
+			expect(res.ru.visibleChips.length).toBeLessThan(res.en.visibleChips.length);
+
+			// Selecting long overflow label in RU re-measures cleanly and NEVER clips
+			expect(res.ruLongOverflow.scrollWidth).toBeLessThanOrEqual(res.ruLongOverflow.clientWidth);
+			expect(res.ruLongOverflow.moreText.length).toBeGreaterThan(4);
+			expect(res.ruLongOverflow.moreRight).toBeLessThanOrEqual(res.ruLongOverflow.rowRight);
+
+			// Round-trip RU -> EN re-measures cleanly without clipping
+			expect(res.backToEn.scrollWidth).toBeLessThanOrEqual(res.backToEn.clientWidth);
+			expect(res.backToEn.moreRight).toBeLessThanOrEqual(res.backToEn.rowRight);
 		},
 		30_000,
 	);

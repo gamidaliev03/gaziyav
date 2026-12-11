@@ -173,7 +173,6 @@ export function CaptionStyleGallery({ group, query = "" }: { group?: TemplateGro
 						aria-label={t(style.name)}
 						data-caption-style={style.id}
 						data-active={selected ? "true" : undefined}
-						data-asset-tile
 						title={captionCount > 0 ? t("{name}: apply to all {n} captions (⌘Z undoes)", { name: t(style.name), n: captionCount }) : t("{name}: the template of new captions", { name: t(style.name) })}
 						onClick={() => void pick(style)}
 						onFocus={() => setHovered(style.id)}

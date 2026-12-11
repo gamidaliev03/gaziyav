@@ -174,7 +174,7 @@ function AdjustTiles({ onImport }: { onImport: (file: File) => void }) {
 				<TileAddButton onAdd={() => addColorLayer()} />
 			</div>
 			<div className="group relative">
-				<button type="button" data-lut-import data-asset-tile title={t("Import a .cube LUT")} onClick={() => input.current?.click()} className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1">
+				<button type="button" data-lut-import title={t("Import a .cube LUT")} onClick={() => input.current?.click()} className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1">
 					<span className={tile}>{t("Import LUT")}</span>
 				</button>
 				<input
