@@ -41,7 +41,7 @@ const ContextMenuSub = ContextMenuPrimitive.Sub;
 const ContextMenuRadioGroup = ContextMenuPrimitive.RadioGroup;
 
 const contextMenuItemVariants = cva(
-	"relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-1.5 text-sm text-foreground/85 outline-hidden data-disabled:cursor-default data-disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0",
+	"relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-3 py-1.5 text-sm text-foreground/90 outline-hidden transition-[background-color,color] duration-100 ease-out data-disabled:cursor-default data-disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0",
 	{
 		variants: {
 			variant: {
@@ -98,22 +98,31 @@ ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName;
 const ContextMenuSubContent = React.forwardRef<
 	React.ElementRef<typeof ContextMenuPrimitive.SubContent>,
 	React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => (
+>(({ className, collisionPadding = 8, onEscapeKeyDown, ...props }, ref) => {
+	const chat = useChatInset();
+	return (
 	// In a portal: inside the parent menu (overflow-hidden) the submenu was clipped away — open but invisible.
 	<ContextMenuPortal>
 		<ContextMenuPrimitive.SubContent
 			ref={ref}
 			data-gz-surface="popover"
+			collisionPadding={withChatPadding(collisionPadding, chat)}
+			sticky={chat ? "always" : undefined}
+			onEscapeKeyDown={(e) => {
+				e.stopPropagation();
+				onEscapeKeyDown?.(e);
+			}}
 			className={cn(
 				// A long submenu is cut off by the window's edge without this: it scrolls instead (the same room the
 				// menu itself gets — Radix hands it over as --radix-context-menu-content-available-height).
-				"bg-popover text-popover-foreground z-[300] min-w-48 max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
+				"bg-popover text-popover-foreground z-[300] min-w-48 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
 				className,
 			)}
 			{...props}
 		/>
 	</ContextMenuPortal>
-));
+	);
+});
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
 const ContextMenuContent = React.forwardRef<
@@ -121,7 +130,7 @@ const ContextMenuContent = React.forwardRef<
 	React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content> & {
 		container?: HTMLElement | null;
 	}
->(({ className, container, collisionPadding = 8, ...props }, ref) => {
+>(({ className, container, collisionPadding = 8, onEscapeKeyDown, ...props }, ref) => {
 	const chat = useChatInset();
 	return (
 	<ContextMenuPortal container={container ?? undefined}>
@@ -133,8 +142,12 @@ const ContextMenuContent = React.forwardRef<
 			collisionPadding={withChatPadding(collisionPadding, chat)}
 			// with the chat column open a floating thing may leave its trigger's side to stay out of the column
 			sticky={chat ? "always" : undefined}
+			onEscapeKeyDown={(e) => {
+				e.stopPropagation();
+				onEscapeKeyDown?.(e);
+			}}
 			className={cn(
-				"bg-popover text-popover-foreground z-[300] min-w-48 max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
+				"bg-popover text-popover-foreground z-[300] min-w-48 max-w-[calc(100vw-var(--gz-chat-w,0px)-1rem)] max-h-(--radix-context-menu-content-available-height) overflow-x-hidden overflow-y-auto rounded-md border shadow-xl p-1",
 				className,
 			)}
 			{...props}
@@ -184,7 +197,7 @@ const ContextMenuItem = React.forwardRef<
 				)}
 				{children}
 				{textRight && (
-					<span className="ml-auto pl-4 text-[11px] tracking-widest text-muted-foreground">
+					<span className="ml-auto pl-4 text-[11px] tracking-widest text-muted-foreground tabular-nums">
 						{textRight}
 					</span>
 				)}
@@ -215,9 +228,9 @@ const ContextMenuCheckboxItem = React.forwardRef<
 			checked={checked}
 			{...props}
 		>
-			<span className="absolute left-3 flex size-3.5 items-center justify-center">
+			<span className="text-primary absolute left-3 [&_svg]:text-primary! flex size-3.5 items-center justify-center">
 				<ContextMenuPrimitive.ItemIndicator>
-					<HugeiconsIcon icon={Tick02Icon} className="size-4" />
+					<HugeiconsIcon icon={Tick02Icon} className="size-4 text-primary!" />
 				</ContextMenuPrimitive.ItemIndicator>
 			</span>
 			{icon && (
@@ -242,9 +255,9 @@ const ContextMenuRadioItem = React.forwardRef<
 		className={cn(contextMenuItemVariants({ variant }), "pr-2 pl-8", className)}
 		{...props}
 	>
-		<span className="absolute left-2 flex size-3.5 items-center justify-center">
+		<span className="text-primary absolute left-2 [&_svg]:text-primary! flex size-3.5 items-center justify-center">
 			<ContextMenuPrimitive.ItemIndicator>
-				<HugeiconsIcon icon={CircleIcon} className="size-2 fill-current" />
+				<HugeiconsIcon icon={CircleIcon} className="size-2 fill-current text-primary!" />
 			</ContextMenuPrimitive.ItemIndicator>
 		</span>
 		{icon && (
@@ -299,7 +312,7 @@ const ContextMenuShortcut = ({
 		<span
 			className={cn(
 				// Shortcuts are read, not decoration: full secondary colour (at 60 % they fell to about 2.6:1).
-				"ml-auto pl-4 text-xs tracking-widest text-muted-foreground",
+				"ml-auto pl-4 text-xs tracking-widest text-muted-foreground tabular-nums",
 				className,
 			)}
 			{...props}

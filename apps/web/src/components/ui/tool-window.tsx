@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { editorRoomWidth } from "./chat-inset";
+import { isRestorableFocusTarget } from "./dialog";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
 import { computeDragRect, fitToolRect, TITLE_BAR, type ToolRect, type ToolResizeEdge, useToolWindows } from "./tool-window-store";
 import { WS_GAP, WS_HEADER_H, WS_ICON_BOX, WS_INSET, WsIconButton } from "./workspace-window";
@@ -256,7 +257,12 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 	const barRef = useRef<HTMLDivElement>(null);
 	const spacerRef = useRef<HTMLSpanElement>(null);
 	const [folded, setFolded] = useState(false);
+	const [moreOpen, setMoreOpen] = useState(false);
 	const need = useRef(0);
+	// Maximise/restore or unfolding closes the overflow popover so nested popovers never stay orphaned.
+	useEffect(() => {
+		setMoreOpen(false);
+	}, [max, folded]);
 	useLayoutEffect(() => {
 		if (!toolbar) return;
 		const check = () => {
@@ -272,6 +278,35 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 		if (root.current) watch.observe(root.current);
 		return () => watch.disconnect();
 	}, [toolbar, folded]);
+
+	// Capture the triggering element before mount commit so child autoFocus / effects cannot overwrite it.
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const capturedFocusRef = useRef(false);
+	if (!capturedFocusRef.current) {
+		capturedFocusRef.current = true;
+		if (typeof document !== "undefined") {
+			const activeEl = document.activeElement;
+			if (activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== document.documentElement) {
+				returnFocusRef.current = activeEl;
+			}
+		}
+	}
+
+	// Restore focus to the connected triggering control on close unless another modal/window now owns focus.
+	useEffect(() => {
+		return () => {
+			const before = returnFocusRef.current;
+			if (!before || !isRestorableFocusTarget(before)) return;
+			const activeEl = document.activeElement;
+			const stillInsideOrBody = !activeEl || activeEl === document.body || activeEl === document.documentElement || root.current?.contains(activeEl);
+			if (!stillInsideOrBody) return;
+			const openModal = [...document.querySelectorAll<HTMLElement>(
+				'[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"])',
+			)].some((el) => !el.closest("[data-radix-popper-content-wrapper]"));
+			if (openModal) return;
+			before.focus({ preventScroll: true });
+		};
+	}, []);
 
 	// Opens or returns to the foreground with its controls in reach of the keys.
 	const active = stack?.active ?? true;
@@ -362,7 +397,7 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 					</div>
 				)}
 				{toolbar && folded && (
-					<Popover>
+					<Popover open={moreOpen} onOpenChange={setMoreOpen}>
 						<PopoverTrigger asChild>
 							<WsIconButton icon={MoreHorizontalIcon} label={t("More")} data-tool-window-more="" />
 						</PopoverTrigger>
