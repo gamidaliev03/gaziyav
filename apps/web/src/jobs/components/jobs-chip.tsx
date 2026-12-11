@@ -150,8 +150,8 @@ export function JobsChip() {
 					)}
 				</button>
 			</PopoverTrigger>
-			<PopoverContent align="end" className="w-80 overflow-hidden p-0">
-				<div className="flex items-center justify-between border-b border-[var(--gz-divider)] px-3 py-2.5">
+			<PopoverContent align="end" className="flex w-80 flex-col overflow-hidden p-0">
+				<div className="flex shrink-0 items-center justify-between border-b border-[var(--gz-divider)] px-3 py-2.5">
 					<span className="text-sm font-medium">{t("Background tasks")}</span>
 					{jobs.some((j) => j.status !== "running") && (
 						<button
@@ -163,7 +163,7 @@ export function JobsChip() {
 						</button>
 					)}
 				</div>
-				<div className="flex max-h-96 flex-col divide-y divide-[var(--gz-divider)] overflow-y-auto">
+				<div className="flex min-h-0 max-h-96 flex-1 flex-col divide-y divide-[var(--gz-divider)] overflow-y-auto">
 					{claudeShown && (
 						<button
 							type="button"
