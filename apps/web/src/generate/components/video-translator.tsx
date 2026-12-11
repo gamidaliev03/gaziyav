@@ -445,7 +445,7 @@ export function VideoTranslator() {
 							</div>
 						)}
 						{!heard && error && (
-							<p ref={errorRef} role="alert" className="text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+							<p ref={errorRef} role="alert" className="scrollbar-thin text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
 								{error}
 							</p>
 						)}
@@ -626,7 +626,7 @@ export function VideoTranslator() {
 					<div className="bg-card/95 border-[var(--gz-divider,var(--border))] flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs @[45rem]/translator:px-4" data-translator-footer>
 						{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
 						{heard && error && (
-							<p ref={errorRef} role="alert" className="text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+							<p ref={errorRef} role="alert" className="scrollbar-thin text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
 								{error}
 							</p>
 						)}

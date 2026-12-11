@@ -356,7 +356,7 @@ export function GenerationProblem({ message, missingReference }: { message: stri
 	const t = useT();
 	if (!missingReference) {
 		return (
-			<p className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution max-h-24 overflow-y-auto rounded-lg border px-2.5 py-1.5 text-[11px] leading-4" data-video-problem>
+			<p className="scrollbar-thin border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution max-h-24 overflow-y-auto rounded-lg border px-2.5 py-1.5 text-[11px] leading-4" data-video-problem>
 				{message}
 			</p>
 		);
