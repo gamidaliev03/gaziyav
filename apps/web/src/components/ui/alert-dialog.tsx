@@ -9,7 +9,7 @@ import { CLOSE_BUTTON_CLASS } from "./dialog-anatomy";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { buttonVariants } from "./button";
-import { isRestorableFocusTarget } from "./dialog";
+import { captureFocusTarget, isRestorableFocusTarget } from "./dialog";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 const OPEN_MODAL_SELECTOR =
@@ -34,13 +34,7 @@ interface AlertDialogFocusContextValue {
 
 const AlertDialogReturnFocusContext = React.createContext<AlertDialogFocusContextValue | null>(null);
 
-function captureAlertFocusTarget(): HTMLElement | null {
-	if (typeof document === "undefined") return null;
-	const active = document.activeElement;
-	if (!(active instanceof HTMLElement)) return null;
-	if (active === document.body || active === document.documentElement) return null;
-	return active;
-}
+const captureAlertFocusTarget = captureFocusTarget;
 
 // Registers as an overlay so editor shortcuts (Space, Backspace…) don't fire behind a confirmation.
 function AlertDialog({ open, onOpenChange, ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {

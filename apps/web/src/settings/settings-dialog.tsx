@@ -134,6 +134,8 @@ export function SettingsDialog() {
 	const section = useSettingsStore((s) => s.section);
 	const { setOpen, setSection } = useSettingsStore.getState();
 	const { theme: currentTheme, setTheme } = useTheme();
+	const setThemeRef = useRef(setTheme);
+	setThemeRef.current = setTheme;
 	const originalAppearance = useRef<{ state: ThemeState; mode: string } | null>(null);
 	const [hasAppearancePreview, setHasAppearancePreview] = useState(false);
 	const savingRef = useRef(false);
@@ -154,13 +156,13 @@ export function SettingsDialog() {
 		setHasAppearancePreview(false);
 		if (appearance) {
 			useThemeStore.getState().set(appearance.state);
-			setTheme(appearance.mode);
+			setThemeRef.current(appearance.mode);
 			studio()?.setTheme?.(appearance.mode);
 		}
 		useDraft.getState().clear();
 		useCredentialDrafts.getState().clearAll();
 		pendingErrorFocusRef.current = null;
-	}, [setTheme]);
+	}, []);
 
 	const aliased = section === "ondevice" ? "performance" : section === "pointagent" ? "claude" : section === "services" ? "ai" : section;
 	const hasDraft = useDraft((s) => Object.keys(s.draft).length > 0 || Object.keys(s.rawNumbers).length > 0);
@@ -266,6 +268,7 @@ export function SettingsDialog() {
 		}
 		const { language, theme, ...prefs } = { ...draftState.draft, ...numericPatch };
 		// Clear session refs before closing so revertSession cannot undo the committed save or run twice.
+		wasOpenRef.current = false;
 		originalAppearance.current = null;
 		setHasAppearancePreview(false);
 		useDraft.getState().clear();

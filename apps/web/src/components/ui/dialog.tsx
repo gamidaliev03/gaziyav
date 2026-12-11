@@ -11,12 +11,56 @@ import { useOverlayOpenChange } from "./use-overlay-open-change";
 
 const DialogReturnFocusContext = React.createContext<React.MutableRefObject<HTMLElement | null> | null>(null);
 
-function captureFocusTarget(): HTMLElement | null {
+function resolveTriggerForPopup(popup: HTMLElement): HTMLElement | null {
+	const labelledBy = popup.getAttribute("aria-labelledby");
+	if (labelledBy) {
+		for (const id of labelledBy.split(/\s+/)) {
+			if (!id) continue;
+			const el = document.getElementById(id);
+			if (el instanceof HTMLElement) return el;
+		}
+	}
+	if (popup.id) {
+		const controls = document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popup.id)}"]`);
+		if (controls) return controls;
+	}
+	const role = popup.getAttribute("role");
+	if (role === "menu") {
+		return document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
+	}
+	if (role === "listbox") {
+		return document.querySelector<HTMLElement>('[aria-haspopup="listbox"][aria-expanded="true"]');
+	}
+	return null;
+}
+
+/** Captures the best connected focus-return target when opening a modal (resolving ephemeral menu/listbox items to their connected trigger). */
+export function captureFocusTarget(): HTMLElement | null {
 	if (typeof document === "undefined") return null;
 	const active = document.activeElement;
-	if (!(active instanceof HTMLElement)) return null;
-	if (active === document.body || active === document.documentElement) return null;
-	return active;
+	let candidate: HTMLElement | null =
+		active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+			? active
+			: null;
+
+	// If a dialog opens from a mouse click on a menu/listbox item whose focus already blurred to body,
+	// resolve the still-open menu/listbox trigger so Escape returns focus there instead of BODY.
+	if (!candidate) {
+		const openPopup = document.querySelector<HTMLElement>(
+			'[role="menu"][data-state="open"], [role="listbox"][data-state="open"]',
+		);
+		if (!openPopup) return null;
+		candidate = openPopup;
+	}
+
+	for (let depth = 0; depth < 6 && candidate; depth++) {
+		const popup = candidate.closest<HTMLElement>('[role="menu"], [role="listbox"]');
+		if (!popup) return candidate;
+		const trigger = resolveTriggerForPopup(popup);
+		if (!trigger || trigger === candidate) return null;
+		candidate = trigger;
+	}
+	return candidate && !candidate.closest('[role="menu"], [role="listbox"]') ? candidate : null;
 }
 
 /** True when a previously focused triggering element is still connected and eligible to receive focus on dialog close. */
@@ -153,7 +197,9 @@ const DialogContent = React.forwardRef<
 				}
 				const openModals =
 					typeof document !== "undefined"
-						? [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')].filter((el) => el !== selfRef.current)
+						? [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"]:not([data-gz-surface="popover"]), [role="alertdialog"][data-state="open"]:not([data-gz-surface="popover"])')].filter(
+								(el) => el !== selfRef.current && !el.closest("[data-radix-popper-content-wrapper]"),
+							)
 						: [];
 				const topmostOpen = openModals.at(-1) ?? null;
 				if (topmostOpen && (!target || !topmostOpen.contains(target))) {

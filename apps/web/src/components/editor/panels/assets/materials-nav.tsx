@@ -107,7 +107,7 @@ export function MaterialsLayout({ tab, items, render }: { tab: Tab; items: NavIt
 			>
 			<nav
 				aria-label={t("Sections")}
-				className="scrollbar-hidden flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto px-1.5 pt-2 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)] @max-[20rem]/mat:flex-row @max-[20rem]/mat:items-center @max-[20rem]/mat:overflow-x-auto @max-[20rem]/mat:overflow-y-hidden @max-[20rem]/mat:px-2 @max-[20rem]/mat:py-1.5 @max-[20rem]/mat:[mask-image:none]"
+				className="scrollbar-hidden flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto px-1.5 pt-2 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)] @max-[20rem]/mat:flex-row @max-[20rem]/mat:items-center @max-[20rem]/mat:overflow-x-auto @max-[20rem]/mat:overflow-y-hidden @max-[20rem]/mat:px-2 @max-[20rem]/mat:py-1.5 @max-[20rem]/mat:pr-6 @max-[20rem]/mat:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]"
 			>
 				{items.map((item) =>
 					item.children ? (

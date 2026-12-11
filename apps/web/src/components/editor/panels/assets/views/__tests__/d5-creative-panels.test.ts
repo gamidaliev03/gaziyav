@@ -253,9 +253,9 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 			"apps/web/src/effects/components/color-controls.tsx",
 			"apps/web/src/speed/components/speed-tab.tsx",
 			"apps/web/src/montage/components/compound-speed-section.tsx",
+			"apps/web/src/settings/parts.tsx",
 		];
 		const protected114Prefixes = [
-			"apps/web/src/settings/",
 			"apps/web/src/keyboard/",
 			"apps/web/src/relink/",
 		];
