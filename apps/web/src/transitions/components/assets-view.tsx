@@ -169,11 +169,16 @@ const TransitionTile = memo(function TransitionTile({
 	const [hovered, setHovered] = useState(false);
 	const buildPasses = useCallback((time: EffectTimeContext) => transitionPasses(definition, time), [definition]);
 
+	const label = t(definition.name);
+
 	return (
 		<div className="group relative flex flex-col gap-1">
 			<button
 				type="button"
 				draggable
+				data-transition-tile={definition.type}
+				data-active={active ? "true" : undefined}
+				aria-pressed={active}
 				onDragStart={(event) => {
 					event.dataTransfer.setData(TRANSITION_DRAG_MIME, definition.type);
 					event.dataTransfer.effectAllowed = "copy";
@@ -186,17 +191,21 @@ const TransitionTile = memo(function TransitionTile({
 				onClick={(event) => {
 					if (event.detail <= 1 && useSelectedCut.getState().cut) applyTransitionFromPanel(definition.type);
 				}}
-				title={`${definition.name} — double-click to apply, or drag onto a cut`}
+				title={t("{name} — double-click to apply", { name: label })}
 				// Hovered or dragged, its shader starts compiling in the background: by the drop it is ready.
 				onMouseEnter={() => {
 					setHovered(true);
 					warmShader(definition.type, wasmCompositor.getOwnerDevice());
 				}}
 				onMouseLeave={() => setHovered(false)}
-				aria-label={`Apply ${definition.name}`}
+				onFocus={() => setHovered(true)}
+				onBlur={() => setHovered(false)}
+				aria-label={t("Apply {name}", { name: label })}
 				className={cn(
-					"bg-accent relative aspect-square w-full cursor-pointer overflow-hidden rounded-sm border-2 border-transparent p-0",
-					active && "border-primary",
+					"bg-[var(--gz-s2)] focus-visible:ring-[var(--ring)] relative aspect-square w-full cursor-pointer overflow-hidden rounded-md border-2 p-0 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-offset-1",
+					active
+						? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] ring-1 ring-inset ring-[var(--gz-accent-border)]"
+						: "border-[var(--gz-line)] hover:border-[var(--gz-input-border-hover)]",
 				)}
 			>
 				<FxThumbnail
@@ -208,9 +217,20 @@ const TransitionTile = memo(function TransitionTile({
 					hovered={hovered}
 					photo={photo}
 				/>
+				{active && (
+					<span
+						data-applied-badge=""
+						aria-hidden="true"
+						className="bg-primary text-primary-foreground pointer-events-none absolute top-1 left-1 z-10 grid size-4 place-items-center rounded-full shadow-sm"
+					>
+						<svg viewBox="0 0 12 12" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M2.5 6.2 5 8.7 9.5 3.5" />
+						</svg>
+					</span>
+				)}
 			</button>
 			<TileAddButton onAdd={() => applyTransitionFromPanel(definition.type)} label="Apply at the nearest cut" />
-			<span className={TILE_LABEL}>{t(definition.name)}</span>
+			<span className={cn("min-h-[2.4em]", TILE_LABEL, active && "text-foreground font-medium")}>{label}</span>
 		</div>
 	);
 });
@@ -242,22 +262,22 @@ export function SelectedCutSection() {
 	const seconds = transition ? transition.duration / TICKS_PER_SECOND : 0;
 
 	return (
-		<div className="bg-accent/40 mb-3 flex flex-col gap-2 rounded-md p-2.5">
-			<div className="flex items-center justify-between">
-				<span className="text-xs font-medium">
+		<div className="border-[var(--gz-line)] bg-[var(--gz-s2)] mb-3 flex min-w-0 flex-col gap-2 rounded-md border p-2.5" data-selected-cut-section>
+			<div className="flex min-w-0 items-center justify-between gap-2">
+				<span className="min-w-0 truncate text-xs font-medium">
 					{definition ? t(definition.name) : t("Cut selected")}
-					<span className="text-muted-foreground"> {t("· at {s} s", { s: (info.time / TICKS_PER_SECOND).toFixed(2) })}</span>
+					<span className="text-muted-foreground tabular-nums"> {t("· at {s} s", { s: (info.time / TICKS_PER_SECOND).toFixed(2) })}</span>
 				</span>
-				<button type="button" className="text-muted-foreground text-[11px]" onClick={() => setCut(null)}>
-					Done
+				<button type="button" className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] shrink-0 rounded-sm px-1 text-[11px] outline-none focus-visible:ring-2" onClick={() => setCut(null)}>
+					{t("Done")}
 				</button>
 			</div>
 			{transition && definition ? (
 				<>
-					<div className="flex items-center gap-2">
-						<span className="text-muted-foreground w-16 text-[11px]">Duration</span>
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+						<span className="text-muted-foreground shrink-0 text-[11px]">{t("Duration")}</span>
 						<Slider
-							className="flex-1"
+							className="min-w-[4.5rem] flex-1"
 							min={MIN_TRANSITION_SECONDS}
 							max={transitionDurationLimit(info) / TICKS_PER_SECOND}
 							aria-label={t("Duration")}
@@ -273,18 +293,18 @@ export function SelectedCutSection() {
 							}}
 							onValueCommit={endEdit}
 						/>
-						<span className="w-10 text-right text-[11px] tabular-nums">{seconds.toFixed(2)} s</span>
+						<span className="shrink-0 text-right text-[11px] whitespace-nowrap tabular-nums">{t("{n} s", { n: seconds.toFixed(2) })}</span>
 					</div>
 					{definition.params?.map((param) => (
-						<div key={param.key} className="flex items-center gap-2">
-							<span className="text-muted-foreground w-16 text-[11px]">{param.label}</span>
-							<div className="flex flex-1 gap-1">
+						<div key={param.key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+							<span className="text-muted-foreground shrink-0 text-[11px]">{t(param.label)}</span>
+							<div className="flex min-w-0 flex-1 flex-wrap gap-1">
 								{param.options.map((option) => (
 									<Button
 										key={option.value}
 										size="sm"
 										variant={(transition.params?.[param.key] ?? param.default) === option.value ? "default" : "outline"}
-										className="h-6 flex-1 px-1 text-[11px]"
+										className="h-6 min-w-[2.75rem] flex-1 px-1.5 text-[11px]"
 										onClick={() => {
 											const snapshot = snapshotTracks();
 											previewTransitionPatch(info, {
@@ -293,7 +313,7 @@ export function SelectedCutSection() {
 											commitTransitionEdit(snapshot);
 										}}
 									>
-										{option.label}
+										{t(option.label)}
 									</Button>
 								))}
 							</div>
@@ -307,23 +327,23 @@ export function SelectedCutSection() {
 					{definition.credit && <span className="text-muted-foreground text-[0.65rem]">{definition.credit}</span>}
 					{/* «Apply to all»: this transition (kind, length, settings) on other cuts, one ⌘Z. */}
 					<div className="flex flex-wrap gap-1.5">
-						<Button size="sm" variant="secondary" className="h-7" data-transition-apply="track" onClick={() => applyTransitionEverywhere(info, "track")}>
-							To all cuts on this track
+						<Button size="sm" variant="secondary" className="h-auto min-h-7 py-1 text-center whitespace-normal" data-transition-apply="track" onClick={() => applyTransitionEverywhere(info, "track")}>
+							{t("To all cuts on this track")}
 						</Button>
-						<Button size="sm" variant="secondary" className="h-7" data-transition-apply="all" onClick={() => applyTransitionEverywhere(info, "all")}>
-							To every cut
+						<Button size="sm" variant="secondary" className="h-auto min-h-7 py-1 text-center whitespace-normal" data-transition-apply="all" onClick={() => applyTransitionEverywhere(info, "all")}>
+							{t("To every cut")}
 						</Button>
 					</div>
-					<Button size="sm" variant="outline" className="h-7" onClick={() => {
+					<Button size="sm" variant="outline" className="h-auto min-h-7 py-1 text-center whitespace-normal" onClick={() => {
 						// As ⌫ does: the cut lets go too (its gold «+» stayed lit after the transition came off).
 						removeTransition(info);
 						useSelectedCut.getState().setCut(null);
 					}}>
-						Remove transition
+						{t("Remove transition")}
 					</Button>
 				</>
 			) : (
-				<span className="text-muted-foreground text-[11px]">Pick a transition below.</span>
+				<span className="text-muted-foreground text-[11px]">{t("Pick a transition below.")}</span>
 			)}
 		</div>
 	);

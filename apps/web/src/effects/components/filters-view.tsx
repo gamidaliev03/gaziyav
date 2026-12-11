@@ -147,7 +147,7 @@ function hintOnce() {
 function AdjustTiles({ onImport }: { onImport: (file: File) => void }) {
 	const t = useT();
 	const input = useRef<HTMLInputElement>(null);
-	const tile = "bg-foreground/[0.08] group-hover:bg-foreground/[0.12] flex aspect-square w-full items-center justify-center rounded-md px-2 text-center text-[12px] leading-tight font-medium transition-colors";
+	const tile = "border-[var(--gz-line)] bg-[var(--gz-s2)] group-hover:border-[var(--gz-input-border-hover)] group-hover:bg-[var(--gz-hover)] flex aspect-square w-full items-center justify-center rounded-md border px-2 text-center text-[12px] leading-tight font-medium break-words hyphens-auto transition-colors";
 	return (
 		<div className="px-3 pb-2" style={materialGrid()} data-material-grid>
 			<div className="group relative">
@@ -167,14 +167,14 @@ function AdjustTiles({ onImport }: { onImport: (file: File) => void }) {
 						})
 					}
 					onDragEnd={() => EditorCore.getInstance().timeline.dragSource.end()}
-					className="flex w-full min-w-0 flex-col gap-1 text-left"
+					className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
 				>
 					<span className={tile}>{t("Custom adjustment")}</span>
 				</button>
 				<TileAddButton onAdd={() => addColorLayer()} />
 			</div>
 			<div className="group relative">
-				<button type="button" data-lut-import title={t("Import a .cube LUT")} onClick={() => input.current?.click()} className="flex w-full min-w-0 flex-col gap-1 text-left">
+				<button type="button" data-lut-import data-asset-tile title={t("Import a .cube LUT")} onClick={() => input.current?.click()} className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1">
 					<span className={tile}>{t("Import LUT")}</span>
 				</button>
 				<input

@@ -94,7 +94,7 @@ function ItemButton({
 				disabled={disabled}
 				{...data}
 				className={cn(
-					"hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-1 disabled:opacity-40",
+					"hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] flex size-6 shrink-0 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 disabled:opacity-40",
 					on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
 				)}
 			>
@@ -293,7 +293,11 @@ export function ClipEffectsTab({ element, trackId }: { element: EffectTarget; tr
 
 	if (!rows.length && !aiSteps.length && !trackers.length && !settings.length) {
 		if (element.type === "effect" && element.effectType) return null;
-		return <p className="text-muted-foreground px-4 pb-2 text-xs">{t("No effects applied to this clip.")}</p>;
+		return (
+			<p className="text-muted-foreground mx-4 mb-2 rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-2.5 text-xs leading-snug" data-effects-empty>
+				{t("No effects applied to this clip.")}
+			</p>
+		);
 	}
 	return (
 		<div className="flex flex-col" data-effect-list="">

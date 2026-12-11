@@ -177,23 +177,30 @@ export function FxBrowser<T>({
 				className="scrollbar-hidden sticky top-0 flex w-[7.25rem] shrink-0 flex-col gap-0.5 self-start overflow-y-auto overscroll-contain pt-0.5 @max-[20rem]/fx:hidden"
 			>
 				{/* no group header (polish3 D, 13.11): the tab's switch above already names the group — «Переходы» twice */}
-				{!flat && ["All", ...categories].map((name) => (
+				{!flat && ["All", ...categories].map((name) => {
+					const active = category === name;
+					return (
 					<button
 						key={name}
 						type="button"
 						data-fx-category={name}
-						aria-pressed={category === name}
+						data-active={active ? "true" : undefined}
+						aria-pressed={active}
 						onClick={() => setCategory(name)}
 						className={cn(
 							// shrink-0: in a column shorter than its list a truncating row shrank to half its height, the text cut (user, 08.11)
-							"shrink-0 truncate rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-							category === name ? "bg-foreground/[0.08] text-primary font-medium" : "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04]",
+							"focus-visible:ring-[var(--ring)] relative flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2",
+							active
+								? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground font-medium"
+								: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
 						)}
 						title={t(name)}
 					>
-						{t(name)}
+						{active && <span aria-hidden="true" className="bg-primary h-3 w-[2px] shrink-0 rounded-full" />}
+						<span className="min-w-0 truncate">{t(name)}</span>
 					</button>
-				))}
+					);
+				})}
 			</nav>
 			<div className="flex min-w-0 flex-1 flex-col gap-2">
 				{/* Sticks over the panel's top padding too: tiles never show above the search while scrolling. */}
@@ -204,7 +211,7 @@ export function FxBrowser<T>({
 							data-fx-category-select=""
 							value={category}
 							onChange={(event) => setCategory(event.target.value)}
-							className="border-input bg-background mb-1.5 hidden h-7 w-full rounded-md border px-2 text-xs @max-[20rem]/fx:block"
+							className="border-[var(--gz-input-border)] bg-[var(--gz-well)] hover:border-[var(--gz-input-border-hover)] focus-visible:ring-[var(--ring)] mb-1.5 hidden h-7 w-full rounded-md border px-2 text-xs outline-none transition-colors focus-visible:ring-2 @max-[20rem]/fx:block"
 						>
 							{["All", ...categories].map((name) => (
 								<option key={name} value={name}>
@@ -227,14 +234,14 @@ export function FxBrowser<T>({
 							}}
 							placeholder={placeholder}
 							aria-label={placeholder}
-							className="bg-foreground/[0.07] placeholder:text-muted-foreground h-8 w-full rounded-[10px] pr-7 pl-8 text-xs outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] [&::-webkit-search-cancel-button]:hidden"
+							className="border-[var(--gz-input-border)] bg-[var(--gz-well)] hover:border-[var(--gz-input-border-hover)] focus-visible:border-primary focus-visible:ring-[var(--gz-accent-soft)] placeholder:text-muted-foreground h-8 w-full rounded-[10px] border pr-7 pl-8 text-xs outline-none transition-colors focus-visible:ring-2 [&::-webkit-search-cancel-button]:hidden"
 						/>
 						{query && (
 							<button
 								type="button"
 								aria-label={t("Clear search")}
 								onClick={() => setQuery("")}
-								className="text-muted-foreground hover:text-foreground absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-full"
+								className="text-muted-foreground hover:text-foreground focus-visible:ring-[var(--ring)] absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-full outline-none focus-visible:ring-2"
 							>
 								<HugeiconsIcon icon={Cancel01Icon} className="size-3" />
 							</button>
@@ -242,10 +249,10 @@ export function FxBrowser<T>({
 					</div>
 				</div>
 				{total === 0 && (
-					<div className="text-muted-foreground flex flex-col items-center gap-1.5 px-1 py-6 text-center text-xs">
+					<div className="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-3 py-6 text-center text-xs" data-fx-empty>
 						<p>{t("Nothing found")}</p>
 						{q && (
-							<button type="button" onClick={() => setQuery("")} className="text-foreground/80 hover:text-foreground hover:underline">
+							<button type="button" onClick={() => setQuery("")} className="text-foreground focus-visible:ring-[var(--ring)] rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-s2)] px-2.5 py-1 text-xs font-medium outline-none transition-colors hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)] focus-visible:ring-2">
 								{t("Clear search")}
 							</button>
 						)}
