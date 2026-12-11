@@ -1,10 +1,11 @@
 # Передача работы
 
-## Текущее состояние (2026-12-11 04:55 UTC+7)
+## Текущее состояние (2026-12-11 08:53 UTC+7)
 
-- **Выпуск `1.0.111` (Единая студийная экосистема, 60fps микроанимации и усиление безопасности) ЗАВЕРШЁН, ПРИНЯТ НЕЗАВИСИМОЙ QA (`VERDICT: PASS`), УСТАНОВЛЕН В `/Applications/Gaziyav.app` И ОПУБЛИКОВАН НА GITHUB (`v1.0.111`).**
-- Ветка: `dev/polish-107-review` (основной checkout `/Users/comp/Development/gaziyav-agy-107`).
-- Исходный коммит сборки `1.0.111` (и цель тега `v1.0.111`): `bfa059a05a03e2dbd00c6794981447d9adf2b794`.
-- Backup предыдущей установленной `1.0.110`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`.
-- Полный отчёт для независимой ревизии ChatGPT записан в `/Users/comp/Development/gaziyav-agy-107/docs/quality/2026-12-review/GEMINI_111_HANDOFF_FOR_CHATGPT.md`.
-- Ожидается развёрнутый ответ ChatGPT (в открытом чате `Исправления программы geschniegelt` и/или `CHATGPT_111_REVIEW.md`) для последующей отработки замечаний в `1.0.112` (если появятся подтверждённые правки).
+- **Выпуск `1.0.112` (закрытие всех 10 подтверждённых замечаний `CHATGPT_111_REVIEW.md` + 3 пункта раздела 7) ЗАВЕРШЁН, ПРИНЯТ НЕЗАВИСИМОЙ QA (`VERDICT: PASS`), УСТАНОВЛЕН В `/Applications/Gaziyav.app` И ОПУБЛИКОВАН НА GITHUB (`v1.0.112`).**
+- Ветки: `dev/polish-112-review` (объединена `--ff-only` в `dev/polish-107-review` в `/Users/comp/Development/gaziyav-agy-107`).
+- Исходный коммит сборки `1.0.112` (и цель аннотированного тега `v1.0.112`): `6484b164d8eaf04d2f38e2dafacc4b732b502da6`.
+- Backup предыдущей установленной `1.0.111`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`.
+- Полная таблица приёмки (оформлена до установки) и доказательства по каждому ID записаны в `/Users/comp/Development/gaziyav-agy-107/docs/quality/2026-12-review/GEMINI_112_ACCEPTANCE_AND_HANDOFF.md`.
+- Исходное ревью ChatGPT сохранено в `/Users/comp/Development/gaziyav-agy-107/docs/quality/2026-12-review/CHATGPT_111_REVIEW.md`.
+- Открытых P0/P1/P2 блокеров из `CHATGPT_111_REVIEW.md` нет (`10/10` закрыты и независимо верифицированы). Следующий шаг при необходимости: независимая перепроверка `1.0.112` со стороны ChatGPT или новый этап развития (например, отдельный security-аудит, который в раунде `1.0.111` был остановлен со стороны ChatGPT).
