@@ -1,0 +1,122 @@
+[
+  {
+    "case": "before118-en-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "media",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before118-en-compact-media",
+    "wantedSide": "media",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before118-ru-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before118-ru-compact-media",
+    "wantedSide": "media",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before119-en-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "media",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before119-en-compact-media",
+    "wantedSide": "media",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before119-ru-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "before119-ru-compact-media",
+    "wantedSide": "media",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "after120-en-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "media",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "after120-en-compact-media",
+    "wantedSide": "media",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "after120-ru-compact-inspector",
+    "wantedSide": "details",
+    "shownSide": "details",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  },
+  {
+    "case": "after120-ru-compact-media",
+    "wantedSide": "media",
+    "shownSide": "media",
+    "inspectorTab": "effects",
+    "assetTab": "text",
+    "sameHostObjects": true,
+    "pageErrors": [],
+    "selectionCount": 1
+  }
+]

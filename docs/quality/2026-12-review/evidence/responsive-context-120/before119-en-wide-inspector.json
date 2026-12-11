@@ -1,0 +1,87 @@
+{
+  "side": "media",
+  "folded": false,
+  "inspectorTab": "effects",
+  "assetTab": "media",
+  "selection": [
+    {
+      "trackId": "68a08718-8fa5-40ca-9929-e4f8ad771df4",
+      "elementId": "b6e4bc7b-a214-40c0-aae2-59e6b39a0fcd"
+    }
+  ],
+  "tracks": {
+    "overlay": [],
+    "main": {
+      "id": "68a08718-8fa5-40ca-9929-e4f8ad771df4",
+      "name": "Main Track",
+      "type": "video",
+      "elements": [
+        {
+          "type": "video",
+          "mediaId": "fixture-video",
+          "name": "Interview_final_cut_очень_длинное_имя_2026.mp4",
+          "duration": 1440000,
+          "startTime": 0,
+          "trimStart": 0,
+          "trimEnd": 0,
+          "sourceDuration": 1440000,
+          "isSourceAudioEnabled": true,
+          "hidden": false,
+          "params": {
+            "transform.positionX": 0,
+            "transform.positionY": 0,
+            "transform.scaleX": 1,
+            "transform.scaleY": 1,
+            "transform.rotate": 0,
+            "opacity": 1,
+            "blendMode": "normal",
+            "shadow.enabled": false,
+            "shadow.color": "#000000",
+            "shadow.opacity": 60,
+            "shadow.blur": 6,
+            "shadow.distance": 4,
+            "shadow.angle": 45,
+            "shadow.spread": 0,
+            "volume": 0,
+            "pan": 0,
+            "muted": false,
+            "fadeIn": 0,
+            "fadeOut": 0,
+            "duckUnderVoice": false,
+            "voiceRole": "auto",
+            "fx.isolate": false,
+            "fx.denoise": false,
+            "fx.gate": false,
+            "fx.voice": false,
+            "fx.deesser": false,
+            "fx.compressor": false,
+            "fx.reverb": false,
+            "fx.normalize": false,
+            "fx.limiter": false,
+            "crop.x": 0,
+            "crop.y": 0,
+            "crop.width": 1,
+            "crop.height": 1
+          },
+          "id": "b6e4bc7b-a214-40c0-aae2-59e6b39a0fcd"
+        }
+      ],
+      "muted": false,
+      "hidden": false
+    },
+    "audio": []
+  },
+  "history": {
+    "undo": false,
+    "redo": false
+  },
+  "time": 0,
+  "layout": "regular",
+  "shown": null,
+  "detailsConnected": true,
+  "mediaConnected": true,
+  "selectedInspectorTab": "effects",
+  "visibleInspector": true,
+  "sameHosts": true,
+  "errors": []
+}

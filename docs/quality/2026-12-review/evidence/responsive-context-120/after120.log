@@ -1,0 +1,23 @@
+bun test v1.2.18 (0d4089ea)
+
+src/editor/__tests__/panel-store-compact.test.ts:
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+(pass) a tab opens its panel in the side column, unfolding it [1.25ms]
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+(pass) choosing a side without opening keeps a folded column folded
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'panel-sizes', the given storage is currently unavailable.
+(pass) a double-click resets only its own group and rebuilds the groups [0.23ms]
+
+src/editor/__tests__/responsive-context-120.test.ts:
+(pass) N119-UX-01: actual shell preserves the last side context through wide/compact resize [4555.25ms]
+(pass) N119-UX-01: keyboard, same-tab clicks and outside controls keep the intended side [3147.15ms]
+(pass) N119-UX-01: fold intent survives wide work and compact reveal commands still open the requested panel [3159.28ms]
+
+ 6 pass
+ 0 fail
+ 105 expect() calls
+Ran 6 tests across 2 files. [11.00s]
