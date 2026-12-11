@@ -1,0 +1,14 @@
+{
+  "source": "2e34e5e1204ba6ecfa700d333972dc1294dcc52a",
+  "version": "1.0.119",
+  "command": [
+    "/bin/zsh",
+    "/Users/comp/Development/gaziyav-review-117/package-119.sh"
+  ],
+  "exit": 0,
+  "elapsed_s": 28.48,
+  "finished_utc": "2026-12-11T10:21:18.165244+00:00",
+  "build_id": "ebhzSChmeI_u_CaoBcDsV",
+  "candidate": "/Users/comp/Development/gaziyav-review-117/candidate-119/Gaziyav.app",
+  "native_acceptance": "pending"
+}

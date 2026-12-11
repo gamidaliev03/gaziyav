@@ -1,0 +1,5531 @@
+{
+  "url": "http://127.0.0.1:3715/editor/136fc7bb-8f84-496d-994f-1e9209ab86ae",
+  "view": {
+    "w": 1440,
+    "h": 900,
+    "dpr": 1
+  },
+  "document": {
+    "client": 1440,
+    "scroll": 1440
+  },
+  "panels": {
+    "[data-assets-panel]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "All AI tools\nLipsync\nNode canvas\nTarget clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4",
+        "x": 8,
+        "y": 36,
+        "w": 436.4765625,
+        "h": 457.921875,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 456,
+        "scrollH": 456,
+        "overflowX": "hidden",
+        "overflowY": "hidden",
+        "font": "16px",
+        "cls": "panel bg-background relative flex h-full flex-col rounded-sm border overflow-hidden"
+      }
+    ],
+    "[data-preview-panel]": [],
+    "[data-player-bar]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "00:00:00:00\n/\n00:00:17:00\nFit\n16:9",
+        "x": 453.4765625,
+        "y": 456.921875,
+        "w": 617.5234375,
+        "h": 36,
+        "clientW": 618,
+        "scrollW": 618,
+        "clientH": 36,
+        "scrollH": 36,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1 @max-[31rem]/ptb:px-2 @max-[24rem]/ptb:grid-cols-[auto_1fr_auto] @max-[24rem]/ptb:gap-1 @max-[24rem]/ptb:px-1"
+      }
+    ],
+    "[data-preview-frame]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "",
+        "x": 465.4765625,
+        "y": 82.03125,
+        "w": 593.515625,
+        "h": 333.8515625,
+        "clientW": 592,
+        "scrollW": 592,
+        "clientH": 332,
+        "scrollH": 332,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "absolute block border"
+      }
+    ],
+    "[data-inspector]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "Video\nAudio\nSpeed\nColor\nEffects\nTransform\nPosition\nX\nY\nScale\n%\nRotate\n°\nMore\nOpacity\nCropp",
+        "x": 1080,
+        "y": 36,
+        "w": 352,
+        "h": 457.921875,
+        "clientW": 350,
+        "scrollW": 350,
+        "clientH": 456,
+        "scrollH": 456,
+        "overflowX": "hidden",
+        "overflowY": "hidden",
+        "font": "16px",
+        "cls": "panel bg-background @container/insp flex h-full min-w-0 flex-col overflow-hidden rounded-sm border"
+      }
+    ],
+    "[data-timeline-tool]": [
+      {
+        "tag": "BUTTON",
+        "id": "radix-_r_2s_",
+        "role": null,
+        "text": "Select tool",
+        "x": 17,
+        "y": 504.421875,
+        "w": 42,
+        "h": 28,
+        "clientW": 42,
+        "scrollW": 42,
+        "clientH": 28,
+        "scrollH": 28,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "12px",
+        "cls": "inline-flex items-center justify-center whitespace-nowrap font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 p-1 text-sm h-7 shrink-0 gap-0.5 rounded-sm px-1.5"
+      },
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "00:00\n00:03\n00:06\n00:09\n00:12\n00:15\n00:18\n00:21\n00:24\n00:27\n00:30\n00:33\n00:36\nsynthetic-la",
+        "x": 185,
+        "y": 534.921875,
+        "w": 1205,
+        "h": 356.078125,
+        "clientW": 1205,
+        "scrollW": 1205,
+        "clientH": 356,
+        "scrollH": 356,
+        "overflowX": "hidden",
+        "overflowY": "hidden",
+        "font": "16px",
+        "cls": "relative isolate flex flex-1 flex-col overflow-hidden"
+      }
+    ],
+    "[data-timeline-toolbar]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "",
+        "x": 9,
+        "y": 502.921875,
+        "w": 1422,
+        "h": 32,
+        "clientW": 1422,
+        "scrollW": 1422,
+        "clientH": 31,
+        "scrollH": 31,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-px border-b border-[var(--gz-divider)] px-2 [&_button_svg]:size-3.5"
+      }
+    ],
+    "[data-tool-window]": [],
+    "[data-tool-layout]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "Target clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4\nVideo\n0:00–0:06 · 6 s\nTarget cli",
+        "x": 9,
+        "y": 126,
+        "w": 434.4765625,
+        "h": 366.921875,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 367,
+        "scrollH": 367,
+        "overflowX": "hidden",
+        "overflowY": "hidden",
+        "font": "16px",
+        "cls": "tool-layout-module__I7aePW__unified"
+      }
+    ],
+    "[data-tool-form]": [
+      {
+        "tag": "SECTION",
+        "id": "",
+        "role": null,
+        "text": "Target clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4\nVideo\n0:00–0:06 · 6 s\nTarget cli",
+        "x": 9,
+        "y": 126,
+        "w": 434.4765625,
+        "h": 311.921875,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 312,
+        "scrollH": 757,
+        "overflowX": "hidden",
+        "overflowY": "auto",
+        "font": "16px",
+        "cls": "scrollbar-hidden"
+      }
+    ],
+    "[data-tool-form-body]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "Target clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4\nVideo\n0:00–0:06 · 6 s\nTarget cli",
+        "x": 9,
+        "y": 126,
+        "w": 434.4765625,
+        "h": 757.25,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 757,
+        "scrollH": 757,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "@container/composer tool-layout-module__I7aePW__unifiedFormBody"
+      }
+    ],
+    "[data-tool-results]": [
+      {
+        "tag": "SECTION",
+        "id": "",
+        "role": null,
+        "text": "Takes",
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0,
+        "clientW": 0,
+        "scrollW": 0,
+        "clientH": 0,
+        "scrollH": 0,
+        "overflowX": "hidden",
+        "overflowY": "auto",
+        "font": "16px",
+        "cls": "group/results scrollbar-hidden"
+      }
+    ],
+    "[role=dialog]": [
+      {
+        "tag": "DIV",
+        "id": "radix-_r_d_",
+        "role": "dialog",
+        "text": "Export\nPreparing\nWriting\nChecking\nDone\n\nExport done\n\nSaved Video Dec 11, 12.32 (1).mp4\n\nin",
+        "x": 320,
+        "y": 318.8046875,
+        "w": 800,
+        "h": 262.390625,
+        "clientW": 798,
+        "scrollW": 798,
+        "clientH": 260,
+        "scrollH": 260,
+        "overflowX": "hidden",
+        "overflowY": "hidden",
+        "font": "16px",
+        "cls": "bg-popover fixed top-[50%] z-250 translate-x-[-50%] translate-y-[-50%] rounded-lg border shadow-lg @container/export left-[var(--gz-export-x)] flex max-h-[min(92vh,700px)] w-[var(--gz-export-w)] max-w-[calc(100vw-16px)] flex-col gap-0 overflow-hidden"
+      }
+    ],
+    "[data-hub-header]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "All AI tools\nLipsync\nNode canvas",
+        "x": 9,
+        "y": 86,
+        "w": 434.4765625,
+        "h": 40,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 39,
+        "scrollH": 39,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "@container/hub flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--gz-divider)] bg-[var(--gz-s1)] px-1.5"
+      }
+    ],
+    "[data-materials-section]": [
+      {
+        "tag": "DIV",
+        "id": "",
+        "role": null,
+        "text": "All AI tools\nLipsync\nNode canvas\nTarget clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4",
+        "x": 9,
+        "y": 86,
+        "w": 434.4765625,
+        "h": 406.921875,
+        "clientW": 434,
+        "scrollW": 434,
+        "clientH": 407,
+        "scrollH": 407,
+        "overflowX": "visible",
+        "overflowY": "visible",
+        "font": "16px",
+        "cls": "flex h-full min-h-0 flex-1 flex-col"
+      }
+    ]
+  },
+  "buttons": [
+    {
+      "tag": "BUTTON",
+      "id": "radix-_r_9_",
+      "role": null,
+      "text": "Video Dec 11, 12:32",
+      "x": 640.515625,
+      "y": 5.5,
+      "w": 158.96875,
+      "h": 24,
+      "clientW": 159,
+      "scrollW": 159,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "14px",
+      "cls": "inline-flex items-center justify-center whitespace-nowrap transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent hover:bg-accent p-1 rounded-sm group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Background tasks",
+      "x": 1216.2734375,
+      "y": 5.5,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground focus-visible:ring-ring flex size-6 items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:outline-hidden"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Find a tool (⌘K)",
+      "x": 1248.2734375,
+      "y": 5.5,
+      "w": 28,
+      "h": 24,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-muted-foreground hover:text-foreground hover:bg-accent flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Export",
+      "x": 1284.2734375,
+      "y": 3.5,
+      "w": 83.7265625,
+      "h": 28,
+      "clientW": 84,
+      "scrollW": 84,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "bg-primary text-primary-foreground hover:bg-primary/90 relative isolate flex h-7 items-center gap-1.5 overflow-hidden rounded-md px-2.5 text-[13px] font-semibold transition-colors focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Share & publish",
+      "x": 1372,
+      "y": 3.5,
+      "w": 28,
+      "h": 28,
+      "clientW": 26,
+      "scrollW": 26,
+      "clientH": 26,
+      "scrollH": 26,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-secondary text-secondary-foreground border border-secondary-border size-7 shrink-0 rounded-md px-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Editing assistant",
+      "x": 1408,
+      "y": 3.5,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring grid shrink-0 cursor-pointer place-items-center transition-[background-color,color] duration-100 ease-out outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Media",
+      "x": 13,
+      "y": 41,
+      "w": 36,
+      "h": 40,
+      "clientW": 36,
+      "scrollW": 36,
+      "clientH": 40,
+      "scrollH": 40,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none h-10 min-w-9 px-1.5 text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Audio",
+      "x": 51,
+      "y": 41,
+      "w": 36,
+      "h": 40,
+      "clientW": 36,
+      "scrollW": 36,
+      "clientH": 40,
+      "scrollH": 40,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none h-10 min-w-9 px-1.5 text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Text",
+      "x": 89,
+      "y": 41,
+      "w": 36,
+      "h": 40,
+      "clientW": 36,
+      "scrollW": 36,
+      "clientH": 40,
+      "scrollH": 40,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none h-10 min-w-9 px-1.5 text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Effects",
+      "x": 127,
+      "y": 41,
+      "w": 36,
+      "h": 40,
+      "clientW": 36,
+      "scrollW": 36,
+      "clientH": 40,
+      "scrollH": 40,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none h-10 min-w-9 px-1.5 text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "AI",
+      "x": 165,
+      "y": 41,
+      "w": 36,
+      "h": 40,
+      "clientW": 36,
+      "scrollW": 36,
+      "clientH": 40,
+      "scrollH": 40,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:ring-ring flex shrink-0 items-center justify-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none h-10 min-w-9 px-1.5 text-primary"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "All AI tools",
+      "x": 15,
+      "y": 91.5,
+      "w": 89.2265625,
+      "h": 28,
+      "clientW": 89,
+      "scrollW": 89,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Node canvas",
+      "x": 302.7265625,
+      "y": 91.5,
+      "w": 100.75,
+      "h": 28,
+      "clientW": 101,
+      "scrollW": 101,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Open in a window",
+      "x": 409.4765625,
+      "y": 91.5,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Replace attachment",
+      "x": 288.84375,
+      "y": 196.625,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Remove attachment",
+      "x": 314.84375,
+      "y": 196.625,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground hover:bg-destructive/15 hover:text-destructive grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Play the clip",
+      "x": 39,
+      "y": 402.75,
+      "w": 24,
+      "h": 24,
+      "clientW": 22,
+      "scrollW": 22,
+      "clientH": 22,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "bg-background/90 text-foreground focus-visible:ring-ring pointer-events-auto flex size-6 cursor-pointer items-center justify-center rounded-full border outline-none focus-visible:ring-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "radio",
+      "text": "Words",
+      "x": 23,
+      "y": 458.75,
+      "w": 202.234375,
+      "h": 28,
+      "clientW": 202,
+      "scrollW": 202,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "flex min-h-7 min-w-fit flex-1 cursor-pointer items-center justify-center rounded-md px-1.5 py-1 text-center text-xs leading-tight transition-colors bg-background text-foreground shadow-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "radio",
+      "text": "Recording",
+      "x": 227.234375,
+      "y": 458.75,
+      "w": 202.2421875,
+      "h": 28,
+      "clientW": 202,
+      "scrollW": 202,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "flex min-h-7 min-w-fit flex-1 cursor-pointer items-center justify-center rounded-md px-1.5 py-1 text-center text-xs leading-tight transition-colors text-muted-foreground hover:text-foreground"
+    },
+    {
+      "tag": "TEXTAREA",
+      "id": "",
+      "role": null,
+      "text": "Voice-over text",
+      "x": 21,
+      "y": 494.75,
+      "w": 410.4765625,
+      "h": 160,
+      "clientW": 408,
+      "scrollW": 408,
+      "clientH": 158,
+      "scrollH": 158,
+      "overflowX": "auto",
+      "overflowY": "auto",
+      "font": "12px",
+      "cls": "file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 flex w-full border px-3 py-2 shadow-xs outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:ring-0 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-visible:border-[var(--gz-ai)] focus-visible:ring-[var(--gz-ai-soft)] min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Write with Gaziyav AI",
+      "x": 265.4140625,
+      "y": 660.75,
+      "w": 166.0625,
+      "h": 28,
+      "clientW": 164,
+      "scrollW": 164,
+      "clientH": 26,
+      "scrollH": 26,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center whitespace-nowrap font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-border bg-background hover:bg-accent h-7 p-1 px-2.5 text-sm rounded-sm gap-1.5"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Modal",
+      "x": 355.7734375,
+      "y": 713.75,
+      "w": 62.703125,
+      "h": 20,
+      "clientW": 61,
+      "scrollW": 61,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "focus-visible:ring-ring inline-flex h-5 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2 border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "combobox",
+      "text": "Ryan",
+      "x": 110,
+      "y": 741.75,
+      "w": 272.4765625,
+      "h": 32,
+      "clientW": 270,
+      "scrollW": 270,
+      "clientH": 30,
+      "scrollH": 30,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "border-border ring-offset-background placeholder:text-muted-foreground flex w-auto cursor-pointer items-center justify-between gap-1 rounded-md border px-2.5 whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-100 ease-out focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 bg-accent h-8 min-w-0 flex-1 text-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Listen to Ryan",
+      "x": 386.4765625,
+      "y": 741.75,
+      "w": 32,
+      "h": 32,
+      "clientW": 32,
+      "scrollW": 32,
+      "clientH": 32,
+      "scrollH": 32,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent hover:bg-accent rounded-sm size-8 shrink-0 aria-disabled:opacity-40"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "combobox",
+      "text": "Auto (the text's language)",
+      "x": 110,
+      "y": 781.75,
+      "w": 308.4765625,
+      "h": 32,
+      "clientW": 306,
+      "scrollW": 306,
+      "clientH": 30,
+      "scrollH": 30,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "border-border ring-offset-background placeholder:text-muted-foreground flex w-auto cursor-pointer items-center justify-between gap-1 rounded-md border px-2.5 whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-100 ease-out focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 bg-accent h-8 min-w-0 text-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "More settings\n· TBDub Teacher · Lipsync · Insert and shift",
+      "x": 32,
+      "y": 821.75,
+      "w": 388.4765625,
+      "h": 24.5,
+      "clientW": 388,
+      "scrollW": 388,
+      "clientH": 25,
+      "scrollH": 25,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-muted-foreground hover:text-foreground -mx-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-0.5 py-1 text-left text-[11px]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "No sound under the clip — type the words or choose a sound",
+      "x": 21,
+      "y": 446.921875,
+      "w": 410.4765625,
+      "h": 36,
+      "clientW": 410,
+      "scrollW": 410,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center text-sm transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 px-4 h-auto min-h-9 w-full justify-between gap-2 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 456.4765625,
+      "y": 73.03125,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 1049.9921875,
+      "y": 73.03125,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 456.4765625,
+      "y": 406.8828125,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 1049.9921875,
+      "y": 406.8828125,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 1049.9921875,
+      "y": 239.9609375,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 456.4765625,
+      "y": 239.9609375,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 753.234375,
+      "y": 406.8828125,
+      "w": 18,
+      "h": 18,
+      "clientW": 18,
+      "scrollW": 18,
+      "clientH": 18,
+      "scrollH": 18,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "",
+      "x": 752.234375,
+      "y": 54.03125,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 20,
+      "clientH": 20,
+      "scrollH": 20,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "absolute flex items-center justify-center outline-none rounded-full bg-white text-black shadow-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "00:00:00:00",
+      "x": 465.4765625,
+      "y": 462.921875,
+      "w": 84.84375,
+      "h": 24,
+      "clientW": 83,
+      "scrollW": 83,
+      "clientH": 22,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-primary box-border -my-[3px] inline-block h-6 cursor-pointer border border-transparent px-1 py-0 font-mono text-xs leading-[22px] tabular-nums hover:bg-muted/50 hover:rounded mx-0 shrink-0 whitespace-nowrap text-center data-[editable-timecode=display]:w-[calc(11ch+0.75rem)]!"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Play",
+      "x": 733.234375,
+      "y": 460.921875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-md transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Loop playback",
+      "x": 763.234375,
+      "y": 460.921875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-md"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "combobox",
+      "text": "Playback resolution",
+      "x": 842.484375,
+      "y": 460.921875,
+      "w": 30,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 26,
+      "scrollH": 26,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "ring-offset-background placeholder:text-muted-foreground flex w-auto cursor-pointer items-center justify-between rounded-md whitespace-nowrap focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 h-7 gap-1 border border-transparent bg-transparent px-1.5 text-xs text-foreground/85 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none [&>svg:last-child]:hidden"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "combobox",
+      "text": "Fit",
+      "x": 876.484375,
+      "y": 460.921875,
+      "w": 49.203125,
+      "h": 28,
+      "clientW": 47,
+      "scrollW": 47,
+      "clientH": 26,
+      "scrollH": 26,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "ring-offset-background placeholder:text-muted-foreground flex w-auto cursor-pointer items-center justify-between rounded-md whitespace-nowrap focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 h-7 gap-1 border border-transparent bg-transparent px-1.5 text-xs text-foreground/85 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none [&>svg:last-child]:hidden"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "combobox",
+      "text": "16:9",
+      "x": 929.6875,
+      "y": 460.921875,
+      "w": 60.3125,
+      "h": 28,
+      "clientW": 58,
+      "scrollW": 58,
+      "clientH": 26,
+      "scrollH": 26,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "ring-offset-background placeholder:text-muted-foreground flex w-auto cursor-pointer items-center justify-between rounded-md whitespace-nowrap focus:border-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 h-7 gap-1 border border-transparent bg-transparent px-1.5 text-xs text-foreground/85 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none [&>svg:last-child]:hidden"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Markup",
+      "x": 999,
+      "y": 460.921875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 relative size-7 justify-center rounded-md"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Preview full screen",
+      "x": 1031,
+      "y": 460.921875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 shrink-0 justify-center rounded-md"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "_r_8p_-tab-main",
+      "role": "tab",
+      "text": "Video",
+      "x": 1089,
+      "y": 43,
+      "w": 46.6640625,
+      "h": 24,
+      "clientW": 47,
+      "scrollW": 47,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5 bg-[var(--gz-accent-soft)] text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "_r_8p_-tab-audio",
+      "role": "tab",
+      "text": "Audio",
+      "x": 1137.6640625,
+      "y": 43,
+      "w": 46.609375,
+      "h": 24,
+      "clientW": 47,
+      "scrollW": 47,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5 text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "_r_8p_-tab-speed",
+      "role": "tab",
+      "text": "Speed",
+      "x": 1186.2734375,
+      "y": 43,
+      "w": 50,
+      "h": 24,
+      "clientW": 50,
+      "scrollW": 50,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5 text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "_r_8p_-tab-color",
+      "role": "tab",
+      "text": "Color",
+      "x": 1238.2734375,
+      "y": 43,
+      "w": 44.828125,
+      "h": 24,
+      "clientW": 45,
+      "scrollW": 45,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5 text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "_r_8p_-tab-effects",
+      "role": "tab",
+      "text": "Effects",
+      "x": 1285.1015625,
+      "y": 43,
+      "w": 53.9375,
+      "h": 24,
+      "clientW": 54,
+      "scrollW": 54,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5 text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Transform",
+      "x": 1097,
+      "y": 74,
+      "w": 267,
+      "h": 36,
+      "clientW": 267,
+      "scrollW": 267,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "peer/title min-w-0 flex-1 self-stretch truncate text-left text-[13px] cursor-pointer text-foreground font-semibold"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Collapse Transform",
+      "x": 1380,
+      "y": 78,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-[var(--gz-hover)] peer-hover/title:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "X",
+      "x": 1198.953125,
+      "y": 114,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "text-muted-foreground [&_svg]:size-3.5! -ml-1 grid size-6 shrink-0 cursor-ew-resize place-items-center rounded text-sm leading-none select-none"
+    },
+    {
+      "tag": "INPUT",
+      "id": "",
+      "role": null,
+      "text": "Position X",
+      "x": 1228.953125,
+      "y": 119,
+      "w": 34.0234375,
+      "h": 14,
+      "clientW": 34,
+      "scrollW": 34,
+      "clientH": 14,
+      "scrollH": 14,
+      "overflowX": "clip",
+      "overflowY": "clip",
+      "font": "12px",
+      "cls": "text-sm leading-none tabular-nums bg-transparent outline-none min-w-0 flex-1 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Y",
+      "x": 1276.9765625,
+      "y": 114,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "text-muted-foreground [&_svg]:size-3.5! -ml-1 grid size-6 shrink-0 cursor-ew-resize place-items-center rounded text-sm leading-none select-none"
+    },
+    {
+      "tag": "INPUT",
+      "id": "",
+      "role": null,
+      "text": "Position Y",
+      "x": 1306.9765625,
+      "y": 119,
+      "w": 34.0234375,
+      "h": 14,
+      "clientW": 34,
+      "scrollW": 34,
+      "clientH": 14,
+      "scrollH": 14,
+      "overflowX": "clip",
+      "overflowY": "clip",
+      "font": "12px",
+      "cls": "text-sm leading-none tabular-nums bg-transparent outline-none min-w-0 flex-1 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Add keyframe",
+      "x": 1378,
+      "y": 114,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "-m-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Drag to adjust value",
+      "x": 1198.953125,
+      "y": 184,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "text-muted-foreground [&_svg]:size-3.5! -ml-1 grid size-6 shrink-0 cursor-ew-resize place-items-center rounded text-sm leading-none select-none"
+    },
+    {
+      "tag": "INPUT",
+      "id": "",
+      "role": null,
+      "text": "Scale",
+      "x": 1228.953125,
+      "y": 189,
+      "w": 112.046875,
+      "h": 14,
+      "clientW": 112,
+      "scrollW": 112,
+      "clientH": 14,
+      "scrollH": 14,
+      "overflowX": "clip",
+      "overflowY": "clip",
+      "font": "12px",
+      "cls": "text-sm leading-none tabular-nums bg-transparent outline-none min-w-0 flex-1 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Add keyframe",
+      "x": 1378,
+      "y": 167,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "-m-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Drag to adjust value",
+      "x": 1198.953125,
+      "y": 254,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "text-muted-foreground [&_svg]:size-3.5! -ml-1 grid size-6 shrink-0 cursor-ew-resize place-items-center rounded text-sm leading-none select-none"
+    },
+    {
+      "tag": "INPUT",
+      "id": "",
+      "role": null,
+      "text": "Rotate",
+      "x": 1228.953125,
+      "y": 259,
+      "w": 112.046875,
+      "h": 14,
+      "clientW": 112,
+      "scrollW": 112,
+      "clientH": 14,
+      "scrollH": 14,
+      "overflowX": "clip",
+      "overflowY": "clip",
+      "font": "12px",
+      "cls": "text-sm leading-none tabular-nums bg-transparent outline-none min-w-0 flex-1 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Add keyframe",
+      "x": 1378,
+      "y": 237,
+      "w": 24,
+      "h": 24,
+      "clientW": 24,
+      "scrollW": 24,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "-m-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "More",
+      "x": 1093,
+      "y": 288,
+      "w": 50.6875,
+      "h": 24,
+      "clientW": 51,
+      "scrollW": 51,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 flex h-6 w-fit cursor-pointer items-center gap-1 rounded-sm px-1 text-xs outline-none focus-visible:ring-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Opacity",
+      "x": 1097,
+      "y": 324,
+      "w": 275,
+      "h": 36,
+      "clientW": 275,
+      "scrollW": 275,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "peer/title min-w-0 flex-1 self-stretch truncate text-left text-[13px] cursor-pointer text-muted-foreground hover:text-foreground font-semibold"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Expand Opacity",
+      "x": 1380,
+      "y": 328,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-[var(--gz-hover)] peer-hover/title:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Cropping",
+      "x": 1097,
+      "y": 360,
+      "w": 275,
+      "h": 36,
+      "clientW": 275,
+      "scrollW": 275,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "peer/title min-w-0 flex-1 self-stretch truncate text-left text-[13px] cursor-pointer text-muted-foreground hover:text-foreground font-semibold"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Expand Cropping",
+      "x": 1380,
+      "y": 364,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-[var(--gz-hover)] peer-hover/title:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Shadow",
+      "x": 1097,
+      "y": 396,
+      "w": 231,
+      "h": 36,
+      "clientW": 231,
+      "scrollW": 231,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "peer/title min-w-0 flex-1 self-stretch truncate text-left text-[13px] text-foreground font-semibold"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "switch",
+      "text": "Shadow on",
+      "x": 1336,
+      "y": 404,
+      "w": 36,
+      "h": 20,
+      "clientW": 32,
+      "scrollW": 36,
+      "clientH": 16,
+      "scrollH": 20,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "relative after:absolute after:-inset-1 after:content-[''] peer focus-visible:ring-ring focus-visible:ring-offset-background data-[state=checked]:bg-primary data-[state=unchecked]:bg-foreground/25 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Canvas",
+      "x": 1097,
+      "y": 432,
+      "w": 275,
+      "h": 36,
+      "clientW": 275,
+      "scrollW": 275,
+      "clientH": 36,
+      "scrollH": 36,
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "font": "13px",
+      "cls": "peer/title min-w-0 flex-1 self-stretch truncate text-left text-[13px] cursor-pointer text-muted-foreground hover:text-foreground font-semibold"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Expand Canvas",
+      "x": 1380,
+      "y": 436,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-[var(--gz-hover)] peer-hover/title:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "radix-_r_2s_",
+      "role": null,
+      "text": "Select tool",
+      "x": 17,
+      "y": 504.421875,
+      "w": 42,
+      "h": 28,
+      "clientW": 42,
+      "scrollW": 42,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center whitespace-nowrap font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 p-1 text-sm h-7 shrink-0 gap-0.5 rounded-sm px-1.5"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Undo",
+      "x": 76,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent hover:opacity-75 size-7 shrink-0 rounded-sm cursor-not-allowed opacity-40"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Redo",
+      "x": 108,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent hover:opacity-75 size-7 shrink-0 rounded-sm cursor-not-allowed opacity-40"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Put the playhead inside the clip",
+      "x": 153,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent hover:opacity-75 size-7 shrink-0 rounded-sm cursor-not-allowed opacity-40"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Delete",
+      "x": 185,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 shrink-0 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "radix-_r_33_",
+      "role": null,
+      "text": "More",
+      "x": 217,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Main track magnet",
+      "x": 1070,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 opacity-100 hover:opacity-75 size-7 shrink-0 rounded-sm bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Auto snapping",
+      "x": 1102,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 opacity-100 hover:opacity-75 size-7 shrink-0 rounded-sm bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Linkage",
+      "x": 1134,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 opacity-100 hover:opacity-75 size-7 shrink-0 rounded-sm bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Mixer",
+      "x": 1166,
+      "y": 504.421875,
+      "w": 32,
+      "h": 28,
+      "clientW": 32,
+      "scrollW": 32,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 h-7 w-8 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Zoom to fit",
+      "x": 1215,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Zoom out",
+      "x": 1247,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Zoom in",
+      "x": 1395,
+      "y": 504.421875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "12px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-transparent opacity-100 hover:opacity-75 size-7 rounded-sm"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Lock track",
+      "x": 41,
+      "y": 723.421875,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 22,
+      "clientH": 20,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-accent flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-[''] text-muted-foreground hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Hide track",
+      "x": 65,
+      "y": 723.421875,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 22,
+      "clientH": 20,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-accent flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-[''] text-muted-foreground hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Mute track",
+      "x": 89,
+      "y": 723.421875,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 22,
+      "clientH": 20,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-accent flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-[''] text-muted-foreground hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "S",
+      "x": 113,
+      "y": 723.421875,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 22,
+      "clientH": 20,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "relative flex size-5 shrink-0 items-center justify-center rounded-sm text-[11px] leading-none font-semibold after:absolute after:-inset-0.5 after:content-[''] text-muted-foreground hover:bg-accent hover:text-foreground"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "radix-_r_3g_",
+      "role": null,
+      "text": "Track options",
+      "x": 137,
+      "y": 723.421875,
+      "w": 20,
+      "h": 20,
+      "clientW": 20,
+      "scrollW": 22,
+      "clientH": 20,
+      "scrollH": 22,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-accent text-muted-foreground hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded-sm relative after:absolute after:-inset-0.5 after:content-['']"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Timeline ruler",
+      "x": 185,
+      "y": 558.921875,
+      "w": 1648.7109375,
+      "h": 16,
+      "clientW": 1649,
+      "scrollW": 1649,
+      "clientH": 16,
+      "scrollH": 16,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "relative w-full cursor-default select-none border-0 bg-transparent p-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "synthetic-landscape-6s.mp4\n00:00:06:00",
+      "x": 186.5,
+      "y": 700.921875,
+      "w": 266.90625,
+      "h": 65,
+      "clientW": 267,
+      "scrollW": 267,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Left resize handle",
+      "x": 182.5,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Right resize handle",
+      "x": 442.90625,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade in",
+      "x": 199.5,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade out",
+      "x": 432.40625,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "synthetic-portrait-6s.mp4\n00:00:06:00",
+      "x": 456.4117736816406,
+      "y": 700.921875,
+      "w": 266.9062194824219,
+      "h": 65,
+      "clientW": 267,
+      "scrollW": 267,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Left resize handle",
+      "x": 454.9117736816406,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Right resize handle",
+      "x": 712.8179931640625,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade in",
+      "x": 469.4117736816406,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade out",
+      "x": 702.3179931640625,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "synthetic-square.png\n00:00:05:00",
+      "x": 726.3235473632812,
+      "y": 700.921875,
+      "w": 221.921875,
+      "h": 65,
+      "clientW": 222,
+      "scrollW": 222,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Left resize handle",
+      "x": 724.8235473632812,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Right resize handle",
+      "x": 940.2454223632812,
+      "y": 700.921875,
+      "w": 12,
+      "h": 65,
+      "clientW": 12,
+      "scrollW": 12,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "tl-trim"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade in",
+      "x": 739.3235473632812,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Fade out",
+      "x": 927.2454223632812,
+      "y": 716.921875,
+      "w": 8,
+      "h": 8,
+      "clientW": 5,
+      "scrollW": 7,
+      "clientH": 5,
+      "scrollH": 7,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "pointer-events-auto absolute top-4 z-10 size-2 -translate-x-1/2 touch-none cursor-ew-resize rounded-full border-[1.5px] border-black/85 bg-white before:absolute before:-inset-0.5 before:content-[''] opacity-0"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Select clips on Main Track",
+      "x": 185,
+      "y": 700.921875,
+      "w": 4,
+      "h": 65,
+      "clientW": 4,
+      "scrollW": 4,
+      "clientH": 65,
+      "scrollH": 65,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-primary/35 focus-visible:bg-primary/50 focus-visible:outline-ring pointer-events-auto sticky top-0 left-0 block h-full w-1 cursor-pointer appearance-none border-0 bg-transparent p-0 outline-none focus-visible:w-2 focus-visible:outline-2 focus-visible:outline-dashed focus-visible:-outline-offset-2 disabled:pointer-events-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": "slider",
+      "text": "Drag playhead",
+      "x": 180,
+      "y": 536.921875,
+      "w": 10,
+      "h": 14,
+      "clientW": 6,
+      "scrollW": 6,
+      "clientH": 10,
+      "scrollH": 10,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-[3px] border-2 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 bg-primary border-primary/60"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "LUFS",
+      "x": 1391,
+      "y": 534.921875,
+      "w": 40,
+      "h": 48,
+      "clientW": 40,
+      "scrollW": 42,
+      "clientH": 48,
+      "scrollH": 48,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "hover:bg-[var(--gz-hover)] focus-visible:ring-[var(--ring)] group absolute inset-0 flex cursor-pointer items-start justify-center rounded-[4px] pt-1 outline-hidden transition-colors focus-visible:ring-2"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "dB",
+      "x": 1397,
+      "y": 865.5,
+      "w": 28,
+      "h": 24,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 24,
+      "scrollH": 24,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "9px",
+      "cls": "relative h-6 w-[28px] rounded-[4px] text-center text-[9px] leading-6 font-medium tabular-nums transition-colors duration-150 text-foreground/80 data-[idle=true]:text-muted-foreground/50 data-[clipped=true]:bg-[#f43f5e] data-[clipped=true]:text-white hover:bg-accent/60 data-[clipped=true]:hover:bg-[#e11d48] disabled:pointer-events-none"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Show in Finder",
+      "x": 337,
+      "y": 532.1953125,
+      "w": 378,
+      "h": 32,
+      "clientW": 378,
+      "scrollW": 378,
+      "clientH": 32,
+      "scrollH": 32,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 p-1 px-2.5 rounded-sm h-8 min-w-[8rem] flex-1 text-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Export again",
+      "x": 723,
+      "y": 532.1953125,
+      "w": 380,
+      "h": 32,
+      "clientW": 378,
+      "scrollW": 378,
+      "clientH": 30,
+      "scrollH": 30,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "11px",
+      "cls": "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-[transform,background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-border bg-background hover:bg-accent p-1 px-2.5 rounded-sm h-8 min-w-[8rem] flex-1 text-xs"
+    },
+    {
+      "tag": "BUTTON",
+      "id": "",
+      "role": null,
+      "text": "Close",
+      "x": 1077,
+      "y": 333.8046875,
+      "w": 28,
+      "h": 28,
+      "clientW": 28,
+      "scrollW": 28,
+      "clientH": 28,
+      "scrollH": 28,
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "font": "16px",
+      "cls": "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.08] active:bg-foreground/[0.12] focus-visible:ring-ring absolute top-[calc(var(--dialog-inset,24px)-2px)] right-[calc(var(--dialog-inset,24px)-2px)] grid size-7 cursor-pointer place-items-center rounded-md transition-[background-color,color] duration-100 ease-out focus-visible:ring-2 focus-visible:outline-hidden disabled:pointer-events-none"
+    }
+  ],
+  "body": "Video Dec 11, 12:32\nExport\nAll AI tools\nLipsync\nNode canvas\nTarget clip\nWhole clip · 6.0 s\nsynthetic-landscape-6s.mp4\nVideo\n0:00–0:06 · 6 s\nTarget clip\nWords\nRecording\nWrite with Gaziyav AI\nVoice & sync\nModal\nVoice\nRyan\nLanguage\nAuto (the text's language)\nMore settings\n· TBDub Teacher · Lipsync · Insert and shift\nNo sound under the clip — type the words or choose a sound\nPlayer\n00:00:00:00\n/\n00:00:17:00\nFit\n16:9\nVideo\nAudio\nSpeed\nColor\nEffects\nTransform\nPosition\nX\nY\nScale\n%\nRotate\n°\nMore\nOpacity\nCropping\nShadow\nCanvas\nS\n00:00\n00:03\n00:06\n00:09\n00:12\n00:15\n00:18\n00:21\n00:24\n00:27\n00:30\n00:33\n00:36\nsynthetic-landscape-6s.mp4\n00:00:06:00\nsynthetic-portrait-6s.mp4\n00:00:06:00\nsynthetic-square.png\n00:00:05:00\nLUFS\ndB\nExport\nPreparing\nWriting\nChecking\nDone\n\nExport done\n\nSaved Video Dec 11, 12.32 (1).mp4\n\nin ~/Developmen…ofile119/downloads · 10 MB\n\nShow in Finder\nExport again",
+  "controls": [
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Video Dec 11, 12:32",
+      "aria": null,
+      "title": "Video Dec 11, 12:32",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "project-menu"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "ghost"
+        ]
+      ],
+      "rect": {
+        "x": 640.515625,
+        "y": 5.5,
+        "width": 158.96875,
+        "height": 24,
+        "top": 5.5,
+        "right": 799.484375,
+        "bottom": 29.5,
+        "left": 640.515625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Background tasks",
+      "title": "Export",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "jobs-chip"
+        ],
+        [
+          "data-activity",
+          "quiet"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 1216.2734375,
+        "y": 5.5,
+        "width": 24,
+        "height": 24,
+        "top": 5.5,
+        "right": 1240.2734375,
+        "bottom": 29.5,
+        "left": 1216.2734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Find a tool (⌘K)",
+      "title": "Find a tool (⌘K)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tool-search-button",
+          ""
+        ]
+      ],
+      "rect": {
+        "x": 1248.2734375,
+        "y": 5.5,
+        "width": 28,
+        "height": 24,
+        "top": 5.5,
+        "right": 1276.2734375,
+        "bottom": 29.5,
+        "left": 1248.2734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Export",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "export-button"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 1284.2734375,
+        "y": 3.5,
+        "width": 83.7265625,
+        "height": 28,
+        "top": 3.5,
+        "right": 1368,
+        "bottom": 31.5,
+        "left": 1284.2734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Share & publish",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-share-button",
+          "true"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "secondary"
+        ]
+      ],
+      "rect": {
+        "x": 1372,
+        "y": 3.5,
+        "width": 28,
+        "height": 28,
+        "top": 3.5,
+        "right": 1400,
+        "bottom": 31.5,
+        "left": 1372
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Editing assistant",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-ws-icon",
+          ""
+        ],
+        [
+          "data-chat-toggle",
+          "closed"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 1408,
+        "y": 3.5,
+        "width": 28,
+        "height": 28,
+        "top": 3.5,
+        "right": 1436,
+        "bottom": 31.5,
+        "left": 1408
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Media",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tab-group",
+          "media"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 13,
+        "y": 41,
+        "width": 36,
+        "height": 40,
+        "top": 41,
+        "right": 49,
+        "bottom": 81,
+        "left": 13
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Audio",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tab-group",
+          "sounds"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 51,
+        "y": 41,
+        "width": 36,
+        "height": 40,
+        "top": 41,
+        "right": 87,
+        "bottom": 81,
+        "left": 51
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Text",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tab-group",
+          "text"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 89,
+        "y": 41,
+        "width": 36,
+        "height": 40,
+        "top": 41,
+        "right": 125,
+        "bottom": 81,
+        "left": 89
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Effects",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tab-group",
+          "effects"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 127,
+        "y": 41,
+        "width": 36,
+        "height": 40,
+        "top": 41,
+        "right": 163,
+        "bottom": 81,
+        "left": 127
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "AI",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-tab-group",
+          "avatar"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 165,
+        "y": 41,
+        "width": 36,
+        "height": 40,
+        "top": 41,
+        "right": 201,
+        "bottom": 81,
+        "left": 165
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "All AI tools",
+      "aria": "All AI tools",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-hub-back",
+          "true"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 15,
+        "y": 91.5,
+        "width": 89.2265625,
+        "height": 28,
+        "top": 91.5,
+        "right": 104.2265625,
+        "bottom": 119.5,
+        "left": 15
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Node canvas",
+      "aria": "Node canvas",
+      "title": "Node canvas",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-hub-canvas",
+          "tool"
+        ]
+      ],
+      "rect": {
+        "x": 302.7265625,
+        "y": 91.5,
+        "width": 100.75,
+        "height": 28,
+        "top": 91.5,
+        "right": 403.4765625,
+        "bottom": 119.5,
+        "left": 302.7265625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Open in a window",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-hub-window",
+          ""
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 409.4765625,
+        "y": 91.5,
+        "width": 28,
+        "height": 28,
+        "top": 91.5,
+        "right": 437.4765625,
+        "bottom": 119.5,
+        "left": 409.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Replace attachment",
+      "title": "Replace",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-attachment-replace",
+          "lipsync-target-d6109505-0f16-40cb-9d80-17aae3deab88"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 288.84375,
+        "y": 196.625,
+        "width": 24,
+        "height": 24,
+        "top": 196.625,
+        "right": 312.84375,
+        "bottom": 220.625,
+        "left": 288.84375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Remove attachment",
+      "title": "Remove",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-attachment-remove",
+          "lipsync-target-d6109505-0f16-40cb-9d80-17aae3deab88"
+        ]
+      ],
+      "rect": {
+        "x": 314.84375,
+        "y": 196.625,
+        "width": 24,
+        "height": 24,
+        "top": 196.625,
+        "right": 338.84375,
+        "bottom": 220.625,
+        "left": 314.84375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Play the clip",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 39,
+        "y": 402.75,
+        "width": 24,
+        "height": 24,
+        "top": 402.75,
+        "right": 63,
+        "bottom": 426.75,
+        "left": 39
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "radio",
+      "text": "Words",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": "true",
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-option",
+          "words"
+        ]
+      ],
+      "rect": {
+        "x": 23,
+        "y": 458.75,
+        "width": 202.234375,
+        "height": 28,
+        "top": 458.75,
+        "right": 225.234375,
+        "bottom": 486.75,
+        "left": 23
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "radio",
+      "text": "Recording",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": "false",
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-option",
+          "recording"
+        ]
+      ],
+      "rect": {
+        "x": 227.234375,
+        "y": 458.75,
+        "width": 202.2421875,
+        "height": 28,
+        "top": 458.75,
+        "right": 429.4765625,
+        "bottom": 486.75,
+        "left": 227.234375
+      }
+    },
+    {
+      "tag": "TEXTAREA",
+      "role": null,
+      "text": "",
+      "aria": "Voice-over text",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": "What they say",
+      "value": "",
+      "data": [
+        [
+          "data-lipsync-text",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 21,
+        "y": 494.75,
+        "width": 410.4765625,
+        "height": 160,
+        "top": 494.75,
+        "right": 431.4765625,
+        "bottom": 654.75,
+        "left": 21
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Write with Gaziyav AI",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "outline"
+        ]
+      ],
+      "rect": {
+        "x": 265.4140625,
+        "y": 660.75,
+        "width": 166.0625,
+        "height": 28,
+        "top": 660.75,
+        "right": 431.4765625,
+        "bottom": 688.75,
+        "left": 265.4140625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Modal",
+      "aria": null,
+      "title": "AI service settings",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-studio-engine",
+          "modal"
+        ]
+      ],
+      "rect": {
+        "x": 355.7734375,
+        "y": 713.75,
+        "width": 62.703125,
+        "height": 20,
+        "top": 713.75,
+        "right": 418.4765625,
+        "bottom": 733.75,
+        "left": 355.7734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "combobox",
+      "text": "Ryan",
+      "aria": "Voice",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-voice-trigger",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 110,
+        "y": 741.75,
+        "width": 272.4765625,
+        "height": 32,
+        "top": 741.75,
+        "right": 382.4765625,
+        "bottom": 773.75,
+        "left": 110
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Listen to Ryan",
+      "title": "Listen to Ryan",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-voice-play",
+          "own:ryan"
+        ],
+        [
+          "data-variant",
+          "ghost"
+        ]
+      ],
+      "rect": {
+        "x": 386.4765625,
+        "y": 741.75,
+        "width": 32,
+        "height": 32,
+        "top": 741.75,
+        "right": 418.4765625,
+        "bottom": 773.75,
+        "left": 386.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "combobox",
+      "text": "Auto (the text's language)",
+      "aria": "Language",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-voice-language-trigger",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 110,
+        "y": 781.75,
+        "width": 308.4765625,
+        "height": 32,
+        "top": 781.75,
+        "right": 418.4765625,
+        "bottom": 813.75,
+        "left": 110
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "More settings\n· TBDub Teacher · Lipsync · Insert and shift",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-lipsync-more",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 32,
+        "y": 821.75,
+        "width": 388.4765625,
+        "height": 24.5,
+        "top": 821.75,
+        "right": 420.4765625,
+        "bottom": 846.25,
+        "left": 32
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "No sound under the clip — type the words or choose a sound",
+      "aria": null,
+      "title": "⌘↵",
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "lipsync-go"
+        ],
+        [
+          "data-lipsync-go",
+          "true"
+        ],
+        [
+          "data-variant",
+          "default"
+        ]
+      ],
+      "rect": {
+        "x": 21,
+        "y": 446.921875,
+        "width": 410.4765625,
+        "height": 36,
+        "top": 446.921875,
+        "right": 431.4765625,
+        "bottom": 482.921875,
+        "left": 21
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "top-left"
+        ]
+      ],
+      "rect": {
+        "x": 456.4765625,
+        "y": 73.03125,
+        "width": 18,
+        "height": 18,
+        "top": 73.03125,
+        "right": 474.4765625,
+        "bottom": 91.03125,
+        "left": 456.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "top-right"
+        ]
+      ],
+      "rect": {
+        "x": 1049.9921875,
+        "y": 73.03125,
+        "width": 18,
+        "height": 18,
+        "top": 73.03125,
+        "right": 1067.9921875,
+        "bottom": 91.03125,
+        "left": 1049.9921875
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "bottom-left"
+        ]
+      ],
+      "rect": {
+        "x": 456.4765625,
+        "y": 406.8828125,
+        "width": 18,
+        "height": 18,
+        "top": 406.8828125,
+        "right": 474.4765625,
+        "bottom": 424.8828125,
+        "left": 456.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "bottom-right"
+        ]
+      ],
+      "rect": {
+        "x": 1049.9921875,
+        "y": 406.8828125,
+        "width": 18,
+        "height": 18,
+        "top": 406.8828125,
+        "right": 1067.9921875,
+        "bottom": 424.8828125,
+        "left": 1049.9921875
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "right"
+        ]
+      ],
+      "rect": {
+        "x": 1049.9921875,
+        "y": 239.9609375,
+        "width": 18,
+        "height": 18,
+        "top": 239.9609375,
+        "right": 1067.9921875,
+        "bottom": 257.9609375,
+        "left": 1049.9921875
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "left"
+        ]
+      ],
+      "rect": {
+        "x": 456.4765625,
+        "y": 239.9609375,
+        "width": 18,
+        "height": 18,
+        "top": 239.9609375,
+        "right": 474.4765625,
+        "bottom": 257.9609375,
+        "left": 456.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "bottom"
+        ]
+      ],
+      "rect": {
+        "x": 753.234375,
+        "y": 406.8828125,
+        "width": 18,
+        "height": 18,
+        "top": 406.8828125,
+        "right": 771.234375,
+        "bottom": 424.8828125,
+        "left": 753.234375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-transform-handle",
+          "rotate"
+        ]
+      ],
+      "rect": {
+        "x": 752.234375,
+        "y": 54.03125,
+        "width": 20,
+        "height": 20,
+        "top": 54.03125,
+        "right": 772.234375,
+        "bottom": 74.03125,
+        "left": 752.234375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "00:00:00:00",
+      "aria": null,
+      "title": "Click to edit time",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-editable-timecode",
+          "display"
+        ]
+      ],
+      "rect": {
+        "x": 465.4765625,
+        "y": 462.921875,
+        "width": 84.84375,
+        "height": 24,
+        "top": 462.921875,
+        "right": 550.3203125,
+        "bottom": 486.921875,
+        "left": 465.4765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Play",
+      "title": "Play (Space)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-play-toggle",
+          ""
+        ],
+        [
+          "data-play-state",
+          "paused"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 733.234375,
+        "y": 460.921875,
+        "width": 28,
+        "height": 28,
+        "top": 460.921875,
+        "right": 761.234375,
+        "bottom": 488.921875,
+        "left": 733.234375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Loop playback",
+      "title": "Loop playback (⌘L)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-loop-toggle",
+          "true"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 763.234375,
+        "y": 460.921875,
+        "width": 28,
+        "height": 28,
+        "top": 460.921875,
+        "right": 791.234375,
+        "bottom": 488.921875,
+        "left": 763.234375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "combobox",
+      "text": "",
+      "aria": "Playback resolution",
+      "title": "Playback resolution: Full",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-quality-select",
+          "true"
+        ],
+        [
+          "data-quality-value",
+          "full"
+        ]
+      ],
+      "rect": {
+        "x": 842.484375,
+        "y": 460.921875,
+        "width": 30,
+        "height": 28,
+        "top": 460.921875,
+        "right": 872.484375,
+        "bottom": 488.921875,
+        "left": 842.484375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "combobox",
+      "text": "Fit",
+      "aria": "Zoom: Fit",
+      "title": "Zoom: Fit · zoom in ⌥⇧=",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-zoom-select",
+          "true"
+        ],
+        [
+          "data-zoom-active",
+          "false"
+        ],
+        [
+          "data-zoom-value",
+          "fit"
+        ]
+      ],
+      "rect": {
+        "x": 876.484375,
+        "y": 460.921875,
+        "width": 49.203125,
+        "height": 28,
+        "top": 460.921875,
+        "right": 925.6875,
+        "bottom": 488.921875,
+        "left": 876.484375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "combobox",
+      "text": "16:9",
+      "aria": "Video format: 16:9",
+      "title": "Ratio: 16:9",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-format-select",
+          "true"
+        ],
+        [
+          "data-format-value",
+          "16:9"
+        ]
+      ],
+      "rect": {
+        "x": 929.6875,
+        "y": 460.921875,
+        "width": 60.3125,
+        "height": 28,
+        "top": 460.921875,
+        "right": 990,
+        "bottom": 488.921875,
+        "left": 929.6875
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Markup",
+      "title": "Markup (⇧⌘;)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-markup-button",
+          "off"
+        ],
+        [
+          "data-safe-zones-button",
+          "off"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 999,
+        "y": 460.921875,
+        "width": 28,
+        "height": 28,
+        "top": 460.921875,
+        "right": 1027,
+        "bottom": 488.921875,
+        "left": 999
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Preview full screen",
+      "title": "Preview full screen (⇧⌘F)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fullscreen-toggle",
+          ""
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1031,
+        "y": 460.921875,
+        "width": 28,
+        "height": 28,
+        "top": 460.921875,
+        "right": 1059,
+        "bottom": 488.921875,
+        "left": 1031
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "tab",
+      "text": "Video",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": "true",
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-tab-button",
+          "main"
+        ]
+      ],
+      "rect": {
+        "x": 1089,
+        "y": 43,
+        "width": 46.6640625,
+        "height": 24,
+        "top": 43,
+        "right": 1135.6640625,
+        "bottom": 67,
+        "left": 1089
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "tab",
+      "text": "Audio",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": "false",
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-tab-button",
+          "audio"
+        ]
+      ],
+      "rect": {
+        "x": 1137.6640625,
+        "y": 43,
+        "width": 46.609375,
+        "height": 24,
+        "top": 43,
+        "right": 1184.2734375,
+        "bottom": 67,
+        "left": 1137.6640625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "tab",
+      "text": "Speed",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": "false",
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-tab-button",
+          "speed"
+        ]
+      ],
+      "rect": {
+        "x": 1186.2734375,
+        "y": 43,
+        "width": 50,
+        "height": 24,
+        "top": 43,
+        "right": 1236.2734375,
+        "bottom": 67,
+        "left": 1186.2734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "tab",
+      "text": "Color",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": "false",
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-tab-button",
+          "color"
+        ]
+      ],
+      "rect": {
+        "x": 1238.2734375,
+        "y": 43,
+        "width": 44.828125,
+        "height": 24,
+        "top": 43,
+        "right": 1283.1015625,
+        "bottom": 67,
+        "left": 1238.2734375
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "tab",
+      "text": "Effects",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": "false",
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-tab-button",
+          "effects"
+        ]
+      ],
+      "rect": {
+        "x": 1285.1015625,
+        "y": 43,
+        "width": 53.9375,
+        "height": 24,
+        "top": 43,
+        "right": 1339.0390625,
+        "bottom": 67,
+        "left": 1285.1015625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Transform",
+      "aria": null,
+      "title": "Transform",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1097,
+        "y": 74,
+        "width": 267,
+        "height": 36,
+        "top": 74,
+        "right": 1364,
+        "bottom": 110,
+        "left": 1097
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Collapse Transform",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1380,
+        "y": 78,
+        "width": 28,
+        "height": 28,
+        "top": 78,
+        "right": 1408,
+        "bottom": 106,
+        "left": 1380
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "X",
+      "aria": "Drag to adjust value",
+      "title": "Drag to change",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1198.953125,
+        "y": 114,
+        "width": 24,
+        "height": 24,
+        "top": 114,
+        "right": 1222.953125,
+        "bottom": 138,
+        "left": 1198.953125
+      }
+    },
+    {
+      "tag": "INPUT",
+      "role": null,
+      "text": "",
+      "aria": "Position X",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "0",
+      "data": [],
+      "rect": {
+        "x": 1228.953125,
+        "y": 119,
+        "width": 34.0234375,
+        "height": 14,
+        "top": 119,
+        "right": 1262.9765625,
+        "bottom": 133,
+        "left": 1228.953125
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Y",
+      "aria": "Drag to adjust value",
+      "title": "Drag to change",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1276.9765625,
+        "y": 114,
+        "width": 24,
+        "height": 24,
+        "top": 114,
+        "right": 1300.9765625,
+        "bottom": 138,
+        "left": 1276.9765625
+      }
+    },
+    {
+      "tag": "INPUT",
+      "role": null,
+      "text": "",
+      "aria": "Position Y",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "0",
+      "data": [],
+      "rect": {
+        "x": 1306.9765625,
+        "y": 119,
+        "width": 34.0234375,
+        "height": 14,
+        "top": 119,
+        "right": 1341,
+        "bottom": 133,
+        "left": 1306.9765625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Add keyframe",
+      "title": "Add keyframe (⌥⇧K)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-keyframe-toggle",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 1378,
+        "y": 114,
+        "width": 24,
+        "height": 24,
+        "top": 114,
+        "right": 1402,
+        "bottom": 138,
+        "left": 1378
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Drag to adjust value",
+      "title": "Drag to change",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1198.953125,
+        "y": 184,
+        "width": 24,
+        "height": 24,
+        "top": 184,
+        "right": 1222.953125,
+        "bottom": 208,
+        "left": 1198.953125
+      }
+    },
+    {
+      "tag": "INPUT",
+      "role": null,
+      "text": "",
+      "aria": "Scale",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "100",
+      "data": [],
+      "rect": {
+        "x": 1228.953125,
+        "y": 189,
+        "width": 112.046875,
+        "height": 14,
+        "top": 189,
+        "right": 1341,
+        "bottom": 203,
+        "left": 1228.953125
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Add keyframe",
+      "title": "Add keyframe (⌥⇧K)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-keyframe-toggle",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 1378,
+        "y": 167,
+        "width": 24,
+        "height": 24,
+        "top": 167,
+        "right": 1402,
+        "bottom": 191,
+        "left": 1378
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Drag to adjust value",
+      "title": "Drag to change",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1198.953125,
+        "y": 254,
+        "width": 24,
+        "height": 24,
+        "top": 254,
+        "right": 1222.953125,
+        "bottom": 278,
+        "left": 1198.953125
+      }
+    },
+    {
+      "tag": "INPUT",
+      "role": null,
+      "text": "",
+      "aria": "Rotate",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "0",
+      "data": [],
+      "rect": {
+        "x": 1228.953125,
+        "y": 259,
+        "width": 112.046875,
+        "height": 14,
+        "top": 259,
+        "right": 1341,
+        "bottom": 273,
+        "left": 1228.953125
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Add keyframe",
+      "title": "Add keyframe (⌥⇧K)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-keyframe-toggle",
+          "true"
+        ]
+      ],
+      "rect": {
+        "x": 1378,
+        "y": 237,
+        "width": 24,
+        "height": 24,
+        "top": 237,
+        "right": 1402,
+        "bottom": 261,
+        "left": 1378
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "More",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-inspector-more-toggle",
+          "transform.more"
+        ]
+      ],
+      "rect": {
+        "x": 1093,
+        "y": 288,
+        "width": 50.6875,
+        "height": 24,
+        "top": 288,
+        "right": 1143.6875,
+        "bottom": 312,
+        "left": 1093
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Opacity",
+      "aria": null,
+      "title": "Opacity",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1097,
+        "y": 324,
+        "width": 275,
+        "height": 36,
+        "top": 324,
+        "right": 1372,
+        "bottom": 360,
+        "left": 1097
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Expand Opacity",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1380,
+        "y": 328,
+        "width": 28,
+        "height": 28,
+        "top": 328,
+        "right": 1408,
+        "bottom": 356,
+        "left": 1380
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Cropping",
+      "aria": null,
+      "title": "Cropping",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1097,
+        "y": 360,
+        "width": 275,
+        "height": 36,
+        "top": 360,
+        "right": 1372,
+        "bottom": 396,
+        "left": 1097
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Expand Cropping",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1380,
+        "y": 364,
+        "width": 28,
+        "height": 28,
+        "top": 364,
+        "right": 1408,
+        "bottom": 392,
+        "left": 1380
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Shadow",
+      "aria": null,
+      "title": "Shadow",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1097,
+        "y": 396,
+        "width": 231,
+        "height": 36,
+        "top": 396,
+        "right": 1328,
+        "bottom": 432,
+        "left": 1097
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "switch",
+      "text": "",
+      "aria": "Shadow on",
+      "title": "",
+      "disabled": false,
+      "checked": "false",
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "unchecked"
+        ],
+        [
+          "data-layer-shadow-toggle",
+          ""
+        ]
+      ],
+      "rect": {
+        "x": 1336,
+        "y": 404,
+        "width": 36,
+        "height": 20,
+        "top": 404,
+        "right": 1372,
+        "bottom": 424,
+        "left": 1336
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Canvas",
+      "aria": null,
+      "title": "Canvas",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1097,
+        "y": 432,
+        "width": 275,
+        "height": 36,
+        "top": 432,
+        "right": 1372,
+        "bottom": 468,
+        "left": 1097
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Expand Canvas",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 1380,
+        "y": 436,
+        "width": 28,
+        "height": 28,
+        "top": 436,
+        "right": 1408,
+        "bottom": 464,
+        "left": 1380
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Select tool",
+      "title": "Select tool",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-timeline-tool",
+          "select"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 17,
+        "y": 504.421875,
+        "width": 42,
+        "height": 28,
+        "top": 504.421875,
+        "right": 59,
+        "bottom": 532.421875,
+        "left": 17
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Undo",
+      "title": "",
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 76,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 104,
+        "bottom": 532.421875,
+        "left": 76
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Redo",
+      "title": "",
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 108,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 136,
+        "bottom": 532.421875,
+        "left": 108
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Put the playhead inside the clip",
+      "title": "",
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 153,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 181,
+        "bottom": 532.421875,
+        "left": 153
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Delete",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 185,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 213,
+        "bottom": 532.421875,
+        "left": 185
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "More",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-toolbar-more",
+          ""
+        ],
+        [
+          "data-assist-menu",
+          ""
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 217,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 245,
+        "bottom": 532.421875,
+        "left": 217
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Main track magnet",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-toolbar-button",
+          "magnet"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1070,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1098,
+        "bottom": 532.421875,
+        "left": 1070
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Auto snapping",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-toolbar-button",
+          "snapping"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1102,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1130,
+        "bottom": 532.421875,
+        "left": 1102
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Linkage",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-toolbar-button",
+          "linkage"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1134,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1162,
+        "bottom": 532.421875,
+        "left": 1134
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Mixer",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-toolbar-button",
+          "mixer"
+        ],
+        [
+          "data-state",
+          "closed"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1166,
+        "y": 504.421875,
+        "width": 32,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1198,
+        "bottom": 532.421875,
+        "left": 1166
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Zoom to fit",
+      "title": "Zoom to fit (⇧Z)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "timeline-zoom-fit"
+        ],
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1215,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1243,
+        "bottom": 532.421875,
+        "left": 1215
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Zoom out",
+      "title": "Zoom out (⌘-)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1247,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1275,
+        "bottom": 532.421875,
+        "left": 1247
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Zoom in",
+      "title": "Zoom in (⌘=)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-variant",
+          "text"
+        ]
+      ],
+      "rect": {
+        "x": 1395,
+        "y": 504.421875,
+        "width": 28,
+        "height": 28,
+        "top": 504.421875,
+        "right": 1423,
+        "bottom": 532.421875,
+        "left": 1395
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Lock track",
+      "title": "Lock track",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-track-button",
+          "Lock track"
+        ]
+      ],
+      "rect": {
+        "x": 41,
+        "y": 723.421875,
+        "width": 20,
+        "height": 20,
+        "top": 723.421875,
+        "right": 61,
+        "bottom": 743.421875,
+        "left": 41
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Hide track",
+      "title": "Hide track",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-track-button",
+          "Hide track"
+        ]
+      ],
+      "rect": {
+        "x": 65,
+        "y": 723.421875,
+        "width": 20,
+        "height": 20,
+        "top": 723.421875,
+        "right": 85,
+        "bottom": 743.421875,
+        "left": 65
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Mute track",
+      "title": "Mute track",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-track-button",
+          "Mute track"
+        ]
+      ],
+      "rect": {
+        "x": 89,
+        "y": 723.421875,
+        "width": 20,
+        "height": 20,
+        "top": 723.421875,
+        "right": 109,
+        "bottom": 743.421875,
+        "left": 89
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "S",
+      "aria": "Solo",
+      "title": "Solo: hear only this track (⌥-click: only this one)",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-track-button",
+          "Solo"
+        ]
+      ],
+      "rect": {
+        "x": 113,
+        "y": 723.421875,
+        "width": 20,
+        "height": 20,
+        "top": 723.421875,
+        "right": 133,
+        "bottom": 743.421875,
+        "left": 113
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Track options",
+      "title": "Track options",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-track-button",
+          "Track options"
+        ],
+        [
+          "data-state",
+          "closed"
+        ]
+      ],
+      "rect": {
+        "x": 137,
+        "y": 723.421875,
+        "width": 20,
+        "height": 20,
+        "top": 723.421875,
+        "right": 157,
+        "bottom": 743.421875,
+        "left": 137
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Timeline ruler",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-no-press",
+          ""
+        ]
+      ],
+      "rect": {
+        "x": 185,
+        "y": 558.921875,
+        "width": 1648.7109375,
+        "height": 16,
+        "top": 558.921875,
+        "right": 1833.7109375,
+        "bottom": 574.921875,
+        "left": 185
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "synthetic-landscape-6s.mp4\n00:00:06:00",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 186.5,
+        "y": 700.921875,
+        "width": 266.90625,
+        "height": 65,
+        "top": 700.921875,
+        "right": 453.40625,
+        "bottom": 765.921875,
+        "left": 186.5
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Left resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "left"
+        ]
+      ],
+      "rect": {
+        "x": 182.5,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 194.5,
+        "bottom": 765.921875,
+        "left": 182.5
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Right resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "right"
+        ]
+      ],
+      "rect": {
+        "x": 442.90625,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 454.90625,
+        "bottom": 765.921875,
+        "left": 442.90625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade in",
+      "title": "Fade in — drag right",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "in"
+        ]
+      ],
+      "rect": {
+        "x": 199.5,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 207.5,
+        "bottom": 724.921875,
+        "left": 199.5
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade out",
+      "title": "Fade out — drag left",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "out"
+        ]
+      ],
+      "rect": {
+        "x": 432.40625,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 440.40625,
+        "bottom": 724.921875,
+        "left": 432.40625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "synthetic-portrait-6s.mp4\n00:00:06:00",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 456.4117736816406,
+        "y": 700.921875,
+        "width": 266.9062194824219,
+        "height": 65,
+        "top": 700.921875,
+        "right": 723.3179931640625,
+        "bottom": 765.921875,
+        "left": 456.4117736816406
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Left resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "left"
+        ]
+      ],
+      "rect": {
+        "x": 454.9117736816406,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 466.9117736816406,
+        "bottom": 765.921875,
+        "left": 454.9117736816406
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Right resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "right"
+        ]
+      ],
+      "rect": {
+        "x": 712.8179931640625,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 724.8179931640625,
+        "bottom": 765.921875,
+        "left": 712.8179931640625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade in",
+      "title": "Fade in — drag right",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "in"
+        ]
+      ],
+      "rect": {
+        "x": 469.4117736816406,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 477.4117736816406,
+        "bottom": 724.921875,
+        "left": 469.4117736816406
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade out",
+      "title": "Fade out — drag left",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "out"
+        ]
+      ],
+      "rect": {
+        "x": 702.3179931640625,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 710.3179931640625,
+        "bottom": 724.921875,
+        "left": 702.3179931640625
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "synthetic-square.png\n00:00:05:00",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 726.3235473632812,
+        "y": 700.921875,
+        "width": 221.921875,
+        "height": 65,
+        "top": 700.921875,
+        "right": 948.2454223632812,
+        "bottom": 765.921875,
+        "left": 726.3235473632812
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Left resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "left"
+        ]
+      ],
+      "rect": {
+        "x": 724.8235473632812,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 736.8235473632812,
+        "bottom": 765.921875,
+        "left": 724.8235473632812
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Right resize handle",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-trim-handle",
+          "right"
+        ]
+      ],
+      "rect": {
+        "x": 940.2454223632812,
+        "y": 700.921875,
+        "width": 12,
+        "height": 65,
+        "top": 700.921875,
+        "right": 952.2454223632812,
+        "bottom": 765.921875,
+        "left": 940.2454223632812
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade in",
+      "title": "Fade in — drag right",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "in"
+        ]
+      ],
+      "rect": {
+        "x": 739.3235473632812,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 747.3235473632812,
+        "bottom": 724.921875,
+        "left": 739.3235473632812
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Fade out",
+      "title": "Fade out — drag left",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-fade-handle",
+          "out"
+        ]
+      ],
+      "rect": {
+        "x": 927.2454223632812,
+        "y": 716.921875,
+        "width": 8,
+        "height": 8,
+        "top": 716.921875,
+        "right": 935.2454223632812,
+        "bottom": 724.921875,
+        "left": 927.2454223632812
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Select clips on Main Track",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-timeline-track-select",
+          "true"
+        ],
+        [
+          "data-allow-small",
+          ""
+        ]
+      ],
+      "rect": {
+        "x": 185,
+        "y": 700.921875,
+        "width": 4,
+        "height": 65,
+        "top": 700.921875,
+        "right": 189,
+        "bottom": 765.921875,
+        "left": 185
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": "slider",
+      "text": "",
+      "aria": "Drag playhead",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [],
+      "rect": {
+        "x": 180,
+        "y": 536.921875,
+        "width": 10,
+        "height": 14,
+        "top": 536.921875,
+        "right": 190,
+        "bottom": 550.921875,
+        "left": 180
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "LUFS",
+      "aria": "Loudness",
+      "title": "Loudness (LUFS): short-term while playing, the whole timeline at rest. Click: the mixer; ⌥-click or right-click: the target.",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-loudness-readout",
+          ""
+        ],
+        [
+          "data-state",
+          "idle"
+        ]
+      ],
+      "rect": {
+        "x": 1391,
+        "y": 534.921875,
+        "width": 40,
+        "height": 48,
+        "top": 534.921875,
+        "right": 1431,
+        "bottom": 582.921875,
+        "left": 1391
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "dB",
+      "aria": "Peak level",
+      "title": "Mix level (peak). Turns red when the mix clips; click to reset.",
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-idle",
+          "true"
+        ],
+        [
+          "data-clipped",
+          "false"
+        ]
+      ],
+      "rect": {
+        "x": 1397,
+        "y": 865.5,
+        "width": 28,
+        "height": 24,
+        "top": 865.5,
+        "right": 1425,
+        "bottom": 889.5,
+        "left": 1397
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Show in Finder",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "export-reveal"
+        ],
+        [
+          "data-variant",
+          "default"
+        ]
+      ],
+      "rect": {
+        "x": 337,
+        "y": 532.1953125,
+        "width": 378,
+        "height": 32,
+        "top": 532.1953125,
+        "right": 715,
+        "bottom": 564.1953125,
+        "left": 337
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "Export again",
+      "aria": null,
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-testid",
+          "export-again"
+        ],
+        [
+          "data-variant",
+          "outline"
+        ]
+      ],
+      "rect": {
+        "x": 723,
+        "y": 532.1953125,
+        "width": 380,
+        "height": 32,
+        "top": 532.1953125,
+        "right": 1103,
+        "bottom": 564.1953125,
+        "left": 723
+      }
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "",
+      "aria": "Close",
+      "title": "",
+      "disabled": false,
+      "checked": null,
+      "selected": null,
+      "placeholder": null,
+      "value": "",
+      "data": [
+        [
+          "data-dialog-close",
+          ""
+        ]
+      ],
+      "rect": {
+        "x": 1077,
+        "y": 333.8046875,
+        "width": 28,
+        "height": 28,
+        "top": 333.8046875,
+        "right": 1105,
+        "bottom": 361.8046875,
+        "left": 1077
+      }
+    }
+  ]
+}

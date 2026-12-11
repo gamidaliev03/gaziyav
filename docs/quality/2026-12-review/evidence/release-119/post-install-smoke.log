@@ -1,0 +1,9 @@
+PASS test media made with the app's ffmpeg
+PASS the app starts and shows the projects page
+PASS a new project opens in the editor
+PASS the clip and the picture are imported — [{"type":"video","duration":4},{"type":"image"}]
+PASS the clip is on the timeline — 2 elements
+PASS it plays — at 180000
+PASS no page errors — {"e":[],"r":[],"gone":[]}
+
+smoke: 7/7 pass

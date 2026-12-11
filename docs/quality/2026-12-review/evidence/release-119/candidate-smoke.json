@@ -1,0 +1,14 @@
+{
+  "source": "2e34e5e1204ba6ecfa700d333972dc1294dcc52a",
+  "bundle": "/Users/comp/Development/gaziyav-review-117/candidate-119/Gaziyav.app",
+  "build_id": "ebhzSChmeI_u_CaoBcDsV",
+  "exit": 0,
+  "elapsed_s": 21.793,
+  "command": [
+    "/Users/comp/.local/node/bin/node",
+    "/Users/comp/Development/gaziyav-review-117/integration119/desktop/test/smoke.mjs"
+  ],
+  "test_dir": "/Users/comp/Development/gaziyav-review-117/profile119-final-smoke",
+  "log": "/Users/comp/Development/gaziyav-review-117/native119/smoke/smoke.log",
+  "finished_utc": "2026-12-11T10:21:40.012624+00:00"
+}

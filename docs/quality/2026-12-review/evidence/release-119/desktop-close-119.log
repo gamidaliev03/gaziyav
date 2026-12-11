@@ -1,0 +1,49 @@
+✔ failed primary, local recovery and server mirror sinks leave the real dirty editor open (173.852583ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+✔ a real SaveManager hung in its sink gets a bounded choice without destroying the unsaved state (30.460333ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":2500,"callbackResult":"pending","dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":0}
+✔ late completion of that real save after Keep Open cannot silently close the window (32.108208ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":2500,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+✔ a successful real flush saves the new cut before the window closes (21.836ms)
+ℹ {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":2}
+✔ a working local journal is distinguished from loss but still does not override explicit false (21.761208ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":true,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+✔ a failed disk-backup acknowledgement keeps the window even when the primary save succeeded (25.708708ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+✔ Try Saving Again recovers the real failed dirty save and only then cancels jobs (17.6175ms)
+ℹ {"closed":true,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":3}
+✔ CmdQ with all failed sinks is cancelled without sacrificing the editor or cloud jobs (20.982625ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+✔ a new dirty revision during the cloud cleanup wait is preserved if its sinks fail (16.818709ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":2}
+✔ the final validation saves a new revision made during cleanup before closing (17.027708ms)
+ℹ {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"NEWER_UNSAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":2,"backup":2}
+✔ a hung final real save preserves the window even after a later successful completion (19.785666ms)
+ℹ {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":2500,"callbackResult":true,"dirty":false,"disk":"NEWER_UNSAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":2,"backup":2}
+✔ a positive save precedes cloud cancellation and close; requests share one transaction (1.870917ms)
+✔ false and every non-boolean acknowledgement keep the window and jobs intact (0.4385ms)
+✔ rejected and synchronously throwing saves require a deliberate native choice (0.222208ms)
+✔ a hung save times out once; late success after Keep Open cannot close (1.28825ms)
+✔ Retry Saving performs a fresh save, then closes on explicit true (0.187416ms)
+✔ an old timed-out save cannot approve a retry while the retry is still pending (0.477542ms)
+✔ a rejected native dialog or unknown response defaults to Keep Open (0.12025ms)
+✔ explicit Close Without Saving is the only discard path (0.070292ms)
+✔ cloud cleanup is bounded and its rejection never changes an already approved close (0.602ms)
+✔ destroying the window during save, native choice or cleanup invalidates pending approval (0.415833ms)
+✔ actual native bindings preserve the initial splash exit with no persistence or jobs (2.028792ms)
+✔ both Electron navigation event forms latch the editor; a later server/crash failure cannot bypass saving (1.778833ms)
+✔ CmdQ Keep Open cancels quit intent and a later successful CmdQ resumes normal quit (1.485667ms)
+✔ close and CmdQ while the native dialog is open remain one prompt and zero job cancellation (0.818041ms)
+✔ the actual will-prevent-unload binding never bypasses an unapproved close (0.774333ms)
+✔ explicit discard resumes CmdQ and permits the DOM unload guard only for that close (0.973875ms)
+✔ a missing renderer hook is a failed acknowledgement, not an empty-project bypass (0.704375ms)
+✔ a failed final validation after cleanup keeps the window and offers retry without recancelling jobs (0.111542ms)
+✔ a hung final validation gets its own bounded choice; late success cannot close after Keep Open (0.297208ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 459.119916

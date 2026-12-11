@@ -1,0 +1,217 @@
+{
+  "version": "1.0.119",
+  "source": "2f12646f425d401d4a08a0050097964620e8a606",
+  "identity": {
+    "plist": "1.0.119",
+    "package": "1.0.119",
+    "build_id": "eUOHDc_Teobe_EIsHrSuP"
+  },
+  "scoped_ui_pass": true,
+  "release_ready": false,
+  "installation_performed": false,
+  "release_blocker": "N119-P1-01: native close ignores failed or timed-out save acknowledgment; fixing before next install",
+  "smoke": {
+    "source": "2f12646f425d401d4a08a0050097964620e8a606",
+    "bundle": "/Users/comp/Development/gaziyav-review-117/candidate-119/Gaziyav.app",
+    "build_id": "eUOHDc_Teobe_EIsHrSuP",
+    "exit": 0,
+    "elapsed_s": 23.663,
+    "command": [
+      "/Users/comp/.local/node/bin/node",
+      "/Users/comp/Development/gaziyav-review-117/integration119/desktop/test/smoke.mjs"
+    ],
+    "test_dir": "/Users/comp/Development/gaziyav-review-117/profile119-smoke",
+    "log": "/Users/comp/Development/gaziyav-review-117/native119/smoke/smoke.log",
+    "finished_utc": "2026-12-11T09:29:17.720724+00:00"
+  },
+  "gates_pass": true,
+  "tests": {
+    "bun": 556,
+    "assertions": 72915,
+    "files": 84,
+    "separate_browser_cases": 53
+  },
+  "export": {
+    "source": "2f12646f425d401d4a08a0050097964620e8a606",
+    "build_id": "eUOHDc_Teobe_EIsHrSuP",
+    "file": "/Users/comp/Development/gaziyav-review-117/profile119/downloads/Video Dec 11, 12.32.mp4",
+    "bytes": 10036342,
+    "mtime_utc": "2026-12-11T09:38:00.037879+00:00",
+    "sha256": "3533658247afe79218cf6a83b675c23e25d7462717ce39355b0fb143ce80b792",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "index": 0,
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "30/1",
+          "duration": "17.000000",
+          "nb_read_frames": "510"
+        },
+        {
+          "index": 1,
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "sample_rate": "48000",
+          "channels": 2,
+          "r_frame_rate": "0/0",
+          "duration": "17.000000",
+          "nb_read_frames": "797"
+        }
+      ],
+      "format": {
+        "duration": "17.000000",
+        "size": "10036342"
+      }
+    },
+    "full_decode_exit": 0,
+    "verified_utc": "2026-12-11T09:40:07.743758+00:00"
+  },
+  "structural_preservation": {
+    "project": true,
+    "assets": true,
+    "scene": true
+  },
+  "caption_undo": {
+    "restored": true,
+    "assets": 3
+  },
+  "playback": {
+    "view": [
+      1440,
+      900
+    ],
+    "elapsedMs": 6013,
+    "t0": 60000,
+    "t1": 784000,
+    "rafFrames": 360,
+    "rafMedianMs": 16.699999999953434,
+    "rafP95Ms": 17.5,
+    "over50ms": 0,
+    "newLongFrames": [],
+    "errors": [],
+    "rejections": [],
+    "invariants": []
+  },
+  "lipsync_full": {
+    "errors": [
+      {
+        "text": "Isolated UI QA: AI execution is disabled.",
+        "role": "alert",
+        "r": {
+          "x": 220,
+          "y": 821.875,
+          "width": 1000,
+          "height": 15.125,
+          "top": 821.875,
+          "right": 1220,
+          "bottom": 837,
+          "left": 220
+        }
+      }
+    ],
+    "copies": 1,
+    "go": [
+      {
+        "disabled": true,
+        "r": {
+          "x": 220,
+          "y": 845,
+          "width": 1000,
+          "height": 36,
+          "top": 845,
+          "right": 1220,
+          "bottom": 881,
+          "left": 220
+        }
+      }
+    ],
+    "audio": [
+      {
+        "duration": 3,
+        "readyState": 4
+      }
+    ],
+    "overflow": false,
+    "blocked": [
+      {
+        "path": "/api/studio/upload-path",
+        "method": "POST"
+      },
+      {
+        "path": "/api/studio/preflight",
+        "method": "POST"
+      },
+      {
+        "path": "/api/studio/preflight",
+        "method": "POST"
+      }
+    ]
+  },
+  "lipsync_compact": {
+    "errors": [
+      {
+        "text": "Isolated UI QA: AI execution is disabled.",
+        "role": "alert",
+        "r": {
+          "x": 21,
+          "y": 521.875,
+          "width": 678,
+          "height": 15.125,
+          "top": 521.875,
+          "right": 699,
+          "bottom": 537,
+          "left": 21
+        }
+      }
+    ],
+    "copies": 1,
+    "go": [
+      {
+        "disabled": true,
+        "r": {
+          "x": 21,
+          "y": 545,
+          "width": 678,
+          "height": 36,
+          "top": 545,
+          "right": 699,
+          "bottom": 581,
+          "left": 21
+        }
+      }
+    ],
+    "overflow": false,
+    "jobPosts": 0
+  },
+  "jobs_escape": {
+    "focus": "jobs-chip",
+    "open": "closed"
+  },
+  "save_acknowledgment": {
+    "flushed": true
+  },
+  "health_summary": {
+    "errors": [],
+    "rejections": [],
+    "crash": false,
+    "invariants": {
+      "violations": [],
+      "drift": 0
+    },
+    "consoleErrors": [],
+    "network_canceled": 42
+  },
+  "ui_observation": "N119-UX-01: wide focused Inspector becomes hidden behind compact Media on1440\u2192720. Effects remains selected when reopened; tracks unchanged. Prior baseline pending.",
+  "limitations": [
+    "Viewport sizes set through renderer CDP, not physical OS window resize.",
+    "Paid AI jobs blocked locally; compact Results/heldLip cases tested in actual-component browser fixtures.",
+    "rAF is a six-second UI-frame sample, not decoder throughput.",
+    "Structural CDP snapshot is not proof of durable disk contents; save/reopen fault paths require new candidate."
+  ],
+  "finished_utc": "2026-12-11T09:48:31.702374+00:00"
+}
