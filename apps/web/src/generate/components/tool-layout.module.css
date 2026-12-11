@@ -390,3 +390,217 @@
 		height: clamp(13rem, 36vh, 24rem);
 	}
 }
+
+/* Legacy generators (AI Image, AI Video, Media clip tools): one permanent DOM tree across
+   narrow, narrow+short, wide, and stage modes so resizing never unmounts form fields, cards,
+   or playing media elements. */
+.legacy {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	background: var(--background);
+}
+
+.legacy [data-tool-form] {
+	display: flex;
+	flex: 1 1 0%;
+	min-height: 0;
+	min-width: 0;
+	flex-direction: column;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.legacy [data-tool-form-body] {
+	display: flex;
+	min-width: 0;
+	flex: 1 0 auto;
+	flex-direction: column;
+}
+
+.legacy [data-tool-footer] {
+	min-width: 0;
+	flex: 0 0 auto;
+}
+
+.legacy[data-tool-layout="narrow"]:not([data-tool-short]) [data-tool-footer] {
+	max-height: 50%;
+	overflow-y: auto;
+}
+
+.legacy [data-tool-footer]:empty {
+	display: none;
+}
+
+.legacy [data-tool-stage] {
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.legacy [data-tool-stage][hidden] {
+	display: none;
+}
+
+.legacy [data-tool-stage] [data-gen-stage-actions] > * {
+	min-width: 0;
+	max-width: 100%;
+	height: auto;
+	min-height: 2rem;
+	padding-block: 0.25rem;
+	white-space: normal;
+	line-height: 1.25;
+	text-align: center;
+}
+
+/* Narrow (!short): compact drawer below footer, hidden until a take card renders (unless customResultsVisible). */
+.legacy [data-tool-results] {
+	display: none;
+	position: relative;
+	flex: 0 1 auto;
+	max-height: 50%;
+	min-height: 0;
+	min-width: 0;
+	flex-direction: column;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border-top: 1px solid var(--border);
+}
+
+.legacy[data-tool-custom-results] [data-tool-results],
+.legacy [data-tool-results]:has([data-gen-card]) {
+	display: flex;
+}
+
+.legacy [data-tool-results-body] {
+	min-height: 0;
+	min-width: 0;
+	flex: 1 0 auto;
+}
+
+.legacy [data-tool-results-empty] {
+	display: none;
+}
+
+/* Narrow + short (< 720px and < 420px outside a floating tool window): one scrolling column with sticky footer. */
+.legacy[data-tool-layout="narrow"][data-tool-short] {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scroll-padding-bottom: var(--tool-footer-h, 0px);
+	-ms-overflow-style: none;
+	scrollbar-width: none;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short]::-webkit-scrollbar {
+	display: none;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short] [data-tool-form] {
+	order: 1;
+	flex: 1 0 auto;
+	min-height: auto;
+	overflow: visible;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short] [data-tool-results] {
+	order: 2;
+	flex: 0 0 auto;
+	max-height: none;
+	overflow: visible;
+	border-top: 0;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short] [data-tool-results-heading] {
+	display: none;
+}
+
+.legacy[data-tool-layout="narrow"][data-tool-short] [data-tool-footer] {
+	order: 3;
+	position: sticky;
+	bottom: 0;
+	z-index: 10;
+	max-height: none;
+	overflow: visible;
+	background: var(--background);
+}
+
+/* Wide (>= 720px with results): form + footer on left, results on right. */
+.legacy[data-tool-layout="wide"] {
+	display: grid;
+	overflow: hidden;
+	grid-template-columns: var(--tool-legacy-form, clamp(19rem, 34%, 26rem)) minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr) auto;
+	grid-template-areas:
+		"form results"
+		"footer results";
+}
+
+/* Stage (>= 1180px with at least one finished take): form | large preview stage | takes list. */
+.legacy[data-tool-layout="wide"][data-tool-staged] {
+	grid-template-columns:
+		var(--tool-legacy-form, clamp(19rem, 34%, 26rem))
+		minmax(0, 1fr)
+		var(--tool-legacy-takes, clamp(17rem, 26%, 22rem));
+	grid-template-areas:
+		"form stage results"
+		"footer stage results";
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-form] {
+	grid-area: form;
+	border-right: 1px solid var(--border);
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-footer] {
+	grid-area: footer;
+	border-right: 1px solid var(--border);
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-stage] {
+	grid-area: stage;
+	border-right: 1px solid var(--border);
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results] {
+	grid-area: results;
+	display: flex;
+	max-height: none;
+	border-top: 0;
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results-body][data-tool-has-empty-stage] {
+	display: none;
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results]:has([data-gen-card]) [data-tool-results-body][data-tool-has-empty-stage] {
+	display: block;
+	flex: 1 0 auto;
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results-empty="stage"] {
+	display: flex;
+	min-height: 0;
+	flex: 1 1 0%;
+	flex-direction: column;
+	overflow-y: auto;
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results-empty="default"] {
+	display: flex;
+	position: absolute;
+	inset: 2.25rem 0 0 0;
+	pointer-events: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	padding-inline: 1.5rem;
+	text-align: center;
+	color: var(--muted-foreground);
+}
+
+.legacy[data-tool-layout="wide"] [data-tool-results]:has([data-gen-card]) [data-tool-results-empty] {
+	display: none;
+}

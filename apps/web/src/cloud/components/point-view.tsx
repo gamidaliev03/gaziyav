@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
+import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { AspectRatioIcon, Clock01Icon, FullScreenIcon, Image01Icon, Settings01Icon, SlidersHorizontalIcon, SparklesIcon, Video01Icon } from "@hugeicons/core-free-icons";
@@ -560,7 +561,7 @@ function Results({ jobs, kind, scrollToNew = false }: { jobs: PointJob[]; kind: 
 	const box = useRef<HTMLDivElement>(null);
 	const newest = jobs[0]?.id;
 	useEffect(() => {
-		if (newest && scrollToNew) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		if (newest && scrollToNew) box.current?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
 	}, [newest, scrollToNew]);
 	if (!jobs.length) return null;
 	return (

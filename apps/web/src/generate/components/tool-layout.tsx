@@ -4,7 +4,7 @@
 // The same form and result nodes stay mounted at every width, so resizing never clears a draft or a playing preview.
 // narrow: one column, with a compact result scroller below the run action; wide: form + results;
 // stage: form + a large chosen-take preview + takes. Only the editor's semantic colour/material tokens are used.
-import { createContext, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type CSSProperties, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Album02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useT } from "@/i18n";
@@ -58,6 +58,7 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 	const t = useT();
 	const own = useRef<HTMLDivElement>(null);
 	const root = rootRef ?? own;
+	const footerRef = useRef<HTMLDivElement>(null);
 	const [mode, setMode] = useState<ToolMode>("narrow");
 	// A short side panel becomes one scrolling column. A real tool window keeps its run action at the bottom edge.
 	const [short, setShort] = useState(false);
@@ -69,17 +70,40 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 	useLayoutEffect(() => {
 		const el = root.current;
 		if (!el) return;
+		const syncFooter = () => {
+			const f = footerRef.current;
+			if (!f) return;
+			const next = `${Math.ceil(f.getBoundingClientRect().height)}px`;
+			if (el.style.getPropertyValue("--tool-footer-h") !== next) {
+				el.style.setProperty("--tool-footer-h", next);
+			}
+		};
 		const on = () => {
 			const r = el.getBoundingClientRect();
 			setMode(toolModeFor(r.width));
 			setShort(r.height < 420 && (!!adaptive || !el.closest("[data-tool-window]")));
 			if (adaptive) el.style.setProperty("--tool-height", `${r.height}px`);
+			else syncFooter();
 		};
 		on();
 		const ro = new ResizeObserver(on);
 		ro.observe(el);
+		const f = footerRef.current;
+		if (!adaptive && f) ro.observe(f);
 		return () => ro.disconnect();
 	}, [root, adaptive]);
+	// Keep --tool-footer-h synchronously up to date on React commits (e.g. when a validation banner
+	// appears inside foot) so scrollIntoView immediately reserves room above the sticky footer.
+	useLayoutEffect(() => {
+		if (adaptive) return;
+		const el = root.current;
+		const f = footerRef.current;
+		if (!el || !f) return;
+		const next = `${Math.ceil(f.getBoundingClientRect().height)}px`;
+		if (el.style.getPropertyValue("--tool-footer-h") !== next) {
+			el.style.setProperty("--tool-footer-h", next);
+		}
+	});
 	const wide = mode !== "narrow" && hasResults;
 	// Adaptive results retain a compact chosen preview below the form or next to it. Keeping this
 	// node mounted and accessible also keeps playback alive when crossing either width boundary.
@@ -134,52 +158,51 @@ export function ToolLayout({ form, results, emptyStage, foot, attrs, className, 
 		</GenScope.Provider>
 	);
 
+	const legacyVars = {
+		"--tool-legacy-form": "clamp(19rem,34%,26rem)",
+		"--tool-legacy-takes": "clamp(17rem,26%,22rem)",
+	} as CSSProperties;
+
 	return (
 		<GenScope.Provider value={scope}>
 			<ToolMode.Provider value={mode}>
 				<div
 					ref={root}
-					className={cn("bg-background flex h-full min-h-0 min-w-0", wide ? "flex-row" : "flex-col", className)}
+					className={cn(styles.legacy, className)}
+					style={legacyVars}
 					data-tool-layout={wide ? "wide" : "narrow"}
 					data-tool-mode={mode}
 					data-tool-short={short ? "" : undefined}
+					data-tool-staged={staged ? "" : undefined}
+					data-tool-custom-results={customResultsVisible ? "" : undefined}
 					{...attrs}
 				>
-					<section className={cn("flex min-h-0 min-w-0 flex-col", wide ? "w-[clamp(19rem,34%,26rem)] shrink-0 border-r" : "flex-1")} aria-label={t("Create")}>
-						<div className="scrollbar-hidden flex min-h-0 flex-1 flex-col overflow-y-auto" data-tool-form>
-							<div className="flex shrink-0 grow flex-col" data-tool-form-body>
-								{form}
-							</div>
-							{!wide && short && hasResults && <div data-tool-results>{results}</div>}
-						</div>
-						{foot}
-						{!wide && !short && hasResults && (
-							<div className={cn("scrollbar-hidden max-h-[50%] min-h-0 shrink-0 flex-col overflow-y-auto border-t", customResultsVisible ? "flex" : "hidden has-[[data-gen-card]]:flex")} data-tool-results>
-								{heading}
-								{results}
-							</div>
-						)}
+					<section className="scrollbar-hidden" data-tool-form aria-label={t("Create")}>
+						<div data-tool-form-body>{form}</div>
 					</section>
 
-					{staged && (
-						<section className="min-h-0 min-w-0 flex-1 border-r" aria-label={t("Preview")}>
-							<GenStage scope={scope} />
-						</section>
-					)}
+					<div ref={footerRef} data-tool-footer>{foot}</div>
 
-					{wide && (
-						<section className={cn("group/results scrollbar-hidden relative flex min-h-0 min-w-0 flex-col overflow-y-auto", staged ? "w-[clamp(17rem,26%,22rem)] shrink-0" : "flex-1")} data-tool-results aria-label={t("Takes")}>
+					<section data-tool-stage hidden={!staged} aria-label={t("Preview")}>
+						<GenStage scope={scope} />
+					</section>
+
+					{hasResults && (
+						<section className="group/results scrollbar-hidden" data-tool-results aria-label={t("Takes")}>
 							{heading}
-							<div className={cn("min-h-0", !customResultsVisible && emptyStage ? "hidden group-has-[[data-gen-card]]/results:block group-has-[[data-gen-card]]/results:flex-1" : "flex-1")}>
+							<div
+								data-tool-results-body
+								data-tool-has-empty-stage={!customResultsVisible && emptyStage ? "" : undefined}
+							>
 								{results}
 							</div>
 							{!customResultsVisible && (
 								emptyStage ? (
-									<div className="flex min-h-0 flex-1 flex-col overflow-y-auto group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
+									<div data-tool-results-empty="stage">
 										{emptyStage}
 									</div>
 								) : (
-									<div className="text-muted-foreground pointer-events-none absolute inset-x-0 top-9 bottom-0 flex flex-col items-center justify-center gap-2 px-6 text-center group-has-[[data-gen-card]]/results:hidden" data-tool-results-empty>
+									<div data-tool-results-empty="default">
 										<HugeiconsIcon icon={Album02Icon} className="size-12 opacity-40" strokeWidth={1.5} />
 										<span className="text-xs font-medium">{t("No takes yet")}</span>
 										<span className="max-w-56 text-[11px] leading-4">{t("Your results and history will appear here")}</span>
