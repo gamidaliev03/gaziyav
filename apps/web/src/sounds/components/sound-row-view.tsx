@@ -46,7 +46,13 @@ export function SoundRowView(props: SoundRowViewProps) {
 	const { name, sub, subTitle, playing, onPlay, playLabel, playExtra, peaks, progress = 0, onSeek, wave, onAdd, actions, draggable = true } = props;
 	return (
 		<div
-			className={cn("hover:bg-accent focus:bg-accent group flex cursor-grab items-center gap-2 rounded-md px-1.5 py-1 outline-none active:cursor-grabbing", props.className)}
+			className={cn(
+				"group relative flex cursor-grab items-center gap-2 rounded-md px-1.5 py-1 outline-none transition-colors active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+				playing
+					? "bg-[var(--gz-accent-soft)] ring-1 ring-inset ring-[var(--gz-accent-border)]"
+					: "hover:bg-[var(--gz-hover)] focus:bg-[var(--gz-hover)]",
+				props.className,
+			)}
 			draggable={draggable}
 			onMouseEnter={props.onMouseEnter}
 			onMouseLeave={props.onMouseLeave}
@@ -55,19 +61,40 @@ export function SoundRowView(props: SoundRowViewProps) {
 			{...(onAdd ? tileActivation(onAdd) : {})}
 			title={props.title}
 			data-sound-row=""
+			data-playing={playing ? "true" : undefined}
 			{...props.attrs}
 		>
-			<Button variant="ghost" size="icon" className="relative size-7 shrink-0" onDoubleClick={stopTileDoubleClick} onClick={onPlay} aria-label={playLabel} data-sound-row-play="" {...props.playAttrs}>
+			{playing && (
+				<span
+					aria-hidden="true"
+					data-applied-badge=""
+					className="bg-primary pointer-events-none absolute top-1.5 bottom-1.5 left-0.5 w-[2px] rounded-full"
+				/>
+			)}
+			<Button
+				variant="ghost"
+				size="icon"
+				className={cn(
+					"focus-visible:ring-[var(--ring)] relative size-7 shrink-0 focus-visible:ring-2",
+					playing && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)] hover:bg-[var(--gz-accent-soft)]",
+				)}
+				onDoubleClick={stopTileDoubleClick}
+				onClick={onPlay}
+				aria-label={playLabel}
+				aria-pressed={playing}
+				data-sound-row-play=""
+				{...props.playAttrs}
+			>
 				{playing ? <HugeiconsIcon icon={PauseIcon} className="size-3.5" /> : <HugeiconsIcon icon={PlayIcon} className="size-3.5" />}
 				{playExtra}
 			</Button>
 			{/* the name gets the larger share of the row and never less than 6 rem (at 1024×640 it shrank to 2 px, final-A A2); the wave the rest */}
 			<div className="min-w-[6rem] flex-[1.6] basis-0">
-				<div className="truncate text-xs" data-sound-row-name data-no-translate>
+				<div className={cn("truncate text-xs", playing ? "text-foreground font-medium" : "text-foreground/90")} data-sound-row-name data-no-translate>
 					{name}
 				</div>
 				{sub && (
-					<div className="text-muted-foreground flex items-center gap-1.5 truncate text-[10px]" title={subTitle} data-sound-row-sub>
+					<div className="text-muted-foreground flex items-center gap-1.5 truncate text-[10px] tabular-nums" title={subTitle} data-sound-row-sub>
 						{sub}
 					</div>
 				)}
@@ -86,7 +113,7 @@ export function SoundRowAdd({ label, onAdd, attrs, icon }: { label: string; onAd
 			data-tile-add
 			aria-label={label}
 			title={label}
-			className="bg-primary text-primary-foreground grid size-6 shrink-0 place-items-center rounded-md opacity-0 shadow transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+			className="bg-primary text-primary-foreground focus-visible:ring-[var(--ring)] grid size-6 shrink-0 place-items-center rounded-md opacity-0 shadow outline-none transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 group-data-[playing=true]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
 			onClick={(event) => {
 				event.stopPropagation();
 				onAdd();
