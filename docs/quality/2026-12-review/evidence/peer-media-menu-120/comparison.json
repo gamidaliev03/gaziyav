@@ -1,0 +1,298 @@
+{
+  "reviewKind": "Independent source and existing-artifact comparison; no reviewer application runtime",
+  "reviewedProductionCommit": "118efb88360eaec8daab8b3d5b878d6cde59411b",
+  "baselineCommit": "e669b301b8957844cfff78d2c13354fda16e6ce9",
+  "sourcePath": "apps/web/src/components/editor/panels/assets/views/assets.tsx",
+  "sourceBlob": "a8f70b77fd4e7738b1c8ea2ee8cfb91cb206a59c",
+  "reviewedWorkingFileMatchesCommit": true,
+  "inputs": {
+    "before": {
+      "path": "/Users/comp/Development/gaziyav-review-117/media-menu120-evidence/before-media-menu.json",
+      "sha256": "177dce48184b95f1afe20d42caf174ab72ce95219aafedd6b56eb5ea41713d66"
+    },
+    "after": {
+      "path": "/Users/comp/Development/gaziyav-review-117/media-menu120-evidence/after-media-menu.json",
+      "sha256": "5e49bfb7598879219c92a6e4572ca54821bff6e67fccf5a42b0178cade08cb5f"
+    }
+  },
+  "caseNamesMatch": true,
+  "caseCount": 10,
+  "equalPayloadCaseCount": 10,
+  "cases": [
+    {
+      "name": "mounted",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 67,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 3,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      }
+    },
+    {
+      "name": "closed-single-pointer",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 65,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 1,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      }
+    },
+    {
+      "name": "closed-all-keyboard-handler",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 4096,
+        "findCalls": 4096,
+        "findComparisons": 133120,
+        "handOptions": 192,
+        "handItems": 12288,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      }
+    },
+    {
+      "name": "open-selected-pair",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "afterMetrics": {
+        "getAssets": 2,
+        "findCalls": 2,
+        "findComparisons": 127,
+        "handOptions": 1,
+        "handItems": 2,
+        "canvasChoices": 1
+      }
+    },
+    {
+      "name": "pair-enter-dispatched",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 64,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 5,
+        "findCalls": 5,
+        "findComparisons": 317,
+        "handOptions": 3,
+        "handItems": 5,
+        "canvasChoices": 3
+      }
+    },
+    {
+      "name": "open-unselected-right-click",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 64,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 1,
+        "findCalls": 1,
+        "findComparisons": 57,
+        "handOptions": 1,
+        "handItems": 1,
+        "canvasChoices": 1
+      }
+    },
+    {
+      "name": "keyboard-navigation",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 64,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 2,
+        "findCalls": 2,
+        "findComparisons": 114,
+        "handOptions": 2,
+        "handItems": 2,
+        "canvasChoices": 2
+      }
+    },
+    {
+      "name": "touch-unselected-long-press",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "afterMetrics": {
+        "getAssets": 1,
+        "findCalls": 1,
+        "findComparisons": 56,
+        "handOptions": 1,
+        "handItems": 1,
+        "canvasChoices": 1
+      }
+    },
+    {
+      "name": "local-dialogs-after-close",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 450,
+        "findCalls": 450,
+        "findComparisons": 14683,
+        "handOptions": 1350,
+        "handItems": 1350,
+        "canvasChoices": 450
+      },
+      "afterMetrics": {
+        "getAssets": 8,
+        "findCalls": 8,
+        "findComparisons": 481,
+        "handOptions": 8,
+        "handItems": 8,
+        "canvasChoices": 8
+      }
+    },
+    {
+      "name": "closed-after-all-menus",
+      "equalPayloadFields": [
+        "selected",
+        "menu",
+        "actions"
+      ],
+      "differentPayloadFields": [],
+      "beforeMetrics": {
+        "getAssets": 64,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "afterMetrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      }
+    }
+  ],
+  "notesEqual": true,
+  "fullMotionExit": {
+    "width": 266,
+    "labels": [
+      "Open in the source preview",
+      "Insert at the playhead",
+      "Add the selected to the timeline",
+      "First and last frame",
+      "As references",
+      "In the canvas: Video between two frames",
+      "In the canvas: Video from these pictures",
+      "Rename…",
+      "Replace file…",
+      "Save a copy…",
+      "Delete 2 items"
+    ],
+    "animation": "gz-popover-out",
+    "reduced": false
+  },
+  "nativeContextMenuKeyOpened": false,
+  "syntheticTouchMenusEqual": true,
+  "beforeErrors": [],
+  "afterErrors": [],
+  "beforeRequests": [],
+  "afterRequests": []
+}
