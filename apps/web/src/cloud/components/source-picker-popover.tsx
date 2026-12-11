@@ -106,23 +106,38 @@ export function formatFrameTimestamp(seconds: number): string {
 	return `${mins}:${String(whole).padStart(2, "0")}.${tenth}`;
 }
 
-/** Formats duration succinctly (`6s`, `4.2s`, `1:05`). */
-export function formatShortDuration(seconds: number): string {
+type DurationTranslate = (key: string, vars?: Record<string, string | number>) => string;
+
+const TRACK_TYPE_LABEL: Record<TimelineTrack["type"], string> = {
+	video: "Video",
+	audio: "Audio",
+	text: "Text",
+	graphic: "Graphic",
+	effect: "Effects",
+};
+
+/** Formats duration succinctly (`6 s` / `6 с`, `4.2 s` / `4.2 с`, `1:05`). */
+export function formatShortDuration(seconds: number, translate?: DurationTranslate): string {
 	const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
 	if (safe >= 60) return formatClockTime(safe);
 	const rounded = Math.round(safe * 10) / 10;
-	return Number.isInteger(rounded) ? `${rounded}s` : `${rounded.toFixed(1)}s`;
+	const num = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+	return translate ? translate("{s} s", { s: num }) : `${num} s`;
 }
 
-/** Formats a clip trim range with exact start–end and duration (`0:02–0:08 · 6s`). */
-export function formatTrimSummary(trim?: { from: number; length: number }, fallbackDuration?: number): string | null {
+/** Formats a clip trim range with exact start–end and duration (`0:02–0:08 · 6 s` / `0:02–0:08 · 6 с`). */
+export function formatTrimSummary(
+	trim?: { from: number; length: number },
+	fallbackDuration?: number,
+	translate?: DurationTranslate,
+): string | null {
 	if (trim && trim.length > 0) {
 		const start = formatClockTime(trim.from);
 		const end = formatClockTime(trim.from + trim.length);
-		return `${start}–${end} · ${formatShortDuration(trim.length)}`;
+		return `${start}–${end} · ${formatShortDuration(trim.length, translate)}`;
 	}
 	if (fallbackDuration && fallbackDuration > 0) {
-		return formatShortDuration(fallbackDuration);
+		return formatShortDuration(fallbackDuration, translate);
 	}
 	return null;
 }
@@ -220,10 +235,12 @@ export function SourcePickerPopover({
 	const [typeFilter, setTypeFilter] = useState<"all" | SourceType>("all");
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const [activeIndex, setActiveIndex] = useState(0);
+	const [keyboardNavigated, setKeyboardNavigated] = useState(false);
 
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
+	const tabRefs = useRef<Record<PickerTab, HTMLButtonElement | null>>({ timeline: null, media: null });
 	const mountedRef = useRef(true);
 	useEffect(() => {
 		mountedRef.current = true;
@@ -240,6 +257,7 @@ export function SourcePickerPopover({
 		setTypeFilter("all");
 		setSelectedIds([]);
 		setActiveIndex(0);
+		setKeyboardNavigated(false);
 	}, [open, defaultTab]);
 
 	const effectiveRoles = useMemo<AttachmentRoleSpec[]>(() => {
@@ -276,7 +294,10 @@ export function SourcePickerPopover({
 		];
 		const entries: TimelineClipEntry[] = [];
 		for (const { track, isMain } of orderedTracks) {
-			const trackLabel = track.label || track.name || (isMain ? t("Main") : track.type);
+			const trackLabel =
+				track.label ||
+				(track.name ? t(track.name) : "") ||
+				(isMain ? t("Main") : t(TRACK_TYPE_LABEL[track.type]));
 			for (const element of track.elements as TimelineElement[]) {
 				if (element.type !== "video" && element.type !== "image" && element.type !== "audio") continue;
 				if (!("mediaId" in element) || typeof element.mediaId !== "string") continue;
@@ -305,15 +326,17 @@ export function SourcePickerPopover({
 	}, [tracks, assetById, acceptedTypes, selectedElementIds, t]);
 
 	// Visual video clip under the current playhead for one-click "Current frame at playhead" capture.
+	// Uses half-open [startTime, startTime + duration) matching preview/element-bounds.ts so exact cut
+	// boundaries select the incoming clip, and skips hidden tracks.
 	const playheadClip = useMemo(() => {
 		if (!canCapturePlayhead || !tracks) return null;
 		const visualTracks: TimelineTrack[] = [...[...tracks.overlay].reverse(), tracks.main];
 		for (const track of visualTracks) {
-			if (track.type !== "video") continue;
+			if (track.type !== "video" || track.hidden) continue;
 			for (const element of track.elements as TimelineElement[]) {
 				if (element.type !== "video") continue;
 				if (!("mediaId" in element) || typeof element.mediaId !== "string") continue;
-				if (playheadTime < element.startTime || playheadTime > element.startTime + element.duration) continue;
+				if (playheadTime < element.startTime || playheadTime >= element.startTime + element.duration) continue;
 				const asset = assetById.get(element.mediaId);
 				if (asset && asset.type === "video") {
 					return { element: element as TimelineElement & { mediaId: string }, trackId: track.id, asset };
@@ -354,7 +377,14 @@ export function SourcePickerPopover({
 
 	useEffect(() => {
 		setActiveIndex(0);
+		setKeyboardNavigated(false);
 	}, [tab, query, typeFilter]);
+
+	useEffect(() => {
+		if (!open || !keyboardNavigated) return;
+		const activeEl = listRef.current?.querySelector<HTMLElement>('[data-picker-active="true"]');
+		activeEl?.scrollIntoView?.({ block: "nearest" });
+	}, [open, tab, activeIndex, keyboardNavigated]);
 
 	function emitAndClose(sources: Source[]) {
 		if (!sources.length) return;
@@ -410,16 +440,16 @@ export function SourcePickerPopover({
 			if (acceptsFileForSpecs(effectiveRoles, file)) accepted.push(file);
 			else rejected += 1;
 		}
-		if (rejected > 0 && accepted.length === 0) {
-			onError?.(t("Unsupported file type for this model"));
+		const rejectedMessage = rejected > 0 ? t("Unsupported file type for this model") : null;
+		if (accepted.length === 0) {
+			if (rejectedMessage) onError?.(rejectedMessage);
 			return;
 		}
-		if (rejected > 0) {
-			onError?.(t("Unsupported file type for this model"));
-		}
-		const limited = batchEnabled ? accepted.slice(0, Math.max(1, remainingSlots)) : accepted.slice(0, 1);
+		// In batch mode, pass ALL accepted files so AttachmentComposer matches each file against
+		// its own media-type role slots instead of blindly truncating before role assignment.
+		const toResolve = batchEnabled ? accepted : accepted.slice(0, 1);
 		const resolved: Source[] = await Promise.all(
-			limited.map(async (file) => {
+			toResolve.map(async (file) => {
 				const isImage = file.type.toLowerCase().startsWith("image/") || /\.(png|jpe?g|webp|gif|avif)$/i.test(file.name);
 				const seconds = isImage ? undefined : await fileSeconds(file);
 				return { from: "file", file, ...(seconds !== undefined ? { seconds } : {}) };
@@ -427,6 +457,33 @@ export function SourcePickerPopover({
 		);
 		if (!mountedRef.current) return;
 		onPick(resolved);
+		// Notify after onPick so mixed selections ([valid.png, bad.txt]) preserve the rejection notice.
+		if (rejectedMessage) onError?.(rejectedMessage);
+	}
+
+	function activateHighlightedItem(): boolean {
+		if (tab === "timeline") {
+			if (playheadClip && activeIndex === 0) {
+				handlePlayheadCapture();
+				return true;
+			}
+			const entry = timelineEntries[activeIndex - (playheadClip ? 1 : 0)];
+			if (entry) {
+				handlePickClip(entry);
+				return true;
+			}
+			return false;
+		}
+		if (batchEnabled && selectedIds.length > 0) {
+			handleConfirmBatch();
+			return true;
+		}
+		const asset = filteredMedia[activeIndex];
+		if (asset) {
+			handlePickMedia(asset);
+			return true;
+		}
+		return false;
 	}
 
 	function handleContentKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -446,30 +503,52 @@ export function SourcePickerPopover({
 
 		if (event.key === "ArrowDown" && totalItems > 0) {
 			event.preventDefault();
+			setKeyboardNavigated(true);
 			setActiveIndex((prev) => (prev + 1) % totalItems);
 			return;
 		}
 		if (event.key === "ArrowUp" && totalItems > 0) {
 			event.preventDefault();
+			setKeyboardNavigated(true);
 			setActiveIndex((prev) => (prev - 1 + totalItems) % totalItems);
 			return;
 		}
-		if (event.key === "Enter" && event.target === searchInputRef.current) {
-			event.preventDefault();
-			if (batchEnabled && selectedIds.length > 0) {
-				handleConfirmBatch();
-			} else if (tab === "media" && filteredMedia[activeIndex]) {
-				handlePickMedia(filteredMedia[activeIndex]);
+		if (event.key === "Enter") {
+			const targetEl = event.target instanceof HTMLElement ? event.target : null;
+			const isSearch = targetEl === searchInputRef.current;
+			const isNonOptionControl = Boolean(
+				targetEl?.closest(
+					"[data-picker-close], [data-picker-computer], [data-picker-record], [data-picker-filter], [data-picker-check], [data-picker-add-selected], [data-picker-search-clear]",
+				),
+			);
+			const isExplicitOption = Boolean(
+				targetEl?.closest("[data-picker-clip], [data-picker-media], [data-picker-playhead-frame]"),
+			);
+			// If user navigated with ArrowUp/ArrowDown, is in search input, or focus is on container/tab after arrowing,
+			// confirm the highlighted option cleanly on BOTH Timeline and Media tabs.
+			if (!isNonOptionControl && !isExplicitOption && (isSearch || keyboardNavigated || !targetEl?.closest("button"))) {
+				if (activateHighlightedItem()) {
+					event.preventDefault();
+				}
 			}
 		}
 	}
 
 	function handleTabListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+		let nextTab: PickerTab | null = null;
 		if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-			event.preventDefault();
-			event.stopPropagation();
-			setTab((prev) => (prev === "timeline" ? "media" : "timeline"));
+			nextTab = tab === "timeline" ? "media" : "timeline";
+		} else if (event.key === "Home") {
+			nextTab = "timeline";
+		} else if (event.key === "End") {
+			nextTab = "media";
 		}
+		if (!nextTab) return;
+		event.preventDefault();
+		event.stopPropagation();
+		setTab(nextTab);
+		setKeyboardNavigated(false);
+		tabRefs.current[nextTab]?.focus();
 	}
 
 	const defaultTrigger = (
@@ -515,8 +594,12 @@ export function SourcePickerPopover({
 								className="bg-[var(--gz-well,var(--muted))]/70 grid min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-lg p-0.5"
 							>
 								<button
+									ref={(el) => {
+										tabRefs.current.timeline = el;
+									}}
 									type="button"
 									role="tab"
+									tabIndex={tab === "timeline" ? 0 : -1}
 									aria-selected={tab === "timeline"}
 									data-picker-tab="timeline"
 									onClick={() => setTab("timeline")}
@@ -531,8 +614,12 @@ export function SourcePickerPopover({
 									<span className="truncate">{t("Timeline")}</span>
 								</button>
 								<button
+									ref={(el) => {
+										tabRefs.current.media = el;
+									}}
 									type="button"
 									role="tab"
+									tabIndex={tab === "media" ? 0 : -1}
 									aria-selected={tab === "media"}
 									data-picker-tab="media"
 									onClick={() => setTab("media")}
@@ -599,6 +686,8 @@ export function SourcePickerPopover({
 								<button
 									type="button"
 									data-picker-playhead-frame
+									data-picker-active={activeIndex === 0 ? "true" : undefined}
+									onMouseEnter={() => setActiveIndex(0)}
 									onClick={handlePlayheadCapture}
 									className={cn(
 										"border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground hover:brightness-105 flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
@@ -628,7 +717,7 @@ export function SourcePickerPopover({
 							) : (
 								timelineEntries.map((entry, idx) => {
 									const rowIdx = idx + (playheadClip ? 1 : 0);
-									const rangeText = formatTrimSummary(entry.trim, entry.durationSec);
+									const rangeText = formatTrimSummary(entry.trim, entry.durationSec, t);
 									const badgeText =
 										audioOnly && entry.type === "video" ? t("Sound") : t(TYPE_LABEL[entry.type]);
 									return (
@@ -819,7 +908,7 @@ export function SourcePickerPopover({
 															</span>
 															{asset.duration != null && asset.duration > 0 && (
 																<span className="shrink-0 tabular-nums">
-																	{formatShortDuration(asset.duration)}
+																	{formatShortDuration(asset.duration, t)}
 																</span>
 															)}
 														</span>

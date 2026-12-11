@@ -123,6 +123,73 @@ const DROP_HINT: Record<SourceType, string> = {
 	audio: "Drop audio or click to browse",
 };
 
+function CompactSourceThumbnail({
+	type,
+	asset,
+	file,
+}: {
+	type: SourceType;
+	asset?: MediaAsset;
+	file?: File;
+}) {
+	const [objectUrl, setObjectUrl] = useState<{ file: File; url: string } | null>(null);
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+	// Prefer explicit image File (OS image upload or decoded playhead frame PNG), else cached thumbnail/image URL.
+	// Strictly ZERO <video> elements and strict URL.revokeObjectURL cleanup on unmount/change!
+	const provided =
+		type === "audio"
+			? undefined
+			: asset?.thumbnailUrl ?? (type === "image" ? asset?.url : undefined);
+	const objectFile =
+		type === "image"
+			? (file ?? (!provided ? asset?.file : undefined))
+			: undefined;
+
+	useEffect(() => {
+		if (!objectFile || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+			setObjectUrl(null);
+			return;
+		}
+		const url = URL.createObjectURL(objectFile);
+		setObjectUrl({ file: objectFile, url });
+		return () => {
+			URL.revokeObjectURL(url);
+		};
+	}, [objectFile]);
+
+	const activeObjectUrl = objectUrl && objectUrl.file === objectFile ? objectUrl.url : undefined;
+	const src =
+		type === "audio"
+			? undefined
+			: activeObjectUrl && activeObjectUrl !== failedSrc
+				? activeObjectUrl
+				: provided && provided !== failedSrc
+					? provided
+					: undefined;
+
+	return (
+		<span
+			aria-hidden="true"
+			className="border-border/60 bg-muted/40 grid size-9 shrink-0 place-items-center overflow-hidden rounded-md border"
+		>
+			{src ? (
+				// eslint-disable-next-line @next/next/no-img-element
+				<img
+					alt=""
+					data-reference-thumbnail=""
+					className="size-full object-cover"
+					src={src}
+					draggable={false}
+					onError={() => setFailedSrc(src)}
+				/>
+			) : (
+				<HugeiconsIcon className="size-4 text-[var(--gz-ai)]" icon={TYPE_ICON[type]} />
+			)}
+		</span>
+	);
+}
+
 function SourceThumbnail({ type, asset, file }: { type: SourceType; asset?: MediaAsset; file?: File }) {
 	const [local, setLocal] = useState<{ file: File; url: string }>();
 	const [failed, setFailed] = useState<string>();
@@ -248,12 +315,17 @@ export function SourcePick({
 	const [replacing, setReplacing] = useState(false);
 	const [framePreview, setFramePreview] = useState<{ source: TimelineFrame; original: File; file?: File }>();
 	useEffect(() => () => { operation.current++; }, []);
-	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" ? value.mediaId : undefined;
+	const sourceId = value?.from === "media" ? value.id : value?.from === "clip" || value?.from === "frame" ? value.mediaId : undefined;
 	const asset = assets.find((item) => item.id === sourceId);
 	const captured = value?.from === "frame" ? value : null;
 	const original = captured ? frameAsset(editor, captured) : undefined;
 	const currentFrame = framePreview && framePreview.source === captured && framePreview.original === original?.file ? framePreview : undefined;
-	const chosen = currentFrame && !currentFrame.file ? null : describe(editor, value, type);
+	// In compact mode, a valid timeline frame with its backing video asset stays chosen even if optional frame decode is unavailable (falling back to original.thumbnailUrl).
+	const chosen = variant === "compact"
+		? describe(editor, value, type)
+		: currentFrame && !currentFrame.file
+			? null
+			: describe(editor, value, type);
 	const sourceLabel = value?.from === "media" ? t("Media pool") : value?.from === "clip" ? t("Timeline") : value?.from === "frame" || value?.timelineFrame ? t("Timeline frame") : t("File");
 	const frameUnavailable = t("The frame can't be taken");
 	useEffect(() => {
@@ -351,15 +423,21 @@ export function SourcePick({
 
 	if (variant === "compact") {
 		const singleRole = [{ id: field, label: placeholder, accept: [type], max: 1, required: !optional, allowPlayheadFrame: type === "image" }];
-		const thumbSrc = type === "audio" ? undefined : asset?.thumbnailUrl ?? (type === "image" ? asset?.url : undefined);
 		const compactTiming =
 			value?.from === "frame"
 				? t("Frame {time}", { time: formatFrameTimestamp(value.at) })
 				: value?.from === "clip" || value?.from === "media"
-					? formatTrimSummary(value.trim, chosen?.seconds)
+					? formatTrimSummary(value.trim, chosen?.seconds, t)
 					: chosen?.seconds != null
 						? t("{s} s", { s: chosen.seconds.toFixed(1) })
 						: null;
+		const compactThumbFile =
+			chosen && value?.from === "file" && value.file instanceof File
+				? value.file
+				: chosen && value?.from === "frame"
+					? currentFrame?.file
+					: undefined;
+		const compactThumbAsset = chosen ? (value?.from === "frame" ? (original ?? asset) : asset) : undefined;
 		return (
 			<div
 				className={cn(
@@ -393,14 +471,7 @@ export function SourcePick({
 						data-reference-preview={chosen ? "" : undefined}
 						data-reference-missing={!chosen ? "" : undefined}
 					>
-						<span aria-hidden="true" className="border-border/60 bg-muted/40 grid size-9 shrink-0 place-items-center overflow-hidden rounded-md border">
-							{chosen && thumbSrc ? (
-								// eslint-disable-next-line @next/next/no-img-element
-								<img alt="" data-reference-thumbnail className="size-full object-cover" src={thumbSrc} draggable={false} />
-							) : (
-								<HugeiconsIcon className="size-4 text-[var(--gz-ai)]" icon={TYPE_ICON[type]} />
-							)}
-						</span>
+						<CompactSourceThumbnail type={type} asset={compactThumbAsset} file={compactThumbFile} />
 						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 							{chosen ? (
 								<>

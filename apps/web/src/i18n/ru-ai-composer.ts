@@ -22,6 +22,7 @@ export const RU_AI_COMPOSER: Record<string, string> = {
 	"Drop or paste media": "Перетащите или вставьте материал",
 	"Drop files to attach": "Перетащите файлы, чтобы прикрепить",
 	"Attachment role": "Назначение материала",
+	"Choose role…": "Выбрать роль…",
 	"Not used by this model": "Не используется этой моделью",
 	"Unsupported file type for this model": "Неподдерживаемый тип файла для этой модели",
 	"Limit reached (max {max})": "Достигнут лимит (макс. {max})",

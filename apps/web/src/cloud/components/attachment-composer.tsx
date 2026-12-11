@@ -39,6 +39,7 @@ import {
 	makeAttachmentUid,
 	mediaTypeOfSource,
 	reassignAttachmentRole,
+	reconcileAttachmentsForModel,
 	remainingSlotsForSpecs,
 	roleAcceptsType,
 	rolesAcceptingType,
@@ -196,6 +197,27 @@ export function AttachmentComposer({
 		};
 	}, []);
 
+	// Clear stale inline error notices when switching models/modes or resetting the form externally.
+	const rolesSig = useMemo(
+		() => roles.map((r) => `${r.id}:${r.accept.join(",")}:${r.max}`).join("|"),
+		[roles],
+	);
+	const prevRolesSig = useRef(rolesSig);
+	useEffect(() => {
+		if (prevRolesSig.current !== rolesSig) {
+			prevRolesSig.current = rolesSig;
+			setNotice(null);
+		}
+	}, [rolesSig]);
+
+	const prevItemsLen = useRef(items.length);
+	useEffect(() => {
+		if (prevItemsLen.current > 0 && items.length === 0) {
+			setNotice(null);
+		}
+		prevItemsLen.current = items.length;
+	}, [items.length]);
+
 	const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
 	const resolveType = useCallback(
 		(source: Source) => mediaTypeOfSource(source, assets, tracks),
@@ -324,9 +346,9 @@ export function AttachmentComposer({
 			const existing = current[targetIndex];
 			const existingRole = roleById.get(existing.roleId);
 			let nextRoleId = existing.roleId;
-			if (!existingRole || !roleAcceptsType(existingRole, type)) {
+			if (!existingRole || !roleAcceptsType(existingRole, type) || existing.incompatibleReason) {
 				const withoutCurrent = current.filter((item) => item.uid !== uid);
-				const reassigned = assignRoleForMedia(type, roles, withoutCurrent);
+				const reassigned = assignRoleForMedia(type, roles, withoutCurrent, existing.roleId);
 				if (!reassigned.roleId) {
 					setNotice(reassigned.reason ? localizeAttachmentMessage(reassigned.reason, t) : t("Unsupported file type for this model"));
 					return;
@@ -346,7 +368,11 @@ export function AttachmentComposer({
 						}
 					: item,
 			);
-			onChange(next);
+			onChange(
+				nextRoleId !== existing.roleId
+					? reconcileAttachmentsForModel(next, roles, resolveType)
+					: next,
+			);
 		},
 		[onChange, resolveType, roleById, roles, t],
 	);
@@ -355,9 +381,11 @@ export function AttachmentComposer({
 		(uid: string) => {
 			setNotice(null);
 			// Removing from `items` NEVER deletes Media assets, Timeline clips, or OS files.
-			onChange(itemsRef.current.filter((item) => item.uid !== uid));
+			// Reconcile remaining items so any overflow attachment auto-promotes into the freed slot.
+			const remaining = itemsRef.current.filter((item) => item.uid !== uid);
+			onChange(reconcileAttachmentsForModel(remaining, roles, resolveType));
 		},
-		[onChange],
+		[onChange, resolveType, roles],
 	);
 
 	const handleRoleSwitch = useCallback(
@@ -477,7 +505,7 @@ export function AttachmentComposer({
 						remainingSlots={remainingSlots}
 						onRecord={onRecord}
 						onPick={(picked) => attachSources(picked)}
-						onError={(msg) => setNotice(msg)}
+						onError={(msg) => setNotice((prev) => prev ?? msg)}
 						disabled={disabled || !canAddMore}
 						trigger={
 							<button
@@ -525,15 +553,19 @@ export function AttachmentComposer({
 							item.source.from === "frame"
 								? t("Frame {time}", { time: formatFrameTimestamp(item.source.at) })
 								: item.source.from === "clip" || item.source.from === "media"
-									? formatTrimSummary(item.source.trim, meta?.durationSec)
+									? formatTrimSummary(item.source.trim, meta?.durationSec, t)
 									: meta?.durationSec != null && meta.durationSec > 0
-										? formatShortDuration(meta.durationSec)
+										? formatShortDuration(meta.durationSec, t)
 										: null;
 
 						const compatibleRoles = mediaType ? rolesAcceptingType(mediaType, roles) : [];
 						const currentRoleSpec = roleById.get(item.roleId);
 						const showRoleSelect =
-							!disabled && !isMissing && !isUploading && !isError && compatibleRoles.length > 1;
+							!disabled &&
+							!isMissing &&
+							!isUploading &&
+							!isError &&
+							(compatibleRoles.length > 1 || (isIncompatible && compatibleRoles.length === 1));
 						const showRolePill =
 							!showRoleSelect && !isMissing && !isIncompatible && Boolean(currentRoleSpec);
 
@@ -642,13 +674,22 @@ export function AttachmentComposer({
 												aria-label={t("Attachment role")}
 												data-attachment-role-select={item.uid}
 												value={
-													compatibleRoles.some((r) => r.id === item.roleId)
-														? item.roleId
-														: compatibleRoles[0].id
+													isIncompatible
+														? ""
+														: compatibleRoles.some((r) => r.id === item.roleId)
+															? item.roleId
+															: compatibleRoles[0].id
 												}
-												onChange={(e) => handleRoleSwitch(item.uid, e.target.value)}
+												onChange={(e) => {
+													if (e.target.value) handleRoleSwitch(item.uid, e.target.value);
+												}}
 												className="border-border/80 bg-background/85 text-foreground hover:border-[var(--gz-ai-border)] h-5 max-w-[9rem] cursor-pointer truncate rounded border px-1 text-[10px] font-medium outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 											>
+												{isIncompatible && (
+													<option value="" disabled>
+														{t("Choose role…")}
+													</option>
+												)}
 												{compatibleRoles.map((role) => (
 													<option key={role.id} value={role.id}>
 														{t(role.label)}
@@ -693,7 +734,7 @@ export function AttachmentComposer({
 											remainingSlots={1}
 											onRecord={onRecord}
 											onPick={(picked) => replaceItem(item.uid, picked)}
-											onError={(msg) => setNotice(msg)}
+											onError={(msg) => setNotice((prev) => prev ?? msg)}
 											disabled={disabled}
 											trigger={
 												<button
@@ -761,7 +802,7 @@ export function AttachmentComposer({
 							remainingSlots={remainingSlots}
 							onRecord={onRecord}
 							onPick={(picked) => attachSources(picked)}
-							onError={(msg) => setNotice(msg)}
+							onError={(msg) => setNotice((prev) => prev ?? msg)}
 							disabled={disabled}
 							trigger={
 								<button
