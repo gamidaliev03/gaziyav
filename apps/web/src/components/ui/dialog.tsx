@@ -8,8 +8,12 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { cn } from "@/utils/ui";
 import { CLOSE_BUTTON_CLASS, DIALOG_INSET_PX, type DialogInset, gatherLooseIntoBody, usesAnatomy, withoutPadding } from "./dialog-anatomy";
 import { useOverlayOpenChange } from "./use-overlay-open-change";
+import { inheritWindowReturnFocus, openFocusWindows } from "./window-focus-return";
 
-const DialogReturnFocusContext = React.createContext<React.MutableRefObject<HTMLElement | null> | null>(null);
+const DialogReturnFocusContext = React.createContext<{
+	returnFocusRef: React.MutableRefObject<HTMLElement | null>;
+	windowsAtOpenRef: React.MutableRefObject<Set<HTMLElement>>;
+} | null>(null);
 
 function resolveTriggerForPopup(popup: HTMLElement): HTMLElement | null {
 	const labelledBy = popup.getAttribute("aria-labelledby");
@@ -78,10 +82,12 @@ function Dialog({
 	...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
 	const returnFocusRef = React.useRef<HTMLElement | null>(null);
+	const windowsAtOpenRef = React.useRef<Set<HTMLElement>>(new Set());
 	const prevOpenRef = React.useRef(false);
 	const isOpen = open ?? props.defaultOpen ?? false;
 	if (isOpen && !prevOpenRef.current) {
 		returnFocusRef.current = captureFocusTarget();
+		windowsAtOpenRef.current = new Set(openFocusWindows());
 	}
 	prevOpenRef.current = Boolean(isOpen);
 
@@ -93,14 +99,16 @@ function Dialog({
 		(nextOpen: boolean) => {
 			if (nextOpen && !prevOpenRef.current) {
 				returnFocusRef.current = captureFocusTarget();
+				windowsAtOpenRef.current = new Set(openFocusWindows());
 			}
 			prevOpenRef.current = nextOpen;
 			handleOpenChange(nextOpen);
 		},
 		[handleOpenChange],
 	);
+	const focusContext = React.useMemo(() => ({ returnFocusRef, windowsAtOpenRef }), []);
 	return (
-		<DialogReturnFocusContext.Provider value={returnFocusRef}>
+		<DialogReturnFocusContext.Provider value={focusContext}>
 			<DialogPrimitive.Root
 				open={open}
 				onOpenChange={handleDialogOpenChange}
@@ -148,7 +156,8 @@ const DialogContent = React.forwardRef<
 		restoreFocus?: boolean;
 	}
 >(({ className, children, inset = "regular", layout = "anatomy", restoreFocus = true, style, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
-	const returnFocusRef = React.useContext(DialogReturnFocusContext);
+	const focusContext = React.useContext(DialogReturnFocusContext);
+	const returnFocusRef = focusContext?.returnFocusRef ?? null;
 	const selfRef = React.useRef<HTMLDivElement | null>(null);
 	const composedRef = React.useCallback(
 		(node: HTMLDivElement | null) => {
@@ -204,6 +213,17 @@ const DialogContent = React.forwardRef<
 				const topmostOpen = openModals.at(-1) ?? null;
 				if (topmostOpen && (!target || !topmostOpen.contains(target))) {
 					e.preventDefault();
+					return;
+				}
+				// A command can open a floating tool before this dialog finishes its exit animation.
+				// The new window owns the keys; pass on our editor trigger instead of focusing behind it.
+				const newWindow = !topmostOpen && openFocusWindows()
+					.filter((window) => !focusContext?.windowsAtOpenRef.current.has(window))
+					.at(-1);
+				if (newWindow) {
+					e.preventDefault();
+					if (isRestorableFocusTarget(target)) inheritWindowReturnFocus(newWindow, target);
+					if (!newWindow.contains(document.activeElement)) newWindow.focus({ preventScroll: true });
 					return;
 				}
 				if (isRestorableFocusTarget(target)) {

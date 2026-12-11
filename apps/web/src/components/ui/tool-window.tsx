@@ -13,7 +13,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { editorRoomWidth } from "./chat-inset";
-import { isRestorableFocusTarget } from "./dialog";
+import { captureFocusTarget, isRestorableFocusTarget } from "./dialog";
+import { registerWindowReturnFocus } from "./window-focus-return";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
 import { computeDragRect, fitToolRect, TITLE_BAR, type ToolRect, type ToolResizeEdge, useToolWindows } from "./tool-window-store";
 import { WS_GAP, WS_HEADER_H, WS_ICON_BOX, WS_INSET, WsIconButton } from "./workspace-window";
@@ -284,13 +285,10 @@ export function ToolWindow({ id, title, subtitle, toolbar, defaultRect, minSize,
 	const capturedFocusRef = useRef(false);
 	if (!capturedFocusRef.current) {
 		capturedFocusRef.current = true;
-		if (typeof document !== "undefined") {
-			const activeEl = document.activeElement;
-			if (activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== document.documentElement) {
-				returnFocusRef.current = activeEl;
-			}
-		}
+		returnFocusRef.current = captureFocusTarget();
 	}
+
+	useLayoutEffect(() => registerWindowReturnFocus(root.current, returnFocusRef), [host]);
 
 	// Restore focus to the connected triggering control on close unless another modal/window now owns focus.
 	useEffect(() => {

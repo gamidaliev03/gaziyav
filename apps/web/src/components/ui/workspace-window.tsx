@@ -44,7 +44,8 @@ import {
 	type WorkspaceRoom,
 } from "./workspace-window-store";
 import { editorRoomWidth } from "./chat-inset";
-import { isRestorableFocusTarget } from "./dialog";
+import { captureFocusTarget, isRestorableFocusTarget } from "./dialog";
+import { registerWindowReturnFocus } from "./window-focus-return";
 import { useDisplayHost, useHostRoom } from "@/displays/host";
 
 /** The header's height; an icon button's box; the gap between two header items; the inset of the last button. */
@@ -417,13 +418,10 @@ export function WorkspaceWindow({ id, title, tools = [], minSize, onClose, onEsc
 	const capturedFocusRef = useRef(false);
 	if (!capturedFocusRef.current) {
 		capturedFocusRef.current = true;
-		if (typeof document !== "undefined") {
-			const activeEl = document.activeElement;
-			if (activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== document.documentElement) {
-				returnFocusRef.current = activeEl;
-			}
-		}
+		returnFocusRef.current = captureFocusTarget();
 	}
+
+	useLayoutEffect(() => registerWindowReturnFocus(root, returnFocusRef), [root]);
 
 	// opens with the keys inside it; on close the focus goes back where it was in the editor
 	useEffect(() => {
