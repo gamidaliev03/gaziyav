@@ -44,6 +44,7 @@ const reaper = require("./modules/reaper");
 const exportIpc = require("./modules/export-ipc");
 const jobsJournal = require("./modules/jobs-journal");
 const { interruptedJobs, reportInterrupted } = require("./modules/recovery-jobs");
+const { createCloseGuard } = require("./modules/close-guard");
 // The Claude chat column beside the editor (OpenFilm's chat and agent host, MIT): its own page and view, loaded lazily.
 const agentHost = require("./modules/agent-host");
 // A second display: what it is, its mode («Монтаж», «Монитор», «Цвет»…), the windows on it (modules/displays.js).
@@ -626,6 +627,13 @@ function createWindow() {
 	if (prefs.maximized) mainWindow.maximize();
 	const win = mainWindow;
 	const wc = win.webContents;
+	// Only the initial splash is known to have no editor state. The server may
+	// become unavailable again after editing, so serverReady is not a close gate.
+	let editorNavigationStarted = false;
+	wc.on("did-start-navigation", (details, url, _inPlace, isMainFrame) => {
+		const target = details.url ?? url;
+		if ((details.isMainFrame ?? isMainFrame) && typeof target === "string" && isInternal(target)) editorNavigationStarted = true;
+	});
 	watchFreezes(win);
 	agentHost.attach(win); // the chat column follows this window (its project, its size)
 	displays.attach(win); // which display is the main one follows this window (modules/displays.js)
@@ -754,31 +762,39 @@ function createWindow() {
 	win.on("enter-full-screen", markFullscreen);
 	win.on("leave-full-screen", markFullscreen);
 
-	// Closing saves the open project first (and refreshes its thumbnail), then closes for real.
-	let closeState = "open";
+	// Closing requires an explicit durable-save acknowledgement. A failed or
+	// unavailable journal is not a substitute for that acknowledgement.
+	const closeGuard = createCloseGuard({
+		save: () => wc.executeJavaScript("typeof window.__studioBeforeClose === 'function' ? window.__studioBeforeClose() : false"),
+		choose: async (reason) => {
+			studioLog(`[studio] close paused: ${reason}`);
+			const { response } = await dialog.showMessageBox(win, {
+				type: "warning",
+				title: "Gaziyav",
+				message: L(reason === "timeout" ? "Saving is taking longer than expected" : "Could not confirm that your latest changes were saved"),
+				detail: L("Keep this window open to protect your work. Try saving again, or close without saving and lose any changes that have not been saved."),
+				buttons: [L("Keep Open"), L("Try Saving Again"), L("Close Without Saving")],
+				defaultId: 0,
+				cancelId: 0,
+				noLink: true,
+			});
+			return ["keep-open", "retry", "discard"][response] ?? "keep-open";
+		},
+		cancelJobs: () => fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" }, signal: AbortSignal.timeout(2000) }),
+		close: () => { if (quitting) app.quit(); else win.close(); },
+		keepOpen: () => { quitting = false; },
+		isDestroyed: () => win.isDestroyed(),
+	});
 	win.on("close", (event) => {
 		clearTimeout(boundsTimer);
 		rememberBounds();
-		if (closeState === "ready" || !serverReady || wc.isCrashed()) return;
+		if (closeGuard.isAllowed() || !editorNavigationStarted) return;
 		event.preventDefault();
-		if (closeState === "saving") return;
-		closeState = "saving";
-		// The page writes a recovery journal first, so a short wait is safe even if the save is slow.
-		let timer;
-		const timeout = new Promise((r) => { timer = setTimeout(r, 2500); });
-		Promise.race([Promise.allSettled([
-			wc.executeJavaScript("window.__studioBeforeClose ? window.__studioBeforeClose() : null"),
-			fetch(`${ORIGIN}/api/cloud/cancel-on-close`, { method: "POST", headers: { "X-Studio": "1" }, signal: AbortSignal.timeout(2000) }),
-		]), timeout])
-			.catch(() => {})
-			.finally(() => {
-				clearTimeout(timer);
-				closeState = "ready";
-				if (!win.isDestroyed()) win.close();
-			});
+		void closeGuard.request();
 	});
-	// The page has already saved by then: never get stuck on "unsaved changes" when closing or quitting.
-	wc.on("will-prevent-unload", (event) => event.preventDefault());
+	win.on("closed", () => closeGuard.dispose());
+	// The DOM guard may be bypassed only after a save or an explicit discard.
+	wc.on("will-prevent-unload", (event) => { if (closeGuard.isAllowed()) event.preventDefault(); });
 
 	// in Safari/Chrome, which would carry a work link past the VPN into the Mac's own history. The owner's own edition
 	wc.setWindowOpenHandler((details) => {
@@ -977,6 +993,10 @@ const WATCH_MENU_KEYS = `(() => {
 // ---------- Menu language (Settings → General → Language; the page tells us, else the Mac's language) ----------
 
 const MENU_RU = {
+	"Saving is taking longer than expected": "Сохранение занимает больше времени, чем ожидалось",
+	"Could not confirm that your latest changes were saved": "Не удалось подтвердить сохранение последних изменений",
+	"Keep this window open to protect your work. Try saving again, or close without saving and lose any changes that have not been saved.": "Оставьте окно открытым, чтобы не потерять работу. Попробуйте сохранить ещё раз или закройте без сохранения — тогда несохранённые изменения будут потеряны.",
+	"Keep Open": "Оставить открытым", "Try Saving Again": "Повторить сохранение", "Close Without Saving": "Закрыть без сохранения",
 	"About Gaziyav": "О программе Gaziyav", "Settings…": "Настройки…", "Hide Gaziyav": "Скрыть Gaziyav", "Hide Others": "Скрыть остальные",
 	"Show All": "Показать все", "Quit Gaziyav": "Завершить Gaziyav", File: "Файл", "New Project": "Новый проект", "Import Media…": "Импортировать медиа…",
 	"Open project file…": "Открыть файл проекта…", "Save project file…": "Сохранить файл проекта…",
