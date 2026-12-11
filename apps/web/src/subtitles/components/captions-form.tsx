@@ -5,13 +5,29 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 
-export function CaptionsForm({ children, footer, ...rest }: { children: ReactNode; footer: ReactNode } & HTMLAttributes<HTMLDivElement>) {
+export function CaptionsForm({ children, footer, status, ...rest }: { children: ReactNode; footer: ReactNode; status?: string | null } & HTMLAttributes<HTMLDivElement>) {
 	return (
 		<div className="@container/captions flex h-full min-h-0 flex-col" {...rest}>
-			<div className="scrollbar-thin flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-3 pt-3 pb-3">{children}</div>
-			<div className="border-[var(--gz-divider)] flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t px-3 py-2" data-captions-footer>
-				{footer}
+			<div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+				<div className="flex min-h-full flex-col gap-3.5 px-3 py-3">{children}</div>
+			</div>
+			{/* Progress has its own bounded space: long stages cannot widen the buttons or push them below a short panel. */}
+			<div className="border-[var(--gz-divider)] flex max-h-full min-h-0 min-w-0 shrink-0 flex-col gap-2 border-t px-3 py-2" data-captions-footer>
+				{status && (
+					<div
+						role="status"
+						aria-live="polite"
+						aria-atomic="true"
+						data-captions-status
+						className="scrollbar-thin border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground animate-in fade-in flex max-h-16 min-h-0 min-w-0 items-start gap-2 overflow-y-auto rounded-lg border px-2 py-1.5 text-xs leading-snug duration-[var(--gz-dur-micro)] motion-reduce:animate-none [[data-gz-motion=reduced]_&]:animate-none"
+					>
+						<Spinner aria-hidden="true" role="presentation" aria-label={undefined} className="text-primary mt-0.5 size-3.5 shrink-0 motion-reduce:animate-none [[data-gz-motion=reduced]_&]:animate-none" />
+						<span className="min-w-0 [overflow-wrap:anywhere]">{status}</span>
+					</div>
+				)}
+				<div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5">{footer}</div>
 			</div>
 		</div>
 	);

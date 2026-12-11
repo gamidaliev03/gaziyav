@@ -18,7 +18,6 @@ import { PanelSectionTabsContext } from "@/components/editor/panels/assets/views
 import { Button } from "@/components/ui/button";
 import { PanelHeader } from "@/components/ui/panel-header";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -235,20 +234,20 @@ function AutoLyrics() {
 	return (
 		<CaptionsForm
 			data-captions-lyrics
+			status={step ? t(step) : null}
 			footer={
 				<>
 					<FooterCheck id="lyrics-replace" checked={deleteCurrent} onChange={setDeleteCurrent} data-lyrics-replace>
 						{t("Delete current lyrics")}
 					</FooterCheck>
-					<div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
+					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
 						{step && (
 							<Button size="sm" variant="ghost" onClick={() => run.current?.abort()} data-lyrics-cancel>
 								{t("Cancel")}
 							</Button>
 						)}
 						<Button size="sm" onClick={() => void generate()} disabled={!!step} data-lyrics-generate title={t("Recognizes the sung words of the music on the timeline. Runs on this Mac.")}>
-							{step && <Spinner className="mr-1" />}
-							{step ? t(step) : t("Generate")}
+							{t("Generate")}
 						</Button>
 					</div>
 				</>

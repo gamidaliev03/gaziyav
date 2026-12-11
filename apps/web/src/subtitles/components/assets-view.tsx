@@ -24,7 +24,6 @@ import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
 import { spreadPhraseWords } from "@/subtitles/chunk";
 import { getCaptionStyle, useCaptionStyleStore } from "@/subtitles/styles";
 import { TRANSLATE_LANGUAGES, translateCaptionTrack } from "@/subtitles/translate";
-import { Spinner } from "@/components/ui/spinner";
 import { generateLocalCaptions } from "@/transcribe/captions";
 import { loadLanguage, loadWordsPerLine, MAX_WORDS_PER_LINE, saveLanguage, saveWordsPerLine } from "@/transcribe/prefs";
 import { selectedSpeechClip, speechTargetLabel } from "@/transcribe/timeline";
@@ -261,12 +260,13 @@ export function Captions() {
 	return (
 		<CaptionsForm
 			data-captions-auto
+			status={isProcessing ? t(processing.step) : null}
 			footer={
 				<>
 					<FooterCheck id="captions-replace" checked={replaceCurrent} onChange={setReplaceCurrent} data-captions-replace>
 						{t("Delete current captions")}
 					</FooterCheck>
-					<div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
+					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
 						{isProcessing && localRun.current && (
 							<Button type="button" size="sm" variant="ghost" onClick={() => localRun.current?.abort()} data-captions-cancel>
 								{t("Cancel")}
@@ -280,8 +280,7 @@ export function Captions() {
 							title={activeDiagnostics.length > 0 ? t("Add a clip with speech to the timeline") : targetLabel}
 							data-captions-generate
 						>
-							{isProcessing && <Spinner className="mr-1" />}
-							{isProcessing ? t(processing.step) : t("Generate")}
+							{t("Generate")}
 						</Button>
 					</div>
 				</>
