@@ -1,0 +1,156 @@
+{
+  "beforeCases": 23,
+  "afterCases": 23,
+  "exactSemanticPairs": 23,
+  "beforeNotifications": 108,
+  "afterNotifications": 22,
+  "comparedFields": [
+    "changed",
+    "final",
+    "mediaWrites",
+    "pauseCalls",
+    "loadCalls",
+    "snapshots",
+    "pendingFrames"
+  ],
+  "cases": [
+    {
+      "name": "paused changed seek",
+      "beforeNotifications": 6,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "paused equal seek",
+      "beforeNotifications": 6,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "native timeupdate changed",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "native timeupdate equal",
+      "beforeNotifications": 3,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "native seeked equal",
+      "beforeNotifications": 3,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "play and native play before promise resolution",
+      "beforeNotifications": 9,
+      "afterNotifications": 4,
+      "semanticDifferences": []
+    },
+    {
+      "name": "forward advanced frame",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "forward unchanged media frame",
+      "beforeNotifications": 3,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "stop",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "already stopped",
+      "beforeNotifications": 3,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "decode error",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "same decode error",
+      "beforeNotifications": 3,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "retry",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "retry while recovering",
+      "beforeNotifications": 0,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "stale media token",
+      "beforeNotifications": 0,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "canplay after retry",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "scrub including duplicate pointer and final release coordinate",
+      "beforeNotifications": 24,
+      "afterNotifications": 3,
+      "semanticDifferences": []
+    },
+    {
+      "name": "scrub Escape restores exact origin",
+      "beforeNotifications": 18,
+      "afterNotifications": 3,
+      "semanticDifferences": []
+    },
+    {
+      "name": "trim keeps transient preview and commits final pointer coordinate",
+      "beforeNotifications": 0,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    },
+    {
+      "name": "play before ended",
+      "beforeNotifications": 6,
+      "afterNotifications": 3,
+      "semanticDifferences": []
+    },
+    {
+      "name": "final frame",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "ended",
+      "beforeNotifications": 3,
+      "afterNotifications": 1,
+      "semanticDifferences": []
+    },
+    {
+      "name": "old asset setters and callbacks after switch",
+      "beforeNotifications": 0,
+      "afterNotifications": 0,
+      "semanticDifferences": []
+    }
+  ]
+}

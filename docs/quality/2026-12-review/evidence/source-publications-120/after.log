@@ -1,0 +1,80 @@
+bun test v1.2.18 (0d4089ea)
+
+src/components/editor/panels/assets/source/__tests__/source-publications-120.test.ts:
+{"phase":"after","cases":[{"name":"paused changed seek","notifications":1},{"name":"paused equal seek","notifications":0},{"name":"native timeupdate changed","notifications":1},{"name":"native timeupdate equal","notifications":0},{"name":"native seeked equal","notifications":0},{"name":"play and native play before promise resolution","notifications":4},{"name":"forward advanced frame","notifications":1},{"name":"forward unchanged media frame","notifications":0},{"name":"stop","notifications":1},{"name":"already stopped","notifications":0},{"name":"decode error","notifications":1},{"name":"same decode error","notifications":0},{"name":"retry","notifications":1},{"name":"retry while recovering","notifications":0},{"name":"stale media token","notifications":0},{"name":"canplay after retry","notifications":1},{"name":"scrub including duplicate pointer and final release coordinate","notifications":3},{"name":"scrub Escape restores exact origin","notifications":3},{"name":"trim keeps transient preview and commits final pointer coordinate","notifications":0},{"name":"play before ended","notifications":3},{"name":"final frame","notifications":1},{"name":"ended","notifications":1},{"name":"old asset setters and callbacks after switch","notifications":0}]}
+(pass) source subscribers skip repeated values while real transport and source-range callbacks retain their timing [41.86ms]
+(pass) pending mode, selection scope, rate and immutable diagnostic revisions still reach source subscribers [13.24ms]
+
+src/components/editor/panels/assets/source/__tests__/skim.test.ts:
+(pass) I / O with a tile's hover line > the pointer over the open item's tile: I marks at the line [0.64ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > the pointer rests on the tile and the arrows step the playhead: I and O mark at the playhead [1.26ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > every key that moves the playhead lets go of the resting line [6.41ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > the pointer moves over the tile again: its line is the playhead again
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > a mark does not let go of the line (I then O at the same hover spot keep working)
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > an item opened with the pointer over its tile opens at the line; opened any other way, at its start [0.23ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) I / O with a tile's hover line > the pointer over ANOTHER item's tile: keys step the open item, I still marks the hovered one at its line
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+
+src/components/editor/panels/assets/source/__tests__/source-monitor-remediation.test.ts:
+(pass) EDIT-09: Reconcile reverse shuttle with Stop, Space, frame step, scrub, and asset switch > J -> K, J -> Space, J -> Arrow, and J -> scrub immediately stop reverse shuttle on both video and audio [10.13ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) EDIT-09: Reconcile reverse shuttle with Stop, Space, frame step, scrub, and asset switch > Shuttle rate caps at 8x on 5th request and switching from A to B during motion leaves no residual stepping, sound, or marks [135.10ms]
+(pass) EDIT-10 & edit-drills: Reliable source timecode, rational marks, and marked duration > Video minute boundaries across 24, 25, 30, 30000/1001 (NDF & DF), and 60 fps and audio millisecond rounding [140.83ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) EDIT-10 & edit-drills: Reliable source timecode, rational marks, and marked duration > Inclusive 25 fps and 30000/1001 drills: In=25..Out=49 (25 frames) and single-frame 99..99 without fractional drift [988.33ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) EDIT-11: Source playback at marked boundaries (Free Play vs Play Selection) > 60 fps [2 s, 4 s): frames 120..239 (120 frames), free Play continues past Out without rewinding 239/60, Play Selection enforces [In, Out) forward and reverse at 1x/2x/4x/8x [38.52ms]
+(pass) EDIT-12: Surface unreadable media, missing sources, and rejected Source playback > Rejected play leaves no active loops, preserves autoplay intent on NotAllowedError, deduplicates announcements, ignores stale asset errors, and retries once [4.96ms]
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'studio-source-marks', the given storage is currently unavailable.
+(pass) EDIT-13: Make source-range drag cancellable, single-pointer safe, and keyboard accessible > Transient preview, rollback on pointercancel / lostpointercapture / Escape, single commit on release, right-edge clamp, secondary touch ignore, and keyboard boundary edits [2.95ms]
+(pass) EDIT-13: Make source-range drag cancellable, single-pointer safe, and keyboard accessible > DATA-REVIEW-06: pointerUp uses final release coordinates for move-range, trim-in/out, out-of-bounds clamp/snap, and preserves cancel/multi-pointer semantics [2.26ms]
+(pass) DATA-REVIEW-05: Native play event generation ownership and autoplay intent consumption > onMediaPlay before play() resolves consumes autoplay intent once; seek + canplay stays stopped [1.25ms]
+(pass) DATA-REVIEW-05: Native play event generation ownership and autoplay intent consumption > explicit Stop or Seek before play() resolves or before first canplay prevents late autoplay restart [3.81ms]
+
+ 19 pass
+ 0 fail
+ 343 expect() calls
+Ran 19 tests across 3 files. [19.23s]
+       19,27 real         0,71 user         0,22 sys
+            98336768  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                6383  page reclaims
+                  86  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   0  voluntary context switches
+                3630  involuntary context switches
+          1789730749  instructions retired
+          1933293198  cycles elapsed
+            59245480  peak memory footprint

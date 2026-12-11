@@ -1,0 +1,1427 @@
+{
+  "phase": "after",
+  "testKind": "actual controller and Zustand; controlled media and clock; no browser",
+  "records": [
+    {
+      "name": "paused changed seek",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.2,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "loading"
+        }
+      },
+      "mediaWrites": [
+        1.2
+      ],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 0,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "paused equal seek",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.2,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "loading"
+        }
+      },
+      "mediaWrites": [
+        1.2
+      ],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "native timeupdate changed",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.24,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "loading"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "native timeupdate equal",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.24,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "loading"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "native seeked equal",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.24,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "loading"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "play and native play before promise resolution",
+      "notifications": 4,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "pending",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.24,
+        "playing": true,
+        "mode": "forward",
+        "scope": "free",
+        "rate": 1,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": false,
+          "mode": "pending",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "loading"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 0
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 1.24,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 1
+    },
+    {
+      "name": "forward advanced frame",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": true,
+        "mode": "forward",
+        "scope": "free",
+        "rate": 1,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 1
+    },
+    {
+      "name": "forward unchanged media frame",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": true,
+        "mode": "forward",
+        "scope": "free",
+        "rate": 1,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 1
+    },
+    {
+      "name": "stop",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "already stopped",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 0
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "decode error",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "failed",
+            "errorKind": "decode",
+            "message": "«synthetic.mp4» could not be decoded. Retry loading or relink a valid copy.",
+            "announcementKey": "publication-source-a:1:failed:decode"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "failed",
+          "errorKind": "decode",
+          "message": "«synthetic.mp4» could not be decoded. Retry loading or relink a valid copy.",
+          "announcementKey": "publication-source-a:1:failed:decode"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "failed",
+            "errorKind": "decode",
+            "message": "«synthetic.mp4» could not be decoded. Retry loading or relink a valid copy.",
+            "announcementKey": "publication-source-a:1:failed:decode"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "same decode error",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 1,
+          "status": "failed",
+          "errorKind": "decode",
+          "message": "«synthetic.mp4» could not be decoded. Retry loading or relink a valid copy.",
+          "announcementKey": "publication-source-a:1:failed:decode"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 1,
+            "status": "failed",
+            "errorKind": "decode",
+            "message": "«synthetic.mp4» could not be decoded. Retry loading or relink a valid copy.",
+            "announcementKey": "publication-source-a:1:failed:decode"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "retry",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "recovering"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "recovering"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 1,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "recovering"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "retry while recovering",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "recovering"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [],
+      "pendingFrames": 0
+    },
+    {
+      "name": "stale media token",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "recovering"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [],
+      "pendingFrames": 0
+    },
+    {
+      "name": "canplay after retry",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 1.28,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "scrub including duplicate pointer and final release coordinate",
+      "notifications": 3,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 6,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 9.899999999999999,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [
+        2,
+        6,
+        6,
+        9.899999999999999
+      ],
+      "pauseCalls": 4,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 1.28,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 2,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 6,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 6,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 6,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 6,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "scrub Escape restores exact origin",
+      "notifications": 3,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 3,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 8,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 9.899999999999999,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [
+        3,
+        8,
+        9.899999999999999
+      ],
+      "pauseCalls": 3,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 3,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 3,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 8,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 8,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "trim keeps transient preview and commits final pointer coordinate",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 9.899999999999999,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [],
+      "pendingFrames": 0
+    },
+    {
+      "name": "play before ended",
+      "notifications": 3,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "pending",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 9.899999999999999,
+        "playing": true,
+        "mode": "forward",
+        "scope": "free",
+        "rate": 1,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": false,
+          "mode": "pending",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        },
+        {
+          "assetId": "publication-source-a",
+          "time": 9.899999999999999,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 1
+    },
+    {
+      "name": "final frame",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 12,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 12,
+        "playing": true,
+        "mode": "forward",
+        "scope": "free",
+        "rate": 1,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 0,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 12,
+          "playing": true,
+          "mode": "forward",
+          "scope": "free",
+          "rate": 1,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 1,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 1
+    },
+    {
+      "name": "ended",
+      "notifications": 1,
+      "changed": [
+        {
+          "assetId": "publication-source-a",
+          "time": 12,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          }
+        }
+      ],
+      "final": {
+        "assetId": "publication-source-a",
+        "time": 12,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": {
+          "assetId": "publication-source-a",
+          "requestToken": 2,
+          "status": "ready"
+        }
+      },
+      "mediaWrites": [],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [
+        {
+          "assetId": "publication-source-a",
+          "time": 12,
+          "playing": false,
+          "mode": "stopped",
+          "scope": "free",
+          "rate": 0,
+          "requestToken": 2,
+          "diagnostics": {
+            "assetId": "publication-source-a",
+            "requestToken": 2,
+            "status": "ready"
+          },
+          "activeLoopCount": 0,
+          "announcementCount": 1
+        }
+      ],
+      "pendingFrames": 0
+    },
+    {
+      "name": "old asset setters and callbacks after switch",
+      "notifications": 0,
+      "changed": [],
+      "final": {
+        "assetId": "publication-source-b",
+        "time": 0,
+        "playing": false,
+        "mode": "stopped",
+        "scope": "free",
+        "rate": 0,
+        "diagnostics": null
+      },
+      "mediaWrites": [],
+      "pauseCalls": 1,
+      "loadCalls": 0,
+      "snapshots": [],
+      "pendingFrames": 0
+    }
+  ]
+}
