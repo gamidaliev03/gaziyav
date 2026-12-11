@@ -1,14 +1,16 @@
 "use client";
 
-// AI video (Media → Generate → AI video): every supported mode of the Modal video generators — text, a start
-// frame, first + last frame, reference pictures and a clip continued. One list per mode, cheapest first; each model
-// draws its own inputs and settings from its schema (schema-form.tsx). One compact form: the mode, only the inputs
-// the model needs (from Media, the selected timeline clip or a file), the model with its price, its settings, the
-// estimated price of this run, one Generate button.
-import { useEffect, useMemo, useRef, useState } from "react";
+// AI video (Media → Generate → AI video): all 8 real video modes (text, image, frames, reference, motion, edit, avatar,
+// extend) powered by Modal & WaveSpeed schemas:
+//  - Single unified AttachmentComposer ('+' → Timeline / Media pool / Computer + drag-drop + paste) inside PromptComposer
+//  - Zero stacked Reference Picture / Clip / Sound skyscraper cards or repetitive Media | Timeline | File walls
+//  - State-driven ToolLayout (composerMode="unified"): full-window 2-zone composer before 1st result → resizable split after
+//  - Zero silent loss on mode/model/provider switch; external project-scoped drafts survive panel↔window & project switches
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import {
+	AlertCircleIcon,
 	ArrowDown01Icon,
 	AspectRatioIcon,
 	Clock01Icon,
@@ -16,7 +18,6 @@ import {
 	Forward01Icon,
 	FullScreenIcon,
 	Image01Icon,
-	InformationCircleIcon,
 	Layers01Icon,
 	Motion01Icon,
 	PaintBrush01Icon,
@@ -38,16 +39,43 @@ import { useHandover } from "@/generate/handover";
 import { useEditor } from "@/editor/use-editor";
 import { openFalSettings, useKeys } from "@/fal/client";
 import { usd } from "@/fal/models";
-import { asVideoModel, KIE_ONLY_MODES, VIDEO_MODES, lengthFromInput, priceParts, takesPrompt, type VideoMode, type VideoModel, type VideoOptions, videoDefaults, videoDefaultsOf, videoModel, videoModelsFor, videoModes, videoProblem } from "@/fal/video";
+import {
+	asVideoModel,
+	KIE_ONLY_MODES,
+	lengthFromInput,
+	priceParts,
+	takesPrompt,
+	VIDEO_MODES,
+	videoDefaults,
+	videoDefaultsOf,
+	type VideoMode,
+	type VideoModel,
+	videoModel,
+	videoModelsFor,
+	videoModes,
+	type VideoOptions,
+	videoProblem,
+} from "@/fal/video";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
 import { ModelPicker, type ModelOption } from "./model-picker";
 import { type PointInput, type PointModel, pointModels, pointUpload, usePoint } from "../client";
+import { AttachmentComposer } from "./attachment-composer";
+import {
+	type AttachedItem,
+	type AttachmentRoleSpec,
+	localizeAttachmentMessage,
+	makeAttachmentUid,
+	mediaTypeOfSource,
+	reconcileAttachmentsForModel,
+	sourceMetadataOf,
+	validateAttachments,
+} from "./attachment-roles";
 import { asModel, useSchemaRun } from "./schema-form";
-import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, SourcePick, sourceSig, type SourceType } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, sourceKey, sourceSig, type SourceType } from "./source-pick";
 import { ActiveJobLine } from "./active-job";
 import { chooseHere } from "@/settings/project-defaults";
-import { EnginePill, GenerationActions, GenerationProblem, PromptComposer, StudioWelcome } from "./generation-actions";
+import { EnginePill, GenerationActions, GenerationProblem, PromptComposer } from "./generation-actions";
 
 const MODE_ICON: Record<VideoMode, Parameters<typeof HugeiconsIcon>[0]["icon"]> = {
 	text: TextIcon,
@@ -71,6 +99,54 @@ const PLACEHOLDERS: Record<VideoMode, string> = {
 	extend: "What happens next: the action, the camera, the mood…",
 };
 
+/** Maps every VideoMode + fixed model capabilities to explicit AttachmentRoleSpec[] for the unified AttachmentComposer. */
+export function fixedVideoAttachmentRoles(
+	mode: VideoMode,
+	model?: Pick<VideoModel, "maxImages" | "picture">,
+): AttachmentRoleSpec[] {
+	switch (mode) {
+		case "text":
+			return [];
+		case "image":
+			return [{ id: "first_frame", label: "First frame", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true }];
+		case "frames":
+			return [
+				{ id: "first_frame", label: "First frame", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
+				{ id: "last_frame", label: "Last frame", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
+			];
+		case "reference":
+			return [
+				{
+					id: "ref_image",
+					label: "Reference",
+					accept: ["image"],
+					max: model?.maxImages ?? 4,
+					required: true,
+					allowPlayheadFrame: true,
+				},
+			];
+		case "extend":
+			return [{ id: "video", label: "Source clip", accept: ["video"], max: 1, required: true }];
+		case "edit":
+			return [
+				{ id: "video", label: "Source video", accept: ["video"], max: 1, required: true },
+				...(model?.picture
+					? [{ id: "first_frame", label: "Style / Reference", accept: ["image" as const], max: 1, required: false, allowPlayheadFrame: true }]
+					: []),
+			];
+		case "motion":
+			return [
+				{ id: "first_frame", label: "Subject", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
+				{ id: "video", label: "Motion reference", accept: ["video"], max: 1, required: true },
+			];
+		case "avatar":
+			return [
+				{ id: "first_frame", label: "Portrait", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
+				{ id: "audio", label: "Voice audio", accept: ["audio"], max: 1, required: true, allowRecord: true },
+			];
+	}
+}
+
 /** Focus the handover's prompt until the user chooses another control. */
 function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMode) {
 	const previous = document.activeElement;
@@ -86,9 +162,13 @@ function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMo
 	const capture = { capture: true, signal: listeners.signal };
 	document.addEventListener("pointerdown", cancel, capture);
 	document.addEventListener("keydown", cancel, capture);
-	document.addEventListener("focusin", (event) => {
-		if (event.target !== focusedPrompt) cancel();
-	}, capture);
+	document.addEventListener(
+		"focusin",
+		(event) => {
+			if (event.target !== focusedPrompt) cancel();
+		},
+		capture,
+	);
 	document.addEventListener("visibilitychange", cancel, capture);
 
 	const focus = () => {
@@ -110,8 +190,6 @@ function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMo
 		focusedPrompt = prompt;
 		prompt.focus({ preventScroll: true });
 		if (document.activeElement !== prompt || observer) return cancel();
-		// The live catalog can replace the local prompt. Restore it only if that
-		// removal left focus on the body and nothing else has claimed it.
 		observer = new MutationObserver(() => {
 			if (focusedPrompt?.isConnected) return;
 			window.cancelAnimationFrame(frame);
@@ -119,26 +197,31 @@ function focusHandoverPrompt(getForm: () => HTMLDivElement | null, mode: VideoMo
 		});
 		observer.observe(form, { childList: true, subtree: true });
 	};
-	// Let React commit the selected mode and close the context menu before moving focus.
-	frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(focus); });
+	frame = window.requestAnimationFrame(() => {
+		frame = window.requestAnimationFrame(focus);
+	});
 	return cancel;
 }
 
-/** A per-second price with its own precision: $0.0216 · $0.07 · $0.242 (two decimals would round $0.0216 to $0.02). */
-// The rate exactly as the API bills it ($0.2419/s, $0.0097/s); three digits rounded $0.2419 to $0.242.
 const perSecond = (v: number) => usd(v);
 
-/**
- * `results`: the result cards, drawn at the end of the form's own scroller. One scroller for the whole panel: with the
- * cards under the pinned Generate bar the panel scrolled as well, and once it had scrolled down to a card the form's
- * fields sat above the panel's edge, where a wheel over them moved nothing (check-flow Reference at 1440×900, 07.11).
- */
-export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof usePoint.getState>["start"]; results?: React.ReactNode }) {
+export function VideoComposer({
+	onStart,
+	results,
+	resultsState,
+	resultsCount,
+}: {
+	onStart: ReturnType<typeof usePoint.getState>["start"];
+	results?: React.ReactNode;
+	resultsState?: "empty" | "populated";
+	resultsCount?: number;
+}) {
 	const t = useT();
 	const editor = useEditor();
 	const prefs = usePoint((s) => s.video);
 	const setPrefs = usePoint((s) => s.setVideo);
-	// A request started on the home page (the AI video tile) opens here, already typed.
+	const allJobs = usePoint((s) => s.jobs);
+
 	const [draft] = useState(() => {
 		const d = usePoint.getState().draft;
 		return d?.kind === "video" ? d : null;
@@ -147,44 +230,52 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		if (draft) usePoint.getState().setDraft(null);
 	}, [draft]);
 
-	// The selected provider's available modes and schema rows.
 	const keys = useKeys();
 	const connected = usePoint((state) => state.status?.backend);
 	const backend = connected ?? keys?.backend ?? "modal";
 	const [available, setAvailable] = useState<{ backend: typeof backend; rows: PointModel[] } | null>(null);
-	const [savedMode, setModeState] = useState<VideoMode>(prefs.mode ?? "text");
+	const savedMode: VideoMode = prefs.mode ?? "text";
 	const liveModels = available?.backend === backend ? available.rows : null;
+	const allModeMeta = useMemo(() => [...VIDEO_MODES, ...KIE_ONLY_MODES], []);
 	const modes = liveModels?.length
-		? [...VIDEO_MODES, ...KIE_ONLY_MODES].filter((item) => liveModels.some((model) => model.mode === item.id))
+		? allModeMeta.filter((item) => liveModels.some((model) => model.mode === item.id))
 		: videoModes({ kie: false, backend });
-	const mode: VideoMode = modes.some((item) => item.id === savedMode) ? savedMode : modes[0]?.id ?? "text";
+	const modeSupported = modes.some((item) => item.id === savedMode);
+	const unsupportedModeMeta = !modeSupported ? (allModeMeta.find((item) => item.id === savedMode) ?? null) : null;
+	const mode: VideoMode = modeSupported ? savedMode : (modes[0]?.id ?? "text");
 	const list = useMemo(() => videoModelsFor(mode, { kie: false, backend }), [mode, backend]);
+
 	useEffect(() => {
 		let off = false;
 		pointModels("video", "all", backend)
-			.then((rows) => { if (!off) setAvailable({ backend, rows }); })
-			.catch((e) => { if (!off) toast.error(e instanceof Error ? e.message : String(e)); });
-		return () => { off = true; };
+			.then((rows) => {
+				if (!off) setAvailable({ backend, rows });
+			})
+			.catch((e) => {
+				if (!off) toast.error(e instanceof Error ? e.message : String(e));
+			});
+		return () => {
+			off = true;
+		};
 	}, [backend]);
+
 	const modelPref = backend === "modal" ? mode : `wavespeed:${mode}`;
-	const servedRows = liveModels?.filter((model) => model.mode === mode) ?? [];
+	const servedRows = unsupportedModeMeta ? [] : (liveModels?.filter((model) => model.mode === mode) ?? []);
 	const pickedRow = servedRows.find((row) => row.id === prefs.models?.[modelPref]) ?? servedRows.find((row) => row.default) ?? servedRows[0];
-	const wsRow = pickedRow?.fields?.length ? pickedRow : undefined;
-	const model: VideoModel = (wsRow ? asVideoModel(asModel(wsRow, "video", mode)) : null)
-		?? list.find((item) => item.id === prefs.models?.[modelPref])
-		?? (videoModel(videoDefaultsOf({ kie: false, backend })[mode]) as VideoModel);
-	// A mode change shows its form from the top (the panel may have been scrolled down to a result card: the new form's
-	// first fields sat above the panel's edge, and a wheel over them moved nothing — check-flow, 07.11).
+	const wsRow = !unsupportedModeMeta && pickedRow?.fields?.length ? pickedRow : undefined;
+	const model: VideoModel =
+		(wsRow ? asVideoModel(asModel(wsRow, "video", mode)) : null) ??
+		list.find((item) => item.id === prefs.models?.[modelPref]) ??
+		(videoModel(videoDefaultsOf({ kie: false, backend })[mode]) as VideoModel);
+
 	const form = useRef<HTMLDivElement>(null);
 	const setMode = (m: VideoMode) => {
-		setModeState(m);
 		setPrefs({ mode: m });
 		window.requestAnimationFrame(() => {
 			form.current?.scrollTo({ top: 0 });
 			form.current?.scrollIntoView({ block: "start" });
 		});
 	};
-	// a text-to-video model picked here is the open project's pick of Video (Settings' outside a project)
 	const setModel = (id: string) => {
 		setPrefs({ models: { [modelPref]: id } });
 		if (mode === "text") void chooseHere("video", id).catch(() => {});
@@ -195,24 +286,68 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	useEffect(() => {
 		if (draft?.prompt) setPrompt(draft.prompt);
 	}, [draft]);
+
 	const canvas = useEditor((e) => e.project.getActiveOrNull()?.settings.canvasSize ?? null, ["project"]);
+	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const tracks = useEditor((e) => e.scenes.getActiveSceneOrNull()?.tracks ?? null, ["scenes", "timeline"]);
 	const portrait = !canvas || canvas.height >= canvas.width;
-	// Settings: what the user changed; the rest is the model's default (a new model keeps what it also offers).
+
+	// Truthful project-scoped resultsState (includes queued, running, failed, done & saved history — NEVER GenStage.takeCount).
+	const derivedJobsCount = useMemo(
+		() => allJobs.filter((j) => j.projectId === (activeProject ?? "") && j.kind === "video").length,
+		[allJobs, activeProject],
+	);
+	const effectiveResultsCount = resultsCount ?? derivedJobsCount;
+	const effectiveResultsState: "empty" | "populated" = resultsState ?? (effectiveResultsCount > 0 ? "populated" : "empty");
+
+	// External project-scoped drafts (survive panel → window → other AI → Bring back and project switches).
 	const [set, setSet] = useDraft<VideoOptions>("video.options", {});
 	const [seed, setSeed] = useDraft("video.seed", "");
 	const [negative, setNegative] = useDraft("video.negative", "");
 	const [more, setMore] = useDraft("video.more", false);
-	// Inputs, kept across modes (the same photo serves Image, Motion and Avatar).
-	const [start, setStart] = useDraft<Source | null>("video.start", null);
-	const [end, setEnd] = useDraft<Source | null>("video.end", null);
-	const [refs, setRefs] = useDraft<Source[]>("video.refs", []);
-	const [clip, setClip] = useDraft<Source | null>("video.clip", null);
-	const [sound, setSound] = useDraft<Source | null>("video.sound", null);
+
+	// Shared unified attachment list with `useSchemaRun` (so catalog load & backend switch NEVER lose attachments!).
+	const [storedAttachments, setStoredAttachments] = useDraft<AttachedItem[]>("ws.video.attachments", []);
+	// Legacy draft keys kept read-only for seamless 1-time migration.
+	const [legacyStart, setLegacyStart] = useDraft<Source | null>("video.start", null);
+	const [legacyEnd, setLegacyEnd] = useDraft<Source | null>("video.end", null);
+	const [legacyRefs, setLegacyRefs] = useDraft<Source[]>("video.refs", []);
+	const [legacyClip, setLegacyClip] = useDraft<Source | null>("video.clip", null);
+	const [legacySound, setLegacySound] = useDraft<Source | null>("video.sound", null);
 	const [busy, setBusy] = useState(false);
-	// A picture or a clip handed on from a result, Media or the timeline (generate/handover.ts): its tab, its inputs set,
-	// the words field focused — read once.
-	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
-	const handed = useHandover((h) => h.pending?.projectId === activeProject ? h.pending : null);
+
+	const rawAttachments = useMemo((): AttachedItem[] => {
+		if (storedAttachments.length > 0) return storedAttachments;
+		const migrated: AttachedItem[] = [];
+		if (legacyStart) migrated.push({ uid: makeAttachmentUid(), source: legacyStart, roleId: "first_frame", status: "ready" });
+		if (legacyEnd) migrated.push({ uid: makeAttachmentUid(), source: legacyEnd, roleId: "last_frame", status: "ready" });
+		for (const r of legacyRefs) {
+			if (r) migrated.push({ uid: makeAttachmentUid(), source: r, roleId: "ref_image", status: "ready" });
+		}
+		if (legacyClip) migrated.push({ uid: makeAttachmentUid(), source: legacyClip, roleId: "video", status: "ready" });
+		if (legacySound) migrated.push({ uid: makeAttachmentUid(), source: legacySound, roleId: "audio", status: "ready" });
+		return migrated;
+	}, [storedAttachments, legacyStart, legacyEnd, legacyRefs, legacyClip, legacySound]);
+
+	const clearLegacyInputs = useCallback(() => {
+		if (legacyStart) setLegacyStart(null);
+		if (legacyEnd) setLegacyEnd(null);
+		if (legacyRefs.length) setLegacyRefs([]);
+		if (legacyClip) setLegacyClip(null);
+		if (legacySound) setLegacySound(null);
+	}, [legacyClip, legacyEnd, legacyRefs.length, legacySound, legacyStart, setLegacyClip, setLegacyEnd, setLegacyRefs, setLegacySound, setLegacyStart]);
+
+	const handleFixedAttachmentsChange = useCallback(
+		(next: AttachedItem[]) => {
+			setStoredAttachments(next.map(({ incompatibleReason: _reason, ...rest }) => rest));
+			clearLegacyInputs();
+		},
+		[clearLegacyInputs, setStoredAttachments],
+	);
+
+	// Handover from result card / Media / Timeline into unified attachment list.
+	const handed = useHandover((h) => (h.pending?.projectId === activeProject ? h.pending : null));
 	const cancelPromptFocus = useRef<(() => void) | undefined>(undefined);
 	useEffect(() => () => cancelPromptFocus.current?.(), []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new hand-over is the reason
@@ -224,27 +359,61 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 			return { from: "media", id, ...(range && { trim: { from: range.from, length: range.to - range.from } }) };
 		};
 		setMode(handed.mode);
-		if (handed.mode === "reference") setRefs(handed.pictures.map(media));
-		else {
-			if (handed.pictures[0]) setStart(media(handed.pictures[0]));
-			if (handed.mode === "frames" && handed.pictures[1]) setEnd(media(handed.pictures[1]));
+		const next: AttachedItem[] = [];
+		if (handed.mode === "reference") {
+			for (const id of handed.pictures) {
+				next.push({ uid: makeAttachmentUid(), source: media(id), roleId: "ref_image", status: "ready" });
+			}
+		} else {
+			if (handed.pictures[0]) next.push({ uid: makeAttachmentUid(), source: media(handed.pictures[0]), roleId: "first_frame", status: "ready" });
+			if (handed.mode === "frames" && handed.pictures[1]) {
+				next.push({ uid: makeAttachmentUid(), source: media(handed.pictures[1]), roleId: "last_frame", status: "ready" });
+			}
 		}
-		if (handed.clips[0]) setClip(media(handed.clips[0]));
-		if (handed.sounds?.[0]) setSound(media(handed.sounds[0]));
+		if (handed.clips[0]) next.push({ uid: makeAttachmentUid(), source: media(handed.clips[0]), roleId: "video", status: "ready" });
+		if (handed.sounds?.[0]) next.push({ uid: makeAttachmentUid(), source: media(handed.sounds[0]), roleId: "audio", status: "ready" });
+		setStoredAttachments(next);
+		clearLegacyInputs();
 		cancelPromptFocus.current?.();
 		cancelPromptFocus.current = focusHandoverPrompt(() => form.current, handed.mode);
 	}, [handed?.at]);
-	/** Set at once on press (state is async: a fast double click would start two paid jobs). */
+
 	const running = useRef(false);
-	/** When the last job was started: the second click of a double click (even after an instant answer) is ignored. */
 	const lastStart = useRef(0);
-	/** What that last press asked for: only the same request again within the second is a double click. */
 	const lastSig = useRef("");
-	/** Files already uploaded as references: pressing Generate again doesn't send them again. */
 	const uploaded = useRef(new Map<string, { id: string; seconds?: number }>());
 
+	const resolveType = useCallback(
+		(source: Source) => mediaTypeOfSource(source, assets, tracks),
+		[assets, tracks],
+	);
+	const resolveMeta = useCallback((source: Source) => sourceMetadataOf(source, assets), [assets]);
+
+	const fixedRoles = useMemo(
+		() => (unsupportedModeMeta ? [] : fixedVideoAttachmentRoles(mode, model)),
+		[unsupportedModeMeta, mode, model],
+	);
+	const reconciledFixed = useMemo(
+		() => reconcileAttachmentsForModel(rawAttachments, fixedRoles, resolveType),
+		[rawAttachments, fixedRoles, resolveType],
+	);
+	const fixedValidation = useMemo(
+		() => validateAttachments(reconciledFixed, fixedRoles, resolveType, { getMetadata: resolveMeta }),
+		[reconciledFixed, fixedRoles, resolveType, resolveMeta],
+	);
+	const fixedRoleById = useMemo(() => new Map(fixedRoles.map((r) => [r.id, r])), [fixedRoles]);
+	const fixedMissingReference = reconciledFixed.some(
+		(item) => fixedRoleById.has(item.roleId) && (item.status === "missing" || resolveType(item.source) === null),
+	);
+
+	// Strictly pull ONLY validated sendable items per role — incompatible/overflow items are NEVER silently sent!
+	const start = fixedValidation.sendableByRole.first_frame?.[0]?.source ?? null;
+	const end = fixedValidation.sendableByRole.last_frame?.[0]?.source ?? null;
+	const refs = (fixedValidation.sendableByRole.ref_image ?? []).map((item) => item.source);
+	const clip = fixedValidation.sendableByRole.video?.[0]?.source ?? null;
+	const sound = fixedValidation.sendableByRole.audio?.[0]?.source ?? null;
+
 	const base = videoDefaults(model, portrait);
-	// What is shown is what is sent: a model that reads no description (VEED Fabric) has no field for one.
 	const withPrompt = takesPrompt(model);
 	const pick = <T,>(value: T | undefined, list?: T[]) => (value !== undefined && (!list || list.includes(value)) ? value : undefined);
 	const options: VideoOptions = {
@@ -260,19 +429,40 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 	};
 	const change = (patch: VideoOptions) => setSet((cur) => ({ ...cur, ...patch }));
 
-	// Re-render when Media or the selection changes (names, lengths of the inputs).
 	useEditor((e) => `${e.media.getAssets().length}|${e.selection.getSelectedElements().map((s) => s.elementId).join(",")}`);
-	const input = mode === "avatar" ? describe(editor, sound, "audio") : mode === "motion" || mode === "edit" ? describe(editor, clip, "video") : null;
+	const input =
+		mode === "avatar"
+			? describe(editor, sound, "audio")
+			: mode === "motion" || mode === "edit"
+				? describe(editor, clip, "video")
+				: null;
 	if (input?.seconds !== undefined) options.inputSeconds = input.seconds;
 	if (mode === "reference") options.images = refs.length;
-	const have = { image: !!describe(editor, start, "image"), end: !!describe(editor, end, "image"), images: refs.length, video: !!describe(editor, clip, "video"), audio: !!describe(editor, sound, "audio") };
+	const have = {
+		image: !!describe(editor, start, "image"),
+		end: !!describe(editor, end, "image"),
+		images: refs.length,
+		video: !!describe(editor, clip, "video"),
+		audio: !!describe(editor, sound, "audio"),
+	};
 	const uses = { start: mode === "image" || mode === "frames" || mode === "motion" || mode === "avatar" || (mode === "edit" && !!model.picture) };
+	const fixedAttachmentBlocker = !fixedValidation.canSend && fixedValidation.blockingReason
+		? localizeAttachmentMessage(fixedValidation.blockingReason, t)
+		: null;
 	const problem = videoProblem(model, options, have);
 	const cost = priceParts(model, options);
-	// A Modal model draws its own schema form.
-	const run = useSchemaRun(wsRow, { kind: "video", mode, prompt, setPrompt, placeholder: PLACEHOLDERS[mode], portrait, onStart });
 
-	/** Uploaded ids of the inputs (uploaded once per file and piece). */
+	// Schema-driven form (handles live Modal & WaveSpeed models with exact semantic fields & SchemaRows).
+	const run = useSchemaRun(wsRow, {
+		kind: "video",
+		mode,
+		prompt,
+		setPrompt,
+		placeholder: PLACEHOLDERS[mode],
+		portrait,
+		onStart,
+	});
+
 	const send = async (s: Source | null, type: SourceType): Promise<{ id: string; seconds?: number } | undefined> => {
 		if (!s) return undefined;
 		const key = `${type}|${sourceKey(s)}`;
@@ -284,10 +474,16 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		return sent;
 	};
 
+	const fixedCanGenerate =
+		!unsupportedModeMeta &&
+		backend !== "wavespeed" &&
+		!problem &&
+		fixedValidation.canSend &&
+		!fixedMissingReference;
+
 	const generate = async () => {
-		// A double click is the same request twice within a second: dropped; new words or settings right after a run go.
 		const sig = JSON.stringify([mode, model?.id, prompt, options, ...[start, end, clip, sound, ...refs].map(sourceSig)]);
-		if (backend === "wavespeed" || running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000) || problem) return;
+		if (!fixedCanGenerate || running.current || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
@@ -321,9 +517,10 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 				...(clipUp ? { video_asset_ids: ids(clipUp), ...(clipUp.seconds ? { reference_video_duration_seconds: clipUp.seconds } : {}) } : {}),
 				...(soundUp ? { audio_asset_ids: ids(soundUp), ...(soundUp.seconds ? { reference_audio_duration_seconds: soundUp.seconds } : {}) } : {}),
 			};
-			// Everything stays as it is: the same settings can be generated again or changed a little. A clip made from a still of
-			// the timeline remembers it: «↓» on the result puts the clip in the still's place.
-			const still = uses.start && start?.from === "clip" && start.type === "image" && start.trackId ? { trackId: start.trackId, elementId: start.elementId } : undefined;
+			const still =
+				uses.start && start?.from === "clip" && start.type === "image" && start.trackId
+					? { trackId: start.trackId, elementId: start.elementId }
+					: undefined;
 			if (editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.scenes.getActiveSceneOrNull()?.id !== sceneId) return;
 			await onStart(request, { projectId, sceneId, ...(still && { replaces: still }) });
 		} catch (e) {
@@ -337,402 +534,522 @@ export function VideoComposer({ onStart, results }: { onStart: ReturnType<typeof
 		}
 	};
 
-	// Billed per clip (some of kie.ai's): the price of the clip, not a rate.
-	const rateText = (m: VideoModel) => (m.priceOf ? t("{price} per clip", { price: usd(priceParts(m, options).total) }) : t("{price}/s", { price: perSecond(priceParts(m, options).rate) }));
-	// Cheapest first by the rate shown (a per-clip model: the clip's price over its seconds); no price: last.
+	const rateText = (m: VideoModel) =>
+		m.priceOf ? t("{price} per clip", { price: usd(priceParts(m, options).total) }) : t("{price}/s", { price: perSecond(priceParts(m, options).rate) });
 	const perSecondOf = (m: VideoModel) => {
 		const p = priceParts(m, options);
 		const v = m.priceOf ? p.total / Math.max(1, p.seconds) : p.rate;
 		return v > 0 && Number.isFinite(v) ? v : Number.POSITIVE_INFINITY;
 	};
-	// Before the server's list is in, use the same bundled Modal catalog.
 	const rows = [...list].sort((a, b) => perSecondOf(a) - perSecondOf(b));
-	// A Modal row's estimated price per second of video.
 	const rowPrice = (m: PointModel) => {
 		const known = m.api === "kie" ? list.find((x) => x.id === m.id) : undefined;
-		// the own card is paid by its time: no per-second price in its rows (the owner, 28.11)
 		if (m.api === "own") return "";
-		return known ? rateText(known) : m.usd ? (m.unit === "second" ? t("{price}/s", { price: perSecond(m.usd) }) : t("{price} per clip", { price: usd(m.usd) })) : "";
+		return known
+			? rateText(known)
+			: m.usd
+				? m.unit === "second"
+					? t("{price}/s", { price: perSecond(m.usd) })
+					: t("{price} per clip", { price: usd(m.usd) })
+				: "";
 	};
-	const refHint = mode === "reference" && model.refName ? t("Name them in the text as {names}.", { names: [1, 2].map((n) => model.refName?.replace("{n}", String(n))).join(", ") }) : "";
+	const refHint =
+		mode === "reference" && model.refName
+			? t("Name them in the text as {names}.", { names: [1, 2].map((n) => model.refName?.replace("{n}", String(n))).join(", ") })
+			: "";
 	const fromInput = lengthFromInput(mode);
-	const activeMode = modes.find((m) => m.id === mode) ?? modes[0];
+	const activeMode = unsupportedModeMeta ?? modes.find((m) => m.id === mode) ?? modes[0];
 	const activeProvider = wsRow?.api ?? backend;
-	const applyStarterPrompt = (text: string) => {
-		setPrompt(text);
-		window.requestAnimationFrame(() => {
-			form.current?.querySelector<HTMLTextAreaElement>("[data-point-field=prompt]")?.focus();
-		});
-	};
+
 	const reset = () => {
 		setPrompt("");
 		setSet({});
 		setSeed("");
 		setNegative("");
 		setMore(false);
-		setStart(null);
-		setEnd(null);
-		setRefs([]);
-		setClip(null);
-		setSound(null);
+		setStoredAttachments([]);
+		clearLegacyInputs();
 		run?.reset();
 	};
-	const hasFixedMedia = mode !== "text";
+
 	const hasFixedSettings = Boolean(
 		model.aspects?.length ||
-		(!fromInput && (model.durations?.length ?? 0) > 1) ||
-		(model.resolutions?.length ?? 0) > 1 ||
-		model.orientation ||
-		model.sound ||
-		model.keepSound,
+			(!fromInput && (model.durations?.length ?? 0) > 1) ||
+			(model.resolutions?.length ?? 0) > 1 ||
+			model.orientation ||
+			model.sound ||
+			model.keepSound,
 	);
+	const modifiedFixedMoreCount = Number(Boolean(model.negative && negative.trim())) + Number(Boolean(model.seed && seed.trim()));
+
 	const priceSignature = run
 		? `${wsRow?.id ?? model.id}|${run.label}`
 		: `${model.id}|${options.duration ?? ""}|${options.resolution ?? ""}|${cost.total.toFixed(4)}`;
 	const pricePulse = useChangePulse(priceSignature);
-	const showRunProblem = Boolean(run?.problem && (run.missingReference || prompt.trim() || mode !== "text"));
-	const showFixedProblem = Boolean(!run && problem && ((withPrompt && prompt.trim()) || mode !== "text"));
+
+	const providerName = backend === "wavespeed" ? "WaveSpeed" : "Modal";
+	const unsupportedReason = unsupportedModeMeta
+		? t("{mode} is unavailable on {provider}.", { mode: t(unsupportedModeMeta.label), provider: providerName })
+		: "";
+	const fixedProblemText = fixedMissingReference
+		? t(MISSING_REFERENCE)
+		: fixedAttachmentBlocker
+			? fixedAttachmentBlocker
+			: problem
+				? t(problem.text, problem.vars)
+				: "";
+
+	const showRunProblem = Boolean(!unsupportedModeMeta && run?.problem && (run.missingReference || prompt.trim() || mode !== "text"));
+	const showFixedProblem = Boolean(
+		!unsupportedModeMeta && !run && fixedProblemText && (fixedMissingReference || (withPrompt && prompt.trim()) || mode !== "text"),
+	);
 	const disabledReason = !busy && !run?.busy && !showRunProblem && !showFixedProblem
-		? run
-			? (!run.ready ? (run.problem ?? t("Describe what happens in the shot.")) : "")
-			: backend === "wavespeed"
-				? t("Loading models…")
-				: problem
-					? t(problem.text, problem.vars)
+		? unsupportedReason
+			? unsupportedReason
+			: run
+				? !run.ready
+					? (run.problem ?? t("Checking price…"))
 					: ""
+				: backend === "wavespeed"
+					? t("Loading models…")
+					: fixedProblemText
 		: "";
 
+	const showFixedAttachmentStrip = fixedRoles.length > 0 || reconciledFixed.length > 0;
+	const fixedAttachmentStrip = showFixedAttachmentStrip ? (
+		<AttachmentComposer
+			roles={fixedRoles}
+			items={reconciledFixed}
+			onChange={handleFixedAttachmentsChange}
+			disabled={busy}
+			collapseAfter={6}
+		/>
+	) : null;
+
 	return (
-		// @container: in a narrow panel (a 1024 px window leaves ~150 px) the modes wrap as chips with their whole names
-		// (four equal columns cut them to «Im…» «Re…» «Re…»), the settings wrap two to a row. The panel is as tall as the
-		// space it has: the form scrolls inside it and the problem + Generate sit under the form, always in view and never
-		// over a control (a sticky footer covered the fields the browser had just scrolled to).
 		<ToolLayout
+			composerMode="unified"
+			resultsState={effectiveResultsState}
+			resultsCount={effectiveResultsCount}
 			className="shrink-0"
-			attrs={{ "data-video-composer": "", "data-video-mode-now": mode, "data-video-model-now": wsRow?.id ?? model.id, "data-video-models": String(servedRows.length || rows.length), "data-video-served": servedRows.length ? mode : "" }}
+			attrs={{
+				"data-video-composer": "",
+				"data-video-mode-now": unsupportedModeMeta ? savedMode : mode,
+				"data-video-model-now": unsupportedModeMeta ? "" : (wsRow?.id ?? model.id),
+				"data-video-models": unsupportedModeMeta ? "0" : String(servedRows.length || rows.length),
+				"data-video-served": unsupportedModeMeta ? "" : (servedRows.length ? mode : ""),
+			}}
 			results={results}
-			emptyStage={
-				<StudioWelcome
-					kind="video"
-					modeLabel={activeMode ? t(activeMode.label) : undefined}
-					modeNote={activeMode ? t(activeMode.note) : undefined}
-					modelTitle={wsRow?.title ?? model.title}
-					provider={activeProvider}
-					hasPrompt={run ? run.hasPrompt : withPrompt}
-					onPickPrompt={applyStarterPrompt}
-				/>
-			}
 			form={
-			<div ref={form} className="@container/vc flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
-			<div className="flex min-w-0 flex-col gap-1.5">
-				<div className="hidden @max-[17rem]/vc:flex">
-					<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
-						<SelectTrigger
-							variant="outline"
-							icon={<HugeiconsIcon icon={MODE_ICON[mode]} className="size-3.5 text-[var(--gz-ai)]" />}
-							className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] h-9 w-full rounded-xl text-xs font-medium"
+				<div ref={form} className="@container/vc flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-video-form>
+					{/* Compact mode strip */}
+					<div className="flex min-w-0 flex-col gap-1.5">
+						<div className="hidden @max-[17rem]/vc:flex">
+							<Select value={unsupportedModeMeta ? savedMode : mode} onValueChange={(v) => setMode(v as VideoMode)}>
+								<SelectTrigger
+									variant="outline"
+									icon={<HugeiconsIcon icon={MODE_ICON[unsupportedModeMeta ? savedMode : mode]} className="size-3.5 text-[var(--gz-ai)]" />}
+									className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] h-9 w-full rounded-xl text-xs font-medium"
+									aria-label={t("Video mode")}
+									data-video-mode-trigger
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{unsupportedModeMeta && (
+										<SelectItem value={savedMode} disabled className="text-xs" data-video-mode-option={savedMode}>
+											{t(unsupportedModeMeta.label)}
+										</SelectItem>
+									)}
+									{modes.map((m) => (
+										<SelectItem key={m.id} value={m.id} className="text-xs" data-video-mode-option={m.id}>
+											{t(m.label)}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+						<div
+							role="tablist"
 							aria-label={t("Video mode")}
-							data-video-mode-trigger
+							className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] flex flex-wrap gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden"
 						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{modes.map((m) => (
-								<SelectItem key={m.id} value={m.id} className="text-xs" data-video-mode-option={m.id}>
-									{t(m.label)}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				</div>
-				<div role="tablist" aria-label={t("Video mode")} className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1 @max-[17rem]/vc:hidden @min-[23rem]/vc:grid-cols-4">
-					{modes.map((m) => {
-						const active = mode === m.id;
-						return (
-							<button
-								key={m.id}
-								type="button"
-								role="tab"
-								aria-selected={active}
-								title={t(m.note)}
-								onClick={() => setMode(m.id)}
-								data-video-mode={m.id}
-								className={cn(
-									"flex min-w-0 cursor-pointer flex-row items-center justify-start gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors @min-[23rem]/vc:flex-col @min-[23rem]/vc:justify-center @min-[23rem]/vc:gap-0.5 @min-[23rem]/vc:px-1.5",
-									active
-										? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs"
-										: "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+							{modes.map((m) => {
+								const active = !unsupportedModeMeta && mode === m.id;
+								return (
+									<button
+										key={m.id}
+										type="button"
+										role="tab"
+										aria-selected={active}
+										title={t(m.note)}
+										onClick={() => setMode(m.id)}
+										data-video-mode={m.id}
+										className={cn(
+											"flex min-w-0 flex-1 basis-[4.75rem] cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+											active
+												? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs"
+												: "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+										)}
+									>
+										<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-[var(--gz-ai)]" : "opacity-80")} />
+										<span className="truncate leading-tight">{t(m.label)}</span>
+									</button>
+								);
+							})}
+						</div>
+						{activeMode && (
+							<p className="text-muted-foreground min-w-0 px-0.5 text-[11px] leading-snug" data-video-mode-guide>
+								{t(activeMode.note)}
+							</p>
+						)}
+					</div>
+
+					{/* Clear provider notice when a mode (e.g. Restyle/edit on Modal) has 0 models on the active backend, keeping attachments visible */}
+					{unsupportedModeMeta && (
+						<div
+							role="status"
+							data-video-backend-notice={savedMode}
+							className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+						>
+							<div className="flex min-w-0 flex-1 items-start gap-2">
+								<HugeiconsIcon icon={AlertCircleIcon} className="text-caution mt-0.5 size-4 shrink-0" />
+								<span className="text-foreground/90 min-w-0 leading-snug">
+									{t("{mode} is unavailable on {provider}. Switch provider in Settings or pick another mode — your attachments are kept.", {
+										mode: t(unsupportedModeMeta.label),
+										provider: providerName,
+									})}
+								</span>
+							</div>
+							<Button size="sm" variant="outline" className="h-7 shrink-0 rounded-lg px-2.5 text-[11px]" onClick={openFalSettings} data-ai-open-settings>
+								{t("Open Settings")}
+							</Button>
+						</div>
+					)}
+
+					{/* 2-zone @container/composer workspace: Prompt + unified AttachmentComposer on left, compact Model + Key Params on right */}
+					<div
+						data-composer-grid=""
+						className="grid min-w-0 grid-cols-1 gap-3 @min-[50rem]/composer:grid-cols-[minmax(0,1.45fr)_minmax(18rem,23rem)] @min-[50rem]/composer:items-start"
+					>
+						<div data-composer-primary="" className="flex min-w-0 flex-col gap-2.5">
+							{unsupportedModeMeta ? (
+								<PromptComposer
+									kind="video"
+									value={prompt}
+									onChange={setPrompt}
+									placeholder={t(PLACEHOLDERS[savedMode])}
+									maxLength={2000}
+									videoField
+									attachments={fixedAttachmentStrip}
+								/>
+							) : run ? (
+								run.primary
+							) : withPrompt ? (
+								<PromptComposer
+									kind="video"
+									value={prompt}
+									onChange={setPrompt}
+									placeholder={t(PLACEHOLDERS[mode])}
+									maxLength={model.maxPrompt ?? 2000}
+									videoField
+									hint={refHint || undefined}
+									attachments={fixedAttachmentStrip}
+									onSubmit={fixedCanGenerate && !busy ? () => void generate() : undefined}
+								/>
+							) : (
+								fixedAttachmentStrip && (
+									<div
+										className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] flex min-w-0 flex-col gap-2 rounded-xl border p-3 shadow-2xs"
+										data-media-only-attachments=""
+										data-prompt-attachments=""
+									>
+										<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
+										{fixedAttachmentStrip}
+									</div>
+								)
+							)}
+						</div>
+
+						<div data-composer-sidebar="" className="flex min-w-0 flex-col gap-2.5">
+							<div className="flex flex-col gap-1.5" data-model-block>
+								<div className="flex h-6 items-center gap-1.5">
+									<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">
+										{t("Model")}
+									</span>
+									<EnginePill provider={activeProvider} onClick={openFalSettings} />
+									<button
+										type="button"
+										onClick={openFalSettings}
+										title={t("Models and API keys")}
+										aria-label={t("Models and API keys")}
+										data-ai-open-settings
+										className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+									>
+										<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+									</button>
+								</div>
+								{!unsupportedModeMeta && (
+									<ModelPicker
+										kind="video"
+										value={wsRow?.id ?? model.id}
+										onChange={setModel}
+										models={
+											servedRows.length
+												? servedRows.map((row): ModelOption => {
+														const priceLabel = rowPrice(row);
+														return {
+															id: row.id,
+															title: row.title,
+															note: row.note,
+															provider: row.api ?? "modal",
+															usd: row.usd,
+															maker: row.maker,
+															priceLabel,
+															detail: [row.maker, priceLabel].filter(Boolean).join(" · "),
+															recommended: row.default,
+														};
+													})
+												: rows.map((row): ModelOption => {
+														const priceLabel = String(row.id).startsWith("own/") ? "" : rateText(row);
+														return {
+															id: row.id,
+															title: row.title,
+															note: row.note,
+															provider: backend,
+															maker: row.maker,
+															priceLabel,
+															detail: priceLabel ? `${row.maker} · ${priceLabel}` : row.maker,
+														};
+													})
+										}
+									/>
 								)}
-							>
-								<HugeiconsIcon icon={MODE_ICON[m.id]} className={cn("size-3.5 shrink-0", active ? "text-[var(--gz-ai)]" : "opacity-80")} />
-								<span className="max-w-full truncate leading-tight">{t(m.label)}</span>
-							</button>
-						);
-					})}
-				</div>
-				{activeMode && (
-					<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]/50 text-muted-foreground flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug" data-video-mode-guide>
-						<HugeiconsIcon icon={InformationCircleIcon} className="mt-0.5 size-3.5 shrink-0 text-[var(--gz-ai)]" />
-						<span className="min-w-0 break-words">{t(activeMode.note)}</span>
-					</div>
-				)}
-			</div>
+							</div>
 
-			{/* Inputs from the Modal model's schema. */}
-			{run?.inputs}
-			{!run && hasFixedMedia && (
-			<div className="flex min-w-0 flex-col gap-2" data-studio-section="inputs">
-				<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
-				{(mode === "image" || mode === "frames") && <SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t(mode === "frames" ? "First frame" : "Start frame")} />}
-				{mode === "frames" && <SourcePick field="end" type="image" value={end} onChange={setEnd} placeholder={t("Last frame")} />}
-				{mode === "reference" && (
-					<div className="flex flex-col gap-2">
-						{/* One more picker while the model takes more; all chosen ones stay visible (a model that takes fewer says so). */}
-						{[...refs, ...(refs.length < (model.maxImages ?? 4) ? [null] : [])].map((r, i) => (
-							<SourcePick
-								key={r ? `${i}:${sourceKey(r)}` : "add"}
-								field={`ref-${i}`}
-								type="image"
-								value={r}
-								optional={i > 0}
-								placeholder={t(i === 0 ? "Reference picture" : "Another reference picture")}
-								onChange={(v) => setRefs((cur) => (v ? [...cur.slice(0, i), v, ...cur.slice(i + 1)] : cur.filter((_, j) => j !== i)))}
-							/>
-						))}
-					</div>
-				)}
-				{mode === "motion" && (
-					<>
-						<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the character")} />
-						<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip with the motion")} />
-					</>
-				)}
-				{mode === "edit" && (
-					<>
-						<SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to change")} />
-						{model.picture && <SourcePick field="start" type="image" value={start} onChange={setStart} optional placeholder={t("Style picture")} />}
-					</>
-				)}
-				{mode === "extend" && <SourcePick field="video" type="video" value={clip} onChange={setClip} placeholder={t("Clip to continue")} />}
-				{mode === "avatar" && (
-					<>
-						<SourcePick field="start" type="image" value={start} onChange={setStart} placeholder={t("Photo of the person")} />
-						<SourcePick field="sound" type="audio" value={sound} onChange={setSound} placeholder={t("Voice or song")} />
-					</>
-				)}
-			</div>
-			)}
+							{!unsupportedModeMeta && run && run.controls}
 
-			<div className="flex flex-col gap-1.5" data-model-block>
-				{/* the model reads whole (its own row); its service and the settings sit on the label line above it, in the quiet colour */}
-				<div className="flex h-6 items-center gap-1.5">
-					<span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider uppercase">{t("Model")}</span>
-					<EnginePill provider={activeProvider} onClick={openFalSettings} />
-					<button
-						type="button"
-						onClick={openFalSettings}
-						title={t("Models and API keys")}
-						aria-label={t("Models and API keys")}
-						data-ai-open-settings
-						className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
-					>
-						<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
-					</button>
-				</div>
-				<ModelPicker
-					kind="video"
-					value={wsRow?.id ?? model.id}
-					onChange={setModel}
-					models={servedRows.length
-						? servedRows.map((row): ModelOption => {
-							const priceLabel = rowPrice(row);
-							return {
-								id: row.id,
-								title: row.title,
-								note: row.note,
-								provider: row.api ?? "modal",
-								usd: row.usd,
-								maker: row.maker,
-								priceLabel,
-								detail: [row.maker, priceLabel].filter(Boolean).join(" · "),
-								recommended: row.default,
-							};
-						})
-						: rows.map((row): ModelOption => {
-							const priceLabel = String(row.id).startsWith("own/") ? "" : rateText(row);
-							return {
-								id: row.id,
-								title: row.title,
-								note: row.note,
-								provider: backend,
-								maker: row.maker,
-								priceLabel,
-								detail: priceLabel ? `${row.maker} · ${priceLabel}` : row.maker,
-							};
-						})}
-				/>
-			</div>
-			{run?.body}
-			{!run && (
-			<>
-
-			{withPrompt && (
-				<PromptComposer
-					kind="video"
-					value={prompt}
-					onChange={setPrompt}
-					placeholder={t(PLACEHOLDERS[mode])}
-					maxLength={model.maxPrompt ?? 2000}
-					videoField
-					hint={refHint || undefined}
-				/>
-			)}
-
-			{/* The settings this model takes */}
-			{hasFixedSettings && (
-				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2.5 rounded-xl border p-2.5" data-studio-section="settings">
-					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
-						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
-						<span>{t("Output settings")}</span>
-					</span>
-					{(model.aspects?.length || (!fromInput && (model.durations?.length ?? 0) > 1) || (model.resolutions?.length ?? 0) > 1) && (
-						<div className="flex flex-wrap gap-1.5">
-							{!!model.aspects?.length && <Choice field="aspect" title={t("Frame shape")} icon={AspectRatioIcon} caption={t("Ratio")} value={options.aspect ?? ""} options={model.aspects} label={(v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v)} onChange={(v) => change({ aspect: v })} />}
-							{!fromInput && (model.durations?.length ?? 0) > 1 && <Choice field="duration" title={t("Clip length")} icon={Clock01Icon} caption={t("Length")} value={String(options.duration)} options={(model.durations ?? []).map(String)} label={(v) => t("{s} s", { s: v })} onChange={(v) => change({ duration: Number(v) })} />}
-							{(model.resolutions?.length ?? 0) > 1 && <Choice field="resolution" title={t("Resolution")} icon={FullScreenIcon} caption={t("Quality")} value={options.resolution ?? ""} options={model.resolutions ?? []} onChange={(v) => change({ resolution: v })} />}
-						</div>
-					)}
-					{model.orientation && (
-						<Choice
-							field="orientation"
-							title={t("Which way the character faces")}
-							value={options.orientation ?? "video"}
-							options={["video", "image"]}
-							label={(v) => t(v === "image" ? "Faces as in the photo · up to 10 s" : "Faces as in the clip · up to 30 s")}
-							onChange={(v) => change({ orientation: v === "image" ? "image" : "video" })}
-						/>
-					)}
-					{(model.sound || model.keepSound) && (
-						<div className="flex flex-wrap items-center gap-1.5 text-xs">
-							{model.sound && (
-								<label
-									htmlFor="video-gen-audio"
-									className={cn(
-										"flex min-w-0 flex-1 basis-36 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
-										options.audio
-											? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
-											: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
+							{!unsupportedModeMeta && !run && (
+								<>
+									{hasFixedSettings && (
+										<div className="flex min-w-0 flex-col gap-2" data-studio-section="settings" data-primary-params="">
+											{(model.aspects?.length || (!fromInput && (model.durations?.length ?? 0) > 1) || (model.resolutions?.length ?? 0) > 1) && (
+												<div className="flex flex-wrap gap-1.5">
+													{!!model.aspects?.length && (
+														<Choice
+															field="aspect"
+															title={t("Frame shape")}
+															icon={AspectRatioIcon}
+															caption={t("Ratio")}
+															value={options.aspect ?? ""}
+															options={model.aspects}
+															label={(v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v)}
+															onChange={(v) => change({ aspect: v })}
+														/>
+													)}
+													{!fromInput && (model.durations?.length ?? 0) > 1 && (
+														<Choice
+															field="duration"
+															title={t("Clip length")}
+															icon={Clock01Icon}
+															caption={t("Length")}
+															value={String(options.duration)}
+															options={(model.durations ?? []).map(String)}
+															label={(v) => t("{s} s", { s: v })}
+															onChange={(v) => change({ duration: Number(v) })}
+														/>
+													)}
+													{(model.resolutions?.length ?? 0) > 1 && (
+														<Choice
+															field="resolution"
+															title={t("Resolution")}
+															icon={FullScreenIcon}
+															caption={t("Quality")}
+															value={options.resolution ?? ""}
+															options={model.resolutions ?? []}
+															onChange={(v) => change({ resolution: v })}
+														/>
+													)}
+												</div>
+											)}
+											{model.orientation && (
+												<Choice
+													field="orientation"
+													title={t("Which way the character faces")}
+													value={options.orientation ?? "video"}
+													options={["video", "image"]}
+													label={(v) => t(v === "image" ? "Faces as in the photo · up to 10 s" : "Faces as in the clip · up to 30 s")}
+													onChange={(v) => change({ orientation: v === "image" ? "image" : "video" })}
+												/>
+											)}
+											{(model.sound || model.keepSound) && (
+												<div className="flex flex-wrap items-center gap-1.5 text-xs">
+													{model.sound && (
+														<label
+															htmlFor="video-gen-audio"
+															className={cn(
+																"flex min-w-0 flex-1 basis-36 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+																options.audio
+																	? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
+																	: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
+															)}
+														>
+															<span className="truncate">{t("Sound")}</span>
+															<Switch id="video-gen-audio" checked={!!options.audio} onCheckedChange={(v) => change({ audio: v })} data-video-field="audio" />
+														</label>
+													)}
+													{model.keepSound && (
+														<label
+															htmlFor="video-gen-keep"
+															className={cn(
+																"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+																(options.keepSound ?? true)
+																	? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
+																	: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
+															)}
+														>
+															<span className="truncate">{t("Keep the clip's sound")}</span>
+															<Switch
+																id="video-gen-keep"
+																checked={options.keepSound ?? true}
+																onCheckedChange={(v) => change({ keepSound: v })}
+																data-video-field="keep-sound"
+															/>
+														</label>
+													)}
+												</div>
+											)}
+										</div>
 									)}
-								>
-									<span className="truncate">{t("Sound")}</span>
-									<Switch id="video-gen-audio" checked={!!options.audio} onCheckedChange={(v) => change({ audio: v })} data-video-field="audio" />
-								</label>
-							)}
-							{model.keepSound && (
-								<label
-									htmlFor="video-gen-keep"
-									className={cn(
-										"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
-										(options.keepSound ?? true)
-											? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
-											: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
+
+									{(model.seed || model.negative) && (
+										<div className="flex min-w-0 flex-col gap-2">
+											<button
+												type="button"
+												aria-expanded={more}
+												className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))]/70 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+												onClick={() => setMore((v) => !v)}
+												data-video-more
+											>
+												<span className="flex min-w-0 items-center gap-1.5">
+													<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3.5 shrink-0" />
+													<span className="truncate">{t(more ? "Fewer settings" : "More settings")}</span>
+													{modifiedFixedMoreCount > 0 && (
+														<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-px text-[10px] font-semibold text-[var(--gz-ai)] tabular-nums">
+															{modifiedFixedMoreCount}
+														</span>
+													)}
+												</span>
+												<HugeiconsIcon
+													icon={ArrowDown01Icon}
+													className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", more && "rotate-180")}
+												/>
+											</button>
+											{more && (
+												<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/55 flex flex-col gap-2 rounded-xl border p-2.5">
+													{model.negative && (
+														<Input
+															value={negative}
+															onChange={(e) => setNegative(e.target.value)}
+															placeholder={t("Avoid: blur, extra fingers, text…")}
+															className="border-border/80 bg-background/80 h-8 rounded-lg text-xs"
+															data-video-field="negative"
+														/>
+													)}
+													{model.seed && (
+														<Input
+															value={seed}
+															onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))}
+															inputMode="numeric"
+															placeholder={t("Seed: random")}
+															className="border-border/80 bg-background/80 h-8 rounded-lg text-xs"
+															data-video-field="seed"
+														/>
+													)}
+												</div>
+											)}
+										</div>
 									)}
-								>
-									<span className="truncate">{t("Keep the clip's sound")}</span>
-									<Switch id="video-gen-keep" checked={options.keepSound ?? true} onCheckedChange={(v) => change({ keepSound: v })} data-video-field="keep-sound" />
-								</label>
+
+									<div
+										className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] text-muted-foreground flex items-baseline justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums"
+										data-video-price={cost.total.toFixed(4)}
+									>
+										<span className="truncate">
+											{model.priceOf
+												? t("Priced per clip")
+												: fromInput
+													? t(
+															input?.seconds !== undefined
+																? mode === "avatar"
+																	? "{rate}/s × {s} s of the sound"
+																	: "{rate}/s × {s} s of the clip"
+																: "{rate}/s, as long as the input",
+															{ rate: perSecond(cost.rate), s: cost.seconds },
+														)
+													: t("{rate}/s × {s} s", { rate: perSecond(cost.rate), s: cost.seconds })}
+											{cost.extra > 0 ? ` + ${usd(cost.extra)}` : ""}
+										</span>
+										<span key={pricePulse} className={cn("text-foreground shrink-0 font-semibold tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+											{t("from {price}", { price: usd(cost.total) })}
+										</span>
+									</div>
+								</>
 							)}
 						</div>
-					)}
+					</div>
 				</div>
-			)}
-			{(model.seed || model.negative) && (
-				<div className="flex min-w-0 flex-col gap-2">
-					<button
-						type="button"
-						className="border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
-						onClick={() => setMore((v) => !v)}
-						data-video-more
-					>
-						<span className="flex items-center gap-1.5">
-							<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3.5 shrink-0" />
-							<span>{t(more ? "Fewer settings" : "More settings")}</span>
-						</span>
-						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3.5 shrink-0 transition-transform duration-150", more && "rotate-180")} />
-					</button>
-					{more && (
-						<div className="border-border/70 bg-card/45 flex flex-col gap-2 rounded-xl border p-2.5">
-							{model.negative && <Input value={negative} onChange={(e) => setNegative(e.target.value)} placeholder={t("Avoid: blur, extra fingers, text…")} className="border-border/80 bg-background/80 h-8 rounded-lg text-xs" data-video-field="negative" />}
-							{model.seed && <Input value={seed} onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" placeholder={t("Seed: random")} className="border-border/80 bg-background/80 h-8 rounded-lg text-xs" data-video-field="seed" />}
-						</div>
-					)}
-				</div>
-			)}
-
-			<div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] text-muted-foreground flex items-baseline justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] tabular-nums" data-video-price={cost.total.toFixed(4)}>
-				<span className="truncate">
-					{model.priceOf
-						? t("Priced per clip")
-						: fromInput
-						? t(input?.seconds !== undefined ? (mode === "avatar" ? "{rate}/s × {s} s of the sound" : "{rate}/s × {s} s of the clip") : "{rate}/s, as long as the input", { rate: perSecond(cost.rate), s: cost.seconds })
-						: t("{rate}/s × {s} s", { rate: perSecond(cost.rate), s: cost.seconds })}
-					{cost.extra > 0 ? ` + ${usd(cost.extra)}` : ""}
-				</span>
-				<span key={pricePulse} className={cn("text-foreground shrink-0 font-semibold tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
-					{t("from {price}", { price: usd(cost.total) })}
-				</span>
-			</div>
-			</>
-			)}
-			</div>
 			}
 			foot={
-			// The problem and Generate stay under the form: the button is always in reach.
-			<div className="bg-background/95 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-video-footer>
-			{showRunProblem && run?.problem && (
-				<GenerationProblem message={run.problem} missingReference={run.missingReference} />
-			)}
-			{showFixedProblem && problem && (
-				<GenerationProblem message={t(problem.text, problem.vars)} />
-			)}
-			{disabledReason && (
-				<p id="video-generate-reason" className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason="video">
-					{disabledReason}
-				</p>
-			)}
-			<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
-			{run ? (
-				<Button
-					className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
-					disabled={run.busy || !run.ready}
-					title={disabledReason || undefined}
-					aria-describedby={disabledReason ? "video-generate-reason" : undefined}
-					onClick={run.generate}
-					data-point-generate
-					data-price={run.price ?? ""}
-					data-price-exact={run.exact ? "1" : "0"}
-				>
-					{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-					<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{run.label}</span>
-				</Button>
-			) : (
-				<Button
-					className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
-					disabled={backend === "wavespeed" || busy || !!problem}
-					title={disabledReason || undefined}
-					aria-describedby={disabledReason ? "video-generate-reason" : undefined}
-					onClick={() => void generate()}
-					data-point-generate
-				>
-					{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-					<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
-						{backend === "wavespeed" ? t("Loading models…") : t("Generate · ≈ {price}", { price: usd(cost.total) })}
-					</span>
-				</Button>
-			)}
-			</GenerationActions>
-			<ActiveJobLine kind="video" />
-			</div>
+				<div className="bg-background/95 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-video-footer>
+					{showRunProblem && run?.problem && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
+					{showFixedProblem && fixedProblemText && (
+						<GenerationProblem message={fixedProblemText} missingReference={fixedMissingReference} />
+					)}
+					{disabledReason && (
+						<p id="video-generate-reason" className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason="video">
+							{disabledReason}
+						</p>
+					)}
+					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference || fixedMissingReference}>
+						{run && !unsupportedModeMeta ? (
+							<Button
+								className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+								disabled={run.busy || !run.ready}
+								title={disabledReason || undefined}
+								aria-describedby={disabledReason ? "video-generate-reason" : undefined}
+								onClick={run.generate}
+								data-point-generate
+								data-price={run.price ?? ""}
+								data-price-exact={run.exact ? "1" : "0"}
+							>
+								{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+								<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+									{run.label}
+								</span>
+							</Button>
+						) : (
+							<Button
+								className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+								disabled={busy || !fixedCanGenerate}
+								title={disabledReason || undefined}
+								aria-describedby={disabledReason ? "video-generate-reason" : undefined}
+								onClick={() => void generate()}
+								data-point-generate
+							>
+								{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
+								<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+									{unsupportedModeMeta
+										? t("Generate")
+										: backend === "wavespeed"
+											? t("Loading models…")
+											: t("Generate · ≈ {price}", { price: usd(cost.total) })}
+								</span>
+							</Button>
+						)}
+					</GenerationActions>
+					<ActiveJobLine kind="video" />
+				</div>
 			}
 		/>
 	);

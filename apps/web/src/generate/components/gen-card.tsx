@@ -291,7 +291,7 @@ export function GenCard(props: GenCardProps) {
 			)}
 			{state === "queued" && (
 				<>
-					<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite]" data-point-wait />
+					<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite] motion-reduce:animate-none" data-point-wait />
 					<div className="absolute inset-0 grid place-items-center">
 						<span className="border-[var(--gz-warn-border)] bg-background/90 text-caution inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-xs" data-gen-status="queued">
 							<span className="bg-caution size-1.5 rounded-full" aria-hidden />
@@ -514,7 +514,7 @@ export function GenCard(props: GenCardProps) {
 								data-gen-preview
 							>
 								{state === "queued" ? (
-									<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite]" data-point-wait />
+									<div className="bg-[var(--gz-warn-soft)] absolute inset-0 animate-[gz-breathe_1.8s_ease-in-out_infinite] motion-reduce:animate-none" data-point-wait />
 								) : hasRealProgress ? (
 									<div className="bg-[var(--gz-ai-fill)]/35 absolute inset-y-0 left-0" style={{ width: `${clampedProgress}%` }} data-point-fill />
 								) : (
@@ -557,7 +557,7 @@ export function GenCard(props: GenCardProps) {
 		// biome-ignore lint/a11y/noStaticElementInteractions: a drag to the timeline and a double-click are pointer shortcuts of «Add to timeline»
 		<div
 			className={cn(
-				"@container/card bg-card/95 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5 shadow-2xs transition-[border-color,box-shadow,background-color]",
+				"@container/card bg-card/95 flex min-w-0 flex-col gap-2 rounded-xl border p-2 @[14rem]/card:p-2.5 shadow-2xs transition-[border-color,box-shadow,background-color] motion-reduce:transition-none",
 				done && "gz-card-enter",
 				state === "failed"
 					? "border-[var(--gz-err-border)]"

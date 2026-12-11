@@ -315,7 +315,7 @@ describe("PromptComposer, helper chips, and StudioWelcome", () => {
 });
 
 describe("VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts", () => {
-	test("VideoComposer renders studio mode grid, contextual mode guide, EnginePill, prompt chips, and all data-* selectors", () => {
+	test("VideoComposer renders studio mode grid, contextual mode guide, EnginePill, unified AttachmentComposer inside PromptComposer, and all data-* selectors", () => {
 		withPointState({ status: { connected: true, configured: true, backend: "modal" }, video: { mode: "image" } });
 		const html = renderToStaticMarkup(
 			createElement(VideoComposer, {
@@ -324,12 +324,17 @@ describe("VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contract
 			}),
 		);
 		expect(html).toContain('data-video-composer=""');
+		expect(html).toContain('data-tool-composer-mode="unified"');
+		expect(html).toContain('data-tool-results-state="empty"');
 		expect(html).toContain('data-video-mode-now="image"');
 		expect(html).toContain("data-video-mode-guide");
 		expect(html).toContain("A picture comes to life: it is the first frame");
 		expect(html).toContain('data-video-mode="text"');
 		expect(html).toContain('data-video-mode="image"');
-		expect(html).toContain('data-reference-field="start"');
+		expect(html).toContain('data-prompt-attachments=""');
+		expect(html).toContain('data-attachment-composer=""');
+		expect(html).toContain('data-attachment-add=""');
+		expect(html).not.toContain('data-reference-dropzone=');
 		expect(html).toContain("data-model-block");
 		expect(html).toContain('data-ai-engine="modal"');
 		expect(html).toContain("data-ai-open-settings");
