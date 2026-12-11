@@ -293,7 +293,7 @@ export function AudioVolumeLine({
 						<polyline
 							points={curve}
 							fill="none"
-							className={cn("transition-colors", isDragging ? "stroke-white" : "stroke-white/60 group-hover/audio:stroke-white/85")}
+							className={cn(isDragging ? "stroke-white" : "stroke-white/60 group-hover/audio:stroke-white/85")}
 							strokeWidth="1.5"
 							vectorEffect="non-scaling-stroke"
 						/>
@@ -302,7 +302,7 @@ export function AudioVolumeLine({
 					<div
 						className={cn(
 							// Centred with a margin, not a transform: a transform per clip is a paint chunk per clip (zoom cost).
-							"pointer-events-none absolute inset-x-0 -mt-px border-t transition-colors",
+							"pointer-events-none absolute inset-x-0 -mt-px border-t",
 							isDragging
 								? "border-white"
 								: "border-white/50 group-hover/audio:border-white/80",

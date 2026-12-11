@@ -242,8 +242,8 @@ interface TimelineElementProps {
 
 /** The reuse line of a clip: its colour, what is repeated (a video, a sound, a photo, an effect layer) and where. */
 type DuplicateLine = { color: string; kind?: string; segments: Array<{ from: number; to: number }> };
-/** A hairline of shade over the line: it reads on a clip of any colour (the sound's teal, a layer's blue). */
-const DUPLICATE_LINE_SHADE = "0 -1px 0 rgb(0 0 0 / 0.45)";
+/** A hairline of shade over the line: it reads on a clip of any colour (the sound's teal, a layer's blue) without box-shadow. */
+const DUPLICATE_LINE_TOP_BORDER = "1px solid rgb(0 0 0 / 0.45)";
 /** A clip with a speed (video, sound): the Rate stretch tool's pointer and edge bars find it by this mark (timeline/retime/cursor.ts). */
 const retimableMark = (element: TimelineElementType): "" | undefined => (element.type === "video" || element.type === "audio" ? "" : undefined);
 
@@ -392,7 +392,7 @@ function ElementBeatMarks({
 				<span
 					key={beat}
 					data-beat-mark=""
-					className="pointer-events-none absolute bottom-0.5 z-[2] size-1.5 -translate-x-1/2 rounded-full bg-yellow-400 ring-1 ring-black/40"
+					className="pointer-events-none absolute bottom-0.5 z-[2] size-1.5 -translate-x-1/2 rounded-full border border-black/40 bg-yellow-400"
 					style={{ left: `${(beat / duration) * 100}%` }}
 				/>
 			))}
@@ -401,7 +401,7 @@ function ElementBeatMarks({
 					key={`dense:${run.startBeat}:${run.endBeat}`}
 					data-beat-mark="dense"
 					data-dense-beats={run.count}
-					className="pointer-events-none absolute bottom-0.5 z-[2] h-1.5 rounded-full bg-yellow-400 ring-1 ring-black/40"
+					className="pointer-events-none absolute bottom-0.5 z-[2] h-1.5 rounded-full border border-black/40 bg-yellow-400"
 					style={{
 						left: `calc(${(run.startBeat / duration) * 100}% - 3px)`,
 						width: `calc(${((run.endBeat - run.startBeat) / duration) * 100}% + 6px)`,
@@ -416,7 +416,12 @@ function ElementBeatMarks({
 const LINKED_MARK_CLASS = "pointer-events-none absolute inset-0 z-[1] rounded-sm outline-dashed outline-1 -outline-offset-1 outline-primary/70";
 const CLIP_BODY_STYLE = { display: "contents", "--timeline-pps": "0" } as React.CSSProperties;
 const LITE_BOX_STYLE = { left: `${ELEMENT_RING_WIDTH_PX}px`, right: `${ELEMENT_RING_WIDTH_PX}px`, "--timeline-pps": "0" } as React.CSSProperties;
-const LITE_BOX_SELECTED_STYLE: React.CSSProperties = { ...LITE_BOX_STYLE, boxShadow: `0 0 0 ${ELEMENT_RING_WIDTH_PX}px var(--primary)` };
+/** Selected clip outline uses pure CSS outline (zero box-shadow inside [data-timeline-tracks-scroll]), unmistakably distinct from hover's thin hairline and keyboard focus's dashed inner ring. */
+const LITE_BOX_SELECTED_STYLE: React.CSSProperties = {
+	...LITE_BOX_STYLE,
+	outline: "2px solid var(--primary)",
+	outlineOffset: "-0.5px",
+};
 
 export const TimelineElement = memo(
 	TimelineElementImpl,
@@ -531,6 +536,7 @@ function TimelineElementImpl({
 				onDoubleClick={(event) => handleCompositionDoubleClick(element, event)}
 				data-timeline-element-id={element.id}
 				data-timeline-track-id={track.id}
+				data-selected={isSelected ? "true" : undefined}
 				data-group-id={element.groupId}
 				data-touch={touch}
 				data-linked={linked ? "" : undefined}
@@ -655,6 +661,7 @@ export const LiteClip = memo(function LiteClip({
 			onDoubleClick={(event) => handleCompositionDoubleClick(element, event)}
 			data-timeline-element-id={element.id}
 			data-timeline-track-id={trackId}
+			data-selected={isSelected ? "true" : undefined}
 			data-group-id={element.groupId}
 			data-lite=""
 			data-touch={touch}
@@ -673,27 +680,33 @@ export const LiteClip = memo(function LiteClip({
 		>
 			<div
 				data-clip-box=""
-				className={cn("absolute inset-y-0 overflow-hidden rounded-sm", isVideo && "bg-[#33404d]")}
+				data-clip-selected={isSelected ? "true" : undefined}
+				className={cn(
+					"absolute inset-y-0 overflow-hidden rounded-sm",
+					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
+					isVideo && "bg-[#33404d]",
+				)}
 				style={isSelected ? LITE_BOX_SELECTED_STYLE : LITE_BOX_STYLE}
 			>
 				<button
 					type="button"
 					tabIndex={-1}
 					className={cn(
-						"flex size-full flex-col",
+						"flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2",
 						!isVideo && getTimelineElementClassName({ type: getTrackTypeForElementType({ elementType: element.type }) }),
 						dimmed && "opacity-50",
 					)}
 					onClick={(event) => onElementClick({ event, element })}
 					onMouseDown={(event) => onElementMouseDown({ event, element })}
 				/>
+				{isSelected && <span aria-hidden data-clip-selected-rail="" className="bg-primary pointer-events-none absolute inset-x-0 top-0 z-[2] h-[2px]" />}
 				{duplicate && (
 					<span
 						aria-hidden
 						data-duplicate-line={duplicate.color}
 						data-duplicate-kind={duplicate.kind}
 						className="pointer-events-none absolute inset-x-0 bottom-0 z-[3]"
-						style={{ height: 2, backgroundColor: duplicate.color, opacity: 0.95, boxShadow: DUPLICATE_LINE_SHADE }}
+						style={{ height: 3, backgroundColor: duplicate.color, opacity: 0.95, borderTop: DUPLICATE_LINE_TOP_BORDER }}
 					/>
 				)}
 				<ClipProgress elementId={element.id} />
@@ -883,7 +896,7 @@ function TimelineElementBodyImpl({
 								width: `${Math.max(0.4, (segment.to - segment.from) * 100)}%`,
 								backgroundColor: duplicate.color,
 								opacity: 0.95,
-								boxShadow: DUPLICATE_LINE_SHADE,
+								borderTop: DUPLICATE_LINE_TOP_BORDER,
 							}}
 						/>
 					))}
@@ -1027,22 +1040,23 @@ function ElementInnerImpl({
 			    handles on every step. */}
 			<div
 				data-clip-box=""
+				data-clip-selected={isSelected ? "true" : undefined}
 				className={cn(
 					"absolute inset-y-0 overflow-hidden rounded-sm group-data-[narrow]/clip:bg-[#33404d]",
+					!isSelected && "group-hover/clip:outline group-hover/clip:outline-1 group-hover/clip:outline-foreground/55 group-hover/clip:outline-offset-0",
 					isExpanded && "bg-background",
 				)}
 				style={{
 					left: `${ELEMENT_RING_WIDTH_PX}px`,
 					right: `${ELEMENT_RING_WIDTH_PX}px`,
-					boxShadow: isSelected
-						? `0 0 0 ${ELEMENT_RING_WIDTH_PX}px var(--primary)`
-						: undefined,
+					outline: isSelected ? "2px solid var(--primary)" : undefined,
+					outlineOffset: isSelected ? "-0.5px" : undefined,
 				}}
 			>
 				<button
 					type="button"
 					tabIndex={-1}
-					className="flex size-full flex-col"
+					className="flex size-full flex-col outline-none focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:-outline-offset-2"
 					onClick={(event) => onElementClick({ event, element })}
 					onMouseDown={(event) => onElementMouseDown({ event, element })}
 				>
@@ -1070,6 +1084,7 @@ function ElementInnerImpl({
 						</div>
 					</div>
 				</button>
+				{isSelected && <span aria-hidden data-clip-selected-rail="" className="bg-primary pointer-events-none absolute inset-x-0 top-0 z-[2] h-[2px]" />}
 				{/* the keyframe lanes: under the clip's row, outside its button (a press on a lane is not a press on the clip) */}
 				{expandedContent}
 				<ClipProgress elementId={element.id} />
@@ -1234,8 +1249,8 @@ function KeyframeIndicators({
 				<span
 					aria-hidden
 					className={cn(
-						"block size-1.5 rotate-45 rounded-[1px] ring-1",
-						isIndicatorSelected ? "bg-primary ring-white" : "bg-white ring-black/50",
+						"block size-1.5 rotate-45 rounded-[1px] border",
+						isIndicatorSelected ? "bg-primary border-white" : "bg-white border-black/50",
 					)}
 				/>
 			</button>
@@ -1316,7 +1331,7 @@ function LayerTransitionBadge({ type, elementId }: { type: string; elementId: st
 			}}
 			className={cn(
 				"ml-auto mr-1 flex max-w-[60%] shrink cursor-pointer items-center gap-1 overflow-hidden rounded-sm border bg-black/55 px-1 text-[10px] font-medium leading-4 text-white",
-				picked ? "border-primary ring-primary ring-1" : "border-white/60 hover:border-white",
+				picked ? "border-primary outline outline-1 outline-primary" : "border-white/60 hover:border-white",
 			)}
 		>
 			<HugeiconsIcon icon={ArrowLeftRightIcon} className="size-2.5 shrink-0" aria-hidden />
@@ -1712,7 +1727,8 @@ function MediaElementHeader({
 				// the name only; the length shows while the pointer is over the clip (the owner, 12.11)
 				<span
 					data-clip-duration=""
-					className="ml-1 shrink-0 rounded-[3px] bg-white/12 px-1 text-[0.6rem] leading-[12px] tabular-nums text-white/80 opacity-0 transition-opacity duration-150 [[data-timeline-element-id]:hover_&]:opacity-100"
+					data-timecode=""
+					className="ml-1 shrink-0 rounded-[3px] bg-white/12 px-1 text-[0.6rem] leading-[12px] tabular-nums text-white/80 opacity-0 [[data-timeline-element-id]:hover_&]:opacity-100"
 				>
 					{formatFrameTimecode({ time: duration, fps })}
 				</span>

@@ -340,11 +340,18 @@ function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: Bl
 						onClick={() => useInspectorTab.getState().setTab(block.id)}
 						className={
 							on
-								? "bg-foreground/[0.1] text-foreground focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2 @max-[17.5rem]/insp:px-1.5"
-								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05] focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2 @max-[17.5rem]/insp:px-1.5"
+								? "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md bg-[var(--gz-accent-soft)] px-2 text-xs font-medium whitespace-nowrap text-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5"
+								: "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5"
 						}
 					>
 						{t(block.title)}
+						{on && (
+							<span
+								aria-hidden="true"
+								data-inspector-tab-indicator=""
+								className="bg-primary pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+							/>
+						)}
 					</button>
 				);
 			})}
@@ -366,14 +373,14 @@ function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; ele
 		rows.push(
 			<SectionBoundary key={fresh ? `${section.id}:${element.id}` : section.id} title={section.title} resetKey={element.id}>
 				{/* scroll-mt: a section brought into view (reveal.ts) stops below the sticky tabs — two rows of them at most —, not behind them */}
-				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-[4.75rem] transition-colors duration-500 data-[revealed]:bg-primary/10">
+				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-[4.75rem] transition-colors duration-[var(--gz-dur-base)] ease-[var(--gz-ease-out)] data-[revealed]:bg-[var(--gz-accent-soft)] motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none">
 					<SectionView section={section} element={element} trackId={trackId} folded={folded} />
 				</div>
 			</SectionBoundary>,
 		);
 	}
 	return (
-		<div data-inspector-block={block.id}>
+		<div data-inspector-block={block.id} data-gz-tab-panel="">
 			<GroupDefaultsContext.Provider value={foldedIds(block)}>{rows}</GroupDefaultsContext.Provider>
 		</div>
 	);

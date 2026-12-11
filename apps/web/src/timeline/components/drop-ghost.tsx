@@ -40,7 +40,7 @@ export function DropGhost({
 		return (
 			<div
 				data-drop-layer={cut.layer.elementId}
-				className="border-primary bg-primary/20 ring-primary/40 pointer-events-none absolute rounded-sm border-2 ring-2"
+				className="border-primary outline-primary/45 pointer-events-none absolute rounded-sm border-2 bg-[var(--gz-accent-soft)] outline outline-2 outline-offset-0"
 				style={{
 					left: (cut.time / TICKS_PER_SECOND) * pixelsPerSecond,
 					top: rowTop(cut.trackIndex),
@@ -57,7 +57,7 @@ export function DropGhost({
 		return (
 			<div
 				data-drop-cut=""
-				className="bg-primary ring-primary/40 pointer-events-none absolute rounded-sm ring-4"
+				className="bg-primary outline-primary/40 pointer-events-none absolute rounded-sm outline outline-2 outline-offset-1"
 				style={{
 					left: (cut.time / TICKS_PER_SECOND) * pixelsPerSecond - CUT_BAR_PX / 2,
 					top: rowTop(cut.trackIndex),
@@ -79,7 +79,7 @@ export function DropGhost({
 		return (
 			<div
 				data-drop-target={elementId}
-				className="border-primary bg-primary/15 ring-primary/40 pointer-events-none absolute rounded-sm border-2 ring-2"
+				className="border-primary outline-primary/45 pointer-events-none absolute rounded-sm border-2 bg-[var(--gz-accent-soft)] outline outline-2 outline-offset-0"
 				style={{
 					left: (element.startTime / TICKS_PER_SECOND) * pixelsPerSecond,
 					top: rowTop(index),
@@ -105,17 +105,20 @@ export function DropGhost({
 		{insert && (
 			<div
 				data-drop-insert=""
-				className="bg-primary ring-primary/40 pointer-events-none absolute rounded-sm ring-2"
+				className="bg-primary outline-primary/35 pointer-events-none absolute rounded-sm outline outline-2 outline-offset-0"
 				style={{ left: left - CUT_BAR_PX / 2, top: top - 3, width: CUT_BAR_PX, height: height + 6, zIndex: TIMELINE_LAYERS.dragLine + 1 }}
-			/>
+			>
+				<span aria-hidden className="bg-primary absolute -top-1 left-1/2 size-2 -translate-x-1/2 rotate-45 rounded-[1px]" />
+			</div>
 		)}
 		<div
 			data-drop-ghost=""
-			className="border-primary bg-primary/25 pointer-events-none absolute rounded-sm border-2"
+			data-drop-new-track={onNewTrack ? "" : undefined}
+			className={`border-primary pointer-events-none absolute rounded-sm border-2 bg-[var(--gz-accent-soft)]${onNewTrack ? " border-dashed" : ""}`}
 			style={{ left, top, width, height, zIndex: TIMELINE_LAYERS.dragLine }}
 		>
 			{ghost.count > 1 && (
-				<span className="bg-primary text-primary-foreground absolute top-0.5 left-0.5 rounded-sm px-1 text-[10px] leading-4 font-semibold">
+				<span className="bg-primary text-primary-foreground absolute top-0.5 left-0.5 rounded-sm px-1 text-[10px] leading-4 font-semibold tabular-nums">
 					{ghost.count}
 				</span>
 			)}
@@ -155,7 +158,7 @@ export function MoveLanding({
 						key={spot.elementId}
 						data-move-landing={spot.elementId}
 						data-move-landing-new-track={onNewTrack ? "" : undefined}
-						className="border-primary bg-primary/20 pointer-events-none absolute rounded-sm border-2 border-dashed"
+						className="border-primary pointer-events-none absolute rounded-sm border-2 border-dashed bg-[var(--gz-accent-soft)]"
 						style={{
 							left: (spot.startTime / TICKS_PER_SECOND) * pixelsPerSecond,
 							top: onNewTrack ? rowTop(index) - NEW_TRACK_GHOST_PX / 2 : rowTop(index),

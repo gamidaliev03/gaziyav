@@ -21,7 +21,7 @@ export function materialGrid(tile = MATERIAL_TILE): CSSProperties {
 
 /** A tile's square thumbnail (inside a `group` tile) and the name under it. */
 export const TILE_THUMB =
-	"aspect-square w-full overflow-hidden rounded-md border-2 border-transparent transition-colors group-hover:border-foreground/30";
+	"aspect-square w-full overflow-hidden rounded-md border-2 border-transparent transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:border-foreground/30 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none";
 // two lines, never one cut in half («Вращение с исчез…»); the name wraps inside the 76 px tile
 // hyphens: a long Russian word breaks at a syllable with a hyphen, not anywhere (polish3, 11.11)
 export const TILE_LABEL = "text-muted-foreground w-full line-clamp-2 break-words hyphens-auto text-left text-[11px] leading-tight";
@@ -65,9 +65,9 @@ export function ListHeading({
 				data-list-fold={open ? "open" : "folded"}
 				aria-expanded={open}
 				onClick={onToggle}
-				className={cn(line, "hover:text-foreground focus-visible:ring-ring rounded-sm outline-hidden transition-colors focus-visible:ring-1")}
+				className={cn(line, "hover:text-foreground focus-visible:ring-ring rounded-sm outline-hidden transition-colors duration-[var(--gz-dur-micro)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none")}
 			>
-				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0", fold(open))} />
+				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0 [[data-gz-motion=reduced]_&]:transition-none", fold(open))} />
 				<span className="truncate">{t(label)}</span>
 				{count != null && <span className="text-muted-foreground/70 shrink-0 tabular-nums">{count}</span>}
 			</button>
@@ -108,7 +108,7 @@ export function TileAddButton({
 			style={at === "tile" ? { top: thumbHeight - 22 } : undefined}
 			className={cn(
 				// before: the hit area is 24 px while the drawn «+» stays CapCut's 18 px (a small hover target is missed)
-				"bg-primary text-primary-foreground pointer-events-none absolute right-1 z-10 grid size-[18px] place-items-center rounded-[4px] opacity-0 shadow transition-opacity before:absolute before:-inset-[3px] before:content-[''] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+				"bg-primary text-primary-foreground pointer-events-none absolute right-1 z-10 grid size-[18px] place-items-center rounded-[4px] opacity-0 shadow outline-none transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] before:absolute before:-inset-[3px] before:content-[''] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 				at === "thumb" && "bottom-1",
 			)}
 		>

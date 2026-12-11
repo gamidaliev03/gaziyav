@@ -351,7 +351,7 @@ function TimelineTrackContentImpl({
 			<div className="pointer-events-none absolute inset-0" style={{ zIndex: TIMELINE_LAYERS.trackContent + 1 }}>
 				<button
 					type="button"
-					className="hover:bg-primary/35 focus-visible:bg-primary/50 focus-visible:ring-primary pointer-events-auto sticky top-0 left-0 block h-full w-1 cursor-pointer appearance-none border-0 bg-transparent p-0 transition-colors outline-none focus-visible:w-2 focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none"
+					className="hover:bg-primary/35 focus-visible:bg-primary/50 focus-visible:outline-ring pointer-events-auto sticky top-0 left-0 block h-full w-1 cursor-pointer appearance-none border-0 bg-transparent p-0 outline-none focus-visible:w-2 focus-visible:outline-2 focus-visible:outline-dashed focus-visible:-outline-offset-2 disabled:pointer-events-none"
 					aria-label={tr("Select clips on {track}", { track: localizedTrackName })}
 					data-timeline-track-select
 					data-allow-small=""
