@@ -560,7 +560,7 @@ function PreviewCanvas({
 									<div
 										role="alert"
 										aria-live="assertive"
-										className="bg-background/90 text-foreground absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border px-3 py-1.5 text-xs shadow-md"
+										className="text-foreground absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-md border border-[var(--gz-err-border)] bg-[var(--gz-s3)] px-3 py-1.5 text-xs"
 									>
 										<span>{t("Preview frame failed to render")}</span>
 										<button

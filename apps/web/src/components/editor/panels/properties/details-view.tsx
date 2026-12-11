@@ -68,13 +68,20 @@ export function DetailsView() {
 						aria-pressed={tab === "project"}
 						onClick={() => setTab("project")}
 						className={cn(
-							"focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2",
+							"focus-visible:ring-ring relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 							tab === "project"
 								? "bg-foreground/[0.1] text-foreground"
-								: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]",
+								: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
 						)}
 					>
 						{t("Project")}
+						{tab === "project" && (
+							<span
+								aria-hidden="true"
+								data-inspector-tab-indicator=""
+								className="bg-primary pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+							/>
+						)}
 					</button>
 				)}
 				<button
@@ -83,13 +90,20 @@ export function DetailsView() {
 					aria-pressed={tab === "details" || !hasClips}
 					onClick={() => setTab("details")}
 					className={cn(
-						"focus-visible:ring-ring flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-2",
+						"focus-visible:ring-ring relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 						tab === "details" || !hasClips
 							? "bg-foreground/[0.1] text-foreground"
-							: "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]",
+							: "text-muted-foreground hover:text-foreground hover:bg-[var(--gz-hover)]",
 					)}
 				>
 					{t("Details")}
+					{(tab === "details" || !hasClips) && (
+						<span
+							aria-hidden="true"
+							data-inspector-tab-indicator=""
+							className="bg-primary pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+						/>
+					)}
 				</button>
 			</div>
 			{hasClips && tab === "project" ? (
@@ -121,7 +135,7 @@ function Rows({ rows }: { rows: Row[] }) {
 						<span className="[overflow-wrap:anywhere]">{row.label}</span>
 						{row.hint && <HintIcon hint={row.hint} />}
 					</dt>
-					<dd className="min-w-0 [overflow-wrap:anywhere]" data-no-translate title={row.value}>
+					<dd className="min-w-0 tabular-nums [overflow-wrap:anywhere]" data-no-translate title={row.value}>
 						{row.value}
 					</dd>
 				</div>

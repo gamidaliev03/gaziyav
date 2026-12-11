@@ -173,9 +173,9 @@ function SaveStatus() {
 			aria-live="polite"
 			data-save-status={saving ? "saving" : "saved"}
 			title={saving ? t("Saving…") : time ? t("Auto saved: {time}", { time }) : undefined}
-			className="text-muted-foreground flex size-3 shrink-0 items-center justify-center"
+			className="text-muted-foreground flex size-3 shrink-0 items-center justify-center tabular-nums"
 		>
-			{saving && <span className="bg-muted-foreground/70 size-1.5 rounded-full" aria-label={t("Saving…")} />}
+			{saving && <span className="bg-primary/80 size-1.5 rounded-full" aria-label={t("Saving…")} />}
 		</span>
 	);
 }
@@ -261,14 +261,15 @@ function ProjectMenu() {
 				<Button
 					variant="ghost"
 					size="sm"
-					className="h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold"
+					className="group focus-visible:ring-ring h-6 min-w-0 gap-1 px-1.5 text-[14px] font-semibold focus-visible:ring-2"
+					title={projectName}
 					onDoubleClick={() => setRenaming(true)}
 					data-testid="project-menu"
 				>
 					<span className="truncate" data-no-translate>
 						{projectName}
 					</span>
-					<HugeiconsIcon icon={ArrowDown01Icon} className="text-muted-foreground size-3" />
+					<HugeiconsIcon icon={ArrowDown01Icon} className="text-muted-foreground group-hover:text-foreground size-3 shrink-0" />
 				</Button>
 			</DropdownMenuTrigger>
 			{/* This video first, then the app under its own label: «Project settings» right next to a bare «Settings…»
@@ -399,7 +400,7 @@ function ProjectNameInput({ name, onDone }: { name: string; onDone: (name: strin
 				}
 			}}
 			style={{ fieldSizing: "content" }}
-			className={cn("border-border bg-input/70 focus-visible:border-primary/50 focus-visible:ring-primary/30 h-7 min-w-24 rounded-md border px-2 py-0.5 text-[0.9rem] outline-none focus-visible:ring-2")}
+			className={cn("h-7 min-w-24 rounded-md border border-[var(--gz-input-border)] bg-[var(--gz-well)] px-2 py-0.5 text-[0.9rem] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40")}
 		/>
 	);
 }

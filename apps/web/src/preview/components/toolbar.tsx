@@ -106,7 +106,7 @@ function useActionShortcutLabel(action: TActionWithOptionalArgs): string {
  * (at 1440 × 900 the player is ~400 px wide and the boxed menus pushed ⛶ out of it).
  */
 const BAR_TRIGGER =
-	"h-7 gap-0 border-transparent bg-transparent px-1.5 text-xs text-foreground/85 hover:bg-accent hover:text-foreground [&>svg:last-child]:hidden";
+	"h-7 gap-1 border border-transparent bg-transparent px-1.5 text-xs text-foreground/85 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none [&>svg:last-child]:hidden";
 
 export function PreviewToolbar({
 	isFullscreen = false,
@@ -274,7 +274,10 @@ function TimecodeDisplay() {
 			{/* A narrow preview keeps the playhead time only; the total is on the timeline ruler. */}
 			{/* The playhead time's hover box reaches 4 px under the slash: the slash lets those clicks through. */}
 			<span className={cn("text-muted-foreground pointer-events-none px-2 font-mono text-xs @max-[31rem]/ptb:hidden", editingTime && "opacity-0")}>/</span>
-			<span className={cn("text-muted-foreground font-mono text-xs tabular-nums @max-[31rem]/ptb:hidden", editingTime && "opacity-0")}>
+			<span
+				data-timecode=""
+				className={cn("text-muted-foreground font-mono text-xs tabular-nums @max-[31rem]/ptb:hidden", editingTime && "opacity-0")}
+			>
 				{formatFrameTimecode({ time: totalDuration, fps })}
 			</span>
 		</div>
@@ -291,7 +294,10 @@ function QualitySelect() {
 	return (
 		<Select value={quality} onValueChange={(value) => setQuality(value as PlaybackQuality)}>
 			<SelectTrigger
-				className={BAR_TRIGGER}
+				className={cn(
+					BAR_TRIGGER,
+					quality !== "full" && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+				)}
 				// both words through t(): a composed English tooltip stayed English in Russian (check-edit RU, 13.11)
 				title={`${t("Playback resolution")}: ${t(QUALITY_LABEL[quality])}`}
 				aria-label="Playback resolution"
@@ -334,7 +340,10 @@ function ZoomSelect() {
 			onValueChange={onValueChange}
 		>
 			<SelectTrigger
-				className={BAR_TRIGGER}
+				className={cn(
+					BAR_TRIGGER,
+					!isAtFit && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary font-medium",
+				)}
 				title={formatZoomHint({
 					zoomLabel,
 					valueLabel: displayLabel,
@@ -343,15 +352,23 @@ function ZoomSelect() {
 				})}
 				aria-label={`${zoomLabel}: ${displayLabel}`}
 				data-zoom-select
+				data-zoom-active={!isAtFit ? "true" : "false"}
+				data-zoom-value={isAtFit ? "fit" : String(zoomPercent)}
 			>
-				<HugeiconsIcon icon={ZoomInAreaIcon} className="size-4" />
+				<HugeiconsIcon icon={ZoomInAreaIcon} className="size-4 shrink-0" />
+				<span
+					data-zoom-readout=""
+					className="text-[11px] leading-none tabular-nums @max-[31rem]/ptb:hidden"
+				>
+					{displayLabel}
+				</span>
 			</SelectTrigger>
 			<SelectContent>
 				<SelectItem value="fit">Fit</SelectItem>
 				<SelectSeparator />
 				{PREVIEW_ZOOM_PRESETS.map((preset) => (
 					<SelectItem key={preset} value={String(preset)}>
-						{preset}%
+						<span className="tabular-nums">{preset}%</span>
 					</SelectItem>
 				))}
 			</SelectContent>
@@ -384,8 +401,20 @@ function FormatSelect() {
 
 	return (
 		<Select value={current ?? "custom"} onValueChange={onValueChange}>
-			<SelectTrigger className={BAR_TRIGGER} title={`Ratio: ${label}`} aria-label={`Video format: ${label}`} data-format-select>
-				<HugeiconsIcon icon={AspectRatioIcon} className="size-4" />
+			<SelectTrigger
+				className={BAR_TRIGGER}
+				title={`Ratio: ${label}`}
+				aria-label={`Video format: ${label}`}
+				data-format-select
+				data-format-value={current ?? "custom"}
+			>
+				<HugeiconsIcon icon={AspectRatioIcon} className="size-4 shrink-0" />
+				<span
+					data-format-readout=""
+					className="text-[11px] leading-none tabular-nums @max-[34rem]/ptb:hidden"
+				>
+					{label}
+				</span>
 			</SelectTrigger>
 			<SelectContent>
 				{CANVAS_FORMATS.map((format) => (
@@ -420,7 +449,10 @@ function LoopButton() {
 			size="icon"
 			aria-pressed={loop}
 			data-loop-toggle
-			className={loop ? "text-primary" : undefined}
+			className={cn(
+				"size-7 rounded-md",
+				loop && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
+			)}
 			onClick={() => invokeAction("toggle-loop")}
 			aria-label={label}
 			title={formatToolbarHint({ label, shortcut: loopKey })}
@@ -461,8 +493,14 @@ function PlayPauseButton() {
 			disabled={empty && !isPlaying}
 			onClick={() => invokeAction("toggle-play")}
 			aria-label={verb}
+			aria-pressed={isPlaying}
 			title={formatToolbarHint({ label: verb, shortcut: playKey })}
 			data-play-toggle=""
+			data-play-state={isPlaying ? "playing" : "paused"}
+			className={cn(
+				"size-7 rounded-md transition-none",
+				isPlaying && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
+			)}
 		>
 			<HugeiconsIcon icon={isPlaying ? PauseIcon : PlayIcon} />
 		</Button>

@@ -111,7 +111,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 			<div
 				data-timeline-toolbar=""
 				// the two sides never touch (8 px at the least)
-				className="flex h-8 items-center justify-between gap-2 border-b px-2 [&_button_svg]:size-3.5"
+				className="flex h-8 items-center justify-between gap-2 border-b border-[var(--gz-divider)] px-2 [&_button_svg]:size-3.5"
 			>
 				<ToolbarLeftSection />
 
@@ -509,7 +509,7 @@ function ToolbarButton({
 		: "";
 	const button = (
 		<Button
-			variant={isActive ? "secondary" : "text"}
+			variant="text"
 			size="icon"
 			aria-label={label ?? tooltip}
 			aria-pressed={isActive}
@@ -519,6 +519,7 @@ function ToolbarButton({
 			className={cn(
 				// one box for every toolbar button (the header button rule: 28 × 28)
 				"size-7 rounded-sm",
+				isActive && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
 				disabled ? "cursor-not-allowed opacity-40" : "",
 				!disabled && className,
 			)}

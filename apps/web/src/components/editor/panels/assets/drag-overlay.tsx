@@ -41,29 +41,35 @@ export function MediaDragOverlay({
 	return (
 		<button
 			className={cn(
-				"group focus-visible:ring-primary flex w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-5 py-8 text-center transition-colors outline-none focus-visible:ring-2",
+				"group focus-visible:ring-ring flex min-h-[11rem] w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-5 py-8 text-center outline-none transition-colors duration-[var(--gz-dur-fast)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 				isDragOver
-					? "border-primary bg-primary/10"
-					: "border-border bg-foreground/[0.03] hover:border-foreground/25 hover:bg-foreground/[0.05]",
+					? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)]"
+					: "border-[var(--gz-line)] bg-[var(--gz-s2)] hover:border-[var(--gz-input-border-hover)] hover:bg-[var(--gz-hover)]",
 			)}
 			type="button"
 			data-media-empty
+			data-gz-empty=""
 			disabled={isProcessing || !onClick}
 			onClick={(event) => handleClick({ event })}
 		>
 			<span
 				className={cn(
-					"flex size-10 items-center justify-center rounded-xl border transition-transform duration-200",
+					"flex size-10 items-center justify-center rounded-xl border transition-transform duration-[var(--gz-dur-fast)] ease-[var(--gz-ease-out)] motion-reduce:transition-none motion-reduce:translate-y-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-y-0 [[data-gz-motion=reduced]_&]:group-hover:translate-y-0",
 					isDragOver
-						? "border-primary/35 bg-primary/15 text-primary -translate-y-0.5"
-						: "border-primary/20 bg-primary/10 text-primary motion-safe:group-hover:-translate-y-0.5",
+						? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary motion-safe:-translate-y-0.5"
+						: "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary motion-safe:group-hover:-translate-y-0.5",
 				)}
 			>
 				<HugeiconsIcon icon={Upload04Icon} className="size-5" aria-hidden="true" />
 			</span>
 
 			{isProcessing ? (
-				<p className="text-muted-foreground text-xs tabular-nums">{progress}%</p>
+				<div className="flex w-full max-w-xs flex-col items-center gap-2">
+					<p className="text-muted-foreground text-xs font-medium tabular-nums" data-timecode="">
+						{progress}%
+					</p>
+					<Progress value={progress} className="w-full" />
+				</div>
 			) : (
 				<div className="flex flex-col items-center gap-1">
 					<p className={cn("text-xs font-medium", isDragOver ? "text-foreground" : "text-foreground/90")} data-empty-line>
@@ -71,10 +77,6 @@ export function MediaDragOverlay({
 					</p>
 					<p className="text-muted-foreground text-[11px]">{t("Supports MP4, MOV, PNG, MP3…")}</p>
 				</div>
-			)}
-
-			{isProcessing && (
-				<Progress value={progress} className="w-full max-w-xs" />
 			)}
 		</button>
 	);

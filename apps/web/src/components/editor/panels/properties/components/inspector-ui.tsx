@@ -8,6 +8,7 @@ import { Slider } from "@/components/ui/slider";
 import { fold, HugeiconsIcon } from "@/components/ui/icon";
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons";
 import { cn } from "@/utils/ui";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { KeyframeToggle } from "./keyframe-toggle";
 import { KeyframeInterpolationMenu } from "@/timeline/keyframes/ease-menu";
 import type { SelectedKeyframeRef } from "@/animation/types";
@@ -130,7 +131,7 @@ export function InspectorGroup({
 		const listener = (ids: ReadonlySet<string>) => {
 			if (!ids.has(id)) return;
 			setMounted(true);
-			setAnimateOpen(true);
+			setAnimateOpen(!prefersReducedMotion());
 			setChoice({ id, open: true });
 		};
 		openRequests.add(listener);
@@ -138,14 +139,28 @@ export function InspectorGroup({
 			openRequests.delete(listener);
 		};
 	}, [id]);
+	useEffect(() => {
+		if (open || !mounted) return;
+		// Fallback unmount when an ancestor hides (display: none) mid-collapse or a transition is cancelled/skipped.
+		const timer = setTimeout(() => {
+			setMounted(false);
+		}, 220);
+		return () => clearTimeout(timer);
+	}, [open, mounted]);
 	const toggle = () => {
 		if (!hasBody) return;
-		rememberGroup(id, !open);
-		if (!open) {
+		const nextOpen = !open;
+		rememberGroup(id, nextOpen);
+		const reduced = prefersReducedMotion();
+		if (nextOpen) {
 			setMounted(true);
-			setAnimateOpen(true);
+			setAnimateOpen(!reduced);
+		} else if (reduced) {
+			// When transitions are disabled under reduced motion, onTransitionEnd never fires: unmount closed body cleanly.
+			setAnimateOpen(false);
+			setMounted(false);
 		}
-		setChoice({ id, open: !open });
+		setChoice({ id, open: nextOpen });
 	};
 	const label = typeof title === "string" ? title : id;
 	return (
@@ -192,12 +207,12 @@ export function InspectorGroup({
 						aria-expanded={open}
 						aria-label={open ? `Collapse ${label}` : `Expand ${label}`}
 						onClick={toggle}
-						className="hover:bg-foreground/[0.07] peer-hover/title:bg-foreground/[0.07] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-1"
+						className="hover:bg-[var(--gz-hover)] peer-hover/title:bg-[var(--gz-hover)] focus-visible:ring-ring flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 					>
 						<HugeiconsIcon
 							icon={ArrowDown01Icon}
 							className={cn(
-								"size-3.5",
+								"size-3.5 [[data-gz-motion=reduced]_&]:transition-none",
 								fold(open),
 								open ? "text-foreground" : "text-muted-foreground",
 							)}
@@ -208,15 +223,23 @@ export function InspectorGroup({
 				)}
 			</div>
 			{(open || mounted) && hasBody && (
-				// Eased open/close (grid rows 0fr ↔ 1fr, 180 ms; opacity 140 ms); @starting-style runs the user's open from 0fr.
+				// Eased open/close using D1 --gz-dur-fast & --gz-ease-out (grid rows 0fr ↔ 1fr); honors both OS & in-app reduced motion.
 				<div
 					data-inspector-group-body
+					data-state={open ? "open" : "closed"}
+					aria-hidden={!open || undefined}
+					inert={!open}
 					className={cn(
-						"grid [transition:grid-template-rows_180ms_cubic-bezier(.2,0,0,1),opacity_140ms_cubic-bezier(.2,0,0,1)] motion-reduce:[transition:opacity_80ms]",
+						"grid [transition:grid-template-rows_var(--gz-dur-fast)_var(--gz-ease-out),opacity_var(--gz-dur-fast)_var(--gz-ease-out)] motion-reduce:[transition:none] [[data-gz-motion=reduced]_&]:[transition:none]",
 						open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 						open && animateOpen && "starting:grid-rows-[0fr] starting:opacity-0",
 					)}
 					onTransitionEnd={(event) => {
+						if (event.target !== event.currentTarget) return;
+						if (open) setAnimateOpen(false);
+						else setMounted(false);
+					}}
+					onTransitionCancel={(event) => {
 						if (event.target !== event.currentTarget) return;
 						if (open) setAnimateOpen(false);
 						else setMounted(false);
@@ -256,10 +279,10 @@ export function InspectorMore({ id, children }: { id: string; children: ReactNod
 					rememberGroup(id, !open);
 					setOpen(!open);
 				}}
-				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 flex h-6 w-fit cursor-pointer items-center gap-1 rounded-sm px-1 text-xs outline-none focus-visible:ring-1"
+				className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -ml-1 flex h-6 w-fit cursor-pointer items-center gap-1 rounded-sm px-1 text-xs outline-none focus-visible:ring-2"
 			>
 				{open ? "Less" : "More"}
-				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3", fold(open))} />
+				<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 [[data-gz-motion=reduced]_&]:transition-none", fold(open))} />
 			</button>
 			{open && children}
 		</div>
@@ -311,10 +334,10 @@ export function InspectorBlock({
 						aria-expanded={open}
 						onClick={toggle}
 						data-inspector-block-toggle={id}
-						className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-sm text-left text-xs font-semibold outline-none focus-visible:ring-1"
+						className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate rounded-sm text-left text-xs font-semibold outline-none focus-visible:ring-2"
 					>
 						{title}
-						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0", fold(open))} />
+						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3 shrink-0 [[data-gz-motion=reduced]_&]:transition-none", fold(open))} />
 					</button>
 				) : (
 					<span className="text-muted-foreground min-w-0 flex-1 truncate text-xs font-semibold">{title}</span>
@@ -607,7 +630,7 @@ export function InspectorSlider({
 			// 3 px track at 1.5:1 on the panel (--track; .10 was 1.29:1), a solid white 12 px thumb (the hollow one read as a radio button)
 			trackClassName="h-[3px] rounded-full bg-[var(--track,rgba(255,255,255,.16))]"
 			rangeClassName="bg-primary"
-			thumbClassName="size-3 border-0 cursor-grab rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.55),0_0_0_.5px_rgba(0,0,0,.3)] outline-none transition-transform duration-120 ease-[cubic-bezier(.2,0,0,1)] hover:scale-115 focus-visible:ring-2 active:scale-96 active:cursor-grabbing motion-reduce:transition-none"
+			thumbClassName="size-3 border-0 cursor-grab rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.55),0_0_0_.5px_rgba(0,0,0,.3)] outline-none transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:scale-115 focus-visible:ring-2 active:scale-96 active:cursor-grabbing motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 		/>
 	);
 	return resetValue !== undefined || onReset ? <div className="contents" data-slider-reset={label}>{slider}</div> : slider;
@@ -642,7 +665,7 @@ export function Segmented<T extends string>({
 							if (!selected) onChange(option.value);
 						}}
 						className={cn(
-							"focus-visible:ring-ring flex h-full min-w-0 flex-auto cursor-pointer items-center justify-center truncate rounded-[5px] px-1.5 text-xs outline-none focus-visible:ring-1 @max-[17.5rem]/insp:px-0.5 @max-[17.5rem]/insp:text-[11px]",
+							"focus-visible:ring-ring flex h-full min-w-0 flex-auto cursor-pointer items-center justify-center truncate rounded-[5px] px-1.5 text-xs outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-0.5 @max-[17.5rem]/insp:text-[11px]",
 							selected
 								? "bg-background text-foreground shadow-sm"
 								: "text-muted-foreground hover:text-foreground",

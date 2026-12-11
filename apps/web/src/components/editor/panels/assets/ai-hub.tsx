@@ -22,39 +22,37 @@ import { useAssetsPanelStore, type Tab } from "./assets-panel-store";
 
 export type ToolAccent = "amber" | "violet" | "emerald" | "rose" | "sky";
 
+/** Restrained D1 Studio AI accent palette (calm --gz-ai tokens, zero error-like rose or neon rainbow clutter). */
+const CALM_AI_STYLE = {
+	icon: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] border-[var(--gz-ai-border)]",
+	chip: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] border-[var(--gz-ai-border)]",
+	hover: "hover:border-[var(--gz-ai-border)]",
+	dot: "bg-[var(--gz-ai)]",
+} as const;
+
 export const TOOL_ACCENT_STYLES: Record<
 	ToolAccent,
 	{ icon: string; chip: string; hover: string; dot: string }
 > = {
 	amber: {
-		icon: "bg-amber-500/12 text-amber-600 dark:text-amber-400 border-amber-500/25",
-		chip: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
-		hover: "hover:border-amber-500/40",
-		dot: "bg-amber-500",
+		icon: "bg-[var(--gz-accent-soft)] text-primary border-[var(--gz-accent-border)]",
+		chip: "bg-[var(--gz-accent-soft)] text-foreground border-[var(--gz-accent-border)]",
+		hover: "hover:border-[var(--gz-accent-border)]",
+		dot: "bg-primary",
 	},
-	violet: {
-		icon: "bg-violet-500/12 text-violet-600 dark:text-violet-400 border-violet-500/25",
-		chip: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
-		hover: "hover:border-violet-500/40",
-		dot: "bg-violet-500",
-	},
+	violet: { ...CALM_AI_STYLE },
 	emerald: {
-		icon: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/25",
-		chip: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-		hover: "hover:border-emerald-500/40",
-		dot: "bg-emerald-500",
+		icon: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] border-[var(--gz-ai-border)]",
+		chip: "bg-[var(--gz-s1)] text-muted-foreground border-[var(--gz-line)]",
+		hover: "hover:border-[var(--gz-ai-border)]",
+		dot: "bg-[var(--gz-ai)]",
 	},
-	rose: {
-		icon: "bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25",
-		chip: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-		hover: "hover:border-rose-500/40",
-		dot: "bg-rose-500",
-	},
+	rose: { ...CALM_AI_STYLE },
 	sky: {
-		icon: "bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25",
-		chip: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
-		hover: "hover:border-sky-500/40",
-		dot: "bg-sky-500",
+		icon: "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] border-[var(--gz-ai-border)]",
+		chip: "bg-[var(--gz-s1)] text-muted-foreground border-[var(--gz-line)]",
+		hover: "hover:border-[var(--gz-ai-border)]",
+		dot: "bg-[var(--gz-ai)]",
 	},
 };
 
@@ -104,15 +102,15 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 				onClick={() => openCanvas()}
 				data-hub-canvas="shelf"
 				aria-label={t("Node canvas")}
-				className="group border-primary/25 from-primary/10 via-card/90 to-violet-500/10 hover:border-primary/45 focus-visible:ring-ring mb-2.5 flex w-full min-w-0 items-center gap-3 rounded-xl border bg-gradient-to-br p-3 text-left outline-none transition-all hover:shadow-xs focus-visible:ring-2"
+				className="group focus-visible:ring-ring mb-2.5 flex w-full min-w-0 items-center gap-3 rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-ai-soft)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 			>
-				<span className="bg-primary/15 text-primary border-primary/25 grid size-9 shrink-0 place-items-center rounded-lg border">
+				<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 					<HugeiconsIcon icon={WorkflowSquare03Icon} className="size-4" />
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<span className="flex min-w-0 items-center gap-1.5">
-						<span className="text-foreground min-w-0 truncate text-[13px] leading-4 font-semibold">{t("Node canvas")}</span>
-						<span className="bg-primary/12 text-primary border-primary/25 shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] leading-3 font-medium">
+					<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+						<span className="text-foreground min-w-0 break-words hyphens-auto text-[13px] leading-4 font-semibold">{t("Node canvas")}</span>
+						<span className="shrink-0 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-0.5 text-[10px] leading-3 font-medium text-[var(--gz-ai)]">
 							{t("Workflow")}
 						</span>
 					</span>
@@ -122,7 +120,7 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 				</span>
 				<HugeiconsIcon
 					icon={ArrowRight01Icon}
-					className="text-muted-foreground group-hover:text-foreground size-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+					className="text-muted-foreground group-hover:text-foreground size-4 shrink-0 transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:translate-x-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0 [[data-gz-motion=reduced]_&]:group-hover:translate-x-0"
 				/>
 			</button>
 		);
@@ -134,7 +132,7 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 			data-hub-canvas={where}
 			aria-label={t("Node canvas")}
 			title={t("Node canvas")}
-			className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
+			className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 		>
 			<HugeiconsIcon icon={WorkflowSquare03Icon} className="size-4" />
 			{/* in a tool's header the name folds away first when the row is short (the icon and its tooltip stay) */}
@@ -174,9 +172,9 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 		return (
 			<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab}>
 				<div className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-2.5 pt-2.5 pb-4">
-					<div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+					<div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
 						<div className="flex min-w-0 items-center gap-1.5">
-							<span className="bg-primary/12 text-primary border-primary/25 grid size-6 shrink-0 place-items-center rounded-md border">
+							<span className="grid size-6 shrink-0 place-items-center rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 								<HugeiconsIcon icon={SparklesIcon} className="size-3.5" />
 							</span>
 							<div className="flex min-w-0 flex-col">
@@ -190,12 +188,12 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 							data-hub-key
 							title={t("AI service settings")}
 							className={cn(
-								"focus-visible:ring-ring inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2",
+								"focus-visible:ring-ring inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium text-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 								engine.connected
 									? engine.service === "WaveSpeed"
-										? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
-										: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400"
-									: "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400",
+										? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] hover:brightness-105"
+										: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] hover:brightness-105"
+									: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] hover:brightness-105",
 							)}
 						>
 							<span
@@ -203,9 +201,9 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 									"size-1.5 shrink-0 rounded-full",
 									engine.connected
 										? engine.service === "WaveSpeed"
-											? "bg-emerald-500"
-											: "bg-violet-500"
-										: "bg-amber-500",
+											? "bg-constructive"
+											: "bg-[var(--gz-ai)]"
+										: "bg-caution",
 								)}
 							/>
 							<span className="truncate">{engine.service ?? t("Connect AI")}</span>
@@ -224,7 +222,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 								onChange={(event) => setQuery(event.target.value)}
 								placeholder={t("Find an AI tool")}
 								aria-label={t("Find an AI tool")}
-								className="bg-card/75 border-border/80 focus-visible:border-primary/60 h-8 rounded-lg pl-8 text-xs"
+								className="h-8 rounded-lg border-[var(--gz-input-border)] bg-[var(--gz-well)] pl-8 text-xs focus-visible:border-[var(--gz-ai)]"
 							/>
 						</div>
 					)}
@@ -240,16 +238,16 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 									data-hub-card={tool.key}
 									onClick={() => setSection(tab, tool.key)}
 									className={cn(
-										"group bg-card/80 border-border/80 hover:bg-accent/70 focus-visible:ring-ring flex min-w-0 items-start gap-3 rounded-xl border p-3 text-left outline-none transition-all hover:shadow-xs focus-visible:ring-2",
+										"group focus-visible:ring-ring flex min-w-0 items-start gap-3 rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3 text-left outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 										style.hover,
 									)}
 								>
-									<span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border transition-transform group-hover:scale-[1.03]", style.icon)}>
+									<span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:scale-100 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:scale-100 [[data-gz-motion=reduced]_&]:group-hover:scale-100", style.icon)}>
 										<HugeiconsIcon icon={tool.icon} className="size-4" />
 									</span>
 									<span className="flex min-w-0 flex-1 flex-col gap-1">
-										<span className="flex min-w-0 flex-wrap items-center gap-1.5">
-											<span className="text-foreground min-w-0 truncate text-[13px] leading-4 font-semibold" title={t(tool.label)}>
+										<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+											<span className="text-foreground min-w-0 break-words hyphens-auto text-[13px] leading-4 font-semibold" title={t(tool.label)}>
 												{t(tool.label)}
 											</span>
 											{tool.chip && (
@@ -263,13 +261,17 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 									</span>
 									<HugeiconsIcon
 										icon={ArrowRight01Icon}
-										className="text-muted-foreground size-3.5 shrink-0 self-center opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:opacity-100"
+										className="text-muted-foreground size-3.5 shrink-0 self-center opacity-0 transition-[opacity,transform] duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none motion-reduce:translate-x-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0 [[data-gz-motion=reduced]_&]:group-hover:translate-x-0"
 									/>
 								</button>
 							);
 						})}
 					</div>
-					{!shown.length && <p className="text-muted-foreground p-3 text-xs">{t("No matching AI tools")}</p>}
+					{!shown.length && (
+						<p data-gz-empty="" className="text-muted-foreground rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3 text-xs">
+							{t("No matching AI tools")}
+						</p>
+					)}
 				</div>
 			</div>
 		);
@@ -289,14 +291,14 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 	const style = toolAccentStyle(tool.accent);
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab} data-materials-section={tool.key}>
-			<div className="@container/hub bg-card/65 border-border/80 flex h-10 shrink-0 items-center gap-1.5 border-b px-1.5 backdrop-blur-xs" data-hub-header>
+			<div className="@container/hub flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--gz-divider)] bg-[var(--gz-s1)] px-1.5" data-hub-header>
 				<Hint label={t("All AI tools")} side="bottom">
 					<button
 						type="button"
 						data-hub-back
 						aria-label={t("All AI tools")}
 						onClick={onBack}
-						className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
+						className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 					>
 						<HugeiconsIcon icon={ArrowLeft01Icon} className="size-4" />
 						<span className="hidden @[18rem]/hub:inline">{t("All AI tools")}</span>
@@ -316,7 +318,7 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 							aria-label={windowed ? t("Bring back") : t("Open in a window")}
 							data-hub-window={windowed ? "open" : ""}
 							onClick={() => (windowed ? useAiWindows.getState().close(tool.key) : openAiWindow(tool.key))}
-							className="text-muted-foreground hover:bg-accent hover:text-foreground grid size-7 shrink-0 place-items-center rounded-md transition-colors"
+							className="text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-ring grid size-7 shrink-0 place-items-center rounded-md outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 						>
 							<HugeiconsIcon icon={windowed ? ArrowShrink02Icon : SquareArrowUpRight02Icon} className="size-4" />
 						</button>
@@ -350,7 +352,7 @@ export function ToolRow({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 	const current = tools.some((tool) => tool.key === stored) ? (stored as string) : tools[0].key;
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab} data-materials-section={current}>
-			<div className="scrollbar-hidden flex shrink-0 items-center gap-1 overflow-x-auto border-b pr-2 pl-0.5 py-1.5">
+			<div className="scrollbar-hidden flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--gz-divider)] py-1.5 pr-2 pl-1.5">
 				{tools.map((tool) => (
 					<button
 						key={tool.key}
@@ -359,12 +361,25 @@ export function ToolRow({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 						aria-current={tool.key === current ? "true" : undefined}
 						onClick={() => setSection(tab, tool.key)}
 						className={cn(
-							"relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-							tool.key === current ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+							"focus-visible:ring-ring relative flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							tool.key === current
+								? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground"
+								: "border-transparent text-muted-foreground hover:bg-[var(--gz-hover)] hover:text-foreground",
 						)}
 					>
 						{t(tool.label)}
-						{tool.badge && <span className="bg-primary text-primary-foreground rounded-[3px] px-[3px] text-[8px] leading-[11px] font-bold">{tool.badge}</span>}
+						{tool.badge && (
+							<span
+								className={cn(
+									"rounded-[3px] px-1 text-[8px] leading-[12px] font-semibold",
+									tool.badge === "AI"
+										? "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
+										: "bg-primary text-primary-foreground",
+								)}
+							>
+								{tool.badge}
+							</span>
+						)}
 					</button>
 				))}
 			</div>

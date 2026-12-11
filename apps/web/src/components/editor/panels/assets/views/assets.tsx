@@ -104,6 +104,7 @@ import {
 	Add01Icon,
 	PauseIcon,
 	PlayIcon,
+	Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/ui/icon";
 import { useT } from "@/i18n";
@@ -464,7 +465,10 @@ export function MediaView() {
 								)}
 								<MediaCompounds grid={mediaViewMode === "grid"} items={compounds} />
 								{!webMode && searching && items.length + pending.length + compounds.length === 0 && (
-									<div className="flex flex-col items-start gap-2">
+									<div
+										data-gz-empty=""
+										className="flex flex-col items-start gap-2 rounded-xl border border-[var(--gz-line)] bg-[var(--gz-s2)] p-3"
+									>
 										<p className="text-muted-foreground text-xs">{t("No media matches “{q}”", { q: query.trim() })}</p>
 										{!DEMO && <Button type="button" variant="outline" size="sm" onClick={() => openWebSearch(query)}>{t("Search the web")}</Button>}
 									</div>
@@ -543,8 +547,9 @@ function MediaAssetDraggable({
 	const editor = useEditor();
 	// A selected tile dragged with others selected takes them all along, in the order Media shows them.
 	const { isSelected, selectedIds, orderedIds } = useSelection();
+	const selected = isSelected(item.id);
 	const stackIds =
-		isSelected(item.id) && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : null;
+		selected && selectedIds.length > 1 ? orderedIds.filter((id) => selectedIds.includes(id)) : null;
 	// CapCut: one click on a media item shows it in the player — play it, mark In / Out (I, O) and add that part with
 	// «+» or by dragging. A click on the timeline (or Play) brings the player back to the timeline.
 	const onlySelected = selectedIds.length === 1 ? selectedIds[0] : null;
@@ -581,12 +586,21 @@ function MediaAssetDraggable({
 				// insert it at the playhead.
 				<div className="relative size-full">
 					{preview}
+					{selected && variant === "card" && (
+						<span
+							aria-hidden="true"
+							data-media-selected-indicator=""
+							className="bg-primary text-primary-foreground pointer-events-none absolute top-1 right-1 z-10 grid size-4 place-items-center rounded-full"
+						>
+							<HugeiconsIcon icon={Tick02Icon} className="size-2.5" />
+						</span>
+					)}
 					<button
 						type="button"
 						data-source-open
 						aria-label={playingHere ? t("Pause {name} in the player", { name: item.name }) : t("Play {name} in the player", { name: item.name })}
 						title={playingHere ? t("Pause") : t("Play in the player — mark In / Out while it plays")}
-						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden"
+						className="focus-visible:ring-ring absolute top-1 left-1 grid size-6 place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:opacity-100 hover:bg-black/80 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-hidden motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none"
 						// The press stays on the button: the tile's selection surface would capture the pointer and take the click.
 						onPointerDown={(event) => event.stopPropagation()}
 						onClick={(event) => {
@@ -877,7 +891,15 @@ function MediaRows({
 					<PendingMediaTile key={row.pending.place?.media?.assetId} job={row.pending} variant={isGrid ? "grid" : "compact"} />
 				) : (
 				<MediaItemWithContextMenu item={row.asset} onRemove={onRemove} key={row.asset.id}>
-					<SelectableItem className={cn("rounded-xl p-1.5 transition-colors", !isGrid && "w-full", landing?.has(row.asset.id) && SETTLE_CLASS)} id={row.asset.id}>
+					<SelectableItem
+						data-media-tile={row.asset.id}
+						className={cn(
+							"rounded-xl border border-transparent p-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							!isGrid && "w-full",
+							landing?.has(row.asset.id) && SETTLE_CLASS,
+						)}
+						id={row.asset.id}
+					>
 						<MediaAssetDraggable
 							item={row.asset}
 							preview={
@@ -908,7 +930,7 @@ function MediaDurationBadge({ duration }: { duration?: number }) {
 
 	return (
 		// Bottom left: the «+» of the tile takes the bottom-right corner on hover.
-		<div className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-xs text-white">
+		<div data-timecode="" className="absolute bottom-1 left-1 rounded bg-black/70 px-1 font-mono text-xs tabular-nums text-white">
 			{formatDuration({ duration })}
 		</div>
 	);
@@ -918,7 +940,7 @@ function MediaDurationLabel({ duration }: { duration?: number }) {
 	if (!duration) return null;
 
 	return (
-		<span className="text-xs opacity-70">{formatDuration({ duration })}</span>
+		<span data-timecode="" className="font-mono text-xs tabular-nums opacity-70">{formatDuration({ duration })}</span>
 	);
 }
 

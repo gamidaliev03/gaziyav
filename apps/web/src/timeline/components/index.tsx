@@ -1420,7 +1420,7 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 					key={track.id}
 					data-timeline-track-row={track.id}
 					className={cn(
-						"absolute right-0 left-0 transition-colors",
+						"absolute right-0 left-0",
 						tracksWithSelection.has(track.id) && SELECTED_TRACK_ROW_CLASS,
 					)}
 					style={

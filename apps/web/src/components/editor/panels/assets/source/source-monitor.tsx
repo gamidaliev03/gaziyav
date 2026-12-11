@@ -321,7 +321,7 @@ function Monitor({
 			data-source-layout={layout.compact ? "compact" : "wide"}
 			data-source-short={layout.short || undefined}
 			className={cn(
-				"bg-background group/source absolute inset-0 z-20 flex min-w-0 flex-col overflow-y-auto p-2 outline-none",
+				"group/source absolute inset-0 z-20 flex min-w-0 flex-col overflow-y-auto bg-[var(--gz-stage)] p-2 outline-none",
 				layout.short ? "gap-1" : "gap-2",
 			)}
 			onPointerDown={() => {
@@ -330,7 +330,7 @@ function Monitor({
 			}}
 		>
 			<div className="flex min-w-0 shrink-0 items-center gap-1.5">
-				<span className="group-focus-within/source:bg-primary group-focus-within/source:text-primary-foreground bg-muted text-muted-foreground rounded px-1 text-[9px] font-semibold tracking-wide">
+				<span className="rounded border border-[var(--gz-line)] bg-[var(--gz-s2)] px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-muted-foreground group-focus-within/source:border-[var(--gz-accent-border)] group-focus-within/source:bg-[var(--gz-accent-soft)] group-focus-within/source:text-foreground">
 					SOURCE
 				</span>
 				<span className="min-w-0 flex-1 truncate text-xs" title={displayName} translate="no" data-source-title>
@@ -377,7 +377,7 @@ function Monitor({
 
 			<div
 				data-source-media
-				className="relative flex min-h-16 flex-1 items-center justify-center overflow-hidden rounded bg-black"
+				className="relative flex min-h-16 flex-1 items-center justify-center overflow-hidden rounded bg-black ring-1 ring-inset ring-white/[0.06]"
 			>
 				{isImage ? (
 					url ? (
@@ -460,7 +460,7 @@ function Monitor({
 				{showDiagnosticBanner && (
 					<div
 						data-source-diagnostic={diagnostics.status}
-						className="bg-background/90 text-foreground absolute inset-x-2 bottom-2 flex max-h-[calc(100%_-_1rem)] flex-wrap items-center justify-between gap-2 overflow-y-auto rounded-md border p-2 text-xs shadow-md backdrop-blur-xs"
+						className="bg-[var(--gz-s3)] border-[var(--gz-line-float)] text-foreground absolute inset-x-2 bottom-2 flex max-h-[calc(100%_-_1rem)] flex-wrap items-center justify-between gap-2 overflow-y-auto rounded-md border p-2 text-xs"
 					>
 						<p className="min-w-0 flex-1">
 							{diagnostics.status === "recovering"
@@ -526,8 +526,13 @@ function Monitor({
 						<Button
 							variant="ghost"
 							size="icon"
-							className="size-7 shrink-0"
+							className={cn(
+								"size-7 shrink-0 transition-none hover:bg-[var(--gz-hover)] focus-visible:ring-2 focus-visible:ring-ring",
+								playing && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
+							)}
 							data-source-play-free
+							data-source-play-state={playing ? "playing" : "paused"}
+							aria-pressed={playing}
 							aria-label={playing ? tr("Pause source") : tr("Play source")}
 							title={playing ? tr("Pause source") : tr("Play source")}
 							onClick={() => controllerRef.current?.toggle()}
@@ -536,6 +541,7 @@ function Monitor({
 						</Button>
 						<span
 							data-source-timecode
+							data-timecode=""
 							aria-label={positionLabel}
 							title={positionLabel}
 							className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[10px] tabular-nums"
@@ -545,10 +551,11 @@ function Monitor({
 						{markedInfo && (
 							<span
 								data-source-marked-duration
+								data-timecode=""
 								aria-label={tr("Marked duration: {duration}", { duration: markedInfo.accessibleLabel })}
 								title={markedInfo.accessibleLabel}
 								className={cn(
-									"bg-muted text-foreground h-5 max-w-[20%] min-w-0 truncate rounded px-1.5 font-mono text-[10px] leading-5 tabular-nums",
+									"h-5 max-w-[20%] min-w-0 truncate rounded border border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] px-1.5 font-mono text-[10px] leading-[18px] text-foreground tabular-nums",
 									layout.compact && "hidden",
 								)}
 							>
@@ -589,22 +596,30 @@ function Monitor({
 						<Button
 							variant="outline"
 							size="sm"
-							className="h-7 shrink-0 px-2 text-[11px]"
+							className={cn(
+								"h-7 shrink-0 px-2 text-[11px] tabular-nums",
+								effectiveMarks?.in !== undefined && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground",
+							)}
 							title={inLabel}
 							aria-label={inLabel}
 							onClick={() => controllerRef.current?.markIn()}
 							data-source-mark="in"
+							data-source-mark-active={effectiveMarks?.in !== undefined ? "true" : undefined}
 						>
 							<span translate="no">In</span>
 						</Button>
 						<Button
 							variant="outline"
 							size="sm"
-							className="h-7 shrink-0 px-2 text-[11px]"
+							className={cn(
+								"h-7 shrink-0 px-2 text-[11px] tabular-nums",
+								effectiveMarks?.out !== undefined && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-foreground",
+							)}
 							title={outLabel}
 							aria-label={outLabel}
 							onClick={() => controllerRef.current?.markOut()}
 							data-source-mark="out"
+							data-source-mark-active={effectiveMarks?.out !== undefined ? "true" : undefined}
 						>
 							<span translate="no">Out</span>
 						</Button>
@@ -830,7 +845,7 @@ function ScrubBar({
 		<div
 			ref={bar}
 			data-source-scrub
-			className={cn("bg-accent relative h-5 shrink-0 cursor-pointer touch-none overflow-hidden rounded")}
+			className={cn("relative h-5 shrink-0 cursor-pointer touch-none overflow-hidden rounded bg-[var(--gz-well)] ring-1 ring-inset ring-[var(--gz-line)]")}
 			onPointerDown={(event) => startPointerGesture(event)}
 			onPointerMove={(event) => {
 				dragControllerRef.current?.pointerMove({
@@ -856,7 +871,7 @@ function ScrubBar({
 			{range && (
 				<div
 					data-source-range
-					className="absolute inset-y-0 cursor-grab border-x-2 border-yellow-400 bg-yellow-400/25 active:cursor-grabbing"
+					className="border-primary absolute inset-y-0 cursor-grab border-x-2 bg-[var(--gz-accent-soft)] active:cursor-grabbing"
 					style={{
 						left: pct(range.start),
 						width: `calc(${pct(range.end)} - ${pct(range.start)})`,
@@ -865,13 +880,13 @@ function ScrubBar({
 			)}
 			{!range && marks?.in !== undefined && (
 				<div
-					className="pointer-events-none absolute inset-y-0 w-0.5 bg-yellow-400"
+					className="bg-primary pointer-events-none absolute inset-y-0 w-0.5"
 					style={{ left: pct(marks.in) }}
 				/>
 			)}
 			{!range && marks?.out !== undefined && (
 				<div
-					className="pointer-events-none absolute inset-y-0 w-0.5 bg-yellow-400"
+					className="bg-primary pointer-events-none absolute inset-y-0 w-0.5"
 					style={{ left: pct(marks.out) }}
 				/>
 			)}
@@ -886,7 +901,7 @@ function ScrubBar({
 				aria-valuemax={Number(effectiveOut.toFixed(3))}
 				aria-valuenow={Number(effectiveIn.toFixed(3))}
 				aria-valuetext={inValueText}
-				className="focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:bg-yellow-400 focus-visible:ring-2"
+				className="hover:bg-primary/60 focus-visible:bg-primary focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:ring-2"
 				style={{ left: pct(effectiveIn) }}
 				onPointerDown={(event) => startPointerGesture(event, "trim-in")}
 				onKeyDown={(event) => onSliderKey("in", event)}
@@ -902,7 +917,7 @@ function ScrubBar({
 				aria-valuemax={Number(duration.toFixed(3))}
 				aria-valuenow={Number(effectiveOut.toFixed(3))}
 				aria-valuetext={outValueText}
-				className="focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:bg-yellow-400 focus-visible:ring-2"
+				className="hover:bg-primary/60 focus-visible:bg-primary focus-visible:ring-ring absolute inset-y-0 z-10 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-xs outline-none focus-visible:ring-2"
 				style={{ left: pct(effectiveOut) }}
 				onPointerDown={(event) => startPointerGesture(event, "trim-out")}
 				onKeyDown={(event) => onSliderKey("out", event)}
@@ -918,7 +933,7 @@ function ScrubBar({
 				aria-valuemax={Number(duration.toFixed(3))}
 				aria-valuenow={Number(time.toFixed(3))}
 				aria-valuetext={posText}
-				className="focus-visible:ring-ring absolute inset-y-0 z-20 w-1 -translate-x-1/2 cursor-ew-resize bg-white shadow outline-none focus-visible:ring-2"
+				className="focus-visible:ring-ring absolute inset-y-0 z-20 w-1 -translate-x-1/2 cursor-ew-resize bg-foreground outline-none focus-visible:ring-2 dark:bg-white"
 				style={{ left: pct(time) }}
 				onPointerDown={(event) => startPointerGesture(event, "scrub")}
 				onKeyDown={(event) => onSliderKey("playhead", event)}
