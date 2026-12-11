@@ -27,12 +27,28 @@ const artifactCommits = new Map<string, CommittedManifestState>();
 function withFolderLock<T>(folder: string, task: () => Promise<T>): Promise<T> {
 	const key = path.resolve(folder);
 	const prev = folderLocks.get(key) ?? Promise.resolve();
-	const run = prev.catch(() => undefined).then(task);
-	const tail = run.finally(() => {
-		if (folderLocks.get(key) === tail) folderLocks.delete(key);
-	});
+	const run = prev.then(task);
+	// Always settle the stored queue tail cleanly so task failures never produce unhandledRejection,
+	// while still propagating the exact rejection to the caller via `run`.
+	const tail = run
+		.then(
+			() => undefined,
+			() => undefined,
+		)
+		.finally(() => {
+			if (folderLocks.get(key) === tail) folderLocks.delete(key);
+		});
 	folderLocks.set(key, tail);
 	return run;
+}
+
+async function csvContainsRow(csvPath: string, row: string): Promise<boolean> {
+	try {
+		const currentCsv = await fs.readFile(csvPath, "utf8");
+		return currentCsv.split(/\r?\n/).includes(row);
+	} catch {
+		return false;
+	}
 }
 
 function recordCommit(key: string, state: CommittedManifestState) {
@@ -103,20 +119,60 @@ export async function POST(request: Request) {
 					: 0;
 			const committedAttempt = Math.max(prev?.attempt ?? 0, diskSameArtifactAttempt);
 
-			// Reject stale attempts for the same artifact without overwriting JSON or appending CSV.
-			if (artifactId && committedAttempt > 0 && (attempt === undefined || attempt <= committedAttempt)) {
-				return Response.json(
-					{
-						stale: true,
-						ignored: true,
-						artifactId,
-						attempt: attempt ?? null,
-						committedAttempt,
-						json,
-						csv,
-					},
-					{ status: 409 },
-				);
+			const manifestToWrite: ExportManifest = {
+				...body.manifest!,
+				...(artifactId ? { artifact_id: artifactId } : {}),
+				...(attempt !== undefined ? { verification_attempt: attempt } : {}),
+			};
+			const row = manifestCsvRow(manifestToWrite);
+			const existingRow =
+				existing && artifactId && existing.artifact_id === artifactId && typeof existing.file === "string"
+					? manifestCsvRow(existing as ExportManifest)
+					: null;
+
+			const hasCommittedCsv = async (): Promise<boolean> => {
+				if (prev?.csvWritten) return true;
+				if (await csvContainsRow(csv, row)) return true;
+				if (existingRow && existingRow !== row && (await csvContainsRow(csv, existingRow))) return true;
+				return false;
+			};
+
+			// Reject strictly older attempts unconditionally, and reject same-attempt repeats only when
+			// both JSON and CSV were already committed. If JSON was written for this exact attempt but the
+			// CSV append previously failed (RS111-01), allow safe idempotent same-attempt CSV repair!
+			let csvAlreadyCommitted: boolean | null = null;
+			if (artifactId && committedAttempt > 0) {
+				if (attempt === undefined || attempt < committedAttempt) {
+					return Response.json(
+						{
+							stale: true,
+							ignored: true,
+							artifactId,
+							attempt: attempt ?? null,
+							committedAttempt,
+							json,
+							csv,
+						},
+						{ status: 409 },
+					);
+				}
+				if (attempt === committedAttempt) {
+					csvAlreadyCommitted = await hasCommittedCsv();
+					if (csvAlreadyCommitted) {
+						return Response.json(
+							{
+								stale: true,
+								ignored: true,
+								artifactId,
+								attempt,
+								committedAttempt,
+								json,
+								csv,
+							},
+							{ status: 409 },
+						);
+					}
+				}
 			}
 
 			// If a newer independent artifact already wrote this exact manifest file (strictly newer exported_at),
@@ -145,12 +201,6 @@ export async function POST(request: Request) {
 				}
 			}
 
-			const manifestToWrite: ExportManifest = {
-				...body.manifest!,
-				...(artifactId ? { artifact_id: artifactId } : {}),
-				...(attempt !== undefined ? { verification_attempt: attempt } : {}),
-			};
-
 			// Atomic write inside the folder lock so readers never observe truncated JSON.
 			const tmp = path.join(folder, `.${path.basename(json)}.${process.pid}.${randomUUID()}.tmp`);
 			try {
@@ -161,23 +211,22 @@ export async function POST(request: Request) {
 				throw err;
 			}
 
-			// Append at most one CSV row per artifact; retries of the same artifact keep CSV consistent without duplicating.
-			const row = manifestCsvRow(manifestToWrite);
-			let alreadyInCsv = Boolean(prev?.csvWritten);
-			if (!alreadyInCsv && diskSameArtifactAttempt > 0) {
-				try {
-					const currentCsv = await fs.readFile(csv, "utf8");
-					alreadyInCsv = currentCsv.split(/\r?\n/).includes(row);
-				} catch {
-					alreadyInCsv = false;
-				}
+			// Track partial state in memory after JSON commit so csvWritten stays false until CSV append succeeds.
+			if (commitKey) {
+				recordCommit(commitKey, {
+					attempt: attempt ?? committedAttempt,
+					csvWritten: Boolean(prev?.csvWritten),
+				});
 			}
+
+			// Append at most one CSV row per artifact; retries of the same artifact keep CSV consistent without duplicating.
+			const alreadyInCsv =
+				csvAlreadyCommitted ??
+				(artifactId && (prev?.csvWritten || diskSameArtifactAttempt > 0) ? await hasCommittedCsv() : false);
 			if (!alreadyInCsv) {
-				const isNew = await fs.access(csv).then(
-					() => false,
-					() => true,
-				);
-				await fs.appendFile(csv, `${isNew ? `${manifestCsvHeader()}\n` : ""}${row}\n`);
+				const stat = await fs.stat(csv).catch(() => null);
+				const needsHeader = !stat || (stat.isFile() && stat.size === 0);
+				await fs.appendFile(csv, `${needsHeader ? `${manifestCsvHeader()}\n` : ""}${row}\n`);
 			}
 
 			if (commitKey) {

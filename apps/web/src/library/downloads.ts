@@ -16,6 +16,14 @@ export interface DownloadsSnapshot {
 }
 
 const BATCH_SIZE = 60;
+// Bounded full-heartbeat intervals (max unattended delay before healthy rows are re-polled):
+// 300ms while any download is active, 1500ms while uncached watched rows exist, 4000ms when all watched rows are cached.
+const ACTIVE_DOWNLOAD_POLL_MS = 300;
+const UNCACHED_POLL_MS = 1500;
+const IDLE_POLL_MS = 4000;
+// Bounded exponential backoff for targeted failed-batch retries (500ms -> 1000ms -> 2000ms -> 4000ms max).
+const RETRY_BASE_MS = 500;
+const RETRY_MAX_MS = 4000;
 
 let snap: DownloadsSnapshot = { downloading: {}, cached: new Set(), offline: false, generation: 0 };
 const listeners = new Set<() => void>();
@@ -23,12 +31,41 @@ const invalidationListeners = new Set<() => void>();
 const watched = new Map<string, number>();
 const pendingRetryIds = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+let timerMode: "full" | "retry" | null = null;
+let nextFullPollAt: number | null = null;
+let nextRetryAt: number | null = null;
+let retryBackoffMs = RETRY_BASE_MS;
+let virtualTimeMs = 0;
+let lastRealTimeMs = Date.now();
 let requestSeq = 0;
 let appliedSeq = 0;
 let invalidationSeq = 0;
 let knownGeneration = 0;
 let suppressAutoPrefetch = false;
 let lifecycleBound = false;
+
+function currentTimeMs(): number {
+	const realNow = Date.now();
+	const delta = realNow - lastRealTimeMs;
+	lastRealTimeMs = realNow;
+	if (delta > 0) virtualTimeMs += delta;
+	return virtualTimeMs;
+}
+
+function advanceClockForTimer(scheduledAt: number, delayMs: number): void {
+	const now = currentTimeMs();
+	const expected = scheduledAt + delayMs;
+	if (now < expected) {
+		virtualTimeMs = expected;
+	}
+}
+
+function normalFullPollIntervalMs(): number {
+	const hasActiveDownloads = Object.keys(snap.downloading).length > 0;
+	if (hasActiveDownloads) return ACTIVE_DOWNLOAD_POLL_MS;
+	const hasUncachedWatched = [...watched.keys()].some((id) => !snap.cached.has(id));
+	return hasUncachedWatched ? UNCACHED_POLL_MS : IDLE_POLL_MS;
+}
 
 function isNavigatorOffline(): boolean {
 	return typeof navigator !== "undefined" && navigator.onLine === false;
@@ -44,17 +81,58 @@ function stopPollTimer() {
 		clearTimeout(timer);
 		timer = null;
 	}
+	timerMode = null;
 }
 
-function schedulePoll(delayMs: number, options?: { onlyFailed?: boolean }) {
+function clearScheduleState() {
+	stopPollTimer();
+	nextFullPollAt = null;
+	nextRetryAt = null;
+	retryBackoffMs = RETRY_BASE_MS;
+}
+
+function armNextTimer(now = currentTimeMs()) {
 	if (watched.size === 0) {
-		stopPollTimer();
+		clearScheduleState();
 		return;
 	}
+	const fullDue = nextFullPollAt;
+	const retryDue = pendingRetryIds.size > 0 ? nextRetryAt : null;
+
+	let mode: "full" | "retry";
+	let targetAt: number;
+	if (fullDue !== null && (retryDue === null || fullDue <= retryDue)) {
+		mode = "full";
+		targetAt = fullDue;
+	} else if (retryDue !== null) {
+		mode = "retry";
+		targetAt = retryDue;
+	} else {
+		mode = "full";
+		targetAt = now + normalFullPollIntervalMs();
+		nextFullPollAt = targetAt;
+	}
+
+	const delayMs = Math.max(0, targetAt - now);
 	stopPollTimer();
+	timerMode = mode;
+	const scheduledAt = now;
 	timer = setTimeout(() => {
-		void poll(options);
+		timer = null;
+		timerMode = null;
+		advanceClockForTimer(scheduledAt, delayMs);
+		void poll(mode === "retry" ? { onlyFailed: true } : undefined);
 	}, delayMs);
+}
+
+function scheduleFullPoll(delayMs: number) {
+	if (watched.size === 0) {
+		clearScheduleState();
+		return;
+	}
+	const now = currentTimeMs();
+	nextFullPollAt = now + delayMs;
+	armNextTimer(now);
 }
 
 function bindLifecycleEvents() {
@@ -150,9 +228,13 @@ async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
 		: [...watched.keys()];
 	if (!ids.length) {
 		if (watched.size > 0 && onlyFailed) {
-			const hasActiveDownloads = Object.keys(snap.downloading).length > 0;
-			const hasUncachedWatched = [...watched.keys()].some((id) => !snap.cached.has(id));
-			schedulePoll(hasActiveDownloads ? 300 : hasUncachedWatched ? 1500 : 4000);
+			nextRetryAt = null;
+			retryBackoffMs = RETRY_BASE_MS;
+			const now = currentTimeMs();
+			const fullIntervalMs = normalFullPollIntervalMs();
+			nextFullPollAt =
+				nextFullPollAt === null ? now + fullIntervalMs : Math.min(nextFullPollAt, now + fullIntervalMs);
+			armNextTimer(now);
 		}
 		return;
 	}
@@ -200,6 +282,11 @@ async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
 	}
 
 	if (maxObservedGen !== undefined && maxObservedGen < knownGeneration) {
+		if (!timer && watched.size > 0) {
+			const now = currentTimeMs();
+			nextFullPollAt = now + normalFullPollIntervalMs();
+			armNextTimer(now);
+		}
 		return;
 	}
 
@@ -230,9 +317,17 @@ async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
 	}
 
 	// Update pending retry set: clear verified IDs, retain still-watched failed IDs.
-	for (const id of verifiedIds) pendingRetryIds.delete(id);
+	const hadPendingRetries = pendingRetryIds.size > 0;
+	let retryProgress = false;
+	for (const id of verifiedIds) {
+		if (pendingRetryIds.delete(id)) retryProgress = true;
+	}
+	let addedOrPersistedFailure = false;
 	for (const id of failedBatchIds) {
-		if (watched.has(id)) pendingRetryIds.add(id);
+		if (watched.has(id)) {
+			pendingRetryIds.add(id);
+			addedOrPersistedFailure = true;
+		}
 	}
 
 	const generationChanged = maxObservedGen !== undefined && maxObservedGen > knownGeneration;
@@ -278,21 +373,45 @@ async function poll(options?: { onlyFailed?: boolean }): Promise<void> {
 		emit({ ...snap, offline: serverOffline || isNavigatorOffline() });
 	}
 
-	if (watched.size === 0) return;
-	// If a targeted retry observed a newer server generation, re-verify all other watched IDs too.
+	if (watched.size === 0) {
+		clearScheduleState();
+		return;
+	}
+
+	const now = currentTimeMs();
+	const fullIntervalMs = normalFullPollIntervalMs();
+
+	if (pendingRetryIds.size === 0) {
+		retryBackoffMs = RETRY_BASE_MS;
+		nextRetryAt = null;
+	} else if (!hadPendingRetries || retryProgress) {
+		retryBackoffMs = RETRY_BASE_MS;
+		nextRetryAt = now + retryBackoffMs;
+	} else if (addedOrPersistedFailure) {
+		retryBackoffMs = Math.min(RETRY_MAX_MS, retryBackoffMs * 2);
+		nextRetryAt = now + retryBackoffMs;
+	} else if (nextRetryAt === null) {
+		nextRetryAt = now + retryBackoffMs;
+	}
+
+	// If a targeted retry observed a newer server generation, re-verify all other watched IDs soon.
 	if (onlyFailed && generationChanged) {
-		schedulePoll(60);
+		nextFullPollAt = now + 60;
+		armNextTimer(now);
 		return;
 	}
-	if (pendingRetryIds.size > 0) {
-		schedulePoll(500, { onlyFailed: true });
-		return;
+
+	if (!onlyFailed) {
+		// Full poll completed: decouple the normal heartbeat from failed-batch retries so healthy rows
+		// always refresh within their bounded cadence (300ms downloading / 1500ms uncached / 4000ms idle).
+		nextFullPollAt = now + fullIntervalMs;
+	} else if (nextFullPollAt === null) {
+		nextFullPollAt = now + fullIntervalMs;
+	} else {
+		nextFullPollAt = Math.min(nextFullPollAt, now + fullIntervalMs);
 	}
-	const hasActiveDownloads = Object.keys(snap.downloading).length > 0;
-	const hasUncachedWatched = [...watched.keys()].some((id) => !snap.cached.has(id));
-	// Fast while downloading; moderate when rows remain in cloud; slow reconciliation heartbeat when all watched are cached
-	// so background LRU evictions are reflected without restarting the renderer.
-	schedulePoll(hasActiveDownloads ? 300 : hasUncachedWatched ? 1500 : 4000);
+
+	armNextTimer(now);
 }
 
 /**
@@ -321,6 +440,10 @@ export function invalidateLibraryAvailability(options?: {
 		nextCached.clear();
 		pendingRetryIds.clear();
 	}
+	if (pendingRetryIds.size === 0) {
+		nextRetryAt = null;
+		retryBackoffMs = RETRY_BASE_MS;
+	}
 	emit({
 		downloading: snap.downloading,
 		cached: nextCached,
@@ -333,7 +456,7 @@ export function invalidateLibraryAvailability(options?: {
 		} catch {}
 	}
 	if (watched.size > 0) {
-		schedulePoll(60);
+		scheduleFullPoll(60);
 	}
 }
 
@@ -346,7 +469,7 @@ export function onLibraryAvailabilityInvalidated(listener: () => void): () => vo
 /** Look again soon (▶, hover, or a double-click just started a download). */
 export function kickDownloads() {
 	if (watched.size === 0) return;
-	schedulePoll(120);
+	scheduleFullPoll(120);
 }
 
 /** Whether bulk auto-prefetch is suppressed because the user deliberately cleared downloaded media. */
@@ -368,15 +491,22 @@ export function watchLibraryId(id: string, options?: { initiallyCached?: boolean
 		emit({ ...snap, cached: nextCached });
 	}
 	watched.set(id, (watched.get(id) ?? 0) + 1);
-	if (!timer) schedulePoll(60);
+	if (!timer) scheduleFullPoll(60);
 	return () => {
 		const n = (watched.get(id) ?? 1) - 1;
 		if (n > 0) watched.set(id, n);
 		else {
 			watched.delete(id);
 			pendingRetryIds.delete(id);
+			if (pendingRetryIds.size === 0) {
+				nextRetryAt = null;
+				retryBackoffMs = RETRY_BASE_MS;
+				if (watched.size > 0 && timerMode === "retry") {
+					armNextTimer();
+				}
+			}
 		}
-		if (watched.size === 0) stopPollTimer();
+		if (watched.size === 0) clearScheduleState();
 	};
 }
 
@@ -423,7 +553,7 @@ export function prefetchInView(ids: string[]) {
 
 /** Reset module state for isolated unit tests. */
 export function resetDownloadsForTests(): void {
-	stopPollTimer();
+	clearScheduleState();
 	if (prefetchTimer) {
 		clearTimeout(prefetchTimer);
 		prefetchTimer = null;
@@ -431,6 +561,8 @@ export function resetDownloadsForTests(): void {
 	watched.clear();
 	pendingRetryIds.clear();
 	pending = [];
+	virtualTimeMs = 0;
+	lastRealTimeMs = Date.now();
 	requestSeq = 0;
 	appliedSeq = 0;
 	invalidationSeq = 0;

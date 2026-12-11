@@ -672,18 +672,75 @@ export interface ExportCoverPayload {
 	dataUrl?: string;
 }
 
-/** Encodes a decoded bitmap or image into a journal-safe PNG/JPEG data URL (<= 6 MB). */
-function encodeCoverSource(image: { width: number; height: number } & CanvasImageSource): string | undefined {
+const MAX_COVER_DATA_URL_CHARS = 6_000_000;
+const COVER_JPEG_FALLBACKS: ReadonlyArray<{ maxDim: number; quality: number }> = [
+	{ maxDim: 1920, quality: 0.86 },
+	{ maxDim: 1920, quality: 0.74 },
+	{ maxDim: 1280, quality: 0.86 },
+	{ maxDim: 1280, quality: 0.74 },
+	{ maxDim: 960, quality: 0.7 },
+];
+
+/** Respects system Reduce Motion so programmatic scroll hints never animate smoothly when motion is reduced. */
+export function exportScrollBehavior(): ScrollBehavior {
+	if (typeof window === "undefined") return "auto";
+	return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth";
+}
+
+/**
+ * Encodes a decoded bitmap or image into a journal-safe PNG/JPEG data URL (<= 6 MB) for restart recovery (RS111-RISK-01).
+ * Progressively downscales and re-encodes large noisy images as JPEG so valid covers persist reliably across restarts.
+ */
+export function encodeCoverSource(image: { width: number; height: number } & CanvasImageSource): string | undefined {
 	try {
+		if (
+			!Number.isFinite(image.width) ||
+			!Number.isFinite(image.height) ||
+			image.width <= 0 ||
+			image.height <= 0
+		) {
+			return undefined;
+		}
 		const canvas = document.createElement("canvas");
-		canvas.width = image.width;
-		canvas.height = image.height;
-		canvas.getContext("2d")?.drawImage(image, 0, 0);
-		const tooLong = (text: string) => text.length > 6_000_000;
+		const fits = (text: string) =>
+			typeof text === "string" && text.startsWith("data:image/") && text.length <= MAX_COVER_DATA_URL_CHARS;
+		let drawnW = 0;
+		let drawnH = 0;
+		const drawAt = (width: number, height: number): boolean => {
+			if (drawnW !== width || drawnH !== height) {
+				canvas.width = width;
+				canvas.height = height;
+				const ctx = canvas.getContext("2d");
+				if (!ctx) return false;
+				ctx.imageSmoothingEnabled = true;
+				ctx.imageSmoothingQuality = "high";
+				ctx.drawImage(image, 0, 0, width, height);
+				drawnW = width;
+				drawnH = height;
+			}
+			return true;
+		};
+
+		const nativeW = Math.max(1, Math.round(image.width));
+		const nativeH = Math.max(1, Math.round(image.height));
+		if (!drawAt(nativeW, nativeH)) return undefined;
+
 		let dataUrl = canvas.toDataURL("image/png");
-		if (tooLong(dataUrl)) dataUrl = canvas.toDataURL("image/jpeg", 0.95);
-		if (tooLong(dataUrl)) return undefined;
-		return dataUrl;
+		if (fits(dataUrl)) return dataUrl;
+
+		dataUrl = canvas.toDataURL("image/jpeg", 0.95);
+		if (fits(dataUrl)) return dataUrl;
+
+		const longest = Math.max(nativeW, nativeH);
+		for (const step of COVER_JPEG_FALLBACKS) {
+			const scale = longest > step.maxDim ? step.maxDim / longest : 1;
+			const targetW = Math.max(1, Math.round(nativeW * scale));
+			const targetH = Math.max(1, Math.round(nativeH * scale));
+			if (!drawAt(targetW, targetH)) return undefined;
+			dataUrl = canvas.toDataURL("image/jpeg", step.quality);
+			if (fits(dataUrl)) return dataUrl;
+		}
+		return undefined;
 	} catch {
 		return undefined;
 	}
@@ -2000,6 +2057,10 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 			} finally {
 				bitmap.close();
 			}
+			// Never silently accept a cover that failed journal serialization and would vanish across restart recovery (RS111-RISK-01).
+			if (!dataUrl) {
+				throw new Error("cover-unencodable");
+			}
 			if (!mountedRef.current) return;
 			const previous = covers.get(projectId) ?? coverRef.current;
 			const atStart = previous?.atStart ?? true;
@@ -2524,9 +2585,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 						</div>
 					)}
 					<div className="scrollbar-thin flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-0.5 @min-[38rem]/export:flex-row @min-[38rem]/export:gap-5 @min-[38rem]/export:overflow-hidden @min-[38rem]/export:pr-0" data-export-layout>
-						<div className="flex w-full min-w-0 shrink-0 flex-row items-center gap-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5" data-export-preview-col>
+						<div className="border-foreground/[0.07] flex w-full min-w-0 shrink-0 flex-row items-center gap-3 border-b pb-3 @min-[38rem]/export:w-[11.5rem] @min-[38rem]/export:flex-col @min-[38rem]/export:gap-2.5 @min-[38rem]/export:border-b-0 @min-[38rem]/export:pb-0" data-export-preview-col>
 							<div
-								className="bg-foreground/[0.04] relative flex max-h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
+								className="bg-foreground/[0.04] relative flex max-h-28 w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg @min-[38rem]/export:max-h-[17rem] @min-[38rem]/export:w-full"
 								style={{
 									aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
 									...(alphaCodec && { backgroundImage: "repeating-conic-gradient(rgb(127 127 127 / 22%) 0 25%, transparent 0 50%)", backgroundSize: "16px 16px" }),
@@ -2559,7 +2620,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 							</div>
 							{!clipMode && coverOpen && <CoverDialog editor={editor} size={size} preserveAlpha={!!alphaCodec} onClose={() => setCoverOpen(false)} onPick={(picture) => void pickCover(picture)} />}
 							{((!clipMode && cover) || clips.length > 0) && (
-								<div className="flex min-w-0 flex-1 flex-col gap-2 @min-[38rem]/export:w-full @min-[38rem]/export:flex-none">
+								<div className="flex min-w-0 flex-1 flex-col items-start gap-2 @min-[38rem]/export:w-full @min-[38rem]/export:flex-none @min-[38rem]/export:items-stretch" data-export-preview-actions>
 									{!clipMode && cover && (
 										<div className="flex w-full min-w-0 items-start gap-1.5">
 											<Checkbox
@@ -2593,9 +2654,9 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 										<Button
 											variant="ghost"
 											size="sm"
-											className="h-auto min-h-7 w-full min-w-0 max-w-full py-1 text-center text-xs leading-snug whitespace-normal"
-											onClick={() => setMode(clipMode ? "video" : "clips")}
+											className="bg-foreground/[0.06] h-auto min-h-7 w-fit min-w-0 max-w-full justify-start px-2.5 py-1 text-left text-xs leading-snug whitespace-normal @min-[38rem]/export:w-full @min-[38rem]/export:justify-center @min-[38rem]/export:bg-transparent @min-[38rem]/export:text-center"
 											data-testid="export-clips-toggle"
+											onClick={() => setMode(clipMode ? "video" : "clips")}
 										>
 											{clipMode ? t("Export the whole video") : t("Export selected clips ({n})", { n: clips.length })}
 										</Button>
@@ -2943,7 +3004,7 @@ function ExportDialog({ onClose, clipsMode = false, coverOpenAtStart = false }: 
 								<div className="border-foreground/[0.07] -mt-2 hidden shrink-0 items-center justify-center border-t pt-1.5 @min-[38rem]/export:flex" data-export-more-below>
 									<button
 										type="button"
-										onClick={() => scroller.current?.scrollBy({ top: 140, behavior: "smooth" })}
+										onClick={() => scroller.current?.scrollBy({ top: 140, behavior: exportScrollBehavior() })}
 										className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors outline-none focus-visible:ring-2"
 									>
 										<HugeiconsIcon icon={ArrowDown01Icon} className="size-3" />

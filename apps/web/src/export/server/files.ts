@@ -298,31 +298,96 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 	const out = fs.createWriteStream(file);
 	const reader = body.getReader();
 	let streamError: Error | null = null;
-	const onError = (err: Error) => {
-		streamError = err;
+	let finished = false;
+	let outClosed = false;
+	let failWaiter: ((err: Error) => void) | null = null;
+	let readerCancelPromise: Promise<void> | null = null;
+
+	const cancelReader = (reason?: unknown): Promise<void> => {
+		if (!readerCancelPromise) {
+			readerCancelPromise = reader.cancel(reason).then(
+				() => undefined,
+				() => undefined,
+			);
+		}
+		return readerCancelPromise;
 	};
-	out.on("error", onError);
+
+	const recordFailure = (err: Error) => {
+		if (!streamError) streamError = err;
+		const waiter = failWaiter;
+		failWaiter = null;
+		if (waiter) waiter(streamError);
+	};
+
+	const onError = (err: Error) => {
+		recordFailure(err);
+	};
+	const onClose = () => {
+		outClosed = true;
+		if (!finished && !streamError) {
+			recordFailure(new Error("Write stream closed prematurely."));
+		}
+	};
 	const onAbort = () => {
 		const abortErr = new DOMException("Cancelled", "AbortError");
-		out.destroy(abortErr);
-		void reader.cancel(abortErr).catch(() => {});
+		recordFailure(abortErr);
+		if (!out.destroyed) out.destroy(abortErr);
+		void cancelReader(abortErr);
 	};
+	out.on("error", onError);
+	out.on("close", onClose);
 	signal?.addEventListener("abort", onAbort, { once: true });
+
+	// Race each reader.read() against asynchronous output error/premature-close/abort using a single
+	// waiter slot (O(1) memory & listeners across arbitrarily many chunks; zero unhandled rejections).
+	type ReadResult = Awaited<ReturnType<typeof reader.read>>;
+	const readNext = (): Promise<ReadResult> => {
+		if (streamError) return Promise.reject(streamError);
+		if (signal?.aborted) return Promise.reject(new DOMException("Cancelled", "AbortError"));
+		if (outClosed || out.closed) return Promise.reject(new Error("Write stream closed prematurely."));
+		return new Promise<ReadResult>((resolve, reject) => {
+			let settled = false;
+			failWaiter = (err) => {
+				if (settled) return;
+				settled = true;
+				reject(err);
+			};
+			reader.read().then(
+				(res) => {
+					if (settled) return;
+					settled = true;
+					failWaiter = null;
+					resolve(res);
+				},
+				(err) => {
+					if (settled) return;
+					settled = true;
+					failWaiter = null;
+					reject(err);
+				},
+			);
+		});
+	};
+
 	try {
 		for (;;) {
-			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 			if (streamError) throw streamError;
-			const { done, value } = await reader.read();
+			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+			const { done, value } = await readNext();
 			if (done) break;
-			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 			if (streamError) throw streamError;
+			if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 			if (!value || value.byteLength === 0) continue;
 			if (!out.write(value)) {
+				if (streamError) throw streamError;
+				if (outClosed || out.closed) throw new Error("Write stream closed prematurely.");
+				if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 				await new Promise<void>((resolve, reject) => {
 					const cleanup = () => {
 						out.off("drain", onDrain);
 						out.off("error", onDrainError);
-						out.off("close", onClose);
+						out.off("close", onDrainClose);
 						signal?.removeEventListener("abort", onDrainAbort);
 					};
 					const onDrain = () => {
@@ -333,7 +398,7 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 						cleanup();
 						reject(err);
 					};
-					const onClose = () => {
+					const onDrainClose = () => {
 						cleanup();
 						reject(streamError ?? new Error("Write stream closed prematurely."));
 					};
@@ -343,18 +408,23 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 					};
 					out.once("drain", onDrain);
 					out.once("error", onDrainError);
-					out.once("close", onClose);
+					out.once("close", onDrainClose);
 					signal?.addEventListener("abort", onDrainAbort, { once: true });
 				});
 			}
 		}
 		if (streamError) throw streamError;
+		if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+		if (outClosed || out.closed) throw new Error("Write stream closed prematurely.");
 		await new Promise<void>((resolve, reject) => {
 			const cleanup = () => {
 				out.off("finish", onFinish);
 				out.off("error", onEndError);
+				out.off("close", onEndClose);
+				signal?.removeEventListener("abort", onEndAbort);
 			};
 			const onFinish = () => {
+				finished = true;
 				cleanup();
 				resolve();
 			};
@@ -362,22 +432,38 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 				cleanup();
 				reject(err);
 			};
+			const onEndClose = () => {
+				cleanup();
+				if (finished) resolve();
+				else reject(streamError ?? new Error("Write stream closed prematurely."));
+			};
+			const onEndAbort = () => {
+				cleanup();
+				reject(new DOMException("Cancelled", "AbortError"));
+			};
 			out.once("finish", onFinish);
 			out.once("error", onEndError);
+			out.once("close", onEndClose);
+			signal?.addEventListener("abort", onEndAbort, { once: true });
 			out.end();
 		});
 	} catch (error) {
-		void reader.cancel().catch(() => {});
+		failWaiter = null;
+		await cancelReader(error);
 		if (!out.destroyed) out.destroy();
 		await new Promise<void>((resolve) => {
-			if (out.closed) return resolve();
+			if (outClosed || out.closed) return resolve();
 			out.once("close", () => resolve());
 		});
 		throw error;
 	} finally {
+		failWaiter = null;
 		signal?.removeEventListener("abort", onAbort);
 		out.off("error", onError);
-		reader.releaseLock();
+		out.off("close", onClose);
+		try {
+			reader.releaseLock();
+		} catch {}
 	}
 	// on the disk before it gets its name (a power cut after the rename must not leave a file of nothing)
 	const fd = fs.openSync(file, "r+");

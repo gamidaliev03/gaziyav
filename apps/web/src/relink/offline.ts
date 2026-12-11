@@ -716,10 +716,16 @@ export async function relinkFromFiles(
 			continue;
 		}
 
+		let ownedTempUrl: string | null = null;
+		let ownedTempThumbUrl: string | null = null;
 		try {
 			const [processed] = await processMediaAssets({ files: [matchResult.match] });
+			ownedTempUrl = processed?.url?.startsWith("blob:") ? processed.url : null;
+			ownedTempThumbUrl =
+				processed?.thumbnailUrl?.startsWith("blob:") && processed.thumbnailUrl !== ownedTempUrl
+					? processed.thumbnailUrl
+					: null;
 			if (options.signal?.aborted) {
-				if (processed?.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
 				incomplete.push({ ...matchResult, status: "incomplete", match: null });
 				missing.push(want.name);
 				continue;
@@ -727,7 +733,6 @@ export async function relinkFromFiles(
 			if (!processed) throw new Error("unreadable");
 			const incompatibility = verifyProcessedCompatibility(processed, want);
 			if (incompatibility) {
-				if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
 				const enrichedCandidate: RelinkCandidateInfo = {
 					...toCandidateInfo(matchResult.match, processed.probe),
 					duration: processed.duration ?? processed.probe?.duration,
@@ -748,6 +753,8 @@ export async function relinkFromFiles(
 			const { editingOriginal, copyBehind, ...rest } = processed;
 			const asset: MediaAsset = { ...rest, id: matchResult.mediaId, origin: want.origin ?? "source" };
 			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+			// Persisted metadata now owns thumbnailUrl; processed.url is temporary because loadProjectMedia creates fresh active URLs.
+			ownedTempThumbUrl = null;
 			if (editingOriginal) {
 				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
 			}
@@ -767,6 +774,15 @@ export async function relinkFromFiles(
 				match: null,
 				reason: error instanceof Error ? error.message : "Could not read candidate file",
 			});
+		} finally {
+			if (ownedTempUrl) {
+				URL.revokeObjectURL(ownedTempUrl);
+				ownedTempUrl = null;
+			}
+			if (ownedTempThumbUrl) {
+				URL.revokeObjectURL(ownedTempThumbUrl);
+				ownedTempThumbUrl = null;
+			}
 		}
 	}
 
@@ -860,68 +876,88 @@ export async function relinkCandidateSelection(
 	if (!processed) {
 		return { ok: false, mediaId, error: t("Selected file could not be read") };
 	}
-	if (!isOwnSession()) {
-		if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
-		return { ok: false, mediaId, staleSession: true };
-	}
-	if (meta?.type && processed.type !== meta.type) {
-		if (processed.url?.startsWith("blob:")) URL.revokeObjectURL(processed.url);
-		return {
-			ok: false,
-			mediaId,
-			error: t("Selected file type ({got}) does not match expected {expected} clip.", {
-				got: processed.type,
-				expected: meta.type,
-			}),
-		};
-	}
 
-	const { editingOriginal, copyBehind, ...rest } = processed;
-	const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source" };
-	try {
-		await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
-		if (editingOriginal) {
-			await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
-		}
-	} catch (error) {
-		return {
-			ok: false,
-			mediaId,
-			error: error instanceof Error ? error.message : t("Couldn't save the selected media file"),
-		};
-	}
-
-	if (!isOwnSession()) {
-		return { ok: true, mediaId, staleSession: true };
-	}
-
-	const queueCopy = () => {
-		if (!isOwnSession() || !copyBehind) return;
-		editor.media.queueEditingCopy({ projectId, assetId: mediaId, sessionToken });
-	};
+	// Ownership boundary: `processed.url` is always temporary because `storageService.saveMediaAsset`
+	// persists file bytes/metadata only and `editor.media.loadProjectMedia` creates fresh active URLs from storage.
+	let ownedTempUrl: string | null = processed.url?.startsWith("blob:") ? processed.url : null;
+	let ownedTempThumbUrl: string | null =
+		processed.thumbnailUrl?.startsWith("blob:") && processed.thumbnailUrl !== ownedTempUrl
+			? processed.thumbnailUrl
+			: null;
 
 	try {
-		await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
 		if (!isOwnSession()) {
-			return { ok: true, mediaId, staleSession: true };
+			return { ok: false, mediaId, staleSession: true };
 		}
-		queueCopy();
-		return { ok: true, mediaId };
-	} catch {
-		if (!isOwnSession()) {
-			return { ok: true, mediaId, staleSession: true };
+		if (meta?.type && processed.type !== meta.type) {
+			return {
+				ok: false,
+				mediaId,
+				error: t("Selected file type ({got}) does not match expected {expected} clip.", {
+					got: processed.type,
+					expected: meta.type,
+				}),
+			};
 		}
-		const retryRefresh = async (): Promise<boolean> => {
-			if (!isOwnSession()) return false;
-			try {
-				await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
-				queueCopy();
-				return isOwnSession();
-			} catch {
-				return false;
+
+		const { editingOriginal, copyBehind, ...rest } = processed;
+		const asset: MediaAsset = { ...rest, id: mediaId, origin: meta?.origin ?? "source" };
+		try {
+			await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+			// Persisted metadata now owns thumbnailUrl if saved; temporary `processed.url` stays owned here.
+			ownedTempThumbUrl = null;
+			if (editingOriginal) {
+				await editor.media.keepEditingOriginal({ projectId, of: asset, file: editingOriginal, sessionToken });
 			}
+		} catch (error) {
+			return {
+				ok: false,
+				mediaId,
+				error: error instanceof Error ? error.message : t("Couldn't save the selected media file"),
+			};
+		}
+
+		if (!isOwnSession()) {
+			return { ok: true, mediaId, staleSession: true };
+		}
+
+		const queueCopy = () => {
+			if (!isOwnSession() || !copyBehind) return;
+			editor.media.queueEditingCopy({ projectId, assetId: mediaId, sessionToken });
 		};
-		return { ok: true, mediaId, refreshFailed: true, retryRefresh };
+
+		try {
+			await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
+			if (!isOwnSession()) {
+				return { ok: true, mediaId, staleSession: true };
+			}
+			queueCopy();
+			return { ok: true, mediaId };
+		} catch {
+			if (!isOwnSession()) {
+				return { ok: true, mediaId, staleSession: true };
+			}
+			const retryRefresh = async (): Promise<boolean> => {
+				if (!isOwnSession()) return false;
+				try {
+					await editor.media.loadProjectMedia({ projectId, sessionToken, throwOnError: true });
+					queueCopy();
+					return isOwnSession();
+				} catch {
+					return false;
+				}
+			};
+			return { ok: true, mediaId, refreshFailed: true, retryRefresh };
+		}
+	} finally {
+		if (ownedTempUrl) {
+			URL.revokeObjectURL(ownedTempUrl);
+			ownedTempUrl = null;
+		}
+		if (ownedTempThumbUrl) {
+			URL.revokeObjectURL(ownedTempThumbUrl);
+			ownedTempThumbUrl = null;
+		}
 	}
 }
 
