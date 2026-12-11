@@ -1,0 +1,9 @@
+bun test v1.2.18 (0d4089ea)
+
+src/components/editor/panels/assets/views/__tests__/media-menu-120.test.ts:
+error: Test "Media menu derives only the opened menu and preserves selection/action contracts" timed out after 55520ms
+(fail) Media menu derives only the opened menu and preserves selection/action contracts [56079.80ms]
+
+ 0 pass
+ 1 fail
+Ran 1 test across 1 file. [56.66s]

@@ -1,0 +1,736 @@
+{
+  "phase": "after",
+  "source": "assets.tsx actual component",
+  "fixtureAssets": 64,
+  "notes": {
+    "fullMotionExit": {
+      "width": 266,
+      "labels": [
+        "Open in the source preview",
+        "Insert at the playhead",
+        "Add the selected to the timeline",
+        "First and last frame",
+        "As references",
+        "In the canvas: Video between two frames",
+        "In the canvas: Video from these pictures",
+        "Rename…",
+        "Replace file…",
+        "Save a copy…",
+        "Delete 2 items"
+      ],
+      "animation": "gz-popover-out",
+      "reduced": false
+    },
+    "nativeKeyboardContextMenu": false,
+    "touchMenus": [
+      {
+        "label": "Open in the source preview",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Insert at the playhead",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Extend clip",
+        "hand": "extend",
+        "disabled": null
+      },
+      {
+        "label": "From the last frame",
+        "hand": "last-frame",
+        "disabled": null
+      },
+      {
+        "label": "As a reference video",
+        "hand": "ref-video",
+        "disabled": null
+      },
+      {
+        "label": "In the canvas: Continue the clip",
+        "hand": "canvas-extend",
+        "disabled": null
+      },
+      {
+        "label": "In the canvas: Make it talk",
+        "hand": "canvas-clip-lipsync",
+        "disabled": null
+      },
+      {
+        "label": "In the canvas: Use as a motion reference",
+        "hand": "canvas-motion",
+        "disabled": null
+      },
+      {
+        "label": "In the canvas: New video from this clip",
+        "hand": "canvas-restyle",
+        "disabled": null
+      },
+      {
+        "label": "Lipsync…",
+        "hand": "lipsync",
+        "disabled": null
+      },
+      {
+        "label": "Translate…",
+        "hand": "translate",
+        "disabled": null
+      },
+      {
+        "label": "Clean up the sound",
+        "hand": "sound-voiceEnhance",
+        "disabled": null
+      },
+      {
+        "label": "Split voice and music",
+        "hand": "sound-separate",
+        "disabled": null
+      },
+      {
+        "label": "Change the voice",
+        "hand": "sound-voiceChange",
+        "disabled": null
+      },
+      {
+        "label": "Subtitles from speech",
+        "hand": "subtitles",
+        "disabled": null
+      },
+      {
+        "label": "Rename…",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Replace file…",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Save a copy…",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Delete",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Import files…⌘I",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "YouTube link…⇧⌘Y",
+        "hand": null,
+        "disabled": null
+      },
+      {
+        "label": "Web images…",
+        "hand": null,
+        "disabled": null
+      }
+    ]
+  },
+  "checkpoints": [
+    {
+      "name": "mounted",
+      "selected": [],
+      "metrics": {
+        "getAssets": 3,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "closed-single-pointer",
+      "selected": [
+        "media-005"
+      ],
+      "metrics": {
+        "getAssets": 1,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "closed-all-keyboard-handler",
+      "selected": [
+        "media-000",
+        "media-001",
+        "media-002",
+        "media-003",
+        "media-004",
+        "media-005",
+        "media-006",
+        "media-007",
+        "media-008",
+        "media-009",
+        "media-010",
+        "media-011",
+        "media-012",
+        "media-013",
+        "media-014",
+        "media-015",
+        "media-016",
+        "media-017",
+        "media-018",
+        "media-019",
+        "media-020",
+        "media-021",
+        "media-022",
+        "media-023",
+        "media-024",
+        "media-025",
+        "media-026",
+        "media-027",
+        "media-028",
+        "media-029",
+        "media-030",
+        "media-031",
+        "media-032",
+        "media-033",
+        "media-034",
+        "media-035",
+        "media-036",
+        "media-037",
+        "media-038",
+        "media-039",
+        "media-040",
+        "media-041",
+        "media-042",
+        "media-043",
+        "media-044",
+        "media-045",
+        "media-046",
+        "media-047",
+        "media-048",
+        "media-049",
+        "media-050",
+        "media-051",
+        "media-052",
+        "media-053",
+        "media-054",
+        "media-055",
+        "media-056",
+        "media-057",
+        "media-058",
+        "media-059",
+        "media-060",
+        "media-061",
+        "media-062",
+        "media-063"
+      ],
+      "metrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "open-selected-pair",
+      "selected": [
+        "media-000",
+        "media-001"
+      ],
+      "metrics": {
+        "getAssets": 2,
+        "findCalls": 2,
+        "findComparisons": 127,
+        "handOptions": 1,
+        "handItems": 2,
+        "canvasChoices": 1
+      },
+      "menu": [
+        {
+          "label": "Open in the source preview",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Insert at the playhead",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Add the selected to the timeline",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "First and last frame",
+          "hand": "frames",
+          "disabled": null
+        },
+        {
+          "label": "As references",
+          "hand": "refs",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Video between two frames",
+          "hand": "canvas-frames",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Video from these pictures",
+          "hand": "canvas-refs",
+          "disabled": null
+        },
+        {
+          "label": "Rename…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Replace file…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Save a copy…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Delete 2 items",
+          "hand": null,
+          "disabled": null
+        }
+      ],
+      "actions": []
+    },
+    {
+      "name": "pair-enter-dispatched",
+      "selected": [],
+      "metrics": {
+        "getAssets": 5,
+        "findCalls": 5,
+        "findComparisons": 317,
+        "handOptions": 3,
+        "handItems": 5,
+        "canvasChoices": 3
+      },
+      "menu": [],
+      "actions": [
+        {
+          "kind": "handover",
+          "action": "frames",
+          "ids": [
+            "media-000",
+            "media-001"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-unselected-right-click",
+      "selected": [
+        "media-007"
+      ],
+      "metrics": {
+        "getAssets": 1,
+        "findCalls": 1,
+        "findComparisons": 57,
+        "handOptions": 1,
+        "handItems": 1,
+        "canvasChoices": 1
+      },
+      "menu": [
+        {
+          "label": "Open in the source preview",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Insert at the playhead",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Extend clip",
+          "hand": "extend",
+          "disabled": null
+        },
+        {
+          "label": "From the last frame",
+          "hand": "last-frame",
+          "disabled": null
+        },
+        {
+          "label": "As a reference video",
+          "hand": "ref-video",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Continue the clip",
+          "hand": "canvas-extend",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Make it talk",
+          "hand": "canvas-clip-lipsync",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Use as a motion reference",
+          "hand": "canvas-motion",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: New video from this clip",
+          "hand": "canvas-restyle",
+          "disabled": null
+        },
+        {
+          "label": "Lipsync…",
+          "hand": "lipsync",
+          "disabled": null
+        },
+        {
+          "label": "Translate…",
+          "hand": "translate",
+          "disabled": null
+        },
+        {
+          "label": "Clean up the sound",
+          "hand": "sound-voiceEnhance",
+          "disabled": null
+        },
+        {
+          "label": "Split voice and music",
+          "hand": "sound-separate",
+          "disabled": null
+        },
+        {
+          "label": "Change the voice",
+          "hand": "sound-voiceChange",
+          "disabled": null
+        },
+        {
+          "label": "Subtitles from speech",
+          "hand": "subtitles",
+          "disabled": null
+        },
+        {
+          "label": "Rename…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Replace file…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Save a copy…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Delete",
+          "hand": null,
+          "disabled": null
+        }
+      ],
+      "actions": []
+    },
+    {
+      "name": "keyboard-navigation",
+      "selected": [
+        "media-007"
+      ],
+      "metrics": {
+        "getAssets": 2,
+        "findCalls": 2,
+        "findComparisons": 114,
+        "handOptions": 2,
+        "handItems": 2,
+        "canvasChoices": 2
+      },
+      "menu": [
+        {
+          "label": "Open in the source preview",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Insert at the playhead",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Extend clip",
+          "hand": "extend",
+          "disabled": null
+        },
+        {
+          "label": "From the last frame",
+          "hand": "last-frame",
+          "disabled": null
+        },
+        {
+          "label": "As a reference video",
+          "hand": "ref-video",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Continue the clip",
+          "hand": "canvas-extend",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Make it talk",
+          "hand": "canvas-clip-lipsync",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Use as a motion reference",
+          "hand": "canvas-motion",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: New video from this clip",
+          "hand": "canvas-restyle",
+          "disabled": null
+        },
+        {
+          "label": "Lipsync…",
+          "hand": "lipsync",
+          "disabled": null
+        },
+        {
+          "label": "Translate…",
+          "hand": "translate",
+          "disabled": null
+        },
+        {
+          "label": "Clean up the sound",
+          "hand": "sound-voiceEnhance",
+          "disabled": null
+        },
+        {
+          "label": "Split voice and music",
+          "hand": "sound-separate",
+          "disabled": null
+        },
+        {
+          "label": "Change the voice",
+          "hand": "sound-voiceChange",
+          "disabled": null
+        },
+        {
+          "label": "Subtitles from speech",
+          "hand": "subtitles",
+          "disabled": null
+        },
+        {
+          "label": "Rename…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Replace file…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Save a copy…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Delete",
+          "hand": null,
+          "disabled": null
+        }
+      ],
+      "actions": []
+    },
+    {
+      "name": "touch-unselected-long-press",
+      "selected": [
+        "media-007"
+      ],
+      "metrics": {
+        "getAssets": 1,
+        "findCalls": 1,
+        "findComparisons": 56,
+        "handOptions": 1,
+        "handItems": 1,
+        "canvasChoices": 1
+      },
+      "menu": [
+        {
+          "label": "Open in the source preview",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Insert at the playhead",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Extend clip",
+          "hand": "extend",
+          "disabled": null
+        },
+        {
+          "label": "From the last frame",
+          "hand": "last-frame",
+          "disabled": null
+        },
+        {
+          "label": "As a reference video",
+          "hand": "ref-video",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Continue the clip",
+          "hand": "canvas-extend",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Make it talk",
+          "hand": "canvas-clip-lipsync",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Use as a motion reference",
+          "hand": "canvas-motion",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: New video from this clip",
+          "hand": "canvas-restyle",
+          "disabled": null
+        },
+        {
+          "label": "Lipsync…",
+          "hand": "lipsync",
+          "disabled": null
+        },
+        {
+          "label": "Translate…",
+          "hand": "translate",
+          "disabled": null
+        },
+        {
+          "label": "Clean up the sound",
+          "hand": "sound-voiceEnhance",
+          "disabled": null
+        },
+        {
+          "label": "Split voice and music",
+          "hand": "sound-separate",
+          "disabled": null
+        },
+        {
+          "label": "Change the voice",
+          "hand": "sound-voiceChange",
+          "disabled": null
+        },
+        {
+          "label": "Subtitles from speech",
+          "hand": "subtitles",
+          "disabled": null
+        },
+        {
+          "label": "Rename…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Replace file…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Save a copy…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Delete",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Import files…⌘I",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "YouTube link…⇧⌘Y",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Web images…",
+          "hand": null,
+          "disabled": null
+        }
+      ],
+      "actions": []
+    },
+    {
+      "name": "local-dialogs-after-close",
+      "selected": [],
+      "metrics": {
+        "getAssets": 8,
+        "findCalls": 8,
+        "findComparisons": 481,
+        "handOptions": 8,
+        "handItems": 8,
+        "canvasChoices": 8
+      },
+      "menu": [],
+      "actions": [
+        {
+          "kind": "handover",
+          "action": "extend",
+          "ids": [
+            "media-008"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "closed-after-all-menus",
+      "selected": [
+        "media-010"
+      ],
+      "metrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "menu": [],
+      "actions": []
+    }
+  ],
+  "errors": [],
+  "requests": []
+}

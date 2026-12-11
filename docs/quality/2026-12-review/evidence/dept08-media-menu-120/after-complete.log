@@ -1,0 +1,25 @@
+bun test v1.2.18 (0d4089ea)
+
+src/components/editor/panels/assets/views/__tests__/media-menu-120.test.ts:
+[media-menu120-stage] {"name":"fixture-start","at":"2026-12-11T11:20:23.695Z","elapsedMs":16}
+[media-menu120-stage] {"name":"bundle-start","at":"2026-12-11T11:20:23.696Z","elapsedMs":16,"entryPath":"/var/folders/9r/w6hbrp2n70l5yb_gk7jq478m0000gn/T/gaziyav-ui-browser-WGn4lR/fixture.tsx"}
+[media-menu120-stage] {"name":"bundle-end","at":"2026-12-11T11:20:23.969Z","elapsedMs":289,"success":true}
+[media-menu120-stage] {"name":"css-start","at":"2026-12-11T11:20:23.969Z","elapsedMs":289}
+[media-menu120-stage] {"name":"css-end","at":"2026-12-11T11:20:24.434Z","elapsedMs":755,"bytes":348457}
+[media-menu120-stage] {"name":"chrome-spawn","at":"2026-12-11T11:20:24.436Z","elapsedMs":757}
+[media-menu120-stage] {"name":"chrome-started","at":"2026-12-11T11:20:24.440Z","elapsedMs":760,"pid":35199}
+[media-menu120-stage] {"name":"chrome-devtools-ready","at":"2026-12-11T11:20:24.547Z","elapsedMs":867}
+[media-menu120-stage] {"name":"cdp-connected","at":"2026-12-11T11:20:24.567Z","elapsedMs":888}
+[media-menu120-stage] {"name":"page-navigate","at":"2026-12-11T11:20:24.590Z","elapsedMs":910}
+[media-menu120-stage] {"name":"page-ready","at":"2026-12-11T11:20:25.157Z","elapsedMs":1478}
+[media-menu120-stage] {"name":"scenario-start","at":"2026-12-11T11:20:25.165Z","elapsedMs":1485}
+[media-menu120-stage] {"name":"scenario-end","at":"2026-12-11T11:20:31.291Z","elapsedMs":7611}
+[media-menu120-stage] {"name":"cleanup-start","at":"2026-12-11T11:20:31.291Z","elapsedMs":7611,"chromePid":35199}
+[media-menu120-stage] {"name":"cleanup-end","at":"2026-12-11T11:20:31.317Z","elapsedMs":7637,"chromePid":35199,"exitCode":143,"signalCode":null}
+{"phase":"after","checkpoints":[{"name":"mounted","getAssets":3,"findCalls":0,"findComparisons":0,"handOptions":0,"handItems":0,"canvasChoices":0},{"name":"closed-single-pointer","getAssets":1,"findCalls":0,"findComparisons":0,"handOptions":0,"handItems":0,"canvasChoices":0},{"name":"closed-all-keyboard-handler","getAssets":0,"findCalls":0,"findComparisons":0,"handOptions":0,"handItems":0,"canvasChoices":0},{"name":"open-selected-pair","getAssets":2,"findCalls":2,"findComparisons":127,"handOptions":1,"handItems":2,"canvasChoices":1},{"name":"pair-enter-dispatched","getAssets":5,"findCalls":5,"findComparisons":317,"handOptions":3,"handItems":5,"canvasChoices":3},{"name":"open-unselected-right-click","getAssets":1,"findCalls":1,"findComparisons":57,"handOptions":1,"handItems":1,"canvasChoices":1},{"name":"keyboard-navigation","getAssets":2,"findCalls":2,"findComparisons":114,"handOptions":2,"handItems":2,"canvasChoices":2},{"name":"touch-unselected-long-press","getAssets":1,"findCalls":1,"findComparisons":56,"handOptions":1,"handItems":1,"canvasChoices":1},{"name":"local-dialogs-after-close","getAssets":8,"findCalls":8,"findComparisons":481,"handOptions":8,"handItems":8,"canvasChoices":8},{"name":"closed-after-all-menus","getAssets":0,"findCalls":0,"findComparisons":0,"handOptions":0,"handItems":0,"canvasChoices":0}],"notes":{"fullMotionExit":{"width":266,"labels":["Open in the source preview","Insert at the playhead","Add the selected to the timeline","First and last frame","As references","In the canvas: Video between two frames","In the canvas: Video from these pictures","Rename…","Replace file…","Save a copy…","Delete 2 items"],"animation":"gz-popover-out","reduced":false},"nativeKeyboardContextMenu":false,"touchMenus":[{"label":"Open in the source preview","hand":null,"disabled":null},{"label":"Insert at the playhead","hand":null,"disabled":null},{"label":"Extend clip","hand":"extend","disabled":null},{"label":"From the last frame","hand":"last-frame","disabled":null},{"label":"As a reference video","hand":"ref-video","disabled":null},{"label":"In the canvas: Continue the clip","hand":"canvas-extend","disabled":null},{"label":"In the canvas: Make it talk","hand":"canvas-clip-lipsync","disabled":null},{"label":"In the canvas: Use as a motion reference","hand":"canvas-motion","disabled":null},{"label":"In the canvas: New video from this clip","hand":"canvas-restyle","disabled":null},{"label":"Lipsync…","hand":"lipsync","disabled":null},{"label":"Translate…","hand":"translate","disabled":null},{"label":"Clean up the sound","hand":"sound-voiceEnhance","disabled":null},{"label":"Split voice and music","hand":"sound-separate","disabled":null},{"label":"Change the voice","hand":"sound-voiceChange","disabled":null},{"label":"Subtitles from speech","hand":"subtitles","disabled":null},{"label":"Rename…","hand":null,"disabled":null},{"label":"Replace file…","hand":null,"disabled":null},{"label":"Save a copy…","hand":null,"disabled":null},{"label":"Delete","hand":null,"disabled":null},{"label":"Import files…⌘I","hand":null,"disabled":null},{"label":"YouTube link…⇧⌘Y","hand":null,"disabled":null},{"label":"Web images…","hand":null,"disabled":null}]}}
+(pass) Media menu derives only the opened menu and preserves selection/action contracts [7622.63ms]
+
+ 1 pass
+ 0 fail
+ 59 expect() calls
+Ran 1 test across 1 file. [7.68s]

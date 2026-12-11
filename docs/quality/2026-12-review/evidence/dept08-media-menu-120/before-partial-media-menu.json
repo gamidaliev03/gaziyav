@@ -1,0 +1,192 @@
+{
+  "phase": "before",
+  "source": "assets.tsx actual component",
+  "fixtureAssets": 64,
+  "notes": {},
+  "checkpoints": [
+    {
+      "name": "mounted",
+      "selected": [],
+      "metrics": {
+        "getAssets": 68,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "closed-single-pointer",
+      "selected": [
+        "media-005"
+      ],
+      "metrics": {
+        "getAssets": 64,
+        "findCalls": 64,
+        "findComparisons": 2080,
+        "handOptions": 192,
+        "handItems": 192,
+        "canvasChoices": 64
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "closed-all-keyboard-handler",
+      "selected": [
+        "media-000",
+        "media-001",
+        "media-002",
+        "media-003",
+        "media-004",
+        "media-005",
+        "media-006",
+        "media-007",
+        "media-008",
+        "media-009",
+        "media-010",
+        "media-011",
+        "media-012",
+        "media-013",
+        "media-014",
+        "media-015",
+        "media-016",
+        "media-017",
+        "media-018",
+        "media-019",
+        "media-020",
+        "media-021",
+        "media-022",
+        "media-023",
+        "media-024",
+        "media-025",
+        "media-026",
+        "media-027",
+        "media-028",
+        "media-029",
+        "media-030",
+        "media-031",
+        "media-032",
+        "media-033",
+        "media-034",
+        "media-035",
+        "media-036",
+        "media-037",
+        "media-038",
+        "media-039",
+        "media-040",
+        "media-041",
+        "media-042",
+        "media-043",
+        "media-044",
+        "media-045",
+        "media-046",
+        "media-047",
+        "media-048",
+        "media-049",
+        "media-050",
+        "media-051",
+        "media-052",
+        "media-053",
+        "media-054",
+        "media-055",
+        "media-056",
+        "media-057",
+        "media-058",
+        "media-059",
+        "media-060",
+        "media-061",
+        "media-062",
+        "media-063"
+      ],
+      "metrics": {
+        "getAssets": 4096,
+        "findCalls": 4096,
+        "findComparisons": 133120,
+        "handOptions": 192,
+        "handItems": 12288,
+        "canvasChoices": 64
+      },
+      "menu": [],
+      "actions": []
+    },
+    {
+      "name": "open-selected-pair",
+      "selected": [
+        "media-000",
+        "media-001"
+      ],
+      "metrics": {
+        "getAssets": 0,
+        "findCalls": 0,
+        "findComparisons": 0,
+        "handOptions": 0,
+        "handItems": 0,
+        "canvasChoices": 0
+      },
+      "menu": [
+        {
+          "label": "Open in the source preview",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Insert at the playhead",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Add the selected to the timeline",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "First and last frame",
+          "hand": "frames",
+          "disabled": null
+        },
+        {
+          "label": "As references",
+          "hand": "refs",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Video between two frames",
+          "hand": "canvas-frames",
+          "disabled": null
+        },
+        {
+          "label": "In the canvas: Video from these pictures",
+          "hand": "canvas-refs",
+          "disabled": null
+        },
+        {
+          "label": "Rename…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Replace file…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Save a copy…",
+          "hand": null,
+          "disabled": null
+        },
+        {
+          "label": "Delete 2 items",
+          "hand": null,
+          "disabled": null
+        }
+      ],
+      "actions": []
+    }
+  ],
+  "errors": [],
+  "requests": []
+}
