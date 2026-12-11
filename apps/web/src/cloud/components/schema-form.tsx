@@ -1,13 +1,20 @@
 "use client";
 
-// The form of a Modal model, built from the model's own schema (src/wavespeed/schema.ts): its file inputs (a
-// picture, several reference pictures, a first and a last frame, a reference clip, a sound — picked from Media, the
-// selected clip or a file, like every other form), its description, its shape, length, resolution and switches, and
-// the rest under «More settings». What is shown is what is sent, under the schema's own names. The price on the button
-// is the local estimate for this very request, so it reads «from».
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+// The form of a schema-driven Modal or WaveSpeed model (src/wavespeed/schema.ts):
+//  - Unified compact AttachmentComposer strip inside PromptComposer (or standalone for noPrompt models)
+//  - Dedicated per-row SchemaRows for structured object-array models (bria, krea, pixverse, vidu, kling, qwen-translate)
+//  - Compact primary parameter bar (Ratio, Size, Duration, Resolution, Quantity, Sound) + collapsible "More settings"
+//  - Model-switch reconciliation that NEVER silently drops or silently sends incompatible attachments
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown01Icon, AspectRatioIcon, Clock01Icon, FullScreenIcon, SlidersHorizontalIcon } from "@hugeicons/core-free-icons";
+import {
+	ArrowDown01Icon,
+	AspectRatioIcon,
+	Clock01Icon,
+	FullScreenIcon,
+	Layers01Icon,
+	SlidersHorizontalIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -20,24 +27,62 @@ import { usd, usdCents } from "@/fal/models";
 import type { VideoMode } from "@/fal/video";
 import { useT } from "@/i18n";
 import { cn } from "@/utils/ui";
-import { type WsField, type WsGenModel, type WsRole, wsDefaults, wsFromGeneric, wsLabel, wsProblem, wsSizeFor, type WsValues } from "@/wavespeed/schema";
+import {
+	type WsField,
+	type WsGenModel,
+	type WsRole,
+	wsDefaults,
+	wsFromGeneric,
+	wsLabel,
+	wsProblem,
+	wsSizeFor,
+	type WsValues,
+} from "@/wavespeed/schema";
 import { PIXVERSE_V6_REFERENCE, wsRowMedia } from "@/wavespeed/structured-fields";
 import { type Kind, type OwnQuote, type PointInput, type PointModel, pointUpload, quotePoint, usePoint } from "../client";
 import { generateWords } from "@/owngpu/price";
 import { useOwn } from "@/owngpu/components/own-status";
+import { AttachmentComposer } from "./attachment-composer";
+import {
+	type AttachedItem,
+	type AttachmentRoleSpec,
+	type AttachmentValidation,
+	localizeAttachmentMessage,
+	makeAttachmentUid,
+	type MediaTypeResolver,
+	mediaTypeOfSource,
+	reconcileAttachmentsForModel,
+	sourceMetadataOf,
+	validateAttachments,
+	type ValidateAttachmentsOptions,
+} from "./attachment-roles";
 import { PromptComposer } from "./generation-actions";
-import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, type SourceType, sourceKey, SourcePick, sourceSig } from "./source-pick";
+import { Choice, describe, MISSING_REFERENCE, resolveSourceUpload, type Source, type SourceType, sourceKey, sourceSig } from "./source-pick";
 import { SchemaRows, type WsRowDraft } from "./schema-rows";
 
 type Start = ReturnType<typeof usePoint.getState>["start"];
+type LegacyPickedSource = Source & { referenceKind?: "image" | "video" };
 
 export interface SchemaRun {
-	/** The model's file inputs (above the model row, where every form has them) and its description and settings (below it). */
+	/** Unified AttachmentComposer strip for the active model's media roles (null when none & empty). */
+	attachments: ReactNode;
+	/** Primary composer zone: PromptComposer (with integrated attachments) + any SchemaRows. */
+	primary: ReactNode;
+	/** Compact controls zone: primary parameter bar (Ratio/Size/Duration/Resolution/Quantity/Sound) + collapsible More settings. */
+	controls: ReactNode;
+	/** Legacy slot preserved for backwards-compatible hook probes (structured rows now live inside `primary`). */
 	inputs: ReactNode;
+	/** Combined primary + controls for direct hook probes and tests. */
 	body: ReactNode;
-	/** Whether this model's schema accepts a text prompt (controls starter prompt suggestions). */
+	/** Semantic AttachmentRoleSpec[] derived from this model's active media fields. */
+	roles: AttachmentRoleSpec[];
+	/** Reconciled attachment list (includes visibly marked incompatible/overflow chips, never silently dropped). */
+	items: AttachedItem[];
+	/** Attachment validation summary (sendableByRole excludes all incompatible/overflow/missing/error items). */
+	validation: AttachmentValidation;
+	/** Whether this model's schema accepts a text prompt (controls prompt input & starter suggestions). */
 	hasPrompt: boolean;
-	/** What is missing, already in the app's language; null when the run can start. */
+	/** What is missing or invalid, already localized; null when ready to run. */
 	problem: string | null;
 	missingReference: boolean;
 	/** The price of this run in US dollars; `exact`: it is what will be charged. */
@@ -52,6 +97,34 @@ export interface SchemaRun {
 
 const SHAPES = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3"];
 
+const GENERIC_MEDIA_FIELD_NAMES = new Set([
+	"image",
+	"images",
+	"image_url",
+	"image_urls",
+	"first_frame",
+	"start_image",
+	"last_frame",
+	"last_image",
+	"end_image",
+	"tail_image",
+	"ref_images",
+	"reference_images",
+	"reference_files",
+	"video",
+	"videos",
+	"video_url",
+	"video_urls",
+	"ref_videos",
+	"reference_videos",
+	"audio",
+	"audios",
+	"audio_url",
+	"audio_urls",
+	"ref_audios",
+	"reference_audios",
+]);
+
 /** Categorises main schema dropdown controls so resolution/size (`1k`, `2k`, `1280*720`) never duplicates `Ratio`. */
 export function schemaChoiceKind(f: WsField): "ratio" | "size" | "duration" | "resolution" | null {
 	if (f.role === "aspect") return "ratio";
@@ -63,16 +136,23 @@ export function schemaChoiceKind(f: WsField): "ratio" | "size" | "duration" | "r
 	if (f.role === "resolution") return "resolution";
 	return null;
 }
-const range = (f: WsField): number[] | null => (f.min !== undefined && f.max !== undefined && Number.isInteger(f.min) && Number.isInteger(f.max) && f.max - f.min <= 60 ? Array.from({ length: f.max - f.min + 1 }, (_, i) => (f.min as number) + i) : null);
+
+export function isQuantityField(f: WsField): boolean {
+	return f.name === "num_images" || f.name === "num_outputs" || f.name === "batch_size";
+}
+
+const range = (f: WsField): number[] | null =>
+	f.min !== undefined && f.max !== undefined && Number.isInteger(f.min) && Number.isInteger(f.max) && f.max - f.min <= 60
+		? Array.from({ length: f.max - f.min + 1 }, (_, i) => (f.min as number) + i)
+		: null;
 
 /**
- * The inputs a video mode's tab shows (the owner, 28.11: «почему выбран режим текст, а он всё равно предлагает вставить
- * референс»): Text is words only; a media input belongs to the tab that names it. A model listed in two tabs shows in
- * each only that tab's inputs; an input the model cannot run without always shows. What a tab hides is not sent.
+ * The inputs a video mode's tab shows: Text is words only; a media input belongs to the tab that names it.
+ * A model listed in two tabs shows in each only that tab's inputs; an input the model cannot run without always shows.
+ * What a tab hides is not sent.
  */
 const TAB_INPUTS: Partial<Record<VideoMode, readonly WsRole[]>> = {
 	text: [],
-	// the model's own optional last frame stays here (the owner's rule is the Text tab's alone: words only)
 	image: ["image", "lastImage"],
 	frames: ["image", "lastImage"],
 	reference: ["images", "videos", "audios", "video", "audio", "image"],
@@ -81,26 +161,184 @@ const TAB_INPUTS: Partial<Record<VideoMode, readonly WsRole[]>> = {
 	avatar: ["image", "audio"],
 	extend: ["video"],
 };
+
 export function inModeTab(f: WsField, kind: Kind, mode?: VideoMode): boolean {
 	if (!f.media || f.required || kind !== "video" || !mode) return true;
 	const allowed = TAB_INPUTS[mode];
 	return !allowed || allowed.includes(f.role);
 }
 
-/** The row of the list as the model the schema helpers read. */
-export const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({ id: m.id, api: m.api === "wavespeed" ? "wavespeed" : "modal", kind: kind === "image" ? "image" : "video", type: "", mode: m.mode ?? mode, title: m.title, maker: m.maker ?? "", note: m.note ?? "", usd: m.usd ?? 0, unit: m.unit ?? "run", fields: m.fields ?? [], spicy: !!m.spicy });
+/** Human-readable semantic role label for a schema media field, preserving model-specific roles (mask, presenter, etc.). */
+export function schemaRoleLabel(f: WsField, ws: Pick<WsGenModel, "kind" | "mode">): string {
+	if (f.name === "mask_image" || f.name === "mask_url") return "Mask";
+	if (f.imageOrVideo) return "Reference";
+	if (!GENERIC_MEDIA_FIELD_NAMES.has(f.name)) {
+		return wsLabel(f, ws);
+	}
+	if (f.role === "lastImage") return "Last frame";
+	if (f.role === "image") {
+		if (ws.kind === "image") return "Source image";
+		if (ws.mode === "motion") return "Subject";
+		if (ws.mode === "avatar") return "Portrait";
+		if (ws.mode === "edit" || ws.mode === "reference") return "Style / Reference";
+		return "First frame";
+	}
+	if (f.role === "images") return "Reference";
+	if (f.role === "video") {
+		if (ws.mode === "motion") return "Motion reference";
+		if (ws.mode === "edit") return "Source video";
+		if (ws.mode === "extend") return "Source clip";
+		return "Reference clip";
+	}
+	if (f.role === "videos") return "Reference clip";
+	if (f.role === "audio") {
+		return ws.mode === "avatar" ? "Voice audio" : "Reference sound";
+	}
+	if (f.role === "audios") return "Reference sound";
+	return wsLabel(f, ws);
+}
+
+/** Maps a schema model's active media fields to explicit AttachmentRoleSpec[] preserving exact API field names as `id`. */
+export function schemaAttachmentRoles(
+	ws: Pick<WsGenModel, "api" | "kind" | "mode" | "fields">,
+	showField?: (f: WsField) => boolean,
+): AttachmentRoleSpec[] {
+	const include = showField ?? ((f: WsField) => ws.api === "wavespeed" || inModeTab(f, ws.kind, ws.mode));
+	return ws.fields
+		.filter((f) => Boolean(f.media) && include(f))
+		.map((f): AttachmentRoleSpec => {
+			const accept: SourceType[] = f.imageOrVideo ? ["image", "video"] : [f.media ?? "image"];
+			return {
+				id: f.name,
+				label: schemaRoleLabel(f, ws),
+				accept,
+				max: f.many ? (f.maxItems ?? 16) : 1,
+				required: f.required,
+				allowPlayheadFrame: accept.includes("image"),
+				allowRecord: accept.includes("audio"),
+			};
+		});
+}
 
 /**
- * A Modal model's form. `model`: the picked row when it has schema `fields`, else undefined and the hook returns null.
- * The description is the form's own state, shared with the fixed form, so words typed for one model stay when another is picked.
+ * Reconciles attachments for `ws` without ever silently deleting any item.
+ * In addition to `reconcileAttachmentsForModel`, enforces mixed `imageOrVideo` per-video caps (e.g. `wan-2.6` max 3 videos).
  */
-export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mode?: VideoMode; prompt: string; setPrompt: (v: string) => void; placeholder: string; portrait: boolean; onStart: Start }): SchemaRun | null {
+export function reconcileSchemaAttachments(
+	items: readonly AttachedItem[],
+	ws: Pick<WsGenModel, "fields">,
+	roles: readonly AttachmentRoleSpec[],
+	resolveType: MediaTypeResolver,
+): AttachedItem[] {
+	const base = reconcileAttachmentsForModel(items, roles, resolveType);
+	const mixedLimits = new Map<string, { maxTotal: number; maxVideos: number }>();
+	for (const f of ws.fields) {
+		if (f.imageOrVideo && f.maxVideoItems != null) {
+			mixedLimits.set(f.name, { maxTotal: f.many ? (f.maxItems ?? 16) : 1, maxVideos: f.maxVideoItems });
+		}
+	}
+	if (mixedLimits.size === 0) return base;
+
+	const usedTotal = new Map<string, number>();
+	const usedVideos = new Map<string, number>();
+	return base.map((item) => {
+		const rule = mixedLimits.get(item.roleId);
+		if (!rule || item.status === "missing") return item;
+		const type = resolveType(item.source);
+		if (type !== "image" && type !== "video") return item;
+		if (item.incompatibleReason && !item.incompatibleReason.startsWith("Limit reached")) return item;
+		const total = usedTotal.get(item.roleId) ?? 0;
+		if (type === "video") {
+			const vids = usedVideos.get(item.roleId) ?? 0;
+			if (vids >= rule.maxVideos) {
+				return { ...item, incompatibleReason: `Limit reached (max ${rule.maxVideos})` };
+			}
+			if (total >= rule.maxTotal) {
+				return { ...item, incompatibleReason: `Limit reached (max ${rule.maxTotal})` };
+			}
+			usedVideos.set(item.roleId, vids + 1);
+			usedTotal.set(item.roleId, total + 1);
+			return item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item;
+		}
+		if (total >= rule.maxTotal) {
+			return { ...item, incompatibleReason: `Limit reached (max ${rule.maxTotal})` };
+		}
+		usedTotal.set(item.roleId, total + 1);
+		return item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item;
+	});
+}
+
+/** Validates reconciled schema attachments, returning sendableByRole guaranteed free of incompatible/overflow/missing items. */
+export function validateSchemaAttachments(
+	items: readonly AttachedItem[],
+	ws: Pick<WsGenModel, "fields">,
+	roles: readonly AttachmentRoleSpec[],
+	resolveType: MediaTypeResolver,
+	opts?: ValidateAttachmentsOptions,
+): { reconciled: AttachedItem[]; validation: AttachmentValidation } {
+	const reconciled = reconcileSchemaAttachments(items, ws, roles, resolveType);
+	const validation = validateAttachments(reconciled, roles, resolveType, opts);
+	return { reconciled, validation };
+}
+
+/** Converts legacy `ws.<kind>.files` drafts (pre-unified composer) cleanly into AttachedItem[] once. */
+function migrateLegacyFiles(legacy: Record<string, LegacyPickedSource[]>): AttachedItem[] {
+	const out: AttachedItem[] = [];
+	for (const [roleId, list] of Object.entries(legacy)) {
+		if (!Array.isArray(list)) continue;
+		for (const raw of list) {
+			if (!raw) continue;
+			const { referenceKind: _legacyKind, ...source } = raw;
+			out.push({
+				uid: makeAttachmentUid(),
+				source: source as Source,
+				roleId,
+				status: "ready",
+			});
+		}
+	}
+	return out;
+}
+
+/** The row of the list as the model the schema helpers read. */
+export const asModel = (m: PointModel, kind: Kind, mode?: VideoMode): WsGenModel => ({
+	id: m.id,
+	api: m.api === "wavespeed" ? "wavespeed" : "modal",
+	kind: kind === "image" ? "image" : "video",
+	type: "",
+	mode: m.mode ?? mode,
+	title: m.title,
+	maker: m.maker ?? "",
+	note: m.note ?? "",
+	usd: m.usd ?? 0,
+	unit: m.unit ?? "run",
+	fields: m.fields ?? [],
+	spicy: !!m.spicy,
+});
+
+/**
+ * A schema-driven model's form. `model`: the picked row when it has schema `fields`, else undefined and returns null.
+ * Prompt, attachments, settings, and structured rows live in project-scoped `useDraft` so switching models, modes,
+ * panels, windows, or projects never drops user work.
+ */
+export function useSchemaRun(
+	model: PointModel | undefined,
+	o: {
+		kind: Kind;
+		mode?: VideoMode;
+		prompt: string;
+		setPrompt: (v: string) => void;
+		placeholder: string;
+		portrait: boolean;
+		onStart: Start;
+	},
+): SchemaRun | null {
 	const t = useT();
 	const editor = useEditor();
-	// What the user set, by the schema's names: kept when another model has the same input (the same photo, the same length).
+	// What the user set, by the schema's names: kept when another model has the same input.
 	const [set, setSet] = useDraft<WsValues>(`ws.${o.kind}.set`, {});
-	type PickedSource = Source & { referenceKind?: "image" | "video" };
-	const [files, setFiles] = useDraft<Record<string, PickedSource[]>>(`ws.${o.kind}.files`, {});
+	const [legacyFiles, setLegacyFiles] = useDraft<Record<string, LegacyPickedSource[]>>(`ws.${o.kind}.files`, {});
+	const [storedAttachments, setStoredAttachments] = useDraft<AttachedItem[]>(`ws.${o.kind}.attachments`, []);
 	const [structured, setStructured] = useDraft<Record<string, WsRowDraft[]>>(`ws.${o.kind}.${model?.id ?? ""}.rows`, {});
 	const [more, setMore] = useDraft(`ws.${o.kind}.more`, false);
 	const roomy = useToolMode() !== "narrow";
@@ -111,19 +349,42 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	const lastStart = useRef(0);
 	const lastSig = useRef("");
 	const uploaded = useRef(new Map<string, { id: string; seconds?: number }>());
-	// A replacement can change the active references while leaving the number of assets the same.
-	useEditor((e) => e.media.getAssets(), ["media"]);
+
+	// Subscribe to media & timeline changes so replacement/deletion immediately updates type/metadata validation.
+	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
+	const tracks = useEditor((e) => e.scenes.getActiveSceneOrNull()?.tracks ?? null, ["scenes", "timeline"]);
 
 	const ws = useMemo(() => (model?.fields?.length ? asModel(model, o.kind, o.mode) : null), [model, o.kind, o.mode]);
-	const showField = (f: WsField) => ws?.api === "wavespeed" || inModeTab(f, o.kind, o.mode);
-	// a hand-over (generate/handover.ts) puts its pictures and clips into this model's own inputs of the tab, by role
+	const showField = useCallback(
+		(f: WsField) => ws?.api === "wavespeed" || inModeTab(f, o.kind, o.mode),
+		[ws?.api, o.kind, o.mode],
+	);
+
+	// Seamless one-time view of any pre-redesign persisted `ws.<kind>.files` draft.
+	const rawAttachments = useMemo(() => {
+		if (storedAttachments.length > 0) return storedAttachments;
+		if (Object.keys(legacyFiles).length === 0) return storedAttachments;
+		return migrateLegacyFiles(legacyFiles);
+	}, [storedAttachments, legacyFiles]);
+
+	const handleAttachmentsChange = useCallback(
+		(next: AttachedItem[]) => {
+			// Strip transient model-specific incompatibleReason before persisting; reconciliation recomputes it cleanly per model.
+			const cleaned = next.map(({ incompatibleReason: _reason, ...rest }) => rest);
+			setStoredAttachments(cleaned);
+			if (Object.keys(legacyFiles).length > 0) setLegacyFiles({});
+		},
+		[legacyFiles, setLegacyFiles, setStoredAttachments],
+	);
+
+	// Handover (generate/handover.ts) maps incoming pictures/clips/sounds directly into this model's semantic role IDs.
 	const activeProject = useEditor((e) => e.project.getActiveOrNull()?.metadata.id, ["project"]);
-	const handed = useHandover((h) => h.schema?.projectId === activeProject ? h.schema : null);
+	const handed = useHandover((h) => (h.schema?.projectId === activeProject ? h.schema : null));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: when the model of the handed tab is known
 	useEffect(() => {
 		if (!handed || !ws || o.kind !== "video" || o.mode !== handed.mode) return;
 		useHandover.setState({ schema: null });
-		const media = (id: string): PickedSource => {
+		const media = (id: string): Source => {
 			const range = handed.clipRanges?.[id];
 			return { from: "media", id, ...(range && { trim: { from: range.from, length: range.to - range.from } }) };
 		};
@@ -134,43 +395,67 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			video_asset_ids: handed.clips,
 			audio_asset_ids: handed.sounds,
 		});
-		const next: Record<string, PickedSource[]> = {};
+		const nextItems: AttachedItem[] = [];
 		for (const f of ws.fields) {
 			if (!f.media || !showField(f) || !fields[f.name]?.length) continue;
-			next[f.name] = fields[f.name].map(media);
+			for (const id of fields[f.name]) {
+				nextItems.push({ uid: makeAttachmentUid(), source: media(id), roleId: f.name, status: "ready" });
+			}
 		}
 		const used = new Set(Object.values(fields).flat());
-		const omitted = [...handed.pictures, ...handed.clips, ...(handed.sounds ?? [])].filter(id => !used.has(id));
+		const omitted = [...handed.pictures, ...handed.clips, ...(handed.sounds ?? [])].filter((id) => !used.has(id));
 		if (omitted.length) toast(t("{n} selected files do not fit this model.", { n: omitted.length }));
-		setFiles(next);
+		setStoredAttachments(nextItems);
+		if (Object.keys(legacyFiles).length > 0) setLegacyFiles({});
 	}, [handed?.at, ws?.id, o.mode]);
+
+	const resolveType = useCallback(
+		(source: Source) => mediaTypeOfSource(source, assets, tracks),
+		[assets, tracks],
+	);
+	const resolveMeta = useCallback((source: Source) => sourceMetadataOf(source, assets), [assets]);
+
+	const roles = useMemo(() => (ws ? schemaAttachmentRoles(ws, showField) : []), [ws, showField]);
+	const { reconciled: reconciledItems, validation } = useMemo(() => {
+		if (!ws) {
+			return {
+				reconciled: [] as AttachedItem[],
+				validation: {
+					sendableByRole: {},
+					itemIssues: {},
+					missingRequiredRoles: [],
+					canSend: true,
+					blockingReason: null,
+				} as AttachmentValidation,
+			};
+		}
+		return validateSchemaAttachments(rawAttachments, ws, roles, resolveType, { getMetadata: resolveMeta });
+	}, [rawAttachments, ws, roles, resolveType, resolveMeta]);
+
+	const roleById = useMemo(() => new Map(roles.map((r) => [r.id, r])), [roles]);
 	const promptField = ws?.fields.find((f) => f.role === "prompt");
 
-	// The values sent: the model's defaults, then what was set and still fits this model.
+	// The values sent: model defaults, then user values that fit this model.
 	const values: WsValues = {};
 	const have: Record<string, number> = {};
 	const nestedSources: Array<{ slot: string; source: Source }> = [];
 	let seconds: { video?: number; audio?: number } = {};
-	let missingReference = false;
-	const sourceType = (f: WsField, source: PickedSource): SourceType => {
+	let missingReference = reconciledItems.some(
+		(item) => roleById.has(item.roleId) && (item.status === "missing" || resolveType(item.source) === null),
+	);
+
+	const uploadTypeOf = (f: WsField, source: Source): SourceType => {
 		if (!f.imageOrVideo) return f.media ?? "image";
-		if (source.referenceKind) return source.referenceKind;
-		if (source.from === "frame") return "image";
-		if (source.from === "media") return editor.media.getAssets().find(a => a.id === source.id)?.type === "image" ? "image" : "video";
-		if (source.from === "clip") return source.type === "image" ? "image" : "video";
-		return source.file?.type?.startsWith("image/") ? "image" : "video";
+		const resolved = resolveType(source);
+		return resolved === "video" ? "video" : "image";
 	};
-	const sources = (f: WsField): PickedSource[] => {
-		if (!showField(f)) return [];
-		const picked = files[f.name] ?? [];
-		return picked.slice(0, f.many ? f.maxItems ?? 16 : 1);
-	};
+
 	if (ws) {
 		Object.assign(values, wsDefaults(ws, o.portrait));
 		for (const f of ws.fields) {
 			if (f.rows) {
 				const rows = structured[f.name] ?? [];
-				values[f.name] = rows.map(row => row.values);
+				values[f.name] = rows.map((row) => row.values);
 				for (const [index, row] of rows.entries()) {
 					for (const member of f.rows.members) {
 						if (member.type !== "image") continue;
@@ -185,16 +470,15 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				continue;
 			}
 			if (f.media) {
-				const list = sources(f);
-				const available = list.flatMap(source => {
-					const type = sourceType(f, source);
-					const details = describe(editor, source, type);
-					return details ? [{ ...details, type }] : [];
-				});
-				have[f.name] = available.length;
-				missingReference ||= available.length !== list.length;
-				for (const item of available) {
-					if (item.type !== "image" && item.seconds !== undefined && seconds[item.type] === undefined) seconds[item.type] = item.seconds;
+				if (!showField(f)) continue;
+				const sendable = validation.sendableByRole[f.name] ?? [];
+				have[f.name] = sendable.length;
+				for (const item of sendable) {
+					const uploadType = uploadTypeOf(f, item.source);
+					const details = describe(editor, item.source, uploadType);
+					if (details && uploadType !== "image" && details.seconds !== undefined && seconds[uploadType] === undefined) {
+						seconds[uploadType] = details.seconds;
+					}
 				}
 				continue;
 			}
@@ -206,7 +490,28 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		if (promptField) values[promptField.name] = o.prompt.trim();
 		if (ws.id === PIXVERSE_V6_REFERENCE && have.videos > 0) values.duration = 0;
 	}
-	const problem = ws ? (missingReference ? { text: MISSING_REFERENCE, vars: undefined } : wsProblem(ws, values, have)) : null;
+
+	const schemaProblem = ws ? wsProblem(ws, values, have) : null;
+	const localizedAttachmentBlocker = !validation.canSend && validation.blockingReason
+		? localizeAttachmentMessage(validation.blockingReason, t)
+		: null;
+	const problemMessage = missingReference
+		? t(MISSING_REFERENCE)
+		: localizedAttachmentBlocker
+			? localizedAttachmentBlocker
+			: schemaProblem
+				? t(
+						schemaProblem.text,
+						schemaProblem.vars
+							? Object.fromEntries(
+									Object.entries(schemaProblem.vars).map(([k, v]) => [
+										k,
+										typeof v === "string" && (k === "group" || k === "field") ? t(v) : v,
+									]),
+								)
+							: undefined,
+					)
+				: null;
 
 	const request = (media?: Record<string, string[]>): PointInput => {
 		const { [promptField?.name ?? ""]: _prompt, ...fields } = values;
@@ -222,11 +527,23 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			...(seconds.audio !== undefined ? { reference_audio_duration_seconds: seconds.audio } : {}),
 		};
 	};
-	const priced = ws && !problem ? request() : null;
-	const waveAccount = usePoint((state) => state.status?.backend === "wavespeed" ? state.status.account : undefined);
-	const key = priced ? JSON.stringify([priced, priced.backend === "wavespeed" ? waveAccount : undefined, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)])]) : "";
-	// the own card's price and wait depend on whether the card is on: asked again when it starts or goes back (1.0.74:
-	// the button kept «first result in about 4 min» with the card already on)
+
+	const priced = ws && !problemMessage ? request() : null;
+	const waveAccount = usePoint((state) => (state.status?.backend === "wavespeed" ? state.status.account : undefined));
+	const sendableSigs = ws
+		? ws.fields
+				.filter((f) => f.media && showField(f))
+				.flatMap((f) => [f.name, ...(validation.sendableByRole[f.name] ?? []).map((item) => sourceSig(item.source))])
+		: [];
+	const key = priced
+		? JSON.stringify([
+				priced,
+				priced.backend === "wavespeed" ? waveAccount : undefined,
+				nestedSources.map(({ slot, source }) => [slot, sourceSig(source)]),
+				sendableSigs,
+			])
+		: "";
+
 	const ownWarm = useOwn((s) => !!s.status && ["ready", "idle", "busy"].includes(s.status.machine.state));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: key is the request itself (JSON)
 	useEffect(() => {
@@ -236,7 +553,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			quotePoint({ ...priced, live: priced.backend === "modal" ? false : undefined }, priced.backend === "wavespeed", controller.signal)
 				.then((r) => {
 					if (controller.signal.aborted) return;
-					setQuote((current) => current?.key === key && current.account === r.account && current.exact && !r.exact ? current : { key, ...r });
+					setQuote((current) => (current?.key === key && current.account === r.account && current.exact && !r.exact ? current : { key, ...r }));
 					setQuoteError(null);
 				})
 				.catch((error) => {
@@ -248,14 +565,14 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			controller.abort();
 		};
 	}, [key, ownWarm]);
+
 	const shown = quote && quote.key === key ? quote : null;
 
 	if (!ws) return null;
 
 	const change = (name: string, v: unknown) => setSet((cur) => ({ ...cur, [name]: v }));
-	const setFile = (name: string, i: number, v: PickedSource | null) => setFiles((cur) => ({ ...cur, [name]: v ? [...(cur[name] ?? []).slice(0, i), v, ...(cur[name] ?? []).slice(i + 1)] : (cur[name] ?? []).filter((_, j) => j !== i) }));
 
-	const send = async (s: Source, type: "image" | "video" | "audio") => {
+	const send = async (s: Source, type: SourceType) => {
 		const cacheKey = `${type}|${sourceKey(s)}`;
 		const hit = uploaded.current.get(cacheKey);
 		if (hit) return hit;
@@ -266,8 +583,15 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 	};
 
 	const generate = async () => {
-		const sig = JSON.stringify([ws.id, values, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)]), ...ws.fields.filter((f) => f.media).flatMap((f) => [f.name, ...sources(f).map(sourceSig)])]);
-		if (running.current || problem || (ws.api === "wavespeed" && !shown?.account) || (sig === lastSig.current && Date.now() - lastStart.current < 1000)) return;
+		const sig = JSON.stringify([ws.id, values, nestedSources.map(({ slot, source }) => [slot, sourceSig(source)]), sendableSigs]);
+		if (
+			running.current ||
+			problemMessage ||
+			(ws.api === "wavespeed" && !shown?.account) ||
+			(sig === lastSig.current && Date.now() - lastStart.current < 1000)
+		) {
+			return;
+		}
 		const projectId = editor.project.getActiveOrNull()?.metadata.id;
 		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
 		running.current = true;
@@ -278,19 +602,23 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			const media: Record<string, string[]> = {};
 			let still: { trackId: string; elementId: string } | undefined;
 			for (const f of ws.fields) {
-				if (!f.media) continue;
-				const list = sources(f).slice(0, f.many ? (f.maxItems ?? 16) : 1);
+				if (!f.media || !showField(f)) continue;
+				// Strictly iterate sendableByRole — incompatible, overflow, and missing items are NEVER sent!
+				const list = validation.sendableByRole[f.name] ?? [];
 				if (!list.length) continue;
 				media[f.name] = [];
-				for (const s of list) {
-					const type = sourceType(f, s);
-					const sent = await send(s, type);
+				for (const item of list) {
+					const uploadType = uploadTypeOf(f, item.source);
+					const sent = await send(item.source, uploadType);
 					media[f.name].push(sent.id);
-					if (sent.seconds !== undefined && type !== "image") seconds = { ...seconds, [type]: seconds[type] ?? sent.seconds };
+					if (sent.seconds !== undefined && uploadType !== "image") {
+						seconds = { ...seconds, [uploadType]: seconds[uploadType] ?? sent.seconds };
+					}
 				}
-				// A clip made from a still of the timeline remembers it: «↓» on the result puts the clip in the still's place.
-				const first = list[0];
-				if (f.role === "image" && o.kind === "video" && first.from === "clip" && first.type === "image" && first.trackId) still = { trackId: first.trackId, elementId: first.elementId };
+				const first = list[0]?.source;
+				if (f.role === "image" && o.kind === "video" && first?.from === "clip" && first.type === "image" && first.trackId) {
+					still = { trackId: first.trackId, elementId: first.elementId };
+				}
 			}
 			for (const { slot, source } of nestedSources) {
 				const sent = await send(source, "image");
@@ -312,7 +640,12 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 					return;
 				}
 			}
-			await o.onStart(submission, { projectId, sceneId, ...(still && { replaces: still }), ...(ws.api === "wavespeed" && shown && { allowed: shown.cost, approvalAccount: shown.account }) });
+			await o.onStart(submission, {
+				projectId,
+				sceneId,
+				...(still && { replaces: still }),
+				...(ws.api === "wavespeed" && shown && { allowed: shown.cost, approvalAccount: shown.account }),
+			});
 		} catch (e) {
 			if ((e as Error).name === "AbortError") return;
 			const message = (e as Error).message;
@@ -324,26 +657,44 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		}
 	};
 
-	// ── the controls, by what each input is for ──
+	// ── Non-media parameter grouping ──
 	const name = (f: WsField) => t(wsLabel(f, ws));
-	const mediaFields = ws.fields.filter((f) => f.media && showField(f));
-	const nestedMedia = ws.fields.filter(f => f.rows?.members.some(member => member.type === "image"));
-	const main = ws.fields.filter((f) => !f.media && (f.role === "aspect" || f.role === "size" || f.role === "duration" || f.role === "resolution"));
-	const sound = ws.fields.filter((f) => f.role === "sound");
-	const rest = ws.fields.filter((f) => !f.media && !nestedMedia.includes(f) && !main.includes(f) && !sound.includes(f) && f.role !== "prompt");
-	// what must be filled is on the form itself; the optional rest is under «More settings»
+	const structuredFields = ws.fields.filter((f) => Boolean(f.rows));
+	const main = ws.fields.filter(
+		(f) =>
+			!f.media &&
+			!f.rows &&
+			(f.role === "aspect" || f.role === "size" || f.role === "duration" || f.role === "resolution" || isQuantityField(f)),
+	);
+	const sound = ws.fields.filter(
+		(f) => !f.media && !f.rows && (f.role === "sound" || (f.type === "boolean" && f.name === "keep_original_sound")),
+	);
+	const rest = ws.fields.filter(
+		(f) => !f.media && !f.rows && !main.includes(f) && !sound.includes(f) && f.role !== "prompt",
+	);
 	const needed = rest.filter((f) => f.required && f.default === undefined && f.role === "option");
 	const extra = rest.filter((f) => !needed.includes(f));
+	const modifiedExtraCount = extra.filter((f) => {
+		const v = set[f.name];
+		if (v === undefined || v === "") return false;
+		if (Array.isArray(v)) return v.length > 0;
+		return v !== f.default;
+	}).length;
 
 	const choice = (f: WsField, labeled = false) => {
 		if (f.role === "duration" && ws.id === PIXVERSE_V6_REFERENCE && have.videos > 0) {
 			return (
-				<span key={f.name} className="border-border/70 bg-background/60 text-muted-foreground inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs" data-ws-fixed-duration>
+				<span
+					key={f.name}
+					className="border-border/70 bg-background/60 text-muted-foreground inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs"
+					data-ws-fixed-duration
+				>
 					{t("Duration follows the reference clips")}
 				</span>
 			);
 		}
 		const choiceKind = labeled ? schemaChoiceKind(f) : null;
+		const isQty = labeled && isQuantityField(f);
 		const icon =
 			choiceKind === "ratio"
 				? AspectRatioIcon
@@ -351,7 +702,9 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 					? Clock01Icon
 					: choiceKind === "size" || choiceKind === "resolution"
 						? FullScreenIcon
-						: undefined;
+						: isQty
+							? Layers01Icon
+							: undefined;
 		const caption =
 			choiceKind === "ratio"
 				? t("Ratio")
@@ -361,10 +714,23 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 						? t("Length")
 						: choiceKind === "resolution"
 							? t("Quality")
-							: undefined;
+							: isQty
+								? t("Quantity")
+								: undefined;
 		if (f.role === "size" && !f.options?.length) {
 			const cur = SHAPES.find((s) => wsSizeFor(f, s) === values[f.name]) ?? "";
-			return <Choice key={f.name} field={f.name} title={t("Frame shape")} icon={icon} caption={caption} value={cur} options={SHAPES} onChange={(v) => change(f.name, wsSizeFor(f, v))} />;
+			return (
+				<Choice
+					key={f.name}
+					field={f.name}
+					title={t("Frame shape")}
+					icon={icon}
+					caption={caption}
+					value={cur}
+					options={SHAPES}
+					onChange={(v) => change(f.name, wsSizeFor(f, v))}
+				/>
+			);
 		}
 		const options = f.options?.map(String) ?? range(f)?.map(String);
 		if (!options?.length) return null;
@@ -378,15 +744,30 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 				caption={caption}
 				value={String(values[f.name] ?? "")}
 				options={options}
-				label={f.role === "duration" ? (v) => t("{s} s", { s: v }) : f.role === "aspect" ? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v) : undefined}
+				label={
+					f.role === "duration"
+						? (v) => t("{s} s", { s: v })
+						: f.role === "aspect"
+							? (v) => (v === "auto" || v === "adaptive" ? t("As the picture") : v)
+							: undefined
+				}
 				onChange={(v) => change(f.name, numeric ? Number(v) : v)}
 			/>
 		);
 	};
 
 	const control = (f: WsField): ReactNode => {
-		if (f.rows) return <SchemaRows key={f.name} field={f.name} spec={f.rows} rows={structured[f.name] ?? []}
-			onChange={rows => setStructured(current => ({ ...current, [f.name]: rows }))} />;
+		if (f.rows) {
+			return (
+				<SchemaRows
+					key={f.name}
+					field={f.name}
+					spec={f.rows}
+					rows={structured[f.name] ?? []}
+					onChange={(rows) => setStructured((current) => ({ ...current, [f.name]: rows }))}
+				/>
+			);
+		}
 		if (f.type === "boolean") {
 			const id = `ws-${f.name}`;
 			const checked = values[f.name] === true;
@@ -395,7 +776,7 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 					key={f.name}
 					htmlFor={id}
 					className={cn(
-						"flex min-w-0 flex-1 basis-40 cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors",
+						"flex min-w-0 flex-1 basis-36 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
 						checked
 							? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground"
 							: "border-border/70 bg-background/60 text-foreground/90 hover:border-[var(--gz-ai-border)] hover:bg-accent/50",
@@ -418,9 +799,25 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 								value={row.path}
 								placeholder={`${name(f)}: ${t("link or name")}`}
 								className="border-border/80 bg-background/80 h-8 min-w-0 flex-1 rounded-lg text-xs"
-								onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, path: e.target.value }, ...rows.slice(i + 1)].filter((r) => r.path.trim() || r === rows[i]))}
+								onChange={(e) =>
+									change(
+										f.name,
+										[...rows.slice(0, i), { ...row, path: e.target.value }, ...rows.slice(i + 1)].filter((r) => r.path.trim() || r === rows[i]),
+									)
+								}
 							/>
-							<Input value={String(row.scale)} inputMode="decimal" title={t("Strength")} className="border-border/80 bg-background/80 h-8 w-14 rounded-lg text-xs" onChange={(e) => change(f.name, [...rows.slice(0, i), { ...row, scale: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }, ...rows.slice(i + 1)])} />
+							<Input
+								value={String(row.scale)}
+								inputMode="decimal"
+								title={t("Strength")}
+								className="border-border/80 bg-background/80 h-8 w-14 rounded-lg text-xs"
+								onChange={(e) =>
+									change(
+										f.name,
+										[...rows.slice(0, i), { ...row, scale: e.target.value.replace(",", ".").replace(/[^\d.]/g, "") }, ...rows.slice(i + 1)],
+									)
+								}
+							/>
 						</div>
 					))}
 				</div>
@@ -439,10 +836,13 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 			<Input
 				key={f.name}
 				value={String(set[f.name] ?? (f.role === "seed" || f.role === "negative" ? "" : (values[f.name] ?? "")))}
-				// (a number is kept as typed, so «0.» can become «0.5»; the request carries it as a number)
 				onChange={(e) => change(f.name, numeric ? e.target.value.replace(",", ".").replace(/[^\d.-]/g, "") : e.target.value)}
 				inputMode={numeric ? "decimal" : undefined}
-				placeholder={f.role === "seed" || f.role === "negative" ? name(f) : `${name(f)}${f.min !== undefined && f.max !== undefined ? ` · ${f.min}–${f.max}` : ""}`}
+				placeholder={
+					f.role === "seed" || f.role === "negative"
+						? name(f)
+						: `${name(f)}${f.min !== undefined && f.max !== undefined ? ` · ${f.min}–${f.max}` : ""}`
+				}
 				className="border-border/80 bg-background/80 h-8 rounded-lg text-xs"
 				data-ws-field={f.name}
 				data-video-field={f.role === "seed" ? "seed" : f.role === "negative" ? "negative" : f.name}
@@ -450,46 +850,22 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 		);
 	};
 
-	const renderMedia = (f: WsField) => {
-		const picked = sources(f);
-		const slots: Array<PickedSource | null> = f.many ? [...picked, ...(picked.length < (f.maxItems ?? 16) ? [null] : [])] : [picked[0] ?? null];
-		const another = f.media === "image" ? "Another reference picture" : f.media === "video" ? "Another reference clip" : "Another reference sound";
-		return (
-			<div key={f.name} className="flex flex-col gap-2" data-ws-media={f.name} data-ws-media-kind={f.media} data-ws-required={f.required ? "1" : "0"}>
-				{slots.map((s, i) => {
-					const types: SourceType[] = s ? [sourceType(f, s)] : f.imageOrVideo
-						? ["image", ...(picked.filter(item => sourceType(f, item) === "video").length < (f.maxVideoItems ?? Infinity) ? ["video" as const] : [])]
-						: [f.media ?? "image"];
-					return <div key={s ? `${i}:${sourceKey(s)}` : `add-${i}`} className="grid gap-2">
-						{types.map(type => <SourcePick key={type} field={f.many ? `${f.name}-${i}${f.imageOrVideo ? "-" + type : ""}` : f.name}
-							type={type} value={s} optional={!f.required || i > 0}
-							placeholder={t(f.imageOrVideo ? (type === "video" ? "Reference clip" : "Reference picture") : i === 0 ? wsLabel(f, ws) : another)}
-							onChange={v => setFile(f.name, i, v && f.imageOrVideo && type !== "audio" ? { ...v, referenceKind: type } : v)} />)}
-					</div>;
-				})}
-			</div>
-		);
-	};
-	const optionalMedia = mediaFields.filter(f => !f.required && !sources(f).length);
-	const compact = mediaFields.length > 3 && optionalMedia.length > 1;
-	const hasAnyInputs = mediaFields.length > 0 || nestedMedia.length > 0;
-	const inputs = hasAnyInputs ? (
-		<div className="flex min-w-0 flex-col gap-2" data-studio-section="inputs">
-			<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
-			{mediaFields.filter(f => !compact || !optionalMedia.includes(f)).map(renderMedia)}
-			{nestedMedia.map(control)}
-			{compact && (
-				<details className="border-border/80 bg-card/50 rounded-xl border border-dashed px-3 py-2" data-optional-references>
-					<summary className="text-foreground/90 cursor-pointer text-xs font-medium">{t("Optional references ({count})", { count: optionalMedia.length })}</summary>
-					<div className="mt-2.5 grid gap-2">{optionalMedia.map(renderMedia)}</div>
-				</details>
-			)}
-		</div>
+	const showAttachmentStrip = roles.length > 0 || reconciledItems.length > 0;
+	const attachmentsNode = showAttachmentStrip ? (
+		<AttachmentComposer
+			roles={roles}
+			items={reconciledItems}
+			onChange={handleAttachmentsChange}
+			disabled={busy}
+			collapseAfter={6}
+		/>
 	) : null;
-	const hasOutputSettings = main.length > 0 || sound.length > 0 || needed.length > 0;
-	const body = (
-		<>
-			{promptField && (
+
+	const ready = !problemMessage && (ws.api !== "wavespeed" || !!shown?.account);
+
+	const primary = (
+		<div className="flex min-w-0 flex-col gap-2.5" data-schema-primary="">
+			{promptField ? (
 				<PromptComposer
 					kind={o.kind === "image" ? "image" : "video"}
 					value={o.prompt}
@@ -499,77 +875,135 @@ export function useSchemaRun(model: PointModel | undefined, o: { kind: Kind; mod
 					roomy={roomy}
 					fieldName={promptField.name}
 					videoField
+					attachments={attachmentsNode}
+					onSubmit={ready && !busy ? () => void generate() : undefined}
 				/>
+			) : (
+				attachmentsNode && (
+					<div
+						className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] flex min-w-0 flex-col gap-2 rounded-xl border p-3 shadow-2xs"
+						data-media-only-attachments=""
+						data-prompt-attachments=""
+					>
+						<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Input media")}</span>
+						{attachmentsNode}
+					</div>
+				)
 			)}
+			{structuredFields.length > 0 && (
+				<div className="flex min-w-0 flex-col gap-2.5" data-studio-section="structured-inputs">
+					{structuredFields.map(control)}
+				</div>
+			)}
+		</div>
+	);
+
+	const hasOutputSettings = main.length > 0 || sound.length > 0 || needed.length > 0;
+	const controls = (
+		<div className="flex min-w-0 flex-col gap-2.5" data-schema-controls="">
 			{hasOutputSettings && (
-				<div className="border-border/75 bg-card/55 flex min-w-0 flex-col gap-2.5 rounded-xl border p-2.5" data-studio-section="settings">
-					<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase">
-						<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3 shrink-0" />
-						<span>{t("Output settings")}</span>
-					</span>
+				<div className="flex min-w-0 flex-col gap-2" data-studio-section="settings" data-primary-params="">
 					{needed.map(control)}
 					{main.length > 0 && <div className="flex flex-wrap gap-1.5">{main.map((f) => choice(f, true))}</div>}
 					{sound.length > 0 && <div className="flex flex-wrap items-center gap-1.5">{sound.map(control)}</div>}
 				</div>
 			)}
-			{/* in a tool's own window the model's settings are laid out, not folded (WISHES 137) */}
-			{extra.length > 0 && roomy && (
-				<div className="border-border/70 bg-card/45 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5" data-ws-laid-out>
-					<span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">{t("Advanced")}</span>
-					{extra.map(control)}
-				</div>
-			)}
-			{extra.length > 0 && !roomy && (
+			{extra.length > 0 && (
 				<div className="flex min-w-0 flex-col gap-2">
 					<button
 						type="button"
-						className="border-[var(--gz-input-border,var(--border))] bg-card/55 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+						aria-expanded={more}
+						className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))]/70 text-muted-foreground hover:border-[var(--gz-ai-border)] hover:bg-accent/60 hover:text-foreground inline-flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 						onClick={() => setMore((v) => !v)}
 						data-video-more
 						data-ws-more
 					>
-						<span className="flex items-center gap-1.5">
+						<span className="flex min-w-0 items-center gap-1.5">
 							<HugeiconsIcon icon={SlidersHorizontalIcon} className="size-3.5 shrink-0" />
-							<span>{t(more ? "Fewer settings" : "More settings")}</span>
+							<span className="truncate">{t(more ? "Fewer settings" : "More settings")}</span>
+							{modifiedExtraCount > 0 && (
+								<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-px text-[10px] font-semibold text-[var(--gz-ai)] tabular-nums">
+									{modifiedExtraCount}
+								</span>
+							)}
 						</span>
-						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3.5 shrink-0 transition-transform duration-150", more && "rotate-180")} />
+						<HugeiconsIcon icon={ArrowDown01Icon} className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", more && "rotate-180")} />
 					</button>
 					{more && (
-						<div className="border-border/70 bg-card/45 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5">
+						<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/55 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5" data-ws-advanced="">
 							{extra.map(control)}
 						</div>
 					)}
 				</div>
 			)}
+		</div>
+	);
+
+	const body = (
+		<>
+			{primary}
+			{controls}
 		</>
 	);
 
 	const price = shown?.cost ?? null;
 	const exact = !!shown?.exact;
-	// the own card (docs/OWN-GPU.md §11): «≈» always, and the wait said with the price
 	const ownWords = model?.api === "own" && shown?.own && price !== null && price > 0 ? generateWords(usd(price), shown.own) : null;
-	const label = ownWords ? t(ownWords.text, ownWords.vars) : price === null || !(price > 0) ? t("Generate") : exact ? t("Generate · {price}", { price: usd(price) }) : t(ws.api === "modal" ? "Generate · ≈ {price}" : "Generate · from {price}", { price: usd(price) });
+	const label = ownWords
+		? t(ownWords.text, ownWords.vars)
+		: price === null || !(price > 0)
+			? t("Generate")
+			: exact
+				? t("Generate · {price}", { price: usd(price) })
+				: t(ws.api === "modal" ? "Generate · ≈ {price}" : "Generate · from {price}", { price: usd(price) });
 	const failure = quoteError?.key === key ? quoteError.message : null;
 	const reset = () => {
 		setSet({});
-		setFiles({});
+		setStoredAttachments([]);
+		setLegacyFiles({});
 		setStructured({});
 		setMore(false);
 		setQuote(null);
 		setQuoteError(null);
 	};
-	const problemVars = problem?.vars && Object.fromEntries(Object.entries(problem.vars).map(([key, value]) =>
-		[key, typeof value === "string" && (key === "group" || key === "field") ? t(value) : value]));
-	return { inputs, body, hasPrompt: Boolean(promptField), problem: problem ? t(problem.text, problemVars) : failure ? t(failure) : null, missingReference, price, exact, label, busy, ready: !problem && (ws.api !== "wavespeed" || !!shown?.account), generate: () => void generate(), reset };
+
+	return {
+		attachments: attachmentsNode,
+		primary,
+		controls,
+		inputs: null,
+		body,
+		roles,
+		items: reconciledItems,
+		validation,
+		hasPrompt: Boolean(promptField),
+		problem: problemMessage ?? (failure ? t(failure) : null),
+		missingReference,
+		price,
+		exact,
+		label,
+		busy,
+		ready,
+		generate: () => void generate(),
+		reset,
+	};
 }
 
 /** Legacy provider balances, retained for API compatibility; Modal returns no third-party balances. */
 export function BalanceLine() {
 	const balances = usePoint((s) => s.status?.balances);
-	const parts = [balances?.wavespeed != null ? `WaveSpeed ${usdCents(balances.wavespeed)}` : "", balances?.kie != null ? `kie.ai ${usdCents(balances.kie)}` : ""].filter(Boolean);
+	const parts = [
+		balances?.wavespeed != null ? `WaveSpeed ${usdCents(balances.wavespeed)}` : "",
+		balances?.kie != null ? `kie.ai ${usdCents(balances.kie)}` : "",
+	].filter(Boolean);
 	if (!parts.length) return null;
 	return (
-		<p className="text-muted-foreground truncate text-[11px] tabular-nums" data-ai-balance data-balance-wavespeed={balances?.wavespeed ?? ""} data-balance-kie={balances?.kie ?? ""}>
+		<p
+			className="text-muted-foreground truncate text-[11px] tabular-nums"
+			data-ai-balance
+			data-balance-wavespeed={balances?.wavespeed ?? ""}
+			data-balance-kie={balances?.kie ?? ""}
+		>
 			{parts.join(" · ")}
 		</p>
 	);
