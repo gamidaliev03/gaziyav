@@ -36,3 +36,7 @@
 4. FX Clear search focus — неподтверждённый кандидат; fixture подготовлена, production не изменён.
 
 Эта очередь не объявляется списком всех багов и не блокирует проверенный полезный пакет120 без доказанной регрессии.
+
+## Exact gate retry: test typing only
+
+The first frozen gate on da694ee passed 569 runtime cases (1 OS-motion skip, 0 failures), 13 Timeline cases and 30 desktop close cases. TypeScript then rejected two new test expectations: an unbranded time sum and an untyped browser snapshot. Both one-line fixes preserve assertion semantics; no production source changed. Original failure evidence is retained in evidence120-types-beforefix. The final full sequence is rerun on the new commit, including the separate OS-reduced-motion case. Timeline author and independent peer documents are included before refreezing.
