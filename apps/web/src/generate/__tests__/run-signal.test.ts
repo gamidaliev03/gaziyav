@@ -23,7 +23,7 @@ beforeEach(() => {
   spyOn(EditorCore, "getInstance").mockReturnValue({ project: { getActiveOrNull: () => ({ metadata: { id: projectId } }) }, media: { getAssets: () => [] } } as unknown as EditorCore);
   spyOn(api.studioApi, "quoteGenerateVoice").mockResolvedValue({ usd: 0.02, estimated: false, account: "signal-account" });
   spyOn(spend, "approveSpend").mockImplementation(async (_what, usd) => ({ usd } as never));
-  spyOn(globalThis, "fetch").mockImplementation(async () => response("signal-job-" + ++sequence));
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => response("signal-job-" + ++sequence), { preconnect: fetch.preconnect }));
   spyOn(api.studioApi, "cancel").mockResolvedValue({ cancelled: true });
   spyOn(api, "followJob").mockImplementation(async (id) => done(id) as never);
   spyOn(api.studioApi, "fetchFile").mockResolvedValue(asset.file);
@@ -57,7 +57,7 @@ describe("Per-invocation voice cancellation", () => {
 
   test("abort during acceptance cancels the exact late job once without importing", async () => {
     const ctl = new AbortController();
-    (fetch as ReturnType<typeof mock>).mockImplementation(async () => { ctl.abort(); return response("late-owned-job"); });
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => { ctl.abort(); return response("late-owned-job"); }, { preconnect: fetch.preconnect }));
     const received = mock();
     expect(await generate("voice", body, { signal: ctl.signal, toMedia: received })).toBe(false);
     expect(api.studioApi.cancel).toHaveBeenCalledTimes(1);

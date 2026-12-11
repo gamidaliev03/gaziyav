@@ -951,7 +951,8 @@ browserTest(
 				let scenario = "empty-timeline";
 				const otherClip = { elementId: "el-other", trackId: "track-main", start: 0, at: 0, length: 9, asset: otherVid };
 				const editor = {
-					project: { getActiveOrNull: () => ({ metadata: { id: "proj-browser", name: "Browser Proj" } }) },
+					// This fixture keeps one project; real project notifications are covered by translator-project-lifecycle.test.ts.
+					project: { getActiveOrNull: () => ({ metadata: { id: "proj-browser", name: "Browser Proj" } }), subscribe: () => () => {} },
 					media: { getAssets: () => [mediaVid, otherVid, audAsset] },
 					scenes: { getActiveSceneOrNull: () => ({ id: "s1", tracks: { main: { id: "track-main", type: "video", name: "Main", elements: scenario === "other-clip-selected" ? [{ id: "el-other", type: "video", mediaId: "tl-other-media", name: "other-timeline.mp4", startTime: 0, duration: 9 * 120000, trimStart: 0 }] : [] }, overlay: [], audio: [] } }) },
 					selection: { getSelectedElements: () => scenario === "other-clip-selected" ? [{ trackId: "track-main", elementId: "el-other" }] : [], setSelectedElements: () => {}, clearSelection: () => {} },
@@ -1145,6 +1146,7 @@ browserTest(
 			expect(afterPick).toEqual({ route: "media", dest: "media", chipName: "media-interview.mp4" });
 
 			// Click Translate -> runs transcribeWords on media-interview.mp4 (NOT translateClipSpeech!)
+			await evalJs(`window.__routingErrors = []; window.addEventListener('unhandledrejection', (e) => window.__routingErrors.push(String(e.reason)));`);
 			await evalJs(`document.querySelector('[data-translator-run]').click()`);
 			await wait(120);
 			const afterTranslate = await evalJs<{ text: string; calls: Record<string, unknown[]>; hasMediaDest: boolean }>(`({
@@ -1152,6 +1154,8 @@ browserTest(
 				calls: window.__harness.getCalls(),
 				hasMediaDest: Boolean(document.querySelector('[data-translator-media-destination]')),
 			})`);
+			const routingErrors = await evalJs<string[]>(`window.__routingErrors`);
+			expect(routingErrors).toEqual([]);
 			expect(afterTranslate.text).toBe("Translated: Привет");
 			expect(afterTranslate.hasMediaDest).toBe(true);
 			expect(afterTranslate.calls.transcribeWords).toHaveLength(1);
