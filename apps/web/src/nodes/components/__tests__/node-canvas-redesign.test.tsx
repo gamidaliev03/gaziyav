@@ -185,8 +185,11 @@ describe("progressive port disclosure (anti-Boeing cockpit)", () => {
 		expect(html).toContain('data-node-more-ports="collapsed"');
 		expect(html).toContain("5 optional inputs");
 		expect(html).not.toContain("+ 5 optional inputs");
-		// Video kind accent stripe & icon tint present
+		// Video kind accent stripe & icon tint present, clipped inside full-height header chrome matching --radius-2xl - 1px (never a thin 2.5px or 1rem rounded-t strip that pokes past 1.25rem rounded-2xl)
 		expect(html).toContain("from-violet-400/90");
+		expect(html).toContain("data-node-header-chrome");
+		expect(html).toContain("rounded-t-[calc(var(--radius-2xl)-1px)]");
+		expect(html).not.toContain('class="h-[2.5px] w-full shrink-0 overflow-hidden rounded-t-[calc(1rem-1px)]"');
 	});
 
 	test("rendered Lipsync NodeCard shows both required inputs directly without any optional-inputs toggle", () => {
