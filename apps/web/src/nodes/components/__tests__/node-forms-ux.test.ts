@@ -30,6 +30,7 @@ import {
 	clearNodeSource,
 	disconnectNodeWire,
 	feederMediaId,
+	formatShortDuration,
 	formatTrimSummary,
 	isMediaSourceKind,
 	isSourceMode,
@@ -219,14 +220,14 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 		expect(popPicHtml).not.toContain("opacity-0");
 		expect(popPicHtml).not.toContain("<video");
 
-		// Populated video(timeline): cached video thumbnail img (no <video> in chip!), trim range 0:02–0:08 · 6s, data-node-clip preserved
+		// Populated video(timeline): cached video thumbnail img (no <video> in chip!), trim range 0:02–0:08 · 6 s, data-node-clip preserved
 		const popVidHtml = renderCardHtml(popVid);
 		expect(popVidHtml).toContain('data-node-source-chip="clip"');
 		expect(popVidHtml).toContain('data-node-clip="el-1"');
 		expect(popVidHtml).toContain("Interview Cut");
 		expect(popVidHtml).toContain("Video");
 		expect(popVidHtml).toContain("Timeline");
-		expect(popVidHtml).toContain("0:02–0:08 · 6s");
+		expect(popVidHtml).toContain("0:02–0:08 · 6 s");
 		expect(popVidHtml).toContain(VID_THUMB);
 		// The chip container itself never mounts a <video> decoder
 		const chipSegment = popVidHtml.slice(
@@ -243,7 +244,7 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 		expect(sourceTypeBadge("audio", "video")).toBe("Sound");
 		expect(sourceTypeBadge("audio", "audio")).toBe("Audio");
 
-		// Russian localization check
+		// Russian localization check (incl. Defect #3: sub-minute duration uses "{s} с", never English "6s")
 		setLanguage("ru");
 		const ruPicHtml = renderCardHtml(popPic);
 		expect(ruPicHtml).toContain(ru("Source"));
@@ -251,6 +252,16 @@ describe("Unified source chip & mode toggle on picture/video/audio (no 4-tab boi
 		expect(ruPicHtml).toContain(ru("Photo"));
 		expect(ruPicHtml).toContain(`aria-label="${ru("Replace")}"`);
 		expect(ruPicHtml).toContain(`aria-label="${ru("Clear")}"`);
+
+		const ruVidHtml = renderCardHtml(popVid);
+		expect(ruVidHtml).toContain("0:02–0:08 · 6\u00a0с");
+		expect(ruVidHtml).not.toContain("6s");
+		const ruT = (key: string, vars?: Record<string, string | number>) => {
+			const translated = ru(key);
+			return vars ? translated.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : translated;
+		};
+		expect(formatShortDuration(6, ruT)).toBe("6\u00a0с");
+		expect(formatTrimSummary({ from: 1, length: 6 }, undefined, ruT)).toBe("0:01–0:07 · 6\u00a0с");
 	});
 });
 
@@ -424,7 +435,7 @@ describe("Risk #6 — Node canvas graph safety, wired-source badges, take switch
 			type: "video",
 			trim: { from: 1, length: 6 },
 		});
-		expect(formatTrimSummary(ref?.trim)).toBe("0:01–0:07 · 6s");
+		expect(formatTrimSummary(ref?.trim)).toBe("0:01–0:07 · 6 s");
 
 		let savedPayload: BoardsDoc | null = null;
 		const s = useNodesStore.getState();
@@ -456,7 +467,7 @@ describe("Risk #6 — Node canvas graph safety, wired-source badges, take switch
 			const dubHtml = renderCardHtml(dubId);
 			expect(dubHtml).toContain('data-node-wired-strip="dub"');
 			expect(dubHtml).toContain("Source video");
-			expect(dubHtml).toContain("0:01–0:07 · 6s");
+			expect(dubHtml).toContain("0:01–0:07 · 6 s");
 
 			// Flush save & verify JSON serialization has ZERO File/Blob/blob: leaks
 			expect(s.flushSave()).toBe(true);
@@ -531,6 +542,102 @@ describe("Risk #6 — Node canvas graph safety, wired-source badges, take switch
 		expect(shownBoard(useNodesStore.getState())!.edges).toHaveLength(1);
 	});
 
+	test("Defect #4: cross-mode source pick/replace (file → timeline → media) commits atomically in ONE Undo/Redo step", () => {
+		EditorCore.reset();
+		const s = useNodesStore.getState();
+		s.openFor("p-atomic-undo", undefined);
+		const vidId = s.addNode("video", { x: 0, y: 0 }, { mode: "file" });
+		const { id: dubId } = s.addAfter(vidId, "dub", "video");
+
+		const clipRef = {
+			from: "clip" as const,
+			elementId: "el-a",
+			trackId: "track-main",
+			mediaId: "m-clip-a",
+			name: "Cut A",
+			type: "video" as const,
+			trim: { from: 1, length: 6 },
+		};
+		expect(applyNodeSourcePick(vidId, "timeline", clipRef)).toBe(true);
+		expect(applyNodeSourcePick(vidId, "media", { from: "media", id: "m-pool-b" })).toBe(true);
+
+		// 1 single Undo restores timeline mode + clipRef + output directly (no broken empty media intermediate step!)
+		s.undo();
+		const afterOneUndo = shownBoard(useNodesStore.getState())!;
+		expect(nodeById(afterOneUndo, vidId)?.mode).toBe("timeline");
+		expect(nodeById(afterOneUndo, vidId)?.source).toEqual(clipRef);
+		expect(nodeById(afterOneUndo, vidId)?.output?.mediaId).toBe("m-clip-a");
+		expect(afterOneUndo.edges.filter((e) => e.from.node === vidId && e.to.node === dubId)).toHaveLength(1);
+
+		// 1 single Redo restores media mode + m-pool-b atomically
+		s.redo();
+		const afterOneRedo = shownBoard(useNodesStore.getState())!;
+		expect(nodeById(afterOneRedo, vidId)?.mode).toBe("media");
+		expect(nodeById(afterOneRedo, vidId)?.source).toEqual({ from: "media", id: "m-pool-b" });
+		expect(nodeById(afterOneRedo, vidId)?.output?.mediaId).toBe("m-pool-b");
+
+		// 2 Undos return cleanly to the initial empty file node
+		s.undo();
+		s.undo();
+		const backToEmpty = shownBoard(useNodesStore.getState())!;
+		expect(nodeById(backToEmpty, vidId)?.mode).toBe("file");
+		expect(nodeById(backToEmpty, vidId)?.source).toBeUndefined();
+		expect(nodeById(backToEmpty, vidId)?.output).toBeUndefined();
+	});
+
+	test("Defect #5: Source → AI → Source, AI(generated) → Source, and legacy orphaned output NEVER render stale NodeResult under empty dropzone", () => {
+		EditorCore.reset();
+		registerAssets([
+			makeMockAsset({ id: "m-vid", name: "clip.mp4", type: "video", thumbnailUrl: VID_THUMB, duration: 8 }),
+			makeMockAsset({ id: "m-ai", name: "generated.png", type: "image", thumbnailUrl: IMG_SVG }),
+		]);
+		const s = useNodesStore.getState();
+		s.openFor("p-no-orphan-result", undefined);
+
+		// Case 5A: Source(picked) -> AI -> Source
+		const vidId = s.addNode("video", { x: 0, y: 0 }, { mode: "media", source: { from: "media", id: "m-vid" } });
+		expect(nodeById(shownBoard(useNodesStore.getState())!, vidId)?.output?.mediaId).toBe("m-vid");
+		s.setMode(vidId, "generate");
+		expect(nodeById(shownBoard(useNodesStore.getState())!, vidId)?.output).toBeUndefined();
+		s.setMode(vidId, "file");
+		const vAfter = nodeById(shownBoard(useNodesStore.getState())!, vidId)!;
+		expect(vAfter.source).toBeUndefined();
+		expect(vAfter.output).toBeUndefined();
+		const vHtml = renderCardHtml(vidId);
+		expect(vHtml).toContain("data-node-source-trigger");
+		expect(vHtml).not.toContain("data-node-result");
+		expect(vHtml).not.toContain("data-node-next-steps");
+
+		// Case 5B: AI(paid generated output) -> Source clears active output (no stale preview) while preserving paid take in takes & 1-step Undo
+		const picId = s.addNode("picture", { x: 400, y: 0 }, { mode: "generate", params: { prompt: "Sunset" } });
+		const bBefore = shownBoard(useNodesStore.getState())!;
+		s.setOutput(picId, { type: "picture", mediaId: "m-ai", madeAt: 500, sig: nodeSig(bBefore, picId) });
+		s.setMode(picId, "file");
+		const pAfter = nodeById(shownBoard(useNodesStore.getState())!, picId)!;
+		expect(pAfter.output).toBeUndefined();
+		expect(pAfter.takes?.some((tk) => tk.mediaId === "m-ai")).toBe(true);
+		const pHtml = renderCardHtml(picId);
+		expect(pHtml).toContain("data-node-source-trigger");
+		expect(pHtml).not.toContain("data-node-result");
+		s.undo();
+		expect(nodeById(shownBoard(useNodesStore.getState())!, picId)?.mode).toBe("generate");
+		expect(nodeById(shownBoard(useNodesStore.getState())!, picId)?.output?.mediaId).toBe("m-ai");
+
+		// Case 5C: Defense-in-depth on legacy saved board that somehow has mode:"file", source:undefined, output:{mediaId:"m-vid"}
+		const legacyBoard = emptyBoard("Legacy");
+		const legacyNode = makeNode("video", { x: 0, y: 0 }, {
+			mode: "file",
+			output: { type: "video", mediaId: "m-vid", madeAt: 100, sig: "old-sig" },
+		});
+		legacyBoard.nodes.push(legacyNode);
+		s.unload();
+		s.openFor("p-legacy-orphan", { v: 1, shown: legacyBoard.id, list: [legacyBoard] });
+		const legacyHtml = renderCardHtml(legacyNode.id);
+		expect(legacyHtml).toContain("data-node-source-trigger");
+		expect(legacyHtml).not.toContain("data-node-result");
+		expect(legacyHtml).not.toContain("data-node-next-steps");
+	});
+
 	test("wiredRoleLabel aligns semantic roles with AI Composer across all video modes and transform kinds", () => {
 		expect(wiredRoleLabel("video", "start", { videoMode: "image" })).toBe("First frame");
 		expect(wiredRoleLabel("video", "start", { videoMode: "avatar" })).toBe("Portrait");
@@ -583,6 +690,7 @@ const VID1 = ${JSON.stringify(VID_THUMB)};
 const ASSETS = [
 	{ id: "m-photo-1", name: "studio-portrait.png", type: "image", url: IMG1, thumbnailUrl: IMG1 },
 	{ id: "m-vid-1", name: "interview-2x.mp4", type: "video", thumbnailUrl: VID1, duration: 20 },
+	{ id: "m-vid-2", name: "broll-city.mp4", type: "video", thumbnailUrl: VID1, duration: 9 },
 ];
 const SCENE = {
 	tracks: {
@@ -604,7 +712,25 @@ const SCENE = {
 				},
 			],
 		},
-		overlay: [],
+		overlay: [
+			{
+				id: "track-ov-unnamed",
+				type: "video",
+				name: "",
+				elements: [
+					{
+						id: "el-second",
+						name: "Overlay B-Roll",
+						type: "video",
+						mediaId: "m-vid-2",
+						startTime: 0,
+						duration: 4_000_000_000,
+						trimStart: 0,
+						trimEnd: 5_000_000_000,
+					},
+				],
+			},
+		],
 		audio: [],
 	},
 };
@@ -628,12 +754,26 @@ import { NodeCard } from "@/nodes/components/node-card";
 
 const s = useNodesStore.getState();
 window.__errors = [];
+window.__lang = "en";
 window.addEventListener("error", (e) => window.__errors.push(String(e.message || e.error)));
 const origConsoleError = console.error;
 console.error = (...args) => {
 	window.__errors.push(args.map(String).join(" "));
 	origConsoleError(...args);
 };
+// Mirror canvas-window.tsx:205 capture-phase Backspace/Delete board shortcut handler to test Defect #1 live!
+window.addEventListener("keydown", (e) => {
+	const active = document.activeElement;
+	const isTyping = active instanceof HTMLElement && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+	if (e.defaultPrevented || isTyping || document.querySelector('[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="alertdialog"][data-state="open"], [data-canvas-popup]')) return;
+	if (e.key === "Backspace" || e.key === "Delete") {
+		const st = useNodesStore.getState();
+		if (st.selection.nodes.length || st.selection.edges.length) {
+			st.removeSelection(st.selection.nodes, st.selection.edges);
+			e.preventDefault();
+		}
+	}
+}, true);
 s.openFor("proj-browser", undefined);
 const vidSrcId = s.addNode("video", { x: 0, y: 0 }, { title: "Source Video", mode: "file" });
 const dubId = s.addAfter(vidSrcId, "dub", "video").id;
@@ -642,6 +782,7 @@ const picSrcId = s.addNode("picture", { x: 0, y: 500 }, { title: "Hero Still", m
 const vidAiId = s.addNode("video", { x: 400, y: 300 }, { title: "AI Shot", mode: "generate" });
 s.connect({ node: picSrcId, port: "out" }, { node: vidAiId, port: "start" });
 s.connect({ node: txtId, port: "out" }, { node: vidAiId, port: "prompt" });
+s.select({ nodes: [vidSrcId], edges: [] });
 
 window.__ids = { vidSrcId, dubId, txtId, picSrcId, vidAiId };
 window.__store = useNodesStore;
@@ -668,7 +809,9 @@ function CardWrap({ id }) {
 
 function App() {
 	const [zoom, setZoom] = React.useState(1);
+	const [, setLangTick] = React.useState(0);
 	window.__setZoom = setZoom;
+	window.__setLang = (next) => { window.__lang = next; setLangTick((v) => v + 1); };
 	return (
 		<ReactFlowProvider>
 			<div id="stage" style={{ transform: \`scale(\${zoom})\`, transformOrigin: "0 0", display: "flex", gap: 24, padding: 24, alignItems: "flex-start" }}>
@@ -723,7 +866,13 @@ window.__ready = true;
 						"@/wavespeed/voice-rules": "export const voiceForModel = () => '';",
 						"@/studio/shared/models": "export const getModel = (id) => ({ id });",
 						"@/assist/languages": "export const DUB_LANGUAGES = [{ code: 'en', name: 'English', local: true }];",
-						"@/i18n": "export const t = (s) => s; export const useT = () => t; export const useLang = (sel) => sel({ lang: 'en' });",
+						"@/i18n": `const RU = { "{s} s": "{s}\u00a0с", Main: "Основная", Video: "Видео", Audio: "Аудио", Text: "Текст", Effect: "Эффект", Overlay: "Наложение", Timeline: "Таймлайн", "Media pool": "Медиапул", Media: "Медиа", File: "Файл", Source: "Источник", AI: "ИИ", Clip: "Клип" };
+export const t = (s, vars) => {
+	const base = window.__lang === "ru" ? (RU[s] ?? s) : s;
+	return vars ? base.replace(/\\{(\\w+)\\}/g, (_, k) => String(vars[k])) : base;
+};
+export const useT = () => t;
+export const useLang = (sel) => sel({ lang: window.__lang ?? "en" });`,
 					},
 				},
 				async (session) => {
@@ -777,48 +926,138 @@ window.__ready = true;
 					await session.evaluate("window.__setZoom(1)");
 					await session.wait(80);
 
-					// 3. Click empty unified `+` source trigger -> Popover opens -> pick retimed Timeline clip!
+					// 3. Click empty unified `+` source trigger -> Popover opens with data-canvas-popup (Defect #1!)
 					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-source-trigger]').click()`);
 					await session.wait(120);
 					const popoverOpen = await session.evaluate<{
 						hasPopover: boolean;
+						hasCanvasPopup: boolean;
 						activeTab: string | null;
+						timelineTabIndex: number;
+						mediaTabIndex: number;
 						hasClip: boolean;
 						hasComputerBtn: boolean;
 					}>(`(() => {
 						const pop = document.querySelector('[data-node-source-popover]');
+						const tlTab = pop?.querySelector('[data-node-picker-tab="timeline"]');
+						const mdTab = pop?.querySelector('[data-node-picker-tab="media"]');
 						const active = pop?.querySelector('[role="tab"][aria-selected="true"]');
 						return {
 							hasPopover: !!pop,
+							hasCanvasPopup: !!pop?.hasAttribute('data-canvas-popup'),
 							activeTab: active?.getAttribute('data-node-picker-tab') ?? null,
+							timelineTabIndex: tlTab?.tabIndex ?? -99,
+							mediaTabIndex: mdTab?.tabIndex ?? -99,
 							hasClip: !!pop?.querySelector('[data-node-picker-clip="el-retimed"]'),
 							hasComputerBtn: !!pop?.querySelector('[data-node-picker-computer]'),
 						};
 					})()`);
 					expect(popoverOpen).toEqual({
 						hasPopover: true,
+						hasCanvasPopup: true,
 						activeTab: "timeline",
+						timelineTabIndex: 0,
+						mediaTabIndex: -1,
 						hasClip: true,
 						hasComputerBtn: true,
 					});
 
-					// Switch tabs Timeline -> Media pool via ArrowRight keyboard shortcut, verify Media pool search & pick, then switch back to Timeline
+					// Defect #1 live check: pressing Backspace and Delete while selected node has NodeSourcePopover open NEVER deletes the node!
+					await session.pressKey("Backspace", "Backspace", 8, 60);
+					await session.pressKey("Delete", "Delete", 46, 60);
+					const survivedDelete = await session.evaluate<boolean>(
+						`window.__shownBoard().nodes.some((n) => n.id === window.__ids.vidSrcId) && !!document.querySelector('[data-node-source-popover]')`,
+					);
+					expect(survivedDelete).toBe(true);
+
+					// Defect #2 live check: ArrowRight on Timeline tab switches to Media pool AND moves real DOM focus + roving tabIndex!
 					await session.evaluate(`document.querySelector('[data-node-picker-tab="timeline"]').focus()`);
 					await session.pressKey("ArrowRight", "ArrowRight", 39, 80);
-					const mediaTabState = await session.evaluate<{ activeTab: string | null; hasMediaRow: boolean; hasSearch: boolean }>(`(() => {
+					const mediaTabState = await session.evaluate<{
+						activeTab: string | null;
+						focusedIsMediaTab: boolean;
+						timelineTabIndex: number;
+						mediaTabIndex: number;
+						hasMediaRow: boolean;
+						hasSearch: boolean;
+					}>(`(() => {
 						const pop = document.querySelector('[data-node-source-popover]');
+						const tlTab = pop?.querySelector('[data-node-picker-tab="timeline"]');
+						const mdTab = pop?.querySelector('[data-node-picker-tab="media"]');
 						const active = pop?.querySelector('[role="tab"][aria-selected="true"]');
 						return {
 							activeTab: active?.getAttribute('data-node-picker-tab') ?? null,
+							focusedIsMediaTab: document.activeElement === mdTab,
+							timelineTabIndex: tlTab?.tabIndex ?? -99,
+							mediaTabIndex: mdTab?.tabIndex ?? -99,
 							hasMediaRow: !!pop?.querySelector('[data-node-picker-media="m-vid-1"]'),
 							hasSearch: !!pop?.querySelector('[data-node-picker-search]'),
 						};
 					})()`);
-					expect(mediaTabState).toEqual({ activeTab: "media", hasMediaRow: true, hasSearch: true });
+					expect(mediaTabState).toEqual({
+						activeTab: "media",
+						focusedIsMediaTab: true,
+						timelineTabIndex: -1,
+						mediaTabIndex: 0,
+						hasMediaRow: true,
+						hasSearch: true,
+					});
 
-					// Switch back to Timeline via ArrowLeft and pick the 2× retimed timeline clip!
+					// Defect #2 live check: ArrowDown + Enter while focused on Media pool tab picks 2nd media item (m-vid-2)!
+					await session.pressKey("ArrowDown", "ArrowDown", 40, 60);
+					const secondMediaActive = await session.evaluate<boolean>(
+						`document.querySelector('[data-node-picker-media="m-vid-2"]')?.getAttribute('data-node-picker-active') === "true"`,
+					);
+					expect(secondMediaActive).toBe(true);
+					await session.pressKey("Enter", "Enter", 13, 120);
+					const pickedMediaByKeys = await session.evaluate<{ mode: string; mediaId: string | null }>(`(() => {
+						const n = window.__shownBoard().nodes.find((x) => x.id === window.__ids.vidSrcId);
+						return { mode: n.mode, mediaId: n.source?.from === 'media' ? n.source.id : null };
+					})()`);
+					expect(pickedMediaByKeys).toEqual({ mode: "media", mediaId: "m-vid-2" });
+
+					// Defect #2 live check: Open Replace -> ArrowLeft to Timeline -> ArrowDown + Enter picks 2nd timeline clip (el-second)!
+					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-source-replace]').click()`);
+					await session.wait(120);
 					await session.evaluate(`document.querySelector('[data-node-picker-tab="media"]').focus()`);
 					await session.pressKey("ArrowLeft", "ArrowLeft", 37, 80);
+					await session.pressKey("ArrowDown", "ArrowDown", 40, 60);
+					await session.pressKey("Enter", "Enter", 13, 120);
+					const pickedSecondClip = await session.evaluate<{ mode: string; clipId: string | null }>(`(() => {
+						const n = window.__shownBoard().nodes.find((x) => x.id === window.__ids.vidSrcId);
+						return { mode: n.mode, clipId: n.source?.from === 'clip' ? n.source.elementId : null };
+					})()`);
+					expect(pickedSecondClip).toEqual({ mode: "timeline", clipId: "el-second" });
+
+					// Defect #2 live check: Pressing Enter on explicit Close button closes popover WITHOUT changing the picked clip!
+					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-source-replace]').click()`);
+					await session.wait(120);
+					await session.evaluate(`document.querySelector('[data-node-picker-close]').focus()`);
+					await session.pressKey("Enter", "Enter", 13, 300);
+					const afterCloseEnter = await session.evaluate<{ popOpen: boolean; clipId: string | null }>(`(() => {
+						const n = window.__shownBoard().nodes.find((x) => x.id === window.__ids.vidSrcId);
+						return {
+							popOpen: !!document.querySelector('[data-node-source-popover]'),
+							clipId: n.source?.from === 'clip' ? n.source.elementId : null,
+						};
+					})()`);
+					expect(afterCloseEnter).toEqual({ popOpen: false, clipId: "el-second" });
+
+					// Defect #3 live RU check: switch to Russian, open popover, verify localized duration ("6\u00a0с") & translated unnamed track ("Видео", zero raw "video" / "6s")!
+					await session.evaluate(`window.__setLang("ru")`);
+					await session.wait(60);
+					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-source-replace]').click()`);
+					await session.wait(120);
+					const ruPopoverText = await session.evaluate<{ clip1Text: string; clip2Text: string }>(`(() => ({
+						clip1Text: document.querySelector('[data-node-picker-clip="el-retimed"]')?.textContent ?? "",
+						clip2Text: document.querySelector('[data-node-picker-clip="el-second"]')?.textContent ?? "",
+					}))()`);
+					expect(ruPopoverText.clip1Text).toContain("0:01–0:07 · 6\u00a0с");
+					expect(ruPopoverText.clip1Text).not.toContain("6s");
+					expect(ruPopoverText.clip2Text).toContain("Видео");
+					expect(ruPopoverText.clip2Text).not.toMatch(/\bvideo\b/);
+					await session.evaluate(`window.__setLang("en")`);
+					await session.wait(60);
 
 					// Pick the 2× retimed timeline clip -> compact 44px chip renders with trim×speed range & always-visible Replace/Clear!
 					await session.evaluate(`document.querySelector('[data-node-picker-clip="el-retimed"]').click()`);
@@ -853,7 +1092,7 @@ window.__ready = true;
 						};
 					})()`);
 					expect(clipChip.chipFrom).toBe("clip");
-					expect(clipChip.rangeText).toBe("0:01–0:07 · 6s");
+					expect(clipChip.rangeText).toBe("0:01–0:07 · 6 s");
 					expect(clipChip.thumbW).toBeGreaterThanOrEqual(40);
 					expect(clipChip.thumbH).toBeGreaterThanOrEqual(40);
 					expect(clipChip.replaceVisible).toBe(true);
@@ -913,6 +1152,42 @@ window.__ready = true;
 						};
 					})()`);
 					expect(afterMediaReplace).toEqual({ chipFrom: "media", mode: "media", dubWireCount: 1 });
+
+					// Defect #4 live check: 1 single Undo after timeline -> media replace atomically restores timeline chip & mode!
+					await session.evaluate("window.__store.getState().undo()");
+					await session.wait(100);
+					const afterAtomicUndo = await session.evaluate<{ chipFrom: string | null; mode: string; clipId: string | null }>(`(() => {
+						const card = document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"]');
+						const n = window.__shownBoard().nodes.find((x) => x.id === window.__ids.vidSrcId);
+						return {
+							chipFrom: card.querySelector('[data-node-source-chip]')?.getAttribute('data-node-source-chip') ?? null,
+							mode: n.mode,
+							clipId: n.source?.from === 'clip' ? n.source.elementId : null,
+						};
+					})()`);
+					expect(afterAtomicUndo).toEqual({ chipFrom: "clip", mode: "timeline", clipId: "el-retimed" });
+
+					// Defect #5 live check: toggling Source(populated) -> AI -> Source NEVER renders stale NodeResult under empty dropzone!
+					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-mode-pick="generate"]').click()`);
+					await session.wait(80);
+					await session.evaluate(`document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"] [data-node-mode-pick="source"]').click()`);
+					await session.wait(80);
+					const afterModeBounce = await session.evaluate<{ hasTrigger: boolean; hasOrphanResult: boolean; hasNextSteps: boolean; hasOutput: boolean }>(`(() => {
+						const card = document.querySelector('[data-node-card="' + window.__ids.vidSrcId + '"]');
+						const n = window.__shownBoard().nodes.find((x) => x.id === window.__ids.vidSrcId);
+						return {
+							hasTrigger: !!card.querySelector('[data-node-source-trigger]'),
+							hasOrphanResult: !!card.querySelector('[data-node-result]'),
+							hasNextSteps: !!card.querySelector('[data-node-next-steps]'),
+							hasOutput: !!n.output,
+						};
+					})()`);
+					expect(afterModeBounce).toEqual({
+						hasTrigger: true,
+						hasOrphanResult: false,
+						hasNextSteps: false,
+						hasOutput: false,
+					});
 
 					// 5. Wired AI Video card: verify wired prompt badge + First frame strip, click explicit Disconnect on prompt wire ONLY!
 					const wiredBefore = await session.evaluate<{
