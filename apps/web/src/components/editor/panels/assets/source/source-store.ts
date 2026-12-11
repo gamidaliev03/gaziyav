@@ -92,7 +92,7 @@ export const useSourceStore = create<SourceState>()((set) => ({
 	setTime: (time) => set({ time }),
 	setAssetTime: (assetId, time) =>
 		set((state) => {
-			if (state.assetId !== assetId) return state;
+			if (state.assetId !== assetId || Object.is(state.time, time)) return state;
 			return { time };
 		}),
 	setPlaying: (playing) =>
@@ -109,18 +109,27 @@ export const useSourceStore = create<SourceState>()((set) => ({
 		set((state) => {
 			if (state.assetId !== assetId) return state;
 			const isPlaying = mode === "forward" || mode === "reverse";
+			const nextScope = scope ?? state.playbackScope;
+			const nextRate = rate ?? (isPlaying ? state.rate || 1 : 0);
+			if (
+				state.playing === isPlaying &&
+				state.transportMode === mode &&
+				state.playbackScope === nextScope &&
+				Object.is(state.rate, nextRate)
+			) {
+				return state;
+			}
 			return {
 				playing: isPlaying,
 				transportMode: mode,
-				playbackScope: scope ?? state.playbackScope,
-				rate: rate ?? (isPlaying ? state.rate || 1 : 0),
+				playbackScope: nextScope,
+				rate: nextRate,
 			};
 		}),
 	setDiagnostics: (diagnostics) =>
 		set((state) => {
-			if (diagnostics === null) {
-				return state.diagnostics === null ? state : { diagnostics: null };
-			}
+			if (state.diagnostics === diagnostics) return state;
+			if (diagnostics === null) return { diagnostics: null };
 			if (state.assetId !== diagnostics.assetId) return state;
 			if (
 				state.diagnostics &&
