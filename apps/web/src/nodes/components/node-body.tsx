@@ -107,7 +107,7 @@ function Words({ node, name, placeholder, rows = 3, maxLength = 5000 }: { node: 
 			maxLength={maxLength}
 			className={cn(
 				FIELD,
-				"border-border/80 bg-background/60 placeholder:text-muted-foreground/60 focus-visible:border-primary/60 focus-visible:ring-primary/30 min-h-[4.25rem] resize-none rounded-lg px-2.5 py-2 text-xs leading-relaxed transition-colors",
+				"border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--input))] placeholder:text-muted-foreground/60 focus-visible:border-[var(--gz-ai)] focus-visible:ring-[var(--gz-ai-soft)] min-h-[4.25rem] resize-none rounded-lg px-2.5 py-2 text-xs leading-relaxed transition-colors",
 			)}
 			data-node-field={name}
 		/>
@@ -271,7 +271,7 @@ function MediaPick({ node }: { node: BoardNode }) {
 	const value = node.source?.from === "media" ? node.source.id : "";
 	return (
 		<Select value={assets.some((a) => a.id === value) ? value : undefined} onValueChange={(id) => useNodesStore.getState().setSource(node.id, { from: "media", id })}>
-			<SelectTrigger className={cn(FIELD, "border-border/80 bg-accent/35 hover:bg-accent/65 h-8.5 w-full min-w-0 rounded-lg text-xs transition-colors [&>span]:min-w-0 [&>span]:truncate")} data-node-media-pick aria-label={t("From Media")}>
+			<SelectTrigger className={cn(FIELD, "border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--input))] hover:border-[var(--gz-ai-border)] hover:bg-accent/65 h-8.5 w-full min-w-0 rounded-lg text-xs transition-colors [&>span]:min-w-0 [&>span]:truncate")} data-node-media-pick aria-label={t("From Media")}>
 				<SelectValue placeholder={t(assets.length ? "Pick from Media" : "Media is empty")} />
 			</SelectTrigger>
 			<SelectContent>
@@ -441,7 +441,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 		);
 		if (!labeled) {
 			return (
-				<span key={f.name} className={cn(FIELD, "flex min-w-0 [&_button]:h-7.5 [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80")} title={title}>
+				<span key={f.name} className={cn(FIELD, "flex min-w-0 [&_button]:h-7.5 [&_button]:rounded-lg [&_button]:bg-[var(--gz-well,var(--input))] [&_button]:hover:border-[var(--gz-ai-border)] [&_button]:border-[var(--gz-input-border,var(--border))]")} title={title}>
 					{control}
 				</span>
 			);
@@ -450,7 +450,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 		return (
 			<div
 				key={f.name}
-				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80 [&_button]:text-[11px]")}
+				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-[var(--gz-well,var(--input))] [&_button]:hover:border-[var(--gz-ai-border)] [&_button]:border-[var(--gz-input-border,var(--border))] [&_button]:text-[11px]")}
 				title={title}
 				data-node-param-pill={f.name}
 			>
@@ -487,7 +487,7 @@ function GenerateControls({ node, board }: { node: BoardNode; board: Board }) {
 		return (
 			<div
 				key={name}
-				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-accent/35 [&_button]:hover:bg-accent/65 [&_button]:border-border/80 [&_button]:text-[11px]")}
+				className={cn(FIELD, "flex min-w-[4.75rem] flex-1 flex-col gap-1 [&_button]:h-7.5 [&_button]:w-full [&_button]:rounded-lg [&_button]:bg-[var(--gz-well,var(--input))] [&_button]:hover:border-[var(--gz-ai-border)] [&_button]:border-[var(--gz-input-border,var(--border))] [&_button]:text-[11px]")}
 				data-node-param-pill={name}
 			>
 				<span className="text-muted-foreground/85 flex items-center gap-1 px-0.5 text-[10px] leading-none font-medium">
