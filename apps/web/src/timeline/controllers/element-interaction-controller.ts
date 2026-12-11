@@ -99,6 +99,11 @@ export interface MagnetApi {
 	commit: (args: { trackId: string; elements: TimelineElement[]; selection: ElementRef[] }) => void;
 }
 
+export interface ElementInteractionContext {
+	getSnapshot: () => { projectId: string | null; sessionRevision: number; sceneId: string | null };
+	subscribe: (listener: () => void) => () => void;
+}
+
 export interface ElementInteractionDeps {
 	viewport: ViewportAdapter;
 	input: InputAdapter;
@@ -108,6 +113,8 @@ export interface ElementInteractionDeps {
 	timeline: TimelineOps;
 	snap: SnapConfig;
 	magnet?: MagnetApi;
+	/** Production editor lifetime. Pure adapters without projects can omit it. */
+	context?: ElementInteractionContext;
 }
 
 export interface ElementInteractionDepsRef {
@@ -350,6 +357,9 @@ export class ElementInteractionController {
 	private cachedOffsets: { group: MoveGroup; offsets: ReadonlyMap<string, MediaTime> } | null = null;
 	// Escape (cancelInteraction) cancels the gesture while the mouse is down.
 	private unregisterCanceller: (() => void) | null = null;
+	private unsubscribeContext: (() => void) | null = null;
+	private pendingPreview: Point | null = null;
+	private previewFrame: number | null = null;
 
 	constructor(args: { depsRef: ElementInteractionDepsRef }) {
 		this.depsRef = args.depsRef;
@@ -524,6 +534,17 @@ export class ElementInteractionController {
 	};
 
 	private activate(): void {
+		this.clearPendingPreview();
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
+		const context = this.deps.context;
+		if (context) {
+			const origin = context.getSnapshot();
+			this.unsubscribeContext = context.subscribe(() => {
+				const next = context.getSnapshot();
+				if (next.projectId !== origin.projectId || next.sessionRevision !== origin.sessionRevision || next.sceneId !== origin.sceneId) this.cancel();
+			});
+		}
 		document.addEventListener("mousemove", this.handleMouseMove);
 		document.addEventListener("mouseup", this.handleMouseUp);
 		document.addEventListener("keydown", this.handleModifierKey);
@@ -533,6 +554,9 @@ export class ElementInteractionController {
 	}
 
 	private deactivate(): void {
+		this.clearPendingPreview();
+		this.unsubscribeContext?.();
+		this.unsubscribeContext = null;
 		document.removeEventListener("mousemove", this.handleMouseMove);
 		document.removeEventListener("mouseup", this.handleMouseUp);
 		document.removeEventListener("keydown", this.handleModifierKey);
@@ -751,6 +775,28 @@ export class ElementInteractionController {
 		);
 	}
 
+	private clearPendingPreview(): Point | null {
+		if (this.previewFrame !== null) cancelAnimationFrame(this.previewFrame);
+		this.previewFrame = null;
+		const pending = this.pendingPreview;
+		this.pendingPreview = null;
+		return pending;
+	}
+
+	private flushPendingPreview(): boolean {
+		const pending = this.clearPendingPreview();
+		const scrollContainer = this.deps.viewport.getTracksScrollEl();
+		if (!pending || !scrollContainer || this.session.kind !== "dragging") return false;
+		this.updateActiveDrag({
+			mousedown: this.session.mousedown,
+			drag: this.session.drag,
+			clientX: pending.x,
+			clientY: pending.y,
+			scrollContainer,
+		});
+		return true;
+	}
+
 	private handleMouseMove = ({ clientX, clientY }: MouseEvent): void => {
 		const scrollContainer = this.deps.viewport.getTracksScrollEl();
 		if (!scrollContainer) return;
@@ -766,13 +812,14 @@ export class ElementInteractionController {
 		}
 
 		if (this.session.kind === "dragging") {
-			this.updateActiveDrag({
-				mousedown: this.session.mousedown,
-				drag: this.session.drag,
-				clientX,
-				clientY,
-				scrollContainer,
-			});
+			// Auto-scroll repeats the same pointer coordinates after changing scrollLeft, so every sample can matter.
+			this.pendingPreview = { x: clientX, y: clientY };
+			if (this.previewFrame === null) {
+				this.previewFrame = requestAnimationFrame(() => {
+					this.previewFrame = null;
+					this.flushPendingPreview();
+				});
+			}
 		}
 	};
 
@@ -913,6 +960,8 @@ export class ElementInteractionController {
 		if (this.session.kind !== "dragging") return;
 		const { mousedown, drag } = this.session;
 		if ((this.deps.magnet?.isCopy() ?? false) === drag.planIsCopy) return;
+		// A pending pointer sample belongs to this modifier state, not to the previous displayed position.
+		if (this.flushPendingPreview()) return;
 		this.updateDropTarget({ clientX: drag.currentMouseX, clientY: drag.currentMouseY, mousedown, drag, snappedTime: drag.currentTime });
 		this.notify();
 	};
@@ -921,8 +970,10 @@ export class ElementInteractionController {
 		// A move in progress lands where it is let go, whatever the last move said (tlc C1b): the release plans from its
 		// own position. (A press that never became a drag stays a click: a pending press shares its mousedown with the
 		// edge trim and other gestures — starting a move from the release scrolled the view after every edge trim.)
+		this.clearPendingPreview();
 		const scrollContainer = this.deps.viewport.getTracksScrollEl();
-		if (scrollContainer && this.session.kind === "dragging" && (this.session.drag.currentMouseX !== clientX || this.session.drag.currentMouseY !== clientY)) {
+		// Re-read the viewport on release even at the same coordinates: auto-scroll may have moved underneath them.
+		if (scrollContainer && this.session.kind === "dragging") {
 			this.updateActiveDrag({ mousedown: this.session.mousedown, drag: this.session.drag, clientX, clientY, scrollContainer });
 		}
 		if (this.session.kind === "pending") {
