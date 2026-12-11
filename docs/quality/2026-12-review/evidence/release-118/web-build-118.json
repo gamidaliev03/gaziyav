@@ -1,0 +1,13 @@
+{
+  "source": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+  "version": "1.0.118",
+  "command": [
+    "/Users/comp/Development/gaziyav-agy-lab/bin/bun",
+    "run",
+    "build"
+  ],
+  "exit": 0,
+  "elapsed_s": 75.788,
+  "finished_utc": "2026-12-11T08:40:26.576329+00:00",
+  "build_id": "KM-dwn6YgUkCpc6UQn2un"
+}

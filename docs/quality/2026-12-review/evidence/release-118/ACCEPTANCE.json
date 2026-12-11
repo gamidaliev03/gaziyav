@@ -1,0 +1,351 @@
+{
+  "version": "1.0.118",
+  "source": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+  "bundle": "/Users/comp/Development/gaziyav-review-117/candidate-118/Gaziyav.app",
+  "identity": {
+    "plist": "1.0.118",
+    "package": "1.0.118",
+    "build_id": "KM-dwn6YgUkCpc6UQn2un"
+  },
+  "signature_verify_exit": 0,
+  "scoped_acceptance": true,
+  "pass": true,
+  "smoke": {
+    "source": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+    "bundle": "/Users/comp/Development/gaziyav-review-117/candidate-118/Gaziyav.app",
+    "build_id": "KM-dwn6YgUkCpc6UQn2un",
+    "exit": 0,
+    "elapsed_s": 21.863,
+    "command": [
+      "/Users/comp/.local/node/bin/node",
+      "/Users/comp/Development/gaziyav-review-117/integration/desktop/test/smoke.mjs"
+    ],
+    "test_dir": "/Users/comp/Development/gaziyav-review-117/profile118-smoke",
+    "log": "/Users/comp/Development/gaziyav-review-117/native118/smoke/smoke.log",
+    "finished_utc": "2026-12-11T08:43:56.822267+00:00"
+  },
+  "combined_gates": true,
+  "golden_project_preserved": true,
+  "export_receipt": "/Users/comp/Development/gaziyav-review-117/native118/export118-receipt.json",
+  "playback_sample": {
+    "view": [
+      1440,
+      900
+    ],
+    "elapsedMs": 6018,
+    "t0": 60000,
+    "t1": 784000,
+    "rafFrames": 360,
+    "rafMedianMs": 16.699999999982538,
+    "rafP95Ms": 17.300000000017462,
+    "over50ms": 0,
+    "newLongFrames": [],
+    "errors": [],
+    "rejections": [],
+    "invariants": []
+  },
+  "voice_alignment": {
+    "input": {
+      "x": 464,
+      "y": 163,
+      "width": 624,
+      "height": 160,
+      "top": 163,
+      "right": 1088,
+      "bottom": 323,
+      "left": 464
+    },
+    "model": {
+      "x": 1104,
+      "y": 187.5,
+      "width": 352,
+      "height": 32,
+      "top": 187.5,
+      "right": 1456,
+      "bottom": 219.5,
+      "left": 1104
+    },
+    "modelTopDelta": 24.5,
+    "bodyScroll": false
+  },
+  "one_clip_remove_and_remount": true,
+  "decoded_recording_seconds": 3,
+  "settings_save_focus": {
+    "lang": "ru",
+    "theme": "uifont_1a40733-module__lMbpaa__variable displayfont_f742ec61-module__MyUheW__variable studio-desktop light",
+    "motion": "reduced",
+    "focus": "project-menu"
+  },
+  "reference_narrow": {
+    "lang": "ru",
+    "theme": "uifont_1a40733-module__lMbpaa__variable displayfont_f742ec61-module__MyUheW__variable studio-desktop light",
+    "motion": "reduced",
+    "overflow": false,
+    "chip": [
+      {
+        "text": "synthetic-square.png\nФото\nОбразец",
+        "anim": "none",
+        "transition": "color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to",
+        "labels": [
+          {
+            "title": "synthetic-square.png",
+            "text": "synthetic-square.png",
+            "width": 115.4296875
+          },
+          {
+            "title": "Образец",
+            "text": "Образец",
+            "width": 62.546875
+          },
+          {
+            "title": "Заменить",
+            "text": "",
+            "width": 24
+          },
+          {
+            "title": "Удалить",
+            "text": "",
+            "width": 24
+          }
+        ]
+      }
+    ],
+    "footer": {
+      "x": 17,
+      "y": 488,
+      "width": 686,
+      "height": 103,
+      "top": 488,
+      "right": 703,
+      "bottom": 591,
+      "left": 17
+    }
+  },
+  "eight_video_modes": {
+    "text": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 802.875,
+        "width": 1406,
+        "height": 88.125,
+        "top": 802.875,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 0,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "image": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 0,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "frames": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "reference": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "motion": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "edit": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "avatar": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    },
+    "extend": {
+      "mode": "unified",
+      "resultsState": "empty",
+      "footer": {
+        "x": 17,
+        "y": 788,
+        "width": 1406,
+        "height": 103,
+        "top": 788,
+        "right": 1423,
+        "bottom": 891,
+        "left": 17
+      },
+      "resultsWidth": 0,
+      "addCount": 1,
+      "overflow": false,
+      "errors": [],
+      "rejections": []
+    }
+  },
+  "health_summary": {
+    "errors": [],
+    "rejections": [],
+    "panels": [],
+    "crash": false,
+    "invariants": {
+      "violations": [],
+      "drift": 0
+    },
+    "gone": [],
+    "consoleErrors": []
+  },
+  "network_only_canceled": true,
+  "network_cancel_count": 35,
+  "outside_playback_long_frames": [
+    277
+  ],
+  "owned_native_closed": true,
+  "user_app_running_before_install": [],
+  "known_followups": [
+    {
+      "id": "N118-P2-01",
+      "finding": "Preflight rejection is still printed once inside Lipsync settings and once above CTA; distinct from fixed duplicate RunStatus. Reproduced in117 and118 with controlled503, actualDOMand screenshot. Queue119."
+    },
+    {
+      "id": "N118-P2-02",
+      "finding": "Eight AI-video mode labels visually truncate at720px RU (e.g. Карт...,Обр...). Full underlying button text remains; clearer compact reflow/selector needs design review. Queue120."
+    },
+    {
+      "id": "N118-DESIGN-01",
+      "finding": "Maximized short Voice form still leaves unused lower area. Original internal vertical gap fixed; future full-window composition/size defaults need design review."
+    }
+  ],
+  "limits": [
+    "Native Electron with emulated720/1280/1440/1920 renderer viewports; Browser.getWindowForTarget unsupported, no claimofphysicalOS-window-resize matrix.",
+    "AI providerstatus/quote mocked locally; catalogreal, paidAIwritesblocked; no actual provider quality/billing acceptance.",
+    "Playback measure is6srAF/UI sample on synthetic17s fixture; notfull4K/codec/performance certification.",
+    "No user projects mutated; synthetic QA profiles only."
+  ],
+  "finished_utc": "2026-12-11T08:56:50.290006+00:00",
+  "installed": {
+    "source": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+    "version": "1.0.118",
+    "candidate": "/Users/comp/Development/gaziyav-review-117/candidate-118/Gaziyav.app",
+    "target": "/Applications/Gaziyav.app",
+    "backup": "/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.117-before-118.app",
+    "previous": {
+      "plist": "1.0.117",
+      "package": "1.0.117",
+      "build_id": "FDNqIQuGtC8OYjocjrizf"
+    },
+    "started_utc": "2026-12-11T08:58:14.553270+00:00",
+    "user_app_was_closed": true,
+    "forced_process_termination": false,
+    "user_data_modified": false,
+    "installed_identity": {
+      "plist": "1.0.118",
+      "package": "1.0.118",
+      "build_id": "KM-dwn6YgUkCpc6UQn2un"
+    },
+    "installed_utc": "2026-12-11T08:58:17.030363+00:00",
+    "post_install_exit": 0,
+    "post_install_elapsed_s": 21.651,
+    "post_install_command": [
+      "/Users/comp/.local/node/bin/node",
+      "/Users/comp/Development/gaziyav-review-117/integration/desktop/test/smoke.mjs"
+    ],
+    "post_install_profile": "/Users/comp/Development/gaziyav-review-117/profile118-post-install",
+    "post_install_log": "/Users/comp/Development/gaziyav-review-117/native118/post-install/smoke.log",
+    "finished_utc": "2026-12-11T08:58:38.682067+00:00",
+    "pass_": true,
+    "rolled_back": false
+  }
+}

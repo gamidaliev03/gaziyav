@@ -1,0 +1,774 @@
+bun test v1.2.18 (0d4089ea)
+
+src/settings/__tests__/settings-theme-and-menu-focus.test.ts:
+(pass) 1.0.115 Native QA regressions: BUG-01 (Settings Light/Reduced) & BUG-02 (Menu→Dialog Escape focus) > BUG-01: switching Dark→Light with Reduced Motion inside Settings stays active, persists on Save, and reverts cleanly on Cancel [1881.34ms]
+(pass) 1.0.115 Native QA regressions: BUG-01 (Settings Light/Reduced) & BUG-02 (Menu→Dialog Escape focus) > BUG-02: Dialog and AlertDialog opened from DropdownMenu/Submenu restore focus to connected menu trigger on Escape [1702.37ms]
+
+src/nodes/__tests__/store.test.ts:
+(pass) the canvas store > open a project with no boards: one starter board by the hint [0.41ms]
+(pass) the canvas store > every edit is one undo step; typing into one setting merges [0.88ms]
+(pass) the canvas store > connect refuses wrong types; a result survives undo [0.89ms]
+(pass) the canvas store > undoing deletion restores a paid result that finished while the node was hidden [0.84ms]
+(pass) the canvas store > a receipt arriving after node creation was undone follows its redo entry [0.11ms]
+(pass) the canvas store > a picked Media asset is the node's output; removing it from Media empties the node [0.18ms]
+(pass) the canvas store > changing the mode drops wires the new mode has no port for [0.25ms]
+(pass) the canvas store > boards are saved through the saver, delayed, and come back after a reload [0.58ms]
+(pass) the canvas store > boards that could not be written when the project was left come back [0.10ms]
+(pass) the canvas store > run statuses [0.05ms]
+
+src/nodes/__tests__/model.test.ts:
+(pass) ports and wires > only matching types connect; a video's sound goes into an audio port [0.18ms]
+(pass) ports and wires > a single port: a new wire replaces the old; references take many [0.09ms]
+(pass) ports and wires > a loop is refused [0.07ms]
+(pass) ports and wires > ports follow the mode [0.04ms]
+(pass) order and freshness > upstream and downstream orders [0.17ms]
+(pass) order and freshness > Run on a lipsync with no voice yet runs voice then lipsync; with a fresh voice only the lipsync [0.62ms]
+(pass) order and freshness > editing the words marks voice and lipsync stale, not the video; a new voice take marks only the lipsync [0.54ms]
+(pass) order and freshness > a paid take targets the source clip, even if the new wire carries the same file and trim [0.48ms]
+(pass) order and freshness > a missing pick or a missing wire blocks [0.04ms]
+(pass) order and freshness > run from here: the node and its dependents [0.20ms]
+(pass) order and freshness > a timeline clip piece is its output at once; a text clip gives its words [0.18ms]
+(pass) chain price and the stub engine > one price for the steps that will run [0.60ms]
+(pass) chain price and the stub engine > the stub runs the plan in order and writes each output [0.68ms]
+(pass) job cancellation > cancelling before a job is followed still reaches the service, and a later cancel fires once [0.05ms]
+(pass) loading a saved document > bad nodes and wires are dropped, good ones kept [0.31ms]
+(pass) loading a saved document > only known fields survive (no file ids, no Files) [0.05ms]
+(pass) loading a saved document > starter boards are valid [0.06ms]
+
+src/nodes/__tests__/slot.test.ts:
+(pass) the lipsync slot of a node's run > every run takes a key of its own
+(pass) the lipsync slot of a node's run > a run with the same settings as a running one does not slip past the limit [0.27ms]
+
+src/nodes/__tests__/engine.test.ts:
+(pass) the node engine > plan: a press on Lipsync runs the voice first; fresh results are skipped; a fresh node makes a new take [2.67ms]
+(pass) the node engine > one price for the chain: the sum of what will run, marked estimated when a step's inputs are not made yet [0.14ms]
+(pass) the node engine > run in order: the lipsync gets the voice's result; stages, jobs and results land on the nodes; the report sums the cost [0.64ms]
+(pass) the node engine > a failure in the middle stops the chain with the service's own sentence on that node [0.50ms]
+(pass) the node engine > cancel: the running node stops, its job is dropped, the finished voice keeps its result [6.34ms]
+(pass) the node engine > a paid file finishing during Stop is kept and no downstream task is submitted [0.85ms]
+(pass) the node engine > staleness: new words make the voice and the lipsync stale, and the next press makes both again [0.73ms]
+(pass) the node engine > a wire missing blocks the press before anything is spent [0.14ms]
+(pass) the node engine > a sum above the spend limit asks once; a no runs nothing [0.49ms]
+(pass) the node engine > two presses at once pay once: the second waits for the first's flight [9.38ms]
+(pass) the node engine > shared orders retain their original authorization when a branch stops (stop both: %s) [1.03ms]
+(pass) the node engine > shared orders retain their original authorization when a branch stops (stop both: %s) [0.77ms]
+(pass) the node engine > a second quote returning after the first result keeps that result [0.36ms]
+(pass) the node engine > retry follows an accepted job even if a new quote is offline
+(pass) the node engine > stopping the wait preserves the accepted cloud job and Retry only follows it [0.83ms]
+(pass) the node engine > a saved job that ends without a result never submits a replacement on the same Run [0.33ms]
+(pass) the node engine > after a reload a saved job is followed again: its result lands on the node, the job is cleared [0.17ms]
+(pass) the node engine > independent branches run side by side; one step at a time with concurrency 1 [58.79ms]
+(pass) the node engine > a second press after settings change waits for the old flight, then makes the current settings [9.45ms]
+(pass) the node engine > a failed pickup keeps the saved job so the next resume retries it [0.33ms]
+(pass) canvas previews share pending quotes and a purchase checks the current price [0.57ms]
+(pass) canvas voice waits for consent to the reservation and carries its ceiling and account together [0.29ms]
+(pass) a result is never written into another project's board (a duplicated project keeps the board and node ids) [0.18ms]
+(pass) changing an upstream prompt while it runs blocks the obsolete downstream lipsync [0.17ms]
+(pass) changing project while approving a price cannot run an identical board in the new project [0.36ms]
+
+src/nodes/__tests__/node-results.test.ts:
+(pass) large audio node result belongs to its original project after switching [63.82ms]
+(pass) large video node result belongs to its original project after switching [2.87ms]
+
+src/nodes/__tests__/price-label.test.ts:
+(pass) the Make button's price > one node: its own price, no step count [0.59ms]
+(pass) the Make button's price > a chain: the sum of the steps and how many there are; «up to» (an upper bound) when the voice is not made yet [0.25ms]
+(pass) the Make button's price > a press that is blocked shows the bare verb (the reason is said under it) [0.16ms]
+(pass) the Make button's price > in Russian the steps are counted with the right word [1.82ms]
+
+src/nodes/__tests__/voice-run.test.ts:
+(pass) a WaveSpeed voice node quotes and sends its selected model and uses Auto for an unsupported saved language [1.43ms]
+
+src/nodes/__tests__/one-step.test.ts:
+(pass) one step each > a node from a dropped wire comes with its wire; one ⌘Z takes both [0.35ms]
+(pass) one step each > a wire that does not fit: the node stays without it, the reason is given [0.19ms]
+(pass) one step each > deleting nodes and wires together is one step [0.33ms]
+(pass) one step each > a deleted node takes its wires with it [0.12ms]
+(pass) one step each > several nodes added at once (a duplicate) are one step, and selected [0.27ms]
+
+src/nodes/__tests__/modal.test.ts:
+(pass) Modal node migration > legacy service is discarded without touching a valid model or the other settings [1.17ms]
+(pass) Modal node migration > saved boards run the same migration [0.17ms]
+(pass) Modal node migration > valid voice and lipsync models stay selected; unknown ones are explicit errors [0.39ms]
+(pass) Modal generator inputs > only the current schema's non-media fields are sent, with legacy values folded into it [0.21ms]
+(pass) Modal generator inputs > text, image, frames and reference upload only their own connector types [0.04ms]
+(pass) Modal generator inputs > the project shape used for the node label is sent to the model
+(pass) Modal generator inputs > reject unsupported references and oversized prompts before uploading or starting [1.03ms]
+(pass) Modal generator inputs > a compatible model changes only its mode suffix [0.22ms]
+(pass) Modal voice compatibility > saved speaker names migrate and the picker and runner agree on absent voices [0.05ms]
+
+src/cloud/__tests__/source-pick.test.ts:
+(pass) references to different pieces of the same Media file upload separately [0.02ms]
+(pass) the same timeline piece is reused across handover and explicit selection [0.05ms]
+(pass) a saved timeline frame keeps its source time and picture identity [0.10ms]
+(pass) old drafts with a serialized File ask for a replacement before upload [0.13ms]
+(pass) SourcePick preserves data-source-* hooks on classic and renders single-+ compact variant cleanly [16.90ms]
+
+src/cloud/__tests__/attachment-peer-118.test.ts:
+(pass) Dept10 independent attachment review > unresolved optional role survives draft JSON and cannot enter payload through reconciliation or a swap [2.72ms]
+(pass) Dept10 independent attachment review > missing stale-ready media does not consume capacity or displace a live source; restoration stays bounded [0.03ms]
+(pass) Dept10 independent attachment review > explicit optional-to-optional swap never approves the displaced item's new meaning [0.25ms]
+PEER118 inactive pending-role switch {"model":"modal/qwen-image-2.1","roles":[],"reconciled":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true,"incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{},"itemIssues":{"a":"Not used by this model","b":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null}}
+(pass) Dept10 independent attachment review > model switch to text-only preserves inactive pending media without blocking a text-only request [0.07ms]
+PEER118 incompatible pending-role switch {"id":"mask_image","type":"audio","switched":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true,"incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{"mask_image":[]},"itemIssues":{"a":"Not used by this model","b":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null},"returned":{"sendableByRole":{"image":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"}],"mask_image":[]},"itemIssues":{"b":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}}
+PEER118 incompatible pending-role switch {"id":"other_media","type":"audio","switched":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true,"incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{"other_media":[]},"itemIssues":{"a":"Not used by this model","b":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null},"returned":{"sendableByRole":{"image":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"}],"mask_image":[]},"itemIssues":{"b":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}}
+PEER118 incompatible pending-role switch {"id":"mask_image","type":"video","switched":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true,"incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{"mask_image":[]},"itemIssues":{"a":"Not used by this model","b":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null},"returned":{"sendableByRole":{"image":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"}],"mask_image":[]},"itemIssues":{"b":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}}
+PEER118 incompatible pending-role switch {"id":"other_media","type":"video","switched":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"b","roleId":"mask_image","source":{"from":"media","id":"b"},"status":"ready","needsRole":true,"incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{"other_media":[]},"itemIssues":{"a":"Not used by this model","b":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null},"returned":{"sendableByRole":{"image":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"}],"mask_image":[]},"itemIssues":{"b":"Choose role…"},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Choose role…"}}
+(pass) inactive pending image cannot block audio/video-only roles and retains consent when the original model returns [0.18ms]
+(pass) pending optional overflow is inactive after a cap shrink and becomes a choice again when capacity returns [0.12ms]
+(pass) zero-capacity pending role is preserved without blocking and needs confirmation after reactivation
+
+src/cloud/__tests__/attachment-composer.test.ts:
+(pass) attachment-roles pure contract > assignRoleForMedia progresses first_frame -> last_frame, enforces limits, and respects video-as-audio fits [0.19ms]
+(pass) attachment-roles pure contract > reconcileAttachmentsForModel NEVER drops items silently, marks incompatible/overflow, and restores cleanly on switch back [0.38ms]
+(pass) attachment-roles pure contract > reassignAttachmentRole swaps single-slot roles cleanly without deleting either item
+(pass) attachment-roles pure contract > validateAttachments & filterSendableAttachments NEVER leak incompatible, missing, error, uploading, or over-limit items [1.00ms]
+(pass) attachment-roles pure contract > capacity, MIME accept helpers, formatters, PromptComposer attachments slot, and RU i18n patterns [2.89ms]
+ATT118 Escape bounded state {"initial":{"popoverGone":false,"state":"closed","animation":"0.1s","expanded":"false","focusOnAdd":false},"final":{"popoverGone":true,"state":null,"animation":null,"expanded":"false","focusOnAdd":true},"elapsed":70.59999996423721}
+(pass) AttachmentComposer, SourcePickerPopover & Unified ToolLayout (real Headless Chromium) > end-to-end interactions, keyboard, drag/drop, paste, themes, RU/EN, reduced motion & responsive geometry [7401.03ms]
+
+src/cloud/__tests__/attachment-recovery-118.test.ts:
+(pass) 118 attachment recovery > removed media uses the same capacity policy for admission, assignment, and recovery [1.29ms]
+(pass) 118 attachment recovery > role reassignment does not displace or silently rewrite a missing source [0.10ms]
+ATT118 recovered {"items":[{"uid":"original","roleId":"image","status":"ready","source":{"from":"media","id":"a"}},{"uid":"att-1-5o663","source":{"from":"media","id":"b"},"roleId":"image","status":"ready"}],"validation":{"sendableByRole":{"image":[{"uid":"att-1-5o663","source":{"from":"media","id":"b"},"roleId":"image","status":"ready"}]},"itemIssues":{"original":"Reference unavailable. Replace or remove it."},"missingRequiredRoles":[],"canSend":false,"blockingReason":"Reference unavailable. Replace or remove it."},"assets":["b","v","s"]}
+(pass) controlled composer recovers deleted Media using the real plus picker, keeps warning and supports remove/replace [1510.27ms]
+ATT118 geometry {"lang":"en","kind":"image","compact":false,"name":120.734375,"chip":238.03125,"height":46,"overflow":false,"actionsInside":true,"videos":0,"title":"portrait-reference.png"}
+ATT118 geometry {"lang":"en","kind":"image","compact":true,"name":108,"chip":238.03125,"height":46,"overflow":false,"actionsInside":true,"videos":0,"title":"portrait-reference.png"}
+ATT118 geometry {"lang":"en","kind":"video","compact":false,"name":104.625,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"interview-take.mp4"}
+ATT118 geometry {"lang":"en","kind":"video","compact":true,"name":104.625,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"interview-take.mp4"}
+ATT118 geometry {"lang":"en","kind":"audio","compact":false,"name":100.21875,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"narrator-voice.wav"}
+ATT118 geometry {"lang":"en","kind":"audio","compact":true,"name":100.21875,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"narrator-voice.wav"}
+ATT118 geometry {"lang":"ru","kind":"image","compact":false,"name":120.734375,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"portrait-reference.png"}
+ATT118 geometry {"lang":"ru","kind":"image","compact":true,"name":108,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"portrait-reference.png"}
+ATT118 geometry {"lang":"ru","kind":"video","compact":false,"name":104.625,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"interview-take.mp4"}
+ATT118 geometry {"lang":"ru","kind":"video","compact":true,"name":104.625,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"interview-take.mp4"}
+ATT118 geometry {"lang":"ru","kind":"audio","compact":false,"name":100.21875,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"narrator-voice.wav"}
+ATT118 geometry {"lang":"ru","kind":"audio","compact":true,"name":100.21875,"chip":244,"height":65.75,"overflow":false,"actionsInside":true,"videos":0,"title":"narrator-voice.wav"}
+(pass) narrow attachment chips reserve readable filename width and wrap metadata, EN/RU and compact [1186.67ms]
+(pass) AI118-ROLE-01: generic add cannot approve optional mask/background semantics [0.83ms]
+(pass) ordinary plus shows a role choice and blocks send until Mask is explicitly selected [933.60ms]
+
+src/cloud/__tests__/attachment-peer-browser-118.test.ts:
+PEER118 browser text-only switch {"state":{"items":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready"},{"uid":"att-1-7mu7k","source":{"from":"media","id":"b"},"roleId":"mask_image","needsRole":true,"status":"ready"}],"roles":[],"reconciled":[{"uid":"a","roleId":"image","source":{"from":"media","id":"a"},"status":"ready","incompatibleReason":"Not used by this model"},{"uid":"att-1-7mu7k","source":{"from":"media","id":"b"},"roleId":"mask_image","needsRole":true,"status":"ready","incompatibleReason":"Not used by this model"}],"validation":{"sendableByRole":{},"itemIssues":{"a":"Not used by this model","att-1-7mu7k":"Not used by this model"},"missingRequiredRoles":[],"canSend":true,"blockingReason":null}},"disabled":false,"roleSelectors":0,"chips":[{"uid":"a","status":"incompatible","text":"portrait-long-name-with-many-revisions-2026-final.pngPhotoNot used by this model"},{"uid":"att-1-7mu7k","status":"incompatible","text":"reference-long-name-with-many-revisions-2026-final.pngPhotoNot used by this model"}]}
+(pass) peer UI: ordinary plus -> text-only -> FLUX keeps both photos and requires the original explicit choice [1124.17ms]
+PEER118 narrow {"lang":"en","compact":false,"state":"pending","width":244,"nameWidth":128,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Attachment role","tabIndex":0,"inside":true},{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":false,"state":"video","width":244,"nameWidth":128,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":true,"state":"pending","width":244,"nameWidth":108,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Attachment role","tabIndex":0,"inside":true},{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"en","compact":true,"state":"video","width":244,"nameWidth":108,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Replace attachment","tabIndex":0,"inside":true},{"name":"Remove attachment","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":false,"state":"pending","width":244,"nameWidth":128,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Назначение материала","tabIndex":0,"inside":true},{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":false,"state":"video","width":244,"nameWidth":128,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":true,"state":"pending","width":244,"nameWidth":108,"title":"reference-long-name-with-many-revisions-2026-final.png","overflow":false,"controls":[{"name":"Назначение материала","tabIndex":0,"inside":true},{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+PEER118 narrow {"lang":"ru","compact":true,"state":"video","width":244,"nameWidth":108,"title":"interview-long-name-with-many-revisions-2026-final.mp4","overflow":false,"controls":[{"name":"Заменить материал","tabIndex":0,"inside":true},{"name":"Убрать материал","tabIndex":0,"inside":true}]}
+(pass) peer narrow chip: long filenames, pending roles and long trims keep controls accessible in EN/RU [1606.75ms]
+
+src/generate/__tests__/d4-ai-design.test.ts:
+(pass) D4 — Calm --gz-ai* accent & zero decorative error red > EnginePill, PromptComposer, StudioWelcome, and ModelPicker use D1 --gz-ai* studio tokens [2.94ms]
+(pass) D4 — Calm --gz-ai* accent & zero decorative error red > VideoTranslator replaces decorative rose/red on active Lipsync card with calm --gz-ai* accent [12.16ms]
+(pass) D4 — Semantic AI Job States & Honest Progress (zero fake percentages) > GenCard distinguishes queued, running (indeterminate vs real %), done (.gz-card-enter), and failed [4.69ms]
+(pass) D4 — Semantic AI Job States & Honest Progress (zero fake percentages) > ActiveJobLine distinguishes queued (--gz-warn-*) from running (--gz-ai-*) [1.05ms]
+(pass) D4 — Disabled CTA Explanations, Empty States & Single-Scroll Footer Hardening > Disabled primary CTAs clearly explain WHY they are disabled in EN and RU [17.82ms]
+(pass) D4 — Disabled CTA Explanations, Empty States & Single-Scroll Footer Hardening > ToolLayout default empty state carries calm --gz-ai* badge + data-gz-empty with zero infinite animation [0.29ms]
+(pass) D4 — Disabled CTA Explanations, Empty States & Single-Scroll Footer Hardening > tool-layout.module.css eliminates footer clipping trap and pins translator footer directly inside workspace [0.46ms]
+(pass) D4 — Disabled CTA Explanations, Empty States & Single-Scroll Footer Hardening > useChangePulse stays 0 on initial mount and never triggers side effects
+(pass) D4 — NodeCard craft, 0686c52 preservation, state distinction & reduced-motion parity > NodeCard preserves 0686c52 header chrome, adds one-shot .gz-card-enter, and distinguishes queued vs running vs done [10.01ms]
+(pass) D4 — NodeCard craft, 0686c52 preservation, state distinction & reduced-motion parity > ReadyChains empty state carries data-gz-empty and zero infinite animation [1.30ms]
+(pass) D4 — NodeCard craft, 0686c52 preservation, state distinction & reduced-motion parity > Reduced-motion parity: HIT_CSS honors html[data-gz-motion=reduced] & zero drag easing; scroll & fit respect reduced motion [0.88ms]
+
+src/generate/__tests__/run-signal.test.ts:
+(pass) Per-invocation voice cancellation > already-aborted signal performs no quote, approval, or submission [0.54ms]
+(pass) Per-invocation voice cancellation > abort during quote stops before job submission [0.75ms]
+(pass) Per-invocation voice cancellation > abort during approval stops before job submission [0.11ms]
+(pass) Per-invocation voice cancellation > abort during acceptance cancels the exact late job once without importing [0.28ms]
+(pass) Per-invocation voice cancellation > repeated cancellation while polling is idempotent and prevents late success [0.14ms]
+(pass) Per-invocation voice cancellation > completed run removes its listener so aborting it cannot cancel a newer run [0.46ms]
+(pass) Per-invocation voice cancellation > a pending import keeps project A and cannot report success after cancellation
+(pass) Per-invocation voice cancellation > legacy accepted voice may finish in its captured project without a cross-project callback [0.08ms]
+
+src/generate/__tests__/creation-surface.test.ts:
+(pass) shared AI creation surface > narrow, wide and large-preview layouts change only at their documented breakpoints [0.24ms]
+(pass) shared AI creation surface > result grids cannot force horizontal overflow in a narrow Media panel [0.57ms]
+(pass) shared AI creation surface > Image and Video expose one Modal model path, not provider or own-GPU queue switches
+(pass) shared AI creation surface > a Modal catalog refresh failure is visible instead of being swallowed
+(pass) shared AI creation surface > timeline Lipsync enters the main selected-clip flow, not the duplicate mini-window [0.60ms]
+
+src/generate/__tests__/voice-picker-keyboard.browser.test.ts:
+(pass) VoicePicker keyboard search in the real React/Radix components > en: keyboard reaches search, retains typed text and selects only visible voices [2437.93ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > ru: keyboard reaches search, retains typed text and selects only visible voices [2466.78ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > selection, audition, Clone, rename and remove controls remain independent [1660.76ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > short lists keep standard arrow/Enter and Escape behavior without a search field [824.64ms]
+
+src/generate/__tests__/voice-spend.test.ts:
+(pass) native speech requires an account-specific ceiling and respects refusal [3.36ms]
+(pass) a stored recipe and an explicit new take require a current quote [2.73ms]
+(pass) approved agent calls and accepted receipts do not show a second confirmation [0.11ms]
+(pass) Stop waits for the accepted job ID and forwards cancellation to exactly that job [702.56ms]
+
+src/generate/__tests__/ai-tools-ux.test.ts:
+(pass) Risk #8 — Video Translator real Media/File routing & timeline isolation > empty timeline + Media pool or Computer file resolves to Media route, stays immune to background timeline selection, and renders Save to Media library [6.39ms]
+(pass) Risk #8 — Video Translator real Media/File routing & timeline isolation > translateMediaSourceSpeech transcribes & translates exact Media/File bytes with AbortSignal support and zero timeline access [0.76ms]
+(pass) Risk #5 — Lipsync Studio & Add Voice contracts > LipsyncView uses unified ToolLayout, unified + target & recording chips, VoiceLanguage, all 4 placement modes, and preserves preflight skip gate [19.69ms]
+(pass) Risk #5 — Lipsync Studio & Add Voice contracts > resolveVoiceCloneSample handles File, Media pool, and Timeline clip (with trim) and rejects silent clips [0.61ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > Voice-over uses unified ToolLayout (empty -> populated) and NEVER forces a file '+' onto the text-only TTS script box [8.27ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > MediaClipToolDialog uses unified ToolLayout (collapsed empty right pane) and compact source chip header [0.32ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > ColorMatch replaces playhead bar + <details> with unified '+' chip and resolves Playhead frame, Timeline, Media pool & Computer files [3.27ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > Montage ImageField renders compact unified '+' chip (populated & empty states) without crashing on missing asset [1.16ms]
+(pass) Real Headless Chromium: Translator Risk #8 routing, Add Voice VSHELL-111-01 RU Enter guard, Voice panel↔window draft survival, ColorMatch/ImageField, and 5-viewport Dark/Light/RU/EN/Reduced-Motion geometry [3911.16ms]
+
+src/generate/__tests__/voice-audition.test.ts:
+(pass) UX-07: voice auditions independent of committed selection > auditioning B leaves A selected, Stop silences B, and a late B response never interrupts C [0.70ms]
+(pass) UX-07: voice auditions independent of committed selection > toggling audition on the currently playing voice stops it immediately
+(pass) UX-07: voice auditions independent of committed selection > Listen, Stop, and Create labels include the voice name in English and Russian [0.31ms]
+
+src/export/__tests__/retained-file.test.ts:
+(pass) losing the destination after encoding retains the movie and its fallback warning for a placement retry [50.66ms]
+
+src/export/__tests__/smooth-probe.test.ts:
+(pass) cancelling Smooth Frames stops the duration probe before interpolation [392.12ms]
+
+src/export/__tests__/browser-download-state.test.ts:
+(pass) browser download handoff never implies a saved or verified file in EN or RU [9.81ms]
+(pass) missing verification remains unknown across the model, result cards, activity and success animation [1.27ms]
+(pass) explicit verified success still works without optional path/size presentation fields [0.83ms]
+(pass) desktop save-dialog wait, verification, inconclusive, invalid and cancelled remain distinct [5.22ms]
+
+src/export/__tests__/compact.test.ts:
+(pass) the predictor > its constants are the fit of the measured rows [0.91ms]
+(pass) the predictor > more bits never predict a worse picture; motion needs more of them
+(pass) planCompact > an interview at 100 MB an hour: held, at the asked size, a good word, 1080p [0.72ms]
+(pass) planCompact > fast motion at 100 MB an hour: too small, the least it holds is named and planned [0.23ms]
+(pass) planCompact > slides at 1 GB an hour: the smaller file that looks the same [0.54ms]
+(pass) planCompact > the plan never goes above the window's resolution or the canvas [0.62ms]
+(pass) planCompact > while it measures: counted as a talking head [0.24ms]
+(pass) sizes and sound > bytes ↔ bits per second round trip
+(pass) sizes and sound > HE-AAC: mono 32k, stereo 48k, a tiny stereo file v2 32k
+(pass) sizes and sound > mono: one channel, or the side 40 dB under the mid [0.13ms]
+(pass) the encode's arguments > pass 1 writes only the stats [0.42ms]
+(pass) the encode's arguments > pass 2: HEVC Main10 hvc1, keyframes on the cuts, HE-AAC mono, Rec.709, exact frames
+(pass) the encode's arguments > the Mac's encoder: one pass, p010le
+(pass) the encode's arguments > no AudioToolbox: plain AAC, a little more rate [0.01ms]
+(pass) the encode's arguments > keyframe times: inside the film, sorted, a frame apart [0.20ms]
+(pass) the check > stretches spread over the film [0.11ms]
+(pass) the check > under the bar: the mean, or one stretch far under it
+(pass) the check > the second try is larger
+(pass) the check > quality words
+(pass) features > motion and detail of tiny frames [0.32ms]
+(pass) features > probe size and times [0.06ms]
+(pass) the check's stretches (1.0.74) > with the frame rate both files give the same frames by number, after a seek 2 s earlier [0.18ms]
+
+src/export/__tests__/still-share.test.ts:
+(pass) still share of the timeline (the Export window's size estimate) > footage 0, a slideshow 1, a picture over a clip 0, a picture after the clip its share [0.33ms]
+
+src/export/__tests__/kill-when-aborted.test.ts:
+(pass) killWhenAborted > stops a process whose signal aborted before it was spawned [2.54ms]
+(pass) killWhenAborted > stops a running process when the signal aborts later [21.87ms]
+(pass) killWhenAborted > leaves a process alone without a signal [53.86ms]
+
+src/export/__tests__/frame-count.test.ts:
+(pass) export frame count > the last, partial frame of an NTSC timeline is exported [0.05ms]
+(pass) export frame count > a whole number of frames is unchanged, an empty timeline writes none
+
+src/export/__tests__/target.test.ts:
+(pass) export target > resolution scales the short side, even numbers
+(pass) export target > H.264 MP4/MOV and VP9 WebM are encoded in the page; the rest goes through ffmpeg from an H.264 master
+(pass) export target > HDR and 10-bit move H.264 to HEVC; ProRes lives in MOV; WebM stays SDR
+(pass) export target > ffmpeg arguments carry the codec, the colour tags and the GIF palette [1.10ms]
+(pass) export target > NTSC rates reach ffmpeg as exact fractions (29.97 is 30000/1001, not 2997/100) [0.08ms]
+(pass) export target > CapCut's codec list: its order, ProRes Proxy / 4444XQ and RLE made by ffmpeg, mov only [0.12ms]
+(pass) export target > GIF export plan caps fps to 15 and computes exact expected frame counts including 1-frame, non-aligned master spans, and rational rates [0.21ms]
+
+src/export/__tests__/encoder-config.test.ts:
+(pass) export encoder settings (moved from scene-exporter, same values) > H.264 in MP4, VP9 in WebM, bitrate by quality [0.41ms]
+(pass) export encoder settings (moved from scene-exporter, same values) > AAC 320k asked in MP4 (256k where the encoder refuses 320: mono), Opus when AAC is missing or in WebM [0.43ms]
+(pass) export encoder settings (moved from scene-exporter, same values) > AAC priming is skipped, Opus has none
+(pass) decoder settings > HEVC and transparent streams keep alpha, others don't
+(pass) decoder settings > a decode failure report never throws [0.16ms]
+
+src/export/__tests__/shot-cuts.test.ts:
+(pass) shotCuts (Smooth frames never blends across a cut) > three shots back to back: two cuts [0.34ms]
+(pass) shotCuts (Smooth frames never blends across a cut) > a razor split that goes on in the same source is no cut; a jump inside one source is [0.04ms]
+(pass) shotCuts (Smooth frames never blends across a cut) > a gap: the shot's end and the next start are both cuts
+(pass) shotCuts (Smooth frames never blends across a cut) > an overlay video starting and ending is a cut; a hidden track is not [0.02ms]
+(pass) shotCuts (Smooth frames never blends across a cut) > In→Out: only the cuts inside, counted from the In point
+
+src/export/__tests__/place.test.ts:
+(pass) a finished file reaches its name in one step > a part file is hidden, beside its target, and names its owner
+(pass) a finished file reaches its name in one step > placeFile: the source becomes the target, nothing else is left [1.14ms]
+(pass) a finished file reaches its name in one step > a conflicting destination survives an atomic claim (cross-device: false) [0.87ms]
+(pass) a finished file reaches its name in one step > a conflicting destination survives an atomic claim (cross-device: true) [6.53ms]
+(pass) a finished file reaches its name in one step > a failed cross-device copy keeps the master and removes its own partial file [2.46ms]
+(pass) a finished file reaches its name in one step > cancelling a cross-device copy removes the partial and keeps the master [1.23ms]
+(pass) a finished file reaches its name in one step > saveToFolder writes under a part name and renames: a body that fails leaves nothing [2.74ms]
+(pass) the encoder's work folder > a folder of a server that no longer runs goes at the next sweep; a running one's and a fresh old-style one stay [1.78ms]
+(pass) the encoder's work folder > a file that is made but can't reach its folder is kept and placed later without a new encode [12.77ms]
+
+src/export/__tests__/space.test.ts:
+(pass) a full disk in an export > is recognised whoever reports it [0.35ms]
+(pass) a full disk in an export > how much is missing: what is left to write, less what is free, never less than the piece that failed [0.26ms]
+(pass) a full disk in an export > the export waits and goes on by itself when the space is back [756.32ms]
+(pass) a full disk in an export > another failure is not waited on; Cancel ends the wait [253.50ms]
+(pass) a full disk in an export > the file's writer: the same piece at the same place until it is written, with the free bytes said [5038.75ms]
+
+src/export/__tests__/d6-export-ui.test.ts:
+(pass) D6-1: Export stage progression & truthful state craft (zero false success) > stage classifier cleanly separates Preparing, Writing, Disk-Space Wait, Verifying, Saving, Verified Done, Inconclusive, Cancelled & Error [0.48ms]
+(pass) D6-1: Export stage progression & truthful state craft (zero false success) > ExportProgressCard distinguishes Writing (with tabular-nums %/ETA/size + reachable Cancel) from Verifying (no fake 100%, truthful disabled Cancel) [2.51ms]
+(pass) D6-1: Export stage progression & truthful state craft (zero false success) > ExportFinished, ExportDoneBar, ExportCancelledBanner, ExportError & ExportFill enforce zero false success across EN & RU [2.14ms]
+(pass) D6-2: Activity popover, job rows, pending tiles & clip progress (D1 tokens, AI vs render, zero idle motion) > ActivityRing uses --gz-ai for AI jobs, --primary for export/media, text-constructive for tick, and zero infinite motion when idle [0.54ms]
+(pass) D6-2: Activity popover, job rows, pending tiles & clip progress (D1 tokens, AI vs render, zero idle motion) > JobObjectRow applies D1 semantic tokens for AI, verifying, inconclusive, verified done & error with zero hardcoded emerald/amber/sky [1.14ms]
+(pass) D6-2: Activity popover, job rows, pending tiles & clip progress (D1 tokens, AI vs render, zero idle motion) > PendingMediaTile & ClipProgress distinguish AI vs media accents and stop motion on idle/error [1.59ms]
+(pass) D6-2: Activity popover, job rows, pending tiles & clip progress (D1 tokens, AI vs render, zero idle motion) > Jobs components eliminate legacy hardcoded emerald-500 / amber-600 / sky-500 classes [0.59ms]
+(pass) D6-3: Share UI polish (D1 tokens, Russian copy, keyboard a11y, zero live publishing) > ShareSettings renders D1 card surfaces, semantic status icons & long Russian account names cleanly without hardcoded amber/emerald [1.44ms]
+(pass) D6-3: Share UI polish (D1 tokens, Russian copy, keyboard a11y, zero live publishing) > PostDialog & SmmPanel use D1 tokens (--gz-s4-card, --gz-well, --gz-ai-*, --gz-warn-*, --gz-err-*) with zero hardcoded amber classes [0.12ms]
+(pass) D6-4: Reduced-motion contract (OS + in-app html[data-gz-motion=reduced]) & D1 Export surface audit > exportScrollBehavior honors BOTH in-app html[data-gz-motion=reduced] and OS prefers-reduced-motion: reduce
+(pass) D6-4: Reduced-motion contract (OS + in-app html[data-gz-motion=reduced]) & D1 Export surface audit > Tailwind v4 compiles D6 reduced-motion utility variants cleanly and export-button.tsx uses D1 tokens without hardcoded amber [362.61ms]
+(pass) D6-5: Adversarial QA regressions (D6-QA-01..04 & polish) > D6-QA-01: resolveExportStage, isExportVerifiedDone, JobObjectRow, ExportFinished & ExportDoneBar never disagree on invalid/verifying/cancelled jobs [2.61ms]
+(pass) D6-5: Adversarial QA regressions (D6-QA-01..04 & polish) > D6-QA-02: retrying an error+inconclusive alpha export keeps its row in useJobsStore so updateScoped succeeds in-place (while normal error retry removes it) [0.32ms]
+(pass) D6-5: Adversarial QA regressions (D6-QA-01..04 & polish) > D6-QA-03: RU and EN transparent-video & render failures with retry classify as failed ('Export failed'), not unsaved ('Not saved yet') [0.18ms]
+(pass) D6-5: Adversarial QA regressions (D6-QA-01..04 & polish) > D6-QA-04: PostDialog strips leading sparkle emoji beside SparklesIcon while preserving the exact i18n key [0.06ms]
+(pass) D6-5: Adversarial QA regressions (D6-QA-01..04 & polish) > D6 QA polish: JobsChip verifying tooltip, ExportFill NaN/Infinity guard & unmeasured ExportProgressCard indeterminate bar [7.64ms]
+
+src/export/__tests__/mp4-edit-list.test.ts:
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > a file written to disk: the edit list takes its room from the free box, nothing after it moves [1.00ms]
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > a file made in memory (moov before mdat, no free box): the file grows and every chunk offset moves along [0.25ms]
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > a moov after the mdat: the offsets stay (the media did not move) [0.08ms]
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > nothing to do: no audio track, or an edit list already there [0.14ms]
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > a free box too small for the edit list leaves the region alone
+(pass) the AAC priming as an edit list on the audio track (check-export E7) > the writer patches the moov wherever the muxer's write puts it: one write with the whole file, or the index on its own [0.51ms]
+
+src/export/__tests__/frame-span.test.ts:
+(pass) every frame of the file is a whole frame, the last too; the picture ends within one frame after the timeline
+
+src/export/__tests__/render-dialog-layout.test.ts:
+(pass) Render Settings / Render action layout > the settings body can shrink below its content instead of covering the footer [0.22ms]
+(pass) Render Settings / Render action layout > the Render action is the dialog's footer, outside the settings body [0.51ms]
+(pass) Render Settings / Render action layout > the body and the footer are direct children of the dialog, in that order
+
+src/export/__tests__/exact-frames.test.ts:
+(pass) exact rates > every rate of the Export list is its exact fraction, never the rounded float [0.05ms]
+(pass) timeline frames → file frames > N frames of the timeline are N frames of a file at the same rate, at every rate [0.10ms]
+(pass) timeline frames → file frames > at a higher rate: ceil(N · E / P), counted on integers [0.04ms]
+(pass) the cover > a tenth of a second in whole frames of the file's rate (6 at 60 and 59.94, 3 at 30, 2 at 24, 3 at 25)
+(pass) the cover > in a master at another rate it lasts exactly the final file's cover: whole frames, or one long frame [0.18ms]
+(pass) motion interpolation fallback > holds the last frame and writes exactly the counted frames [0.08ms]
+(pass) the sound's edit list > ends the sound with the picture, and the movie with its longest track [0.11ms]
+(pass) the sound's edit list > a file of the ffmpeg pass: its sound's edit is cut to the film's end, in place [0.11ms]
+(pass) the sound's edit list > without a length it shows everything after the priming (as before) [0.03ms]
+
+src/export/__tests__/rs111-02-stream-pump.test.ts:
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > Bun: simulated ENOSPC and premature close during pending read settle promptly, cancel producer, remove .part, and emit 0 unhandledRejection [86.59ms]
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > real Node 24 runtime: EACCES (0555), ENOSPC, premature close, abort, drain backpressure, and fsync/rename all pass with 0 unhandledRejection [494.71ms]
+
+src/timeline/__tests__/d3-editing-surfaces.test.ts:
+(pass) D3-1: Zero-overhead precision contract on Timeline tracks & Preview stage > zero transitions, blurs, shadows, boxShadow, ring shadows, or gradients inside [data-timeline-tracks-scroll] components [0.33ms]
+(pass) D3-1: Zero-overhead precision contract on Timeline tracks & Preview stage > [data-preview-frame] and [data-source-media] stay strictly opaque matte with zero blur/transition/shadow over video, preserving 1.0.114 fixes
+(pass) D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on Timeline clips & Media tiles > TimelineElement and LiteClip render distinct structural cues for Selected vs Hover vs Keyboard Focus with zero transitions/shadows [6.16ms]
+(pass) D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on Timeline clips & Media tiles > Media tiles and calm empty state distinguish Hover, Selected (fill + border + checkmark), and Keyboard Focus using D1 tokens [1.17ms]
+(pass) D3-3: Exact timeline coordinates (drop/split/trim/Undo-Redo) unaffected by UI styling > DropGhost and MoveLanding render exact snapping pixel coordinates with zero transitions or box-shadows [0.41ms]
+(pass) D3-3: Exact timeline coordinates (drop/split/trim/Undo-Redo) unaffected by UI styling > Real EditorCore split, trim, move, and Undo/Redo keep exact ticks, zero extra history entries, and zero playhead drift [4.13ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > PreviewToolbar renders instant play/pause state swap, tabular-nums timecodes, and active Zoom/Fit/Aspect indicators [6.57ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > MaterialsLayout adapts cleanly to narrow panels without clipping Russian labels, and AI Hub uses calm D1 --gz-ai surfaces [2.33ms]
+(pass) D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub calm D1 palette & Inspector Shell > Inspector TabStrip, DetailsView, TimelineTick, and TimelineToolbar expose primary accent cues, tabular-nums, and reduced-motion parity [30.15ms]
+(pass) D3-5: Chromium QA regression guards (outline-solid, borderless toolbar, Tailwind v4 reduced-motion, InspectorGroup unmount & single tile ring) > source invariants prevent Tailwind v4 outline-none trap, motion-reduce:transform-none no-op, and double-rimmed media selection [1.89ms]
+(pass) D3-5: Chromium QA regression guards (outline-solid, borderless toolbar, Tailwind v4 reduced-motion, InspectorGroup unmount & single tile ring) > live headless Chromium verifies playhead focus ring, quiet minimal toolbar buttons, reduced-motion zero-shift, InspectorGroup display:none unmount, and single-rim selected media tile [1474.88ms]
+
+src/themes/__tests__/d1-system.test.ts:
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > surface hierarchy separates room (L0), panel (L1), raised tile (L2), recessed input well, and floating surfaces [1.60ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > accent system provides distinct primary, restrained AI accent, and semantic status soft/border tokens — all WCAG AA [43.45ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > themes.css restores structural hairlines, input borders, accent active tabs, disabled flat CTA, and clear focus ring [0.45ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > in-app motion preference (system | reduced) integrates across state, boot, globals.css, appearance UI & Russian i18n [1.07ms]
+(pass) D1 Design System Foundation: surfaces, accents, states, typography & motion > D1 regressions (BUG-01..05): timeline no-squeeze specificity, valid LightningCSS ::after reduced-motion selectors, skin.css neutralizer, and popover validation cascade [57.55ms]
+
+src/studio/server/__tests__/lip-plan.test.ts:
+(pass) the lipsync plan > all speech 12 s [0.94ms]
+(pass) the lipsync plan > 3:00, 64 % silence (audit S3) [0.71ms]
+(pass) the lipsync plan > 3:00, 64 % silence, Sync v2 [0.32ms]
+(pass) the lipsync plan > ten 6 s spans in 200 s [0.20ms]
+(pass) the lipsync plan > ten 6 s spans, Sync v2 [0.29ms]
+(pass) the lipsync plan > 25-min talk [8.36ms]
+(pass) the lipsync plan > 25-min talk, Sync v2 [6.51ms]
+(pass) the lipsync plan > spans across cuts [0.25ms]
+(pass) the lipsync plan > spans across cuts, Kling (2–10 s, 5 s steps) [0.14ms]
+(pass) the lipsync plan > 3:00, VEED per second [0.14ms]
+| case | model | mode | requests | sent s | ¢ | before (1 job) s / ¢ |
+|---|---|---|---|---|---|---|
+| all speech 12 s | TBDub Teacher · Lipsync | spans | 1 | 12.8 | 38.8 | 12.8 / 38.8 |
+| 3:00, 64 % silence (audit S3) | TBDub Teacher · Lipsync | spans | 11 | 81.6 | 262.9 | 180.8 / 540.8 |
+| 3:00, 64 % silence, Sync v2 | Per second | spans | 11 | 81.6 | 81.6 | 180.8 / 180.8 |
+| ten 6 s spans in 200 s | TBDub Teacher · Lipsync | spans | 10 | 73.6 | 239.0 | 200.8 / 600.6 |
+| ten 6 s spans, Sync v2 | Per second | spans | 10 | 73.6 | 73.6 | 200.8 / 200.8 |
+| 25-min talk | TBDub Teacher · Lipsync | joined | 74 | 1302.9 | 4009.9 | 1500.8 / 4485.0 |
+| 25-min talk, Sync v2 | Per second | joined | 92 | 1299.6 | 1299.6 | 1500.8 / 1500.8 |
+| spans across cuts | TBDub Teacher · Lipsync | spans | 4 | 23.3 | 80.7 | 30.8 / 92.6 |
+| spans across cuts, Kling (2–10 s, 5 s steps) | Five-second steps | packed | 3 | 22.5 | 30.0 | 30.8 / 35.0 |
+| 3:00, VEED per second | VEED | spans | 11 | 81.6 | 81.6 | 180.8 / 180.8 |
+(pass) the lipsync plan > the table [0.08ms]
+(pass) the lipsync plan > TBDub sends separate speech spans instead of one expensive 180 s job [0.10ms]
+(pass) the lipsync plan > a per-second model sends exactly the spans (+ handles + tail), nothing packed [0.08ms]
+(pass) the lipsync plan > a made sample is carved out and not paid again [0.09ms]
+(pass) the lipsync plan > no speech: nothing to send; the whole plan is the request of before [0.10ms]
+(pass) the lipsync plan > the sample window: the loudest 3 s inside one shot and inside speech [1.67ms]
+
+src/studio/server/__tests__/lip-preflight.test.ts:
+(pass) modal/tbdub-teacher: one scan of the kept range, the same plan and quote even if Vision times out [3135.90ms]
+(pass) sync/lipsync-2: one scan of the kept range, the same plan and quote even if Vision times out [2744.18ms]
+(pass) whole clips scan only their kept source range, and incomplete scans leave no no-face warning [65.17ms]
+(pass) request admission refuses a rotated WaveSpeed key or changed service before any paid stage [112.11ms]
+(pass) a new Modal key invalidates consent even when its billing workspace is unchanged [0.53ms]
+(pass) missing video, missing audio, and a disconnected service stop before face inspection and provider pricing [68.70ms]
+(pass) UIST-111-06: disconnected Modal and WaveSpeed return structured blockingI18n in both estimate and full preflight with RU/EN localization and zero paid calls [50.14ms]
+
+src/studio/server/__tests__/job-once.test.ts:
+(pass) one job for one request > a second press while the identical job runs answers with that job, not a new one [3.83ms]
+(pass) one job for one request > a failed start is not remembered, so the retry can start
+
+src/studio/client/__tests__/dub-modes.test.ts:
+(pass) dub: Voice only > timing: the voice starts where the person starts talking and is fitted to how long they talk [0.18ms]
+(pass) dub: Voice only > replace: a new audio track with the original timing, the clip muted, the picture untouched; one ⌘Z [2.27ms]
+(pass) dub: Voice only > replace off: the original speech plays quieter under the new voice [0.69ms]
+(pass) dub: Voice only again > the new voice replaces the earlier one under the clip (ducked once); ⌘Z brings the earlier one back, and the next replaces that [0.97ms]
+(pass) dub: Lipsync after Voice only > the lipsynced clip replaces the clip and the voice-only dub under it, with the clip's own sound; one ⌘Z brings both back [0.81ms]
+(pass) dub: Voice + lipsync > the clip's picture becomes the lipsynced result at the same place; one ⌘Z brings the original back [0.24ms]
+
+src/studio/client/__tests__/media-tools-ownership.test.ts:
+(pass) Media-only translator request ownership and quote contracts > one scoped approval, explicit models and consistent loop quote/request [0.90ms]
+(pass) Media-only translator request ownership and quote contracts > one scoped approval, explicit models and consistent pad quote/request [0.09ms]
+(pass) Media-only translator request ownership and quote contracts > an unverified lipsync account never receives spend approval or a generation [0.10ms]
+(pass) Media-only translator request ownership and quote contracts > caller budget cannot silently expand to a larger server quote
+(pass) Media-only translator request ownership and quote contracts > quote cancellation after awaited server response is terminal [0.18ms]
+(pass) Media-only translator request ownership and quote contracts > abort after upload prevents later import [0.16ms]
+(pass) Media-only translator request ownership and quote contracts > abort after voice prevents later import [0.09ms]
+(pass) Media-only translator request ownership and quote contracts > abort after job prevents later import [0.24ms]
+(pass) Media-only translator request ownership and quote contracts > abort after poll prevents later import
+(pass) Media-only translator request ownership and quote contracts > abort after fetch prevents later import [0.28ms]
+(pass) Media-only translator request ownership and quote contracts > project changes while job resolves cannot import into the new project
+(pass) Media-only translator request ownership and quote contracts > project changes while fetch resolves cannot import into the new project [0.27ms]
+(pass) Media-only translator request ownership and quote contracts > a project change during an already-started import keeps its captured destination and refuses success [0.12ms]
+(pass) Media-only translator request ownership and quote contracts > switching project while the voice resolves cannot submit the lipsync [0.14ms]
+
+src/studio/client/__tests__/media-tools-peer-boundaries.test.ts:
+(pass) Dept09 independent translator boundary review > server upload duration, fit, account, and connection reach the same start request [0.60ms]
+(pass) Dept09 independent translator boundary review > cached voice consumes zero voice ceiling and does not inflate combined approval [0.20ms]
+(pass) Dept09 independent translator boundary review > unverifiable voice price NaN refuses a start [0.03ms]
+(pass) Dept09 independent translator boundary review > unverifiable voice price Infinity refuses a start
+(pass) Dept09 independent translator boundary review > unverifiable voice price -1 refuses a start
+(pass) Dept09 independent translator boundary review > unavailable server lipsync quote refuses approval
+(pass) Dept09 independent translator boundary review > cancel during combined approval cannot create the voice
+(pass) Dept09 independent translator boundary review > cancel while uploading completed voice cannot start lipsync
+(pass) Dept09 independent translator boundary review > late accepted job is cancelled once despite abort and follow-up rejection [0.52ms]
+(pass) Dept09 independent translator boundary review > project switch during quote blocks approval even without a caller signal [0.09ms]
+(pass) Dept09 independent translator boundary review > voice-only Cancel before price resolves must not start a paid voice job [0.16ms]
+
+src/studio/client/__tests__/lipsync-window-store.test.ts:
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) lipsync window store > «Only Media» is a place: picked, it is the clip's and the next clip's [0.29ms]
+(pass) lipsync window store > without a pick: the magnet decides (insert on, in place off)
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) lipsync window store > «More settings» is closed by default and remembered [0.17ms]
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) lipsync window store > the voice for words is kept in the draft, not carried to another clip
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) lipsync window store > kie.ai's dead Lite/Basic choices are no longer carried
+
+src/studio/client/__tests__/lipsync-model-preference.test.ts:
+(pass) Lipsync model preference > TBDub Teacher is the fallback exactly when its visible Modal row exists
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) Lipsync model preference > an explicit compatible model choice is preserved
+
+src/studio/client/__tests__/voiceover-chain.test.ts:
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) Lipsync starts the approved voice without preparing optional speech recognition [1.21ms]
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) Standalone voice keeps the speech timing preparation
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) lipsync quotes and submits the visible WaveSpeed model, speaker and normalized language [1.02ms]
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'lipsync-studio', the given storage is currently unavailable.
+(pass) a known prior provider does not satisfy a different selected TTS model; legacy audio still opens [0.09ms]
+
+src/studio/client/__tests__/generated-placement.test.ts:
+(pass) where a generated visual goes > under the titles: the topmost free video track below them, never above
+(pass) where a generated visual goes > past the end of the cut it is not put on the magnetic main track (that moved it); at its end it is
+(pass) where a generated visual goes > track:"new" is a new track under the titles; a named track is used where it is free [0.59ms]
+
+src/studio/client/__tests__/upload-by-place.test.ts:
+(pass) a file on disk is sent by its place: a request of under 1 KB, not its 8 MB [2.40ms]
+(pass) a server that can't take it from there (outside its folders, changed, older): the bytes, as before [1.73ms]
+(pass) a file made in the page (no place on disk) is sent as bytes without asking the server first [1.33ms]
+
+src/studio/client/__tests__/voice-clip-recording.browser.test.ts:
+(pass) timeline Recording uploads only the picked audio, preserves retime and durable Media identity, and rejects stale work [570.61ms]
+
+src/studio/client/__tests__/lipsync-consent.test.ts:
+(pass) only the exact single-service ceiling for this variant exposes a remember option
+(pass) an explicit allowance reserves this ceiling and the next press debits that same account [0.94ms]
+(pass) cancellation before approval performs no status read and leaves a previous grant unchanged [0.20ms]
+(pass) a provider change or key rotation cannot spend against the previous pairing [0.13ms]
+(pass) a pairing change while the debit commits releases exactly that reservation [0.19ms]
+
+src/studio/client/__tests__/voice-clone-consent.test.ts:
+(pass) voice clone request > sends consent: true with the sample, the name, the platform and the confirmed price [0.27ms]
+
+src/studio/client/__tests__/slots.test.ts:
+(pass) the lipsync slots > the limit counts the slots, not the runs: the same key twice waits when the slots are full [0.15ms]
+(pass) the lipsync slots > the same key twice takes two slots while there is room [0.12ms]
+
+src/studio/client/__tests__/stale.test.ts:
+(pass) stale lips (rule G) > nothing changed: fresh [0.29ms]
+(pass) stale lips (rule G) > the sound moved: stale; moved back: fresh [0.03ms]
+(pass) stale lips (rule G) > the sound trimmed at its head or its tail inside the clip, or slipped: stale; a head trim before the clip: fresh [0.04ms]
+(pass) stale lips (rule G) > a trim of the sound outside the clip changes nothing under it: fresh
+(pass) stale lips (rule G) > the sound replaced by another file: stale
+(pass) stale lips (rule G) > the sound muted, or a second sound under the clip: stale
+(pass) stale lips (rule G) > a sound outside the clip does not count; order does not matter [0.10ms]
+(pass) stale lips (rule G) > the clip moved over the sound: stale; clip and sound moved together: fresh [0.05ms]
+(pass) stale lips (rule G) > the clip's own trim changes the span: stale; within a frame: fresh
+(pass) stale lips (rule G) > a voice file re-made (another file): stale; the same file: fresh [0.07ms]
+
+src/studio/client/__tests__/fit.test.ts:
+(pass) speech vs clip length > shorter new words: the clip is trimmed to the voice first; keeping the rest or the whole clip are choices [0.02ms]
+(pass) speech vs clip length > a sound that already lies under the clip keeps the clip as it is (only the piece first) [0.02ms]
+(pass) speech vs clip length > slightly shorter speech can also be slowed down [0.04ms]
+(pass) speech vs clip length > longer speech: the video gets as long as the speech (loop, ping-pong, a held frame), or the voice is cut, or faster, or more video [0.04ms]
+(pass) speech vs clip length > lengths that match need no choice [0.02ms]
+
+src/nodes/components/__tests__/node-forms-ux.test.ts:
+(pass) Unified source chip & mode toggle on picture/video/audio (no 4-tab boilerplate) > cardModeSwitch renders 2-way Source|AI on picture/video, zero tabs on audio, and keeps Write|Timeline|AI on text
+(pass) Unified source chip & mode toggle on picture/video/audio (no 4-tab boilerplate) > picture, video, and audio source modes render ONE unified empty trigger and ONE compact 44px cached thumbnail chip when populated (zero hover-only traps, zero <video> decode) [15.42ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > text → voice → lipsync preserves wired prompt hiding, shows wired-source badges & semantic thumbnails, and keeps VoicePicker read-only [8.31ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > multi-ref picture → video derives reference mode, shows References (N) thumbnails, and disconnecting ONE ref keeps all others + 1-step Undo [2.58ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > upstream take switch updates downstream wired preview thumbnail and freshness cleanly without breaking wires [4.51ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > timeline span with trim×speed (2× retime) persists cleanly and survives save & reload JSON round-trip with 0 leaked File objects [3.42ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > explicit Clear source preserves mode, wires, Media pool & Timeline clips with 1-step Undo/Redo, and rendering NEVER mutates history [3.12ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > Defect #4: cross-mode source pick/replace (file → timeline → media) commits atomically in ONE Undo/Redo step [0.32ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > Defect #5: Source → AI → Source, AI(generated) → Source, and legacy orphaned output NEVER render stale NodeResult under empty dropzone [3.20ms]
+(pass) Risk #6 — Node canvas graph safety, wired-source badges, take switch, trim×speed, JSON persistence & 1-step Undo > wiredRoleLabel aligns semantic roles with AI Composer across all video modes and transform kinds [0.08ms]
+(pass) 0686c52 NodeCard header chrome preservation across all 7 node kinds > every node kind preserves h-[42px], data-node-header-chrome, and rounded-t-[calc(var(--radius-2xl)-1px)] [7.41ms]
+(pass) Headless Chromium real React 19 + Tailwind CSS verification (ZERO Electron) > real mounted NodeCard supports unified + source popover, keyboard tab switch, trim×speed clip pick, Clear vs Disconnect + 1-step Undo, and 0686c52 corner geometry at 1× and 2× zoom [3789.66ms]
+
+src/nodes/components/__tests__/node-canvas-redesign.test.tsx:
+(pass) progressive port disclosure (anti-Boeing cockpit) > Video (AI) with only First frame connected hides the 5 unconnected optional ports when idle [0.29ms]
+(pass) progressive port disclosure (anti-Boeing cockpit) > Video (AI) with nothing connected collapses all 6 optional ports until expanded or targeted by a wire
+(pass) progressive port disclosure (anti-Boeing cockpit) > pulling a compatible wire immediately auto-expands matching optional ports while keeping wired ports mounted
+(pass) progressive port disclosure (anti-Boeing cockpit) > counterexample: required ports (Lipsync) and needed ports NEVER collapse
+(pass) progressive port disclosure (anti-Boeing cockpit) > dropping a wire anywhere on a card still connects to collapsed optional ports via wireVerdict [0.99ms]
+(pass) progressive port disclosure (anti-Boeing cockpit) > rendered Video NodeCard shows connected First frame + '5 optional inputs' pill without duplicate '+' text [3.04ms]
+(pass) progressive port disclosure (anti-Boeing cockpit) > rendered Lipsync NodeCard shows both required inputs directly without any optional-inputs toggle [1.65ms]
+(pass) calm ready-to-fill state and zero duplicate error spam > fresh card waiting for user prompt uses calm muted hint tone, NEVER destructive red [0.09ms]
+(pass) calm ready-to-fill state and zero duplicate error spam > never duplicates a blocker below Make when the card already displays a notice above Make [0.20ms]
+(pass) calm ready-to-fill state and zero duplicate error spam > real errors (missing deleted media & runtime failure) DO use destructive red styling [0.41ms]
+(pass) distinctive node kind identity, colored wires, and provider badges > every node kind has a complete accent definition and distinct studio hue family [0.11ms]
+(pass) distinctive node kind identity, colored wires, and provider badges > wireVisuals colors wires by source output type, thickens on select, animates when active, and dashes when replaced [0.16ms]
+(pass) distinctive node kind identity, colored wires, and provider badges > NodeModelSelect displays provider badge (WaveSpeed / Modal) alongside model name and price [0.28ms]
+(pass) ReadyChains gallery and grouped AddMenu contracts > ReadyChains renders all recipe cards with colored visual chain step diagrams [1.77ms]
+(pass) ReadyChains gallery and grouped AddMenu contracts > AddMenu groups into AI Generation & Bring your own media when opened cleanly, and After / Not connected when a card is selected [1.54ms]
+(pass) ReadyChains gallery and grouped AddMenu contracts > Picture node in file mode renders visual dropzone with data-node-upload and format hint [1.51ms]
+(pass) ReadyChains gallery and grouped AddMenu contracts > CanvasWindow studio toolbar preserves all toolbar contracts with Add step and Run chain [7.57ms]
+(pass) QA regression guards: upload validation and wire-drag layout stability > UploadPick validation accepts matching MIME/extension files and rejects cross-kind or non-media files [0.47ms]
+(pass) QA regression guards: upload validation and wire-drag layout stability > transient port auto-expansion while pulling a wire is never committed via measure() and never shifts stacked cards or mutates undo history [1.50ms]
+
+src/nodes/components/__tests__/simple.test.ts:
+(pass) no card on a card > twenty cards added at the same point never lie on each other [1.63ms]
+(pass) no card on a card > a duplicate of several cards moves together to a free place [0.22ms]
+(pass) no card on a card > a card added after another comes right of it, wired, in one undo step
+(pass) a card that grows > its result came: the cards it now lies on move down (and those under them), the ones beside stay; ⌘Z never lays them back on it
+(pass) a card that grows > a card that comes with its value is guessed with its result under it
+(pass) a wire let go on a card > goes to the card's fitting port, not only the dot under the pointer
+(pass) a wire let go on a card > a video goes to a lipsync's face; a sound to its sound; a second video replaces the face (and says so)
+(pass) a wire let go on a card > a wire that cannot fit says why in plain words
+(pass) the chain picks up the next step > a card with a result and nothing after it offers its natural next steps
+(pass) what a card needs > in plain words, pointing at the port [1.08ms]
+(pass) «Tidy» > a talking-video chain: columns left to right, nothing on anything, straight where it can be [0.34ms]
+(pass) «Tidy» > two chains get two bands; a wire that jumps a column keeps a lane, so no card stands on its way [0.25ms]
+(pass) «Tidy» > the store's «Tidy» is one undo step [0.35ms]
+(pass) the board's one «Run» > makes what is not made or out of date, once; a chain that waits for the person does not hold the others [0.27ms]
+(pass) ready chains > each builds wired, laid out, nothing on anything, in one step of the store [0.59ms]
+(pass) «В канве»: the chain for what is chosen > one picture → animation or lipsync; two → first and last frame; several → references; a clip → four chains [0.57ms]
+(pass) «В канве»: the chain for what is chosen > a photo and the timeline prompt open a ready Voice and Lipsync graph [0.13ms]
+(pass) «В канве»: the chain for what is chosen > a selected recording goes straight into Lipsync without an unnecessary Voice job [0.10ms]
+(pass) «В канве»: the chain for what is chosen > a timeline clip keeps its piece; each clip chain is wired with the field to fill first [0.32ms]
+(pass) «В канве»: the chain for what is chosen > motion and restyle recipes are offered only when their Reference worker is available [0.11ms]
+(pass) for pros: branch, copy a chain, own chains > «Try another model»: a copy fed by the same wires, under it, nothing made; one undo step [0.16ms]
+(pass) for pros: branch, copy a chain, own chains > a chain copied (⌥-drag) keeps its inner wires and its feeds; a saved chain builds again [0.57ms]
+
+src/nodes/components/__tests__/flow.test.ts:
+(pass) a wire let go on the ground > from a text: Text (AI), Picture (AI), Video (AI), Voice — never Audio, Lipsync or Translation [1.40ms]
+(pass) a wire let go on the ground > from a sound: the video generator's sound and the lipsync's sound [0.07ms]
+(pass) a wire let go on the ground > from a video: the video generator's clip, the lipsync's face, the translation
+(pass) a wire let go on the ground > pulled back from an in-port that takes a sound or a video: everything that makes one
+(pass) a wire let go on the ground > the new node is wired the right way round
+(pass) a wire let go on the ground > a handle's type: the out-port's, or an in-port's first
+(pass) duplicate and place > a copy keeps settings, source and result, never the job; 32 px off [0.34ms]
+(pass) duplicate and place > a new node goes to the right of everything [0.05ms]
+(pass) the Make button > only made nodes have it: generators and transforms [0.05ms]
+(pass) the Make button > one price for the chain, with its steps [0.03ms]
+(pass) the video generator's tab follows its wires > nothing → text; first frame → image; + last → frames; + sound → avatar; refs → reference; clip → edit; clip + first → motion [0.13ms]
+(pass) from the timeline > a clip at double speed sends twice its timeline length of the file [0.06ms]
+(pass) from the timeline > a video's own sound for an Audio node; not for a Picture [0.03ms]
+(pass) from the timeline > a text clip's words for a Text node
+(pass) a new card never lies on another > free: where asked; taken: the next free place to the right [0.18ms]
+
+src/nodes/components/__tests__/ru.test.ts:
+(pass) the canvas in Russian > the button is «Канвас»; the frame's «Canvas» stays «Холст»
+(pass) the canvas in Russian > every kind and every source tab has its Russian [0.10ms]
+(pass) the canvas in Russian > the board names the app gives read in Russian; a typed one stays [0.09ms]
+(pass) the canvas in Russian > every Russian line of this table wins in the whole app (none is shadowed by a later table) [0.11ms]
+
+src/components/ui/__tests__/number-field-scrub.test.ts:
+(pass) number field drag scrub > Esc restores the start value and commits nothing
+(pass) number field drag scrub > a plain release commits once
+
+src/components/ui/__tests__/tool-window-drag.test.ts:
+(pass) UX-05: floating tool-window drag/resize transactions > pointercancel followed by lostpointercapture restores the starting rect with zero persisted commits [0.42ms]
+(pass) UX-05: floating tool-window drag/resize transactions > Escape during resize cancels, stops propagation, restores start rect, and commits nothing [0.12ms]
+(pass) UX-05: floating tool-window drag/resize transactions > unrelated second pointer cannot move, cancel, or commit the active drag; matching pointerup commits once [0.09ms]
+(pass) UX-05: floating tool-window drag/resize transactions > unexpected lostpointercapture, window blur, and host unmount each roll back without committing [0.10ms]
+(pass) UX-05: floating tool-window drag/resize transactions > fitToolRect refits saved offscreen coordinates onto a smaller display keeping Close and Restore reachable
+(pass) UIST-111-05: ToolWindow commits matching pointerup coordinates across move and all 8 resize edges > recomputes final rect from matching pointerup coords when they differ from last pointermove (all 8 edges + move) [0.18ms]
+(pass) UIST-111-05: ToolWindow commits matching pointerup coordinates across move and all 8 resize edges > control: matching pointermove and pointerup coords produce identical rect; clamping holds on overshoot pointerup
+
+src/components/ui/__tests__/d2-overlays.test.ts:
+(pass) Package D2: Overlays, Menus, Dialogs, Tool/Workspace Windows & Reduced-Motion > DropdownMenu: Escape & keyboard return focus, pointer/outside non-steal, checkbox-then-keyboard, stale-modal guard, rapid toggle, and 30-item viewport clamp [4827.22ms]
+(pass) Package D2: Overlays, Menus, Dialogs, Tool/Workspace Windows & Reduced-Motion > Select, AlertDialog, nested Dialog overlays, closing pointer-events: none, and reduced-motion parity [6787.82ms]
+(pass) Package D2: Overlays, Menus, Dialogs, Tool/Workspace Windows & Reduced-Motion > ToolWindow & WorkspaceWindow: focus restoration even with autoFocus children, and folded overflow popover/menu auto-closes on maximise/restore [2471.55ms]
+(pass) Package D2: Overlays, Menus, Dialogs, Tool/Workspace Windows & Reduced-Motion > QA BUG-D2-01..05 regressions: real elementFromPoint hit-testing during exit, submenu Escape focus, window-open focus guard, ContextMenu primary indicators, and non-modal Popover exclusion [7111.90ms]
+(pass) Package D2: Overlays, Menus, Dialogs, Tool/Workspace Windows & Reduced-Motion > D2 visual & interaction token contracts across menus, select, dialog close, tooltips, and tabs [1.56ms]
+
+src/components/ui/__tests__/dialog-window-focus.test.ts:
+(pass) Search/dialog to floating window keyboard handoff > tool, system: search → window → Escape keeps and returns focus over repeated cycles [1422.23ms]
+(pass) Search/dialog to floating window keyboard handoff > tool, reduced: search → window → Escape keeps and returns focus over repeated cycles [1036.20ms]
+(pass) Search/dialog to floating window keyboard handoff > workspace, system: search → window → Escape keeps and returns focus over repeated cycles [1362.14ms]
+(pass) Search/dialog to floating window keyboard handoff > workspace, reduced: search → window → Escape keeps and returns focus over repeated cycles [1044.99ms]
+(pass) Search/dialog to floating window keyboard handoff > late lazy window mount still captures the restored editor origin [1163.99ms]
+(pass) Search/dialog to floating window keyboard handoff > a pre-existing window does not steal a dialog's return focus; nested Escape restores the parent first [1200.87ms]
+(pass) Search/dialog to floating window keyboard handoff > direct and ephemeral menu openers both restore a connected trigger after window close [1913.06ms]
+
+src/components/ui/__tests__/dialog-focus.test.ts:
+(pass) UIST-111-C02: DialogContent restores focus to connected trigger after close animation > restores focus to connected trigger across controlled, conditional, and DialogTrigger dialogs, while respecting restoreFocus={false}, detached triggers, and chained modals [4820.47ms]
+
+src/cloud/components/__tests__/ai-image-video-composer.test.ts:
+(pass) AI Image modes — schema roles, mask/inpaint, structured rows & fallback elimination > t2i, Modal image-edit (1–6), WaveSpeed i2i, and mask_image models map to exact semantic roles [0.90ms]
+(pass) AI Image modes — schema roles, mask/inpaint, structured rows & fallback elimination > AI Image eliminates legacy MediaPick fallback and uses unified AttachmentComposer + ToolLayout unified mode [4.67ms]
+(pass) AI Image modes — schema roles, mask/inpaint, structured rows & fallback elimination > Quantity fields (num_images) render in primary parameter bar while Seed/Negative stay inside collapsible More settings [3.95ms]
+(pass) AI Image modes — schema roles, mask/inpaint, structured rows & fallback elimination > SchemaRows (bria, krea, qwen-translate, pixverse, vidu, kling) render compact SourcePick with preserved per-row identity [2.58ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > ALL 8 VideoMode fixed role specs match exact capability contracts [0.26ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > Modal Reference (h3-video-ref-quick) eliminates 3-card skyscraper into ONE '+' strip with 9/3/3 limits [1.90ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > WaveSpeed wan-2.6 mixed imageOrVideo enforces max 5 total AND max 3 videos without deleting or silently sending overflow [0.50ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > Risk #3: Frames swap + Reference -> Text -> Frames round-trip keeps incompatible chips visible and never sends them [0.33ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > Avatar accepts video clip as Voice audio (fits) and noPrompt hides prompt while keeping attachments front-and-center [0.46ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > Modal backend in Restyle (edit) mode shows clear backend notice, zeros out model attrs, hides ModelPicker, and binds narrow select to savedMode [3.66ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > P1-1: optional specialized roles (mask_image, background, presenter_*) NEVER receive Pass-2 auto-remapped photos/audio and order after generic roles [0.93ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > P2-2: ru-ai-composer-iv has no shadowed ru.ts duplicates and AI Image PromptComposer does not emit data-video-field [0.88ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > Risk #4: PointView with missing API key still exposes saved project history in unified ToolLayout [2.88ms]
+(pass) ALL 8 AI Video modes — capabilities, reconciliation, wan-2.6 mixed limits, noPrompt avatar, Modal edit notice > All 8 real WaveSpeed video modes render cleanly through schemaAttachmentRoles with valid models [3.47ms]
+(pass) Headless Chromium — AI Image & 8-Mode AI Video Geometry, Risks #3/#4/#7, Themes, RU/EN & Reduced Motion > verifies geometry at 320x600..1920x1080, Dark/Light, EN/RU, Reduced Motion, Frames swap, SchemaRows, Risk #4 job lifecycle, and Risk #7 cross-surface + project draft survival [6272.32ms]
+
+src/cloud/components/__tests__/studio-ai-redesign.test.tsx:
+(pass) SourcePick visual dropzone & populated media card > empty state renders dropzone prompt, Required/Optional badge, and all quick-source data-* hooks [2.71ms]
+(pass) SourcePick visual dropzone & populated media card > populated valid file renders sleek preview card with source/duration badges and folds replace pickers by default [1.26ms]
+(pass) SourcePick visual dropzone & populated media card > missing serialized File renders data-reference-missing enclosing data-remove-reference, hides no-op Replace toggle, and exposes recovery pickers immediately [1.51ms]
+(pass) SourcePick visual dropzone & populated media card > Choice renders micro-caption pill when captioned and stays compact when uncaptioned [0.80ms]
+(pass) ModelPicker for WaveSpeed and Modal > renders WaveSpeed provider badge, maker, and price pill on the combobox trigger [0.51ms]
+(pass) ModelPicker for WaveSpeed and Modal > renders Modal provider badge, maker, and price pill cleanly [0.23ms]
+(pass) ModelPicker for WaveSpeed and Modal > providerBadgeLabel and smartFilter distinguish WaveSpeed and Modal rows accurately [3.45ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > appendPromptChip appends cleanly without duplicating or exceeding maxLength [0.22ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > PromptComposer renders quick chips, preserves prompt data-* attributes, and reveals counter only near limit [0.41ms]
+(pass) PromptComposer, helper chips, and StudioWelcome > StudioWelcome renders inspiring starter recipes for Video and Image in EN and RU [0.92ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > VideoComposer renders studio mode grid, contextual mode guide, EnginePill, unified AttachmentComposer inside PromptComposer, and all data-* selectors [3.54ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > PointView image composer renders studio chrome, EnginePill, PromptComposer, and preserved data-* hooks [1.25ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > SchemaRows renders numbered studio sub-cards and preserves all data-ws-row* selectors [0.59ms]
+(pass) VideoComposer, PointView, SchemaRows, ToolLayout, and GenCard contracts > EnginePill, GenerationProblem, ToolLayout, and GenCard preserve visual & automation contracts [1.16ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > StudioWelcome avoids top-clipping justify-center, uses overflow-x-clip shrink-0 + my-auto, and tailors step 01 copy for AI Image [1.02ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > VideoComposer scopes @container/vc to [data-video-form] rather than outer ToolLayout [2.80ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > schemaChoiceKind and useSchemaRun distinguish Ratio (aspect / shapes) from Size (1k/2k/4k/pixels) [1.59ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > noPrompt models report hasPrompt=false and StudioWelcome hides starter prompt recipes when !hasPrompt [0.49ms]
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > ModelPicker option note clamps cleanly without block overriding line-clamp-2
+(pass) QA regression fixes (layout scroll, container scoping, size vs ratio, clamping, noPrompt, polish) > EnginePill carries data-ai-open-settings and GenerationActions keeps compact footer basis [0.16ms]
+
+src/generate/components/__tests__/tool-layout.test.tsx:
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders form, footer, stage, and results in a single permanent tree (never reparenting {results}) [0.11ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > renders emptyStage, default empty placeholder, customResultsVisible, and no-results cleanly [1.21ms]
+(pass) Legacy ToolLayout unified tree contract (UIST-111-02) > composerMode='unified' collapses empty results and enables state-driven controls when populated [0.45ms]
+
+src/generate/components/__tests__/gen-stage.test.tsx:
+(pass) GenStage compare mode & selector stability (UIST-111-01) > 0 -> 1 -> 2 -> 3 -> 2 image selection stays snapshot-stable and toggles compare cleanly [1.07ms]
+(pass) GenStage compare mode & selector stability (UIST-111-01) > video and mixed image+video 2-take selections enter compare mode stably [0.34ms]
+(pass) GenStage compare mode & selector stability (UIST-111-01) > 2-take audio or mixed audio+image selection stays snapshot-stable and falls back to ChosenStage [0.64ms]
+(pass) GenStage compare mode & selector stability (UIST-111-01) > changing chosen take, updating item metadata, and deleting a selected take keep state coherent [0.54ms]
+(pass) GenStage compare mode & selector stability (UIST-111-01) > empty stage renders cleanly without throwing
+
+src/generate/components/__tests__/translator-project-lifecycle.test.ts:
+[zustand persist middleware] Unable to update item 'gaziyav.translator-results', the given storage is currently unavailable.
+(pass) Translator project lifecycle outside the view > actual A to B to A notifications cancel an unmounted run and retain A files/results [0.73ms]
+(pass) Translator project lifecycle outside the view > same-project notification and new view consumer preserve the live controller
+(pass) Translator project lifecycle outside the view > explicit abort removes the project subscription immediately
+(pass) Translator project lifecycle outside the view > finishing an old run cannot remove or cancel its replacement's observer [0.17ms]
+(pass) Translator project lifecycle outside the view > project closure cancels both runtime slots and releases all run observers [0.04ms]
+(pass) Translator project lifecycle outside the view > an already-aborted run creates no observer
+(pass) Translator project lifecycle outside the view > starting with an already-changed project aborts and cleans up synchronously
+
+src/generate/components/__tests__/translator-session.test.ts:
+[zustand persist middleware] Unable to update item 'gaziyav.translator-results', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'gaziyav.translator-results', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'gaziyav.translator-results', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'gaziyav.translator-results', the given storage is currently unavailable.
+(pass) Translator project and file ownership > completed take references survive consumers and remain isolated by project [1.30ms]
+(pass) Translator project and file ownership > replacing and removing a computer source releases superseded files [0.27ms]
+(pass) Translator project and file ownership > a remount or another project does not discard a retained computer source
+
+src/generate/components/__tests__/studio-hub-and-translator.test.tsx:
+(pass) Studio AI Redesign Dept B — layout & container contracts > ai-windows.tsx removes the max-w-[34rem] straitjacket around Translator
+(pass) Studio AI Redesign Dept B — layout & container contracts > capcut-tabs.tsx lets VideoTranslator fill its container and defines studio tool accents & backend-agnostic chips
+(pass) Studio AI Redesign Dept B — layout & container contracts > video-translator.tsx manages fallback blob URL safely for StrictMode and resets playing on clip change
+(pass) Studio AI Redesign Dept B — layout & container contracts > tool-layout.module.css preserves all adaptive rem breakpoints and adds responsive translator split
+(pass) Studio AI Redesign Dept B — layout & container contracts > generate-view.tsx and lipsync-view.tsx preserve critical data-* contracts and include studio engine badge [1.14ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders AI Studio header, Node Canvas hero banner, all 5 rich tool cards, and live engine status for WaveSpeed, Modal, and disconnected states [2.89ms]
+(pass) AI Studio Hub (ai-hub.tsx) > mixed-backend counterexamples: unconfigured active backend never displays the other stored backend as connected [2.97ms]
+(pass) AI Studio Hub (ai-hub.tsx) > preserves OpenTool header and windowed state selectors [1.57ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders natural Russian labels on AI Studio Hub and Video Translator when UI language is ru [2.73ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders 3-step pipeline, unified + source picker, and full-width unified setup before translation (WaveSpeed) [1.29ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders interactive clip preview stage and post-translation dubbing studio with all preserved selectors (Modal) [2.97ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > surfaces target-language mismatch notice and voice-only replace option when lipsync is off [2.31ms]
+(pass) Unified Studio Polish — Voice-over (generate-view.tsx) > renders Voice-over with studio engine badge for WaveSpeed and Modal while preserving all data-* selectors [2.83ms]
+
+src/preview/components/__tests__/player-title-locale.test.tsx:
+(pass) P3 PlayerTitle live locale subscription (RU↔EN without reload) > production PlayerTitle subscribes via useT() while PreviewCanvas stays unsubscribed during playback [1.37ms]
+(pass) P3 PlayerTitle live locale subscription (RU↔EN without reload) > production PlayerTitle updates live RU→EN and EN→RU in both normal (sr-only) and fullscreen modes in Headless Chromium [558.92ms]
+
+src/components/editor/export/__tests__/lifecycle.test.ts:
+(pass) FX-15: keep late verification and manifest writes scoped to their original export > delayed failure and manifest write from job A never overwrite active job B on shared slot [1.97ms]
+(pass) FX-15: keep late verification and manifest writes scoped to their original export > stale late callback on a removed job cannot mutate a newer job on the recycled slot [0.21ms]
+(pass) FX-15: keep late verification and manifest writes scoped to their original export > reverse-order verification completion reveals the correct file for each row
+(pass) FX-16: safe export re-entry without desktop room API > two sequential exports succeed when desktop bridge/room API is absent [0.42ms]
+(pass) FX-16: safe export re-entry without desktop room API > two rapid clicks during pending room check enqueue once [0.08ms]
+(pass) FX-16: safe export re-entry without desktop room API > synchronous throw, rejected promise, insufficient space, and scene change leave control usable [0.59ms]
+(pass) FX-16: safe export re-entry without desktop room API > UX-FX-SVC-R04: surfaces non-blocking notice on absent/throwing/rejecting room check while keeping export unblocked and genuine disk-full blocking [2.33ms]
+(pass) FX-19: inconclusive delivery keeps file, offers Retry verification, emits proof once on recovery > inconclusive verification avoids proof/share, then Retry verification succeeds and emits exactly one proof event [12.33ms]
+(pass) FX-19: inconclusive delivery keeps file, offers Retry verification, emits proof once on recovery > FX-SVC-R01: reverse-order same-artifact retry manifest callbacks never overwrite newer verified JSON, CSV, badge, or detail [56.38ms]
+(pass) FX-19: inconclusive delivery keeps file, offers Retry verification, emits proof once on recovery > FX-SVC-R01 counterexamples: stale inconclusive/verified after newer invalid failure, stale failed write after verified, and independent artifactId commits [65.79ms]
+(pass) FX-19: inconclusive delivery keeps file, offers Retry verification, emits proof once on recovery > FX-SVC-R01: normal-order retry upgrades JSON without duplicating CSV row, and stale write failure never clobbers newer verified detail [39.94ms]
+
+ 535 pass
+ 0 fail
+ 70771 expect() calls
+Ran 535 tests across 78 files. [93.39s]

@@ -1,0 +1,33 @@
+{
+  "source": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+  "version": "1.0.118",
+  "candidate": "/Users/comp/Development/gaziyav-review-117/candidate-118/Gaziyav.app",
+  "target": "/Applications/Gaziyav.app",
+  "backup": "/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.117-before-118.app",
+  "previous": {
+    "plist": "1.0.117",
+    "package": "1.0.117",
+    "build_id": "FDNqIQuGtC8OYjocjrizf"
+  },
+  "started_utc": "2026-12-11T08:58:14.553270+00:00",
+  "user_app_was_closed": true,
+  "forced_process_termination": false,
+  "user_data_modified": false,
+  "installed_identity": {
+    "plist": "1.0.118",
+    "package": "1.0.118",
+    "build_id": "KM-dwn6YgUkCpc6UQn2un"
+  },
+  "installed_utc": "2026-12-11T08:58:17.030363+00:00",
+  "post_install_exit": 0,
+  "post_install_elapsed_s": 21.651,
+  "post_install_command": [
+    "/Users/comp/.local/node/bin/node",
+    "/Users/comp/Development/gaziyav-review-117/integration/desktop/test/smoke.mjs"
+  ],
+  "post_install_profile": "/Users/comp/Development/gaziyav-review-117/profile118-post-install",
+  "post_install_log": "/Users/comp/Development/gaziyav-review-117/native118/post-install/smoke.log",
+  "finished_utc": "2026-12-11T08:58:38.682067+00:00",
+  "pass_": true,
+  "rolled_back": false
+}

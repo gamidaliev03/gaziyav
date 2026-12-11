@@ -1,0 +1,42 @@
+{
+  "combined-regression-118.log": {
+    "raw_copy_sha256": "9197c0fa969107cd686b1eb387640cbf8c7d30d538480171d4596023ec5047b8",
+    "portable_sha256": "9197c0fa969107cd686b1eb387640cbf8c7d30d538480171d4596023ec5047b8",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "web-build-118.log": {
+    "raw_copy_sha256": "3c4ca969004c79e290afc094ffa9797867252076c4984eabfdfb08604b8332e0",
+    "portable_sha256": "db4070dff8a0d5487e73e7603c9a78004c952e4fe06bdaa02cb62f73e62ce8b2",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "post-install-smoke.log": {
+    "raw_copy_sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b",
+    "portable_sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "package-118.log": {
+    "raw_copy_sha256": "ba4200c68de5306652908eea390964f7abebfd3f727c7876c0b1e9470b3c5d0a",
+    "portable_sha256": "ba4200c68de5306652908eea390964f7abebfd3f727c7876c0b1e9470b3c5d0a",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "strict-i18n-118.log": {
+    "raw_copy_sha256": "3cd6bdb2bd7b2fad9f62e94ca1453bee3f0f65015a76b8eb83f448187aaaaa9b",
+    "portable_sha256": "3cd6bdb2bd7b2fad9f62e94ca1453bee3f0f65015a76b8eb83f448187aaaaa9b",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "typecheck-118.log": {
+    "raw_copy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "portable_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "candidate-smoke.log": {
+    "raw_copy_sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b",
+    "portable_sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  },
+  "export118-decode.log": {
+    "raw_copy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "portable_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "normalization": "line endings/trailing whitespace only; original raw logs retained outside repo at receipt paths"
+  }
+}

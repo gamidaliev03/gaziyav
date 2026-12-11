@@ -1,0 +1,542 @@
+$ node scripts/montage-bundle.mjs && next build
+montage-bundle: /Users/comp/Development/gaziyav-review-117/integration/apps/web/public/montage-bundle in 6.2 s
+Starting content-collections content-collections.ts
+build started ...
+... finished build of 1 collection and 0 documents in 8ms
+▲ Next.js 16.2.4 (Turbopack)
+
+  Creating an optimized production build ...
+Turbopack build encountered 21 warnings:
+./apps/web/src/library/server/index-store.ts:299:27
+The file pattern ('/ROOT/apps/web/public/' <dynamic> | '/ROOT/apps/web/public' <dynamic>) matches 13864 files in [project]/apps/web
+  [90m297 |[0m 		[36mconst[0m id = [32m`xa-[0m${shortHash(r.id)[32m}`[0m;
+  [90m298 |[0m 		[36mconst[0m part = r.k === [32m"music"[0m ? [32m"Music"[0m : [32m"Sound Effects"[0m;
+[31m[1m>[0m [90m299 |[0m 		[36mconst[0m candidate = r.f ? path.resolve(pub, r.f) : [36mnull[0m;
+  [90m    |[0m                         [31m[1m^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m300 |[0m 		[36mconst[0m local = candidate?.startsWith(pub + path.sep) && fs.statSync(candidate, { throwIfNo...
+  [90m301 |[0m 		[36mconst[0m file = [32m`extra/[0m${path.basename(r.id)[32m}`[0m;
+  [90m302 |[0m 		[36mconst[0m host = (process.env.[33mSTUDIO_EXTRA_AUDIO_URL[0m || (r.f ? [33mBUNDLED_EXTRA_SOURCE[0m : [32m"https:.[0m..
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/library/server/index-store.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/library/server/index-store.ts
+    ./apps/web/src/app/api/library/[...path]/route.ts
+
+
+./apps/web/src/app/api/own/[...path]/route.ts:50:17
+The file pattern ('null/' <dynamic> '.' <dynamic> | <dynamic> '/' <dynamic> '.' <dynamic> | 'null' <dynamic> '.' <dynamic> | <dynamic> '.' <dynamic>) matches 16882 files in [project]/apps/web
+  [90m48 |[0m ...] = [];
+  [90m49 |[0m ...rl] [36mof[0m urls.entries()) {
+[31m[1m>[0m [90m50 |[0m ...oin(directory, [32m`[0m${index[32m}.[0m${output === [32m"image"[0m ? [32m"png"[0m : output === [32m"audio"[0m ? [32m"wav"[0m : [32m"m...[0m
+  [90m   |[0m    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m51 |[0m ...t[32m}.[0m${process.pid[32m}-[0m${crypto.randomUUID()[32m}.part`[0m;
+  [90m52 |[0m ...
+  [90m53 |[0m ...sult(url, part, signal);
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import trace:
+  App Route:
+    ./apps/web/src/app/api/own/[...path]/route.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/src/production/server/originals.ts:24:10
+The file pattern (<dynamic> '/' <dynamic> | 'undefined/' <dynamic> | <dynamic> | 'undefined' <dynamic>) matches 11262 files in [project]/apps/web
+  [90m22 |[0m 		[36mconst[0m parent = path.dirname(abs);
+  [90m23 |[0m 		[36mif[0m (parent === abs) [36mreturn[0m abs;
+[31m[1m>[0m [90m24 |[0m 		[36mreturn[0m path.join(resolveAncestor(parent), path.basename(abs));
+  [90m   |[0m        [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m25 |[0m 	}
+  [90m26 |[0m }
+  [90m27 |[0m
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/production/server/originals.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/production/server/originals.ts
+    ./apps/web/src/app/api/studio/[...path]/route.ts
+
+  #3 [Instrumentation]:
+    ./apps/web/src/production/server/originals.ts
+    ./apps/web/src/studio/server/media.ts
+    ./apps/web/src/share/server/store.ts
+    ./apps/web/src/share/server/posts.ts
+    ./apps/web/src/instrumentation.ts
+
+
+./apps/web/src/transcribe/server/whisper.ts:90:14
+The file pattern (<dynamic> '/' <dynamic> | <dynamic> | <dynamic> '/ggml-large-v3-turbo-q8_0.bin' | <dynamic> 'ggml-large-v3-turbo-q8_0.bin' | <dynamic> '/ggml-large-v3-turbo.bin' | <dynamic> 'ggml-large-v3-turbo.bin' | <dynamic> '/ggml-large-v3.bin' | <dynamic> 'ggml-large-v3.bin' | <dynamic> '/ggml-medium.bin' | <dynamic> 'ggml-medium.bin' | <dynamic> '/ggml-small.bin' | <dynamic> 'ggml-small.bin') matches 11262 files in [project]/apps/web
+  [90m88 |[0m 	[36mfor[0m ([36mconst[0m name [36mof[0m [33mPREFERRED[0m) {
+  [90m89 |[0m 		[36mfor[0m ([36mconst[0m dir [36mof[0m dirs) {
+[31m[1m>[0m [90m90 |[0m 			[36mconst[0m p = path.join(dir, name);
+  [90m   |[0m           [31m[1m^^^^^^^^^^^^^^^^^^^^[0m
+  [90m91 |[0m 			[36mif[0m (readableSpeechModel(p)) [36mreturn[0m p;
+  [90m92 |[0m 		}
+  [90m93 |[0m 	}
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/transcribe/server/whisper.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/transcribe/server/whisper.ts
+    ./apps/web/src/app/api/transcribe/[...path]/route.ts
+
+  #3 [Instrumentation]:
+    ./apps/web/src/transcribe/server/whisper.ts
+    ./apps/web/src/studio/server/my-voices.ts
+    ./apps/web/src/app/api/voice-sample/[id]/route.ts
+    ./apps/web/src/modal/provider.ts
+    ./apps/web/src/fal/server.ts
+    ./apps/web/src/instrumentation.ts
+
+
+./apps/web/src/studio/server/separate-run.ts:99:14
+The file pattern (<dynamic> '/.' <dynamic> | <dynamic> '.' <dynamic>) matches 27772 files in [project]/apps/web
+  [90m 97 |[0m 		[36mfor[0m ([36mconst[0m f [36mof[0m job.outputs) {
+  [90m 98 |[0m 			fs.rmSync(f, { force: [36mtrue[0m });
+[31m[1m>[0m [90m 99 |[0m 			fs.rmSync(path.join(path.dirname(f), [32m`.[0m${path.basename(f)[32m}`[0m), { force: [36mtrue[0m });
+  [90m    |[0m           [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m100 |[0m 		}
+  [90m101 |[0m 		options.onLine?.([32m"PROGRESS 0"[0m);
+  [90m102 |[0m 	}
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/studio/server/separate-run.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/studio/server/separate-run.ts
+    ./apps/web/src/hear/score-server.ts
+    ./apps/web/src/app/api/hear/score/route.ts
+
+  #3 [Instrumentation]:
+    ./apps/web/src/studio/server/separate-run.ts
+    ./apps/web/src/studio/server/audio-ai.ts
+    ./apps/web/src/app/api/voice-sample/[id]/route.ts
+    ./apps/web/src/modal/provider.ts
+    ./apps/web/src/fal/server.ts
+    ./apps/web/src/instrumentation.ts
+
+
+./apps/web/src/export/server/files.ts:481:38
+The file pattern (<dynamic> '/Export' | <dynamic> 'Export' | <dynamic> '/' <dynamic> | <dynamic>) matches 11262 files in [project]/apps/web
+  [90m479 |[0m ...[36mync[0m [36mfunction[0m saveToFolder({ body, folder, name, signal }: { body: [33mReadableStream[0m<[33mUint8...[0m
+  [90m480 |[0m ...r = checkFolder(folder);
+[31m[1m>[0m [90m481 |[0m ...rget = assertContained(dir, path.join(dir, safeName(name)));
+  [90m    |[0m                                [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m482 |[0m ...rt = partPath(target);
+  [90m483 |[0m ...
+  [90m484 |[0m ...riteBody(body, part, signal);
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/export/server/files.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/export/server/files.ts
+    ./apps/web/src/app/api/export/transcode/route.ts
+
+
+./apps/web/src/export/server/files.ts:693:45
+The file pattern (<dynamic> '/Export' | <dynamic> 'Export' | <dynamic> '/' <dynamic> | <dynamic>) matches 11262 files in [project]/apps/web
+  [90m691 |[0m ...
+  [90m692 |[0m ...r(folder);
+[31m[1m>[0m [90m693 |[0m ...ed(targetDir, path.join(targetDir, safeName(name || path.basename(file))));
+  [90m    |[0m                  [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m694 |[0m ...e(file, target, signal);
+  [90m695 |[0m ...
+  [90m696 |[0m ...), { recursive: [36mtrue[0m, force: [36mtrue[0m });
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/export/server/files.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/export/server/files.ts
+    ./apps/web/src/app/api/export/transcode/route.ts
+
+
+./apps/web/src/studio/server/local-files.ts:20:42
+The file pattern (<dynamic> '/Movies' | <dynamic> 'Movies' | <dynamic> '/Videos' | <dynamic> 'Videos' | <dynamic> '/Downloads' | <dynamic> 'Downloads' | <dynamic> '/Desktop' | <dynamic> 'Desktop' | <dynamic> '/Pictures' | <dynamic> 'Pictures' | <dynamic> '/Music' | <dynamic> 'Music' | <dynamic> '/Documents' | <dynamic> 'Documents' | <dynamic> '/' <dynamic> | <dynamic>) matches 11262 files in [project]/apps/web
+  [90m18 |[0m 	[36mconst[0m home = os.homedir();
+  [90m19 |[0m 	[36mconst[0m space = process.env.[33mSTUDIO_DOWNLOADS_DIR[0m ? [process.env.[33mSTUDIO_DOWNLOADS_DIR[0m] : [];
+[31m[1m>[0m [90m20 |[0m 	[36mreturn[0m [...space, ...[33mFOLDERS[0m.map((f) => path.join(home, f))].filter((d) => fs.existsSync(d));
+  [90m   |[0m                                         [31m[1m^^^^^^^^^^^^^^^^^^[0m
+  [90m21 |[0m }
+  [90m22 |[0m
+  [90m23 |[0m [36mconst[0m kindOf = (file: string) => [33mKINDS[0m[path.extname(file).slice([35m1[0m).toLowerCase()];
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/studio/server/local-files.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/studio/server/local-files.ts
+    ./apps/web/src/app/api/studio/[...path]/route.ts
+
+
+./apps/web/src/library/server/index-store.ts:216:16
+The file pattern (<dynamic> '/sfx' | 'null/sfx' | <dynamic> 'sfx' | 'nullsfx' | <dynamic> '/' <dynamic> | 'null/' <dynamic> | <dynamic> | 'null' <dynamic> | <dynamic> '/music' | 'null/music' | <dynamic> 'music' | 'nullmusic') matches 11262 files in [project]/apps/web
+  [90m214 |[0m 		[[32m"music"[0m, [32m"music"[0m],
+  [90m215 |[0m 	] [36mas[0m [36mconst[0m) {
+[31m[1m>[0m [90m216 |[0m 		[36mconst[0m base = path.join(root, sub);
+  [90m    |[0m              [31m[1m^^^^^^^^^^^^^^^^^^^^[0m
+  [90m217 |[0m 		[36mfor[0m ([36mconst[0m file [36mof[0m walk(base)) {
+  [90m218 |[0m 			[36mconst[0m rel = path.relative(base, file);
+  [90m219 |[0m 			[36mconst[0m parts = rel.split(path.sep);
+
+Overly broad patterns can lead to build performance issues and over bundling.
+
+Import traces:
+  #1 [App Route]:
+    ./apps/web/src/library/server/index-store.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+  #2 [App Route]:
+    ./apps/web/src/library/server/index-store.ts
+    ./apps/web/src/app/api/library/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/agent/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0em4bu9._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/captions/translate/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0uw2c8_._.js
+  [output]/apps/web/.next/server/chunks/_08mlgdq._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/cloud/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0wfp5y9._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/fal/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__02q91si._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/images/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__07jdu.j._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/mcp/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0rhehpj._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/ondevice/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__082~mu3._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/production/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__04skdtm._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/studio/[...path]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0n2k3av._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/text/titles/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__10fjz_s._.js
+  [output]/apps/web/.next/server/chunks/_0-rovk-._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+./apps/web/next.config.ts
+Encountered unexpected file in NFT list
+A file was traced that indicates that the whole project was traced unintentionally. Somewhere in the import trace below, there are:
+- filesystem operations (like path.join, path.resolve or fs.readFile), or
+- very dynamic requires (like require('./' + foo)).
+To resolve this, you can
+- remove them if possible, or
+- only use them in development, or
+- make sure they are statically scoped to some subfolder: path.join(process.cwd(), 'data', bar), or
+- add ignore comments: path.join(/*turbopackIgnore: true*/ process.cwd(), bar)
+
+Output asset trace:
+  [output]/apps/web/.next/server/app/api/voice-sample/[id]/route.js
+  [output]/apps/web/.next/server/chunks/[root-of-the-server]__0yy-nha._.js
+
+Import trace:
+  App Route:
+    ./apps/web/next.config.ts
+    ./apps/web/src/app/api/own/[...path]/route.ts
+
+
+✓ Compiled successfully in 19.7s
+  Running TypeScript ...
+  Finished TypeScript in 35.9s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/8) ...
+  Generating static pages using 7 workers (2/8)
+  Generating static pages using 7 workers (4/8)
+  Generating static pages using 7 workers (6/8)
+✓ Generating static pages using 7 workers (8/8) in 412ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /api/agent/[...path]
+├ ƒ /api/agentview
+├ ƒ /api/assist/[...path]
+├ ƒ /api/audio/[...path]
+├ ƒ /api/auth/[...all]
+├ ƒ /api/captions/translate
+├ ƒ /api/cloud/[...path]
+├ ƒ /api/content/[...path]
+├ ƒ /api/export/cache
+├ ƒ /api/export/file
+├ ƒ /api/export/manifest
+├ ƒ /api/export/place
+├ ƒ /api/export/proven
+├ ƒ /api/export/rendered
+├ ƒ /api/export/save
+├ ƒ /api/export/transcode
+├ ƒ /api/export/verify
+├ ƒ /api/fal/[...path]
+├ ƒ /api/fonts/[file]
+├ ƒ /api/hardware
+├ ƒ /api/health
+├ ƒ /api/hear/[...path]
+├ ƒ /api/hear/score
+├ ƒ /api/images/[...path]
+├ ƒ /api/library/[...path]
+├ ƒ /api/link-preview
+├ ƒ /api/mcp/[...path]
+├ ƒ /api/modal/[...path]
+├ ƒ /api/montage/[...path]
+├ ƒ /api/ondevice/[...path]
+├ ƒ /api/own/[...path]
+├ ƒ /api/production/[...path]
+├ ƒ /api/project-files/[[...path]]
+├ ƒ /api/services/[[...path]]
+├ ƒ /api/settings/storage
+├ ƒ /api/share/[...path]
+├ ƒ /api/studio/[...path]
+├ ƒ /api/text/caption-style
+├ ƒ /api/text/graphics
+├ ƒ /api/text/titles
+├ ƒ /api/transcribe/[...path]
+├ ƒ /api/version
+├ ƒ /api/voice-sample/[id]
+├ ƒ /editor/[project_id]
+└ ○ /projects
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
