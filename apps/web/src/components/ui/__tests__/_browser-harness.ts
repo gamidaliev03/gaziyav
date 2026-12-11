@@ -223,7 +223,14 @@ export async function withBrowserFixture<T>(
 		};
 
 		const pressKey = async (key: string, code: string, windowsVirtualKeyCode: number, waitMs = 60) => {
-			await cdp("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode });
+			const text = key === "Enter" ? "\r" : key === " " ? " " : undefined;
+			await cdp("Input.dispatchKeyEvent", {
+				type: "keyDown",
+				key,
+				code,
+				windowsVirtualKeyCode,
+				...(text ? { text, unmodifiedText: text } : {}),
+			});
 			await cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
 			if (waitMs > 0) await wait(waitMs);
 		};

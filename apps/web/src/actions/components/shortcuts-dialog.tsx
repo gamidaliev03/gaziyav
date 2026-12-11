@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIONS, type TActionWithOptionalArgs } from "@/actions";
 import { generateKeybindingString, useKeybindingsStore } from "@/actions/keybindings-store";
 import { formatShortcut, getShortcutParts, type ShortcutKey } from "@/actions/keybinding";
@@ -200,10 +200,10 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
 						<span>
 							{prompt.kind === "conflict" ? (
 								<>
-									<b>{formatShortcut({ shortcut: prompt.key, isMac })}</b> {t("shortcut already belongs to “{owner}”. Override it?", { owner: describe(prompt.owner) })}
+									<b>{formatShortcut({ shortcut: prompt.key, isMac })}</b> {t("shortcut already belongs to “{owner}”. Override it?", { owner: t(describe(prompt.owner)) })}
 								</>
 							) : prompt.kind === "invalid" ? (
-								prompt.message
+								t(prompt.message)
 							) : (
 								t("Your changes are not saved. Close without saving?")
 							)}
@@ -307,6 +307,7 @@ function ShortcutRow({
 	onClear: () => void;
 }) {
 	const t = useT();
+	const keysButtonRef = useRef<HTMLButtonElement>(null);
 	return (
 		<div className="group flex break-inside-avoid items-center justify-between gap-3 py-1.5" data-action={action}>
 			<button type="button" onClick={onRecord} className="min-h-7 min-w-0 flex-1 cursor-pointer text-left text-sm" title={t("Click, then press the new keys")}>
@@ -314,6 +315,7 @@ function ShortcutRow({
 			</button>
 			<div className="flex shrink-0 items-center gap-1">
 				<button
+					ref={keysButtonRef}
 					type="button"
 					onClick={onRecord}
 					className={cn("focus-visible:ring-ring flex min-h-6 min-w-6 cursor-pointer items-center justify-center gap-1.5 rounded-md px-1 text-sm outline-none focus-visible:ring-2", isRecording && "ring-primary ring-1")}
@@ -341,15 +343,23 @@ function ShortcutRow({
 						))
 					)}
 				</button>
-				<button
-					type="button"
-					aria-label={t("Remove shortcut")}
-					title={t("Remove shortcut")}
-					onClick={onClear}
-					className={cn("text-muted-foreground hover:text-foreground focus-visible:ring-ring invisible grid size-6 place-items-center rounded text-xs outline-none focus-visible:ring-2", keys.length > 0 && "group-hover:visible focus-visible:visible")}
-				>
-					×
-				</button>
+				{keys.length > 0 ? (
+					<button
+						type="button"
+						aria-label={t("Remove shortcut")}
+						title={t("Remove shortcut")}
+						data-testid="shortcuts-remove"
+						onClick={() => {
+							onClear();
+							keysButtonRef.current?.focus();
+						}}
+						className="text-muted-foreground hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded text-xs opacity-0 transition-opacity outline-none group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
+					>
+						×
+					</button>
+				) : (
+					<span aria-hidden className="size-6 shrink-0" />
+				)}
 			</div>
 		</div>
 	);
