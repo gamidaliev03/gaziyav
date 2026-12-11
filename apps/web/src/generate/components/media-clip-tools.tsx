@@ -3,7 +3,7 @@
 // A Media clip's Lipsync / Translate creation surface. The chosen Media asset is already the video input: there is no
 // second clip picker or upload step. The existing media-tools pipeline performs the real work; this component owns only
 // the form, compatible model choice, progress and local takes/history. Nothing runs until words / translated speech exist.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Video01Icon, VolumeHighIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { DUB_LANGUAGES } from "@/assist/languages";
@@ -24,7 +24,6 @@ import type { MediaAsset } from "@/media/types";
 import { chosenModel } from "@/studio/client/actions";
 import { placeOnTimeline } from "@/studio/client/editor-bridge";
 import { lipsyncMediaClip, translateMediaClip } from "@/studio/client/media-tools";
-import { useStudioStore } from "@/studio/client/studio-store";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { useDraft } from "../run";
 import { GenCard, GenList } from "./gen-card";
@@ -91,12 +90,22 @@ export function MediaClipToolDialog({
 	onClose: () => void;
 }) {
 	const t = useT();
+	const editor = useEditor();
 	const projectId = useEditor((e) => e.project.getActiveOrNull()?.metadata.id ?? "");
 	const [text, setText] = useState("");
 	const [language, setLanguage] = useState("en");
 	const [lips, setLips] = useState(asset.type === "video");
 	const [busy, setBusy] = useState<string | null>(null);
 	const [takes, setTakes] = useState<MediaAsset[]>([]);
+	const activeRun = useRef<AbortController | null>(null);
+	useEffect(() => {
+		setBusy(null);
+		setTakes([]);
+		return () => {
+			activeRun.current?.abort();
+			activeRun.current = null;
+		};
+	}, [projectId, asset.id, kind]);
 	// The Voice-over tool's own voice (its draft): the same voice the tool would speak with.
 	const [speaker] = useDraft("voice.speaker", "");
 	const seconds = Math.max(1, asset.duration ?? 1);
@@ -128,25 +137,31 @@ export function MediaClipToolDialog({
 					: "";
 	const sourceUrl = useMediaObjectUrl(asset);
 	const isVideo = asset.type === "video";
-	const hasResults = takes.length > 0 || Boolean(busy);
+	const hasResults = takes.length > 0;
 
 	const go = async () => {
-		if (busy || problem || (kind === "lipsync" && !text.trim())) return;
+		if (activeRun.current || busy || problem || (kind === "lipsync" && !text.trim())) return;
+		const ctl = new AbortController();
+		activeRun.current = ctl;
+		const current = () => activeRun.current === ctl && !ctl.signal.aborted && editor.project.getActiveOrNull()?.metadata.id === projectId;
 		try {
 			setBusy(t("Starting"));
-			const stage = (s: string) => setBusy(t(s));
-			if (wantsLips && activeModel) useStudioStore.getState().patch(projectId, { model: activeModel });
-			const made =
-				kind === "lipsync"
-					? await lipsyncMediaClip(asset, { text: text.trim(), speaker, lang: "auto" }, stage)
-					: await translateMediaClip(asset, { language, speaker, lips }, stage);
+			const stage = (s: string) => { if (current()) setBusy(t(s)); };
+			const options = { speaker, modelId: wantsLips ? activeModel : undefined, signal: ctl.signal };
+			const made = kind === "lipsync"
+				? await lipsyncMediaClip(asset, { text: text.trim(), lang: "auto", ...options }, stage)
+				: await translateMediaClip(asset, { language, lips, ...options }, stage);
+			if (!current()) return;
 			toast.success(made ? t("{name} added to Media", { name: made.name }) : t("The voice is in Media"));
 			if (made) setTakes((current) => [made, ...current.filter((take) => take.id !== made.id)]);
 			else onClose();
 		} catch (e) {
-			toast.error((e instanceof Error ? e.message : String(e)).split("\n\nDetails:")[0]);
+			if (current()) toast.error((e instanceof Error ? e.message : String(e)).split("\n\nDetails:")[0]);
 		} finally {
-			setBusy(null);
+			if (activeRun.current === ctl) {
+				activeRun.current = null;
+				setBusy(null);
+			}
 		}
 	};
 
@@ -167,7 +182,7 @@ export function MediaClipToolDialog({
 					<ToolLayout
 						composerMode="unified"
 						resultsState={hasResults ? "populated" : "empty"}
-						resultsCount={takes.length + (busy ? 1 : 0)}
+						resultsCount={takes.length}
 						form={
 							<div className="flex shrink-0 grow flex-col gap-3 p-3 @[40rem]/composer:p-4" data-media-clip-form>
 								{/* Compact source asset header chip + clean preview */}
@@ -280,7 +295,7 @@ export function MediaClipToolDialog({
 											<SelectContent>
 												{LANGUAGES.map((l) => (
 													<SelectItem key={l.code} value={l.code} className="text-xs">
-														{l.name}
+														{t(l.name)}
 													</SelectItem>
 												))}
 											</SelectContent>
@@ -305,12 +320,6 @@ export function MediaClipToolDialog({
 						}
 						results={
 							<div className="flex flex-col gap-2 p-3 empty:hidden" data-media-clip-results>
-								{busy && (
-									<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium text-foreground">
-										<Spinner className="size-3.5 shrink-0" />
-										<span className="truncate">{busy}</span>
-									</div>
-								)}
 								{takes.length > 0 && (
 									<GenList kind={asset.type === "audio" ? "audio" : "video"}>
 										{takes.map((made) => (
@@ -343,13 +352,23 @@ export function MediaClipToolDialog({
 									)}
 									<div className="flex flex-wrap items-center justify-end gap-2">
 										{busy && (
-											<span className="text-[var(--gz-ai)] mr-auto flex min-w-0 items-center gap-2 text-xs font-medium">
-												<Spinner className="size-3.5 shrink-0" />
+											<span role="status" aria-live="polite" className="text-[var(--gz-ai)] mr-auto flex min-w-0 flex-1 items-center gap-2 text-xs font-medium">
+												<Spinner className="size-3.5 shrink-0" role="presentation" aria-hidden="true" />
 												<span className="truncate">{busy}</span>
 											</span>
 										)}
-										<Button variant="ghost" className="h-8" disabled={!!busy} onClick={onClose}>
-											{t("Close")}
+										<Button
+											variant="ghost"
+											className="h-8 shrink-0"
+											onClick={() => {
+												if (!busy) return onClose();
+												activeRun.current?.abort();
+												activeRun.current = null;
+												setBusy(null);
+											}}
+											data-media-clip-cancel={busy ? "" : undefined}
+										>
+											{t(busy ? "Cancel" : "Close")}
 										</Button>
 										<Button
 											className="h-8"
@@ -359,7 +378,7 @@ export function MediaClipToolDialog({
 											onClick={() => void go()}
 											data-media-clip-tool-run
 										>
-											{busy && <Spinner className="size-3" />}
+											{busy && <Spinner className="size-3" role="presentation" aria-hidden="true" />}
 											{takes.length ? t("Another take") : t(kind === "lipsync" ? "Lipsync" : "Translate")}
 										</Button>
 									</div>

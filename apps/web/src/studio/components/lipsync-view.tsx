@@ -50,6 +50,7 @@ import { ToolFormGrid, ToolLayout } from "@/generate/components/tool-layout";
 import { VoiceLanguage } from "@/generate/components/voice-language";
 import { myCards, type VoiceCard, VoicePicker } from "@/generate/components/voice-picker";
 import { useHandover } from "@/generate/handover";
+import { useDraft } from "@/generate/run";
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "@/generate/service-voices";
 import { t as tr, useLang, useT } from "@/i18n";
 import { chooseHere } from "@/settings/project-defaults";
@@ -75,6 +76,7 @@ import {
 	importToMedia,
 	placeOnTimeline,
 	projectFps,
+	selectedVideoId,
 	videoClipCount,
 } from "@/studio/client/editor-bridge";
 import type { FitChoice } from "@/studio/client/fit";
@@ -94,6 +96,7 @@ import {
 } from "@/studio/client/studio-store";
 import { showTake, takesOf } from "@/studio/client/takes";
 import { setVoiceFromFile } from "@/studio/client/voice-file";
+import { setVoiceFromClip } from "@/studio/client/voice-clip-recording";
 import { audioUnder, setVoiceFromAsset, setVoiceFromTimeline } from "@/studio/client/voice-timeline";
 import { estimateSpeechSeconds, formatNumber, LIPSYNC_TAIL_SECONDS } from "@/studio/shared/models";
 import type { TimelineElement } from "@/timeline";
@@ -153,6 +156,11 @@ export function LipsyncView() {
 	const incomingSound = useHandover((s) => (s.lipsyncAudio?.projectId === projectId ? s.lipsyncAudio : null));
 	const assets = useEditor((e) => e.media.getAssets(), ["media"]);
 	const photo = useSelectedPhoto();
+	const [targetCleared, setTargetCleared] = useDraft("lipsync.targetCleared", false);
+	const selectedClipId = useEditor((e) => selectedVideoId(e));
+	useEffect(() => {
+		if (selectedClipId) setTargetCleared(false);
+	}, [selectedClipId, setTargetCleared]);
 
 	// Primitive snapshots of the timeline, so the window follows the selection without re-rendering on every frame.
 	const pins = useStudioStore((s) => s.pins);
@@ -167,7 +175,7 @@ export function LipsyncView() {
 		return c ? audioUnder(e, c.at, c.at + c.length).length : 0;
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the pin changes the picked clip
-	const clip = useMemo(() => (!photo && clipKey.length ? currentClip(editor) : null), [clipKey.join("|"), photo, pins, editor]);
+	const clip = useMemo(() => (!photo && clipKey.length && (!targetCleared || selectedClipId) ? currentClip(editor) : null), [clipKey.join("|"), photo, pins, editor, targetCleared, selectedClipId]);
 	// Everything below is this clip's: its draft, its run, its card (another clip never shows them).
 	const key = clip ? draftKey(projectId, clip.elementId) : projectId;
 	const clipId = clip?.elementId ?? null;
@@ -318,11 +326,7 @@ export function LipsyncView() {
 			void prepareRecording((signal) => setVoiceFromAsset(key, asset, signal));
 			return;
 		}
-		if (picked.from === "clip") {
-			const asset = editor.media.getAssets().find((a) => a.id === picked.mediaId);
-			if (!asset) return;
-			void prepareRecording((signal) => setVoiceFromAsset(key, asset, signal));
-		}
+		if (picked.from === "clip") void prepareRecording((signal) => setVoiceFromClip(editor, key, picked, signal));
 	};
 
 	const useAudioUnderClip = () => {
@@ -395,7 +399,10 @@ export function LipsyncView() {
 			if (trackId) {
 				editor.selection.setSelectedElements({ elements: [{ trackId, elementId: picked.elementId }] });
 			}
-			if (picked.type === "video") pin(projectId, picked.elementId);
+			if (picked.type === "video") {
+				pin(projectId, picked.elementId);
+				setTargetCleared(false);
+			}
 			return;
 		}
 		if (picked.from === "media") {
@@ -993,13 +1000,12 @@ export function LipsyncView() {
 				? fileName
 				: voiceCards.find((voice) => voice.id === voiceNow)?.name || draft.voiceName || t("Selected voice");
 
-	// Truthful resultsState derived from real Lipsync takes + active/failed job — NEVER GenStage.takeCount!
-	const hasLipsyncResults = Boolean(running || sampleShown || cardRun?.done || versions.length > 0 || footerRun?.error);
+	// Takes contains completed samples and versions. Active runs and errors stay in the persistent footer.
+	const hasLipsyncResults = Boolean(sampleShown || cardRun?.done || versions.length > 0);
 	const lipsyncResultCount =
 		versions.length +
 		(sampleShown ? 1 : 0) +
-		(cardRun?.done && !versions.some((v) => v.assetId === cardRun.result?.assetId) ? 1 : 0) +
-		(running ? 1 : 0);
+		(cardRun?.done && !versions.some((v) => v.assetId === cardRun.result?.assetId) ? 1 : 0);
 
 	if (!projectId) return null;
 	if (photo && !incomingSound) {
@@ -1036,15 +1042,6 @@ export function LipsyncView() {
 					<ToolFormGrid
 						kind="lipsync"
 						attrs={{ "data-lipsync-form": "" }}
-						status={
-							footerRun?.error && !busy ? (
-								<RunStatus
-									run={footerRun}
-									onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)}
-									onRetry={retryRun}
-								/>
-							) : undefined
-						}
 						source={
 							<div
 								className="border-[var(--gz-panel-edge,var(--border))] bg-card/75 flex min-w-0 flex-col gap-2 rounded-xl border p-2.5"
@@ -1069,6 +1066,7 @@ export function LipsyncView() {
 										if (next.length === 0) {
 											pin(projectId, undefined);
 											editor.selection.clearSelection();
+											setTargetCleared(true);
 											return;
 										}
 										void applyTargetSource(next[0].source);
@@ -1286,6 +1284,11 @@ export function LipsyncView() {
 											</button>
 										)}
 									</div>
+								)}
+								{speech?.recordingSource && (
+									<p className="text-muted-foreground min-w-0 break-words text-[11px] tabular-nums" data-lipsync-recording-range>
+										{t("Source")}: <span data-no-translate>{speech.recordingSource.name}</span> · {tc(speech.recordingSource.from)}–{tc(speech.recordingSource.from + speech.recordingSource.length)}
+									</p>
 								)}
 								{speech && (
 									<div className="flex items-center gap-2" data-speech>
@@ -1534,22 +1537,6 @@ export function LipsyncView() {
 			}
 			results={
 				<div ref={results} className="flex flex-col gap-2 p-3 empty:hidden" data-lipsync-results>
-					{running && footerRun && (
-						<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] rounded-xl border p-2.5">
-							<RunProgress
-								run={footerRun}
-								eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")}
-								steps={chainSteps(footerRun)}
-							/>
-						</div>
-					)}
-					{footerRun?.error && !busy && (
-						<RunStatus
-							run={footerRun}
-							onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)}
-							onRetry={retryRun}
-						/>
-					)}
 					{sampleShown && (
 						<SamplePlayer
 							run={sampleShown}
@@ -1608,8 +1595,13 @@ export function LipsyncView() {
 			}
 			foot={
 				<>
+					{footerRun?.error && !busy && (
+						<div className="max-h-[min(12rem,35dvh)] shrink-0 overflow-y-auto p-2" role="alert" data-lipsync-error>
+							<RunStatus run={footerRun} onDismiss={() => setRun(footerRun.kind, undefined, footerRun === sampleRun ? sampleKey(key) : key)} onRetry={retryRun} />
+						</div>
+					)}
 					{running && footerRun && (
-						<div className="bg-background flex shrink-0 flex-col border-t p-2" data-lipsync-working>
+						<div className="bg-background flex shrink-0 flex-col border-t p-2" data-lipsync-working role="status" aria-live="polite">
 							<RunProgress
 								run={footerRun}
 								eta={footerRun.kind === "lipsync" ? undefined : t("10–30 s")}
@@ -1635,7 +1627,7 @@ export function LipsyncView() {
 								className="text-muted-foreground flex items-center gap-1.5 text-xs"
 								data-lipsync-recording-progress
 							>
-								<Spinner className="size-3.5" />
+								<Spinner className="size-3.5" role="presentation" aria-hidden="true" />
 								{t("Preparing the recording…")}
 							</span>
 						)}

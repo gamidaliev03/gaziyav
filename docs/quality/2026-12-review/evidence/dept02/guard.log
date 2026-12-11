@@ -1,0 +1,26 @@
+Chrome: /Users/comp/.cache/puppeteer/chrome-headless-shell/mac_arm-159.0.8154.59/chrome-headless-shell-mac-arm64/chrome-headless-shell
+FFmpeg: /Users/comp/.local/bin/ffmpeg
+Compiling full production Tailwind CSS...
+Bundling 100% REAL production Worktree C2 components...
+Running Probe 1: Risk #8 Video Translator Computer File + Media Pool...
+pre1a: {"ready":true,"htmlLen":23184,"hasAdd":true,"errs":{"consoleErrors":[],"pageErrors":[]},"snippet":"\n<div id=\"root\"><div class=\"panel flex h-full w-full flex-col overflow-hidden bg-[var(--background)] text-[var(--foreground)]\" data-tool-window=\"true\" data-ai-window=\"translator\" data-materials-section=\"translator\"><div class=\"flex min-h-0 flex-1 flex-col\" data-avatar-section=\"translator\"><div class"}
+fileAttachState: {"route":"media","sourceKind":"file","dest":"media","chipName":"computer-camera-clip.mp4","outputLabel":"Save to Media library","videoSrc":"blob:http://127.0.0.1:53374/7cc7207e-9a5b-4427-8192-d7ee2b27991b","blobStats":{"active":1,"created":2,"revoked":1}}
+afterFileTranslate: {"text":"Translated (en): Компьютерный ролик","original":"Heard: Компьютерный ролик","mediaDestBanner":"Save to Media library · Timeline stays untouched","landsText":"Save to Media library","errorText":null}
+afterBgTimelineSelect: {"chipName":"computer-camera-clip.mp4","route":"media","sourceKind":"file","text":"Translated (en): Компьютерный ролик","hasLipsync":true,"hasDub":true}
+voiceOnlyChecked: unchecked
+voiceOnlyState: {"resultsState":"populated","mediaTakeCount":1,"timelineInserts":0,"spendAsks":[{"what":"Qwen3 TTS","cost":0.02,"description":"Create a voice-over with Qwen3 TTS.","scope":{"backend":"modal","account":"qa-c2-modal"}}],"errorText":null}
+dubLipsyncState: {"resultsState":"populated","mediaTakeCount":2,"timelineInserts":0,"spendAsks":[{"what":"Video translator","cost":0.1494,"description":"Dub into English with Qwen3 TTS. · Lipsync with TBDub Teacher · Lipsync, about 2.5 s of video: up to $0.1494 · Save to Media library"}],"errorText":null}
+Capturing Screenshot 1: 01-after-c2-translator-1440x900-media.png...
+Running Probe 2 + Screenshot 2: Lipsync Studio 1440x900...
+Running Probe 3 + Screenshot 3: Voice-over RU 1440x900 Disconnected...
+Capturing Screenshot 4: 04-after-c2-lipsync-720x600-light.png...
+Running 4-viewport Dark/Light matrix...
+QA COMPLETE! Results saved to /Users/comp/Development/gaziyav-review-117/tools-evidence/guard-results.json
+Screenshots: {
+  translator_media_1440: "/Users/comp/Development/gaziyav-review-117/tools-evidence/guard-shots/01-after-c2-translator-1440x900-media.png",
+  lipsync_1440: "/Users/comp/Development/gaziyav-review-117/tools-evidence/guard-shots/02-after-c2-lipsync-1440x900.png",
+  voice_ru_1440_empty: "/Users/comp/Development/gaziyav-review-117/tools-evidence/guard-shots/03-after-c2-voice-1440x900-empty-ru.png",
+  lipsync_720_light: "/Users/comp/Development/gaziyav-review-117/tools-evidence/guard-shots/04-after-c2-lipsync-720x600-light.png",
+  longRuError: "/Users/comp/Development/gaziyav-review-117/tools-evidence/guard-shots/05-long-ru-error-720x600.png",
+}
+DEPT02 assertions PASS: trim/reopen/range, one status, bounded error/retry/cancel, removal/reselection, Voice layout, late-stage/finally/project guards

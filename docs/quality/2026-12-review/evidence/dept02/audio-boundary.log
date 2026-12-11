@@ -1,0 +1,9 @@
+bun test v1.2.18 (0d4089ea)
+
+src/studio/client/__tests__/voice-clip-recording.browser.test.ts:
+(pass) timeline Recording uploads only the picked audio, preserves retime and durable Media identity, and rejects stale work [1329.93ms]
+
+ 1 pass
+ 0 fail
+ 21 expect() calls
+Ran 1 test across 1 file. [1440.00ms]

@@ -5,7 +5,7 @@
 // Create. The chosen voice has a place of its own above the grid and a tick on its card, so «picked» is never a guess;
 // Create stays pinned to the bottom of the panel wherever the list has scrolled. A take goes into Media and waits on its
 // card under the form (▶, «Add to timeline»); it never goes onto the timeline by itself.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { AiMagicIcon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { openFalSettings, unitPrice, useApiKey, useChoice, useFal } from "@/fal/client";
@@ -28,7 +28,7 @@ import { toast } from "sonner";
 import { insertSourceRange } from "@/components/editor/panels/assets/source/source-monitor";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { GenCard, GenList } from "./gen-card";
-import { ToolFormGrid, ToolLayout } from "./tool-layout";
+import { ToolLayout } from "./tool-layout";
 import { useLang, useT } from "@/i18n";
 import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
 import { isOwnId } from "@/owngpu/catalog";
@@ -56,7 +56,7 @@ function RunOrProgress({ kind, disabled, disabledReason, onRun, label, pulseSign
 		const hasRealProgress = typeof running.progress === "number" && Number.isFinite(running.progress) && running.progress > 0;
 		const pct = hasRealProgress ? Math.min(100, Math.round(running.progress * 100)) : 0;
 		return (
-			<div className="flex flex-col gap-1.5" data-generate-running={kind}>
+			<div className="flex flex-col gap-1.5" data-generate-running={kind} role="status" aria-live="polite">
 				{ownStart && <OwnStartRing ring={ownStart.ring} kind="audio" />}
 				<div className="relative h-9 overflow-hidden rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]">
 					{hasRealProgress ? (
@@ -167,6 +167,17 @@ function LastResult({ kind }: { kind: GeneratorKind }) {
 	);
 }
 
+function VoiceComposer({ status, input, controls }: { status?: ReactNode; input: ReactNode; controls: ReactNode }) {
+	const t = useT();
+	return (
+		<div className="grid min-w-0 content-start items-start gap-4 p-3 @[40rem]/composer:p-4 @[42rem]/composer:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)]" data-tool-composer="voice">
+			{status && <div className="min-w-0 @[42rem]/composer:col-span-2" data-tool-composer-status>{status}</div>}
+			<section className="min-w-0" data-tool-input aria-label={t("Voice-over text")}>{input}</section>
+			<section className="flex min-w-0 flex-col gap-2" data-tool-controls aria-label={t("Settings")}>{controls}</section>
+		</div>
+	);
+}
+
 /** Text to speech: what to say, how it sounds, who says it, then Create. */
 function VoiceForm({ projectId }: { projectId: string }) {
 	const t = useT();
@@ -235,7 +246,8 @@ function VoiceForm({ projectId }: { projectId: string }) {
 		() => allResults.filter((result) => result.kind === "voice" && result.projectId === projectId && !result.hidden).length,
 		[allResults, projectId],
 	);
-	const hasResults = voiceResultCount > 0 || running;
+	// Active progress stays in the persistent footer; Takes contains completed results.
+	const hasResults = voiceResultCount > 0;
 	const estimate = words && !own ? usd(speechUsd(tts, Math.min(words, WS_SPEECH_MAX_CHARS), unitPrice(tts))) : "";
 	const label = savedTake ? t("Show saved voice-over") : estimate ? t("Create · from {price}", { price: estimate }) : t("Create");
 	const voiceName = cards.find((c) => c.id === value)?.name ?? "";
@@ -259,10 +271,9 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			attrs={{ "data-voice-form": "" }}
 			composerMode="unified"
 			resultsState={hasResults ? "populated" : "empty"}
-			resultsCount={voiceResultCount + (running ? 1 : 0)}
+			resultsCount={voiceResultCount}
 			form={
-				<ToolFormGrid
-					kind="voice"
+				<VoiceComposer
 					status={
 						hasVoiceKey === false ? (
 							<div
@@ -357,23 +368,6 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			}
 			results={
 				<div className="flex flex-col gap-2 p-3 empty:hidden">
-					{runningVoice && (
-						<div
-							className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
-							data-voice-active-job=""
-						>
-							<span className="text-foreground min-w-0 truncate font-medium">{runningVoice.stage}</span>
-							<button
-								type="button"
-								aria-label={t("Cancel")}
-								title={t("Cancel")}
-								onClick={() => cancelGenerate("voice")}
-								className="text-muted-foreground hover:text-foreground hover:bg-accent grid size-6 shrink-0 cursor-pointer place-items-center rounded-md"
-							>
-								<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-							</button>
-						</div>
-					)}
 					<LastResult kind="voice" />
 				</div>
 			}

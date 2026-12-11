@@ -289,7 +289,6 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 	const windowed = useAiWindows((s) => s.open.includes(tool.key));
 	const canWindow = tab === "avatar" && !DEMO;
 	const style = toolAccentStyle(tool.accent);
-	const engine = useAiEngineStatus();
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col" data-materials={tab} data-materials-section={tool.key}>
 			<div className="@container/hub flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--gz-divider)] bg-[var(--gz-s1)] px-1.5" data-hub-header>
@@ -311,36 +310,6 @@ function OpenTool({ tab, tool, render, onBack }: { tab: Tab; tool: Tool; render:
 					</span>
 					<span className="truncate" title={t(tool.label)}>{t(tool.label)}</span>
 				</span>
-				{tab === "avatar" && (
-					<Hint label={engine.service ? `${engine.service} · ${t("AI service settings")}` : t("Connect AI")} side="bottom">
-						<button
-							type="button"
-							onClick={openFalSettings}
-							data-hub-tool-engine={engine.service ? engine.service.toLowerCase() : "none"}
-							aria-label={engine.service ? `${engine.service} — ${t("AI service settings")}` : t("Connect AI")}
-							className={cn(
-								"focus-visible:ring-ring hidden h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium text-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 @[22rem]/hub:inline-flex motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
-								engine.connected
-									? engine.service === "WaveSpeed"
-										? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] hover:brightness-105"
-										: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] hover:brightness-105"
-									: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] hover:brightness-105",
-							)}
-						>
-							<span
-								className={cn(
-									"size-1.5 shrink-0 rounded-full",
-									engine.connected
-										? engine.service === "WaveSpeed"
-											? "bg-constructive"
-											: "bg-[var(--gz-ai)]"
-										: "bg-caution",
-								)}
-							/>
-							<span className="truncate">{engine.service ?? t("Connect AI")}</span>
-						</button>
-					</Hint>
-				)}
 				{tab === "avatar" && <CanvasButton where="tool" />}
 				{canWindow && (
 					<Hint label={windowed ? t("Bring back") : t("Open in a window")} side="bottom">

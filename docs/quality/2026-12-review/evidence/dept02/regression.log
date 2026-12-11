@@ -1,0 +1,41 @@
+bun test v1.2.18 (0d4089ea)
+
+src/generate/__tests__/voice-picker-keyboard.browser.test.ts:
+(pass) VoicePicker keyboard search in the real React/Radix components > en: keyboard reaches search, retains typed text and selects only visible voices [3047.52ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > ru: keyboard reaches search, retains typed text and selects only visible voices [2419.52ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > selection, audition, Clone, rename and remove controls remain independent [1683.01ms]
+(pass) VoicePicker keyboard search in the real React/Radix components > short lists keep standard arrow/Enter and Escape behavior without a search field [850.05ms]
+
+src/generate/__tests__/ai-tools-ux.test.ts:
+(pass) Risk #8 — Video Translator real Media/File routing & timeline isolation > empty timeline + Media pool or Computer file resolves to Media route, stays immune to background timeline selection, and renders Save to Media library [46.30ms]
+(pass) Risk #8 — Video Translator real Media/File routing & timeline isolation > translateMediaSourceSpeech transcribes & translates exact Media/File bytes with AbortSignal support and zero timeline access [1.55ms]
+(pass) Risk #5 — Lipsync Studio & Add Voice contracts > LipsyncView uses unified ToolLayout, unified + target & recording chips, VoiceLanguage, all 4 placement modes, and preserves preflight skip gate [34.25ms]
+(pass) Risk #5 — Lipsync Studio & Add Voice contracts > resolveVoiceCloneSample handles File, Media pool, and Timeline clip (with trim) and rejects silent clips [0.52ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > Voice-over uses unified ToolLayout (empty -> populated) and NEVER forces a file '+' onto the text-only TTS script box [16.67ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > MediaClipToolDialog uses unified ToolLayout (collapsed empty right pane) and compact source chip header [0.46ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > ColorMatch replaces playhead bar + <details> with unified '+' chip and resolves Playhead frame, Timeline, Media pool & Computer files [7.02ms]
+(pass) Risk #1, #7 & remaining AI tools — Voice-over, MediaClipTools, ColorMatch, Montage ImageField > Montage ImageField renders compact unified '+' chip (populated & empty states) without crashing on missing asset [1.10ms]
+(pass) Real Headless Chromium: Translator Risk #8 routing, Add Voice VSHELL-111-01 RU Enter guard, Voice panel↔window draft survival, ColorMatch/ImageField, and 5-viewport Dark/Light/RU/EN/Reduced-Motion geometry [4139.61ms]
+
+src/studio/client/__tests__/voice-clip-recording.browser.test.ts:
+(pass) timeline Recording uploads only the picked audio, preserves retime and durable Media identity, and rejects stale work [571.82ms]
+
+src/generate/components/__tests__/studio-hub-and-translator.test.tsx:
+(pass) Studio AI Redesign Dept B — layout & container contracts > ai-windows.tsx removes the max-w-[34rem] straitjacket around Translator
+(pass) Studio AI Redesign Dept B — layout & container contracts > capcut-tabs.tsx lets VideoTranslator fill its container and defines studio tool accents & backend-agnostic chips
+(pass) Studio AI Redesign Dept B — layout & container contracts > video-translator.tsx manages fallback blob URL safely for StrictMode, resets playing on clip change, and places error by stage [0.77ms]
+(pass) Studio AI Redesign Dept B — layout & container contracts > tool-layout.module.css preserves all adaptive rem breakpoints and adds responsive translator split
+(pass) Studio AI Redesign Dept B — layout & container contracts > generate-view.tsx and lipsync-view.tsx preserve critical data-* contracts and include studio engine badge [0.41ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders AI Studio header, Node Canvas hero banner, all 5 rich tool cards, and live engine status for WaveSpeed, Modal, and disconnected states [4.79ms]
+(pass) AI Studio Hub (ai-hub.tsx) > mixed-backend counterexamples: unconfigured active backend never displays the other stored backend as connected [3.35ms]
+(pass) AI Studio Hub (ai-hub.tsx) > preserves OpenTool header and windowed state selectors [1.77ms]
+(pass) AI Studio Hub (ai-hub.tsx) > renders natural Russian labels on AI Studio Hub and Video Translator when UI language is ru [2.80ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders 3-step pipeline, unified + source picker, and full-width unified setup before translation (WaveSpeed) [1.64ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > renders interactive clip preview stage and post-translation dubbing studio with all preserved selectors (Modal) [4.44ms]
+(pass) Video Translator full responsive studio (video-translator.tsx) > surfaces target-language mismatch notice and voice-only replace option when lipsync is off [3.66ms]
+(pass) Unified Studio Polish — Voice-over (generate-view.tsx) > renders Voice-over with studio engine badge for WaveSpeed and Modal while preserving all data-* selectors [3.91ms]
+
+ 27 pass
+ 0 fail
+ 445 expect() calls
+Ran 27 tests across 4 files. [13.99s]
