@@ -1,0 +1,17 @@
+{
+  "code": 0,
+  "signal": null,
+  "last": [
+    "\nDevTools listening on ws://127.0.0.1:9721/devtools/browser/a3a6d38f-02c3-4190-b2d0-44abdb44d2b9\n",
+    "[log] 2026-12-11T10:21:43.024Z [studio] start 1.0.119 electron 44.9.1 (test)\n",
+    "[log] 2026-12-11T10:21:43.312Z [displays] Display (main, the editor): Studio Display 27.1″ 5120×2880 @2x 59.9 Hz, P3 8-bit, SDR, monitor. | No second display connected.\n",
+    "[log] 2026-12-11T10:21:43.891Z [studio] thermal: nominal\n",
+    "[log] 2026-12-11T10:21:44.315Z [own-gpu] wake answered 410\n",
+    "[OpenH264] this = 0x0x11400c39870, Warning:bEnableFrameSkip = 0,bitrate can't be controlled for RC_QUALITY_MODE,RC_BITRATE_MODE and RC_TIMESTAMP_MODE without enabling skip frame.\n",
+    "[log] 2026-12-11T10:25:02.448Z [studio] close paused: failed\n",
+    "[log] 2026-12-11T10:30:05.298Z [studio] close paused: timeout\n",
+    "[log] 2026-12-11T10:31:36.231Z [studio] close paused: failed\n",
+    "[log] 2026-12-11T10:35:19.732Z [studio] close paused: failed\n",
+    "[log] 2026-12-11T10:35:32.132Z [server] stopped (quit, code 0)\n"
+  ]
+}

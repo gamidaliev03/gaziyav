@@ -1,0 +1,231 @@
+{
+  "errors": [],
+  "rejections": [],
+  "panels": [],
+  "crash": false,
+  "loafs": [],
+  "invariants": {
+    "violations": [],
+    "drift": 0
+  },
+  "gone": [],
+  "consoleErrors": [],
+  "networkErrors": [
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.476",
+      "timestamp": 299917.477247,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.488",
+      "timestamp": 299919.189509,
+      "type": "Media",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.485",
+      "timestamp": 299942.485267,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.491",
+      "timestamp": 299967.490173,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.507",
+      "timestamp": 299992.500743,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.510",
+      "timestamp": 300017.507003,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.511",
+      "timestamp": 300042.511542,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.512",
+      "timestamp": 300067.515431,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.513",
+      "timestamp": 300092.523196,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.514",
+      "timestamp": 300117.533353,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.515",
+      "timestamp": 300142.541389,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.516",
+      "timestamp": 300167.550527,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.517",
+      "timestamp": 300192.559696,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.518",
+      "timestamp": 300217.5683,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.519",
+      "timestamp": 300242.578632,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.520",
+      "timestamp": 300267.587373,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.521",
+      "timestamp": 300292.59739,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.528",
+      "timestamp": 300317.606479,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.529",
+      "timestamp": 300342.614636,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.530",
+      "timestamp": 300367.625278,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.531",
+      "timestamp": 300392.636731,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.532",
+      "timestamp": 300417.646054,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.533",
+      "timestamp": 300442.651731,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.534",
+      "timestamp": 300467.65639,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.535",
+      "timestamp": 300492.66014,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.536",
+      "timestamp": 300517.668998,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    },
+    {
+      "method": "Network.loadingFailed",
+      "requestId": "19957.537",
+      "timestamp": 300542.679181,
+      "type": "Fetch",
+      "errorText": "net::ERR_ABORTED",
+      "canceled": true
+    }
+  ]
+}

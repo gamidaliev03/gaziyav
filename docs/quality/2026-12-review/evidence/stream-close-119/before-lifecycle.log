@@ -1,0 +1,38 @@
+bun test v1.2.18 (0d4089ea)
+
+src/export/__tests__/rs119-stream-close-lifecycle.test.ts:
+ 9 | 
+10 | function checkLifecycle(report: Report) {
+11 | 	expect(report.results).toHaveLength(4);
+12 | 	for (const row of report.results) {
+13 | 		expect(row.beforeClose.closedProperty).toBe(true);
+14 | 		expect(row.beforeClose.settled).toBe(false);
+                                       ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at checkLifecycle (/Users/comp/Development/gaziyav-review-117/stream-pump119/apps/web/src/export/__tests__/rs119-stream-close-lifecycle.test.ts:14:35)
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/stream-pump119/apps/web/src/export/__tests__/rs119-stream-close-lifecycle.test.ts:44:2)
+(fail) RS119 stream lifecycle: Bun retains error handling and .part until observed close, including finish errors [16.44ms]
+ 9 | 
+10 | function checkLifecycle(report: Report) {
+11 | 	expect(report.results).toHaveLength(4);
+12 | 	for (const row of report.results) {
+13 | 		expect(row.beforeClose.closedProperty).toBe(true);
+14 | 		expect(row.beforeClose.settled).toBe(false);
+                                       ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at checkLifecycle (/Users/comp/Development/gaziyav-review-117/stream-pump119/apps/web/src/export/__tests__/rs119-stream-close-lifecycle.test.ts:14:35)
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/stream-pump119/apps/web/src/export/__tests__/rs119-stream-close-lifecycle.test.ts:59:3)
+(fail) RS119 stream lifecycle: actual Node 24 honors the same controlled close ordering and original failures [97.10ms]
+
+ 0 pass
+ 2 fail
+ 7 expect() calls
+Ran 2 tests across 1 file. [164.00ms]

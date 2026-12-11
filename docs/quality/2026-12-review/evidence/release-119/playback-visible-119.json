@@ -1,0 +1,14 @@
+{
+  "frames": 360,
+  "median": 16.70000000001164,
+  "p95": 17.099999999976717,
+  "over50": 0,
+  "longTasks": [],
+  "playhead": 804000,
+  "playing": true,
+  "visibility": "visible",
+  "viewport": [
+    1440,
+    900
+  ]
+}

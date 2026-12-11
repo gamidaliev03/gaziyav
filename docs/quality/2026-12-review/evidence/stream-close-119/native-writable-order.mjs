@@ -1,0 +1,12 @@
+import { Writable } from "node:stream";
+const events = [];
+const out = new Writable({ write(_chunk, _encoding, done) { done(); }, destroy(error, done) { done(error); } });
+out.on("error", (error) => events.push({ type: "error", message: error.message }));
+out.on("close", () => events.push({ type: "close" }));
+await Promise.resolve();
+out.destroy(new Error("controlled native Writable destroy"));
+const afterDestroy = { closed: out.closed, observed: events.map((event) => event.type) };
+await Promise.resolve();
+const afterMicrotask = { closed: out.closed, observed: events.map((event) => event.type) };
+await new Promise(setImmediate);
+console.log(JSON.stringify({ runtime: process.versions.bun ? "Bun " + process.versions.bun : process.version, afterDestroy, afterMicrotask, final: events }));

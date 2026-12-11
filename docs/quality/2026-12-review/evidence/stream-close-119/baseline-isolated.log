@@ -1,0 +1,10 @@
+bun test v1.2.18 (0d4089ea)
+
+src/export/__tests__/rs111-02-stream-pump.test.ts:
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > Bun: simulated ENOSPC and premature close during pending read settle promptly, cancel producer, remove .part, and emit 0 unhandledRejection [91.82ms]
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > real Node 24 runtime: EACCES (0555), ENOSPC, premature close, abort, drain backpressure, and fsync/rename all pass with 0 unhandledRejection [514.48ms]
+
+ 2 pass
+ 0 fail
+ 43 expect() calls
+Ran 2 tests across 1 file. [657.00ms]

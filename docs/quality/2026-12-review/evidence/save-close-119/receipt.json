@@ -1,0 +1,44 @@
+{
+  "baselineRef": "2f12646f425d401d4a08a0050097964620e8a606",
+  "checkpointCommit": "7c99dc55f2e391a0c2cf9d0be2b354b215b40477",
+  "sourceCommit": "989202550c57b924afaf3a2411d793b0822e64e0",
+  "runs": {
+    "before-node.tap": {
+      "exit": 1,
+      "sourceRef": "2f12646f425d401d4a08a0050097964620e8a606",
+      "summary": [
+        "# tests 11",
+        "# pass 1",
+        "# fail 10"
+      ]
+    },
+    "before-cleanup-race.tap": {
+      "exit": 1,
+      "sourceRef": "7c99dc55f2e391a0c2cf9d0be2b354b215b40477",
+      "summary": [
+        "# tests 1",
+        "# pass 0",
+        "# fail 1"
+      ]
+    },
+    "after-node.tap": {
+      "exit": 0,
+      "sourceRef": null,
+      "summary": [
+        "# tests 30",
+        "# pass 30",
+        "# fail 0"
+      ]
+    }
+  },
+  "sourceSha256": {
+    "desktop/main.js": "c425128787b583587921cdeafe151d67e00bcd4abab61c92cde69ea43b92bc52",
+    "desktop/modules/close-guard.js": "6683bbfcb28a78e33db92e189846cd6027997a961ac6cc302d6600ad4e44fbae",
+    "desktop/test/_close-fixture.cjs": "7819df6731bf1997f3de98281c5188b8914d7b4168b498d652e56481ba5996e3",
+    "desktop/test/close-guard.test.cjs": "b0b2716f8a023ac3c5e7f7ed64825776aab8be4ce08f5f5f23b3cc0355bb9318",
+    "desktop/test/close-durability.test.cjs": "ec2d5cec145159a083c1368f1c5428e456ff12bf84b44c60c4b8e9a49ee6ca15"
+  },
+  "noNativeProcess": true,
+  "noNetwork": true,
+  "noUserData": true
+}

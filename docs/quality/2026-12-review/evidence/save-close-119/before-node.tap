@@ -1,0 +1,246 @@
+TAP version 13
+# Subtest: failed primary, local recovery and server mirror sinks leave the real dirty editor open
+not ok 1 - failed primary, local recovery and server mirror sinks leave the real dirty editor open
+  ---
+  duration_ms: 172.334375
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:37:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:48:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":5,"backup":1}
+# Subtest: a real SaveManager hung in its sink gets a bounded choice without destroying the unsaved state
+not ok 2 - a real SaveManager hung in its sink gets a bounded choice without destroying the unsaved state
+  ---
+  duration_ms: 28.978458
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:53:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:64:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":2500,"callbackResult":"pending","dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":3,"backup":0}
+# Subtest: late completion of that real save after Keep Open cannot silently close the window
+not ok 3 - late completion of that real save after Keep Open cannot silently close the window
+  ---
+  duration_ms: 27.16525
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:69:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:80:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":2500,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":1}
+# Subtest: a successful real flush saves the new cut before the window closes
+ok 4 - a successful real flush saves the new cut before the window closes
+  ---
+  duration_ms: 18.760542
+  type: 'test'
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+# Subtest: a working local journal is distinguished from loss but still does not override explicit false
+not ok 5 - a working local journal is distinguished from loss but still does not override explicit false
+  ---
+  duration_ms: 19.672083
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:98:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:107:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":true,"mirrorAcknowledged":false,"diskWrites":2,"mirror":5,"backup":1}
+# Subtest: a failed disk-backup acknowledgement keeps the window even when the primary save succeeded
+not ok 6 - a failed disk-backup acknowledgement keeps the window even when the primary save succeeded
+  ---
+  duration_ms: 17.593833
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:111:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:118:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+# Subtest: Try Saving Again recovers the real failed dirty save and only then cancels jobs
+not ok 7 - Try Saving Again recovers the real failed dirty save and only then cancels jobs
+  ---
+  duration_ms: 18.062625
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:122:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:131:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":5,"backup":1}
+# Subtest: CmdQ with all failed sinks is cancelled without sacrificing the editor or cloud jobs
+not ok 8 - CmdQ with all failed sinks is cancelled without sacrificing the editor or cloud jobs
+  ---
+  duration_ms: 19.365625
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:140:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:147:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":true,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":5,"backup":1}
+# Subtest: a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+not ok 9 - a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+  ---
+  duration_ms: 15.20675
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:154:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:171:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":true,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":4,"backup":1}
+# Subtest: the final validation saves a new revision made during cleanup before closing
+not ok 10 - the final validation saves a new revision made during cleanup before closing
+  ---
+  duration_ms: 15.373208
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:177:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    1 !== 2
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 2
+  actual: 1
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:191:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"NEWER_UNSAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":1}
+# Subtest: a hung final real save preserves the window even after a later successful completion
+not ok 11 - a hung final real save preserves the window even after a later successful completion
+  ---
+  duration_ms: 15.287084
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:195:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:206:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 1
+# fail 10
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 454.956458

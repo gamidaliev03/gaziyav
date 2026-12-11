@@ -1,0 +1,56 @@
+{
+  "version": "1.0.119",
+  "source": "2e34e5e1204ba6ecfa700d333972dc1294dcc52a",
+  "identity": {
+    "plist": "1.0.119",
+    "package": "1.0.119",
+    "build_id": "ebhzSChmeI_u_CaoBcDsV"
+  },
+  "pass": true,
+  "native_profile": "/Users/comp/Development/gaziyav-review-117/profile119",
+  "accepted_utc": "2026-12-11T10:37:15.270454+00:00",
+  "gates": {
+    "combined_tests": 558,
+    "desktop_close_tests": 30,
+    "actual_browser_cases": 53,
+    "typecheck": 0,
+    "strict_i18n": 0
+  },
+  "native": {
+    "smoke": "7/7",
+    "real_export": "/Users/comp/Development/gaziyav-review-117/native119/export119-receipt.json",
+    "export_full_decode": 0,
+    "native_close": "/Users/comp/Development/gaziyav-review-117/native119/native-close-checks.json",
+    "physical_resize": {
+      "outer": [
+        720,
+        600
+      ],
+      "viewport": [
+        720,
+        600
+      ],
+      "dpr": 2,
+      "horizontal_overflow": false
+    },
+    "project_preserved": true,
+    "visible_playback": "/Users/comp/Development/gaziyav-review-117/native119/playback-visible-119.json",
+    "health": "/Users/comp/Development/gaziyav-review-117/native119/final-health.json",
+    "normal_app_exit": 0
+  },
+  "prior_ui_baseline": {
+    "source": "2f12646f425d401d4a08a0050097964620e8a606",
+    "evidence": "/Users/comp/Development/gaziyav-review-117/native119-ui-baseline/UI_BASELINE.json",
+    "frontend_production_sources_unchanged": true,
+    "changed_web_production": [
+      "apps/web/src/export/server/files.ts"
+    ]
+  },
+  "limits": [
+    "Storage fault combinations use actual callbacks with controlled sinks; native close tests inject acknowledgement results and operate real Cocoa sheet/Quit actions.",
+    "Paid provider generation not run; AI UI uses isolated provider responses.",
+    "N119-UX-01 compact context is pre-existing and has a separate120 fix under independent review.",
+    "Cancel-on-close keeps existing process-wide Modal policy; see separate audit."
+  ],
+  "installation_performed": false
+}

@@ -1,0 +1,278 @@
+{
+  "ACCEPTANCE.json": {
+    "bytes": 2009,
+    "sha256": "5bf04e259a88128dd0d1884ab82401d0064af51d077be6823a14183a6653ed55"
+  },
+  "DEPARTMENTS.md": {
+    "bytes": 3050,
+    "sha256": "cd3a0d1c0a3b01c07b2c5dbe8fda39d30509d0fea78ba0dfa67f61408ff95971"
+  },
+  "DESIGN_REQUIREMENTS.md": {
+    "bytes": 23095,
+    "sha256": "ca7dbae9a5a79625fc913811f14ab6588009a6d8ce6e3c225fb56ee1d8914d3f"
+  },
+  "HARNESS.json": {
+    "bytes": 484,
+    "sha256": "3fd0b1a10e5c6788877a80ec11c72365045ff5d27838b37310d0df1816b08df3"
+  },
+  "app-exit.json": {
+    "bytes": 1098,
+    "sha256": "f5dfca23329d8a33eb75d2518911461e2cb9352a012484442c20a381130fe0f7"
+  },
+  "candidate-smoke.json": {
+    "bytes": 583,
+    "sha256": "5acd3025b949300642b5d0e76ab613758fbf501e951ba15a0da526d37c7eb871"
+  },
+  "candidate-smoke.log": {
+    "bytes": 369,
+    "sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b"
+  },
+  "combined-regression-119.log": {
+    "bytes": 112541,
+    "sha256": "a15360583ca98ab3ed991785cefa497572c342deb00c26398b10e916247f7b80"
+  },
+  "desktop-close-119.log": {
+    "bytes": 5563,
+    "sha256": "b183b4b4fc825b6a93177ea07f2b4ea3171d8b96e138cb4f3430ebe98b32e150"
+  },
+  "export119-decode.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "export119-receipt.json": {
+    "bytes": 4347,
+    "sha256": "e4c164385e25f29ea39f9e2761d6bd546b2db3caf00884d956719ec21ea87208"
+  },
+  "final-health.json": {
+    "bytes": 5740,
+    "sha256": "02d552c6788a9d2f831cc317e51601cb42fa9b7c31271e8fadf0c10ea6fd956d"
+  },
+  "gates-119.json": {
+    "bytes": 12813,
+    "sha256": "fc0b450468893fe4aeb5b1bab88cda95fed5c6309e17e713a91dacaac965ee23"
+  },
+  "install-receipt.json": {
+    "bytes": 1270,
+    "sha256": "b75ffdc0d9716db304d791e9bea2c3fcedbadaba43a4baeb102eb1dfa0703f68"
+  },
+  "native-close-checks.json": {
+    "bytes": 583,
+    "sha256": "76577dedd39a267639cf2bbf0f27543ee3dbe4960f9293c63230ce0f26ce45fc"
+  },
+  "native-dialog-actions.jsonl": {
+    "bytes": 2640,
+    "sha256": "971c6411aea38ec1d2399da0860ede7de9563aeb38ba7a32e6781148ff199a8b"
+  },
+  "native-final-screens/119-final-editor-1440.json": {
+    "bytes": 125623,
+    "sha256": "aa9bb312989fe5c1d731284a838521f9239f777ca8d5a76daf4600ebe019690a"
+  },
+  "native-final-screens/119-final-editor-1440.png": {
+    "bytes": 150970,
+    "sha256": "a5e07bd0de497bdee6c1ec4976e06ad0b4e40d0c63708fa8681836f51a7c23c7"
+  },
+  "native-final-screens/119-final-export.json": {
+    "bytes": 145338,
+    "sha256": "60d59b2c5915f7c3458516ab8d69545c3539f7bbd3143998e442cda2a70b3419"
+  },
+  "native-final-screens/119-final-export.png": {
+    "bytes": 205668,
+    "sha256": "486e3a3bbde574447bf74af94727cb7c4643b0fb30c6c1966f996e780372930d"
+  },
+  "native-final-screens/119-final-native-720.json": {
+    "bytes": 100986,
+    "sha256": "c91322ed678ee1dbc35e4330811c1ad7d0b0ab9baa3da584e7bcf4d286d55f08"
+  },
+  "native-final-screens/119-final-native-720.png": {
+    "bytes": 141210,
+    "sha256": "fa005d4a69b98447ac07145b9f958c197271908e33ad2616441cc2579b80dd49"
+  },
+  "package-119.json": {
+    "bytes": 432,
+    "sha256": "5ed13763540bbb6fd80c7be03c44d636ccb42fa777695520d53dd1b39f48b084"
+  },
+  "package-119.log": {
+    "bytes": 2250,
+    "sha256": "0a0087a2f68f5561879aa6611ec3fcc0d7221c2cfac652d844fd1ad579f3ffc4"
+  },
+  "playback-visible-119.json": {
+    "bytes": 221,
+    "sha256": "57f9572ffc57ec4c11c774c5969e5bb65a9e0c8b993fe9cb5ec3b885f0d0958c"
+  },
+  "post-install-smoke.log": {
+    "bytes": 369,
+    "sha256": "369068bd0c4e36406a972ae7d48a8ac05696b19f846f97764cbc4f2e4493b78b"
+  },
+  "prior-ui-baseline.json": {
+    "bytes": 5500,
+    "sha256": "b4f7084ce8f003a654b8e69f68f2d54a6486adc4494b19b85a29bbf9d4b74210"
+  },
+  "prior-ui-screens/119-caption-real-insertion.json": {
+    "bytes": 105430,
+    "sha256": "1dfa958dd6750879b307cc55335c2123c960ce493add194c3b78b319dffac7ad"
+  },
+  "prior-ui-screens/119-caption-real-insertion.png": {
+    "bytes": 152050,
+    "sha256": "a4d9687168a26424e99d64bdad1d98e3608a3269174cf4ef27174c128092e791"
+  },
+  "prior-ui-screens/119-captions-1440.json": {
+    "bytes": 135815,
+    "sha256": "f54544894e5164446514e9b4bdfa75732cdb792a98f1c2b2667e0c5de543ffc3"
+  },
+  "prior-ui-screens/119-captions-1440.png": {
+    "bytes": 152450,
+    "sha256": "98952825eff9f6a0994f01817a32a30e6c91c3b44ff9b89bba0e6ecf67e39553"
+  },
+  "prior-ui-screens/119-editor-1440-opening.json": {
+    "bytes": 101107,
+    "sha256": "104ad47b6639c8cc6eba2d49c4773a3105ec3944ea3d69eb5be4eee7c512ffb0"
+  },
+  "prior-ui-screens/119-editor-1440-opening.png": {
+    "bytes": 145159,
+    "sha256": "9ec90871395b3a246202be4289b802f7d6778b2942e9544a2b0d49e327a6de96"
+  },
+  "prior-ui-screens/119-editor-1920.json": {
+    "bytes": 135505,
+    "sha256": "e0f37033c595e56904f46a9c25cc839fd466fb3431698db56f18e7eed05dd5ba"
+  },
+  "prior-ui-screens/119-editor-1920.png": {
+    "bytes": 182078,
+    "sha256": "795497e7e506186d50b8436845b9c3bc5da3f522083f31a7c8f5d1105da68b21"
+  },
+  "prior-ui-screens/119-editor-720.json": {
+    "bytes": 101733,
+    "sha256": "be124a7ec9e6073b91d9545bc38c1490d6f4dac9cadcefe89e58440f3b029404"
+  },
+  "prior-ui-screens/119-editor-720.png": {
+    "bytes": 68088,
+    "sha256": "94699e082235f16a62e25355cada73c3b19d107a1260885b0d83f8984ecd6da0"
+  },
+  "prior-ui-screens/119-export-complete.json": {
+    "bytes": 136468,
+    "sha256": "306258fcaabaca9a1d921e03da318eba4fa637f277e8e4f1bb3bd823d9e5f020"
+  },
+  "prior-ui-screens/119-export-complete.png": {
+    "bytes": 187290,
+    "sha256": "f357fa019587a629e270ba0a0448047b0d742ddd177048348dbc5974eac4bcea"
+  },
+  "prior-ui-screens/119-export-ready.json": {
+    "bytes": 149205,
+    "sha256": "5004b2dd67643756b6652202e0f7ca018f41a63de6ccf1a4d3b3efd8415b05dd"
+  },
+  "prior-ui-screens/119-export-ready.png": {
+    "bytes": 199014,
+    "sha256": "b9ef3b4324453d69ba80e3d8b1a21eb9b3e2491981a3b890b2b2bb3808384ec1"
+  },
+  "prior-ui-screens/119-inspector-720.json": {
+    "bytes": 110978,
+    "sha256": "5b68949adcda33a0039e60550426b32635c471d8d6feb7a26c636c6315562915"
+  },
+  "prior-ui-screens/119-inspector-720.png": {
+    "bytes": 64027,
+    "sha256": "9dba4c2219e05699db3e683d86f502a67846570f5a146120f4d69ca0144f7ccd"
+  },
+  "prior-ui-screens/119-inspector-effects-1440.json": {
+    "bytes": 135470,
+    "sha256": "1473aa355f0c036569ba9fa6dcf787581c10582d3e9f23c8f185d9dd0e61bae0"
+  },
+  "prior-ui-screens/119-inspector-effects-1440.png": {
+    "bytes": 145503,
+    "sha256": "cdc611be1aa29d0a1935a5be6c7746973808cf93492373f308c03c57384e1619"
+  },
+  "prior-ui-screens/119-jobs-native-short.json": {
+    "bytes": 115612,
+    "sha256": "03b1bd61e50abf4f73726281e3e7f7fb6e366bb10bbe7482225c09adecc1e53f"
+  },
+  "prior-ui-screens/119-jobs-native-short.png": {
+    "bytes": 49449,
+    "sha256": "b6244a67af59f3085bcee1ff5c95ab50d3c10b46b5390abd51fbd9f5298593a9"
+  },
+  "prior-ui-screens/119-lipsync-error-720.json": {
+    "bytes": 95405,
+    "sha256": "bb2fc6e4fc1265af4ef80134e0001e0a4251951701efb46991647cbab815ca0e"
+  },
+  "prior-ui-screens/119-lipsync-error-720.png": {
+    "bytes": 54061,
+    "sha256": "f98e748edfa0164063b145fb6570e7500f10a7b8decf95279b5e0d32511d8179"
+  },
+  "prior-ui-screens/119-lipsync-native-1440.json": {
+    "bytes": 102752,
+    "sha256": "82e4210154ad30731f678323f6448f2b669e00a40b524245b3067fac4d2669f1"
+  },
+  "prior-ui-screens/119-lipsync-native-1440.png": {
+    "bytes": 151485,
+    "sha256": "4d1b2e646154735a804d6a2c4ddb62b69857b1d714978e9da833e1783b305fe2"
+  },
+  "prior-ui-screens/119-timeline-wrap-520.json": {
+    "bytes": 109480,
+    "sha256": "b479e49e221fc6b98cfeeae0831db5804da9e053eb37d902cfaaba1d65e68b75"
+  },
+  "prior-ui-screens/119-timeline-wrap-520.png": {
+    "bytes": 48571,
+    "sha256": "231bef4dbd1c706bfb86aba90ffc6d64691136c151f0bb78b828d3cb165ad4d8"
+  },
+  "prior-ui-screens/119-timeline-wrap-640.json": {
+    "bytes": 110952,
+    "sha256": "7f1635a7637db29fa728adf36429c31f8681151cd95de8eac7e7b2ff4bf50368"
+  },
+  "prior-ui-screens/119-timeline-wrap-640.png": {
+    "bytes": 60064,
+    "sha256": "f248d83e96b819ac59ec1474acc29f40b96a51b89383c04d1f3cb8c8f5cce6b1"
+  },
+  "project-preservation.json": {
+    "bytes": 285,
+    "sha256": "6a19c4a9e6c5108524c0265620f0ca75173b48bffa20eeb22a34c92fa1f79025"
+  },
+  "scripts/native-dialog.py": {
+    "bytes": 2225,
+    "sha256": "f6e9e71c9c15749e6c9001c0a6b6e694530aab482d90cb664231b619bdc325a5"
+  },
+  "scripts/package-119.sh": {
+    "bytes": 5550,
+    "sha256": "8dfaf85aa037cd3ffda8029d5ddb6b7ed52429c72da7f40c6ebb3bf46f4a65bf"
+  },
+  "scripts/provider-mock-init.js": {
+    "bytes": 1516,
+    "sha256": "3540112335b6dba08cb9416d9c562ada3bc79beae83a9a99ed60f26c3135bf94"
+  },
+  "scripts/review-visual.mjs": {
+    "bytes": 7514,
+    "sha256": "266603ce151daccbe82a18a70b6171c2f508d6c4284c8064afa56da46891f9f0"
+  },
+  "scripts/run-build-package-119.py": {
+    "bytes": 2458,
+    "sha256": "f072a229624e698f7ecba468e40758918383bd3200c677d207436e2d2d137ab8"
+  },
+  "scripts/run-gates-119.py": {
+    "bytes": 3949,
+    "sha256": "1da408ec61ccda17853ffa8329617f7f903eb0242d8bebebd5ede1ca297cce69"
+  },
+  "scripts/run-install-119.py": {
+    "bytes": 5564,
+    "sha256": "a25e559ee78c4dc1ebcc2f26e09361ae678854c2fd6250cc2c00669e3c9581ad"
+  },
+  "scripts/run-native-119.py": {
+    "bytes": 3011,
+    "sha256": "29e87206b90c16024beeb8592f3d8f7f874a558915685f4eb0ce9022c82c6497"
+  },
+  "scripts/run-native-sequence-119.py": {
+    "bytes": 1849,
+    "sha256": "2131bd931c427ec35ca3b4c376de388496cbd9d98bf50d6482dbe502b70e0667"
+  },
+  "scripts/steps.py": {
+    "bytes": 2212,
+    "sha256": "6ba2a772d62733c66a7060b60a8b930ef277e2d31297fe4983d9d18083cbb25c"
+  },
+  "strict-i18n-119.log": {
+    "bytes": 40,
+    "sha256": "3cd6bdb2bd7b2fad9f62e94ca1453bee3f0f65015a76b8eb83f448187aaaaa9b"
+  },
+  "typecheck-119.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "web-build-119.json": {
+    "bytes": 310,
+    "sha256": "7a93ac7c55ecdc0fdb99f56f73d7f592b42afbeaf5b66a0107ad6aaecfad2630"
+  }
+}

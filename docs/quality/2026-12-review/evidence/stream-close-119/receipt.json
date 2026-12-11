@@ -1,0 +1,23 @@
+{
+  "baselineRef": "f81b183f79fca9cda7b1083d15478b110bb1784b",
+  "sourceCommit": "9cf9b9fedc3da628f6322693d4c4e624b904f6b4",
+  "sourceSha256": {
+    "apps/web/src/export/server/files.ts": "8723b24dc96574bd4fc80cb8d512d1261417a11b4cde257db501079c7c2a05d2",
+    "apps/web/src/export/__tests__/rs119-stream-close-lifecycle.test.ts": "9a6c981d5ca8b63c72abf4a08ba17f9db97806d354baf96caf725624166d42f6",
+    "apps/web/src/export/__tests__/fixtures/stream-close-lifecycle.ts": "304e3dd300b1b4bda5a0b15a789f7cf343d4919b17650ebc85d8ae517f0da3dd"
+  },
+  "baselineProductionSha256": "cdb9992fffb37249a6fde2c9764ba2681ec57a948a8ad26352faff1f64c9dd43",
+  "rootGateLog": "/Users/comp/Development/gaziyav-review-117/evidence119-saveguard-before-streamfix/combined-regression-119.log",
+  "rootGateLogSha256": "ce00b0f1f98603c61e30fea14dd9e33f998426efa8ac749283676496369e896c",
+  "baselineExistingTest": "2/2 pass; isolated original test alone is not sufficient to exclude lifecycle race",
+  "baselineNewTests": "0/2 pass; Bun and actual Node24 both fail",
+  "afterTargeted": "4/4 pass,182 assertions; existing RS111-02 unchanged",
+  "runtimes": {
+    "bun": "1.2.18",
+    "node": "v24.22.0"
+  },
+  "independentPeer": "Dept08 read-only source PASS; no runtime rerun claimed",
+  "noNativeApp": true,
+  "noNetwork": true,
+  "syntheticTemporaryFilesOnly": true
+}

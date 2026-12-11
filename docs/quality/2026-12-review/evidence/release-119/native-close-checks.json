@@ -1,0 +1,16 @@
+{
+  "false_ack_keep_open": true,
+  "timeout_keep_open": true,
+  "late_true_does_not_close": true,
+  "native_quit_keep_open": true,
+  "state": {
+    "aliveAfterQuitKeepOpen": true,
+    "quitSaveCalls": 1,
+    "projectId": "136fc7bb-8f84-496d-994f-1e9209ab86ae"
+  },
+  "source": "2e34e5e1204ba6ecfa700d333972dc1294dcc52a",
+  "fault_scope": "renderer save acknowledgement injection; actual native BrowserWindow close, sheet buttons and Quit menu; real storage fault callbacks tested separately",
+  "success_retry_pending": false,
+  "success_retry_real_save": true,
+  "normal_exit": 0
+}

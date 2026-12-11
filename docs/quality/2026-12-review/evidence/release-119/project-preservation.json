@@ -1,0 +1,12 @@
+{
+  "same_tracks": true,
+  "before_project": "136fc7bb-8f84-496d-994f-1e9209ab86ae",
+  "after_project": "136fc7bb-8f84-496d-994f-1e9209ab86ae",
+  "checks": [
+    "export",
+    "playback",
+    "native false Keep Open",
+    "native timeout Keep Open",
+    "late true cannot close"
+  ]
+}

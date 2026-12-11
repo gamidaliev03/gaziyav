@@ -1,0 +1,14 @@
+bun test v1.2.18 (0d4089ea)
+
+src/export/__tests__/rs119-stream-close-lifecycle.test.ts:
+(pass) RS119 stream lifecycle: Bun retains error handling and .part until observed close, including finish errors [12.26ms]
+(pass) RS119 stream lifecycle: actual Node 24 honors the same controlled close ordering and original failures [81.07ms]
+
+src/export/__tests__/rs111-02-stream-pump.test.ts:
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > Bun: simulated ENOSPC and premature close during pending read settle promptly, cancel producer, remove .part, and emit 0 unhandledRejection [89.09ms]
+(pass) RS111-02: saveToFolder aborts pending reader.read() promptly on output failure or premature close > real Node 24 runtime: EACCES (0555), ENOSPC, premature close, abort, drain backpressure, and fsync/rename all pass with 0 unhandledRejection [503.29ms]
+
+ 4 pass
+ 0 fail
+ 182 expect() calls
+Ran 4 tests across 2 files. [736.00ms]

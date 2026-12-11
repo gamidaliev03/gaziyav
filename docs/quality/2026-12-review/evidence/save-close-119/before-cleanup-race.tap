@@ -1,0 +1,33 @@
+TAP version 13
+# Subtest: a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+not ok 1 - a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+  ---
+  duration_ms: 171.435166
+  type: 'test'
+  location: '/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:154:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/Users/comp/Development/gaziyav-review-117/save-durability120/desktop/test/close-durability.test.cjs:171:9)
+    async Test.run (node:internal/test_runner/test:1409:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":true,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":4,"backup":1}
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 270.050875
