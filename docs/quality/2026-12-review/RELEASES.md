@@ -1,6 +1,17 @@
 # Выпуски и установленное приложение
 
-## 1.0.112 — установлен и записан на GitHub (закрытие всех 10 замечаний аудита ChatGPT 1.0.111 + UX/доступность)
+## 1.0.113 — установлен и записан на GitHub (геометрия углов карточек Холста нод)
+
+- **Source HEAD (сборка и тег):** `0686c52be3e863503b691298a8a0a06ec86b4acc`
+- **Tag:** `v1.0.113` (аннотированный тег на `0686c52be3e863503b691298a8a0a06ec86b4acc`; публикация исходников, без загрузки DMG и без web deployment)
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, 09:09 Asia/Saigon (`2026-12-11T02:09:51Z`)
+- **Backup предыдущей 1.0.112:** `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.112-20261211T020904Z.app`
+- **Next BUILD_ID:** `66v7nwjqCswpZuMyIaQo_`
+- **Binary SHA-256 (`Contents/MacOS/Gaziyav`):** `3015342cbb4bae6e8c41bf697708e6c8fc6b320179ebd4057d304d473c08c500`
+- **Bundled WASM SHA-256 (`opencut_wasm_bg.wasm`, SSR + static):** `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`
+- **Что исправлено и проверено:** `apps/web/src/nodes/components/node-card.tsx` — верхняя цветная полоска и мягкий tint заголовка объединены в единый `overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]` слой внутри 42px заголовка (`chromeRadius=19px`, `cardRadius=20px`); тесты `src/nodes/` 135/135 PASS, `tsc` 0, `i18n` 0, 2× live close-up скриншот проверен глазами, `codesign --strict` PASS, post-install `smoke.mjs` **7/7 PASS** (`user_data_touched: false`).
+
+## 1.0.112 — предыдущий установленный выпуск (сохранён в backup)
 
 - **Source HEAD (сборка и тег):** `6484b164d8eaf04d2f38e2dafacc4b732b502da6`
 - **Development-ветка:** `dev/polish-112-review` (объединена `--ff-only` в `dev/polish-107-review`)

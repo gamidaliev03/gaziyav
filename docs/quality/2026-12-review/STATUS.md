@@ -1,12 +1,13 @@
 # Gaziyav — текущее состояние
 
-Обновлено: 2026-12-11, 08:53 Asia/Saigon (`2026-12-11T01:53 UTC`).
+Обновлено: 2026-12-11, 09:10 Asia/Saigon (`2026-12-11T02:10 UTC`).
 
 ## Установленная версия
 
-- Сейчас в `/Applications/Gaziyav.app` установлена **1.0.112** (source `6484b164d8eaf04d2f38e2dafacc4b732b502da6`, Next BUILD_ID `huqjL1QfqjOJ8pTR6AODJ`, `codesign --verify --deep --strict` PASS, SSR+static `opencut-wasm` SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`).
-- Повторный изолированный smoke установленного `/Applications/Gaziyav.app` (`STUDIO_TEST=1`, `STUDIO_PORT=3638`): **7/7 PASS**, пользовательские данные, проекты, настройки и Keychain не изменялись (`user_data_touched: false`).
+- Сейчас в `/Applications/Gaziyav.app` установлена **1.0.113** (source `0686c52be3e863503b691298a8a0a06ec86b4acc`, Next BUILD_ID `66v7nwjqCswpZuMyIaQo_`, `codesign --verify --deep --strict` PASS, SSR+static `opencut-wasm` SHA-256 `3451c3a52147134733d462f49955f1e6fc477a6463905f6ced8f2d72bdb54675`).
+- Повторный изолированный smoke установленного `/Applications/Gaziyav.app` (`STUDIO_TEST=1`, `STUDIO_PORT=3645`): **7/7 PASS**, пользовательские данные, проекты, настройки и Keychain не изменялись (`user_data_touched: false`).
 - Резервные копии сохранены:
+  - `1.0.112`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.112-20261211T020904Z.app`
   - `1.0.111`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`
   - `1.0.110`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.110-20261210T215428Z.app`
   - `1.0.109`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.109-20261210T172915Z.app`

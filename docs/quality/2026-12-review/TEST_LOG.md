@@ -259,3 +259,10 @@
   - Backup `1.0.111`: `/Users/comp/Development/gaziyav-review-107/installed-backups/Gaziyav-1.0.111-20261211T015045Z.app`.
   - Installed `/Applications/Gaziyav.app` verified (`1.0.112`, `huqjL1QfqjOJ8pTR6AODJ`, `codesign --verify --deep --strict` PASS, `user_data_touched: false`).
   - Isolated post-install smoke (`STUDIO_PORT=3638`): **7/7 PASS**, 0 page errors.
+
+
+## 2026-12-11 — Визуальный фикс углов карточек Холста нод и выпуск `1.0.113` (Gemini)
+
+- **Дефект (скриншот пользователя):** В `apps/web/src/nodes/components/node-card.tsx` тонкая полоска `h-[2.5px]` с `rounded-t-[calc(1rem-1px)]` сжимала радиус до `2.5px` (плюс `--radius-2xl` в теме равен `1.25rem = 20px`), а подложка заголовка `accent.headerWash` не имела скругления — оба уголка вылезали за скруглённую синюю рамку выделенной карточки.
+- **Исправление (`0686c52b`):** Полоска и `accent.headerWash` объединены в `[data-node-header-chrome]` (`overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]`) внутри `42px` заголовка (`chromeH=41px`, `chromeRadius=19px`, `cardRadius=20px`), выходной `<Port>` остался снаружи без обрезки.
+- **Проверка:** `bun test src/nodes/` **135/135 PASS** (включая новый regression guard в `node-canvas-redesign.test.tsx`), `i18n-missing --strict` = 0, `tsc --noEmit` = 0, официальная сборка `1.0.113` (`66v7nwjqCswpZuMyIaQo_`, `codesign --strict` PASS, WASM SHA-256 `3451c3a5...`), 2× live close-up скриншот выделенной `Video`-ноды проверен глазами, backup `1.0.112` сохранён, установленный `/Applications/Gaziyav.app` прошёл изолированный post-install `smoke.mjs` **7/7 PASS** (`STUDIO_PORT=3645`, `user_data_touched: false`).
