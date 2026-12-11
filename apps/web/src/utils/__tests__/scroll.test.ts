@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { prefersReducedMotion, scrollBehavior } from "../scroll";
 
+const hadOriginalWindow = "window" in globalThis;
 const originalWindow = globalThis.window;
+const hadOriginalDocument = "document" in globalThis;
 const originalDocument = globalThis.document;
 
 function stubWindow(matchMedia?: (query: string) => { matches: boolean }) {
@@ -24,16 +26,24 @@ function stubMotionAttr(value: string | null) {
 }
 
 afterEach(() => {
-	Object.defineProperty(globalThis, "window", {
-		configurable: true,
-		writable: true,
-		value: originalWindow,
-	});
-	Object.defineProperty(globalThis, "document", {
-		configurable: true,
-		writable: true,
-		value: originalDocument,
-	});
+	if (hadOriginalWindow) {
+		Object.defineProperty(globalThis, "window", {
+			configurable: true,
+			writable: true,
+			value: originalWindow,
+		});
+	} else {
+		Reflect.deleteProperty(globalThis, "window");
+	}
+	if (hadOriginalDocument) {
+		Object.defineProperty(globalThis, "document", {
+			configurable: true,
+			writable: true,
+			value: originalDocument,
+		});
+	} else {
+		Reflect.deleteProperty(globalThis, "document");
+	}
 });
 
 describe("reduced-motion scroll helpers (UIST-111-C04)", () => {

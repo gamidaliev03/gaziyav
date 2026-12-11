@@ -718,7 +718,9 @@ describe("7. DEF-10 & DEF-15: Audio Mine Empty State & SFX Duration Localization
 				peaks={null}
 			/>,
 		);
-		expect(rowHtml).toMatch(/<div class="min-w-\[6rem\] flex-\[1\.6\] basis-0"><div class="truncate text-xs" data-sound-row-name="true" data-no-translate="true">Whoosh Soft<\/div>/);
+		expect(rowHtml).toMatch(/<div class="min-w-\[6rem\] flex-\[1\.6\] basis-0"><div class="truncate text-xs[^"]*" data-sound-row-name="true" data-no-translate="true">Whoosh Soft<\/div>/);
+		expect(rowHtml).not.toMatch(/<div class="min-w-\[6rem\][^>]*data-no-translate/);
+		expect(rowHtml).not.toMatch(/data-sound-row-sub="true"[^>]*data-no-translate/);
 		expect(rowHtml).toContain("0.5 с");
 	});
 });
