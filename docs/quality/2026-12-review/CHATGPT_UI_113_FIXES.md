@@ -1,4 +1,4 @@
-# Gaziyav 1.0.113 — исправления семи подтверждённых UI-багов
+# Gaziyav — семь UI-исправлений: QA113qa1 и установленная1.0.114
 
 Дата записи: 11 декабря 2026, Asia/Saigon. Ветка: `dev/chatgpt-ui-followup-112`.
 Рабочая копия: `/Users/comp/Development/gaziyav-ui-followup-112`.
@@ -7,7 +7,7 @@
 
 **Семь подтверждённых P2 исправлены и прошли целевые тесты, независимое ревью и нативную приёмку на изолированном candidate `1.0.113-qa.1`.** Короткий экспорт и возврат в список проектов с повторным открытием синтетического проекта также прошли описанные ниже проверки.
 
-На момент этой записи release commit, перевод в окончательную версию 1.0.113 и установка пользователю **ещё pending у интегратора/root**. Этот документ сам по себе не объявляет выпуск, установку, публикацию или deployment. Продуктовые файлы, тесты и версия при составлении документа не менялись.
+Исходный commit `91addcb6f10c9addd79514a8ea37e3763c1efba1` отправлен без force в GitHub `refs/heads/dev/chatgpt-ui-followup-112` в 09:53:36 Asia/Saigon; `ls-remote` подтвердил тот же SHA. Receipt: `/Users/comp/Development/gaziyav-visual-review-111/release-114/SOURCE_PUSH_RECEIPT.json`. GitHub Release и web deployment не создавались. Документационный checkpoint не меняет установленный source; его итоговый commit указан в журнале.
 
 Ошибки первоначально воспроизведены в установленной 1.0.111. Их применимость перепроверена на интеграционной базе Gemini `2b2429326a55ad4fd5182253627de12017a63c66`. Перед сборкой выполнен fast-forward на release 112 `6484b164d8eaf04d2f38e2dafacc4b732b502da6`: между этими базами менялись только номер версии в `desktop/package.json` и `docs/releases/1.0.112.md`; продуктовые runtime-изменения отсутствовали. Семь карточек ниже — отдельный новый проход; предыдущие десять находок аудита не пересчитываются и не объявляются автоматически закрытыми этим этапом.
 
@@ -95,7 +95,7 @@ Root управлял единственным native app. Независимы�
 | VE111-EDIT-01 | RU 9:16 + focused Cancel Enter закрывает Crop без изменения параметров. В 720×600 Confirm Enter применяет crop; один Undo полностью возвращает параметры. | RPC 120–141, screenshot 130. Не отключён весь Enter; намеренное подтверждение работает. |
 | VE111-EDIT-02 | При настоящем playing video клик по Timeline закрывает Source в RU и EN. | RPC 148–153 и 181–185, screenshot 131. Проверено video, не только изображение; не все кодеки/источники. |
 | VE111-EDIT-03 | Versions Cancel Enter закрывает modal, сохраняет preview и точный список клипов. Own Cancel Enter отменяет preview; Apply меняет клип; один Undo восстанавливает список. | RPC 237, 239–260, screenshot 134. Native Escape под Versions этим срезом отдельно не доказан; имеется component coverage. |
-| VSHELL-111-01 | В RU disabled Add Voice сохраняет имя/форму после Enter и trusted autoRepeat; focused Cancel закрывает штатно. EN disabled сценарий также сохраняет draft. | RPC 194–227, screenshot 133. Без provider calls. EN autoRepeat проверен компонентно, отдельно native не заявляется. |
+| VSHELL-111-01 | В RU disabled Add Voice сохраняет имя/форму после Enter и trusted autoRepeat; focused Cancel закрывает штатно. EN disabled сценарий также сохраняет draft. | RPC 194–227, screenshot 133. Без provider calls. Trusted repeat компонентно проверен для RU disabled explicit/two-primary и EN enabled native-submit. Отдельный EN disabled Add Voice repeat не заявляется. |
 | VSHELL-111-02 | Обоим textbox присвоены правильные RU/EN computed AX names; help отдельно, значения 10/5 сохранены. | RPC 158–162, 175–178; `settings-ax-ru.json`, `settings-ax-en.json`; screenshot 132. Не личный прогон VoiceOver. |
 | VTOOLS-111-01 | Inspector 252 px: 100 и draft 1000 имеют clientWidth/scrollWidth 60/60, wrapper 0×0. После расширения 370.945 px значение 100 имеет 62/62. | RPC 8–20, screenshots 126–127. Draft 1000 отменён Escape; это геометрия, не playback rate 1000%. Compound/rootfont stress — компонентный scope. |
 | VTOOLS-111-02 | Lift после 20 Right + 20 Up: (0.66,0.75), radius 0.99905, marker внутри диска. Undo/Redo, реальный pointer 71/71 и reset 0/0 работают. | RPC 67–120, screenshot 129. Все три круга/квадранты покрыты handler tests; native показан Lift. Округление допускает малый выход нормы за 1. |
@@ -142,15 +142,19 @@ Root управлял единственным native app. Независимы�
 ## Что остаётся за пределами этого закрытия
 
 1. **P3 и дизайн — следующий пакет Gemini, не часть семи исправленных P2.** Сохраняются отдельные наблюдения: английская инструкция Crop в RU; достижимый только дополнительной внешней прокруткой Video footer при коротком окне с connection banner; кандидаты читаемости AI captions CTA и сокращённых checkbox labels. Последние не повышаются в firm P2 по одному снимку. Перед правками Gemini должен повторить их на актуальной версии.
-2. Требования владельца к масштабированию, пропорциям, крупным/узким окнам, разделённому экрану, длинным RU строкам и визуальному языку оформлены отдельно: `E/final/GAZIYAV_DESIGN_REQUIREMENTS.md` и `E/final/GAZIYAV_VISUAL_AUDIT_AND_FIXES_DRAFT.md`. У раннего draft есть исторические pending-статусы; актуальную приёмку этих семи определяют candidate evidence и данный документ.
+2. Требования владельца к масштабированию, пропорциям, крупным/узким окнам, разделённому экрану, длинным RU строкам и визуальному языку оформлены отдельно: `E/final/GAZIYAV_DESIGN_REQUIREMENTS.md` и `E/final/GAZIYAV_VISUAL_AUDIT_114.md`. Актуальную приёмку этих семи определяют candidate evidence и финальный отчёт.
 3. Не заявлено полное тестирование всех кнопок, conditional dialogs, AI/provider APIs, backend security, всех экспортов, реальных больших проектов, холодного recovery или системного scaling macOS. CSS root font 24 — stress test, не системное масштабирование.
 4. Native geometry проверена для обычного Speed, native wheel — Lift. Compound Speed, все три wheels и дополнительные keyboard/overlay состояния имеют отдельные component/handler evidence, а не выдуманный native PASS.
 5. Gemini должен выполнить взаимный recheck после интеграции/редизайна: повторить семь исходных сценариев, сверить сборку, проверять функциональные keyboard hooks и отрицательные контроли. При изменении общего компонента прежний PASS не переносится автоматически.
 
-## Передача интегратору
+## Установленный checkpoint1.0.114 и передача
 
-Семь product fixes и их regression tests заморожены после review; эта запись добавляет только документацию. Дальше root выполняет общий commit, окончательную нумерацию 1.0.113, проверку соответствия release artifact принятому candidate и установку согласно действующему разрешению владельца. До этих действий статус release/install остаётся pending. Артефакты и журнал сохраняют исходный baseline, ошибки harness, проверки после исправлений и точные ограничения.
+Историческое имя файла сохраняет QA113. Guard остановил установку старой 113qa1 поверх новой Gemini113; merge `91addcb6f10c9addd79514a8ea37e3763c1efba1` сохранил все 22 наших fix/test/runner файла и Gemini NodeCard/test. Независимый source/package review: `E/shell/fix-112/FINAL_SOURCE_RELEASE_REVIEW_114.md`.
 
-## Root integration checkpoint
+Fresh 114 build `IrONl0l4c5ca93gUm2skQ`: Node 19 PASS/232 assertions, typecheck/build0, codesign0. `E/candidate-114/NATIVE_ACCEPTANCE_114.json` подтверждает processrestart3 clips, Speed 252 px, Text/VoiceNode zoom 1/2, menu/Escape/porthit/headerdragUndo и 17 с 720pH.264/AACexport:510decodedframes+PCM совпали с baseline111. Полный повтор всех 7 native сценариев на 114 не заявляется.
 
-Fix commit: `5bef2402c6c15bfd5111d08611bb097b3a8804e9`. The final version metadata is 1.0.113. Native acceptance used 1.0.113-qa.1 with the same web build `fTo8LMml1SuuREW-9FD7P`; only release metadata changes afterwards. Installation and post-install verification receipts are recorded separately under the weekly journal. No user project data or service credentials were edited.
+Установка `/Applications/Gaziyav.app` —11 декабря 2026 **09:43:46 Asia/Saigon**; installedrestart в собственном profile принят **09:45:51**, PID 12457 затем закрыт exit 0. Все 3 clip states сохранены, SHA `d5d40180eda3185ff181652e90eff0036f9f248a29c7be0a8244d6a2a96f6cf4`. BackupGemini113: `/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.113-before-114.app`.
+
+Receipts: `E/candidate-114/INSTALL_RECEIPT.json`, `E/release-114/INSTALL_RECEIPT.json`, `E/release-114/native/`. User_data_untouched=true записан в receipt. Rendererhealth checkpoint чист по errors/rejections/console/invariants; cancelledrequests,longframes и существующая 111/113qa1 диагностика `ERR_FILE_NOT_FOUND`/ownGPU410 честно описаны в TEST_LOG.
+
+Source установленного бинарника — `91addcb6`; doc-only checkpoint не меняет продукт. Исходный commit `91addcb6f10c9addd79514a8ea37e3763c1efba1` отправлен без force в GitHub `refs/heads/dev/chatgpt-ui-followup-112` в 09:53:36 Asia/Saigon; `ls-remote` подтвердил тот же SHA. Receipt: `/Users/comp/Development/gaziyav-visual-review-111/release-114/SOURCE_PUSH_RECEIPT.json`. GitHub Release и web deployment не создавались. Документационный checkpoint не меняет установленный source; его итоговый commit указан в журнале.

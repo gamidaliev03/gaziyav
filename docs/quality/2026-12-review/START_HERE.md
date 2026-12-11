@@ -1,7 +1,9 @@
 # Gaziyav — рабочий журнал качества, декабрь 2026
 
-Актуальная ветка: `dev/polish-107-review`. Репозиторий: `/Users/comp/Development/gaziyav-agy-107`.
-Контрольная точка независимого аудита: `680cc968584ec1a5f116d477613cc9b3fab52f8f`, установленная версия 1.0.107.
+Текущий installed checkpoint: **1.0.114**, source `91addcb6f10c9addd79514a8ea37e3763c1efba1`, Web Build ID `IrONl0l4c5ca93gUm2skQ`.
+Отдельная ветка этого этапа: `dev/chatgpt-ui-followup-112`, checkout `/Users/comp/Development/gaziyav-ui-followup-112`; source отправлен на GitHub, установленный bundle проверен. Точные receipts и границы — STATUS/HANDOFF/TEST_LOG.
+Checkout Gemini `/Users/comp/Development/gaziyav-agy-107` / `dev/polish-107-review` сохраняется отдельно; не считать его автоматически текущим source установленной версии.
+Историческая начальная точка независимого аудита: `680cc968584ec1a5f116d477613cc9b3fab52f8f`, версия 1.0.107; она не является текущей установленной.
 
 ## Поручение владельца
 
@@ -31,6 +33,9 @@ ChatGPT координирует, формирует и независимо п�
 
 ## Где доказательства
 
+Текущий визуальный этап111→114: `/Users/comp/Development/gaziyav-visual-review-111/`; actual114 receipts — `candidate-114/` и `release-114/`, source/native peer review — `shell/fix-112/`. Имя общего каталога111 историческое. Семь полных native сценариев относятся к113qa1;114 имеет собственный targeted integration и installed restart gate.
+
+Исторические материалы107:
 Изолированная копия аудита: `/Users/comp/Development/gaziyav-review-107/snapshot-680cc968`.
 UI profile: `/Users/comp/Development/gaziyav-review-107/ui/profile`.
 Скриншоты/геометрия: `/Users/comp/Development/gaziyav-review-107/ui`.

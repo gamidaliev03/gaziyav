@@ -1,6 +1,17 @@
 # Выпуски и установленное приложение
 
-## 1.0.113 — установлен и записан на GitHub (геометрия углов карточек Холста нод)
+## 1.0.114 — установлен локально из отдельной интеграционной ветки
+
+- **Source / ветка:** `91addcb6f10c9addd79514a8ea37e3763c1efba1` / `dev/chatgpt-ui-followup-112`; наши 7 fixes 5bef2402 + Gemini113/Node 0686c52.
+- **Next BUILD_ID:** `IrONl0l4c5ca93gUm2skQ`; package/Info.plist1.0.114, codesign_verify0.
+- **Установка:** `/Applications/Gaziyav.app`, 11 декабря 2026, **09:43:46 Asia/Saigon** (`02:43:46 UTC`).
+- **Backup113:** `/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.113-before-114.app`.
+- **Installed restart:** **09:45:51 Asia/Saigon**, собственный profile,3 clip states совпали; затем exit 0. Receipt: user_data_untouched=true.
+- **Приёмка:** original 7 native 113qa1 scoped PASS и source сохранён; fresh 114 Node 19 tests/232 assertions, typecheck/build, targeted restart/Speed/Node zoom 1/2/menu/porthit/dragUndo,17 с export510 frames+PCM. Не all-features PASS и не второй полный прогон 7 сценариев.
+- **Source push:** Исходный commit `91addcb6f10c9addd79514a8ea37e3763c1efba1` отправлен без force в GitHub `refs/heads/dev/chatgpt-ui-followup-112` в 09:53:36 Asia/Saigon; `ls-remote` подтвердил тот же SHA. Receipt: `/Users/comp/Development/gaziyav-visual-review-111/release-114/SOURCE_PUSH_RECEIPT.json`. GitHub Release и web deployment не создавались. Документационный checkpoint не меняет установленный source; его итоговый commit указан в журнале.
+- **Provenance:** `/Users/comp/Development/gaziyav-visual-review-111/candidate-114/{BUILD_MANIFEST,NATIVE_ACCEPTANCE_114,INSTALL_RECEIPT}.json`, `release-114/INSTALL_RECEIPT.json`, `release-114/native/`; подробности — TEST_LOG и `docs/releases/1.0.114.md`.
+
+## 1.0.113 — предыдущий выпуск Gemini, сохранён в backup и на GitHub
 
 - **Source HEAD (сборка и тег):** `0686c52be3e863503b691298a8a0a06ec86b4acc`
 - **Tag:** `v1.0.113` (аннотированный тег на `0686c52be3e863503b691298a8a0a06ec86b4acc`; публикация исходников, без загрузки DMG и без web deployment)

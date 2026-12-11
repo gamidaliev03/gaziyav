@@ -266,3 +266,24 @@
 - **Дефект (скриншот пользователя):** В `apps/web/src/nodes/components/node-card.tsx` тонкая полоска `h-[2.5px]` с `rounded-t-[calc(1rem-1px)]` сжимала радиус до `2.5px` (плюс `--radius-2xl` в теме равен `1.25rem = 20px`), а подложка заголовка `accent.headerWash` не имела скругления — оба уголка вылезали за скруглённую синюю рамку выделенной карточки.
 - **Исправление (`0686c52b`):** Полоска и `accent.headerWash` объединены в `[data-node-header-chrome]` (`overflow-hidden rounded-t-[calc(var(--radius-2xl)-1px)]`) внутри `42px` заголовка (`chromeH=41px`, `chromeRadius=19px`, `cardRadius=20px`), выходной `<Port>` остался снаружи без обрезки.
 - **Проверка:** `bun test src/nodes/` **135/135 PASS** (включая новый regression guard в `node-canvas-redesign.test.tsx`), `i18n-missing --strict` = 0, `tsc --noEmit` = 0, официальная сборка `1.0.113` (`66v7nwjqCswpZuMyIaQo_`, `codesign --strict` PASS, WASM SHA-256 `3451c3a5...`), 2× live close-up скриншот выделенной `Video`-ноды проверен глазами, backup `1.0.112` сохранён, установленный `/Applications/Gaziyav.app` прошёл изолированный post-install `smoke.mjs` **7/7 PASS** (`STUDIO_PORT=3645`, `user_data_touched: false`).
+
+## 2026-12-11 — установленная 1.0.114: отдельный checkpoint ChatGPT + Gemini
+
+Source `91addcb6f10c9addd79514a8ea37e3763c1efba1`, ветка `dev/chatgpt-ui-followup-112`, build `IrONl0l4c5ca93gUm2skQ`. Guard остановил замену новой Gemini113 старой 113qa1; объединены наши 7 fixes 5bef2402 и Node 0686c52b. Независимо подтверждены прежние 22 fix/test/runner blobs и оба Node blobs. Старые QA-результаты Gemini выше не пересчитываются.
+
+Evidence root E: `/Users/comp/Development/gaziyav-visual-review-111`.
+
+| Проверка | Факт и предел |
+|---|---|
+| Fresh 114 build | Node 19 PASS/232 assertions; typecheck0 за 35.29 с; build0 за 79.89 с; independent codesign verify0. `E/candidate-114/{BUILD_MANIFEST,BUILD_STEPS,PACKAGING_RECEIPT}.json`. |
+| Original 7 fixes | Полные scoped native сценарии выполнены на 113qa1; исходники сохранены в 114. Независимый evidence review не является вторым UI driver. Все 3 wheels и compound Speed — отдельный headless/handler scope. |
+| Native114 integration | Новый процесс сохранил 3 clip records; Speed 100 при Inspector 252 px60/60; Text/Voice headers zoom 1/2 radius19 px; menu/Escape,3port hits при 1x и Textoutput при 2x; header drag250,321→286,339 и один Undo. Не все Node types/zoom/wirecreation. `E/candidate-114/NATIVE_ACCEPTANCE_114.json`. |
+| Export114 | Реальный UI17 с 1280×720H.264/30fps+AAC48k2ch;510 decoded frame hashes и PCM совпали с baseline111. MP4 hashes разные, контейнеры не идентичны. `E/candidate-114/native/export-regression.json`. |
+| Установка | `/Applications/Gaziyav.app`,09:43:46 Asia/Saigon /02:43:46 UTC. Backup113: `/Users/comp/Development/gaziyav-weekly-2026-12-11/backups/Gaziyav-1.0.113-before-114.app`; codesign_verify0, no_installed_app_main_running_before_replace=true, user_data_untouched=true. |
+| Installed restart | 09:45:51 Asia/Saigon /02:45:51 UTC; точный installed bundle, собственный profile, PID 12457 во время проверки; затем exit 0. Все 3 clip states совпали с SHA `d5d40180eda3185ff181652e90eff0036f9f248a29c7be0a8244d6a2a96f6cf4`. `E/release-114/INSTALL_RECEIPT.json`, `native/{rpc-results.jsonl,health-after-installed-restart.json,app-exit.json}`. |
+
+Health114candidate: errors/rejections/panels/console/invariant violations пусты, crashfalse; loafs 421/205 мс и 12 canceled network aborts. Installed restart: те же error-группы пусты, loafs[],2 canceled aborts. Это короткие checkpoint, не общий performance/stability PASS.
+
+Проверены четыре `app-exit.json`: `E/native/`(111), `E/candidate-112/native/`(113qa1), `E/candidate-114/native/`, `E/release-114/native/`. В каждом exit 0, одна строка `net::ERR_FILE_NOT_FOUND` и одна `own-gpu wake answered410`. Источник/ущерб не расследован; существующая до 114 диагностика не объявляется новойрегрессией и не скрывается за фразой «все logs clean». Следующий targeted SEARCH должен установить источник перед fix.
+
+Исходный commit `91addcb6f10c9addd79514a8ea37e3763c1efba1` отправлен без force в GitHub `refs/heads/dev/chatgpt-ui-followup-112` в 09:53:36 Asia/Saigon; `ls-remote` подтвердил тот же SHA. Receipt: `/Users/comp/Development/gaziyav-visual-review-111/release-114/SOURCE_PUSH_RECEIPT.json`. GitHub Release и web deployment не создавались. Документационный checkpoint не меняет установленный source; его итоговый commit указан в журнале.
