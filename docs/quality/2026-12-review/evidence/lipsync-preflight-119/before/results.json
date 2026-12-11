@@ -1,0 +1,154 @@
+{
+  "sourceRevision": "b637cb9774fb036fb79e0f6da2ec1dcb9af77248",
+  "baseline": true,
+  "cases": [
+    {
+      "name": "recording preflight has one canonical error near disabled CTA",
+      "status": "PASS",
+      "evidence": {
+        "occurrences": 2,
+        "visibleOccurrences": 2,
+        "hint": {
+          "left": 220,
+          "right": 1220,
+          "top": 830.875,
+          "bottom": 846,
+          "width": 1000,
+          "height": 15.125
+        },
+        "hintVisible": true,
+        "hintRole": null,
+        "alertCount": 0,
+        "footer": {
+          "left": 0,
+          "right": 1440,
+          "top": 821.875,
+          "bottom": 900,
+          "width": 1440,
+          "height": 78.125
+        },
+        "footerVisible": true,
+        "cta": {
+          "left": 220,
+          "right": 1220,
+          "top": 854,
+          "bottom": 890,
+          "width": 1000,
+          "height": 36
+        },
+        "ctaVisible": true,
+        "disabled": true,
+        "ctaText": "Липсинк",
+        "price": "",
+        "usd": null,
+        "pane": null,
+        "keepFooter": false,
+        "inlineText": "Isolated UI QA: AI execution is disabled.",
+        "speech": "3.0 с",
+        "horizontalOverflow": false,
+        "font": "16px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/preflight119-evidence/before/screenshots/before-recording-1440x900.png"
+      }
+    },
+    {
+      "name": "compact Results retains the current preflight error and CTA",
+      "status": "PASS",
+      "evidence": {
+        "occurrences": 2,
+        "visibleOccurrences": 0,
+        "hint": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "hintVisible": false,
+        "hintRole": null,
+        "alertCount": 0,
+        "footer": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "footerVisible": false,
+        "cta": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0,
+          "width": 0,
+          "height": 0
+        },
+        "ctaVisible": false,
+        "disabled": true,
+        "ctaText": "Липсинк",
+        "price": "",
+        "usd": null,
+        "pane": "results",
+        "keepFooter": false,
+        "inlineText": "Isolated UI QA: AI execution is disabled.",
+        "speech": "3.0 с",
+        "horizontalOverflow": false,
+        "font": "16px",
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/preflight119-evidence/before/screenshots/before-results-720x600.png"
+      }
+    }
+  ],
+  "apiLog": [
+    {
+      "endpoint": "/api/studio/upload",
+      "name": "voice-sample (clip).wav",
+      "bytes": 264644,
+      "fileId": "up-1-voice-sample (clip).wav"
+    },
+    {
+      "endpoint": "/api/studio/upload",
+      "name": "interview-take.mp4",
+      "bytes": 611044,
+      "fileId": "up-2-interview-take.mp4"
+    },
+    {
+      "endpoint": "/api/studio/upload",
+      "name": "voice-sample (clip).wav",
+      "bytes": 264644,
+      "fileId": "up-3-voice-sample (clip).wav"
+    },
+    {
+      "endpoint": "/api/studio/preflight",
+      "body": {
+        "video": {
+          "fileId": "up-2-interview-take.mp4",
+          "start": 0,
+          "length": 3
+        },
+        "audioFileId": "up-3-voice-sample (clip).wav",
+        "model": "modal/tbdub-teacher",
+        "fit": "loop"
+      }
+    },
+    {
+      "endpoint": "/api/studio/preflight",
+      "body": {
+        "video": {
+          "fileId": "up-2-interview-take.mp4",
+          "start": 0,
+          "length": 3
+        },
+        "audioFileId": "up-3-voice-sample (clip).wav",
+        "model": "modal/tbdub-teacher",
+        "fit": "loop"
+      }
+    }
+  ],
+  "errors": {
+    "consoleErrors": [],
+    "pageErrors": []
+  },
+  "passed": 2,
+  "failed": 0
+}

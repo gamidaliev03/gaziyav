@@ -1,0 +1,31 @@
+{
+  "createdUtc": "2026-12-11T09:21:26.162338+00:00",
+  "fixAndProbeCommit": "9dffa2cddfdd53de831d69de855325f8d339c9a5",
+  "baseRevision": "b637cb9774fb036fb79e0f6da2ec1dcb9af77248",
+  "testedSourceSha256": "be26b97491bc3964fa8d9d7170d4d087e432899f901acbb976e0b725af01d48f",
+  "baselineSourceSha256": "78d1f2bdf8f07ad8bca8020f936076886e203bb9b6a6c4ce6777ebbec5bebb3f",
+  "sourcePath": "apps/web/src/studio/components/lipsync-view.tsx",
+  "validation": {
+    "baselineExpectedDefectControlsPassed": 2,
+    "afterCasesPassed": 8,
+    "failed": 0,
+    "pageErrors": 0,
+    "consoleErrors": 0,
+    "jobPostAttempts": 0
+  },
+  "artifactSha256": {
+    "after/results.json": "f30c5e8cbce7446bd024668f75e54a42d5dbe9664065b83ee8e24ceed0662d00",
+    "after/screenshots/after-long-ru-420x480-150.png": "81b82183a654813d9b45ac4f20d983e2b3cfedb3f13ced5eb232cf8f3d3189c1",
+    "after/screenshots/after-recording-1440x900.png": "bed0efa275f4bbcf1b6f1231c3740b9d338c14a1a1a85c1714f50b3cd6c0abd3",
+    "after/screenshots/after-results-720x600.png": "298346ec9cf3c96b7a809e102ff7c388607c7318f06ad16f4ee79bb4102841d0",
+    "before/results.json": "546f890f8e45cade1121035765cfabf5d728e37ce83ea5f2c35bafd4e69977a8",
+    "before/screenshots/before-recording-1440x900.png": "f74b0886612da225b5e1518eadc620c82917d99013963c682cd3eca26f370188",
+    "before/screenshots/before-results-720x600.png": "f972a2cf332df586d0809990ddf7e6711d601af729ab953ea1d4fa451422f2e1"
+  },
+  "notes": [
+    "Raw JSON and PNG files copied unchanged from focused real-host runs.",
+    "After capture was made before commit; raw HEAD remains base, while production bytes match fix commit by the recorded SHA-256.",
+    "Exact baseline replay substitutes only LipsyncView from base commit; the replay adapter was exercised after applying the fix.",
+    "Recognition/provider execution and all job POSTs are disabled locally; recording extraction uses actual browser decoding."
+  ]
+}
