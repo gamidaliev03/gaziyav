@@ -87,7 +87,7 @@ test.skipIf(!findChromeExecutable())("Media menu derives only the opened menu an
 			// Full-motion exit keeps the menu's payload and width until Radix Presence removes it.
 			await browser.evaluate("document.documentElement.dataset.gzMotion='full'");
 			await browser.wait(200);
-			const beforeExit = await browser.evaluate("(()=>{const n=document.querySelector('[role=menu]');return {width:n.offsetWidth,labels:[...n.querySelectorAll('[role=menuitem]')].map(x=>x.textContent)}})()");
+			const beforeExit = await browser.evaluate<{ width: number; labels: string[] }>("(()=>{const n=document.querySelector('[role=menu]');return {width:n.offsetWidth,labels:[...n.querySelectorAll('[role=menuitem]')].map(x=>x.textContent)}})()");
 			await browser.pressKey("Escape", "Escape", 27, 0);
 			const exit = await browser.evaluate<{ width: number; labels: string[]; animation: string; reduced: boolean } | null>("new Promise(resolve=>requestAnimationFrame(()=>{const n=document.querySelector('[role=menu][data-state=closed]');resolve(n?{width:n.offsetWidth,labels:[...n.querySelectorAll('[role=menuitem]')].map(x=>x.textContent),animation:getComputedStyle(n).animationName,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}:null)}))");
 			notes.fullMotionExit = exit;
