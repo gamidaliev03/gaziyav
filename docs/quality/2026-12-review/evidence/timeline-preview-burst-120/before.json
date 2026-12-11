@@ -1,0 +1,405 @@
+{
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/integration120",
+  "runtime": {
+    "bun": "1.2.18",
+    "nodeCompatibility": "24.3.0"
+  },
+  "sourceSha256": {
+    "src/timeline/controllers/element-interaction-controller.ts": "aaa48ea7655bb5d89dadc5cf2b4c6fbceb033bca489b461f28fb8c044e0698c2",
+    "src/timeline/group-move/snap.ts": "455af5a966a6e5fbc009464c7fb5dd1fbc1ed41f2d43a3890dd82318d5ee5034",
+    "src/timeline/group-move/resolve-move.ts": "d65c6ff02ae10f5671c5a15ccaa3a2a52d1bf27cc7ac0b9c581deea8876f9851",
+    "src/timeline/components/drop-target.ts": "39b5d29dd9cd1fb46c1b615802d035779317922bc982a1ab0b568ad1beefad0f"
+  },
+  "mode": "actual controller + real Core/WASM/commands; deterministic frame queue and synthetic viewport; no browser or inference",
+  "records": [
+    {
+      "name": "threshold",
+      "result": {
+        "activeUpdates": 0,
+        "snapResolutions": 1,
+        "dropResolutions": 1,
+        "builtViews": 1,
+        "notifications": 1,
+        "geometryReads": 4,
+        "sceneReads": 4,
+        "selectionCalls": 1,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "dragging",
+          "anchorElementId": "clip-0",
+          "trackId": "overlay",
+          "memberTimeOffsets": {},
+          "startMouseX": 110,
+          "startMouseY": 20,
+          "startElementTime": 240000,
+          "clickOffsetTime": 24000,
+          "currentTime": 268000,
+          "currentMouseX": 122,
+          "currentMouseY": 20,
+          "dropTarget": null,
+          "landing": [
+            {
+              "elementId": "clip-0",
+              "trackId": "overlay",
+              "startTime": 268000,
+              "duration": 120000
+            }
+          ]
+        },
+        "lastCommit": null
+      }
+    },
+    {
+      "name": "burst-24",
+      "clips": 512,
+      "selectedCount": 8,
+      "during": {
+        "activeUpdates": 24,
+        "snapResolutions": 24,
+        "dropResolutions": 24,
+        "builtViews": 24,
+        "notifications": 24,
+        "geometryReads": 72,
+        "sceneReads": 72
+      },
+      "after": {
+        "activeUpdates": 24,
+        "snapResolutions": 24,
+        "dropResolutions": 24,
+        "builtViews": 24,
+        "notifications": 24,
+        "geometryReads": 72,
+        "sceneReads": 72
+      },
+      "queued": 0,
+      "flushed": 0,
+      "lastX": 123.91999999999996,
+      "lastView": {
+        "kind": "dragging",
+        "anchorElementId": "clip-0",
+        "trackId": "overlay",
+        "memberTimeOffsets": {},
+        "startMouseX": 110,
+        "startMouseY": 20,
+        "startElementTime": 240000,
+        "clickOffsetTime": 24000,
+        "currentTime": 272000,
+        "currentMouseX": 123.91999999999996,
+        "currentMouseY": 20,
+        "dropTarget": null,
+        "landing": [
+          {
+            "elementId": "clip-0",
+            "trackId": "overlay",
+            "startTime": 272000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-2",
+            "trackId": "overlay",
+            "startTime": 992000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-4",
+            "trackId": "overlay",
+            "startTime": 1712000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-6",
+            "trackId": "overlay",
+            "startTime": 2432000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-8",
+            "trackId": "overlay",
+            "startTime": 3152000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-10",
+            "trackId": "overlay",
+            "startTime": 3872000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-12",
+            "trackId": "overlay",
+            "startTime": 4592000,
+            "duration": 120000
+          },
+          {
+            "elementId": "clip-14",
+            "trackId": "overlay",
+            "startTime": 5312000,
+            "duration": 120000
+          }
+        ]
+      }
+    },
+    {
+      "name": "release",
+      "release": {
+        "activeUpdates": 2,
+        "snapResolutions": 3,
+        "dropResolutions": 3,
+        "builtViews": 4,
+        "notifications": 4,
+        "geometryReads": 10,
+        "sceneReads": 11,
+        "selectionCalls": 0,
+        "commits": 1,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": {
+          "moves": [
+            {
+              "sourceTrackId": "overlay",
+              "targetTrackId": "overlay",
+              "elementId": "clip-0",
+              "newStartTime": 312000
+            }
+          ],
+          "createTracks": []
+        }
+      },
+      "frameCallbacksAfterRelease": 0
+    },
+    {
+      "name": "same-coordinate-scroll",
+      "before": {
+        "kind": "dragging",
+        "anchorElementId": "clip-0",
+        "trackId": "overlay",
+        "memberTimeOffsets": {},
+        "startMouseX": 110,
+        "startMouseY": 20,
+        "startElementTime": 240000,
+        "clickOffsetTime": 24000,
+        "currentTime": 268000,
+        "currentMouseX": 122,
+        "currentMouseY": 20,
+        "dropTarget": null,
+        "landing": [
+          {
+            "elementId": "clip-0",
+            "trackId": "overlay",
+            "startTime": 268000,
+            "duration": 120000
+          }
+        ]
+      },
+      "after": {
+        "kind": "dragging",
+        "anchorElementId": "clip-0",
+        "trackId": "overlay",
+        "memberTimeOffsets": {},
+        "startMouseX": 110,
+        "startMouseY": 20,
+        "startElementTime": 240000,
+        "clickOffsetTime": 24000,
+        "currentTime": 388000,
+        "currentMouseX": 122,
+        "currentMouseY": 20,
+        "dropTarget": null,
+        "landing": [
+          {
+            "elementId": "clip-0",
+            "trackId": "overlay",
+            "startTime": 388000,
+            "duration": 120000
+          }
+        ]
+      }
+    },
+    {
+      "name": "scroll-release",
+      "result": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 8,
+        "selectionCalls": 0,
+        "commits": 1,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": {
+          "moves": [
+            {
+              "sourceTrackId": "overlay",
+              "targetTrackId": "overlay",
+              "elementId": "clip-0",
+              "newStartTime": 388000
+            }
+          ],
+          "createTracks": []
+        }
+      },
+      "callbacksAfterRelease": 0
+    },
+    {
+      "name": "alt-pending",
+      "keyResult": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 3,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 9,
+        "sceneReads": 9,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "dragging",
+          "anchorElementId": "clip-0",
+          "trackId": "overlay",
+          "memberTimeOffsets": {},
+          "startMouseX": 110,
+          "startMouseY": 20,
+          "startElementTime": 240000,
+          "clickOffsetTime": 24000,
+          "currentTime": 292000,
+          "currentMouseX": 132,
+          "currentMouseY": 20,
+          "dropTarget": {
+            "trackIndex": 0,
+            "isNewTrack": true,
+            "insertPosition": "above",
+            "xPosition": 292000,
+            "targetElement": null
+          },
+          "landing": [
+            {
+              "elementId": "clip-0",
+              "trackId": "651fe9aa-2594-4eba-9cba-1fe3109737c6",
+              "startTime": 292000,
+              "duration": 120000,
+              "newTrackAt": 0
+            }
+          ]
+        },
+        "lastCommit": null
+      },
+      "callbacks": 0
+    },
+    {
+      "name": "cancel",
+      "stopped": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      },
+      "callbacks": 0,
+      "after": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      }
+    },
+    {
+      "name": "dispose",
+      "stopped": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      },
+      "callbacks": 0,
+      "after": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      }
+    },
+    {
+      "name": "escape",
+      "stopped": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      },
+      "callbacks": 0,
+      "after": {
+        "activeUpdates": 1,
+        "snapResolutions": 2,
+        "dropResolutions": 2,
+        "builtViews": 3,
+        "notifications": 3,
+        "geometryReads": 7,
+        "sceneReads": 7,
+        "selectionCalls": 0,
+        "commits": 0,
+        "pendingFrames": 0,
+        "view": {
+          "kind": "idle"
+        },
+        "lastCommit": null
+      }
+    }
+  ]
+}

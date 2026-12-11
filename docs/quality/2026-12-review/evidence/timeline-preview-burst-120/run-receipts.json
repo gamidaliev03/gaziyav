@@ -1,0 +1,53 @@
+[
+  {
+    "name": "after",
+    "returncode": 0,
+    "wall_seconds": 0.893,
+    "child_user_cpu_seconds": 0.692252,
+    "child_system_cpu_seconds": 0.29292,
+    "command": [
+      "/usr/bin/nice",
+      "-n",
+      "15",
+      "/Users/comp/Development/gaziyav-agy-lab/bin/bun",
+      "test",
+      "scripts/regressions/timeline-preview-burst/preview-burst.test.ts"
+    ],
+    "cwd": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/apps/web",
+    "log": "/tmp/gaziyav-timeline-preview-after-120.log"
+  },
+  {
+    "name": "legacy",
+    "returncode": 0,
+    "wall_seconds": 0.844,
+    "child_user_cpu_seconds": 0.678837,
+    "child_system_cpu_seconds": 0.292603,
+    "command": [
+      "/usr/bin/nice",
+      "-n",
+      "15",
+      "/Users/comp/Development/gaziyav-agy-lab/bin/bun",
+      "test",
+      "src/timeline/group-move/__tests__/group-drag.test.ts"
+    ],
+    "cwd": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/apps/web",
+    "log": "/tmp/gaziyav-timeline-preview-legacy-120.log"
+  },
+  {
+    "name": "after-fetch-guard",
+    "returncode": 0,
+    "wall_seconds": 0.852,
+    "child_user_cpu_seconds": 0.6909679999999999,
+    "child_system_cpu_seconds": 0.29182199999999997,
+    "command": [
+      "/usr/bin/nice",
+      "-n",
+      "15",
+      "/Users/comp/Development/gaziyav-agy-lab/bin/bun",
+      "test",
+      "scripts/regressions/timeline-preview-burst/preview-burst.test.ts"
+    ],
+    "cwd": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/apps/web",
+    "log": "/tmp/gaziyav-timeline-preview-after-120.log"
+  }
+]

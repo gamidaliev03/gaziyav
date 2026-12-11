@@ -1,0 +1,19 @@
+{
+  "returncode": 1,
+  "wall_seconds": 0.998,
+  "child_user_cpu_seconds": 0.7139559999999999,
+  "child_system_cpu_seconds": 0.316579,
+  "command": [
+    "/usr/bin/nice",
+    "-n",
+    "15",
+    "/Users/comp/Development/gaziyav-agy-lab/bin/bun",
+    "test",
+    "scripts/regressions/timeline-preview-burst/preview-burst.test.ts",
+    "src/timeline/group-move/__tests__/group-drag.test.ts"
+  ],
+  "cwd": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120/apps/web",
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/ai-lifetime120",
+  "log": "/tmp/gaziyav-timeline-preview-after-120.log",
+  "report": "/tmp/gaziyav-timeline-preview-after-120.json"
+}

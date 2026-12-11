@@ -1,0 +1,58 @@
+{
+  "sourceCommit": "a57fde4838cbf905c2fb8153f078f5a2f9565436",
+  "branch": "dev/chatgpt-120-timeline-response",
+  "baseOwnedSourceMatchedIntegrationCommit": "676fa394a270448aceec4447bfc537909c33f2e4",
+  "before": {
+    "tests": 9,
+    "pass": 8,
+    "expectedCadenceFailures": 1,
+    "assertionsReported": 39,
+    "sourceSha256": {
+      "src/timeline/controllers/element-interaction-controller.ts": "aaa48ea7655bb5d89dadc5cf2b4c6fbceb033bca489b461f28fb8c044e0698c2",
+      "src/timeline/group-move/snap.ts": "455af5a966a6e5fbc009464c7fb5dd1fbc1ed41f2d43a3890dd82318d5ee5034",
+      "src/timeline/group-move/resolve-move.ts": "d65c6ff02ae10f5671c5a15ccaa3a2a52d1bf27cc7ac0b9c581deea8876f9851",
+      "src/timeline/components/drop-target.ts": "39b5d29dd9cd1fb46c1b615802d035779317922bc982a1ab0b568ad1beefad0f"
+    }
+  },
+  "after": {
+    "tests": 13,
+    "pass": 13,
+    "fail": 0,
+    "assertionsReported": 86,
+    "blockedFetches": [],
+    "sourceSha256": {
+      "src/timeline/controllers/element-interaction-controller.ts": "28c1e5bb8970616412a9b9e47b79d2753f5537a68646ee3e47b8eb2f7ad47c42",
+      "src/timeline/hooks/element/use-element-interaction.ts": "9befa919d8d0fca9b76dc3adf3b8a0eaa0d3e344b9459240f4c787746831c81b",
+      "src/timeline/group-move/snap.ts": "455af5a966a6e5fbc009464c7fb5dd1fbc1ed41f2d43a3890dd82318d5ee5034",
+      "src/timeline/group-move/resolve-move.ts": "d65c6ff02ae10f5671c5a15ccaa3a2a52d1bf27cc7ac0b9c581deea8876f9851",
+      "src/timeline/components/drop-target.ts": "39b5d29dd9cd1fb46c1b615802d035779317922bc982a1ab0b568ad1beefad0f"
+    },
+    "probeSha256": "7c74c9f96dcdcc5abff2cb4ed7e53666c2e72ec82c9696918433f1d1936fbe49"
+  },
+  "legacySeparateProcess": {
+    "tests": 13,
+    "pass": 13,
+    "fail": 0,
+    "assertionsReported": 45,
+    "fixtureChanged": false
+  },
+  "burstLastViewEqualBeforeAfter": true,
+  "intermediateFixtureError": "Same-ID setActiveProject is an in-project update, not reopen; changed test to actual loadProject. Production unchanged. Failed log preserved.",
+  "processCheck": "Tool processes 35798, 36167 and 36333 exited; ps -p found none. No browser or server was started.",
+  "limits": [
+    "Deterministic scheduler and synthetic viewport; no browser, native latency or FPS measurement.",
+    "Initial baseline used 9 cases; final adds four context cases and extra assertions.",
+    "Full integration gates and native acceptance are owned by root."
+  ],
+  "artifactSha256": {
+    "before.json": "6198fa1adac4e02b1ed3946aa8147549ae9586b1ba5b33ce50cfaeb8b9d2a73e",
+    "before.log": "217d42aec9a76238bf9f878ff1942dcd2a6316d027b1fac2c08c980d91128be9",
+    "after.json": "847b119a751b7c8aa2fe7fcaf0eb7d46d0e536cf3d70180445c4b2299fd2f45e",
+    "after.log": "097b88ba243e58361967c5b9ea0c0923bd619b6ea35acafd957627c1ec6f80dc",
+    "legacy-separate.log": "0e2b2b8af6cbf915dc7f0a7b43886457d4646b8b3257aa08782d0d937fdba95f",
+    "run-receipts.json": "3a4cc93cb8df32a057a6c9ee1539bd4a9399d11da6a75e6be579f5235a5f8dc9",
+    "fixture-error.json": "6569be29af34ab120770929ed189ecd78ce646ef4363c451c82944a1ee5852d8",
+    "fixture-error.log": "da8766bdfb0cbeaf7386316a59bf3328c16711161065dc01f539b9bc41a2b067",
+    "fixture-error-receipt.json": "733d9d14b637e5eaf4cf9aab0e6a9533aa3d3b380e2dbe263ec1b5c9413a5f2c"
+  }
+}
