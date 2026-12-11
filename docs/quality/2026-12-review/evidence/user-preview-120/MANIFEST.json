@@ -1,0 +1,67 @@
+{
+  "captured_copy_utc": "2026-12-11T09:53:12.474947+00:00",
+  "installed_release": "1.0.118",
+  "release120_is_candidate": true,
+  "notes": [
+    "AI before: b637cb9; after: uncommitted ai-layout120 actual production components in browser fixture. Local mocked price, no paid jobs.",
+    "Foundation: actual production primitives and theme engine in browser fixture; after includes foreground contrast correction. Not native installed release.",
+    "Native119 Inspector: actual Electron candidate2f12646, BUILD_IDeUOHDc_Teobe_EIsHrSuP; not installed, release held on close/save P1.",
+    "Images copied without alteration."
+  ],
+  "files": [
+    {
+      "name": "ai-video_before_720.png",
+      "source_path": "/tmp/gaziyav-ai-layout120-before/screenshots/before-ai-video-720x600-ru-dark.png",
+      "bytes": 51553,
+      "sha256": "471d12bc189162ffdb8d57346b28b3680666e20296bf35b9220583117d6b653a"
+    },
+    {
+      "name": "ai-video_after_720.png",
+      "source_path": "/tmp/gaziyav-ai-layout120-after/screenshots/after-ai-video-720x600-ru-dark.png",
+      "bytes": 53093,
+      "sha256": "4ce02f15aca7015db5925b39c97643356db5d39398c8a5ab46d29dc7868db092"
+    },
+    {
+      "name": "voice_before_1440.png",
+      "source_path": "/tmp/gaziyav-ai-layout120-before/screenshots/before-voice-audio-1440x900-ru-dark.png",
+      "bytes": 33349,
+      "sha256": "8c056d9906058d63f3a5a0652077263ef0367bd0b4727002aebb1e084246ff7d"
+    },
+    {
+      "name": "voice_after_1440.png",
+      "source_path": "/tmp/gaziyav-ai-layout120-after/screenshots/after-voice-audio-1440x900-ru-dark.png",
+      "bytes": 33071,
+      "sha256": "1ca5ec1db65dd74e092e57926605276c9c174d039b498b1d27a48be9f4280155"
+    },
+    {
+      "name": "window_before_dark.png",
+      "source_path": "/Users/comp/Development/gaziyav-review-117/foundation120-evidence/before-tool-minimal-dark-720-16.png",
+      "bytes": 37572,
+      "sha256": "baa60b56d8bb5ed58d7b78f1b5defef4847bd874059853cd030c216dea121760"
+    },
+    {
+      "name": "window_after_dark.png",
+      "source_path": "/Users/comp/Development/gaziyav-review-117/foundation120-evidence/after-tool-minimal-dark-720-16.png",
+      "bytes": 47707,
+      "sha256": "b36add34e16210dab9a389afd231ac979ec8ce47ab5d40e4099301f974a4deab"
+    },
+    {
+      "name": "dialog_after_light.png",
+      "source_path": "/Users/comp/Development/gaziyav-review-117/foundation120-evidence/after-dialog-minimal-light-360-20.png",
+      "bytes": 37242,
+      "sha256": "3341448d5c307a58e6d2c9685b5b0710637be945582a9730c7e372ae065bf431"
+    },
+    {
+      "name": "buttons_after_dark.png",
+      "source_path": "/Users/comp/Development/gaziyav-review-117/foundation120-evidence/after-buttons-minimal-dark.png",
+      "bytes": 40501,
+      "sha256": "5f62a00a9eb264eb36c186691307b9f8f21ed941c7bd338ae993c2cd27b4f91e"
+    },
+    {
+      "name": "native119_inspector_720.png",
+      "source_path": "/Users/comp/Development/gaziyav-review-117/native119/screens/119-inspector-720.png",
+      "bytes": 64027,
+      "sha256": "9dba4c2219e05699db3e683d86f502a67846570f5a146120f4d69ca0144f7ccd"
+    }
+  ]
+}
