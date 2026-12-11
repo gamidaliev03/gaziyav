@@ -83,14 +83,21 @@ export function AiTitlesButton() {
 	};
 
 	return (
-		<div className="mb-3 flex flex-col items-start gap-1.5" data-ai-titles>
-			<Button size="sm" variant="outline" disabled={busy || !hasSpeech} onClick={() => void generate()} data-ai-titles-generate>
-				{busy && <Spinner className="size-3.5" />}
-				{t(busy ? "Writing titles…" : "Add AI titles from captions")}
+		<div className="mb-3 flex min-w-0 flex-col items-start gap-1.5" data-ai-titles>
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={busy || !hasSpeech}
+				onClick={() => void generate()}
+				data-ai-titles-generate
+				className="h-auto min-h-7 max-w-full justify-start border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] py-1.5 text-left whitespace-normal text-foreground hover:border-[var(--gz-ai)] hover:bg-[var(--gz-ai-soft)] focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:border-[var(--gz-line)] disabled:bg-[var(--gz-s2)] disabled:text-muted-foreground"
+			>
+				{busy && <Spinner className="size-3.5 shrink-0" />}
+				<span className="min-w-0 leading-snug break-words">{t(busy ? "Writing titles…" : "Add AI titles from captions")}</span>
 			</Button>
 			{busy && <Button size="sm" variant="ghost" onClick={() => request.current?.abort()}>{t("Cancel")}</Button>}
-			{!hasSpeech && <span className="text-muted-foreground text-xs">{t("Add captions to write an opening and a closing title.")}</span>}
-			{error && <p role="alert" className="text-destructive text-xs">{t(error)}</p>}
+			{!hasSpeech && <span className="text-muted-foreground min-w-0 text-xs leading-snug break-words">{t("Add captions to write an opening and a closing title.")}</span>}
+			{error && <p role="alert" className="text-destructive min-w-0 text-xs leading-snug break-words">{t(error)}</p>}
 			{/isn't connected|sign in to the ai account/i.test(error) && (
 				<Button size="sm" variant="ghost" onClick={() => openSettings("claude")}>{t("Open Settings")}</Button>
 			)}

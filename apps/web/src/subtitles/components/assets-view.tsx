@@ -29,6 +29,7 @@ import { generateLocalCaptions } from "@/transcribe/captions";
 import { loadLanguage, loadWordsPerLine, MAX_WORDS_PER_LINE, saveLanguage, saveWordsPerLine } from "@/transcribe/prefs";
 import { selectedSpeechClip, speechTargetLabel } from "@/transcribe/timeline";
 import { RemovePauses } from "@/silence/components/remove-pauses";
+import { useT } from "@/i18n";
 import { CaptionsField, CaptionsForm, FooterCheck } from "./captions-form";
 
 type ProcessingState =
@@ -70,6 +71,7 @@ function processingReducer(
 /* eslint-enable opencut/prefer-object-params */
 
 export function Captions() {
+	const t = useT();
 	const [selectedLanguage, setSelectedLanguageState] = useState<TranscriptionLanguage>(
 		() => loadLanguage() as TranscriptionLanguage,
 	);
@@ -262,12 +264,12 @@ export function Captions() {
 			footer={
 				<>
 					<FooterCheck id="captions-replace" checked={replaceCurrent} onChange={setReplaceCurrent} data-captions-replace>
-						Delete current captions
+						{t("Delete current captions")}
 					</FooterCheck>
-					<div className="flex shrink-0 items-center gap-1">
+					<div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
 						{isProcessing && localRun.current && (
 							<Button type="button" size="sm" variant="ghost" onClick={() => localRun.current?.abort()} data-captions-cancel>
-								Cancel
+								{t("Cancel")}
 							</Button>
 						)}
 						<Button
@@ -275,55 +277,55 @@ export function Captions() {
 							size="sm"
 							onClick={handleGenerateTranscript}
 							disabled={isProcessing || activeDiagnostics.length > 0}
-							title={activeDiagnostics.length > 0 ? "Add a clip with speech to the timeline" : targetLabel}
+							title={activeDiagnostics.length > 0 ? t("Add a clip with speech to the timeline") : targetLabel}
 							data-captions-generate
 						>
 							{isProcessing && <Spinner className="mr-1" />}
-							{isProcessing ? processing.step : "Generate"}
+							{isProcessing ? t(processing.step) : t("Generate")}
 						</Button>
 					</div>
 				</>
 			}
 		>
-			<CaptionsField label="Spoken language">
+			<CaptionsField label={t("Spoken language")}>
 				<Select value={selectedLanguage} onValueChange={(value) => handleLanguageChange({ value })}>
-					<SelectTrigger data-captions-language>
-						<SelectValue placeholder="Select a language" />
+					<SelectTrigger className="w-full min-w-0" data-captions-language>
+						<SelectValue placeholder={t("Select a language")} />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value="auto">Auto detect</SelectItem>
+						<SelectItem value="auto">{t("Auto detect")}</SelectItem>
 						{TRANSCRIPTION_LANGUAGES.map((language) => (
 							<SelectItem key={language.code} value={language.code}>
-								{language.name}
+								{t(language.name)}
 							</SelectItem>
 						))}
 					</SelectContent>
 				</Select>
 			</CaptionsField>
-			<CaptionsField label="Words per line">
+			<CaptionsField label={t("Words per line")}>
 				<Select value={String(wordsPerLine)} onValueChange={(value) => setWordsPerLine(Number(value))}>
-					<SelectTrigger data-captions-words title="How many words a caption shows at once">
+					<SelectTrigger className="w-full min-w-0 tabular-nums" data-captions-words title={t("How many words a caption shows at once")}>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
 						{Array.from({ length: MAX_WORDS_PER_LINE }, (_, i) => i + 1).map((n) => (
-							<SelectItem key={n} value={String(n)} data-words-option={n}>
+							<SelectItem key={n} value={String(n)} className="tabular-nums" data-words-option={n}>
 								{n}
 							</SelectItem>
 						))}
 					</SelectContent>
 				</Select>
 			</CaptionsField>
-			<CaptionsField label="Bilingual captions">
+			<CaptionsField label={t("Bilingual captions")}>
 				<Select value={bilingual} onValueChange={setBilingual}>
-					<SelectTrigger data-captions-bilingual title="The translation is written by Gaziyav AI">
+					<SelectTrigger className="w-full min-w-0" data-captions-bilingual title={t("The translation is written by Gaziyav AI")}>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent>
-						<SelectItem value="none">None</SelectItem>
+						<SelectItem value="none">{t("None")}</SelectItem>
 						{TRANSLATE_LANGUAGES.map((language) => (
 							<SelectItem key={language} value={language} data-bilingual-option={language}>
-								{language}
+								{t(language)}
 							</SelectItem>
 						))}
 					</SelectContent>
@@ -331,20 +333,20 @@ export function Captions() {
 			</CaptionsField>
 			{/* craft B: the empty first state says what to do, in one line, with the gesture */}
 			{!isProcessing && activeDiagnostics.length > 0 && (
-				<p className="text-muted-foreground text-xs" data-empty-line>
-					Drag a clip with speech onto the timeline
+				<p className="text-muted-foreground rounded-md border border-[var(--gz-divider)] bg-[var(--gz-s2)]/70 px-2.5 py-2 text-xs leading-snug" data-empty-line>
+					{t("Drag a clip with speech onto the timeline")}
 				</p>
 			)}
 			{error && (
-				<div className="bg-destructive/10 border-destructive/20 rounded-md border p-3">
-					<p className="text-destructive text-sm">{error}</p>
+				<div role="alert" className="rounded-md border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] p-2.5">
+					<p className="text-destructive text-xs leading-snug">{t(error)}</p>
 				</div>
 			)}
 			{warnings.length > 0 && (
-				<div className="rounded-md border border-amber-500/20 bg-amber-500/10 p-3">
-					<ul className="space-y-1 text-sm text-amber-700">
+				<div className="rounded-md border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] p-2.5">
+					<ul className="text-foreground space-y-1 text-xs leading-snug">
 						{warnings.map((warning) => (
-							<li key={warning}>{warning}</li>
+							<li key={warning}>{t(warning)}</li>
 						))}
 					</ul>
 				</div>

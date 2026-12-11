@@ -11,10 +11,10 @@ import {
 	type TextPreset,
 } from "@/text/presets";
 import { THEMES } from "@/text/theme-scenes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { buildPresetElement, settlePlayhead } from "@/text/insert-preset";
 import { autoPlacement } from "@/commands/timeline/element/insert-element";
-import { t } from "@/i18n";
+import { t, useT } from "@/i18n";
 import { PresetThumb } from "./preset-thumb";
 import { AiTitlesButton } from "./ai-titles-button";
 import { MyTemplates, UserTextPresets } from "@/presets/components/text-presets-section";
@@ -69,9 +69,26 @@ export function TextView() {
 }
 
 function PresetGrid({ title, groups, only }: { title: string; groups: readonly string[]; only?: string[] }) {
+	const translate = useT();
 	const editor = useEditor();
 	// Hover preview: the tile under the pointer plays the whole animation, drawn by the player's renderer.
 	const [hovered, setHovered] = useState<string | null>(null);
+	const [motionReduced, setMotionReduced] = useState(false);
+	useEffect(() => {
+		const read = () =>
+			document.documentElement.getAttribute("data-gz-motion") === "reduced" ||
+			(typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+		setMotionReduced(read());
+		const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+		const onChange = () => setMotionReduced(read());
+		mq?.addEventListener?.("change", onChange);
+		const obs = typeof MutationObserver !== "undefined" ? new MutationObserver(onChange) : null;
+		obs?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-gz-motion"] });
+		return () => {
+			mq?.removeEventListener?.("change", onChange);
+			obs?.disconnect();
+		};
+	}, []);
 	const inView = TEXT_PRESETS.filter((preset) => groups.includes(preset.group) && (!only || only.includes(preset.id)));
 	// The themes (gaming, wedding, travel…) are headings inside the list, each over its styles (the owner, 27.11: no row
 	// of chips over the list — the column on the left is the one filter). «Add text» is one tile: no heading.
@@ -85,14 +102,16 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 	};
 
 	return (
-		<PanelView title={t(title)}>
+		<PanelView title={translate(title)}>
 			{only && <AiTitlesButton />}
 			<TileHint hint="Double-click to add at the playhead, or drag onto the timeline" />
 			{sections.map((section) => (
 				<section key={section.topic ?? "none"} className="mb-4" data-text-topic={section.topic ?? ""}>
 					{section.topic && <ListHeading id={section.topic} label={THEME_LABEL[section.topic] ?? section.topic} className="mb-1" />}
 					<div style={materialGrid()} data-material-grid>
-						{section.items.map((preset) => (
+						{section.items.map((preset) => {
+							const label = translate(preset.name);
+							return (
 							<div key={preset.id} className="group relative">
 								<button
 									type="button"
@@ -120,18 +139,21 @@ function PresetGrid({ title, groups, only }: { title: string; groups: readonly s
 									onPointerLeave={() => setHovered((id) => (id === preset.id ? null : id))}
 									onFocus={() => setHovered(preset.id)}
 									onBlur={() => setHovered((id) => (id === preset.id ? null : id))}
-									title={preset.name}
-									className="flex w-full flex-col gap-1 text-left"
+									title={label}
+									aria-label={label}
+									className="focus-visible:ring-[var(--ring)] flex w-full min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
 									data-text-preset={preset.id}
+									data-asset-tile
 								>
-									<div className={`overflow-hidden bg-[radial-gradient(120%_90%_at_50%_30%,#3a3d46_0%,#1c1d22_100%)] ${TILE_THUMB}`}>
-										<PresetThumb preset={preset} playing={hovered === preset.id} />
+									<div className={`overflow-hidden border-[var(--gz-line)] bg-[radial-gradient(120%_90%_at_50%_30%,#3a3d46_0%,#1c1d22_100%)] group-hover:border-[var(--gz-input-border-hover)] ${TILE_THUMB}`}>
+										<PresetThumb preset={preset} playing={!motionReduced && hovered === preset.id} />
 									</div>
-									<span className={TILE_LABEL}>{t(preset.name)}</span>
+									<span className={`min-h-[2.4em] ${TILE_LABEL}`}>{label}</span>
 								</button>
 								<TileAddButton onAdd={() => void add(preset)} />
 							</div>
-						))}
+							);
+						})}
 					</div>
 				</section>
 			))}

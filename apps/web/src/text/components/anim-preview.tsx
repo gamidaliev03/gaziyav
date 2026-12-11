@@ -28,7 +28,10 @@ export function AnimatedPresetLabel({
 	const [letters, setLetters] = useState<CSSProperties[] | null>(null);
 
 	useEffect(() => {
-		if (!hovered || kind === "none") {
+		const motionReduced =
+			(typeof document !== "undefined" && document.documentElement.getAttribute("data-gz-motion") === "reduced") ||
+			(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+		if (!hovered || kind === "none" || motionReduced) {
 			setStyle({});
 			setVisible(label.length);
 			setLetters(null);
