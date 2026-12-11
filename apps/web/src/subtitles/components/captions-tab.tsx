@@ -7,7 +7,7 @@ import { DEMO } from "@/demo/flag";
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import type * as React from "react";
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { materialGrid, TILE_LABEL, TILE_THUMB, TileAddButton } from "@/components/editor/panels/assets/material-grid";
@@ -211,24 +211,55 @@ function AutoLyrics() {
 	const [deleteCurrent, setDeleteCurrent] = useState(false);
 	const [step, setStep] = useState<string | null>(null);
 	const run = useRef<AbortController | null>(null);
+	useEffect(() => () => {
+		const pending = run.current;
+		run.current = null;
+		pending?.abort();
+	}, []);
 	const generate = async () => {
+		if (run.current) return;
 		if (!hasMusic(editor)) {
 			toast("Add a song to the timeline first", { description: "Auto lyrics listens to the music on the timeline (Audio or Media)." });
 			return;
 		}
+		const projectId = editor.project.getActiveOrNull()?.metadata.id;
+		const session = editor.project.getSessionRevision();
+		const sceneId = editor.scenes.getActiveSceneOrNull()?.id;
+		if (!projectId || !sceneId) return;
+		const ownsSource = () => editor.project.getActiveOrNull()?.metadata.id === projectId
+			&& editor.project.getSessionRevision() === session
+			&& editor.scenes.getActiveSceneOrNull()?.id === sceneId;
 		const ac = new AbortController();
 		run.current = ac;
+		const isCurrent = () => run.current === ac && !ac.signal.aborted && ownsSource();
+		// Observe transitions synchronously: leaving and reopening the same scene still cancels this run.
+		const cancelIfMoved = () => { if (!ownsSource()) ac.abort(); };
+		const unsubscribeProject = editor.project.subscribe(cancelIfMoved);
+		const unsubscribeScene = editor.scenes.subscribe(cancelIfMoved);
+		const release = () => { unsubscribeProject(); unsubscribeScene(); };
+		const cancelled = () => {
+			release();
+			if (run.current === ac) {
+				run.current = null;
+				setStep(null);
+			}
+		};
+		ac.signal.addEventListener("abort", cancelled, { once: true });
 		setStep("Generating lyrics...");
 		try {
-			const lines = await generateLyrics({ editor, language, signal: ac.signal, onStep: setStep });
-			if (ac.signal.aborted) return;
+			const lines = await generateLyrics({ editor, language, signal: ac.signal, onStep: (next) => { if (isCurrent()) setStep(next); } });
+			if (!isCurrent()) return;
 			insertCaptionChunksAsTextTrack({ editor, captions: lines, style: "karaoke", replace: deleteCurrent, kind: "lyrics" });
 			toast.success(`${lines.length} lyric lines`, { description: "⌘Z removes them" });
 		} catch (error) {
-			if ((error as Error)?.name !== "AbortError") toast.error(error instanceof Error ? error.message : "Couldn't hear the lyrics.");
+			if (isCurrent() && (error as Error)?.name !== "AbortError") toast.error(error instanceof Error ? error.message : "Couldn't hear the lyrics.");
 		} finally {
-			setStep(null);
-			run.current = null;
+			release();
+			ac.signal.removeEventListener("abort", cancelled);
+			if (run.current === ac) {
+				setStep(null);
+				run.current = null;
+			}
 		}
 	};
 	return (

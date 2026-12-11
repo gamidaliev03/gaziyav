@@ -19,8 +19,8 @@ const stubs: Record<string, string> = {
 		"export const jobCenter = { markSeen: () => {}, update: () => {} }; export const useJobsStore = Object.assign((s) => s({ jobs: [] }), { getState: () => ({ jobs: [] }) }); export const signalFor = () => null;",
 	"@/editor/use-editor": `
     const editor = {
-      project: { getActiveOrNull: () => ({ metadata: { id: "fixture" } }) },
-      scenes: { getActiveSceneOrNull: () => ({ id: "scene" }), returnTo: () => true },
+      project: { getActiveOrNull: () => ({ metadata: { id: "fixture" } }), getSessionRevision: () => 1, subscribe: () => () => {} },
+      scenes: { getActiveSceneOrNull: () => ({ id: "scene" }), returnTo: () => true, subscribe: () => () => {} },
       playback: { getCurrentTime: () => 0 },
       diagnostics: { getActive: () => [] },
       timeline: { dragSource: { begin: () => {}, end: () => {} } }
