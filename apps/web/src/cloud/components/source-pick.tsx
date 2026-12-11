@@ -377,11 +377,11 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 	return (
 		<div
 			className={cn(
-				"@container/sp relative flex min-w-0 flex-col overflow-hidden rounded-xl border transition-all duration-150",
+				"@container/sp relative flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors duration-150",
 				value
-					? "border-border/80 bg-card shadow-2xs"
-					: "border-dashed border-border/80 bg-card/60 hover:border-primary/50 hover:bg-accent/40",
-				draggingOver && "border-solid border-primary bg-primary/8 ring-primary/20 ring-2",
+					? "border-[var(--gz-panel-edge,var(--border))] bg-card shadow-2xs"
+					: "border-dashed border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/40",
+				draggingOver && "border-solid border-[var(--gz-ai)] bg-[var(--gz-ai-soft)] ring-[var(--gz-ai-border)] ring-2",
 			)}
 			data-reference-field={field}
 			aria-busy={busy}
@@ -399,7 +399,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 		>
 			{draggingOver && (
 				<div className="bg-background/85 pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-xl backdrop-blur-[2px]" data-reference-drop-overlay>
-					<div className="bg-primary/15 text-primary grid size-8 place-items-center rounded-full">
+					<div className="grid size-8 place-items-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 						<HugeiconsIcon icon={Upload04Icon} className="size-4" />
 					</div>
 					<span className="text-foreground text-xs font-semibold">{t("Drop to attach")}</span>
@@ -408,8 +408,8 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 
 			{value ? (
 				<div className="flex min-w-0 flex-col" data-reference-preview={chosen ? "" : undefined} data-reference-missing={!chosen ? "" : undefined}>
-					<div className="border-border/50 flex min-w-0 items-center gap-2 border-b px-2.5 py-1.5">
-						<span className="bg-primary/10 text-primary grid size-5 shrink-0 place-items-center rounded-md">
+					<div className="border-[var(--gz-divider,var(--border))] flex min-w-0 items-center gap-2 border-b px-2.5 py-1.5">
+						<span className="grid size-5 shrink-0 place-items-center rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 							<HugeiconsIcon icon={TYPE_ICON[type]} className="size-3" />
 						</span>
 						<span className="text-foreground/90 min-w-0 flex-1 truncate text-[11px] font-medium" title={placeholder}>
@@ -424,7 +424,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 									onClick={() => setReplacing((cur) => !cur)}
 									className={cn(
 										"inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors",
-										showReplace ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+										showReplace ? "bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]" : "text-muted-foreground hover:bg-accent hover:text-foreground",
 									)}
 									title={t("Replace")}
 								>
@@ -455,7 +455,7 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 											{sourceLabel}
 										</span>
 										{chosen.seconds != null && (
-											<span className="bg-primary/12 text-primary inline-flex shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+											<span className="inline-flex shrink-0 rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gz-ai)] tabular-nums">
 												{t("{s} s", { s: chosen.seconds.toFixed(1) })}
 											</span>
 										)}
@@ -471,13 +471,13 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 			) : (
 				<>
 					<div className="flex min-w-0 items-center gap-2 px-2.5 pt-2.5 pb-1.5">
-						<span className="bg-primary/10 text-primary grid size-6 shrink-0 place-items-center rounded-lg">
+						<span className="grid size-6 shrink-0 place-items-center rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 							<HugeiconsIcon icon={TYPE_ICON[type]} className="size-3.5" />
 						</span>
 						<span className="text-foreground min-w-0 flex-1 truncate text-xs font-medium" title={placeholder}>{placeholder}</span>
 						<span className={cn(
 							"shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
-							optional ? "bg-accent/85 text-muted-foreground" : "bg-primary/12 text-primary",
+							optional ? "bg-accent/85 text-muted-foreground" : "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
 						)}>
 							{t(optional ? "Optional" : "Required")}
 						</span>
@@ -486,9 +486,9 @@ export function SourcePick({ type, value, onChange, placeholder, field, optional
 						type="button"
 						data-reference-dropzone={field}
 						onClick={() => fileInput.current?.click()}
-						className="group border-border/55 bg-background/55 hover:border-primary/45 hover:bg-primary/5 focus-visible:ring-ring mx-2.5 mb-2 flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border px-2.5 py-2.5 text-center transition-colors outline-none focus-visible:ring-2"
+						className="group border-border/55 bg-background/55 hover:border-[var(--gz-ai-border)] hover:bg-[var(--gz-ai-soft)]/50 focus-visible:ring-ring mx-2.5 mb-2 flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border px-2.5 py-2.5 text-center transition-colors outline-none focus-visible:ring-2"
 					>
-						<span className="bg-accent/85 text-muted-foreground group-hover:bg-primary/12 group-hover:text-primary grid size-7 place-items-center rounded-full transition-colors">
+						<span className="bg-accent/85 text-muted-foreground group-hover:bg-[var(--gz-ai-soft)] group-hover:text-[var(--gz-ai)] grid size-7 place-items-center rounded-full transition-colors">
 							<HugeiconsIcon icon={Upload04Icon} className="size-3.5" />
 						</span>
 						<span className="text-muted-foreground group-hover:text-foreground text-[11px] leading-snug break-words transition-colors">
@@ -546,10 +546,10 @@ export function Choice({
 			{/* never wider than the panel: a long choice is cut with «…» (at 294 px one stuck out) */}
 			<SelectTrigger
 				variant="outline"
-				icon={icon ? <HugeiconsIcon icon={icon} className="text-primary/85 size-3.5" /> : undefined}
+				icon={icon ? <HugeiconsIcon icon={icon} className="size-3.5 text-[var(--gz-ai)]" /> : undefined}
 				className={cn(
 					caption ? "h-10 py-1" : "h-8",
-					"border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors [&>span]:min-w-0 [&>span]:truncate",
+					"border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors [&>span]:min-w-0 [&>span]:truncate",
 					className,
 				)}
 				data-video-field={field}

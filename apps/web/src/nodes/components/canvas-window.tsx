@@ -26,8 +26,10 @@ import { usePoint } from "@/cloud/client";
 import { useFal } from "@/fal/client";
 import { usd } from "@/fal/models";
 import { toast } from "sonner";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { useT } from "@/i18n";
 import { isTypableDOMElement } from "@/utils/browser";
+import { prefersReducedMotion } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 import { nodeById, OUT_TYPE } from "../model";
 import { kindOfMedia } from "../params";
@@ -52,19 +54,20 @@ import { duplicateNodes } from "./node-card";
  * the rest is a scroll away — the board pans by the wheel or the trackpad.
  */
 function fitReadable(rf: ReactFlowInstance, o: { padding: number; duration?: number }) {
+	const duration = o.duration && !prefersReducedMotion() ? o.duration : 0;
 	const nodes = rf.getNodes();
 	const box = document.querySelector("[data-canvas-board]")?.getBoundingClientRect();
-	if (!nodes.length || !box?.width) return void rf.fitView({ padding: o.padding, duration: o.duration, maxZoom: 1 });
+	if (!nodes.length || !box?.width) return void rf.fitView({ padding: o.padding, duration, maxZoom: 1 });
 	const b = getNodesBounds(nodes);
 	const fit = Math.min(1, box.width / (b.width * (1 + 2 * o.padding)), box.height / (b.height * (1 + 2 * o.padding)));
 	// readable = the cards at their own size (every control its own 24 px and more)
 	const zoom = READABLE_ZOOM;
-	if (fit >= zoom) return void rf.fitView({ padding: o.padding, duration: o.duration, maxZoom: 1 });
+	if (fit >= zoom) return void rf.fitView({ padding: o.padding, duration, maxZoom: 1 });
 	const margin = 32;
 	const x = margin - b.x * zoom;
 	const tall = b.height * zoom + 2 * margin > box.height;
 	const y = tall ? margin - b.y * zoom : (box.height - b.height * zoom) / 2 - b.y * zoom;
-	void rf.setViewport({ x, y, zoom }, { duration: o.duration });
+	void rf.setViewport({ x, y, zoom }, { duration });
 }
 
 function IconButton({ icon, label, onClick, disabled, on, data }: { icon: IconSvgElement; label: string; onClick: () => void; disabled?: boolean; on?: boolean; data?: string }) {
@@ -363,22 +366,34 @@ function RunButton() {
 	const t = useT();
 	const preview = useCanvasPricing()?.preview;
 	const board = useNodesStore(shownBoard);
+	const runningNow = useNodesStore((s) => Object.values(s.runs).some((r) => r.status === "running"));
 	const busy = useNodesStore((s) => Object.values(s.runs).some((r) => r.status === "running" || r.status === "waiting"));
+	const steps = preview?.plan.steps.length ?? 0;
+	const price = preview?.price;
+	const pricePill = steps > 0 && price && price.usd > 0 ? (price.estimated ? t("up to {price}", { price: usd(price.usd) }) : usd(price.usd)) : null;
+	const pricePulse = useChangePulse(pricePill ? `${steps}|${pricePill}` : "");
 	if (busy)
 		return (
 			<button
 				type="button"
 				onClick={() => cancelNode()}
-				className="border-border/80 bg-muted/80 hover:bg-muted flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors"
+				className={cn(
+					"flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+					runningNow
+						? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground hover:brightness-105"
+						: "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-foreground hover:brightness-105",
+				)}
 				data-canvas-run="busy"
 			>
-				<span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden="true" />
+				{runningNow ? (
+					<span className="bg-[var(--gz-ai)] size-1.5 animate-pulse rounded-full" aria-hidden="true" />
+				) : (
+					<span className="bg-caution size-1.5 rounded-full" aria-hidden="true" />
+				)}
 				<HugeiconsIcon icon={StopIcon} className="size-3.5" />
 				{t("Stop")}
 			</button>
 		);
-	const steps = preview?.plan.steps.length ?? 0;
-	const price = preview?.price;
 	const firstNeed = (() => {
 		if (!board || !preview) return "";
 		for (const id of [...preview.blocked, ...Object.keys(preview.held)]) {
@@ -389,7 +404,6 @@ function RunButton() {
 		}
 		return "";
 	})();
-	const pricePill = steps > 0 && price && price.usd > 0 ? (price.estimated ? t("up to {price}", { price: usd(price.usd) }) : usd(price.usd)) : null;
 	const why = steps ? "" : firstNeed || (!board?.nodes.length
 		? t("Add a step first")
 		: preview ? t("Everything on the board is made") : t("Checking the price…"));
@@ -412,7 +426,13 @@ function RunButton() {
 			<HugeiconsIcon icon={PlayIcon} className="size-3.5 shrink-0" />
 			<span>{t("Run chain")}</span>
 			{pricePill && (
-				<span className="bg-primary-foreground/15 rounded-md px-1.5 py-0.5 text-[10.5px] leading-none font-semibold tabular-nums">
+				<span
+					key={pricePulse}
+					className={cn(
+						"bg-primary-foreground/15 rounded-md px-1.5 py-0.5 text-[10.5px] leading-none font-semibold tabular-nums",
+						pricePulse > 0 && "gz-value-pulse",
+					)}
+				>
 					{pricePill}
 				</span>
 			)}

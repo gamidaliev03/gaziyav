@@ -14,6 +14,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { Segmented } from "@/components/ui/segmented";
 import { usd } from "@/fal/models";
 import { useEditor } from "@/editor/use-editor";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { useT } from "@/i18n";
 import { OwnStartOr, StartRingCard } from "@/owngpu/components/start-ring";
 import { cn } from "@/utils/ui";
@@ -179,14 +180,17 @@ function Port({ type, id, side, portType, connected, lit, dim, title }: { type: 
 			title={title}
 			className={cn("group/port !size-5 !min-h-0 !min-w-0 !rounded-full !border-0 !bg-transparent grid cursor-crosshair place-items-center", dim && "opacity-30")}
 			data-node-port={id}
+			data-port-connected={connected ? "1" : undefined}
 			data-port-lit={lit ? "1" : undefined}
 		>
 			<span
 				className={cn(
-					"pointer-events-none size-3 rounded-full ring-[2.5px] ring-[var(--card)] transition-all duration-150",
+					"pointer-events-none size-3 rounded-full ring-[2.5px] ring-[var(--card)] transition-[transform,opacity,box-shadow] duration-150",
 					TYPE_DOT[portType],
-					connected ? "opacity-100 shadow-xs" : "opacity-80 group-hover/port:scale-110 group-hover/port:opacity-100",
-					lit && "ring-primary scale-125 opacity-100 shadow-[0_0_0_4px_color-mix(in_oklab,var(--primary)_28%,transparent)]",
+					connected
+						? "opacity-100 shadow-[0_0_0_1px_var(--gz-panel-edge,var(--border))] group-hover/port:scale-115"
+						: "opacity-80 group-hover/port:scale-120 group-hover/port:opacity-100 group-hover/port:shadow-[0_0_0_3px_var(--gz-ai-soft)]",
+					lit && "ring-[var(--gz-ai)] scale-125 opacity-100 shadow-[0_0_0_4px_var(--gz-ai-soft)]",
 				)}
 			/>
 		</Handle>
@@ -205,7 +209,7 @@ function PortRow({ node, board, port, lit, dim, needed }: { node: BoardNode; boa
 		<div
 			className={cn(
 				"relative flex min-h-7 items-center gap-2 py-0.5 pr-3 pl-3.5 text-[11px] transition-colors",
-				lit && "bg-primary/10 text-foreground",
+				lit && "bg-[var(--gz-ai-soft)] text-foreground",
 				dim && "opacity-40",
 			)}
 			data-node-in={port.id}
@@ -284,7 +288,7 @@ export function StateLine({ node, notice, fresh }: { node: BoardNode; notice: Ca
 		if (fresh === "stale")
 			return (
 				<p
-					className="border-caution/25 bg-caution/[0.08] text-muted-foreground flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px]"
+					className="border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
 					data-node-stale
 					title={t("Something it is made from changed. «Run» makes it again.")}
 				>
@@ -294,7 +298,7 @@ export function StateLine({ node, notice, fresh }: { node: BoardNode; notice: Ca
 			);
 		if (run?.status === "done" && fresh === "fresh")
 			return (
-				<p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400" data-node-stage="done">
+				<p className="border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium" data-node-stage="done">
 					<HugeiconsIcon icon={CheckmarkCircle02Icon} className="size-3.5 shrink-0" />
 					{t("Done")}
 				</p>
@@ -353,11 +357,22 @@ function RunLine({ nodeId }: { nodeId: string }) {
 			</p>
 		);
 	}
-	const pct = run.progress !== undefined ? Math.round(run.progress * 100) : null;
+	const pct = typeof run.progress === "number" && Number.isFinite(run.progress) && run.progress > 0 ? Math.min(100, Math.round(run.progress * 100)) : null;
 	const words = run.status === "waiting" ? t("Waiting its turn") : run.status === "cancelled" ? t(run.stage ?? "Stopped") : `${t(run.stage ?? "Working")}${pct !== null ? ` · ${pct}%` : ""}`;
 	return (
-		<p className="text-muted-foreground flex items-center gap-1.5 truncate text-[11px] tabular-nums" data-node-stage={run.status}>
-			{run.status === "running" && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" />}
+		<p
+			className={cn(
+				"flex items-center gap-1.5 truncate rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums",
+				run.status === "waiting"
+					? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution"
+					: run.status === "running"
+						? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
+						: "border-border/60 bg-muted/35 text-muted-foreground",
+			)}
+			data-node-stage={run.status}
+		>
+			{run.status === "waiting" && <span className="bg-caution size-1.5 shrink-0 rounded-full" aria-hidden="true" />}
+			{run.status === "running" && <span className="bg-[var(--gz-ai)] size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
 			<span className="truncate">{words}</span>
 		</p>
 	);
@@ -385,16 +400,30 @@ function MakeButton({
 	const fresh = freshness(board, node.id);
 	// every hook before the busy branch (React error #300: «Создать» made the card render one hook fewer while it ran)
 	const held = pricing?.preview?.held[node.id];
+	const buttonLabel = canRetry ? t("Retry") : recoveringTake ? t("Recover take") : price ? makeLabel(t, price, fresh) : t("Checking the price…");
+	const pricePulse = useChangePulse(!canRetry && !recoveringTake && price ? `${price.usd}|${price.steps}|${fresh}` : "");
 	if (busy) {
-		const pct = run?.progress !== undefined ? Math.round(run.progress * 100) : 0;
+		const isWaiting = run?.status === "waiting";
+		const hasRealProgress = !isWaiting && typeof run?.progress === "number" && Number.isFinite(run.progress) && run.progress > 0;
+		const pct = hasRealProgress ? Math.min(100, Math.round((run?.progress ?? 0) * 100)) : 0;
 		return (
 			<button
 				type="button"
 				onClick={() => nodeEngine().cancel(node.id)}
-				className={cn(FIELD, "border-border/70 bg-muted/70 hover:bg-muted relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-lg border text-xs font-medium transition-colors")}
+				className={cn(
+					FIELD,
+					"relative flex h-8 items-center justify-center gap-1.5 overflow-hidden rounded-lg border text-xs font-medium transition-colors",
+					isWaiting
+						? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] hover:brightness-105"
+						: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] hover:brightness-105",
+				)}
 				data-node-stop
 			>
-				<span className="bg-primary/25 absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${pct}%` }} />
+				{hasRealProgress ? (
+					<span className="bg-[var(--gz-ai-fill)]/28 absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${pct}%` }} />
+				) : !isWaiting ? (
+					<span className="gaziyav-progress-wait absolute inset-y-0 w-1/3 bg-[var(--gz-ai-fill)]/28" data-indeterminate-progress />
+				) : null}
 				<HugeiconsIcon icon={StopIcon} className="relative size-3.5" />
 				<span className="relative">{t("Stop")}</span>
 			</button>
@@ -444,7 +473,9 @@ function MakeButton({
 				data-node-price={canRetry ? "" : price?.usd ?? ""}
 				data-node-steps={canRetry ? "" : price?.steps ?? ""}
 			>
-				{canRetry ? t("Retry") : recoveringTake ? t("Recover take") : price ? makeLabel(t, price, fresh) : t("Checking the price…")}
+				<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>
+					{buttonLabel}
+				</span>
 			</button>
 			{showBlocked && translatedBlocking && (
 				<p className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-node-blocked>
@@ -610,10 +641,12 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 	const ownBlocking = held ?? price?.perNode[node.id]?.blocking;
 	const notice = resolveCardNotice({ t, gone, goneName, need, ownBlocking });
 
+	const running = run?.status === "running";
+	const queued = run?.status === "waiting";
 	return (
-		<CardFrame node={node} selected={!!selected} dim={pulling && !takes} running={busy} fresh={fresh} mode={mode}>
+		<CardFrame node={node} selected={!!selected} dim={pulling && !takes} running={running} queued={queued} fresh={fresh} mode={mode}>
 			{/* the header is the card's grip */}
-			<div className="gz-node-grip border-border/70 relative flex h-[42px] cursor-grab items-center gap-2 border-b pt-[2px] pr-6 pl-3 active:cursor-grabbing">
+			<div className="gz-node-grip border-[var(--gz-divider,var(--border))] relative flex h-[42px] cursor-grab items-center gap-2 border-b pt-[2px] pr-6 pl-3 active:cursor-grabbing">
 				{/* clip both the top accent hairline and tinted header wash inside the 42px header (>= 19px inner radius of rounded-2xl = 1.25rem so CSS never shrinks corner radius and outer port handles remain unclipped) */}
 				<div
 					aria-hidden="true"
@@ -627,7 +660,8 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 						<HugeiconsIcon icon={KIND_ICON[node.kind]} className="size-3.5" />
 					</span>
 					<Title node={node} />
-					{busy && <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
+					{queued && <span className="bg-caution size-1.5 shrink-0 rounded-full" aria-hidden="true" />}
+					{running && <span className="bg-[var(--gz-ai)] size-1.5 shrink-0 animate-pulse rounded-full" aria-hidden="true" />}
 					<StepPrice nodeId={node.id} />
 					<CardMenu node={node} />
 				</div>
@@ -712,22 +746,24 @@ export const NodeCard = memo(function NodeCard({ id, selected }: NodeProps) {
 	);
 });
 
-/** The card's box: layered glass surface, lit while a wire in the hand would land on it, dimmed while it cannot take that wire. */
-function CardFrame({ node, selected, dim, running, fresh, mode, children }: { node: BoardNode; selected: boolean; dim: boolean; running: boolean; fresh: string; mode: string | undefined; children: ReactNode }) {
+/** The card's box: layered studio surface, lit while a wire in the hand would land on it, dimmed while it cannot take that wire. */
+function CardFrame({ node, selected, dim, running, queued, fresh, mode, children }: { node: BoardNode; selected: boolean; dim: boolean; running: boolean; queued: boolean; fresh: string; mode: string | undefined; children: ReactNode }) {
 	const hover = useWireHover((s) => (s.over === node.id ? (s.ok ? "ok" : "no") : null));
 	return (
 		<div
 			className={cn(
-				"bg-card/95 text-card-foreground flex flex-col rounded-2xl border shadow-lg backdrop-blur-md transition-[border-color,box-shadow,opacity]",
+				"gz-card-enter bg-card/95 text-card-foreground flex flex-col rounded-2xl border shadow-lg backdrop-blur-md transition-[border-color,box-shadow,opacity]",
 				hover === "ok"
-					? "border-primary ring-primary/50 ring-2 shadow-xl"
+					? "border-[var(--gz-ai)] ring-[var(--gz-ai-border)] ring-2 shadow-xl"
 					: hover === "no"
 						? "border-destructive/70 ring-destructive/35 ring-1"
 						: running
-							? "border-primary/80 ring-primary/35 gz-node-running ring-2"
-							: selected
-								? "border-primary/70 ring-primary/50 ring-2 shadow-xl"
-								: "border-border/80 hover:border-border",
+							? "border-[var(--gz-ai)] ring-[var(--gz-ai-border)] gz-node-running ring-2"
+							: queued
+								? "border-[var(--gz-warn-border)] ring-[var(--gz-warn-soft)] ring-2"
+								: selected
+									? "border-primary/70 ring-primary/50 ring-2 shadow-xl"
+									: "border-[var(--gz-panel-edge,var(--border))] hover:border-[var(--gz-input-border-hover,var(--border))]",
 				dim && "opacity-40",
 			)}
 			style={{ width: node.w ?? NODE_W }}
@@ -736,6 +772,7 @@ function CardFrame({ node, selected, dim, running, fresh, mode, children }: { no
 			data-node-mode={mode ?? ""}
 			data-node-fresh={fresh}
 			data-node-running={running ? "" : undefined}
+			data-node-queued={queued ? "" : undefined}
 			data-wire-dim={dim ? "" : undefined}
 			data-wire-over={hover ?? undefined}
 		>

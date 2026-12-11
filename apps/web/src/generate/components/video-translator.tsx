@@ -33,6 +33,7 @@ import { RunProgress } from "@/studio/components/run-status";
 import { AddVoiceDialog, useSavedVoices } from "./my-voices";
 import { myCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
 import { useCanAddVoice, useLibraryCards, useVoiceFitsModel } from "../service-voices";
+import { useChangePulse } from "./value-pulse";
 import styles from "./tool-layout.module.css";
 
 const LANG_KEY = "gaziyav.dub.language";
@@ -263,6 +264,17 @@ export function VideoTranslator() {
 	const step1Done = !!clip && (!!heard || !!stage);
 	const step2Done = !!heard && !languageChanged && !!text.trim();
 	const step3Active = readyToDub || !!running || dubbing;
+	const translateDisabledReason = !clip && !busy ? t("Select a clip with speech") : "";
+	const dubDisabledReason = !busy && heard && !readyToDub
+		? languageChanged
+			? t("Target language changed — click Translate again to update the script")
+			: !text.trim()
+				? t("What should the voice say?")
+				: !clip
+					? t("Select a clip with speech")
+					: ""
+		: "";
+	const pricePulse = useChangePulse(heard ? `${language}|${lipsyncOn ? 1 : 0}|${ttsModel.id}|${totalUsd.toFixed(4)}` : "");
 
 	const steps = [
 		{ id: 1, label: "1. Clip & language", done: step1Done, active: !step1Done },
@@ -273,7 +285,7 @@ export function VideoTranslator() {
 	return (
 		<div className={cn(styles.translator, "@container/translator")} data-video-translator>
 			{/* Top 3-step studio pipeline bar + active engine status */}
-			<div className="bg-card/50 border-border/80 flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5 @[45rem]/translator:gap-2 @[45rem]/translator:px-3 @[45rem]/translator:py-2" data-translator-steps>
+			<div className="bg-card/60 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5 @[45rem]/translator:gap-2 @[45rem]/translator:px-3 @[45rem]/translator:py-2" data-translator-steps>
 				<div className="flex min-w-0 flex-wrap items-center gap-1 @[45rem]/translator:gap-1.5">
 					{steps.map((step, index) => (
 						<div key={step.id} className="flex min-w-0 items-center gap-1 @[45rem]/translator:gap-1.5">
@@ -283,9 +295,9 @@ export function VideoTranslator() {
 								className={cn(
 									"inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors @[45rem]/translator:px-2 @[45rem]/translator:text-[11px]",
 									step.done
-										? "border-emerald-500/25 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+										? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive"
 										: step.active
-											? "border-sky-500/30 bg-sky-500/12 text-sky-600 dark:text-sky-400"
+											? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]"
 											: "border-border/70 bg-background/60 text-muted-foreground",
 								)}
 							>
@@ -306,16 +318,16 @@ export function VideoTranslator() {
 					className={cn(
 						"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2 @[45rem]/translator:h-6 @[45rem]/translator:text-[11px]",
 						hasVoiceKey === false
-							? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+							? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution hover:brightness-105"
 							: service === "WaveSpeed"
-								? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
-								: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400",
+								? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive hover:brightness-105"
+								: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105",
 					)}
 				>
 					<span
 						className={cn(
 							"size-1.5 shrink-0 rounded-full",
-							hasVoiceKey === false ? "bg-amber-500" : service === "WaveSpeed" ? "bg-emerald-500" : "bg-violet-500",
+							hasVoiceKey === false ? "bg-caution" : service === "WaveSpeed" ? "bg-constructive" : "bg-[var(--gz-ai)]",
 						)}
 					/>
 					<span>{hasVoiceKey === false ? t("Connect AI") : service}</span>
@@ -327,7 +339,7 @@ export function VideoTranslator() {
 				{/* Left Studio Column: Source Clip Stage + Language & Translate */}
 				<section className="bg-card/20 scrollbar-hidden gap-3 p-2.5 @[45rem]/translator:p-4" data-translator-source aria-label={t("Source clip")}>
 					{/* Source clip & cinema video preview */}
-					<div className="border-border/80 bg-card/80 flex min-w-0 flex-col overflow-hidden rounded-xl border">
+					<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/80 flex min-w-0 flex-col overflow-hidden rounded-xl border">
 						{clip ? (
 							<>
 								{previewUrl ? (
@@ -338,29 +350,29 @@ export function VideoTranslator() {
 										length={clip.length}
 									/>
 								) : (
-									<div className="bg-accent/35 flex h-32 items-center justify-center">
-										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-10 place-items-center rounded-xl border">
+									<div className="bg-[var(--gz-well,var(--accent))] flex h-32 items-center justify-center">
+										<span className="grid size-10 place-items-center rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 											<HugeiconsIcon icon={Film01Icon} className="size-5" />
 										</span>
 									</div>
 								)}
-								<div className="border-border/70 flex min-w-0 items-center justify-between gap-2 border-t px-3 py-2 text-xs" data-translator-clip>
+								<div className="border-[var(--gz-divider,var(--border))] flex min-w-0 items-center justify-between gap-2 border-t px-3 py-2 text-xs" data-translator-clip>
 									<div className="flex min-w-0 items-center gap-2">
-										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-6 shrink-0 place-items-center rounded-md border">
+										<span className="grid size-6 shrink-0 place-items-center rounded-md border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 											<HugeiconsIcon icon={Film01Icon} className="size-3.5" />
 										</span>
 										<span className="text-foreground min-w-0 truncate font-medium" data-no-translate title={clip.asset.name}>
 											{clip.asset.name}
 										</span>
 									</div>
-									<span className="bg-accent text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums">
+									<span className="bg-[var(--gz-well,var(--accent))] text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums">
 										{fmt(clip.length)}
 									</span>
 								</div>
 							</>
 						) : (
-							<div className="flex min-h-40 flex-col items-center justify-center gap-2.5 px-4 py-6 text-center @[45rem]/translator:min-h-56" data-translator-clip>
-								<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-11 place-items-center rounded-xl border">
+							<div className="flex min-h-40 flex-col items-center justify-center gap-2.5 px-4 py-6 text-center @[45rem]/translator:min-h-56" data-translator-clip data-gz-empty>
+								<span className="grid size-11 place-items-center rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 									<HugeiconsIcon icon={Film01Icon} className="size-5" />
 								</span>
 								<div className="flex max-w-64 flex-col gap-1">
@@ -374,13 +386,13 @@ export function VideoTranslator() {
 					</div>
 
 					{/* Language target & Translate CTA */}
-					<div className="border-border/80 bg-card/80 flex min-w-0 flex-col gap-3 rounded-xl border p-3">
+					<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/80 flex min-w-0 flex-col gap-3 rounded-xl border p-3">
 						<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
 							<span className="text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium">
-								<HugeiconsIcon icon={Globe02Icon} className="size-3.5 shrink-0" />
+								<HugeiconsIcon icon={Globe02Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 								<span>{t("Source language")}:</span>
 							</span>
-							<span className="bg-accent/80 text-foreground border-border/70 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium">
+							<span className="bg-[var(--gz-well,var(--accent))] text-foreground border-border/70 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium">
 								{t("Auto-detect")}
 							</span>
 						</div>
@@ -404,20 +416,27 @@ export function VideoTranslator() {
 							variant={heard ? "outline" : "default"}
 							className="h-9 w-full gap-1.5 rounded-lg font-medium shadow-xs"
 							disabled={!clip || busy}
+							title={translateDisabledReason || undefined}
+							aria-describedby={translateDisabledReason ? "translator-run-reason" : undefined}
 							onClick={() => void translate()}
 							data-translator-run
 						>
 							{stage ? <Spinner className="size-3.5" /> : <HugeiconsIcon icon={TranslateIcon} className="size-4" />}
 							{heard ? t("Translate again") : t("Translate")}
 						</Button>
+						{translateDisabledReason && (
+							<p id="translator-run-reason" className="text-muted-foreground text-[11px] leading-snug" data-cta-disabled-reason="translator">
+								{translateDisabledReason}
+							</p>
+						)}
 						{languageChanged && !stage && (
-							<p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+							<p className="rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-2 text-[11px] leading-snug text-caution">
 								{t("Target language changed — click Translate again to update the script")}
 							</p>
 						)}
 						{stage && (
-							<div className="bg-accent/60 border-border/70 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
-								<span className="text-muted-foreground min-w-0 truncate" data-translator-stage>
+							<div className="border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+								<span className="text-foreground min-w-0 truncate" data-translator-stage>
 									{stage}
 								</span>
 								<Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={() => abort.current?.abort()}>
@@ -426,7 +445,7 @@ export function VideoTranslator() {
 							</div>
 						)}
 						{!heard && error && (
-							<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+							<p ref={errorRef} role="alert" className="scrollbar-thin text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
 								{error}
 							</p>
 						)}
@@ -439,30 +458,30 @@ export function VideoTranslator() {
 						{!heard ? (
 							<>
 								{/* Balanced pre-translation studio guidance — zero empty void */}
-								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-3 rounded-xl border p-3.5">
+								<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/75 flex min-w-0 flex-col gap-3 rounded-xl border p-3.5" data-gz-empty>
 									<div className="flex items-center gap-2">
-										<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 grid size-7 shrink-0 place-items-center rounded-lg border">
+										<span className="grid size-7 shrink-0 place-items-center rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 											<HugeiconsIcon icon={SparklesIcon} className="size-4" />
 										</span>
 										<span className="text-foreground text-xs font-semibold">{t("How dubbing works")}</span>
 									</div>
 									<div className="flex flex-col gap-2.5">
-										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
-											<span className="bg-sky-500/15 text-sky-600 dark:text-sky-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">1</span>
+										<div className="bg-[var(--gz-well,var(--accent))] border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="grid size-5 shrink-0 place-items-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[11px] font-semibold text-[var(--gz-ai)] tabular-nums">1</span>
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="text-foreground text-xs font-medium">{t("Speech transcription")}</span>
 												<span className="text-muted-foreground text-[11px] leading-snug">{t("Transcribes the clip's speech locally on this Mac")}</span>
 											</div>
 										</div>
-										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
-											<span className="bg-violet-500/15 text-violet-600 dark:text-violet-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">2</span>
+										<div className="bg-[var(--gz-well,var(--accent))] border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="grid size-5 shrink-0 place-items-center rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[11px] font-semibold text-[var(--gz-ai)] tabular-nums">2</span>
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="text-foreground text-xs font-medium">{t("Editable translation")}</span>
 												<span className="text-muted-foreground text-[11px] leading-snug">{t("Review and refine every line before voicing")}</span>
 											</div>
 										</div>
-										<div className="bg-accent/40 border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
-											<span className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold">3</span>
+										<div className="bg-[var(--gz-well,var(--accent))] border-border/60 flex items-start gap-2.5 rounded-lg border p-2.5">
+											<span className="grid size-5 shrink-0 place-items-center rounded-full border border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-[11px] font-semibold text-constructive tabular-nums">3</span>
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="text-foreground text-xs font-medium">{t("Voice & lipsync dubbing")}</span>
 												<span className="text-muted-foreground text-[11px] leading-snug">{t("Generate natural speech with optional face sync in one click")}</span>
@@ -472,7 +491,7 @@ export function VideoTranslator() {
 								</div>
 
 								{/* Read-only summary of active voice & lipsync engine */}
-								<div className="border-border/80 bg-card/65 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5" data-translator-setup-preview>
+								<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/65 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5" data-translator-setup-preview>
 									<div className="flex items-center justify-between gap-2">
 										<span className="text-foreground text-xs font-semibold">{t("Active dubbing setup")}</span>
 										<button
@@ -503,7 +522,7 @@ export function VideoTranslator() {
 						) : (
 							<>
 								{/* Original speech card */}
-								<div className="border-border/75 bg-accent/35 flex min-w-0 flex-col gap-1.5 rounded-xl border p-3">
+								<div className="border-border/75 bg-[var(--gz-well,var(--accent))] flex min-w-0 flex-col gap-1.5 rounded-xl border p-3">
 									<span className="text-muted-foreground text-[11px] font-medium">{t("Original speech")}</span>
 									<div className="text-muted-foreground text-xs leading-relaxed" data-translator-original>
 										{t("Heard")}: {heard.original}
@@ -511,12 +530,12 @@ export function VideoTranslator() {
 								</div>
 
 								{/* Editable translation card */}
-								<div className="border-border/80 bg-card/85 focus-within:border-primary/60 focus-within:ring-primary/20 flex min-w-0 flex-col gap-2 rounded-xl border p-3 transition-colors focus-within:ring-1">
+								<div className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-within:border-[var(--gz-ai)] focus-within:ring-[var(--gz-ai-soft)] flex min-w-0 flex-col gap-2 rounded-xl border p-3 transition-colors focus-within:ring-2">
 									<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
 										<div className="flex min-w-0 items-center gap-1.5">
 											<span className="text-foreground text-xs font-semibold">{t("Translation")}</span>
 											{target && (
-												<span className="bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25 rounded-full border px-2 py-0.5 text-[10px] font-medium">
+												<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--gz-ai)]">
 													{target.name}
 												</span>
 											)}
@@ -534,13 +553,13 @@ export function VideoTranslator() {
 									/>
 								</div>
 
-								{/* Lipsync & Replace speech toggle cards */}
-								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-2 rounded-xl border p-3">
+								{/* Lipsync & Replace speech toggle cards (calm AI accent — never decorative red) */}
+								<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/75 flex min-w-0 flex-col gap-2 rounded-xl border p-3">
 									<label
 										htmlFor="translator-lipsync"
 										className={cn(
 											"flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors",
-											lipsyncOn ? "border-rose-500/30 bg-rose-500/8" : "border-border/70 bg-background/50 hover:bg-accent/40",
+											lipsyncOn ? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]" : "border-border/70 bg-background/50 hover:bg-accent/40",
 										)}
 									>
 										<Checkbox
@@ -552,10 +571,10 @@ export function VideoTranslator() {
 										/>
 										<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 											<span className="flex min-w-0 flex-wrap items-center gap-1.5">
-												<HugeiconsIcon icon={Mic01Icon} className="text-rose-500 size-3.5 shrink-0" />
+												<HugeiconsIcon icon={Mic01Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 												<span className="text-foreground font-medium">{t("Lipsync")}</span>
 												{lipsyncOn && (
-													<span className="bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25 rounded-full border px-1.5 py-0.5 text-[10px] font-medium" data-no-translate>
+													<span className="rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gz-ai)]" data-no-translate>
 														{lipModel.title}
 													</span>
 												)}
@@ -585,10 +604,10 @@ export function VideoTranslator() {
 								</div>
 
 								{/* Voice model & Voice picker studio card */}
-								<div className="border-border/80 bg-card/75 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3">
+								<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/75 flex min-w-0 flex-col gap-2.5 rounded-xl border p-3">
 									<div className="flex items-center justify-between gap-2">
 										<span className="text-foreground flex items-center gap-1.5 text-xs font-semibold">
-											<HugeiconsIcon icon={VoiceIcon} className="text-emerald-500 size-3.5 shrink-0" />
+											<HugeiconsIcon icon={VoiceIcon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 											<span>{t("Voice")}</span>
 										</span>
 										<span className="text-muted-foreground text-[11px]">{service}</span>
@@ -600,39 +619,50 @@ export function VideoTranslator() {
 							</>
 						)}
 					</div>
-
-					{/* Pinned studio dubbing footer */}
-					{(heard || running) && (
-						<div className="bg-card/85 border-border/80 flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs @[45rem]/translator:px-4" data-translator-footer>
-							{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
-							{heard && error && (
-								<p ref={errorRef} className="text-destructive border-destructive/25 bg-destructive/10 rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
-									{error}
-								</p>
-							)}
-							{heard && (
-								<>
-									<span className="text-muted-foreground text-[11px] leading-snug">{t(LANDS[lands])}</span>
-									<Button
-										size="sm"
-										className="h-auto min-h-9 w-full justify-between gap-2 rounded-lg px-3 py-2 whitespace-normal font-medium shadow-xs"
-										disabled={!readyToDub}
-										onClick={() => void dub()}
-										data-translator-dub
-									>
-										<span className="flex items-center gap-1.5">
-											{dubbing && <Spinner className="size-3.5" />}
-											{t("Dub into {lang}", { lang: target ? t(target.name) : t("the language") })}
-										</span>
-										<span className="shrink-0 rounded-md bg-black/15 px-1.5 py-0.5 text-[11px] tabular-nums dark:bg-black/25" data-translator-price={totalUsd.toFixed(4)}>
-											{t("from {price}", { price: usd(totalUsd) })}
-										</span>
-									</Button>
-								</>
-							)}
-						</div>
-					)}
 				</section>
+
+				{/* Pinned studio dubbing footer: direct child of workspace so sticky sticks across the entire scroll range on narrow screens and locks into grid-area:footer on >= 45rem */}
+				{(heard || running) && (
+					<div className="bg-card/95 border-[var(--gz-divider,var(--border))] flex flex-col gap-2 border-t px-3 py-2.5 backdrop-blur-xs @[45rem]/translator:px-4" data-translator-footer>
+						{running && <RunProgress run={running} part={lipsyncOn ? (running === lipRun ? { from: 0.3, span: 0.7 } : { from: 0, span: 0.3 }) : undefined} />}
+						{heard && error && (
+							<p ref={errorRef} role="alert" className="scrollbar-thin text-destructive border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] max-h-24 overflow-y-auto rounded-lg border px-2.5 py-2 text-xs whitespace-pre-wrap" data-translator-error>
+								{error}
+							</p>
+						)}
+						{heard && (
+							<>
+								<span className="text-muted-foreground text-[11px] leading-snug">{t(LANDS[lands])}</span>
+								{dubDisabledReason && (
+									<p id="translator-dub-reason" className="text-muted-foreground text-[11px] leading-snug" data-cta-disabled-reason="dub">
+										{dubDisabledReason}
+									</p>
+								)}
+								<Button
+									size="sm"
+									className="h-auto min-h-9 w-full justify-between gap-2 rounded-lg px-3 py-2 whitespace-normal font-medium shadow-xs"
+									disabled={!readyToDub}
+									title={dubDisabledReason || undefined}
+									aria-describedby={dubDisabledReason ? "translator-dub-reason" : undefined}
+									onClick={() => void dub()}
+									data-translator-dub
+								>
+									<span className="flex items-center gap-1.5">
+										{dubbing && <Spinner className="size-3.5" />}
+										{t("Dub into {lang}", { lang: target ? t(target.name) : t("the language") })}
+									</span>
+									<span
+										key={pricePulse}
+										className={cn("shrink-0 rounded-md bg-black/15 px-1.5 py-0.5 text-[11px] tabular-nums dark:bg-black/25", pricePulse > 0 && "gz-value-pulse")}
+										data-translator-price={totalUsd.toFixed(4)}
+									>
+										{t("from {price}", { price: usd(totalUsd) })}
+									</span>
+								</Button>
+							</>
+						)}
+					</div>
+				)}
 			</div>
 		</div>
 	);

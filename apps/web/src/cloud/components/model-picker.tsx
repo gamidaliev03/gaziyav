@@ -7,6 +7,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { smartFilter } from "@/search/smart";
 import { cn } from "@/utils/ui";
 
@@ -63,6 +64,7 @@ export function ModelPicker({
 	const picked = models.find((row) => row.id === value);
 	const pickedMeta = picked ? splitModelMeta(picked) : { maker: "", price: "" };
 	const pickedProvider = picked ? providerBadgeLabel(picked.provider, t) : "";
+	const selectionPulse = useChangePulse(picked ? `${picked.id}|${pickedMeta.price}` : "");
 	const shown = smartFilter({
 		items: models,
 		query,
@@ -105,19 +107,21 @@ export function ModelPicker({
 					data-video-field={kind === "video" ? "model" : undefined}
 					data-point-field="model"
 					data-point-models={models.length}
-					className="border-border/80 bg-card/85 hover:border-primary/45 hover:bg-accent/60 h-auto min-h-11 w-full min-w-0 justify-between gap-2 rounded-xl px-3 py-2 text-left shadow-2xs transition-all"
+					className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 h-auto min-h-11 w-full min-w-0 justify-between gap-2 rounded-xl px-3 py-2 text-left shadow-2xs transition-colors"
 				>
-					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<span className="text-foreground truncate text-[13px] leading-tight font-semibold">
+					<span key={selectionPulse} className={cn("flex min-w-0 flex-1 flex-col gap-0.5", selectionPulse > 0 && "gz-value-pulse")}>
+						<span className="text-foreground line-clamp-2 text-[13px] leading-tight font-semibold whitespace-normal">
 							{picked?.title ?? t("Select model")}
 						</span>
 						{(pickedProvider || pickedMeta.maker) && (
-							<span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px] leading-tight">
+							<span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] leading-tight">
 								{pickedProvider && (
 									<span
 										className={cn(
-											"inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium",
-											picked?.provider === "wavespeed" ? "bg-primary/12 text-primary" : "bg-accent text-foreground/80",
+											"inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium",
+											picked?.provider === "wavespeed"
+												? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive"
+												: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
 										)}
 										data-model-provider={picked?.provider}
 									>
@@ -131,7 +135,14 @@ export function ModelPicker({
 					</span>
 					<span className="flex shrink-0 items-center gap-1.5">
 						{pickedMeta.price && (
-							<span className="bg-accent/85 text-foreground/85 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums" data-model-price-badge>
+							<span
+								key={`p-${selectionPulse}`}
+								className={cn(
+									"border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground rounded-md border px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
+									selectionPulse > 0 && "gz-value-pulse",
+								)}
+								data-model-price-badge
+							>
 								{pickedMeta.price}
 							</span>
 						)}
@@ -177,16 +188,16 @@ export function ModelPicker({
 								className={cn(
 									"flex w-full cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none",
 									selected
-										? "border-primary/40 bg-primary/10"
+										? "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]"
 										: "hover:bg-accent/80 focus-visible:bg-accent border-transparent",
 								)}
 								onClick={() => choose(row.id)}
 							>
 								<span className="min-w-0 flex-1">
-									<span className="flex min-w-0 items-center gap-1.5">
-										<span className="text-foreground truncate text-xs font-semibold">{row.title}</span>
+									<span className="flex min-w-0 flex-wrap items-center gap-1.5">
+										<span className="text-foreground text-xs leading-snug font-semibold [overflow-wrap:anywhere]">{row.title}</span>
 										{row.recommended && (
-											<span className="bg-primary/12 text-primary shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium">
+											<span className="shrink-0 rounded-full border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--gz-ai)]">
 												{t("Recommended")}
 											</span>
 										)}
@@ -196,8 +207,10 @@ export function ModelPicker({
 											{provider && (
 												<span
 													className={cn(
-														"inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-px text-[10px] font-medium",
-														row.provider === "wavespeed" ? "bg-primary/12 text-primary" : "bg-accent text-foreground/80",
+														"inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-px text-[10px] font-medium",
+														row.provider === "wavespeed"
+															? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive"
+															: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
 													)}
 												>
 													{provider}
@@ -214,11 +227,11 @@ export function ModelPicker({
 								</span>
 								<span className="flex shrink-0 flex-col items-end gap-1">
 									{meta.price && (
-										<span className="bg-accent/80 text-foreground/90 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums">
+										<span className="bg-[var(--gz-well,var(--accent))] text-foreground/90 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums">
 											{meta.price}
 										</span>
 									)}
-									{selected && <HugeiconsIcon icon={Tick02Icon} className="text-primary size-3.5 shrink-0" />}
+									{selected && <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />}
 								</span>
 							</button>
 						);

@@ -21,6 +21,7 @@ import { estimatePoint, jobModelId, type Kind, modelName, newPointVariant, type 
 import { useT } from "@/i18n";
 import { GenCard, GenList } from "@/generate/components/gen-card";
 import { ToolLayout } from "@/generate/components/tool-layout";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { useDraft } from "@/generate/run";
 import { usd } from "@/fal/models";
 import { openFalSettings, useAnyKey, useFal, useKeys } from "@/fal/client";
@@ -102,9 +103,9 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 	if (status.problem === "missing" || status.problem === "deploy") {
 		return (
 			<PanelView title={title}>
-				<div className="p-4" data-ai-nokey={status.problem === "missing" ? "" : undefined}>
-					<div className="border-border/80 bg-card/80 flex flex-col items-center gap-3 rounded-2xl border p-6 text-center shadow-xs">
-						<span className="bg-primary/12 text-primary grid size-10 place-items-center rounded-xl">
+				<div className="p-4" data-ai-nokey={status.problem === "missing" ? "" : undefined} data-gz-empty>
+					<div className="border-[var(--gz-panel-edge,var(--border))] bg-card/85 flex flex-col items-center gap-3 rounded-2xl border p-6 text-center shadow-xs">
+						<span className="grid size-10 place-items-center rounded-xl border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]">
 							<HugeiconsIcon icon={SparklesIcon} className="size-5" />
 						</span>
 						<p className="text-foreground text-sm font-semibold">{status.error ? t(status.error) : t("Pictures and clips from text")}</p>
@@ -136,7 +137,7 @@ export function PointView({ kind, title = "AI" }: { kind?: Kind; title?: string 
 			hideHeader
 		>
 			{(status.problem === "offline" || status.problem === "auth") && (
-				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2", checking ? "border-border bg-muted/30" : "border-caution/30 bg-caution/10")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
+				<div className={cn("mx-3 mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2", checking ? "border-border bg-muted/30" : "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]")} role="status" data-ai-connection-problem={status.problem} data-ai-connection-checking={checking ? "" : undefined}>
 					<span className="text-xs text-muted-foreground">{t(checking ? "Checking the server connection…" : status.error ?? "Could not check the connection. Try again.")}</span>
 					<Button size="sm" variant="ghost" className="shrink-0 rounded-lg" disabled={checking} onClick={() => {
 						if (status.problem === "auth") return openFalSettings();
@@ -164,8 +165,8 @@ function MediaPick({ type, value, onChange, placeholder, exclude = [], field }: 
 		<Select value={value || "none"} onValueChange={(v) => onChange(v === "none" ? "" : v)}>
 			<SelectTrigger
 				variant="outline"
-				icon={<HugeiconsIcon icon={type === "video" ? Video01Icon : Image01Icon} className="text-primary/85 size-3.5" />}
-				className="border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 h-9 w-full min-w-0 rounded-xl px-2.5 text-xs shadow-2xs transition-colors"
+				icon={<HugeiconsIcon icon={type === "video" ? Video01Icon : Image01Icon} className="size-3.5 text-[var(--gz-ai)]" />}
+				className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 h-9 w-full min-w-0 rounded-xl px-2.5 text-xs shadow-2xs transition-colors"
 				data-point-field={field}
 			>
 				<SelectValue placeholder={placeholder} />
@@ -360,6 +361,18 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 		setModelId(id);
 		void chooseHere(job, id).catch(() => {});
 	};
+	const fixedPrice = price ?? (model ? fromPrice(model) : null);
+	const ctaLabel = run
+		? run.label
+		: fixedPrice != null
+			? t("Generate · ≈ {price}", { price: bolt(fixedPrice) })
+			: t("Generate");
+	const pricePulse = useChangePulse(model?.id ? `${model.id}|${ctaLabel}` : "");
+	const showRunProblem = Boolean(run?.problem && (run.missingReference || prompt.trim()));
+	const isDisabled = run ? (run.busy || !run.ready) : (backend === "wavespeed" || busy || !input.prompt || !input.model);
+	const disabledReason = isDisabled && !busy && !run?.busy && !showRunProblem
+		? (run?.problem ?? (backend === "wavespeed" ? t("Loading models…") : !input.model ? t("Loading models…") : !input.prompt ? t("Describe what to generate.") : ""))
+		: "";
 
 	return (
 		<ToolLayout
@@ -374,7 +387,7 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			}
 			form={
 			<div ref={formRef} className="flex min-w-0 shrink-0 grow flex-col gap-3 p-3 [&>*]:min-w-0 [&>*]:max-w-full" data-point-form>
-			{!fixed && <div className="border-border/75 bg-accent/45 grid grid-cols-2 gap-1 rounded-xl border p-1">
+			{!fixed && <div className="border-[var(--gz-divider,var(--border))] bg-[var(--gz-well,var(--accent))] grid grid-cols-2 gap-1 rounded-xl border p-1">
 				{KINDS.map((k) => {
 					const active = kind === k.id;
 					return (
@@ -383,11 +396,11 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 							type="button"
 							onClick={() => setKind(k.id)}
 							className={cn(
-								"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-all",
-								active ? "bg-primary/15 text-foreground ring-primary/40 shadow-2xs ring-1" : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+								"flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
+								active ? "border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-foreground shadow-2xs" : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
 							)}
 						>
-							<HugeiconsIcon icon={k.id === "video" ? Video01Icon : Image01Icon} className={cn("size-3.5 shrink-0", active && "text-primary")} />
+							<HugeiconsIcon icon={k.id === "video" ? Video01Icon : Image01Icon} className={cn("size-3.5 shrink-0", active && "text-[var(--gz-ai)]")} />
 							<span>{t(k.label)}</span>
 						</button>
 					);
@@ -486,18 +499,39 @@ function Composer({ onStart, kind: fixed, results }: { onStart: ReturnType<typeo
 			}
 			results={results}
 			foot={
-				<div className="bg-background/95 flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-point-footer>
-					{run?.problem && (run.missingReference || prompt.trim()) && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
+				<div className="bg-background/95 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-2 border-t p-3 backdrop-blur-xs" data-point-footer>
+					{showRunProblem && run?.problem && <GenerationProblem message={run.problem} missingReference={run.missingReference} />}
+					{disabledReason && (
+						<p id="point-generate-reason" className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason="point">
+							{disabledReason}
+						</p>
+					)}
 					<GenerationActions onReset={reset} busy={busy || !!run?.busy} compact={run?.missingReference}>
 					{run ? (
-						<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={run.busy || !run.ready} onClick={run.generate} data-point-generate data-price={run.price ?? ""} data-price-exact={run.exact ? "1" : "0"}>
+						<Button
+							className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+							disabled={run.busy || !run.ready}
+							title={disabledReason || undefined}
+							aria-describedby={disabledReason ? "point-generate-reason" : undefined}
+							onClick={run.generate}
+							data-point-generate
+							data-price={run.price ?? ""}
+							data-price-exact={run.exact ? "1" : "0"}
+						>
 							{run.busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-							<span>{run.label}</span>
+							<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{run.label}</span>
 						</Button>
 					) : (
-						<Button className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm" disabled={backend === "wavespeed" || busy || !input.prompt || !input.model} onClick={generate} data-point-generate>
+						<Button
+							className="h-auto min-h-10 w-full gap-2 rounded-xl px-4 py-2 text-[13px] leading-tight font-semibold whitespace-normal shadow-sm"
+							disabled={backend === "wavespeed" || busy || !input.prompt || !input.model}
+							title={disabledReason || undefined}
+							aria-describedby={disabledReason ? "point-generate-reason" : undefined}
+							onClick={generate}
+							data-point-generate
+						>
 							{busy ? <Spinner className="size-3.5 shrink-0" /> : <HugeiconsIcon icon={SparklesIcon} className="size-4 shrink-0" />}
-							<span>{(price ?? (model ? fromPrice(model) : null)) != null ? t("Generate · ≈ {price}", { price: bolt(price ?? (model ? fromPrice(model) : null)) }) : t("Generate")}</span>
+							<span key={pricePulse} className={cn("tabular-nums", pricePulse > 0 && "gz-value-pulse")}>{ctaLabel}</span>
 						</Button>
 					)}
 					</GenerationActions>
@@ -529,10 +563,10 @@ function Options({
 		<Select value={value} onValueChange={onChange}>
 			<SelectTrigger
 				variant="outline"
-				icon={icon ? <HugeiconsIcon icon={icon} className="text-primary/85 size-3.5" /> : undefined}
+				icon={icon ? <HugeiconsIcon icon={icon} className="size-3.5 text-[var(--gz-ai)]" /> : undefined}
 				className={cn(
 					caption ? "h-10 py-1" : "h-8",
-					"border-border/80 bg-card/80 hover:border-primary/45 hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors",
+					"border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] hover:border-[var(--gz-ai-border)] hover:bg-accent/60 min-w-[4.75rem] max-w-full flex-auto overflow-hidden rounded-lg px-2.5 text-xs shadow-2xs transition-colors",
 				)}
 				data-point-field={field}
 			>

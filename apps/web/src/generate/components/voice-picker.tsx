@@ -25,6 +25,8 @@ import { usd } from "@/fal/models";
 import { loadKeptSamples, makeSample, samplePrice, sampleKey, sampleUrlFor, useKeptSamples } from "../voice-samples";
 import { EditorCore } from "@/core";
 import { registerAudioPreview } from "@/preview/audio-focus";
+import { cn } from "@/utils/ui";
+import { useChangePulse } from "./value-pulse";
 
 /** A card's groups; `platform:<id>` = the voices of one voice platform (its group in the list). */
 export type VoiceGroup = "trending" | "narration" | "character" | "female" | "male" | "mine" | "filters" | `platform:${string}`;
@@ -433,6 +435,7 @@ export function VoicePicker({
 	const t = useT();
 	const playing = usePlaying((s) => s.id);
 	const picked = cards.find((c) => c.id === value);
+	const voicePulse = useChangePulse(picked?.id ?? "");
 	const cardModel = cards.find((c) => c.model)?.model;
 	useEffect(() => () => stopSample(), [cardModel, value]);
 	const canPlay = !!picked && (!!picked.sample || !!picked.make);
@@ -501,8 +504,8 @@ export function VoicePicker({
 					<SelectTrigger className="h-8 min-w-0 flex-1 text-xs" data-voice-trigger aria-label={t(title || "Voice")}>
 						<SelectValue placeholder={t("Choose a voice")}>
 							{picked && (
-								<span className="flex min-w-0 items-center gap-1.5">
-									<HugeiconsIcon icon={VoiceIcon} className="text-primary size-3.5 shrink-0" />
+								<span key={voicePulse} className={cn("flex min-w-0 items-center gap-1.5", voicePulse > 0 && "gz-value-pulse")}>
+									<HugeiconsIcon icon={VoiceIcon} className="size-3.5 shrink-0 text-[var(--gz-ai)]" />
 									<span className="truncate font-medium" data-no-translate>
 										{picked.name}
 									</span>

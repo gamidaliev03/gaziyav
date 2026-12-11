@@ -50,11 +50,11 @@ export function ReadyChains() {
 		window.setTimeout(() => window.dispatchEvent(new Event("gz-canvas-fit")), 120);
 	};
 	return (
-		<div className="pointer-events-none absolute inset-0 grid place-items-center overflow-y-auto p-6" data-canvas-ready>
+		<div className="pointer-events-none absolute inset-0 grid place-items-center overflow-y-auto p-6" data-canvas-ready data-gz-empty>
 			<div className="pointer-events-auto flex w-full max-w-2xl flex-col gap-4">
 				<div className="flex flex-col gap-1">
 					<span className="text-muted-foreground inline-flex items-center gap-1.5 text-[11px] font-medium tracking-wider uppercase">
-						<HugeiconsIcon icon={WorkflowSquare01Icon} className="text-primary size-3.5" />
+						<HugeiconsIcon icon={WorkflowSquare01Icon} className="size-3.5 text-[var(--gz-ai)]" />
 						{t("Workflows")}
 					</span>
 					<p className="text-foreground text-[17px] leading-6 font-semibold tracking-[-0.015em]">
@@ -69,7 +69,7 @@ export function ReadyChains() {
 								key={r.id}
 								type="button"
 								onClick={() => press(r)}
-								className="group border-border/80 bg-card/90 hover:border-primary/50 hover:bg-card focus-visible:ring-ring flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-4 text-left shadow-lg backdrop-blur-md transition-all outline-none hover:-translate-y-0.5 hover:shadow-xl focus-visible:ring-2"
+								className="group border-[var(--gz-panel-edge,var(--border))] bg-card/90 hover:border-[var(--gz-ai-border)] hover:bg-card focus-visible:ring-ring flex min-w-0 flex-col items-start gap-3 rounded-2xl border p-4 text-left shadow-lg backdrop-blur-md transition-[border-color,background-color,box-shadow,transform] outline-none hover:-translate-y-0.5 hover:shadow-xl focus-visible:ring-2"
 								data-canvas-recipe={r.id}
 							>
 								<span className="flex w-full flex-wrap items-center gap-1" aria-hidden="true" data-canvas-recipe-steps="">

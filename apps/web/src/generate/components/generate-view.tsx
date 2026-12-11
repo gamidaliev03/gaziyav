@@ -34,30 +34,38 @@ import { AddVoiceDialog, removeSavedVoice, useSavedVoices } from "./my-voices";
 import { isOwnId } from "@/owngpu/catalog";
 import { OwnStartRing, useOwnStart } from "@/owngpu/components/start-ring";
 import { myCards, useVoiceLang, VoicePicker } from "./voice-picker";
+import { useChangePulse } from "./value-pulse";
 import { scrollBehavior } from "@/utils/scroll";
 import { cn } from "@/utils/ui";
 
 export { VOICES } from "../voices";
 
-function RunButton(props: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; saved?: boolean }) {
+function RunButton(props: { kind: GeneratorKind; disabled: boolean; disabledReason?: string; onRun: () => void; label: string; pulseSignature?: string; saved?: boolean }) {
 	return <RunOrProgress {...props} />;
 }
 
-function RunOrProgress({ kind, disabled, onRun, label, saved }: { kind: GeneratorKind; disabled: boolean; onRun: () => void; label: string; saved?: boolean }) {
+function RunOrProgress({ kind, disabled, disabledReason, onRun, label, pulseSignature = "", saved }: { kind: GeneratorKind; disabled: boolean; disabledReason?: string; onRun: () => void; label: string; pulseSignature?: string; saved?: boolean }) {
 	const t = useT();
 	const running = useGenerateStore((s) => s.running[kind]);
 	// No key for the voice model yet: the button stays, off; the panel says where the key goes.
 	const unsupported = useApiKey("tts") !== true;
+	const pulse = useChangePulse(pulseSignature);
 	// the own card's start (§11): the same ring and calm line as a job card, while the card is rented and its models load
 	const ownStart = useOwnStart(running?.stage, { own: isOwnId(useChoice("tts")?.id), runKey: running?.jobId });
 	if (running) {
+		const hasRealProgress = typeof running.progress === "number" && Number.isFinite(running.progress) && running.progress > 0;
+		const pct = hasRealProgress ? Math.min(100, Math.round(running.progress * 100)) : 0;
 		return (
 			<div className="flex flex-col gap-1.5" data-generate-running={kind}>
 				{ownStart && <OwnStartRing ring={ownStart.ring} kind="audio" />}
-				<div className="bg-muted relative h-9 overflow-hidden rounded-lg">
-					<div className="bg-primary/25 absolute inset-y-0 left-0 transition-[width] duration-300" style={{ width: `${Math.round(running.progress * 100)}%` }} />
+				<div className="relative h-9 overflow-hidden rounded-lg border border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)]">
+					{hasRealProgress ? (
+						<div className="absolute inset-y-0 left-0 bg-[var(--gz-ai-fill)]/25 transition-[width] duration-300" style={{ width: `${pct}%` }} />
+					) : (
+						<div className="gaziyav-progress-wait absolute inset-y-0 w-1/3 bg-[var(--gz-ai-fill)]/25" data-indeterminate-progress />
+					)}
 					<div className="relative flex h-full items-center justify-between px-3 text-xs">
-						<span className="truncate">{ownStart ? t(ownStart.line) : running.stage}</span>
+						<span className="text-foreground truncate font-medium">{ownStart ? t(ownStart.line) : running.stage}</span>
 						<button type="button" aria-label={t("Cancel")} title={t("Cancel")} className="text-muted-foreground hover:text-foreground hover:bg-accent -mr-2 grid size-7 shrink-0 place-items-center rounded-md" onClick={() => cancelGenerate(kind)}>
 							<HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
 						</button>
@@ -66,11 +74,30 @@ function RunOrProgress({ kind, disabled, onRun, label, saved }: { kind: Generato
 			</div>
 		);
 	}
+	const isDisabled = disabled || (!saved && unsupported);
+	const reason = isDisabled ? ((!saved && unsupported) ? t("Add a key in Settings → Services") : (disabledReason ?? "")) : "";
+	const reasonId = reason ? `generate-run-reason-${kind}` : undefined;
 	return (
-		<Button className="h-auto min-h-9 w-full gap-1.5 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs" disabled={disabled || (!saved && unsupported)} onClick={onRun} data-generate-run={kind}>
-			<HugeiconsIcon icon={AiMagicIcon} className="size-4" />
-			{label}
-		</Button>
+		<div className="flex flex-col gap-1">
+			{reason && (
+				<p id={reasonId} className="text-muted-foreground px-0.5 text-[11px] leading-snug" data-cta-disabled-reason={kind}>
+					{reason}
+				</p>
+			)}
+			<Button
+				className="h-auto min-h-9 w-full gap-1.5 rounded-lg whitespace-normal py-1.5 font-medium shadow-xs"
+				disabled={isDisabled}
+				title={reason || undefined}
+				aria-describedby={reasonId}
+				onClick={onRun}
+				data-generate-run={kind}
+			>
+				<HugeiconsIcon icon={AiMagicIcon} className="size-4 shrink-0" />
+				<span key={pulse} className={cn("tabular-nums", pulse > 0 && "gz-value-pulse")}>
+					{label}
+				</span>
+			</Button>
+		</div>
 	);
 }
 
@@ -213,6 +240,11 @@ function VoiceForm({ projectId }: { projectId: string }) {
 		setSpeaker("");
 		setTrend("");
 	};
+	const disabledReason = tooLong
+		? t("The text is too long for one voice (5000 characters at most)")
+		: !text.trim()
+			? t("What should the voice say?")
+			: "";
 	return (
 		// The words keep the authoring space until there are real takes. Model, voice and language
 		// move beside the editor only when that form has enough room; the fields themselves stay mounted.
@@ -225,12 +257,22 @@ function VoiceForm({ projectId }: { projectId: string }) {
 					kind="voice"
 					input={
 						<div data-voice-editor>
-							<Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("What should the voice say?")} className="border-border/80 bg-card/75 focus-visible:border-primary/60 focus-visible:ring-primary/20 min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors" aria-label={t("Voice-over text")} data-generate-prompt="voice" />
+							<Textarea
+								value={text}
+								onChange={(e) => setText(e.target.value)}
+								placeholder={t("What should the voice say?")}
+								aria-invalid={tooLong || undefined}
+								className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] focus-visible:border-[var(--gz-ai)] focus-visible:ring-[var(--gz-ai-soft)] min-h-40 flex-1 resize-none rounded-xl text-sm transition-colors"
+								aria-label={t("Voice-over text")}
+								data-generate-prompt="voice"
+							/>
 							<div className="text-muted-foreground flex h-4 shrink-0 items-center justify-between text-[11px] tabular-nums" data-voice-words data-field-foot>
 								<button type="button" className="hover:text-foreground underline-offset-2 hover:underline disabled:opacity-40" disabled={running || !(text || style || voiceLang !== "auto" || speaker || trend)} onClick={clear} data-voice-reset>
 									{t("Reset form")}
 								</button>
-								<span>{tooLong ? t("{n} characters", { n: words }) + " / " + WS_SPEECH_MAX_CHARS : words ? t("{n} characters", { n: words }) : ""}</span>
+								<span className={cn(tooLong && "text-destructive font-medium")}>
+									{tooLong ? t("{n} characters", { n: words }) + " / " + WS_SPEECH_MAX_CHARS : words ? t("{n} characters", { n: words }) : ""}
+								</span>
 							</div>
 						</div>
 					}
@@ -245,16 +287,16 @@ function VoiceForm({ projectId }: { projectId: string }) {
 								className={cn(
 									"focus-visible:ring-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[10px] font-medium outline-none transition-colors focus-visible:ring-2",
 									hasVoiceKey === false
-										? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+										? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] text-caution hover:brightness-105"
 										: service === "WaveSpeed"
-											? "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
-											: "border-violet-500/25 bg-violet-500/10 text-violet-600 hover:bg-violet-500/15 dark:text-violet-400",
+											? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive hover:brightness-105"
+											: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)] hover:brightness-105",
 								)}
 							>
 								<span
 									className={cn(
 										"size-1.5 shrink-0 rounded-full",
-										hasVoiceKey === false ? "bg-amber-500" : service === "WaveSpeed" ? "bg-emerald-500" : "bg-violet-500",
+										hasVoiceKey === false ? "bg-caution" : service === "WaveSpeed" ? "bg-constructive" : "bg-[var(--gz-ai)]",
 									)}
 								/>
 								<span>{hasVoiceKey === false ? t("Connect AI") : service}</span>
@@ -272,7 +314,7 @@ function VoiceForm({ projectId }: { projectId: string }) {
 										value={style}
 										onChange={(e) => setStyle(e.target.value)}
 										placeholder={t("Style (optional): excited, calm, whisper…")}
-										className="border-border/80 bg-background/60 placeholder:text-muted-foreground focus:border-primary/60 h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs outline-none transition-colors"
+										className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--background))] placeholder:text-muted-foreground focus:border-[var(--gz-ai)] h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs outline-none transition-colors"
 										data-voice-style
 									/>
 								)}
@@ -295,8 +337,16 @@ function VoiceForm({ projectId }: { projectId: string }) {
 			}
 			foot={
 				// 4. Create: the foot, always
-				<div className="bg-card/55 border-border/80 flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2 backdrop-blur-xs" data-voice-create>
-					<RunButton kind="voice" disabled={!text.trim() || tooLong} onRun={run} label={label} saved={savedTake} />
+				<div className="bg-card/85 border-[var(--gz-divider,var(--border))] flex shrink-0 flex-col gap-1.5 border-t px-2 pt-2 pb-2 backdrop-blur-xs" data-voice-create>
+					<RunButton
+						kind="voice"
+						disabled={!text.trim() || tooLong}
+						disabledReason={disabledReason}
+						pulseSignature={`${tts.id}|${value}|${estimate}`}
+						onRun={run}
+						label={label}
+						saved={savedTake}
+					/>
 				</div>
 			}
 		/>
@@ -314,7 +364,7 @@ export function LocalGenerator({ kind }: { kind: "voice"; onPoint?: () => void }
 	return (
 		<div className="flex h-full min-h-0 flex-col pt-1" data-local-generator={kind}>
 			{missing && (
-				<div className="mx-2 mb-2 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug" data-generate-unsupported={kind}>
+				<div className="mx-2 mb-2 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-2 text-[11px] leading-snug" data-generate-unsupported={kind}>
 					<button type="button" className="text-foreground -mx-1 inline-flex min-h-6 items-center rounded-md px-1 underline-offset-2 hover:underline" onClick={openFalSettings} data-ai-open-settings>
 						{t("Add a key in Settings → Services")}
 					</button>

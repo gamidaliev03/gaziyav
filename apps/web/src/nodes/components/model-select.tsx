@@ -1,6 +1,7 @@
 "use client";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useChangePulse } from "@/generate/components/value-pulse";
 import { cn } from "@/utils/ui";
 
 export interface ModelOption {
@@ -34,11 +35,16 @@ function ProviderPill({ name }: { name: string }) {
 	const isWaveSpeed = name === "WaveSpeed";
 	return (
 		<span
-			className="border-border/70 bg-background/70 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[10px] leading-3.5 font-medium tracking-tight"
+			className={cn(
+				"inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[10px] leading-3.5 font-medium tracking-tight",
+				isWaveSpeed
+					? "border-[var(--gz-ok-border)] bg-[var(--gz-ok-soft)] text-constructive"
+					: "border-[var(--gz-ai-border)] bg-[var(--gz-ai-soft)] text-[var(--gz-ai)]",
+			)}
 			data-node-model-provider={name}
 			data-no-translate
 		>
-			<span className={cn("size-1.5 shrink-0 rounded-full", isWaveSpeed ? "bg-sky-400" : "bg-amber-400")} aria-hidden="true" />
+			<span className={cn("size-1.5 shrink-0 rounded-full", isWaveSpeed ? "bg-constructive" : "bg-[var(--gz-ai)]")} aria-hidden="true" />
 			{name}
 		</span>
 	);
@@ -50,11 +56,12 @@ export function NodeModelSelect({ label, placeholder, models, value, unsupported
 	const name = selected?.title ?? unsupported;
 	const hasSubline = !!(selected?.provider || selected?.price);
 	const title = [name, selected?.provider, selected?.price, selected?.note].filter(Boolean).join("\n");
+	const pulse = useChangePulse(selected ? `${selected.id}|${selected.price ?? ""}` : "");
 	return (
 		<Select value={unsupported ?? value ?? ""} onValueChange={onChange}>
 			<SelectTrigger
 				className={cn(
-					"nodrag nowheel border-border/80 bg-accent/40 hover:bg-accent/70 hover:border-border h-auto min-h-8.5 w-full min-w-0 rounded-lg border px-2.5 py-1.5 text-xs transition-colors [&>svg]:shrink-0",
+					"nodrag nowheel border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--input))] hover:border-[var(--gz-ai-border)] hover:bg-accent/65 h-auto min-h-8.5 w-full min-w-0 rounded-lg border px-2.5 py-1.5 text-xs transition-colors [&>svg]:shrink-0",
 					hasSubline && "min-h-11",
 				)}
 				data-node-model
@@ -65,8 +72,8 @@ export function NodeModelSelect({ label, placeholder, models, value, unsupported
 			>
 				<SelectValue placeholder={placeholder}>
 					{name && (
-						<span className="grid min-w-0 gap-1 text-left">
-							<span className="text-foreground truncate leading-4 font-medium" data-node-model-name>
+						<span key={pulse} className={cn("grid min-w-0 gap-1 text-left", pulse > 0 && "gz-value-pulse")}>
+							<span className="text-foreground line-clamp-2 leading-4 font-medium whitespace-normal" data-node-model-name>
 								{name}
 							</span>
 							{hasSubline && (

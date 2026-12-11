@@ -252,13 +252,22 @@ function flowNodes(board: BoardDoc, selected: string[], prev: Node[], holding: M
  * pressable at every zoom («Fit» of a full board included) — the card's layout makes room for them (1.0.74).
  */
 export const CONTROLS_ZOOM = 0.875;
-const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(button, select, a[href], [role=button], [role=tab], [role=menuitem], [role=checkbox]) { min-height: var(--gz-hit); min-width: var(--gz-hit); }
+export const HIT_CSS = `[data-canvas-board][data-small-zoom] .react-flow__node :is(button, select, a[href], [role=button], [role=tab], [role=menuitem], [role=checkbox]) { min-height: var(--gz-hit); min-width: var(--gz-hit); }
+[data-canvas-board] .react-flow__node { transition: none !important; }
 @keyframes gz-wire-flow { to { stroke-dashoffset: -32; } }
 @keyframes gz-node-running-pulse { 0%, 100% { opacity: 0.45; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.012); } }
 .gz-wire-flow { animation: gz-wire-flow 0.9s linear infinite; }
 .gz-node-running { position: relative; }
-.gz-node-running::after { content: ""; position: absolute; inset: -3px; border-radius: inherit; border: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); pointer-events: none; will-change: transform, opacity; animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .gz-wire-flow, .gz-node-running, .gz-node-running::after { animation: none !important; } }`;
+.gz-node-running::after { content: ""; position: absolute; inset: -3px; border-radius: inherit; border: 2px solid color-mix(in oklab, var(--gz-ai, var(--primary)) 65%, transparent); pointer-events: none; will-change: transform, opacity; animation: gz-node-running-pulse 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .gz-wire-flow, .gz-node-running, .gz-node-running::after { animation: none !important; }
+  [data-canvas-board] [data-canvas-recipe]:hover, [data-canvas-board] [data-node-port] > span { transform: none !important; transition: none !important; }
+}
+html[data-gz-motion="reduced"] .gz-wire-flow,
+html[data-gz-motion="reduced"] .gz-node-running,
+html[data-gz-motion="reduced"] .gz-node-running::after { animation: none !important; }
+html[data-gz-motion="reduced"] [data-canvas-board] [data-canvas-recipe]:hover,
+html[data-gz-motion="reduced"] [data-canvas-board] [data-node-port] > span { transform: none !important; transition: none !important; }`;
 
 /**
  * Skip committing node dimensions into the board store while zoomed below CONTROLS_ZOOM or while a wire drag is in
