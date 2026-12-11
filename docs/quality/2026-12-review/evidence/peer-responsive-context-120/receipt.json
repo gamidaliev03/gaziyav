@@ -1,0 +1,48 @@
+{
+  "reviewedProduction": "b3feb2e2be910e45cd0e63d7920d9ee78c1dc19f",
+  "authorEvidence": "fb5786cfa317092d955897545325ef54a16b5f22",
+  "unchangedInputs": [
+    {
+      "commit": "b3feb2e2be910e45cd0e63d7920d9ee78c1dc19f",
+      "path": "apps/web/src/components/editor/layout/compact-side.tsx",
+      "sha256": "d431a7939ea516d7d986b026b9058ddb72d9f1c5ac6f368758b5e1a8b5ad708d"
+    },
+    {
+      "commit": "fb5786cfa317092d955897545325ef54a16b5f22",
+      "path": "apps/web/src/editor/__tests__/_responsive-context-fixture-120.ts",
+      "sha256": "76c6d8ff16d19f1193619f7c3efceee6324ab03c0169229be9567e0c7a3e391c"
+    },
+    {
+      "commit": "fb5786cfa317092d955897545325ef54a16b5f22",
+      "path": "apps/web/src/components/ui/__tests__/_browser-harness.ts",
+      "sha256": "ce3cd941c2204ae9517c8b37c256d9c061cea912093b1310a41e810d9065217a"
+    }
+  ],
+  "peerArtifacts": [
+    {
+      "path": "apps/web/src/editor/__tests__/responsive-context-peer-120.test.ts",
+      "bytes": 12120,
+      "sha256": "9223df31019ed485cb2b5465db62141576675669efa27456357bfc7ddadba46a"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/peer-responsive-context-120/browser.log",
+      "bytes": 249,
+      "sha256": "82f8d187d24ad802d1496d1c45f6f908b460458003ef03f3baa726db292a7874"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/peer-responsive-context-120/compact-media.png",
+      "bytes": 29306,
+      "sha256": "321b2a8dea75ba24d5b01ca8b6292ec1f351e95ad0d57f46fcd8153d09acd22c"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/peer-responsive-context-120/peer-responsive-results.json",
+      "bytes": 31507,
+      "sha256": "144742521a844bca0d3565aae2f429bdc052b793c7d0e81f584969363d07bda0"
+    },
+    {
+      "path": "docs/quality/2026-12-review/evidence/peer-responsive-context-120/summary.json",
+      "bytes": 2780,
+      "sha256": "81714f550fdfe78a7345e0d68bbc929c1e5bde0e8b1f745c59bfda2a66bd236c"
+    }
+  ]
+}

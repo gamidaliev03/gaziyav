@@ -1,0 +1,9 @@
+bun test v1.2.18 (0d4089ea)
+
+src/editor/__tests__/responsive-context-peer-120.test.ts:
+(pass) peer responsive120: portal boundaries, fold intent and listener lifetime [6339.70ms]
+
+ 1 pass
+ 0 fail
+ 73 expect() calls
+Ran 1 test across 1 file. [6.49s]
