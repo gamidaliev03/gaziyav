@@ -500,17 +500,18 @@ function Composer({
 	const showFixedProblem = Boolean(!run && (fixedMissingReference || (fixedAttachmentBlocker && prompt.trim())));
 	const isDisabled = run ? (run.busy || !run.ready) : (busy || !fixedReady);
 	const disabledReason = isDisabled && !busy && !run?.busy && !showRunProblem && !showFixedProblem
-		? (
-			run?.problem ??
-			fixedAttachmentBlocker ??
-			(backend === "wavespeed"
-				? t("Loading models…")
-				: !input.model
+		? run
+			? (run.problem ?? t("Checking price…"))
+			: (
+				fixedAttachmentBlocker ??
+				(backend === "wavespeed"
 					? t("Loading models…")
-					: !input.prompt
-						? t("Describe what to generate.")
-						: "")
-		)
+					: !input.model
+						? t("Loading models…")
+						: !input.prompt
+							? t("Describe what to generate.")
+							: "")
+			)
 		: "";
 
 	const showFixedAttachments = fixedRoles.length > 0 || reconciledFixed.length > 0;

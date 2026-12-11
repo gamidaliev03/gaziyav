@@ -260,7 +260,7 @@ export function VideoComposer({
 	}, [backend]);
 
 	const modelPref = backend === "modal" ? mode : `wavespeed:${mode}`;
-	const servedRows = liveModels?.filter((model) => model.mode === mode) ?? [];
+	const servedRows = unsupportedModeMeta ? [] : (liveModels?.filter((model) => model.mode === mode) ?? []);
 	const pickedRow = servedRows.find((row) => row.id === prefs.models?.[modelPref]) ?? servedRows.find((row) => row.default) ?? servedRows[0];
 	const wsRow = !unsupportedModeMeta && pickedRow?.fields?.length ? pickedRow : undefined;
 	const model: VideoModel =
@@ -608,7 +608,7 @@ export function VideoComposer({
 			? unsupportedReason
 			: run
 				? !run.ready
-					? (run.problem ?? t("Describe what happens in the shot."))
+					? (run.problem ?? t("Checking price…"))
 					: ""
 				: backend === "wavespeed"
 					? t("Loading models…")
@@ -635,9 +635,9 @@ export function VideoComposer({
 			attrs={{
 				"data-video-composer": "",
 				"data-video-mode-now": unsupportedModeMeta ? savedMode : mode,
-				"data-video-model-now": wsRow?.id ?? model.id,
-				"data-video-models": String(servedRows.length || rows.length),
-				"data-video-served": servedRows.length ? mode : "",
+				"data-video-model-now": unsupportedModeMeta ? "" : (wsRow?.id ?? model.id),
+				"data-video-models": unsupportedModeMeta ? "0" : String(servedRows.length || rows.length),
+				"data-video-served": unsupportedModeMeta ? "" : (servedRows.length ? mode : ""),
 			}}
 			results={results}
 			form={
@@ -645,10 +645,10 @@ export function VideoComposer({
 					{/* Compact mode strip */}
 					<div className="flex min-w-0 flex-col gap-1.5">
 						<div className="hidden @max-[17rem]/vc:flex">
-							<Select value={mode} onValueChange={(v) => setMode(v as VideoMode)}>
+							<Select value={unsupportedModeMeta ? savedMode : mode} onValueChange={(v) => setMode(v as VideoMode)}>
 								<SelectTrigger
 									variant="outline"
-									icon={<HugeiconsIcon icon={MODE_ICON[mode]} className="size-3.5 text-[var(--gz-ai)]" />}
+									icon={<HugeiconsIcon icon={MODE_ICON[unsupportedModeMeta ? savedMode : mode]} className="size-3.5 text-[var(--gz-ai)]" />}
 									className="border-[var(--gz-input-border,var(--border))] bg-[var(--gz-well,var(--card))] h-9 w-full rounded-xl text-xs font-medium"
 									aria-label={t("Video mode")}
 									data-video-mode-trigger
@@ -656,6 +656,11 @@ export function VideoComposer({
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
+									{unsupportedModeMeta && (
+										<SelectItem value={savedMode} disabled className="text-xs" data-video-mode-option={savedMode}>
+											{t(unsupportedModeMeta.label)}
+										</SelectItem>
+									)}
 									{modes.map((m) => (
 										<SelectItem key={m.id} value={m.id} className="text-xs" data-video-mode-option={m.id}>
 											{t(m.label)}
@@ -784,40 +789,42 @@ export function VideoComposer({
 										<HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
 									</button>
 								</div>
-								<ModelPicker
-									kind="video"
-									value={wsRow?.id ?? model.id}
-									onChange={setModel}
-									models={
-										servedRows.length
-											? servedRows.map((row): ModelOption => {
-													const priceLabel = rowPrice(row);
-													return {
-														id: row.id,
-														title: row.title,
-														note: row.note,
-														provider: row.api ?? "modal",
-														usd: row.usd,
-														maker: row.maker,
-														priceLabel,
-														detail: [row.maker, priceLabel].filter(Boolean).join(" · "),
-														recommended: row.default,
-													};
-												})
-											: rows.map((row): ModelOption => {
-													const priceLabel = String(row.id).startsWith("own/") ? "" : rateText(row);
-													return {
-														id: row.id,
-														title: row.title,
-														note: row.note,
-														provider: backend,
-														maker: row.maker,
-														priceLabel,
-														detail: priceLabel ? `${row.maker} · ${priceLabel}` : row.maker,
-													};
-												})
-									}
-								/>
+								{!unsupportedModeMeta && (
+									<ModelPicker
+										kind="video"
+										value={wsRow?.id ?? model.id}
+										onChange={setModel}
+										models={
+											servedRows.length
+												? servedRows.map((row): ModelOption => {
+														const priceLabel = rowPrice(row);
+														return {
+															id: row.id,
+															title: row.title,
+															note: row.note,
+															provider: row.api ?? "modal",
+															usd: row.usd,
+															maker: row.maker,
+															priceLabel,
+															detail: [row.maker, priceLabel].filter(Boolean).join(" · "),
+															recommended: row.default,
+														};
+													})
+												: rows.map((row): ModelOption => {
+														const priceLabel = String(row.id).startsWith("own/") ? "" : rateText(row);
+														return {
+															id: row.id,
+															title: row.title,
+															note: row.note,
+															provider: backend,
+															maker: row.maker,
+															priceLabel,
+															detail: priceLabel ? `${row.maker} · ${priceLabel}` : row.maker,
+														};
+													})
+										}
+									/>
+								)}
 							</div>
 
 							{!unsupportedModeMeta && run && run.controls}
