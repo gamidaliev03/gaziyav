@@ -49,17 +49,21 @@ describe("RS111-RISK-01: large noisy cover persists for restart recovery, stacke
 
 	test("large noisy 6000x4000 cover exceeding PNG & full-size JPEG caps progressively downscales under 6M chars and persists in videoRequest", () => {
 		const attempts: Array<{ width: number; height: number; type: string; quality?: number }> = [];
+		const drawn: Array<{ width: number; height: number }> = [];
 		Object.defineProperty(globalThis, "document", {
 			configurable: true,
 			value: {
 				createElement: () => {
+					// HTML Living Standard §4.12.5 default canvas size is 300x150
 					const canvas = {
-						width: 0,
-						height: 0,
+						width: 300,
+						height: 150,
 						getContext: () => ({
 							imageSmoothingEnabled: false,
 							imageSmoothingQuality: "low",
-							drawImage: () => {},
+							drawImage: (_img: unknown, _x: number, _y: number, w: number, h: number) => {
+								drawn.push({ width: w, height: h });
+							},
 						}),
 						toDataURL: (type: string, quality?: number) => {
 							attempts.push({ width: canvas.width, height: canvas.height, type, quality });
@@ -85,6 +89,10 @@ describe("RS111-RISK-01: large noisy cover persists for restart recovery, stacke
 		expect(encoded).toBeDefined();
 		expect(encoded!.startsWith("data:image/jpeg;base64,")).toBe(true);
 		expect(encoded!.length).toBeLessThanOrEqual(6_000_000);
+		expect(drawn).toEqual([
+			{ width: 6000, height: 4000 },
+			{ width: 1920, height: 1280 },
+		]);
 		// Verified progressive ladder: native PNG -> native JPEG 0.95 -> downscaled 1920x1280 (exact 3:2 ratio) JPEG 0.86
 		expect(attempts).toEqual([
 			{ width: 6000, height: 4000, type: "image/png", quality: undefined },
@@ -117,6 +125,63 @@ describe("RS111-RISK-01: large noisy cover persists for restart recovery, stacke
 		}
 	});
 
+	test("QA-DEPT-C-01: 300x150 cover matching HTML5 default canvas dimensions MUST call drawImage and reject null 2D context", () => {
+		let drawImageCalls = 0;
+		const drawnDims: Array<{ w: number; h: number }> = [];
+		Object.defineProperty(globalThis, "document", {
+			configurable: true,
+			value: {
+				createElement: () => {
+					let hasPixels = false;
+					const canvas = {
+						width: 300,
+						height: 150,
+						getContext: () => ({
+							imageSmoothingEnabled: false,
+							imageSmoothingQuality: "low",
+							drawImage: (_img: unknown, _x: number, _y: number, w: number, h: number) => {
+								drawImageCalls++;
+								drawnDims.push({ w, h });
+								hasPixels = true;
+							},
+						}),
+						toDataURL: (type: string) =>
+							hasPixels ? `data:${type};base64,DRAWN_300x150` : `data:${type};base64,BLANK_TRANSPARENT`,
+					};
+					return canvas;
+				},
+			},
+		});
+
+		const img300x150 = { width: 300, height: 150 } as unknown as {
+			width: number;
+			height: number;
+		} & CanvasImageSource;
+		const encoded = encodeCoverSource(img300x150);
+		expect(drawImageCalls).toBe(1);
+		expect(drawnDims).toEqual([{ w: 300, h: 150 }]);
+		expect(encoded).toBe("data:image/png;base64,DRAWN_300x150");
+
+		// When getContext("2d") returns null for a 300x150 cover, MUST return undefined (never a blank PNG)
+		let toDataUrlCalled = false;
+		Object.defineProperty(globalThis, "document", {
+			configurable: true,
+			value: {
+				createElement: () => ({
+					width: 300,
+					height: 150,
+					getContext: () => null,
+					toDataURL: () => {
+						toDataUrlCalled = true;
+						return "data:image/png;base64,SHOULD_NOT_BE_CALLED";
+					},
+				}),
+			},
+		});
+		expect(encodeCoverSource(img300x150)).toBeUndefined();
+		expect(toDataUrlCalled).toBe(false);
+	});
+
 	test("CONTROL normal cover keeps native PNG without downscaling; unencodable/corrupt cover returns undefined and pickCover rejects silently losing recovery", () => {
 		const attempts: Array<{ width: number; height: number; type: string }> = [];
 		Object.defineProperty(globalThis, "document", {
@@ -124,8 +189,8 @@ describe("RS111-RISK-01: large noisy cover persists for restart recovery, stacke
 			value: {
 				createElement: () => {
 					const canvas = {
-						width: 0,
-						height: 0,
+						width: 300,
+						height: 150,
 						getContext: () => ({ drawImage: () => {} }),
 						toDataURL: (type: string) => {
 							attempts.push({ width: canvas.width, height: canvas.height, type });
@@ -160,8 +225,8 @@ describe("RS111-RISK-01: large noisy cover persists for restart recovery, stacke
 			configurable: true,
 			value: {
 				createElement: () => ({
-					width: 0,
-					height: 0,
+					width: 300,
+					height: 150,
 					getContext: () => ({ drawImage: () => {} }),
 					toDataURL: () => "data:,",
 				}),

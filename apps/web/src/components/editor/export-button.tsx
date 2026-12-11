@@ -704,8 +704,10 @@ export function encodeCoverSource(image: { width: number; height: number } & Can
 		const canvas = document.createElement("canvas");
 		const fits = (text: string) =>
 			typeof text === "string" && text.startsWith("data:image/") && text.length <= MAX_COVER_DATA_URL_CHARS;
+		let drawnW = 0;
+		let drawnH = 0;
 		const drawAt = (width: number, height: number): boolean => {
-			if (canvas.width !== width || canvas.height !== height) {
+			if (drawnW !== width || drawnH !== height) {
 				canvas.width = width;
 				canvas.height = height;
 				const ctx = canvas.getContext("2d");
@@ -713,6 +715,8 @@ export function encodeCoverSource(image: { width: number; height: number } & Can
 				ctx.imageSmoothingEnabled = true;
 				ctx.imageSmoothingQuality = "high";
 				ctx.drawImage(image, 0, 0, width, height);
+				drawnW = width;
+				drawnH = height;
 			}
 			return true;
 		};
