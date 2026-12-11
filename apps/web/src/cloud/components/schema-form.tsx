@@ -52,6 +52,7 @@ import {
 	type MediaTypeResolver,
 	mediaTypeOfSource,
 	reconcileAttachmentsForModel,
+	roleAcceptsType,
 	sourceMetadataOf,
 	validateAttachments,
 	type ValidateAttachmentsOptions,
@@ -198,31 +199,46 @@ export function schemaRoleLabel(f: WsField, ws: Pick<WsGenModel, "kind" | "mode"
 	return wsLabel(f, ws);
 }
 
+/**
+ * Optional specialized non-generic media fields (masks, backgrounds, presenter/guest slots, product photo, etc.)
+ * that must NEVER receive auto-remapped generic photos/audio during model/mode switches (honors schema.ts:417).
+ */
+export function isOptionalSpecializedField(f: Pick<WsField, "name" | "media" | "required">): boolean {
+	return Boolean(f.media) && !f.required && !GENERIC_MEDIA_FIELD_NAMES.has(f.name) && f.name !== "keyframe_images";
+}
+
 /** Maps a schema model's active media fields to explicit AttachmentRoleSpec[] preserving exact API field names as `id`. */
 export function schemaAttachmentRoles(
 	ws: Pick<WsGenModel, "api" | "kind" | "mode" | "fields">,
 	showField?: (f: WsField) => boolean,
 ): AttachmentRoleSpec[] {
 	const include = showField ?? ((f: WsField) => ws.api === "wavespeed" || inModeTab(f, ws.kind, ws.mode));
-	return ws.fields
-		.filter((f) => Boolean(f.media) && include(f))
-		.map((f): AttachmentRoleSpec => {
-			const accept: SourceType[] = f.imageOrVideo ? ["image", "video"] : [f.media ?? "image"];
-			return {
-				id: f.name,
-				label: schemaRoleLabel(f, ws),
-				accept,
-				max: f.many ? (f.maxItems ?? 16) : 1,
-				required: f.required,
-				allowPlayheadFrame: accept.includes("image"),
-				allowRecord: accept.includes("audio"),
-			};
-		});
+	const active = ws.fields.filter((f) => Boolean(f.media) && include(f));
+	// Place generic/required roles before optional specialized roles (e.g. mask_image, background) so batch '+'
+	// fills primary/reference roles first (e.g. ideogram-v3-balanced fills reference_images instead of mask_image).
+	const ordered = [
+		...active.filter((f) => !isOptionalSpecializedField(f)),
+		...active.filter((f) => isOptionalSpecializedField(f)),
+	];
+	return ordered.map((f): AttachmentRoleSpec => {
+		const accept: SourceType[] = f.imageOrVideo ? ["image", "video"] : [f.media ?? "image"];
+		return {
+			id: f.name,
+			label: schemaRoleLabel(f, ws),
+			accept,
+			max: f.many ? (f.maxItems ?? 16) : 1,
+			required: f.required,
+			allowPlayheadFrame: accept.includes("image"),
+			allowRecord: accept.includes("audio"),
+		};
+	});
 }
 
 /**
  * Reconciles attachments for `ws` without ever silently deleting any item.
- * In addition to `reconcileAttachmentsForModel`, enforces mixed `imageOrVideo` per-video caps (e.g. `wan-2.6` max 3 videos).
+ *  - Optional specialized fields (mask_image, background, presenter_*, etc.) NEVER accept Pass-2 auto-remapped
+ *    generic items; they ONLY accept items whose existing `roleId === f.name` (explicitly assigned by the user).
+ *  - Enforces mixed `imageOrVideo` per-video caps (e.g. `wan-2.6` max 3 videos, max 5 total).
  */
 export function reconcileSchemaAttachments(
 	items: readonly AttachedItem[],
@@ -230,7 +246,58 @@ export function reconcileSchemaAttachments(
 	roles: readonly AttachmentRoleSpec[],
 	resolveType: MediaTypeResolver,
 ): AttachedItem[] {
-	const base = reconcileAttachmentsForModel(items, roles, resolveType);
+	const optionalSpecializedIds = new Set(
+		ws.fields.filter((f) => isOptionalSpecializedField(f)).map((f) => f.name),
+	);
+	const specById = new Map(roles.map((r) => [r.id, r]));
+
+	let base: AttachedItem[];
+	if (optionalSpecializedIds.size === 0) {
+		base = reconcileAttachmentsForModel(items, roles, resolveType);
+	} else {
+		const autoRoles = roles.filter((r) => !optionalSpecializedIds.has(r.id));
+		const explicitIndices = new Set<number>();
+		const explicitUsed = new Map<string, number>();
+		const explicitSettled = new Map<number, AttachedItem>();
+
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i];
+			if (!optionalSpecializedIds.has(item.roleId)) continue;
+			const spec = specById.get(item.roleId);
+			if (!spec) continue;
+			explicitIndices.add(i);
+			const type = resolveType(item.source);
+			if (!type || item.status === "missing") {
+				explicitSettled.set(i, item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item);
+				continue;
+			}
+			if (!roleAcceptsType(spec, type)) {
+				explicitSettled.set(i, { ...item, incompatibleReason: "Not used by this model" });
+				continue;
+			}
+			const count = explicitUsed.get(spec.id) ?? 0;
+			if (count < spec.max) {
+				explicitUsed.set(spec.id, count + 1);
+				explicitSettled.set(i, item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item);
+			} else {
+				explicitSettled.set(i, { ...item, incompatibleReason: `Limit reached (max ${spec.max})` });
+			}
+		}
+
+		const remaining: AttachedItem[] = [];
+		const remainingIdx: number[] = [];
+		for (let i = 0; i < items.length; i++) {
+			if (!explicitIndices.has(i)) {
+				remaining.push(items[i]);
+				remainingIdx.push(i);
+			}
+		}
+		const reconciledRemaining = reconcileAttachmentsForModel(remaining, autoRoles, resolveType);
+		base = new Array<AttachedItem>(items.length);
+		for (const [idx, settled] of explicitSettled) base[idx] = settled;
+		for (let j = 0; j < remainingIdx.length; j++) base[remainingIdx[j]] = reconciledRemaining[j];
+	}
+
 	const mixedLimits = new Map<string, { maxTotal: number; maxVideos: number }>();
 	for (const f of ws.fields) {
 		if (f.imageOrVideo && f.maxVideoItems != null) {
@@ -874,7 +941,7 @@ export function useSchemaRun(
 					maxLength={5000}
 					roomy={roomy}
 					fieldName={promptField.name}
-					videoField
+					videoField={o.kind === "video"}
 					attachments={attachmentsNode}
 					onSubmit={ready && !busy ? () => void generate() : undefined}
 				/>
