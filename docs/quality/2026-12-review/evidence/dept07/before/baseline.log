@@ -1,0 +1,25 @@
+bun test v1.2.18 (0d4089ea)
+
+src/subtitles/__tests__/captions-progress-layout.test.ts:
+CAPTIONS_GEOMETRY {"before":{"form":{"left":119,"top":91,"right":359,"bottom":319,"width":240,"height":228},"footer":{"left":119,"top":250,"right":359,"bottom":319,"width":240,"height":69},"generate":{"left":234.953125,"top":283,"right":347,"bottom":311,"width":112.046875,"height":28},"cancel":null,"generateText":"Сгенерировать","cancelHit":null,"formScroll":240,"formWidth":240,"footerScroll":240,"footerWidth":240,"status":null,"statusRect":null,"statusScroll":0,"statusWidth":0,"statusRole":null,"statusCount":0,"generateDisabled":false,"statusAnimation":null,"spinnerAnimation":null},"running":{"form":{"left":119,"top":91,"right":359,"bottom":319,"width":240,"height":228},"footer":{"left":119,"top":250,"right":359,"bottom":319,"width":240,"height":69},"generate":{"left":201.1875,"top":283,"right":459.9375,"bottom":311,"width":258.75,"height":28},"cancel":{"left":131,"top":283,"right":197.1875,"bottom":311,"width":66.1875,"height":28},"generateText":"Downloading the speech model 67%","cancelHit":true,"formScroll":341,"formWidth":240,"footerScroll":341,"footerWidth":240,"status":null,"statusRect":null,"statusScroll":0,"statusWidth":0,"statusRole":null,"statusCount":0,"generateDisabled":true,"statusAnimation":null,"spinnerAnimation":null}}
+145 |   expect(bounds.bottom).toBeLessThanOrEqual(parent.bottom + 1);
+146 | }
+147 | 
+148 | function checkRunning(result: Metrics) {
+149 |   expect(result.cancelHit).toBe(true);
+150 |   expect(result.formScroll).toBeLessThanOrEqual(result.formWidth + 1);
+                                  ^
+error: expect(received).toBeLessThanOrEqual(expected)
+
+Expected: <= 241
+Received: 341
+
+      at checkRunning (/Users/comp/Development/gaziyav-review-117/assets-next/apps/web/src/subtitles/__tests__/captions-progress-layout.test.ts:150:29)
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/assets-next/apps/web/src/subtitles/__tests__/captions-progress-layout.test.ts:177:5)
+(fail) Captions progress keeps the next action reachable > actual CaptionsTab keeps RU running status inside its narrow form [1562.15ms]
+
+ 0 pass
+ 3 filtered out
+ 1 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [1.61s]

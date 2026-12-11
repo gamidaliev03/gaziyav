@@ -1,0 +1,56 @@
+{
+  "form": {
+    "left": 119,
+    "top": 91,
+    "right": 359,
+    "bottom": 239,
+    "width": 240,
+    "height": 148
+  },
+  "footer": {
+    "left": 119,
+    "top": 130,
+    "right": 359,
+    "bottom": 239,
+    "width": 240,
+    "height": 109
+  },
+  "generate": {
+    "left": 234.953125,
+    "top": 203,
+    "right": 347,
+    "bottom": 231,
+    "width": 112.046875,
+    "height": 28
+  },
+  "cancel": {
+    "left": 164.765625,
+    "top": 203,
+    "right": 230.953125,
+    "bottom": 231,
+    "width": 66.1875,
+    "height": 28
+  },
+  "generateText": "Сгенерировать",
+  "cancelHit": true,
+  "formScroll": 240,
+  "formWidth": 240,
+  "footerScroll": 240,
+  "footerWidth": 240,
+  "status": "Извлекаем звук…",
+  "statusRect": {
+    "left": 131,
+    "top": 139,
+    "right": 347,
+    "bottom": 171,
+    "width": 216,
+    "height": 32
+  },
+  "statusScroll": 214,
+  "statusWidth": 214,
+  "statusRole": "status",
+  "statusCount": 1,
+  "generateDisabled": true,
+  "statusAnimation": "none",
+  "spinnerAnimation": "none"
+}

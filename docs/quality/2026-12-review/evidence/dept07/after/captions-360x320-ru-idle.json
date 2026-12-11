@@ -1,0 +1,42 @@
+{
+  "form": {
+    "left": 119,
+    "top": 91,
+    "right": 359,
+    "bottom": 319,
+    "width": 240,
+    "height": 228
+  },
+  "footer": {
+    "left": 119,
+    "top": 250,
+    "right": 359,
+    "bottom": 319,
+    "width": 240,
+    "height": 69
+  },
+  "generate": {
+    "left": 234.953125,
+    "top": 283,
+    "right": 347,
+    "bottom": 311,
+    "width": 112.046875,
+    "height": 28
+  },
+  "cancel": null,
+  "generateText": "Сгенерировать",
+  "cancelHit": null,
+  "formScroll": 240,
+  "formWidth": 240,
+  "footerScroll": 240,
+  "footerWidth": 240,
+  "status": null,
+  "statusRect": null,
+  "statusScroll": 0,
+  "statusWidth": 0,
+  "statusRole": null,
+  "statusCount": 0,
+  "generateDisabled": false,
+  "statusAnimation": null,
+  "spinnerAnimation": null
+}

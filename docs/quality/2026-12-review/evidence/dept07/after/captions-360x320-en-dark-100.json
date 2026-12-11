@@ -1,0 +1,56 @@
+{
+  "form": {
+    "left": 119,
+    "top": 91,
+    "right": 359,
+    "bottom": 319,
+    "width": 240,
+    "height": 228
+  },
+  "footer": {
+    "left": 119,
+    "top": 210,
+    "right": 359,
+    "bottom": 319,
+    "width": 240,
+    "height": 109
+  },
+  "generate": {
+    "left": 273.875,
+    "top": 283,
+    "right": 347,
+    "bottom": 311,
+    "width": 73.125,
+    "height": 28
+  },
+  "cancel": {
+    "left": 210.21875,
+    "top": 283,
+    "right": 269.875,
+    "bottom": 311,
+    "width": 59.65625,
+    "height": 28
+  },
+  "generateText": "Generate",
+  "cancelHit": true,
+  "formScroll": 240,
+  "formWidth": 240,
+  "footerScroll": 240,
+  "footerWidth": 240,
+  "status": "Extracting audio...",
+  "statusRect": {
+    "left": 131,
+    "top": 219,
+    "right": 347,
+    "bottom": 251,
+    "width": 216,
+    "height": 32
+  },
+  "statusScroll": 214,
+  "statusWidth": 214,
+  "statusRole": "status",
+  "statusCount": 1,
+  "generateDisabled": true,
+  "statusAnimation": "none",
+  "spinnerAnimation": "none"
+}

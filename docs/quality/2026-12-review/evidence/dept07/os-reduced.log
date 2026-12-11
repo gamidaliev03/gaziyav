@@ -1,0 +1,10 @@
+bun test v1.2.18 (0d4089ea)
+
+src/subtitles/__tests__/captions-progress-layout.test.ts:
+(pass) Captions progress keeps the next action reachable > system motion preference reaches the status and its spinner [1885.31ms]
+
+ 1 pass
+ 4 filtered out
+ 0 fail
+ 27 expect() calls
+Ran 1 test across 1 file. [1.93s]

@@ -1,0 +1,31 @@
+{
+  "base": "596536ebaca470ea97b5dc73ae8a9403c0e8d5d0",
+  "source": "dc263f703870eb9a1a474bbba7822974103f659f",
+  "harnessDependency": "4a253743cd0c4dfbaeb72fc5675d3399cdf7a482",
+  "sourceSha256": {
+    "apps/web/src/subtitles/components/assets-view.tsx": "49b9d88dec81bff7f5975a3a2775a91e0332608bd9e6792851837825d9eaa5a0",
+    "apps/web/src/subtitles/components/captions-form.tsx": "9facb66488cf1e12a279cf509da311e60e0b79f1fdfe87732e03edd9bc2af2a2",
+    "apps/web/src/subtitles/components/captions-tab.tsx": "b437902c90d3e9c37e4c1bf5e643f7007040f123d86306af057d34ba9fce6f49"
+  },
+  "fixtureSha256": "ac7b45b7546a123a796937266cb2f7d8ec5c961775dca6d71af3276fe76734aa",
+  "normalRun": {
+    "pass": 14,
+    "fail": 0,
+    "assertions": 1270
+  },
+  "osReducedRun": {
+    "pass": 1,
+    "filtered": 4,
+    "fail": 0,
+    "assertions": 27
+  },
+  "css": [
+    "compiled production globals.css",
+    "production skin.css",
+    "production themes.css",
+    "themeCss(DEFAULT_STATE)"
+  ],
+  "highFont": "root font 20/24 CSS px; not native zoom or display scaling",
+  "backend": "deterministic pending/abort/completion fixture; no paid/native calls",
+  "native": "root only; not part of this receipt"
+}
