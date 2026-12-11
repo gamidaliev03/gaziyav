@@ -4,7 +4,7 @@
 // with Late before it is kept), then Connect opens the platform's own sign-in and permission screen in a Gaziyav
 // window (it closes by itself) and the account is listed here. (The old way — the site itself in a Share window with
 // its buttons pressed in the background — is gone: log in once, then one press posts.)
-import { InstagramIcon, TiktokIcon, YoutubeIcon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, InstagramIcon, Tick02Icon, TiktokIcon, YoutubeIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/ui/icon";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -117,14 +117,17 @@ export function LateKeyForm({ replacing = false }: { replacing?: boolean }) {
 				</Button>
 			</div>
 			{error && (
-				<span className="text-destructive text-xs" data-late-key-error>
-					{error.message}
-				</span>
-			)}
-			{error?.detail && (
-				<span className="text-muted-foreground text-[11px] break-words" data-no-translate>
-					{error.detail}
-				</span>
+				<div className="flex flex-col gap-0.5 rounded-lg border border-[var(--gz-err-border)] bg-[var(--gz-err-soft)] px-2.5 py-2" role="alert">
+					<span className="text-destructive flex items-start gap-1.5 text-xs font-medium" data-late-key-error>
+						<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<span className="min-w-0 break-words">{error.message}</span>
+					</span>
+					{error.detail && (
+						<span className="text-muted-foreground pl-5 text-[11px] break-words" data-no-translate>
+							{error.detail}
+						</span>
+					)}
+				</div>
 			)}
 			{!canUseLate() && <span className="text-muted-foreground text-xs">{t("Posting works in the Gaziyav app.")}</span>}
 		</div>
@@ -152,12 +155,24 @@ function LateSettings() {
 	return (
 		<section className="flex flex-col gap-3" data-settings-group="late" data-share-late>
 			<h3 className="text-[0.95rem] font-medium">{t("Posting through Late")}</h3>
-			<div className="flex flex-col gap-2 rounded-lg border p-3" data-late-key>
-				<div className="flex items-center gap-2 text-sm">
-					<span className={cn("size-2 rounded-full", late?.key ? (late.error ? "bg-amber-500" : "bg-emerald-500") : "bg-muted-foreground/40")} />
+			<div className="flex flex-col gap-2.5 rounded-xl border border-[var(--gz-line-in)] bg-[var(--gz-s4-card)] p-3.5" data-late-key>
+				<div className="flex flex-wrap items-center gap-2 text-sm">
 					{late?.key ? (
-						<span>
-							{t("Key saved")} <span className="text-muted-foreground tabular-nums">{late.hint}</span>
+						late.error ? (
+							<span className="text-caution grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-warn-soft)]" aria-hidden="true">
+								<HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+							</span>
+						) : (
+							<span className="text-constructive grid size-5 shrink-0 place-items-center rounded-full bg-[var(--gz-ok-soft)]" aria-hidden="true">
+								<HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+							</span>
+						)
+					) : (
+						<span className="bg-muted-foreground/45 size-2 shrink-0 rounded-full" aria-hidden="true" />
+					)}
+					{late?.key ? (
+						<span className="min-w-0 font-medium">
+							{t("Key saved")} <span className="text-muted-foreground font-normal tabular-nums">{late.hint}</span>
 						</span>
 					) : (
 						<span className="text-muted-foreground">{t("No key yet")}</span>
@@ -171,13 +186,19 @@ function LateSettings() {
 				</div>
 				<LateKeyForm replacing={!!late?.key} />
 				{late?.error && (
-					<span className="text-xs text-amber-500" data-late-error>
-						{t(late.error)}
-					</span>
+					<div className="text-caution flex items-start gap-1.5 rounded-lg border border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)] px-2.5 py-1.5 text-xs" role="status" data-late-error>
+						<HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<span className="min-w-0 break-words">{t(late.error)}</span>
+					</div>
 				)}
-				<span className="text-muted-foreground text-xs">
+				<span className="text-muted-foreground text-xs leading-relaxed">
 					{t("Get a key in Late's dashboard → API keys.")}{" "}
-					<button type="button" className="relative text-primary after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] underline" onClick={() => window.open(LATE_KEYS_URL, "_blank")} data-late-get-key>
+					<button
+						type="button"
+						className="text-primary focus-visible:ring-ring relative rounded-sm underline after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] focus-visible:ring-2 focus-visible:outline-hidden"
+						onClick={() => window.open(LATE_KEYS_URL, "_blank")}
+						data-late-get-key
+					>
 						{t("Open Late's dashboard")}
 					</button>
 					{"."}{" "}
@@ -187,10 +208,10 @@ function LateSettings() {
 
 			{late?.key &&
 				LATE_PLATFORMS.map((p) => (
-					<div key={p} className="flex flex-col gap-2 border-t pt-3" data-late-platform={p}>
-						<div className="flex items-center gap-3">
+					<div key={p} className="flex flex-col gap-2 border-t border-[var(--gz-divider)] pt-3" data-late-platform={p}>
+						<div className="flex flex-wrap items-center gap-3">
 							<Avatar platform={p} />
-							<span className="flex-1 text-sm font-semibold">{PLATFORM_LABEL[p]}</span>
+							<span className="min-w-0 flex-1 text-sm font-semibold">{PLATFORM_LABEL[p]}</span>
 							<Button size="sm" variant={byPlatform(p).length ? "secondary" : "default"} disabled={!!busy || !canUseLate()} onClick={() => void run(`connect:${p}`, () => connectLate(p))} data-late-connect={p}>
 								{busy === `connect:${p}` ? <Spinner className="size-3" /> : null}
 								{busy === `connect:${p}` ? t("Signing in…") : t(CONNECT_LABEL[p])}
@@ -206,7 +227,7 @@ function LateSettings() {
 								})}
 							</span>
 						)}
-						{p === "instagram" && <span className="text-muted-foreground pl-11 text-[11px]">{t("Instagram posts need a professional account (Business or Creator).")}</span>}
+						{p === "instagram" && <span className="text-muted-foreground pl-11 text-[11px] leading-snug">{t("Instagram posts need a professional account (Business or Creator).")}</span>}
 					</div>
 				))}
 		</section>
@@ -216,24 +237,36 @@ function LateSettings() {
 function AccountRow({ account, busy, onReconnect, onDisconnect }: { account: LateAccount; busy: boolean; onReconnect: () => void; onDisconnect: () => void }) {
 	const t = useT();
 	return (
-		<div className="flex items-center gap-3 pl-11" data-late-account={account.id} data-late-account-platform={account.platform}>
+		<div
+			className={cn(
+				"ml-11 flex flex-wrap items-center gap-2.5 rounded-lg border px-2.5 py-2",
+				account.reconnect ? "border-[var(--gz-warn-border)] bg-[var(--gz-warn-soft)]/70" : "border-[var(--gz-line-in)] bg-[var(--gz-s4-card)]",
+			)}
+			data-late-account={account.id}
+			data-late-account-platform={account.platform}
+		>
 			<Avatar platform={account.platform} src={account.avatar} size="size-6" />
 			<div className="min-w-0 flex-1">
-				<div className="truncate text-sm" data-no-translate data-late-account-name>
+				<div className="truncate text-sm font-medium" data-no-translate data-late-account-name>
 					{account.name}
 				</div>
-				<div className={cn("truncate text-xs", account.reconnect ? "text-amber-500" : "text-muted-foreground")}>
-					{account.reconnect ? t("The sign-in has expired: connect it again.") : account.username ? `@${account.username.replace(/^@/, "")}` : t("Connected")}
+				<div className={cn("flex items-center gap-1 text-xs", account.reconnect ? "text-caution" : "text-muted-foreground")}>
+					{account.reconnect && <HugeiconsIcon icon={Alert02Icon} className="size-3 shrink-0" aria-hidden="true" />}
+					<span className="min-w-0 break-words">
+						{account.reconnect ? t("The sign-in has expired: connect it again.") : account.username ? `@${account.username.replace(/^@/, "")}` : t("Connected")}
+					</span>
 				</div>
 			</div>
-			{account.reconnect && (
-				<Button size="sm" disabled={busy} onClick={onReconnect} data-late-reconnect={account.id}>
-					{t("Reconnect")}
+			<div className="flex shrink-0 items-center gap-1.5">
+				{account.reconnect && (
+					<Button size="sm" disabled={busy} onClick={onReconnect} data-late-reconnect={account.id}>
+						{t("Reconnect")}
+					</Button>
+				)}
+				<Button size="sm" variant="secondary" disabled={busy} onClick={onDisconnect} data-late-disconnect={account.id}>
+					{t("Disconnect")}
 				</Button>
-			)}
-			<Button size="sm" variant="secondary" disabled={busy} onClick={onDisconnect} data-late-disconnect={account.id}>
-				{t("Disconnect")}
-			</Button>
+			</div>
 		</div>
 	);
 }
