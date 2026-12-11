@@ -289,7 +289,8 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 			expect(trRu).toContain("2. Проверка перевода");
 			expect(trRu).toContain("3. Голос и дубляж");
 			expect(trRu).toContain("Исходный язык");
-			expect(trRu).toContain("Как работает дубляж");
+			expect(trRu).toContain("Добавить материал");
+			expect(trRu).toContain("Выберите видео с таймлайна, из медиатеки или с компьютера");
 			expect(trRu).toContain("Текущие параметры дубляжа");
 		} finally {
 			clipSpy.mockRestore();
@@ -299,13 +300,16 @@ describe("AI Studio Hub (ai-hub.tsx)", () => {
 });
 
 describe("Video Translator full responsive studio (video-translator.tsx)", () => {
-	test("renders 3-step pipeline, guidance empty state, and balanced right-column studio setup before translation (WaveSpeed)", () => {
+	test("renders 3-step pipeline, unified + source picker, and full-width unified setup before translation (WaveSpeed)", () => {
 		setFalStatus(makeFalStatus("wavespeed"));
 		const clipSpy = spyOn(editorBridge, "currentClip").mockReturnValue(null);
 		const idSpy = spyOn(editorBridge, "selectedVideoId").mockReturnValue(undefined);
 		try {
 			const html = renderToStaticMarkup(<VideoTranslator />);
 			expect(html).toContain("data-video-translator");
+			expect(html).toContain('data-tool-composer-mode="unified"');
+			expect(html).toContain('data-tool-results-state="empty"');
+			expect(html).toContain("data-attachment-add");
 			expect(html).toContain("data-translator-steps");
 			expect(html).toContain("1. Clip &amp; language");
 			expect(html).toContain("2. Review translation");
@@ -314,8 +318,7 @@ describe("Video Translator full responsive studio (video-translator.tsx)", () =>
 			expect(html).toContain("data-translator-clip");
 			expect(html).toContain("data-translator-language");
 			expect(html).toContain("data-translator-run");
-			expect(html).toContain("Select a video clip on the timeline to preview &amp; translate its speech");
-			expect(html).toContain("How dubbing works");
+			expect(html).toContain("Pick a video from Timeline, Media pool, or computer to preview &amp; translate its speech");
 			expect(html).toContain("Active dubbing setup");
 			expect(html).toContain('data-studio-engine="wavespeed"');
 			expect(html).toContain("WaveSpeed");
