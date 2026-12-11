@@ -50,6 +50,8 @@ import {
 } from "./preview-viewport";
 import { effectiveQuality, QUALITY_FACTOR, usePlaybackQuality } from "@/preview/playback-quality";
 import { t } from "@/i18n";
+import { PlayerTitle } from "./player-title";
+export { PlayerTitle };
 import { PlayerDropHint, usePlayerDrop } from "./player-drop";
 import { ScopesStrip } from "@/colour/scopes/strip";
 
@@ -646,8 +648,4 @@ const EmptyPreviewFormatPill = memo(function EmptyPreviewFormatPill({
 	);
 });
 
-/** CapCut: «Player», and «Player-Timeline 02» once the project has several timelines. */
-/** «Player» (VoiceOver, full screen). One project, one timeline (14.11): no timeline's name after it, no timelines menu. */
-function PlayerTitle() {
-	return <span data-player-title-text="">{t("Player")}</span>;
-}
+
