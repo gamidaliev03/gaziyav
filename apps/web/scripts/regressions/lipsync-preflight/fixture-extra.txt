@@ -1,0 +1,51 @@
+(window as any).__preflightProbe = {
+	snapshot() {
+		const editor = EditorCore.getInstance();
+		const key = PROJECT_ID + "|" + CLIP_INTERVIEW_ID;
+		const store = useStudioStore.getState();
+		return JSON.parse(
+			JSON.stringify({
+				draft: store.draft(key),
+				tracks: editor.scenes.getActiveScene().tracks,
+				selection: editor.selection.getSelectedElements(),
+				pending: store.pending,
+			}),
+		);
+	},
+	seedResult() {
+		const key = PROJECT_ID + "|" + CLIP_INTERVIEW_ID;
+		useStudioStore.getState().setRun(
+			"lipsync",
+			{
+				kind: "lipsync",
+				projectId: PROJECT_ID,
+				key,
+				done: "/media/interview-take.mp4",
+				startedAt: 1,
+				result: {
+					assetId: ASSET_VIDEO_ID,
+					beforeStart: 0,
+					length: 3,
+					replaced: false,
+					toMedia: true,
+				},
+			},
+			key,
+		);
+	},
+	holdPaid() {
+		const key = PROJECT_ID + "|" + CLIP_INTERVIEW_ID;
+		useStudioStore
+			.getState()
+			.addPending({
+				kind: "lipsync",
+				projectId: PROJECT_ID,
+				jobId: "qa-already-paid",
+				startedAt: 1,
+				meta: { key, clip: { elementId: CLIP_INTERVIEW_ID } },
+			});
+	},
+	releasePaid() {
+		useStudioStore.getState().removePending("qa-already-paid");
+	},
+};

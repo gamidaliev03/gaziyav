@@ -735,6 +735,9 @@ export function LipsyncView() {
 	const sampleTitle = (id: string) => falModel(id)?.title ?? id;
 	const sampleShown = sampleRun?.sample && !busy ? sampleRun : undefined;
 	const reasonOnButton = !heldLip && problem === "No sound under the clip — type the words or choose a sound";
+	const preflightFailed = Boolean(
+		checkMode && checked && !pf && check.error && problem === sayStudio(check.error) && !reasonOnButton,
+	);
 
 	const watch = () => {
 		editor.playback.seek({ time: mediaTimeFromSeconds({ seconds: cardRun?.resultAt ?? 0 }) });
@@ -1037,7 +1040,7 @@ export function LipsyncView() {
 			composerMode="unified"
 			resultsState={hasLipsyncResults ? "populated" : "empty"}
 			resultsCount={lipsyncResultCount}
-			keepFooterVisible={busy || !!footerRun?.error}
+			keepFooterVisible={busy || !!footerRun?.error || preflightFailed}
 			form={
 				<div className="flex min-w-0 flex-1 flex-col pb-3" data-lipsync-form-scroll-pad="">
 					<ToolFormGrid
@@ -1515,7 +1518,6 @@ export function LipsyncView() {
 								{/* Preflight checks */}
 								{speech && current && !audioOnly && (
 									<div className="flex flex-col gap-1 text-[11px] empty:hidden" data-testid="preflight">
-										{check.error && checked && <span className="text-destructive">{sayStudio(check.error)}</span>}
 										{pf && checked && (
 											<span className="text-muted-foreground tabular-nums" data-testid="result-seconds" data-seconds={String(resultSeconds)}>
 												{t("Result ≈ {s}", { s: sec(resultSeconds) })}
@@ -1618,7 +1620,15 @@ export function LipsyncView() {
 						data-lipsync-footer
 					>
 						{problemText && !heldLip && !reasonOnButton && (
-							<p className="text-caution text-[11px] leading-snug" data-testid="footer-hint">
+							<p
+								className={cn(
+									"text-[11px] leading-snug",
+									preflightFailed ? "text-destructive max-h-[min(8rem,25dvh)] overflow-y-auto wrap-anywhere" : "text-caution",
+								)}
+								role={preflightFailed ? "alert" : undefined}
+								data-testid="footer-hint"
+								data-lipsync-preflight-error={preflightFailed ? "" : undefined}
+							>
 								{problemText}
 							</p>
 						)}
