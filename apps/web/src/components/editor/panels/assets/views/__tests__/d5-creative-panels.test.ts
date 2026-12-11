@@ -198,37 +198,70 @@ describe("Package D5 — Text, Captions, Effects/LUT, Transitions & Audio creati
 	});
 
 	test("disjoint ownership guard: zero unintended edits to ChatGPT or other D-package files", () => {
-		const diffFiles = execFileSync("git", ["diff", "--name-only", "f7d6cf9b"], {
+		const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+			cwd: REPO_ROOT,
+			encoding: "utf8",
+		}).trim();
+
+		if (branch === "dev/design-d5-creative") {
+			const diffFiles = execFileSync("git", ["diff", "--name-only", "f7d6cf9b"], {
+				cwd: REPO_ROOT,
+				encoding: "utf8",
+			})
+				.trim()
+				.split("\n")
+				.filter(Boolean);
+
+			const forbidden = [
+				"apps/web/src/effects/components/color-controls.tsx",
+				"apps/web/src/speed/components/speed-tab.tsx",
+				"apps/web/src/montage/components/compound-speed-section.tsx",
+				"apps/web/src/app/globals.css",
+			];
+			const forbiddenPrefixes = [
+				"apps/web/src/components/ui/",
+				"apps/web/src/generate/",
+				"apps/web/src/nodes/",
+				"apps/web/src/cloud/",
+				"apps/web/src/export/",
+				"apps/web/src/jobs/",
+				"apps/web/src/share/",
+				"apps/web/src/settings/",
+				"apps/web/src/timeline/",
+				"apps/web/src/relink/",
+				"apps/web/src/keyboard/",
+				"apps/web/src/themes/",
+			];
+			for (const file of diffFiles) {
+				expect(forbidden).not.toContain(file);
+				for (const prefix of forbiddenPrefixes) {
+					expect(file.startsWith(prefix)).toBe(false);
+				}
+			}
+			return;
+		}
+
+		// Integrated D1-D6 branch: verify ChatGPT 1.0.114 protected files remain untouched relative to b9e3c9e
+		const integratedDiff = execFileSync("git", ["diff", "--name-only", "b9e3c9e"], {
 			cwd: REPO_ROOT,
 			encoding: "utf8",
 		})
 			.trim()
 			.split("\n")
 			.filter(Boolean);
-
-		const forbidden = [
+		const protected114 = [
 			"apps/web/src/effects/components/color-controls.tsx",
 			"apps/web/src/speed/components/speed-tab.tsx",
 			"apps/web/src/montage/components/compound-speed-section.tsx",
-			"apps/web/src/app/globals.css",
 		];
-		const forbiddenPrefixes = [
-			"apps/web/src/components/ui/",
-			"apps/web/src/generate/",
-			"apps/web/src/nodes/",
-			"apps/web/src/cloud/",
-			"apps/web/src/export/",
-			"apps/web/src/jobs/",
-			"apps/web/src/share/",
+		const protected114Prefixes = [
 			"apps/web/src/settings/",
-			"apps/web/src/timeline/",
-			"apps/web/src/relink/",
 			"apps/web/src/keyboard/",
-			"apps/web/src/themes/",
+			"apps/web/src/relink/",
 		];
-		for (const file of diffFiles) {
-			expect(forbidden).not.toContain(file);
-			for (const prefix of forbiddenPrefixes) {
+		for (const file of integratedDiff) {
+			expect(protected114).not.toContain(file);
+			for (const prefix of protected114Prefixes) {
 				expect(file.startsWith(prefix)).toBe(false);
 			}
 		}
