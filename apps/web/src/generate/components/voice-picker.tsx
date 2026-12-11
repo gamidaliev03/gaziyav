@@ -14,7 +14,7 @@ import { HugeiconsIcon } from "@/components/ui/icon";
 import { clearToolPlayer, setToolPlayer } from "../space";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { t, useLang, useT } from "@/i18n";
 import { trendSampleUrl, trendVoicesFor } from "@/trending/voices";
@@ -442,6 +442,10 @@ export function VoicePicker({
 	const listen = useListenLabel(picked, playing === picked?.id);
 	// the search field on top of the list: by name, its line, its platform
 	const [query, setQuery] = useState("");
+	const [open, setOpen] = useState(false);
+	const searchRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLDivElement>(null);
+	const searchOwnsFocus = useRef(false);
 	const [highlightedId, setHighlightedId] = useState<string | null>(null);
 	const highlighted = useMemo(
 		() => cards.find((c) => c.id === highlightedId) ?? picked ?? null,
@@ -450,6 +454,43 @@ export function VoicePicker({
 	const q = query.trim().toLowerCase();
 	const shown = useMemo(() => (q ? cards.filter((c) => `${c.name} ${c.hint ?? ""} ${c.hint ? t(c.hint) : ""} ${c.groups.map((g) => (g.startsWith("platform:") ? platformById(g.slice(9))?.title ?? "" : "")).join(" ")}`.toLowerCase().includes(q)) : cards), [cards, q, t]);
 	const groups = useVoiceGroups(shown);
+	const handleOpenChange = (next: boolean) => {
+		setOpen(next);
+		searchOwnsFocus.current = false;
+		setHighlightedId(next ? value || null : null);
+		if (!next) setQuery("");
+	};
+	const pickValue = (id: string) => {
+		if (id === ADD) return onAdd?.();
+		setQuery("");
+		if (cards.some((card) => card.id === id)) onPick(id);
+	};
+	const focusSearchOption = (last: boolean, includeActions: boolean) => {
+		const selector = includeActions ? '[role="option"]:not([data-disabled])' : '[data-voice-card][role="option"]:not([data-disabled])';
+		const options = listRef.current?.querySelectorAll<HTMLElement>(selector);
+		const option = last ? options?.[options.length - 1] : options?.[0];
+		if (!option) return;
+		searchOwnsFocus.current = false;
+		option.focus({ preventScroll: true });
+		option.scrollIntoView({ block: "nearest" });
+	};
+	const handleSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+		// Radix typeahead must not consume letters, spaces or text-editing keys from the search field.
+		event.stopPropagation();
+		if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Tab") {
+			event.preventDefault();
+			focusSearchOption(event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey), event.key === "Tab");
+		} else if (event.key === "Enter") {
+			event.preventDefault();
+			if (event.repeat) return;
+			const visible = groups.flatMap((group) => group.items);
+			const next = visible.find((card) => card.id === highlightedId) ?? visible[0];
+			if (!next) return;
+			if (next.id !== value) pickValue(next.id);
+			handleOpenChange(false);
+		}
+	};
 	const removable = !!onRemove && !!picked?.groups.includes("mine");
 	const mine = !!picked?.groups.includes("mine") && picked.id.startsWith("local:");
 	const [renaming, setRenaming] = useState<string | null>(null);
@@ -485,21 +526,10 @@ export function VoicePicker({
 					/>
 				) : (
 				<Select
+					open={open}
 					value={picked ? value : undefined}
-					onValueChange={(v) => {
-						if (v === ADD) return onAdd?.();
-						setQuery("");
-						if (!cards.some((card) => card.id === v)) return;
-						onPick(v);
-					}}
-					onOpenChange={(o) => {
-						if (o) {
-							setHighlightedId(value || null);
-						} else {
-							setQuery("");
-							setHighlightedId(null);
-						}
-					}}
+					onValueChange={pickValue}
+					onOpenChange={handleOpenChange}
 				>
 					<SelectTrigger className="h-8 min-w-0 flex-1 text-xs" data-voice-trigger aria-label={t(title || "Voice")}>
 						<SelectValue placeholder={t("Choose a voice")}>
@@ -513,13 +543,33 @@ export function VoicePicker({
 							)}
 						</SelectValue>
 					</SelectTrigger>
-					<SelectContent data-voice-list>
+					<SelectContent
+						ref={listRef}
+						data-voice-list
+						onFocusCapture={(event) => {
+							// Filtering out the selected item makes Radix focus the listbox. Keep an active search intact.
+							if (event.target === event.currentTarget && searchOwnsFocus.current) {
+								searchRef.current?.focus({ preventScroll: true });
+							}
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Tab" && searchRef.current) {
+								event.preventDefault();
+								searchRef.current.focus({ preventScroll: true });
+							}
+						}}
+					>
 						{cards.length > 8 && (
 							<div className="bg-popover sticky top-0 z-10 p-1">
 								<input
+									ref={searchRef}
 									value={query}
 									onChange={(e) => setQuery(e.target.value)}
-									onKeyDown={(e) => e.stopPropagation()}
+									onFocus={() => { searchOwnsFocus.current = true; }}
+									onBlur={(e) => {
+										if (e.relatedTarget !== listRef.current) searchOwnsFocus.current = false;
+									}}
+									onKeyDown={handleSearchKey}
 									onPointerDown={(e) => e.stopPropagation()}
 									placeholder={t("Find a voice")}
 									aria-label={t("Find a voice")}
