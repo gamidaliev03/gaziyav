@@ -11,6 +11,7 @@ import {
 	memo,
 	startTransition,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -40,7 +41,8 @@ import {
 } from "./slots";
 import { registerBuiltInSections } from "./sections/builtin";
 import { GroupDefaultsContext, InspectorGroup } from "./components/inspector-ui";
-import { type BlockId, GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
+import { InspectorTabs } from "./components/inspector-tabs";
+import { GROUP_TITLE, type GroupId, inspectorBlocks, type InspectorBlockSpec } from "./layout";
 import { EffectsHeaderButtons, PasteEffectButton } from "@/effects/components/effects-tab";
 import { AudioEffectsAdd } from "@/sounds/components/audio-effects";
 import { DetailsView } from "./details-view";
@@ -291,6 +293,7 @@ const PanelForSelection = memo(function PanelForSelection({ selectedElements }: 
 });
 
 const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
+	const panelId = useId();
 	const blocks = inspectorBlocks(element);
 	// the open tab, or the clip's own first tab when it has no such one (a text has no «Audio»)
 	const wanted = useInspectorTab((state) => state.tab);
@@ -303,68 +306,23 @@ const ClipPanel = memo(function ClipPanel({ element, track }: Pair) {
 	const bodyKey = element.type === "video" || element.type === "image" ? element.type : element.id;
 	if (!active) return null;
 	return (
-		<Body scrollKey={`${bodyKey}:${active.id}`} scrollResetKey={`${element.id}:${active.id}`}>
-			{/* data-inspector-tab: Tab walks the panel's controls before it leaves the panel (keyboard/navigation.ts) */}
-			<div data-inspector-tab="list" data-inspector-list={elementKind(element)}>
-				<TabStrip blocks={blocks} active={active.id} />
-				<BlockView key={active.id} block={active} element={element} trackId={track.id} />
-			</div>
-		</Body>
-	);
-});
-
-/**
- * The tabs (./layout-places.ts): five names, the same order for every kind of element. One alone is drawn too — an
- * adjustment layer shows «Color» exactly where a clip shows it, so the panel reads the same for both.
- * Kept on a single horizontal rail (scrolls cleanly with scrollbar-hidden when ultra-narrow) so tabs never wrap into
- * ragged 4+1 or 3+2 rows at 1024×600 or 150% UI scale.
- */
-function TabStrip({ blocks, active }: { blocks: InspectorBlockSpec[]; active: BlockId }) {
-	const t = useT();
-	if (blocks.length === 0) return null;
-	return (
-		<div
-			role="tablist"
-			data-inspector-tabs
-			className="bg-background scrollbar-hidden border-border/70 sticky top-0 z-10 flex flex-nowrap items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5"
-		>
-			{blocks.map((block) => {
-				const on = block.id === active;
-				return (
-					<button
-						key={block.id}
-						type="button"
-						role="tab"
-						aria-selected={on}
-						data-inspector-tab-button={block.id}
-						onClick={() => useInspectorTab.getState().setTab(block.id)}
-						className={
-							on
-								? "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md bg-[var(--gz-accent-soft)] px-2 text-xs font-medium whitespace-nowrap text-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5"
-								: "relative flex h-6 shrink-0 cursor-pointer items-center rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:bg-[var(--gz-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none @max-[17.5rem]/insp:px-1.5"
-						}
-					>
-						{t(block.title)}
-						{on && (
-							<span
-								aria-hidden="true"
-								data-inspector-tab-indicator=""
-								className="bg-primary pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
-							/>
-						)}
-					</button>
-				);
-			})}
+		// Keep the tab rail outside the keyed body: selecting a tab resets content scroll, but preserves tab focus.
+		// This shared wrapper also keeps Tab navigation inside the Inspector's controls (keyboard/navigation.ts).
+		<div data-inspector-tab="list" data-inspector-list={elementKind(element)} className="flex min-h-0 flex-1 flex-col">
+			<InspectorTabs blocks={blocks} active={active.id} panelId={panelId} onTabChange={useInspectorTab.getState().setTab} />
+			<Body scrollKey={`${bodyKey}:${active.id}`} scrollResetKey={`${element.id}:${active.id}`}>
+				<BlockView key={active.id} block={active} element={element} trackId={track.id} panelId={panelId} />
+			</Body>
 		</div>
 	);
-}
+});
 
 /**
  * One tab: its sections in order, each named group under its caption (./layout-places.ts GROUP_TITLE). The thing a
  * group holds is added on the caption's own row — an effect on «Applied effects», a sound effect on «Audio effects» —
  * so there is one place to look for «+», right over the list it adds to.
  */
-function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string }) {
+function BlockView({ block, element, trackId, panelId }: { block: InspectorBlockSpec; element: TimelineElement; trackId: string; panelId: string }) {
 	const rows: ReactNode[] = [];
 	let group: GroupId | undefined;
 	for (const { section, folded, fresh, group: own } of block.sections) {
@@ -372,15 +330,15 @@ function BlockView({ block, element, trackId }: { block: InspectorBlockSpec; ele
 		group = own;
 		rows.push(
 			<SectionBoundary key={fresh ? `${section.id}:${element.id}` : section.id} title={section.title} resetKey={element.id}>
-				{/* scroll-mt: a section brought into view (reveal.ts) stops below the sticky tabs — two rows of them at most —, not behind them */}
-				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-[4.75rem] transition-colors duration-[var(--gz-dur-base)] ease-[var(--gz-ease-out)] data-[revealed]:bg-[var(--gz-accent-soft)] motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none">
+				{/* A revealed section keeps a little breathing room within the content scroll. The tab rail sits outside it. */}
+				<div data-inspector-section={section.id} data-inspector-element={element.id} data-inspector-in-group={own} className="scroll-mt-2 transition-colors duration-[var(--gz-dur-base)] ease-[var(--gz-ease-out)] data-[revealed]:bg-[var(--gz-accent-soft)] motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none">
 					<SectionView section={section} element={element} trackId={trackId} folded={folded} />
 				</div>
 			</SectionBoundary>,
 		);
 	}
 	return (
-		<div data-inspector-block={block.id} data-gz-tab-panel="">
+		<div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${block.id}`} data-inspector-block={block.id} data-gz-tab-panel="">
 			<GroupDefaultsContext.Provider value={foldedIds(block)}>{rows}</GroupDefaultsContext.Provider>
 		</div>
 	);
