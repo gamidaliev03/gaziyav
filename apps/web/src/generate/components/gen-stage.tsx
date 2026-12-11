@@ -3,7 +3,7 @@
 // The large chosen-take preview. Result cards register here through their own ToolLayout scope; selection, comparison,
 // playback and the primary result actions therefore survive resizing without duplicating a job or its Media asset.
 import { Add01Icon, Download04Icon, FolderOpenIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { toast } from "sonner";
 import { AiWindowKey } from "@/components/editor/panels/assets/ai-windows-store";
@@ -89,14 +89,19 @@ export function useStageItem(item: StageItem | null): { chosen: boolean; choose:
 	const scope = useContext(GenScope);
 	const chosen = useScopeValue({ scope, pick: (s) => s.staged && (s.chosen ?? s.items[0]?.id) === item?.id });
 	const selected = useScopeValue({ scope, pick: (s) => !!item && s.selected.length > 1 && s.selected.includes(item.id) });
+	const itemId = item?.id ?? null;
 	const key = item ? JSON.stringify(item) : "";
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the item by its content
+	// biome-ignore lint/correctness/useExhaustiveDependencies: sync follows serializable item content, not callback identity
 	useEffect(() => {
 		if (!scope || !item) return;
 		scope.getState().put(item);
-		return () => scope.getState().drop(item.id);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- registration follows the serializable item content, not callback identity.
 	}, [scope, key]);
+	// Only drop a take when its identity leaves the list or the card unmounts — never on metadata updates.
+	useEffect(() => {
+		if (!scope || !itemId) return;
+		return () => scope.getState().drop(itemId);
+	}, [scope, itemId]);
 	return {
 		chosen: !!item && chosen,
 		choose: () => item && scope?.getState().choose(item.id),
@@ -117,8 +122,16 @@ function useScopeValue<T>({ scope, pick }: { scope: GenScopeStore | null; pick: 
 
 /** The chosen take, big — or two takes ⌘-selected side by side, to compare them. */
 export function GenStage({ scope }: { scope: GenScopeStore }) {
-	const pair = scope((s) => (s.selected.length === 2 ? s.items.filter((x) => s.selected.includes(x.id)) : null));
-	if (pair && pair.length === 2 && pair.every((x) => x.kind !== "audio"))
+	// Subscribe to stable store references; deriving a filtered array inside the selector violates
+	// React 19 useSyncExternalStore snapshot caching and crashes with error #185 / max update depth.
+	const items = scope((s) => s.items);
+	const selected = scope((s) => s.selected);
+	const pair = useMemo(() => {
+		if (selected.length !== 2) return null;
+		const matched = items.filter((x) => selected.includes(x.id));
+		return matched.length === 2 && matched.every((x) => x.kind !== "audio") ? matched : null;
+	}, [items, selected]);
+	if (pair)
 		return (
 			<div className="grid h-full min-h-0 grid-cols-2 gap-2" data-gen-stage="compare">
 				{pair.map((x) => (
