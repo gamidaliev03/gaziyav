@@ -134,7 +134,7 @@ export function TimelinePlayhead({
 				aria-valuemax={duration}
 				aria-valuenow={currentTime}
 				onKeyDown={handlePlayheadKeyDown}
-				className={`focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-[3px] border-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-1 ${isSnappingToPlayhead ? "bg-primary border-primary" : "bg-primary border-primary/60"}`}
+				className={`focus-visible:outline-ring pointer-events-auto absolute top-0.5 left-1/2 h-3.5 w-2.5 -translate-x-1/2 transform cursor-col-resize rounded-[3px] border-2 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 ${isSnappingToPlayhead ? "bg-primary border-primary" : "bg-primary border-primary/60"}`}
 				onMouseDown={handlePlayheadMouseDown}
 			/>
 		</div>

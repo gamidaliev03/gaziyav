@@ -54,9 +54,9 @@ export function MediaDragOverlay({
 		>
 			<span
 				className={cn(
-					"flex size-10 items-center justify-center rounded-xl border transition-transform duration-[var(--gz-dur-fast)] ease-[var(--gz-ease-out)] motion-reduce:transition-none motion-reduce:transform-none [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-y-0",
+					"flex size-10 items-center justify-center rounded-xl border transition-transform duration-[var(--gz-dur-fast)] ease-[var(--gz-ease-out)] motion-reduce:transition-none motion-reduce:translate-y-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-y-0 [[data-gz-motion=reduced]_&]:group-hover:translate-y-0",
 					isDragOver
-						? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary -translate-y-0.5"
+						? "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary motion-safe:-translate-y-0.5"
 						: "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary motion-safe:group-hover:-translate-y-0.5",
 				)}
 			>

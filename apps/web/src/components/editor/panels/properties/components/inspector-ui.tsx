@@ -139,6 +139,14 @@ export function InspectorGroup({
 			openRequests.delete(listener);
 		};
 	}, [id]);
+	useEffect(() => {
+		if (open || !mounted) return;
+		// Fallback unmount when an ancestor hides (display: none) mid-collapse or a transition is cancelled/skipped.
+		const timer = setTimeout(() => {
+			setMounted(false);
+		}, 220);
+		return () => clearTimeout(timer);
+	}, [open, mounted]);
 	const toggle = () => {
 		if (!hasBody) return;
 		const nextOpen = !open;
@@ -227,6 +235,11 @@ export function InspectorGroup({
 						open && animateOpen && "starting:grid-rows-[0fr] starting:opacity-0",
 					)}
 					onTransitionEnd={(event) => {
+						if (event.target !== event.currentTarget) return;
+						if (open) setAnimateOpen(false);
+						else setMounted(false);
+					}}
+					onTransitionCancel={(event) => {
 						if (event.target !== event.currentTarget) return;
 						if (open) setAnimateOpen(false);
 						else setMounted(false);

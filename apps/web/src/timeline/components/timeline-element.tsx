@@ -884,7 +884,7 @@ function TimelineElementBodyImpl({
 					data-duplicate-line={duplicate.color}
 					data-duplicate-kind={duplicate.kind}
 					className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] block"
-					style={{ height: 2 }}
+					style={{ height: 3 }}
 				>
 					{duplicate.segments.map((segment, index) => (
 						<span

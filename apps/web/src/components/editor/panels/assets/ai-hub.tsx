@@ -120,7 +120,7 @@ function CanvasButton({ where }: { where: "shelf" | "tool" }) {
 				</span>
 				<HugeiconsIcon
 					icon={ArrowRight01Icon}
-					className="text-muted-foreground group-hover:text-foreground size-4 shrink-0 transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:transform-none [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0"
+					className="text-muted-foreground group-hover:text-foreground size-4 shrink-0 transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:translate-x-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0 [[data-gz-motion=reduced]_&]:group-hover:translate-x-0"
 				/>
 			</button>
 		);
@@ -242,7 +242,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 										style.hover,
 									)}
 								>
-									<span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:transform-none [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:scale-100", style.icon)}>
+									<span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border transition-transform duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:scale-100 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:scale-100 [[data-gz-motion=reduced]_&]:group-hover:scale-100", style.icon)}>
 										<HugeiconsIcon icon={tool.icon} className="size-4" />
 									</span>
 									<span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -261,7 +261,7 @@ export function ToolHub({ tab, tools, render }: { tab: Tab; tools: Tool[]; rende
 									</span>
 									<HugeiconsIcon
 										icon={ArrowRight01Icon}
-										className="text-muted-foreground size-3.5 shrink-0 self-center opacity-0 transition-[opacity,transform] duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none motion-reduce:transform-none [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0"
+										className="text-muted-foreground size-3.5 shrink-0 self-center opacity-0 transition-[opacity,transform] duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] motion-safe:group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none motion-reduce:translate-x-0 [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0 [[data-gz-motion=reduced]_&]:group-hover:translate-x-0"
 									/>
 								</button>
 							);

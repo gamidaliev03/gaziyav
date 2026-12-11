@@ -23,6 +23,8 @@ import { TimelineTick } from "@/timeline/components/timeline-tick";
 import { TimelineToolbar } from "@/timeline/components/timeline-toolbar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInspectorTab } from "@/components/editor/panels/properties/inspector-tab";
+import { findChromeExecutable, withBrowserFixture } from "@/components/ui/__tests__/_browser-harness";
+import { DEFAULT_STATE, themeCss } from "@/themes/engine";
 import type { TimelineElement, TimelineTrack } from "@/timeline/types";
 import { TICKS_PER_SECOND, type MediaTime } from "@/wasm";
 
@@ -246,7 +248,11 @@ describe("D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on 
 		expect(unselectedHtml).not.toContain("transition");
 		expect(unselectedHtml).not.toContain("box-shadow");
 
-		// Selected render (both wide full clip & narrow LiteClip): solid 2px primary outline + structural top rail + side trim bars
+		// Selected render (both wide full clip & narrow LiteClip) with duplicate source marks on both
+		const duplicateMarks = new Map([
+			["clip-wide", { color: "#e8a33d", kind: "video" as const, segments: [{ from: 0, to: 1 }] }],
+			["clip-narrow", { color: "#e8a33d", kind: "video" as const, segments: [{ from: 0, to: 1 }] }],
+		]);
 		const selectedHtml = renderToStaticMarkup(
 			React.createElement(TimelineTrackContent, {
 				track,
@@ -257,16 +263,17 @@ describe("D3-2: Distinct Selected vs Hover vs Keyboard :focus-visible states on 
 				onElementClick: noop,
 				selectedElementIds: new Set(["clip-wide", "clip-narrow"]),
 				mediaById: new Map(),
-				duplicateMarks: new Map(),
+				duplicateMarks,
 				renderWindow: null,
 				isMain: true,
 			}),
 		);
-		// Both wide and lite clips expose selected attributes, top rail, and solid 2px primary outline (zero box-shadow)
+		// Both wide and lite clips expose selected attributes, top rail, solid 2px primary outline, and matching 3px duplicate bar height
 		expect(selectedHtml).toContain('data-lite=""');
 		expect(selectedHtml.match(/data-selected="true"/g)?.length).toBe(2);
 		expect(selectedHtml.match(/data-clip-selected="true"/g)?.length).toBe(2);
 		expect(selectedHtml.match(/data-clip-selected-rail=""/g)?.length).toBe(2);
+		expect(selectedHtml.match(/data-duplicate-line="#e8a33d"[^>]*style="height:3px[;"]/g)?.length).toBe(2);
 		expect(selectedHtml).toContain("outline:2px solid var(--primary)");
 		expect(selectedHtml).toContain('data-trim-bar="left" data-selected=""');
 		expect(selectedHtml).toContain('data-trim-bar="right" data-selected=""');
@@ -621,21 +628,31 @@ describe("D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub 
 		expect(tickHtml).toContain('data-timecode=""');
 		expect(tickHtml).toContain("tabular-nums");
 
-		// TimelineToolbar highlights active toggle modes (Magnet / Snapping / Linkage) with accent border + soft fill
+		// TimelineToolbar highlights active toggle modes (Magnet / Snapping / Linkage) with inset accent ring + soft fill,
+		// while idle & disabled toolbar buttons stay borderless so themes.css:355 does not box them into heavy pills.
 		const toolbarHtml = renderToStaticMarkup(
 			React.createElement(TimelineToolbar, { zoomLevel: 1, minZoom: 0.1, setZoomLevel: () => {} }),
 		);
-		expect(toolbarHtml).toContain("border-[var(--gz-accent-border)]");
+		expect(toolbarHtml).toContain("ring-1 ring-inset ring-[var(--gz-accent-border)]");
 		expect(toolbarHtml).toContain("bg-[var(--gz-accent-soft)]");
+		const toolbarButtons = toolbarHtml.match(/<button\b[^>]*data-toolbar-button="[^"]+"[^>]*>/g) ?? [];
+		expect(toolbarButtons.length).toBeGreaterThan(3);
+		for (const btnTag of toolbarButtons) {
+			const classAttr = btnTag.match(/class="([^"]*)"/)?.[1] ?? "";
+			const classes = classAttr.split(/\s+/);
+			// None of the toolbar buttons may carry standalone `.border` + `bg-transparent` (themes.css:355 pill selector)
+			expect(classes).not.toContain("border");
+			expect(classes).not.toContain("border-transparent");
+		}
 
-		// Real PostCSS + Tailwind v4 compilation check for D3 reduced-motion selectors
+		// Real PostCSS + Tailwind v4 compilation check for D3 focus-outline & reduced-motion utilities
 		const req = createRequire(join(WEB_ROOT, "package.json"));
 		const postcss = req("postcss") as (plugins: unknown[]) => {
 			process: (css: string, opts: { from: string; to: string }) => Promise<{ css: string }>;
 		};
 		const tw = req("@tailwindcss/postcss") as (opts: { base: string }) => unknown;
-		const sample = `@import "tailwindcss";
-@source inline("[[data-gz-motion=reduced]_&]:[transition:none] [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-y-0 [[data-gz-motion=reduced]_&]:scale-100 motion-reduce:[transition:none]");
+		const sample = `@import "tailwindcss" source(none);
+@source inline("outline-none focus-visible:outline-2 focus-visible:outline-solid motion-safe:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:scale-[1.03] motion-reduce:translate-x-0 motion-reduce:translate-y-0 motion-reduce:scale-100 [[data-gz-motion=reduced]_&]:[transition:none] [[data-gz-motion=reduced]_&]:transition-none [[data-gz-motion=reduced]_&]:translate-x-0 [[data-gz-motion=reduced]_&]:translate-y-0 [[data-gz-motion=reduced]_&]:scale-100 [[data-gz-motion=reduced]_&]:group-hover:translate-x-0 [[data-gz-motion=reduced]_&]:group-hover:translate-y-0 [[data-gz-motion=reduced]_&]:group-hover:scale-100 motion-reduce:[transition:none]");
 `;
 		const compiled = (
 			await postcss([tw({ base: WEB_ROOT })]).process(sample, {
@@ -645,6 +662,419 @@ describe("D3-4: Preview Toolbar, MaterialsNav narrow Russian adaptation, AI Hub 
 		).css;
 		expect(compiled).toContain("[data-gz-motion=reduced]");
 		expect(compiled).toContain("transition: none");
+		expect(compiled).toContain("prefers-reduced-motion: no-preference");
 		expect(compiled).toContain("prefers-reduced-motion: reduce");
+		expect(compiled).toContain("--tw-outline-style: solid");
+		expect(compiled).toContain("outline-style: solid");
+		expect(compiled).toContain("translate: var(--tw-translate-x) var(--tw-translate-y)");
+		expect(compiled).toContain("scale: var(--tw-scale-x) var(--tw-scale-y)");
 	});
+});
+
+describe("D3-5: Chromium QA regression guards (outline-solid, borderless toolbar, Tailwind v4 reduced-motion, InspectorGroup unmount & single tile ring)", () => {
+	test("source invariants prevent Tailwind v4 outline-none trap, motion-reduce:transform-none no-op, and double-rimmed media selection", () => {
+		// 1. Every element combining `outline-none` with `focus-visible:outline-2` in D3 surfaces must restore outline-solid or outline-dashed
+		const outlineFiles = [
+			"timeline/components/timeline-playhead.tsx",
+			"timeline/components/timeline-element.tsx",
+			"timeline/components/timeline-track.tsx",
+			"components/editor/panels/assets/views/assets.tsx",
+		];
+		for (const rel of outlineFiles) {
+			const src = readSrc(rel);
+			const lines = src.split("\n").filter((l) => l.includes("outline-none") && l.includes("focus-visible:outline-2"));
+			expect(lines.length).toBeGreaterThan(0);
+			for (const line of lines) {
+				expect(line).toMatch(/focus-visible:outline-(?:solid|dashed)/);
+			}
+		}
+
+		// 2. Playhead explicitly specifies focus-visible:outline-solid
+		const playheadSrc = readSrc("timeline/components/timeline-playhead.tsx");
+		expect(playheadSrc).toContain("focus-visible:outline-2 focus-visible:outline-solid");
+
+		// 3. AI Hub & DragOverlay never use Tailwind v4 no-op `motion-reduce:transform-none` for individual translate/scale properties
+		const aiHubSrc = readSrc("components/editor/panels/assets/ai-hub.tsx");
+		const dragOverlaySrc = readSrc("components/editor/panels/assets/drag-overlay.tsx");
+		expect(aiHubSrc).not.toContain("motion-reduce:transform-none");
+		expect(dragOverlaySrc).not.toContain("motion-reduce:transform-none");
+		expect(aiHubSrc).toContain("motion-reduce:translate-x-0");
+		expect(aiHubSrc).toContain("motion-reduce:scale-100");
+		expect(dragOverlaySrc).toContain("motion-reduce:translate-y-0");
+		expect(dragOverlaySrc).toContain("motion-safe:-translate-y-0.5");
+
+		// 4. Media tiles neutralize SelectableItem's default ring-1 when selected so only one crisp border renders
+		const assetsSrc = readSrc("components/editor/panels/assets/views/assets.tsx");
+		expect(assetsSrc).toContain("aria-selected:ring-0");
+		expect(assetsSrc).toContain("aria-selected:border-[var(--gz-accent-border)]");
+
+		// 5. InspectorGroup handles both onTransitionCancel and fallback unmount timer
+		const inspectorUiSrc = readSrc("components/editor/panels/properties/components/inspector-ui.tsx");
+		expect(inspectorUiSrc).toContain("onTransitionCancel");
+		expect(inspectorUiSrc).toContain("setTimeout");
+	});
+
+	test.skipIf(!findChromeExecutable())(
+		"live headless Chromium verifies playhead focus ring, quiet minimal toolbar buttons, reduced-motion zero-shift, InspectorGroup display:none unmount, and single-rim selected media tile",
+		async () => {
+			const themesCss = `${themeCss(DEFAULT_STATE)}\n${readSrc("themes/themes.css")}`;
+			const assetsSrc = readSrc("components/editor/panels/assets/views/assets.tsx");
+			const tileClassMatch = assetsSrc.match(/"(rounded-xl border border-transparent[^"]+aria-selected:ring-0[^"]+)"/);
+			expect(tileClassMatch?.[1]).toBeTruthy();
+			const tileClassName = tileClassMatch![1]!;
+
+			const result = await withBrowserFixture(
+				{
+					width: 1024,
+					height: 768,
+					bodyHtml: `<style>${themesCss}</style><div id="root"></div>`,
+					stubs: {
+						"@/components/ui/icon": `
+							import React from "react";
+							export const fold = (open) => open ? "rotate-0 transition-transform" : "-rotate-90 transition-transform";
+							export const HugeiconsIcon = ({ className, icon, ...rest }) =>
+								React.createElement("span", { className, "data-icon": "1", ...rest });
+						`,
+						"./keyframe-toggle": `export const KeyframeToggle = () => null;`,
+						"./row-value-menu": `export const RowValueMenu = ({ children }) => children;`,
+						"@/timeline/keyframes/ease-menu": `export const KeyframeInterpolationMenu = ({ children }) => children;`,
+						"@hugeicons/core-free-icons": `
+							export const MoreHorizontalIcon = null, Cancel01Icon = null, Maximize01Icon = null, Minimize01Icon = null,
+								Tick02Icon = null, ArrowDown01Icon = null, ArrowUp01Icon = null, ArrowRight01Icon = null,
+								ArrowLeft01Icon = null, ArrowShrink02Icon = null, CircleIcon = null, Upload04Icon = null,
+								Search01Icon = null, Settings01Icon = null, SparklesIcon = null, SquareArrowUpRight02Icon = null,
+								WorkflowSquare03Icon = null, ViewIcon = null, ViewOffSlashIcon = null, UserAiIcon = null,
+								ArrowRightDoubleIcon = null, ClosedCaptionIcon = null, Folder01Icon = null, HeadphonesIcon = null,
+								MagicWand05Icon = null, TextIcon = null, FilterIcon = null, KeyframeIcon = null,
+								ArrowTurnBackwardIcon = null, TextAlignCenterIcon = null, TextAlignLeftIcon = null, TextAlignRightIcon = null;
+						`,
+						"@/editor/use-editor": `
+							export const useEditor = () => ({
+								playback: { getCurrentTime: () => 0, seek: () => {} },
+								timeline: { getTotalDuration: () => 1200000 },
+								project: { getActive: () => ({ settings: { fps: { numerator: 30, denominator: 1 } } }) },
+							});
+						`,
+						"@/timeline/hooks/use-timeline-playhead": `
+							export const useTimelinePlayhead = () => ({
+								playheadPosition: 0,
+								handlePlayheadMouseDown: () => {},
+								isDraggingPlayhead: false,
+							});
+						`,
+						"@/timeline/hooks/use-scroll-position": `
+							export const useScrollPosition = () => ({ scrollLeft: 0 });
+						`,
+						"@/hooks/use-container-size": `
+							export const useContainerSize = () => ({ width: 800, height: 120 });
+						`,
+						"@/timeline": `
+							export const TIMELINE_INDICATOR_LINE_WIDTH_PX = 2;
+							export const getCenteredLineLeft = ({ x }) => x;
+							export const timelineTimeToSnappedPixels = () => 40;
+						`,
+						"@/wasm": `
+							export const TICKS_PER_SECOND = 120000;
+							export const ZERO_MEDIA_TIME = 0;
+							export const addMediaTime = (a, b) => a + b;
+							export const subMediaTime = (a, b) => a - b;
+							export const maxMediaTime = (a, b) => Math.max(a, b);
+							export const mediaTime = (n) => n;
+							export const mediaTimeFromSeconds = (s) => Math.round(s * 120000);
+							export const mediaTimeToSeconds = (t) => t / 120000;
+						`,
+						"@/fal/client": `
+							export const openFalSettings = () => {};
+							export const useFal = Object.assign(() => ({ status: { ok: true } }), {
+								getState: () => ({ status: { ok: true }, refresh: async () => {} }),
+							});
+							export const useKeys = () => ({ backend: null, wavespeed: false, modal: false });
+						`,
+						"@/cloud/client": `
+							export const usePoint = Object.assign((sel) => (sel ? sel({ status: null }) : { status: null }), {
+								getState: () => ({ status: null }),
+							});
+						`,
+						"@/demo/flag": `export const DEMO = false; export const scopedStorageKey = (k) => k;`,
+						"@/nodes/components/open-canvas": `
+							export const openCanvas = () => {};
+						`,
+					},
+					entrySource: `
+						import React, { useRef, useState } from "react";
+						import { createRoot } from "react-dom/client";
+						import { Button } from "@/components/ui/button";
+						import { TooltipProvider } from "@/components/ui/tooltip";
+						import { TimelinePlayhead } from "@/timeline/components/timeline-playhead";
+						import { MediaDragOverlay } from "@/components/editor/panels/assets/drag-overlay";
+						import { ToolHub } from "@/components/editor/panels/assets/ai-hub";
+						import { InspectorGroup } from "@/components/editor/panels/properties/components/inspector-ui";
+						import { SelectableSurface, SelectableItem } from "@/selection";
+
+						document.documentElement.classList.add("dark");
+						document.documentElement.dataset.gzTheme = "minimal";
+						document.documentElement.dataset.gzMaterial = "minimal";
+
+						const TEST_TOOLS = [
+							{ key: "video-gen", label: "Video generator", line: "Generate clips", chip: "AI", accent: "violet", icon: null },
+						];
+
+						function Fixture() {
+							const dummyRef = useRef(null);
+							const [hideInspector, setHideInspector] = useState(false);
+							window.__setHideInspector = setHideInspector;
+							return (
+								<TooltipProvider>
+									<div className="p-4 flex flex-col gap-4">
+										{/* 1. Production TimelinePlayhead */}
+										<div className="relative h-12 w-64" data-test-playhead-wrap>
+											<TimelinePlayhead
+												zoomLevel={1}
+												hasHorizontalScrollbar={false}
+												rulerRef={dummyRef}
+												rulerScrollRef={dummyRef}
+												tracksScrollRef={dummyRef}
+												timelineRef={dummyRef}
+											/>
+										</div>
+
+										{/* 2. TimelineToolbar buttons inside .panel under data-gz-material="minimal" */}
+										<section className="panel flex items-center gap-2 p-2" data-test-toolbar>
+											<Button variant="text" size="icon" data-tb-idle="" aria-pressed={false} className="size-7 rounded-sm">I</Button>
+											<Button variant="text" size="icon" data-tb-disabled="" disabled aria-pressed={false} className="size-7 rounded-sm cursor-not-allowed opacity-40">D</Button>
+											<Button variant="text" size="icon" data-tb-active="" aria-pressed={true} className="size-7 rounded-sm bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]">A</Button>
+										</section>
+
+										{/* 3. Production MediaDragOverlay (isDragOver) & ToolHub */}
+										<div className="w-80" data-test-drag-wrap>
+											<MediaDragOverlay isVisible={true} isDragOver={true} onClick={() => {}} />
+										</div>
+										<div className="w-80 h-64" data-test-hub-wrap>
+											<ToolHub tab="avatar" tools={TEST_TOOLS} render={() => null} />
+										</div>
+
+										{/* 4. Production InspectorGroup inside toggleable display:none host */}
+										<div style={{ display: hideInspector ? "none" : "block" }} data-test-inspector-host>
+											<InspectorGroup id="qa-transition-cancel" title="Position" defaultOpen={true}>
+												<button type="button" data-group-cancel-btn>Cancel control</button>
+											</InspectorGroup>
+											<InspectorGroup id="qa-collapse-cancel" title="Transform" defaultOpen={true}>
+												<button type="button" data-group-inner-btn>Inner control</button>
+											</InspectorGroup>
+											<InspectorGroup id="qa-reopen-cancel" title="Opacity" defaultOpen={true}>
+												<button type="button" data-group-reopen-btn>Reopen control</button>
+											</InspectorGroup>
+										</div>
+
+										{/* 5. Production SelectableSurface + SelectableItem with views/assets.tsx classes */}
+										<SelectableSurface orderedIds={["asset-1"]} className="w-40">
+											<SelectableItem id="asset-1" data-media-tile="asset-1" className=${JSON.stringify(tileClassName)}>
+												<div className="h-16">Clip</div>
+											</SelectableItem>
+										</SelectableSurface>
+									</div>
+								</TooltipProvider>
+							);
+						}
+
+						createRoot(document.getElementById("root")).render(<Fixture />);
+						window.__ready = true;
+					`,
+				},
+				async (session) => {
+					// 1. Focus TimelinePlayhead via real Tab key -> must show solid 2px outline
+					await session.pressKey("Tab", "Tab", 9, 40);
+					const playheadOutline = await session.evaluate<{
+						activeRole: string | null;
+						outlineStyle: string;
+						outlineWidth: string;
+					}>(`(() => {
+						const el = document.activeElement;
+						const cs = getComputedStyle(el);
+						return {
+							activeRole: el?.getAttribute("role"),
+							outlineStyle: cs.outlineStyle,
+							outlineWidth: cs.outlineWidth,
+						};
+					})()`);
+
+					// 2. Check TimelineToolbar buttons inside .panel under minimal material + real themes.css
+					const toolbarStyles = await session.evaluate<{
+						idleBg: string;
+						idleBorderTop: string;
+						idleShadow: string;
+						disabledBg: string;
+						disabledBorderTop: string;
+						activeBg: string;
+						activeShadow: string;
+					}>(`(() => {
+						const idle = getComputedStyle(document.querySelector("[data-tb-idle]"));
+						const disabled = getComputedStyle(document.querySelector("[data-tb-disabled]"));
+						const active = getComputedStyle(document.querySelector("[data-tb-active]"));
+						return {
+							idleBg: idle.backgroundColor,
+							idleBorderTop: idle.borderTopWidth,
+							idleShadow: idle.boxShadow,
+							disabledBg: disabled.backgroundColor,
+							disabledBorderTop: disabled.borderTopWidth,
+							activeBg: active.backgroundColor,
+							activeShadow: active.boxShadow,
+						};
+					})()`);
+
+					// 3. Motion check: positive control (normal motion) vs in-app reduced motion (`data-gz-motion="reduced"`)
+					const cardRect = await session.evaluate<{ x: number; y: number }>(`(() => {
+						const r = document.querySelector('[data-hub-card="video-gen"]').getBoundingClientRect();
+						return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+					})()`);
+					await session.moveMouse(cardRect.x, cardRect.y);
+					await session.wait(180);
+					const normalMotion = await session.evaluate<{
+						dragIconTranslate: string;
+						hubIconScale: string;
+						hubArrowTranslate: string;
+					}>(`(() => {
+						const dragIcon = document.querySelector("[data-media-empty] > span");
+						const card = document.querySelector('[data-hub-card="video-gen"]');
+						const iconBadge = card.children[0];
+						const arrow = card.lastElementChild;
+						return {
+							dragIconTranslate: getComputedStyle(dragIcon).translate,
+							hubIconScale: getComputedStyle(iconBadge).scale,
+							hubArrowTranslate: getComputedStyle(arrow).translate,
+						};
+					})()`);
+
+					await session.evaluate(`document.documentElement.dataset.gzMotion = "reduced"`);
+					await session.wait(60);
+					const reducedMotion = await session.evaluate<{
+						dragIconTranslate: string;
+						dragIconTransitionProp: string;
+						hubIconScale: string;
+						hubArrowTranslate: string;
+						hubArrowTransitionProp: string;
+					}>(`(() => {
+						const dragIcon = document.querySelector("[data-media-empty] > span");
+						const card = document.querySelector('[data-hub-card="video-gen"]');
+						const iconBadge = card.children[0];
+						const arrow = card.lastElementChild;
+						return {
+							dragIconTranslate: getComputedStyle(dragIcon).translate,
+							dragIconTransitionProp: getComputedStyle(dragIcon).transitionProperty,
+							hubIconScale: getComputedStyle(iconBadge).scale,
+							hubArrowTranslate: getComputedStyle(arrow).translate,
+							hubArrowTransitionProp: getComputedStyle(arrow).transitionProperty,
+						};
+					})()`);
+					await session.evaluate(`delete document.documentElement.dataset.gzMotion`);
+
+					// 4a. InspectorGroup onTransitionCancel unmounts immediately (< 60ms, well before 220ms fallback timer)
+					await session.evaluate(`(() => {
+						const sec = document.querySelector('[data-inspector-group="qa-transition-cancel"]');
+						sec.querySelector('button[aria-expanded]').click();
+					})()`);
+					await session.wait(20);
+					await session.evaluate(`(() => {
+						const body = document.querySelector('[data-inspector-group="qa-transition-cancel"] [data-inspector-group-body]');
+						body?.dispatchEvent(new TransitionEvent("transitioncancel", { bubbles: true, propertyName: "grid-template-rows" }));
+					})()`);
+					await session.wait(30);
+					const cancelledImmediatelyMounted = await session.evaluate<boolean>(
+						`Boolean(document.querySelector('[data-inspector-group="qa-transition-cancel"] [data-inspector-group-body]'))`,
+					);
+
+					// 4b. InspectorGroup: collapse then immediately set ancestor display:none -> must unmount cleanly via fallback timer
+					await session.evaluate(`(() => {
+						const sec = document.querySelector('[data-inspector-group="qa-collapse-cancel"]');
+						sec.querySelector('button[aria-expanded]').click();
+						window.__setHideInspector(true);
+					})()`);
+					await session.wait(300);
+					const collapsedHiddenMounted = await session.evaluate<boolean>(
+						`Boolean(document.querySelector('[data-inspector-group="qa-collapse-cancel"] [data-inspector-group-body]'))`,
+					);
+
+					// 4c. Positive control: show inspector again, collapse & immediately reopen third group before 220ms -> stays mounted
+					await session.evaluate(`window.__setHideInspector(false)`);
+					await session.wait(40);
+					await session.evaluate(`(() => {
+						const btn = document.querySelector('[data-inspector-group="qa-reopen-cancel"] button[aria-expanded]');
+						btn.click();
+					})()`);
+					await session.wait(40);
+					await session.evaluate(`(() => {
+						const btn = document.querySelector('[data-inspector-group="qa-reopen-cancel"] button[aria-expanded]');
+						btn.click();
+					})()`);
+					await session.wait(300);
+					const reopenedState = await session.evaluate<string | null>(
+						`document.querySelector('[data-inspector-group="qa-reopen-cancel"] [data-inspector-group-body]')?.getAttribute("data-state") ?? null`,
+					);
+
+					// 5. Select the real SelectableItem via click, then verify single crisp border and NO double-rim 1px ring box-shadow
+					await session.evaluate(`document.querySelector('[data-media-tile="asset-1"]').click()`);
+					await session.wait(40);
+					const tileStyles = await session.evaluate<{
+						ariaSelected: string | null;
+						borderTopWidth: string;
+						boxShadow: string;
+					}>(`(() => {
+						const tile = document.querySelector('[data-media-tile="asset-1"]');
+						const cs = getComputedStyle(tile);
+						return {
+							ariaSelected: tile.getAttribute("aria-selected"),
+							borderTopWidth: cs.borderTopWidth,
+							boxShadow: cs.boxShadow,
+						};
+					})()`);
+
+					return {
+						playheadOutline,
+						toolbarStyles,
+						normalMotion,
+						reducedMotion,
+						cancelledImmediatelyMounted,
+						collapsedHiddenMounted,
+						reopenedState,
+						tileStyles,
+					};
+				},
+			);
+
+			// 1. Playhead keyboard focus ring is solid 2px (not "none")
+			expect(result.playheadOutline.activeRole).toBe("slider");
+			expect(result.playheadOutline.outlineStyle).toBe("solid");
+			expect(result.playheadOutline.outlineWidth).toBe("2px");
+
+			// 2. Idle & disabled TimelineToolbar buttons remain quiet/borderless under minimal material + themes.css, while active has inset ring
+			expect(result.toolbarStyles.idleBg).toBe("rgba(0, 0, 0, 0)");
+			expect(result.toolbarStyles.idleBorderTop).toBe("0px");
+			expect(result.toolbarStyles.idleShadow).toBe("none");
+			expect(result.toolbarStyles.disabledBg).toBe("rgba(0, 0, 0, 0)");
+			expect(result.toolbarStyles.disabledBorderTop).toBe("0px");
+			expect(result.toolbarStyles.activeBg).not.toBe("rgba(0, 0, 0, 0)");
+			expect(result.toolbarStyles.activeShadow).toContain("inset");
+
+			// 3. Normal motion animates hover/drag-over, whereas in-app reduced motion zeros translate, scale & transitionProperty
+			expect(result.normalMotion.dragIconTranslate).not.toBe("0px");
+			expect(result.normalMotion.hubIconScale).toBe("1.03");
+			expect(result.normalMotion.hubArrowTranslate).toContain("2px");
+			expect(result.reducedMotion.dragIconTranslate).toMatch(/^(none|0px( 0px)?)$/);
+			expect(result.reducedMotion.dragIconTransitionProp).toBe("none");
+			expect(result.reducedMotion.hubIconScale).toMatch(/^(none|1( 1)?)$/);
+			expect(result.reducedMotion.hubArrowTranslate).toMatch(/^(none|0px( 0px)?)$/);
+			expect(result.reducedMotion.hubArrowTransitionProp).toBe("none");
+
+			// 4. InspectorGroup unmounts immediately on transitioncancel AND cleanly via fallback timer when ancestor hides mid-collapse; rapid reopen cancels fallback timer
+			expect(result.cancelledImmediatelyMounted).toBe(false);
+			expect(result.collapsedHiddenMounted).toBe(false);
+			expect(result.reopenedState).toBe("open");
+
+			// 5. Selected media tile shows single 1px border without a 1px ring box-shadow double rim
+			expect(result.tileStyles.ariaSelected).toBe("true");
+			expect(result.tileStyles.borderTopWidth).toBe("1px");
+			expect(result.tileStyles.boxShadow).not.toMatch(/0px 0px 0px 1px/);
+		},
+		30_000,
+	);
 });

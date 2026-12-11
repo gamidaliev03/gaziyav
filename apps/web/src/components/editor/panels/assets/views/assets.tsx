@@ -894,7 +894,7 @@ function MediaRows({
 					<SelectableItem
 						data-media-tile={row.asset.id}
 						className={cn(
-							"rounded-xl border border-transparent p-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
+							"rounded-xl border border-transparent p-1.5 outline-none transition-colors duration-[var(--gz-dur-micro)] ease-[var(--gz-ease-out)] hover:border-[var(--gz-line)] hover:bg-[var(--gz-hover)] aria-selected:ring-0 aria-selected:border-[var(--gz-accent-border)] aria-selected:bg-[var(--gz-accent-soft)] focus-visible:outline-2 focus-visible:outline-dashed focus-visible:outline-ring focus-visible:outline-offset-1 motion-reduce:transition-none [[data-gz-motion=reduced]_&]:transition-none",
 							!isGrid && "w-full",
 							landing?.has(row.asset.id) && SETTLE_CLASS,
 						)}

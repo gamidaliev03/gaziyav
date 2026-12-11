@@ -509,7 +509,7 @@ function ToolbarButton({
 		: "";
 	const button = (
 		<Button
-			variant={isActive ? "secondary" : "text"}
+			variant="text"
 			size="icon"
 			aria-label={label ?? tooltip}
 			aria-pressed={isActive}
@@ -518,8 +518,8 @@ function ToolbarButton({
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
 				// one box for every toolbar button (the header button rule: 28 × 28)
-				"size-7 rounded-sm border border-transparent",
-				isActive && "border-[var(--gz-accent-border)] bg-[var(--gz-accent-soft)] text-primary",
+				"size-7 rounded-sm",
+				isActive && "bg-[var(--gz-accent-soft)] text-primary ring-1 ring-inset ring-[var(--gz-accent-border)]",
 				disabled ? "cursor-not-allowed opacity-40" : "",
 				!disabled && className,
 			)}
