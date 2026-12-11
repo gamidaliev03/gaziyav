@@ -62,7 +62,7 @@ import { AddVoiceDialog, useSavedVoices } from "./my-voices";
 import { ToolLayout } from "./tool-layout";
 import { useChangePulse } from "./value-pulse";
 import { myCards, useVoiceLang, type VoiceCard, VoicePicker } from "./voice-picker";
-import { activateTranslatorProject, EMPTY_TRANSLATOR_TAKES, getTranslatorFile, registerTranslatorFile, retainTranslatorFileSource, translatorControls, useTranslatorActivityField, useTranslatorResults } from "./translator-session";
+import { activateTranslatorProject, EMPTY_TRANSLATOR_TAKES, getTranslatorFile, registerTranslatorFile, retainTranslatorFileSource, translatorControls, useTranslatorActivityField, useTranslatorResults, watchTranslatorProject } from "./translator-session";
 export { getTranslatorFile, registerTranslatorFile } from "./translator-session";
 
 const LANG_KEY = "gaziyav.dub.language";
@@ -548,6 +548,7 @@ export function VideoTranslator() {
 		controls.translationStarted = startedKey;
 		setError(null);
 		setStage(t("Hearing the speech"));
+		const stopWatchingProject = watchTranslatorProject(projectId, ctl);
 		try {
 			let result: DubText;
 			if (resolved.kind === "clip") {
@@ -577,6 +578,7 @@ export function VideoTranslator() {
 			if (abort.current !== ctl || currentSourceKey.current !== startedKey) return;
 			setError(err.name === "AbortError" || ctl.signal.aborted ? t("Cancelled") : err.message.split("\n\nDetails:")[0]);
 		} finally {
+			stopWatchingProject();
 			if (abort.current === ctl) {
 				abort.current = null;
 				setStage(null);
@@ -591,6 +593,7 @@ export function VideoTranslator() {
 		controls.dubStarted = intent;
 		setDubbing(true);
 		setError(null);
+		const stopWatchingProject = watchTranslatorProject(projectId, pending);
 		try {
 			const backend = ttsModel.api;
 			if ((backend !== "modal" && backend !== "wavespeed") || (lipsyncOn && lipCatalog?.api !== backend)) {
@@ -744,6 +747,7 @@ export function VideoTranslator() {
 			const err = e as Error;
 			if (err.name !== "AbortError" && !pending.signal.aborted && currentIntent.current === intent) setError(err.message.split("\n\nDetails:")[0]);
 		} finally {
+			stopWatchingProject();
 			if (dubPending.current === pending) {
 				dubPending.current = null;
 				setMediaDubStage(null);

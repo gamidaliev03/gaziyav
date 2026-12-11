@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { EditorCore } from "@/core";
 import { scopedStorageKey } from "@/demo/flag";
 import { makeAttachmentUid } from "@/cloud/components/attachment-roles";
 
@@ -98,4 +99,28 @@ export function activateTranslatorProject(projectId: string) {
 		controls.dub.current = null;
 		useTranslatorActivityStore.getState().patch(id, { stage: null, mediaDubStage: null, dubbing: false });
 	}
+}
+
+/** Observe only this live run, even with no view mounted. Abort and finally both release the subscription. */
+export function watchTranslatorProject(projectId: string, controller: AbortController): () => void {
+	if (controller.signal.aborted) return () => {};
+	const project = EditorCore.getInstance().project;
+	let listening = true;
+	let unsubscribe = () => {};
+	const cleanup = () => {
+		if (!listening) return;
+		listening = false;
+		unsubscribe();
+		controller.signal.removeEventListener("abort", cleanup);
+	};
+	const checkProject = () => {
+		const current = project.getActiveOrNull()?.metadata.id ?? "";
+		if (current === projectId) return;
+		controller.abort();
+		activateTranslatorProject(current);
+	};
+	unsubscribe = project.subscribe(checkProject);
+	controller.signal.addEventListener("abort", cleanup, { once: true });
+	checkProject();
+	return cleanup;
 }
