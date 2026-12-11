@@ -1,0 +1,22 @@
+{
+  "reviewedSource": "2013db7a271640a7dd3ef7454fa90309f41ab066",
+  "matrixCases": 16,
+  "assertions": 397,
+  "pass": 1,
+  "fail": 0,
+  "runtimeSeconds": 9.77,
+  "minimumLabelContrast": 4.508279373160042,
+  "minimumHoverContrast": 4.508279373160042,
+  "minimumOutlineContrast": 4.50583617459999,
+  "minimumTitleContrast": 11.262796822589031,
+  "localizedGuard": "Создать ролик с голосом и субтитрами",
+  "liveResizeAction": {
+    "x": 155.65625,
+    "y": 223.1953125,
+    "w": 167.34375,
+    "h": 45,
+    "right": 323,
+    "bottom": 268.1953125
+  },
+  "retractedFixtureFinding": "Literal Unicode-escape text in an earlier raw JSX template artificially expanded content. Corrected localized text does not reproduce clipping; no product fix requested. Earlier evidence excluded."
+}
