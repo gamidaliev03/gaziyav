@@ -1,0 +1,1186 @@
+{
+  "baseline": false,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/player-inspector-next",
+  "sourceRevision": "38737521510c0eeecfe0a1992aa057fd3977e5fd",
+  "baseRevision": null,
+  "mode": "real PropertiesPanel + PreviewToolbar with real core/WASM and production CSS; isolated layout fixture, not full native app",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "narrow RU pointer keeps selected Effects visible and focused",
+      "status": "PASS",
+      "details": {
+        "selected": "effects",
+        "active": "effects",
+        "scrollLeft": 37,
+        "railWidth": 238,
+        "scrollWidth": 279,
+        "rail": {
+          "left": 385,
+          "right": 623,
+          "top": 13,
+          "bottom": 50
+        },
+        "tab": {
+          "left": 556.609375,
+          "right": 619.1015625,
+          "top": 19,
+          "bottom": 43
+        },
+        "fullyVisible": true,
+        "tabStops": 1,
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-720x600-ru-effects.png"
+      }
+    },
+    {
+      "name": "keyboard ArrowRight selects Audio and preserves focus",
+      "status": "PASS",
+      "details": {
+        "selected": "audio",
+        "active": "audio",
+        "scrollLeft": 0,
+        "railWidth": 238,
+        "scrollWidth": 279,
+        "rail": {
+          "left": 385,
+          "right": 623,
+          "top": 13,
+          "bottom": 50
+        },
+        "tab": {
+          "left": 440.828125,
+          "right": 485.828125,
+          "top": 19,
+          "bottom": 43
+        },
+        "fullyVisible": true,
+        "tabStops": 1
+      }
+    },
+    {
+      "name": "active Effects remains visible after Inspector resize",
+      "status": "PASS",
+      "details": {
+        "selected": "effects",
+        "active": "effects",
+        "scrollLeft": 57,
+        "railWidth": 218,
+        "scrollWidth": 279,
+        "rail": {
+          "left": 525,
+          "right": 743,
+          "top": 13,
+          "bottom": 50
+        },
+        "tab": {
+          "left": 676.609375,
+          "right": 739.1015625,
+          "top": 19,
+          "bottom": 43
+        },
+        "fullyVisible": true,
+        "tabStops": 1,
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-1280x720-ru-resize.png"
+      }
+    },
+    {
+      "name": "keyboard Home/End/wrap, single Tab stop and tab-panel association",
+      "status": "PASS",
+      "details": {
+        "semantics": {
+          "role": "tabpanel",
+          "label": true,
+          "focusVisible": true,
+          "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(232, 163, 61) 0px 0px 0px 2px inset, rgba(0, 0, 0, 0) 0px 0px 0px 0px"
+        },
+        "returned": {
+          "selected": "main",
+          "active": "main",
+          "scrollLeft": 4,
+          "railWidth": 218,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 603,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 389,
+            "right": 434.828125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "currentTime": 0
+      }
+    },
+    {
+      "name": "external tab reveal preserves outside focus and selection reuse",
+      "status": "PASS",
+      "details": {
+        "info": {
+          "selected": "effects",
+          "active": "BUTTON",
+          "scrollLeft": 22,
+          "railWidth": 218,
+          "scrollWidth": 244,
+          "rail": {
+            "left": 385,
+            "right": 603,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 549.3828125,
+            "right": 599.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "reused": {
+          "selected": "effects",
+          "active": "BUTTON",
+          "scrollLeft": 22,
+          "railWidth": 218,
+          "scrollWidth": 244,
+          "rail": {
+            "left": 385,
+            "right": 603,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 549.3828125,
+            "right": 599.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        }
+      }
+    },
+    {
+      "name": "long labels and live RU/EN keep the active tab visible",
+      "status": "PASS",
+      "details": {
+        "long": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 110,
+          "railWidth": 238,
+          "scrollWidth": 352,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 461.3828125,
+            "right": 619.1328125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "final": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 6,
+          "railWidth": 238,
+          "scrollWidth": 244,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 565.3828125,
+            "right": 615.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        }
+      }
+    },
+    {
+      "name": "tab rail remains reachable while content scrolls; changing tabs resets only content",
+      "status": "PASS",
+      "details": {
+        "before": 79.5,
+        "after": 0,
+        "info": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 37,
+          "railWidth": 238,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 556.609375,
+            "right": 619.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        }
+      }
+    },
+    {
+      "name": "reduced motion (os) keeps immediate navigation",
+      "status": "PASS",
+      "details": {
+        "info": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 57,
+          "railWidth": 218,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 603,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 536.609375,
+            "right": 599.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "css": {
+          "transition": "0.1s",
+          "transitionProperty": "none",
+          "animation": "0.1s",
+          "animationName": "none"
+        }
+      }
+    },
+    {
+      "name": "reduced motion (app) keeps immediate navigation",
+      "status": "PASS",
+      "details": {
+        "info": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 57,
+          "railWidth": 218,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 603,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 536.609375,
+            "right": 599.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "css": {
+          "transition": "0.1s",
+          "transitionProperty": "none",
+          "animation": "0.1s",
+          "animationName": "none"
+        }
+      }
+    },
+    {
+      "name": "Player format 1:1 and 9:16 keep short-edge sizing and Undo",
+      "status": "PASS",
+      "details": [
+        {
+          "format": "1:1",
+          "canvasSize": {
+            "width": 1080,
+            "height": 1080
+          },
+          "restored": {
+            "width": 1920,
+            "height": 1080
+          }
+        },
+        {
+          "format": "9:16",
+          "canvasSize": {
+            "width": 1080,
+            "height": 1920
+          },
+          "restored": {
+            "width": 1920,
+            "height": 1080
+          }
+        }
+      ]
+    },
+    {
+      "name": "layout 720x600 en light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 720,
+          "height": 600,
+          "inspectorWidth": 240,
+          "playerWidth": 360
+        },
+        "lang": "en",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 2,
+          "railWidth": 238,
+          "scrollWidth": 244,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 569.3828125,
+            "right": 619.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 7,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 223,
+          "scrollWidth": 223,
+          "bottom": 587,
+          "viewport": 600
+        }
+      }
+    },
+    {
+      "name": "layout 720x600 en dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 720,
+          "height": 600,
+          "inspectorWidth": 240,
+          "playerWidth": 360
+        },
+        "lang": "en",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 2,
+          "railWidth": 238,
+          "scrollWidth": 244,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 569.3828125,
+            "right": 619.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 7,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 223,
+          "scrollWidth": 223,
+          "bottom": 587,
+          "viewport": 600
+        }
+      }
+    },
+    {
+      "name": "layout 720x600 ru light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 720,
+          "height": 600,
+          "inspectorWidth": 240,
+          "playerWidth": 360
+        },
+        "lang": "ru",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 37,
+          "railWidth": 238,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 556.609375,
+            "right": 619.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 7,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 223,
+          "scrollWidth": 223,
+          "bottom": 587,
+          "viewport": 600
+        }
+      }
+    },
+    {
+      "name": "layout 720x600 ru dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 720,
+          "height": 600,
+          "inspectorWidth": 240,
+          "playerWidth": 360
+        },
+        "lang": "ru",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 37,
+          "railWidth": 238,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 385,
+            "right": 623,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 556.609375,
+            "right": 619.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 7,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 223,
+          "scrollWidth": 223,
+          "bottom": 587,
+          "viewport": 600
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-720x600-ru-dark.png"
+      }
+    },
+    {
+      "name": "layout 1280x720 en light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1280,
+          "height": 720,
+          "inspectorWidth": 280,
+          "playerWidth": 440
+        },
+        "lang": "en",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 278,
+          "scrollWidth": 278,
+          "rail": {
+            "left": 465,
+            "right": 743,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 651.3828125,
+            "right": 701.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 438,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 263,
+          "scrollWidth": 263,
+          "bottom": 707,
+          "viewport": 720
+        }
+      }
+    },
+    {
+      "name": "layout 1280x720 en dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1280,
+          "height": 720,
+          "inspectorWidth": 280,
+          "playerWidth": 440
+        },
+        "lang": "en",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 278,
+          "scrollWidth": 278,
+          "rail": {
+            "left": 465,
+            "right": 743,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 651.3828125,
+            "right": 701.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 438,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 263,
+          "scrollWidth": 263,
+          "bottom": 707,
+          "viewport": 720
+        }
+      }
+    },
+    {
+      "name": "layout 1280x720 ru light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1280,
+          "height": 720,
+          "inspectorWidth": 280,
+          "playerWidth": 440
+        },
+        "lang": "ru",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 278,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 465,
+            "right": 743,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 673.609375,
+            "right": 736.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 438,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 263,
+          "scrollWidth": 263,
+          "bottom": 707,
+          "viewport": 720
+        }
+      }
+    },
+    {
+      "name": "layout 1280x720 ru dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1280,
+          "height": 720,
+          "inspectorWidth": 280,
+          "playerWidth": 440
+        },
+        "lang": "ru",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 278,
+          "scrollWidth": 279,
+          "rail": {
+            "left": 465,
+            "right": 743,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 673.609375,
+            "right": 736.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 438,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 263,
+          "scrollWidth": 263,
+          "bottom": 707,
+          "viewport": 720
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-1280x720-ru-dark.png"
+      }
+    },
+    {
+      "name": "layout 1440x900 en light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1440,
+          "height": 900,
+          "inspectorWidth": 320,
+          "playerWidth": 600
+        },
+        "lang": "en",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 318,
+          "scrollWidth": 318,
+          "rail": {
+            "left": 625,
+            "right": 943,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 827.3828125,
+            "right": 881.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 598,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 303,
+          "scrollWidth": 303,
+          "bottom": 887,
+          "viewport": 900
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-1440x900-en-light.png"
+      }
+    },
+    {
+      "name": "layout 1440x900 en dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1440,
+          "height": 900,
+          "inspectorWidth": 320,
+          "playerWidth": 600
+        },
+        "lang": "en",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 318,
+          "scrollWidth": 318,
+          "rail": {
+            "left": 625,
+            "right": 943,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 827.3828125,
+            "right": 881.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 598,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 303,
+          "scrollWidth": 303,
+          "bottom": 887,
+          "viewport": 900
+        }
+      }
+    },
+    {
+      "name": "layout 1440x900 ru light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1440,
+          "height": 900,
+          "inspectorWidth": 320,
+          "playerWidth": 600
+        },
+        "lang": "ru",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 318,
+          "scrollWidth": 318,
+          "rail": {
+            "left": 625,
+            "right": 943,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 849.609375,
+            "right": 916.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 598,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 303,
+          "scrollWidth": 303,
+          "bottom": 887,
+          "viewport": 900
+        }
+      }
+    },
+    {
+      "name": "layout 1440x900 ru dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1440,
+          "height": 900,
+          "inspectorWidth": 320,
+          "playerWidth": 600
+        },
+        "lang": "ru",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 318,
+          "scrollWidth": 318,
+          "rail": {
+            "left": 625,
+            "right": 943,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 849.609375,
+            "right": 916.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 598,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 303,
+          "scrollWidth": 303,
+          "bottom": 887,
+          "viewport": 900
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-1440x900-ru-dark.png"
+      }
+    },
+    {
+      "name": "layout 1920x1080 en light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1920,
+          "height": 1080,
+          "inspectorWidth": 360,
+          "playerWidth": 800
+        },
+        "lang": "en",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 358,
+          "scrollWidth": 358,
+          "rail": {
+            "left": 825,
+            "right": 1183,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 1027.3828125,
+            "right": 1081.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 798,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 343,
+          "scrollWidth": 343,
+          "bottom": 1067,
+          "viewport": 1080
+        }
+      }
+    },
+    {
+      "name": "layout 1920x1080 en dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1920,
+          "height": 1080,
+          "inspectorWidth": 360,
+          "playerWidth": 800
+        },
+        "lang": "en",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 358,
+          "scrollWidth": 358,
+          "rail": {
+            "left": 825,
+            "right": 1183,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 1027.3828125,
+            "right": 1081.0078125,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 798,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 343,
+          "scrollWidth": 343,
+          "bottom": 1067,
+          "viewport": 1080
+        }
+      }
+    },
+    {
+      "name": "layout 1920x1080 ru light",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1920,
+          "height": 1080,
+          "inspectorWidth": 360,
+          "playerWidth": 800
+        },
+        "lang": "ru",
+        "theme": "light",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 358,
+          "scrollWidth": 358,
+          "rail": {
+            "left": 825,
+            "right": 1183,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 1049.609375,
+            "right": 1116.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 798,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 343,
+          "scrollWidth": 343,
+          "bottom": 1067,
+          "viewport": 1080
+        }
+      }
+    },
+    {
+      "name": "layout 1920x1080 ru dark",
+      "status": "PASS",
+      "details": {
+        "size": {
+          "width": 1920,
+          "height": 1080,
+          "inspectorWidth": 360,
+          "playerWidth": 800
+        },
+        "lang": "ru",
+        "theme": "dark",
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 0,
+          "railWidth": 358,
+          "scrollWidth": 358,
+          "rail": {
+            "left": 825,
+            "right": 1183,
+            "top": 13,
+            "bottom": 50
+          },
+          "tab": {
+            "left": 1049.609375,
+            "right": 1116.1015625,
+            "top": 19,
+            "bottom": 43
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 798,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 8,
+          "fullscreenVisible": true
+        },
+        "body": {
+          "clientWidth": 343,
+          "scrollWidth": 343,
+          "bottom": 1067,
+          "viewport": 1080
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-1920x1080-ru-dark.png"
+      }
+    },
+    {
+      "name": "narrow 720x600 RU 125% UI",
+      "status": "PASS",
+      "details": {
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 56,
+          "railWidth": 238,
+          "scrollWidth": 300,
+          "rail": {
+            "left": 391,
+            "right": 629,
+            "top": 16,
+            "bottom": 62
+          },
+          "tab": {
+            "left": 559.609375,
+            "right": 625.1015625,
+            "top": 23.5,
+            "bottom": 53.5
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 6,
+          "fullscreenVisible": true
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-720x600-ru-light-125.png"
+      }
+    },
+    {
+      "name": "narrow 720x600 RU 150% UI",
+      "status": "PASS",
+      "details": {
+        "tabs": {
+          "selected": "effects",
+          "active": "effects",
+          "scrollLeft": 75,
+          "railWidth": 238,
+          "scrollWidth": 321,
+          "rail": {
+            "left": 397,
+            "right": 635,
+            "top": 19,
+            "bottom": 74
+          },
+          "tab": {
+            "left": 562.609375,
+            "right": 631.1015625,
+            "top": 28,
+            "bottom": 64
+          },
+          "fullyVisible": true,
+          "tabStops": 1
+        },
+        "player": {
+          "width": 358,
+          "outside": [],
+          "timecodeOverlapsPlay": false,
+          "controls": 6,
+          "fullscreenVisible": true
+        },
+        "screenshot": "/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/after-720x600-ru-light-150.png"
+      }
+    }
+  ],
+  "passed": 28,
+  "failed": 0
+}

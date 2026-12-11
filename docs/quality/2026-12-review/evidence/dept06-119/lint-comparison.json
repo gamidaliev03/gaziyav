@@ -1,0 +1,48 @@
+{
+  "baseline": [
+    {
+      "path": "apps/web/src/components/editor/panels/properties/index.tsx",
+      "errors": 10,
+      "warnings": 0,
+      "rules": [
+        "@typescript-eslint/no-unsafe-type-assertion",
+        "opencut/prefer-object-params",
+        "opencut/prefer-object-params",
+        "@typescript-eslint/no-unsafe-type-assertion",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "opencut/prefer-object-params"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "path": "apps/web/src/components/editor/panels/properties/components/inspector-tabs.tsx",
+      "errors": 0,
+      "warnings": 0,
+      "rules": []
+    },
+    {
+      "path": "apps/web/src/components/editor/panels/properties/index.tsx",
+      "errors": 10,
+      "warnings": 0,
+      "rules": [
+        "@typescript-eslint/no-unsafe-type-assertion",
+        "opencut/prefer-object-params",
+        "opencut/prefer-object-params",
+        "@typescript-eslint/no-unsafe-type-assertion",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "react-hooks/refs",
+        "opencut/prefer-object-params"
+      ]
+    }
+  ],
+  "baselineExit": 1,
+  "afterExit": 1
+}

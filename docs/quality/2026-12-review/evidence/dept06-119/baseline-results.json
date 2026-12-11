@@ -1,0 +1,28 @@
+{
+  "baseline": true,
+  "sourceRoot": "/Users/comp/Development/gaziyav-review-117/player-inspector-next",
+  "sourceRevision": "38737521510c0eeecfe0a1992aa057fd3977e5fd",
+  "baseRevision": "5c6eeb6667eb2d31469737defa5219c543440276",
+  "mode": "real PropertiesPanel + PreviewToolbar with real core/WASM and production CSS; isolated layout fixture, not full native app",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "cases": [
+    {
+      "name": "narrow RU pointer keeps selected Effects visible and focused",
+      "status": "FAIL",
+      "error": "{\"selected\":\"effects\",\"active\":\"BODY\",\"scrollLeft\":0,\"railWidth\":223,\"scrollWidth\":279,\"rail\":{\"left\":385,\"right\":608,\"top\":13,\"bottom\":50},\"tab\":{\"left\":593.609375,\"right\":656.1015625,\"top\":19,\"bottom\":43},\"fullyVisible\":false,\"tabStops\":5,\"screenshot\":\"/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/before-720x600-ru-effects.png\"}"
+    },
+    {
+      "name": "keyboard ArrowRight selects Audio and preserves focus",
+      "status": "FAIL",
+      "error": "{\"selected\":\"main\",\"active\":\"main\",\"scrollLeft\":35,\"railWidth\":223,\"scrollWidth\":279,\"rail\":{\"left\":385,\"right\":608,\"top\":13,\"bottom\":50},\"tab\":{\"left\":358,\"right\":403.828125,\"top\":19,\"bottom\":43},\"fullyVisible\":false,\"tabStops\":5}"
+    },
+    {
+      "name": "active Effects remains visible after Inspector resize",
+      "status": "FAIL",
+      "error": "{\"selected\":\"effects\",\"active\":\"BODY\",\"scrollLeft\":0,\"railWidth\":203,\"scrollWidth\":279,\"rail\":{\"left\":525,\"right\":728,\"top\":13,\"bottom\":50},\"tab\":{\"left\":733.609375,\"right\":796.1015625,\"top\":19,\"bottom\":43},\"fullyVisible\":false,\"tabStops\":5,\"screenshot\":\"/Users/comp/Development/gaziyav-review-117/player-inspector-evidence/screenshots/before-1280x720-ru-resize.png\"}"
+    }
+  ],
+  "passed": 0,
+  "failed": 3
+}

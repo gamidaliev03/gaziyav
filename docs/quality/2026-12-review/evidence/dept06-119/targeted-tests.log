@@ -1,0 +1,65 @@
+bun test v1.2.18 (0d4089ea)
+
+src/preview/__tests__/playback-selection.test.ts:
+(pass) selected clip bounds match hit testing across clip edges and track visibility [1.68ms]
+(pass) playback duration follows trim, undo and scene changes
+
+src/preview/__tests__/play-pause-shuttle-wiring.test.ts:
+(pass) the shuttle publishes a running state for the program monitor [0.04ms]
+(pass) the program Play/Pause reads the shuttle, not only playback.getIsPlaying()
+
+src/preview/__tests__/canvas-format.test.ts:
+(pass) preview: canvas format > recognises the common formats at any size [0.47ms]
+(pass) preview: canvas format > keeps the short side when the format changes [0.03ms]
+(pass) preview: canvas format > both sides stay even (the H.264 encoder needs it)
+
+src/keyboard/__tests__/tab-navigation.test.ts:
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > Lipsync floating ToolWindow preserves native Tab & Shift+Tab across buttons, selects, and textarea [3.23ms]
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > Voice-over floating ToolWindow wraps Tab at last control and Shift+Tab at first control instead of escaping behind the window [0.48ms]
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > ToolWindow root focused on open enters its own controls on Tab / Shift+Tab and skips disabled fieldset & hidden elements [0.15ms]
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > ToolWindow with no enabled focusables still prevents escaping to background panels
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > Inspector tab inside a floating WorkspaceWindow stays wrapped in the floating window [0.48ms]
+(pass) DEF-109-02: Tab navigation inside floating ToolWindows > Text input at the edge of a floating ToolWindow is identified as wrapped and wraps cleanly
+(pass) DEF-109-02: Tab navigation inside Source Monitor > Tab walks Play -> In -> Out -> More -> Insert inside docked Source Monitor instead of jumping to Inspector [7.45ms]
+(pass) DEF-109-02: Tab navigation inside Source Monitor > Source Monitor root focused after click enters controls on Tab and leaves backward on Shift+Tab [0.73ms]
+(pass) DEF-109-02: Tab navigation inside Source Monitor > Fullscreen Source Monitor wraps Tab/Shift+Tab instead of jumping to occluded background panels [0.67ms]
+(pass) DEF-109-02: Tab navigation inside Source Monitor > Docked Source Monitor is not treated as a wrapped overlay container [0.04ms]
+(pass) Docked AI ToolLayout walks controls and leaves to next panel at boundaries > Docked Voice-over form walks textarea -> reset -> create, then leaves on Tab from last control [0.60ms]
+(pass) Main editor panel-to-panel Tab switching remains intact > Media -> Player -> Inspector -> Timeline cycles cleanly outside ToolWindow and Source Monitor [0.36ms]
+(pass) Main editor panel-to-panel Tab switching remains intact > Inspector tab and timeline track selects keep their existing Tab behavior [0.46ms]
+
+src/preview/components/__tests__/toolbar-layout-shortcuts.test.tsx:
+(pass) UX-02: player toolbar container query layout > places the named ptb container on an unpadded outer element separate from the responsive inner grid [20.14ms]
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+(pass) UX-03: dynamic active playback shortcuts in the toolbar > formats localized action labels and shortcut tokens independently, omitting empty parentheses [0.04ms]
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+(pass) UX-03: dynamic active playback shortcuts in the toolbar > reflects live remap, unbind, default restore, language switch, and source vs timeline play states [13.07ms]
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+(pass) UX-03: dynamic active playback shortcuts in the toolbar > exposes toggle-play and toggle-loop in the Player tab of the shortcuts editor [0.48ms]
+[zustand persist middleware] Unable to update item 'opencut-keybindings', the given storage is currently unavailable.
+
+src/components/editor/panels/properties/__tests__/one-list-layout.test.ts:
+(pass) the inspector's tabs > five tabs in one order, and none is «tools» / AI [0.05ms]
+(pass) the inspector's tabs > no section of any kind of element is placed outside the five tabs [0.21ms]
+(pass) the inspector's tabs > a video: where it sits in «Video», its sound in «Audio», speed, colour and effects each in their tab
+(pass) the inspector's tabs > what was the «AI» tab is in «Effects», every tool in a named group [0.21ms]
+(pass) the inspector's tabs > the groups of «Effects» stand in one order: applied, motion, cutout, quality, face, other [0.12ms]
+(pass) the inspector's tabs > the same groups for every kind: a photo's, a sticker's, a text's rows keep the video's order [0.07ms]
+(pass) the inspector's tabs > one section lies open in a tab: Transform, Volume, Speed, Colour; the rest are rows [0.32ms]
+(pass) the inspector's tabs > lipsync has no place of its own in the inspector (a generator, not a setting of a clip)
+(pass) the inspector's tabs > a layer has the same tabs a clip has: an adjustment layer «Color», an effect layer «Effects»; no Transition place
+(pass) the inspector's tabs > an AI plate's In / Out lie open in «Effects», where a text plate's do
+(pass) the inspector's tabs > a sound clip's sound is its own first tab; the sound's effects and voice tools are groups of it
+(pass) the inspector's tabs > a text: its words, font and look first; where it sits is a row under them; reading it aloud is its last row; its animation in «Effects»
+(pass) the inspector's tabs > a tool that keeps state per clip is built again for each clip; a plain row is reused
+(pass) the inspector's tabs > a section nobody placed lands in «Effects» → «Other», folded
+(pass) Picture quality (WISHES 98) > one row stands where Enhance picture, Upscale and Reduce noise stood, before Remove flickers; photos have it too
+(pass) Picture quality (WISHES 98) > it needs the Mac app (the helper runs on this Mac)
+
+ 40 pass
+ 0 fail
+ 685 expect() calls
+Ran 40 tests across 6 files. [925.00ms]
