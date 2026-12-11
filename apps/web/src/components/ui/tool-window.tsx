@@ -101,18 +101,23 @@ export function beginToolWindowDrag({
 		onCancel(initial);
 	};
 
+	const computeAt = (e: PointerEvent): ToolRect =>
+		Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
+			? computeDragRect({
+					startRect: initial,
+					edge,
+					dx: e.clientX - startX,
+					dy: e.clientY - startY,
+					view,
+					minSize,
+				})
+			: fitToolRect(current, view, minSize);
+
 	const onMove: EventListener = (raw) => {
 		if (finished) return;
 		const e = raw as PointerEvent;
 		if (e.pointerId !== pointerId) return;
-		current = computeDragRect({
-			startRect: initial,
-			edge,
-			dx: e.clientX - startX,
-			dy: e.clientY - startY,
-			view,
-			minSize,
-		});
+		current = computeAt(e);
 		onPreview(current);
 	};
 
@@ -121,8 +126,9 @@ export function beginToolWindowDrag({
 		const e = raw as PointerEvent;
 		if (e.pointerId !== pointerId) return;
 		finished = true;
+		const finalRect = computeAt(e);
 		cleanup();
-		onCommit(fitToolRect(current, view, minSize));
+		onCommit(finalRect);
 	};
 
 	const onCancelEvent: EventListener = (raw) => {
