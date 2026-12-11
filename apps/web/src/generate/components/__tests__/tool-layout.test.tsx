@@ -71,4 +71,42 @@ describe("Legacy ToolLayout unified tree contract (UIST-111-02)", () => {
 		expect(noResults).toContain("data-tool-form");
 		expect(noResults).not.toContain("data-tool-results");
 	});
+
+	test("composerMode='unified' collapses empty results and enables state-driven controls when populated", () => {
+		const unifiedEmpty = renderToStaticMarkup(
+			<ToolLayout
+				composerMode="unified"
+				resultsState="empty"
+				form={<div data-test-form>composer</div>}
+				foot={<div data-test-foot>cta</div>}
+				results={<div data-test-results>takes</div>}
+			/>,
+		);
+		expect(unifiedEmpty).toContain('data-tool-composer-mode="unified"');
+		expect(unifiedEmpty).toContain('data-tool-results-state="empty"');
+		expect(unifiedEmpty).toContain('data-results-collapsed="true"');
+		expect(unifiedEmpty).toContain("data-tool-scroll");
+		expect(unifiedEmpty).toContain("@container/composer");
+		expect(unifiedEmpty).toContain('role="separator"');
+		expect(unifiedEmpty).toContain("data-tool-splitter");
+		expect(unifiedEmpty).not.toContain("data-tool-results-empty");
+
+		const unifiedPopulated = renderToStaticMarkup(
+			<ToolLayout
+				composerMode="unified"
+				resultsState="populated"
+				resultsCount={3}
+				form={<div data-test-form>composer</div>}
+				foot={<div data-test-foot>cta</div>}
+				results={<div data-test-results>takes</div>}
+			/>,
+		);
+		expect(unifiedPopulated).toContain('data-tool-composer-mode="unified"');
+		expect(unifiedPopulated).toContain('data-tool-results-state="populated"');
+		expect(unifiedPopulated).not.toContain('data-results-collapsed="true"');
+		expect(unifiedPopulated).toContain("data-tool-pane-switch");
+		expect(unifiedPopulated).toContain('data-tool-pane-tab="create"');
+		expect(unifiedPopulated).toContain('data-tool-pane-tab="results"');
+		expect(unifiedPopulated).toContain(">3<");
+	});
 });
