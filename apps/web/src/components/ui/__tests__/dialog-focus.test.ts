@@ -18,6 +18,8 @@ function Harness() {
 	const [transientOpen, setTransientOpen] = useState(false);
 	const [chainAOpen, setChainAOpen] = useState(false);
 	const [chainBOpen, setChainBOpen] = useState(false);
+	const [nestedAOpen, setNestedAOpen] = useState(false);
+	const [nestedBOpen, setNestedBOpen] = useState(false);
 
 	(window as any).__dlg = {
 		unmountTransient: () => setTransientMounted(false),
@@ -121,6 +123,28 @@ function Harness() {
 					<button type="button" data-testid="chain-b-inside">Inside B</button>
 				</DialogContent>
 			</Dialog>
+
+			<button type="button" data-testid="nested-a-trigger" onClick={() => setNestedAOpen(true)}>
+				Open Nested A
+			</button>
+			<Dialog open={nestedAOpen} onOpenChange={setNestedAOpen}>
+				<DialogContent data-testid="nested-a-dialog">
+					<DialogHeader>
+						<DialogTitle>Nested A</DialogTitle>
+					</DialogHeader>
+					<button type="button" data-testid="nested-open-b" onClick={() => setNestedBOpen(true)}>
+						Open Nested B
+					</button>
+				</DialogContent>
+			</Dialog>
+			<Dialog open={nestedBOpen} onOpenChange={setNestedBOpen}>
+				<DialogContent data-testid="nested-b-dialog">
+					<DialogHeader>
+						<DialogTitle>Nested B</DialogTitle>
+					</DialogHeader>
+					<button type="button" data-testid="nested-b-inside">Inside Nested B</button>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }
@@ -181,6 +205,20 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 			expect((await active()).testId).toBe("chain-open-b");
 			await page.pressKey("Enter", "Enter", 13, 350);
 			expect(await active()).toEqual({ tag: "BUTTON", testId: "chain-b-inside", openDialogs: 1 });
+			// Close Chain B so page is clean for nested modal check
+			await page.pressKey("Escape", "Escape", 27, 350);
+			expect((await active()).openDialogs).toBe(0);
+
+			// 7. Nested dialogs: Dialog A stays open while Dialog B opens & closes via Escape -> focus returns to trigger inside A (NOT BODY), then closing A returns to page trigger
+			await page.evaluate(`document.querySelector('[data-testid="nested-a-trigger"]').focus()`);
+			await page.pressKey("Enter", "Enter", 13, 120);
+			expect(await active()).toEqual({ tag: "BUTTON", testId: "nested-open-b", openDialogs: 1 });
+			await page.pressKey("Enter", "Enter", 13, 120);
+			expect(await active()).toEqual({ tag: "BUTTON", testId: "nested-b-inside", openDialogs: 2 });
+			await page.pressKey("Escape", "Escape", 27, 350);
+			expect(await active()).toEqual({ tag: "BUTTON", testId: "nested-open-b", openDialogs: 1 });
+			await page.pressKey("Escape", "Escape", 27, 350);
+			expect(await active()).toEqual({ tag: "BUTTON", testId: "nested-a-trigger", openDialogs: 0 });
 		});
 	}, 25000);
 });

@@ -105,6 +105,15 @@ const DialogContent = React.forwardRef<
 	}
 >(({ className, children, inset = "regular", layout = "anatomy", restoreFocus = true, style, onCloseAutoFocus, onEscapeKeyDown, ...props }, ref) => {
 	const returnFocusRef = React.useContext(DialogReturnFocusContext);
+	const selfRef = React.useRef<HTMLDivElement | null>(null);
+	const composedRef = React.useCallback(
+		(node: HTMLDivElement | null) => {
+			selfRef.current = node;
+			if (typeof ref === "function") ref(node);
+			else if (ref) ref.current = node;
+		},
+		[ref],
+	);
 	const PARTS = [DialogHeader, DialogBody, DialogFooter];
 	const parts = layout === "anatomy" && usesAnatomy(children, PARTS);
 	// no parts and not custom: the content is one body — the inset on all four sides, whatever padding was passed
@@ -113,7 +122,7 @@ const DialogContent = React.forwardRef<
 	<DialogPortal>
 		<DialogOverlay />
 		<DialogPrimitive.Content
-			ref={ref}
+			ref={composedRef}
 			data-gz-surface="dialog"
 			data-dialog-inset={inset}
 			data-dialog-layout={parts ? "parts" : loose ? "body" : "custom"}
@@ -142,7 +151,12 @@ const DialogContent = React.forwardRef<
 					e.preventDefault();
 					return;
 				}
-				if (typeof document !== "undefined" && document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) {
+				const openModals =
+					typeof document !== "undefined"
+						? [...document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')].filter((el) => el !== selfRef.current)
+						: [];
+				const topmostOpen = openModals.at(-1) ?? null;
+				if (topmostOpen && (!target || !topmostOpen.contains(target))) {
 					e.preventDefault();
 					return;
 				}

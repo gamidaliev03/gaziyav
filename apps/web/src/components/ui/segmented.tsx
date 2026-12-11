@@ -234,12 +234,25 @@ export function Segmented<T extends string>({
 							event.preventDefault();
 							event.stopPropagation();
 							const target = pendingFocusRef.current;
-							if (!target) return;
-							const button = findSegmentButton(row.current, target);
-							if (button?.isConnected) {
-								button.focus();
-								if (document.activeElement === button) pendingFocusRef.current = null;
+							if (target) {
+								const button = findSegmentButton(row.current, target);
+								if (button?.isConnected) {
+									button.focus();
+									if (document.activeElement === button) pendingFocusRef.current = null;
+								}
+								return;
 							}
+							const active = document.activeElement;
+							if (active && active !== document.body && active !== document.documentElement && !row.current?.contains(active)) {
+								return;
+							}
+							const moreButton = row.current?.querySelector<HTMLButtonElement>("[data-segment-more]");
+							if (moreButton?.isConnected) {
+								moreButton.focus();
+								return;
+							}
+							const activeButton = findSegmentButton(row.current, value);
+							if (activeButton?.isConnected) activeButton.focus();
 						}}
 					>
 						{folded.map((item) => (

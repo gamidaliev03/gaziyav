@@ -197,7 +197,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 				expect(state.activeSeg).toBe(expected);
 			}
 
-			// 5. Overflow menu open: ArrowRight/ArrowLeft must NOT hijack tab selection behind open menu
+			// 5. Overflow menu open: ArrowRight/ArrowLeft must NOT hijack tab selection behind open menu; Escape returns focus to More trigger (NOT BODY)
 			await page.evaluate("document.querySelector('[data-segment-more]').focus()");
 			await page.pressKey("Enter", "Enter", 13, 120);
 			const menuOpened = await snap();
@@ -207,7 +207,24 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 			const afterArrowInMenu = await snap();
 			expect(afterArrowInMenu.menuOpen).toBe(true);
 			expect(afterArrowInMenu.value).toBe(valueWhenMenuOpened);
-			// Selecting a folded item from the menu moves focus onto the newly chosen segment button after exit animation
+
+			// Dismissing overflow menu with Escape restores focus to [data-segment-more] (never BODY)
+			await page.pressKey("Escape", "Escape", 27, 60);
+			for (let i = 0; i < 30; i++) {
+				const mounted = await page.evaluate<boolean>(`Boolean(document.querySelector('[role="menu"]'))`);
+				if (!mounted) break;
+				await page.wait(30);
+			}
+			await page.wait(50);
+			const afterMenuEscape = await snap();
+			expect(afterMenuEscape.menuOpen).toBe(false);
+			expect(afterMenuEscape.value).toBe(valueWhenMenuOpened);
+			expect(afterMenuEscape.activeTag).toBe("BUTTON");
+			expect(afterMenuEscape.activeMore).toBe(true);
+
+			// Re-opening and selecting a folded item from the menu moves focus onto the newly chosen segment button after exit animation
+			await page.pressKey("Enter", "Enter", 13, 120);
+			expect((await snap()).menuOpen).toBe(true);
 			await page.pressKey("Enter", "Enter", 13, 60);
 			for (let i = 0; i < 30; i++) {
 				const mounted = await page.evaluate<boolean>(`Boolean(document.querySelector('[role="menu"]'))`);

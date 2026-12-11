@@ -29,12 +29,14 @@ describe("i18n", () => {
 	test("UIST-111-06: Lipsync connect prompt & dynamic preflight messages translate cleanly in RU without translating brand names", () => {
 		setLanguage("ru");
 
-		// Structured template + raw backend string + DOM translator all preserve Modal / WaveSpeed brand names
+		// Structured template + raw backend string (with or without vars) + DOM translator all preserve Modal / WaveSpeed brand names
 		for (const api of ["Modal", "WaveSpeed"] as const) {
 			const raw = `Connect ${api} in Settings → Services`;
 			const expected = `Подключите ${api} в Настройки → Сервисы`;
 			expect(t("Connect {api} in Settings → Services", { api })).toBe(expected);
 			expect(t(raw)).toBe(expected);
+			expect(t(raw, { api })).toBe(expected);
+			expect(t(raw, { api: "Modal" })).toBe(expected);
 			expect(translateText(raw)).toBe(expected);
 			expect(t(`${raw}.`)).toBe(`${expected}.`);
 		}

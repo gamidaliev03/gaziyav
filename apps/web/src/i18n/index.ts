@@ -224,7 +224,7 @@ function plurals(text: string, vars: Record<string, string | number>): string {
 }
 
 export function t(en: string, vars?: Record<string, string | number>): string {
-	const text = word(en) ?? (!vars ? dynamicWord(en) : undefined) ?? en;
+	const text = word(en) ?? dynamicWord(en) ?? en;
 	if (!vars) return text;
 	return plurals(text, vars).replace(/\{(\w+)\}/g, (all, key: string) => (key in vars ? String(vars[key]) : all));
 }
