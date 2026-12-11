@@ -55,6 +55,11 @@ export function findChromeExecutable(): string | null {
 }
 
 export interface BrowserSession {
+	clickMouse: (x: number, y: number) => Promise<void>;
+	/** Current viewport as a base64-encoded PNG. */
+	captureScreenshot: () => Promise<string>;
+	/** Resize the browser viewport without remounting the fixture. */
+	resize: (width: number, height: number) => Promise<void>;
 	evaluate: <T = unknown>(expression: string) => Promise<T>;
 	pressKey: (key: string, code: string, windowsVirtualKeyCode: number, waitMs?: number, options?: { autoRepeat?: boolean }) => Promise<void>;
 	moveMouse: (x: number, y: number) => Promise<void>;
@@ -251,7 +256,19 @@ export async function withBrowserFixture<T>(
 		}
 		await moveMouse(width - 20, height - 20);
 
-		return await run({ evaluate, pressKey, moveMouse, wait });
+		const clickMouse = async (x: number, y: number) => {
+			await moveMouse(x, y);
+			await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+			await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+		};
+		const captureScreenshot = async () => {
+			const result = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+			return result.data;
+		};
+		const resize = async (nextWidth: number, nextHeight: number) => {
+			await cdp("Emulation.setDeviceMetricsOverride", { width: nextWidth, height: nextHeight, deviceScaleFactor: 1, mobile: false });
+		};
+		return await run({ evaluate, pressKey, moveMouse, wait, captureScreenshot, resize, clickMouse });
 	} finally {
 		ws?.close();
 		chrome?.kill("SIGTERM");
