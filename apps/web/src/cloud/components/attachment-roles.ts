@@ -328,8 +328,16 @@ export function reconcileAttachmentsForModel(
 		}
 		const spec = specById.get(item.roleId);
 		if (item.needsRole) {
-			if (spec && roleAcceptsType(spec, type)) used.set(spec.id, (used.get(spec.id) ?? 0) + 1);
-			settled[i] = item.incompatibleReason ? { ...item, incompatibleReason: undefined } : item;
+			// Preserve the pending choice across model switches, but reserve only an active slot.
+			let reason: string | undefined;
+			if (!spec || !roleAcceptsType(spec, type)) {
+				reason = "Not used by this model";
+			} else if ((used.get(spec.id) ?? 0) >= spec.max) {
+				reason = `Limit reached (max ${spec.max})`;
+			} else {
+				used.set(spec.id, (used.get(spec.id) ?? 0) + 1);
+			}
+			settled[i] = item.incompatibleReason === reason ? item : { ...item, incompatibleReason: reason };
 			continue;
 		}
 		if (spec && roleAcceptsType(spec, type)) {
@@ -494,12 +502,6 @@ export function validateAttachments(
 			continue;
 		}
 
-		if (item.needsRole) {
-			itemIssues[item.uid] = "Choose role…";
-			if (!firstActiveConstraint) firstActiveConstraint = "Choose role…";
-			continue;
-		}
-
 		if (item.status === "uploading") {
 			if (spec) uploadingBlocking = true;
 			continue;
@@ -519,6 +521,13 @@ export function validateAttachments(
 
 		if (!spec || !roleAcceptsType(spec, mediaType)) {
 			itemIssues[item.uid] = "Not used by this model";
+			continue;
+		}
+
+		// A role that this model cannot use must not block its otherwise valid request.
+		if (item.needsRole) {
+			itemIssues[item.uid] = "Choose role…";
+			if (!firstActiveConstraint) firstActiveConstraint = "Choose role…";
 			continue;
 		}
 
