@@ -1,0 +1,26 @@
+bun test v1.2.18 (0d4089ea)
+
+src/export/__tests__/browser-download-state.test.ts:
+(pass) browser download handoff never implies a saved or verified file in EN or RU [25.80ms]
+(pass) missing verification remains unknown across the model, result cards, activity and success animation [1.35ms]
+(pass) explicit verified success still works without optional path/size presentation fields [0.95ms]
+(pass) desktop save-dialog wait, verification, inconclusive, invalid and cancelled remain distinct [4.35ms]
+
+src/export/__tests__/render-dialog-layout.test.ts:
+(pass) Render Settings / Render action layout > the settings body can shrink below its content instead of covering the footer [0.64ms]
+(pass) Render Settings / Render action layout > the Render action is the dialog's footer, outside the settings body [0.21ms]
+(pass) Render Settings / Render action layout > the body and the footer are direct children of the dialog, in that order [0.04ms]
+
+src/jobs/__tests__/progress.test.ts:
+(pass) one bar per job, never going back > a dip within a stage holds the bar
+(pass) one bar per job, never going back > a new stage from 0 carries on from where the bar is and ends at 1 [0.25ms]
+(pass) one bar per job, never going back > an unknown figure after a known one keeps the known one; finish is 1 [0.03ms]
+(pass) a placeholder sits where its item will land > by name, ascending and descending [0.26ms]
+(pass) a placeholder sits where its item will land > an unsorted list: at the end [0.11ms]
+(pass) progress on the clip > the running job on a clip, unknown as -1, none as null [0.07ms]
+(pass) the aggregate (the activity ring and the Dock bar) > mean of the measured running jobs; -1 when none is measured; null when idle [0.13ms]
+
+ 14 pass
+ 0 fail
+ 128 expect() calls
+Ran 14 tests across 3 files. [980.00ms]

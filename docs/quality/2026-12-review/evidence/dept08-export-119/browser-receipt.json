@@ -1,0 +1,9 @@
+{
+  "before_exit": 1,
+  "after_exit": 0,
+  "baseline": "d0a53703da30f60eda878b2498c3c8bc803dc275",
+  "source_and_tests": "c2c9365108339ed90305819a625b8ce2711568f7",
+  "accepted_browser_helper": "4a253743cd0c4dfbaeb72fc5675d3399cdf7a482",
+  "fixed_tests": 15,
+  "fixed_assertions": 161
+}

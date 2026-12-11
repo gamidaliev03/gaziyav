@@ -1,0 +1,22 @@
+bun test v1.2.18 (0d4089ea)
+
+src/jobs/__tests__/activity-compact-119.test.ts:
+114 | 				join(evidence, `${phase}-layout.json`),
+115 | 				JSON.stringify(result, null, 2),
+116 | 			);
+117 | 		for (const row of result.results) {
+118 | 			expect(row.errors).toEqual([]);
+119 | 			expect(row.list.bottom).toBeLessThanOrEqual(row.pop.bottom);
+                                 ^
+error: expect(received).toBeLessThanOrEqual(expected)
+
+Expected: <= 232
+Received: 467.140625
+
+      at <anonymous> (/Users/comp/Development/gaziyav-review-117/export-next/apps/web/src/jobs/__tests__/activity-compact-119.test.ts:119:28)
+(fail) 119 activity: compact task list keeps its final Cancel and Retry controls reachable [2464.71ms]
+
+ 0 pass
+ 1 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [2.59s]
