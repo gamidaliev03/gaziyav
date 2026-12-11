@@ -1,0 +1,201 @@
+TAP version 13
+# Subtest: failed primary, local recovery and server mirror sinks leave the real dirty editor open
+ok 1 - failed primary, local recovery and server mirror sinks leave the real dirty editor open
+  ---
+  duration_ms: 171.496042
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+# Subtest: a real SaveManager hung in its sink gets a bounded choice without destroying the unsaved state
+ok 2 - a real SaveManager hung in its sink gets a bounded choice without destroying the unsaved state
+  ---
+  duration_ms: 28.765584
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":2500,"callbackResult":"pending","dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":0}
+# Subtest: late completion of that real save after Keep Open cannot silently close the window
+ok 3 - late completion of that real save after Keep Open cannot silently close the window
+  ---
+  duration_ms: 31.525792
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":2500,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+# Subtest: a successful real flush saves the new cut before the window closes
+ok 4 - a successful real flush saves the new cut before the window closes
+  ---
+  duration_ms: 21.423666
+  type: 'test'
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":2}
+# Subtest: a working local journal is distinguished from loss but still does not override explicit false
+ok 5 - a working local journal is distinguished from loss but still does not override explicit false
+  ---
+  duration_ms: 21.215833
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":true,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+# Subtest: a failed disk-backup acknowledgement keeps the window even when the primary save succeeded
+ok 6 - a failed disk-backup acknowledgement keeps the window even when the primary save succeeded
+  ---
+  duration_ms: 24.7975
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":1,"backup":1}
+# Subtest: Try Saving Again recovers the real failed dirty save and only then cancels jobs
+ok 7 - Try Saving Again recovers the real failed dirty save and only then cancels jobs
+  ---
+  duration_ms: 16.985084
+  type: 'test'
+  ...
+# {"closed":true,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":3}
+# Subtest: CmdQ with all failed sinks is cancelled without sacrificing the editor or cloud jobs
+ok 8 - CmdQ with all failed sinks is cancelled without sacrificing the editor or cloud jobs
+  ---
+  duration_ms: 20.0965
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":0,"atMs":0,"callbackResult":false,"dirty":true,"disk":"OLDER_SAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":1,"mirror":2,"backup":1}
+# Subtest: a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+ok 9 - a new dirty revision during the cloud cleanup wait is preserved if its sinks fail
+  ---
+  duration_ms: 15.6785
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":0,"callbackResult":false,"dirty":true,"disk":"UNSAVED_NEW_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":3,"backup":2}
+# Subtest: the final validation saves a new revision made during cleanup before closing
+ok 10 - the final validation saves a new revision made during cleanup before closing
+  ---
+  duration_ms: 16.120917
+  type: 'test'
+  ...
+# {"closed":true,"quitting":false,"dialogs":0,"cloudCancels":1,"atMs":0,"callbackResult":true,"dirty":false,"disk":"NEWER_UNSAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":2,"backup":2}
+# Subtest: a hung final real save preserves the window even after a later successful completion
+ok 11 - a hung final real save preserves the window even after a later successful completion
+  ---
+  duration_ms: 19.251667
+  type: 'test'
+  ...
+# {"closed":false,"quitting":false,"dialogs":1,"cloudCancels":1,"atMs":2500,"callbackResult":true,"dirty":false,"disk":"NEWER_UNSAVED_CUT","localRecovery":false,"mirrorAcknowledged":false,"diskWrites":2,"mirror":2,"backup":2}
+# Subtest: a positive save precedes cloud cancellation and close; requests share one transaction
+ok 12 - a positive save precedes cloud cancellation and close; requests share one transaction
+  ---
+  duration_ms: 1.508667
+  type: 'test'
+  ...
+# Subtest: false and every non-boolean acknowledgement keep the window and jobs intact
+ok 13 - false and every non-boolean acknowledgement keep the window and jobs intact
+  ---
+  duration_ms: 0.339375
+  type: 'test'
+  ...
+# Subtest: rejected and synchronously throwing saves require a deliberate native choice
+ok 14 - rejected and synchronously throwing saves require a deliberate native choice
+  ---
+  duration_ms: 0.199583
+  type: 'test'
+  ...
+# Subtest: a hung save times out once; late success after Keep Open cannot close
+ok 15 - a hung save times out once; late success after Keep Open cannot close
+  ---
+  duration_ms: 1.137208
+  type: 'test'
+  ...
+# Subtest: Retry Saving performs a fresh save, then closes on explicit true
+ok 16 - Retry Saving performs a fresh save, then closes on explicit true
+  ---
+  duration_ms: 0.135209
+  type: 'test'
+  ...
+# Subtest: an old timed-out save cannot approve a retry while the retry is still pending
+ok 17 - an old timed-out save cannot approve a retry while the retry is still pending
+  ---
+  duration_ms: 0.45675
+  type: 'test'
+  ...
+# Subtest: a rejected native dialog or unknown response defaults to Keep Open
+ok 18 - a rejected native dialog or unknown response defaults to Keep Open
+  ---
+  duration_ms: 0.116
+  type: 'test'
+  ...
+# Subtest: explicit Close Without Saving is the only discard path
+ok 19 - explicit Close Without Saving is the only discard path
+  ---
+  duration_ms: 0.071875
+  type: 'test'
+  ...
+# Subtest: cloud cleanup is bounded and its rejection never changes an already approved close
+ok 20 - cloud cleanup is bounded and its rejection never changes an already approved close
+  ---
+  duration_ms: 0.470708
+  type: 'test'
+  ...
+# Subtest: destroying the window during save, native choice or cleanup invalidates pending approval
+ok 21 - destroying the window during save, native choice or cleanup invalidates pending approval
+  ---
+  duration_ms: 0.404916
+  type: 'test'
+  ...
+# Subtest: actual native bindings preserve the initial splash exit with no persistence or jobs
+ok 22 - actual native bindings preserve the initial splash exit with no persistence or jobs
+  ---
+  duration_ms: 1.264334
+  type: 'test'
+  ...
+# Subtest: both Electron navigation event forms latch the editor; a later server/crash failure cannot bypass saving
+ok 23 - both Electron navigation event forms latch the editor; a later server/crash failure cannot bypass saving
+  ---
+  duration_ms: 1.723125
+  type: 'test'
+  ...
+# Subtest: CmdQ Keep Open cancels quit intent and a later successful CmdQ resumes normal quit
+ok 24 - CmdQ Keep Open cancels quit intent and a later successful CmdQ resumes normal quit
+  ---
+  duration_ms: 1.633959
+  type: 'test'
+  ...
+# Subtest: close and CmdQ while the native dialog is open remain one prompt and zero job cancellation
+ok 25 - close and CmdQ while the native dialog is open remain one prompt and zero job cancellation
+  ---
+  duration_ms: 0.938875
+  type: 'test'
+  ...
+# Subtest: the actual will-prevent-unload binding never bypasses an unapproved close
+ok 26 - the actual will-prevent-unload binding never bypasses an unapproved close
+  ---
+  duration_ms: 0.734625
+  type: 'test'
+  ...
+# Subtest: explicit discard resumes CmdQ and permits the DOM unload guard only for that close
+ok 27 - explicit discard resumes CmdQ and permits the DOM unload guard only for that close
+  ---
+  duration_ms: 0.720875
+  type: 'test'
+  ...
+# Subtest: a missing renderer hook is a failed acknowledgement, not an empty-project bypass
+ok 28 - a missing renderer hook is a failed acknowledgement, not an empty-project bypass
+  ---
+  duration_ms: 0.622583
+  type: 'test'
+  ...
+# Subtest: a failed final validation after cleanup keeps the window and offers retry without recancelling jobs
+ok 29 - a failed final validation after cleanup keeps the window and offers retry without recancelling jobs
+  ---
+  duration_ms: 0.10325
+  type: 'test'
+  ...
+# Subtest: a hung final validation gets its own bounded choice; late success cannot close after Keep Open
+ok 30 - a hung final validation gets its own bounded choice; late success cannot close after Keep Open
+  ---
+  duration_ms: 0.289375
+  type: 'test'
+  ...
+1..30
+# tests 30
+# suites 0
+# pass 30
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 450.533541
