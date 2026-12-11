@@ -329,6 +329,12 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 			recordFailure(new Error("Write stream closed prematurely."));
 		}
 	};
+	// .closed may become true before the queued error/close events are delivered.
+	// Keep the error listener until our own close handler has observed completion.
+	const waitForClose = () => new Promise<void>((resolve) => {
+		if (outClosed) resolve();
+		else out.once("close", () => resolve());
+	});
 	const onAbort = () => {
 		const abortErr = new DOMException("Cancelled", "AbortError");
 		recordFailure(abortErr);
@@ -447,14 +453,16 @@ async function writeBody(body: ReadableStream<Uint8Array> | null, file: string, 
 			signal?.addEventListener("abort", onEndAbort, { once: true });
 			out.end();
 		});
+		// finish only ends writes; closing the file can still fail. Never fsync or
+		// publish the part until close has arrived without a recorded error.
+		await waitForClose();
+		if (streamError) throw streamError;
+		if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
 	} catch (error) {
 		failWaiter = null;
 		await cancelReader(error);
 		if (!out.destroyed) out.destroy();
-		await new Promise<void>((resolve) => {
-			if (outClosed || out.closed) return resolve();
-			out.once("close", () => resolve());
-		});
+		await waitForClose();
 		throw error;
 	} finally {
 		failWaiter = null;
