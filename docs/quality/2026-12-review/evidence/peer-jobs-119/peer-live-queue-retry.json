@@ -1,0 +1,109 @@
+{
+  "before": {
+    "popup": {
+      "left": 8,
+      "right": 312,
+      "top": 44,
+      "bottom": 232,
+      "width": 304,
+      "height": 188
+    },
+    "list": {
+      "left": 9,
+      "right": 311,
+      "top": 83.140625,
+      "bottom": 231,
+      "width": 302,
+      "height": 147.859375
+    },
+    "header": {
+      "left": 9,
+      "right": 311,
+      "top": 45,
+      "bottom": 83.140625,
+      "width": 302,
+      "height": 38.140625
+    },
+    "target": {
+      "left": 226,
+      "right": 250,
+      "top": 187.140625,
+      "bottom": 211.140625,
+      "width": 24,
+      "height": 24
+    },
+    "hit": true,
+    "scrollTop": 994,
+    "scrollHeight": 1142,
+    "clientHeight": 148,
+    "scrollWidth": 302,
+    "clientWidth": 302,
+    "activeId": "target-last",
+    "focusVisible": true,
+    "errors": []
+  },
+  "changed": {
+    "popup": {
+      "left": 8,
+      "right": 312,
+      "top": 44,
+      "bottom": 232,
+      "width": 304,
+      "height": 188
+    },
+    "list": {
+      "left": 9,
+      "right": 311,
+      "top": 83.140625,
+      "bottom": 231,
+      "width": 302,
+      "height": 147.859375
+    },
+    "header": {
+      "left": 9,
+      "right": 311,
+      "top": 45,
+      "bottom": 83.140625,
+      "width": 302,
+      "height": 38.140625
+    },
+    "target": {
+      "left": 226,
+      "right": 250,
+      "top": 187.390625,
+      "bottom": 211.390625,
+      "width": 24,
+      "height": 24
+    },
+    "hit": true,
+    "scrollTop": 1058,
+    "scrollHeight": 1206,
+    "clientHeight": 148,
+    "scrollWidth": 302,
+    "clientWidth": 302,
+    "activeId": "target-last",
+    "focusVisible": true,
+    "errors": []
+  },
+  "ids": [
+    "arrived-error",
+    "arrived-one",
+    "browser",
+    "verified",
+    "verifying",
+    "inconclusive",
+    "failed-neighbor",
+    "run-0",
+    "run-1",
+    "run-2",
+    "run-3",
+    "run-5",
+    "run-6",
+    "run-7",
+    "run-8",
+    "run-9",
+    "run-10",
+    "run-11",
+    "target-last"
+  ]
+}

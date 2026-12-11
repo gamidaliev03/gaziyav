@@ -1,0 +1,48 @@
+{
+  "createdUtc": "2026-12-11T09:10:51.231147+00:00",
+  "reviewedProductionCommit": "c2c9365108339ed90305819a625b8ce2711568f7",
+  "reviewedAuthorHandoff": "04a43b5e7ccb9cb580d5f2733967028daefb6151",
+  "worktreeBase": "04a43b5e7ccb9cb580d5f2733967028daefb6151",
+  "verdict": "PASS; no production changes requested",
+  "tests": {
+    "passed": 17,
+    "failed": 0,
+    "assertions": 255,
+    "files": 5,
+    "seconds": 11.11
+  },
+  "lint": "Targeted ESLint passed with exit 0 and empty output",
+  "sourceSha256": {
+    "apps/web/src/jobs/__tests__/activity-peer-119.test.ts": "c75bbd9892132b4b0b70b6f71b34a1c19c99d936f35d5d68007d9940f79278b9",
+    "apps/web/src/jobs/__tests__/_activity-fixture-119.ts": "73f8b421de700950a6a095ee0e19b765c1dc4010576ed7a84a2177ff257c6ba1",
+    "apps/web/src/jobs/components/jobs-chip.tsx": "14cad69bccd3c5fa54458cdead4f45b52e947c564043de37e00f76bb59359780",
+    "apps/web/src/jobs/components/activity.tsx": "dda182a217ca5ef370cd26ac4656f7959d27c4a9545103c22a94dd3938882d36",
+    "apps/web/src/jobs/store.ts": "59cd4e43b9b81267139a7995afd0a1e23bb1b0947eb57c00b23900059c0414a3",
+    "apps/web/src/components/ui/popover.tsx": "ac660217248aed9622451e7fbf02bf14ee4bdd63f43f932d1773754dcc500e44",
+    "apps/web/src/app/globals.css": "3835b3a73d7460cdbaac786cc54efc0e062e18014dfb0d181d2b4a6867b194ec",
+    "apps/web/src/app/skin.css": "4ffc9fa7ac9d2a37f73bf8fe41d7f768cce20f4517904cd07c2b4899af0e75bf",
+    "apps/web/src/themes/themes.css": "ffb526e071054bc773441a84adb16ac12e0555483c127fea78e83bccdbccf880"
+  },
+  "evidenceSha256": {
+    "lint.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "peer-320x240-ru-16.json": "cb5955d91bf535277cc34bfbe7821fd22789ddb9fa516fa590fb055be19204ca",
+    "peer-320x240-ru-16.png": "c699ee82c3cbd5535b43243d956162704d71f931b4515a1c69503bd30026502b",
+    "peer-320x240-ru-20.json": "a05888d683cd6ec0e75227d5add142cf1c5af95f62414c8244caefaa90a61f79",
+    "peer-320x240-ru-20.png": "8d23a12246da887fdbc1bcd5622095d932bf636c8bc4105fe034375d02484ce6",
+    "peer-360x220-en-16.json": "29cf77222502e9ab82a9e5151368f9990df49ed4c8b74b93554c060df1d5c5aa",
+    "peer-360x220-en-16.png": "2c1cd25ebb58ddc243448b10d828e2c8c07b4c03a54fb44070a43006bec1efc3",
+    "peer-720x600-en-16.json": "87d75475b01c2e5bc4d2e8909561fcbb4ad9012025666a359133f3efdd8180eb",
+    "peer-720x600-en-16.png": "6eb4b77a3cad1daf25ca411f6f465bb73e7233f0f0513ff91f4f83e4dccc8c4d",
+    "peer-clear-finished.json": "f583cf951b67ec82c92510bee4c6079c43e061ae5b8947eb4264abd62ac57e8e",
+    "peer-clear-finished.png": "109278f86b1ef6d6cd8bf9f2dee32ede812faed2862458c07972d3f9ebac58c7",
+    "peer-empty-queue.json": "20db38b5f2c03a12a5179a6c1c5965faefb4023de7666721d3b18d074ecae8cf",
+    "peer-empty-queue.png": "25aa9080b741f9a0e79d68aea603373822bb88202a8d93c41e93a3056d05596c",
+    "peer-live-queue-cancel.json": "68ac7f861ab0ace22d6fd2fee98b7a11e133a89d60eef9addf946045ac94e742",
+    "peer-live-queue-cancel.png": "b590bc4d4f7fa812d9b2d2a35c8ba355fe07b1def0a07ed61f56bdceff695dbd",
+    "peer-live-queue-retry.json": "d72f9d0e3bc25a12a037bef3e49c0a78273b869e1a20bda324130efeac75af14",
+    "peer-live-queue-retry.png": "c5c9029b242d76185f8a3f609fbd3de9febcddf940e37e84a02fc5dda0046d54",
+    "peer-semantics-and-actions.json": "cf3d5637646e8a61b20f22d3bb61ae63f92478a00db183a46b08749f3fbdf4aa",
+    "peer-semantics-and-actions.png": "0cd3c6b9b0b7bde34afbaf9df2201e49945844a6d584049c132c939514c565b7",
+    "regression.log": "9358d867263ba9987a1ba44f10dce30fcd28587e2be775e41f1bcdc412e221cc"
+  }
+}
