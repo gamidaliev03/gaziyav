@@ -89,4 +89,5 @@ test("SourcePick preserves data-source-* hooks on classic and renders single-+ c
 	expect(compactFilled).toContain("frame.png");
 	expect(compactFilled).toContain('data-source-replace="start"');
 	expect(compactFilled).toContain("data-remove-reference");
+	expect(compactFilled).not.toContain("<video");
 });

@@ -234,9 +234,9 @@ describe("attachment-roles pure contract", () => {
 
 		expect(formatClockTime(65)).toBe("1:05");
 		expect(formatFrameTimestamp(4.25)).toBe("0:04.2");
-		expect(formatShortDuration(6)).toBe("6s");
-		expect(formatShortDuration(4.25)).toBe("4.3s");
-		expect(formatTrimSummary({ from: 2, length: 6 })).toBe("0:02–0:08 · 6s");
+		expect(formatShortDuration(6)).toBe("6 s");
+		expect(formatShortDuration(4.25)).toBe("4.3 s");
+		expect(formatTrimSummary({ from: 2, length: 6 })).toBe("0:02–0:08 · 6 s");
 
 		// Retimed playhead frame math (2x speed, startTime 6s, trimStart 2s, playhead 7s -> at = 2 + 1 * 2 = 4.0s)
 		const mockEditor = { playback: { getCurrentTime: () => 7 * TICKS_PER_SECOND } } as unknown as Parameters<typeof captureTimelineFrame>[0];
@@ -297,6 +297,11 @@ describe("attachment-roles pure contract", () => {
 		expect(translateText("Add required: First frame")).toBe("Добавьте обязательный материал: Первый кадр");
 		expect(t("Nothing found for «{q}»", { q: "космос" })).toBe("По запросу «космос» ничего не найдено");
 		expect(t("Show results ({n})", { n: 4 })).toBe("Показать результаты (4)");
+		expect(t("Choose role…")).toBe("Выбрать роль…");
+		// P2-4: localized Russian duration units (zero raw English "s")
+		expect(formatShortDuration(6, t)).toBe("6\u00a0с");
+		expect(formatShortDuration(7.5, t)).toBe("7.5\u00a0с");
+		expect(formatTrimSummary({ from: 2, length: 6 }, undefined, t)).toBe("0:02–0:08 · 6\u00a0с");
 	});
 });
 
@@ -359,12 +364,22 @@ import {
 	validateAttachments,
 } from "@/cloud/components/attachment-roles";
 import { GenerationActions, PromptComposer } from "@/cloud/components/generation-actions";
+import { SourcePick, type Source } from "@/cloud/components/source-pick";
 import { ToolLayout } from "@/generate/components/tool-layout";
 import { useStageItem } from "@/generate/components/gen-stage";
 
 const FRAMES_ROLES: AttachmentRoleSpec[] = [
 	{ id: "first_frame", label: "First frame", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
 	{ id: "last_frame", label: "Last frame", accept: ["image"], max: 1, required: false, allowPlayheadFrame: true },
+];
+
+const SINGLE_IMAGE_ROLES: AttachmentRoleSpec[] = [
+	{ id: "first_frame", label: "First frame", accept: ["image"], max: 1, required: true, allowPlayheadFrame: true },
+];
+
+const IMG_PLUS_VID_ROLES: AttachmentRoleSpec[] = [
+	{ id: "subject", label: "Source image", accept: ["image"], max: 1, allowPlayheadFrame: true },
+	{ id: "motion", label: "Motion reference", accept: ["video"], max: 1 },
 ];
 
 const REFERENCE_ROLES: AttachmentRoleSpec[] = [
@@ -381,6 +396,8 @@ const AVATAR_ROLES: AttachmentRoleSpec[] = [
 
 const ROLE_SETS = {
 	frames: FRAMES_ROLES,
+	single_image: SINGLE_IMAGE_ROLES,
+	img_plus_vid: IMG_PLUS_VID_ROLES,
 	reference: REFERENCE_ROLES,
 	avatar: AVATAR_ROLES,
 	text: TEXT_ROLES,
@@ -443,12 +460,14 @@ function ResultsPane({ takes }: { takes: FixtureJob[] }) {
 
 function HarnessApp() {
 	const t = useT();
-	const [mode, setMode] = useState<"frames" | "reference" | "avatar" | "text">("reference");
+	const [mode, setMode] = useState<"frames" | "single_image" | "img_plus_vid" | "reference" | "avatar" | "text">("reference");
 	const [items, setItems] = useState<AttachedItem[]>([]);
 	const [prompt, setPrompt] = useState("Golden hour aerial shot");
 	const [takes, setTakes] = useState<FixtureJob[]>([]);
 	const [bottomTriggerMode, setBottomTriggerMode] = useState(false);
 	const [remountKey, setRemountKey] = useState(0);
+	const [compactSource, setCompactSource] = useState<Source | null>(null);
+	const [showCompactPick, setShowCompactPick] = useState(false);
 
 	useEffect(() => {
 		counters.composerMounts += 1;
@@ -461,7 +480,7 @@ function HarnessApp() {
 	const resolveType = useCallback((source: any) => mediaTypeOfSource(source, editor.media.getAssets(), editor.scenes.getActiveSceneOrNull()?.tracks), [editor]);
 	const validation = useMemo(() => validateAttachments(items, roles, resolveType), [items, roles, resolveType]);
 
-	const switchMode = useCallback((nextMode: "frames" | "reference" | "avatar" | "text") => {
+	const switchMode = useCallback((nextMode: "frames" | "single_image" | "img_plus_vid" | "reference" | "avatar" | "text") => {
 		setMode(nextMode);
 		setItems((prev) => reconcileAttachmentsForModel(prev, ROLE_SETS[nextMode], resolveType));
 	}, [resolveType]);
@@ -483,6 +502,13 @@ function HarnessApp() {
 		setTakes: (next: Array<Partial<FixtureJob> & { id: string; name: string }>) =>
 			setTakes(next.map((item) => ({ status: "done", ...item }))),
 		setBottomTriggerMode,
+		setCompactPick: (show: boolean, source: Source | null = null) => {
+			setShowCompactPick(show);
+			setCompactSource(source);
+		},
+		setPlayheadSec: (sec: number) => {
+			(editor.playback as any).setCurrentTime(sec * 1_000_000);
+		},
 		remountAttachmentStrip: () => setRemountKey((k) => k + 1),
 		setTheme: (theme: "dark" | "light") => {
 			document.documentElement.classList.toggle("dark", theme === "dark");
@@ -515,6 +541,18 @@ function HarnessApp() {
 					/>
 				}
 			/>
+			{showCompactPick && (
+				<div data-fixture-compact-pick="">
+					<SourcePick
+						type="image"
+						variant="compact"
+						value={compactSource}
+						onChange={setCompactSource}
+						placeholder="Start frame"
+						field="compact_start"
+					/>
+				</div>
+			)}
 			<div className="border-border bg-card/60 rounded-xl border p-3 text-xs text-muted-foreground" data-fixture-params="">
 				16:9 · 720p · 5s
 			</div>
@@ -605,11 +643,31 @@ const scene = {
 				},
 			],
 		},
-		overlay: [],
+		overlay: [
+			{
+				id: "track-hidden-overlay",
+				name: "",
+				type: "video",
+				muted: false,
+				hidden: true,
+				elements: [
+					{
+						id: "clip-hidden-vid",
+						type: "video",
+						name: "Hidden Overlay Clip",
+						mediaId: "asset-vid-1",
+						startTime: 0,
+						duration: 12 * TICKS,
+						trimStart: 9 * TICKS,
+						trimEnd: 0,
+					},
+				],
+			},
+		],
 		audio: [
 			{
 				id: "track-aud-1",
-				name: "Audio 1",
+				name: "",
 				type: "audio",
 				muted: false,
 				elements: [
@@ -630,12 +688,23 @@ const scene = {
 };
 const selectedElements = [{ trackId: "track-main", elementId: "clip-vid-1" }];
 let playheadTicks = 3 * TICKS;
+const playbackListeners = new Set();
 const sub = () => () => {};
 const instance = {
 	media: { getAssets: () => assets, subscribe: sub },
 	scenes: { getActiveSceneOrNull: () => scene, subscribe: sub },
 	selection: { getSelectedElements: () => selectedElements, subscribe: sub },
-	playback: { getCurrentTime: () => playheadTicks, setCurrentTime: (v) => { playheadTicks = v; }, subscribe: sub },
+	playback: {
+		getCurrentTime: () => playheadTicks,
+		setCurrentTime: (v) => {
+			playheadTicks = v;
+			for (const fn of playbackListeners) fn();
+		},
+		subscribe: (fn) => {
+			playbackListeners.add(fn);
+			return () => playbackListeners.delete(fn);
+		},
+	},
 	timeline: { subscribe: sub },
 	project: { getActiveOrNull: () => null, subscribe: sub },
 	renderer: { subscribe: sub },
@@ -907,7 +976,7 @@ describe("AttachmentComposer, SourcePickerPopover & Unified ToolLayout (real Hea
 			expect(timelineState.popoverOpen).toBe(true);
 			expect(timelineState.hasPlayheadBtn).toBe(true);
 			expect(timelineState.clipText).toContain("Drone Mountain Trimmed");
-			expect(timelineState.clipText).toContain("0:02–0:08 · 6s");
+			expect(timelineState.clipText).toContain("0:02–0:08 · 6 s");
 			expect(timelineState.hasRecord).toBe(true);
 			expect(timelineState.hasComputer).toBe(true);
 
@@ -1459,6 +1528,260 @@ describe("AttachmentComposer, SourcePickerPopover & Unified ToolLayout (real Hea
 				expect(narrowCheck.ru).toBe(mountsBeforeTake.ru);
 				expect(narrowCheck.ruLabelOk).toBe(true);
 			}
+
+			// -----------------------------------------------------------------
+			// 7. Independent QA Regressions (ALL 8 Findings: P1-1..P1-4, P2-1..P2-4)
+			// -----------------------------------------------------------------
+			await setViewport(1280, 720);
+			await evalJs(`window.__api.setTheme("dark"); window.__api.setLang("en"); window.__api.setMotion(false); window.__api.setTakes([]);`);
+			await wait(60);
+
+			// P1-1 + P2-2 + P2-3: Overflow auto-promotion on remove, overflow <select value=""> placeholder swap, stale notice clear on mode switch & reset
+			await evalJs(`
+				window.__api.setMode("frames");
+				window.__api.setItems([
+					{ uid: "ov-a", source: { from: "media", id: "asset-img-1" }, roleId: "first_frame", status: "ready" },
+					{ uid: "ov-b", source: { from: "media", id: "asset-img-2" }, roleId: "last_frame", status: "ready" },
+				]);
+			`);
+			await wait(50);
+			// Switch to single_image (max 1): ov-b becomes overflow (Limit reached (max 1))
+			await evalJs(`window.__api.setMode("single_image")`);
+			await wait(60);
+
+			// P2-2: Overflow chip renders <select value=""> with disabled "Choose role…" placeholder and selecting "first_frame" swaps it in!
+			const p22Check = await evalJs<{
+				initialSelectVal: string;
+				placeholderText: string;
+				afterSwapRoles: Array<{ uid: string; roleId: string; incompat: string | undefined }>;
+			}>(`(async () => {
+				const sel = document.querySelector('[data-attachment-role-select="ov-b"]');
+				const initialSelectVal = sel?.value ?? "MISSING";
+				const placeholderText = sel?.options?.[0]?.textContent ?? "";
+				sel.value = "first_frame";
+				sel.dispatchEvent(new Event("change", { bubbles: true }));
+				await new Promise(r => setTimeout(r, 60));
+				return {
+					initialSelectVal,
+					placeholderText,
+					afterSwapRoles: window.__api.getState().items.map(i => ({ uid: i.uid, roleId: i.roleId, incompat: i.incompatibleReason })),
+				};
+			})()`);
+			expect(p22Check.initialSelectVal).toBe("");
+			expect(p22Check.placeholderText).toBe("Choose role…");
+			expect(p22Check.afterSwapRoles).toEqual([
+				{ uid: "ov-a", roleId: "first_frame", incompat: "Limit reached (max 1)" },
+				{ uid: "ov-b", roleId: "first_frame", incompat: undefined },
+			]);
+
+			// P1-1: Removing occupying chip ov-b automatically promotes overflow chip ov-a into first_frame (ready, incompat cleared)!
+			await evalJs(`document.querySelector('[data-attachment-remove="ov-b"]').click()`);
+			await wait(60);
+			const p11Promoted = await evalJs<Array<{ uid: string; roleId: string; incompat: string | undefined }>>(
+				`window.__api.getState().items.map(i => ({ uid: i.uid, roleId: i.roleId, incompat: i.incompatibleReason }))`,
+			);
+			expect(p11Promoted).toEqual([{ uid: "ov-a", roleId: "first_frame", incompat: undefined }]);
+
+			// P2-3: Drop invalid .txt -> error appears -> mode switch clears stale notice; re-trigger error -> external reset clears notice!
+			const p23Check = await evalJs<{
+				hasNoticeBeforeSwitch: boolean;
+				hasNoticeAfterSwitch: boolean;
+				hasNoticeBeforeReset: boolean;
+				hasNoticeAfterReset: boolean;
+			}>(`(async () => {
+				const dropTxt = () => {
+					const el = document.querySelector("[data-attachment-composer]");
+					const dt = new DataTransfer();
+					dt.items.add(new File(["bad"], "bad.txt", { type: "text/plain" }));
+					el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+				};
+				dropTxt();
+				await new Promise(r => setTimeout(r, 50));
+				const hasNoticeBeforeSwitch = Boolean(document.querySelector("[data-attachment-error]"));
+				window.__api.setMode("reference");
+				await new Promise(r => setTimeout(r, 50));
+				const hasNoticeAfterSwitch = Boolean(document.querySelector("[data-attachment-error]"));
+				dropTxt();
+				await new Promise(r => setTimeout(r, 50));
+				const hasNoticeBeforeReset = Boolean(document.querySelector("[data-attachment-error]"));
+				document.querySelector("[data-point-reset]").click();
+				await new Promise(r => setTimeout(r, 50));
+				const hasNoticeAfterReset = Boolean(document.querySelector("[data-attachment-error]"));
+				return { hasNoticeBeforeSwitch, hasNoticeAfterSwitch, hasNoticeBeforeReset, hasNoticeAfterReset };
+			})()`);
+			expect(p23Check).toEqual({
+				hasNoticeBeforeSwitch: true,
+				hasNoticeAfterSwitch: false,
+				hasNoticeBeforeReset: true,
+				hasNoticeAfterReset: false,
+			});
+
+			// P1-2: SourcePick variant="compact" renders real thumbnails for local OS image File (0 ObjectURL leaks!),
+			// falls back cleanly on broken image bytes, AND renders Timeline frame thumbnail (0 <video> elements!)
+			const p12Check = await evalJs<{
+				fileHasBlobImg: boolean;
+				fileNaturalW: number;
+				fileVideoCount: number;
+				brokenFallsBackToIcon: boolean;
+				frameHasImg: boolean;
+				frameTiming: string;
+				frameVideoCount: number;
+				leakedBlobUrls: number;
+			}>(`(async () => {
+				let created = 0;
+				let revoked = 0;
+				const origCreate = URL.createObjectURL;
+				const origRevoke = URL.revokeObjectURL;
+				URL.createObjectURL = (blob) => { created += 1; return origCreate.call(URL, blob); };
+				URL.revokeObjectURL = (url) => { revoked += 1; return origRevoke.call(URL, url); };
+				try {
+					// Real valid 1x1 PNG bytes so Chromium decodes the blob: thumbnail cleanly!
+					const pngBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), c => c.charCodeAt(0));
+					const localFile = new File([pngBytes], "local-photo.png", { type: "image/png" });
+					window.__api.setCompactPick(true, { from: "file", file: localFile });
+					await new Promise(r => setTimeout(r, 80));
+					const wrap = document.querySelector("[data-fixture-compact-pick]");
+					const img1 = wrap.querySelector("[data-reference-thumbnail]");
+					const fileHasBlobImg = Boolean(img1 && img1.tagName === "IMG" && img1.getAttribute("src")?.startsWith("blob:"));
+					const fileNaturalW = img1?.naturalWidth ?? 0;
+					const fileVideoCount = wrap.querySelectorAll("video").length;
+
+					// Corrupt bytes trigger onError fallback cleanly (no broken <img> left mounted)
+					const brokenFile = new File(["not-a-png"], "corrupt.png", { type: "image/png" });
+					window.__api.setCompactPick(true, { from: "file", file: brokenFile });
+					await new Promise(r => setTimeout(r, 80));
+					const brokenFallsBackToIcon = !wrap.querySelector("[data-reference-thumbnail]");
+
+					window.__api.setCompactPick(true, { from: "frame", mediaId: "asset-vid-1", name: "drone · 3.50s.png", at: 3.5 });
+					await new Promise(r => setTimeout(r, 80));
+					const img2 = wrap.querySelector("[data-reference-thumbnail]");
+					const frameHasImg = Boolean(img2 && img2.tagName === "IMG" && Boolean(img2.getAttribute("src")));
+					const frameTiming = wrap.querySelector("[data-source-timing]")?.textContent ?? "";
+					const frameVideoCount = wrap.querySelectorAll("video").length;
+
+					window.__api.setCompactPick(false, null);
+					await new Promise(r => setTimeout(r, 60));
+					return { fileHasBlobImg, fileNaturalW, fileVideoCount, brokenFallsBackToIcon, frameHasImg, frameTiming, frameVideoCount, leakedBlobUrls: created - revoked };
+				} finally {
+					URL.createObjectURL = origCreate;
+					URL.revokeObjectURL = origRevoke;
+				}
+			})()`);
+			expect(p12Check).toEqual({
+				fileHasBlobImg: true,
+				fileNaturalW: 1,
+				fileVideoCount: 0,
+				brokenFallsBackToIcon: true,
+				frameHasImg: true,
+				frameTiming: "Frame 0:03.5",
+				frameVideoCount: 0,
+				leakedBlobUrls: 0,
+			});
+
+			// P1-4: Cut boundary half-open [start, end) picks incoming clip & skips hidden overlay video track!
+			await evalJs(`window.__api.setMode("reference"); window.__api.setItems([]); window.__api.setPlayheadSec(6);`);
+			await wait(60);
+			await evalJs(`document.querySelector("[data-attachment-add]").click()`);
+			await wait(60);
+			await evalJs(`document.querySelector("[data-picker-playhead-frame]").click()`);
+			await wait(60);
+			const p14Frame = await evalJs<{ from: string; at: number }>(`(() => {
+				const src = window.__api.getState().items[0]?.source;
+				return { from: src?.from ?? "", at: src?.at ?? -1 };
+			})()`);
+			// At playhead 6s: hidden overlay track (trimStart=9 -> at=15) MUST be skipped; outgoing clip-vid-1 [0,6) MUST be skipped;
+			// incoming clip-vid-retimed [6,9) starts at trimStart=2s (relative=0s) => at = 2.0s!
+			expect(p14Frame).toEqual({ from: "frame", at: 2 });
+
+			// P1-3: Tablist ArrowRight/ArrowLeft/Home/End move real DOM focus + ArrowDown/Enter picks highlighted item on BOTH Timeline & Media tabs!
+			await evalJs(`window.__api.setItems([]); window.__api.setPlayheadSec(3);`);
+			await wait(50);
+			await evalJs(`document.querySelector("[data-attachment-add]").click()`);
+			await wait(60);
+			await evalJs(`document.querySelector('[data-picker-tab="timeline"]').focus()`);
+			await pressKey("ArrowRight", "ArrowRight", 39);
+			const tabAfterRight = await evalJs<string | null>(`document.activeElement?.getAttribute("data-picker-tab")`);
+			expect(tabAfterRight).toBe("media");
+			await pressKey("Home", "Home", 36);
+			expect(await evalJs<string | null>(`document.activeElement?.getAttribute("data-picker-tab")`)).toBe("timeline");
+			await pressKey("End", "End", 35);
+			expect(await evalJs<string | null>(`document.activeElement?.getAttribute("data-picker-tab")`)).toBe("media");
+			await pressKey("ArrowLeft", "ArrowLeft", 37);
+			expect(await evalJs<string | null>(`document.activeElement?.getAttribute("data-picker-tab")`)).toBe("timeline");
+
+			// On Timeline tab (focus still on tab button, NOT search input): ArrowDown -> Enter picks clip-vid-1 (index 1, after playhead frame at index 0)!
+			await pressKey("ArrowDown", "ArrowDown", 40);
+			await pressKey("Enter", "Enter", 13);
+			await wait(60);
+			expect(await evalJs<string>(`window.__api.getState().items[0]?.source?.elementId ?? ""`)).toBe("clip-vid-1");
+
+			// On Media tab (focus on tab button, NOT search input): ArrowDown -> Enter picks asset-img-2 (index 1)!
+			await evalJs(`document.querySelector("[data-attachment-add]").click()`);
+			await wait(60);
+			await evalJs(`document.querySelector('[data-picker-tab="timeline"]').focus()`);
+			await pressKey("ArrowRight", "ArrowRight", 39);
+			await pressKey("ArrowDown", "ArrowDown", 40);
+			await pressKey("Enter", "Enter", 13);
+			await wait(60);
+			expect(await evalJs<string>(`window.__api.getState().items.at(-1)?.source?.id ?? ""`)).toBe("asset-img-2");
+
+			// P2-1: Mixed computer batch [a.png, b.png, c.mp4] on (1 image + 1 video) fills BOTH image AND video without blind slice(0, 2),
+			// and mixed [valid.png, bad.txt] preserves rejection notice!
+			await evalJs(`window.__api.setMode("img_plus_vid"); window.__api.setItems([]);`);
+			await wait(60);
+			const p21Batch = await evalJs<{ roles: string[]; hasLimitNotice: boolean }>(`(async () => {
+				const input = Array.from(document.querySelectorAll("[data-picker-file-input]")).at(-1);
+				const dt = new DataTransfer();
+				dt.items.add(new File(["img1"], "a.png", { type: "image/png" }));
+				dt.items.add(new File(["img2"], "b.png", { type: "image/png" }));
+				dt.items.add(new File(["vid1"], "c.mp4", { type: "video/mp4" }));
+				Object.defineProperty(input, "files", { value: dt.files, configurable: true });
+				input.dispatchEvent(new Event("change", { bubbles: true }));
+				await new Promise(r => setTimeout(r, 120));
+				return {
+					roles: window.__api.getState().items.map(i => i.roleId),
+					hasLimitNotice: Boolean(document.querySelector("[data-attachment-error]")),
+				};
+			})()`);
+			expect(p21Batch).toEqual({ roles: ["subject", "motion"], hasLimitNotice: true });
+
+			await evalJs(`window.__api.setItems([]);`);
+			await wait(50);
+			const p21Mixed = await evalJs<{ count: number; noticeText: string }>(`(async () => {
+				const input = Array.from(document.querySelectorAll("[data-picker-file-input]")).at(-1);
+				const dt = new DataTransfer();
+				dt.items.add(new File(["img1"], "valid.png", { type: "image/png" }));
+				dt.items.add(new File(["txt"], "bad.txt", { type: "text/plain" }));
+				Object.defineProperty(input, "files", { value: dt.files, configurable: true });
+				input.dispatchEvent(new Event("change", { bubbles: true }));
+				await new Promise(r => setTimeout(r, 120));
+				return {
+					count: window.__api.getState().items.length,
+					noticeText: document.querySelector("[data-attachment-error]")?.textContent ?? "",
+				};
+			})()`);
+			expect(p21Mixed.count).toBe(1);
+			expect(p21Mixed.noticeText).toContain("Unsupported file type");
+
+			// P2-4: RU UI localizes duration units ("с", never raw "6s"/"7.5s") and unnamed track.type fallback ("Аудио", never raw "audio")!
+			await evalJs(`window.__api.setMode("reference"); window.__api.setLang("ru"); window.__api.setItems([]);`);
+			await wait(60);
+			await evalJs(`document.querySelector("[data-attachment-add]").click()`);
+			await wait(60);
+			const p24Ru = await evalJs<{ timelineAudioRow: string; mediaAudioRow: string }>(`(async () => {
+				const timelineAudioRow = document.querySelector('[data-picker-clip="clip-aud-1"]')?.textContent ?? "";
+				document.querySelector('[data-picker-tab="media"]').click();
+				await new Promise(r => setTimeout(r, 50));
+				const mediaAudioRow = document.querySelector('[data-picker-media="asset-aud-1"]')?.textContent ?? "";
+				return { timelineAudioRow, mediaAudioRow };
+			})()`);
+			expect(p24Ru.timelineAudioRow).toContain("Аудио");
+			expect(p24Ru.timelineAudioRow).not.toContain("audio");
+			expect(p24Ru.timelineAudioRow).toContain("с");
+			expect(p24Ru.timelineAudioRow).not.toMatch(/\d+s\b/);
+			expect(p24Ru.mediaAudioRow).toContain("7.5\u00a0с");
+			expect(p24Ru.mediaAudioRow).not.toMatch(/\d+s\b/);
+			await pressKey("Escape", "Escape", 27);
 
 			expect(consoleErrors).toEqual([]);
 			expect(pageErrors).toEqual([]);
